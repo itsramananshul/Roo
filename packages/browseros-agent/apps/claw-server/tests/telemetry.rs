@@ -218,6 +218,8 @@ async fn test_router(
         mode,
         behavior: Default::default(),
         behavior_ignored: Vec::new(),
+        opencode_enabled: false,
+        opencode_binary: None,
     });
     let state = AppState::new_with_home(config, root.join("home")).await?;
     let analytics = state.analytics.clone();

@@ -124,12 +124,12 @@ describe('workspace gating (P11)', () => {
       workspaceDir: undefined,
       generatedOutputReadAvailable: true,
     })
-    expect(withRead).toContain('BrowserOS-generated output file')
+    expect(withRead).toContain('Roo-generated output file')
     expect(withRead).toContain('filesystem_read')
 
     const withoutRead = buildRegular({ workspaceDir: undefined })
     expect(withoutRead).not.toContain('filesystem_read')
-    expect(withoutRead).not.toContain('BrowserOS-generated output file')
+    expect(withoutRead).not.toContain('Roo-generated output file')
   })
 })
 
@@ -163,6 +163,26 @@ describe('mode-aware framing', () => {
     expect(prompt).toContain('read-only chat mode')
     expect(prompt).toContain('cannot interact with them')
     expect(prompt).not.toContain('<page_context>')
+  })
+})
+
+// ---------------------------------------------------------------------------
+// 3b. ACCESS MODE
+// ---------------------------------------------------------------------------
+
+describe('access mode', () => {
+  it('full and auto carry no behavioural restriction', () => {
+    expect(buildRegular({ accessMode: 'full' })).not.toContain('<access_mode>')
+    expect(buildRegular({ accessMode: 'auto' })).not.toContain('<access_mode>')
+  })
+
+  it('manual restricts acting to explicit orders without removing tools', () => {
+    const prompt = buildRegular({ accessMode: 'manual' })
+    expect(prompt).toContain('<access_mode>')
+    expect(prompt).toContain(
+      'Act on the browser only when the current user message explicitly orders it',
+    )
+    expect(prompt).toContain('observe and report')
   })
 })
 
@@ -212,10 +232,9 @@ describe('execution', () => {
 
   it('keeps multi-tab focus discipline', () => {
     const prompt = buildRegular()
-    expect(prompt).toContain('Multi-tab work')
-    expect(prompt).toContain('background=true')
-    expect(prompt).toContain('never steal focus')
-    expect(prompt).toContain('anchor')
+    expect(prompt).toContain('do the work in the current tab by default')
+    expect(prompt).toContain('Do not open a tab per step')
+    expect(prompt).toContain('narrate progress in chat')
   })
 
   it('keeps obstacle handling and the retry budget', () => {
@@ -377,7 +396,7 @@ describe('new-tab origin', () => {
     const prompt = buildNewTab()
     expect(prompt).toContain('New Tab page')
     expect(prompt).toContain('NEVER `navigate` or close the active tab')
-    expect(prompt).toContain('open a background tab')
+    expect(prompt).toContain('open one working tab')
   })
 
   it('does not add new-tab rules in sidepanel / default mode', () => {

@@ -96,6 +96,8 @@ fn config_for(dir: &Path) -> Arc<Config> {
         mode: Default::default(),
         behavior: Default::default(),
         behavior_ignored: Vec::new(),
+        opencode_enabled: false,
+        opencode_binary: None,
     })
 }
 

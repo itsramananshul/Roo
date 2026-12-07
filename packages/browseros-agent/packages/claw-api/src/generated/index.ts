@@ -1,3 +1,4 @@
+export * from './models/assistant.js'
 export * from './models/audit.js'
 export * from './models/claude_desktop.js'
 export * from './models/cockpit.js'

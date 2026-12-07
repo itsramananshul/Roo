@@ -512,6 +512,8 @@ mod tests {
             mode: Default::default(),
             behavior: Default::default(),
             behavior_ignored: Vec::new(),
+            opencode_enabled: false,
+            opencode_binary: None,
         });
         let state = AppState::new_with_home(config.clone(), root.path().join("home")).await?;
         let shutdown = state.shutdown.clone();
@@ -567,6 +569,8 @@ mod tests {
             mode: Default::default(),
             behavior: Default::default(),
             behavior_ignored: Vec::new(),
+            opencode_enabled: false,
+            opencode_binary: None,
         });
         let state = AppState::new_with_home(config.clone(), root.path().join("home")).await?;
         let mut runtime = AppRuntime::start(state);

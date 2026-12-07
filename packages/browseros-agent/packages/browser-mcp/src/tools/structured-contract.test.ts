@@ -49,6 +49,10 @@ function createContractSession(): BrowserSession {
       }),
     },
     Page: {
+      getFrameTree: async () => ({
+        frameTree: { frame: { id: 'frame-1' } },
+      }),
+      setDocumentContent: async () => {},
       getLayoutMetrics: async () => ({
         layoutViewport: {
           pageX: 0,
@@ -250,6 +254,11 @@ describe('browser tool structured contract', () => {
         }),
         screenshot: await call('screenshot', { page: 1 }),
         pdf: await call('pdf', { page: 1 }),
+        document_pdf: await call('document_pdf', { html: '<p>Report</p>' }),
+        document_pptx: await call('document_pptx', {
+          title: 'Report',
+          slides: [{ title: 'Intro', bullets: ['One'] }],
+        }),
         'wait.time': await call('wait', {
           page: 1,
           for: 'time',
@@ -298,6 +307,8 @@ describe('browser tool structured contract', () => {
         grep: ['count', 'matches', 'over', 'page'],
         screenshot: ['bytes', 'format', 'page'],
         pdf: ['bytes', 'page', 'path'],
+        document_pdf: ['bytes', 'filename', 'path'],
+        document_pptx: ['bytes', 'filename', 'path', 'slides'],
         'wait.time': ['matched', 'waitedMs'],
         'wait.selector': ['matched'],
         'windows.list': ['action', 'count', 'windows'],

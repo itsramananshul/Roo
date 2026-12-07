@@ -147,6 +147,42 @@ describe('DbConversationStore', () => {
     expect(detail?.messages.map((message) => message.id)).toEqual(['u1'])
   })
 
+  test('pin records the target and survives later saves', async () => {
+    const store = createStore()
+    await store.save({
+      id: CONVERSATION_ID,
+      messages: [userMessage('u1', 'hello')],
+      targetType: 'browseros',
+    })
+
+    const pinned = await store.pin(CONVERSATION_ID, {
+      providerId: 'openai-1',
+      modelId: 'gpt-5.5',
+    })
+    expect(pinned?.providerId).toBe('openai-1')
+    expect(pinned?.modelId).toBe('gpt-5.5')
+    expect(pinned?.pinnedAt).toBeNumber()
+
+    await store.save({
+      id: CONVERSATION_ID,
+      messages: [userMessage('u1', 'hello'), assistantMessage('a1', 'hi')],
+      targetType: 'browseros',
+    })
+    const detail = await store.get(CONVERSATION_ID)
+    expect(detail?.providerId).toBe('openai-1')
+    expect(detail?.modelId).toBe('gpt-5.5')
+
+    const cleared = await store.pin(CONVERSATION_ID, null)
+    expect(cleared?.providerId).toBeUndefined()
+    expect(cleared?.modelId).toBeUndefined()
+    expect(cleared?.pinnedAt).toBeUndefined()
+    expect(
+      await store.pin('00000000-0000-4000-8000-0000000000ff', {
+        providerId: 'openai-1',
+      }),
+    ).toBeNull()
+  })
+
   test('delete removes the record', async () => {
     const store = createStore()
     await store.save({

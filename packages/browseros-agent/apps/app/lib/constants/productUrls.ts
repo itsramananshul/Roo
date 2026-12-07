@@ -11,7 +11,7 @@ export const productWebUrl = 'https://browseros.com'
 /**
  * @public
  */
-export const productRepositoryUrl = 'https://github.com/browseros-ai/BrowserOS'
+export const productRepositoryUrl = 'https://github.com/itsramananshul/Roo'
 
 /**
  * @public

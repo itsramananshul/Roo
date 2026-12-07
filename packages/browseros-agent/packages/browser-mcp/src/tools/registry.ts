@@ -1,5 +1,7 @@
 import { act } from './act'
 import { diff } from './diff'
+import { document_pdf } from './document-pdf'
+import { document_pptx } from './document-pptx'
 import { download } from './download'
 import { evaluate } from './evaluate'
 import type { ToolDefinition } from './framework'
@@ -31,6 +33,8 @@ export const BROWSER_TOOLS: readonly ToolDefinition[] = [
   grep,
   screenshot,
   pdf,
+  document_pdf,
+  document_pptx,
   wait,
   windows,
   evaluate,

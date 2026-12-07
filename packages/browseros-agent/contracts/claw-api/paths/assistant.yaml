@@ -1,0 +1,505 @@
+sessions:
+  get:
+    operationId: listAssistantSessions
+    parameters:
+      - name: search
+        in: query
+        schema:
+          type: string
+      - name: limit
+        in: query
+        schema:
+          type: integer
+    responses:
+      '200':
+        description: Assistant conversations.
+        content:
+          application/json:
+            schema:
+              $ref: ../schemas/assistant.yaml#/AssistantSessionsEnvelope
+      '500':
+        $ref: ../responses.yaml#/InternalError
+  post:
+    operationId: createAssistantSession
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: ../schemas/assistant.yaml#/AssistantCreateSessionRequest
+    responses:
+      '201':
+        description: Created conversation.
+        content:
+          application/json:
+            schema:
+              $ref: ../schemas/assistant.yaml#/AssistantSessionEnvelope
+      '409':
+        $ref: ../responses.yaml#/Conflict
+      '500':
+        $ref: ../responses.yaml#/InternalError
+
+session:
+  get:
+    operationId: getAssistantSession
+    parameters:
+      - $ref: ../parameters.yaml#/SessionId
+    responses:
+      '200':
+        description: Conversation.
+        content:
+          application/json:
+            schema:
+              $ref: ../schemas/assistant.yaml#/AssistantSessionEnvelope
+      '500':
+        $ref: ../responses.yaml#/InternalError
+  patch:
+    operationId: renameAssistantSession
+    parameters:
+      - $ref: ../parameters.yaml#/SessionId
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: ../schemas/assistant.yaml#/AssistantRenameRequest
+    responses:
+      '200':
+        description: Renamed.
+        content:
+          application/json:
+            schema:
+              $ref: ../schemas/assistant.yaml#/AssistantAck
+      '400':
+        $ref: ../responses.yaml#/BadRequest
+  delete:
+    operationId: deleteAssistantSession
+    parameters:
+      - $ref: ../parameters.yaml#/SessionId
+    responses:
+      '204':
+        description: Deleted.
+
+messages:
+  get:
+    operationId: listAssistantMessages
+    parameters:
+      - $ref: ../parameters.yaml#/SessionId
+    responses:
+      '200':
+        description: Conversation history.
+        content:
+          application/json:
+            schema:
+              $ref: ../schemas/assistant.yaml#/AssistantMessagesEnvelope
+      '500':
+        $ref: ../responses.yaml#/InternalError
+  post:
+    operationId: sendAssistantMessage
+    parameters:
+      - $ref: ../parameters.yaml#/SessionId
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: ../schemas/assistant.yaml#/AssistantSendMessageRequest
+    responses:
+      '200':
+        description: Prompt queued.
+        content:
+          application/json:
+            schema:
+              $ref: ../schemas/assistant.yaml#/AssistantAck
+      '400':
+        $ref: ../responses.yaml#/BadRequest
+      '409':
+        $ref: ../responses.yaml#/Conflict
+
+interrupt:
+  post:
+    operationId: interruptAssistantSession
+    parameters:
+      - $ref: ../parameters.yaml#/SessionId
+    responses:
+      '200':
+        description: Interrupted.
+        content:
+          application/json:
+            schema:
+              $ref: ../schemas/assistant.yaml#/AssistantAck
+
+model:
+  post:
+    operationId: selectAssistantModel
+    parameters:
+      - $ref: ../parameters.yaml#/SessionId
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: ../schemas/assistant.yaml#/AssistantSelectModelRequest
+    responses:
+      '204':
+        description: Model selected.
+
+agent:
+  post:
+    operationId: selectAssistantAgent
+    parameters:
+      - $ref: ../parameters.yaml#/SessionId
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: ../schemas/assistant.yaml#/AssistantSelectAgentRequest
+    responses:
+      '204':
+        description: Agent selected.
+
+events:
+  get:
+    operationId: streamAssistantEvents
+    parameters:
+      - $ref: ../parameters.yaml#/SessionId
+    responses:
+      '200':
+        description: Server-sent assistant events.
+        content:
+          text/event-stream:
+            schema:
+              type: string
+
+permissions:
+  get:
+    operationId: listAssistantPermissions
+    responses:
+      '200':
+        description: Pending permission requests.
+        content:
+          application/json:
+            schema:
+              $ref: ../schemas/assistant.yaml#/AssistantPermissionsEnvelope
+
+permissionReply:
+  post:
+    operationId: replyAssistantPermission
+    parameters:
+      - $ref: ../parameters.yaml#/SessionId
+      - name: requestId
+        in: path
+        required: true
+        schema:
+          type: string
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: ../schemas/assistant.yaml#/AssistantPermissionReplyRequest
+    responses:
+      '204':
+        description: Reply recorded.
+
+models:
+  get:
+    operationId: listAssistantModels
+    responses:
+      '200':
+        description: Dynamically discovered models.
+        content:
+          application/json:
+            schema:
+              $ref: ../schemas/assistant.yaml#/AssistantModelsEnvelope
+      '500':
+        $ref: ../responses.yaml#/InternalError
+
+settings:
+  get:
+    operationId: getAssistantSettings
+    responses:
+      '200':
+        description: Assistant policy.
+        content:
+          application/json:
+            schema:
+              $ref: ../schemas/assistant.yaml#/AssistantSettingsEnvelope
+  put:
+    operationId: updateAssistantSettings
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: ../schemas/assistant.yaml#/AssistantSettings
+    responses:
+      '200':
+        description: Saved policy.
+        content:
+          application/json:
+            schema:
+              $ref: ../schemas/assistant.yaml#/AssistantSettingsEnvelope
+      '400':
+        $ref: ../responses.yaml#/BadRequest
+      '500':
+        $ref: ../responses.yaml#/InternalError
+
+memory:
+  get:
+    operationId: listAssistantMemory
+    parameters:
+      - name: q
+        in: query
+        schema:
+          type: string
+      - name: limit
+        in: query
+        schema:
+          type: integer
+    responses:
+      '200':
+        description: Stored memories.
+        content:
+          application/json:
+            schema:
+              $ref: ../schemas/assistant.yaml#/AssistantMemoriesEnvelope
+  post:
+    operationId: addAssistantMemory
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: ../schemas/assistant.yaml#/AssistantNewMemory
+    responses:
+      '201':
+        description: Created memory.
+        content:
+          application/json:
+            schema:
+              $ref: ../schemas/assistant.yaml#/AssistantMemoryEnvelope
+
+memoryItem:
+  put:
+    operationId: updateAssistantMemory
+    parameters:
+      - name: memoryId
+        in: path
+        required: true
+        schema:
+          type: string
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: ../schemas/assistant.yaml#/AssistantUpdateMemoryRequest
+    responses:
+      '200':
+        description: Updated memory.
+        content:
+          application/json:
+            schema:
+              $ref: ../schemas/assistant.yaml#/AssistantAck
+      '404':
+        $ref: ../responses.yaml#/NotFound
+  delete:
+    operationId: deleteAssistantMemory
+    parameters:
+      - name: memoryId
+        in: path
+        required: true
+        schema:
+          type: string
+    responses:
+      '204':
+        description: Deleted.
+
+memoryExport:
+  get:
+    operationId: exportAssistantMemory
+    responses:
+      '200':
+        description: All memories for export.
+        content:
+          application/json:
+            schema:
+              $ref: ../schemas/assistant.yaml#/AssistantMemoriesEnvelope
+
+memoryImport:
+  post:
+    operationId: importAssistantMemory
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: ../schemas/assistant.yaml#/AssistantImportMemoryRequest
+    responses:
+      '200':
+        description: Imported memories.
+        content:
+          application/json:
+            schema:
+              $ref: ../schemas/assistant.yaml#/AssistantMemoriesEnvelope
+
+agents:
+  get:
+    operationId: listAssistantAgents
+    responses:
+      '200':
+        description: Agents.
+        content:
+          application/json:
+            schema:
+              $ref: ../schemas/assistant.yaml#/AssistantAgentsEnvelope
+  post:
+    operationId: spawnAssistantAgent
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: ../schemas/assistant.yaml#/AssistantSpawnAgentRequest
+    responses:
+      '201':
+        description: Agent created.
+        content:
+          application/json:
+            schema:
+              $ref: ../schemas/assistant.yaml#/AssistantAgentEnvelope
+
+agentItem:
+  get:
+    operationId: getAssistantAgent
+    parameters:
+      - name: agentId
+        in: path
+        required: true
+        schema:
+          type: string
+    responses:
+      '200':
+        description: Agent.
+        content:
+          application/json:
+            schema:
+              $ref: ../schemas/assistant.yaml#/AssistantAgentEnvelope
+
+agentCancel:
+  post:
+    operationId: cancelAssistantAgent
+    parameters:
+      - name: agentId
+        in: path
+        required: true
+        schema:
+          type: string
+    responses:
+      '200':
+        description: Cancelled.
+        content:
+          application/json:
+            schema:
+              $ref: ../schemas/assistant.yaml#/AssistantAck
+
+tasks:
+  get:
+    operationId: listAssistantTasks
+    responses:
+      '200':
+        description: Multi-agent tasks.
+        content:
+          application/json:
+            schema:
+              $ref: ../schemas/assistant.yaml#/AssistantTasksEnvelope
+  post:
+    operationId: startAssistantTask
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: ../schemas/assistant.yaml#/AssistantTaskRequest
+    responses:
+      '202':
+        description: Task accepted.
+        content:
+          application/json:
+            schema:
+              $ref: ../schemas/assistant.yaml#/AssistantTaskEnvelope
+
+taskItem:
+  get:
+    operationId: getAssistantTask
+    parameters:
+      - name: taskId
+        in: path
+        required: true
+        schema:
+          type: string
+    responses:
+      '200':
+        description: Task.
+        content:
+          application/json:
+            schema:
+              $ref: ../schemas/assistant.yaml#/AssistantTaskEnvelope
+
+taskAgents:
+  get:
+    operationId: listAssistantTaskAgents
+    parameters:
+      - name: taskId
+        in: path
+        required: true
+        schema:
+          type: string
+    responses:
+      '200':
+        description: Agents for a task.
+        content:
+          application/json:
+            schema:
+              $ref: ../schemas/assistant.yaml#/AssistantAgentsEnvelope
+
+remoteStatus:
+  get:
+    operationId: getRemoteStatus
+    responses:
+      '200':
+        description: Remote gateway status.
+        content:
+          application/json:
+            schema:
+              $ref: ../schemas/assistant.yaml#/RemoteStatusEnvelope
+
+remotePairing:
+  post:
+    operationId: createRemotePairingCode
+    responses:
+      '200':
+        description: Single-use pairing code.
+        content:
+          application/json:
+            schema:
+              $ref: ../schemas/assistant.yaml#/AssistantAck
+      '409':
+        $ref: ../responses.yaml#/Conflict
+
+remoteDevice:
+  delete:
+    operationId: revokeRemoteDevice
+    parameters:
+      - name: deviceId
+        in: path
+        required: true
+        schema:
+          type: string
+    responses:
+      '204':
+        description: Revoked.
+      '404':
+        $ref: ../responses.yaml#/NotFound

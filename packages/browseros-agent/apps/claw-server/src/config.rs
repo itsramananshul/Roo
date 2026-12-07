@@ -113,6 +113,13 @@ pub struct Config {
     /// What the behaviour file said that this build could not apply. Config is read before
     /// logging starts, so startup logs these once it can.
     pub behavior_ignored: Vec<Ignored>,
+    /// Enables the managed local OpenCode runtime (`opencode serve`) used by V2 assistant flows.
+    /// Controlled by `CLAW_OPENCODE_ENABLED` (or sidecar `opencode.enabled`).
+    /// Defaults to true on desktop and false on hosted mode.
+    pub opencode_enabled: bool,
+    /// Optional override for the OpenCode binary path. Controlled by `CLAW_OPENCODE_BINARY`
+    /// (or sidecar `opencode.binary`).
+    pub opencode_binary: Option<String>,
 }
 
 /// How this server is deployed, fixed for the process by [`HOSTED_MODE_ENV`].
@@ -201,6 +208,8 @@ struct SidecarConfig {
     flags: SidecarFlags,
     #[serde(default)]
     replay: Option<SidecarReplay>,
+    #[serde(default)]
+    opencode: SidecarOpenCode,
     /// Untyped on purpose: a missing, malformed or wrong-typed identity must leave the
     /// native unknown (gated features hidden), never fail startup and with it all browsing.
     #[serde(default)]
@@ -229,6 +238,12 @@ struct SidecarFlags {
 #[serde(rename_all = "camelCase")]
 struct SidecarReplay {
     retention_days: NonZeroU64,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct SidecarOpenCode {
+    enabled: Option<bool>,
+    binary: Option<String>,
 }
 
 impl Config {
@@ -283,6 +298,17 @@ impl Config {
             DEFAULT_SESSION_IDLE_MS,
         ));
         let mcp_transport_idle = MCP_TRANSPORT_IDLE.max(session_idle);
+        // Managed OpenCode runtime (v2). Desktop defaults to enabled; hosted defaults to off.
+        // Env vars override sidecar values.
+        let opencode_enabled = match env.get("CLAW_OPENCODE_ENABLED").map(str::trim) {
+            Some("1") | Some("true") | Some("TRUE") => true,
+            Some("0") | Some("false") | Some("FALSE") => false,
+            _ => sidecar.opencode.enabled.unwrap_or(!mode.is_hosted()),
+        };
+        let opencode_binary = env
+            .get("CLAW_OPENCODE_BINARY")
+            .and_then(clean_string)
+            .or_else(|| sidecar.opencode.binary.as_deref().and_then(clean_string));
 
         Ok(Self {
             server_port,
@@ -308,6 +334,8 @@ impl Config {
             mode,
             behavior,
             behavior_ignored,
+            opencode_enabled,
+            opencode_binary,
         })
     }
 

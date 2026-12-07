@@ -1,6 +1,7 @@
+import type { PageSnapshot } from '@browseros/shared/schemas/browser-context'
 import { getModelsDevModels } from '@/lib/llm-providers/models-dev'
 import type { LlmProviderConfig } from '@/lib/llm-providers/types'
-import type { ChatMode } from '@/modules/chat/chat-types'
+import type { ChatAccessMode, ChatMode } from '@/modules/chat/chat-types'
 
 /**
  * Resolves whether the selected model supports reasoning from the models.dev
@@ -25,11 +26,13 @@ export interface ChatRequestBrowserContext {
     id?: number
     url?: string
     title?: string
+    page?: PageSnapshot
   }
   selectedTabs?: {
     id?: number
     url?: string
     title?: string
+    page?: PageSnapshot
   }[]
   enabledMcpServers?: string[]
   customMcpServers?: {
@@ -52,6 +55,10 @@ export interface ChatRequestBodyParams {
   providerId?: string
   message?: string
   mode?: ChatMode
+  /** Autonomy for this turn; the server enforces it. */
+  accessMode?: ChatAccessMode
+  /** Per-conversation memory switch. Absent means on. */
+  memoryEnabled?: boolean
   browserContext?: ChatRequestBrowserContext
   userSystemPrompt?: string
   userWorkingDir?: string
@@ -74,6 +81,8 @@ export const buildChatRequestBody = ({
   providerId,
   message = '',
   mode,
+  accessMode,
+  memoryEnabled,
   browserContext,
   userSystemPrompt,
   userWorkingDir,
@@ -98,6 +107,8 @@ export const buildChatRequestBody = ({
   message,
   conversationId,
   mode,
+  accessMode,
+  memoryEnabled,
   browserContext,
   userSystemPrompt,
   userWorkingDir,

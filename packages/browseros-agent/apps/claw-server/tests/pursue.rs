@@ -75,6 +75,8 @@ async fn test_app_with_behavior(setup: Setup, behavior: Behavior) -> anyhow::Res
         mode: setup.mode,
         behavior,
         behavior_ignored: Vec::new(),
+        opencode_enabled: false,
+        opencode_binary: None,
     });
     let mut state = AppState::new_with_home(config, dir.path().join("home")).await?;
     let gateway = FakeGateway::start().await?;

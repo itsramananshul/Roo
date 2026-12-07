@@ -1,3 +1,5 @@
+pub mod assistant;
+pub use self::assistant::*;
 pub mod audit;
 pub use self::audit::*;
 pub mod claude_desktop;

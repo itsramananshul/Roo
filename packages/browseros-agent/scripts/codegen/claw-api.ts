@@ -238,7 +238,7 @@ export function emitTypeScriptModelIndex(groups: Iterable<string>): string {
 }
 
 function parseRustModel(model: string, source: string): ParsedRustModel {
-  const normalized = source.trimEnd()
+  const normalized = source.replace(/\r\n/g, '\n').trimEnd()
   const header = normalized.match(/^\/\*[\s\S]*?\*\//)?.[0]
   if (!header) throw new Error(`Rust model ${model} has no generated header`)
 
@@ -298,7 +298,7 @@ function parseTypeScriptModel(
   model: string,
   source: string,
 ): ParsedTypeScriptModel {
-  const normalized = source.trimEnd()
+  const normalized = source.replace(/\r\n/g, '\n').trimEnd()
   const preamble = normalized.match(
     /^\/\* tslint:disable \*\/\n\/\* eslint-disable \*\/\n\/\*\*[\s\S]*?\*\//,
   )?.[0]

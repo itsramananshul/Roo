@@ -16,6 +16,13 @@ import { registerExtensionUpdates } from '@/modules/updates/register'
 /** Supplies Chrome's trusted tab/document identity to the durable recorder relay. */
 export default defineBackground(() => {
   registerExtensionUpdates()
+  // The toolbar button opens the assistant side panel. This must be set from
+  // the worker; Chrome requires a user gesture to open a panel.
+  chrome.sidePanel
+    ?.setPanelBehavior({ openPanelOnActionClick: true })
+    .catch((error) => {
+      console.warn('[browseros] side panel behaviour failed', error)
+    })
   registerDiagnostics('browseros-neo', resolveBrowserOSServerBaseUrl)
   const relay = createRecordingsRelay({
     resolveServerBaseUrl: resolveBrowserOSServerBaseUrl,

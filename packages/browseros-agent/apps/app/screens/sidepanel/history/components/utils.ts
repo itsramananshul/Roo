@@ -1,5 +1,6 @@
 import type { UIMessage } from 'ai'
 import dayjs from 'dayjs'
+import type { SidepanelChatTarget } from '@/modules/chat/sidepanel-chat-targets'
 import type {
   GroupedConversations,
   HistoryConversation,
@@ -51,4 +52,30 @@ export const groupConversations = (
   }
 
   return groups
+}
+
+/**
+ * The name to show for the target a conversation runs on.
+ *
+ * ACP conversations name their agent in `agentId`; LLM conversations name their
+ * provider in `providerId`. Either may carry a pinned `modelId`, which is worth
+ * showing because one provider can host many models.
+ */
+export const conversationPinnedLabel = (
+  conversation: { agentId?: string; providerId?: string; modelId?: string },
+  targets: SidepanelChatTarget[],
+): string | undefined => {
+  const target = conversation.providerId
+    ? targets.find(
+        (entry) => entry.kind === 'llm' && entry.id === conversation.providerId,
+      )
+    : conversation.agentId
+      ? targets.find(
+          (entry) => entry.kind === 'acp' && entry.id === conversation.agentId,
+        )
+      : undefined
+  if (!target) return undefined
+  return conversation.modelId
+    ? `${target.name} · ${conversation.modelId}`
+    : target.name
 }

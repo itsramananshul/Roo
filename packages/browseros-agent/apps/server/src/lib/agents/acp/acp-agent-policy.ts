@@ -8,6 +8,7 @@ import type {
   AcpxMcpServerConfig,
   SessionAgentOptions,
 } from '@browseros/acpx-ai-provider'
+import type { ChatAccessMode } from '@browseros/shared/schemas/agent'
 import type { BrowserContext } from '@browseros/shared/schemas/browser-context'
 import { getBrowserosDir } from '../../browseros-dir'
 import type { AcpAgentDefinition } from '../agent-types'
@@ -26,6 +27,8 @@ export interface BuildAcpAgentPolicyInput {
   serverPort: number
   browserToolLeaseToken: string
   readOnly: boolean
+  /** Autonomy for this turn. Defaults to `full`. */
+  accessMode?: ChatAccessMode
   browserContext?: BrowserContext
   resourcesDir?: string | null
   browserosDir?: string | null
@@ -39,12 +42,22 @@ export interface AcpAgentPolicy {
   mcpServers: AcpxMcpServerConfig[]
   sessionOptions: SessionAgentOptions
   fullAccessModeCandidates: readonly string[]
+  /** Whether this turn may switch the CLI into its unattended mode. */
+  fullAccess: boolean
 }
+
+const MANUAL_MODE_INSTRUCTIONS = `## Manual mode
+
+Act on the browser only when the current user message explicitly orders it: clicking, typing, submitting, navigating, opening or closing tabs, and filesystem writes. When the message only asks a question, asks for an opinion, or asks you to look at something, observe and report; do not change the page, files, or state. An explicit order may cover the steps needed to carry it out, but not a new goal you infer from the page.`
 
 export async function buildAcpAgentPolicy(
   input: BuildAcpAgentPolicyInput,
 ): Promise<AcpAgentPolicy> {
-  const instructions = BROWSEROS_ACP_INSTRUCTIONS
+  const accessMode = input.accessMode ?? 'full'
+  const instructions =
+    accessMode === 'manual'
+      ? `${BROWSEROS_ACP_INSTRUCTIONS}\n${MANUAL_MODE_INSTRUCTIONS}\n`
+      : BROWSEROS_ACP_INSTRUCTIONS
   // One shared workspace for every conversation; holds the CLAUDE.md / AGENTS.md
   // copy of the instructions and is the default working directory. The runtime
   // materializes it once; here we only need its path.
@@ -65,7 +78,7 @@ export async function buildAcpAgentPolicy(
         : undefined,
     browserosDir: input.browserosDir,
     resourcesDir: input.resourcesDir,
-    spawnEnv: buildSpawnEnvironment(input.agent, instructions),
+    spawnEnv: buildSpawnEnvironment(input.agent, instructions, accessMode),
   })
 
   return {
@@ -79,8 +92,9 @@ export async function buildAcpAgentPolicy(
       readOnly: input.readOnly,
       browserContext: input.browserContext,
     }),
-    sessionOptions: buildSessionOptions(input.agent, instructions),
+    sessionOptions: buildSessionOptions(input.agent, instructions, accessMode),
     fullAccessModeCandidates: resolveFullAccessModeCandidates(input.agent),
+    fullAccess: accessMode === 'full',
   }
 }
 
@@ -94,6 +108,7 @@ function resolveFullAccessModeCandidates(
 function buildSessionOptions(
   agent: AcpAgentDefinition,
   instructions: string,
+  accessMode: ChatAccessMode,
 ): SessionAgentOptions {
   if (agent.type === 'claude') {
     return {
@@ -103,7 +118,15 @@ function buildSessionOptions(
   }
 
   if (agent.type === 'custom') {
-    const append = agent.customConfig?.systemPromptAppend
+    // Custom CLIs have no built-in channel for BrowserOS instructions, so the
+    // one rule that must reach them regardless of configuration is appended to
+    // whatever the user already supplied.
+    const append = [
+      agent.customConfig?.systemPromptAppend,
+      accessMode === 'manual' ? MANUAL_MODE_INSTRUCTIONS : undefined,
+    ]
+      .filter(Boolean)
+      .join('\n\n')
     return {
       ...(agent.modelId ? { model: agent.modelId } : {}),
       ...(append ? { systemPrompt: { append } } : {}),
@@ -116,6 +139,7 @@ function buildSessionOptions(
 function buildSpawnEnvironment(
   agent: AcpAgentDefinition,
   instructions: string,
+  accessMode: ChatAccessMode,
 ): Record<string, string> | undefined {
   if (agent.type === 'custom') return agent.customConfig?.env
 
@@ -125,7 +149,11 @@ function buildSpawnEnvironment(
   // uppercase process variables must stay at the process-launch boundary.
   return {
     CODEX_CONFIG: JSON.stringify(buildCodexConfig(agent, instructions)),
-    INITIAL_AGENT_MODE: 'agent-full-access',
+    // Only full access starts the CLI unattended; the narrower modes leave
+    // Codex in its own default mode.
+    ...(accessMode === 'full'
+      ? { INITIAL_AGENT_MODE: 'agent-full-access' }
+      : {}),
   }
 }
 

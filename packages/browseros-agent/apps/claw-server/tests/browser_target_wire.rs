@@ -215,6 +215,8 @@ impl HttpPeer {
             mode: Default::default(),
             behavior: Default::default(),
             behavior_ignored: Vec::new(),
+            opencode_enabled: false,
+            opencode_binary: None,
         });
         let mut config = config;
         configure(Arc::make_mut(&mut config));

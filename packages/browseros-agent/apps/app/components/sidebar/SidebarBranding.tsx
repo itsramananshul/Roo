@@ -1,5 +1,5 @@
 import type { FC } from 'react'
-import ProductLogo from '@/assets/product_logo.svg'
+import ProductLogo from '@/assets/roo_logo.png'
 import { ThemeToggle } from '@/components/elements/theme-toggle'
 import { cn } from '@/lib/utils'
 import { useWorkspace } from '@/modules/workspace/workspace.hooks'
@@ -23,14 +23,18 @@ export const SidebarBranding: FC<SidebarBrandingProps> = ({
   return (
     <div className="flex h-14 items-center justify-between border-b px-2">
       <div className="flex items-center gap-2 p-1.5">
-        <img src={ProductLogo} alt="BrowserOS" className="size-8 shrink-0" />
+        <img
+          src={ProductLogo}
+          alt="Roo"
+          className="h-8 w-auto max-w-full shrink-0 object-contain"
+        />
         <span
           className={cn(
             'min-w-0 truncate font-semibold leading-none transition-opacity duration-200',
             expanded ? 'opacity-100' : 'hidden',
           )}
         >
-          {selectedFolder?.name || 'BrowserOS'}
+          {selectedFolder?.name || 'Roo'}
         </span>
       </div>
       <div

@@ -12,6 +12,12 @@ export interface ServerConversationSummary {
   id: string
   lastMessagedAt: number
   lastUserMessage: string
+  /** ACP agent the conversation runs on, when it names one. */
+  agentId?: string
+  /** LLM provider the conversation is pinned to, when it names one. */
+  providerId?: string
+  /** Model the conversation is pinned to, when it names one. */
+  modelId?: string
 }
 
 export interface ServerConversation {
@@ -19,6 +25,8 @@ export interface ServerConversation {
   messages: UIMessage[]
   targetType: 'browseros' | 'claude' | 'codex' | 'custom'
   agentId?: string
+  providerId?: string
+  modelId?: string
 }
 
 async function conversationsClient() {
@@ -39,6 +47,9 @@ export async function fetchServerConversations(): Promise<
     id: conversation.id,
     lastMessagedAt: conversation.lastMessagedAt,
     lastUserMessage: conversation.lastUserMessage ?? '',
+    agentId: conversation.agentId,
+    providerId: conversation.providerId,
+    modelId: conversation.modelId,
   }))
 }
 
@@ -67,7 +78,33 @@ export async function fetchServerConversation(
     messages,
     targetType: data.conversation.targetType,
     agentId: data.conversation.agentId,
+    providerId: data.conversation.providerId,
+    modelId: data.conversation.modelId,
   }
+}
+
+/** Pins a conversation to a provider/model pair, or clears the pin with null. */
+export async function pinServerConversation(
+  conversationId: string,
+  target: { providerId?: string; modelId?: string } | null,
+): Promise<boolean> {
+  const client = await conversationsClient()
+  const response = target
+    ? await client[':conversationId'].pin.$put({
+        param: { conversationId },
+        json: target,
+      })
+    : await client[':conversationId'].pin.$delete({
+        param: { conversationId },
+      })
+  // A 404 means the conversation has not been written yet (picking a model
+  // before the first turn finishes). The next saved turn records the pin, so
+  // this is not an error the user needs to see.
+  if (response.status === 404) return false
+  if (!response.ok) {
+    throw new Error(`Failed to pin conversation (${response.status})`)
+  }
+  return true
 }
 
 /** Deletes only the server row (tolerating 404); leaves execution history. */

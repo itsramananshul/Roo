@@ -18,6 +18,9 @@ const stubBunPresent: typeof import('../../../../src/lib/agents/host-acp/bundled
 const stubBunMissing: typeof import('../../../../src/lib/agents/host-acp/bundled-bun').resolveBundledBun =
   () => null
 
+const stubHostBunMissing: typeof import('../../../../src/lib/agents/host-acp/launcher').findHostBun =
+  () => null
+
 function decodeEnvironmentPayload(value: string | undefined): {
   argv: string[]
   env: Record<string, string>
@@ -93,9 +96,36 @@ describe('resolveAcpSpawnCommand', () => {
       agentType: 'claude',
       resourcesDir: '/fake/resources',
       resolveBundledBun: stubBunMissing,
+      resolveHostBun: stubHostBunMissing,
     })
     expect(out?.source).toBe('host-npx-fallback')
     expect(out?.argv).toEqual(HOST_ACP_ADAPTER_CONFIG.claude.acpArgv)
+  })
+
+  it('prefers a Bun on the host PATH over npx', () => {
+    const out = resolveAcpSpawnCommand({
+      agentType: 'codex',
+      env: { PATH: '/usr/bin' },
+      platform: 'darwin',
+      resourcesDir: '/fake/resources',
+      spawnEnv: { INITIAL_AGENT_MODE: 'agent-full-access' },
+      resolveBundledBun: stubBunMissing,
+      resolveHostBun: () => '/usr/local/bin/bun',
+    })
+    expect(out?.source).toBe('host-bun')
+    expect(out.argv.slice(0, 2)).toEqual([
+      'env',
+      'INITIAL_AGENT_MODE=agent-full-access',
+    ])
+    expect(out.argv.slice(2)).toEqual([
+      '/usr/local/bin/bun',
+      'x',
+      '--bun',
+      '--silent',
+      '--package',
+      HOST_ACP_ADAPTER_CONFIG.codex.acpPackageSpec,
+      HOST_ACP_ADAPTER_CONFIG.codex.acpBin,
+    ])
   })
 
   it('passes process configuration through the host npx fallback', () => {
@@ -104,6 +134,7 @@ describe('resolveAcpSpawnCommand', () => {
       resourcesDir: '/fake/resources',
       spawnEnv: { INITIAL_AGENT_MODE: 'agent-full-access' },
       resolveBundledBun: stubBunMissing,
+      resolveHostBun: stubHostBunMissing,
     })
     expect(out.argv[0]).toBe('env')
     expect(out.argv).toContain('INITIAL_AGENT_MODE=agent-full-access')
@@ -174,6 +205,7 @@ describe('resolveAcpSpawnCommand', () => {
       resourcesDir: 'C:\\missing',
       spawnEnv: { INITIAL_AGENT_MODE: 'agent-full-access' },
       resolveBundledBun: stubBunMissing,
+      resolveHostBun: stubHostBunMissing,
     })
 
     expect(out.argv.slice(0, 2)).toEqual(['node', '--eval'])
@@ -198,6 +230,7 @@ describe('resolveAcpSpawnCommand', () => {
       },
       platform: 'win32',
       resolveBundledBun: stubBunMissing,
+      resolveHostBun: stubHostBunMissing,
     })
 
     expect(out.argv.slice(0, 2)).toEqual(['node', '--eval'])

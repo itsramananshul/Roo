@@ -1,0 +1,581 @@
+AssistantMode:
+  type: string
+  enum: [ask, agent]
+
+AssistantModelRef:
+  type: object
+  required: [id, providerID]
+  properties:
+    id:
+      type: string
+    providerID:
+      type: string
+    variant:
+      type: string
+  additionalProperties: false
+
+AssistantTokenUsage:
+  type: object
+  required: [input, output, reasoning, cacheRead, cacheWrite]
+  properties:
+    input:
+      type: number
+    output:
+      type: number
+    reasoning:
+      type: number
+    cacheRead:
+      type: number
+    cacheWrite:
+      type: number
+  additionalProperties: false
+
+AssistantSession:
+  type: object
+  required: [id, costUsd, tokens]
+  properties:
+    id:
+      type: string
+    title:
+      type: string
+      nullable: true
+    parentId:
+      type: string
+      nullable: true
+    agent:
+      type: string
+      nullable: true
+    model:
+      $ref: '#/AssistantModelRef'
+    directory:
+      type: string
+      nullable: true
+    created:
+      type: number
+      nullable: true
+    updated:
+      type: number
+      nullable: true
+    costUsd:
+      type: number
+    tokens:
+      $ref: '#/AssistantTokenUsage'
+  additionalProperties: false
+
+AssistantToolCall:
+  type: object
+  required: [id, name, status]
+  properties:
+    id:
+      type: string
+    name:
+      type: string
+    status:
+      type: string
+    input:
+      type: string
+    output:
+      type: string
+      nullable: true
+    error:
+      type: string
+      nullable: true
+  additionalProperties: false
+
+AssistantMessage:
+  type: object
+  required: [id, role, created, text, reasoning, tools, costUsd, tokens]
+  properties:
+    id:
+      type: string
+    role:
+      type: string
+      enum: [user, assistant]
+    created:
+      type: number
+    text:
+      type: string
+    reasoning:
+      type: string
+    tools:
+      type: array
+      items:
+        $ref: '#/AssistantToolCall'
+    model:
+      $ref: '#/AssistantModelRef'
+    costUsd:
+      type: number
+    tokens:
+      $ref: '#/AssistantTokenUsage'
+    error:
+      type: string
+      nullable: true
+  additionalProperties: false
+
+AssistantModel:
+  type: object
+  required: [id, modelId, providerId, name, enabled, tools, vision, free, local]
+  properties:
+    id:
+      type: string
+    modelId:
+      type: string
+    providerId:
+      type: string
+    name:
+      type: string
+    family:
+      type: string
+      nullable: true
+    enabled:
+      type: boolean
+    status:
+      type: string
+      nullable: true
+    tools:
+      type: boolean
+    vision:
+      type: boolean
+    contextWindow:
+      type: integer
+      nullable: true
+    outputLimit:
+      type: integer
+      nullable: true
+    costInput:
+      type: number
+      nullable: true
+    costOutput:
+      type: number
+      nullable: true
+    free:
+      type: boolean
+    local:
+      type: boolean
+  additionalProperties: false
+
+AssistantSettings:
+  type: object
+  required:
+    - freeOnly
+    - defaultMode
+    - maxConcurrentAgents
+    - maxAgentsPerTask
+    - taskBudgetUsd
+    - memoryEnabled
+    - remoteEnabled
+    - remotePort
+  properties:
+    freeOnly:
+      type: boolean
+    defaultMode:
+      $ref: '#/AssistantMode'
+    defaultModel:
+      $ref: '#/AssistantModelRef'
+    maxConcurrentAgents:
+      type: integer
+    maxAgentsPerTask:
+      type: integer
+    taskBudgetUsd:
+      type: number
+    memoryEnabled:
+      type: boolean
+    remoteEnabled:
+      type: boolean
+    remotePort:
+      type: integer
+  additionalProperties: false
+
+AssistantMemoryItem:
+  type: object
+  required:
+    - id
+    - kind
+    - content
+    - source
+    - userConfirmed
+    - pinned
+    - createdAt
+    - updatedAt
+  properties:
+    id:
+      type: string
+    kind:
+      type: string
+    content:
+      type: string
+    source:
+      type: string
+    sourceUrl:
+      type: string
+      nullable: true
+    userConfirmed:
+      type: boolean
+    pinned:
+      type: boolean
+    createdAt:
+      type: integer
+    updatedAt:
+      type: integer
+  additionalProperties: false
+
+AssistantNewMemory:
+  type: object
+  required: [content]
+  properties:
+    kind:
+      type: string
+    content:
+      type: string
+    source:
+      type: string
+    sourceUrl:
+      type: string
+    userConfirmed:
+      type: boolean
+    pinned:
+      type: boolean
+  additionalProperties: false
+
+AssistantAgent:
+  type: object
+  required: [id, name, task, status, activity, created, updated]
+  properties:
+    id:
+      type: string
+    name:
+      type: string
+    task:
+      type: string
+    status:
+      type: string
+      enum: [queued, running, completed, failed, cancelled, interrupted]
+    parentTaskId:
+      type: string
+      nullable: true
+    sessionId:
+      type: string
+      nullable: true
+    modelId:
+      type: string
+      nullable: true
+    providerId:
+      type: string
+      nullable: true
+    result:
+      type: string
+      nullable: true
+    error:
+      type: string
+      nullable: true
+    activity:
+      type: array
+      items:
+        $ref: '#/AssistantAgentActivity'
+    created:
+      type: integer
+    updated:
+      type: integer
+  additionalProperties: false
+
+AssistantAgentActivity:
+  type: object
+  required: [at, kind, detail]
+  properties:
+    at:
+      type: integer
+    kind:
+      type: string
+    detail:
+      type: string
+  additionalProperties: false
+
+AssistantTask:
+  type: object
+  required: [id, prompt, status, agentIds, created, updated]
+  properties:
+    id:
+      type: string
+    prompt:
+      type: string
+    status:
+      type: string
+      enum:
+        [planning, running, synthesizing, completed, failed, cancelled]
+    agentIds:
+      type: array
+      items:
+        type: string
+    result:
+      type: string
+      nullable: true
+    error:
+      type: string
+      nullable: true
+    created:
+      type: integer
+    updated:
+      type: integer
+  additionalProperties: false
+
+RemoteDevice:
+  type: object
+  required: [id, name, created]
+  properties:
+    id:
+      type: string
+    name:
+      type: string
+    created:
+      type: integer
+  additionalProperties: false
+
+RemoteStatus:
+  type: object
+  required: [enabled, port, urls, devices]
+  properties:
+    enabled:
+      type: boolean
+    port:
+      type: integer
+    urls:
+      type: array
+      items:
+        type: string
+    pairingCode:
+      type: string
+      nullable: true
+    pairingExpiresAt:
+      type: integer
+      nullable: true
+    devices:
+      type: array
+      items:
+        $ref: '#/RemoteDevice'
+  additionalProperties: false
+AssistantAck:
+  type: object
+  properties:
+    ok:
+      type: boolean
+
+AssistantSessionsEnvelope:
+  type: object
+  required: [data]
+  properties:
+    data:
+      type: array
+      items:
+        $ref: '#/AssistantSession'
+
+AssistantSessionEnvelope:
+  type: object
+  required: [data]
+  properties:
+    data:
+      $ref: '#/AssistantSession'
+
+AssistantMessagesEnvelope:
+  type: object
+  required: [data]
+  properties:
+    data:
+      type: array
+      items:
+        $ref: '#/AssistantMessage'
+
+AssistantModelsEnvelope:
+  type: object
+  required: [data]
+  properties:
+    data:
+      type: array
+      items:
+        $ref: '#/AssistantModel'
+
+AssistantSettingsEnvelope:
+  type: object
+  required: [data]
+  properties:
+    data:
+      $ref: '#/AssistantSettings'
+
+AssistantMemoriesEnvelope:
+  type: object
+  required: [data]
+  properties:
+    data:
+      type: array
+      items:
+        $ref: '#/AssistantMemoryItem'
+
+AssistantMemoryEnvelope:
+  type: object
+  required: [data]
+  properties:
+    data:
+      $ref: '#/AssistantMemoryItem'
+
+AssistantAgentsEnvelope:
+  type: object
+  required: [data]
+  properties:
+    data:
+      type: array
+      items:
+        $ref: '#/AssistantAgent'
+
+AssistantAgentEnvelope:
+  type: object
+  required: [data]
+  properties:
+    data:
+      $ref: '#/AssistantAgent'
+
+AssistantTasksEnvelope:
+  type: object
+  required: [data]
+  properties:
+    data:
+      type: array
+      items:
+        $ref: '#/AssistantTask'
+
+AssistantTaskEnvelope:
+  type: object
+  required: [data]
+  properties:
+    data:
+      $ref: '#/AssistantTask'
+
+AssistantPermissionsEnvelope:
+  type: object
+  required: [data]
+  properties:
+    data:
+      type: array
+      items:
+        $ref: '#/AssistantPermissionRequest'
+
+RemoteStatusEnvelope:
+  type: object
+  required: [data]
+  properties:
+    data:
+      $ref: '#/RemoteStatus'
+
+AssistantPermissionRequest:
+  type: object
+  required: [id, sessionID, action, resources]
+  properties:
+    id:
+      type: string
+    sessionID:
+      type: string
+    action:
+      type: string
+    resources:
+      type: array
+      items:
+        type: string
+    message:
+      type: string
+      nullable: true
+
+AssistantCreateSessionRequest:
+  type: object
+  properties:
+    title:
+      type: string
+    agent:
+      type: string
+    mode:
+      $ref: '#/AssistantMode'
+    model:
+      $ref: '#/AssistantModelRef'
+    directory:
+      type: string
+
+AssistantRenameRequest:
+  type: object
+  required: [title]
+  properties:
+    title:
+      type: string
+
+AssistantSendMessageRequest:
+  type: object
+  required: [text]
+  properties:
+    text:
+      type: string
+    files:
+      type: array
+      items:
+        type: string
+
+AssistantSelectModelRequest:
+  type: object
+  required: [model]
+  properties:
+    model:
+      $ref: '#/AssistantModelRef'
+
+AssistantSelectAgentRequest:
+  type: object
+  required: [agent]
+  properties:
+    agent:
+      type: string
+
+AssistantPermissionReplyRequest:
+  type: object
+  required: [decision]
+  properties:
+    decision:
+      type: string
+      enum: [once, always, reject]
+    message:
+      type: string
+
+AssistantUpdateMemoryRequest:
+  type: object
+  required: [content]
+  properties:
+    content:
+      type: string
+    kind:
+      type: string
+
+AssistantImportMemoryRequest:
+  type: object
+  required: [items]
+  properties:
+    items:
+      type: array
+      items:
+        $ref: '#/AssistantNewMemory'
+
+AssistantSpawnAgentRequest:
+  type: object
+  required: [task]
+  properties:
+    name:
+      type: string
+    task:
+      type: string
+    model:
+      $ref: '#/AssistantModelRef'
+    parentTaskId:
+      type: string
+
+AssistantTaskRequest:
+  type: object
+  required: [prompt]
+  properties:
+    prompt:
+      type: string
+    maxAgents:
+      type: integer
+    model:
+      $ref: '#/AssistantModelRef'

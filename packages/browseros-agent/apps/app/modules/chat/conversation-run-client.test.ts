@@ -2,6 +2,7 @@ import { describe, expect, it, mock } from 'bun:test'
 import {
   conversationReconnectUrl,
   fetchConversationRunState,
+  fetchRunningConversationIds,
 } from './conversation-run-client'
 
 describe('conversation run client', () => {
@@ -50,5 +51,28 @@ describe('conversation run client', () => {
           Response.json({ status: 'running' })) as unknown as typeof fetch,
       ),
     ).rejects.toThrow('Invalid active conversation state')
+  })
+
+  it('loads the ids of conversations with a turn in flight', async () => {
+    const fetchImpl = mock(async () =>
+      Response.json({ conversationIds: ['a', 'b'] }),
+    )
+
+    expect(
+      await fetchRunningConversationIds(
+        'http://127.0.0.1:9000',
+        fetchImpl as unknown as typeof fetch,
+      ),
+    ).toEqual(['a', 'b'])
+    expect(fetchImpl).toHaveBeenCalledWith('http://127.0.0.1:9000/chat/runs', {
+      cache: 'no-store',
+    })
+  })
+
+  it('rejects a malformed running list', async () => {
+    await expect(
+      fetchRunningConversationIds('http://127.0.0.1:9000', (async () =>
+        Response.json({ conversationIds: [1] })) as unknown as typeof fetch),
+    ).rejects.toThrow('Invalid running conversations')
   })
 })

@@ -114,6 +114,54 @@ paths:
     $ref: ./paths/plan.yaml#/forgetThisComputer
   /api/v1/plan/savings:
     $ref: ./paths/plan.yaml#/savings
+  /api/v1/assistant/sessions:
+    $ref: ./paths/assistant.yaml#/sessions
+  /api/v1/assistant/sessions/{sessionId}:
+    $ref: ./paths/assistant.yaml#/session
+  /api/v1/assistant/sessions/{sessionId}/messages:
+    $ref: ./paths/assistant.yaml#/messages
+  /api/v1/assistant/sessions/{sessionId}/interrupt:
+    $ref: ./paths/assistant.yaml#/interrupt
+  /api/v1/assistant/sessions/{sessionId}/model:
+    $ref: ./paths/assistant.yaml#/model
+  /api/v1/assistant/sessions/{sessionId}/agent:
+    $ref: ./paths/assistant.yaml#/agent
+  /api/v1/assistant/sessions/{sessionId}/events:
+    $ref: ./paths/assistant.yaml#/events
+  /api/v1/assistant/sessions/{sessionId}/permissions/{requestId}/reply:
+    $ref: ./paths/assistant.yaml#/permissionReply
+  /api/v1/assistant/permissions:
+    $ref: ./paths/assistant.yaml#/permissions
+  /api/v1/assistant/models:
+    $ref: ./paths/assistant.yaml#/models
+  /api/v1/assistant/settings:
+    $ref: ./paths/assistant.yaml#/settings
+  /api/v1/assistant/memory:
+    $ref: ./paths/assistant.yaml#/memory
+  /api/v1/assistant/memory/{memoryId}:
+    $ref: ./paths/assistant.yaml#/memoryItem
+  /api/v1/assistant/memory/export:
+    $ref: ./paths/assistant.yaml#/memoryExport
+  /api/v1/assistant/memory/import:
+    $ref: ./paths/assistant.yaml#/memoryImport
+  /api/v1/assistant/agents:
+    $ref: ./paths/assistant.yaml#/agents
+  /api/v1/assistant/agents/{agentId}:
+    $ref: ./paths/assistant.yaml#/agentItem
+  /api/v1/assistant/agents/{agentId}/cancel:
+    $ref: ./paths/assistant.yaml#/agentCancel
+  /api/v1/assistant/tasks:
+    $ref: ./paths/assistant.yaml#/tasks
+  /api/v1/assistant/tasks/{taskId}:
+    $ref: ./paths/assistant.yaml#/taskItem
+  /api/v1/assistant/tasks/{taskId}/agents:
+    $ref: ./paths/assistant.yaml#/taskAgents
+  /api/v1/remote/status:
+    $ref: ./paths/assistant.yaml#/remoteStatus
+  /api/v1/remote/pairing:
+    $ref: ./paths/assistant.yaml#/remotePairing
+  /api/v1/remote/devices/{deviceId}:
+    $ref: ./paths/assistant.yaml#/remoteDevice
 components:
   parameters:
     SessionId:
@@ -392,3 +440,83 @@ components:
       $ref: ./schemas/plan.yaml#/PlanSavingsPeriods
     PlanSavingsSite:
       $ref: ./schemas/plan.yaml#/PlanSavingsSite
+    AssistantMode:
+      $ref: ./schemas/assistant.yaml#/AssistantMode
+    AssistantModelRef:
+      $ref: ./schemas/assistant.yaml#/AssistantModelRef
+    AssistantTokenUsage:
+      $ref: ./schemas/assistant.yaml#/AssistantTokenUsage
+    AssistantSession:
+      $ref: ./schemas/assistant.yaml#/AssistantSession
+    AssistantToolCall:
+      $ref: ./schemas/assistant.yaml#/AssistantToolCall
+    AssistantMessage:
+      $ref: ./schemas/assistant.yaml#/AssistantMessage
+    AssistantModel:
+      $ref: ./schemas/assistant.yaml#/AssistantModel
+    AssistantSettings:
+      $ref: ./schemas/assistant.yaml#/AssistantSettings
+    AssistantMemoryItem:
+      $ref: ./schemas/assistant.yaml#/AssistantMemoryItem
+    AssistantNewMemory:
+      $ref: ./schemas/assistant.yaml#/AssistantNewMemory
+    AssistantAgent:
+      $ref: ./schemas/assistant.yaml#/AssistantAgent
+    AssistantAgentActivity:
+      $ref: ./schemas/assistant.yaml#/AssistantAgentActivity
+    AssistantTask:
+      $ref: ./schemas/assistant.yaml#/AssistantTask
+    RemoteDevice:
+      $ref: ./schemas/assistant.yaml#/RemoteDevice
+    RemoteStatus:
+      $ref: ./schemas/assistant.yaml#/RemoteStatus
+    AssistantAck:
+      $ref: ./schemas/assistant.yaml#/AssistantAck
+    AssistantSessionsEnvelope:
+      $ref: ./schemas/assistant.yaml#/AssistantSessionsEnvelope
+    AssistantSessionEnvelope:
+      $ref: ./schemas/assistant.yaml#/AssistantSessionEnvelope
+    AssistantMessagesEnvelope:
+      $ref: ./schemas/assistant.yaml#/AssistantMessagesEnvelope
+    AssistantModelsEnvelope:
+      $ref: ./schemas/assistant.yaml#/AssistantModelsEnvelope
+    AssistantSettingsEnvelope:
+      $ref: ./schemas/assistant.yaml#/AssistantSettingsEnvelope
+    AssistantMemoriesEnvelope:
+      $ref: ./schemas/assistant.yaml#/AssistantMemoriesEnvelope
+    AssistantMemoryEnvelope:
+      $ref: ./schemas/assistant.yaml#/AssistantMemoryEnvelope
+    AssistantAgentsEnvelope:
+      $ref: ./schemas/assistant.yaml#/AssistantAgentsEnvelope
+    AssistantAgentEnvelope:
+      $ref: ./schemas/assistant.yaml#/AssistantAgentEnvelope
+    AssistantTasksEnvelope:
+      $ref: ./schemas/assistant.yaml#/AssistantTasksEnvelope
+    AssistantTaskEnvelope:
+      $ref: ./schemas/assistant.yaml#/AssistantTaskEnvelope
+    AssistantPermissionsEnvelope:
+      $ref: ./schemas/assistant.yaml#/AssistantPermissionsEnvelope
+    RemoteStatusEnvelope:
+      $ref: ./schemas/assistant.yaml#/RemoteStatusEnvelope
+    AssistantPermissionRequest:
+      $ref: ./schemas/assistant.yaml#/AssistantPermissionRequest
+    AssistantCreateSessionRequest:
+      $ref: ./schemas/assistant.yaml#/AssistantCreateSessionRequest
+    AssistantRenameRequest:
+      $ref: ./schemas/assistant.yaml#/AssistantRenameRequest
+    AssistantSendMessageRequest:
+      $ref: ./schemas/assistant.yaml#/AssistantSendMessageRequest
+    AssistantSelectModelRequest:
+      $ref: ./schemas/assistant.yaml#/AssistantSelectModelRequest
+    AssistantSelectAgentRequest:
+      $ref: ./schemas/assistant.yaml#/AssistantSelectAgentRequest
+    AssistantPermissionReplyRequest:
+      $ref: ./schemas/assistant.yaml#/AssistantPermissionReplyRequest
+    AssistantUpdateMemoryRequest:
+      $ref: ./schemas/assistant.yaml#/AssistantUpdateMemoryRequest
+    AssistantImportMemoryRequest:
+      $ref: ./schemas/assistant.yaml#/AssistantImportMemoryRequest
+    AssistantSpawnAgentRequest:
+      $ref: ./schemas/assistant.yaml#/AssistantSpawnAgentRequest
+    AssistantTaskRequest:
+      $ref: ./schemas/assistant.yaml#/AssistantTaskRequest

@@ -102,6 +102,8 @@ fn config_for(dir: &Path) -> Arc<Config> {
         mode: ServerMode::Desktop,
         behavior: claw_server::config::Behavior::defaults(ServerMode::Desktop),
         behavior_ignored: Vec::new(),
+        opencode_enabled: false,
+        opencode_binary: None,
     })
 }
 

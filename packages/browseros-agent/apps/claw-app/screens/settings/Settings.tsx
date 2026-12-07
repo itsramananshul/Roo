@@ -21,6 +21,7 @@ import {
 import { useNotificationPermission } from '@/modules/attention/attention.hooks'
 import { showTestNotification } from '@/modules/attention/attention-alerts'
 import { toastApiError } from '@/modules/toast/toast'
+import { AssistantSettingsSection } from './AssistantSettingsSection'
 import { DeveloperSettings } from './DeveloperSettings'
 import { HelpSettings } from './HelpSettings'
 import { PlanLinkRow } from './PlanLinkRow'
@@ -40,6 +41,7 @@ export function Settings() {
       <PageHeader title="Settings" />
       <PlanLinkRow />
       <AgentSwitches />
+      <AssistantSettingsSection />
       <Appearance />
       <StorageSettings />
       <PrivacySettings />

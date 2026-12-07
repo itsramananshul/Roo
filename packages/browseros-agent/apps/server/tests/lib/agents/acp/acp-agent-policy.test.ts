@@ -245,4 +245,70 @@ describe('buildAcpAgentPolicy', () => {
     expect(policy.fullAccessModeCandidates).toEqual([])
     expect(policy.sessionOptions).toEqual({})
   })
+
+  it('appends manual rules and does not grant the unattended mode', async () => {
+    const resourcesDir = await createResourcesDir()
+    const policy = await buildAcpAgentPolicy({
+      agent: agent('claude'),
+      conversationId: 'conversation-1',
+      serverPort: 9001,
+      browserToolLeaseToken: 'lease-5',
+      readOnly: false,
+      accessMode: 'manual',
+      resourcesDir,
+      browserosDir: '/state/browseros',
+    })
+
+    expect(policy.fullAccess).toBe(false)
+    expect(policy.sessionOptions.systemPrompt?.append).toContain(
+      BROWSEROS_ACP_INSTRUCTIONS,
+    )
+    expect(policy.sessionOptions.systemPrompt?.append).toContain(
+      '## Manual mode',
+    )
+  })
+
+  it('leaves Codex in its own mode outside full access', async () => {
+    const resourcesDir = await createResourcesDir()
+    const policy = await buildAcpAgentPolicy({
+      agent: agent('codex'),
+      conversationId: 'conversation-1',
+      serverPort: 9001,
+      browserToolLeaseToken: 'lease-6',
+      readOnly: false,
+      accessMode: 'auto',
+      resourcesDir,
+      browserosDir: '/state/browseros',
+    })
+
+    expect(policy.fullAccess).toBe(false)
+    expect(agentArgv(policy, 'codex').join(' ')).not.toContain(
+      'INITIAL_AGENT_MODE',
+    )
+  })
+
+  it('adds the manual rule to a custom agent without replacing its own append', async () => {
+    const resourcesDir = await createResourcesDir()
+    const policy = await buildAcpAgentPolicy({
+      agent: agent('custom', {
+        id: 'custom-3',
+        name: 'Manual Agent',
+        customConfig: {
+          command: 'manual-agent',
+          systemPromptAppend: 'Extra instructions.',
+        },
+      }),
+      conversationId: 'conversation-1',
+      serverPort: 9001,
+      browserToolLeaseToken: 'lease-7',
+      readOnly: false,
+      accessMode: 'manual',
+      resourcesDir,
+      browserosDir: '/state/browseros',
+    })
+
+    const append = policy.sessionOptions.systemPrompt?.append ?? ''
+    expect(append).toContain('Extra instructions.')
+    expect(append).toContain('## Manual mode')
+  })
 })

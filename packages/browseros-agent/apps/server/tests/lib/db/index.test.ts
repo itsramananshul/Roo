@@ -58,6 +58,7 @@ describe('database initialization', () => {
         .query('DELETE FROM __drizzle_migrations WHERE created_at >= ?')
         .run(migrationCreatedAt('0012_add_provider_headers'))
       restoreProfileIdColumns(old.sqlite)
+      rewindConversationPinColumns(old.sqlite)
       old.sqlite.exec(
         "INSERT INTO providers (id, kind, type, name, model_id, context_window, api_key, is_default, created_at, updated_at) VALUES ('existing', 'llm', 'openai', 'Existing', 'model', 128000, 'local-key', 1, 1, 1)",
       )
@@ -268,6 +269,7 @@ describe('database initialization', () => {
       .query('DELETE FROM __drizzle_migrations WHERE created_at >= ?')
       .run(migrationCreatedAt('0013_drop_browseros_provider'))
     restoreProfileIdColumns(old.sqlite)
+    rewindConversationPinColumns(old.sqlite)
     old.sqlite.exec(
       "INSERT INTO providers (id, kind, type, name, model_id, context_window, base_url, is_default, created_at, updated_at) VALUES ('browseros', 'llm', 'browseros', 'BrowserOS', 'browseros-auto', 200000, 'https://api.browseros.com/v1', 1, 1, 1)",
     )
@@ -353,6 +355,13 @@ function restoreProfileIdColumns(sqlite: BunDatabase): void {
     'CREATE INDEX scheduled_jobs_profile_id_idx ON scheduled_jobs (profile_id)',
   )
   sqlite.exec('ALTER TABLE scheduled_job_runs ADD COLUMN profile_id text')
+}
+
+/** Removes the conversation pinning columns so the migration can add them again. */
+function rewindConversationPinColumns(sqlite: BunDatabase): void {
+  sqlite.exec('ALTER TABLE conversations DROP COLUMN pinned_at')
+  sqlite.exec('ALTER TABLE conversations DROP COLUMN model_id')
+  sqlite.exec('ALTER TABLE conversations DROP COLUMN provider_id')
 }
 
 /**

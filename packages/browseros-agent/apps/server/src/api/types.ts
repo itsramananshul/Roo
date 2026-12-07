@@ -9,6 +9,7 @@ import type { BrowserSession } from '@browseros/browser-core/core/session'
 import {
   AcpAgentTargetSchema,
   BrowserOsAgentTargetSchema,
+  ChatAccessModeSchema,
 } from '@browseros/shared/schemas/agent'
 import {
   type BrowserContext,
@@ -57,7 +58,20 @@ const ChatInputSchema = z.object({
   supportsImages: z.boolean().optional().default(true),
   supportsReasoning: z.boolean().optional().default(true),
   mode: z.enum(['chat', 'agent']).optional().default('agent'),
+  /**
+   * How much autonomy the turn has. `manual` acts only on explicit orders,
+   * `auto` keeps browser and MCP work autonomous while withholding filesystem
+   * writes and the shell, and `full` leaves every tool on. Chosen per turn, so
+   * the modes can change without starting a new conversation.
+   */
+  accessMode: ChatAccessModeSchema.optional().default('full'),
   origin: z.enum(['sidepanel', 'newtab']).optional().default('sidepanel'),
+  /**
+   * Per-conversation memory switch. Absent means on, which keeps older
+   * clients behaving as before. Incognito (`persist: false`) turns memory off
+   * regardless, because nothing may outlive the turn there.
+   */
+  memoryEnabled: z.boolean().optional(),
   declinedApps: z.array(z.string()).optional(),
   selectedText: z.string().optional(),
   selectedTextSource: z
@@ -120,6 +134,13 @@ const BrowserOsChatRequestSchema = OptionalAgentLLMConfigSchema.merge(
 
 const AcpChatRequestSchema = ChatInputSchema.extend({
   target: AcpAgentTargetSchema,
+  /**
+   * Model for this conversation, overriding the agent's saved default. A
+   * conversation pinned to a model keeps using it even when another
+   * conversation selects a different one, since each ACP session is keyed by
+   * agent and conversation.
+   */
+  modelId: z.string().trim().min(1).optional(),
 })
 
 export const ChatRequestSchema = z.union([
@@ -127,7 +148,23 @@ export const ChatRequestSchema = z.union([
   BrowserOsChatRequestSchema,
 ])
 
+/**
+ * The fields a pre-warm needs: which ACP agent, how the turn may act, and the
+ * browser context whose custom MCP servers the agent process is started with.
+ * It deliberately carries no message or history.
+ */
+export const WarmChatRequestSchema = ChatInputSchema.pick({
+  mode: true,
+  accessMode: true,
+  browserContext: true,
+  userWorkingDir: true,
+}).extend({
+  target: AcpAgentTargetSchema,
+  modelId: z.string().trim().min(1).optional(),
+})
+
 export type AcpChatRequest = z.infer<typeof AcpChatRequestSchema>
+export type WarmChatRequest = z.infer<typeof WarmChatRequestSchema>
 export type BrowserOsChatRequest = z.infer<typeof BrowserOsChatRequestSchema>
 
 /**

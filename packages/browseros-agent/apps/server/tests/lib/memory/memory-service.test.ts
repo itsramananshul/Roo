@@ -1,0 +1,192 @@
+import { describe, expect, test } from 'bun:test'
+import {
+  type MemoryExtraction,
+  MemoryService,
+} from '../../../src/lib/memory/memory-service'
+import type {
+  AddMemoryNoteInput,
+  ConversationSummary,
+  MemoryNote,
+  MemoryRetrieval,
+  MemorySettings,
+  MemoryStore,
+  UpsertSummaryInput,
+} from '../../../src/lib/memory/memory-store'
+
+function note(overrides: Partial<MemoryNote> = {}): MemoryNote {
+  return {
+    id: overrides.id ?? crypto.randomUUID(),
+    text: 'existing note',
+    kind: 'fact',
+    source: 'auto',
+    conversationId: null,
+    createdAt: 1,
+    updatedAt: 1,
+    lastUsedAt: null,
+    useCount: 0,
+    pinned: false,
+    ...overrides,
+  }
+}
+
+/** In-memory stand-in with just the calls the service makes. */
+function createStore(initial: MemoryRetrieval = { notes: [], summaries: [] }) {
+  const state = {
+    settings: { notesEnabled: true, historyEnabled: true } as MemorySettings,
+    retrieval: initial,
+    notes: [] as MemoryNote[],
+    deleted: [] as string[],
+    summaries: [] as UpsertSummaryInput[],
+    markedUsed: [] as string[],
+  }
+
+  const store: MemoryStore = {
+    getSettings: async () => state.settings,
+    updateSettings: async (patch) => {
+      state.settings = { ...state.settings, ...patch }
+      return state.settings
+    },
+    listNotes: async () => state.notes,
+    getNote: async (id) => state.notes.find((n) => n.id === id) ?? null,
+    addNote: async (input: AddMemoryNoteInput) => {
+      const created = note({ text: input.text, kind: input.kind ?? 'fact' })
+      state.notes.push(created)
+      return created
+    },
+    updateNote: async () => null,
+    deleteNote: async (id) => {
+      state.deleted.push(id)
+      return true
+    },
+    listSummaries: async () => [],
+    getSummary: async () => null,
+    upsertSummary: async (input) => {
+      state.summaries.push(input)
+      return {
+        conversationId: input.conversationId,
+        summary: input.summary,
+        topics: input.topics ?? [],
+        createdAt: 1,
+        updatedAt: 1,
+      } satisfies ConversationSummary
+    },
+    retrieve: async () => state.retrieval,
+    markNotesUsed: async (ids) => {
+      state.markedUsed.push(...ids)
+    },
+  }
+
+  return { store, state }
+}
+
+const turn = (candidates: MemoryRetrieval) => ({
+  conversationId: 'conversation-1',
+  userMessage: 'Please remember I ship on Thursdays',
+  assistantMessage: 'Got it.',
+  candidates,
+})
+
+describe('MemoryService', () => {
+  test('retrieve returns matches and records that they were used', async () => {
+    const pinned = note({ id: 'note-1', text: 'Lives in Pune' })
+    const { store, state } = createStore({ notes: [pinned], summaries: [] })
+    const service = new MemoryService({ store })
+
+    expect(await service.retrieve('where do I live', 'conversation-1')).toEqual(
+      { notes: [pinned], summaries: [] },
+    )
+    expect(state.markedUsed).toEqual(['note-1'])
+  })
+
+  test('retrieve degrades to empty when the store fails', async () => {
+    const { store } = createStore()
+    store.retrieve = async () => {
+      throw new Error('database is locked')
+    }
+    const service = new MemoryService({ store })
+
+    expect(await service.retrieve('anything', 'conversation-1')).toEqual({
+      notes: [],
+      summaries: [],
+    })
+  })
+
+  test('learn adds notes and a summary and rewrites stale notes', async () => {
+    const old = note({ id: 'old-preference', text: 'Ships on Fridays' })
+    const candidates = { notes: [old], summaries: [] }
+    const { store, state } = createStore(candidates)
+    const service = new MemoryService({
+      store,
+      extract: async () =>
+        ({
+          notes: [
+            {
+              text: 'Ships on Thursdays',
+              kind: 'preference',
+              // An id the model was not shown must be ignored, not trusted.
+              supersedes: ['old-preference', 'not-shown-to-model'],
+            },
+          ],
+          summary: 'Talked about release days.',
+          topics: ['release'],
+        }) satisfies MemoryExtraction,
+    })
+
+    await service.learn(turn(candidates))
+
+    expect(state.deleted).toEqual(['old-preference'])
+    expect(state.notes.map((n) => n.text)).toEqual(['Ships on Thursdays'])
+    expect(state.summaries).toEqual([
+      {
+        conversationId: 'conversation-1',
+        summary: 'Talked about release days.',
+        topics: ['release'],
+      },
+    ])
+  })
+
+  test('learn respects the independent switches', async () => {
+    const candidates = { notes: [], summaries: [] }
+    const { store, state } = createStore(candidates)
+    let extractorCalls = 0
+    const service = new MemoryService({
+      store,
+      extract: async () => {
+        extractorCalls += 1
+        return {
+          notes: [{ text: 'Likes dark mode', kind: 'preference' }],
+          summary: 'A summary',
+          topics: ['ui'],
+        }
+      },
+    })
+
+    state.settings = { notesEnabled: true, historyEnabled: false }
+    await service.learn(turn(candidates))
+    expect(state.notes).toHaveLength(1)
+    expect(state.summaries).toEqual([])
+
+    state.notes.length = 0
+    state.settings = { notesEnabled: false, historyEnabled: true }
+    await service.learn(turn(candidates))
+    expect(state.notes).toEqual([])
+    expect(state.summaries).toHaveLength(1)
+
+    state.settings = { notesEnabled: false, historyEnabled: false }
+    await service.learn(turn(candidates))
+    expect(extractorCalls).toBe(2)
+  })
+
+  test('a failed extraction never throws into the turn', async () => {
+    const candidates = { notes: [], summaries: [] }
+    const { store } = createStore(candidates)
+    const service = new MemoryService({
+      store,
+      extract: async () => {
+        throw new Error('model unavailable')
+      },
+    })
+
+    await expect(service.learn(turn(candidates))).resolves.toBeUndefined()
+  })
+})

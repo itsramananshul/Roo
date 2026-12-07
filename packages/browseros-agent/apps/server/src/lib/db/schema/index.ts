@@ -5,7 +5,9 @@
  */
 
 export * from './conversations'
+export * from './memory'
 export * from './oauth'
 export * from './providers'
+export * from './remote'
 export * from './scheduled-job-runs'
 export * from './scheduled-jobs'

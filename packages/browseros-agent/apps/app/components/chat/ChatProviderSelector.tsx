@@ -41,11 +41,11 @@ export const ChatProviderSelector: FC<
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>{children}</PopoverTrigger>
-      <PopoverContent side="bottom" align="start" className="w-64 p-0">
+      <PopoverContent side="bottom" align="start" className="w-56 p-0">
         <Command>
           <CommandInput
             placeholder="Search providers or agents..."
-            className="h-9"
+            className="h-8"
           />
           <CommandList>
             <CommandEmpty>No provider found</CommandEmpty>
@@ -63,7 +63,7 @@ export const ChatProviderSelector: FC<
                         setOpen(false)
                       }}
                       className={cn(
-                        'flex w-full items-center gap-3 rounded-md p-2 transition-colors',
+                        'flex w-full items-center gap-2 rounded-md px-1.5 py-1 transition-colors',
                         isSelected && 'bg-[var(--accent-orange)]/10',
                       )}
                     >
@@ -71,17 +71,17 @@ export const ChatProviderSelector: FC<
                         <ProviderOptionIcon provider={provider} />
                       </span>
                       <span className="min-w-0 flex-1 text-left">
-                        <span className="block truncate text-sm">
+                        <span className="block truncate text-xs">
                           {provider.name}
                         </span>
                         {subtitle && (
-                          <span className="block truncate text-muted-foreground text-xs">
+                          <span className="block truncate text-[11px] text-muted-foreground">
                             {subtitle}
                           </span>
                         )}
                       </span>
                       {isSelected && (
-                        <Check className="h-3.5 w-3.5 text-[var(--accent-orange)]" />
+                        <Check className="h-3 w-3 text-[var(--accent-orange)]" />
                       )}
                     </CommandItem>
                   )
@@ -91,13 +91,13 @@ export const ChatProviderSelector: FC<
             <div className="border-border border-t p-1">
               <button
                 type="button"
-                className="flex w-full items-center gap-3 rounded-md p-2 text-muted-foreground text-sm transition-colors hover:bg-accent hover:text-foreground"
+                className="flex w-full items-center gap-2 rounded-md px-1.5 py-1 text-muted-foreground text-xs transition-colors hover:bg-accent hover:text-foreground"
                 onClick={() => {
                   window.open('/app.html#/settings/ai', '_blank')
                   setOpen(false)
                 }}
               >
-                <Plus className="h-4 w-4" />
+                <Plus className="h-3.5 w-3.5" />
                 Add Provider
               </button>
             </div>
@@ -111,8 +111,8 @@ export const ChatProviderSelector: FC<
 function ProviderOptionIcon({ provider }: { provider: Provider }) {
   if (provider.kind === 'acp') {
     const Mark = BRAND_MARKS[provider.brandKey ?? '']
-    if (Mark) return <Mark className="h-[18px] w-[18px]" />
-    return <Bot size={18} />
+    if (Mark) return <Mark className="h-4 w-4" />
+    return <Bot size={16} />
   }
-  return <ProviderIcon type={provider.type as ProviderType} size={18} />
+  return <ProviderIcon type={provider.type as ProviderType} size={16} />
 }

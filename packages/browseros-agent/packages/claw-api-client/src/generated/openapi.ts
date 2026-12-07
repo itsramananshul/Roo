@@ -958,6 +958,390 @@ export interface paths {
     patch?: never
     trace?: never
   }
+  '/api/v1/assistant/sessions': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    get: operations['listAssistantSessions']
+    put?: never
+    post: operations['createAssistantSession']
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/api/v1/assistant/sessions/{sessionId}': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    get: operations['getAssistantSession']
+    put?: never
+    post?: never
+    delete: operations['deleteAssistantSession']
+    options?: never
+    head?: never
+    patch: operations['renameAssistantSession']
+    trace?: never
+  }
+  '/api/v1/assistant/sessions/{sessionId}/messages': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    get: operations['listAssistantMessages']
+    put?: never
+    post: operations['sendAssistantMessage']
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/api/v1/assistant/sessions/{sessionId}/interrupt': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    get?: never
+    put?: never
+    post: operations['interruptAssistantSession']
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/api/v1/assistant/sessions/{sessionId}/model': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    get?: never
+    put?: never
+    post: operations['selectAssistantModel']
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/api/v1/assistant/sessions/{sessionId}/agent': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    get?: never
+    put?: never
+    post: operations['selectAssistantAgent']
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/api/v1/assistant/sessions/{sessionId}/events': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    get: operations['streamAssistantEvents']
+    put?: never
+    post?: never
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/api/v1/assistant/sessions/{sessionId}/permissions/{requestId}/reply': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    get?: never
+    put?: never
+    post: operations['replyAssistantPermission']
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/api/v1/assistant/permissions': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    get: operations['listAssistantPermissions']
+    put?: never
+    post?: never
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/api/v1/assistant/models': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    get: operations['listAssistantModels']
+    put?: never
+    post?: never
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/api/v1/assistant/settings': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    get: operations['getAssistantSettings']
+    put: operations['updateAssistantSettings']
+    post?: never
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/api/v1/assistant/memory': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    get: operations['listAssistantMemory']
+    put?: never
+    post: operations['addAssistantMemory']
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/api/v1/assistant/memory/{memoryId}': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    get?: never
+    put: operations['updateAssistantMemory']
+    post?: never
+    delete: operations['deleteAssistantMemory']
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/api/v1/assistant/memory/export': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    get: operations['exportAssistantMemory']
+    put?: never
+    post?: never
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/api/v1/assistant/memory/import': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    get?: never
+    put?: never
+    post: operations['importAssistantMemory']
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/api/v1/assistant/agents': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    get: operations['listAssistantAgents']
+    put?: never
+    post: operations['spawnAssistantAgent']
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/api/v1/assistant/agents/{agentId}': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    get: operations['getAssistantAgent']
+    put?: never
+    post?: never
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/api/v1/assistant/agents/{agentId}/cancel': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    get?: never
+    put?: never
+    post: operations['cancelAssistantAgent']
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/api/v1/assistant/tasks': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    get: operations['listAssistantTasks']
+    put?: never
+    post: operations['startAssistantTask']
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/api/v1/assistant/tasks/{taskId}': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    get: operations['getAssistantTask']
+    put?: never
+    post?: never
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/api/v1/assistant/tasks/{taskId}/agents': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    get: operations['listAssistantTaskAgents']
+    put?: never
+    post?: never
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/api/v1/remote/status': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    get: operations['getRemoteStatus']
+    put?: never
+    post?: never
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/api/v1/remote/pairing': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    get?: never
+    put?: never
+    post: operations['createRemotePairingCode']
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/api/v1/remote/devices/{deviceId}': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    get?: never
+    put?: never
+    post?: never
+    delete: operations['revokeRemoteDevice']
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
 }
 export type webhooks = Record<string, never>
 export interface components {
@@ -2111,6 +2495,249 @@ export interface components {
        * @description Ultrafast tasks on that site in the period.
        */
       runs: number
+    }
+    /** @enum {string} */
+    AssistantMode: 'ask' | 'agent'
+    AssistantModelRef: {
+      id: string
+      providerID: string
+      variant?: string
+    }
+    AssistantTokenUsage: {
+      input: number
+      output: number
+      reasoning: number
+      cacheRead: number
+      cacheWrite: number
+    }
+    AssistantSession: {
+      id: string
+      title?: string | null
+      parentId?: string | null
+      agent?: string | null
+      model?: components['schemas']['AssistantModelRef']
+      directory?: string | null
+      created?: number | null
+      updated?: number | null
+      costUsd: number
+      tokens: components['schemas']['AssistantTokenUsage']
+    }
+    AssistantToolCall: {
+      id: string
+      name: string
+      status: string
+      input?: string
+      output?: string | null
+      error?: string | null
+    }
+    AssistantMessage: {
+      id: string
+      /** @enum {string} */
+      role: 'user' | 'assistant'
+      created: number
+      text: string
+      reasoning: string
+      tools: components['schemas']['AssistantToolCall'][]
+      model?: components['schemas']['AssistantModelRef']
+      costUsd: number
+      tokens: components['schemas']['AssistantTokenUsage']
+      error?: string | null
+    }
+    AssistantModel: {
+      id: string
+      modelId: string
+      providerId: string
+      name: string
+      family?: string | null
+      enabled: boolean
+      status?: string | null
+      tools: boolean
+      vision: boolean
+      contextWindow?: number | null
+      outputLimit?: number | null
+      costInput?: number | null
+      costOutput?: number | null
+      free: boolean
+      local: boolean
+    }
+    AssistantSettings: {
+      freeOnly: boolean
+      defaultMode: components['schemas']['AssistantMode']
+      defaultModel?: components['schemas']['AssistantModelRef']
+      maxConcurrentAgents: number
+      maxAgentsPerTask: number
+      taskBudgetUsd: number
+      memoryEnabled: boolean
+      remoteEnabled: boolean
+      remotePort: number
+    }
+    AssistantMemoryItem: {
+      id: string
+      kind: string
+      content: string
+      source: string
+      sourceUrl?: string | null
+      userConfirmed: boolean
+      pinned: boolean
+      createdAt: number
+      updatedAt: number
+    }
+    AssistantNewMemory: {
+      kind?: string
+      content: string
+      source?: string
+      sourceUrl?: string
+      userConfirmed?: boolean
+      pinned?: boolean
+    }
+    AssistantAgent: {
+      id: string
+      name: string
+      task: string
+      /** @enum {string} */
+      status:
+        | 'queued'
+        | 'running'
+        | 'completed'
+        | 'failed'
+        | 'cancelled'
+        | 'interrupted'
+      parentTaskId?: string | null
+      sessionId?: string | null
+      modelId?: string | null
+      providerId?: string | null
+      result?: string | null
+      error?: string | null
+      activity: components['schemas']['AssistantAgentActivity'][]
+      created: number
+      updated: number
+    }
+    AssistantAgentActivity: {
+      at: number
+      kind: string
+      detail: string
+    }
+    AssistantTask: {
+      id: string
+      prompt: string
+      /** @enum {string} */
+      status:
+        | 'planning'
+        | 'running'
+        | 'synthesizing'
+        | 'completed'
+        | 'failed'
+        | 'cancelled'
+      agentIds: string[]
+      result?: string | null
+      error?: string | null
+      created: number
+      updated: number
+    }
+    RemoteDevice: {
+      id: string
+      name: string
+      created: number
+    }
+    RemoteStatus: {
+      enabled: boolean
+      port: number
+      urls: string[]
+      pairingCode?: string | null
+      pairingExpiresAt?: number | null
+      devices: components['schemas']['RemoteDevice'][]
+    }
+    AssistantAck: {
+      ok?: boolean
+    }
+    AssistantSessionsEnvelope: {
+      data: components['schemas']['AssistantSession'][]
+    }
+    AssistantSessionEnvelope: {
+      data: components['schemas']['AssistantSession']
+    }
+    AssistantMessagesEnvelope: {
+      data: components['schemas']['AssistantMessage'][]
+    }
+    AssistantModelsEnvelope: {
+      data: components['schemas']['AssistantModel'][]
+    }
+    AssistantSettingsEnvelope: {
+      data: components['schemas']['AssistantSettings']
+    }
+    AssistantMemoriesEnvelope: {
+      data: components['schemas']['AssistantMemoryItem'][]
+    }
+    AssistantMemoryEnvelope: {
+      data: components['schemas']['AssistantMemoryItem']
+    }
+    AssistantAgentsEnvelope: {
+      data: components['schemas']['AssistantAgent'][]
+    }
+    AssistantAgentEnvelope: {
+      data: components['schemas']['AssistantAgent']
+    }
+    AssistantTasksEnvelope: {
+      data: components['schemas']['AssistantTask'][]
+    }
+    AssistantTaskEnvelope: {
+      data: components['schemas']['AssistantTask']
+    }
+    AssistantPermissionsEnvelope: {
+      data: components['schemas']['AssistantPermissionRequest'][]
+    }
+    RemoteStatusEnvelope: {
+      data: components['schemas']['RemoteStatus']
+    }
+    AssistantPermissionRequest: {
+      id: string
+      sessionID: string
+      action: string
+      resources: string[]
+      message?: string | null
+    }
+    AssistantCreateSessionRequest: {
+      title?: string
+      agent?: string
+      mode?: components['schemas']['AssistantMode']
+      model?: components['schemas']['AssistantModelRef']
+      directory?: string
+    }
+    AssistantRenameRequest: {
+      title: string
+    }
+    AssistantSendMessageRequest: {
+      text: string
+      files?: string[]
+    }
+    AssistantSelectModelRequest: {
+      model: components['schemas']['AssistantModelRef']
+    }
+    AssistantSelectAgentRequest: {
+      agent: string
+    }
+    AssistantPermissionReplyRequest: {
+      /** @enum {string} */
+      decision: 'once' | 'always' | 'reject'
+      message?: string
+    }
+    AssistantUpdateMemoryRequest: {
+      content: string
+      kind?: string
+    }
+    AssistantImportMemoryRequest: {
+      items: components['schemas']['AssistantNewMemory'][]
+    }
+    AssistantSpawnAgentRequest: {
+      name?: string
+      task: string
+      model?: components['schemas']['AssistantModelRef']
+      parentTaskId?: string
+    }
+    AssistantTaskRequest: {
+      prompt: string
+      maxAgents?: number
+      model?: components['schemas']['AssistantModelRef']
     }
   }
   responses: {
@@ -3944,6 +4571,757 @@ export interface operations {
       }
       403: components['responses']['PlanForbidden']
       500: components['responses']['InternalError']
+    }
+  }
+  listAssistantSessions: {
+    parameters: {
+      query?: {
+        search?: string
+        limit?: number
+      }
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Assistant conversations. */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['AssistantSessionsEnvelope']
+        }
+      }
+      500: components['responses']['InternalError']
+    }
+  }
+  createAssistantSession: {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['AssistantCreateSessionRequest']
+      }
+    }
+    responses: {
+      /** @description Created conversation. */
+      201: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['AssistantSessionEnvelope']
+        }
+      }
+      409: components['responses']['Conflict']
+      500: components['responses']['InternalError']
+    }
+  }
+  getAssistantSession: {
+    parameters: {
+      query?: never
+      header?: never
+      path: {
+        sessionId: components['parameters']['SessionId']
+      }
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Conversation. */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['AssistantSessionEnvelope']
+        }
+      }
+      500: components['responses']['InternalError']
+    }
+  }
+  deleteAssistantSession: {
+    parameters: {
+      query?: never
+      header?: never
+      path: {
+        sessionId: components['parameters']['SessionId']
+      }
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Deleted. */
+      204: {
+        headers: {
+          [name: string]: unknown
+        }
+        content?: never
+      }
+    }
+  }
+  renameAssistantSession: {
+    parameters: {
+      query?: never
+      header?: never
+      path: {
+        sessionId: components['parameters']['SessionId']
+      }
+      cookie?: never
+    }
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['AssistantRenameRequest']
+      }
+    }
+    responses: {
+      /** @description Renamed. */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['AssistantAck']
+        }
+      }
+      400: components['responses']['BadRequest']
+    }
+  }
+  listAssistantMessages: {
+    parameters: {
+      query?: never
+      header?: never
+      path: {
+        sessionId: components['parameters']['SessionId']
+      }
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Conversation history. */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['AssistantMessagesEnvelope']
+        }
+      }
+      500: components['responses']['InternalError']
+    }
+  }
+  sendAssistantMessage: {
+    parameters: {
+      query?: never
+      header?: never
+      path: {
+        sessionId: components['parameters']['SessionId']
+      }
+      cookie?: never
+    }
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['AssistantSendMessageRequest']
+      }
+    }
+    responses: {
+      /** @description Prompt queued. */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['AssistantAck']
+        }
+      }
+      400: components['responses']['BadRequest']
+      409: components['responses']['Conflict']
+    }
+  }
+  interruptAssistantSession: {
+    parameters: {
+      query?: never
+      header?: never
+      path: {
+        sessionId: components['parameters']['SessionId']
+      }
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Interrupted. */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['AssistantAck']
+        }
+      }
+    }
+  }
+  selectAssistantModel: {
+    parameters: {
+      query?: never
+      header?: never
+      path: {
+        sessionId: components['parameters']['SessionId']
+      }
+      cookie?: never
+    }
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['AssistantSelectModelRequest']
+      }
+    }
+    responses: {
+      /** @description Model selected. */
+      204: {
+        headers: {
+          [name: string]: unknown
+        }
+        content?: never
+      }
+    }
+  }
+  selectAssistantAgent: {
+    parameters: {
+      query?: never
+      header?: never
+      path: {
+        sessionId: components['parameters']['SessionId']
+      }
+      cookie?: never
+    }
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['AssistantSelectAgentRequest']
+      }
+    }
+    responses: {
+      /** @description Agent selected. */
+      204: {
+        headers: {
+          [name: string]: unknown
+        }
+        content?: never
+      }
+    }
+  }
+  streamAssistantEvents: {
+    parameters: {
+      query?: never
+      header?: never
+      path: {
+        sessionId: components['parameters']['SessionId']
+      }
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Server-sent assistant events. */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'text/event-stream': string
+        }
+      }
+    }
+  }
+  replyAssistantPermission: {
+    parameters: {
+      query?: never
+      header?: never
+      path: {
+        sessionId: components['parameters']['SessionId']
+        requestId: string
+      }
+      cookie?: never
+    }
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['AssistantPermissionReplyRequest']
+      }
+    }
+    responses: {
+      /** @description Reply recorded. */
+      204: {
+        headers: {
+          [name: string]: unknown
+        }
+        content?: never
+      }
+    }
+  }
+  listAssistantPermissions: {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Pending permission requests. */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['AssistantPermissionsEnvelope']
+        }
+      }
+    }
+  }
+  listAssistantModels: {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Dynamically discovered models. */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['AssistantModelsEnvelope']
+        }
+      }
+      500: components['responses']['InternalError']
+    }
+  }
+  getAssistantSettings: {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Assistant policy. */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['AssistantSettingsEnvelope']
+        }
+      }
+    }
+  }
+  updateAssistantSettings: {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['AssistantSettings']
+      }
+    }
+    responses: {
+      /** @description Saved policy. */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['AssistantSettingsEnvelope']
+        }
+      }
+      400: components['responses']['BadRequest']
+      500: components['responses']['InternalError']
+    }
+  }
+  listAssistantMemory: {
+    parameters: {
+      query?: {
+        q?: string
+        limit?: number
+      }
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Stored memories. */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['AssistantMemoriesEnvelope']
+        }
+      }
+    }
+  }
+  addAssistantMemory: {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['AssistantNewMemory']
+      }
+    }
+    responses: {
+      /** @description Created memory. */
+      201: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['AssistantMemoryEnvelope']
+        }
+      }
+    }
+  }
+  updateAssistantMemory: {
+    parameters: {
+      query?: never
+      header?: never
+      path: {
+        memoryId: string
+      }
+      cookie?: never
+    }
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['AssistantUpdateMemoryRequest']
+      }
+    }
+    responses: {
+      /** @description Updated memory. */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['AssistantAck']
+        }
+      }
+      404: components['responses']['NotFound']
+    }
+  }
+  deleteAssistantMemory: {
+    parameters: {
+      query?: never
+      header?: never
+      path: {
+        memoryId: string
+      }
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Deleted. */
+      204: {
+        headers: {
+          [name: string]: unknown
+        }
+        content?: never
+      }
+    }
+  }
+  exportAssistantMemory: {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description All memories for export. */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['AssistantMemoriesEnvelope']
+        }
+      }
+    }
+  }
+  importAssistantMemory: {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['AssistantImportMemoryRequest']
+      }
+    }
+    responses: {
+      /** @description Imported memories. */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['AssistantMemoriesEnvelope']
+        }
+      }
+    }
+  }
+  listAssistantAgents: {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Agents. */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['AssistantAgentsEnvelope']
+        }
+      }
+    }
+  }
+  spawnAssistantAgent: {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['AssistantSpawnAgentRequest']
+      }
+    }
+    responses: {
+      /** @description Agent created. */
+      201: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['AssistantAgentEnvelope']
+        }
+      }
+    }
+  }
+  getAssistantAgent: {
+    parameters: {
+      query?: never
+      header?: never
+      path: {
+        agentId: string
+      }
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Agent. */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['AssistantAgentEnvelope']
+        }
+      }
+    }
+  }
+  cancelAssistantAgent: {
+    parameters: {
+      query?: never
+      header?: never
+      path: {
+        agentId: string
+      }
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Cancelled. */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['AssistantAck']
+        }
+      }
+    }
+  }
+  listAssistantTasks: {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Multi-agent tasks. */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['AssistantTasksEnvelope']
+        }
+      }
+    }
+  }
+  startAssistantTask: {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['AssistantTaskRequest']
+      }
+    }
+    responses: {
+      /** @description Task accepted. */
+      202: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['AssistantTaskEnvelope']
+        }
+      }
+    }
+  }
+  getAssistantTask: {
+    parameters: {
+      query?: never
+      header?: never
+      path: {
+        taskId: string
+      }
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Task. */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['AssistantTaskEnvelope']
+        }
+      }
+    }
+  }
+  listAssistantTaskAgents: {
+    parameters: {
+      query?: never
+      header?: never
+      path: {
+        taskId: string
+      }
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Agents for a task. */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['AssistantAgentsEnvelope']
+        }
+      }
+    }
+  }
+  getRemoteStatus: {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Remote gateway status. */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['RemoteStatusEnvelope']
+        }
+      }
+    }
+  }
+  createRemotePairingCode: {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Single-use pairing code. */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['AssistantAck']
+        }
+      }
+      409: components['responses']['Conflict']
+    }
+  }
+  revokeRemoteDevice: {
+    parameters: {
+      query?: never
+      header?: never
+      path: {
+        deviceId: string
+      }
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Revoked. */
+      204: {
+        headers: {
+          [name: string]: unknown
+        }
+        content?: never
+      }
+      404: components['responses']['NotFound']
     }
   }
 }

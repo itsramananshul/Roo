@@ -1,6 +1,8 @@
 import type { createAgentRoutes } from './api/routes/agents'
 import type { createConversationRoutes } from './api/routes/conversations'
+import type { createMemoryRoutes } from './api/routes/memory'
 import type { createProvidersRoutes } from './api/routes/providers'
+import type { createRemoteRoutes } from './api/routes/remote'
 import type { createScheduledJobRunRoutes } from './api/routes/scheduled-job-runs'
 import type { createScheduledJobRoutes } from './api/routes/scheduled-jobs'
 
@@ -14,8 +16,24 @@ import type { createScheduledJobRoutes } from './api/routes/scheduled-jobs'
 // route at once. Deriving from the factory's ReturnType keeps this type-only (no
 // runtime, no wrapper) while tracking the route definitions automatically.
 export type ConversationRoutes = ReturnType<typeof createConversationRoutes>
+export type MemoryRoutes = ReturnType<typeof createMemoryRoutes>
+export type {
+  ConversationSummary as MemoryConversationSummary,
+  MemoryNote,
+  MemoryNoteKind,
+  MemorySettings,
+} from './lib/memory/memory-store'
 export type AgentRoutes = ReturnType<typeof createAgentRoutes>
 export type ProviderRoutes = ReturnType<typeof createProvidersRoutes>
+export type RemoteRoutes = ReturnType<typeof createRemoteRoutes>
+export type {
+  RemotePairingCode,
+  RemoteStatus,
+} from './lib/remote/remote-service'
+export type {
+  RemoteDevice,
+  RemoteSettings,
+} from './lib/remote/remote-store'
 export type ScheduledJobRoutes = ReturnType<typeof createScheduledJobRoutes>
 export type ScheduledJobRunRoutes = ReturnType<
   typeof createScheduledJobRunRoutes

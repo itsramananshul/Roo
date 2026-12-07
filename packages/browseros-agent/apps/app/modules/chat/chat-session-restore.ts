@@ -7,6 +7,8 @@ export interface RestoredServerConversation {
   messages: UIMessage[]
   targetType?: ServerConversation['targetType']
   agentId?: string
+  providerId?: string
+  modelId?: string
 }
 
 interface RestoreServerConversationOptions {
@@ -50,7 +52,7 @@ export async function restoreServerConversation({
   }
 }
 
-/** ACP history belongs to its exact agent. Native chats can use any LLM provider. */
+/** ACP history belongs to its exact agent. Native chats resume on their pinned provider. */
 export function resolveRestoredChatTarget(
   conversation: RestoredServerConversation,
   targets: SidepanelChatTarget[],
@@ -64,6 +66,13 @@ export function resolveRestoredChatTarget(
         target.agentType === conversation.targetType,
     )
   }
+  const pinned = conversation.providerId
+    ? targets.find(
+        (target) =>
+          target.kind === 'llm' && target.id === conversation.providerId,
+      )
+    : undefined
+  if (pinned) return pinned
   return selected?.kind === 'llm'
     ? selected
     : targets.find((target) => target.kind === 'llm')

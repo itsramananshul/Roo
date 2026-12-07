@@ -3,6 +3,14 @@ import { z } from 'zod'
 export const AcpAgentTypeSchema = z.enum(['claude', 'codex', 'custom'])
 
 /**
+ * Autonomy chosen per turn: `manual` acts only on explicit orders, `auto`
+ * keeps browser and MCP work autonomous while withholding filesystem writes
+ * and the shell, and `full` leaves every tool on.
+ */
+export const ChatAccessModeSchema = z.enum(['auto', 'manual', 'full'])
+export type ChatAccessMode = z.infer<typeof ChatAccessModeSchema>
+
+/**
  * Config for a user-defined ("custom") ACP agent. Only meaningful when the
  * agent's type is 'custom'; the built-in claude/codex agents leave this null.
  * `command` is the full launch command line (args included); it is shell-split

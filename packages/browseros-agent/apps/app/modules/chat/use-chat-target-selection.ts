@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Provider } from '@/components/chat/chatComponentTypes'
 import type { LlmProviderConfig } from '@/lib/llm-providers/types'
 import { useAcpAgents } from '@/modules/agents/agents.hooks'
@@ -54,7 +54,7 @@ export function useChatTargetSelection() {
   // Resolving first replaced a default naming a coding agent with the first
   // provider, so a profile chatted with something the user never chose. The
   // resolver falls back on its own when this names nothing.
-  const selectedChatTarget = useMemo(
+  const defaultChatTarget = useMemo(
     () =>
       resolveSidepanelChatTarget({
         targets: chatTargets,
@@ -62,6 +62,27 @@ export function useChatTargetSelection() {
       }),
     [chatTargets, storedDefaultTargetId],
   )
+
+  // A restored conversation is pinned to the agent that ran it. The pin drives
+  // what this surface shows and sends to, but it is a view, not a choice:
+  // writing it back as the default made opening an old chat silently replace
+  // the agent the user had saved for every new one.
+  const [conversationTarget, setConversationTarget] = useState<
+    SidepanelChatTarget | undefined
+  >(undefined)
+
+  const selectedChatTarget = useMemo(() => {
+    if (!conversationTarget) return defaultChatTarget
+    // Re-resolve against the live targets so an edited model or renamed agent
+    // is read fresh; the stored object covers the lists reloading.
+    return (
+      chatTargets.find(
+        (entry) =>
+          entry.kind === conversationTarget.kind &&
+          entry.id === conversationTarget.id,
+      ) ?? conversationTarget
+    )
+  }, [chatTargets, conversationTarget, defaultChatTarget])
   const selectedProvider = useMemo(
     () => (selectedChatTarget ? toProviderOption(selectedChatTarget) : null),
     [selectedChatTarget],
@@ -89,10 +110,30 @@ export function useChatTargetSelection() {
   const selectChatTarget = useCallback(
     async (target: SidepanelChatTarget | undefined) => {
       selectedChatTargetRef.current = target
+      // The pick replaces any conversation pin. Keeping it as the pin too holds
+      // the display on what was just chosen while the server round-trip that
+      // saves it lands, instead of flashing back to the previous default.
+      setConversationTarget(target)
       if (target) await setDefaultProvider(target.id)
     },
     [setDefaultProvider],
   )
+
+  /** Shows a restored conversation on its own agent without saving the choice. */
+  const showConversationTarget = useCallback((target: SidepanelChatTarget) => {
+    selectedChatTargetRef.current = target
+    setConversationTarget(target)
+  }, [])
+
+  /**
+   * Drops the pin so the saved default is what the next turn uses. The ref
+   * follows through the render effect above rather than being cleared here:
+   * callers may clear mid-selection, and an empty ref would outrun a target
+   * that was just chosen.
+   */
+  const clearConversationTarget = useCallback(() => {
+    setConversationTarget(undefined)
+  }, [])
 
   const selectProvider = useCallback(
     (provider: Provider) => {
@@ -126,5 +167,7 @@ export function useChatTargetSelection() {
     selectedProvider,
     selectChatTarget,
     selectProvider,
+    showConversationTarget,
+    clearConversationTarget,
   }
 }

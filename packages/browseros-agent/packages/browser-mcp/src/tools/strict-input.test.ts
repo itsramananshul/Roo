@@ -64,6 +64,10 @@ function sampleFor(name: string): Record<string, unknown> {
       return { action: 'list' }
     case 'history':
       return {}
+    case 'document_pdf':
+      return { html: '<p>Report</p>' }
+    case 'document_pptx':
+      return { title: 'Report', slides: [{ title: 'Intro' }] }
     default:
       return { page: 1 }
   }

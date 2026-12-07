@@ -36,6 +36,31 @@ export function conversationReconnectUrl(
   return runId ? `${url}?runId=${encodeURIComponent(runId)}` : url
 }
 
+/** Conversations with a turn in flight, for badges in the conversation list. */
+export async function fetchRunningConversationIds(
+  serverUrl: string,
+  fetchImpl: typeof fetch = fetch,
+  signal?: AbortSignal,
+): Promise<string[]> {
+  const response = await fetchImpl(`${serverUrl}/chat/runs`, {
+    cache: 'no-store',
+    ...(signal && { signal }),
+  })
+  if (!response.ok) {
+    throw new Error(`Failed to load running conversations (${response.status})`)
+  }
+  const value: unknown = await response.json()
+  const conversationIds = (value as { conversationIds?: unknown })
+    ?.conversationIds
+  if (
+    !Array.isArray(conversationIds) ||
+    !conversationIds.every((id) => typeof id === 'string')
+  ) {
+    throw new Error('Invalid running conversations')
+  }
+  return conversationIds
+}
+
 function isConversationRunState(value: unknown): value is ConversationRunState {
   if (!value || typeof value !== 'object') return false
   const candidate = value as Record<string, unknown>

@@ -412,6 +412,8 @@ async fn test_app(root: &Path) -> anyhow::Result<TestApp> {
         mode: Default::default(),
         behavior: Default::default(),
         behavior_ignored: Vec::new(),
+        opencode_enabled: false,
+        opencode_binary: None,
     });
     let state = AppState::new_with_home(config, root.join("home")).await?;
     Ok(TestApp {

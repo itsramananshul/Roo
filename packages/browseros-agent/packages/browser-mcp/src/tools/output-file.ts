@@ -1,8 +1,10 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { randomUUID } from 'node:crypto'
+import { chmod, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import {
   getToolOutputDir,
+  TOOL_OUTPUT_FILE_MODE,
   writeToolOutputBinaryFile,
   writeToolOutputFile,
 } from '../tool-output-dir'
@@ -79,4 +81,44 @@ export async function writeTempToolOutputBinaryFile(args: {
   await writeToolOutputBinaryFile(filePath, args.content)
   recordBrowserOutputFile(filePath)
   return filePath
+}
+
+const MAX_NAMED_ATTEMPTS = 50
+
+/**
+ * Writes a user-named deliverable (a document, not a tool dump) into the
+ * output directory. The temp-name helpers above exist for caches and captures;
+ * a document the user asked for should keep the name they asked for, so
+ * collisions get a numeric suffix instead of a UUID.
+ */
+export async function writeNamedToolOutputFile(args: {
+  filename: string
+  extension: string
+  content: Uint8Array
+}): Promise<string> {
+  const outputDir = await getToolOutputDir()
+  const extension = sanitizeSegment(args.extension) || 'bin'
+  const base =
+    sanitizeSegment(args.filename.replace(/\.[a-z0-9]{1,5}$/i, '')) ||
+    'document'
+  for (let attempt = 1; attempt <= MAX_NAMED_ATTEMPTS; attempt++) {
+    const name =
+      attempt === 1 ? `${base}.${extension}` : `${base}-${attempt}.${extension}`
+    const filePath = join(outputDir, name)
+    try {
+      // 'wx' makes the write itself the collision check, so two tools racing
+      // for "report.pdf" cannot both win the same name.
+      await writeFile(filePath, args.content, {
+        flag: 'wx',
+        mode: TOOL_OUTPUT_FILE_MODE,
+      })
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'EEXIST') continue
+      throw error
+    }
+    await chmod(filePath, TOOL_OUTPUT_FILE_MODE)
+    recordBrowserOutputFile(filePath)
+    return filePath
+  }
+  throw new Error(`Could not allocate an output file for "${base}".`)
 }

@@ -99,6 +99,31 @@ async function collect(
   return parts
 }
 
+/**
+ * Renders a launch argv as one searchable string. POSIX prefixes the environment
+ * as `env KEY=VALUE`; on Windows the launcher passes the same values inside the
+ * base64 payload a node wrapper decodes, so the payload is inlined here to make
+ * assertions see identical text on both platforms.
+ */
+function launchCommandText(override: string | string[]): string {
+  const argv = Array.isArray(override) ? override : [override]
+  const payload = argv[argv.indexOf('--eval') + 2]
+  if (payload) {
+    try {
+      const decoded = JSON.parse(
+        Buffer.from(payload, 'base64url').toString('utf8'),
+      ) as { argv: string[]; env: Record<string, string> }
+      const env = Object.entries(decoded.env).map(
+        ([key, value]) => `${key}=${value}`,
+      )
+      return [...env, ...decoded.argv].join('\n')
+    } catch {
+      // Not a launcher payload after all; fall through to the raw argv.
+    }
+  }
+  return argv.join('\n')
+}
+
 describe('AcpAgentRuntime', () => {
   it('streams Claude directly through the ACP provider with BrowserOS policy', async () => {
     const acpRuntime = new RecordingAcpRuntime({
@@ -155,6 +180,52 @@ describe('AcpAgentRuntime', () => {
       { key: 'effort', value: 'high' },
     ])
     expect(acpRuntime.startTurnCalls[0]?.signal).toBe(abortController.signal)
+  })
+
+  it('replaces the process when access narrows and does not grant unattended mode', async () => {
+    const acpRuntime = new RecordingAcpRuntime({
+      turns: [
+        [{ type: 'text_delta', text: 'first answer', stream: 'output' }],
+        [{ type: 'text_delta', text: 'second answer', stream: 'output' }],
+      ],
+    })
+    const fixture = await runtimeFixture({ runtime: acpRuntime })
+    const firstTurn = [textMessage('user-1', 'user', 'look around')]
+
+    await collect(
+      await fixture.runtime.stream({
+        agent: fixture.agent,
+        conversationId: 'conversation-access',
+        browserToolLeaseToken: BROWSER_TOOL_LEASE_TOKEN,
+        readOnly: false,
+        accessMode: 'full',
+        messages: firstTurn,
+      }),
+    )
+    expect(acpRuntime.setModeCalls).toEqual(['bypassPermissions'])
+
+    await collect(
+      await fixture.runtime.stream({
+        agent: fixture.agent,
+        conversationId: 'conversation-access',
+        browserToolLeaseToken: BROWSER_TOOL_LEASE_TOKEN,
+        readOnly: false,
+        accessMode: 'manual',
+        messages: [
+          ...firstTurn,
+          textMessage('assistant-1', 'assistant', 'first answer'),
+        ],
+      }),
+    )
+
+    // The mode is part of the policy fingerprint, so the full-access process is
+    // replaced rather than reused, and the replacement is never switched into
+    // the unattended mode the narrower turn was not granted.
+    expect(fixture.providerSettings).toHaveLength(2)
+    expect(
+      fixture.providerSettings[1]?.sessionOptions.systemPrompt?.append,
+    ).toContain('## Manual mode')
+    expect(acpRuntime.setModeCalls).toEqual(['bypassPermissions'])
   })
 
   it('sends complete initial history and only the new turn on continuation', async () => {
@@ -632,11 +703,9 @@ describe('AcpAgentRuntime', () => {
       { key: 'reasoning_effort', value: 'xhigh' },
     ])
     expect(fixture.providerSettings[0]?.sessionOptions).toEqual({})
-    const codexOverride =
-      fixture.providerSettings[0]?.agentRegistryOverrides?.codex ?? ''
-    const codexCommand = Array.isArray(codexOverride)
-      ? codexOverride.join('\n')
-      : codexOverride
+    const codexCommand = launchCommandText(
+      fixture.providerSettings[0]?.agentRegistryOverrides?.codex ?? '',
+    )
     expect(codexCommand).toContain('CODEX_CONFIG=')
     expect(codexCommand).toContain('"model":"gpt-5.4"')
     expect(codexCommand).toContain('"model_reasoning_effort":"xhigh"')

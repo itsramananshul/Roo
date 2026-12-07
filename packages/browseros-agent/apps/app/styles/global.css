@@ -79,9 +79,10 @@
   --sidebar-accent-foreground: oklch(0.21 0.006 285.885);
   --sidebar-border: oklch(0.92 0.004 286.32);
   --sidebar-ring: oklch(0.75 0.183 55.934);
-  /* Custom accent color for BrowserOS branding */
+  /* Roo accent: the warm orange the product has always used. Every surface
+     reads this token, so the brand color lives here and nowhere else. */
   --accent-orange: oklch(0.6781 0.1663 43.21);
-  /* Added brighter orange variant for shimmer animation */
+  /* Brighter variant for shimmer and hover states. */
   --accent-orange-bright: oklch(0.7531 0.1963 43.21);
 }
 

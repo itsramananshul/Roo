@@ -19,6 +19,15 @@ export const conversations = sqliteTable(
       enum: ['browseros', 'claude', 'codex', 'custom'],
     }).notNull(),
     agentId: text('agent_id'),
+    /**
+     * The target and model this conversation is pinned to. Written when the
+     * conversation is created from a turn, so reopening it resumes on the same
+     * agent/model instead of whatever is currently selected globally. Null on
+     * legacy rows and on turns that named no target.
+     */
+    providerId: text('provider_id'),
+    modelId: text('model_id'),
+    pinnedAt: integer('pinned_at'),
     lastMessagedAt: integer('last_messaged_at').notNull(),
     createdAt: integer('created_at').notNull(),
     updatedAt: integer('updated_at').notNull(),

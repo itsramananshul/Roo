@@ -29,6 +29,7 @@ import {
   ChatRequestSchema,
   type Env,
   type HydratedChatRequest,
+  WarmChatRequestSchema,
 } from '../types'
 import { isTrustedAppRequest } from '../utils/request-auth'
 import { ConversationIdParamSchema } from '../utils/validation'
@@ -162,6 +163,12 @@ export function createChatRoutes(deps: ChatRouteDeps): Hono<Env> {
     }
     return panelAssignmentsResponse(service.subscribePanelAssignments())
   })
+  app.get('/runs', (c) => {
+    // Read-only projection for the conversation list: a turn may belong to a
+    // panel that is closed, so the list polls this instead of every `/state`.
+    c.header('Cache-Control', 'no-store')
+    return c.json({ conversationIds: service.runningConversationIds() })
+  })
   app.delete('/panels/:tabId', (c) => {
     if (!isTrustedAppRequest(c)) return c.json({ error: 'Forbidden' }, 403)
     const tabId = Number(c.req.param('tabId'))
@@ -170,6 +177,36 @@ export function createChatRoutes(deps: ChatRouteDeps): Hono<Env> {
     service.removePanelTab(tabId)
     return c.json({ success: true })
   })
+  // Best-effort pre-warm: the panel calls this when a fresh conversation is
+  // ready so the ACP process starts while the user is still typing. A failure
+  // is reported but never fails the panel, which will cold start on send.
+  app.post(
+    '/:conversationId/warm',
+    zValidator('json', WarmChatRequestSchema),
+    async (c) => {
+      const parsed = ConversationIdParamSchema.safeParse({
+        conversationId: c.req.param('conversationId'),
+      })
+      if (!parsed.success) {
+        return c.json({ error: 'Invalid conversation id' }, 400)
+      }
+      if (!isTrustedAppRequest(c)) return c.json({ error: 'Forbidden' }, 403)
+
+      try {
+        await service.warmAcp({
+          ...c.req.valid('json'),
+          conversationId: parsed.data.conversationId,
+        })
+        return c.json({ warmed: true })
+      } catch (error) {
+        logger.debug('ACP warm failed', {
+          conversationId: parsed.data.conversationId,
+          error: error instanceof Error ? error.message : String(error),
+        })
+        return c.json({ warmed: false })
+      }
+    },
+  )
   app.get('/:conversationId/state', async (c) => {
     // Keep this handler's type shallow: combining an awaited response with the
     // Zod middleware overload exceeds TypeScript's depth in the composed API.

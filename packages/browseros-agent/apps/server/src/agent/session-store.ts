@@ -25,6 +25,11 @@ export interface AgentSession {
    * the stamp at every construction site.
    */
   chatMode: boolean
+  /**
+   * Autonomy the cached agent was built with. Like `chatMode`, a change has to
+   * rebuild the session: the toolset and system prompt are fixed at creation.
+   */
+  accessMode: 'auto' | 'manual' | 'full'
   /** Browser-generated output paths returned during this conversation. */
   outputFileAccess?: BrowserOutputFileAccess
 }

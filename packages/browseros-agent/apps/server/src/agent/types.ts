@@ -3,6 +3,7 @@
  * Copyright 2025 BrowserOS
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import type { ChatAccessMode } from '@browseros/shared/schemas/agent'
 import type { LLMProvider } from '@browseros/shared/schemas/llm'
 
 export interface ProviderConfig {
@@ -44,6 +45,8 @@ export interface ResolvedAgentConfig {
   supportsReasoning?: boolean
   /** Chat mode - restricts to read-only tools (no browser automation). Defaults to false. */
   chatMode?: boolean
+  /** Autonomy for this turn. Defaults to `full`. */
+  accessMode?: ChatAccessMode
   /** Scheduled task mode - disables tab grouping. Defaults to false. */
   isScheduledTask?: boolean
   /** Apps the user previously declined to connect via MCP (chose "do it manually"). */

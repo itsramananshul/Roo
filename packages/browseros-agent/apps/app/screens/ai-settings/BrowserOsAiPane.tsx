@@ -1,7 +1,6 @@
 import { Plus } from 'lucide-react'
 import { type FC, useState } from 'react'
 import { toast } from 'sonner'
-import { BrowserClawPromoBanner } from '@/components/promo/BrowserClawPromoBanner'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import {
   AlertDialog,
@@ -150,8 +149,6 @@ export const BrowserOsAiPane: FC = () => {
           Pick what runs your chats, and connect anything else you use.
         </p>
       </div>
-
-      <BrowserClawPromoBanner />
 
       <section className="space-y-3">
         <div className="flex items-center justify-between gap-3">

@@ -25,6 +25,11 @@ export interface BuildSidepanelPreparedSendMessagesRequestInput
   fallbackProvider: LlmProviderConfig | undefined
   message?: string
   attachments?: Array<{ mediaType: string; data: string }>
+  /**
+   * A model chosen for this conversation, overriding the agent's saved default.
+   * Undefined means the agent runs with whatever it is configured with.
+   */
+  acpModelIdOverride?: string
 }
 
 export interface PrepareSidepanelSendMessagesRequestInput
@@ -51,6 +56,7 @@ export function buildSidepanelPreparedSendMessagesRequest({
   target,
   fallbackProvider,
   message,
+  acpModelIdOverride,
   ...common
 }: BuildSidepanelPreparedSendMessagesRequestInput) {
   if (target?.kind === 'acp') {
@@ -61,6 +67,14 @@ export function buildSidepanelPreparedSendMessagesRequest({
         conversationId: common.conversationId,
         message: message ?? '',
         mode: common.mode,
+        accessMode: common.accessMode,
+        memoryEnabled: common.memoryEnabled,
+        // An explicit per-conversation choice wins. Otherwise 'default' means
+        // "whatever the agent is saved with"; sending it as a literal model id
+        // would ask the CLI for a model that does not exist.
+        modelId:
+          acpModelIdOverride ??
+          (target.modelId === 'default' ? undefined : target.modelId),
         browserContext: common.browserContext,
         userSystemPrompt: common.userSystemPrompt,
         userWorkingDir: common.userWorkingDir,
@@ -97,5 +111,44 @@ export function toProviderOption(target: SidepanelChatTarget): Provider {
     adapterName: target.kind === 'acp' ? target.adapterName : undefined,
     brandKey: target.kind === 'acp' ? target.brandKey : undefined,
     modelLabel: target.kind === 'acp' ? target.modelLabel : undefined,
+  }
+}
+
+export interface BuildSidepanelWarmRequestInput {
+  agentServerUrl: string
+  conversationId: string
+  target: SidepanelChatTarget
+  mode: CommonSidepanelRequestInput['mode']
+  accessMode: CommonSidepanelRequestInput['accessMode']
+  browserContext: CommonSidepanelRequestInput['browserContext']
+  acpModelIdOverride?: string
+}
+
+/**
+ * The pre-warm call for a fresh conversation. It sends the same target, mode and
+ * browser context a send would, so the server can start the agent process under
+ * a policy the first turn will accept and reuse.
+ */
+export function buildSidepanelWarmRequest({
+  agentServerUrl,
+  conversationId,
+  target,
+  mode,
+  accessMode,
+  browserContext,
+  acpModelIdOverride,
+}: BuildSidepanelWarmRequestInput) {
+  if (target.kind !== 'acp') return null
+  return {
+    api: `${agentServerUrl}/chat/${conversationId}/warm`,
+    body: {
+      target: { type: target.agentType, agentId: target.agentId },
+      mode,
+      accessMode,
+      browserContext,
+      modelId:
+        acpModelIdOverride ??
+        (target.modelId === 'default' ? undefined : target.modelId),
+    },
   }
 }

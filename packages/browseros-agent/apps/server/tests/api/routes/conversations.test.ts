@@ -5,6 +5,7 @@ import type {
   ConversationDetail,
   ConversationStore,
   ConversationSummary,
+  PinConversationTarget,
   SaveConversationInput,
 } from '../../../src/lib/conversations/conversation-store'
 
@@ -111,6 +112,44 @@ describe('conversation routes', () => {
     expect(await response.json()).toMatchObject({ imported: false })
     expect((await store.get(CONVERSATION_ID))?.messages[0]?.id).toBe('u1')
   })
+
+  it('pins a conversation to a provider and model, then clears it', async () => {
+    const store = new MemoryConversationStore([detail(CONVERSATION_ID, 'hi')])
+    const routes = createConversationRoutes({ store })
+
+    const pinned = await routes.request(`/${CONVERSATION_ID}/pin`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ providerId: 'openai-1', modelId: 'gpt-5.5' }),
+    })
+    expect(pinned.status).toBe(200)
+    expect(await pinned.json()).toMatchObject({
+      conversation: { providerId: 'openai-1', modelId: 'gpt-5.5' },
+    })
+
+    const cleared = await routes.request(`/${CONVERSATION_ID}/pin`, {
+      method: 'DELETE',
+    })
+    expect(cleared.status).toBe(200)
+    const clearedBody = (await cleared.json()) as {
+      conversation: Record<string, unknown>
+    }
+    expect('providerId' in clearedBody.conversation).toBe(false)
+    expect('modelId' in clearedBody.conversation).toBe(false)
+    expect('pinnedAt' in clearedBody.conversation).toBe(false)
+  })
+
+  it('rejects a pin with neither a provider nor a model', async () => {
+    const routes = createConversationRoutes({
+      store: new MemoryConversationStore([detail(CONVERSATION_ID, 'hi')]),
+    })
+    const response = await routes.request(`/${CONVERSATION_ID}/pin`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({}),
+    })
+    expect(response.status).toBe(400)
+  })
 })
 
 function detail(id: string, lastUserMessage: string): ConversationDetail {
@@ -136,7 +175,7 @@ class MemoryConversationStore
   implements
     Pick<
       ConversationStore,
-      'list' | 'get' | 'save' | 'insertIfAbsent' | 'delete'
+      'list' | 'get' | 'save' | 'insertIfAbsent' | 'pin' | 'delete'
     >
 {
   private readonly byId = new Map<string, ConversationDetail>()
@@ -176,6 +215,22 @@ class MemoryConversationStore
   ): Promise<ConversationSummary | null> {
     if (this.byId.has(input.id)) return null
     return this.save(input)
+  }
+
+  async pin(
+    id: string,
+    target: PinConversationTarget | null,
+  ): Promise<ConversationSummary | null> {
+    const existing = this.byId.get(id)
+    if (!existing) return null
+    const next: ConversationDetail = {
+      ...existing,
+      providerId: target?.providerId,
+      modelId: target?.modelId,
+      pinnedAt: target ? 2 : undefined,
+    }
+    this.byId.set(id, next)
+    return next
   }
 
   async delete(id: string): Promise<boolean> {
