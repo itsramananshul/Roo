@@ -1,8 +1,10 @@
+import type { PageSnapshot } from '@browseros/shared/schemas/browser-context'
 import { defineExtensionMessaging } from '@webext-core/messaging'
 
 export const RuntimeMessageType = {
   getTabId: 'runtime.getTabId',
   stopAgent: 'runtime.stopAgent',
+  getPageContext: 'runtime.getPageContext',
 } as const
 
 export interface RuntimeTabIdResponse {
@@ -16,6 +18,7 @@ export interface RuntimeStopAgentData {
 type RuntimeMessagesProtocol = {
   [RuntimeMessageType.getTabId](): RuntimeTabIdResponse
   [RuntimeMessageType.stopAgent](data: RuntimeStopAgentData): void
+  [RuntimeMessageType.getPageContext](): PageSnapshot
 }
 
 const { sendMessage, onMessage } =

@@ -1,12 +1,13 @@
 import {
   Activity,
   ArrowLeft,
-  BookOpen,
   Bot,
+  Brain,
   Compass,
   MessageSquare,
   Palette,
   Server,
+  Smartphone,
 } from 'lucide-react'
 import type { FC } from 'react'
 import { NavLink } from 'react-router'
@@ -56,7 +57,7 @@ const sectionLabelClassName =
 
 const primarySettingsSections: NavSection[] = [
   {
-    label: 'Provider Settings',
+    label: 'Roo Assistant',
     items: [
       { name: 'AI & Agents', to: '/settings/ai', icon: Bot },
       {
@@ -67,23 +68,39 @@ const primarySettingsSections: NavSection[] = [
     ],
   },
   {
-    label: 'Other',
+    label: 'Roo Agents',
+    items: [{ name: 'Roo as MCP', to: '/settings/mcp', icon: Server }],
+  },
+  {
+    label: 'Roo Memory',
+    items: [{ name: 'Memory', to: '/settings/memory', icon: Brain }],
+  },
+  {
+    label: 'Roo Connect',
+    items: [
+      { name: 'Phone control', to: '/settings/remote', icon: Smartphone },
+    ],
+  },
+  {
+    label: 'Roo Browser',
     items: [
       {
-        name: 'Customize BrowserOS',
+        name: 'Customize Roo',
         to: '/settings/customization',
         icon: Palette,
       },
-      { name: 'BrowserOS as MCP', to: '/settings/mcp', icon: Server },
+    ],
+  },
+  {
+    label: 'Roo Labs',
+    items: [
+      { name: 'Features', to: '/features', icon: Compass },
+      { name: 'Diagnostics', to: '/settings/diagnostics', icon: Activity },
     ],
   },
 ]
 
-const helpItems: NavItem[] = [
-  { name: 'Docs', href: 'https://docs.browseros.com/', icon: BookOpen },
-  { name: 'Features', to: '/features', icon: Compass },
-  { name: 'Diagnostics', to: '/settings/diagnostics', icon: Activity },
-]
+const helpItems: NavItem[] = []
 
 export const SettingsSidebar: FC = () => {
   const { supports } = useCapabilities()
@@ -160,12 +177,14 @@ export const SettingsSidebar: FC = () => {
           Settings
         </div>
         <div>{filteredSections.map(renderSection)}</div>
-        <div className="mt-auto pt-4">
-          <div className={sectionLabelClassName}>Help</div>
-          <nav className="space-y-1">
-            {filteredHelpItems.map(renderNavItem)}
-          </nav>
-        </div>
+        {filteredHelpItems.length > 0 && (
+          <div className="mt-auto pt-4">
+            <div className={sectionLabelClassName}>Help</div>
+            <nav className="space-y-1">
+              {filteredHelpItems.map(renderNavItem)}
+            </nav>
+          </div>
+        )}
       </div>
     </div>
   )

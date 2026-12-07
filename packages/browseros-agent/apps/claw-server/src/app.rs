@@ -88,6 +88,16 @@ pub struct AppState {
     pub billing: Arc<crate::services::billing::Billing>,
     /// The decisions worker pursue reaches the decision model and the writer through.
     pub decisions: Arc<crate::services::decisions::Decisions>,
+    /// Managed local OpenCode runtime (v2 serve API) used by the neo assistant.
+    pub opencode: Arc<crate::services::opencode::OpenCodeService>,
+    /// Persisted assistant policy (free-only mode, defaults, budgets).
+    pub assistant_settings: Arc<crate::services::assistant_settings::AssistantSettingsStore>,
+    /// Multi-agent registry and per-agent runtime handles.
+    pub agents: Arc<crate::services::orchestrator::AgentRegistry>,
+    /// Local-first personal memory (structured + searchable).
+    pub memory: Arc<crate::db::memory::MemoryStore>,
+    /// Authenticated phone gateway; disabled unless enabled in settings.
+    pub remote: Arc<crate::services::remote::RemoteGateway>,
     /// Where a release build reads whether ultrafast is on sale; `None` sells without asking.
     pub plan_offer: Option<crate::services::plan_offer::FlagSource>,
     pub shutdown: ShutdownHandle,
@@ -158,6 +168,7 @@ impl AppState {
         let targets = TargetBindings::load(store.clone()).await?;
         let database = Database::open(config.browserclaw_dir.join(DATABASE_FILENAME)).await?;
         let migration = database.migration_outcome().clone();
+        let memory = Arc::new(crate::db::memory::MemoryStore::new(database.clone()).await?);
         let audit_log = Arc::new(AuditLog::new(database.clone()));
         let audit_settings = Arc::new(
             crate::services::audit_settings::AuditSettingsStore::new(&config.browserclaw_dir).await,
@@ -345,6 +356,25 @@ impl AppState {
         let decisions = Arc::new(crate::services::decisions::Decisions::for_build(
             config.mode.is_hosted(),
         ));
+        let opencode = Arc::new(crate::services::opencode::OpenCodeService::new());
+        let assistant_settings = Arc::new(
+            crate::services::assistant_settings::AssistantSettingsStore::load(
+                &config.browserclaw_dir,
+            ),
+        );
+        let agents = Arc::new(crate::services::orchestrator::AgentRegistry::load(
+            &config.browserclaw_dir,
+        ));
+        let remote_settings =
+            crate::services::assistant_settings::load_from_dir(&config.browserclaw_dir);
+        let remote = Arc::new(
+            crate::services::remote::RemoteGateway::load(
+                &config.browserclaw_dir,
+                remote_settings.remote_enabled,
+                Some(remote_settings.remote_port),
+            )
+            .with_local_port(config.server_port),
+        );
         Ok(Self {
             config,
             audit_log,
@@ -388,6 +418,11 @@ impl AppState {
             extension_updates: Arc::default(),
             billing,
             decisions,
+            opencode,
+            assistant_settings,
+            agents,
+            memory,
+            remote,
             plan_offer: None,
             shutdown,
             migration,
@@ -594,6 +629,8 @@ mod tests {
             mode: Default::default(),
             behavior: Default::default(),
             behavior_ignored: Vec::new(),
+            opencode_enabled: false,
+            opencode_binary: None,
         });
 
         let state = AppState::new_with_home(config, dir.path().join("home")).await?;
@@ -626,6 +663,8 @@ mod tests {
                 mode: Default::default(),
                 behavior: Default::default(),
                 behavior_ignored: Vec::new(),
+                opencode_enabled: false,
+                opencode_binary: None,
             });
             let state = AppState::new_with_home(config, dir.path().join("home")).await?;
             assert!(!state.billing.is_available(), "dev_mode {dev_mode}");

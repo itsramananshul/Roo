@@ -14,6 +14,7 @@ describe('runtime message protocol', () => {
 
     expect(source).toContain("getTabId: 'runtime.getTabId'")
     expect(source).toContain("stopAgent: 'runtime.stopAgent'")
+    expect(source).toContain("getPageContext: 'runtime.getPageContext'")
     expect(source).not.toContain("'get-tab-id'")
     expect(source).not.toContain("'stop-agent'")
   })

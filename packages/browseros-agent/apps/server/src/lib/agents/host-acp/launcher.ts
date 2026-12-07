@@ -4,6 +4,8 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { accessSync, constants, statSync } from 'node:fs'
+import { join } from 'node:path'
 import type { AcpAgentType } from '@browseros/shared/schemas/agent'
 import { resolveBundledBun, withBundledBunAcpAdapterEnv } from './bundled-bun'
 import { withBundledNativeBinaryPath } from './bundled-native-binary'
@@ -11,7 +13,11 @@ import { HOST_ACP_ADAPTER_CONFIG, type HostAcpAdapter } from './config'
 import { splitCommandLine } from './parse-command'
 import { mergePath, resolveLoginShellPath } from './resolve-login-path'
 
-export type AcpLauncherSource = 'bundled-bun' | 'host-npx-fallback' | 'custom'
+export type AcpLauncherSource =
+  | 'bundled-bun'
+  | 'host-bun'
+  | 'host-npx-fallback'
+  | 'custom'
 
 export interface AcpLauncherResolution {
   argv: string[]
@@ -31,6 +37,7 @@ export interface ResolveAcpSpawnCommandInput {
   platform?: NodeJS.Platform
   spawnEnv?: Readonly<Record<string, string>>
   resolveBundledBun?: typeof resolveBundledBun
+  resolveHostBun?: typeof findHostBun
   resolveLoginShellPath?: typeof resolveLoginShellPath
 }
 
@@ -81,6 +88,34 @@ export function resolveAcpSpawnCommand(
       source: 'bundled-bun',
     }
   }
+
+  // A Bun on the host PATH launches the adapter package from its own cache in
+  // well under a second, where npx re-resolves the package every spawn. Same
+  // invocation the bundled path uses, so behavior does not change with it.
+  const hostBun = (input.resolveHostBun ?? findHostBun)(
+    input.env ?? process.env,
+    platform,
+  )
+  if (hostBun) {
+    return {
+      argv: withSpawnEnvironment(
+        [
+          hostBun,
+          'x',
+          '--bun',
+          '--silent',
+          '--package',
+          config.acpPackageSpec,
+          config.acpBin,
+        ],
+        { ...input.spawnEnv },
+        platform,
+        hostBun,
+      ),
+      source: 'host-bun',
+    }
+  }
+
   const hostPath = inheritedPath(input.env ?? process.env, platform)
   const hostEnv = withBundledNativeBinaryPath({
     resourcesDir: input.resourcesDir,
@@ -161,6 +196,36 @@ function inheritedPath(
         'Path')
       : 'PATH'
   return env[key] ? { [key]: env[key] } : {}
+}
+
+/**
+ * Finds a Bun executable on the inherited PATH. It only launches the adapter
+ * package through `bun x`, the same command the bundled path runs; without one
+ * the caller keeps the npx fallback.
+ */
+function findHostBun(
+  env: NodeJS.ProcessEnv,
+  platform: NodeJS.Platform = process.platform,
+): string | null {
+  const path = Object.values(inheritedPath(env, platform))[0]
+  if (!path) return null
+  const names = platform === 'win32' ? ['bun.exe', 'bun'] : ['bun']
+  const delimiter = platform === 'win32' ? ';' : ':'
+
+  for (const entry of path.split(delimiter)) {
+    if (!entry) continue
+    for (const name of names) {
+      const candidate = join(entry, name)
+      try {
+        if (!statSync(candidate).isFile()) continue
+        if (platform !== 'win32') accessSync(candidate, constants.X_OK)
+        return candidate
+      } catch {
+        // Not a usable executable in this directory; keep looking.
+      }
+    }
+  }
+  return null
 }
 
 function pathValue(

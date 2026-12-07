@@ -88,6 +88,8 @@ describe('BrowserMcpModule', () => {
 
     expect(Object.keys(server._registeredTools).sort()).toEqual([
       'diff',
+      'document_pdf',
+      'document_pptx',
       'grep',
       'history',
       'pdf',

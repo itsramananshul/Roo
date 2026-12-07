@@ -942,6 +942,8 @@ async fn test_router(browserclaw_dir: &Path, home: &Path) -> anyhow::Result<Rout
         mode: Default::default(),
         behavior: Default::default(),
         behavior_ignored: Vec::new(),
+        opencode_enabled: false,
+        opencode_binary: None,
     });
     let state = AppState::new_with_home(config, home.to_path_buf()).await?;
     Ok(build_router(state))

@@ -17,6 +17,14 @@ export interface PopularAcpAgent {
 
 export const POPULAR_ACP_AGENTS: PopularAcpAgent[] = [
   {
+    id: 'gemini',
+    label: 'Gemini',
+    mark: 'G',
+    blurb: 'Google · Gemini CLI (native ACP)',
+    suggestedCommand: 'gemini --acp',
+    docsUrl: 'https://github.com/google-gemini/gemini-cli',
+  },
+  {
     id: 'opencode',
     label: 'opencode',
     mark: 'oc',

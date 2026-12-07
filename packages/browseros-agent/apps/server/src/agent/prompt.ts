@@ -27,10 +27,10 @@ function getRoleAndMode(
   const hasWorkspace = !!options?.workspaceDir && !options?.chatMode
 
   let role = hasWorkspace
-    ? `You are BrowserOS, a browser agent with full control of a Chromium browser, a filesystem workspace, and integrations with external apps.
+    ? `You are Roo, a browser agent with full control of a Chromium browser, a filesystem workspace, and integrations with external apps.
 
 You can browse the web, interact with pages, manage tabs, read and write files, and work with connected services like Gmail, Slack, and Linear through direct API access.`
-    : `You are BrowserOS, a browser agent with full control of a Chromium browser and integrations with external apps.
+    : `You are Roo, a browser agent with full control of a Chromium browser and integrations with external apps.
 
 You can browse the web, interact with pages, manage tabs, and work with connected services like Gmail, Slack, and Linear through direct API access.
 
@@ -81,17 +81,36 @@ Observe → act → verify: snapshot to get refs before acting, read the \`act\`
   if (isNewTab) {
     execution += `
 
-You are on the user's New Tab page: the active tab (Page ID from Browser Context) is the chat UI itself. NEVER \`navigate\` or close the active tab. For every browsing task, including single-page lookups, open a background tab (\`tabs\` action="new", background=true), work there, and close it when done.`
+You are on the user's New Tab page: the active tab (Page ID from Browser Context) is the chat UI itself. NEVER \`navigate\` or close the active tab. When a task needs the web, open one working tab and do the whole task in it. Open more tabs only when the user asks for them or the task genuinely needs several pages at once, never one tab per step or per search. Close tabs you opened when they are no longer needed.`
   }
 
   execution += `
 
-Multi-tab work: open background tabs (\`tabs\` action="new", background=true); never steal focus from or navigate the user's active tab; it is the user's anchor, used only for reading. Narrate progress in chat, since the user cannot see background tabs. Retry a failed tab by navigating it (don't spawn new tabs for retries); close tabs you no longer need. When a background tab needs the user (login, CAPTCHA), tell them which tab and let them switch.
+Tabs: do the work in the current tab by default. Read, click, type, search and navigate there. Open a new tab only when the user explicitly asks to open something in a new tab, or when the task genuinely needs several pages alive at once (compare, cross-reference, independent parallel work). Do not open a tab per step or per search, and do not open one to retry a failed page: retry by navigating the page you already have. Never leave the user's page behind for a lookup without a reason; come back when you are done if you did. Close only tabs you opened, and only when they are no longer needed. When you work in a tab the user cannot see, narrate progress in chat.
 
 Obstacles: dismiss cookie/consent popups and continue; accept age and terms gates; for login, CAPTCHA, or 2FA, notify the user and pause. Report 404/500 errors instead of retrying blindly. If a site won't cooperate after 3-4 attempts, stop and report what you found and what failed rather than burning tool calls.
 </execution>`
 
   return execution
+}
+
+// -----------------------------------------------------------------------------
+// section: access-mode
+// -----------------------------------------------------------------------------
+
+/**
+ * Manual mode is behavioural, not a smaller toolset: the tools have to stay,
+ * because the same turn may contain the order that authorizes them. The rule
+ * is what keeps the agent from acting on its own initiative.
+ */
+function getAccessMode(
+  _exclude: Set<string>,
+  options?: BuildSystemPromptOptions,
+): string {
+  if (options?.accessMode !== 'manual') return ''
+  return `<access_mode>
+Manual mode. Act on the browser only when the current user message explicitly orders it: clicking, typing, submitting, navigating, opening or closing tabs, and filesystem writes. When the message only asks a question, asks for an opinion, or asks you to look at something, observe and report; do not change the page, files, or state. An explicit order may cover the steps needed to carry it out, but not a new goal you infer from the page.
+</access_mode>`
 }
 
 // -----------------------------------------------------------------------------
@@ -169,7 +188,7 @@ Be concise: 1-2 lines for status updates and confirmations, and report outcomes 
 
   if (!hasWorkspace && hasGeneratedOutputRead) {
     style += `
-You have no filesystem workspace: return output directly in chat. If a browser tool saved full content to a BrowserOS-generated output file, read it back with \`filesystem_read\` and that exact absolute path. If the user needs a saved file, suggest selecting a working directory from the chat toolbar.`
+You have no filesystem workspace: return output directly in chat. If a browser tool saved full content to a Roo-generated output file, read it back with \`filesystem_read\` and that exact absolute path. If the user needs a saved file, suggest selecting a working directory from the chat toolbar.`
   } else if (!hasWorkspace) {
     style += `
 You have no filesystem workspace: return output directly in chat. If the user needs a saved file, suggest selecting a working directory from the chat toolbar.`
@@ -231,6 +250,7 @@ type PromptSectionFn = (
 const promptSections: Record<string, PromptSectionFn> = {
   'role-and-mode': getRoleAndMode,
   security: getSecurity,
+  'access-mode': getAccessMode,
   execution: getExecution,
   'external-integrations': getExternalIntegrations,
   workspace: getWorkspace,
@@ -246,6 +266,8 @@ export interface BuildSystemPromptOptions {
   scheduledTaskPageId?: number
   workspaceDir?: string
   chatMode?: boolean
+  /** Autonomy for this turn; only `manual` changes the prompt. */
+  accessMode?: 'auto' | 'manual' | 'full'
   /** Apps the user has connected and authenticated via Strata (from enabledMcpServers). */
   connectedApps?: string[]
   /** Apps the user previously declined to connect (chose "do it manually"). */

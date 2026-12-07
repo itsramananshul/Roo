@@ -41,6 +41,7 @@ import {
   type SaveConversationInput,
 } from '../../lib/conversations/conversation-store'
 import { logger } from '../../lib/logger'
+import { MemoryService } from '../../lib/memory/memory-service'
 import type { KlavisService } from '../services/klavis'
 import type {
   BrowserMcpModule,
@@ -53,6 +54,7 @@ import type {
   ChatRequest,
   HydratedBrowserOsChatRequest,
   HydratedChatRequest,
+  WarmChatRequest,
 } from '../types'
 import { resolveBrowserContextPageIds } from '../utils/resolve-browser-context-page-ids'
 import { shouldPersist } from './chat-persistence-mode'
@@ -79,14 +81,18 @@ export interface ChatServiceDeps {
   resourcesDir?: string | null
   activity?: ServerActivity
   acpAgentStore?: Pick<AcpAgentStore, 'get'>
-  acpRuntime?: Pick<AcpAgentRuntime, 'stream' | 'close'>
+  acpRuntime?: Pick<AcpAgentRuntime, 'stream' | 'close' | 'warm'>
   conversationStore?: Pick<ConversationStore, 'get' | 'save'>
   conversationRuns?: ConversationRuns
+  /** Injectable so chat tests do not need a database or a model. */
+  memory?: Pick<MemoryService, 'retrieve' | 'learn'>
 }
 
 export class ChatService {
   private acpAgentStore: Pick<AcpAgentStore, 'get'> | undefined
-  private acpRuntime: Pick<AcpAgentRuntime, 'stream' | 'close'> | undefined
+  private acpRuntime:
+    | Pick<AcpAgentRuntime, 'stream' | 'close' | 'warm'>
+    | undefined
   private readonly acpMessages = new Map<string, UIMessage[]>()
   private readonly acpConversationAgents = new Map<string, string>()
   private readonly acpToolLeases = new Map<
@@ -100,6 +106,7 @@ export class ChatService {
   >()
   private conversationStore: Pick<ConversationStore, 'get' | 'save'> | undefined
   private readonly conversationRuns: ConversationRuns
+  private memoryService: Pick<MemoryService, 'retrieve' | 'learn'> | undefined
 
   constructor(private deps: ChatServiceDeps) {
     this.acpAgentStore = deps.acpAgentStore
@@ -164,12 +171,54 @@ export class ChatService {
     return await this.conversationRuns.getPreparedSnapshot(conversationId)
   }
 
+  runningConversationIds(): string[] {
+    return this.conversationRuns.runningConversationIds()
+  }
+
   subscribe(
     conversationId: string,
     runId?: string,
   ): ReadableStream<UIMessageChunk> | undefined {
     if (!this.conversationRuns.getSnapshot(conversationId)) return undefined
     return this.conversationRuns.subscribe(conversationId, runId)
+  }
+
+  /**
+   * Starts the ACP process for a conversation ahead of its first message.
+   *
+   * It reuses the tool lease the first turn would create, so the warmed process
+   * already holds the capability token the turn will use. The turn itself then
+   * finds a matching session and skips the CLI cold start.
+   */
+  async warmAcp(
+    request: WarmChatRequest & { conversationId: string },
+  ): Promise<void> {
+    const agent = await this.getAcpAgentStore().get(request.target.agentId)
+    if (!agent || agent.type !== request.target.type) return
+
+    const browserContext = await resolveBrowserContextPageIds(
+      this.deps.browser,
+      request.browserContext,
+    )
+    const acpToolLease = this.getOrCreateAcpToolLease(
+      agent.id,
+      request,
+      browserContext,
+    )
+
+    await this.getAcpRuntime().warm({
+      agent: {
+        ...agent,
+        // Mirror the turn's overrides so the warmed policy fingerprint matches.
+        modelId: request.modelId ?? agent.modelId,
+        workingDirectory: request.userWorkingDir ?? agent.workingDirectory,
+      },
+      conversationId: request.conversationId,
+      browserToolLeaseToken: acpToolLease.token,
+      readOnly: request.mode === 'chat',
+      accessMode: request.accessMode,
+      browserContext,
+    })
   }
 
   removePanelTab(tabId: number): void {
@@ -219,6 +268,7 @@ export class ChatService {
       supportsImages: request.supportsImages,
       supportsReasoning: request.supportsReasoning,
       chatMode: request.mode === 'chat',
+      accessMode: request.accessMode,
       isScheduledTask: request.isScheduledTask,
       origin: request.origin,
       declinedApps: request.declinedApps,
@@ -235,28 +285,35 @@ export class ChatService {
     // notices below must read from this snapshot, not from the (possibly
     // rebuilt) session.
     const requestChatMode = agentConfig.chatMode ?? false
+    const requestAccessMode = agentConfig.accessMode ?? 'full'
     const prior = session && {
       mcpServerKey: session.mcpServerKey,
       workingDir: session.workingDir,
       chatMode: session.chatMode,
+      accessMode: session.accessMode,
     }
 
     const mcpChanged = !!prior && prior.mcpServerKey !== mcpServerKey
     const workspaceChanged =
       !!prior && prior.workingDir !== request.userWorkingDir
     const modeChanged = !!prior && prior.chatMode !== requestChatMode
+    const accessModeChanged = !!prior && prior.accessMode !== requestAccessMode
 
     // One rebuild reflects every change, because rebuildSession reads the
     // current agentConfig, mcpServerKey, and request. Switching to chat mode
     // drops the agent's record of tool calls it already made
     // (sanitizeMessagesForToolset removes parts the narrower toolset lacks) and
     // switching back does not restore them.
-    if (session && (mcpChanged || workspaceChanged || modeChanged)) {
+    if (
+      session &&
+      (mcpChanged || workspaceChanged || modeChanged || accessModeChanged)
+    ) {
       logger.info('Rebuilding session for mid-conversation input changes', {
         conversationId: request.conversationId,
         mcpChanged,
         workspaceChanged,
         modeChanged,
+        accessModeChanged,
       })
       session = await this.rebuildSession(
         session,
@@ -353,6 +410,7 @@ export class ChatService {
         mcpServerKey,
         workingDir: request.userWorkingDir,
         chatMode: requestChatMode,
+        accessMode: requestAccessMode,
         outputFileAccess,
       }
       sessionStore.set(request.conversationId, session)
@@ -402,11 +460,18 @@ export class ChatService {
     // so request-scoped MCP servers use the current targeting defaults.
     session.browserContext = resolvedMessageContext
     session.browserToolLease.updateBrowserContext(resolvedMessageContext)
+    // Memory is read before the message is wrapped, so the prompt carries it
+    // alongside the page. A disabled toggle or an incognito turn skips the
+    // read entirely rather than leaving the block empty.
+    const memory = this.shouldUseMemory(request)
+      ? await this.getMemory().retrieve(request.message, request.conversationId)
+      : undefined
     const userContent = formatUserMessage(
       request.message,
       resolvedMessageContext,
       request.selectedText,
       request.selectedTextSource,
+      memory,
     )
 
     const contextPrefix =
@@ -494,7 +559,24 @@ export class ChatService {
               messages: session.agent.messages,
               targetType: 'browseros',
               origin: request.origin,
+              providerId: agentConfig.providerId,
+              modelId: agentConfig.model,
             })
+
+            // Durable history now holds this turn, so it is safe to learn from
+            // it. Deliberately not awaited: extraction is a model call, and the
+            // user's stream is already complete.
+            if (memory) {
+              const assistantMessage = lastAssistantText(session.agent.messages)
+              if (assistantMessage) {
+                void this.getMemory().learn({
+                  conversationId: request.conversationId,
+                  userMessage: request.message,
+                  assistantMessage,
+                  candidates: memory,
+                })
+              }
+            }
           }
 
           if (session.scheduledPageId) {
@@ -573,11 +655,15 @@ export class ChatService {
       request,
       browserContext,
     )
+    const memory = this.shouldUseMemory(request)
+      ? await this.getMemory().retrieve(request.message, request.conversationId)
+      : undefined
     const userContent = formatUserMessage(
       request.message,
       browserContext,
       request.selectedText,
       request.selectedTextSource,
+      memory,
     )
     const promptText = request.userSystemPrompt?.trim()
       ? `${request.userSystemPrompt.trim()}\n\n${userContent}`
@@ -619,11 +705,16 @@ export class ChatService {
     const streamInput: AcpAgentStreamInput = {
       agent: {
         ...agent,
+        // A per-conversation model overrides the agent's saved default. It is
+        // part of the session policy, so changing it restarts only this
+        // conversation's CLI process.
+        modelId: request.modelId ?? agent.modelId,
         workingDirectory: request.userWorkingDir ?? agent.workingDirectory,
       },
       conversationId: request.conversationId,
       browserToolLeaseToken: acpToolLease.token,
       readOnly: request.mode === 'chat',
+      accessMode: request.accessMode,
       messages: promptMessages,
       browserContext,
       abortSignal,
@@ -639,7 +730,20 @@ export class ChatService {
           targetType: agent.type,
           origin: request.origin,
           agentId: agent.id,
+          modelId: streamInput.agent.modelId,
         })
+
+        if (memory) {
+          const assistantMessage = lastAssistantText(history)
+          if (assistantMessage) {
+            void this.getMemory().learn({
+              conversationId: request.conversationId,
+              userMessage: request.message,
+              assistantMessage,
+              candidates: memory,
+            })
+          }
+        }
       },
     }
     // The run already authorizes this conversation before ACP stream setup;
@@ -674,7 +778,7 @@ export class ChatService {
     return this.acpAgentStore
   }
 
-  private getAcpRuntime(): Pick<AcpAgentRuntime, 'stream' | 'close'> {
+  private getAcpRuntime(): Pick<AcpAgentRuntime, 'stream' | 'close' | 'warm'> {
     this.acpRuntime ??= new AcpAgentRuntime({
       serverPort: this.deps.serverPort,
       resourcesDir: this.deps.resourcesDir,
@@ -687,9 +791,30 @@ export class ChatService {
     return this.conversationStore
   }
 
+  private getMemory(): Pick<MemoryService, 'retrieve' | 'learn'> {
+    this.memoryService ??=
+      this.deps.memory ??
+      new MemoryService({ browserosId: this.deps.browserosId })
+    return this.memoryService
+  }
+
+  /**
+   * Memory needs durable history to learn from, so an incognito turn
+   * (`persist: false`) disables it even when the client leaves the toggle on.
+   * The per-conversation switch is the explicit `memoryEnabled` field.
+   */
+  private shouldUseMemory(request: {
+    persist?: boolean
+    historyMode?: 'local' | 'cloud'
+    isScheduledTask?: boolean
+    memoryEnabled?: boolean
+  }): boolean {
+    return request.memoryEnabled !== false && shouldPersist(request)
+  }
+
   private getOrCreateAcpToolLease(
     agentId: string,
-    request: AcpChatRequest,
+    request: { conversationId: string; mode?: 'chat' | 'agent' },
     browserContext: BrowserContext | undefined,
   ): BrowserToolLease {
     const readOnly = request.mode === 'chat'
@@ -814,6 +939,7 @@ export class ChatService {
       mcpServerKey,
       workingDir: request.userWorkingDir,
       chatMode: agentConfig.chatMode ?? false,
+      accessMode: agentConfig.accessMode ?? 'full',
       outputFileAccess,
     }
     newSession.agent.messages = sanitizeMessagesForToolset(
@@ -872,6 +998,20 @@ class ChatRequestError extends Error {
     super(`Chat request failed with status ${response.status}`)
     this.name = 'ChatRequestError'
   }
+}
+
+/** The latest assistant prose, which is what memory extraction reads. */
+function lastAssistantText(messages: UIMessage[]): string {
+  for (let index = messages.length - 1; index >= 0; index--) {
+    const message = messages[index]
+    if (message?.role !== 'assistant') continue
+    return message.parts
+      .filter((part) => part.type === 'text')
+      .map((part) => part.text)
+      .join('\n')
+      .trim()
+  }
+  return ''
 }
 
 function browserContextTabIds(browserContext?: BrowserContext): number[] {

@@ -46,6 +46,8 @@ async fn app(mode: ServerMode) -> anyhow::Result<TestApp> {
         mode,
         behavior: claw_server::config::Behavior::defaults(mode),
         behavior_ignored: Vec::new(),
+        opencode_enabled: false,
+        opencode_binary: None,
     });
     let state = AppState::new_with_home(config, dir.path().join("home")).await?;
     Ok(TestApp {

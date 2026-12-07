@@ -50,6 +50,8 @@ async fn test_app_with(ultrafast: bool) -> anyhow::Result<TestApp> {
         mode: Default::default(),
         behavior: Default::default(),
         behavior_ignored: Vec::new(),
+        opencode_enabled: false,
+        opencode_binary: None,
     });
     let state = AppState::new_with_home(config, dir.path().join("home")).await?;
     state.ultrafast.set(ultrafast);

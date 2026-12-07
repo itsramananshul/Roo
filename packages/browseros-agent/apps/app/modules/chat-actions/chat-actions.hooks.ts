@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { createBrowserOSAction } from '@/lib/chat-actions/types'
 import { track } from '@/lib/metrics/track'
 import { useChatSessionContext } from '@/modules/chat/chat-session-context'
-import type { ChatMode } from '@/modules/chat/chat-types'
+import type { ChatAccessMode } from '@/modules/chat/chat-types'
 
 export interface ChatActionsConfig {
   /** Analytics event names scoped to the origin */
@@ -20,7 +20,8 @@ export interface ChatActionsConfig {
 
 export function useChatActions(config: ChatActionsConfig) {
   const session = useChatSessionContext()
-  const { mode, setMode, sendMessage, stop, messages } = session
+  const { mode, accessMode, setAccessMode, sendMessage, stop, messages } =
+    session
 
   const [input, setInput] = useState('')
   const [attachedTabs, setAttachedTabs] = useState<chrome.tabs.Tab[]>([])
@@ -41,9 +42,9 @@ export function useChatActions(config: ChatActionsConfig) {
     })()
   }, [config.autoAttachActiveTab])
 
-  const handleModeChange = (newMode: ChatMode) => {
-    track(config.events.modeChanged, { from: mode, to: newMode })
-    setMode(newMode)
+  const handleAccessModeChange = (newMode: ChatAccessMode) => {
+    track(config.events.modeChanged, { from: accessMode, to: newMode })
+    setAccessMode(newMode)
   }
 
   const handleStop = () => {
@@ -116,7 +117,8 @@ export function useChatActions(config: ChatActionsConfig) {
     attachedTabs,
     setAttachedTabs,
     mounted,
-    handleModeChange,
+    accessMode,
+    handleAccessModeChange,
     handleStop,
     toggleTabSelection,
     removeTab,

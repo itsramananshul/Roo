@@ -49,6 +49,9 @@ describe('chat request preparation', () => {
       conversationId,
       message: 'Inspect the current tab',
       mode: 'agent',
+      accessMode: 'full',
+      memoryEnabled: true,
+      modelId: 'gpt-5.5',
       browserContext: commonRequestInput().browserContext,
       userSystemPrompt: 'Be concise',
       userWorkingDir: '/tmp/work',
@@ -65,6 +68,57 @@ describe('chat request preparation', () => {
       ],
     })
     expect('provider' in request.body).toBe(false)
+  })
+
+  it('carries the chosen access mode for both target kinds', () => {
+    const llm = buildSidepanelPreparedSendMessagesRequest({
+      agentServerUrl: 'http://127.0.0.1:5151',
+      target: llmTarget,
+      fallbackProvider,
+      ...commonRequestInput(),
+      accessMode: 'manual',
+    })
+    expect(llm.body).toMatchObject({ accessMode: 'manual' })
+
+    const acp = buildSidepanelPreparedSendMessagesRequest({
+      agentServerUrl: 'http://127.0.0.1:5151',
+      target: acpTarget,
+      fallbackProvider,
+      ...commonRequestInput(),
+      accessMode: 'auto',
+    })
+    expect(acp.body).toMatchObject({ accessMode: 'auto' })
+  })
+
+  it('carries the per-conversation memory switch for both target kinds', () => {
+    const llm = buildSidepanelPreparedSendMessagesRequest({
+      agentServerUrl: 'http://127.0.0.1:5151',
+      target: llmTarget,
+      fallbackProvider,
+      ...commonRequestInput(),
+      memoryEnabled: false,
+    })
+    expect(llm.body).toMatchObject({ memoryEnabled: false })
+
+    const acp = buildSidepanelPreparedSendMessagesRequest({
+      agentServerUrl: 'http://127.0.0.1:5151',
+      target: acpTarget,
+      fallbackProvider,
+      ...commonRequestInput(),
+      memoryEnabled: false,
+    })
+    expect(acp.body).toMatchObject({ memoryEnabled: false })
+  })
+
+  it('lets a conversation override the agent default model', () => {
+    const request = buildSidepanelPreparedSendMessagesRequest({
+      agentServerUrl: 'http://127.0.0.1:5151',
+      target: acpTarget,
+      fallbackProvider,
+      acpModelIdOverride: 'gpt-6',
+      ...commonRequestInput(),
+    })
+    expect(request.body).toMatchObject({ modelId: 'gpt-6' })
   })
 
   it('names no provider when nothing is connected', () => {
@@ -110,6 +164,8 @@ function commonRequestInput() {
   return {
     conversationId,
     mode: 'agent' as const,
+    accessMode: 'full' as const,
+    memoryEnabled: true,
     browserContext: {
       activeTab: { id: 10, url: 'https://example.com', title: 'Example' },
       enabledMcpServers: ['slack'],

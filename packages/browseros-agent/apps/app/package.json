@@ -1,6 +1,6 @@
 {
   "name": "@browseros/app",
-  "description": "manifest.json description",
+  "description": "Roo — AI browser assistant",
   "private": true,
   "version": "0.0.161",
   "type": "module",

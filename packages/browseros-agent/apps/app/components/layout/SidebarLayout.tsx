@@ -74,7 +74,7 @@ const SidebarLayoutContent: FC = () => {
             >
               <Menu className="size-4" />
             </Button>
-            <span className="font-semibold">BrowserOS</span>
+            <span className="font-semibold">Roo</span>
           </header>
           {isChatPage ? (
             <main className="relative min-h-0 flex-1 overflow-hidden">

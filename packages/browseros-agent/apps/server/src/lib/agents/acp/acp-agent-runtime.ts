@@ -11,6 +11,7 @@ import {
   type AcpxProviderSettings,
   createAcpxProvider,
 } from '@browseros/acpx-ai-provider'
+import type { ChatAccessMode } from '@browseros/shared/schemas/agent'
 import type { BrowserContext } from '@browseros/shared/schemas/browser-context'
 import { type AcpSessionRecord, createFileSessionStore } from 'acpx/runtime'
 import {
@@ -43,6 +44,8 @@ export interface AcpAgentStreamInput {
   conversationId: string
   browserToolLeaseToken: string
   readOnly: boolean
+  /** Autonomy for this turn. Defaults to `full`. */
+  accessMode?: ChatAccessMode
   messages: UIMessage[]
   browserContext?: BrowserContext
   abortSignal?: AbortSignal
@@ -51,6 +54,15 @@ export interface AcpAgentStreamInput {
     isAborted: boolean
   }) => Promise<void> | void
 }
+
+/**
+ * Everything needed to start the agent process before a turn exists. It is the
+ * stream input without messages, since a warm-up never prompts the agent.
+ */
+export type AcpAgentWarmInput = Omit<
+  AcpAgentStreamInput,
+  'messages' | 'onFinish'
+>
 
 interface ActiveAcpSession {
   provider: AcpxProvider
@@ -91,6 +103,8 @@ export class AcpAgentRuntime {
   ) => AcpxProvider
   private readonly sessions = new Map<string, ActiveAcpSession>()
   private readonly activeTurns = new Set<string>()
+  /** Session keys currently being prepared by `warm`, so a turn can await them. */
+  private readonly warming = new Map<string, Promise<void>>()
   private workspaceReady?: Promise<string>
 
   // Materialize the single shared ACP workspace (CLAUDE.md / AGENTS.md) once and
@@ -123,27 +137,19 @@ export class AcpAgentRuntime {
     let streamStarted = false
 
     try {
-      await this.ensureWorkspace()
-      const policy = await buildAcpAgentPolicy({
-        agent: input.agent,
-        conversationId: input.conversationId,
-        serverPort: this.serverPort,
-        browserToolLeaseToken: input.browserToolLeaseToken,
-        readOnly: input.readOnly,
-        browserContext: input.browserContext,
-        resourcesDir: this.resourcesDir,
-        browserosDir: this.browserosDir,
-      })
+      // A pre-warm may be starting this exact session. Wait for it instead of
+      // preparing a second process for the same conversation.
+      const pendingWarm = this.warming.get(sessionKey)
+      if (pendingWarm) await pendingWarm.catch(() => {})
+
       let session: ActiveAcpSession
       let recovered = false
       const prepare = async () => {
         input.abortSignal?.throwIfAborted()
-        const acquired = await this.acquireSession(policy)
-        session = acquired.session
-        createdSession ||= acquired.created
+        const begun = await this.beginSession(input)
+        session = begun.session
+        createdSession ||= begun.created
         input.abortSignal?.throwIfAborted()
-        await applyFullAccess(session.provider, policy)
-        await applyReasoningEffort(session.provider, input.agent)
       }
       const canRecover = (error: unknown) =>
         !recovered && !input.abortSignal?.aborted && isResumeFailure(error)
@@ -154,7 +160,7 @@ export class AcpAgentRuntime {
           agentId: input.agent.id,
           conversationId: input.conversationId,
         })
-        await this.resetSession(policy.sessionKey)
+        await this.resetSession(sessionKey)
         await prepare()
         session.hasHistory = false
       }
@@ -241,6 +247,71 @@ export class AcpAgentRuntime {
     } finally {
       if (!streamStarted) this.activeTurns.delete(sessionKey)
     }
+  }
+
+  /**
+   * Starts the agent process for a conversation before its first turn.
+   *
+   * A new conversation otherwise pays the CLI cold start (spawn, ACP handshake,
+   * MCP tool discovery) inside the first message. Preparing the same policy the
+   * first turn will ask for lets that work overlap with the user typing; the
+   * turn then finds a matching fingerprint and reuses the process. Best-effort:
+   * the caller ignores a failure and the turn prepares again from scratch.
+   */
+  async warm(input: AcpAgentWarmInput): Promise<void> {
+    const sessionKey = deriveAcpSessionKey(input.agent.id, input.conversationId)
+    if (this.activeTurns.has(sessionKey) || this.warming.has(sessionKey)) return
+
+    let createdSession = false
+    const pending = (async () => {
+      try {
+        const begun = await this.beginSession(input)
+        createdSession = begun.created
+        this.scheduleIdleClose(sessionKey, begun.session)
+      } catch (error) {
+        if (createdSession) {
+          await this.close(input.agent.id, input.conversationId).catch(() => {})
+        }
+        throw error
+      }
+    })()
+    this.warming.set(sessionKey, pending)
+    try {
+      await pending
+    } finally {
+      this.warming.delete(sessionKey)
+    }
+  }
+
+  /**
+   * Builds the session policy, acquires (or creates) the process and applies the
+   * per-turn provider settings. Shared by a warmed session and a real turn so
+   * both produce the same policy fingerprint.
+   */
+  private async beginSession(input: AcpAgentWarmInput): Promise<{
+    session: ActiveAcpSession
+    created: boolean
+  }> {
+    await this.ensureWorkspace()
+    const policy = await buildAcpAgentPolicy({
+      agent: input.agent,
+      conversationId: input.conversationId,
+      serverPort: this.serverPort,
+      browserToolLeaseToken: input.browserToolLeaseToken,
+      readOnly: input.readOnly,
+      accessMode: input.accessMode,
+      browserContext: input.browserContext,
+      resourcesDir: this.resourcesDir,
+      browserosDir: this.browserosDir,
+    })
+    const acquired = await this.acquireSession(policy)
+    // Full access is the product default; the narrower modes deliberately
+    // leave the CLI in its own guarded mode instead of granting it.
+    if (policy.fullAccess) {
+      await applyFullAccess(acquired.session.provider, policy)
+    }
+    await applyReasoningEffort(acquired.session.provider, input.agent)
+    return acquired
   }
 
   async close(

@@ -1,4 +1,4 @@
-import { Info, Keyboard } from 'lucide-react'
+import { Keyboard } from 'lucide-react'
 import type { FC } from 'react'
 import { Button } from '@/components/ui/button'
 import {
@@ -36,25 +36,6 @@ export const SidebarUserFooter: FC<SidebarUserFooterProps> = ({
   //   </Button>
   // )
 
-  const aboutLink = (
-    <a
-      href="https://docs.browseros.com/"
-      target="_blank"
-      rel="noopener noreferrer"
-      className="flex h-9 items-center gap-2 overflow-hidden whitespace-nowrap rounded-md px-3 font-medium text-sm transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
-    >
-      <Info className="size-4 shrink-0" />
-      <span
-        className={cn(
-          'truncate transition-opacity duration-200',
-          expanded ? 'opacity-100' : 'opacity-0',
-        )}
-      >
-        About BrowserOS
-      </span>
-    </a>
-  )
-
   const shortcutsButton = (
     <Button
       variant="ghost"
@@ -82,15 +63,6 @@ export const SidebarUserFooter: FC<SidebarUserFooterProps> = ({
           <Tooltip>
             <TooltipTrigger asChild>{shortcutsButton}</TooltipTrigger>
             <TooltipContent side="right">Shortcuts</TooltipContent>
-          </Tooltip>
-        )}
-
-        {expanded ? (
-          aboutLink
-        ) : (
-          <Tooltip>
-            <TooltipTrigger asChild>{aboutLink}</TooltipTrigger>
-            <TooltipContent side="right">About BrowserOS</TooltipContent>
           </Tooltip>
         )}
       </div>

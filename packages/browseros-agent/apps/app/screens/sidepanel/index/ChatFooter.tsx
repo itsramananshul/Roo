@@ -1,4 +1,4 @@
-import { ChevronDown, Folder, Layers, PlugZap } from 'lucide-react'
+import { Brain, ChevronDown, Folder, Layers, PlugZap } from 'lucide-react'
 import type { FC, FormEvent } from 'react'
 import { useEffect, useRef, useState } from 'react'
 import { AppSelector } from '@/components/elements/AppSelector'
@@ -10,17 +10,20 @@ import {
   selectedTextStorage,
 } from '@/lib/selected-text/selectedTextStorage'
 import { cn } from '@/lib/utils'
-import type { ChatMode } from '@/modules/chat/chat-types'
+import type { ChatAccessMode, ChatMode } from '@/modules/chat/chat-types'
 import { useGetUserMCPIntegrations } from '@/modules/mcp/user-integrations.hooks'
 import { useWorkspace } from '@/modules/workspace/workspace.hooks'
+import { ChatAccessModeToggle } from './ChatAccessModeToggle'
 import { ChatAttachedTabs } from './ChatAttachedTabs'
 import { ChatInput, type ChatInputHandle } from './ChatInput'
-import { ChatModeToggle } from './ChatModeToggle'
 import { ChatSelectedText } from './ChatSelectedText'
 
 export interface ChatFooterProps {
   mode: ChatMode
-  onModeChange: (mode: ChatMode) => void
+  accessMode: ChatAccessMode
+  onAccessModeChange: (mode: ChatAccessMode) => void
+  memoryEnabled: boolean
+  onToggleMemory: () => void
   input: string
   onInputChange: (value: string) => void
   onSubmit: (e: FormEvent) => void
@@ -34,7 +37,10 @@ export interface ChatFooterProps {
 
 export const ChatFooter: FC<ChatFooterProps> = ({
   mode,
-  onModeChange,
+  accessMode,
+  onAccessModeChange,
+  memoryEnabled,
+  onToggleMemory,
   input,
   onInputChange,
   onSubmit,
@@ -125,7 +131,30 @@ export const ChatFooter: FC<ChatFooterProps> = ({
 
       <div className="p-3">
         <div className="flex items-center gap-2">
-          <ChatModeToggle mode={mode} onModeChange={onModeChange} />
+          <ChatAccessModeToggle
+            accessMode={accessMode}
+            onAccessModeChange={onAccessModeChange}
+          />
+
+          <button
+            type="button"
+            onClick={onToggleMemory}
+            aria-pressed={memoryEnabled}
+            title={
+              memoryEnabled
+                ? 'Personal memory is on for this conversation'
+                : 'Personal memory is off for this conversation'
+            }
+            className={cn(
+              'flex cursor-pointer items-center gap-1 whitespace-nowrap rounded-full border px-2 py-0.5 font-medium text-[11px] transition-all',
+              memoryEnabled
+                ? 'border-[var(--accent-orange)]/30 bg-[var(--accent-orange)]/10 text-[var(--accent-orange)]'
+                : 'border-border/50 bg-muted text-muted-foreground hover:text-foreground',
+            )}
+          >
+            <Brain className="h-3 w-3" />
+            <span>Memory</span>
+          </button>
 
           <div className="h-4 w-px bg-border/50" />
 

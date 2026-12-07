@@ -57,7 +57,12 @@ export const NewTabChat: FC = () => {
     setInput,
     attachedTabs,
     mounted,
-    handleModeChange,
+    accessMode,
+    memoryEnabled,
+    setMemoryEnabled,
+    handleAccessModeChange,
+    acpModelId,
+    handleAcpModelChange,
     handleStop,
     toggleTabSelection,
     removeTab,
@@ -152,6 +157,16 @@ export const NewTabChat: FC = () => {
         hasMessages={messages.length > 0}
         hideHistory
         className="shrink-0 px-4 sm:px-8"
+        acpModel={
+          selectedProvider?.kind === 'acp' && selectedProvider.agentId
+            ? {
+                agentId: selectedProvider.agentId,
+                modelId: acpModelId,
+                defaultLabel: selectedProvider.modelLabel,
+                onModelChange: handleAcpModelChange,
+              }
+            : undefined
+        }
       />
 
       {/* Keep transcript and composer widths in sync; only the header spans the page. */}
@@ -238,7 +253,10 @@ export const NewTabChat: FC = () => {
       <div className="mx-auto w-full max-w-5xl flex-shrink-0 px-4 pb-2 sm:w-[calc(100%-4rem)]">
         <ChatFooter
           mode={mode}
-          onModeChange={handleModeChange}
+          accessMode={accessMode}
+          onAccessModeChange={handleAccessModeChange}
+          memoryEnabled={memoryEnabled}
+          onToggleMemory={() => setMemoryEnabled((value) => !value)}
           input={input}
           onInputChange={setInput}
           onSubmit={handleSubmit}

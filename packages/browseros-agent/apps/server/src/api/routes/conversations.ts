@@ -17,7 +17,7 @@ import { ConversationIdParamSchema } from '../utils/validation'
 
 type ConversationRouteStore = Pick<
   ConversationStore,
-  'list' | 'get' | 'delete' | 'insertIfAbsent'
+  'list' | 'get' | 'delete' | 'insertIfAbsent' | 'pin'
 >
 
 const ImportConversationSchema = z.object({
@@ -29,6 +29,16 @@ const ImportConversationSchema = z.object({
   origin: z.string().optional(),
   agentId: z.string().optional(),
 })
+
+const PinConversationSchema = z
+  .object({
+    providerId: z.string().trim().min(1).optional(),
+    modelId: z.string().trim().min(1).optional(),
+  })
+  .strict()
+  .refine((value) => value.providerId || value.modelId, {
+    message: 'providerId or modelId is required',
+  })
 
 export function createConversationRoutes(
   options: { store?: ConversationRouteStore } = {},
@@ -75,6 +85,35 @@ export function createConversationRoutes(
         const deleted = await store.delete(c.req.valid('param').conversationId)
         if (!deleted) return c.json({ error: 'Unknown conversation' }, 404)
         return c.json({ success: true })
+      },
+    )
+    .put(
+      '/:conversationId/pin',
+      zValidator('param', ConversationIdParamSchema),
+      zValidator('json', PinConversationSchema),
+      async (c) => {
+        const conversation = await store.pin(
+          c.req.valid('param').conversationId,
+          c.req.valid('json'),
+        )
+        if (!conversation) {
+          return c.json({ error: 'Unknown conversation' }, 404)
+        }
+        return c.json({ conversation })
+      },
+    )
+    .delete(
+      '/:conversationId/pin',
+      zValidator('param', ConversationIdParamSchema),
+      async (c) => {
+        const conversation = await store.pin(
+          c.req.valid('param').conversationId,
+          null,
+        )
+        if (!conversation) {
+          return c.json({ error: 'Unknown conversation' }, 404)
+        }
+        return c.json({ conversation })
       },
     )
 }

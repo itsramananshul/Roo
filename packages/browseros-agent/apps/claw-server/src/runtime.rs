@@ -13,6 +13,62 @@ const AUDIT_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
 /// How often the ultrafast switch re-reads the plan. Buying or ending a plan shows up within this.
 const ULTRAFAST_GATE_EVERY: Duration = Duration::from_secs(10);
 
+/// In free-only mode, pick a verified zero-cost model and persist it as the
+/// default so OpenCode's auxiliary agents (title, summary, compaction) use it
+/// too. The runtime is restarted once so the generated config takes effect.
+async fn pin_free_default_model(state: &AppState) {
+    let settings = state.assistant_settings.get().await;
+    if !settings.free_only || settings.default_model.is_some() {
+        return;
+    }
+    let client = match state.opencode.assistant_client(&state.config).await {
+        Ok(client) => client,
+        Err(err) => {
+            warn!(error = %err, "could not build client to pin a free model");
+            return;
+        }
+    };
+    let mut chosen = None;
+    for _ in 0..20 {
+        match client.list_models().await {
+            Ok(models) => {
+                chosen = models
+                    .iter()
+                    .filter(|m| m.free || m.local)
+                    .find(|m| m.tools)
+                    .or_else(|| models.iter().find(|m| m.free || m.local))
+                    .map(|m| crate::services::opencode_assistant::OpenCodeModelRef {
+                        id: m.id.clone(),
+                        provider_id: m.provider_id.clone(),
+                        variant: None,
+                    });
+                if chosen.is_some() {
+                    break;
+                }
+            }
+            Err(err) => warn!(error = %err, "free model discovery attempt failed"),
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    let Some(model) = chosen else {
+        warn!("free-only mode is on but no free local model was found");
+        return;
+    };
+    let mut next = settings;
+    next.default_model = Some(model.clone());
+    if let Err(err) = state.assistant_settings.update(next).await {
+        warn!(error = %err, "failed to persist the free default model");
+        return;
+    }
+    info!(model = %model.id, provider = %model.provider_id, "pinned free default model");
+    if let Err(err) = state.opencode.stop().await {
+        warn!(error = %err, "failed to stop opencode for free-model pin");
+    }
+    if let Err(err) = state.opencode.ensure_running(&state.config).await {
+        warn!(error = %err, "failed to restart opencode with the free default model");
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct ShutdownHandle {
     token: CancellationToken,
@@ -281,6 +337,40 @@ impl AppRuntime {
             });
         }
 
+        // The phone gateway is off unless the user enabled it; pairing is still
+        // required before it answers any assistant request.
+        tasks.push(BackgroundTask {
+            name: "remote gateway",
+            handle: tokio::spawn({
+                let gateway = state.remote.clone();
+                async move { gateway.serve().await }
+            }),
+        });
+
+        if state.config.opencode_enabled {            tasks.push(BackgroundTask {
+                name: "opencode runtime startup",
+                handle: tokio::spawn({
+                    let state = state.clone();
+                    async move {
+                        match state.opencode.ensure_running(&state.config).await {
+                            Ok(status) => {
+                                info!(
+                                    pid = ?status.pid,
+                                    port = ?status.port,
+                                    version = ?status.version,
+                                    "managed opencode runtime ready"
+                                );
+                                pin_free_default_model(&state).await;
+                            }
+                            Err(error) => {
+                                warn!(error = %error, "managed opencode runtime failed to start");
+                            }
+                        }
+                    }
+                }),
+            });
+        }
+
         Self { state, tasks }
     }
 
@@ -342,6 +432,9 @@ impl AppRuntime {
         self.state.session_tabs.drain_writes().await;
         self.state.recordings.close().await;
         self.state.browser.stop();
+        if let Err(error) = self.state.opencode.stop().await {
+            warn!(error = %error, "failed to stop managed opencode runtime during shutdown");
+        }
         self.join_tasks().await;
         self.state.session_efficiency.drain().await;
         self.state.analytics.shutdown().await;
@@ -468,6 +561,8 @@ mod tests {
             mode: Default::default(),
             behavior: Default::default(),
             behavior_ignored: Vec::new(),
+            opencode_enabled: false,
+            opencode_binary: None,
         });
         let state = AppState::new_with_home(config, root.path().join("home")).await?;
         let audit_log = state.audit_log.clone();
@@ -526,6 +621,8 @@ mod tests {
             mode: Default::default(),
             behavior: Default::default(),
             behavior_ignored: Vec::new(),
+            opencode_enabled: false,
+            opencode_binary: None,
         });
         let state = AppState::new_with_home(config, root.path().join("home")).await?;
         let preview_started = Arc::new(Notify::new());
@@ -578,6 +675,8 @@ mod tests {
             mode: Default::default(),
             behavior: Default::default(),
             behavior_ignored: Vec::new(),
+            opencode_enabled: false,
+            opencode_binary: None,
         });
         let state = AppState::new_with_home(config, root.path().join("home")).await?;
         state
@@ -635,6 +734,8 @@ mod tests {
             mode: Default::default(),
             behavior: Default::default(),
             behavior_ignored: Vec::new(),
+            opencode_enabled: false,
+            opencode_binary: None,
         });
         let listener = TcpListener::bind("127.0.0.1:0").await?;
         let host = format!("http://{}", listener.local_addr()?);
@@ -796,6 +897,8 @@ mod tests {
             mode: Default::default(),
             behavior: Default::default(),
             behavior_ignored: Vec::new(),
+            opencode_enabled: false,
+            opencode_binary: None,
         });
         let mut state = AppState::new_with_home(config.clone(), root.path().join("home")).await?;
         let analytics = Arc::new(

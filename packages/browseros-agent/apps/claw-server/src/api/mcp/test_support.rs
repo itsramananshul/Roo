@@ -71,6 +71,8 @@ pub async fn tool_call_with_behavior(
         mode,
         behavior,
         behavior_ignored: Vec::new(),
+        opencode_enabled: false,
+        opencode_binary: None,
     });
     let state = AppState::new_with_home(config, home).await?;
     let session = Session::new(

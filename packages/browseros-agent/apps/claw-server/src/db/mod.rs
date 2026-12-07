@@ -1,6 +1,7 @@
 pub mod audit_log;
 pub mod entities;
 pub mod feedback_invite;
+pub mod memory;
 mod migration;
 pub(crate) mod profile_marks;
 pub mod pursue_runs;

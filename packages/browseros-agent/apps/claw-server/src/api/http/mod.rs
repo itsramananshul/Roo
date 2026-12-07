@@ -20,8 +20,11 @@ use tracing::{Instrument, info, info_span};
 use ulid::Ulid;
 
 pub(crate) mod audit;
+mod agents;
+mod assistant;
 mod claude_desktop;
 mod cockpit;
+mod opencode;
 mod connections;
 mod feedback;
 mod help_events;
@@ -29,6 +32,7 @@ mod live;
 mod plan;
 mod previews;
 mod recordings;
+mod remote;
 mod replay;
 mod screencasts;
 mod screenshots;
@@ -47,6 +51,97 @@ pub fn router(state: AppState) -> Router<AppState> {
         .route("/system/ready", get(system::ready))
         .route("/system/diagnostics", get(system::diagnostics))
         .route("/system/shutdown", post(system::shutdown))
+        .route("/api/v1/opencode/status", get(opencode::status))
+        .route("/api/v1/opencode/start", post(opencode::start))
+        .route("/api/v1/opencode/stop", post(opencode::stop))
+        .route("/api/v1/opencode/models", get(opencode::models))
+        .route("/api/v1/opencode/providers", get(opencode::providers))
+        .route(
+            "/api/v1/assistant/sessions",
+            get(assistant::list_sessions).post(assistant::create_session),
+        )
+        .route(
+            "/api/v1/assistant/sessions/{session_id}",
+            get(assistant::get_session)
+                .patch(assistant::rename_session)
+                .delete(assistant::delete_session),
+        )
+        .route(
+            "/api/v1/assistant/sessions/{session_id}/messages",
+            get(assistant::messages).post(assistant::send_message),
+        )
+        .route(
+            "/api/v1/assistant/sessions/{session_id}/interrupt",
+            post(assistant::interrupt),
+        )
+        .route(
+            "/api/v1/assistant/sessions/{session_id}/model",
+            post(assistant::select_model),
+        )
+        .route(
+            "/api/v1/assistant/sessions/{session_id}/agent",
+            post(assistant::select_agent),
+        )
+        .route(
+            "/api/v1/assistant/sessions/{session_id}/events",
+            get(assistant::events),
+        )
+        .route(
+            "/api/v1/assistant/sessions/{session_id}/permissions/{request_id}/reply",
+            post(assistant::reply_permission),
+        )
+        .route("/api/v1/assistant/permissions", get(assistant::permissions))
+        .route(
+            "/api/v1/assistant/settings",
+            get(assistant::get_settings).put(assistant::update_settings),
+        )
+        .route("/api/v1/assistant/models", get(assistant::models))
+        .route("/api/v1/remote/status", get(remote::status))
+        .route(
+            "/api/v1/remote/pairing",
+            post(remote::new_pairing_code),
+        )
+        .route(
+            "/api/v1/remote/devices/{device_id}",
+            axum::routing::delete(remote::revoke_device),
+        )
+        .route(
+            "/api/v1/assistant/memory",
+            get(assistant::memory_list).post(assistant::memory_add),
+        )
+        .route(
+            "/api/v1/assistant/memory/export",
+            get(assistant::memory_export),
+        )
+        .route(
+            "/api/v1/assistant/memory/import",
+            post(assistant::memory_import),
+        )
+        .route(
+            "/api/v1/assistant/memory/{memory_id}",
+            put(assistant::memory_update).delete(assistant::memory_delete),
+        )
+        .route(
+            "/api/v1/assistant/agents",
+            get(agents::list).post(agents::spawn),
+        )
+        .route(
+            "/api/v1/assistant/agents/{agent_id}",
+            get(agents::get),
+        )
+        .route(
+            "/api/v1/assistant/agents/{agent_id}/cancel",
+            post(agents::cancel),
+        )
+        .route(
+            "/api/v1/assistant/tasks",
+            get(agents::list_tasks).post(agents::start_task),
+        )
+        .route("/api/v1/assistant/tasks/{task_id}", get(agents::get_task))
+        .route(
+            "/api/v1/assistant/tasks/{task_id}/agents",
+            get(agents::task_agents),
+        )
         .route("/api/v1/system", get(system::info))
         .route(
             "/api/v1/extension/update-ready",

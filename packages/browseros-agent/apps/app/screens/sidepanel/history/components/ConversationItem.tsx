@@ -1,6 +1,6 @@
 import dayjs from 'dayjs'
 import relativeTime from 'dayjs/plugin/relativeTime'
-import { MessageSquare, Trash2 } from 'lucide-react'
+import { Loader2, MessageSquare, Trash2 } from 'lucide-react'
 import { type FC, useState } from 'react'
 import { Link } from 'react-router'
 import {
@@ -54,13 +54,21 @@ export const ConversationItem: FC<ConversationItemProps> = ({
         <div
           className={`mt-0.5 shrink-0 ${isActive ? 'text-primary' : 'text-muted-foreground'}`}
         >
-          <MessageSquare className="h-4 w-4" />
+          {conversation.isRunning ? (
+            <Loader2 className="h-4 w-4 animate-spin" aria-label="Running" />
+          ) : (
+            <MessageSquare className="h-4 w-4" />
+          )}
         </div>
         <div className="min-w-0 flex-1 overflow-hidden">
           <p className="truncate font-medium text-foreground text-sm">
             {label}
           </p>
-          <p className="text-muted-foreground text-xs">{relativeTimeAgo}</p>
+          <p className="truncate text-muted-foreground text-xs">
+            {conversation.pinnedLabel
+              ? `${conversation.pinnedLabel} · ${relativeTimeAgo}`
+              : relativeTimeAgo}
+          </p>
         </div>
         {onDelete && (
           <button

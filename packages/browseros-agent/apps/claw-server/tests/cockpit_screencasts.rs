@@ -49,6 +49,8 @@ async fn server() -> anyhow::Result<TestServer> {
         mode: ServerMode::Desktop,
         behavior: claw_server::config::Behavior::defaults(ServerMode::Desktop),
         behavior_ignored: Vec::new(),
+        opencode_enabled: false,
+        opencode_binary: None,
     });
     let mut state = AppState::new_with_home(config, dir.path().join("home")).await?;
     let browser = ScriptedCdp::new();

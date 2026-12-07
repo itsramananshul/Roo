@@ -12,7 +12,7 @@ import {
 } from '@/lib/constants/analyticsEvents'
 import { track } from '@/lib/metrics/track'
 import { useChatSessionContext } from '@/modules/chat/chat-session-context'
-import type { ChatMode } from '@/modules/chat/chat-types'
+import type { ChatAccessMode } from '@/modules/chat/chat-types'
 import { useJtbdPopup } from '@/modules/jtbd-popup/jtbd-popup.hooks'
 import { buildChatErrorProps } from './Chat.helpers'
 import { ChatEmptyState } from './ChatEmptyState'
@@ -27,7 +27,10 @@ import { IncognitoNotice } from './IncognitoNotice'
 export const Chat = () => {
   const {
     mode,
-    setMode,
+    accessMode,
+    setAccessMode,
+    memoryEnabled,
+    setMemoryEnabled,
     messages,
     sendMessage,
     status,
@@ -93,9 +96,9 @@ export const Chat = () => {
     previousChatStatus.current = status
   }, [status])
 
-  const handleModeChange = (newMode: ChatMode) => {
-    track(SIDEPANEL_MODE_CHANGED_EVENT, { from: mode, to: newMode })
-    setMode(newMode)
+  const handleAccessModeChange = (newMode: ChatAccessMode) => {
+    track(SIDEPANEL_MODE_CHANGED_EVENT, { from: accessMode, to: newMode })
+    setAccessMode(newMode)
   }
 
   const handleStop = () => {
@@ -212,7 +215,10 @@ export const Chat = () => {
 
       <ChatFooter
         mode={mode}
-        onModeChange={handleModeChange}
+        accessMode={accessMode}
+        onAccessModeChange={handleAccessModeChange}
+        memoryEnabled={memoryEnabled}
+        onToggleMemory={() => setMemoryEnabled((value) => !value)}
         input={input}
         onInputChange={setInput}
         onSubmit={handleSubmit}

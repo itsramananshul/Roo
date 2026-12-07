@@ -9,9 +9,15 @@ import { logger } from '../../lib/logger'
 
 export type CorsOptions = Parameters<typeof cors>[0]
 
-const STATIC_ALLOWED_ORIGINS = new Set<string>([
-  'chrome-extension://bflpfmnmnokmjhmgnolecpppdbdophmk',
-])
+/**
+ * The native extension's pinned origin. The remote gateway forwards phone
+ * requests under this origin so the existing app-origin checks keep applying
+ * unchanged; it is the same id `wxt.config.ts` pins in the extension.
+ */
+export const NATIVE_EXTENSION_ORIGIN =
+  'chrome-extension://bflpfmnmnokmjhmgnolecpppdbdophmk'
+
+const STATIC_ALLOWED_ORIGINS = new Set<string>([NATIVE_EXTENSION_ORIGIN])
 const EXTENSION_PROTOCOLS = new Set(['chrome-extension:', 'moz-extension:'])
 
 let cachedAllowedOrigins: Set<string> | null = null

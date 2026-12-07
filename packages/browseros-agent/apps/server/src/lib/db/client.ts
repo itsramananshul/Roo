@@ -164,6 +164,22 @@ function bootstrapCurrentSchema(sqlite: BunDatabase): void {
     if (!providerColumns.some((column) => column.name === 'headers')) {
       sqlite.exec('ALTER TABLE providers ADD COLUMN headers text')
     }
+    // Bootstrapped databases can predate the conversation pinning columns the
+    // same way, so add whichever are missing.
+    const conversationColumns = sqlite
+      .query<{ name: string }, []>('PRAGMA table_info(conversations)')
+      .all()
+    const hasConversationColumn = (name: string) =>
+      conversationColumns.some((column) => column.name === name)
+    if (!hasConversationColumn('provider_id')) {
+      sqlite.exec('ALTER TABLE conversations ADD COLUMN provider_id text')
+    }
+    if (!hasConversationColumn('model_id')) {
+      sqlite.exec('ALTER TABLE conversations ADD COLUMN model_id text')
+    }
+    if (!hasConversationColumn('pinned_at')) {
+      sqlite.exec('ALTER TABLE conversations ADD COLUMN pinned_at integer')
+    }
     const insertMigration = sqlite.prepare(`
       INSERT INTO __drizzle_migrations ("hash", "created_at")
       SELECT ?, ?
@@ -261,6 +277,11 @@ const currentMigrationHistory = [
     tag: '0014_drop_profile_id',
     hash: 'bc71831be007936b7d04aa24c4496a06517e204a78d35af93935f3fc97eb49f9',
     createdAt: 1790235209541,
+  },
+  {
+    tag: '0015_round_mystique',
+    hash: '3bd47898b13d6554422a5605618d19be56f693d6ba318dddad1912daaf8f54b2',
+    createdAt: 1796689148341,
   },
 ]
 
@@ -372,6 +393,9 @@ const currentSchemaStatements = [
       origin text,
       target_type text NOT NULL,
       agent_id text,
+      provider_id text,
+      model_id text,
+      pinned_at integer,
       last_messaged_at integer NOT NULL,
       created_at integer NOT NULL,
       updated_at integer NOT NULL

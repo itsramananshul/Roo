@@ -21,6 +21,9 @@ import {
 import { logger } from '../lib/logger'
 import { metrics } from '../lib/metrics'
 import { buildFilesystemToolSet } from '../tools/filesystem/build-toolset'
+import { createFindTool } from '../tools/filesystem/find'
+import { createGrepTool } from '../tools/filesystem/grep'
+import { createLsTool } from '../tools/filesystem/ls'
 import { createReadTool } from '../tools/filesystem/read'
 import { createCompactionPrepareStep, type StepWithUsage } from './compaction'
 import {
@@ -118,6 +121,18 @@ export function buildAgentFilesystemToolSet(
       filesystem_read: createReadTool(undefined, {
         allowedOutputPaths: options.outputFileAccess?.paths,
       }),
+    }
+  }
+  // Auto mode keeps the agent autonomous in the browser but leaves the
+  // user's disk alone: reading and search stay, writing, editing, and shell
+  // (which can run anything) are withheld.
+  if (resolvedConfig.accessMode === 'auto') {
+    const cwd = resolvedConfig.workingDir
+    return {
+      filesystem_read: createReadTool(cwd),
+      filesystem_grep: createGrepTool(cwd),
+      filesystem_find: createFindTool(cwd),
+      filesystem_ls: createLsTool(cwd),
     }
   }
   return buildFilesystemToolSet(resolvedConfig.workingDir)
@@ -299,6 +314,7 @@ export class AiSdkAgent {
         scheduledTaskPageId: config.browserContext?.activeTab?.pageId,
         workspaceDir: workspaceDirForPrompt,
         chatMode: config.resolvedConfig.chatMode,
+        accessMode: config.resolvedConfig.accessMode,
         connectedApps: config.browserContext?.enabledMcpServers,
         declinedApps: config.resolvedConfig.declinedApps,
         origin: config.resolvedConfig.origin,

@@ -16,6 +16,8 @@ const ChatLayoutContent: FC = () => {
     isLoading,
     isSettled,
     hasAnyTarget,
+    acpModelId,
+    handleAcpModelChange,
   } = useChatSessionContext()
 
   // Only the loading case spins. Having nothing connected is a settled answer,
@@ -36,6 +38,16 @@ const ChatLayoutContent: FC = () => {
         providers={providers}
         onNewConversation={resetConversation}
         hasMessages={messages.length > 0}
+        acpModel={
+          selectedProvider?.kind === 'acp' && selectedProvider.agentId
+            ? {
+                agentId: selectedProvider.agentId,
+                modelId: acpModelId,
+                defaultLabel: selectedProvider.modelLabel,
+                onModelChange: handleAcpModelChange,
+              }
+            : undefined
+        }
       />
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
         <Outlet />

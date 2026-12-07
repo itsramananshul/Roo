@@ -44,14 +44,14 @@ const defaults: Record<ChatMode, StarterPrompt[]> = {
   ],
   agent: [
     {
-      display: 'Read about our vision and upvote',
+      display: 'Summarize my open tabs',
       prompt:
-        'Go to https://dub.sh/browseros-launch in current tab. Find and click the upvote button',
+        'List the tabs open in this window and summarize each one in a line',
     },
     {
-      display: 'Support BrowserOS on Github',
+      display: 'Research this topic for me',
       prompt:
-        'Go to http://git.new/browseros in current tab and star the repository',
+        'Search the web for the latest news about the topic of the current page and summarize what you find',
     },
     {
       display: 'Open amazon.com and order Sensodyne toothpaste',

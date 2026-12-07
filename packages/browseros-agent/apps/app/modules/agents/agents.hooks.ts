@@ -28,6 +28,7 @@ interface UpdateAcpAgentInput {
 }
 
 const AGENTS_QUERY_KEY = 'acp-agents'
+const AGENT_MODELS_QUERY_KEY = 'acp-agent-models'
 
 function agentsClient(baseUrl: string) {
   return hc<AgentRoutes>(`${baseUrl}/agents`)
@@ -84,6 +85,29 @@ export function useAcpAgents(enabled = true) {
   }
 }
 
+/**
+ * The models a saved coding agent advertises, read only when a picker needs
+ * them. The server caches the probe per agent revision, so opening the picker
+ * again is cheap even though each miss spawns the CLI once.
+ */
+export function useAcpAgentModels(agentId: string | undefined, enabled = true) {
+  const { baseUrl, isLoading } = useAgentServerUrl()
+  return useQuery({
+    queryKey: [AGENT_MODELS_QUERY_KEY, baseUrl, agentId],
+    queryFn: async () => {
+      const response = await agentsClient(baseUrl as string)[
+        ':agentId'
+      ].models.$get({ param: { agentId: agentId as string } })
+      if (!response.ok) throw await agentRequestError(response)
+      return response.json()
+    },
+    enabled: Boolean(baseUrl) && !isLoading && Boolean(agentId) && enabled,
+    // The server already caches for ten minutes; this keeps a re-open from
+    // refetching at all while the list is stable.
+    staleTime: 5 * 60 * 1000,
+  })
+}
+
 export function useCreateAcpAgent() {
   const { baseUrl, isLoading } = useAgentServerUrl()
   const queryClient = useQueryClient()
@@ -91,7 +115,7 @@ export function useCreateAcpAgent() {
   return useMutation({
     mutationFn: async (input: CreateAcpAgentInput) => {
       if (!baseUrl || isLoading) {
-        throw new Error('BrowserOS agent server URL is not ready')
+        throw new Error('Roo agent server URL is not ready')
       }
       const response = await agentsClient(baseUrl).index.$post({ json: input })
       if (!response.ok) throw await agentRequestError(response)
@@ -110,7 +134,7 @@ export function useUpdateAcpAgent() {
   return useMutation({
     mutationFn: async ({ agentId, patch }: UpdateAcpAgentInput) => {
       if (!baseUrl || isLoading) {
-        throw new Error('BrowserOS agent server URL is not ready')
+        throw new Error('Roo agent server URL is not ready')
       }
       const response = await agentsClient(baseUrl)[':agentId'].$put({
         param: { agentId },
@@ -132,7 +156,7 @@ export function useDeleteAcpAgent() {
   return useMutation({
     mutationFn: async (agentId: string) => {
       if (!baseUrl || isLoading) {
-        throw new Error('BrowserOS agent server URL is not ready')
+        throw new Error('Roo agent server URL is not ready')
       }
       const response = await agentsClient(baseUrl)[':agentId'].$delete({
         param: { agentId },

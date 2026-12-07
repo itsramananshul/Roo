@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { homedir } from 'node:os'
 import {
   AcpAgentTypeSchema,
   CustomAcpAgentConfigSchema,
@@ -11,11 +12,17 @@ import {
 import { zValidator } from '@hono/zod-validator'
 import { Hono } from 'hono'
 import { z } from 'zod'
+import type { AcpAgentDefinition } from '../../lib/agents/agent-types'
 import {
   type AcpAgentStore,
   DbAcpAgentStore,
 } from '../../lib/agents/storage/acp-agent-store'
 import { logger } from '../../lib/logger'
+import type {
+  ServerAcpxProbeInput,
+  ServerAcpxProbeResult,
+} from '../services/acpx-probe/probeAgent'
+import { probeAcpAgent } from '../services/acpx-probe/probeAgent'
 import type { Env } from '../types'
 
 const AgentIdParamsSchema = z.object({ agentId: z.string().uuid() })
@@ -62,67 +69,162 @@ type AgentRouteStore = Pick<
   'list' | 'get' | 'create' | 'update' | 'delete'
 >
 
+export type AcpProbeFn = (
+  input: ServerAcpxProbeInput,
+) => Promise<ServerAcpxProbeResult>
+
+/**
+ * Model lists are what a CLI advertises, so reading one means spawning the
+ * adapter and speaking ACP. A panel opening would otherwise pay that cost on
+ * every render, so successful probes are cached per agent revision and failed
+ * ones only briefly (a broken CLI recovers, and a cached failure would hide it).
+ */
+const MODELS_CACHE_TTL_MS = 10 * 60 * 1000
+const MODELS_CACHE_FAILURE_TTL_MS = 30 * 1000
+
+interface ModelsCacheEntry {
+  result: ServerAcpxProbeResult
+  expiresAt: number
+  fetchedAt: number
+}
+
+/** The probe input a saved agent's own settings imply. */
+function probeInputFor(agent: AcpAgentDefinition): ServerAcpxProbeInput {
+  const custom = agent.type === 'custom' ? agent.customConfig : undefined
+  return {
+    type: agent.type,
+    command: custom?.command,
+    env: custom?.env,
+    cwd: agent.workingDirectory ?? homedir(),
+  }
+}
+
 export function createAgentRoutes(
   options: {
     store?: AgentRouteStore
     onDelete?: (agentId: string) => Promise<unknown>
     onUpdate?: (agentId: string) => Promise<unknown>
+    /** Injected in tests; defaults to the real ACP probe. */
+    probe?: AcpProbeFn
   } = {},
 ) {
   const store = options.store ?? new DbAcpAgentStore()
+  const probe: AcpProbeFn = options.probe ?? probeAcpAgent
+  const modelsCache = new Map<string, ModelsCacheEntry>()
 
-  return new Hono<Env>()
-    .get('/', async (c) => c.json({ agents: await store.list() }))
-    .post('/', zValidator('json', CreateAcpAgentSchema), async (c) =>
-      c.json({ agent: await store.create(c.req.valid('json')) }, 201),
-    )
-    .get('/:agentId', zValidator('param', AgentIdParamsSchema), async (c) => {
-      const agent = await store.get(c.req.valid('param').agentId)
-      if (!agent) return c.json({ error: 'Unknown agent' }, 404)
-      return c.json({ agent })
-    })
-    .put(
-      '/:agentId',
-      zValidator('param', AgentIdParamsSchema),
-      zValidator('json', UpdateAcpAgentSchema),
-      async (c) => {
-        const { agentId } = c.req.valid('param')
-        const patch = c.req.valid('json')
-        const existing = await store.get(agentId)
-        if (!existing) return c.json({ error: 'Unknown agent' }, 404)
-        if (patch.customConfig && existing.type !== 'custom') {
-          return c.json(
-            { error: 'customConfig is only allowed for custom agents' },
-            400,
-          )
-        }
-        const agent = await store.update(agentId, patch)
+  const dropModelCache = (agentId: string) => {
+    const prefix = `${agentId}:`
+    for (const key of modelsCache.keys()) {
+      if (key.startsWith(prefix)) modelsCache.delete(key)
+    }
+  }
+
+  return (
+    new Hono<Env>()
+      .get('/', async (c) => c.json({ agents: await store.list() }))
+      .post('/', zValidator('json', CreateAcpAgentSchema), async (c) =>
+        c.json({ agent: await store.create(c.req.valid('json')) }, 201),
+      )
+      .get('/:agentId', zValidator('param', AgentIdParamsSchema), async (c) => {
+        const agent = await store.get(c.req.valid('param').agentId)
         if (!agent) return c.json({ error: 'Unknown agent' }, 404)
-        // Drop any running sessions so the next turn re-spawns with the new
-        // command/config (a no-op when nothing is running).
-        await options.onUpdate?.(agentId).catch((error) => {
-          logger.warn('Failed to refresh updated ACP agent sessions', {
-            agentId,
-            error: error instanceof Error ? error.message : String(error),
-          })
-        })
         return c.json({ agent })
-      },
-    )
-    .delete(
-      '/:agentId',
-      zValidator('param', AgentIdParamsSchema),
-      async (c) => {
-        const { agentId } = c.req.valid('param')
-        const deleted = await store.delete(agentId)
-        if (!deleted) return c.json({ error: 'Unknown agent' }, 404)
-        await options.onDelete?.(agentId).catch((error) => {
-          logger.warn('Failed to close deleted ACP agent sessions', {
-            agentId,
-            error: error instanceof Error ? error.message : String(error),
+      })
+      // The models a target can run, read lazily when a picker needs them and
+      // cached against the agent's updatedAt so a settings edit fetches afresh.
+      .get(
+        '/:agentId/models',
+        zValidator('param', AgentIdParamsSchema),
+        async (c) => {
+          const { agentId } = c.req.valid('param')
+          const agent = await store.get(agentId)
+          if (!agent) return c.json({ error: 'Unknown agent' }, 404)
+
+          const cacheKey = `${agent.id}:${agent.updatedAt}`
+          const now = Date.now()
+          const cached = modelsCache.get(cacheKey)
+          if (cached && cached.expiresAt > now) {
+            return c.json({
+              ...cached.result,
+              cached: true,
+              fetchedAt: cached.fetchedAt,
+            })
+          }
+
+          try {
+            const result = await probe(probeInputFor(agent))
+            modelsCache.set(cacheKey, {
+              result,
+              fetchedAt: now,
+              expiresAt:
+                now +
+                (result.error
+                  ? MODELS_CACHE_FAILURE_TTL_MS
+                  : MODELS_CACHE_TTL_MS),
+            })
+            return c.json({ ...result, cached: false, fetchedAt: now })
+          } catch (err) {
+            logger.warn('ACP model probe crashed', {
+              agentId,
+              error: err instanceof Error ? err.message : String(err),
+            })
+            return c.json(
+              {
+                error: {
+                  code: 'wrapper_error',
+                  message: err instanceof Error ? err.message : String(err),
+                },
+              },
+              500,
+            )
+          }
+        },
+      )
+      .put(
+        '/:agentId',
+        zValidator('param', AgentIdParamsSchema),
+        zValidator('json', UpdateAcpAgentSchema),
+        async (c) => {
+          const { agentId } = c.req.valid('param')
+          const patch = c.req.valid('json')
+          const existing = await store.get(agentId)
+          if (!existing) return c.json({ error: 'Unknown agent' }, 404)
+          if (patch.customConfig && existing.type !== 'custom') {
+            return c.json(
+              { error: 'customConfig is only allowed for custom agents' },
+              400,
+            )
+          }
+          const agent = await store.update(agentId, patch)
+          if (!agent) return c.json({ error: 'Unknown agent' }, 404)
+          dropModelCache(agentId)
+          // Drop any running sessions so the next turn re-spawns with the new
+          // command/config (a no-op when nothing is running).
+          await options.onUpdate?.(agentId).catch((error) => {
+            logger.warn('Failed to refresh updated ACP agent sessions', {
+              agentId,
+              error: error instanceof Error ? error.message : String(error),
+            })
           })
-        })
-        return c.json({ success: true })
-      },
-    )
+          return c.json({ agent })
+        },
+      )
+      .delete(
+        '/:agentId',
+        zValidator('param', AgentIdParamsSchema),
+        async (c) => {
+          const { agentId } = c.req.valid('param')
+          const deleted = await store.delete(agentId)
+          if (!deleted) return c.json({ error: 'Unknown agent' }, 404)
+          dropModelCache(agentId)
+          await options.onDelete?.(agentId).catch((error) => {
+            logger.warn('Failed to close deleted ACP agent sessions', {
+              agentId,
+              error: error instanceof Error ? error.message : String(error),
+            })
+          })
+          return c.json({ success: true })
+        },
+      )
+  )
 }

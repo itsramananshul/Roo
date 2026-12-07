@@ -24,10 +24,12 @@ import { createHealthRoute } from './health'
 import { createKlavisRoutes } from './klavis'
 import { createMcpRoutes } from './mcp'
 import { createMcpManagerRoutes } from './mcp-manager'
+import { createMemoryRoutes } from './memory'
 import { createOAuthRoutes } from './oauth'
 import { createProviderRoutes } from './provider'
 import { createProvidersRoutes } from './providers'
 import { createRefinePromptRoutes } from './refine-prompt'
+import { createRemoteRoutes } from './remote'
 import { createScheduledJobRunRoutes } from './scheduled-job-runs'
 import { createScheduledJobRoutes } from './scheduled-jobs'
 import { createShutdownRoute } from './shutdown'
@@ -74,6 +76,17 @@ export function createApiRoutes(deps: CreateApiRoutesDeps) {
   return (
     new Hono<Env>()
       .use('/*', cors(defaultCorsConfig))
+      // Remote phone access is mounted before the blanket trusted-origin
+      // middleware on purpose: a phone's Origin is its LAN address, which that
+      // middleware rejects. The remote module gates every call on its own
+      // bearer token and an allowlist instead.
+      .route(
+        '/remote',
+        createRemoteRoutes({ serverPort: port, browserSession }),
+      )
+      // Hono mounts the module at '/remote', so the trailing-slash form a
+      // browser may add is not routed; send it to the canonical page.
+      .get('/remote/', (c) => c.redirect('/remote', 302))
       .use('/*', requireTrustedOrigin())
       .route('/system/health', createHealthRoute({ browser }))
       .route('/system/diagnostics', createDiagnosticsRoute(version))
@@ -121,6 +134,9 @@ export function createApiRoutes(deps: CreateApiRoutesDeps) {
       .use('/acpx/probe/*', requireTrustedAppOrigin())
       .use('/agents/*', requireTrustedAppOrigin())
       .use('/conversations/*', requireTrustedAppOrigin())
+      // Memory is a record of the user's own conversations and preferences.
+      // Only the extension may read, edit or clear it.
+      .use('/memory/*', requireTrustedAppOrigin())
       // These carry provider credentials in the clear, so they need the
       // localhost + extension-origin check. The blanket requireTrustedOrigin
       // above only rejects a request that carries a disallowed Origin header;
@@ -135,6 +151,7 @@ export function createApiRoutes(deps: CreateApiRoutesDeps) {
       .route('/acpx/probe', createAcpxProbeRoutes({ resourcesDir }))
       .route('/agents', resolvedAgentRoutes)
       .route('/conversations', createConversationRoutes())
+      .route('/memory', createMemoryRoutes())
       .route('/providers', createProvidersRoutes())
       .route('/test-provider', createProviderRoutes({ browserosId }))
       .route('/refine-prompt', createRefinePromptRoutes({ browserosId }))

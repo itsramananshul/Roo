@@ -1,4 +1,5 @@
 import { useChat } from '@ai-sdk/react'
+import type { PageSnapshot } from '@browseros/shared/schemas/browser-context'
 import { useQueryClient } from '@tanstack/react-query'
 import { DefaultChatTransport, type FileUIPart, type UIMessage } from 'ai'
 import { compact } from 'es-toolkit/array'
@@ -24,6 +25,7 @@ import {
 import { formatConversationHistory } from '@/lib/conversations/formatConversationHistory'
 import { declinedAppsStorage } from '@/lib/declined-apps/storage'
 import { resolveChatProvider } from '@/lib/llm-providers/provider-runtime'
+import { readPageContexts } from '@/lib/messaging/runtime/read-page-context'
 import type { ChatRequestBrowserContext } from '@/lib/messaging/server/buildChatRequestBody'
 import { track } from '@/lib/metrics/track'
 import { searchActionsStorage } from '@/lib/search-actions/searchActionsStorage'
@@ -35,6 +37,7 @@ import { resolveAgentServerUrl } from '@/modules/browseros/agent-server-url.help
 import { useAgentServerUrl } from '@/modules/browseros/agent-server-url.hooks'
 import {
   fetchServerConversation,
+  pinServerConversation,
   SERVER_CONVERSATIONS_QUERY_KEY,
 } from '@/modules/conversations/conversations.hooks'
 import { useChatRefs } from './chat-refs.hooks'
@@ -45,6 +48,7 @@ import {
   shouldPersistHistory,
 } from './chat-session-persistence'
 import {
+  buildSidepanelWarmRequest,
   prepareSidepanelSendMessagesRequest,
   toProviderOption,
 } from './chat-session-request'
@@ -52,7 +56,7 @@ import {
   resolveRestoredChatTarget,
   restoreServerConversation,
 } from './chat-session-restore'
-import type { ChatMode } from './chat-types'
+import type { ChatAccessMode, ChatMode } from './chat-types'
 import { addContentFilterNotice } from './content-filter-notice'
 import {
   conversationReconnectUrl,
@@ -136,6 +140,7 @@ const buildRequestBrowserContext = ({
   action,
   enabledMcpServers,
   customMcpServers,
+  pageContexts,
 }: {
   activeTab?: chrome.tabs.Tab
   action?: ChatAction
@@ -144,8 +149,12 @@ const buildRequestBrowserContext = ({
     name: string
     url?: string
   }[]
+  pageContexts?: Map<number, PageSnapshot>
 }): ChatRequestBrowserContext | undefined => {
   const browserContext: ChatRequestBrowserContext = {}
+
+  const pageOf = (tabId?: number) =>
+    tabId !== undefined ? pageContexts?.get(tabId) : undefined
 
   if (activeTab) {
     browserContext.windowId = activeTab.windowId
@@ -153,6 +162,7 @@ const buildRequestBrowserContext = ({
       id: activeTab.id,
       url: activeTab.url,
       title: activeTab.title,
+      page: pageOf(activeTab.id),
     }
   }
 
@@ -161,6 +171,7 @@ const buildRequestBrowserContext = ({
       id: tab.id,
       url: tab.url,
       title: tab.title,
+      page: pageOf(tab.id),
     }))
   }
 
@@ -176,6 +187,13 @@ const buildRequestBrowserContext = ({
   return Object.keys(browserContext).length ? browserContext : undefined
 }
 
+/** The tabs one turn carries page content for: active plus @-mentioned. */
+const readRequestPageContexts = (
+  activeTab: chrome.tabs.Tab | undefined,
+  action: ChatAction | undefined,
+) =>
+  readPageContexts([...(activeTab ? [activeTab] : []), ...(action?.tabs ?? [])])
+
 export const useChatSession = (options?: ChatSessionOptions) => {
   const {
     selectedLlmProviderRef,
@@ -186,6 +204,8 @@ export const useChatSession = (options?: ChatSessionOptions) => {
     chatTargets,
     selectedChatTarget,
     selectChatTarget,
+    showConversationTarget,
+    clearConversationTarget,
     selectedLlmProvider,
     isLoadingProviders,
     hasAnyTarget,
@@ -268,6 +288,17 @@ export const useChatSession = (options?: ChatSessionOptions) => {
   const providers: Provider[] = chatTargets.map(toProviderOption)
 
   const [mode, setMode] = useState<ChatMode>('agent')
+  // Full access is the product default; the narrower modes are opt-in per
+  // conversation and can change between turns.
+  const [accessMode, setAccessMode] = useState<ChatAccessMode>('full')
+  // Personal memory is on by default and can be switched off for this
+  // conversation. Incognito turns ignore it: the server never learns from a
+  // turn it does not persist.
+  const [memoryEnabled, setMemoryEnabled] = useState(true)
+  // The model this conversation runs on. Undefined follows the agent's saved
+  // default; the override is per conversation so choosing one does not rewrite
+  // the agent's own settings.
+  const [acpModelId, setAcpModelId] = useState<string | undefined>(undefined)
   const [textToAction, setTextToAction] = useState<Map<string, ChatAction>>(
     new Map(),
   )
@@ -337,6 +368,9 @@ export const useChatSession = (options?: ChatSessionOptions) => {
   }
 
   const modeRef = useRef<ChatMode>(mode)
+  const accessModeRef = useRef<ChatAccessMode>(accessMode)
+  const memoryEnabledRef = useRef(memoryEnabled)
+  const acpModelIdRef = useRef<string | undefined>(acpModelId)
   const textToActionRef = useRef<Map<string, ChatAction>>(textToAction)
   const workingDirRef = useRef<string | undefined>(undefined)
   const selectionMapRef = useRef<
@@ -382,6 +416,88 @@ export const useChatSession = (options?: ChatSessionOptions) => {
     modeRef.current = mode
     textToActionRef.current = textToAction
   }, [mode, textToAction])
+
+  useEffect(() => {
+    accessModeRef.current = accessMode
+  }, [accessMode])
+
+  useEffect(() => {
+    memoryEnabledRef.current = memoryEnabled
+  }, [memoryEnabled])
+
+  useEffect(() => {
+    acpModelIdRef.current = acpModelId
+  }, [acpModelId])
+
+  // Start the ACP process for a fresh conversation while the user is still
+  // composing. Without this, the first message pays the CLI cold start; the
+  // turn then finds the warmed session and reuses it. Restored conversations
+  // are left alone because their agent is pinned by their own history.
+  const warmedConversationRef = useRef<string | null>(null)
+  // biome-ignore lint/correctness/useExhaustiveDependencies: refs and the tab resolver are read at fire time; the key already covers every input that changes the warmed session
+  useEffect(() => {
+    if (!agentServerUrl || isRestoringConversation || conversationIdParam)
+      return
+    if (selectedChatTarget?.kind !== 'acp') return
+    if (messagesRef.current.length > 0) return
+    const target = selectedChatTarget
+    const key = [
+      conversationId,
+      target.agentId,
+      acpModelId ?? '',
+      accessMode,
+      mode,
+    ].join(':')
+    if (warmedConversationRef.current === key) return
+
+    // Let a picker pass or a conversation reset settle before spawning.
+    const timer = setTimeout(() => {
+      warmedConversationRef.current = key
+      void (async () => {
+        const tabId =
+          optionsRef.current?.origin === 'newtab'
+            ? undefined
+            : await owningTab()
+        const activeTab =
+          tabId !== undefined
+            ? await chrome.tabs.get(tabId).catch(() => undefined)
+            : (
+                await chrome.tabs.query({ active: true, currentWindow: true })
+              )[0]
+        const request = buildSidepanelWarmRequest({
+          agentServerUrl,
+          conversationId,
+          target,
+          mode,
+          accessMode,
+          browserContext: buildRequestBrowserContext({
+            activeTab,
+            enabledMcpServers: enabledMcpServersRef.current,
+            customMcpServers: enabledCustomServersRef.current,
+          }),
+          acpModelIdOverride: acpModelId,
+        })
+        if (!request) return
+        await fetch(request.api, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(request.body),
+        })
+      })().catch(() => {
+        // Best-effort: a failed warm only means the next send cold starts.
+      })
+    }, 400)
+    return () => clearTimeout(timer)
+  }, [
+    agentServerUrl,
+    isRestoringConversation,
+    conversationIdParam,
+    conversationId,
+    selectedChatTarget,
+    acpModelId,
+    accessMode,
+    mode,
+  ])
 
   const selectedProvider = selectedChatTarget
     ? toProviderOption(selectedChatTarget)
@@ -434,11 +550,15 @@ export const useChatSession = (options?: ChatSessionOptions) => {
         const customMcpServers = enabledCustomServersRef.current
         const lastUserMessage = getLastUserMessageText(messages)
         const action = textToActionRef.current.get(lastUserMessage)
+        // Page awareness is fetched here, at send time, so the turn carries the
+        // page as it is now: the active tab always, plus every @-mentioned tab.
+        const pageContexts = await readRequestPageContexts(activeTab, action)
         const requestBrowserContext = buildRequestBrowserContext({
           activeTab,
           action,
           enabledMcpServers,
           customMcpServers,
+          pageContexts,
         })
 
         const declinedApps = await declinedAppsStorage.getValue()
@@ -460,6 +580,8 @@ export const useChatSession = (options?: ChatSessionOptions) => {
         const commonRequest = {
           conversationId: conversationIdRef.current,
           mode: currentMode,
+          accessMode: accessModeRef.current,
+          memoryEnabled: memoryEnabledRef.current,
           browserContext: requestBrowserContext,
           userSystemPrompt,
           userWorkingDir: workingDirRef.current,
@@ -479,6 +601,7 @@ export const useChatSession = (options?: ChatSessionOptions) => {
           target,
           fallbackProvider,
           message,
+          acpModelIdOverride: acpModelIdRef.current,
           ...commonRequest,
           selectedText: activeTabSelection?.text,
           selectedTextSource: activeTabSelection
@@ -688,8 +811,11 @@ export const useChatSession = (options?: ChatSessionOptions) => {
       },
       isCancelled: () => cancelled,
       onRestore: async (conversation) => {
-        // Select before enabling the composer. ACP sessions are keyed by both
-        // conversation and agent, so a different agent would lose their context.
+        // Point the surface at the conversation's own agent before enabling the
+        // composer. ACP sessions are keyed by both conversation and agent, so a
+        // different agent would lose their context. This is deliberately not
+        // selectChatTarget: reopening an old chat must not overwrite the agent
+        // saved for new chats.
         const target = resolveRestoredChatTarget(
           conversation,
           chatTargets,
@@ -701,9 +827,22 @@ export const useChatSession = (options?: ChatSessionOptions) => {
           (target.id !== selectedChatTargetRef.current?.id ||
             target.kind !== selectedChatTargetRef.current?.kind)
         ) {
-          await selectChatTarget(target)
+          showConversationTarget(target)
         }
         if (cancelled) return
+        // ACP conversations resume on the model they were last pinned to, so a
+        // reopened chat does not silently switch models. Only apply it when the
+        // agent that will actually run is the one the conversation belongs to.
+        const effectiveTarget =
+          options?.origin === 'newtab'
+            ? (target ?? selectedChatTargetRef.current)
+            : selectedChatTargetRef.current
+        setAcpModelId(
+          effectiveTarget?.kind === 'acp' &&
+            effectiveTarget.agentId === conversation.agentId
+            ? conversation.modelId
+            : undefined,
+        )
         const id = conversation.id as ReturnType<typeof crypto.randomUUID>
         conversationIdRef.current = id
         messagesRef.current = conversation.messages
@@ -813,6 +952,7 @@ export const useChatSession = (options?: ChatSessionOptions) => {
     const agentTarget = target?.kind === 'acp' ? target : undefined
     track(MESSAGE_SENT_EVENT, {
       mode,
+      access_mode: accessModeRef.current,
       provider_id:
         agentTarget?.agentId ??
         llmTargetProvider?.id ??
@@ -1011,6 +1151,7 @@ export const useChatSession = (options?: ChatSessionOptions) => {
     setTextToAction(new Map())
     setLiked({})
     setDisliked({})
+    setAcpModelId(undefined)
     setRestoredConversationId(null)
     setRestoreError(null)
     // Clearing the restore param also cancels any in-flight logged-out restore
@@ -1053,7 +1194,34 @@ export const useChatSession = (options?: ChatSessionOptions) => {
       messagesRef.current.length > 0
     ) {
       resetConversationState()
+    } else if (
+      previousTarget &&
+      previousTarget.kind === 'acp' &&
+      (previousTarget.kind !== target.kind || previousTarget.id !== target.id)
+    ) {
+      // A model chosen for the previous agent means nothing to the next one.
+      setAcpModelId(undefined)
     }
+  }
+
+  /**
+   * Runs this conversation on the chosen model and remembers the choice on its
+   * server row. Undefined returns it to the agent's saved default.
+   */
+  const handleAcpModelChange = (modelId: string | undefined) => {
+    setAcpModelId(modelId)
+    const target = selectedChatTargetRef.current
+    if (target?.kind !== 'acp') return
+    // Best-effort: before the first turn the conversation has no server row and
+    // pinning answers 404, which the helper reports as "not pinned".
+    void pinServerConversation(
+      conversationIdRef.current,
+      modelId ? { modelId } : null,
+    ).catch((error) => {
+      sentry.captureException(error, {
+        extra: { conversationId: conversationIdRef.current },
+      })
+    })
   }
 
   const getActionForMessage = (message: UIMessage) => {
@@ -1068,11 +1236,20 @@ export const useChatSession = (options?: ChatSessionOptions) => {
   const resetConversation = () => {
     track(CONVERSATION_RESET_EVENT, { message_count: messages.length })
     resetConversationState()
+    // A new chat starts from the saved default, not from the agent the last
+    // conversation happened to be pinned to.
+    clearConversationTarget()
   }
 
   return {
     mode,
     setMode,
+    accessMode,
+    setAccessMode,
+    memoryEnabled,
+    setMemoryEnabled,
+    acpModelId,
+    handleAcpModelChange,
     messages,
     sendMessage,
     status,

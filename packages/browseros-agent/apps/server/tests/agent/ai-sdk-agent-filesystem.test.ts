@@ -41,4 +41,30 @@ describe('buildAgentFilesystemToolSet', () => {
     )
     expect(Object.keys(tools)).toEqual(['filesystem_read'])
   })
+
+  it('withholds writes and shell in auto mode while keeping reads and search', () => {
+    const tools = buildAgentFilesystemToolSet(
+      agentConfig({
+        accessMode: 'auto',
+        workingDir: '/tmp/browseros-workspace',
+      }),
+    )
+    expect(Object.keys(tools).sort()).toEqual([
+      'filesystem_find',
+      'filesystem_grep',
+      'filesystem_ls',
+      'filesystem_read',
+    ])
+  })
+
+  it('keeps the full toolset in manual mode, which is behavioural', () => {
+    const tools = buildAgentFilesystemToolSet(
+      agentConfig({
+        accessMode: 'manual',
+        workingDir: '/tmp/browseros-workspace',
+      }),
+    )
+    expect(Object.keys(tools)).toContain('filesystem_write')
+    expect(Object.keys(tools)).toContain('filesystem_bash')
+  })
 })

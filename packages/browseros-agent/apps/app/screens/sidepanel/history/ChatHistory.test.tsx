@@ -7,11 +7,26 @@ let localRows: Array<{
   id: string
   lastMessagedAt: number
   lastUserMessage: string
+  agentId?: string
+  providerId?: string
+  modelId?: string
+}>
+let runningIds: string[]
+let chatTargets: Array<{
+  kind: 'llm' | 'acp'
+  id: string
+  name: string
 }>
 
 mock.module('@/modules/conversations/conversations.hooks', () => ({
   useServerConversations: () => ({ data: localRows }),
   useDeleteServerConversation: () => ({ mutate: () => {} }),
+}))
+mock.module('@/modules/chat/conversation-runs.hooks', () => ({
+  useRunningConversations: () => ({ data: runningIds }),
+}))
+mock.module('@/modules/chat/use-chat-target-selection', () => ({
+  useChatTargetSelection: () => ({ chatTargets }),
 }))
 mock.module('@/modules/chat/chat-session-context', () => ({
   useChatSessionContext: () => ({ conversationId: 'active' }),
@@ -21,6 +36,8 @@ const { ChatHistory } = (await import('./ChatHistory')) as { ChatHistory: FC }
 
 beforeEach(() => {
   localRows = []
+  runningIds = []
+  chatTargets = []
 })
 
 // The real ConversationList links to each conversation, so it needs a router.
@@ -59,5 +76,23 @@ describe('ChatHistory', () => {
 
   it('keeps one scroll container', () => {
     expect((render().match(/<main/g) ?? []).length).toBe(1)
+  })
+
+  it('shows the target a conversation is pinned to and marks a running turn', () => {
+    localRows = [
+      {
+        id: 'a',
+        lastMessagedAt: Date.now(),
+        lastUserMessage: 'hello',
+        providerId: 'openai-1',
+        modelId: 'gpt-5.5',
+      },
+    ]
+    runningIds = ['a']
+    chatTargets = [{ kind: 'llm', id: 'openai-1', name: 'OpenAI' }]
+
+    const html = render()
+    expect(html).toContain('OpenAI · gpt-5.5')
+    expect(html).toContain('Running')
   })
 })

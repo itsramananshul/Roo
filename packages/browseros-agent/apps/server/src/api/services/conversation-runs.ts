@@ -123,7 +123,6 @@ export class ConversationRunNotFoundError extends Error {
 export class ConversationRuns {
   private readonly runs = new Map<string, ConversationRunRecord>()
   private readonly panelByTab = new Map<number, ConversationRunRecord>()
-  private readonly autoOpenByTab = new Map<number, string>()
   private readonly panelSubscribers = new Set<PanelAssignmentsSubscriber>()
 
   constructor(private readonly deps: ConversationRunsDeps = {}) {}
@@ -295,7 +294,6 @@ export class ConversationRuns {
     for (const [tabId, owner] of this.panelByTab) {
       if (owner !== record) continue
       this.panelByTab.delete(tabId)
-      this.autoOpenByTab.delete(tabId)
       panelsChanged = true
     }
     if (panelsChanged) this.publishPanelAssignments()
@@ -311,6 +309,13 @@ export class ConversationRuns {
     const record = this.runs.get(conversationId)
     if (!record) return undefined
     return this.snapshot(record)
+  }
+
+  /** Conversations with a turn in flight, for list badges and remote views. */
+  runningConversationIds(): string[] {
+    return [...this.runs.values()]
+      .filter((record) => record.status === 'running')
+      .map((record) => record.conversationId)
   }
 
   /**
@@ -364,14 +369,7 @@ export class ConversationRuns {
       if (owner.conversationId === record.conversationId) tabIds.add(tabId)
     }
     if (tabIds.size === 0) return
-    for (const tabId of tabIds) {
-      if (
-        this.panelByTab.get(tabId)?.conversationId !== record.conversationId
-      ) {
-        this.autoOpenByTab.delete(tabId)
-      }
-      this.panelByTab.set(tabId, record)
-    }
+    for (const tabId of tabIds) this.panelByTab.set(tabId, record)
     this.publishPanelAssignments()
   }
 
@@ -393,8 +391,9 @@ export class ConversationRuns {
     for (const tabId of tabIds) {
       if (!Number.isInteger(tabId) || tabId < 0) continue
       if (this.panelByTab.get(tabId) === record) continue
+      // Routing only. The panel is opened on demand, so a tab the agent visits
+      // gains the run's state but never has its own panel forced open.
       this.panelByTab.set(tabId, record)
-      this.autoOpenByTab.set(tabId, crypto.randomUUID())
       changed = true
     }
     if (changed) this.publishPanelAssignments()
@@ -402,7 +401,6 @@ export class ConversationRuns {
   }
 
   removePanelTab(tabId: number): void {
-    this.autoOpenByTab.delete(tabId)
     if (this.panelByTab.delete(tabId)) this.publishPanelAssignments()
   }
 
@@ -414,9 +412,6 @@ export class ConversationRuns {
           conversationId: record.conversationId,
           runId: record.runId,
           status: record.status,
-          ...(this.autoOpenByTab.has(tabId) && {
-            autoOpenId: this.autoOpenByTab.get(tabId),
-          }),
         }))
         .sort((a, b) => a.tabId - b.tabId),
     }

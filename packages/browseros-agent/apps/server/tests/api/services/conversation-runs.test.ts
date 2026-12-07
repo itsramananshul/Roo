@@ -79,7 +79,7 @@ describe('ConversationRuns', () => {
     await panels.cancel()
   })
 
-  it('keeps creation identity across turns and removes only retired bindings', async () => {
+  it('keeps tab bindings across turns and never auto-opens a panel', async () => {
     const runs = new ConversationRuns()
     const first = controlledSource()
     await runs.start({
@@ -92,8 +92,13 @@ describe('ConversationRuns', () => {
     if (!run) throw new Error('Expected active run')
     run.associateTabs([11, 12])
     const initial = (await currentPanelAssignments(runs)).assignments
-    expect(initial[0]?.autoOpenId).toBeUndefined()
-    expect(initial[1]?.autoOpenId).toBeString()
+    // Routing only: the panel is opened on demand, so a tab the agent visits
+    // never asks the extension to open one.
+    expect(initial.map((assignment) => assignment.autoOpenId)).toEqual([
+      undefined,
+      undefined,
+      undefined,
+    ])
     first.close()
     await collect(runs.subscribe('old'))
     expect(
@@ -107,8 +112,10 @@ describe('ConversationRuns', () => {
       createStream: () => second.stream,
     })
     expect(
-      (await currentPanelAssignments(runs)).assignments[1]?.autoOpenId,
-    ).toBe(initial[1]?.autoOpenId)
+      (await currentPanelAssignments(runs)).assignments.map(
+        (assignment) => assignment.autoOpenId,
+      ),
+    ).toEqual([undefined, undefined, undefined])
     expect(() => {
       runs.subscribe('old', run.runId)
     }).toThrow('Conversation run not found')
@@ -147,6 +154,31 @@ describe('ConversationRuns', () => {
     release(new ReadableStream())
     await starting
     await retiring
+  })
+
+  it('reports running conversations for list badges', async () => {
+    const first = controlledSource()
+    const second = controlledSource()
+    const runs = new ConversationRuns()
+    await runs.start({
+      conversationId: 'a',
+      messages: [],
+      createStream: () => first.stream,
+    })
+    await runs.start({
+      conversationId: 'b',
+      messages: [],
+      createStream: () => second.stream,
+    })
+    expect(runs.runningConversationIds().sort()).toEqual(['a', 'b'])
+
+    first.close()
+    await collect(runs.subscribe('a'))
+    expect(runs.runningConversationIds()).toEqual(['b'])
+
+    second.close()
+    await collect(runs.subscribe('b'))
+    expect(runs.runningConversationIds()).toEqual([])
   })
 
   it('periodically repeats current panel assignments for client healing', async () => {

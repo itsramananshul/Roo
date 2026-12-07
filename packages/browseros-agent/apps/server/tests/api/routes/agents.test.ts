@@ -1,5 +1,6 @@
 import { describe, expect, it, mock } from 'bun:test'
 import { createAgentRoutes } from '../../../src/api/routes/agents'
+import type { ServerAcpxProbeResult } from '../../../src/api/services/acpx-probe/probeAgent'
 import type { AcpAgentDefinition } from '../../../src/lib/agents/agent-types'
 import type {
   AcpAgentStore,
@@ -145,7 +146,66 @@ describe('ACP agent routes', () => {
     expect((await routes.request(`/${AGENT_ID}`)).status).toBe(404)
     expect(onDelete).toHaveBeenCalledWith(AGENT_ID)
   })
+
+  it('probes an agent models once and serves the cached list', async () => {
+    const store = new MemoryAcpAgentStore()
+    await store.create({
+      name: 'Codex',
+      type: 'codex',
+      workingDirectory: '/tmp/work',
+    })
+    const probe = mock(async () => probeResult(['gpt-5.5', 'gpt-5.4-mini']))
+    const routes = createAgentRoutes({ store, probe })
+
+    const first = await routes.request(`/${AGENT_ID}/models`)
+    expect(first.status).toBe(200)
+    expect(await first.json()).toMatchObject({
+      models: [{ id: 'gpt-5.5' }, { id: 'gpt-5.4-mini' }],
+      cached: false,
+    })
+    expect(probe).toHaveBeenCalledWith({
+      type: 'codex',
+      command: undefined,
+      env: undefined,
+      cwd: '/tmp/work',
+    })
+
+    const second = await routes.request(`/${AGENT_ID}/models`)
+    expect(await second.json()).toMatchObject({ cached: true })
+    expect(probe).toHaveBeenCalledTimes(1)
+  })
+
+  it('probes again after the agent settings change', async () => {
+    const store = new MemoryAcpAgentStore()
+    await store.create({ name: 'Codex', type: 'codex' })
+    const probe = mock(async () => probeResult(['gpt-5.5']))
+    const routes = createAgentRoutes({ store, probe })
+
+    await routes.request(`/${AGENT_ID}/models`)
+    await store.update(AGENT_ID, { modelId: 'gpt-5.5' })
+    await routes.request(`/${AGENT_ID}/models`)
+
+    expect(probe).toHaveBeenCalledTimes(2)
+  })
+
+  it('returns 404 for models of an unknown agent', async () => {
+    const routes = createAgentRoutes({ store: new MemoryAcpAgentStore() })
+    expect(
+      (await routes.request('/00000000-0000-4000-8000-000000000099/models'))
+        .status,
+    ).toBe(404)
+  })
 })
+
+function probeResult(modelIds: string[]): ServerAcpxProbeResult {
+  return {
+    models: modelIds.map((id) => ({ id })),
+    reasoning: null,
+    supportsConfigOption: true,
+    agentInfo: null,
+    protocolVersion: 1,
+  }
+}
 
 class MemoryAcpAgentStore implements AcpAgentStore {
   private agent: AcpAgentDefinition | null = null

@@ -521,6 +521,7 @@ dependencies = [
  "serde",
  "serde_json",
  "serde_repr",
+ "serde_with",
 ]
 
 [[package]]

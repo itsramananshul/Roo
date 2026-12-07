@@ -1,0 +1,184 @@
+/**
+ * @license
+ * Copyright 2025 BrowserOS
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ *
+ * Pairing and authorization for phone control.
+ *
+ * The desktop asks for a short-lived code, the phone posts that code once and
+ * receives a bearer token, and only the token's SHA-256 hash is stored. Pairing
+ * is opt-in: while remote access is disabled, generate, claim and authenticate
+ * all refuse, so a stale token cannot outlive the switch.
+ */
+
+import { createHash, randomBytes, randomInt } from 'node:crypto'
+import { networkInterfaces } from 'node:os'
+import type { RemoteDevice, RemoteSettings, RemoteStore } from './remote-store'
+import { dbRemoteStore } from './remote-store'
+
+export const PAIRING_TTL_MS = 5 * 60 * 1000
+
+/**
+ * A six-digit code is small enough to guess, so a code dies after this many
+ * misses rather than staying live for its whole five-minute window.
+ */
+const MAX_PAIRING_ATTEMPTS = 10
+
+export interface RemotePairingCode {
+  code: string
+  expiresAt: number
+}
+
+export interface RemoteStatus {
+  enabled: boolean
+  /** Every LAN base URL the phone can open, newest interface order. */
+  lanUrls: string[]
+  devices: RemoteDevice[]
+  pairing: RemotePairingCode | null
+}
+
+export interface PairedDevice {
+  token: string
+  device: RemoteDevice
+}
+
+export interface RemoteServiceDeps {
+  store?: RemoteStore
+  serverPort: number
+  /** Injectable for tests; defaults to the machine's non-loopback IPv4s. */
+  lanAddresses?: () => string[]
+  now?: () => number
+}
+
+function hashToken(token: string): string {
+  return createHash('sha256').update(token).digest('hex')
+}
+
+function defaultLanAddresses(): string[] {
+  const addresses: string[] = []
+  for (const entries of Object.values(networkInterfaces())) {
+    for (const entry of entries ?? []) {
+      if (entry.family !== 'IPv4' || entry.internal) continue
+      // Link-local addresses cannot be reached reliably from a phone.
+      if (entry.address.startsWith('169.254.')) continue
+      addresses.push(entry.address)
+    }
+  }
+  return addresses
+}
+
+/**
+ * Owns the pairing code, device tokens and the enabled switch. One instance is
+ * created with the routes, so the code a user sees is the code that works.
+ */
+export class RemoteService {
+  private readonly store: RemoteStore
+  private readonly serverPort: number
+  private readonly lanHosts: () => string[]
+  private readonly now: () => number
+  private pairing: RemotePairingCode | null = null
+  private failedPairingAttempts = 0
+
+  constructor(deps: RemoteServiceDeps) {
+    this.store = deps.store ?? dbRemoteStore
+    this.serverPort = deps.serverPort
+    this.lanHosts = deps.lanAddresses ?? defaultLanAddresses
+    this.now = deps.now ?? Date.now
+  }
+
+  private lanUrls(): string[] {
+    const hosts = this.lanHosts()
+    return (hosts.length ? hosts : ['127.0.0.1']).map(
+      (host) => `http://${host}:${this.serverPort}/remote`,
+    )
+  }
+
+  /** The code currently on screen, if it has not expired. */
+  currentPairing(): RemotePairingCode | null {
+    if (this.pairing && this.now() >= this.pairing.expiresAt) {
+      this.pairing = null
+    }
+    return this.pairing
+  }
+
+  async getStatus(): Promise<RemoteStatus> {
+    return {
+      enabled: (await this.store.getSettings()).enabled,
+      lanUrls: this.lanUrls(),
+      devices: await this.store.listDevices(),
+      pairing: this.currentPairing(),
+    }
+  }
+
+  async setEnabled(enabled: boolean): Promise<RemoteSettings> {
+    const settings = await this.store.updateSettings({ enabled })
+    // Disabling must also drop a code that was about to be scanned.
+    if (!enabled) this.pairing = null
+    return settings
+  }
+
+  async createPairingCode(): Promise<RemotePairingCode> {
+    const settings = await this.store.getSettings()
+    if (!settings.enabled) {
+      throw new Error('Remote access is disabled')
+    }
+    const pairing = {
+      code: randomInt(0, 1_000_000).toString().padStart(6, '0'),
+      expiresAt: this.now() + PAIRING_TTL_MS,
+    }
+    this.pairing = pairing
+    this.failedPairingAttempts = 0
+    return pairing
+  }
+
+  /**
+   * Trades a shown code for a device token. The code is single-use and is
+   * cleared only on success, so a typo does not cost a fresh scan.
+   */
+  async claimPairing(code: string, name: string): Promise<PairedDevice | null> {
+    const settings = await this.store.getSettings()
+    if (!settings.enabled) return null
+
+    const pairing = this.currentPairing()
+    if (!pairing || code.trim() !== pairing.code) {
+      this.failedPairingAttempts += 1
+      if (this.failedPairingAttempts >= MAX_PAIRING_ATTEMPTS) {
+        this.pairing = null
+        this.failedPairingAttempts = 0
+      }
+      return null
+    }
+
+    this.pairing = null
+    this.failedPairingAttempts = 0
+    const token = randomBytes(32).toString('hex')
+    const device = await this.store.addDevice({
+      id: crypto.randomUUID(),
+      name: name.trim().slice(0, 80) || 'Phone',
+      tokenHash: hashToken(token),
+    })
+    return { token, device }
+  }
+
+  /** Resolves the Authorization header to a live paired device. */
+  async authenticate(
+    authorization: string | undefined,
+  ): Promise<RemoteDevice | null> {
+    const settings = await this.store.getSettings()
+    if (!settings.enabled) return null
+
+    const token = authorization?.startsWith('Bearer ')
+      ? authorization.slice('Bearer '.length).trim()
+      : ''
+    if (!token) return null
+
+    const device = await this.store.findActiveDevice(hashToken(token))
+    if (!device) return null
+    void this.store.touchDevice(device.id)
+    return device
+  }
+
+  async revoke(deviceId: string): Promise<boolean> {
+    return this.store.revokeDevice(deviceId)
+  }
+}

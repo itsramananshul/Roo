@@ -1,141 +1,119 @@
-<!-- Two images, not <picture>: GitHub's own CSS hides the one that does not match its theme (the #gh-…-mode-only suffix).
-     A <picture> follows the computer's theme whenever GitHub's script has not rewritten it, and showed the dark banner on a light page.
-     Keep both images out of a link, or the suffix no longer ends the link GitHub wraps around each one. -->
-<p align="center">
-<img src="docs/images/readme/banner-light.svg#gh-light-mode-only" width="830" alt="BrowserOS neo: a browser for your agents to do your chores.">
-<img src="docs/images/readme/banner-dark.svg#gh-dark-mode-only" width="830" alt="BrowserOS neo: a browser for your agents to do your chores.">
-</p>
+# Roo
 
-<p align="center">
-Put Claude Code, Codex, Cursor, and OpenCode to work on your real tasks. <strong>BrowserOS neo</strong> connects to the agents you already use, lets them use your logged-in sessions and helps you get things done!
-</p>
+**Roo** is a desktop browser with an agent side panel that runs on your own machine.
+Pick a model provider or one of the coding agents you already use, give it a task, and
+keep browsing while it works.
 
-<p align="center">
-<a href="https://github.com/browseros-ai/BrowserOS"><img src="https://img.shields.io/github/stars/browseros-ai/BrowserOS?style=flat&logo=github&label=stars&color=0254ec" alt="GitHub stars"></a>
-<a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-555" alt="AGPL-3.0"></a>
-<a href="https://discord.gg/YKwjt5vuKr"><img src="https://img.shields.io/badge/Discord-555?logo=discord&logoColor=white" alt="Discord"></a>
-<a href="https://x.com/browserOS_ai"><img src="https://img.shields.io/badge/X-555?logo=x&logoColor=white" alt="X"></a>
-<a href="https://docs.browseros.com"><img src="https://img.shields.io/badge/docs-read-0254ec" alt="Docs"></a>
-</p>
+Roo is built on [BrowserOS neo](https://github.com/browseros-ai/BrowserOS). The browser
+shell is Chromium; the assistant is a native extension plus a local Bun server, so
+conversations, memory and tool activity stay on your computer.
 
-<p align="center">
-<a href="https://cdn.browseros.com/download/BrowserOS_neo.dmg"><img src="https://img.shields.io/badge/Download-macOS-0254ec?style=for-the-badge&logo=apple&logoColor=white&labelColor=0254ec" alt="Download for macOS"></a>
-<a href="https://cdn.browseros.com/download/BrowserOS_neo_installer.exe"><img src="https://img.shields.io/badge/Download-Windows-000000?style=for-the-badge&labelColor=000000" alt="Download for Windows"></a>
-<a href="https://cdn.browseros.com/download/BrowserOS_neo.AppImage"><img src="https://img.shields.io/badge/Download-AppImage-000000?style=for-the-badge&logo=linux&logoColor=white&labelColor=000000" alt="Download for Linux (AppImage)"></a>
-<a href="https://cdn.browseros.com/download/BrowserOS_neo.deb"><img src="https://img.shields.io/badge/Download-.deb-000000?style=for-the-badge&logo=debian&logoColor=white&labelColor=000000" alt="Download for Linux (DEB)"></a>
-</p>
+![Roo home screen: "What should your agent work on next?" with the provider picker and a running agent](docs/images/roo/home.png)
 
-<p align="center">
-<img src="docs/images/readme/neo-in-action.gif" width="830" alt="Codex asks BrowserOS neo to pick a flight; neo opens its own tab group and selects it.">
-</p>
+## What it does
 
-## Quick start
+- **One picker over everything you have connected.** Native model providers (OpenAI,
+  Anthropic, Google, OpenRouter, any OpenAI-compatible endpoint) and CLI agents
+  (Claude Code, Codex, Gemini, OpenCode, or a custom ACP agent) sit in the same list.
+  Model lists load lazily per agent and are cached.
+- **The panel opens when you want it.** Alt+A or the toolbar opens the side panel on
+  the current tab. Runs continue server-side while you browse, and each conversation
+  stays pinned to its own agent and model, so several can run in parallel.
+- **Access modes.** *Full access* (the default) gives the agent every native browser
+  capability, including opening as many tabs as it needs, with no per-action prompts.
+  *Auto* keeps autonomous browser control without shell access. *Manual* makes the
+  agent act only on explicit orders.
+- **Page awareness.** Every message carries the active tab's visible text, headings and
+  metadata, so you never attach the page by hand. `@` pulls any other tab in the window
+  into the conversation. When the agent actually acts, it reads an accessibility tree
+  with element refs.
+- **Personal memory.** Roo learns standing preferences from conversations and keeps the
+  notes you ask it to remember in the local SQLite database. Memory has its own settings,
+  a per-conversation toggle, search, inspection and deletion, and answers say which notes
+  they used. Incognito conversations are never learned from.
+- **A live indicator.** The tab an agent is working in shows a glow while the run is
+  active, with a stop control.
+- **Phone control.** Pair a phone by scanning a QR code on your network (LAN, or a
+  Tailscale address), then use the same conversations from the phone: send a message,
+  watch tool activity, stop a run.
 
-1. **Install.** Use a button above, or Homebrew:
+## Repository layout
 
-   ```sh
-   brew tap browseros-ai/tap
-   brew install --cask browseros-neo
-   ```
+The assistant lives in `packages/browseros-agent`:
 
-2. (optional) **Import from Chrome.** One click brings your logins, bookmarks and extensions.
-3. **Automatically connects to your agents.** neo finds Claude Code, Codex, Cursor, VS Code and more on your machine and connects to them automatically.
-4. **Start getting things done!** Give a task to your agent and you just watch.
-   > Book me the cheapest flight to London.
+```
+packages/browseros-agent/
+├─ apps/
+│  ├─ app/        WXT + React MV3 extension: side panel, settings, new tab, content scripts
+│  ├─ server/     Bun + Hono server: chat routes, AI SDK agent loop, browser MCP tools,
+│  │              ACP runtime for CLI agents, SQLite (Drizzle) storage
+│  └─ app-onboard/  first-run flow
+├─ packages/      shared schemas, browser MCP tools, browser core, ACP provider
+└─ scripts/       dev launchers, build scripts, live-browser test harness
+```
 
+The extension talks to the server over HTTP on `127.0.0.1` (or the machine's LAN /
+Tailscale address for the phone). The server drives the browser over CDP and exposes
+the browser tools to both LLM providers and ACP agents.
 
-## What you get
+## Development
 
-- **Signed in as you.** Agents work in your real accounts, not a blank sandbox.
-- **Their own tabs.** Every agent gets its own tab group. Run many at once. Your tabs stay yours.
-- **You can watch.** Follow each step live, or replay any session later.
-- **Hand-off.** Stuck at a login? neo notifies you, you help, the agent carries on.
-- **Fewer tokens.** neo reads a page as short text, not as screenshots.
-- **Local.** Sessions, screenshots and history stay on your machine.
+Everything runs with [Bun](https://bun.sh) (1.3+) and Node 22+ for the browser test
+launcher.
 
-<p align="center">
-<img src="docs/images/readme/how-it-works.png" width="830" alt="How BrowserOS neo works: it connects to your LLM apps, runs many agents side by side, keeps your data on your computer, and agents act in your signed-in session.">
-</p>
+```sh
+cd packages/browseros-agent
+bun install
 
-## What agents do with it
+# extension
+bun run build:agent
 
-- **Sales.** Select leads in Salesforce and copy them into your outreach sheet.
-- **Coding.** Deploy a function on AWS and check that the update went live.
-- **Research.** Compare Reddit and X posts and save the sources behind your answer.
-- **Finance.** Check bills in Brex against purchase orders and flag extra charges.
+# local server (needs a sidecar JSON with ports and directories)
+bun run start:server
 
-## Benchmarks
+# extension development against a dev browser
+bun run dev:watch -- --new
+```
 
-About **63% faster** and **40% fewer tokens** than the browsers built into Claude and ChatGPT, and it finishes about **96%** of tasks. These figures are approximate, and the full benchmark write-up is not published yet.
+The server takes a config file:
 
-| Tool | Time per task | Tokens per task | Tasks finished |
-| :-- | --: | --: | --: |
-| **BrowserOS neo** | **~102 s** | **~21.6k** | **~96%** |
-| Claude’s built-in browser | ~264 s | ~35.4k | n/a |
-| ChatGPT’s built-in browser | ~276 s | ~35.8k | n/a |
-| `chrome-devtools-mcp` | ~192 s | ~29.4k | ~84% |
-| `playwright-mcp` | ~214 s | ~31.2k | ~76% |
+```json
+{
+  "ports": { "server": 9215, "cdp": 9310 },
+  "directories": { "resources": "<path to server resources>", "execution": "<log/out dir>" }
+}
+```
 
-## Why not something else?
+Pass it with `bun run start:server -- --config <path>` (or run
+`apps/server/src/index.ts --config <path>` directly).
 
-| Instead of | The catch | With neo |
-| :-- | :-- | :-- |
-| **Headless drivers**<br>Playwright MCP, agent-browser | A fresh Chrome with no logins. Fine for CI, not for your inbox. | Your logins, imported from Chrome in one click. |
-| **Cloud browsers**<br>Browserbase, browser-use | Datacenter IPs get blocked, and signing in is a chore. | Runs on your machine, at `127.0.0.1`. |
-| **AI browsers**<br>Atlas, Comet, Dia | Each works only with its own AI. | Works with the agent you already pay for. |
+### Checks
 
-## FAQ
+```sh
+bun run check      # Biome, typecheck, Fallow
+bun run test       # test suites
+bun run build:agent
+bun run build:server
+```
 
-<details>
-<summary><strong>Which agents work with neo?</strong></summary>
+Focused suites: `bun run test:main`, `bun run test:api`, `bun run test:agent`.
+Extension-only: `cd apps/app && bun run typecheck && bun run test`.
 
-Any agent that speaks MCP. Claude Code, Codex, Cursor, OpenCode, Antigravity, VS Code and Zed connect in one click. Claude Desktop takes a one-file extension, and anything else connects with the endpoint URL. [Setup guide](https://docs.browseros.com/neo/mcp).
-</details>
+Live browser tests use the launcher in `scripts/` and read `BROWSEROS_CDP_PORT`; see
+`packages/browseros-agent/CONTRIBUTING.md`.
 
-<details>
-<summary><strong>Can I keep using my browser while agents work?</strong></summary>
+## Phone pairing
 
-Yes. Agents work in their own tab group. Your tabs stay yours.
-</details>
+Enable remote access in Roo's settings. The server shows a pairing code and the
+addresses it can be reached on, including a Tailscale `100.x.y.z` address when Tailscale
+is running. Scan the code from the phone, or open the `/remote` page in the phone's
+browser. Paired devices are listed and can be revoked.
 
-<details>
-<summary><strong>Does anything leave my machine?</strong></summary>
+Remote access is plain HTTP on the local network. Use it on networks you trust, or use
+Tailscale so traffic is carried inside the tailnet.
 
-Sessions, screenshots and history stay on your disk. neo sends anonymous usage events (never URLs, page content or prompts); one toggle in Settings turns them off. [Full policy](https://docs.browseros.com/neo/privacy).
-</details>
+## License
 
-<details>
-<summary><strong>Do my Chrome extensions and bookmarks work?</strong></summary>
-
-Yes. neo is a Chromium fork, so extensions work, and bookmarks, passwords and settings import in one click.
-</details>
-
-## Community and contributing
-
-[Website](https://www.browseros.com) · [Docs](https://docs.browseros.com) · [Discord](https://discord.gg/YKwjt5vuKr) · [Slack](https://dub.sh/browserOS-slack) · [X](https://x.com/browserOS_ai) · [Report a bug](https://github.com/browseros-ai/BrowserOS/issues) · [Enterprise](mailto:founders@browseros.com?subject=Enterprise%3A%20BrowserOS%20neo)
-
-We would love your help. The [Contributing guide](CONTRIBUTING.md) routes you: the neo app (TypeScript, React, Rust) sets up in about 15 minutes; the browser (C++, Python) needs about 100 GB of disk.
-
-> [!TIP]
-> **Support open-source agent browsing.** [Star the repo](https://github.com/browseros-ai/BrowserOS) and watch releases to hear when agents can do something new.
->
-> [![Star BrowserOS on GitHub](https://img.shields.io/github/stars/browseros-ai/BrowserOS?style=social)](https://github.com/browseros-ai/BrowserOS)
-
----
-
-<p align="center">
-<strong>Built with ❤️ in San Francisco</strong><br>
-Thank you to everyone who uses neo, files bugs, sends PRs, and stars the repo.
-</p>
-
-<p align="center">
-<sub>Created by — come say hi</sub><br>
-<a href="https://x.com/nv_sonti"><img src="https://img.shields.io/badge/Nikhil-%40nv__sonti-555?style=flat&logo=x&logoColor=white&labelColor=24292f" alt="Nikhil on X (@nv_sonti)"></a>
-<a href="https://x.com/ThatNithin"><img src="https://img.shields.io/badge/Nithin-%40ThatNithin-555?style=flat&logo=x&logoColor=white&labelColor=24292f" alt="Nithin on X (@ThatNithin)"></a>
-<a href="https://x.com/dani_akash_"><img src="https://img.shields.io/badge/Dani-%40dani__akash__-555?style=flat&logo=x&logoColor=white&labelColor=24292f" alt="Dani on X (@dani_akash_)"></a>
-<a href="https://x.com/GretherMurray"><img src="https://img.shields.io/badge/Theo-%40GretherMurray-555?style=flat&logo=x&logoColor=white&labelColor=24292f" alt="Theo on X (@GretherMurray)"></a>
-</p>
-
-<p align="center">
-<sub>Credits: <a href="https://www.chromium.org/">Chromium</a> and <a href="https://github.com/ungoogled-software/ungoogled-chromium">ungoogled-chromium</a> · <a href="LICENSE">AGPL-3.0</a> · © 2026 Felafax, Inc.</sub>
-</p>
+Roo is distributed under the [GNU Affero General Public License v3.0](LICENSE).
+It builds on BrowserOS neo, also AGPL-3.0. The original project README is kept as
+[README.browseros-neo.md](README.browseros-neo.md).

@@ -1,12 +1,14 @@
 import { type FC, useMemo } from 'react'
 import { useChatSessionContext } from '@/modules/chat/chat-session-context'
+import { useRunningConversations } from '@/modules/chat/conversation-runs.hooks'
+import { useChatTargetSelection } from '@/modules/chat/use-chat-target-selection'
 import {
   useDeleteServerConversation,
   useServerConversations,
 } from '@/modules/conversations/conversations.hooks'
 import { ConversationList } from './components/ConversationList'
 import type { HistoryConversation } from './components/types'
-import { groupConversations } from './components/utils'
+import { conversationPinnedLabel, groupConversations } from './components/utils'
 
 /**
  * Conversations stored on this machine.
@@ -17,6 +19,8 @@ import { groupConversations } from './components/utils'
  */
 export const ChatHistory: FC = () => {
   const { data: serverConversations = [] } = useServerConversations()
+  const { data: runningConversationIds = [] } = useRunningConversations()
+  const { chatTargets } = useChatTargetSelection()
   const deleteConversation = useDeleteServerConversation()
   const { conversationId: activeConversationId } = useChatSessionContext()
 
@@ -26,8 +30,10 @@ export const ChatHistory: FC = () => {
         id: conversation.id,
         lastMessagedAt: conversation.lastMessagedAt,
         lastUserMessage: conversation.lastUserMessage,
+        pinnedLabel: conversationPinnedLabel(conversation, chatTargets),
+        isRunning: runningConversationIds.includes(conversation.id),
       })),
-    [serverConversations],
+    [serverConversations, runningConversationIds, chatTargets],
   )
 
   const groupedConversations = useMemo(

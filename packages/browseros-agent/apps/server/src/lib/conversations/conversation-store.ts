@@ -19,6 +19,12 @@ export interface ConversationSummary {
   origin?: string
   targetType: ConversationTargetType
   agentId?: string
+  /** The LLM provider this conversation is pinned to, when it names one. */
+  providerId?: string
+  /** The model this conversation is pinned to, when it names one. */
+  modelId?: string
+  /** When the free-form pin was set; null until someone pins the conversation. */
+  pinnedAt?: number
   lastMessagedAt: number
   createdAt: number
   updatedAt: number
@@ -34,6 +40,8 @@ export interface SaveConversationInput {
   targetType: ConversationTargetType
   origin?: string
   agentId?: string
+  providerId?: string
+  modelId?: string
   /** Preserve an original timestamp when importing legacy conversations. */
   lastMessagedAt?: number
 }
@@ -49,7 +57,21 @@ export interface ConversationStore {
   insertIfAbsent(
     input: SaveConversationInput,
   ): Promise<ConversationSummary | null>
+  /**
+   * Pins the conversation to the target an agent/model picker chose, or clears
+   * the pin when given null. Returns null when the conversation is unknown.
+   */
+  pin(
+    id: string,
+    target: PinConversationTarget | null,
+  ): Promise<ConversationSummary | null>
   delete(id: string): Promise<boolean>
+}
+
+/** The provider/model pair a conversation can be pinned to. */
+export interface PinConversationTarget {
+  providerId?: string
+  modelId?: string
 }
 
 const SUMMARY_COLUMNS = {
@@ -58,6 +80,9 @@ const SUMMARY_COLUMNS = {
   origin: conversations.origin,
   targetType: conversations.targetType,
   agentId: conversations.agentId,
+  providerId: conversations.providerId,
+  modelId: conversations.modelId,
+  pinnedAt: conversations.pinnedAt,
   lastMessagedAt: conversations.lastMessagedAt,
   createdAt: conversations.createdAt,
   updatedAt: conversations.updatedAt,
@@ -130,16 +155,50 @@ export class DbConversationStore implements ConversationStore {
     })
   }
 
+  async pin(
+    id: string,
+    target: PinConversationTarget | null,
+  ): Promise<ConversationSummary | null> {
+    return this.withWriteLock(async () => {
+      const existing =
+        this.db
+          .select()
+          .from(conversations)
+          .where(eq(conversations.id, id))
+          .get() ?? null
+      if (!existing) return null
+      const next: ConversationRow = {
+        ...existing,
+        providerId: target?.providerId ?? null,
+        modelId: target?.modelId ?? null,
+        pinnedAt: target ? Date.now() : null,
+        updatedAt: Date.now(),
+      }
+      this.db
+        .update(conversations)
+        .set({
+          providerId: next.providerId,
+          modelId: next.modelId,
+          pinnedAt: next.pinnedAt,
+          updatedAt: next.updatedAt,
+        })
+        .where(eq(conversations.id, id))
+        .run()
+      return toSummary(next)
+    })
+  }
+
   private upsert(
     input: SaveConversationInput,
     messages: UIMessage[],
   ): ConversationSummary {
     const now = Date.now()
-    const existing = this.db
-      .select({ createdAt: conversations.createdAt })
-      .from(conversations)
-      .where(eq(conversations.id, input.id))
-      .get()
+    const existing =
+      this.db
+        .select()
+        .from(conversations)
+        .where(eq(conversations.id, input.id))
+        .get() ?? null
     const row: ConversationRow = {
       id: input.id,
       messages,
@@ -147,6 +206,12 @@ export class DbConversationStore implements ConversationStore {
       origin: input.origin ?? null,
       targetType: input.targetType,
       agentId: input.agentId ?? null,
+      // A turn carries the target it ran on, but not necessarily a pin; keep
+      // the stored pin when the caller did not name one.
+      providerId: input.providerId ?? existing?.providerId ?? null,
+      modelId: input.modelId ?? existing?.modelId ?? null,
+      pinnedAt:
+        input.providerId || input.modelId ? now : (existing?.pinnedAt ?? null),
       lastMessagedAt: input.lastMessagedAt ?? now,
       createdAt: existing?.createdAt ?? now,
       updatedAt: now,
@@ -162,6 +227,9 @@ export class DbConversationStore implements ConversationStore {
           origin: row.origin,
           targetType: row.targetType,
           agentId: row.agentId,
+          providerId: row.providerId,
+          modelId: row.modelId,
+          pinnedAt: row.pinnedAt,
           lastMessagedAt: row.lastMessagedAt,
           updatedAt: row.updatedAt,
         },
@@ -189,6 +257,9 @@ function toSummary(row: SummaryFields): ConversationSummary {
     origin: row.origin ?? undefined,
     targetType: row.targetType,
     agentId: row.agentId ?? undefined,
+    providerId: row.providerId ?? undefined,
+    modelId: row.modelId ?? undefined,
+    pinnedAt: row.pinnedAt ?? undefined,
     lastMessagedAt: row.lastMessagedAt,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,

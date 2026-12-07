@@ -35,6 +35,7 @@ function deps(
   } = {},
 ) {
   const calls: AcpAgentStreamInput[] = []
+  const warmCalls: Array<Record<string, unknown>> = []
   const close = mock(async () => true)
   const leases: Array<{
     token: string
@@ -69,6 +70,9 @@ function deps(
         { type: 'text-end', id: 'text-1' },
         { type: 'finish', finishReason: 'stop' },
       ])
+    },
+    async warm(input: Record<string, unknown>) {
+      warmCalls.push(input)
     },
     close,
   }
@@ -122,7 +126,7 @@ function deps(
     acpRuntime: acpRuntime as never,
     conversationStore: conversationStore as never,
   })
-  return { calls, close, leases, service, conversationStore }
+  return { calls, close, leases, service, conversationStore, warmCalls }
 }
 
 describe('ChatService ACP dispatch', () => {
@@ -412,6 +416,71 @@ describe('ChatService ACP dispatch', () => {
     expect(fixture.leases[0]?.revoked).toBe(true)
     expect(fixture.leases[1]?.readOnly).toBe(true)
     expect(fixture.calls[1]?.readOnly).toBe(true)
+  })
+
+  it('prewarms with the policy and lease the first turn will use', async () => {
+    const fixture = deps()
+    const conversationId = crypto.randomUUID()
+
+    await fixture.service.warmAcp({
+      target: { type: 'claude', agentId: AGENT_ID },
+      conversationId,
+      mode: 'agent',
+      modelId: 'claude-opus-4-1',
+      userWorkingDir: '/request/workspace',
+      browserContext: {
+        windowId: 1,
+        activeTab: { id: 10, url: 'https://first.test/', title: 'First' },
+      },
+    })
+
+    expect(fixture.warmCalls).toHaveLength(1)
+    expect(fixture.warmCalls[0]).toMatchObject({
+      agent: {
+        id: AGENT_ID,
+        type: 'claude',
+        modelId: 'claude-opus-4-1',
+        workingDirectory: '/request/workspace',
+      },
+      conversationId,
+      readOnly: false,
+      browserToolLeaseToken: fixture.leases[0]?.token,
+    })
+
+    // The turn finds the lease the warm minted and keeps it, so the warmed
+    // process already holds the capability token the turn will present.
+    await fixture.service.processMessage(
+      {
+        target: { type: 'claude', agentId: AGENT_ID },
+        conversationId,
+        message: 'first message',
+        isScheduledTask: false,
+        mode: 'agent',
+        origin: 'sidepanel',
+        modelId: 'claude-opus-4-1',
+        userWorkingDir: '/request/workspace',
+        browserContext: { windowId: 2 },
+      },
+      new AbortController().signal,
+    )
+
+    expect(fixture.leases).toHaveLength(1)
+    expect(fixture.calls[0]?.browserToolLeaseToken).toBe(
+      fixture.leases[0]?.token,
+    )
+  })
+
+  it('does not prewarm when the agent definition is missing', async () => {
+    const fixture = deps({ agent: null })
+
+    await fixture.service.warmAcp({
+      target: { type: 'claude', agentId: AGENT_ID },
+      conversationId: crypto.randomUUID(),
+      mode: 'agent',
+    })
+
+    expect(fixture.warmCalls).toHaveLength(0)
+    expect(fixture.leases).toHaveLength(0)
   })
 })
 
