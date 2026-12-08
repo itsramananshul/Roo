@@ -269,6 +269,40 @@ handshake.
   tab by default, no tab per step, narrate background work). `test:agent`:
   246 pass / 0 fail. `bun run typecheck`: pass.
 
+### Packaged Windows app: Roo installs its extension itself (2026-12-08)
+
+- **The package is a real install, not a developer load.** `C:\Users\akans\Roo`
+  mirrors a Chromium install (`app\chrome.exe` + `app\155.0.8318.26\`) and ships
+  `server\resources` beside it. The extension is bundled as an external-component
+  CRX (`browseros_extensions\roo.crx` + `bundled_extensions.json`), so Chromium
+  installs it at startup with developer mode off and no `--load-extension`. The
+  launcher only passes `--user-data-dir`, the ports and
+  `--browseros-extensions-url=about:blank`.
+- **The compiled catalog had to be taught Roo's id.** The installer only accepts
+  ids from the catalog compiled into `chrome.dll` (`browseros_constants.h`), so
+  the BrowserClaw catalog id was replaced in place with Roo's
+  `ljjkjdepjbhlhpenddldhcilghgpbjhl` (one occurrence, verified). The agent and
+  bug-reporter ids are untouched; this build is compiled as the BrowserClaw
+  product, so `--browseros-product` has no effect and the patch is what selects
+  the bundled extension.
+- **Identity is pinned in source.** `apps/app/wxt.config.ts` carries the key that
+  produces that id and no `update_url` (an update URL would let Chromium replace
+  the bundled copy from the BrowserOS CDN); `cors.ts` accepts the same origin.
+  Tests, `scripts/dev/inspect-ui.ts` and the test-ui skill use the new id; the
+  focused server suites are 29 pass / 0 fail.
+- **Server build.** The packaged `browseros_server.exe` is
+  `bun scripts/build/server.ts --target=windows-x64 --ci`, which inlines
+  `NODE_ENV=production`; the development build's pino-pretty console transport
+  otherwise fatals at startup.
+- **Verified in the package on 9216/9311, fresh profile.** The extension appears
+  under `Extensions\ljjkjdepjbhlhpenddldhcilghgpbjhl\0.0.161_0`; onboarding opens
+  on "Set up your agent"; the side panel opens; the picker lists Claude Code,
+  Codex, OpenCode and Gemini; an OpenCode conversation answered; Settings renders
+  and the GitHub link points at `itsramananshul/Roo`; closing the browser stops
+  the server. Claude Code's ACP turn returned `API Error: 401 Invalid
+  credential` — that is the CLI's local auth, not the package; OpenCode was used
+  to prove the chat path.
+
 ### Known pre-existing issue (not fixed here)
 
 `apps/server/src/api/services/chat-service.ts:697` persists an ACP conversation
