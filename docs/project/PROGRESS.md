@@ -303,6 +303,31 @@ handshake.
   credential` — that is the CLI's local auth, not the package; OpenCode was used
   to prove the chat path.
 
+### Live checks in the packaged app (2026-12-08)
+
+Run against `C:\Users\akans\Roo` on 9216/9311, not the fork:
+
+- Full-access turn: OpenCode opened `https://example.com` in a new tab through
+  the tab tool and read its title back.
+- Memory round-trip: `POST /memory/notes` stored a preference, pinning it and
+  asking the agent made it answer from the note, and the note's `useCount` grew
+  to 1 (`lastUsedAt` set), then `DELETE` removed it. With `memoryEnabled: false`
+  the block was absent. `memory.test.ts` + `remote.test.ts`: 9 pass.
+- Page context: a turn with `browserContext.activeTab.page` plus a second tab in
+  `selectedTabs` was answered from both page blocks. `tabs[]` alone is a list,
+  not page content — page blocks render for the active tab and selected
+  (mentioned) tabs, which is the @-mention path.
+- Phone pairing: `POST /remote/pairing` returned a 6-digit code,
+  `/remote/pairing/qr.svg` rendered it, `POST /remote/pair` issued a token; the
+  unauthenticated proxy answered 401 and revoking the test device kept it 401.
+  The paired `iPhone` device and the Tailscale LAN URL are present in
+  `/remote/settings`, so the real-phone session recorded earlier is still live.
+- Mode policy: `ai-sdk-agent-filesystem.test.ts` + `prompt.test.ts` — 41 pass;
+  auto withholds filesystem writes and the shell, manual keeps the toolset and
+  is prompt-level.
+- `bun run typecheck` passes on a rerun (the earlier `TS2589` in
+  `@browseros/server` did not reproduce); `apps/server` also passes alone.
+
 ### Known pre-existing issue (not fixed here)
 
 `apps/server/src/api/services/chat-service.ts:697` persists an ACP conversation
