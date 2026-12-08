@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import { mkdir, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { createBashTool } from '../../../src/tools/filesystem/bash'
 import type { FilesystemToolResult } from '../../../src/tools/filesystem/utils'
 
@@ -33,7 +33,9 @@ describe('filesystem_bash', () => {
   it('returns output from pwd', async () => {
     const result = await exec({ command: 'pwd' })
     expect(result.isError).toBeUndefined()
-    expect(result.text.trim()).toContain(tmpDir)
+    // `pwd` may print a POSIX spelling of a Windows path (Git Bash), so the
+    // unique directory name is the platform-independent assertion.
+    expect(result.text.trim()).toContain(basename(tmpDir))
   })
 
   it('captures stderr on failure', async () => {
@@ -55,13 +57,20 @@ describe('filesystem_bash', () => {
   })
 
   it('times out long-running commands', async () => {
-    const result = await exec({ command: 'exec sleep 30', timeout: 1 })
+    // Windows runs commands through cmd.exe, where `exec sleep` does not exist.
+    // A builtin loop keeps the sleeper inside the shell process itself, so
+    // killing it cannot orphan a child that still holds the temp directory.
+    const longCommand =
+      process.platform === 'win32'
+        ? 'for /l %i in (1,1,200000000) do @rem waiting'
+        : 'exec sleep 30'
+    const result = await exec({ command: longCommand, timeout: 1 })
     expect(result.isError).toBe(true)
     expect(result.text).toContain('timed out')
   }, 10_000)
 
   it('can create files', async () => {
-    await exec({ command: 'echo "created" > testfile.txt' })
+    await exec({ command: 'echo created> testfile.txt' })
     const content = await readFile(join(tmpDir, 'testfile.txt'), 'utf-8')
     expect(content.trim()).toBe('created')
   })

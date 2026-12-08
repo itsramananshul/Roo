@@ -11,6 +11,12 @@ import {
 let tmpDir: string
 let exec: (params: Record<string, unknown>) => Promise<FilesystemToolResult>
 
+// Tool output uses the host separator; assertions read a POSIX spelling so the
+// same expectations hold on Windows.
+function slashes(text: string): string {
+  return text.replaceAll('\\', '/')
+}
+
 beforeEach(async () => {
   tmpDir = join(
     tmpdir(),
@@ -52,8 +58,8 @@ describe('filesystem_grep', () => {
     await createTestFiles()
     const result = await exec({ pattern: 'foo' })
     expect(result.isError).toBeUndefined()
-    expect(result.text).toContain('src/main.ts')
-    expect(result.text).toContain('src/utils.ts')
+    expect(slashes(result.text)).toContain('src/main.ts')
+    expect(slashes(result.text)).toContain('src/utils.ts')
   })
 
   it('returns line numbers', async () => {

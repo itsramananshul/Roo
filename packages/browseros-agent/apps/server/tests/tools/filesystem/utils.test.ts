@@ -389,7 +389,7 @@ describe('filesystem path boundaries', () => {
     await writeFile(join(outsideDir, 'snapshot.md'), 'snapshot')
 
     await expect(resolveBrowserToolOutputPath(outputPath)).rejects.toThrow(
-      'BrowserOS tool output directory must be a real directory',
+      'Roo tool output directory must be a real directory',
     )
   })
 })
