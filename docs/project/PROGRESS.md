@@ -448,8 +448,11 @@ build, not the dev fork:
 - **Phone control.** `/remote/status` reports enabled, `POST /remote/pairing`
   returned a live six-digit code, `/remote/pairing/qr.svg` rendered it (200,
   `image/svg+xml`, 240 px), `/remote` serves the page, and the device list shows
-  the iPhone paired earlier. The physical tap on a phone is still the one step
-  that needs the owner's device.
+  the iPhone paired earlier. The owner's iPhone (`iphone171`) is on the tailnet
+  at `100.111.98.51`; the server listens on `0.0.0.0:9216`. On 2026-12-08 the
+  owner chose to **mark the physical tap as pending**: it stays the one open
+  item and needs his device, at `http://100.117.44.112:9216/remote` (or Settings
+  → Phone control → scan the QR).
 - **Runs continue while browsing.** A turn started for one tab kept running
   while the visible tab was switched twice, and answered `CONTINUE-OK`.
 - **Claw layer gone from the package.** The launcher passes
