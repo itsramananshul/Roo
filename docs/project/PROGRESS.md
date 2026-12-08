@@ -303,6 +303,29 @@ handshake.
   credential` — that is the CLI's local auth, not the package; OpenCode was used
   to prove the chat path.
 
+### Roo 0.0.162: BrowserOS copy removed from the extension (2026-12-08)
+
+- **Visible BrowserOS wording is gone from the shipped extension.** The four
+  places a user could read it now say Roo: the provider-loading alert in
+  `BrowserOsAiPane`, the CLI note in `NewCodingAgentDialog`, the MCP
+  description in `MCPServerHeader`, the shortcuts dialog, and the diagnostics
+  product name and versions row in `packages/diagnostics/src/contract.ts`.
+  Banner alt text follows. Only identifiers (`BrowserOSAdapter`, the
+  `browserOS` API) and the retained promo components keep the old word; those
+  components are not rendered anywhere. The extension version is 0.0.162.
+- **Repack and install.** Built with `bun run build:agent`, staged and packed
+  with the Roo key (`chrome.exe --pack-extension … --pack-extension-key
+  roo-extension.pem`), `roo.crx` and `bundled_extensions.json`
+  (`external_version` 0.0.162) replaced in both `browseros_extensions` folders,
+  the app restarted, and the profile moved to `Extensions\ljjk…\0.0.162_0` by
+  the browser itself — still no developer mode. A scan of the installed bundle
+  finds no `BrowserOS` text outside identifiers.
+- **Live re-checks after the repack.** Side panel renders with the OpenCode
+  picker, Full access and Memory; the `@` popover lists `Example Domain
+  https://example.com/`; incognito (`persist: false`) answers "NO MEMORY." and
+  leaves a pinned note's `useCount` at 0. The pre-existing onFinish persistence
+  of a conversation row for `persist: false` still reproduces (31 → 32 rows).
+
 ### Live checks in the packaged app (2026-12-08)
 
 Run against `C:\Users\akans\Roo` on 9216/9311, not the fork:

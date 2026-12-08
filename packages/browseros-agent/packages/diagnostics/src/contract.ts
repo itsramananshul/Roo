@@ -121,10 +121,10 @@ export function parseDiagnostics(value: unknown): DiagnosticsSnapshot | null {
 
 export function productName(product: DiagnosticsSnapshot['product']): string {
   return product === 'browseros-neo'
-    ? 'BrowserOS neo'
+    ? 'Roo'
     : product === 'browseros-feedback'
-      ? 'BrowserOS (Reporter fallback)'
-      : 'BrowserOS'
+      ? 'Roo (Reporter fallback)'
+      : 'Roo'
 }
 
 export function formatMemory(bytes: number | null): string {
@@ -139,7 +139,7 @@ export function diagnosticSections(snapshot: DiagnosticsSnapshot) {
     {
       title: 'Versions',
       rows: [
-        ['BrowserOS', versions.browseros],
+        ['Roo', versions.browseros],
         ['Chromium', versions.chromium],
         [
           snapshot.product === 'browseros-neo' ? 'MCP server' : 'Agent server',
