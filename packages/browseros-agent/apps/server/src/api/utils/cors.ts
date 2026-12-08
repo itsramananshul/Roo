@@ -15,7 +15,7 @@ export type CorsOptions = Parameters<typeof cors>[0]
  * unchanged; it is the same id `wxt.config.ts` pins in the extension.
  */
 export const NATIVE_EXTENSION_ORIGIN =
-  'chrome-extension://bflpfmnmnokmjhmgnolecpppdbdophmk'
+  'chrome-extension://ljjkjdepjbhlhpenddldhcilghgpbjhl'
 
 const STATIC_ALLOWED_ORIGINS = new Set<string>([NATIVE_EXTENSION_ORIGIN])
 const EXTENSION_PROTOCOLS = new Set(['chrome-extension:', 'moz-extension:'])

@@ -10,7 +10,7 @@ import type {
   RemoteStore,
 } from '../../../src/lib/remote/remote-store'
 
-const EXTENSION_ORIGIN = 'chrome-extension://bflpfmnmnokmjhmgnolecpppdbdophmk'
+const EXTENSION_ORIGIN = 'chrome-extension://ljjkjdepjbhlhpenddldhcilghgpbjhl'
 const localServer = {
   server: { requestIP: () => ({ address: '127.0.0.1' }) },
 } as never
