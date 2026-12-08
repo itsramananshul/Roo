@@ -386,6 +386,23 @@ before it was deleted.
   the PWA manifest, and the page renders correctly at 390×844 with mobile
   emulation (pair screen, no horizontal overflow). The actual tap-on-phone step
   remains the one check that needs the physical device.
+- CLI matrix in the packaged app, `persist: false`, full access:
+  - **Claude Code** — `CLAUDE-OK`. The earlier `401 Invalid credential` was the
+    launching shell's `ANTHROPIC_BASE_URL=https://opencode.ai/inference/anthropic`
+    and short key inherited by the app, not a product defect; relaunched with a
+    clean environment it answers.
+  - **OpenCode** — `INCOGNITO-OK`; also drives the browser tools.
+  - **Codex** — reaches the model, then reports the account's own limit
+    ("You've hit your usage limit … Dec 10th"); the default `gpt-6.1-sol` is
+    also not in the account's catalog, while `/agents/:id/models` lists five.
+  - **Gemini** — the installed CLI (0.45.2) answers the ACP probe with "This
+    client is no longer supported for Gemini Code Assist for individuals …
+    migrate to Antigravity"; upstream retired the individual tier, so the picker
+    surfaces that error verbatim.
+- `bun run lint` and line endings: the index stores LF (`git ls-files --eol`
+  shows `i/lf w/crlf`), but `core.autocrlf=true` checks the tree out as CRLF, so
+  biome reports formatting noise on untouched files locally; CI sees LF. Files
+  touched in this pass were normalized to LF and are clean.
 
 ## Claw layer history (retained on the branch, not shipped)
 

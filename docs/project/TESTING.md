@@ -40,6 +40,10 @@ Live checks used in this round, in the Neo fork (CDP 9310, native server 9215):
    `#browseros-glow-overlay` until the run ends.
 4. Page context: submit from a page and confirm the server prompt carries the
    visible text/headings block (unit tests cover the renderer).
+5. CLI matrix: send one short `persist: false` turn per agent. Launch the app
+   from a shell without `ANTHROPIC_BASE_URL`/`ANTHROPIC_API_KEY` set, or Claude
+   Code talks to whatever gateway those point at. Codex needs a model the
+   account can access; Gemini CLI 0.45.2 refuses individual accounts upstream.
 
 ## Baseline / smoke (run before/after major changes)
 - cargo test -p claw-server (or targeted modules) for Rust backend.
