@@ -103,7 +103,7 @@ describe('mcp dual-era serving', () => {
     })
     expect(list.status).toBe(200)
     const tools = (list.json.result as { tools?: unknown[] })?.tools ?? []
-    expect(tools).toHaveLength(17)
+    expect(tools).toHaveLength(19)
   })
 
   it('serves modern clients over server/discover, advertising 2026-07-28', async () => {

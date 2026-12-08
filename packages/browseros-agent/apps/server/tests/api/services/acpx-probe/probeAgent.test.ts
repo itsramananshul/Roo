@@ -32,6 +32,27 @@ beforeEach(() => {
   delete process.env.BROWSEROS_ACPX_PROBE_TIMEOUT_MS
 })
 
+/**
+ * Windows wraps the agent command in a node `--eval` launcher whose argv and
+ * env ride in a base64url payload, so assertions read both the literal argv
+ * and the decoded payload.
+ */
+function renderArgv(argv: readonly string[]): string {
+  const joined = argv.join('\n')
+  const payload = joined.match(/[A-Za-z0-9_-]{80,}/)?.[0]
+  if (!payload) return joined
+  const decoded = JSON.parse(
+    Buffer.from(payload, 'base64url').toString('utf8'),
+  ) as { argv?: string[]; env?: Record<string, string> }
+  return [
+    ...joined.split('\n'),
+    ...(decoded.argv ?? []),
+    ...Object.entries(decoded.env ?? {}).map(
+      ([key, value]) => `${key}=${value}`,
+    ),
+  ].join('\n')
+}
+
 function baseProbeResult(overrides: Record<string, unknown> = {}) {
   return {
     agent: {
@@ -128,14 +149,17 @@ describe('probeAcpAgent — bundled-Bun launcher swap', () => {
     const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'bos-launcher-'))
     const binDir = path.join(tmpRoot, 'bin', 'third_party')
     fs.mkdirSync(binDir, { recursive: true })
-    const bunPath = path.join(binDir, 'bun')
+    const bunPath = path.join(
+      binDir,
+      process.platform === 'win32' ? 'bun.exe' : 'bun',
+    )
     fs.writeFileSync(bunPath, '#!/bin/sh\nexit 0\n', { mode: 0o755 })
 
     nextResult = baseProbeResult()
     await probeAcpAgent({ type: 'claude', resourcesDir: tmpRoot })
     expect(lastCall?.agent).toBeUndefined()
     expect(lastCall?.argv).toContain(bunPath)
-    expect(lastCall?.argv).toContain(
+    expect(renderArgv(lastCall?.argv ?? [])).toContain(
       '@agentclientprotocol/claude-agent-acp@^0.75.1',
     )
 

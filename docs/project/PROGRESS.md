@@ -324,7 +324,8 @@ handshake.
   picker, Full access and Memory; the `@` popover lists `Example Domain
   https://example.com/`; incognito (`persist: false`) answers "NO MEMORY." and
   leaves a pinned note's `useCount` at 0. The pre-existing onFinish persistence
-  of a conversation row for `persist: false` still reproduces (31 → 32 rows).
+  of a conversation row for `persist: false` still reproduced at that point
+  (31 → 32 rows); it was fixed the same day (see "Incognito ACP turns" below).
 
 ### Live checks in the packaged app (2026-12-08)
 
@@ -351,13 +352,40 @@ Run against `C:\Users\akans\Roo` on 9216/9311, not the fork:
 - `bun run typecheck` passes on a rerun (the earlier `TS2589` in
   `@browseros/server` did not reproduce); `apps/server` also passes alone.
 
-### Known pre-existing issue (not fixed here)
+### Incognito ACP turns no longer persist a conversation row (2026-12-08)
 
-`apps/server/src/api/services/chat-service.ts:697` persists an ACP conversation
-in `onFinish` even when the turn asked for incognito (`persist: false`). Memory
-retrieval and extraction already honor the flag; the conversation row still
-appears. This predates the native-first work (blame points at d9d4cb6f52) and is
-reported rather than changed, per the scope rule.
+The ACP `onFinish` branch of `chat-service.ts` persisted unconditionally; it now
+applies the same guard as the LLM path: `shouldPersist(request)` plus a finished
+turn (`!isAborted` and an assistant reply at the end of history). Memory was
+already gated. `chat-service-acp.test.ts` gains "keeps an incognito ACP turn out
+of SQLite", and the packaged app was re-verified live on 9216 with the rebuilt
+binary: a `persist: false` OpenCode turn answered `INCOGNITO-OK` and left the
+conversation list at 35, while the next `persist: true` turn added the row (36)
+before it was deleted.
+
+### Full verification pass on Windows (2026-12-08)
+
+- `bun run typecheck` (all packages): pass. `bun run build:agent`: pass.
+  `bun scripts/build/server.ts --target=windows-x64 --ci --no-upload`: pass;
+  the exe replaces `C:\Users\akans\Roo\server\resources\bin\browseros_server.exe`.
+- `apps/server` `test:api`: 307 pass / 0 fail, `test:agent`: 246 pass / 0 fail.
+  Two Windows-only test defects were fixed alongside the incognito change:
+  `mcp-dual-era.test.ts` still expected 17 browser tools (the branch ships 19,
+  including `document_pdf`/`document_pptx`), and `probeAgent.test.ts` created
+  `third_party/bun` where Windows resolves `bun.exe`, then asserted on argv that
+  the bundled launcher carries in a base64url payload.
+- The remaining suites fail for Windows test-harness reasons, not product
+  behavior: `test:lib` fails on `EBUSY` when an `afterEach` removes a temp
+  directory whose SQLite file was just closed, and on POSIX path/binary
+  expectations; `test:tools` assumes Git Bash reports `tmpdir()` as
+  `C:\...\Temp` (it reports `/tmp/...`); `test:integration` spawns the hardcoded
+  macOS app path and has no Windows override. `test:main` passes its
+  non-filesystem tests. Repo-wide `bun run lint` still reports CRLF formatting
+  across the tree; the touched files are format-clean.
+- Phone page over the LAN: `http://100.117.44.112:9216/remote` answers 200 with
+  the PWA manifest, and the page renders correctly at 390×844 with mobile
+  emulation (pair screen, no horizontal overflow). The actual tap-on-phone step
+  remains the one check that needs the physical device.
 
 ## Claw layer history (retained on the branch, not shipped)
 

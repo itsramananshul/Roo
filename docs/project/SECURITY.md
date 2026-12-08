@@ -30,8 +30,10 @@
 - **Page content stays data.** Active-tab text, headings, metadata and
   `@`-mentioned tabs travel in the existing untrusted delimiters; the AX tree is
   fetched only when a tool acts. The injection sanitizer is unchanged.
-- **Known limitation:** ACP incognito turns skip memory but still persist the
-  conversation row (`chat-service.ts` `onFinish`); see PROGRESS.md.
+- **Incognito is honored by both chat paths.** An ACP turn with `persist: false`
+  skips the conversation row the same way the LLM turn does, and neither path
+  writes memory for it. A turn that produced no assistant reply (error or stop)
+  is also not persisted.
 
 ## Principles
 - Local-first, secure-by-default, backend-enforced permissions.

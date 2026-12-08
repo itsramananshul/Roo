@@ -197,6 +197,26 @@ describe('ChatService ACP dispatch', () => {
     ).toBe(true)
   })
 
+  it('keeps an incognito ACP turn out of SQLite', async () => {
+    const fixture = deps()
+    await fixture.service.processMessage(
+      {
+        target: { type: 'claude', agentId: AGENT_ID },
+        conversationId: crypto.randomUUID(),
+        message: 'do not remember this',
+        persist: false,
+        isScheduledTask: false,
+        mode: 'agent',
+        origin: 'sidepanel',
+      },
+      new AbortController().signal,
+    )
+
+    // The finished turn still updates the live panel history, but an
+    // incognito conversation must not appear in the persisted list.
+    expect(fixture.conversationStore.save).not.toHaveBeenCalled()
+  })
+
   it('ignores a stored display copy that belongs to a different agent', async () => {
     const fixture = deps()
     fixture.conversationStore.get.mockImplementation(async () => ({
