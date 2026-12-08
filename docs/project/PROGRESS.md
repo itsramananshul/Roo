@@ -410,6 +410,47 @@ before it was deleted.
   biome reports formatting noise on untouched files locally; CI sees LF. Files
   touched in this pass were normalized to LF and are clean.
 
+### Live re-check of the packaged app (2026-12-08, server 9216, CDP 9311)
+
+Every headline behavior below was re-run against the packaged `C:\Users\akans\Roo`
+build, not the dev fork:
+
+- **Side panel on demand.** No `sidepanel.html` target existed before; after the
+  panel-open call the target appeared as
+  `chrome-extension://ljjkjdepjbhlhpenddldhcilghgpbjhl/sidepanel.html`. The open
+  snapshot shows the target picker ("OpenCode"), the model picker ("Agent
+  default"), the mode selector ("Full access", the default), the Memory toggle,
+  "Attach tabs (@)", a workspace-folder picker and the composer.
+- **Models loaded lazily and cached.** First `GET /agents/:id/models` took
+  2.63 s (it probes the CLI); the next call took 7 ms and returned the same
+  813-byte list.
+- **Pinned parallel conversations.** Three conversations ran at once — two on
+  OpenCode and one on Claude Code, each pinned to its own agent — and each
+  answered its own exact marker (`PAR3-OPENCODE-A`, `PAR3-OPENCODE-B`,
+  `PAR3-CLAUDE`); the batch took as long as the slowest run (28.9 s), so the
+  other two overlapped it.
+- **Page awareness.** A submit carrying an active-tab snapshot produced both
+  the H1 and the body marker from that page; a second submit carrying a
+  `selectedTabs` entry produced the active tab's H1 and the mentioned tab's H1,
+  proving the `@` path as well.
+- **Glow for every run.** A run on the real active tab made
+  `#browseros-glow-overlay` appear 309 ms after send and removed it when the run
+  finished.
+- **Full access.** A `full` turn opened two tabs, confirmed them, closed them,
+  and answered in one turn with no permission prompt (page count back to its
+  starting set afterwards).
+- **Modes.** `tests/agent/prompt.test.ts`,
+  `tests/agent/ai-sdk-agent-filesystem.test.ts` and
+  `tests/lib/agents/acp/acp-agent-policy.test.ts` — 48 pass / 0 fail — cover the
+  manual wording and the tool sets filtered for the LLM and ACP paths.
+- **Memory.** Settings returned both switches on; an explicit note was created,
+  found through FTS (`?query=Bengaluru`), then deleted and no longer found.
+- **Phone control.** `/remote/status` reports enabled, `POST /remote/pairing`
+  returned a live six-digit code, `/remote/pairing/qr.svg` rendered it (200,
+  `image/svg+xml`, 240 px), `/remote` serves the page, and the device list shows
+  the iPhone paired earlier. The physical tap on a phone is still the one step
+  that needs the owner's device.
+
 ## Claw layer history (retained on the branch, not shipped)
 
 ## Current phase
