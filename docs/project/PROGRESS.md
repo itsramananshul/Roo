@@ -450,6 +450,21 @@ build, not the dev fork:
   `image/svg+xml`, 240 px), `/remote` serves the page, and the device list shows
   the iPhone paired earlier. The physical tap on a phone is still the one step
   that needs the owner's device.
+- **Runs continue while browsing.** A turn started for one tab kept running
+  while the visible tab was switched twice, and answered `CONTINUE-OK`.
+- **Claw layer not launched.** The package launcher passes
+  `--disable-browseros-server` and points the browser at the native server
+  (9216). The stock Chromium distribution still carries
+  `BrowserClawServer/default/resources/bin/browseros-claw-server.exe` on disk,
+  but no process is started from it; four orphaned servers left by earlier
+  packaging tests in `%TEMP%\roo-pak-test*` were stopped, and the installed
+  BrowserClaw was untouched.
+- **Final-tree build gate.** On the committed tree: `bun run typecheck` passes
+  for every package, `bun run build:agent` passes (30.9 s),
+  `bun scripts/build/server.ts --target=windows-x64 --ci --no-upload` completes
+  (`browseros-server-resources-windows-x64.zip`), and `biome check` is clean on
+  every file changed in the last three commits. Repo-wide `bun run lint` still
+  shows only the CRLF checkout noise described above.
 
 ## Claw layer history (retained on the branch, not shipped)
 
