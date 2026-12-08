@@ -452,13 +452,15 @@ build, not the dev fork:
   that needs the owner's device.
 - **Runs continue while browsing.** A turn started for one tab kept running
   while the visible tab was switched twice, and answered `CONTINUE-OK`.
-- **Claw layer not launched.** The package launcher passes
+- **Claw layer gone from the package.** The launcher passes
   `--disable-browseros-server` and points the browser at the native server
-  (9216). The stock Chromium distribution still carries
-  `BrowserClawServer/default/resources/bin/browseros-claw-server.exe` on disk,
-  but no process is started from it; four orphaned servers left by earlier
-  packaging tests in `%TEMP%\roo-pak-test*` were stopped, and the installed
-  BrowserClaw was untouched.
+  (9216). The stock `BrowserClawServer` directory (41 MB, including
+  `browseros-claw-server.exe`) was removed from `C:\Users\akans\Roo`; a copy is
+  kept outside the package at `C:\Users\akans\roo-claw-backup`. A throwaway
+  headless launch of the packaged `chrome.exe` with a fresh profile then served
+  CDP normally and started no claw process, so the browser does not need it.
+  Four orphaned servers left by earlier packaging tests in `%TEMP%` were
+  stopped, and the installed BrowserClaw was untouched.
 - **Final-tree build gate.** On the committed tree: `bun run typecheck` passes
   for every package, `bun run build:agent` passes (30.9 s),
   `bun scripts/build/server.ts --target=windows-x64 --ci --no-upload` completes
