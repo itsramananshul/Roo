@@ -88,7 +88,7 @@ export const MCPServerHeader: FC<MCPServerHeaderProps> = ({
             </a>
           </div>
           <p className="mb-6 text-muted-foreground text-sm">
-            Connect BrowserOS to MCP clients like Claude Code, Gemini CLI and
+            Connect Roo to MCP clients like Claude Code, Gemini CLI and
             others.
           </p>
 
