@@ -10,11 +10,15 @@ Commands used for the native product, from `packages/browseros-agent`:
   files, so judge a change on its own files.
 - `cd apps/server && bun run test:api` — 307 pass / 0 fail (the Windows launcher
   and tool-count test defects were fixed on 2026-12-08).
-- `cd apps/server && bun run test:agent` — 246 pass / 0 fail. `test:lib` and
-  `test:tools` still fail on Windows harness assumptions only: `EBUSY` when a
-  temp SQLite dir is removed right after `closeDb()`, POSIX path expectations,
-  and `pwd` reporting `/tmp/...` from Git Bash. `test:integration` spawns the
-  hardcoded macOS app path and has no Windows override, so it cannot run here.
+- `cd apps/server && bun run test:agent` — 246 pass / 0 fail.
+- `cd apps/server && bun run test:tools` — 256 pass / 0 fail on Windows (the
+  filesystem assertions were made host-independent: POSIX spelled paths for
+  find/grep, temp-directory name for `pwd`, a shell-builtin loop for the
+  timeout case, and no cmd-literal quotes when writing a file).
+  `test:lib` still fails on Windows harness assumptions only: `EBUSY` when a
+  temp SQLite dir is removed right after `closeDb()` and POSIX path
+  expectations. `test:integration` spawns the hardcoded macOS app path and has
+  no Windows override, so it cannot run here.
 - `bun test apps/server/tests/lib/remote apps/server/tests/api/routes/remote.test.ts`
   — 12 pass; the memory suites add 17 (29 combined).
 - `cd apps/app && bun run test` — 66 of 67 files; the failure is the pre-existing
@@ -26,7 +30,7 @@ Commands used for the native product, from `packages/browseros-agent`:
   but the compiled exe is already written by then.
 - `bun run test:main` — its integration helper cannot start a browser on this
   machine (hardcoded macOS binary), so it fails before assertions; the tools
-  group's non-filesystem tests pass.
+  group runs on its own via `test:tools`.
 
 Live checks used in this round, in the Neo fork (CDP 9310, native server 9215):
 

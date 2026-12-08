@@ -374,14 +374,20 @@ before it was deleted.
   including `document_pdf`/`document_pptx`), and `probeAgent.test.ts` created
   `third_party/bun` where Windows resolves `bun.exe`, then asserted on argv that
   the bundled launcher carries in a base64url payload.
+- `test:tools`: 256 pass / 0 fail. The filesystem tests assumed POSIX output,
+  not product behavior: find/grep now compare a POSIX spelling of the reported
+  paths, the bash suite checks the temp directory name (Bun's `tmpdir()` is
+  `/tmp/...` under Git Bash while `pwd` prints the Windows path), uses a
+  cmd-builtin loop for the timeout case (`exec sleep` does not exist there),
+  and writes the file without literal quotes, and the tool-output test expects
+  the current Roo message.
 - The remaining suites fail for Windows test-harness reasons, not product
   behavior: `test:lib` fails on `EBUSY` when an `afterEach` removes a temp
   directory whose SQLite file was just closed, and on POSIX path/binary
-  expectations; `test:tools` assumes Git Bash reports `tmpdir()` as
-  `C:\...\Temp` (it reports `/tmp/...`); `test:integration` spawns the hardcoded
-  macOS app path and has no Windows override. `test:main` passes its
-  non-filesystem tests. Repo-wide `bun run lint` still reports CRLF formatting
-  across the tree; the touched files are format-clean.
+  expectations; `test:integration` spawns the hardcoded macOS app path and has
+  no Windows override. `test:main` passes everything except the integration
+  helper. Repo-wide `bun run lint` still reports CRLF formatting across the
+  tree; the touched files are format-clean.
 - Phone page over the LAN: `http://100.117.44.112:9216/remote` answers 200 with
   the PWA manifest, and the page renders correctly at 390×844 with mobile
   emulation (pair screen, no horizontal overflow). The actual tap-on-phone step
