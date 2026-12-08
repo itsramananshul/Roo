@@ -718,30 +718,38 @@ export class ChatService {
       messages: promptMessages,
       browserContext,
       abortSignal,
-      onFinish: async ({ messages }) => {
+      onFinish: async ({ messages, isAborted }) => {
         const existingIds = new Set(history.map((message) => message.id))
         history.push(
           ...messages.filter((message) => !existingIds.has(message.id)),
         )
         updateMessages(history)
-        await this.persistConversation({
-          id: request.conversationId,
-          messages: history,
-          targetType: agent.type,
-          origin: request.origin,
-          agentId: agent.id,
-          modelId: streamInput.agent.modelId,
-        })
 
-        if (memory) {
-          const assistantMessage = lastAssistantText(history)
-          if (assistantMessage) {
-            void this.getMemory().learn({
-              conversationId: request.conversationId,
-              userMessage: request.message,
-              assistantMessage,
-              candidates: memory,
-            })
+        // Same rule as the LLM path above: an incognito turn never reaches
+        // SQLite, and a turn without an assistant reply is not durable history
+        // (the next turn would append a second user message).
+        const turnCompleted =
+          !isAborted && history[history.length - 1]?.role === 'assistant'
+        if (shouldPersist(request) && turnCompleted) {
+          await this.persistConversation({
+            id: request.conversationId,
+            messages: history,
+            targetType: agent.type,
+            origin: request.origin,
+            agentId: agent.id,
+            modelId: streamInput.agent.modelId,
+          })
+
+          if (memory) {
+            const assistantMessage = lastAssistantText(history)
+            if (assistantMessage) {
+              void this.getMemory().learn({
+                conversationId: request.conversationId,
+                userMessage: request.message,
+                assistantMessage,
+                candidates: memory,
+              })
+            }
           }
         }
       },
