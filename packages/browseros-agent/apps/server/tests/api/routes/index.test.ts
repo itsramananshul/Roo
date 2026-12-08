@@ -157,7 +157,7 @@ describe('createApiRoutes', () => {
         method: 'POST',
         headers: {
           Host: 'localhost',
-          Origin: 'chrome-extension://bflpfmnmnokmjhmgnolecpppdbdophmk',
+          Origin: 'chrome-extension://ljjkjdepjbhlhpenddldhcilghgpbjhl',
         },
       },
       localServer,
@@ -190,7 +190,7 @@ describe('createApiRoutes', () => {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          Origin: 'chrome-extension://bflpfmnmnokmjhmgnolecpppdbdophmk',
+          Origin: 'chrome-extension://ljjkjdepjbhlhpenddldhcilghgpbjhl',
         },
         body,
       },
@@ -250,7 +250,7 @@ describe('createApiRoutes', () => {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
-            Origin: 'chrome-extension://bflpfmnmnokmjhmgnolecpppdbdophmk',
+            Origin: 'chrome-extension://ljjkjdepjbhlhpenddldhcilghgpbjhl',
           },
           body,
         },
