@@ -8,6 +8,12 @@ import type { FilesystemToolResult } from '../../../src/tools/filesystem/utils'
 let tmpDir: string
 let exec: (params: Record<string, unknown>) => Promise<FilesystemToolResult>
 
+// Tool output uses the host separator; assertions read a POSIX spelling so the
+// same expectations hold on Windows.
+function slashes(text: string): string {
+  return text.replaceAll('\\', '/')
+}
+
 beforeEach(async () => {
   tmpDir = join(
     tmpdir(),
@@ -58,16 +64,16 @@ describe('filesystem_find', () => {
     await createFileTree()
     const result = await exec({ pattern: '*.ts' })
     // Should find nested files too
-    expect(result.text).toContain('src/index.ts')
-    expect(result.text).toContain('tests/index.test.ts')
+    expect(slashes(result.text)).toContain('src/index.ts')
+    expect(slashes(result.text)).toContain('tests/index.test.ts')
   })
 
   it('supports explicit recursive patterns', async () => {
     await createFileTree()
     const result = await exec({ pattern: 'src/**/*.ts' })
-    expect(result.text).toContain('src/index.ts')
-    expect(result.text).toContain('src/utils.ts')
-    expect(result.text).not.toContain('tests/')
+    expect(slashes(result.text)).toContain('src/index.ts')
+    expect(slashes(result.text)).toContain('src/utils.ts')
+    expect(slashes(result.text)).not.toContain('tests/')
   })
 
   it('limits results', async () => {
