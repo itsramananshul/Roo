@@ -14,6 +14,8 @@ const GLOW_STOP_BTN_ID = 'roo-glow-stop-btn'
 
 const GLOW_THICKNESS = 1.0
 const GLOW_OPACITY = 0.6
+/** How often a lit page asks whether its tab is still being worked in. */
+const LIT_RECHECK_MS = 25_000
 
 let working: WorkingGlow | null = null
 let faviconMarker: FaviconMarker | null = null
@@ -263,6 +265,14 @@ export default defineContentScript({
       if (document.hidden) glow.hidden()
       else void glow.sync()
     })
+
+    // While lit, re-check now and then and when the window gains focus: a
+    // lost "off" would otherwise leave the dot until the page goes away.
+    const recheck = () => {
+      if (glow.conversationId) void glow.sync()
+    }
+    window.addEventListener('focus', recheck)
+    setInterval(recheck, LIT_RECHECK_MS)
 
     // The push that lit this tab may have gone to the page before this one
     // (a tab the agent opens is working before its first page commits).

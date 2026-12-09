@@ -14,7 +14,9 @@ export interface WorkingGlowEffects {
  * The page side of the working-tab glow and favicon dot. The background
  * pushes a message when a tab starts or stops being worked in, but a push
  * reaches only the page that is there at that moment, so the page also pulls
- * the current state whenever it starts, is restored, or becomes visible.
+ * the current state whenever it starts, is restored, or becomes visible, and
+ * while lit it re-checks now and then: a lost "off" must not leave a tab
+ * glowing or dotted after the agent is done with it.
  */
 export class WorkingGlow {
   private activeConversationId: string | null = null
@@ -39,7 +41,7 @@ export class WorkingGlow {
     }
   }
 
-  /** Lights the page when its tab is working. A pull never switches off: only a push does. */
+  /** Asks the background and follows its answer, unless a push came first. */
   async sync(): Promise<void> {
     const pushes = this.pushes
     let conversationId: string | undefined
@@ -48,8 +50,14 @@ export class WorkingGlow {
     } catch {
       return
     }
-    if (pushes !== this.pushes || !conversationId) return
-    this.light(conversationId)
+    if (pushes !== this.pushes) return
+    if (conversationId) {
+      this.light(conversationId)
+    } else if (this.activeConversationId) {
+      this.activeConversationId = null
+      this.effects.hide()
+      this.effects.unmark()
+    }
   }
 
   /** The overlay goes while the page is hidden; the dot stays for the tab strip. */

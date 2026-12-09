@@ -40,6 +40,8 @@ export interface ConversationPanelBrokerDeps {
  * extension component that opens panels or mutates tab-to-conversation state;
  * React panels merely render the mapping it publishes.
  */
+const MAX_RECENTLY_UNLIT = 100
+
 export class ConversationPanelBroker {
   private views: ConversationPanelViews = {}
   /**
@@ -48,6 +50,12 @@ export class ConversationPanelBroker {
    * agent actually works there, and a tab from an earlier turn not at all.
    */
   private glow: ConversationGlowTabs = {}
+  /**
+   * Tabs recently switched off, with the conversation that lit them, so a
+   * later load can repeat an "off" the page may have missed (it was loading
+   * when the message went out). Memory only, and bounded.
+   */
+  private readonly recentlyUnlit = new Map<number, string>()
   private loadPromise: Promise<void> | undefined
   private loopPromise: Promise<void> | undefined
   private connectAbort: AbortController | undefined
@@ -164,6 +172,16 @@ export class ConversationPanelBroker {
     await this.deps.writeGlow?.(nextGlow)
     this.glow = nextGlow
 
+    for (const stopped of unlit) {
+      this.recentlyUnlit.delete(stopped.tabId)
+      this.recentlyUnlit.set(stopped.tabId, stopped.conversationId)
+    }
+    for (const working of lit) this.recentlyUnlit.delete(working.tabId)
+    for (const tabId of this.recentlyUnlit.keys()) {
+      if (this.recentlyUnlit.size <= MAX_RECENTLY_UNLIT) break
+      this.recentlyUnlit.delete(tabId)
+    }
+
     await Promise.all(toOpen.map((assignment) => this.open(assignment)))
     await this.deactivate(unlit, next)
     for (const working of lit) await this.activate(working)
@@ -184,20 +202,20 @@ export class ConversationPanelBroker {
   }
 
   /**
-   * Re-sends the glow to a tab that just finished loading. A navigation
-   * replaces the document and its overlay, so a tab the agent navigates (or
-   * opened on about:blank, where content scripts never run) would otherwise
-   * lose its glow for the rest of the run.
+   * Re-sends the glow state to a tab that just finished loading: on for a
+   * tab still worked in, and off again for one recently switched off, whose
+   * page may have missed that message while it was loading.
    */
   async refreshGlow(tabId: number): Promise<void> {
     await this.reconciliation.catch(() => undefined)
     await this.ensureLoaded().catch(() => undefined)
     const lit = this.glow[String(tabId)]
-    if (!lit) return
+    const unlit = lit ? undefined : this.recentlyUnlit.get(tabId)
+    if (!lit && !unlit) return
     try {
       await this.deps.sendGlow(tabId, {
-        conversationId: lit.conversationId,
-        isActive: true,
+        conversationId: lit?.conversationId ?? unlit ?? '',
+        isActive: Boolean(lit),
       })
     } catch (error) {
       this.reportError(error, { phase: 'glow', tabId })
