@@ -136,6 +136,12 @@ export interface ActiveConversationRun {
   readonly signal: AbortSignal
   /** Binds tabs created by this run and requests their initial panel open. */
   associateTabs(tabIds: readonly number[]): boolean
+  /**
+   * Records tabs this run is working in (reading, acting, navigating), which
+   * is what makes their glow show. Unlike associateTabs it never changes
+   * which conversation a tab's panel displays.
+   */
+  markWorkingTabs(tabIds: readonly number[]): boolean
 }
 
 export interface ConversationRunActivity {
@@ -151,6 +157,8 @@ interface ConversationRunRecord {
   chunks: UIMessageChunk[]
   panelsVisible: boolean
   tabGroup?: ConversationTabGroupPresentation
+  /** Tabs this run has worked in; published while it runs, for the glow. */
+  workingTabIds: Set<number>
   abortController: AbortController
   reader?: ReadableStreamDefaultReader<UIMessageChunk>
   subscribers: Set<ReadableStreamDefaultController<UIMessageChunk>>
@@ -246,6 +254,8 @@ export class ConversationRuns {
       // until a later turn, its eventual group still describes the conversation
       // rather than only the latest prompt.
       tabGroup: existing?.tabGroup ?? input.tabGroup,
+      // Starts empty every turn: a tab glows only once this run works in it.
+      workingTabIds: new Set(),
       abortController: new AbortController(),
       subscribers: new Set(),
       sawErrorChunk: false,
@@ -365,6 +375,7 @@ export class ConversationRuns {
       tabGroup: record.tabGroup,
       signal: record.abortController.signal,
       associateTabs: (tabIds) => this.associateTabs(record, tabIds),
+      markWorkingTabs: (tabIds) => this.markWorkingTabs(record, tabIds),
     }
   }
 
@@ -557,7 +568,8 @@ export class ConversationRuns {
     record.deleting = true
     // Retire routing before waiting for provider cancellation. Panels must not
     // reattach to a conversation while its asynchronous teardown is unwinding.
-    let panelsChanged = false
+    // A deleting run's working tabs are no longer published either.
+    let panelsChanged = record.workingTabIds.size > 0
     for (const [tabId, owner] of this.panelByTab) {
       if (owner !== record) continue
       this.panelByTab.delete(tabId)
@@ -667,11 +679,52 @@ export class ConversationRuns {
     return true
   }
 
+  private markWorkingTabs(
+    record: ConversationRunRecord,
+    tabIds: readonly number[],
+  ): boolean {
+    // Scheduled (invisible) runs show nothing in the browser.
+    if (
+      !record.panelsVisible ||
+      record.status !== 'running' ||
+      record.deleting ||
+      record.abortController.signal.aborted ||
+      this.runs.get(record.conversationId) !== record
+    ) {
+      return false
+    }
+    let changed = false
+    for (const tabId of tabIds) {
+      if (!Number.isInteger(tabId) || tabId < 0) continue
+      if (record.workingTabIds.has(tabId)) continue
+      record.workingTabIds.add(tabId)
+      changed = true
+    }
+    if (changed) this.publishPanelAssignments()
+    return true
+  }
+
   removePanelTab(tabId: number): void {
-    if (this.panelByTab.delete(tabId)) this.publishPanelAssignments()
+    let changed = this.panelByTab.delete(tabId)
+    for (const record of this.runs.values()) {
+      if (record.workingTabIds.delete(tabId)) changed = true
+    }
+    if (changed) this.publishPanelAssignments()
   }
 
   private currentPanelAssignments(): ConversationPanelAssignments {
+    const workingTabs: ConversationPanelAssignments['workingTabs'] = []
+    for (const record of this.runs.values()) {
+      // A finished run's tabs drop out here, which is what ends their glow.
+      if (record.status !== 'running' || record.deleting) continue
+      for (const tabId of record.workingTabIds) {
+        workingTabs.push({
+          tabId,
+          conversationId: record.conversationId,
+          runId: record.runId,
+        })
+      }
+    }
     return {
       assignments: [...this.panelByTab.entries()]
         .map(([tabId, record]) => ({
@@ -681,6 +734,10 @@ export class ConversationRuns {
           status: record.status,
         }))
         .sort((a, b) => a.tabId - b.tabId),
+      // Omitted when empty so an idle payload keeps its original shape.
+      ...(workingTabs.length > 0 && {
+        workingTabs: workingTabs.sort((a, b) => a.tabId - b.tabId),
+      }),
     }
   }
 
@@ -777,7 +834,11 @@ export class ConversationRuns {
     }
     record.subscribers.clear()
 
-    if ([...this.panelByTab.values()].includes(record)) {
+    // Publishing drops this run's working tabs, ending their glow.
+    if (
+      record.workingTabIds.size > 0 ||
+      [...this.panelByTab.values()].includes(record)
+    ) {
       this.publishPanelAssignments()
     }
     try {

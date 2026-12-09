@@ -68,6 +68,12 @@ export default defineBackground(() => {
   chrome.tabs.onCreated.addListener((tab) => {
     if (tab.id !== undefined) preparePanel(tab.id)
   })
+  // A finished load replaced the page and its glow overlay; relight it when
+  // the agent is still working in that tab.
+  chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
+    if (changeInfo.status !== 'complete') return
+    void conversationPanelBroker.refreshGlow(tabId).catch(() => undefined)
+  })
 
   Capabilities.initialize().catch(() => null)
 

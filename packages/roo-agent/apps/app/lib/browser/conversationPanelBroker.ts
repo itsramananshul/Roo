@@ -5,10 +5,13 @@ import {
 } from '@roo/shared/schemas/conversation-panels'
 import { EventSourceParserStream } from 'eventsource-parser/stream'
 import type { GlowMessage } from '@/entrypoints/glow.content/GlowMessage'
-import type { ConversationPanelViews } from './conversationPanelStorage'
+import type {
+  ConversationGlowTabs,
+  ConversationPanelViews,
+} from './conversationPanelStorage'
 
 export interface ConversationPanelBrokerErrorContext {
-  phase: 'stream' | 'open-panel' | 'completion-effect'
+  phase: 'stream' | 'open-panel' | 'completion-effect' | 'glow'
   tabId?: number
 }
 
@@ -19,6 +22,9 @@ export interface ConversationPanelBrokerDeps {
   openPanel(target: { tabId: number; windowId: number }): Promise<void>
   readViews(): Promise<ConversationPanelViews>
   writeViews(views: ConversationPanelViews): Promise<void>
+  /** Persisted glow state; without it the glow table lives in memory only. */
+  readGlow?(): Promise<ConversationGlowTabs>
+  writeGlow?(glow: ConversationGlowTabs): Promise<void>
   sendGlow(tabId: number, message: GlowMessage): Promise<void> | void
   hasShownConfetti(): Promise<boolean>
   markConfettiShown(): Promise<void>
@@ -36,9 +42,13 @@ export interface ConversationPanelBrokerDeps {
  */
 export class ConversationPanelBroker {
   private views: ConversationPanelViews = {}
+  /**
+   * Glow follows the tabs a running run works in (the server's `workingTabs`),
+   * not panel routing: the tab a message was sent from glows only once the
+   * agent actually works there, and a tab from an earlier turn not at all.
+   */
+  private glow: ConversationGlowTabs = {}
   private loadPromise: Promise<void> | undefined
-  // Glow follows execution; visibility is a one-time creation effect.
-  private readonly activatedRunByTab = new Map<number, string>()
   private loopPromise: Promise<void> | undefined
   private connectAbort: AbortController | undefined
   private stopped = true
@@ -79,7 +89,13 @@ export class ConversationPanelBroker {
         // A tab-close event can wake a cold worker before the SSE connection.
         // Load retained open receipts before constructing the remaining table.
         await this.ensureLoaded()
-        await this.applyAssignments({ assignments: Object.values(this.views) })
+        await this.applyAssignments({
+          assignments: Object.values(this.views),
+          workingTabs: Object.entries(this.glow).map(([tabId, lit]) => ({
+            tabId: Number(tabId),
+            ...lit,
+          })),
+        })
       })
     this.reconciliation = cleaned
     await cleaned
@@ -110,14 +126,21 @@ export class ConversationPanelBroker {
           },
         ]),
     )
-    const stopped = Object.values(previous).filter((assignment) => {
-      if (assignment.status !== 'running') return false
-      const replacement = next[String(assignment.tabId)]
-      return !sameRunningAssignment(assignment, replacement)
-    })
-    const running = Object.values(next).filter(
-      (assignment) => assignment.status === 'running',
-    )
+    const nextGlow: ConversationGlowTabs = {}
+    for (const working of assignments.workingTabs ?? []) {
+      if (this.closedTabs.has(working.tabId)) continue
+      nextGlow[String(working.tabId)] = {
+        conversationId: working.conversationId,
+        runId: working.runId,
+      }
+    }
+    const previousGlow = this.glow
+    const unlit = Object.entries(previousGlow)
+      .filter(([tabId, lit]) => !sameRun(lit, nextGlow[tabId]))
+      .map(([tabId, lit]) => ({ tabId: Number(tabId), ...lit }))
+    const lit = Object.entries(nextGlow)
+      .filter(([tabId, working]) => !sameRun(working, previousGlow[tabId]))
+      .map(([tabId, working]) => ({ tabId: Number(tabId), ...working }))
 
     const toOpen = Object.values(next).filter(
       (assignment) =>
@@ -136,27 +159,49 @@ export class ConversationPanelBroker {
     // the next heartbeat must still see the old state and retry the full handoff.
     await this.deps.writeViews(next)
     this.views = next
+    // Same rule for glow: record it before the messages go out, so a worker
+    // restart mid-way still knows which tabs to switch off later.
+    await this.deps.writeGlow?.(nextGlow)
+    this.glow = nextGlow
 
-    for (const assignment of stopped) {
-      this.activatedRunByTab.delete(assignment.tabId)
-    }
     await Promise.all(toOpen.map((assignment) => this.open(assignment)))
-    await this.deactivate(stopped, next)
-    for (const assignment of running) await this.activate(assignment)
+    await this.deactivate(unlit, next)
+    for (const working of lit) await this.activate(working)
+  }
+
+  /**
+   * Re-sends the glow to a tab that just finished loading. A navigation
+   * replaces the document and its overlay, so a tab the agent navigates (or
+   * opened on about:blank, where content scripts never run) would otherwise
+   * lose its glow for the rest of the run.
+   */
+  async refreshGlow(tabId: number): Promise<void> {
+    await this.reconciliation.catch(() => undefined)
+    await this.ensureLoaded().catch(() => undefined)
+    const lit = this.glow[String(tabId)]
+    if (!lit) return
+    try {
+      await this.deps.sendGlow(tabId, {
+        conversationId: lit.conversationId,
+        isActive: true,
+      })
+    } catch (error) {
+      this.reportError(error, { phase: 'glow', tabId })
+    }
   }
 
   private async deactivate(
-    stopped: ConversationPanelAssignment[],
+    stopped: GlowingTab[],
     next: ConversationPanelViews,
   ): Promise<void> {
-    const completed = stopped.filter((assignment) => {
-      const replacement = next[String(assignment.tabId)]
-      return (
-        replacement?.conversationId === assignment.conversationId &&
-        replacement.runId === assignment.runId &&
-        replacement.status === 'completed'
-      )
-    })
+    // A run's outcome comes from the routing table: any panel still showing
+    // that exact run says whether it completed (for the first-run confetti).
+    const completedRuns = new Set(
+      Object.values(next)
+        .filter((assignment) => assignment.status === 'completed')
+        .map((assignment) => runKey(assignment)),
+    )
+    const completed = stopped.filter((glow) => completedRuns.has(runKey(glow)))
     let showCompletion = false
     if (completed.length > 0) {
       try {
@@ -256,25 +301,27 @@ export class ConversationPanelBroker {
     }
   }
 
-  private async activate(
-    assignment: ConversationPanelAssignment,
-  ): Promise<void> {
-    if (this.activatedRunByTab.get(assignment.tabId) === assignment.runId) {
-      return
+  private async activate(working: GlowingTab): Promise<void> {
+    try {
+      await this.deps.sendGlow(working.tabId, {
+        conversationId: working.conversationId,
+        isActive: true,
+      })
+    } catch (error) {
+      this.reportError(error, { phase: 'glow', tabId: working.tabId })
     }
-    await this.deps.sendGlow(assignment.tabId, {
-      conversationId: assignment.conversationId,
-      isActive: true,
-    })
-    this.activatedRunByTab.set(assignment.tabId, assignment.runId)
   }
 
   private async ensureLoaded(): Promise<void> {
     if (!this.loadPromise) {
-      const loading = this.deps.readViews().then((views) => {
+      const loading = Promise.all([
+        this.deps.readViews(),
+        this.deps.readGlow?.() ?? Promise.resolve(this.glow),
+      ]).then(([views, glow]) => {
         // Session storage carries the last assignment set across MV3 worker
         // suspension, allowing reconciliation to stop glows from a finished run.
         this.views = views
+        this.glow = glow
       })
       this.loadPromise = loading
       try {
@@ -302,16 +349,26 @@ export class ConversationPanelBroker {
   }
 }
 
-function sameRunningAssignment(
-  left: ConversationPanelAssignment | undefined,
-  right: ConversationPanelAssignment | undefined,
+interface GlowingTab {
+  tabId: number
+  conversationId: string
+  runId: string
+}
+
+function sameRun(
+  left: { conversationId: string; runId: string } | undefined,
+  right: { conversationId: string; runId: string } | undefined,
 ): boolean {
   return (
-    left?.status === 'running' &&
-    right?.status === 'running' &&
+    left !== undefined &&
+    right !== undefined &&
     left.conversationId === right.conversationId &&
     left.runId === right.runId
   )
+}
+
+function runKey(run: { conversationId: string; runId: string }): string {
+  return `${run.conversationId}\0${run.runId}`
 }
 
 function waitFor(milliseconds: number, signal: AbortSignal): Promise<void> {

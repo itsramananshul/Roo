@@ -50,6 +50,7 @@ function activeRun(conversationId: string): ActiveConversationRun {
     tabGroup: { title: 'roo/research', colorKey: 'browseros' },
     signal: new AbortController().signal,
     associateTabs: () => true,
+    markWorkingTabs: () => true,
   }
 }
 
