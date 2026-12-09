@@ -11,7 +11,15 @@ export interface LoadState {
   /** Last document.readyState read ("loading", "interactive", "complete"), or "unknown". */
   readyState: string
   url: string
+  /**
+   * True when a JavaScript dialog froze the page before it finished loading;
+   * the load resumes once the dialog is answered (see PageUiTracker).
+   */
+  dialog?: boolean
 }
+
+/** Calls `listener` when a JavaScript dialog is (or becomes) open on the page; returns an unsubscribe. */
+export type DialogWatch = (listener: () => void) => () => void
 
 /**
  * How long a navigation call waits for its load. With `returnAfterMs` it
@@ -54,29 +62,63 @@ function abortError(signal?: AbortSignal): Error {
 export async function waitForLoad(
   session: ProtocolApi,
   opts: LoadWaitOptions = {},
+  watchDialog?: DialogWatch,
 ): Promise<LoadState> {
   const returnAfterMs =
     opts.returnAfterMs ??
     (opts.signal ? Number.POSITIVE_INFINITY : TIMEOUTS.PAGE_LOAD_WAIT)
   const returnAt = Date.now() + returnAfterMs
   let state = { readyState: 'unknown', url: '' }
-  await delay(50, opts.signal)
-  for (;;) {
-    try {
-      const result = await session.Runtime.evaluate({
-        expression: '({readyState: document.readyState, url: location.href})',
-        returnByValue: true,
-      })
-      const value = result.result?.value as typeof state | undefined
-      if (value) state = value
-      if (state.readyState === 'complete') return { complete: true, ...state }
-    } catch (error) {
-      // A torn-down execution context mid-navigation is expected; keep
-      // polling. A closed tab or dropped connection will never load.
-      if (isSessionGone(error)) throw error
+  // A dialog (an alert in an onload handler, a beforeunload prompt) freezes
+  // the renderer, so readyState reads would hang until the CDP request
+  // timeout; stop polling and report it instead.
+  let dialogOpen = false
+  let onDialog = () => {}
+  const dialogOpened = new Promise<'dialog'>((resolve) => {
+    onDialog = () => {
+      dialogOpen = true
+      resolve('dialog')
     }
-    if (Date.now() >= returnAt) return { complete: false, ...state }
-    await delay(LOAD_POLL_MS, opts.signal)
+  })
+  // Subscribe after the first pause: by then Page.javascriptDialogClosed for
+  // a dialog this navigation discarded has arrived, and a dialog the new page
+  // opened meanwhile is still caught (watchDialog reports a pending one).
+  await delay(50, opts.signal)
+  const unwatch = watchDialog?.(onDialog) ?? (() => {})
+  try {
+    for (;;) {
+      if (dialogOpen) return { complete: false, ...state, dialog: true }
+      const read = await readLoadState(session, dialogOpened)
+      if (read === 'dialog') return { complete: false, ...state, dialog: true }
+      if (read) state = read
+      if (state.readyState === 'complete') return { complete: true, ...state }
+      if (Date.now() >= returnAt) return { complete: false, ...state }
+      await delay(LOAD_POLL_MS, opts.signal)
+    }
+  } finally {
+    unwatch()
+  }
+}
+
+async function readLoadState(
+  session: ProtocolApi,
+  dialogOpened: Promise<'dialog'>,
+): Promise<{ readyState: string; url: string } | 'dialog' | undefined> {
+  const reading = session.Runtime.evaluate({
+    expression: '({readyState: document.readyState, url: location.href})',
+    returnByValue: true,
+  })
+  try {
+    const result = await Promise.race([reading, dialogOpened])
+    if (result === 'dialog') return 'dialog'
+    return result.result?.value as { readyState: string; url: string }
+  } catch (error) {
+    // A torn-down execution context mid-navigation is expected; keep
+    // polling. A closed tab or dropped connection will never load.
+    if (isSessionGone(error)) throw error
+    return undefined
+  } finally {
+    reading.catch(() => {})
   }
 }
 
@@ -92,6 +134,7 @@ export class Navigation {
   constructor(
     private readonly pages: PageManager,
     private readonly pageId: number,
+    private readonly watchDialog?: DialogWatch,
   ) {}
 
   /**
@@ -104,7 +147,7 @@ export class Navigation {
       allowUnresponsive: true,
     })
     await session.Page.navigate({ url })
-    return waitForLoad(session, opts)
+    return waitForLoad(session, opts, this.watchDialog)
   }
 
   async reload(opts: LoadWaitOptions = {}): Promise<LoadState> {
@@ -112,7 +155,7 @@ export class Navigation {
       allowUnresponsive: true,
     })
     await session.Page.reload()
-    return waitForLoad(session, opts)
+    return waitForLoad(session, opts, this.watchDialog)
   }
 
   async back(opts: LoadWaitOptions = {}): Promise<LoadState> {
@@ -132,6 +175,6 @@ export class Navigation {
       expression: `history.${direction}()`,
       awaitPromise: true,
     })
-    return waitForLoad(session, opts)
+    return waitForLoad(session, opts, this.watchDialog)
   }
 }

@@ -9,6 +9,7 @@ import type { UIMessage } from 'ai'
 import { Hono } from 'hono'
 import { z } from 'zod'
 import {
+  type ConversationDetail,
   type ConversationStore,
   DbConversationStore,
 } from '../../lib/conversations/conversation-store'
@@ -65,6 +66,22 @@ const ForkConversationSchema = z
   })
   .strict()
 
+/**
+ * A conversation as these routes send it. Hono's RPC types re-derive every
+ * response body through its recursive JSONParsed type, and doing that for
+ * UIMessage's deeply generic part unions exceeds TypeScript's instantiation
+ * depth (TS2589, reported without a location while the route's declaration
+ * is emitted, so it appeared intermittently whenever this file changed). The
+ * runtime JSON is unchanged; the type only stops at `unknown[]`, and the
+ * app's client casts the messages back to UIMessage[] as it already did.
+ */
+type ConversationJson = Omit<ConversationDetail, 'messages'> & {
+  messages: unknown[]
+}
+
+const asJson = (conversation: ConversationDetail): ConversationJson =>
+  conversation
+
 export function createConversationRoutes(
   options: { store?: ConversationRouteStore } = {},
 ) {
@@ -80,7 +97,7 @@ export function createConversationRoutes(
           c.req.valid('param').conversationId,
         )
         if (!conversation) return c.json({ error: 'Unknown conversation' }, 404)
-        return c.json({ conversation })
+        return c.json({ conversation: asJson(conversation) })
       },
     )
     .put(
@@ -136,7 +153,7 @@ export function createConversationRoutes(
             404,
           )
         }
-        return c.json({ conversation: result.conversation }, 201)
+        return c.json({ conversation: asJson(result.conversation) }, 201)
       },
     )
     .put(

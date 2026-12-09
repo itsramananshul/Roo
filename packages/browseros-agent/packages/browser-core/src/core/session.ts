@@ -51,13 +51,7 @@ export class BrowserSession {
         await this.frames.registerPage(session, pageId, sessionId)
         await hooks.onSessionAttached?.(session, pageId, sessionId)
       },
-      watchDialog: (pageId, listener) => {
-        if (this.pageUi.pendingDialog(pageId)) {
-          listener()
-          return () => {}
-        }
-        return this.pageUi.onDialog(pageId, () => listener())
-      },
+      watchDialog: (pageId, listener) => this.watchDialog(pageId, listener),
     })
     this.connection.Target.on('detachedFromTarget', (params) => {
       if (params.sessionId) this.pages.detachSession(params.sessionId)
@@ -79,9 +73,20 @@ export class BrowserSession {
     return new Input(this.observe(pageId), this.pages, pageId)
   }
 
-  /** Navigation (url/back/forward/reload) for a page. */
+  /** Navigation (url/back/forward/reload) for a page; load waits stop at a dialog. */
   nav(pageId: number): Navigation {
-    return new Navigation(this.pages, pageId)
+    return new Navigation(this.pages, pageId, (listener) =>
+      this.watchDialog(pageId, listener),
+    )
+  }
+
+  /** Calls `listener` now if a dialog is open on the page, else when one opens. */
+  private watchDialog(pageId: number, listener: () => void): () => void {
+    if (this.pageUi.pendingDialog(pageId)) {
+      listener()
+      return () => {}
+    }
+    return this.pageUi.onDialog(pageId, () => listener())
   }
 
   /** Captures a page screenshot, optionally overlaying current snapshot refs. */
