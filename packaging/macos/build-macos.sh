@@ -369,6 +369,34 @@ SERVER_BIN="$OUTER_APP/Contents/Resources/server/resources/bin/roo-server"
 [ -f "$SERVER_BIN" ] || fail "The server artifact has no resources/bin/roo-server; rebuild it from this checkout."
 chmod +x "$SERVER_BIN"
 
+# --- uv for the Python compute tools ----------------------------------------
+# The python, code_check, math and plot tools set up CPython and their
+# packages on first use with uv (hash-locked wheels, into Roo's data folder;
+# apps/server/src/tools/compute/python-runtime.ts). The server looks for uv
+# next to roo-server. Pinned release, checked against its SHA-256.
+UV_VERSION="0.13.10"
+UV_SHA256="e419bf07533bdbf48795fc793601c834dd79db57a8c49ce8e25cfe3a8639958d"
+UV_URL="https://github.com/astral-sh/uv/releases/download/$UV_VERSION/uv-aarch64-apple-darwin.tar.gz"
+UV_TARBALL="$CACHE/uv-$UV_VERSION-aarch64-apple-darwin.tar.gz"
+UV_BIN="$OUTER_APP/Contents/Resources/server/resources/bin/uv"
+step "Adding uv $UV_VERSION for the Python tools"
+if [ ! -f "$UV_TARBALL" ]; then
+  curl -L --fail --progress-bar -o "$UV_TARBALL.part" "$UV_URL"
+  mv "$UV_TARBALL.part" "$UV_TARBALL"
+fi
+uv_sha="$(shasum -a 256 "$UV_TARBALL" | awk '{print $1}')"
+[ "$uv_sha" = "$UV_SHA256" ] || fail "Unexpected uv download (sha256 $uv_sha, expected $UV_SHA256).
+Delete $UV_TARBALL and run again."
+UV_EXTRACT="$WORK/uv"
+rm -rf "$UV_EXTRACT"
+mkdir -p "$UV_EXTRACT"
+tar -xzf "$UV_TARBALL" -C "$UV_EXTRACT"
+install -m 0755 "$UV_EXTRACT/uv-aarch64-apple-darwin/uv" "$UV_BIN"
+rm -rf "$UV_EXTRACT"
+"$UV_BIN" --version >/dev/null || fail "The bundled uv does not run."
+echo "uv $UV_VERSION added."
+# --- end uv ------------------------------------------------------------------
+
 step "Building the on-device speech helper"
 # Push-to-talk runs roo-transcribe from resources/bin. The server artifact is
 # cross-platform and does not carry it, so compile it here (needs swiftc from
@@ -717,6 +745,8 @@ codesign --force "${SIGN_ARGS[@]}" --identifier com.roo.server "$SERVER_BIN"
 if [ -f "$TRANSCRIBE_BIN" ]; then
   codesign --force "${SIGN_ARGS[@]}" --identifier com.roo.transcribe "$TRANSCRIBE_BIN"
 fi
+# uv for the Python tools (re-signed so the whole bundle carries one identity).
+codesign --force "${SIGN_ARGS[@]}" --identifier com.roo.uv "$UV_BIN"
 # Inside-out: libraries and tools, Sparkle, helper apps, framework, browser.
 # The outer applet is then signed without --deep so it seals the browser's
 # signatures instead of re-signing them with generic identifiers.
