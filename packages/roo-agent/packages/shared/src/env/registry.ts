@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { PATHS } from '../constants/paths'
 
 export type EnvMode = 'development' | 'production'
 export type EnvSection =
@@ -55,7 +56,8 @@ export const ENV_REGISTRY: readonly EnvKeySpec[] = [
     schema: stringSchema,
     modes: {
       development: {
-        value: '/Applications/Roo.app/Contents/MacOS/Roo',
+        // The browser bundled inside Roo.app, not the outer launcher.
+        value: PATHS.DEFAULT_BROWSER_BINARY,
       },
     },
   },

@@ -7,16 +7,16 @@ import (
 )
 
 // releaseBundleVersionPrefix is the update-feed epoch that the release pipeline stamps in
-// front of the BrowserOS version in CFBundleVersion ("10000.0.51.1.3") just before signing.
+// front of the Roo version in CFBundleVersion ("10000.0.51.1.3") just before signing.
 // Unstamped local builds keep a Chromium-shaped CFBundleVersion instead.
 const releaseBundleVersionPrefix = "10000."
 
-// NativeBrowserOSVersion reports the BrowserOS release of the app bundle that contains
+// NativeRooVersion reports the Roo release of the app bundle that contains
 // binary, for the sidecar's instance.browseros_version. Only the release stamp counts:
 // anything else returns "", which the server treats as unknown. The code
 // signature itself is not verified; like the rest of this launcher, it trusts the local
 // install, and a wrong stamp can only over-advertise gated features to that developer.
-func NativeBrowserOSVersion(binary string) string {
+func NativeRooVersion(binary string) string {
 	plist := bundleInfoPlist(binary)
 	if plist == "" {
 		return ""
@@ -25,10 +25,10 @@ func NativeBrowserOSVersion(binary string) string {
 	if err != nil {
 		return ""
 	}
-	return browserOSVersionFromBundleVersion(strings.TrimSpace(string(out)))
+	return rooVersionFromBundleVersion(strings.TrimSpace(string(out)))
 }
 
-func browserOSVersionFromBundleVersion(bundleVersion string) string {
+func rooVersionFromBundleVersion(bundleVersion string) string {
 	if !strings.HasPrefix(bundleVersion, releaseBundleVersionPrefix) {
 		return ""
 	}

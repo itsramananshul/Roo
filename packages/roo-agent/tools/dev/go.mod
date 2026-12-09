@@ -1,4 +1,4 @@
-module browseros-dev
+module roo-dev
 
 go 1.25.7
 

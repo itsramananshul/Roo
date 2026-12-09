@@ -6,7 +6,7 @@ import (
 	"reflect"
 	"testing"
 
-	"browseros-dev/proc"
+	"roo-dev/proc"
 )
 
 func TestWatchModeLabelsManualBuilds(t *testing.T) {
@@ -46,19 +46,20 @@ func TestResolveWatchDefaultPortsReadsEnvExample(t *testing.T) {
 func TestBuildWatchEnvForwardsProfileAndStateRoot(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
-	t.Setenv("BROWSEROS_DIR", "")
+	t.Setenv("ROO_DIR", "")
 	env, err := buildWatchEnv(proc.Ports{
 		CDP:       9012,
 		Server:    9123,
 		Extension: 9321,
-	}, "/tmp/browseros-dev")
+	}, "/tmp/roo-dev-profile")
 	if err != nil {
 		t.Fatalf("buildWatchEnv returned error: %v", err)
 	}
 
 	for _, want := range []string{
-		"BROWSEROS_USER_DATA_DIR=/tmp/browseros-dev",
-		"BROWSEROS_DIR=" + filepath.Join(home, ".browseros-dev"),
+		"ROO_USER_DATA_DIR=/tmp/roo-dev-profile",
+		"ROO_DIR=" + filepath.Join(home, ".roo-dev"),
+		"ROO_SERVER_PORT=9123",
 	} {
 		if !hasEnvEntry(env, want) {
 			t.Fatalf("expected env to contain %q, got %#v", want, env)
@@ -67,20 +68,20 @@ func TestBuildWatchEnvForwardsProfileAndStateRoot(t *testing.T) {
 }
 
 func TestBuildWatchEnvHonorsAndNormalizesStateOverride(t *testing.T) {
-	stateRoot := filepath.Join(t.TempDir(), "browseros-state")
-	t.Setenv("BROWSEROS_DIR", stateRoot)
+	stateRoot := filepath.Join(t.TempDir(), "roo-state")
+	t.Setenv("ROO_DIR", stateRoot)
 	env, err := buildWatchEnv(proc.Ports{CDP: 9012, Server: 9123}, "/tmp/profile")
 	if err != nil {
 		t.Fatalf("buildWatchEnv returned error: %v", err)
 	}
-	if !hasEnvEntry(env, "BROWSEROS_DIR="+stateRoot) {
+	if !hasEnvEntry(env, "ROO_DIR="+stateRoot) {
 		t.Fatalf("expected state override in %#v", env)
 	}
 }
 
-func TestBrowserOSManualProcKeepsProductStateEnvironment(t *testing.T) {
-	env := []string{"PATH=/bin", "BROWSEROS_DIR=/tmp/browseros-state"}
-	cfg := browserOSManualProcConfig(
+func TestRooManualProcKeepsProductStateEnvironment(t *testing.T) {
+	env := []string{"PATH=/bin", "ROO_DIR=/tmp/roo-state"}
+	cfg := rooManualProcConfig(
 		t.TempDir(),
 		env,
 		proc.Ports{CDP: 9012, Server: 9123},
@@ -108,4 +109,27 @@ func writeWatchEnvExample(t *testing.T, contents string) string {
 		t.Fatal(err)
 	}
 	return root
+}
+
+func TestBuildWatchEnvMovesLegacyDevStateOnce(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("ROO_DIR", "")
+	legacy := filepath.Join(home, ".browseros-dev")
+	if err := os.MkdirAll(filepath.Join(legacy, "db"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	env, err := buildWatchEnv(proc.Ports{CDP: 9012, Server: 9123, Extension: 9321}, "/tmp/profile")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !hasEnvEntry(env, "ROO_DIR="+filepath.Join(home, ".roo-dev")) {
+		t.Fatalf("expected the migrated dev dir in %#v", env)
+	}
+	if _, err := os.Stat(filepath.Join(home, ".roo-dev", "db")); err != nil {
+		t.Fatalf("expected legacy data under .roo-dev: %v", err)
+	}
+	if _, err := os.Stat(legacy); !os.IsNotExist(err) {
+		t.Fatalf("legacy dir should be gone, stat err=%v", err)
+	}
 }

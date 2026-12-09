@@ -3,11 +3,11 @@ package cmd
 import (
 	"path/filepath"
 
-	"browseros-dev/proc"
+	"roo-dev/proc"
 )
 
 // writeServerSidecarConfig writes a server's launch config. browserBinary, when known, lets
-// the config carry the native BrowserOS version the way a browser-launched config does.
+// the config carry the native Roo version the way a browser-launched config does.
 func writeServerSidecarConfig(path string, resourcesDir string, executionDir string, p proc.Ports, browserBinary string) error {
 	return proc.WriteSidecarConfig(path, proc.SidecarConfigOptions{
 		Ports:         p,

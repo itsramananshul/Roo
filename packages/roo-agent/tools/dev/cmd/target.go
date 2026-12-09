@@ -8,20 +8,20 @@ import (
 	"strconv"
 	"strings"
 
-	"browseros-dev/proc"
+	"roo-dev/proc"
 )
 
 const (
 	targetDev  = "dev"
 	targetProd = "prod"
 
-	devDirName  = ".browseros-dev"
-	prodDirName = ".browseros"
+	devDirName  = proc.DevStateDirName
+	prodDirName = proc.ProdStateDirName
 )
 
 type resetTargetOptions struct {
 	Target             string
-	BrowserOSDir       string
+	RooDir             string
 	Ports              string
 	BrowserUserDataDir string
 }
@@ -29,7 +29,7 @@ type resetTargetOptions struct {
 type resetTarget struct {
 	Name                string
 	Title               string
-	BrowserOSDir        string
+	RooDir              string
 	LimaHome            string
 	Ports               *proc.Ports
 	BrowserUserDataDirs []string
@@ -55,7 +55,7 @@ func resolveResetTarget(root string, opts resetTargetOptions) (resetTarget, erro
 }
 
 func resolveDevTarget(root string, opts resetTargetOptions) (resetTarget, error) {
-	browserosDir, err := resolveBrowserOSDir(opts.BrowserOSDir, devDirName)
+	rooDir, err := resolveRooDir(opts.RooDir, devDirName)
 	if err != nil {
 		return resetTarget{}, err
 	}
@@ -68,46 +68,46 @@ func resolveDevTarget(root string, opts resetTargetOptions) (resetTarget, error)
 		return resetTarget{}, err
 	}
 	// Watch ownership metadata has one shared home location even when the
-	// BrowserOS product state is redirected through BROWSEROS_DIR or a flag.
+	// Roo product state is redirected through ROO_DIR or a flag.
 	watchRunStateDir, err := proc.DefaultWatchRunBaseDir()
 	if err != nil {
 		return resetTarget{}, err
 	}
 	return resetTarget{
 		Name:                targetDev,
-		Title:               "BrowserOS dev reset",
-		BrowserOSDir:        browserosDir,
-		LimaHome:            filepath.Join(browserosDir, "lima"),
+		Title:               "Roo dev reset",
+		RooDir:              rooDir,
+		LimaHome:            filepath.Join(rooDir, "lima"),
 		Ports:               &ports,
-		BrowserUserDataDirs: []string{"/tmp/browseros-dev", devProfile},
-		TempPrefixes:        []string{"browseros-test-", "browseros-dev-"},
+		BrowserUserDataDirs: []string{proc.LegacySharedDevUserDataDir, devProfile},
+		TempPrefixes:        proc.DevTempPrefixes(),
 		WatchRunStateDir:    watchRunStateDir,
 		DeleteRootLabel:     "Delete dev profile?",
-		DeleteRootBody:      "It removes BrowserOS dev data plus VM state.",
+		DeleteRootBody:      "It removes Roo dev data plus VM state.",
 	}, nil
 }
 
 func resolveProdTarget(opts resetTargetOptions) (resetTarget, error) {
-	browserosDir, err := resolveBrowserOSDir(opts.BrowserOSDir, prodDirName)
+	rooDir, err := resolveRooDir(opts.RooDir, prodDirName)
 	if err != nil {
 		return resetTarget{}, err
 	}
 	return resetTarget{
 		Name:            targetProd,
-		Title:           "BrowserOS prod reset",
-		BrowserOSDir:    browserosDir,
-		LimaHome:        filepath.Join(browserosDir, "lima"),
-		DeleteRootLabel: "Delete prod BrowserOS state?",
-		DeleteRootBody:  "It removes ~/.browseros server data plus VM state. It does not delete your BrowserOS browser profile.",
+		Title:           "Roo prod reset",
+		RooDir:          rooDir,
+		LimaHome:        filepath.Join(rooDir, "lima"),
+		DeleteRootLabel: "Delete prod Roo state?",
+		DeleteRootBody:  fmt.Sprintf("It removes %s server data plus VM state. It does not delete your Roo browser profile.", rooDir),
 	}, nil
 }
 
-func resolveBrowserOSDir(override string, dirName string) (string, error) {
+func resolveRooDir(override string, dirName string) (string, error) {
 	if strings.TrimSpace(override) != "" {
 		return filepath.Abs(expandTilde(strings.TrimSpace(override)))
 	}
 	if dirName == devDirName {
-		if env := strings.TrimSpace(os.Getenv("BROWSEROS_DIR")); env != "" {
+		if env := strings.TrimSpace(proc.Getenv("DIR")); env != "" {
 			return filepath.Abs(expandTilde(env))
 		}
 	}
@@ -115,7 +115,7 @@ func resolveBrowserOSDir(override string, dirName string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(home, dirName), nil
+	return proc.ResolveStateDir(home, dirName), nil
 }
 
 func resolveTargetPorts(root string, explicit string) (proc.Ports, error) {
@@ -154,13 +154,21 @@ func readPortsFromEnvFile(path string) (proc.Ports, bool, error) {
 		if !ok {
 			continue
 		}
-		switch key {
-		case "BROWSEROS_CDP_PORT", "BROWSEROS_SERVER_PORT", "BROWSEROS_EXTENSION_PORT":
+		// ROO_ keys win; BrowserOS-era BROWSEROS_ keys still count for one release.
+		name, legacy := strings.CutPrefix(key, proc.LegacyEnvPrefix)
+		if !legacy {
+			name, _ = strings.CutPrefix(key, proc.EnvPrefix)
+		}
+		switch name {
+		case "CDP_PORT", "SERVER_PORT", "EXTENSION_PORT":
 			port, err := strconv.Atoi(value)
 			if err != nil {
 				return proc.Ports{}, false, fmt.Errorf("parse %s in %s: %w", key, path, err)
 			}
-			values[key] = port
+			if _, seen := values[name]; seen && legacy {
+				continue
+			}
+			values[name] = port
 		}
 	}
 	if err := scanner.Err(); err != nil {
@@ -170,9 +178,9 @@ func readPortsFromEnvFile(path string) (proc.Ports, bool, error) {
 		return proc.Ports{}, false, nil
 	}
 	return proc.Ports{
-		CDP:       values["BROWSEROS_CDP_PORT"],
-		Server:    values["BROWSEROS_SERVER_PORT"],
-		Extension: values["BROWSEROS_EXTENSION_PORT"],
+		CDP:       values["CDP_PORT"],
+		Server:    values["SERVER_PORT"],
+		Extension: values["EXTENSION_PORT"],
 	}, true, nil
 }
 
