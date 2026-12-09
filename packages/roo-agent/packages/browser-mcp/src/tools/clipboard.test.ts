@@ -2,6 +2,7 @@ import { describe, expect, it } from 'bun:test'
 import type { BrowserSession } from '@roo/browser-core/core/session'
 import { clipboard } from './clipboard'
 import { executeTool } from './framework'
+import { keepTabLive } from './tab-guard'
 
 interface FakeOptions {
   secure?: boolean
@@ -56,6 +57,7 @@ function fakeBrowser(options: FakeOptions = {}) {
         calls.push(['Emulation.setFocusEmulationEnabled', params])
       },
     },
+    Page: { setWebLifecycleState: async () => ({}) },
     Input: {
       dispatchKeyEvent: async (params: {
         type: string
@@ -74,7 +76,7 @@ function fakeBrowser(options: FakeOptions = {}) {
   }
   const browser = {
     pages: {
-      getSession: async () => ({ session }),
+      getSession: async () => ({ session, sessionId: 'page-session-1' }),
       getInfo: () => ({ url: 'https://editor.test/doc' }),
     },
     protocol: {
@@ -121,6 +123,25 @@ describe('clipboard tool', () => {
     ).toEqual([
       ['Emulation.setFocusEmulationEnabled', { enabled: true }],
       ['Emulation.setFocusEmulationEnabled', { enabled: false }],
+    ])
+  })
+
+  it('leaves focus emulation on for a tab the agent keeps live', async () => {
+    const { browser, calls } = fakeBrowser()
+    expect(await keepTabLive(browser, 1)).toBe(true)
+    calls.length = 0
+
+    for (const args of [
+      { page: 1, action: 'read' as const },
+      { page: 1, action: 'write' as const, text: 'x' },
+      { page: 1, action: 'paste' as const, text: 'y' },
+    ]) {
+      const result = await executeTool(clipboard, args, { session: browser })
+      expect(result.isError).toBeFalsy()
+    }
+    expect(calls).not.toContainEqual([
+      'Emulation.setFocusEmulationEnabled',
+      { enabled: false },
     ])
   })
 
