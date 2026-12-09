@@ -105,10 +105,14 @@ function fakeTab() {
     ],
   ])
   const targetId = `T-${crypto.randomUUID()}`
+  const activated: number[] = []
   const session = {
     pages: {
       getSession: async () => ({ session: protocol, sessionId: 'S1' }),
       getInfo: () => ({ targetId }),
+      activate: async (pageId: number) => {
+        activated.push(pageId)
+      },
     },
     pageUi: {
       onPageEvent: (
@@ -137,7 +141,7 @@ function fakeTab() {
   const until = async (check: () => boolean) => {
     for (let i = 0; i < 200 && !check(); i++) await Bun.sleep(1)
   }
-  return { session, calls, emit, listening, bindingName, until }
+  return { session, calls, emit, listening, bindingName, until, activated }
 }
 
 const methods = (calls: Array<{ method: string }>) =>
@@ -224,6 +228,8 @@ describe('point tool', () => {
     )
     expect(text(asked)).toContain('Still waiting')
     expect(asked.structuredContent).toMatchObject({ status: 'waiting' })
+    // The user is shown the tab they are asked to click in.
+    expect(tab.activated).toEqual([3])
 
     const again = await executeTool(point, { page: 3, action: 'ask' }, ctx)
     expect(again.isError).toBe(true)
