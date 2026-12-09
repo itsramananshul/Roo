@@ -37,6 +37,10 @@ import {
   type ToolContext,
   textResult,
 } from '@roo/browser-mcp/tools/framework'
+import {
+  otherAgentRefusal,
+  pageHeldByOther,
+} from '@roo/browser-mcp/tools/tab-guard'
 import type { BrowserContext } from '@roo/shared/schemas/browser-context'
 import { z } from 'zod/v4'
 import type { ServerToolFactory } from '../../api/services/mcp/server-tools'
@@ -104,6 +108,30 @@ async function resolveTakeoverPage(
     if (resolved !== undefined) return resolved
   }
   return (await session.pages.getActive())?.pageId
+}
+
+/**
+ * resolveTakeoverPage, minus tabs another running agent is working in.
+ * ask_user is read-only, so the drive guard does not see it, but a takeover
+ * raises the tab and can lock it for a challenge solve: another run's tab is
+ * never handed to the user from here. A named page is refused; a fallback
+ * front tab that is someone else's is dropped (the question goes without one).
+ */
+async function resolveOwnTakeoverPage(
+  ctx: ToolContext,
+  page: number | undefined,
+  browserContext: BrowserContext | undefined,
+): Promise<{ pageId: number | undefined } | { refusal: string }> {
+  const pageId = await resolveTakeoverPage(
+    ctx.session,
+    page,
+    browserContext,
+  ).catch(() => undefined)
+  if (pageId === undefined || !pageHeldByOther(ctx.session, ctx.caller, pageId))
+    return { pageId }
+  return page !== undefined
+    ? { refusal: otherAgentRefusal(ctx.session, 'ask_user', page) }
+    : { pageId: undefined }
 }
 
 async function describePage(
@@ -189,11 +217,13 @@ export function createAskUserToolFactory(
         let pageId: number | undefined
         let page: AskUserPage | undefined
         if (args.kind === 'takeover' || args.page !== undefined) {
-          pageId = await resolveTakeoverPage(
-            ctx.session,
+          const resolved = await resolveOwnTakeoverPage(
+            ctx,
             args.page,
             scope.getBrowserContext(),
-          ).catch(() => undefined)
+          )
+          if ('refusal' in resolved) return errorResult(resolved.refusal)
+          pageId = resolved.pageId
           if (pageId !== undefined) {
             if (args.kind === 'takeover') {
               // Best effort: a tab that cannot be raised is still the tab

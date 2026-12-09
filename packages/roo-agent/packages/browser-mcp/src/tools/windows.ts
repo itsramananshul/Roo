@@ -1,6 +1,7 @@
 import type { WindowInfo } from '@roo/browser-core/core/windows'
 import { z } from 'zod/v4'
 import { defineTool, errorResult, textResult } from './framework'
+import { tabHeldByOther } from './tab-guard'
 
 const ACTIONS = ['list', 'create', 'close', 'activate'] as const
 
@@ -43,6 +44,21 @@ export const windows = defineTool({
       case 'close': {
         if (args.windowId === undefined) {
           return errorResult('windows close: windowId is required.')
+        }
+        // Closing a window closes every tab in it. Refuse when one of them
+        // is a tab another agent is still working in.
+        if (ctx.caller) {
+          const pages = await ctx.session.pages.list()
+          const foreign = pages.find(
+            (page) =>
+              page.windowId === args.windowId &&
+              tabHeldByOther(ctx.session, ctx.caller, page.tabId),
+          )
+          if (foreign) {
+            return errorResult(
+              `windows close: window ${args.windowId} holds page ${foreign.pageId}, which another agent is working in. Close your own pages with tabs action="close" instead.`,
+            )
+          }
         }
         await ctx.session.windows.close(args.windowId)
         return textResult(`closed window ${args.windowId}`, {

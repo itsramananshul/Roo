@@ -2,6 +2,7 @@ import { PageUnresponsiveError } from '@roo/browser-core/core/pages'
 import { z } from 'zod/v4'
 import { defineTool, errorResult, textResult } from './framework'
 import { formatDialogNote, pageUiOf } from './page-ui-notes'
+import { pageHeldByOther } from './tab-guard'
 
 /**
  * `dialog`: answers JavaScript alert/confirm/prompt/beforeunload dialogs.
@@ -54,11 +55,16 @@ export const dialog = defineTool({
       }
     }
     if (args.action === 'list') {
-      const open = tracker
-        ? args.page === undefined
-          ? tracker.pendingDialogs()
-          : [tracker.pendingDialog(args.page)].filter((d) => d !== undefined)
-        : []
+      // Another running agent's dialogs are its business: listing them here
+      // would invite this caller to answer them (which the drive guard then
+      // refuses anyway).
+      const open = (
+        tracker
+          ? args.page === undefined
+            ? tracker.pendingDialogs()
+            : [tracker.pendingDialog(args.page)].filter((d) => d !== undefined)
+          : []
+      ).filter((d) => !pageHeldByOther(ctx.session, ctx.caller, d.pageId))
       const dialogs = open.map((d) => ({
         page: d.pageId,
         type: d.type,

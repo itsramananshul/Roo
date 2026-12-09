@@ -1,9 +1,13 @@
+import { ExclusiveLane } from '@roo/browser-core/core/exclusive-lane'
 import type { BrowserSession } from '@roo/browser-core/core/session'
+import type { TabCaller } from '@roo/browser-core/core/tab-ownership'
 import type {
   DownloadProgressEvent,
   DownloadWillBeginEvent,
 } from '@roo/cdp-protocol/domains/browser'
 import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
+import { pageUiOf } from './page-ui-notes'
+import { tabHeldByOther } from './tab-guard'
 
 /**
  * Browser-wide download bookkeeping for the `download` and `downloads` tools
@@ -16,6 +20,11 @@ import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
  * `download` tool briefly switches to `allow` + a private folder and switches
  * back. Overrides are per CDP client and Chromium drops them when this
  * connection closes, so the tracker re-enables events after a reconnect.
+ *
+ * Many agent runs share this one tracker. Each download remembers the tab it
+ * came from (`originTabId`, from the event's frame id), so a run only sees and
+ * collects downloads from its own tabs, the user's tabs, or of unknown origin;
+ * never another running agent's. "Collected" is likewise per caller.
  */
 
 export type DownloadState = DownloadProgressEvent['state']
@@ -32,12 +41,24 @@ export interface DownloadRecord {
   startedAt: number
   finishedAt?: number
   seq: number
+  /** Frame that started it (a tab's main frame id is its target id). */
+  frameId?: string
   /**
-   * Set once a finished download has been handed to an agent (`downloads
-   * wait`, `download`), so the next plain wait moves on to the next one.
+   * Chrome tab the download came from, resolved when it began (the tab, or
+   * the opener of a popup that downloaded and closed). Undefined: unknown,
+   * e.g. a download started in a subframe or by the browser UI.
    */
-  claimed?: boolean
+  originTabId?: number
+  /**
+   * Callers this finished download has been handed to (`downloads wait`,
+   * `download`), so each caller's next plain wait moves on to the next one.
+   * The empty string stands for callers without an identity.
+   */
+  claimedBy: Set<string>
 }
+
+/** Which downloads a query may see; undefined accepts every download. */
+export type DownloadFilter = (record: DownloadRecord) => boolean
 
 type BrowserDomain = Pick<
   ProtocolApi['Browser'],
@@ -51,10 +72,24 @@ export class DownloadTracker {
   private readonly listeners = new Set<(record: DownloadRecord) => void>()
   private nextSeq = 1
   private enabledEpoch = -1
+  /**
+   * Browser.setDownloadBehavior is browser-wide: two `download` calls that
+   * each pointed it at their own folder would swap or reset each other's.
+   * The lane gives one call at a time the window from its click until its
+   * download finishes (Chromium settles a download's folder only some time
+   * after it begins) or the call hands back.
+   */
+  private readonly captureLane = new ExclusiveLane(
+    'The download folder',
+    120_000,
+  )
 
   constructor(
     private readonly browser: BrowserDomain,
     private readonly epoch: () => number = () => 0,
+    /** Maps a frame id to the Chrome tab it belongs to, when known. */
+    private readonly originOf: (frameId: string) => number | undefined = () =>
+      undefined,
   ) {
     browser.on('downloadWillBegin', (event: DownloadWillBeginEvent) => {
       const record: DownloadRecord = {
@@ -66,6 +101,9 @@ export class DownloadTracker {
         totalBytes: 0,
         startedAt: Date.now(),
         seq: this.nextSeq++,
+        frameId: event.frameId,
+        originTabId: event.frameId ? this.originOf(event.frameId) : undefined,
+        claimedBy: new Set(),
       }
       this.records.set(event.guid, record)
       this.trim()
@@ -111,6 +149,34 @@ export class DownloadTracker {
     })
   }
 
+  /**
+   * Runs `work` while downloads are saved into `downloadPath`, alone: other
+   * callers queue (in order) until it finishes, and the browser default is
+   * restored before the next one starts.
+   */
+  async withCapture<T>(
+    downloadPath: string,
+    work: () => Promise<T>,
+    options: { signal?: AbortSignal; maxWaitMs?: number } = {},
+  ): Promise<T> {
+    return await this.captureLane.run(async () => {
+      await this.captureInto(downloadPath)
+      try {
+        return await work()
+      } finally {
+        await this.restoreDefault().catch(() => {})
+      }
+    }, options)
+  }
+
+  /** The tab a download came from, resolving it again if it was unknown. */
+  originTab(record: DownloadRecord): number | undefined {
+    if (record.originTabId === undefined && record.frameId) {
+      record.originTabId = this.originOf(record.frameId)
+    }
+    return record.originTabId
+  }
+
   async cancel(guid: string): Promise<void> {
     await this.browser.cancelDownload({ guid })
   }
@@ -119,13 +185,15 @@ export class DownloadTracker {
     return this.nextSeq
   }
 
-  since(cursor: number): DownloadRecord[] {
-    return this.list().filter((record) => record.seq >= cursor)
+  since(cursor: number, accept?: DownloadFilter): DownloadRecord[] {
+    return this.list(accept).filter((record) => record.seq >= cursor)
   }
 
   /** Newest first. */
-  list(): DownloadRecord[] {
-    return [...this.records.values()].sort((a, b) => b.seq - a.seq)
+  list(accept?: DownloadFilter): DownloadRecord[] {
+    return [...this.records.values()]
+      .filter((record) => !accept || accept(record))
+      .sort((a, b) => b.seq - a.seq)
   }
 
   get(guid: string): DownloadRecord | undefined {
@@ -137,16 +205,19 @@ export class DownloadTracker {
    * `downloads wait` returns this, so a download that finished before the
    * wait was called is still found (no race between click and wait).
    */
-  oldestUnclaimed(): DownloadRecord | undefined {
-    return [...this.records.values()]
-      .filter((record) => !record.claimed)
+  oldestUnclaimed(
+    claimerId = '',
+    accept?: DownloadFilter,
+  ): DownloadRecord | undefined {
+    return this.list(accept)
+      .filter((record) => !record.claimedBy.has(claimerId))
       .sort((a, b) => a.seq - b.seq)[0]
   }
 
   /** Marks a finished download as collected; in-progress ones stay open. */
-  claim(guid: string): void {
+  claim(guid: string, claimerId = ''): void {
     const record = this.records.get(guid)
-    if (record && record.state !== 'inProgress') record.claimed = true
+    if (record && record.state !== 'inProgress') record.claimedBy.add(claimerId)
   }
 
   /**
@@ -160,8 +231,9 @@ export class DownloadTracker {
     cursor: number,
     checkInMs: number | undefined,
     signal?: AbortSignal,
+    accept?: DownloadFilter,
   ): Promise<DownloadRecord | null> {
-    const existing = this.since(cursor).at(-1)
+    const existing = this.since(cursor, accept).at(-1)
     if (existing) return Promise.resolve(existing)
     return new Promise((resolve, reject) => {
       const done = (value: DownloadRecord | null, error?: unknown) => {
@@ -172,7 +244,7 @@ export class DownloadTracker {
         else resolve(value)
       }
       const onRecord = (record: DownloadRecord) => {
-        if (record.seq >= cursor) done(record)
+        if (record.seq >= cursor && (!accept || accept(record))) done(record)
       }
       const onAbort = () => done(null, abortReason(signal))
       const timer =
@@ -252,26 +324,86 @@ function abortReason(signal: AbortSignal | undefined): Error {
   return error
 }
 
-const trackers = new WeakMap<BrowserSession, DownloadTracker>()
+const trackers = new WeakMap<object, DownloadTracker>()
 
 /**
- * One tracker per BrowserSession, created on first use. Returns undefined for
- * test fakes that expose no root Browser domain.
+ * One tracker per browser connection, created on first use. Keyed by the
+ * connection (`session.protocol`), not the session object: the server hands
+ * each tool call a per-call proxy of the session, and a tracker per proxy
+ * would forget every download between calls and pile up event listeners.
+ * Returns undefined for test fakes that expose no root Browser domain.
  */
 export function downloadsOf(
   session: BrowserSession,
 ): DownloadTracker | undefined {
-  const existing = trackers.get(session)
-  if (existing) return existing
   const protocol = (session as { protocol?: ProtocolApi }).protocol
   if (!protocol?.Browser) return undefined
-  const tracker = new DownloadTracker(protocol.Browser, () =>
-    typeof session.connectionEpoch === 'function'
-      ? session.connectionEpoch()
-      : 0,
+  const existing = trackers.get(protocol)
+  if (existing) return existing
+  const tracker = new DownloadTracker(
+    protocol.Browser,
+    () =>
+      typeof session.connectionEpoch === 'function'
+        ? session.connectionEpoch()
+        : 0,
+    (frameId) => frameOriginTab(session, frameId),
   )
-  trackers.set(session, tracker)
+  trackers.set(protocol, tracker)
   return tracker
+}
+
+/**
+ * The tab a download's frame belongs to: a registered tab whose main frame it
+ * is, or the opener of a popup that frame is (a link that opens a tab which
+ * downloads and closes again).
+ */
+function frameOriginTab(
+  session: BrowserSession,
+  frameId: string,
+): number | undefined {
+  const pages = session.pages as Partial<BrowserSession['pages']> | undefined
+  const direct = pages?.getInfoByTarget?.(frameId)
+  if (direct) return direct.tabId
+  const popup = pageUiOf(session)
+    ?.recentPopups()
+    .find((record) => record.targetId === frameId)
+  if (popup?.openerPageId === undefined) return undefined
+  return pages?.getInfo?.(popup.openerPageId)?.tabId
+}
+
+/** Owner key a caller collects downloads under ('' without an identity). */
+export function claimerOf(caller: TabCaller | undefined): string {
+  return caller?.id ?? ''
+}
+
+/**
+ * Downloads `caller` may see: everything except downloads that came from a
+ * tab another agent is still working in. Without a caller, everything.
+ */
+export function visibleDownloads(
+  session: BrowserSession,
+  tracker: DownloadTracker,
+  caller: TabCaller | undefined,
+): DownloadFilter | undefined {
+  if (!caller) return undefined
+  return (record) => {
+    const tabId = tracker.originTab(record)
+    return tabId === undefined || !tabHeldByOther(session, caller, tabId)
+  }
+}
+
+/** Downloads started from `pageId` (or of unknown origin). */
+export function downloadsFromPage(
+  session: BrowserSession,
+  tracker: DownloadTracker,
+  pageId: number,
+): DownloadFilter {
+  const pages = session.pages as Partial<BrowserSession['pages']> | undefined
+  const tabId = pages?.getInfo?.(pageId)?.tabId
+  return (record) => {
+    const origin = tracker.originTab(record)
+    return origin === undefined || tabId === undefined || origin === tabId
+  }
 }
 
 export function formatBytes(bytes: number): string {
@@ -286,10 +418,10 @@ export function formatBytes(bytes: number): string {
   return `${value.toFixed(unit === 0 ? 0 : 1)} ${units[unit]}`
 }
 
-export function formatDownload(record: DownloadRecord): string {
+export function formatDownload(record: DownloadRecord, claimerId = ''): string {
   const size = record.totalBytes
     ? `${formatBytes(record.receivedBytes)} of ${formatBytes(record.totalBytes)}`
     : formatBytes(record.receivedBytes)
   const where = record.filePath ? ` -> ${record.filePath}` : ''
-  return `${record.guid}: ${JSON.stringify(record.suggestedFilename)} ${record.state} (${size})${where}${record.claimed ? ' [collected]' : ''}`
+  return `${record.guid}: ${JSON.stringify(record.suggestedFilename)} ${record.state} (${size})${where}${record.claimedBy.has(claimerId) ? ' [collected]' : ''}`
 }

@@ -3,6 +3,7 @@ import type { BrowserSession } from '@roo/browser-core/core/session'
 import { z } from 'zod/v4'
 import { defineTool, errorResult, textResult } from './framework'
 import { pageUiOf } from './page-ui-notes'
+import { pageHeldByOther } from './tab-guard'
 
 /**
  * `popups`: tabs and windows that pages opened (window.open, target=_blank,
@@ -64,7 +65,18 @@ export const popups = defineTool({
     const resolved = await resolvePopups(ctx.session, tracker.recentPopups())
 
     if (args.action === 'list') {
-      const live = resolved.filter((entry) => entry.pageId !== undefined)
+      // Popups of another running agent's tabs are that agent's.
+      const live = resolved.filter(
+        (entry) =>
+          entry.pageId !== undefined &&
+          !pageHeldByOther(ctx.session, ctx.caller, entry.pageId) &&
+          (entry.popup.openerPageId === undefined ||
+            !pageHeldByOther(
+              ctx.session,
+              ctx.caller,
+              entry.popup.openerPageId,
+            )),
+      )
       return textResult(
         live.length
           ? live

@@ -45,6 +45,34 @@ describe('PageManager', () => {
     expect(await creating).toBe(1)
   })
 
+  it('keeps one page id when another caller lists the tab while it loads', async () => {
+    // Many agents open and list tabs at once: a list() that lands between
+    // createTab and the end of newPage's load wait must not leave the same
+    // tab registered under two page ids.
+    let release!: (value: { tab: ReturnType<typeof tab> }) => void
+    const loaded = new Promise<{ tab: ReturnType<typeof tab> }>((resolve) => {
+      release = resolve
+    })
+    const cdp = {
+      Browser: {
+        createTab: async () => ({ tab: tab('new', 'https://new.example') }),
+        getTabInfo: () => loaded,
+        getTabs: async () => ({ tabs: [tab('new', 'https://new.example')] }),
+      },
+      connectionEpoch: () => 1,
+      isConnected: () => true,
+    } as unknown as CdpConnection
+    const pages = new PageManager(cdp)
+    const creating = pages.newPage('https://new.example')
+    await Promise.resolve()
+    const listed = await pages.list()
+    expect(listed.map((page) => page.pageId)).toEqual([1])
+    release({ tab: tab('new', 'https://new.example') })
+    expect(await creating).toBe(1)
+    expect((await pages.list()).map((page) => page.pageId)).toEqual([1])
+    expect(pages.getInfoByTarget('new')?.pageId).toBe(1)
+  })
+
   it('opens new pages in the background unless asked otherwise', async () => {
     const params: unknown[] = []
     const cdp = {

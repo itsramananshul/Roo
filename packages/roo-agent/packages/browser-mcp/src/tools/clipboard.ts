@@ -1,7 +1,17 @@
+import {
+  ExclusiveLane,
+  ExclusiveLaneBusyError,
+} from '@roo/browser-core/core/exclusive-lane'
 import type { BrowserSession } from '@roo/browser-core/core/session'
 import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
 import { z } from 'zod/v4'
-import { defineTool, errorResult, textResult } from './framework'
+import {
+  defineTool,
+  errorResult,
+  type ToolContext,
+  type ToolResult,
+  textResult,
+} from './framework'
 import { wrapUntrusted } from './trust-boundary'
 
 /**
@@ -14,125 +24,160 @@ import { wrapUntrusted } from './trust-boundary'
 const MAX_TEXT_CHARS = 100_000
 const MAX_READ_INLINE_CHARS = 20_000
 
+/**
+ * The system clipboard is one per Mac, shared by every agent run and the user.
+ * A paste is write-then-press: if another run wrote in between, this run
+ * would paste that run's text into its page. Each clipboard call therefore
+ * runs alone in this lane (one short operation each); a call that cannot get
+ * it within CLIPBOARD_WAIT_MS returns a clear "busy, try again" error.
+ */
+export const CLIPBOARD_WAIT_MS = 30_000
+export const clipboardLane = new ExclusiveLane(
+  'The clipboard',
+  CLIPBOARD_WAIT_MS,
+)
+
 type ClipboardPermission = 'clipboard-read' | 'clipboard-write'
 type PermissionState = 'granted' | 'denied' | 'prompt'
+
+const clipboardInput = z
+  .object({
+    page: z.number().int().describe('Page id from `tabs`.'),
+    action: z.enum(['read', 'write', 'paste']),
+    text: z
+      .string()
+      .max(MAX_TEXT_CHARS)
+      .optional()
+      .describe('Text for write/paste.'),
+    ref: z
+      .string()
+      .max(32)
+      .optional()
+      .describe(
+        "write: copy this element's text/value. paste: focus this element first.",
+      ),
+  })
+  .strict()
+
+type ClipboardArgs = z.infer<typeof clipboardInput>
 
 export const clipboard = defineTool({
   name: 'clipboard',
   description:
     'Read or write the clipboard through a page, or paste into it. read returns the clipboard text (it may hold what the user copied: read only when the task needs it). write puts `text`, or the text/value of `ref`, on the clipboard, replacing what the user had. paste focuses `ref` (or uses the focused element) and pastes `text` (or the current clipboard) with a real paste command, falling back to inserting the text when the page ignores it. Use paste for canvas and rich editors where fill does not work.',
-  input: z
-    .object({
-      page: z.number().int().describe('Page id from `tabs`.'),
-      action: z.enum(['read', 'write', 'paste']),
-      text: z
-        .string()
-        .max(MAX_TEXT_CHARS)
-        .optional()
-        .describe('Text for write/paste.'),
-      ref: z
-        .string()
-        .max(32)
-        .optional()
-        .describe(
-          "write: copy this element's text/value. paste: focus this element first.",
-        ),
-    })
-    .strict(),
+  input: clipboardInput,
   annotations: {
     title: 'Clipboard',
     readOnlyHint: false,
     destructiveHint: true,
   },
   handler: async (args, ctx) => {
-    const { session } = await ctx.session.pages.getSession(args.page)
-    const origin = ctx.session.pages.getInfo(args.page)?.url ?? 'unknown'
-
-    if (args.action === 'read') {
-      const read = await readClipboard(ctx.session, session)
-      if ('error' in read) return errorResult(`clipboard: ${read.error}`)
-      const truncated = read.text.length > MAX_READ_INLINE_CHARS
-      const text = truncated
-        ? read.text.slice(0, MAX_READ_INLINE_CHARS)
-        : read.text
-      return textResult(
-        [
-          wrapUntrusted(text, `clipboard via ${origin}`),
-          ...(truncated
-            ? [
-                `Clipboard text truncated at ${MAX_READ_INLINE_CHARS} of ${read.text.length} chars.`,
-              ]
-            : []),
-        ].join('\n'),
-        {
-          page: args.page,
-          action: 'read',
-          length: read.text.length,
-          truncated,
-          text,
-        },
-      )
-    }
-
-    if (args.action === 'write') {
-      if (args.text === undefined && args.ref === undefined) {
-        return errorResult('clipboard: write needs text or ref.')
+    try {
+      return await clipboardLane.run(() => clipboardOperation(args, ctx), {
+        signal: ctx.signal,
+      })
+    } catch (error) {
+      if (error instanceof ExclusiveLaneBusyError) {
+        return errorResult(
+          `clipboard: another task is using the clipboard right now; nothing was ${args.action === 'read' ? 'read' : 'changed'}. Try again in a moment.`,
+        )
       }
-      if (args.text !== undefined && args.ref !== undefined) {
-        return errorResult('clipboard: write takes text or ref, not both.')
-      }
-      const text =
-        args.text ?? (await elementText(ctx.session, args.page, args.ref ?? ''))
-      const written = await writeClipboard(ctx.session, session, text)
-      if ('error' in written) return errorResult(`clipboard: ${written.error}`)
-      return textResult(
-        `Copied ${text.length} chars to the clipboard (${written.method}).`,
-        {
-          page: args.page,
-          action: 'write',
-          length: text.length,
-          method: written.method,
-        },
-      )
+      throw error
     }
-
-    if (args.ref !== undefined)
-      await ctx.session.input(args.page).focus(args.ref)
-    const before = await focusedContent(session)
-    let method: 'paste' | 'insertText' = 'paste'
-    let clipboardNote: string | undefined
-    if (args.text !== undefined) {
-      const written = await writeClipboard(ctx.session, session, args.text)
-      if ('error' in written) {
-        clipboardNote = written.error
-        method = 'insertText'
-      }
-    }
-    if (method === 'paste') {
-      await withPageFocus(session, () => pressPaste(session))
-    }
-    let after = await focusedContent(session)
-    if (args.text !== undefined && method === 'paste' && after === before) {
-      // The page swallowed the paste (or the clipboard path is blocked):
-      // insert the text as typed input instead.
-      method = 'insertText'
-    }
-    if (method === 'insertText' && args.text !== undefined) {
-      await session.Input.insertText({ text: args.text })
-      after = await focusedContent(session)
-    }
-    const changed = after !== before
-    return textResult(
-      [
-        changed
-          ? `Pasted into the focused element via ${method}.`
-          : `Sent ${method}; the focused element's text did not change (a canvas or custom editor may handle paste itself; check with snapshot or screenshot).`,
-        ...(clipboardNote ? [`Clipboard unavailable: ${clipboardNote}`] : []),
-      ].join('\n'),
-      { page: args.page, action: 'paste', method, changed },
-    )
   },
 })
+
+/** One clipboard read, write or paste; runs inside clipboardLane. */
+async function clipboardOperation(
+  args: ClipboardArgs,
+  ctx: ToolContext,
+): Promise<ToolResult> {
+  const { session } = await ctx.session.pages.getSession(args.page)
+  const origin = ctx.session.pages.getInfo(args.page)?.url ?? 'unknown'
+
+  if (args.action === 'read') {
+    const read = await readClipboard(ctx.session, session)
+    if ('error' in read) return errorResult(`clipboard: ${read.error}`)
+    const truncated = read.text.length > MAX_READ_INLINE_CHARS
+    const text = truncated
+      ? read.text.slice(0, MAX_READ_INLINE_CHARS)
+      : read.text
+    return textResult(
+      [
+        wrapUntrusted(text, `clipboard via ${origin}`),
+        ...(truncated
+          ? [
+              `Clipboard text truncated at ${MAX_READ_INLINE_CHARS} of ${read.text.length} chars.`,
+            ]
+          : []),
+      ].join('\n'),
+      {
+        page: args.page,
+        action: 'read',
+        length: read.text.length,
+        truncated,
+        text,
+      },
+    )
+  }
+
+  if (args.action === 'write') {
+    if (args.text === undefined && args.ref === undefined) {
+      return errorResult('clipboard: write needs text or ref.')
+    }
+    if (args.text !== undefined && args.ref !== undefined) {
+      return errorResult('clipboard: write takes text or ref, not both.')
+    }
+    const text =
+      args.text ?? (await elementText(ctx.session, args.page, args.ref ?? ''))
+    const written = await writeClipboard(ctx.session, session, text)
+    if ('error' in written) return errorResult(`clipboard: ${written.error}`)
+    return textResult(
+      `Copied ${text.length} chars to the clipboard (${written.method}).`,
+      {
+        page: args.page,
+        action: 'write',
+        length: text.length,
+        method: written.method,
+      },
+    )
+  }
+
+  if (args.ref !== undefined) await ctx.session.input(args.page).focus(args.ref)
+  const before = await focusedContent(session)
+  let method: 'paste' | 'insertText' = 'paste'
+  let clipboardNote: string | undefined
+  if (args.text !== undefined) {
+    const written = await writeClipboard(ctx.session, session, args.text)
+    if ('error' in written) {
+      clipboardNote = written.error
+      method = 'insertText'
+    }
+  }
+  if (method === 'paste') {
+    await withPageFocus(session, () => pressPaste(session))
+  }
+  let after = await focusedContent(session)
+  if (args.text !== undefined && method === 'paste' && after === before) {
+    // The page swallowed the paste (or the clipboard path is blocked):
+    // insert the text as typed input instead.
+    method = 'insertText'
+  }
+  if (method === 'insertText' && args.text !== undefined) {
+    await session.Input.insertText({ text: args.text })
+    after = await focusedContent(session)
+  }
+  const changed = after !== before
+  return textResult(
+    [
+      changed
+        ? `Pasted into the focused element via ${method}.`
+        : `Sent ${method}; the focused element's text did not change (a canvas or custom editor may handle paste itself; check with snapshot or screenshot).`,
+      ...(clipboardNote ? [`Clipboard unavailable: ${clipboardNote}`] : []),
+    ].join('\n'),
+    { page: args.page, action: 'paste', method, changed },
+  )
+}
 
 /** Reads clipboard text with a temporary clipboard-read grant for the page's origin. */
 export async function readClipboard(

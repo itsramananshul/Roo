@@ -24,6 +24,12 @@ export interface TabCaller {
   readonly label: string
   /** Chrome tab ids the user handed to this caller for the current turn. */
   readonly grantedTabIds?: readonly number[]
+  /**
+   * The tab this caller's task started on (the chat's browser-context tab),
+   * when there is one. It is this caller's "current page", whatever tab the
+   * user or another agent has in front right now.
+   */
+  readonly contextTabId?: number
 }
 
 export type TabMark = 'handoff' | 'released'
@@ -109,6 +115,31 @@ export class TabOwnership {
     return this.isLive(claim)
       ? { kind: 'agent', claim }
       : { kind: 'user', claim }
+  }
+
+  /**
+   * True when another owner than `caller` holds `tabId` and is still working
+   * in it. Such a tab is off limits to `caller` for anything beyond reading:
+   * driving, showing, grouping, closing, or attributing its events (dialogs,
+   * downloads, popups) to `caller`.
+   */
+  heldByOther(tabId: number, caller: TabCaller | undefined): boolean {
+    const claim = this.claims.get(tabId)
+    if (!claim || claim.mark) return false
+    if (caller && claim.ownerId === caller.id) return false
+    return this.isLive(claim)
+  }
+
+  /** The tab `callerId` used most recently among those it still owns. */
+  lastUsedBy(callerId: string): number | undefined {
+    let best: { tabId: number; at: number } | undefined
+    for (const [tabId, claim] of this.claims) {
+      if (claim.ownerId !== callerId || claim.mark) continue
+      if (!best || claim.lastUsedAt >= best.at) {
+        best = { tabId, at: claim.lastUsedAt }
+      }
+    }
+    return best?.tabId
   }
 
   /**

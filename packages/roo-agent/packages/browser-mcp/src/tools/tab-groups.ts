@@ -1,6 +1,13 @@
 import type { TabGroup } from '@roo/browser-core/tab-groups'
 import { z } from 'zod/v4'
-import { defineTool, errorResult, textResult } from './framework'
+import {
+  defineTool,
+  errorResult,
+  type ToolContext,
+  type ToolResult,
+  textResult,
+} from './framework'
+import { otherAgentRefusal, pageHeldByOther, tabHeldByOther } from './tab-guard'
 
 const TAB_GROUP_COLORS = [
   'grey',
@@ -16,6 +23,41 @@ const TAB_GROUP_COLORS = [
 
 interface TabGroupWithPages extends Omit<TabGroup, 'tabIds'> {
   pageIds: number[]
+}
+
+/**
+ * Grouping, ungrouping or closing moves or kills tabs, so a caller may not do
+ * it to a tab another agent is working in (another run's own group included).
+ * Reading the list is always allowed.
+ */
+async function refuseForeignTabs(
+  args: { action: string; pages?: number[]; groupId?: string },
+  ctx: ToolContext,
+): Promise<ToolResult | undefined> {
+  if (!ctx.caller || args.action === 'list') return undefined
+  if (args.pages?.length) {
+    await ctx.session.pages.list()
+    const foreign = args.pages.find((pageId) =>
+      pageHeldByOther(ctx.session, ctx.caller, pageId),
+    )
+    if (foreign !== undefined) {
+      return errorResult(
+        otherAgentRefusal(ctx.session, `tab_groups ${args.action}`, foreign),
+      )
+    }
+  }
+  if (!args.groupId) return undefined
+  const { groups } = (await ctx.session.cdp('Browser.getTabGroups')) as {
+    groups: TabGroup[]
+  }
+  const group = groups.find((g) => g.groupId === args.groupId)
+  const foreignTab = group?.tabIds.find((tabId) =>
+    tabHeldByOther(ctx.session, ctx.caller, tabId),
+  )
+  if (foreignTab === undefined) return undefined
+  return errorResult(
+    `tab_groups ${args.action}: group ${args.groupId} holds tabs another agent is working in. Group your own pages in a group of your own.`,
+  )
 }
 
 function formatGroup(group: TabGroupWithPages): string {
@@ -91,6 +133,9 @@ export const tab_groups = defineTool({
       const { tabIds, ...rest } = group
       return { ...rest, pageIds: await toPageIds(tabIds) }
     }
+
+    const refusal = await refuseForeignTabs(args, ctx)
+    if (refusal) return refusal
 
     switch (args.action) {
       case 'list': {

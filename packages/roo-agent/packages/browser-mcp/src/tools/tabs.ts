@@ -1,3 +1,4 @@
+import type { PageInfo } from '@roo/browser-core/core/pages'
 import {
   describeOwner,
   type TabOwnerView,
@@ -15,7 +16,7 @@ import { openerTabId, releaseTabLive } from './tab-guard'
 export const tabs = defineTool({
   name: 'tabs',
   description:
-    "Manage browser tabs. `list` returns every open page, `active` shows the current front page, `new` opens a fresh page in the background (the user's view never changes), `show` takes the user to a page (selects its tab and brings its window to the front; `focus` is the same): one of yours, or one of the user's own tabs (for example when they ask to be taken to it), never another agent's, `close` closes a page, `release` gives a page you opened back to the user when you no longer need it, and `handoff` gives it back as a result the user should look at or finish (it stays open). Each page in `list` shows its owner: `yours` (opened by you or handed to you), `user` (the user's own tab: read it, but do not drive it unless the user hands it over) or another agent's (never touch it). Work in background pages; use `show` (with a short `reason`) only when seeing the page helps the user: a result to look at, a step they must do themselves (login, payment, captcha), or when they ask to see it. Do not bounce the user between tabs. When a task would disrupt a tab the user is actively using, prefer cloning it: copy its URL from `list` into `tabs new`, then work in the new page.",
+    "Manage browser tabs. `list` returns every open page, `active` shows your current page (the tab your task started on, else the page you used last, else the browser's front page), `new` opens a fresh page in the background (the user's view never changes), `show` takes the user to a page (selects its tab and brings its window to the front; `focus` is the same): one of yours, or one of the user's own tabs (for example when they ask to be taken to it), never another agent's, `close` closes a page, `release` gives a page you opened back to the user when you no longer need it, and `handoff` gives it back as a result the user should look at or finish (it stays open). Each page in `list` shows its owner: `yours` (opened by you or handed to you), `user` (the user's own tab: read it, but do not drive it unless the user hands it over) or another agent's (never touch it). Work in background pages; use `show` (with a short `reason`) only when seeing the page helps the user: a result to look at, a step they must do themselves (login, payment, captcha), or when they ask to see it. Do not bounce the user between tabs. When a task would disrupt a tab the user is actively using, prefer cloning it: copy its URL from `list` into `tabs new`, then work in the new page.",
   input: z
     .object({
       action: z
@@ -81,16 +82,28 @@ export const tabs = defineTool({
         })
       }
       case 'active': {
-        const page = await ctx.session.pages.getActive()
+        // With many tasks at once, the browser's front tab is whatever the
+        // user (or a `show` of another run) last brought forward. A caller's
+        // own current page comes first, so concurrent runs never pick up each
+        // other's page from here.
+        const own = ctx.caller ? await callerCurrentPage(ctx) : undefined
+        const page = own?.page ?? (await ctx.session.pages.getActive())
         if (!page) {
           return errorResult('tabs active: no active page found.')
         }
         const owner = ctx.caller
           ? tabOwnershipOf(ctx.session).view(page.tabId, ctx.caller)
           : undefined
-        return textResult(`Active page: ${formatPageLine(page, owner)}`, {
+        const label =
+          own?.source === 'task'
+            ? 'Your current page (the tab this task started on)'
+            : own?.source === 'recent'
+              ? 'Your current page (the page you used last)'
+              : 'Active page'
+        return textResult(`${label}: ${formatPageLine(page, owner)}`, {
           action: 'active',
           page,
+          ...(ctx.caller && { source: own?.source ?? 'front' }),
         })
       }
       case 'new': {
@@ -134,6 +147,32 @@ export const tabs = defineTool({
     }
   },
 })
+
+/**
+ * The caller's own notion of "the current page": the tab its task started on
+ * (its browser context), else the tab it used most recently. Undefined when
+ * it has neither, in which case the browser's front page is the answer.
+ */
+async function callerCurrentPage(
+  ctx: ToolContext,
+): Promise<{ page: PageInfo; source: 'task' | 'recent' } | undefined> {
+  const caller = ctx.caller
+  if (!caller) return undefined
+  const ownership = tabOwnershipOf(ctx.session)
+  const candidates: Array<{ tabId: number; source: 'task' | 'recent' }> = []
+  if (caller.contextTabId !== undefined) {
+    candidates.push({ tabId: caller.contextTabId, source: 'task' })
+  }
+  const recent = ownership.lastUsedBy(caller.id)
+  if (recent !== undefined) candidates.push({ tabId: recent, source: 'recent' })
+  if (candidates.length === 0) return undefined
+  const pages = await ctx.session.pages.list()
+  for (const candidate of candidates) {
+    const page = pages.find((p) => p.tabId === candidate.tabId)
+    if (page) return { page, source: candidate.source }
+  }
+  return undefined
+}
 
 function formatPageLine(
   page: { pageId: number; url: string; title?: string },

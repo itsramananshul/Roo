@@ -14,6 +14,7 @@ import {
   type MacAppsContext,
   type MacAppsInput,
   macAppsInput,
+  macForegroundLane,
   pickApp,
   pngSize,
   runMacApps,
@@ -895,5 +896,84 @@ describe('helpers', () => {
       ctxWith(undefined, { platform: 'linux' }),
     )
     expect(result.text).toBe('mac_apps works only on macOS.')
+  })
+})
+
+describe('mac_apps with several conversations at once', () => {
+  /**
+   * A Mac with one frontmost app: `keys` activates its target, then the
+   * keystrokes go to whatever app is frontmost when they are sent. Each step
+   * yields, so two unserialized calls interleave like real osascripts.
+   */
+  function sharedMac() {
+    let frontPid = 101
+    const typed = new Map<number, string>()
+    const tick = () => new Promise((resolve) => setTimeout(resolve, 1))
+    const run = async (req: ScriptRequest): Promise<ScriptOutcome> => {
+      if (req.mode === 'apps') return { ok: true, value: APPS }
+      if (req.mode === 'keys') {
+        if (req.pid !== undefined) frontPid = req.pid
+        await tick()
+        const text = req.text ?? ''
+        for (const char of text) {
+          typed.set(frontPid, (typed.get(frontPid) ?? '') + char)
+          await tick()
+        }
+        return {
+          ok: true,
+          value: { front: APPS.apps.find((a) => a.pid === frontPid) },
+        }
+      }
+      return { ok: true, value: {} }
+    }
+    return { run, typed }
+  }
+
+  it("never lets one conversation's keystrokes land in another's app", async () => {
+    const mac = sharedMac()
+    const results = await Promise.all([
+      runMacApps(
+        input({ action: 'type', app: 'TextEdit', text: 'alpha' }),
+        ctxWith(mac.run, { conversationId: 'c1' }),
+      ),
+      runMacApps(
+        input({ action: 'type', app: 'Finder', text: 'bravo' }),
+        ctxWith(mac.run, { conversationId: 'c2' }),
+      ),
+      runMacApps(
+        input({ action: 'type', app: 'TextEdit', text: 'charlie' }),
+        ctxWith(mac.run, { conversationId: 'c3' }),
+      ),
+    ])
+    for (const result of results) expect(result.isError).toBeFalsy()
+    expect(mac.typed.get(102)).toBe('bravo')
+    expect(['alphacharlie', 'charliealpha']).toContain(mac.typed.get(101) ?? '')
+  })
+
+  it('lets reads through while another conversation holds the foreground', async () => {
+    let release!: () => void
+    const holding = macForegroundLane.run(
+      () =>
+        new Promise<void>((resolve) => {
+          release = resolve
+        }),
+    )
+    const fake = fakeRunner(() => APPS)
+    const apps = await runMacApps(input({ action: 'apps' }), ctxWith(fake.run))
+    expect(apps.isError).toBeFalsy()
+    // A foreground action waits, and a stopped one gives up cleanly.
+    const abort = new AbortController()
+    const typing = runMacApps(
+      input({ action: 'type', app: 'TextEdit', text: 'x' }),
+      ctxWith(fake.run, { signal: abort.signal }),
+    )
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    expect(fake.calls.some((c) => c.mode === 'keys')).toBe(false)
+    abort.abort()
+    const stopped = await typing
+    expect(stopped.isError).toBe(true)
+    expect(stopped.text).toContain('Stopped')
+    release()
+    await holding
   })
 })

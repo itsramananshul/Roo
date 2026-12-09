@@ -159,6 +159,11 @@ export class PageManager {
     return this.pages.get(pageId)?.tabId
   }
 
+  /** The registered page whose CDP target is `targetId`, without listing. */
+  getInfoByTarget(targetId: string): PageInfo | undefined {
+    return this.findByTarget(targetId)
+  }
+
   /**
    * Resolve a pageId to its attached CDP session, listing pages first if
    * unseen. Throws PageUnresponsiveError when the page cannot answer (see
@@ -301,7 +306,11 @@ export class PageManager {
       }
     }
 
-    const pageId = this.nextPageId++
+    // Another caller's list() may already have registered this tab while we
+    // waited for it to load (many agents list and open tabs at once). Reuse
+    // that page id instead of minting a second one for the same tab.
+    const registered = this.findByTab(tabId) ?? this.findByTarget(tab.targetId)
+    const pageId = registered?.pageId ?? this.nextPageId++
     this.pages.set(pageId, pageInfoFromProtocol(pageId, tab, { url }))
     return pageId
   }
