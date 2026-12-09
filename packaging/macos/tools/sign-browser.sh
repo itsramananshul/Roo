@@ -1,6 +1,8 @@
 #!/bin/bash
-# Re-points the install names and ad-hoc signs a rebranded Browser.app
-# inside-out: libraries and tools, Sparkle, helper apps, the framework, the app.
+# Re-points the install names and signs a Browser.app inside-out: libraries and
+# tools, Sparkle, helper apps, the framework, the real browser executable, the
+# app. Signs with ROO_SIGN_IDENTITY from ROO_SIGN_KEYCHAIN when set
+# (tools/signing-identity.sh), ad hoc otherwise.
 #   sign-browser.sh /path/to/Browser.app
 set -euo pipefail
 APP="$1"
@@ -17,7 +19,11 @@ install_name_tool -id "@executable_path/../Frameworks/$FW_NAME.framework/Version
 old_dep="$(otool -L "$V/Helpers/web_app_shortcut_copier" | awk '/Framework \(/{print $1}')"
 install_name_tool -change "$old_dep" "@executable_path/../$FW_NAME" "$V/Helpers/web_app_shortcut_copier" 2>/dev/null
 
-sign() { codesign --force --sign - --timestamp=none "$@"; }
+SIGN_ARGS=(--sign "${ROO_SIGN_IDENTITY:--}")
+if [ -n "${ROO_SIGN_KEYCHAIN:-}" ]; then
+  SIGN_ARGS+=(--keychain "$ROO_SIGN_KEYCHAIN")
+fi
+sign() { codesign --force "${SIGN_ARGS[@]}" --timestamp=none "$@"; }
 for lib in "$V"/Libraries/*.dylib; do
   sign -i "$APP_ID.$(basename "$lib" .dylib)" "$lib"
 done
@@ -33,5 +39,14 @@ for helper in "$V"/Helpers/*.app; do
   sign "$helper"
 done
 sign "$FW"
+# The bundle's CFBundleExecutable is Roo's launcher (tools/browser-launcher.c);
+# the browser executable next to it runs as the same app, so it gets the app's
+# identifier and its own signature.
+MAIN_EXE="$(/usr/bin/plutil -extract CFBundleExecutable raw "$APP/Contents/Info.plist")"
+for exe in "$APP"/Contents/MacOS/*; do
+  if [ "$(basename "$exe")" != "$MAIN_EXE" ] && file -b "$exe" | grep -q Mach-O; then
+    sign -i "$APP_ID" "$exe"
+  fi
+done
 sign "$APP"
 codesign --verify --deep --strict "$APP"

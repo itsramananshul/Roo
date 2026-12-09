@@ -60,9 +60,16 @@ ROO_KEEP_BROWSER_IDENTITY=1 ./build-macos.sh
 
 Open the DMG and drag **Roo** to Applications. Double-click Roo. On the first
 launch macOS may say the app is from an unidentified developer: right-click Roo,
-choose Open, then confirm. The app is signed locally (ad hoc), not with an Apple
-Developer certificate. After an update, macOS may also ask once whether the
-browser may use its keychain entry; choose **Always Allow**.
+choose Open, then confirm (on recent macOS: System Settings → Privacy & Security
+→ Open Anyway). The app is signed with a certificate kept on the build Mac, not
+with an Apple Developer certificate, and is not notarized.
+
+Because every build is signed with the same certificate, macOS keeps the
+permissions you grant (microphone, speech recognition, access to other apps'
+data, Full Disk Access) across updates. The one exception is the keychain entry
+the browser keeps its storage key in: the keychain tracks apps without an Apple
+team by their exact build, so after each update macOS asks once whether the
+browser may use it. Choose **Always Allow**.
 
 The first run opens the assistant's setup page, where you pick a model provider
 or a CLI agent (Claude Code, Codex, Gemini, OpenCode).
@@ -120,9 +127,20 @@ The server trusts both extension origins (`apps/server/src/api/utils/cors.ts`).
    `roo-transcribe` (push-to-talk) into `server/resources/bin`.
 7. Writes `launch.sh`, stamps the version into the launcher and `Info.plist`, and
    adds the speech-recognition and microphone usage strings.
-8. Ad-hoc signs everything inside-out (`tools/sign-browser.sh`) and verifies it.
-9. Wraps it in `Roo.app`, an AppleScript applet that runs `launch.sh`, and builds
-   the DMG.
+8. Makes `tools/browser-launcher.c` the browser bundle's executable. Started
+   with `--user-data-dir` (by `launch.sh`, or the browser relaunching itself)
+   it runs the real browser executable unchanged; opened any other way (a Dock
+   item kept from a running Roo, Finder, Spotlight) it opens Roo.app instead,
+   so the browser never starts on a blank default profile.
+9. Signs everything inside-out (`tools/sign-browser.sh`) and verifies it, with
+   the "Roo Code Signing" certificate from `tools/signing-identity.sh`. That
+   script creates the certificate on first use in its own keychain under
+   `~/Library/Application Support/Roo Build/signing` (never the login keychain;
+   it is not added to the search list). Keep that folder: a build signed with a
+   new certificate makes macOS ask for each permission once more.
+   `ROO_SIGN_IDENTITY=-` signs ad hoc instead.
+10. Wraps it in `Roo.app`, an AppleScript applet that runs `launch.sh`, and builds
+    the DMG.
 
 At runtime the launcher starts the browser with CDP on 9311 and the server on
 9216 (or the next free ports), the upstream server and updaters disabled, the
@@ -170,5 +188,9 @@ Paste the hashes it prints into `build-macos.sh` and `manifest.json`.
 - **The build fails on `codesign`.** Run `codesign --verify --deep
   build/stage/Roo.app` to see which nested bundle failed; a partial copy usually
   means the DMG was still mounted or the disk was full.
+- **The browser opened on a blank profile with an upstream welcome screen.**
+  Something started the inner Browser.app directly in a build without the
+  launcher (before 0.0.171). Remove any Dock item that points inside Roo.app
+  and open Roo.app itself; your profile is untouched.
 - **The old icon or name is still showing.** Finder and the Dock cache icons:
   `killall Finder` and `killall Dock`.
