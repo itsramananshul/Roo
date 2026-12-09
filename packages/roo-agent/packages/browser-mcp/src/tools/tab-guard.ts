@@ -19,7 +19,7 @@ import { pageUiOf } from './page-ui-notes'
  */
 
 /** Actions that only read, whatever the tool's annotation says. */
-const READING_ACTIONS = new Set(['list', 'status', 'get', 'active'])
+const READING_ACTIONS = new Set(['list', 'status', 'get', 'active', 'audit'])
 
 /** Whether a call with these args changes the page named by `page`. */
 export function drivesPage(

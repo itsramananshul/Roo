@@ -33,6 +33,7 @@ import { network } from './network'
 import { network_route } from './network-route'
 import { pdf } from './pdf'
 import { pdf_form } from './pdf-form'
+import { performance } from './performance'
 import { popups } from './popups'
 import { read } from './read'
 import { run } from './run'
@@ -94,6 +95,7 @@ export const BROWSER_TOOLS: readonly ToolDefinition[] = [
   consoleTool,
   network,
   network_route,
+  performance,
   cookies,
   webmcp,
   run,
