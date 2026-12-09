@@ -18,9 +18,11 @@ import {
 import {
   clipLines,
   clock,
+  linesFromWords,
   looksLikeCaptionFile,
   normalizeCues,
   parseCaptionFile,
+  type TimedWord,
   type TranscriptLine,
 } from './captions'
 import { durationOf, type EmbedItem, evalPage, type MediaItem } from './media'
@@ -40,6 +42,7 @@ import {
   stopRecordingExpression,
   type TextTrackRead,
 } from './page-scripts'
+import { openMutedTab } from './workspace'
 
 /**
  * `video` transcript: a timestamped transcript from the best source there is.
@@ -89,7 +92,15 @@ export interface TranscriptOptions {
   source: TranscriptSourceChoice
   language?: string
   speed: number
+  /** Ask the speech engine for per-word timings. */
+  words?: boolean
 }
+
+/** The session and element a recording may play (see workspace.ts). */
+export type DrivePlayer = () => Promise<{
+  session: ProtocolApi
+  item: MediaItem
+}>
 
 export interface TranscriptOutcome {
   lines: TranscriptLine[]
@@ -140,39 +151,22 @@ async function youtubeFromPage(
   return { lines: youtubeLines(probe), probe }
 }
 
-async function waitForDocument(
-  session: ProtocolApi,
-  signal?: AbortSignal,
-): Promise<void> {
-  const deadline = Date.now() + TRANSCRIPT_LIMITS.TAB_LOAD_MS
-  while (Date.now() < deadline) {
-    const state = await evalPage<string>(session, 'document.readyState').catch(
-      () => 'loading',
-    )
-    if (state !== 'loading') return
-    await abortableDelay(200, signal)
-  }
-}
-
-/** Opens `url` in a background tab, runs `work` there, and closes the tab. */
-async function inBackgroundTab<T>(
+/**
+ * Opens `url` in a muted background tab, runs `work` there, and closes the
+ * tab. Players in it never make a sound (a watch page or a media file would
+ * otherwise autoplay).
+ */
+export async function inBackgroundTab<T>(
   ctx: ToolContext,
   url: string,
   wait: 'settle' | 'load',
   work: (session: ProtocolApi) => Promise<T>,
 ): Promise<T> {
-  const pageId = await ctx.session.pages.newPage(url, {
-    background: true,
-    windowId: ctx.defaultWindowId,
-    tabGroupId: ctx.defaultTabGroupId,
-  })
+  const { pageId, session } = await openMutedTab(ctx, url)
   try {
-    const { session } = await ctx.session.pages.getSession(pageId)
-    await session.Page.setDownloadBehavior({ behavior: 'deny' }).catch(() => {})
     // A watch page renders its player data after load; a bare media file
-    // has no text to settle, so only its document load is awaited.
+    // has no text to settle, so its document load (awaited above) is enough.
     if (wait === 'settle') await waitForSettle(session, ctx.signal)
-    else await waitForDocument(session, ctx.signal)
     throwIfAborted(ctx.signal)
     return await work(session)
   } finally {
@@ -304,7 +298,7 @@ async function captionsFor(
   return undefined
 }
 
-async function pullPcm(
+export async function pullPcm(
   session: ProtocolApi,
   samples: number,
   signal?: AbortSignal,
@@ -335,8 +329,12 @@ async function pullPcm(
   return pcm
 }
 
-interface CapturedAudio {
+export interface CapturedAudio {
+  /** Interleaved when `channels` is 2. */
   pcm: Int16Array
+  sampleRate: number
+  channels: 1 | 2
+  /** Media time of a sample frame (not interleaved sample) offset. */
   timeline: (sample: number) => number
   /** Media time the capture reached. */
   reached: number
@@ -345,13 +343,25 @@ interface CapturedAudio {
   speed: number
 }
 
+export interface PcmFormat {
+  sampleRate: number
+  channels: 1 | 2
+}
+
+/** What speech engines want. */
+export const SPEECH_PCM: PcmFormat = {
+  sampleRate: PCM_SAMPLE_RATE,
+  channels: 1,
+}
+
 /** Decodes [from, to) of a media file in `session`'s page. */
-async function decodeIn(
+export async function decodeIn(
   session: ProtocolApi,
   url: string,
   from: number,
   to: number | null,
   signal?: AbortSignal,
+  format: PcmFormat = SPEECH_PCM,
 ): Promise<{ result: DecodeResult; audio?: CapturedAudio }> {
   const result = await evalPage<DecodeResult>(
     session,
@@ -360,13 +370,15 @@ async function decodeIn(
       from,
       to,
       maxBytes: TRANSCRIPT_LIMITS.MAX_DECODE_BYTES,
+      sampleRate: format.sampleRate,
+      channels: format.channels,
     }),
   )
   if (!result.ok || !result.samples) return { result }
   const pcm = await pullPcm(session, result.samples, signal)
   // The audio track may end before the video does (or before `to`): reaching
   // the end of the decoded audio covers the whole requested range.
-  const end = from + pcm.length / PCM_SAMPLE_RATE
+  const end = from + pcm.length / format.channels / format.sampleRate
   const audioEnded =
     result.duration !== undefined && end >= result.duration - 0.05
   const reached = audioEnded
@@ -376,7 +388,9 @@ async function decodeIn(
     result,
     audio: {
       pcm,
-      timeline: pcmTimeline({ from, sampleRate: PCM_SAMPLE_RATE, speed: 1 }),
+      sampleRate: format.sampleRate,
+      channels: format.channels,
+      timeline: pcmTimeline({ from, sampleRate: format.sampleRate, speed: 1 }),
       reached,
       method: 'decoded from the media file',
       speed: 1,
@@ -391,14 +405,15 @@ async function decodeAudio(
   from: number,
   to: number | null,
   notes: string[],
+  format: PcmFormat,
 ): Promise<CapturedAudio | undefined> {
-  const first = await decodeIn(session, item.src, from, to, ctx.signal)
+  const first = await decodeIn(session, item.src, from, to, ctx.signal, format)
   if (first.audio) return first.audio
   let failure = first.result
   if (failure.fetchFailed && /^https?:/i.test(item.src)) {
     // Usually CORS: the file's own origin may read it, with the same cookies.
     const second = await inBackgroundTab(ctx, item.src, 'load', (tab) =>
-      decodeIn(tab, item.src, from, to, ctx.signal),
+      decodeIn(tab, item.src, from, to, ctx.signal, format),
     )
     if (second.audio) return second.audio
     failure = second.result
@@ -417,15 +432,17 @@ async function decodeAudio(
 
 async function recordAudio(input: {
   ctx: ToolContext
-  session: ProtocolApi
+  drive: DrivePlayer
   item: MediaItem
   from: number
   to: number | null
   speed: number
   budget: CallBudget
   notes: string[]
+  sampleRate: number
 }): Promise<CapturedAudio> {
-  const { ctx, session, item, from, speed, budget, notes } = input
+  const { ctx, item, from, speed, budget, notes, sampleRate } = input
+  const { session, item: player } = await input.drive()
   const duration = durationOf(item)
   let limit =
     input.to ?? duration ?? from + TRANSCRIPT_LIMITS.MAX_RECORD_SECONDS
@@ -439,7 +456,12 @@ async function recordAudio(input: {
 
   const started = await evalPage<RecordStartResult>(
     session,
-    startRecordingExpression({ index: item.index, from, speed }),
+    startRecordingExpression({
+      index: player.index,
+      from,
+      speed,
+      sampleRate,
+    }),
   )
   if (!started.ok) {
     throw new Error(`cannot record the audio: ${started.error}`)
@@ -495,9 +517,11 @@ async function recordAudio(input: {
       : new Int16Array(0)
   return {
     pcm,
+    sampleRate,
+    channels: 1,
     timeline: pcmTimeline({
       from,
-      sampleRate: PCM_SAMPLE_RATE,
+      sampleRate,
       speed,
       marks: stopped.marks,
     }),
@@ -510,56 +534,84 @@ async function recordAudio(input: {
   }
 }
 
-/** On-device speech recognition of [from, to) of a media element's audio. */
-async function audioTranscript(
-  ctx: ToolContext,
-  session: ProtocolApi,
-  item: MediaItem,
-  options: TranscriptOptions,
-  budget: CallBudget,
-  notes: string[],
-): Promise<TranscriptOutcome> {
-  const transcriber = videoSpeechTranscriber()
-  if (!transcriber) {
-    throw new Error(
-      'on-device speech recognition is not available here, and the video has no captions.',
-    )
-  }
+/**
+ * [from, to) of a media element's audio as PCM: a direct file is fetched and
+ * decoded faster than real time; anything else is recorded while the element
+ * plays muted (in the player `drive` hands out). Recording is bounded by the
+ * call budget; `reached` says how far it got.
+ */
+export async function captureMediaAudio(input: {
+  ctx: ToolContext
+  session: ProtocolApi
+  item: MediaItem
+  drive: DrivePlayer
+  from: number
+  to: number | null
+  speed: number
+  budget: CallBudget
+  notes: string[]
+  format: PcmFormat
+  /** Most media seconds decoded at once. */
+  maxDecodeSeconds?: number
+}): Promise<CapturedAudio> {
+  const { ctx, session, item, from, notes, format } = input
   if (item.drm) {
     throw new Error(
-      'the video is DRM-protected (Encrypted Media Extensions): browsers do not let pages read or record its audio, and it has no captions Roo could read.',
+      'the video is DRM-protected (Encrypted Media Extensions): browsers do not let pages read or record its audio.',
     )
   }
   const duration = durationOf(item)
-  const from = Math.max(0, options.from ?? 0)
   if (duration !== null && from >= duration) {
     throw new Error(
       `from=${from} is past the end of the video (${clock(duration)}).`,
     )
   }
-  const wantedTo = options.to ?? duration
-
-  let captured: CapturedAudio | undefined
+  const wantedTo = input.to ?? duration
   if (item.source === 'url' || item.source === 'blob') {
-    const to =
-      wantedTo === null
-        ? from + TRANSCRIPT_LIMITS.MAX_DECODE_SECONDS
-        : Math.min(wantedTo, from + TRANSCRIPT_LIMITS.MAX_DECODE_SECONDS)
-    captured = await decodeAudio(ctx, session, item, from, to, notes)
-  }
-  if (!captured) {
-    captured = await recordAudio({
+    const most = input.maxDecodeSeconds ?? TRANSCRIPT_LIMITS.MAX_DECODE_SECONDS
+    const to = wantedTo === null ? from + most : Math.min(wantedTo, from + most)
+    const decoded = await decodeAudio(
       ctx,
       session,
       item,
       from,
-      to: wantedTo,
-      speed: options.speed,
-      budget,
+      to,
       notes,
-    })
+      format,
+    )
+    if (decoded) return decoded
   }
+  return recordAudio({
+    ctx,
+    drive: input.drive,
+    item,
+    from,
+    to: wantedTo,
+    speed: input.speed,
+    budget: input.budget,
+    notes,
+    sampleRate: format.sampleRate,
+  })
+}
 
+/**
+ * Speech recognition of captured 16 kHz mono PCM, in ~30 s segments cut at
+ * quiet moments. With `words`, each segment's word timings are mapped onto
+ * the media timeline and the lines are rebuilt from them (exact starts).
+ * Stops at the call budget and returns where to continue.
+ */
+export async function recognizeCaptured(input: {
+  ctx: ToolContext
+  captured: Pick<CapturedAudio, 'pcm' | 'timeline' | 'speed'>
+  language?: string
+  words?: boolean
+  budget: CallBudget
+}): Promise<{ lines: TranscriptLine[]; engine: string; next?: number }> {
+  const { ctx, captured, budget } = input
+  const transcriber = videoSpeechTranscriber()
+  if (!transcriber) {
+    throw new Error('on-device speech recognition is not available here.')
+  }
   const { pcm, timeline } = captured
   const segments = segmentPcm(
     pcm,
@@ -584,10 +636,21 @@ async function audioTranscript(
         PCM_SAMPLE_RATE,
       ),
       mediaType: 'audio/wav',
-      language: options.language,
+      language: input.language,
+      ...(input.words && { words: true }),
       signal: ctx.signal,
     })
     engine = result.engine ?? engine
+    const timed: TimedWord[] = (result.words ?? []).map((word) => ({
+      text: word.text,
+      start: timeline(segment.start + Math.round(word.start * PCM_SAMPLE_RATE)),
+      end: timeline(segment.start + Math.round(word.end * PCM_SAMPLE_RATE)),
+      ...(word.confidence !== undefined && { confidence: word.confidence }),
+    }))
+    if (input.words && timed.length > 0) {
+      lines.push(...linesFromWords(timed))
+      continue
+    }
     const text = result.text.replace(/\s+/g, ' ').trim()
     if (text) {
       lines.push({
@@ -597,6 +660,53 @@ async function audioTranscript(
       })
     }
   }
+  return { lines, engine, ...(next !== undefined && { next }) }
+}
+
+/** On-device speech recognition of [from, to) of a media element's audio. */
+async function audioTranscript(input: {
+  ctx: ToolContext
+  session: ProtocolApi
+  item: MediaItem
+  drive: DrivePlayer
+  options: TranscriptOptions
+  budget: CallBudget
+  notes: string[]
+}): Promise<TranscriptOutcome> {
+  const { ctx, session, item, options, budget, notes } = input
+  if (!videoSpeechTranscriber()) {
+    throw new Error(
+      'on-device speech recognition is not available here, and the video has no captions.',
+    )
+  }
+  if (item.drm) {
+    throw new Error(
+      'the video is DRM-protected (Encrypted Media Extensions): browsers do not let pages read or record its audio, and it has no captions Roo could read.',
+    )
+  }
+  const duration = durationOf(item)
+  const from = Math.max(0, options.from ?? 0)
+  const wantedTo = options.to ?? duration
+  const captured = await captureMediaAudio({
+    ctx,
+    session,
+    item,
+    drive: input.drive,
+    from,
+    to: wantedTo,
+    speed: options.speed,
+    budget,
+    notes,
+    format: SPEECH_PCM,
+  })
+  const recognized = await recognizeCaptured({
+    ctx,
+    captured,
+    language: options.language,
+    words: options.words,
+    budget,
+  })
+  let next = recognized.next
   if (
     next === undefined &&
     wantedTo !== null &&
@@ -604,9 +714,16 @@ async function audioTranscript(
   ) {
     next = captured.reached
   }
+  if (options.words && recognized.lines.length > 0) {
+    if (!recognized.lines.some((line) => line.words?.length)) {
+      notes.push(
+        `The speech engine (${recognized.engine || 'unknown'}) gives no per-word timings; lines are timed per recognized segment.`,
+      )
+    }
+  }
   return {
-    lines,
-    source: `on-device speech recognition${engine ? ` (${engine})` : ''} of the audio, ${captured.method}`,
+    lines: recognized.lines,
+    source: `on-device speech recognition${recognized.engine ? ` (${recognized.engine})` : ''} of the audio, ${captured.method}`,
     kind: 'speech',
     notes,
     ...(next !== undefined && { next }),
@@ -621,6 +738,8 @@ export async function mediaTranscript(input: {
   item: MediaItem
   options: TranscriptOptions
   budget?: CallBudget
+  /** Where a stream may be played to record it; default: in place. */
+  drive?: DrivePlayer
 }): Promise<TranscriptOutcome> {
   const { ctx, session, pageUrl, item, options } = input
   const budget = input.budget ?? startCallBudget(ctx)
@@ -642,5 +761,13 @@ export async function mediaTranscript(input: {
     }
     notes.push('No captions found; transcribed the audio instead.')
   }
-  return audioTranscript(ctx, session, item, options, budget, notes)
+  return audioTranscript({
+    ctx,
+    session,
+    item,
+    drive: input.drive ?? (async () => ({ session, item })),
+    options,
+    budget,
+    notes,
+  })
 }

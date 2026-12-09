@@ -108,7 +108,18 @@ export function sceneCandidateTimes(input: {
   return planFrameTimes({ duration: input.duration, from, to, interval: step })
 }
 
-/** Mean absolute luma difference between two 16x9 signatures. */
+/** Share of grid cells whose luma moved by more than `delta` (0..1). */
+export function changedShare(a: number[], b: number[], delta = 24): number {
+  const n = Math.min(a.length, b.length)
+  if (n === 0) return 1
+  let changed = 0
+  for (let i = 0; i < n; i++) {
+    if (Math.abs((a[i] as number) - (b[i] as number)) > delta) changed++
+  }
+  return changed / n
+}
+
+/** Mean absolute luma difference between two signatures of the same grid. */
 export function signatureDistance(a: number[], b: number[]): number {
   const n = Math.min(a.length, b.length)
   if (n === 0) return Number.POSITIVE_INFINITY
@@ -130,9 +141,12 @@ export function isBlackSignature(signature: number[]): boolean {
   return sum / signature.length < 12 && max < 40
 }
 
-async function signatureOfImage(bytes: Uint8Array): Promise<number[]> {
+async function signatureOfImage(
+  bytes: Uint8Array,
+  grid: { width: number; height: number } = { width: 16, height: 9 },
+): Promise<number[]> {
   const image = await Jimp.read(Buffer.from(bytes))
-  image.resize({ w: 16, h: 9 })
+  image.resize({ w: grid.width, h: grid.height })
   const data = image.bitmap.data
   const out: number[] = []
   for (let i = 0; i < data.length; i += 4) {
@@ -148,7 +162,7 @@ async function signatureOfImage(bytes: Uint8Array): Promise<number[]> {
 }
 
 /** Re-encodes a JPEG so its long edge is at most `edge` pixels. */
-async function shrinkJpeg(
+export async function shrinkJpeg(
   bytes: Uint8Array,
   edge: number,
   quality: number,
@@ -296,7 +310,7 @@ function planCapture(
   return { plan, maxFrames }
 }
 
-interface Grabbed {
+export interface Grabbed {
   time: number
   signature?: number[]
   /** JPEG at file size, when an image was asked for. */
@@ -312,25 +326,32 @@ const TAINTED_NOTE =
  * Grabs frames from one element: from its canvas copy while that is readable,
  * from the screen once the media turns out to be cross-origin (tainted).
  */
-class FrameGrabber {
+export class FrameGrabber {
   screen = false
 
   constructor(
     private readonly session: ProtocolApi,
     private readonly index: number,
     private readonly notes: string[],
+    private readonly options: {
+      grid?: { width: number; height: number }
+      maxEdge?: number
+      quality?: number
+    } = {},
   ) {}
 
   /** Seeks to `time` (null: stay) and reads the frame, with the image if asked. */
   async grab(time: number | null, image: boolean): Promise<Grabbed> {
+    const maxEdge = this.options.maxEdge ?? FRAME_LIMITS.FILE_EDGE
     const grab = await evalPage<FrameGrab>(
       this.session,
       grabFrameExpression({
         index: this.index,
         time,
         image: image && !this.screen,
-        maxEdge: FRAME_LIMITS.FILE_EDGE,
-        quality: FRAME_LIMITS.FILE_QUALITY,
+        maxEdge,
+        quality: this.options.quality ?? FRAME_LIMITS.FILE_QUALITY,
+        ...(this.options.grid && { grid: this.options.grid }),
       }),
     )
     if (grab.error) throw new Error(grab.error)
@@ -340,10 +361,10 @@ class FrameGrabber {
     }
     if (this.screen) {
       const shot = await captureScreenBox(this.session, this.index)
-      const sized = await shrinkJpeg(shot, FRAME_LIMITS.FILE_EDGE, 85)
+      const sized = await shrinkJpeg(shot, maxEdge, 85)
       return {
         time: grab.time,
-        signature: await signatureOfImage(sized.bytes),
+        signature: await signatureOfImage(sized.bytes, this.options.grid),
         bytes: sized.bytes,
         width: sized.width,
         height: sized.height,
@@ -480,4 +501,54 @@ export async function captureFrames(input: {
   )
   const inline = await inlineCopies(frames, saved, inlineCount)
   return { frames, inline, notes, remaining }
+}
+
+export interface SignatureSample {
+  /** Media time the frame shows. */
+  time: number
+  signature: number[]
+}
+
+/**
+ * Seeks through `times` reading only each frame's luma signature on `grid`
+ * (no image leaves the page), for slide and scene detection. Puts playback
+ * back afterwards; stops at the call budget and returns the times left.
+ */
+export async function scanSignatures(input: {
+  session: ProtocolApi
+  item: MediaItem
+  times: number[]
+  grid: { width: number; height: number }
+  budget: CallBudget
+  signal?: AbortSignal
+}): Promise<{
+  samples: SignatureSample[]
+  remaining: number[]
+  notes: string[]
+}> {
+  const { session, item, times, grid, budget, signal } = input
+  const notes: string[] = []
+  if (item.tag === 'audio') {
+    throw new Error('this is an audio element; it has no picture.')
+  }
+  const grabber = new FrameGrabber(session, item.index, notes, { grid })
+  const original = await readPlaybackState(session, item.index)
+  const samples: SignatureSample[] = []
+  const remaining: number[] = []
+  try {
+    for (let i = 0; i < times.length; i++) {
+      throwIfAborted(signal)
+      if (budget.expired()) {
+        remaining.push(...times.slice(i))
+        break
+      }
+      const got = await grabber.grab(times[i] as number, false)
+      if (got.signature) {
+        samples.push({ time: got.time, signature: got.signature })
+      }
+    }
+  } finally {
+    await restorePlaybackState(session, item.index, original).catch(() => {})
+  }
+  return { samples, remaining, notes }
 }

@@ -1,6 +1,6 @@
 import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
 import { z } from 'zod/v4'
-import { defineTool, textResult } from './framework'
+import { defineTool, type ToolContext, textResult } from './framework'
 import { writeNamedToolOutputFile } from './output-file'
 
 /**
@@ -18,7 +18,7 @@ const PAPER_SIZES = {
 
 const RENDER_SETTLE_TIMEOUT_MS = 8000
 
-function escapeHtml(value: string): string {
+export function escapeHtml(value: string): string {
   return value.replace(
     /[&<>"]/g,
     (char) =>
@@ -83,6 +83,50 @@ async function waitForRender(session: ProtocolApi): Promise<void> {
   if (timer) clearTimeout(timer)
 }
 
+/**
+ * Prints `html` (a full document) to PDF in a throwaway background tab and
+ * closes the tab. Shared with tools that export their own documents (video
+ * slides).
+ */
+export async function renderHtmlToPdf(
+  ctx: Pick<ToolContext, 'session' | 'defaultWindowId'>,
+  html: string,
+  options: {
+    paperSize: keyof typeof PAPER_SIZES
+    landscape?: boolean
+    printBackground?: boolean
+  },
+): Promise<Uint8Array> {
+  const paper = PAPER_SIZES[options.paperSize]
+  const pageId = await ctx.session.pages.newPage('about:blank', {
+    background: true,
+    ...(ctx.defaultWindowId !== undefined && {
+      windowId: ctx.defaultWindowId,
+    }),
+  })
+  try {
+    const { session } = await ctx.session.pages.getSession(pageId)
+    const frameTree = await session.Page.getFrameTree()
+    await session.Page.setDocumentContent({
+      frameId: frameTree.frameTree.frame.id,
+      html,
+    })
+    await waitForRender(session)
+    const { data } = await session.Page.printToPDF({
+      landscape: options.landscape ?? false,
+      printBackground: options.printBackground ?? true,
+      paperWidth: options.landscape ? paper.height : paper.width,
+      paperHeight: options.landscape ? paper.width : paper.height,
+      preferCSSPageSize: false,
+    })
+    return new Uint8Array(Buffer.from(data, 'base64'))
+  } finally {
+    // The tab exists only for this render; leaving it behind would litter the
+    // user's window with blank tabs.
+    await ctx.session.pages.close(pageId).catch(() => {})
+  }
+}
+
 export const document_pdf = defineTool({
   name: 'document_pdf',
   description:
@@ -121,43 +165,20 @@ export const document_pdf = defineTool({
   handler: async (args, ctx) => {
     const title = args.title?.trim() || args.filename?.trim() || 'document'
     const html = ensureHtmlDocument(args.html, title)
-    const paper = PAPER_SIZES[args.paperSize]
-    const pageId = await ctx.session.pages.newPage('about:blank', {
-      background: true,
-      ...(ctx.defaultWindowId !== undefined && {
-        windowId: ctx.defaultWindowId,
-      }),
+    const bytes = await renderHtmlToPdf(ctx, html, {
+      paperSize: args.paperSize,
+      landscape: args.landscape,
+      printBackground: args.printBackground,
     })
-    try {
-      const { session } = await ctx.session.pages.getSession(pageId)
-      const frameTree = await session.Page.getFrameTree()
-      await session.Page.setDocumentContent({
-        frameId: frameTree.frameTree.frame.id,
-        html,
-      })
-      await waitForRender(session)
-      const { data } = await session.Page.printToPDF({
-        landscape: args.landscape ?? false,
-        printBackground: args.printBackground,
-        paperWidth: args.landscape ? paper.height : paper.width,
-        paperHeight: args.landscape ? paper.width : paper.height,
-        preferCSSPageSize: false,
-      })
-      const bytes = Buffer.from(data, 'base64')
-      const path = await writeNamedToolOutputFile({
-        filename: args.filename ?? title,
-        extension: 'pdf',
-        content: bytes,
-      })
-      return textResult(`Saved the PDF (${bytes.length} bytes) to: ${path}`, {
-        filename: path.split(/[\\/]/).pop() ?? path,
-        path,
-        bytes: bytes.length,
-      })
-    } finally {
-      // The tab exists only for this render; leaving it behind would litter the
-      // user's window with blank tabs.
-      await ctx.session.pages.close(pageId).catch(() => {})
-    }
+    const path = await writeNamedToolOutputFile({
+      filename: args.filename ?? title,
+      extension: 'pdf',
+      content: bytes,
+    })
+    return textResult(`Saved the PDF (${bytes.length} bytes) to: ${path}`, {
+      filename: path.split(/[\\/]/).pop() ?? path,
+      path,
+      bytes: bytes.length,
+    })
   },
 })

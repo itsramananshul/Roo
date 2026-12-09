@@ -5,13 +5,38 @@ import {
   type ContentBlock,
   defineTool,
   errorResult,
-  type ToolContext,
   type ToolResult,
 } from './framework'
-import { writeTempToolOutputFile } from './output-file'
 import { keepTabLive } from './tab-guard'
 import { wrapUntrusted } from './trust-boundary'
-import { clock, formatTranscript, mergeLines } from './video/captions'
+import {
+  audioResult,
+  chaptersResult,
+  clipResult,
+  findResult,
+  gifResult,
+  momentResult,
+  slidesResult,
+  textResult,
+} from './video/actions'
+import {
+  continueHint,
+  displayLines,
+  drivePlayer,
+  spill,
+  targetLabel,
+  transcriptFor,
+  translateLines,
+  VIDEO_ACTIONS,
+  type VideoArgs,
+  type VideoCall,
+} from './video/call'
+import {
+  clock,
+  formatTranscript,
+  mergeLines,
+  type TranscriptLine,
+} from './video/captions'
 import { captureFrames, FRAME_LIMITS, type FramesOutcome } from './video/frames'
 import {
   durationOf,
@@ -21,13 +46,9 @@ import {
   type PageMedia,
   readPageMedia,
   resolveTarget,
-  type Target,
 } from './video/media'
-import {
-  embedTranscript,
-  mediaTranscript,
-  type TranscriptOutcome,
-} from './video/transcript'
+import type { TranscriptOutcome } from './video/transcript'
+import { tabRelation, VideoWorkspace } from './video/workspace'
 import {
   isYoutubeWatchUrl,
   type YoutubeProbe,
@@ -40,13 +61,21 @@ import {
  *   info        players on the page (same-origin frames included), their
  *               source kind, DRM, caption tracks; cross-origin embeds by URL
  *   transcript  timestamped text: captions first, else on-device speech
- *               recognition of the audio (video/transcript.ts)
+ *               recognition of the audio (video/transcript.ts), optionally
+ *               with word timings and on-device translation
  *   frames      stills across the video, saved as files (video/frames.ts)
  *   watch       transcript and frames on one timeline
+ *   text        on-device text recognition of frames (video/screen-text.ts)
+ *   slides      one picture per slide with its text, PDF/PPTX (video/slides.ts)
+ *   chapters    candidate chapters and key moments (video/chapters.ts)
+ *   moment      what is said and shown at a time; find: when words are
+ *               said or shown (video/search.ts)
+ *   clip / gif / audio  WebM, GIF, WAV/M4A files of a range (video/export.ts)
  *
- * Everything works in a background tab and never brings it to the front.
- * Seeking and recording change the player only for the duration of the call:
- * time, speed, mute and play state are put back afterwards.
+ * Reading happens in the named tab. Seeking, playing and recording happen in
+ * an agent-owned, muted copy of the page when the user can see the tab or it
+ * is not the agent's own (video/workspace.ts); an agent's own background tab
+ * is used directly. Either way the player is put back afterwards.
  */
 
 export const VIDEO_LIMITS = {
@@ -102,13 +131,6 @@ function describeMedia(item: MediaItem): string {
   )
   if (item.error) lines.push(`    error: ${item.error}`)
   return lines.join('\n')
-}
-
-function targetLabel(target: Target): string {
-  if (target.kind === 'embed')
-    return `embed ${target.index} (${target.embed.url})`
-  const { item } = target
-  return `video ${item.index}${item.title ? ` "${item.title}"` : ''}, ${lengthLabel(item)}`
 }
 
 async function youtubeInfo(
@@ -181,126 +203,72 @@ function infoResult(
   }
 }
 
-/** Inline text up to `maxChars` on a line boundary; the rest goes to a file. */
-async function spill(
-  text: string,
-  origin: string,
-  maxChars: number,
-): Promise<{ inline: string; path?: string }> {
-  if (text.length <= maxChars) return { inline: text }
-  const path = await writeTempToolOutputFile({
-    toolName: 'video',
-    extension: 'txt',
-    content: wrapUntrusted(text, origin),
-  })
-  const cut = text.lastIndexOf('\n', maxChars)
-  return { inline: text.slice(0, cut > 0 ? cut : maxChars), path }
-}
-
-function continueHint(
-  pageId: number,
-  target: Target,
-  action: string,
-  next: number | undefined,
-): string | undefined {
-  if (next === undefined) return undefined
-  const index = target.kind === 'media' ? target.item.index : target.index
-  return `Stopped at ${clock(next)} to stay within this call's limits. Continue with video action="${action}" page=${pageId} index=${index} from=${Math.floor(next)}.`
-}
-
-interface VideoArgs {
-  action: 'info' | 'transcript' | 'frames' | 'watch'
-  page: number
-  index?: number
-  from?: number
-  to?: number
-  source: 'auto' | 'captions' | 'audio'
-  language?: string
-  speed: number
-  count?: number
-  interval?: number
-  at?: number[]
-  changesOnly?: boolean
-  maxChars: number
-}
-
-async function runTranscript(
-  ctx: ToolContext,
-  session: ProtocolApi,
-  page: PageMedia,
-  target: Target,
-  args: VideoArgs,
-): Promise<TranscriptOutcome> {
-  const options = {
+async function transcriptResult(call: VideoCall): Promise<ToolResult> {
+  const { args } = call
+  const outcome = await transcriptFor(call, {
     from: args.from,
     to: args.to,
-    source: args.source,
-    language: args.language,
-    speed: args.speed,
-  }
-  if (target.kind === 'embed') {
-    return embedTranscript(ctx, target.embed, options)
-  }
-  return mediaTranscript({
-    ctx,
-    session,
-    pageUrl: page.url,
-    item: target.item,
-    options,
+    words: args.words,
   })
-}
-
-function transcriptText(outcome: TranscriptOutcome): string {
-  const lines =
-    outcome.kind === 'speech' ? outcome.lines : mergeLines(outcome.lines)
-  return formatTranscript(lines)
-}
-
-async function transcriptResult(
-  ctx: ToolContext,
-  session: ProtocolApi,
-  page: PageMedia,
-  target: Target,
-  args: VideoArgs,
-  notes: string[],
-): Promise<ToolResult> {
-  const outcome = await runTranscript(ctx, session, page, target, args)
-  const text = transcriptText(outcome)
+  let lines = displayLines(outcome, (l) => mergeLines(l))
+  const notes = [...call.notes, ...outcome.notes]
+  if (args.words && outcome.kind !== 'speech') {
+    notes.push(
+      'Captions carry no per-word timings; use source="audio" to get them from on-device speech recognition.',
+    )
+  }
+  if (args.translate) {
+    const translated = await translateLines(
+      lines,
+      args.translate,
+      args.language,
+      call.ctx.signal,
+    )
+    lines = translated.lines
+    notes.push(translated.note)
+  }
+  const text = formatTranscript(lines)
   const header = [
-    `Transcript of ${targetLabel(target)} on page ${args.page}`,
+    `Transcript of ${targetLabel(call.target)} on page ${args.page}`,
     `Source: ${outcome.source}`,
-    ...[...notes, ...outcome.notes].map((note) => `Note: ${note}`),
+    ...[...new Set(notes)].map((note) => `Note: ${note}`),
   ]
   if (!text) {
     header.push('No speech found in this range.')
-    const hint = continueHint(args.page, target, 'transcript', outcome.next)
+    const hint = continueHint(call, 'transcript', outcome.next)
     if (hint) header.push(hint)
     return {
       content: [{ type: 'text', text: header.join('\n') }],
       structuredContent: { source: outcome.kind, lines: 0, next: outcome.next },
     }
   }
-  const { inline, path } = await spill(text, page.url, args.maxChars)
+  const { inline, path } = await spill(text, call.page.url, args.maxChars)
   if (path) {
     header.push(
       `Full transcript (${text.length} chars) saved to ${path}; showing the start.`,
     )
   }
-  const hint = continueHint(args.page, target, 'transcript', outcome.next)
+  const timed = lines.some((line) => line.words?.length)
+  if (timed) {
+    header.push(
+      'Per-word timings are in structuredContent (segments[].words: text, start, end in seconds, confidence).',
+    )
+  }
+  const hint = continueHint(call, 'transcript', outcome.next)
   return {
     content: [
       {
         type: 'text',
-        text: `${header.join('\n')}\n\n${wrapUntrusted(inline, page.url)}${hint ? `\n\n${hint}` : ''}`,
+        text: `${header.join('\n')}\n\n${wrapUntrusted(inline, call.page.url)}${hint ? `\n\n${hint}` : ''}`,
       },
     ],
     structuredContent: {
       source: outcome.kind,
       sourceDescription: outcome.source,
-      lines: outcome.lines.length,
+      lines: lines.length,
       ...(path && { path }),
       ...(outcome.next !== undefined && { next: outcome.next }),
-      segments: outcome.lines.slice(0, 2_000),
+      segments: lines.slice(0, 2_000),
     },
   }
 }
@@ -314,20 +282,17 @@ function frameContent(outcome: FramesOutcome): ContentBlock[] {
   return blocks
 }
 
-async function framesFor(
-  ctx: ToolContext,
-  session: ProtocolApi,
-  target: Target,
-  args: VideoArgs,
-): Promise<FramesOutcome> {
+async function framesFor(call: VideoCall): Promise<FramesOutcome> {
+  const { target, args } = call
   if (target.kind === 'embed') {
     throw new Error(
       `video ${target.index} is a cross-origin ${target.embed.host} player, which this page cannot reach. Open ${target.embed.url} in a tab (tabs action="new") and run video frames there.`,
     )
   }
+  const { session, item } = await drivePlayer(call)
   return captureFrames({
     session,
-    item: target.item,
+    item,
     options: {
       from: args.from,
       to: args.to,
@@ -336,26 +301,20 @@ async function framesFor(
       at: args.at,
       changesOnly: args.changesOnly,
     },
-    budget: startCallBudget(ctx),
-    signal: ctx.signal,
+    budget: call.budget,
+    signal: call.ctx.signal,
   })
 }
 
-async function framesResult(
-  ctx: ToolContext,
-  session: ProtocolApi,
-  target: Target,
-  args: VideoArgs,
-  notes: string[],
-): Promise<ToolResult> {
-  const outcome = await framesFor(ctx, session, target, args)
+async function framesResult(call: VideoCall): Promise<ToolResult> {
+  const outcome = await framesFor(call)
   const lines = [
-    `${outcome.frames.length} frame${outcome.frames.length === 1 ? '' : 's'} of ${targetLabel(target)} on page ${args.page}${outcome.frames.length ? ' (saved as JPEG files):' : '.'}`,
+    `${outcome.frames.length} frame${outcome.frames.length === 1 ? '' : 's'} of ${targetLabel(call.target)} on page ${call.args.page}${outcome.frames.length ? ' (saved as JPEG files):' : '.'}`,
     ...outcome.frames.map(
       (frame) =>
         `[${clock(frame.time)}] ${frame.path} (${frame.width}x${frame.height}${frame.method === 'screen' ? ', from the screen' : ''}${frame.black ? ', black' : ''})`,
     ),
-    ...[...notes, ...outcome.notes].map((note) => `Note: ${note}`),
+    ...[...call.notes, ...outcome.notes].map((note) => `Note: ${note}`),
   ]
   if (
     outcome.inline.length > 0 &&
@@ -377,22 +336,14 @@ async function framesResult(
   }
 }
 
-async function watchResult(
-  ctx: ToolContext,
-  session: ProtocolApi,
-  page: PageMedia,
-  target: Target,
-  args: VideoArgs,
-  notes: string[],
-): Promise<ToolResult> {
+async function watchResult(call: VideoCall): Promise<ToolResult> {
+  const { target, args } = call
   const problems: string[] = []
-  const transcript = await runTranscript(
-    ctx,
-    session,
-    page,
-    target,
-    args,
-  ).catch((error: unknown) => {
+  const transcript: TranscriptOutcome | undefined = await transcriptFor(call, {
+    from: args.from,
+    to: args.to,
+    words: args.words,
+  }).catch((error: unknown) => {
     problems.push(
       `Transcript: ${error instanceof Error ? error.message : String(error)}`,
     )
@@ -400,7 +351,7 @@ async function watchResult(
   })
   const frames =
     target.kind === 'media' && target.item.tag === 'video'
-      ? await framesFor(ctx, session, target, args).catch((error: unknown) => {
+      ? await framesFor(call).catch((error: unknown) => {
           problems.push(
             `Frames: ${error instanceof Error ? error.message : String(error)}`,
           )
@@ -408,11 +359,24 @@ async function watchResult(
         })
       : undefined
 
-  const spoken = transcript
-    ? transcript.kind === 'speech'
-      ? transcript.lines
-      : mergeLines(transcript.lines)
+  let spoken: TranscriptLine[] = transcript
+    ? displayLines(transcript, (l) => mergeLines(l))
     : []
+  const notes = [
+    ...call.notes,
+    ...(transcript?.notes ?? []),
+    ...(frames?.notes ?? []),
+  ]
+  if (args.translate && spoken.length) {
+    const translated = await translateLines(
+      spoken,
+      args.translate,
+      args.language,
+      call.ctx.signal,
+    )
+    spoken = translated.lines
+    notes.push(translated.note)
+  }
   const events = [
     ...spoken.map((line) => ({
       time: line.start,
@@ -431,17 +395,15 @@ async function watchResult(
       ? `Transcript source: ${transcript.source} (${spoken.length} lines)`
       : 'Transcript: none',
     `Frames: ${frames?.frames.length ?? 0}`,
-    ...[...notes, ...(transcript?.notes ?? []), ...(frames?.notes ?? [])].map(
-      (note) => `Note: ${note}`,
-    ),
+    ...[...new Set(notes)].map((note) => `Note: ${note}`),
     ...problems.map((problem) => `Problem: ${problem}`),
   ]
   const { inline, path } = timeline
-    ? await spill(timeline, page.url, args.maxChars)
+    ? await spill(timeline, call.page.url, args.maxChars)
     : { inline: '' }
   if (path) header.push(`Full timeline saved to ${path}; showing the start.`)
-  const hint = continueHint(args.page, target, 'watch', transcript?.next)
-  const body = inline ? `\n\n${wrapUntrusted(inline, page.url)}` : ''
+  const hint = continueHint(call, 'watch', transcript?.next)
+  const body = inline ? `\n\n${wrapUntrusted(inline, call.page.url)}` : ''
   return {
     content: [
       {
@@ -461,13 +423,43 @@ async function watchResult(
   }
 }
 
+const ACTION_RESULTS: Record<
+  Exclude<VideoArgs['action'], 'info'>,
+  (call: VideoCall) => Promise<ToolResult>
+> = {
+  transcript: transcriptResult,
+  frames: framesResult,
+  watch: watchResult,
+  text: textResult,
+  slides: slidesResult,
+  chapters: chaptersResult,
+  moment: momentResult,
+  find: findResult,
+  clip: clipResult,
+  gif: gifResult,
+  audio: audioResult,
+}
+
+/** Actions that need a picture, so a player that has not loaded is an error. */
+const NEEDS_LOADED = new Set(['frames', 'text', 'slides', 'gif'])
+
 export const video = defineTool({
   name: 'video',
-  description:
-    'Watch a video or audio player in a tab, including background tabs. `info` lists players (same-origin frames too, cross-origin embeds by URL) with length, state, source kind, DRM and caption tracks. `transcript` returns timestamped text: captions first (YouTube, <track>, caption files), else the sound is transcribed on this device (direct files decode quickly; streams are recorded while the video plays muted at `speed`, so they take real time). `frames` saves JPEG stills (count, interval, explicit times, or scene changes only) and shows a few inline. `watch` does both on one timeline. The player is put back as it was. DRM video (Netflix and the like) cannot be captured; long audio continues with `from`.',
+  description: [
+    'Watch, read and cut a video or audio player in a tab, including background tabs. Seeking and playing never happen in front of the user: when the tab is the one shown, or is not your own, the work runs in a hidden, muted copy of the page that is closed afterwards (if the page cannot be reopened, e.g. after a form POST, it falls back to the tab itself and says so).',
+    '`info` lists players with length, state, source kind, DRM and caption tracks.',
+    '`transcript` returns timestamped text: captions first, else on-device speech recognition (direct files decode quickly; streams play muted at `speed`, in real time / speed). `words`=true adds per-word timings; `translate`="es" translates on this device when Apple Translation has the languages, otherwise it says to translate yourself.',
+    '`frames` saves JPEG stills (count, interval, at, or changesOnly); `watch` puts transcript and frames on one timeline.',
+    '`text` reads the text on screen (slides, code, equations, whiteboards) with on-device OCR, with confidences and boxes: once per distinct screen by default (a screen shown again or built up step by step is read once, with every time it was shown); `at` or changesOnly=false reads frames at those times instead.',
+    '`slides` finds each slide of a lecture or talk (one picture per slide, build-ups and repeats merged), reads its text and exports a PDF (`format` pdf|pptx|both|none) with pictures, text and times.',
+    '`chapters` returns candidate chapters and key moments with times, transcript excerpts, key terms and frame/slide references, combining slide and scene changes, speech pauses and topic shifts; write the titles and summary yourself.',
+    '`moment` with `time` ("14:05" or seconds) returns what is said around it (± `window` s), the picture at it and its screen text. `find` with `query` (word, phrase or list) returns when it is said (word-accurate with on-device speech) and shown on screen (`searchIn` both|speech|screen).',
+    '`clip` saves `from`–`to` as WebM (recorded in real time), `gif` makes an animated GIF (`fps`, `width`), `audio` saves the sound as WAV or M4A (`format`).',
+    'Transcripts and slide scans are reused within the session, so asking several questions about one video is cheap after the first. DRM video (Netflix and the like) cannot be captured; long work continues with `from`. For audio files or podcast URLs that are not on a page, use the audio tool.',
+  ].join(' '),
   input: z
     .object({
-      action: z.enum(['info', 'transcript', 'frames', 'watch']).default('info'),
+      action: z.enum(VIDEO_ACTIONS).default('info'),
       page: z.number().int(),
       index: z
         .number()
@@ -489,14 +481,14 @@ export const video = defineTool({
         .enum(['auto', 'captions', 'audio'])
         .default('auto')
         .describe(
-          'transcript/watch: auto (captions, else audio), captions only, or audio only (ignore captions).',
+          'Where transcripts come from: auto (captions, else audio), captions only, or audio only (on-device speech; gives word timings).',
         ),
       language: z
         .string()
         .regex(/^[A-Za-z]{2,3}([-_][A-Za-z0-9]{2,8})*$/)
         .optional()
         .describe(
-          'BCP 47 language of the speech, e.g. "en" or "de-DE": picks the caption track and the speech model. Default: the system language.',
+          'BCP 47 language of the speech (and screen text), e.g. "en" or "de-DE". Default: the system language / detected.',
         ),
       speed: z
         .number()
@@ -513,39 +505,97 @@ export const video = defineTool({
         .max(FRAME_LIMITS.MAX_FRAMES)
         .optional()
         .describe(
-          `frames/watch: number of frames spread evenly (default ${FRAME_LIMITS.DEFAULT_COUNT}); with changesOnly, the most to keep.`,
+          `frames/watch: number of frames (default ${FRAME_LIMITS.DEFAULT_COUNT}); with changesOnly, the most to keep. text/slides: most screens. chapters: how many chapters.`,
         ),
       interval: z
         .number()
         .positive()
         .optional()
-        .describe('frames/watch: one frame every N seconds instead.'),
+        .describe(
+          'frames/watch/text: one frame every N seconds. slides/chapters/find: how often to check for a slide change (default 2 s).',
+        ),
       at: z
         .array(z.number().min(0))
         .min(1)
         .max(FRAME_LIMITS.MAX_FRAMES)
         .optional()
-        .describe('frames/watch: explicit times in seconds.'),
+        .describe('frames/watch/text: explicit times in seconds.'),
       changesOnly: z
         .boolean()
         .optional()
         .describe(
-          'frames/watch: keep only frames where the picture changes (scene changes).',
+          'frames/watch/text: keep only frames where the picture changes (scene changes).',
         ),
+      words: z
+        .boolean()
+        .optional()
+        .describe(
+          'transcript/watch: include per-word timings (on-device speech only).',
+        ),
+      translate: z
+        .string()
+        .regex(/^[A-Za-z]{2,3}([-_][A-Za-z0-9]{2,8})*$/)
+        .optional()
+        .describe(
+          'transcript/watch/moment: BCP 47 language to translate the transcript into, on this device.',
+        ),
+      time: z
+        .union([z.number().min(0), z.string().min(1).max(20)])
+        .optional()
+        .describe('moment: the time, as seconds or "mm:ss" / "h:mm:ss".'),
+      window: z
+        .number()
+        .min(2)
+        .max(300)
+        .optional()
+        .describe(
+          'moment: seconds of transcript before and after (default 20).',
+        ),
+      query: z
+        .union([
+          z.string().min(1).max(200),
+          z.array(z.string().min(1).max(200)).min(1).max(10),
+        ])
+        .optional()
+        .describe('find: a word or phrase, or a list of them.'),
+      searchIn: z
+        .enum(['both', 'speech', 'screen'])
+        .optional()
+        .describe(
+          'find: look in what is said, what is shown, or both (default).',
+        ),
+      format: z
+        .enum(['pdf', 'pptx', 'both', 'none', 'wav', 'm4a'])
+        .optional()
+        .describe(
+          'slides: pdf (default), pptx, both or none. audio: wav (default) or m4a.',
+        ),
+      fps: z
+        .number()
+        .min(1)
+        .max(15)
+        .optional()
+        .describe('gif: frames per second (default 8).'),
+      width: z
+        .number()
+        .int()
+        .min(120)
+        .max(960)
+        .optional()
+        .describe('gif: width in pixels (default 480).'),
       maxChars: z
         .number()
         .int()
         .min(1_000)
         .max(VIDEO_LIMITS.MAX_INLINE_CHARS)
         .default(VIDEO_LIMITS.DEFAULT_INLINE_CHARS)
-        .describe(
-          'Inline text budget; a longer transcript is saved to a file.',
-        ),
+        .describe('Inline text budget; longer output is saved to a file.'),
     })
     .strict(),
   annotations: {
     title: 'Watch a video',
-    // Seeking and recording move the user's player (put back afterwards).
+    // Seeking and recording drive a player (a hidden copy when the user could
+    // see it; the agent's own tab otherwise; put back afterwards).
     readOnlyHint: false,
     openWorldHint: true,
   },
@@ -559,15 +609,20 @@ export const video = defineTool({
       return errorResult('video: `to` must be after `from`.')
     }
     const { session } = await ctx.session.pages.getSession(args.page)
+    // The tool reads any tab but changes only the caller's own (or a hidden
+    // copy, see video/workspace.ts): a user's tab is never kept live or made
+    // to load its player from here.
+    const relation = tabRelation(ctx.session, ctx, args.page)
+    const mayTouch = relation === 'own' || relation === 'unchecked'
     // A background tab must run like a visible one, or Chromium holds back
     // its media loading and frame production (see tab-guard keepTabLive).
-    await keepTabLive(ctx.session, args.page)
+    if (mayTouch) await keepTabLive(ctx.session, args.page)
     const page = await readPageMedia(session)
     const notes: string[] = []
 
     if (args.action === 'info') {
       for (const item of page.media) {
-        if (item.readyState === 0 && item.source !== 'none') {
+        if (mayTouch && item.readyState === 0 && item.source !== 'none') {
           const loaded = await ensureMediaLoaded(session, item)
           page.media[item.index] = loaded.item
           if (loaded.note) notes.push(`[${item.index}] ${loaded.note}`)
@@ -583,12 +638,12 @@ export const video = defineTool({
 
     let target = resolveTarget(page, args.index)
     if (typeof target === 'string') return errorResult(`video: ${target}`)
-    if (target.kind === 'media') {
+    if (target.kind === 'media' && mayTouch) {
       const loaded = await ensureMediaLoaded(session, target.item)
       target = { kind: 'media', item: loaded.item }
       if (loaded.note) notes.push(loaded.note)
       if (
-        args.action === 'frames' &&
+        NEEDS_LOADED.has(args.action) &&
         target.item.readyState === 0 &&
         durationOf(target.item) === null
       ) {
@@ -598,12 +653,33 @@ export const video = defineTool({
       }
     }
 
-    if (args.action === 'transcript') {
-      return transcriptResult(ctx, session, page, target, args, notes)
+    const workspace =
+      target.kind === 'media'
+        ? new VideoWorkspace(ctx, args.page, page.url, session, target.item)
+        : undefined
+    const call: VideoCall = {
+      ctx,
+      session,
+      page,
+      target,
+      args,
+      notes,
+      budget: startCallBudget(ctx),
+      ...(workspace && { workspace }),
     }
-    if (args.action === 'frames') {
-      return framesResult(ctx, session, target, args, notes)
+    try {
+      const result = await ACTION_RESULTS[args.action](call)
+      const where = await workspace?.describe()
+      const extra = [...(workspace?.notes ?? []), ...(where ? [where] : [])]
+      if (extra.length > 0) {
+        result.content.push({
+          type: 'text',
+          text: extra.map((note) => `Note: ${note}`).join('\n'),
+        })
+      }
+      return result
+    } finally {
+      await workspace?.close()
     }
-    return watchResult(ctx, session, page, target, args, notes)
   },
 })
