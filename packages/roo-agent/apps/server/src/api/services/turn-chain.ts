@@ -13,6 +13,7 @@
  */
 
 import type { Browser } from '@roo/browser-core/browser'
+import { parseChatErrorEnvelope } from '@roo/shared/schemas/chat-error'
 import type { UIMessageChunk } from 'ai'
 import type { BrowserContext, HydratedChatRequest } from '../types'
 
@@ -22,6 +23,91 @@ export interface TurnOutcome {
   produced: boolean
   /** The turn reported an error chunk. */
   errored: boolean
+  /**
+   * The error chunk the chain held back because it may be retried. It reaches
+   * the client only if `next` decides not to continue.
+   */
+  heldError?: UIMessageChunk
+}
+
+export interface ChainTurnOptions {
+  /** True for an error worth retrying: it is held instead of forwarded. */
+  holdError?: (errorText: string) => boolean
+}
+
+/**
+ * Bounds for retrying a turn that failed on a transient provider or network
+ * error. The SDK has already retried the HTTP request itself by then, so these
+ * stay small: a few seconds in total, and a provider asking for a longer pause
+ * gets the error instead of a stalled run.
+ */
+export const TURN_RETRY_LIMITS = {
+  MAX_RETRIES: 3,
+  BASE_DELAY_MS: 1_000,
+  MAX_DELAY_MS: 8_000,
+} as const
+
+/**
+ * The next turn's message after a reply was cut off by a transient error. The
+ * partial reply stays in history once; the agent continues after it.
+ */
+export const RESUME_AFTER_ERROR_MESSAGE =
+  'Your previous reply was cut off by a temporary model provider error. Continue the task from where you stopped. Do not repeat what you already said or redo steps that already succeeded.'
+
+/** Error codes that describe a passing condition, not a broken request. */
+const TRANSIENT_CODES = new Set([
+  'rate_limited',
+  'provider_unavailable',
+  'connection_failed',
+])
+
+/** Status codes a server uses for "try again" without saying overloaded. */
+const TRANSIENT_STATUS = new Set([408, 409, 425, 429])
+
+/** Network failures that surface as unclassified errors mid-stream. */
+const TRANSIENT_TEXT =
+  /overloaded|econnreset|etimedout|econnrefused|epipe|socket hang up|fetch failed|network error|terminated|other side closed|timed out|temporarily unavailable/i
+
+/**
+ * Whether a turn's error chunk is worth retrying. Only the classified
+ * envelope the native agent emits (agent/chat-error.ts) is trusted: auth,
+ * configuration, context-length and content-filter errors never are, and
+ * neither is an unclassified error with a client-error status.
+ */
+export function isTransientTurnError(errorText: string): boolean {
+  const error = parseChatErrorEnvelope(errorText)
+  if (!error) return false
+  if (TRANSIENT_CODES.has(error.code)) {
+    return turnRetryDelayMs(0, error.retryAfterSeconds) !== undefined
+  }
+  if (error.code !== 'unknown') return false
+  if (error.statusCode !== undefined) {
+    if (TRANSIENT_STATUS.has(error.statusCode)) return true
+    if (error.statusCode < 500) return false
+  }
+  return TRANSIENT_TEXT.test(`${error.message}\n${error.details ?? ''}`)
+}
+
+/**
+ * Exponential backoff for retry `attempt` (0-based), honoring a provider's
+ * Retry-After. Undefined when the wait would exceed the bound.
+ */
+export function turnRetryDelayMs(
+  attempt: number,
+  retryAfterSeconds?: number,
+): number | undefined {
+  const backoff = TURN_RETRY_LIMITS.BASE_DELAY_MS * 2 ** attempt
+  const requested = (retryAfterSeconds ?? 0) * 1000
+  const delay = Math.max(backoff, requested)
+  return delay > TURN_RETRY_LIMITS.MAX_DELAY_MS ? undefined : delay
+}
+
+/** The Retry-After a held error carries, if any. */
+export function retryAfterSecondsOf(
+  chunk: UIMessageChunk | undefined,
+): number | undefined {
+  if (chunk?.type !== 'error') return undefined
+  return parseChatErrorEnvelope(chunk.errorText)?.retryAfterSeconds
 }
 
 /**
@@ -42,6 +128,7 @@ export function chainTurnStreams(
     | undefined
     | Promise<ReadableStream<UIMessageChunk> | undefined>,
   describeError: (error: unknown) => string,
+  options: ChainTurnOptions = {},
 ): ReadableStream<UIMessageChunk> {
   let reader = first.getReader()
   let startSent = false
@@ -49,7 +136,12 @@ export function chainTurnStreams(
   let outcome: TurnOutcome = { produced: false, errored: false }
   let cancelled = false
 
-  const end = (controller: ReadableStreamDefaultController<UIMessageChunk>) => {
+  // Ends the run: a held error and any last error first, then the finish.
+  const end = (
+    controller: ReadableStreamDefaultController<UIMessageChunk>,
+    ...last: Array<UIMessageChunk | undefined>
+  ) => {
+    for (const chunk of last) if (chunk) controller.enqueue(chunk)
     if (finish) controller.enqueue(finish)
     controller.close()
   }
@@ -66,15 +158,8 @@ export function chainTurnStreams(
           } else if (chunk.type === 'finish') {
             finish = chunk
             continue
-          } else if (chunk.type === 'error') {
-            outcome.errored = true
-          } else if (
-            chunk.type === 'text-delta' ||
-            chunk.type === 'tool-input-start' ||
-            chunk.type === 'tool-input-available' ||
-            chunk.type === 'tool-output-available'
-          ) {
-            outcome.produced = true
+          } else if (!recordChunk(chunk, outcome, options)) {
+            continue
           }
           controller.enqueue(chunk)
           return
@@ -82,6 +167,7 @@ export function chainTurnStreams(
 
         reader.releaseLock()
         if (cancelled) return
+        const held = outcome.heldError
         let following: ReadableStream<UIMessageChunk> | undefined
         try {
           // A synchronous "no further turn" ends the run without an extra
@@ -89,8 +175,10 @@ export function chainTurnStreams(
           const decided = next(outcome)
           following = decided instanceof Promise ? await decided : decided
         } catch (error) {
-          controller.enqueue({ type: 'error', errorText: describeError(error) })
-          end(controller)
+          end(controller, held, {
+            type: 'error',
+            errorText: describeError(error),
+          })
           return
         }
         if (cancelled) {
@@ -98,7 +186,7 @@ export function chainTurnStreams(
           return
         }
         if (!following) {
-          end(controller)
+          end(controller, held)
           return
         }
         reader = following.getReader()
@@ -112,6 +200,33 @@ export function chainTurnStreams(
       await reader.cancel(reason).catch(() => undefined)
     },
   })
+}
+
+/**
+ * Notes what a mid-turn chunk says about the turn. False when the chunk is
+ * held back: a retryable failure stays off the wire until `next` decides, so
+ * a retried turn does not leave an error card behind it.
+ */
+function recordChunk(
+  chunk: UIMessageChunk,
+  outcome: TurnOutcome,
+  options: ChainTurnOptions,
+): boolean {
+  if (chunk.type === 'error') {
+    outcome.errored = true
+    if (options.holdError?.(chunk.errorText)) {
+      outcome.heldError = chunk
+      return false
+    }
+  } else if (
+    chunk.type === 'text-delta' ||
+    chunk.type === 'tool-input-start' ||
+    chunk.type === 'tool-input-available' ||
+    chunk.type === 'tool-output-available'
+  ) {
+    outcome.produced = true
+  }
+  return true
 }
 
 /**

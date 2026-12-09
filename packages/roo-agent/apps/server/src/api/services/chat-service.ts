@@ -100,8 +100,13 @@ import {
 import {
   chainTurnStreams,
   followUpRequest,
+  isTransientTurnError,
+  RESUME_AFTER_ERROR_MESSAGE,
   refreshBrowserContext,
+  retryAfterSecondsOf,
+  TURN_RETRY_LIMITS,
   type TurnOutcome,
+  turnRetryDelayMs,
 } from './turn-chain'
 import { noteLegacyChatMode } from './unified-mode'
 
@@ -385,9 +390,43 @@ export class ChatService {
       updateMessages,
     )
     let iterations = 0
+    // The request of the turn now streaming, and how many times in a row it
+    // has been retried, for the transient-error retry below.
+    let current = request
+    let retries = 0
     return chainTurnStreams(
       first,
       (outcome) => {
+        if (outcome.heldError) {
+          const delayMs = turnRetryDelayMs(
+            retries,
+            retryAfterSecondsOf(outcome.heldError),
+          )
+          if (
+            abortSignal.aborted ||
+            retries >= TURN_RETRY_LIMITS.MAX_RETRIES ||
+            delayMs === undefined
+          ) {
+            return undefined
+          }
+          retries += 1
+          logger.warn('Retrying a turn after a transient provider error', {
+            conversationId: request.conversationId,
+            attempt: retries,
+            delayMs,
+          })
+          return this.retryTurn(
+            current,
+            outcome,
+            delayMs,
+            abortSignal,
+            updateMessages,
+          ).then((retry) => {
+            if (retry) current = retry.request
+            return retry?.stream
+          })
+        }
+        retries = 0
         iterations += 1
         const message = this.nextTurnMessage(
           request,
@@ -403,10 +442,84 @@ export class ChatService {
           isAcp,
           abortSignal,
           updateMessages,
+          (next) => {
+            current = next
+          },
         )
       },
       (error) => (error instanceof Error ? error.message : String(error)),
+      // ACP CLIs retry their own provider calls; only the native turn's
+      // classified errors are retried here.
+      isAcp ? {} : { holdError: isTransientTurnError },
     )
+  }
+
+  /**
+   * Re-runs a native turn that failed on a transient provider error, after
+   * `delayMs`. Partial output is never sent twice: a turn that failed before
+   * producing anything is run again as-is (its unanswered user message is
+   * taken off the history first, since the turn appends it again), and a turn
+   * cut off mid-reply keeps what it produced and continues from there.
+   */
+  private async retryTurn(
+    failed: HydratedChatRequest,
+    outcome: TurnOutcome,
+    delayMs: number,
+    abortSignal: AbortSignal,
+    updateMessages: (messages: UIMessage[]) => boolean,
+  ): Promise<
+    | { request: HydratedChatRequest; stream: ReadableStream<UIMessageChunk> }
+    | undefined
+  > {
+    const waited = await new Promise<boolean>((resolve) => {
+      if (abortSignal.aborted) return resolve(false)
+      const timer = setTimeout(() => {
+        abortSignal.removeEventListener('abort', onAbort)
+        resolve(true)
+      }, delayMs)
+      const onAbort = () => {
+        clearTimeout(timer)
+        resolve(false)
+      }
+      abortSignal.addEventListener('abort', onAbort, { once: true })
+    })
+    if (!waited) return undefined
+    const request =
+      !outcome.produced && this.dropUnansweredUserMessage(failed)
+        ? failed
+        : followUpRequest(
+            failed,
+            RESUME_AFTER_ERROR_MESSAGE,
+            await refreshBrowserContext(
+              this.deps.browser,
+              failed.browserContext,
+            ),
+          )
+    const stream = await this.runTurn(
+      request,
+      false,
+      abortSignal,
+      updateMessages,
+    )
+    return { request, stream }
+  }
+
+  /**
+   * Takes the user message a failed, output-free turn left at the end of the
+   * native session's history, so re-running that turn does not add it twice.
+   * False when the history does not end on exactly that message.
+   */
+  private dropUnansweredUserMessage(request: HydratedChatRequest): boolean {
+    const session = this.deps.sessionStore.get(request.conversationId)
+    const messages = session?.agent.messages
+    const last = messages?.at(-1)
+    if (!session || !messages || last?.role !== 'user') return false
+    const text = last.parts
+      .map((part) => (part.type === 'text' ? part.text : ''))
+      .join('')
+    if (text !== request.message) return false
+    session.agent.messages = messages.slice(0, -1)
+    return true
   }
 
   private async startNextTurn(
@@ -415,17 +528,15 @@ export class ChatService {
     isAcp: boolean,
     abortSignal: AbortSignal,
     updateMessages: (messages: UIMessage[]) => boolean,
+    onRequest?: (request: HydratedChatRequest) => void,
   ): Promise<ReadableStream<UIMessageChunk>> {
-    return await this.runTurn(
-      followUpRequest(
-        request,
-        message,
-        await refreshBrowserContext(this.deps.browser, request.browserContext),
-      ),
-      isAcp,
-      abortSignal,
-      updateMessages,
+    const next = followUpRequest(
+      request,
+      message,
+      await refreshBrowserContext(this.deps.browser, request.browserContext),
     )
+    onRequest?.(next)
+    return await this.runTurn(next, isAcp, abortSignal, updateMessages)
   }
 
   /** The next turn's user message, or undefined when the run is done. */

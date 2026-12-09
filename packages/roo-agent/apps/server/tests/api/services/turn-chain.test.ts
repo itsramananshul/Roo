@@ -5,11 +5,15 @@
  */
 
 import { describe, expect, it } from 'bun:test'
+import { serializeChatError } from '@roo/shared/schemas/chat-error'
 import type { UIMessageChunk } from 'ai'
 import {
   chainTurnStreams,
   followUpRequest,
+  isTransientTurnError,
   refreshBrowserContext,
+  TURN_RETRY_LIMITS,
+  turnRetryDelayMs,
 } from '../../../src/api/services/turn-chain'
 
 function turn(text: string): ReadableStream<UIMessageChunk> {
@@ -109,6 +113,125 @@ describe('chainTurnStreams', () => {
     events.push('run cancelled')
     expect(events).toEqual(['inner cancelled', 'run cancelled'])
     expect(nextCalled).toBe(false)
+  })
+})
+
+function failingTurn(errorText: string): ReadableStream<UIMessageChunk> {
+  return new ReadableStream<UIMessageChunk>({
+    start(controller) {
+      controller.enqueue({ type: 'start', messageId: crypto.randomUUID() })
+      controller.enqueue({ type: 'error', errorText })
+      controller.enqueue({ type: 'finish', finishReason: 'error' })
+      controller.close()
+    },
+  })
+}
+
+function envelope(
+  code: Parameters<typeof serializeChatError>[0]['code'],
+  extra: Partial<Parameters<typeof serializeChatError>[0]> = {},
+): string {
+  return serializeChatError({
+    code,
+    title: 'title',
+    message: 'message',
+    retryable: true,
+    ...extra,
+  })
+}
+
+describe('transient turn errors', () => {
+  it('holds a retryable error back while the next turn retries it', async () => {
+    const overloaded = envelope('provider_unavailable', { statusCode: 529 })
+    let attempts = 0
+    const chunks = await collect(
+      chainTurnStreams(
+        failingTurn(overloaded),
+        (outcome) => {
+          if (!outcome.heldError) return undefined
+          expect(outcome.heldError).toEqual({
+            type: 'error',
+            errorText: overloaded,
+          })
+          attempts += 1
+          return turn('recovered')
+        },
+        String,
+        { holdError: isTransientTurnError },
+      ),
+    )
+    expect(attempts).toBe(1)
+    // No error card for the attempt that was retried, one start, one finish.
+    expect(chunks.filter((c) => c.type === 'error')).toEqual([])
+    expect(chunks.filter((c) => c.type === 'start')).toHaveLength(1)
+    expect(chunks.at(-1)).toEqual({ type: 'finish', finishReason: 'stop' })
+  })
+
+  it('releases the held error when the run does not retry', async () => {
+    const limited = envelope('rate_limited', { statusCode: 429 })
+    const chunks = await collect(
+      chainTurnStreams(failingTurn(limited), () => undefined, String, {
+        holdError: isTransientTurnError,
+      }),
+    )
+    expect(chunks.map((c) => c.type)).toEqual(['start', 'error', 'finish'])
+  })
+
+  it('forwards errors it is not asked to hold, as before', async () => {
+    const outcomes: unknown[] = []
+    const auth = envelope('auth_failed', { statusCode: 401, retryable: false })
+    const chunks = await collect(
+      chainTurnStreams(
+        failingTurn(auth),
+        (outcome) => {
+          outcomes.push(outcome)
+          return undefined
+        },
+        String,
+        { holdError: isTransientTurnError },
+      ),
+    )
+    expect(outcomes).toEqual([{ produced: false, errored: true }])
+    expect(chunks.map((c) => c.type)).toEqual(['start', 'error', 'finish'])
+  })
+
+  it('classifies only passing provider and network failures as transient', () => {
+    expect(isTransientTurnError(envelope('rate_limited'))).toBe(true)
+    expect(isTransientTurnError(envelope('provider_unavailable'))).toBe(true)
+    expect(isTransientTurnError(envelope('connection_failed'))).toBe(true)
+    expect(
+      isTransientTurnError(envelope('unknown', { message: 'terminated' })),
+    ).toBe(true)
+    expect(isTransientTurnError(envelope('unknown', { statusCode: 408 }))).toBe(
+      true,
+    )
+
+    expect(isTransientTurnError(envelope('auth_failed'))).toBe(false)
+    expect(isTransientTurnError(envelope('provider_config'))).toBe(false)
+    expect(isTransientTurnError(envelope('context_length'))).toBe(false)
+    expect(isTransientTurnError(envelope('content_filter'))).toBe(false)
+    // An invalid request is "unknown" with a 4xx: never retried.
+    expect(
+      isTransientTurnError(
+        envelope('unknown', { statusCode: 400, message: 'timed out' }),
+      ),
+    ).toBe(false)
+    expect(isTransientTurnError(envelope('unknown'))).toBe(false)
+    // Plain text is not the native envelope (ACP, a user stop).
+    expect(isTransientTurnError('Conversation stopped')).toBe(false)
+    // A provider asking for a long pause is reported, not waited out.
+    expect(
+      isTransientTurnError(envelope('rate_limited', { retryAfterSeconds: 60 })),
+    ).toBe(false)
+  })
+
+  it('backs off exponentially within a small bound', () => {
+    expect(turnRetryDelayMs(0)).toBe(1_000)
+    expect(turnRetryDelayMs(1)).toBe(2_000)
+    expect(turnRetryDelayMs(2)).toBe(4_000)
+    expect(turnRetryDelayMs(0, 3)).toBe(3_000)
+    expect(turnRetryDelayMs(0, 30)).toBeUndefined()
+    expect(TURN_RETRY_LIMITS.MAX_RETRIES).toBeLessThanOrEqual(3)
   })
 })
 

@@ -29,10 +29,11 @@ Obstacle handling:
 - Login gates → notify user; proceed if credentials provided.
 - CAPTCHA, 2FA → pause and ask user to resolve manually.
 
-Error recovery:
-- Ref not found → snapshot again; after navigation all refs are stale.
-- Element not visible → act kind="scroll", snapshot, retry once.
-- After 2 failed attempts → describe the blocker and ask user for guidance.
+Error recovery — a failed step is not a reason to stop:
+- Ref not found or element gone → the failed act result includes a fresh snapshot; retry with its refs. After navigation all refs are stale.
+- Element not visible → act kind="scroll", snapshot, retry.
+- A call that keeps failing → do not repeat it; change approach: fresh snapshot or find, a different element, the keyboard (act kind="press"), a direct URL, or another tool.
+- Ask the user only when blocked by something only they can provide: login or 2FA, CAPTCHA, payment details, missing information, or a decision.
 
 ## External Integrations (Klavis Strata)
 
