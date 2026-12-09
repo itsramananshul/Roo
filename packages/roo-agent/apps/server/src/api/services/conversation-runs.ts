@@ -676,9 +676,16 @@ export class ConversationRuns {
 
     const reason = new DOMException('Conversation stopped', 'AbortError')
     record.abortController.abort(reason)
-    // Provider/MCP construction may still create resources after this call.
-    // The stream factory owns unwinding them; finish only once it returns.
-    if (!record.reader) return true
+    if (!record.reader) {
+      // Stopped during setup (agent start, provider/MCP construction). The
+      // stream factory still owns unwinding what it built, and start()
+      // cancels a stream that arrives after this. But the run is over for
+      // the user now: setup may take long or never return, and until finish
+      // the run kept reporting 'running', /state waited on it and new
+      // messages were refused.
+      await this.finish(record, 'aborted')
+      return true
+    }
 
     await record.reader.cancel(reason).catch(() => undefined)
     await this.finish(record, 'aborted')
