@@ -5,18 +5,12 @@
  */
 
 /**
- * Mounts /browsing-memory and /ask-user on the composed API.
- *
- * These are attached imperatively rather than as further links of the
- * `createApiRoutes` method chain: that chain's inferred type sits close to
- * TypeScript's instantiation-depth limit (incremental type checks have hit
- * TS2589 on it), and every extra `.use`/`.route` link deepens it. Hono's `use`/`route` mutate the
- * app in place, so the runtime result is identical; the routes' own client
- * types are unaffected because the extension calls them with plain fetch.
+ * Mounts /browsing-memory and /ask-user on the composed API, each behind the
+ * extension-origin check.
  *
  * Both prefixes are extension-origin only: browsing memory is the text of
  * pages the user read, and ask-user answers steer a running agent. The phone
- * reaches /ask-user only through the remote gateway's allowlist.
+ * reaches /ask-user only through the remote gateway's allowlist (remote.ts).
  */
 
 import type { BrowserSession } from '@browseros/browser-core/core/session'

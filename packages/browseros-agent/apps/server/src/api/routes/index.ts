@@ -1,4 +1,3 @@
-import { createDiagnosticsRoute } from './diagnostics'
 /**
  * @license
  * Copyright 2025 BrowserOS
@@ -21,6 +20,7 @@ import { createAcpxProbeRoutes } from './acpx-probe'
 import { createAgentRoutes } from './agents'
 import { createChatRoutes } from './chat'
 import { createConversationRoutes } from './conversations'
+import { createDiagnosticsRoute } from './diagnostics'
 import { createFilesRoutes } from './files'
 import { createHealthRoute } from './health'
 import { createKlavisRoutes } from './klavis'
@@ -211,7 +211,7 @@ export function createApiRoutes(deps: CreateApiRoutesDeps): Hono<Env> {
   )
   app.route('/watches', createWatchRoutes({ browserSession }))
 
-  // Mounted after /watches, as before: see recall-ask-user.ts.
+  // Browsing memory and ask-user: extension origin only, see recall-ask-user.ts.
   return mountRecallAndAskUserRoutes(app, { browserSession })
 }
 
