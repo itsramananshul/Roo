@@ -1,12 +1,7 @@
 /**
- * @public
+ * Roo's own pages. Roo has no website or community server of its own; the
+ * repository and its docs/ folder are the canonical places.
  */
-export const docsUrl = 'https://docs.browseros.com/'
-
-/**
- * @public
- */
-export const productWebUrl = 'https://browseros.com'
 
 /**
  * @public
@@ -16,41 +11,9 @@ export const productRepositoryUrl = 'https://github.com/itsramananshul/Roo'
 /**
  * @public
  */
-export const githubOrgUrl = 'https://github.com/browseros-ai'
+export const docsUrl = `${productRepositoryUrl}/tree/main/docs`
 
 /**
  * @public
  */
-export const privacyPolicyUrl = 'https://browseros.com/privacy'
-
-/**
- * @public
- */
-export const contributorsUrl =
-  'https://github.com/browseros-ai/BrowserOS/graphs/contributors'
-
-/**
- * @public
- */
-export const discordUrl = 'https://discord.gg/browseros'
-
-/**
- * @public
- */
-export const slackUrl = 'https://dub.sh/browserOS-slack'
-
-/**
- * @public
- */
-export const productVideoUrl = 'https://youtu.be/J-lFhTP-7is'
-
-/**
- * @public
- */
-export const productRepositoryShortUrl = 'https://git.new/browseros'
-
-/**
- * @public
- */
-export const scheduledTasksHelpUrl =
-  'https://docs.browseros.com/features/scheduled-tasks'
+export const scheduledTasksHelpUrl = `${productRepositoryUrl}/blob/main/docs/schedules-and-watches.mdx`

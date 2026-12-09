@@ -15,7 +15,7 @@ describe('diagnostics browser boundary', () => {
     )
     expect(canReadDiagnostics({ id: 'other' }, 'app', true)).toBe(false)
     expect(
-      canReadDiagnostics({ url: 'https://browseros.com' }, 'app', true),
+      canReadDiagnostics({ url: 'https://example.com' }, 'app', true),
     ).toBe(false)
     expect(
       canReadDiagnostics(

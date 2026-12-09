@@ -5,8 +5,8 @@
  */
 
 export const EXTERNAL_URLS = {
-  CDN: 'https://cdn.browseros.com',
-  KLAVIS_PROXY: 'https://llm.browseros.com/klavis',
+  /** Klavis's own API; called with the user's Klavis API key. */
+  KLAVIS_API: 'https://api.klavis.ai',
   OPENAI_AUTH: 'https://auth.openai.com/oauth/authorize',
   OPENAI_TOKEN: 'https://auth.openai.com/oauth/token',
   GITHUB_DEVICE_CODE: 'https://github.com/login/device/code',

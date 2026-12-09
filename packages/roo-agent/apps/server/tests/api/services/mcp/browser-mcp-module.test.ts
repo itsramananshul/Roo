@@ -123,7 +123,7 @@ describe('BrowserMcpModule', () => {
 
     const result = await server._registeredTools.tabs.handler({
       action: 'new',
-      url: 'https://browseros.com',
+      url: 'https://example.com',
     })
 
     expect(result.isError).toBe(true)
@@ -228,7 +228,7 @@ describe('BrowserMcpModule', () => {
 
     await server._registeredTools.tabs.handler({
       action: 'new',
-      url: 'https://browseros.com',
+      url: 'https://example.com',
     })
 
     expect(addCreatedPages).toHaveBeenCalledTimes(1)
@@ -307,7 +307,7 @@ describe('BrowserMcpModule', () => {
 
     const result = await server._registeredTools.tabs.handler({
       action: 'new',
-      url: 'https://browseros.com',
+      url: 'https://example.com',
     })
 
     expect(result.isError).toBe(true)
@@ -386,7 +386,7 @@ describe('BrowserMcpModule', () => {
     const server = inspect(runtime.createMcpServer({ leaseToken: lease.token }))
     await server._registeredTools.tabs.handler({
       action: 'new',
-      url: 'https://browseros.com',
+      url: 'https://example.com',
     })
 
     expect(openedInWindow).toBe(22)

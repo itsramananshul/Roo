@@ -1,7 +1,7 @@
 {
   "name": "roo-monorepo",
   "version": "1.0.0",
-  "description": "BrowserOS monorepo - server, extension, and shared packages",
+  "description": "Roo monorepo - server, extension, and shared packages",
   "private": true,
   "type": "module",
   "workspaces": [
@@ -36,7 +36,6 @@
     "build:app-onboard:resources:test": "FORCE_COLOR=1 bun scripts/build/app-onboard.ts --no-upload",
     "build:agent:dev": "FORCE_COLOR=1 bun run --filter @roo/app --elide-lines=0 build:dev",
     "build:agent": "bun run --filter @roo/app build",
-    "upload:onboarding-video": "FORCE_COLOR=1 bun scripts/build/upload-onboarding-video.ts",
     "test": "bun run test:all",
     "test:all": "bun run ./scripts/run-test-suite.ts all",
     "test:fixtures": "bun apps/server/tests/__fixtures__/browser-fixtures/serve.ts",
@@ -52,13 +51,13 @@
     "env:migrate": "bun scripts/env/migrate-local.ts",
     "generate:models": "bun scripts/generate-models.ts"
   },
-  "repository": "browseros-ai/BrowserOS-server",
-  "author": "BrowserOS",
+  "repository": "itsramananshul/Roo",
+  "author": "Anshul Raman",
   "license": "AGPL-3.0-or-later",
   "bugs": {
-    "url": "https://github.com/browseros-ai/BrowserOS/issues"
+    "url": "https://github.com/itsramananshul/Roo/issues"
   },
-  "homepage": "https://github.com/browseros-ai/BrowserOS#readme",
+  "homepage": "https://github.com/itsramananshul/Roo#readme",
   "devDependencies": {
     "@aws-sdk/client-s3": "^3.1140.0",
     "@biomejs/biome": "2.5.14",

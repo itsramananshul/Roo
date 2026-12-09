@@ -10,27 +10,15 @@ import {
   SplitSquareHorizontal,
 } from 'lucide-react'
 import { type FC, useEffect, useState } from 'react'
-import DiscordLogo from '@/assets/discord-logo.svg'
 import GithubLogo from '@/assets/github-logo.svg'
-import SlackLogo from '@/assets/slack-logo.svg'
 import { PillIndicator } from '@/components/elements/pill-indicator'
 import { Button } from '@/components/ui/button'
 import {
-  AGENT_MODE_DEMO_URL,
-  AGENTIC_CODING_DEMO_URL,
-  COWORK_DEMO_URL,
-  MCP_SERVER_DEMO_URL,
   ROO_LAUNCH_CAPTIONS_URL,
   ROO_LAUNCH_POSTER_URL,
   ROO_LAUNCH_VIDEO_URL,
-  SPLIT_VIEW_GIF_URL,
 } from '@/lib/constants/mediaUrls'
-import {
-  discordUrl,
-  docsUrl,
-  productRepositoryUrl,
-  slackUrl,
-} from '@/lib/constants/productUrls'
+import { docsUrl, productRepositoryUrl } from '@/lib/constants/productUrls'
 import { cn } from '@/lib/utils'
 import { BentoCard, type Feature } from './BentoCard'
 import { VideoFrame } from './VideoFrame'
@@ -52,9 +40,7 @@ const features: Feature[] = [
       'Data extraction — pulls structured data from any webpage',
       'Auto-save sessions — pick up where you left off from the Assistant panel',
     ],
-    videoDuration: '2:22',
     gridClass: 'md:col-span-2',
-    videoUrl: AGENT_MODE_DEMO_URL,
   },
   {
     id: 'mcp-server',
@@ -71,9 +57,7 @@ const features: Feature[] = [
       'Works everywhere — Claude Code, Gemini CLI, Codex, Cursor, Zed',
       'Authenticated access — extract data from logged-in pages like LinkedIn',
     ],
-    videoDuration: '1:40',
     gridClass: 'md:col-span-1',
-    videoUrl: MCP_SERVER_DEMO_URL,
   },
   {
     id: 'cowork',
@@ -91,7 +75,6 @@ const features: Feature[] = [
       'Sandboxed security — agent can only access the folder you select',
     ],
     gridClass: 'md:col-span-2',
-    videoUrl: COWORK_DEMO_URL || undefined,
   },
   {
     id: 'split-view',
@@ -109,7 +92,6 @@ const features: Feature[] = [
       'Copy & screenshot — grab page content or capture screenshots for context',
     ],
     gridClass: 'md:col-span-2',
-    gifUrl: SPLIT_VIEW_GIF_URL,
   },
   {
     id: 'agentic-coding',
@@ -127,7 +109,6 @@ const features: Feature[] = [
       'Rapid prototyping — build UIs faster with AI that sees your work',
     ],
     gridClass: 'md:col-span-1',
-    videoUrl: AGENTIC_CODING_DEMO_URL || undefined,
   },
 ]
 
@@ -288,54 +269,6 @@ export const FeaturesPage: FC = () => {
           </div>
 
           <div className="grid gap-4 md:grid-cols-2">
-            {/* Discord */}
-            <a
-              href={discordUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="community-card group flex items-start gap-4 rounded-xl border border-border bg-card p-6 transition-all hover:-translate-y-1 hover:border-[var(--accent-orange)]/50 hover:bg-card/80 hover:shadow-[var(--accent-orange)]/5 hover:shadow-lg"
-            >
-              <div className="flex h-12 w-12 flex-shrink-0 items-center justify-center overflow-hidden rounded-lg transition-all group-hover:scale-110">
-                <img
-                  src={DiscordLogo}
-                  className="h-full w-full"
-                  alt="discord-logo"
-                />
-              </div>
-              <div className="space-y-1">
-                <h3 className="font-semibold text-lg transition-colors group-hover:text-[var(--accent-orange)]">
-                  Join Discord
-                </h3>
-                <p className="text-muted-foreground text-sm">
-                  To suggest features / provide feedback
-                </p>
-              </div>
-            </a>
-
-            {/* Slack */}
-            <a
-              href={slackUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="community-card group flex items-start gap-4 rounded-xl border border-border bg-card p-6 transition-all hover:-translate-y-1 hover:border-[var(--accent-orange)]/50 hover:bg-card/80 hover:shadow-[var(--accent-orange)]/5 hover:shadow-lg"
-            >
-              <div className="flex h-12 w-12 flex-shrink-0 items-center justify-center overflow-hidden rounded-lg transition-all group-hover:scale-110">
-                <img
-                  src={SlackLogo}
-                  className="h-full w-full"
-                  alt="slack-logo"
-                />
-              </div>
-              <div className="space-y-1">
-                <h3 className="font-semibold text-lg transition-colors group-hover:text-[var(--accent-orange)]">
-                  Join Slack
-                </h3>
-                <p className="text-muted-foreground text-sm">
-                  To suggest features / provide feedback
-                </p>
-              </div>
-            </a>
-
             {/* GitHub */}
             <a
               href={productRepositoryUrl}

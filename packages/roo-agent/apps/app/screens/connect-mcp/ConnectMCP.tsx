@@ -15,6 +15,7 @@ import { useGetUserMCPIntegrations } from '@/modules/mcp/user-integrations.hooks
 import { AddCustomMCPDialog } from './AddCustomMCPDialog'
 import { AddManagedMCPDialog } from './AddManagedMCPDialog'
 import { AvailableManagedServers } from './AvailableManagedServers'
+import { KlavisApiKeyCard } from './KlavisApiKeyCard'
 
 const failedToAddMcp = (serverName: string, e: unknown) => {
   toast.error(`Failed to add app: ${serverName}`)
@@ -239,6 +240,8 @@ export const ConnectMCP: FC = () => {
           </div>
         </div>
       </div>
+
+      <KlavisApiKeyCard />
 
       {/* Created Servers */}
       {createdServers.length > 0 && (
