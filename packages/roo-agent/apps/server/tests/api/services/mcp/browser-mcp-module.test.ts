@@ -325,12 +325,14 @@ describe('BrowserMcpModule', () => {
 
   it('applies conversation-running and read-only guards to managed connectors', async () => {
     const getUserIntegrations = mock(async () => [])
-    const { browserMcp: runtime, runs } = moduleFixture({
-      klavis: new KlavisService({
-        rooId: 'roo-test',
-        client: { getUserIntegrations } as never,
-      }),
+    const klavis = new KlavisService({
+      rooId: 'roo-test',
+      client: { getUserIntegrations } as never,
+      connect: () => new Promise(() => {}),
     })
+    // Connector tools appear only once the user uses built-in apps.
+    klavis.activate()
+    const { browserMcp: runtime, runs } = moduleFixture({ klavis })
     const conversationId = crypto.randomUUID()
     const lease = runtime.createLease({
       conversationId,

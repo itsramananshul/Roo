@@ -16,6 +16,10 @@ import {
 } from './catalog'
 import { KlavisClient } from './client'
 import {
+  type ConnectedAppsStore,
+  MemoryConnectedAppsStore,
+} from './connected-apps-store'
+import {
   buildConnectorInventory,
   getAuthUrlForServer,
   selectedServerNames,
@@ -82,6 +86,11 @@ export interface KlavisServiceDeps {
   apiKey?: string | null
   /** Where the user's key is saved; required for the Settings routes. */
   apiKeyStore?: KlavisApiKeyStore
+  /**
+   * The apps the user has connected. A launch opens the Klavis session only
+   * when this lists at least one app; defaults to an in-memory list.
+   */
+  connectedAppsStore?: ConnectedAppsStore
   /** Builds the API client for a key (null: the relay); tests inject a fake. */
   createClient?: (apiKey: string | null) => KlavisClient
   client?: KlavisClient
@@ -92,10 +101,20 @@ export interface KlavisServiceDeps {
   retryDelaysMs?: readonly number[]
 }
 
-/** Owns Klavis catalog, auth, Strata lifecycle, cache, and tool exposure. */
+/**
+ * Owns Klavis catalog, auth, Strata lifecycle, cache, and tool exposure.
+ *
+ * Nothing here contacts Klavis or the relay until the user uses built-in
+ * apps: a launch connects only when a connected app is remembered, and
+ * otherwise the session starts when the user adds an app or opens Connect
+ * apps (see activate()). Listing the catalog never calls out.
+ */
 export class KlavisService {
   private readonly rooId?: string
   private readonly apiKeyStore?: KlavisApiKeyStore
+  private readonly connectedApps: ConnectedAppsStore
+  /** True once the user uses built-in apps (or has connected ones). */
+  private active = false
   private readonly createClient: (apiKey: string | null) => KlavisClient
   private client: KlavisClient
   private readonly cache: KlavisStrataCache
@@ -111,6 +130,8 @@ export class KlavisService {
   constructor(deps: KlavisServiceDeps) {
     this.rooId = deps.rooId ?? undefined
     this.apiKeyStore = deps.apiKeyStore
+    this.connectedApps =
+      deps.connectedAppsStore ?? new MemoryConnectedAppsStore()
     this.createClient =
       deps.createClient ?? ((apiKey) => new KlavisClient({ apiKey }))
     this.client = deps.client ?? this.createClient(deps.apiKey ?? null)
@@ -134,14 +155,31 @@ export class KlavisService {
   }
 
   /**
-   * Switches to a new Klavis API key (or none) and reconnects. Called when the
-   * user saves or removes their key in Settings.
+   * Switches to a new Klavis API key (or none). Reconnects only when the user
+   * has connected apps or already used Connect apps; otherwise nothing is
+   * contacted. Called at launch and when the user saves or removes their key.
    */
   async setApiKey(apiKey: string | null): Promise<void> {
     await this.stop()
     this.client = this.createClient(apiKey)
     if (this.rooId) this.cache.invalidate(this.rooId)
     this.status = this.idleStatus()
+    if (this.active || (await this.readConnectedApps()).length > 0) {
+      this.start()
+    }
+  }
+
+  /** True when the user has connected apps or is using Connect apps. */
+  isActive(): boolean {
+    return this.active
+  }
+
+  /**
+   * Marks built-in apps as in use and starts the session. Called when the
+   * user opens Connect apps with apps to refresh, adds an app or submits an
+   * app key.
+   */
+  activate(): void {
     this.start()
   }
 
@@ -184,6 +222,7 @@ export class KlavisService {
     if (!this.isConfigured() || this.status.state === 'disabled') {
       return
     }
+    this.active = true
     if (
       this.status.state === 'connecting' ||
       this.status.state === 'retrying' ||
@@ -222,9 +261,20 @@ export class KlavisService {
     return getConnectorCatalog()
   }
 
+  /**
+   * The user's integrations. Until built-in apps are in use this answers
+   * from nothing (an empty list) instead of contacting Klavis or the relay.
+   */
   async getUserIntegrations(): Promise<UserIntegration[]> {
     const { rooId, client } = this.requireConfigured()
-    return client.getUserIntegrations(rooId)
+    if (!this.active) return []
+    const integrations = await client.getUserIntegrations(rooId)
+    await this.writeConnectedApps(
+      integrations
+        .filter((integration) => integration.isAuthenticated)
+        .map((integration) => integration.name),
+    )
+    return integrations
   }
 
   async getConnectorInventory(
@@ -260,6 +310,8 @@ export class KlavisService {
     for (const serverName of serverNames) {
       this.requireSupportedConnector(serverName)
     }
+    // Adding an app is using built-in apps: open the session for its tools.
+    this.start()
     const result = await client.createStrata(rooId, [...serverNames])
     return serverNames.map((serverName) => ({
       serverName,
@@ -275,6 +327,11 @@ export class KlavisService {
     this.requireSupportedConnector(input.serverName)
     await client.submitApiKey(input.apiKeyUrl, input.apiKey)
     this.cache.invalidate(rooId)
+    await this.writeConnectedApps([
+      ...(await this.readConnectedApps()),
+      input.serverName,
+    ])
+    this.start()
   }
 
   async removeConnector(serverName: string): Promise<void> {
@@ -283,10 +340,14 @@ export class KlavisService {
     const strata = await client.createStrata(rooId, [serverName])
     await client.deleteServersFromStrata(strata.strataId, [serverName])
     this.cache.invalidate(rooId)
+    await this.writeConnectedApps(
+      (await this.readConnectedApps()).filter((name) => name !== serverName),
+    )
   }
 
+  /** Empty until built-in apps are in use, so listing tools never calls out. */
   buildAiSdkToolSet(scope: ConnectorToolScope = {}): ToolSet {
-    if (!this.isConfigured()) {
+    if (!this.isConfigured() || !this.active) {
       return {}
     }
     return buildKlavisToolSet(this.toolAdapterDeps(scope))
@@ -297,9 +358,10 @@ export class KlavisService {
     scope: ConnectorToolScope = {},
     options: KlavisMcpRegistrationOptions = {},
   ): void {
-    if (!this.isConfigured()) {
+    if (!this.isConfigured() || !this.active) {
       logger.debug('Skipping Klavis MCP tools registration', {
-        reason: this.status.state === 'disabled' ? this.status.reason : null,
+        reason:
+          this.status.state === 'disabled' ? this.status.reason : 'not_in_use',
         selectedServers: selectedServerNames(scope),
       })
       return
@@ -374,6 +436,23 @@ export class KlavisService {
         { attempts: attemptIndex + 1, error: msg },
       )
     }
+  }
+
+  private async readConnectedApps(): Promise<string[]> {
+    return this.connectedApps.read().catch((error) => {
+      logger.warn('Could not read connected apps', {
+        error: error instanceof Error ? error.message : String(error),
+      })
+      return []
+    })
+  }
+
+  private async writeConnectedApps(serverNames: string[]): Promise<void> {
+    await this.connectedApps.write(serverNames).catch((error) => {
+      logger.warn('Could not save connected apps', {
+        error: error instanceof Error ? error.message : String(error),
+      })
+    })
   }
 
   private toolAdapterDeps(scope: ConnectorToolScope) {

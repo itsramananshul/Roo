@@ -15,7 +15,11 @@ import { logger } from '../lib/logger'
 import { reserveWatchLoopbackPort } from '../lib/watches/watch-input'
 import { PageWatchRunner } from '../lib/watches/watch-runner'
 import { createApiRoutes } from './routes'
-import { KlavisApiKeyStore, KlavisService } from './services/klavis'
+import {
+  FileConnectedAppsStore,
+  KlavisApiKeyStore,
+  KlavisService,
+} from './services/klavis'
 import { RUN_RECOVERY_LIMITS } from './services/run-recovery'
 import { ServerActivity } from './services/server-activity'
 import type { HttpServerConfig } from './types'
@@ -55,7 +59,10 @@ export async function createHttpServer(config: HttpServerConfig) {
   const klavis = new KlavisService({
     rooId,
     apiKeyStore: new KlavisApiKeyStore({ dataDir: getDataDir }),
+    connectedAppsStore: new FileConnectedAppsStore({ dataDir: getDataDir }),
   })
+  // Connects only when the user has connected apps; otherwise no call goes
+  // out until they open Connect apps.
   await klavis.reloadApiKey()
 
   const activity = new ServerActivity()

@@ -78,6 +78,10 @@ export function createKlavisRoutes(deps: KlavisRouteDeps) {
     })
     .get('/user-integrations', async (c) => {
       try {
+        // The app asks to refresh only when the user has built-in apps (or is
+        // connecting one); without that the list stays local and empty, so a
+        // user who never uses Connect apps never contacts Klavis.
+        if (c.req.query('refresh') === '1') klavis.activate()
         const integrations = await klavis.getUserIntegrations()
         const normalizedIntegrations = integrations.map((integration) => ({
           name: integration.name,

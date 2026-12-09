@@ -10,6 +10,11 @@ export {
   isSupportedConnector,
 } from './catalog'
 export {
+  type ConnectedAppsStore,
+  FileConnectedAppsStore,
+  MemoryConnectedAppsStore,
+} from './connected-apps-store'
+export {
   KlavisNotConfiguredError,
   KlavisService,
 } from './service'
