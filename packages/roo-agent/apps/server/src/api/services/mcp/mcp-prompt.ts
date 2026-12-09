@@ -17,6 +17,8 @@ Observe → Act → Verify:
 - Use read or grep for page text, screenshot for visual state, wait for explicit conditions, and run for page-context JavaScript only.
 - screenshot_marks draws numbered boxes over clickable elements; then act mark=N clicks/fills that element (no ref needed).
 - extract pulls tables (mode="tables"), repeated items (mode="records" with itemSelector + fields) or an auto-detected list (mode="auto") into json/csv/xlsx deterministically; scroll=N loads lazy content first.
+- tabs_read reads several open tabs (up to 10) in one call: use it to compare, cross-reference or summarize across tabs.
+- pdf_read reads a PDF from an open tab or a URL with the user's session; long PDFs continue with document_read.
 
 Files and documents:
 - document_docx (blocks or Markdown), document_xlsx (sheets, formulas), document_csv, document_pdf (from HTML) and document_pptx save deliverables and return the path.
