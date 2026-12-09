@@ -129,18 +129,21 @@ export class DownloadTracker {
 
   /**
    * Resolves with the first download that begins at or after `cursor`, or
-   * null once `graceMs` passes without one (the trigger did not download).
+   * null once `checkInMs` passes without one. The null is a progress report,
+   * not a cancellation: the tracker keeps recording, so a download that
+   * starts later is still found by `since(cursor)` or another wait.
+   * Undefined `checkInMs` waits until a download starts or `signal` aborts.
    */
   waitForStart(
     cursor: number,
-    graceMs: number,
+    checkInMs: number | undefined,
     signal?: AbortSignal,
   ): Promise<DownloadRecord | null> {
     const existing = this.since(cursor).at(-1)
     if (existing) return Promise.resolve(existing)
     return new Promise((resolve, reject) => {
       const done = (value: DownloadRecord | null, error?: unknown) => {
-        clearTimeout(timer)
+        if (timer !== undefined) clearTimeout(timer)
         this.listeners.delete(onRecord)
         signal?.removeEventListener('abort', onAbort)
         if (error) reject(error)
@@ -150,24 +153,35 @@ export class DownloadTracker {
         if (record.seq >= cursor) done(record)
       }
       const onAbort = () => done(null, abortReason(signal))
-      const timer = setTimeout(() => done(null), graceMs)
+      const timer =
+        checkInMs === undefined
+          ? undefined
+          : setTimeout(() => done(null), checkInMs)
       this.listeners.add(onRecord)
-      signal?.addEventListener('abort', onAbort, { once: true })
+      if (signal?.aborted) onAbort()
+      else signal?.addEventListener('abort', onAbort, { once: true })
     })
   }
 
   /**
    * Resolves when the download completes or is canceled. There is no time
    * limit: a large download may take as long as it takes, and the user stops
-   * the wait by stopping the agent (the abort signal).
+   * the wait by stopping the agent (the abort signal). With `checkInMs` (the
+   * MCP client's call budget) it may instead resolve with the record still
+   * `inProgress`; the download carries on and a later wait picks it up.
    */
-  waitForFinish(guid: string, signal?: AbortSignal): Promise<DownloadRecord> {
+  waitForFinish(
+    guid: string,
+    signal?: AbortSignal,
+    checkInMs?: number,
+  ): Promise<DownloadRecord> {
     const current = this.records.get(guid)
     if (current && current.state !== 'inProgress') {
       return Promise.resolve(current)
     }
     return new Promise((resolve, reject) => {
       const done = (value: DownloadRecord | null, error?: unknown) => {
+        if (timer !== undefined) clearTimeout(timer)
         this.listeners.delete(onRecord)
         signal?.removeEventListener('abort', onAbort)
         if (value) resolve(value)
@@ -179,6 +193,15 @@ export class DownloadTracker {
         }
       }
       const onAbort = () => done(null, abortReason(signal))
+      const timer =
+        checkInMs === undefined
+          ? undefined
+          : setTimeout(() => {
+              const record = this.records.get(guid)
+              if (record) done(record)
+              else
+                done(null, new Error(`download ${guid} is no longer tracked`))
+            }, checkInMs)
       this.listeners.add(onRecord)
       if (signal?.aborted) onAbort()
       else signal?.addEventListener('abort', onAbort, { once: true })

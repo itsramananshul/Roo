@@ -11,8 +11,8 @@ export const KLAVIS_PROXY_RETRY_BACKOFF_MS = [
 ] as const
 
 export const TIMEOUTS = {
-  // Agent/Tool execution
-  TOOL_CALL: 120_000,
+  // Agent/Tool execution. There is deliberately no per-tool-call limit: agent
+  // work is never cut off by a clock (owner policy); Stop ends a call.
   TOOL_POST_ACTION: 2_000,
   TAB_GROUP_OP: 10_000,
   TEST_PROVIDER: 15_000,
@@ -41,7 +41,6 @@ export const TIMEOUTS = {
   PAGE_LOAD_POLL_INTERVAL: 150,
   STABLE_DOM: 3_000,
   FILE_CHOOSER: 3_000,
-  DOWNLOAD: 60_000,
 
   // OAuth
   OAUTH_FLOW_TTL: 300_000,
