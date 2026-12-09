@@ -1,4 +1,5 @@
 import { act } from './act'
+import { audio } from './audio'
 import { clipboard } from './clipboard'
 import { computer } from './computer'
 import { consent_dismiss } from './consent-dismiss'
@@ -90,6 +91,7 @@ export const BROWSER_TOOLS: readonly ToolDefinition[] = [
   pdf,
   pdf_read,
   video,
+  audio,
   pdf_form,
   document_pdf,
   document_pptx,

@@ -13,14 +13,29 @@
  * reports that speech recognition is unavailable instead of guessing.
  */
 
+/** When a word was said, in seconds from the start of the audio handed over. */
+export interface SpokenWord {
+  text: string
+  start: number
+  end: number
+  confidence?: number
+}
+
 export type VideoSpeechTranscriber = (input: {
   /** A 16 kHz mono 16-bit WAV file. */
   audio: Uint8Array
   mediaType: 'audio/wav'
   /** BCP 47 language of the speech; undefined uses the system language. */
   language?: string
+  /** Ask for per-word timings; engines without them return none. */
+  words?: boolean
   signal?: AbortSignal
-}) => Promise<{ text: string; engine?: string; locale?: string | null }>
+}) => Promise<{
+  text: string
+  engine?: string
+  locale?: string | null
+  words?: SpokenWord[]
+}>
 
 let installed: VideoSpeechTranscriber | undefined
 
@@ -35,8 +50,12 @@ export function videoSpeechTranscriber(): VideoSpeechTranscriber | undefined {
   return installed
 }
 
-/** RIFF/WAVE container around 16-bit mono PCM. */
-export function encodeWav(pcm: Int16Array, sampleRate: number): Uint8Array {
+/** RIFF/WAVE container around 16-bit PCM (interleaved when stereo). */
+export function encodeWav(
+  pcm: Int16Array,
+  sampleRate: number,
+  channels: 1 | 2 = 1,
+): Uint8Array {
   const bytes = new Uint8Array(44 + pcm.length * 2)
   const view = new DataView(bytes.buffer)
   const ascii = (offset: number, text: string) => {
@@ -50,10 +69,10 @@ export function encodeWav(pcm: Int16Array, sampleRate: number): Uint8Array {
   ascii(12, 'fmt ')
   view.setUint32(16, 16, true)
   view.setUint16(20, 1, true)
-  view.setUint16(22, 1, true)
+  view.setUint16(22, channels, true)
   view.setUint32(24, sampleRate, true)
-  view.setUint32(28, sampleRate * 2, true)
-  view.setUint16(32, 2, true)
+  view.setUint32(28, sampleRate * 2 * channels, true)
+  view.setUint16(32, 2 * channels, true)
   view.setUint16(34, 16, true)
   ascii(36, 'data')
   view.setUint32(40, pcm.length * 2, true)

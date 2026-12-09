@@ -29,6 +29,10 @@ export function drivesPage(
   if (def.annotations?.readOnlyHint) return false
   // crawl reads the page's URL only; it never touches the page itself.
   if (def.name === 'crawl') return false
+  // video reads any tab and drives a player only in its own hidden copy of
+  // the page or in a tab it may drive, which it checks itself
+  // (video/workspace.ts).
+  if (def.name === 'video') return false
   // Showing a tab to the user is not driving it (tabs checks it itself).
   if (
     def.name === 'tabs' &&

@@ -22,6 +22,8 @@ export const PCM_SAMPLE_RATE = 16_000
 const PCM_KEY = "Symbol.for('roo.video.pcm')"
 const RECORDER_KEY = "Symbol.for('roo.video.recorder')"
 const CAPTURE_KEY = "Symbol.for('roo.video.capture')"
+const CLIP_KEY = "Symbol.for('roo.video.clip')"
+const CLIP_BYTES_KEY = "Symbol.for('roo.video.clipBytes')"
 
 const MEDIA_PRELUDE = `
   const rooEmbedHost = /(^|\\.)(youtube\\.com|youtube-nocookie\\.com|youtu\\.be|vimeo\\.com|dailymotion\\.com|dai\\.ly|wistia\\.(com|net)|jwplayer\\.com|jwplatform\\.com|brightcove\\.(net|com)|twitch\\.tv|loom\\.com|streamable\\.com|vidyard\\.com|kaltura\\.com|ted\\.com|tiktok\\.com|facebook\\.com|instagram\\.com|bilibili\\.com|rumble\\.com|spotify\\.com|soundcloud\\.com)$/i;
@@ -210,7 +212,7 @@ export interface FrameGrab {
   /** Media time the frame shows. */
   time: number
   seeked: boolean
-  /** 16x9 grid of luma values (0-255), for scene changes and black frames. */
+  /** Grid of luma values (0-255; 16x9 unless asked), for scene changes and black frames. */
   signature?: number[]
   /** JPEG, base64, when asked for and the canvas was readable. */
   jpeg?: string
@@ -234,7 +236,11 @@ export function grabFrameExpression(input: {
   image: boolean
   maxEdge: number
   quality: number
+  /** Signature grid; 16x9 by default, finer for slide changes. */
+  grid?: { width: number; height: number }
 }): string {
+  const gw = input.grid?.width ?? 16
+  const gh = input.grid?.height ?? 9
   return `(async () => {
     ${MEDIA_PRELUDE}
     const { el: v } = rooPick(${input.index});
@@ -253,11 +259,11 @@ export function grabFrameExpression(input: {
     const w = v.videoWidth, h = v.videoHeight;
     if (!w || !h) { out.error = v.tagName === 'AUDIO' ? 'audio element has no picture' : 'no decoded frame (readyState ' + v.readyState + ')'; return out; }
     const tiny = document.createElement('canvas');
-    tiny.width = 16; tiny.height = 9;
+    tiny.width = ${gw}; tiny.height = ${gh};
     const tg = tiny.getContext('2d', { willReadFrequently: true });
-    tg.drawImage(v, 0, 0, 16, 9);
+    tg.drawImage(v, 0, 0, ${gw}, ${gh});
     let data;
-    try { data = tg.getImageData(0, 0, 16, 9).data; } catch { out.tainted = true; return out; }
+    try { data = tg.getImageData(0, 0, ${gw}, ${gh}).data; } catch { out.tainted = true; return out; }
     const signature = [];
     for (let i = 0; i < data.length; i += 4) signature.push(Math.round(0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2]));
     out.signature = signature;
@@ -382,7 +388,7 @@ export function discoverCaptionFilesExpression(index: number | null): string {
 
 export interface DecodeResult {
   ok: boolean
-  /** PCM samples now held on the page, ready to pull. */
+  /** PCM samples now held on the page (all channels, interleaved), ready to pull. */
   samples?: number
   /** Whole-file duration in seconds. */
   duration?: number
@@ -403,7 +409,13 @@ export function decodeAudioExpression(input: {
   from: number
   to: number | null
   maxBytes: number
+  /** Output rate; PCM_SAMPLE_RATE (speech) by default. */
+  sampleRate?: number
+  /** 1 mixes to mono (default); 2 keeps stereo, interleaved. */
+  channels?: 1 | 2
 }): string {
+  const rate = input.sampleRate ?? PCM_SAMPLE_RATE
+  const outChannels = input.channels ?? 1
   return `(async () => {
     let response;
     try {
@@ -418,7 +430,7 @@ export function decodeAudioExpression(input: {
     if (buffer.byteLength > ${input.maxBytes}) return { ok: false, bytes: buffer.byteLength, error: 'too large' };
     let audio;
     try {
-      audio = await new OfflineAudioContext(1, 1, ${PCM_SAMPLE_RATE}).decodeAudioData(buffer);
+      audio = await new OfflineAudioContext(1, 1, ${rate}).decodeAudioData(buffer);
     } catch (error) {
       return { ok: false, bytes: buffer.byteLength, error: 'undecodable: ' + String((error && error.message) || error) };
     }
@@ -427,12 +439,20 @@ export function decodeAudioExpression(input: {
     const end = ${input.to === null ? 'audio.length' : `Math.min(audio.length, Math.ceil(${input.to} * rate))`};
     const channels = [];
     for (let c = 0; c < audio.numberOfChannels; c++) channels.push(audio.getChannelData(c));
-    const pcm = new Int16Array(Math.max(0, end - start));
-    for (let i = 0; i < pcm.length; i++) {
+    const out = ${outChannels};
+    const frames = Math.max(0, end - start);
+    const pcm = new Int16Array(frames * out);
+    const put = (at, s) => { pcm[at] = s <= -1 ? -32768 : s >= 1 ? 32767 : Math.round(s * 32767); };
+    for (let i = 0; i < frames; i++) {
+      if (out === 2) {
+        const left = channels[0], right = channels[1] || channels[0];
+        put(2 * i, left[start + i]);
+        put(2 * i + 1, right[start + i]);
+        continue;
+      }
       let sum = 0;
       for (const data of channels) sum += data[start + i];
-      const s = sum / channels.length;
-      pcm[i] = s <= -1 ? -32768 : s >= 1 ? 32767 : Math.round(s * 32767);
+      put(i, sum / channels.length);
     }
     window[${PCM_KEY}] = pcm;
     return { ok: true, samples: pcm.length, duration: audio.duration, bytes: buffer.byteLength };
@@ -477,7 +497,10 @@ export function startRecordingExpression(input: {
   index: number
   from: number
   speed: number
+  /** PCM rate; PCM_SAMPLE_RATE (speech) by default. */
+  sampleRate?: number
 }): string {
+  const rate = input.sampleRate ?? PCM_SAMPLE_RATE
   return `(async () => {
     ${MEDIA_PRELUDE}
     const { el: v } = rooPick(${input.index});
@@ -499,7 +522,7 @@ export function startRecordingExpression(input: {
     v.muted = true;
     v.playbackRate = ${input.speed};
     if (Number.isFinite(v.duration)) { v.currentTime = ${input.from}; await rooWait(v, 'seeked', 15000); }
-    const context = new AudioContext({ sampleRate: ${PCM_SAMPLE_RATE} });
+    const context = new AudioContext({ sampleRate: ${rate} });
     try { await context.resume(); } catch {}
     try { await v.play(); } catch (error) {
       context.close();
@@ -555,7 +578,7 @@ export function recordingStatusExpression(): string {
     const state = window[${RECORDER_KEY}];
     if (!state) return { running: false, time: 0, ended: false, paused: true, seconds: 0, readyState: 0 };
     const v = state.v;
-    return { running: true, time: v.currentTime, ended: v.ended, paused: v.paused, seconds: state.samples / ${PCM_SAMPLE_RATE}, readyState: v.readyState };
+    return { running: true, time: v.currentTime, ended: v.ended, paused: v.paused, seconds: state.samples / state.context.sampleRate, readyState: v.readyState };
   })()`
 }
 
@@ -596,4 +619,155 @@ export function stopRecordingExpression(): string {
     if (!state.saved.paused) { try { await v.play(); } catch { restored = false; } }
     return { samples: state.samples, marks: state.marks, peak: state.peak, restored };
   })()`
+}
+
+/**
+ * Runs before any page script in a hidden copy of a page (Page.
+ * addScriptToEvaluateOnNewDocument): every media element is muted and stays
+ * muted, so a copy that autoplays is never heard. captureStream() taps the
+ * audio before the element's mute, so recording still gets the sound.
+ */
+export const MUTE_MEDIA_SCRIPT = `(() => {
+  const proto = HTMLMediaElement.prototype;
+  const muted = Object.getOwnPropertyDescriptor(proto, 'muted');
+  if (!muted || !muted.set) return;
+  Object.defineProperty(proto, 'muted', { configurable: true, enumerable: muted.enumerable, get() { return muted.get.call(this); }, set() { muted.set.call(this, true); } });
+  const play = proto.play;
+  proto.play = function () { muted.set.call(this, true); return play.apply(this, arguments); };
+  document.addEventListener('play', (event) => { const el = event.target; if (el instanceof HTMLMediaElement) muted.set.call(el, true); }, true);
+  document.addEventListener('loadstart', (event) => { const el = event.target; if (el instanceof HTMLMediaElement) muted.set.call(el, true); }, true);
+})();`
+
+export interface ClipStartResult {
+  ok: boolean
+  error?: string
+  mimeType?: string
+}
+
+/**
+ * Starts recording [from, to) of the element to WebM with MediaRecorder:
+ * captureStream() gives its decoded picture and sound, the element plays at
+ * normal speed (muted: the capture is taken before the mute) and the
+ * recorder keeps the chunks on the page until they are pulled.
+ */
+export function startClipExpression(input: {
+  index: number
+  from: number
+  to: number
+  audioOnly: boolean
+  videoBitsPerSecond: number
+}): string {
+  return `(async () => {
+    ${MEDIA_PRELUDE}
+    const { el: v } = rooPick(${input.index});
+    if (window[${CLIP_KEY}]) return { ok: false, error: 'a clip is already being recorded on this page' };
+    if (v.mediaKeys) return { ok: false, error: 'the video is DRM-protected (Encrypted Media Extensions); browsers do not let pages record it' };
+    if (!v.captureStream || typeof MediaRecorder === 'undefined') return { ok: false, error: 'this browser cannot record media elements' };
+    if (v.readyState < 1) await rooWait(v, 'loadedmetadata', 10000);
+    const saved = { currentTime: Number.isFinite(v.currentTime) ? v.currentTime : 0, paused: v.paused, muted: v.muted, playbackRate: v.playbackRate };
+    let captures = window[${CAPTURE_KEY}];
+    if (!captures) { captures = new WeakMap(); window[${CAPTURE_KEY}] = captures; }
+    let stream = captures.get(v);
+    if (!stream || stream.getTracks().some((t) => t.readyState === 'ended')) {
+      try { stream = v.captureStream(); } catch (error) {
+        return { ok: false, error: 'the page does not allow recording this media (' + String((error && error.message) || error) + '); it is usually cross-origin' };
+      }
+      captures.set(v, stream);
+    }
+    v.pause();
+    v.muted = true;
+    v.playbackRate = 1;
+    if (Number.isFinite(v.duration)) { v.currentTime = ${input.from}; await rooWait(v, 'seeked', 15000); }
+    try { await v.play(); } catch (error) {
+      v.muted = saved.muted; v.playbackRate = saved.playbackRate;
+      return { ok: false, error: 'the page refused to play the video: ' + String((error && error.message) || error) };
+    }
+    for (let i = 0; i < 100 && stream.getTracks().length === 0; i++) await new Promise((r) => setTimeout(r, 30));
+    const tracks = ${input.audioOnly} ? stream.getAudioTracks() : stream.getTracks();
+    if (tracks.length === 0) { v.pause(); v.muted = saved.muted; return { ok: false, error: ${input.audioOnly} ? 'the video has no audio track' : 'the element gives no picture or sound to record' }; }
+    const hasVideo = tracks.some((t) => t.kind === 'video');
+    const types = hasVideo ? ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'] : ['audio/webm;codecs=opus', 'audio/webm'];
+    const mimeType = types.find((t) => MediaRecorder.isTypeSupported(t)) || '';
+    // Restart from the start point now that the tracks exist, then record.
+    v.pause();
+    if (Number.isFinite(v.duration)) { v.currentTime = ${input.from}; await rooWait(v, 'seeked', 15000); }
+    const recorder = new MediaRecorder(new MediaStream(tracks), { mimeType, videoBitsPerSecond: ${input.videoBitsPerSecond}, audioBitsPerSecond: 128000 });
+    const state = { v, recorder, saved, chunks: [], to: ${input.to}, done: false, error: '' };
+    recorder.ondataavailable = (event) => { if (event.data && event.data.size) state.chunks.push(event.data); };
+    recorder.onerror = (event) => { state.error = String((event.error && event.error.message) || 'recorder error'); };
+    recorder.onstop = () => { state.done = true; };
+    window[${CLIP_KEY}] = state;
+    recorder.start(1000);
+    try { await v.play(); } catch {}
+    return { ok: true, mimeType: recorder.mimeType || mimeType };
+  })()`
+}
+
+export interface ClipStatus {
+  running: boolean
+  time: number
+  ended: boolean
+  paused: boolean
+  bytes: number
+  error?: string
+}
+
+export function clipStatusExpression(): string {
+  return `(() => {
+    const state = window[${CLIP_KEY}];
+    if (!state) return { running: false, time: 0, ended: false, paused: true, bytes: 0 };
+    const v = state.v;
+    const bytes = state.chunks.reduce((sum, c) => sum + c.size, 0);
+    return { running: true, time: v.currentTime, ended: v.ended, paused: v.paused, bytes, error: state.error || undefined };
+  })()`
+}
+
+export interface ClipStopResult {
+  bytes: number
+  mimeType: string
+  restored: boolean
+  error?: string
+}
+
+/** Stops the recorder, joins the chunks for pulling and puts the element back. */
+export function stopClipExpression(): string {
+  return `(async () => {
+    const state = window[${CLIP_KEY}];
+    if (!state) return { bytes: 0, mimeType: '', restored: false };
+    delete window[${CLIP_KEY}];
+    const v = state.v;
+    if (state.recorder.state !== 'inactive') {
+      const stopped = new Promise((resolve) => { state.recorder.addEventListener('stop', resolve, { once: true }); setTimeout(resolve, 5000); });
+      state.recorder.stop();
+      await stopped;
+    }
+    v.pause();
+    const blob = new Blob(state.chunks, { type: state.recorder.mimeType || 'video/webm' });
+    window[${CLIP_BYTES_KEY}] = new Uint8Array(await blob.arrayBuffer());
+    v.playbackRate = state.saved.playbackRate;
+    v.muted = state.saved.muted;
+    if (Number.isFinite(v.duration)) {
+      v.currentTime = state.saved.currentTime;
+      await new Promise((resolve) => { const t = setTimeout(resolve, 10000); v.addEventListener('seeked', () => { clearTimeout(t); resolve(); }, { once: true }); });
+    }
+    let restored = true;
+    if (!state.saved.paused) { try { await v.play(); } catch { restored = false; } }
+    return { bytes: blob.size, mimeType: blob.type, restored, error: state.error || undefined };
+  })()`
+}
+
+/** One slice of the recorded clip held on the page, as base64. */
+export function pullClipExpression(start: number, count: number): string {
+  return `(() => {
+    const bytes = window[${CLIP_BYTES_KEY}];
+    if (!bytes) return null;
+    const slice = bytes.subarray(${start}, ${start + count});
+    let binary = '';
+    for (let i = 0; i < slice.length; i += 0x8000) binary += String.fromCharCode.apply(null, slice.subarray(i, i + 0x8000));
+    return btoa(binary);
+  })()`
+}
+
+export function releaseClipExpression(): string {
+  return `(() => { delete window[${CLIP_BYTES_KEY}]; return true; })()`
 }

@@ -4,11 +4,23 @@
  * (HTML5 text tracks, caption files, YouTube, speech recognition) ends in.
  */
 
+/** A word and when it was said, in seconds of the video. */
+export interface TimedWord {
+  text: string
+  start: number
+  end: number
+  confidence?: number
+}
+
 /** One stretch of speech with its start and end in seconds of the video. */
 export interface TranscriptLine {
   start: number
   end: number
   text: string
+  /** Per-word timings, when the speech engine gave them. */
+  words?: TimedWord[]
+  /** The text before translation, when the line was translated. */
+  original?: string
 }
 
 /** Seconds of speech merged under one timestamp in the formatted transcript. */
@@ -152,6 +164,51 @@ export function mergeLines(
   }
   if (current) merged.push(current)
   return merged
+}
+
+/** A silence at least this long starts a new line. */
+const LINE_PAUSE_SECONDS = 0.8
+/** A sentence end starts a new line once the line is this long. */
+const SENTENCE_LINE_SECONDS = 6
+const MAX_LINE_SECONDS = 20
+
+/**
+ * Lines from timed words: a new line at a pause, at a sentence end once the
+ * line is a few seconds long, or when a line gets too long. Each line starts
+ * when its first word is said, so timestamps are exact rather than per
+ * recognized segment.
+ */
+export function linesFromWords(words: TimedWord[]): TranscriptLine[] {
+  const lines: TranscriptLine[] = []
+  let current: TimedWord[] = []
+  const flush = () => {
+    const first = current[0]
+    const last = current[current.length - 1]
+    if (first && last) {
+      lines.push({
+        start: first.start,
+        end: last.end,
+        text: current.map((word) => word.text).join(' '),
+        words: current,
+      })
+    }
+    current = []
+  }
+  for (const word of words) {
+    const first = current[0]
+    const last = current[current.length - 1]
+    if (first && last) {
+      const pause = word.start - last.end >= LINE_PAUSE_SECONDS
+      const sentence =
+        /[.!?…]["')\]]*$/.test(last.text) &&
+        last.end - first.start >= SENTENCE_LINE_SECONDS
+      const long = word.end - first.start > MAX_LINE_SECONDS
+      if (pause || sentence || long) flush()
+    }
+    current.push(word)
+  }
+  flush()
+  return lines
 }
 
 export function formatTranscript(lines: TranscriptLine[]): string {

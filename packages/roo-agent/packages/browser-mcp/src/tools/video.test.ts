@@ -8,6 +8,7 @@ import {
   segmentPcm,
   setVideoSpeechTranscriber,
 } from './video/audio'
+import { clearVideoCaches } from './video/call'
 import {
   clipLines,
   clock,
@@ -29,6 +30,7 @@ import {
   type PageMedia,
   resolveTarget,
 } from './video/media'
+import { setTranscriptTranslator } from './video/native'
 import { PCM_SAMPLE_RATE } from './video/page-scripts'
 import { youtubeWatchUrlForEmbed } from './video/transcript'
 
@@ -329,7 +331,10 @@ function textOf(result: {
 }
 
 describe('video tool', () => {
-  afterEach(() => setVideoSpeechTranscriber(undefined))
+  afterEach(() => {
+    setVideoSpeechTranscriber(undefined)
+    clearVideoCaches()
+  })
 
   it('lists players, sources, DRM, captions and embeds', async () => {
     const { session } = fakePage({
@@ -463,6 +468,120 @@ describe('video tool', () => {
     // The silent tail is never sent to the engine.
     expect(calls).toHaveLength(2)
     expect(text).not.toContain('Continue with')
+  })
+
+  it('times a spoken phrase to the word and reuses the transcript', async () => {
+    const pcm = new Int16Array(PCM_SAMPLE_RATE * 20)
+    for (let i = 0; i < pcm.length; i++) pcm[i] = Math.sin(i / 5) * 6_000
+    let calls = 0
+    setVideoSpeechTranscriber(async ({ words }) => {
+      calls++
+      expect(words).toBe(true)
+      return {
+        text: 'we use the gradient descent method',
+        engine: 'test-engine',
+        words: [
+          { text: 'we', start: 1, end: 1.2 },
+          { text: 'use', start: 1.3, end: 1.5 },
+          { text: 'the', start: 1.6, end: 1.7 },
+          { text: 'gradient', start: 3.1, end: 3.6 },
+          { text: 'descent', start: 3.7, end: 4.2 },
+          { text: 'method', start: 4.3, end: 4.8 },
+        ],
+      }
+    })
+    const { session } = fakePage({
+      media: pageMedia({ media: [mediaItem({ duration: 20 })] }),
+      decoded: pcm,
+    })
+    const found = await executeTool(
+      video,
+      {
+        action: 'find',
+        page: 1,
+        query: ['gradient descents', 'momentum'],
+        searchIn: 'speech',
+        source: 'audio',
+      },
+      { session },
+    )
+    expect(found.isError).toBeFalsy()
+    expect(found.structuredContent).toMatchObject({
+      said: [{ phrase: 'gradient descents', time: 3.1, end: 4.2 }],
+      shown: [],
+    })
+    expect(textOf(found)).toContain('"momentum"')
+    // The transcript (with word timings) serves the next question too.
+    const moment = await executeTool(
+      video,
+      { action: 'moment', page: 1, time: '00:04', source: 'audio', window: 5 },
+      { session },
+    )
+    expect(calls).toBe(1)
+    expect(textOf(moment)).toContain('Reused the transcript')
+    // The 1.4 s pause before "gradient" starts a new line.
+    expect(textOf(moment)).toContain('  [00:01] we use the\n> [00:03] gradient')
+  })
+
+  it('translates a transcript on this device, keeping the original', async () => {
+    setTranscriptTranslator(async ({ texts, to }) => ({
+      texts: texts.map((text) => `${to}:${text}`),
+      source: 'en',
+      target: to,
+      engine: 'test',
+    }))
+    try {
+      const { session } = fakePage({
+        media: pageMedia(),
+        textTrack: { cues: [{ start: 1, end: 3, text: 'Good morning.' }] },
+      })
+      const result = await executeTool(
+        video,
+        { action: 'transcript', page: 1, translate: 'fr' },
+        { session },
+      )
+      expect(textOf(result)).toContain('[00:01] fr:Good morning.')
+      expect(textOf(result)).toContain(
+        'Translated from en to fr on this device',
+      )
+      const segments = (result.structuredContent as { segments: unknown[] })
+        .segments
+      expect(segments[0]).toMatchObject({ original: 'Good morning.' })
+    } finally {
+      setTranscriptTranslator(undefined)
+    }
+  })
+
+  it('leaves translation to the agent without the on-device engine', async () => {
+    const { session } = fakePage({
+      media: pageMedia(),
+      textTrack: { cues: [{ start: 1, end: 3, text: 'Good morning.' }] },
+    })
+    const result = await executeTool(
+      video,
+      { action: 'transcript', page: 1, translate: 'fr' },
+      { session },
+    )
+    expect(textOf(result)).toContain('[00:01] Good morning.')
+    expect(textOf(result)).toContain('translate it yourself into fr')
+  })
+
+  it('needs a query to find and a range to clip', async () => {
+    const { session } = fakePage({ media: pageMedia() })
+    const find = await executeTool(
+      video,
+      { action: 'find', page: 1 },
+      { session },
+    )
+    expect(find.isError).toBe(true)
+    expect(textOf(find)).toContain('find needs `query`')
+    const clip = await executeTool(
+      video,
+      { action: 'clip', page: 1, from: 3 },
+      { session },
+    )
+    expect(clip.isError).toBe(true)
+    expect(textOf(clip)).toContain('`to`')
   })
 
   it('rejects an empty range', async () => {
