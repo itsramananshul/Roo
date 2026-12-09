@@ -1,0 +1,141 @@
+import { afterEach, describe, expect, it } from 'bun:test'
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import type { Cookie } from '@roo/cdp-protocol/domains/network'
+import {
+  fileKeyProvider,
+  SecretVault,
+} from '../../../src/lib/vault/secret-vault'
+import {
+  cookieToParam,
+  type StorageStatePayload,
+  StorageStateStore,
+  storageRestoreScript,
+} from '../../../src/lib/vault/storage-state'
+
+const dirs: string[] = []
+afterEach(() => {
+  for (const dir of dirs.splice(0))
+    rmSync(dir, { recursive: true, force: true })
+})
+
+const cookie: Cookie = {
+  name: 'sid',
+  value: 'secret-session-value',
+  domain: '.example.com',
+  path: '/',
+  expires: 1_900_000_000,
+  size: 20,
+  httpOnly: true,
+  secure: true,
+  session: false,
+  sameSite: 'Lax',
+  priority: 'Medium',
+  sourceScheme: 'Secure',
+  sourcePort: 443,
+}
+
+const payload: StorageStatePayload = {
+  version: 1,
+  url: 'https://app.example.com/home',
+  origin: 'https://app.example.com',
+  cookies: [cookie],
+  localStorage: [['token', 'local-secret']],
+  sessionStorage: [['tab', 'session-secret']],
+}
+
+function newStore() {
+  const dir = mkdtempSync(join(tmpdir(), 'roo-storage-state-'))
+  dirs.push(dir)
+  return {
+    dir,
+    store: new StorageStateStore(
+      dir,
+      new SecretVault(fileKeyProvider(dir)),
+      () => 42,
+    ),
+  }
+}
+
+describe('StorageStateStore', () => {
+  it('saves encrypted and lists only counts', async () => {
+    const { dir, store } = newStore()
+    const saved = await store.save('Example login', payload)
+    expect(saved).toMatchObject({
+      name: 'Example login',
+      origin: 'https://app.example.com',
+      cookieCount: 1,
+      localStorageCount: 1,
+      sessionStorageCount: 1,
+      createdAt: 42,
+    })
+    const files = readdirSync(join(dir, 'storage-states'))
+    expect(files).toEqual([`${saved.id}.json`])
+    const raw = readFileSync(
+      join(dir, 'storage-states', files[0] ?? ''),
+      'utf8',
+    )
+    for (const secret of [
+      'secret-session-value',
+      'local-secret',
+      'session-secret',
+    ]) {
+      expect(raw).not.toContain(secret)
+      expect(JSON.stringify(await store.list())).not.toContain(secret)
+    }
+    expect((await store.load(saved.id)).payload).toEqual(payload)
+  })
+
+  it('removes states and rejects ids that are not ours', async () => {
+    const { store } = newStore()
+    const saved = await store.save('', payload)
+    expect(saved.name).toBe('https://app.example.com')
+    expect(await store.remove('../../etc/passwd')).toBe(false)
+    expect(await store.remove(saved.id)).toBe(true)
+    expect(await store.list()).toEqual([])
+  })
+})
+
+describe('restore helpers', () => {
+  it('maps cookies to settable params', () => {
+    expect(cookieToParam(cookie)).toEqual({
+      name: 'sid',
+      value: 'secret-session-value',
+      domain: '.example.com',
+      path: '/',
+      secure: true,
+      httpOnly: true,
+      sameSite: 'Lax',
+      expires: 1_900_000_000,
+      priority: 'Medium',
+      sourceScheme: 'Secure',
+      sourcePort: 443,
+    })
+    expect(
+      cookieToParam({ ...cookie, session: true, expires: -1 }),
+    ).not.toHaveProperty('expires')
+  })
+
+  it('writes storage only on the saved origin', () => {
+    const run = (origin: string) => {
+      const local = new Map<string, string>()
+      const session = new Map<string, string>()
+      const store = (map: Map<string, string>) => ({
+        setItem: (k: string, v: string) => map.set(k, v),
+      })
+      new Function(
+        'location',
+        'localStorage',
+        'sessionStorage',
+        storageRestoreScript(payload),
+      )({ origin }, store(local), store(session))
+      return { local: [...local], session: [...session] }
+    }
+    expect(run('https://app.example.com')).toEqual({
+      local: [['token', 'local-secret']],
+      session: [['tab', 'session-secret']],
+    })
+    expect(run('https://evil.test')).toEqual({ local: [], session: [] })
+  })
+})

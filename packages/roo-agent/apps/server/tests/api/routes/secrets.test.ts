@@ -1,0 +1,103 @@
+import { afterEach, describe, expect, it } from 'bun:test'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { createSecretsRoutes } from '../../../src/api/routes/secrets'
+import {
+  fileKeyProvider,
+  SecretVault,
+} from '../../../src/lib/vault/secret-vault'
+import { StorageStateStore } from '../../../src/lib/vault/storage-state'
+import { TotpStore } from '../../../src/lib/vault/totp-store'
+
+const KEY = 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ'
+const dirs: string[] = []
+afterEach(() => {
+  for (const dir of dirs.splice(0))
+    rmSync(dir, { recursive: true, force: true })
+})
+
+function app() {
+  const dir = mkdtempSync(join(tmpdir(), 'roo-secrets-routes-'))
+  dirs.push(dir)
+  const vault = new SecretVault(fileKeyProvider(dir))
+  const totp = new TotpStore(dir, vault)
+  const states = new StorageStateStore(dir, vault)
+  return {
+    routes: createSecretsRoutes({
+      totp: () => totp,
+      storageStates: () => states,
+    }),
+    states,
+  }
+}
+
+const json = (body: unknown) => ({
+  method: 'POST',
+  headers: { 'content-type': 'application/json' },
+  body: JSON.stringify(body),
+})
+
+describe('/secrets', () => {
+  it('starts with two-factor codes off and never returns keys', async () => {
+    const { routes } = app()
+    const initial = await routes.request('/totp')
+    expect(initial.headers.get('cache-control')).toBe('no-store')
+    expect(await initial.json()).toEqual({ enabled: false, entries: [] })
+
+    const on = await routes.request('/totp/settings', {
+      ...json({ enabled: true }),
+      method: 'PUT',
+    })
+    expect((await on.json()).enabled).toBe(true)
+
+    const added = await routes.request(
+      '/totp',
+      json({ site: 'github.com', key: KEY }),
+    )
+    expect(added.status).toBe(201)
+    const body = await added.text()
+    expect(body).not.toContain(KEY)
+    const id = JSON.parse(body).entry.id
+
+    const listed = await (await routes.request('/totp')).text()
+    expect(listed).toContain('github.com')
+    expect(listed).not.toContain(KEY)
+
+    const removed = await routes.request(`/totp/${id}`, { method: 'DELETE' })
+    expect((await removed.json()).entries).toEqual([])
+  })
+
+  it('rejects a bad setup key with a readable error', async () => {
+    const { routes } = app()
+    const response = await routes.request(
+      '/totp',
+      json({ site: 'github.com', key: 'abc' }),
+    )
+    expect(response.status).toBe(400)
+    expect((await response.json()).error).toMatch(/setup key|Base32/)
+  })
+
+  it('lists and deletes saved sessions without their contents', async () => {
+    const { routes, states } = app()
+    const saved = await states.save('demo', {
+      version: 1,
+      url: 'https://example.com/',
+      origin: 'https://example.com',
+      cookies: [],
+      localStorage: [['k', 'very-private']],
+      sessionStorage: [],
+    })
+    const listed = await (await routes.request('/storage-states')).text()
+    expect(listed).toContain(saved.id)
+    expect(listed).not.toContain('very-private')
+    const removed = await routes.request(`/storage-states/${saved.id}`, {
+      method: 'DELETE',
+    })
+    expect(await removed.json()).toEqual({ states: [] })
+    expect(
+      (await routes.request('/storage-states/nope', { method: 'DELETE' }))
+        .status,
+    ).toBe(404)
+  })
+})

@@ -39,6 +39,7 @@ import { createRemoteRoutes } from './remote'
 import { createScheduledJobRunRoutes } from './scheduled-job-runs'
 import { createScheduledJobRoutes } from './scheduled-jobs'
 import { createSearchRoutes } from './search'
+import { createSecretsRoutes } from './secrets'
 import { createShutdownRoute } from './shutdown'
 import { createStatusRoute } from './status'
 import { createSurveyRoutes } from './survey'
@@ -187,6 +188,8 @@ export function createApiRoutes(deps: CreateApiRoutesDeps): Hono<Env> {
   app.use('/updates/*', requireTrustedAppOrigin())
   // Watched URLs and their diffs reveal what the user reads and where.
   app.use('/watches/*', requireTrustedAppOrigin())
+  // Two-factor keys and saved site sessions (lib/vault).
+  app.use('/secrets/*', requireTrustedAppOrigin())
 
   app.route('/acpx/probe', createAcpxProbeRoutes({ resourcesDir }))
   app.route('/agents', resolvedAgentRoutes)
@@ -213,6 +216,7 @@ export function createApiRoutes(deps: CreateApiRoutesDeps): Hono<Env> {
     }),
   )
   app.route('/watches', createWatchRoutes({ browserSession }))
+  app.route('/secrets', createSecretsRoutes())
 
   // Browsing memory and ask-user: extension origin only, see recall-ask-user.ts.
   return mountRecallAndAskUserRoutes(app, { browserSession })

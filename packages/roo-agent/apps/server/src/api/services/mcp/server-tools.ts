@@ -27,6 +27,8 @@ import {
 } from '../../../lib/ask-user/ask-user-tool'
 import { createRecallToolFactory } from '../../../lib/browsing-memory/recall-tool'
 import { PLAYBOOK_TOOL_FACTORIES } from '../../../lib/playbooks/playbook-tools'
+import { createStorageStateToolFactory } from '../../../lib/vault/storage-state-tool'
+import { createTotpToolFactory } from '../../../lib/vault/totp-tool'
 import { createWatchPageToolFactory } from '../../../lib/watches/watch-page-tool'
 import { createMacAppsToolFactory } from '../../../tools/mac-apps/mcp-tool'
 import { sandboxServerToolFactories } from '../../../tools/sandbox/mcp-tools'
@@ -73,6 +75,10 @@ export const SERVER_TOOL_FACTORIES: ServerToolFactory[] = [
   createAskUserWaitToolFactory(),
   // Native macOS apps for ACP agents; Full access on macOS only
   createMacAppsToolFactory(),
+  // Save/restore a site's cookies and storage, encrypted (lib/vault)
+  createStorageStateToolFactory(),
+  // Opt-in: type a saved two-factor code without showing it (lib/vault)
+  createTotpToolFactory(),
 ]
 
 export function buildServerTools(
