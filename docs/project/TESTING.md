@@ -1,97 +1,67 @@
-﻿# Testing (V1)
+﻿# Testing
 
-## Native-first surface (2026-12-07)
+How Roo's agent workspace is checked. Commands run from
+`packages/browseros-agent` unless a step says otherwise.
 
-Commands used for the native product, from `packages/browseros-agent`:
+## Static checks
 
-- `bun run typecheck` — monorepo; all packages pass.
-- `bunx biome check <changed files>` — changed/new files only. Repo-wide
-  `bun run lint` still shows pre-existing CRLF formatting noise in untouched
-  files, so judge a change on its own files.
-- `cd apps/server && bun run test:api` — 307 pass / 0 fail (the Windows launcher
-  and tool-count test defects were fixed on 2026-12-08).
-- `cd apps/server && bun run test:agent` — 246 pass / 0 fail.
-- `cd apps/server && bun run test:tools` — 256 pass / 0 fail on Windows (the
-  filesystem assertions were made host-independent: POSIX spelled paths for
-  find/grep, temp-directory name for `pwd`, a shell-builtin loop for the
-  timeout case, and no cmd-literal quotes when writing a file).
-  `test:lib` still fails on Windows harness assumptions only: `EBUSY` when a
-  temp SQLite dir is removed right after `closeDb()` and POSIX path
-  expectations. `test:integration` spawns the hardcoded macOS app path and has
-  no Windows override, so it cannot run here.
-- `bun test apps/server/tests/lib/remote apps/server/tests/api/routes/remote.test.ts`
-  — 12 pass; the memory suites add 17 (29 combined).
-- `cd apps/app && bun run test` — 66 of 67 files; the failure is the pre-existing
-  `archiveSourceMaps` test (needs `wxt` resolved in the runner).
-- `bun run build:agent` — pass. A Windows server binary is built with
-  `bun scripts/build/server.ts --target=windows-x64 --ci --no-upload`; the CI
-  mode inlines `NODE_ENV=production` and placeholder analytics keys. The default
-  `--target=all` path then stages R2 resources and fails offline (`ECONNREFUSED`),
-  but the compiled exe is already written by then.
-- `bun run test:main` — its integration helper cannot start a browser on this
-  machine (hardcoded macOS binary), so it fails before assertions; the tools
-  group runs on its own via `test:tools`.
+- `bun run typecheck`: every workspace package. To check one package, run
+  `bun run typecheck` in its directory (`apps/server`, `apps/app`,
+  `packages/browser-mcp`, `packages/browser-core`, ...).
+- `bunx @biomejs/biome check <changed files>`: lint, format and import order
+  for the files a change touches. The pre-commit hook runs the same check on
+  staged files.
+- `bun run fallow`: unused files and exports, circular dependencies and
+  private-type leaks. The repository has existing findings, so compare against
+  the base branch rather than expecting a clean run.
 
-Live checks used in this round, in the Neo fork (CDP 9310, native server 9215):
+## Unit and route tests
 
-1. Memory: create + pin a note, ask an ACP turn to recall it, verify the
+Tests use `bun test`. On a machine with limited memory, run one file at a
+time (`bun test <file>`) rather than a whole suite.
+
+- Server: `cd apps/server && bun run test:<group>`, where the groups are
+  `agent`, `api`, `browser`, `core`, `integration`, `lib`, `root` and `tools`.
+  `test:all` runs every group.
+- Extension: `cd apps/app && bun run test`. It runs `wxt prepare` first so the
+  generated types exist.
+- Packages: `bun test` inside `packages/browser-mcp`, `packages/browser-core`,
+  `packages/shared` and the others.
+- Dev launcher: `cd tools/dev && go vet ./... && go test ./...`.
+
+## Browser-backed tests
+
+The `browser` and `integration` server groups, and `bun run test:main`, start a
+real browser. They read the executable from `BROWSEROS_BINARY`; set it to the
+Roo browser binary, because the fallback in
+`apps/server/tests/__helpers__/test-runtime.ts` is a pre-rename macOS path.
+
+## Builds
+
+- `bun run build:agent` builds the extension.
+- `bun scripts/build/server.ts --target=<target> --ci --no-upload` builds one
+  server binary without uploading anything (for example `darwin-arm64` or
+  `windows-x64`). `--target=all` also stages remote resources and needs network
+  access.
+
+## Live checks
+
+Run these in a Roo build with the agent server running:
+
+1. Memory: create and pin a note, ask an ACP turn to recall it, check its
    `useCount`/`lastUsedAt`, repeat with memory off and with `persist: false`,
-   then delete it in Settings → Memory.
-2. Phone: enable remote access from Settings → Phone control, run the QR/code
-   flow, open `/remote?code=...`, pair, list conversations, send from the page,
-   revoke, and confirm the token is rejected.
+   then delete the note in Settings → Memory.
+2. Phone: turn on Settings → Phone control, run the QR or code flow, open
+   `/remote?code=...`, pair, list conversations, send from the page, view the
+   active tab, revoke the device, and confirm the token is rejected.
 3. Glow: open a contextual panel for a real tab, send, and poll the tab for
    `#browseros-glow-overlay` until the run ends.
 4. Page context: submit from a page and confirm the server prompt carries the
-   visible text/headings block (unit tests cover the renderer).
-5. CLI matrix: send one short `persist: false` turn per agent. Launch the app
-   from a shell without `ANTHROPIC_BASE_URL`/`ANTHROPIC_API_KEY` set, or Claude
-   Code talks to whatever gateway those point at. Codex needs a model the
-   account can access; Gemini CLI 0.45.2 refuses individual accounts upstream.
-
-## Baseline / smoke (run before/after major changes)
-- cargo test -p claw-server (or targeted modules) for Rust backend.
-- un run typecheck / package tests in packages/browseros-agent as affected.
-- un run dev:claw:watch:new manual smoke (Windows notes as needed).
-
-## Phase 1 (OpenCode runtime)
-- Unit: config/path resolution, command args, port selection, health parsing, lifecycle state transitions.
-- Integration: start managed opencode serve on loopback, query health/models, create session/message, cancel, shutdown.
-- Failure: missing binary, port conflict, crash restart, stale process cleanup.
-
-## Phase 2 (Assistant UI)
-- UI/manual: sidebar opens, Ask/Agent toggle, model select, streaming, stop/regenerate/edit-resend, tab context attach.
-
-## Phase 3 (Multi-agent)
-- Integration: spawn 4 child agents with isolated workspaces; verify parallel progress and isolated tab groups.
-- Failure: agent error/cancel/budget exceeded doesn't break others.
-
-## Phase 4 (Memory/persistence)
-- Integration: remember preference -> restart -> retrieve -> delete -> not retrieved.
-- Verify no secrets stored.
-
-## Phase 5 (Remote)
-- Pair device via QR/code, run task from phone, observe stream/progress, approve/deny permission, revoke device.
-
-## V1 acceptance mapping
-- Test 1-13 from master spec tracked in PROGRESS with evidence (logs/screenshots/tests).
-
-## Final V1 run (2026-12-07)
-- `cargo test -p claw-server` targeted suites: config (34), opencode services
-  (13), assistant settings (3), dependency boundaries (11), canonical routes
-  (53), remote (3), opencode_assistant (10) — all pass.
-- `cargo test -p claw-server --test opencode_runtime_smoke -- --ignored` — pass
-  (managed runtime healthy, 63 models, session round-trip).
-- Strict isolation:
-  `BROWSEROS_MCP_URL=http://127.0.0.1:9215/mcp cargo test -p claw-server
-  --test agent_isolation_smoke -- --ignored` — 1 passed, including cross-agent
-  `read`/`snapshot` refusal.
-- `bun run typecheck`, `bun run build`, `bun run codegen:claw-api:check` — pass.
-- Runtime kill: killed `opencode serve` mid-turn; stream ended with `error`,
-  runtime restarted (new pid), follow-up message `completed`.
-- Parallel agents: 3 agents ran concurrently on the portable fork; user tabs
-  kept the same id/URL and answered CDP title probes in 2-5 ms throughout.
-- Security probe: shell/file/upload request completed with `TOOL_EVENTS []`.
-- Portable fork limitation: `/api/v1/plan/pricing` → 503 (hosted billing
-  unreachable); expected, UI degrades to no Pro banner.
-
+   visible text and headings block (unit tests cover the renderer).
+5. Coding agents: send one short `persist: false` turn per installed CLI.
+   Launch the browser from a shell without `ANTHROPIC_BASE_URL` or
+   `ANTHROPIC_API_KEY` set, or Claude Code talks to whatever gateway those point
+   at. Codex needs a model the account can use.
+6. Evaluate timeout: run `evaluate` with `while (true) {}` and a short
+   `timeout`; the tool should answer "script stopped after N s: it was still
+   running" and the tab should stay responsive.
