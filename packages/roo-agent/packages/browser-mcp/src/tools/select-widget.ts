@@ -4,6 +4,7 @@ import {
   scrollIntoView,
 } from '@roo/browser-core/core/input/geometry'
 import { dispatchClick } from '@roo/browser-core/core/input/mouse'
+import { fetchAxTree } from '@roo/browser-core/core/observer/ax-tree'
 import type { AXNode } from '@roo/browser-core/core/snapshot/ax-types'
 import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
 
@@ -219,30 +220,42 @@ function axFlag(node: AXNode, name: string): boolean {
   return property?.value?.value === true
 }
 
-/** Options under `root` (or the whole document) in accessibility-tree order. */
+/**
+ * Options under the element `scope` (or anywhere in the document), in
+ * accessibility-tree order. Reads the full tree and walks it rather than
+ * using Accessibility.queryAXTree, which never answers in some Chromium
+ * builds (seen live on Roo's 155 build: the request times out).
+ */
 async function readAxOptions(
   session: ProtocolApi,
-  root: { backendNodeId?: number; nodeId?: number },
+  scope: number | undefined,
 ): Promise<AxOption[]> {
-  const result = await session.Accessibility.queryAXTree({
-    ...root,
-    role: 'option',
-  })
+  const nodes = await fetchAxTree(session)
+  const byId = new Map(nodes.map((node) => [node.nodeId, node]))
+  const roots =
+    scope === undefined
+      ? nodes.slice(0, 1)
+      : nodes.filter((node) => node.backendDOMNodeId === scope)
   const options: AxOption[] = []
-  for (const node of (result.nodes ?? []) as AXNode[]) {
-    if (node.ignored || node.backendDOMNodeId === undefined) continue
-    options.push({
-      label: axString(node, 'name').trim(),
-      disabled: axFlag(node, 'disabled'),
-      backendNodeId: node.backendDOMNodeId,
-    })
+  const seen = new Set<string>()
+  const visit = (node: AXNode | undefined) => {
+    if (!node || seen.has(node.nodeId)) return
+    seen.add(node.nodeId)
+    if (
+      !node.ignored &&
+      node.backendDOMNodeId !== undefined &&
+      axString(node, 'role') === 'option'
+    ) {
+      options.push({
+        label: axString(node, 'name').trim(),
+        disabled: axFlag(node, 'disabled'),
+        backendNodeId: node.backendDOMNodeId,
+      })
+    }
+    for (const childId of node.childIds ?? []) visit(byId.get(childId))
   }
+  for (const root of roots) visit(root)
   return options
-}
-
-async function documentRoot(session: ProtocolApi): Promise<number> {
-  const doc = await session.DOM.getDocument({ depth: 0 })
-  return doc.root.nodeId
 }
 
 /** The element an `aria-controls` id points at, when it is in the document. */
@@ -339,22 +352,31 @@ async function selectNative(
   }
 }
 
-/** Opens a custom widget if needed and polls the accessibility tree for its options. */
+/**
+ * Opens a custom widget if needed and polls the accessibility tree for its
+ * options. With `aria-controls` the options are read under that element;
+ * without it (Radix and MUI portal the popup to the end of <body>) the
+ * options are the ones that appeared after opening, so other widgets'
+ * options on the page are not mistaken for this one's.
+ */
 async function openWidgetOptions(
   session: ProtocolApi,
   backendNodeId: number,
   info: ControlInfo,
 ): Promise<AxOption[]> {
+  const before =
+    info.controls || info.expanded === 'true'
+      ? undefined
+      : new Set(
+          (await readAxOptions(session, undefined)).map((o) => o.backendNodeId),
+        )
   if (info.expanded !== 'true') await clickInSession(session, backendNodeId)
   for (let attempt = 0; attempt < OPTION_POLL_ATTEMPTS; attempt++) {
     const scope = info.controls
       ? await controlledElement(session, info.controls)
       : undefined
-    const options = await readAxOptions(
-      session,
-      scope !== undefined
-        ? { backendNodeId: scope }
-        : { nodeId: await documentRoot(session) },
+    const options = (await readAxOptions(session, scope)).filter(
+      (option) => !before?.has(option.backendNodeId),
     )
     if (options.length > 0) return options
     await pause(OPTION_POLL_MS)
@@ -385,7 +407,7 @@ async function selectWidget(
   const opened = role !== 'listbox' && info.expanded !== 'true'
   const options =
     role === 'listbox'
-      ? await readAxOptions(session, { backendNodeId })
+      ? await readAxOptions(session, backendNodeId)
       : await openWidgetOptions(session, backendNodeId, info)
   const closePopup = async () => {
     if (opened) await input.press('Escape').catch(() => {})
