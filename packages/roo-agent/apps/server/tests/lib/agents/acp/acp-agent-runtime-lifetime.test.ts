@@ -201,6 +201,33 @@ describe('ACP session lifetime: LRU eviction of idle sessions', () => {
     ])
   })
 
+  it('starts twenty simultaneous turns without refusing or evicting any', async () => {
+    // Many chats at once: there is no cap on busy sessions, so the Nth task
+    // never fails to start; only idle ones beyond the limit are closed, and
+    // only after their turn ends.
+    const { acp, agent, runtime } = await fixture()
+    const streams = await Promise.all(
+      Array.from({ length: 20 }, (_, i) =>
+        runtime.stream({
+          agent,
+          conversationId: `many-${i}`,
+          browserToolLeaseToken: LEASE,
+          readOnly: false,
+          messages: [text(`m${i}`, 'user', `task ${i}`)],
+        }),
+      ),
+    )
+    expect(new Set(acp.ensured).size).toBe(20)
+    expect(acp.closed).toEqual([])
+
+    const outputs = await Promise.all(streams.map(collect))
+    for (const parts of outputs) {
+      expect(parts.some((part) => part.type === 'text-delta')).toBe(true)
+    }
+    expect(acp.closed).toHaveLength(14)
+    expect(acp.closed.every((entry) => entry.reason === 'evicted')).toBe(true)
+  })
+
   it('treats a reused session as recently used', async () => {
     const { acp, agent, runtime } = await fixture({ maxIdleSessions: 2 })
     const turn = (conversationId: string, n: number) =>
