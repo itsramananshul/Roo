@@ -1,4 +1,5 @@
 import type { AXNode } from './ax-types'
+import { HIDDEN_VALUE_TEXT, isHiddenValue } from './hidden-values'
 import type { DocumentId, FrameId, RefMap } from './refs'
 import { INTERACTIVE_ROLES, ROOT_ROLES, SKIP_ROLES, VALUE_ROLES } from './roles'
 
@@ -137,7 +138,9 @@ function formatLine(
 
   if (VALUE_ROLES.has(role)) {
     const value = strVal(node.value)
-    if (value) line += `: ${JSON.stringify(value)}`
+    if (value) {
+      line += `: ${JSON.stringify(isHiddenValue(value) ? HIDDEN_VALUE_TEXT : value)}`
+    }
   }
 
   return line

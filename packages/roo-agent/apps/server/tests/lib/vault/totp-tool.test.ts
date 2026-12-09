@@ -1,0 +1,114 @@
+import { afterEach, describe, expect, it } from 'bun:test'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import type { BrowserSession } from '@roo/browser-core/core/session'
+import { isHiddenValue } from '@roo/browser-core/core/snapshot/hidden-values'
+import { executeTool } from '@roo/browser-mcp/tools/framework'
+import {
+  fileKeyProvider,
+  SecretVault,
+} from '../../../src/lib/vault/secret-vault'
+import { TotpStore } from '../../../src/lib/vault/totp-store'
+import { createTotpToolFactory } from '../../../src/lib/vault/totp-tool'
+
+const KEY = 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ'
+const dirs: string[] = []
+afterEach(() => {
+  for (const dir of dirs.splice(0))
+    rmSync(dir, { recursive: true, force: true })
+})
+
+// 9 s before the code changes, so the tool does not wait for the next one.
+const NOW = 1_111_111_111_000 - 10_000
+
+function setup(url: string) {
+  const dir = mkdtempSync(join(tmpdir(), 'roo-totp-tool-'))
+  dirs.push(dir)
+  const store = new TotpStore(
+    dir,
+    new SecretVault(fileKeyProvider(dir)),
+    () => NOW,
+  )
+  const fills: { ref: string; value: string }[] = []
+  const session = {
+    pages: { refresh: async () => ({ url }) },
+    input: () => ({
+      fill: async (ref: string, value: string) => {
+        fills.push({ ref, value })
+      },
+    }),
+  } as unknown as BrowserSession
+  const factory = createTotpToolFactory(() => store)
+  return { store, fills, session, factory }
+}
+
+const text = (result: { content: { type: string; text?: string }[] }) =>
+  result.content.map((c) => c.text ?? '').join('\n')
+
+describe('totp_fill', () => {
+  it('is left out of the catalogue while turned off', () => {
+    const { factory } = setup('https://example.com/2fa')
+    expect(factory({ getBrowserContext: () => undefined })).toBeUndefined()
+  })
+
+  it('fills the code without returning it and hides it from snapshots', async () => {
+    const { store, fills, session, factory } = setup(
+      'https://accounts.example.com/2fa',
+    )
+    await store.setEnabled(true)
+    await store.add({ site: 'example.com', key: KEY })
+    const tool = factory({ getBrowserContext: () => undefined })
+    if (!tool) throw new Error('tool missing')
+    const result = await executeTool(tool, { page: 1, ref: 'e5' }, { session })
+    expect(result.isError).toBeFalsy()
+    expect(fills).toHaveLength(1)
+    const code = fills[0]?.value ?? ''
+    expect(code).toMatch(/^\d{6}$/)
+    expect(JSON.stringify(result)).not.toContain(code)
+    expect(text(result)).toContain('The code is not shown')
+    expect(isHiddenValue(code)).toBe(true)
+  })
+
+  it('refuses other sites and plain HTTP', async () => {
+    for (const url of [
+      'https://example.com.evil.test/2fa',
+      'http://example.com/2fa',
+    ]) {
+      const { store, fills, session, factory } = setup(url)
+      await store.setEnabled(true)
+      await store.add({ site: 'example.com', key: KEY })
+      const tool = factory({ getBrowserContext: () => undefined })
+      if (!tool) throw new Error('tool missing')
+      const result = await executeTool(
+        tool,
+        { page: 1, ref: 'e5' },
+        { session },
+      )
+      expect(result.isError).toBe(true)
+      expect(fills).toHaveLength(0)
+    }
+  })
+
+  it('asks for a label when a site has several keys', async () => {
+    const { store, fills, session, factory } = setup('https://example.com/2fa')
+    await store.setEnabled(true)
+    await store.add({ site: 'example.com', key: KEY, label: 'personal' })
+    await store.add({ site: 'example.com', key: KEY, label: 'work' })
+    const tool = factory({ getBrowserContext: () => undefined })
+    if (!tool) throw new Error('tool missing')
+    const ambiguous = await executeTool(
+      tool,
+      { page: 1, ref: 'e5' },
+      { session },
+    )
+    expect(text(ambiguous)).toContain('"personal", "work"')
+    const chosen = await executeTool(
+      tool,
+      { page: 1, ref: 'e5', label: 'Work' },
+      { session },
+    )
+    expect(chosen.isError).toBeFalsy()
+    expect(fills).toHaveLength(1)
+  })
+})

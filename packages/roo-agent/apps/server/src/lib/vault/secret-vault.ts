@@ -1,0 +1,248 @@
+/**
+ * @license
+ * Copyright 2025 BrowserOS
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+
+/**
+ * Encryption for secrets Roo keeps on disk for the user: two-factor keys and
+ * saved browser sessions (cookies and site storage).
+ *
+ * AES-256-GCM with a random 12-byte IV per value and the record's purpose as
+ * additional data, so a ciphertext copied into another record fails to open.
+ * The 32-byte key lives in the macOS Keychain (generic password "Roo Secret
+ * Vault"); elsewhere, under tests, or when the Keychain cannot be used, it is
+ * a 0600 file in the vault directory. Nothing here logs a key or a value.
+ */
+
+import { spawn } from 'node:child_process'
+import {
+  createCipheriv,
+  createDecipheriv,
+  randomBytes,
+  timingSafeEqual,
+} from 'node:crypto'
+import { chmod, mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { getDataDir } from '../data-dir'
+import { logger } from '../logger'
+
+const FORMAT = 'v1'
+const KEY_BYTES = 32
+const IV_BYTES = 12
+const TAG_BYTES = 16
+const KEYCHAIN_SERVICE = 'Roo Secret Vault'
+const KEYCHAIN_ACCOUNT = 'vault-key'
+/** Bounds the `security` CLI; a locked keychain prompt must not hang startup. */
+const KEYCHAIN_TIMEOUT_MS = 15_000
+
+export const VAULT_DIR_MODE = 0o700
+export const VAULT_FILE_MODE = 0o600
+
+export interface VaultKeyProvider {
+  /** Returns the vault key, creating and storing one on first use. */
+  getKey(): Promise<Buffer>
+}
+
+export function vaultDir(base = getDataDir()): string {
+  return join(base, 'vault')
+}
+
+/** Writes a file atomically with owner-only permissions. */
+export async function writePrivateFile(
+  path: string,
+  content: string | Buffer,
+): Promise<void> {
+  const dir = path.slice(0, path.lastIndexOf('/'))
+  await mkdir(dir, { recursive: true, mode: VAULT_DIR_MODE })
+  const temp = `${path}.${randomBytes(6).toString('hex')}.tmp`
+  await writeFile(temp, content, { mode: VAULT_FILE_MODE })
+  await chmod(temp, VAULT_FILE_MODE)
+  await rename(temp, path)
+}
+
+/** A key kept in a 0600 file next to the vault's records. */
+export function fileKeyProvider(dir: string): VaultKeyProvider {
+  let cached: Promise<Buffer> | undefined
+  const path = join(dir, 'vault.key')
+  return {
+    getKey() {
+      cached ??= (async () => {
+        try {
+          const key = Buffer.from(
+            (await readFile(path, 'utf8')).trim(),
+            'base64',
+          )
+          if (key.length === KEY_BYTES) return key
+          throw new Error('The vault key file is damaged.')
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+        }
+        const key = randomBytes(KEY_BYTES)
+        await writePrivateFile(path, key.toString('base64'))
+        return key
+      })()
+      cached.catch(() => {
+        cached = undefined
+      })
+      return cached
+    },
+  }
+}
+
+function runSecurity(
+  args: string[],
+  stdin?: string,
+): Promise<{ code: number; stdout: string }> {
+  return new Promise((resolve, reject) => {
+    const child = spawn('/usr/bin/security', args, {
+      stdio: ['pipe', 'pipe', 'ignore'],
+    })
+    let stdout = ''
+    const timer = setTimeout(() => {
+      child.kill('SIGKILL')
+      reject(new Error('The Keychain did not answer.'))
+    }, KEYCHAIN_TIMEOUT_MS)
+    child.stdout.on('data', (chunk: Buffer) => {
+      stdout += chunk.toString('utf8')
+    })
+    child.on('error', (error) => {
+      clearTimeout(timer)
+      reject(error)
+    })
+    child.on('close', (code) => {
+      clearTimeout(timer)
+      resolve({ code: code ?? 1, stdout })
+    })
+    child.stdin.end(stdin ?? '')
+  })
+}
+
+/**
+ * The key in the login Keychain. It is created through `security -i` reading
+ * commands from stdin, so the key never appears in a process argument list.
+ */
+export function keychainKeyProvider(): VaultKeyProvider {
+  let cached: Promise<Buffer> | undefined
+  return {
+    getKey() {
+      cached ??= (async () => {
+        const findArgs = [
+          'find-generic-password',
+          '-s',
+          KEYCHAIN_SERVICE,
+          '-a',
+          KEYCHAIN_ACCOUNT,
+          '-w',
+        ]
+        const found = await runSecurity(findArgs)
+        if (found.code === 0) {
+          const key = Buffer.from(found.stdout.trim(), 'base64')
+          if (key.length === KEY_BYTES) return key
+          throw new Error('The vault key in the Keychain is damaged.')
+        }
+        const key = randomBytes(KEY_BYTES)
+        await runSecurity(
+          ['-i'],
+          `add-generic-password -U -s "${KEYCHAIN_SERVICE}" -a "${KEYCHAIN_ACCOUNT}" -w "${key.toString('base64')}"\n`,
+        )
+        // `security -i` exits 0 even when a command fails: read it back.
+        const stored = await runSecurity(findArgs)
+        if (
+          stored.code !== 0 ||
+          !sameSecret(stored.stdout.trim(), key.toString('base64'))
+        ) {
+          throw new Error('Could not store the vault key in the Keychain.')
+        }
+        return key
+      })()
+      cached.catch(() => {
+        cached = undefined
+      })
+      return cached
+    },
+  }
+}
+
+/** Keychain on macOS outside tests, falling back to the key file. */
+export function defaultKeyProvider(dir: string): VaultKeyProvider {
+  const file = fileKeyProvider(dir)
+  if (process.platform !== 'darwin' || process.env.NODE_ENV === 'test') {
+    return file
+  }
+  const keychain = keychainKeyProvider()
+  let warned = false
+  return {
+    async getKey() {
+      try {
+        return await keychain.getKey()
+      } catch (error) {
+        if (!warned) {
+          warned = true
+          logger.warn('Secret vault: Keychain unavailable, using a key file', {
+            error: error instanceof Error ? error.message : String(error),
+          })
+        }
+        return await file.getKey()
+      }
+    },
+  }
+}
+
+export class SecretVault {
+  constructor(private readonly keys: VaultKeyProvider) {}
+
+  /** Encrypts `plaintext`, bound to `purpose` (e.g. "totp:<id>"). */
+  async seal(plaintext: string, purpose: string): Promise<string> {
+    const key = await this.keys.getKey()
+    const iv = randomBytes(IV_BYTES)
+    const cipher = createCipheriv('aes-256-gcm', key, iv)
+    cipher.setAAD(Buffer.from(purpose, 'utf8'))
+    const body = Buffer.concat([
+      cipher.update(plaintext, 'utf8'),
+      cipher.final(),
+    ])
+    const tag = cipher.getAuthTag()
+    return `${FORMAT}:${Buffer.concat([iv, tag, body]).toString('base64')}`
+  }
+
+  /** Decrypts a sealed value; throws when it was altered or sealed for another purpose. */
+  async open(sealed: string, purpose: string): Promise<string> {
+    const [format, data] = sealed.split(':', 2)
+    if (format !== FORMAT || !data) {
+      throw new Error('Unknown secret format.')
+    }
+    const raw = Buffer.from(data, 'base64')
+    if (raw.length < IV_BYTES + TAG_BYTES) throw new Error('Secret is damaged.')
+    const key = await this.keys.getKey()
+    const decipher = createDecipheriv(
+      'aes-256-gcm',
+      key,
+      raw.subarray(0, IV_BYTES),
+    )
+    decipher.setAAD(Buffer.from(purpose, 'utf8'))
+    decipher.setAuthTag(raw.subarray(IV_BYTES, IV_BYTES + TAG_BYTES))
+    try {
+      return Buffer.concat([
+        decipher.update(raw.subarray(IV_BYTES + TAG_BYTES)),
+        decipher.final(),
+      ]).toString('utf8')
+    } catch {
+      throw new Error('Secret could not be decrypted.')
+    }
+  }
+}
+
+/** Constant-time string comparison for secrets. */
+export function sameSecret(a: string, b: string): boolean {
+  const left = Buffer.from(a)
+  const right = Buffer.from(b)
+  return left.length === right.length && timingSafeEqual(left, right)
+}
+
+let defaultVault: SecretVault | undefined
+
+export function getSecretVault(): SecretVault {
+  defaultVault ??= new SecretVault(defaultKeyProvider(vaultDir()))
+  return defaultVault
+}

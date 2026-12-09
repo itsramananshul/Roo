@@ -22,6 +22,7 @@ import {
 import { Switch } from '@/components/ui/switch'
 import { useMemory } from '@/modules/memory/memory.hooks'
 import { BrowsingMemoryCard } from './BrowsingMemoryCard'
+import { SecretsCard } from './SecretsCard'
 
 const KINDS: Array<{ value: MemoryNoteKind; label: string }> = [
   { value: 'fact', label: 'Fact' },
@@ -172,6 +173,8 @@ export const MemoryPage: FC = () => {
       </Card>
 
       <BrowsingMemoryCard />
+
+      <SecretsCard />
 
       <Card>
         <CardHeader>
