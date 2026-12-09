@@ -21,11 +21,13 @@ import {
   type ToolResult,
 } from '@roo/browser-mcp/tools/framework'
 import { actionCacheRecorder } from '../../../lib/action-cache/action-cache-recorder'
+import { siteRecipeRecorder } from '../../../lib/action-cache/site-recipes'
 import { logger } from '../../../lib/logger'
 import type { ActiveConversationRun } from '../conversation-runs'
 import type { ConversationTabGroups } from './conversation-tab-groups'
 import { applyActionCache } from './effects/action-cache'
 import { applyConversationTabs } from './effects/conversation-tabs'
+import { applySiteRecipes } from './effects/site-recipes'
 import { applyTabGroups } from './effects/tab-groups'
 import { guardConversationRunning } from './guards/conversation-running'
 import { guardReadOnly } from './guards/read-only'
@@ -82,6 +84,7 @@ const EFFECTS: readonly NamedToolEffect[] = [
   { name: 'conversation-tabs', run: applyConversationTabs },
   { name: 'tab-groups', run: applyTabGroups },
   { name: 'action-cache', run: applyActionCache },
+  { name: 'site-recipes', run: applySiteRecipes },
 ]
 
 /** Dispatches one browser tool through the ordered server-owned pipeline. */
@@ -162,10 +165,11 @@ async function executeBrowserTool(call: BrowserToolCall): Promise<ToolResult> {
       ...call.context,
       session,
       signal,
-      // A playbook or scheduled run being recorded asks act for locators.
-      captureLocators: actionCacheRecorder.isRecording(
-        call.lease?.conversationId,
-      ),
+      // A playbook or scheduled run being recorded, or an ordinary chat run
+      // learning site recipes, asks act for locators.
+      captureLocators:
+        actionCacheRecorder.isRecording(call.lease?.conversationId) ||
+        siteRecipeRecorder.isActive(call.lease?.conversationId),
     }),
   )
 }
