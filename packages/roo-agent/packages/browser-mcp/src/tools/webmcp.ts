@@ -26,6 +26,8 @@ interface WebMcpState {
   early: Map<string, ToolRespondedEvent>
   listening: boolean
   unavailable?: string
+  /** Fingerprint of the catalog last announced in a normal tool result. */
+  announced?: string
 }
 
 function toolKey(frameId: string, name: string): string {
@@ -77,6 +79,47 @@ async function enableWebMcp(
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
     return { state, unavailable: message }
+  }
+}
+
+/**
+ * A one-line announcement of the page's WebMCP tools for ordinary tool
+ * results (navigate, snapshot): returned the first time a page declares tools
+ * and whenever the set changes, null otherwise. Names only; schemas stay
+ * behind `webmcp list`, so the announcement costs a line, not a catalog.
+ */
+export async function webMcpCatalogNotice(
+  session: Parameters<typeof getPageMonitor>[0],
+  pageId: number,
+  signal?: AbortSignal,
+): Promise<string | null> {
+  try {
+    const monitor = await getPageMonitor(session, pageId)
+    // A build without WebMCP fails the enable every time; ask only once.
+    if (stateFor(monitor).unavailable) return null
+    const { state, unavailable } = await enableWebMcp(monitor, signal)
+    if (unavailable) {
+      state.unavailable = unavailable
+      return null
+    }
+    const names = [
+      ...new Set([...state.tools.values()].map((t) => t.name)),
+    ].sort()
+    const fingerprint = names.join('\u0000')
+    if (fingerprint === (state.announced ?? '')) return null
+    const before = state.announced
+    state.announced = fingerprint
+    if (names.length === 0) {
+      return before ? 'This page no longer declares WebMCP tools.' : null
+    }
+    const shown = names.slice(0, 12).map((name) => JSON.stringify(name))
+    const more =
+      names.length > shown.length
+        ? ` and ${names.length - shown.length} more`
+        : ''
+    return `This page ${before ? 'now declares' : 'declares'} ${names.length} WebMCP tool(s): ${shown.join(', ')}${more}. Prefer them over clicking when one fits: webmcp action="list" shows their schemas, action="call" runs one.`
+  } catch {
+    return null
   }
 }
 
