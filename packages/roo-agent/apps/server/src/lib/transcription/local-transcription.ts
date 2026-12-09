@@ -428,6 +428,8 @@ export interface TranslationResult {
   source: string
   target: string
   engine: string
+  /** The texts were already in the target language. */
+  unchanged?: boolean
 }
 
 export type HelperErrorCode =
@@ -824,6 +826,7 @@ export class LocalTranscriptionService {
         target: typeof out?.target === 'string' ? out.target : target,
         engine:
           typeof out?.engine === 'string' ? out.engine : 'apple-translation',
+        ...(out?.unchanged === true && { unchanged: true }),
       }
     } finally {
       // The texts are what someone said: never leave them on disk.

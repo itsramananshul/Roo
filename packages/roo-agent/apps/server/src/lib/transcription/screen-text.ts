@@ -29,6 +29,9 @@ import {
 
 export const OCR_HELPER_NAME = 'roo-ocr'
 
+/** Longest a background warm-up may run before it is stopped. */
+const WARM_UP_TIMEOUT_MS = 120_000
+
 /** Images per helper run; keeps one command line and one run short. */
 const IMAGES_PER_RUN = 24
 
@@ -84,6 +87,7 @@ export class ScreenTextService {
   private readonly platform: NodeJS.Platform
   private readonly runHelper: HelperRunner
   private readonly helperPath: string | null
+  private warmUpStarted = false
 
   constructor(
     deps: {
@@ -107,6 +111,26 @@ export class ScreenTextService {
 
   available(): boolean {
     return this.platform === 'darwin' && this.helperPath !== null
+  }
+
+  /**
+   * Loads Vision's text models once, in the background at low CPU priority,
+   * so the first real screen-text read does not wait for them (seconds after
+   * an install or update, tens of seconds when the system has to load them).
+   * One run per service; never throws, never blocks a caller.
+   */
+  async warmUp(): Promise<void> {
+    if (this.warmUpStarted || !this.available() || !this.helperPath) return
+    this.warmUpStarted = true
+    try {
+      await this.runHelper(
+        '/usr/bin/nice',
+        ['-n', '15', this.helperPath, '--warm-up'],
+        { signal: AbortSignal.timeout(WARM_UP_TIMEOUT_MS) },
+      )
+    } catch {
+      // Best effort: a missing or failing helper only means a slower first read.
+    }
   }
 
   async recognize(input: {
