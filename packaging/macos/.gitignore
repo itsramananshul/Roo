@@ -1,0 +1,5 @@
+# Build outputs
+build/
+dist/
+# Built from this checkout (see README.md); its hash is pinned in build-macos.sh.
+assets/roo-server-resources-darwin-arm64.zip

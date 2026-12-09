@@ -1,0 +1,29 @@
+{
+  "resources.pak": {
+    "source_sha256": "c1483419b9c5a7043be41043c04b565975fe9292c37ad04f111f4205388255ab",
+    "output_sha256": "d671adcccfb5d103bc1683aaa70ebb9f3555e1eaf06eabacc6320c2a1f66f7c1",
+    "patched_ids": [
+      21257
+    ]
+  },
+  "chrome_100_percent.pak": {
+    "source_sha256": "5207eba825fae2a245030b871f877014f6e59e627d1c61f24ec5db07ea31e00c",
+    "output_sha256": "d23afe1d3fce9fe0273f1ccef9eb36c67ba6803247d1a45ad045af110b407a5d",
+    "patched_ids": [
+      14307
+    ]
+  },
+  "chrome_200_percent.pak": {
+    "source_sha256": "e3f3f39ce63904068b7466837e70271fc6b55e769d5bc7fac09ff5ee8c03b9f7",
+    "output_sha256": "db159f6acde3b3829476275046ba0fd3868af87d8e3864a76f3424748dd68c4f",
+    "patched_ids": [
+      14307
+    ]
+  },
+  "en.lproj-locale.pak": {
+    "source_path": "en.lproj/locale.pak",
+    "source_sha256": "fdb6e1624e9b400ef58c5d9704b9e594acf13ea4fd040372eca97b660cd3da14",
+    "output_sha256": "a183cdc4aa0d785605dbe1f6946aa4f96fdc6fb02d27f034507f24433b5c7829",
+    "patched_ids": 492
+  }
+}
