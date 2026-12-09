@@ -12,6 +12,7 @@ import {
   type ToolResult,
   textResult,
 } from './framework'
+import { isTabKeptLive } from './tab-guard'
 import { wrapUntrusted } from './trust-boundary'
 
 /**
@@ -92,11 +93,14 @@ async function clipboardOperation(
   args: ClipboardArgs,
   ctx: ToolContext,
 ): Promise<ToolResult> {
-  const { session } = await ctx.session.pages.getSession(args.page)
+  const { session, sessionId } = await ctx.session.pages.getSession(args.page)
   const origin = ctx.session.pages.getInfo(args.page)?.url ?? 'unknown'
+  // A tab the agent keeps live already has focus emulation on; the
+  // operation must leave it on, not switch it off afterwards.
+  const keptLive = isTabKeptLive(ctx.session, sessionId)
 
   if (args.action === 'read') {
-    const read = await readClipboard(ctx.session, session)
+    const read = await readClipboard(ctx.session, session, keptLive)
     if ('error' in read) return errorResult(`clipboard: ${read.error}`)
     const truncated = read.text.length > MAX_READ_INLINE_CHARS
     const text = truncated
@@ -130,7 +134,7 @@ async function clipboardOperation(
     }
     const text =
       args.text ?? (await elementText(ctx.session, args.page, args.ref ?? ''))
-    const written = await writeClipboard(ctx.session, session, text)
+    const written = await writeClipboard(ctx.session, session, text, keptLive)
     if ('error' in written) return errorResult(`clipboard: ${written.error}`)
     return textResult(
       `Copied ${text.length} chars to the clipboard (${written.method}).`,
@@ -148,14 +152,19 @@ async function clipboardOperation(
   let method: 'paste' | 'insertText' = 'paste'
   let clipboardNote: string | undefined
   if (args.text !== undefined) {
-    const written = await writeClipboard(ctx.session, session, args.text)
+    const written = await writeClipboard(
+      ctx.session,
+      session,
+      args.text,
+      keptLive,
+    )
     if ('error' in written) {
       clipboardNote = written.error
       method = 'insertText'
     }
   }
   if (method === 'paste') {
-    await withPageFocus(session, () => pressPaste(session))
+    await withPageFocus(session, () => pressPaste(session), keptLive)
   }
   let after = await focusedContent(session)
   if (args.text !== undefined && method === 'paste' && after === before) {
@@ -183,6 +192,7 @@ async function clipboardOperation(
 export async function readClipboard(
   browser: BrowserSession,
   session: ProtocolApi,
+  keptLive = false,
 ): Promise<{ text: string } | { error: string }> {
   if (!(await hasAsyncClipboard(session))) {
     return {
@@ -191,18 +201,22 @@ export async function readClipboard(
     }
   }
   return withPermission(browser, session, 'clipboard-read', () =>
-    withPageFocus(session, async () => {
-      const result = await session.Runtime.evaluate({
-        expression: 'navigator.clipboard.readText()',
-        awaitPromise: true,
-        returnByValue: true,
-        userGesture: true,
-      })
-      if (result.exceptionDetails) {
-        return { error: exceptionText(result.exceptionDetails) }
-      }
-      return { text: String(result.result?.value ?? '') }
-    }),
+    withPageFocus(
+      session,
+      async () => {
+        const result = await session.Runtime.evaluate({
+          expression: 'navigator.clipboard.readText()',
+          awaitPromise: true,
+          returnByValue: true,
+          userGesture: true,
+        })
+        if (result.exceptionDetails) {
+          return { error: exceptionText(result.exceptionDetails) }
+        }
+        return { text: String(result.result?.value ?? '') }
+      },
+      keptLive,
+    ),
   )
 }
 
@@ -211,36 +225,42 @@ export async function writeClipboard(
   browser: BrowserSession,
   session: ProtocolApi,
   text: string,
+  keptLive = false,
 ): Promise<{ method: 'clipboard-api' | 'exec-command' } | { error: string }> {
-  return withPageFocus(session, async () => {
-    if (await hasAsyncClipboard(session)) {
-      const result = await withPermission(
-        browser,
-        session,
-        'clipboard-write',
-        () =>
-          session.Runtime.evaluate({
-            expression: `navigator.clipboard.writeText(${JSON.stringify(text)}).then(() => true)`,
-            awaitPromise: true,
-            returnByValue: true,
-            userGesture: true,
-          }),
-      )
-      if (!result.exceptionDetails) return { method: 'clipboard-api' as const }
-    }
-    const fallback = await session.Runtime.evaluate({
-      expression: `(${EXEC_COPY})(${JSON.stringify(text)})`,
-      returnByValue: true,
-      userGesture: true,
-    })
-    if (fallback.result?.value === true)
-      return { method: 'exec-command' as const }
-    return {
-      error: fallback.exceptionDetails
-        ? exceptionText(fallback.exceptionDetails)
-        : 'the page refused the copy.',
-    }
-  })
+  return withPageFocus(
+    session,
+    async () => {
+      if (await hasAsyncClipboard(session)) {
+        const result = await withPermission(
+          browser,
+          session,
+          'clipboard-write',
+          () =>
+            session.Runtime.evaluate({
+              expression: `navigator.clipboard.writeText(${JSON.stringify(text)}).then(() => true)`,
+              awaitPromise: true,
+              returnByValue: true,
+              userGesture: true,
+            }),
+        )
+        if (!result.exceptionDetails)
+          return { method: 'clipboard-api' as const }
+      }
+      const fallback = await session.Runtime.evaluate({
+        expression: `(${EXEC_COPY})(${JSON.stringify(text)})`,
+        returnByValue: true,
+        userGesture: true,
+      })
+      if (fallback.result?.value === true)
+        return { method: 'exec-command' as const }
+      return {
+        error: fallback.exceptionDetails
+          ? exceptionText(fallback.exceptionDetails)
+          : 'the page refused the copy.',
+      }
+    },
+    keptLive,
+  )
 }
 
 const EXEC_COPY = `function(t){
@@ -296,11 +316,14 @@ async function withPermission<T>(
 
 /**
  * navigator.clipboard and paste need a focused document; background and
- * headless tabs are not, so focus is emulated for the operation only.
+ * headless tabs are not, so focus is emulated for the operation only. A tab
+ * kept live (tab-guard keepTabLive) has emulation on already; CDP cannot
+ * report that state, so the caller passes it and it is left as it was.
  */
 async function withPageFocus<T>(
   session: ProtocolApi,
   run: () => Promise<T>,
+  keptLive: boolean,
 ): Promise<T> {
   const focused = await evaluateValue(session, 'document.hasFocus()').catch(
     () => true,
@@ -310,9 +333,11 @@ async function withPageFocus<T>(
   try {
     return await run()
   } finally {
-    await session.Emulation.setFocusEmulationEnabled({ enabled: false }).catch(
-      () => {},
-    )
+    if (!keptLive) {
+      await session.Emulation.setFocusEmulationEnabled({
+        enabled: false,
+      }).catch(() => {})
+    }
   }
 }
 

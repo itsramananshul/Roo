@@ -217,6 +217,19 @@ export async function keepTabLive(
   }
 }
 
+/**
+ * Whether keepTabLive holds focus emulation on this debugger session, so an
+ * operation that toggles emulation for itself can leave it on afterwards.
+ */
+export function isTabKeptLive(
+  session: BrowserSession,
+  sessionId: string | undefined,
+): boolean {
+  if (!sessionId) return false
+  const key = (session as { protocol?: object }).protocol ?? session
+  return liveSessions.get(key)?.has(sessionId) ?? false
+}
+
 /** Undoes keepTabLive when a tab goes back to the user. */
 export async function releaseTabLive(
   session: BrowserSession,
