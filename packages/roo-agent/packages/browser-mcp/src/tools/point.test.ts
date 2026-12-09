@@ -1,0 +1,259 @@
+import { describe, expect, it } from 'bun:test'
+import type { BrowserSession } from '@roo/browser-core/core/session'
+import { executeTool } from './framework'
+import { pickElement, point } from './point'
+
+/**
+ * A fake tab: CDP calls answer from `answers` (default `{}`), page events are
+ * delivered by `emit`, and every call is logged so the test can check the
+ * picker was switched on and off.
+ */
+function fakeTab() {
+  const calls: Array<{ method: string; params: Record<string, unknown> }> = []
+  const handlers = new Map<string, Set<(params: unknown) => void>>()
+  const answers: Record<string, (params: Record<string, unknown>) => unknown> =
+    {
+      'Page.getFrameTree': () => ({ frameTree: { frame: { id: 'F1' } } }),
+      'Page.createIsolatedWorld': () => ({ executionContextId: 9 }),
+      'Accessibility.getPartialAXTree': ({ backendNodeId }) => ({
+        nodes: [
+          {
+            nodeId: '1',
+            backendDOMNodeId: backendNodeId,
+            ignored: false,
+            role: { value: backendNodeId === 41 ? 'StaticText' : 'button' },
+            name: { value: 'Sign in' },
+          },
+        ],
+      }),
+      'DOM.resolveNode': ({ backendNodeId }) => ({
+        object: { objectId: `node-${backendNodeId}` },
+      }),
+      'Runtime.callFunctionOn': ({ functionDeclaration }) => {
+        const fn = String(functionDeclaration)
+        if (fn.includes('getRootNode')) return { result: { objectId: 'chain' } }
+        if (fn.includes('getBoundingClientRect')) {
+          return {
+            result: {
+              value: {
+                tag: 'span',
+                text: 'Sign in',
+                x: 20,
+                y: 30,
+                width: 60,
+                height: 20,
+              },
+            },
+          }
+        }
+        return { result: { value: true } }
+      },
+      'Runtime.getProperties': () => ({
+        result: [
+          { name: '0', value: { objectId: 'a41' } },
+          { name: '1', value: { objectId: 'a40' } },
+          { name: 'length', value: { value: 2 } },
+        ],
+      }),
+      'DOM.describeNode': ({ objectId }) => ({
+        node: { backendNodeId: Number(String(objectId).slice(1)) },
+      }),
+      'Page.getLayoutMetrics': () => ({
+        cssLayoutViewport: {
+          pageX: 0,
+          pageY: 100,
+          clientWidth: 800,
+          clientHeight: 600,
+        },
+      }),
+      'Page.captureScreenshot': () => ({ data: 'UE5H' }),
+      'Runtime.evaluate': ({ expression }) =>
+        expression === 'location.href'
+          ? { result: { value: 'https://app.example/settings' } }
+          : { result: {} },
+    }
+  const protocol = new Proxy(
+    {},
+    {
+      get: (_target, domain: string) =>
+        new Proxy(
+          {},
+          {
+            get:
+              (_inner, name: string) =>
+              async (params: Record<string, unknown> = {}) => {
+                const method = `${domain}.${name}`
+                calls.push({ method, params })
+                return answers[method]?.(params) ?? {}
+              },
+          },
+        ),
+    },
+  )
+  // The span the user clicked (41) sits inside the button that has a ref (40).
+  const byRef = new Map([
+    [
+      'e7',
+      {
+        ref: 'e7',
+        backendNodeId: 40,
+        role: 'button',
+        name: 'Sign in',
+        nth: 0,
+        frameId: undefined,
+      },
+    ],
+  ])
+  const targetId = `T-${crypto.randomUUID()}`
+  const session = {
+    pages: {
+      getSession: async () => ({ session: protocol, sessionId: 'S1' }),
+      getInfo: () => ({ targetId }),
+    },
+    pageUi: {
+      onPageEvent: (
+        _pageId: number,
+        method: string,
+        handler: (params: unknown) => void,
+      ) => {
+        const set = handlers.get(method) ?? new Set()
+        set.add(handler)
+        handlers.set(method, set)
+        return () => set.delete(handler)
+      },
+    },
+    observe: () => ({
+      snapshot: async () => ({}),
+      lastRefs: { byRef },
+    }),
+  } as unknown as BrowserSession
+  const emit = (method: string, params: unknown) => {
+    for (const handler of handlers.get(method) ?? []) handler(params)
+  }
+  const listening = (method: string) => (handlers.get(method)?.size ?? 0) > 0
+  const bindingName = () =>
+    calls.find((call) => call.method === 'Runtime.addBinding')?.params
+      .name as string
+  const until = async (check: () => boolean) => {
+    for (let i = 0; i < 200 && !check(); i++) await Bun.sleep(1)
+  }
+  return { session, calls, emit, listening, bindingName, until }
+}
+
+const methods = (calls: Array<{ method: string }>) =>
+  calls.map((call) => call.method)
+
+describe('pickElement', () => {
+  it('returns the picked element with the nearest ref, role/name and a crop', async () => {
+    const tab = fakeTab()
+    const picking = pickElement(tab.session, 1, { prompt: 'the save button' })
+    await tab.until(() => methods(tab.calls).includes('Overlay.setInspectMode'))
+    expect(
+      tab.calls.find((call) => call.method === 'Overlay.setInspectMode')?.params
+        .mode,
+    ).toBe('searchForNode')
+    tab.emit('Overlay.inspectNodeRequested', { backendNodeId: 41 })
+
+    const picked = await picking
+    expect(picked).toMatchObject({
+      status: 'picked',
+      ref: 'e7',
+      role: 'button',
+      name: 'Sign in',
+      url: 'https://app.example/settings',
+      tag: 'span',
+      bbox: { x: 20, y: 30, width: 60, height: 20 },
+      crop: { data: 'UE5H', mimeType: 'image/png' },
+    })
+    // The crop is the element plus padding, in page coordinates.
+    const shot = tab.calls.find(
+      (call) => call.method === 'Page.captureScreenshot',
+    )
+    expect(shot?.params.clip).toEqual({
+      x: 8,
+      y: 118,
+      width: 84,
+      height: 44,
+      scale: 1,
+    })
+    // The picker is off and nothing is left listening.
+    const modes = tab.calls
+      .filter((call) => call.method === 'Overlay.setInspectMode')
+      .map((call) => call.params.mode)
+    expect(modes.at(-1)).toBe('none')
+    expect(tab.listening('Overlay.inspectNodeRequested')).toBe(false)
+  })
+
+  it('reports cancelled when the user presses Esc', async () => {
+    const tab = fakeTab()
+    const picking = pickElement(tab.session, 1)
+    await tab.until(() => Boolean(tab.bindingName()))
+    tab.emit('Runtime.bindingCalled', { name: 'someone-else', payload: '' })
+    tab.emit('Runtime.bindingCalled', { name: tab.bindingName() })
+    expect(await picking).toEqual({
+      status: 'cancelled',
+      reason: 'The user pressed Esc.',
+    })
+    expect(methods(tab.calls)).toContain('Runtime.removeBinding')
+  })
+
+  it('stops when the signal aborts', async () => {
+    const tab = fakeTab()
+    const abort = new AbortController()
+    const picking = pickElement(tab.session, 1, { signal: abort.signal })
+    abort.abort()
+    expect((await picking).status).toBe('cancelled')
+    expect(tab.listening('Overlay.inspectNodeRequested')).toBe(false)
+  })
+})
+
+describe('point tool', () => {
+  const text = (result: { content: Array<{ type: string; text?: string }> }) =>
+    result.content
+      .filter((item) => item.type === 'text')
+      .map((item) => item.text)
+      .join('\n')
+
+  it('returns "still waiting" within the call budget, then the pick on wait', async () => {
+    const tab = fakeTab()
+    const ctx = { session: tab.session, callBudgetMs: 1 }
+    const asked = await executeTool(
+      point,
+      { page: 3, action: 'ask', prompt: 'the chart' },
+      ctx,
+    )
+    expect(text(asked)).toContain('Still waiting')
+    expect(asked.structuredContent).toMatchObject({ status: 'waiting' })
+
+    const again = await executeTool(point, { page: 3, action: 'ask' }, ctx)
+    expect(again.isError).toBe(true)
+
+    tab.emit('Overlay.inspectNodeRequested', { backendNodeId: 41 })
+    const waited = await executeTool(point, { page: 3, action: 'wait' }, ctx)
+    expect(text(waited)).toContain(
+      'The user pointed at button "Sign in" [ref=e7]',
+    )
+    expect(waited.content.some((item) => item.type === 'image')).toBe(true)
+    expect(waited.structuredContent).toMatchObject({
+      status: 'picked',
+      ref: 'e7',
+    })
+
+    const nothing = await executeTool(point, { page: 3, action: 'wait' }, ctx)
+    expect(nothing.isError).toBe(true)
+  })
+
+  it('cancel switches the picker off', async () => {
+    const tab = fakeTab()
+    const ctx = { session: tab.session, callBudgetMs: 1 }
+    await executeTool(point, { page: 4, action: 'ask' }, ctx)
+    const cancelled = await executeTool(
+      point,
+      { page: 4, action: 'cancel' },
+      ctx,
+    )
+    expect(cancelled.structuredContent).toMatchObject({ status: 'cancelled' })
+    await tab.until(() => !tab.listening('Overlay.inspectNodeRequested'))
+    expect(tab.listening('Overlay.inspectNodeRequested')).toBe(false)
+  })
+})
