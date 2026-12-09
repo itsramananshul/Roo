@@ -7,6 +7,7 @@ import type {
 import type {
   ConversationSummary,
   MemoryNote,
+  SiteKnowledge,
 } from '../lib/memory/memory-store'
 
 /**
@@ -17,7 +18,16 @@ import type {
 export interface MemoryPromptContext {
   notes: Pick<MemoryNote, 'text' | 'kind'>[]
   summaries: Pick<ConversationSummary, 'summary' | 'topics'>[]
+  /** Site rules and site playbooks for the active tab's domain, if any. */
+  site?: {
+    domain: SiteKnowledge['domain']
+    rules: Pick<MemoryNote, 'text'>[]
+    playbooks: SiteKnowledge['playbooks']
+  }
 }
+
+/** Cap on the per-turn site block; the site_notes tool returns the rest. */
+const MAX_SITE_KNOWLEDGE_CHARS = 2000
 
 /** Matches the panel's own cap so a hostile client cannot grow the prompt. */
 const MAX_HEADINGS = 40
@@ -148,10 +158,45 @@ function formatMemory(memory?: MemoryPromptContext): string {
   return `${lines.join('\n')}\n\n`
 }
 
+/**
+ * Renders standing knowledge for the active tab's site: the user's site rules
+ * and any site playbooks. Like memory these are local rows, so they sit
+ * outside the untrusted fence but still pass the delimiter stripper. The block
+ * is char-bounded so a long playbook cannot crowd out the turn; the agent can
+ * fetch the full text with `site_notes`.
+ */
+function formatSiteKnowledge(site?: MemoryPromptContext['site']): string {
+  if (!site || (!site.rules.length && !site.playbooks.length)) return ''
+  const domain = sanitizeForPrompt(site.domain).replace(/["<>\s]/g, '')
+  const body: string[] = [
+    `Standing knowledge for ${domain}, the site of the active tab. Follow it unless the user asks otherwise.`,
+  ]
+  if (site.rules.length) {
+    body.push('Site rules:')
+    for (const rule of site.rules) {
+      body.push(`- ${sanitizeForPrompt(rule.text).replace(/\s+/g, ' ').trim()}`)
+    }
+  }
+  for (const playbook of site.playbooks) {
+    const description = playbook.description
+      ? ` — ${sanitizeForPrompt(playbook.description).replace(/\s+/g, ' ').trim()}`
+      : ''
+    body.push(
+      `Site playbook "${sanitizeForPrompt(playbook.name).replace(/"/g, "'")}"${description}:`,
+      sanitizeForPrompt(playbook.steps).trim(),
+    )
+  }
+  let text = body.join('\n')
+  if (text.length > MAX_SITE_KNOWLEDGE_CHARS) {
+    text = `${text.slice(0, MAX_SITE_KNOWLEDGE_CHARS).trimEnd()}\n… (truncated; call site_notes for the full text)`
+  }
+  return `<site_knowledge domain="${domain}">\n${text}\n</site_knowledge>\n\n`
+}
+
 /** Strip XML-like tags that match our prompt delimiters to prevent injection. */
 function sanitizeForPrompt(s: string): string {
   return s.replace(
-    /<\/?(?:selected_text|USER_QUERY|page_context|memory|AGENT_PROMPT|soul|security|workspace)[^>]*>/gi,
+    /<\/?(?:selected_text|USER_QUERY|page_context|memory|site_knowledge|AGENT_PROMPT|soul|security|workspace)[^>]*>/gi,
     '',
   )
 }
@@ -164,7 +209,9 @@ export function formatUserMessage(
   memory?: MemoryPromptContext,
 ): string {
   const contextPrefix =
-    formatMemory(memory) + formatBrowserContext(browserContext)
+    formatMemory(memory) +
+    formatSiteKnowledge(memory?.site) +
+    formatBrowserContext(browserContext)
 
   let selectedTextBlock = ''
   if (selectedText) {

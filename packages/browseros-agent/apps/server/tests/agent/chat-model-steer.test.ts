@@ -1,0 +1,429 @@
+/**
+ * @license
+ * Copyright 2025 BrowserOS
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ *
+ * The model path end to end: a real ChatService, ConversationRuns and AI SDK
+ * ToolLoopAgent driven by a scripted mock model. The agent's prepareStep is
+ * the production one (createAgentPrepareStep); only the MCP-backed session
+ * construction is replaced, because it needs a live browser.
+ *
+ * It lives in the agent group on purpose: api tests mock `ai` and the agent
+ * module process wide, which would bypass the scripted model.
+ */
+
+import { afterEach, describe, expect, it, mock } from 'bun:test'
+import type {
+  LanguageModelV3CallOptions,
+  LanguageModelV3StreamPart,
+} from '@ai-sdk/provider'
+import * as aiModule from 'ai'
+import { isLoopFinished, ToolLoopAgent, tool, type UIMessage } from 'ai'
+import { MockLanguageModelV3 } from 'ai/test'
+import { z } from 'zod'
+import * as aiSdkAgentModule from '../../src/agent/ai-sdk-agent'
+import { clearGoal, finishGoal, getGoal, setGoal } from '../../src/agent/goals'
+import { ChatService } from '../../src/api/services/chat-service'
+import { ConversationRuns } from '../../src/api/services/conversation-runs'
+
+type Prompt = LanguageModelV3CallOptions['prompt']
+
+/**
+ * Bun's mock.module is process wide. When a file that mocks `ai` or the agent
+ * module (chat-service.test.ts does both) ran earlier in this process, the
+ * scripted model is never reached, a goal can never finish, and a goal run
+ * would loop forever. Such a process cannot run this file; it is skipped.
+ */
+const isolated =
+  typeof aiSdkAgentModule.createAgentPrepareStep === 'function' &&
+  !('mock' in aiModule.createAgentUIStream)
+
+/** Hard stop for any run a test leaves going: no test may outlive itself. */
+const MAX_MODEL_CALLS = 20
+const RUN_GUARD_MS = 4_000
+const liveRuns = new Set<() => Promise<void>>()
+
+const usage = {
+  inputTokens: {
+    total: 10,
+    noCache: 10,
+    cacheRead: undefined,
+    cacheWrite: undefined,
+  },
+  outputTokens: { total: 5, reasoning: undefined },
+}
+
+function textParts(text: string): LanguageModelV3StreamPart[] {
+  return [
+    { type: 'text-start', id: 't' },
+    { type: 'text-delta', id: 't', delta: text },
+    { type: 'text-end', id: 't' },
+    { type: 'finish', finishReason: { unified: 'stop', raw: 'stop' }, usage },
+  ]
+}
+
+function toolParts(): LanguageModelV3StreamPart[] {
+  return [
+    {
+      type: 'tool-call',
+      toolCallId: `call_${crypto.randomUUID()}`,
+      toolName: 'wait_for_page',
+      input: '{}',
+    },
+    {
+      type: 'finish',
+      finishReason: { unified: 'tool-calls', raw: 'tool_calls' },
+      usage,
+    },
+  ]
+}
+
+function promptTexts(prompt: Prompt): string[] {
+  return prompt.map((message) =>
+    typeof message.content === 'string'
+      ? message.content
+      : message.content
+          .map((part) => ('text' in part ? part.text : `[${part.type}]`))
+          .join(''),
+  )
+}
+
+/**
+ * A conversation whose cached session holds a real ToolLoopAgent. `script`
+ * decides each model call's output; `onTool` runs inside the blocking tool.
+ */
+function fixture(options: {
+  script: (call: number, prompt: Prompt) => LanguageModelV3StreamPart[]
+  onTool?: (call: number) => Promise<void> | void
+  /** Holds a model call open after its first part (for a Stop mid-answer). */
+  hold?: (call: number) => Promise<void> | undefined
+  history?: UIMessage[]
+}) {
+  const conversationId = crypto.randomUUID()
+  const runs = new ConversationRuns()
+  const prompts: Prompt[] = []
+  const systems: string[] = []
+  let toolCalls = 0
+  let stopRun: () => Promise<void> = async () => {}
+  const model = new MockLanguageModelV3({
+    doStream: async (callOptions: LanguageModelV3CallOptions) => {
+      prompts.push(callOptions.prompt)
+      if (prompts.length > MAX_MODEL_CALLS) void stopRun()
+      const system = callOptions.prompt.find((m) => m.role === 'system')
+      systems.push(typeof system?.content === 'string' ? system.content : '')
+      const call = prompts.length - 1
+      const parts = options.script(call, callOptions.prompt)
+      const hold = options.hold?.(call)
+      return {
+        stream: new ReadableStream<LanguageModelV3StreamPart>({
+          async start(controller) {
+            const [head, ...rest] = parts
+            if (head) controller.enqueue(head)
+            if (hold) await hold
+            for (const part of rest) controller.enqueue(part)
+            controller.close()
+          },
+        }),
+      }
+    },
+  })
+  const session: Record<string, unknown> & { steered?: string[] } = {}
+  const agent = {
+    messages: [...(options.history ?? [])] as UIMessage[],
+    toolNames: new Set(['wait_for_page']),
+    appendUserMessage(text: string, files: UIMessage['parts'] = []) {
+      this.messages.push({
+        id: crypto.randomUUID(),
+        role: 'user',
+        parts: [{ type: 'text', text }, ...files],
+      })
+    },
+    dispose: async () => {},
+    toolLoopAgent: new ToolLoopAgent({
+      model,
+      instructions: 'BASE PROMPT',
+      tools: {
+        wait_for_page: tool({
+          description: 'Waits for the page.',
+          inputSchema: z.object({}),
+          execute: async (_input, { abortSignal }) => {
+            toolCalls += 1
+            await options.onTool?.(toolCalls)
+            abortSignal?.throwIfAborted()
+            return 'loaded'
+          },
+        }),
+      },
+      stopWhen: [isLoopFinished()],
+      prepareStep: aiSdkAgentModule.createAgentPrepareStep({
+        conversationId,
+        instructions: 'BASE PROMPT',
+        instructionsForGoal: (goal) => `BASE PROMPT\n<goal>${goal}</goal>`,
+        prepareMessages: (messages) => messages,
+        // Same contract as ChatService.createBrowserOsAgent's drain.
+        drainSteers: () => {
+          const texts = runs.takeSteers(conversationId)
+          if (texts.length > 0) {
+            session.steered ??= []
+            session.steered.push(...texts)
+          }
+          return texts
+        },
+        compact: (stepOptions) => ({ messages: stepOptions.messages }),
+      }),
+    }),
+  }
+  Object.assign(session, {
+    agent,
+    browserToolLease: { updateBrowserContext: () => {}, revoke: () => {} },
+    mcpServerKey: '',
+    workingDir: undefined,
+    accessMode: 'full',
+  })
+  const service = new ChatService({
+    sessionStore: {
+      get: () => session,
+      set: () => {},
+      remove: () => true,
+      delete: async () => true,
+      count: () => 1,
+    } as never,
+    browser: {
+      resolveTabIds: mock(async () => new Map<number, number>()),
+      listPages: mock(async () => []),
+    } as never,
+    browserMcp: { createLease: mock(() => ({})) } as never,
+    serverPort: 9100,
+    conversationRuns: runs,
+    memory: {
+      retrieve: mock(async () => undefined),
+      learn: mock(async () => {}),
+    } as never,
+  })
+  stopRun = async () => {
+    clearGoal(conversationId)
+    await service.stop(conversationId)
+  }
+  liveRuns.add(stopRun)
+  const send = async (message: string) => {
+    const guard = setTimeout(() => void stopRun(), RUN_GUARD_MS)
+    try {
+      return await sendOnce(message)
+    } finally {
+      clearTimeout(guard)
+    }
+  }
+  const sendOnce = async (message: string) => {
+    const response = await service.processMessage(
+      {
+        target: { type: 'browseros' },
+        conversationId,
+        message,
+        provider: 'openai',
+        model: 'gpt-5',
+        apiKey: 'test-key',
+        persist: false,
+        memoryEnabled: false,
+        mode: 'agent',
+        isScheduledTask: false,
+      } as never,
+      new AbortController().signal,
+    )
+    return response.text()
+  }
+  return { service, runs, agent, prompts, systems, conversationId, send }
+}
+
+function priorTurns(count: number): UIMessage[] {
+  return Array.from({ length: count }, (_, index) => [
+    {
+      id: `u${index + 1}`,
+      role: 'user' as const,
+      parts: [{ type: 'text' as const, text: `turn ${index + 1}` }],
+    },
+    {
+      id: `a${index + 1}`,
+      role: 'assistant' as const,
+      parts: [{ type: 'text' as const, text: `reply ${index + 1}` }],
+    },
+  ]).flat()
+}
+
+function textOf(message: UIMessage | undefined): string {
+  return (message?.parts ?? [])
+    .filter((part) => part.type === 'text')
+    .map((part) => (part as { text: string }).text)
+    .join('')
+}
+
+const goalConversations: string[] = []
+afterEach(async () => {
+  for (const id of goalConversations.splice(0)) clearGoal(id)
+  for (const stop of [...liveRuns]) await stop()
+  liveRuns.clear()
+})
+
+describe.skipIf(!isolated)('model-path steering', () => {
+  it('puts a steer after the latest message of the current turn, exactly once, in the prompt and in history', async () => {
+    let conversationId = ''
+    let runs!: ConversationRuns
+    const f = fixture({
+      history: priorTurns(4),
+      script: (call) => (call < 2 ? toolParts() : textParts('all done')),
+      onTool: (call) => {
+        if (call === 1) runs.enqueueSteer(conversationId, 'use the cheaper one')
+      },
+    })
+    conversationId = f.conversationId
+    runs = f.runs
+
+    await f.send('turn 5')
+
+    expect(f.prompts).toHaveLength(3)
+    for (const prompt of f.prompts.slice(1)) {
+      const texts = promptTexts(prompt)
+      // Once per step: the SDK carries the previous step's prompt forward.
+      expect(
+        texts.filter((text) => text === 'use the cheaper one'),
+      ).toHaveLength(1)
+      // After this turn's own message, not after turn 1.
+      const steerAt = texts.indexOf('use the cheaper one')
+      const turnAt = texts.findIndex((text) => text.includes('turn 5'))
+      expect(turnAt).toBeGreaterThan(0)
+      expect(steerAt).toBeGreaterThan(turnAt)
+    }
+    // Delivered when it arrived: after the first tool result.
+    const second = f.prompts[1] ?? []
+    expect(second.at(-1)?.role).toBe('user')
+    expect(second.at(-2)?.role).toBe('tool')
+
+    const history = f.agent.messages
+    const turnIndex = history.findIndex((m) => textOf(m) === 'turn 5')
+    expect(turnIndex).toBe(8)
+    expect(textOf(history[turnIndex + 1])).toBe('use the cheaper one')
+    expect(history[turnIndex + 2]?.role).toBe('assistant')
+    expect(history.at(-1)?.role).toBe('assistant')
+  })
+
+  it('keeps a message queued at Stop as an undelivered note and tells the next turn', async () => {
+    let streaming!: () => void
+    const started = new Promise<void>((resolve) => {
+      streaming = resolve
+    })
+    let release!: () => void
+    const held = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const f = fixture({
+      script: () => textParts('working on it'),
+      hold: (call) => {
+        if (call !== 0) return undefined
+        streaming()
+        return held
+      },
+    })
+    const conversationId = f.conversationId
+
+    const first = f.send('open the dashboard')
+    await started
+    const queued = f.runs.enqueueSteer(conversationId, 'and export it')
+    if (!queued) throw new Error('steer was not accepted')
+    await f.service.stop(conversationId)
+    release()
+    await first
+    await new Promise((resolve) => setTimeout(resolve, 5))
+
+    const note = f.agent.messages.find((m) => m.id === queued.id)
+    expect(note?.metadata).toEqual({ undeliveredSteer: true })
+    expect(textOf(note)).toBe('and export it')
+    expect(
+      f.runs
+        .getSnapshot(conversationId)
+        ?.messages.some((m) => m.id === queued.id),
+    ).toBe(true)
+
+    await f.send('try again')
+    const last = promptTexts(f.prompts.at(-1) ?? [])
+    expect(last.some((text) => text.includes('Not delivered'))).toBe(true)
+    // History keeps the user's own words, still marked.
+    const kept = f.agent.messages.find((m) => m.id === queued.id)
+    expect(textOf(kept)).toBe('and export it')
+    expect(kept?.metadata).toEqual({ undeliveredSteer: true })
+  })
+})
+
+describe.skipIf(!isolated)('model-path goal', () => {
+  it('reads the current goal at every step instead of freezing it into the session', async () => {
+    let conversationId = ''
+    const f = fixture({
+      script: (call) => {
+        if (call === 0) return toolParts()
+        if (call === 1) {
+          // The goal was cleared mid-turn: the next step must not see it.
+          return textParts('progress')
+        }
+        return textParts('unused')
+      },
+      onTool: () => {
+        clearGoal(conversationId)
+      },
+    })
+    conversationId = f.conversationId
+    goalConversations.push(conversationId)
+    setGoal(conversationId, 'export invoices')
+
+    await f.send('start')
+
+    expect(f.systems[0]).toContain('<goal>export invoices</goal>')
+    expect(f.systems[1]).not.toContain('<goal>')
+    expect(f.prompts).toHaveLength(2)
+  })
+
+  it('picks up a goal set while the turn runs and keeps going until it ends', async () => {
+    let conversationId = ''
+    const f = fixture({
+      script: (call) => {
+        if (call === 0) return toolParts()
+        if (call === 1) return textParts('first pass')
+        finishGoal(conversationId, 'complete', 'done')
+        return textParts('finished')
+      },
+      onTool: () => {
+        setGoal(conversationId, 'collect every listing')
+      },
+    })
+    conversationId = f.conversationId
+    goalConversations.push(conversationId)
+
+    await f.send('look at the listings')
+
+    expect(f.systems[0]).not.toContain('<goal>')
+    expect(f.systems[1]).toContain('<goal>collect every listing</goal>')
+    // The run did not stop at the end of the user's turn: it continued.
+    expect(f.prompts).toHaveLength(3)
+    expect(getGoal(conversationId)?.status).toBe('complete')
+  })
+
+  it('uses the replaced goal text, not the one the session was built with', async () => {
+    let conversationId = ''
+    const f = fixture({
+      script: (call) => {
+        if (call === 0) return toolParts()
+        finishGoal(conversationId, 'complete')
+        return textParts('ok')
+      },
+      onTool: () => {
+        setGoal(conversationId, 'new objective')
+      },
+    })
+    conversationId = f.conversationId
+    goalConversations.push(conversationId)
+    setGoal(conversationId, 'old objective')
+
+    await f.send('go')
+
+    expect(f.systems[0]).toContain('old objective')
+    expect(f.systems[1]).toContain('new objective')
+    expect(f.systems[1]).not.toContain('old objective')
+  })
+})

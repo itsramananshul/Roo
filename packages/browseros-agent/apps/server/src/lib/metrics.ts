@@ -144,6 +144,10 @@ function normalizeSampling(sampling: number): number {
   return Math.min(Math.max(sampling, 0), 1)
 }
 
+function telemetryOptedIn(): boolean {
+  return process.env.ROO_TELEMETRY === '1'
+}
+
 class MetricsService {
   private client: PostHog | null = null
   private config: MetricsConfig | null = null
@@ -153,7 +157,10 @@ class MetricsService {
   initialize(config: MetricsConfig): void {
     this.config = { ...this.config, ...config }
 
-    if (!this.client && POSTHOG_API_KEY) {
+    // Roo ships with usage telemetry switched off. It only starts when the
+    // person running the server opts in explicitly with ROO_TELEMETRY=1 and
+    // a build carries their own PostHog key.
+    if (!this.client && POSTHOG_API_KEY && telemetryOptedIn()) {
       this.client = new PostHog(POSTHOG_API_KEY, {
         host: EXTERNAL_URLS.POSTHOG_DEFAULT,
       })

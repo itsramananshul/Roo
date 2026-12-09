@@ -28,6 +28,9 @@ export const conversations = sqliteTable(
     providerId: text('provider_id'),
     modelId: text('model_id'),
     pinnedAt: integer('pinned_at'),
+    /** Set when this conversation was branched from another one. */
+    forkedFromConversationId: text('forked_from_conversation_id'),
+    forkedFromMessageId: text('forked_from_message_id'),
     lastMessagedAt: integer('last_messaged_at').notNull(),
     createdAt: integer('created_at').notNull(),
     updatedAt: integer('updated_at').notNull(),

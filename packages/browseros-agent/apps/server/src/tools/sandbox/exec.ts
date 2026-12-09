@@ -1,0 +1,264 @@
+/**
+ * Runs sandbox_exec commands.
+ *
+ * On macOS the shell runs under /usr/bin/sandbox-exec with a Seatbelt profile
+ * that allows everything except file writes outside the sandbox workspace and
+ * the temp dirs: the agent can read, compute and use the network, but cannot
+ * modify the user's files. Other platforms have no equivalent here, so the
+ * command runs unconfined and every result says so.
+ *
+ * There is deliberately no timeout (owner policy): a command runs until it
+ * exits or the caller's AbortSignal fires (the user pressing Stop), which
+ * kills the whole process group, not just the shell.
+ */
+
+import { type ChildProcess, spawn } from 'node:child_process'
+import { existsSync } from 'node:fs'
+
+export const SANDBOX_EXEC_PATH = '/usr/bin/sandbox-exec'
+/** Writable on macOS besides the workspace: system temp locations. */
+export const MACOS_TEMP_WRITE_DIRS = ['/private/tmp', '/private/var/folders']
+/** Per-stream capture cap; older output is dropped and counted. */
+export const MAX_CAPTURED_BYTES = 1024 * 1024
+const KILL_GRACE_MS = 2000
+
+/** Kernel write confinement is only implemented with macOS Seatbelt. */
+export function sandboxConfinementSupported(
+  platform: NodeJS.Platform = process.platform,
+): boolean {
+  return platform === 'darwin' && existsSync(SANDBOX_EXEC_PATH)
+}
+
+/**
+ * A minimal environment for sandboxed commands: enough to find tools and a
+ * home, but none of the server's own variables (provider keys, tokens, config
+ * paths), which a command could otherwise read and print.
+ */
+export function sandboxEnv(
+  source: NodeJS.ProcessEnv = process.env,
+): NodeJS.ProcessEnv {
+  const keep = [
+    'PATH',
+    'HOME',
+    'USER',
+    'LOGNAME',
+    'SHELL',
+    'LANG',
+    'LC_ALL',
+    'LC_CTYPE',
+    'TMPDIR',
+    'TERM',
+    'SystemRoot',
+    'ComSpec',
+    'PATHEXT',
+    'TEMP',
+    'TMP',
+    'USERPROFILE',
+  ]
+  const env: NodeJS.ProcessEnv = {}
+  for (const key of keep) {
+    if (source[key] !== undefined) env[key] = source[key]
+  }
+  return env
+}
+
+/**
+ * Environment for full-access commands: the same minimal set (the server's own
+ * secrets still stay out), with PATH extended by the usual user tool dirs,
+ * since an app launched from Finder gets only /usr/bin:/bin.
+ */
+export function fullAccessEnv(
+  source: NodeJS.ProcessEnv = process.env,
+): NodeJS.ProcessEnv {
+  const env = sandboxEnv(source)
+  if (process.platform === 'win32') return env
+  const home = source.HOME ?? ''
+  const extra = [
+    '/opt/homebrew/bin',
+    '/opt/homebrew/sbin',
+    '/usr/local/bin',
+    '/usr/local/sbin',
+    ...(home
+      ? [`${home}/.local/bin`, `${home}/.bun/bin`, `${home}/.cargo/bin`]
+      : []),
+    '/usr/bin',
+    '/bin',
+    '/usr/sbin',
+    '/sbin',
+  ]
+  const current = (env.PATH ?? '').split(':').filter(Boolean)
+  env.PATH = [
+    ...current,
+    ...extra.filter((dir) => !current.includes(dir)),
+  ].join(':')
+  return env
+}
+
+function sbplString(value: string): string {
+  return `"${value.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`
+}
+
+/**
+ * Seatbelt profile: allow by default, deny every file write, then re-allow
+ * writes below the given directories and /dev (stdout to a tty, /dev/null).
+ * Later rules win in SBPL, so the allow list carves exceptions out of the deny.
+ */
+export function buildMacosSandboxProfile(writableDirs: string[]): string {
+  const allowed = [...writableDirs, '/dev']
+    .map((dir) => `  (subpath ${sbplString(dir)})`)
+    .join('\n')
+  return `(version 1)
+(allow default)
+(deny file-write*)
+(allow file-write*
+${allowed})
+`
+}
+
+/** Keeps the last `limit` bytes of a stream while counting everything. */
+class TailBuffer {
+  private chunks: Buffer[] = []
+  private size = 0
+  total = 0
+
+  constructor(private readonly limit: number) {}
+
+  push(chunk: Buffer): void {
+    this.total += chunk.length
+    this.chunks.push(chunk)
+    this.size += chunk.length
+    while (this.size > this.limit && this.chunks.length > 1) {
+      const dropped = this.chunks.shift() as Buffer
+      this.size -= dropped.length
+    }
+    if (this.size > this.limit) {
+      const only = this.chunks[0]
+      this.chunks[0] = only.subarray(only.length - this.limit)
+      this.size = this.limit
+    }
+  }
+
+  text(): string {
+    return Buffer.concat(this.chunks).toString('utf-8')
+  }
+
+  get dropped(): number {
+    return this.total - this.size
+  }
+}
+
+export interface SandboxExecOptions {
+  command: string
+  cwd: string
+  /** Directories writable under confinement; the workspace plus temp dirs by default. */
+  writableDirs?: string[]
+  /** Run under sandbox-exec. Defaults to whether confinement is supported. */
+  confine?: boolean
+  signal?: AbortSignal
+  maxCapturedBytes?: number
+  env?: NodeJS.ProcessEnv
+}
+
+export interface SandboxExecResult {
+  exitCode: number | null
+  signal: NodeJS.Signals | null
+  stdout: string
+  stderr: string
+  /** Bytes dropped from the start of stdout/stderr by the capture cap. */
+  droppedBytes: number
+  confined: boolean
+  aborted: boolean
+}
+
+function shellArgv(command: string): string[] {
+  if (process.platform === 'win32')
+    return ['cmd.exe', '/d', '/s', '/c', command]
+  return ['/bin/sh', '-c', command]
+}
+
+/** Kills the command's whole process tree. */
+function killTree(child: ChildProcess, signal: NodeJS.Signals): void {
+  if (child.pid === undefined || child.exitCode !== null) return
+  if (process.platform === 'win32') {
+    spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], {
+      stdio: 'ignore',
+    })
+    return
+  }
+  try {
+    // detached: true made the shell a process-group leader, so the negative
+    // pid reaches every descendant that did not start its own session.
+    process.kill(-child.pid, signal)
+  } catch {
+    try {
+      child.kill(signal)
+    } catch {
+      // Already gone.
+    }
+  }
+}
+
+export function runSandboxCommand(
+  options: SandboxExecOptions,
+): Promise<SandboxExecResult> {
+  const confine = options.confine ?? sandboxConfinementSupported()
+  const shell = shellArgv(options.command)
+  const argv = confine
+    ? [
+        SANDBOX_EXEC_PATH,
+        '-p',
+        buildMacosSandboxProfile(
+          options.writableDirs ?? [options.cwd, ...MACOS_TEMP_WRITE_DIRS],
+        ),
+        ...shell,
+      ]
+    : shell
+  const limit = options.maxCapturedBytes ?? MAX_CAPTURED_BYTES
+
+  return new Promise((resolve, reject) => {
+    if (options.signal?.aborted) {
+      reject(options.signal.reason ?? new Error('Aborted'))
+      return
+    }
+    const child = spawn(argv[0], argv.slice(1), {
+      cwd: options.cwd,
+      env: options.env ?? sandboxEnv(),
+      stdio: ['ignore', 'pipe', 'pipe'],
+      detached: process.platform !== 'win32',
+      windowsHide: true,
+    })
+    const stdout = new TailBuffer(limit)
+    const stderr = new TailBuffer(limit)
+    child.stdout?.on('data', (chunk: Buffer) => stdout.push(chunk))
+    child.stderr?.on('data', (chunk: Buffer) => stderr.push(chunk))
+
+    let aborted = false
+    let forceKill: ReturnType<typeof setTimeout> | undefined
+    const onAbort = () => {
+      aborted = true
+      killTree(child, 'SIGTERM')
+      // A process that ignores SIGTERM still has to stop when the user asks.
+      forceKill = setTimeout(() => killTree(child, 'SIGKILL'), KILL_GRACE_MS)
+    }
+    options.signal?.addEventListener('abort', onAbort, { once: true })
+
+    child.once('error', (error) => {
+      options.signal?.removeEventListener('abort', onAbort)
+      if (forceKill) clearTimeout(forceKill)
+      reject(error)
+    })
+    child.once('close', (exitCode, signal) => {
+      options.signal?.removeEventListener('abort', onAbort)
+      if (forceKill) clearTimeout(forceKill)
+      resolve({
+        exitCode,
+        signal,
+        stdout: stdout.text(),
+        stderr: stderr.text(),
+        droppedBytes: stdout.dropped + stderr.dropped,
+        confined: confine,
+        aborted,
+      })
+    })
+  })
+}

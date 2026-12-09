@@ -1,0 +1,262 @@
+/**
+ * @license
+ * Copyright 2025 BrowserOS
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ *
+ * The Files shelf: what the agent produced, served back to the extension.
+ *
+ *   GET  /files                  list the tool output dir, newest first
+ *   GET  /files/raw?path=<abs>   stream one file (&download=1 to save it)
+ *   POST /files/reveal {path}    show it in Finder / Explorer
+ *
+ * Everything the agent writes (document_pdf, pdf, screenshots, dumps) and
+ * every `download` tool capture (in `download-*` subfolders) lives in the
+ * tool output dir, so that directory is the only one these routes serve.
+ * Paths are canonicalized with realpath before the containment check, so a
+ * symlink planted in the folder cannot point the routes elsewhere.
+ *
+ * `GET /files/raw?path=<abs>` is a contract: inline previews in chat render
+ * it directly as an <img>/<iframe> source. Mounted behind
+ * requireTrustedAppOrigin like the other extension-only routes.
+ */
+
+import { spawn } from 'node:child_process'
+import type { Dirent } from 'node:fs'
+import { readdir, realpath, stat } from 'node:fs/promises'
+import { basename, dirname, isAbsolute, join, relative } from 'node:path'
+import { mediaTypeForName } from '@browseros/browser-mcp/documents/formats'
+import { zValidator } from '@hono/zod-validator'
+import { Hono } from 'hono'
+import { z } from 'zod'
+import { getToolOutputDir } from '../../lib/browseros-dir'
+import { logger } from '../../lib/logger'
+import type { Env } from '../types'
+
+interface ShelfFile {
+  name: string
+  path: string
+  size: number
+  /** Last modification, ISO 8601. */
+  mtime: string
+  mediaType: string
+  /**
+   * download  saved by the `download` tool
+   * document  a named deliverable (document_pdf, document_pptx, ...)
+   * capture   a tool's scratch output (snapshot dumps, screenshots, ...)
+   */
+  kind: 'download' | 'document' | 'capture'
+}
+
+const MAX_LISTED_FILES = 500
+/** Folder depth walked below the output dir; `download-*` folders sit at depth 1. */
+const MAX_DEPTH = 2
+/** Names from writeTempToolOutputFile: `<tool>-<epoch ms>-<uuid>.<ext>`. */
+const CAPTURE_NAME =
+  /-\d{13}-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.[a-z0-9]+$/i
+
+/** Types a browser could execute as a document on this server's origin. */
+const ACTIVE_CONTENT_TYPES = new Set([
+  'text/html',
+  'application/xhtml+xml',
+  'image/svg+xml',
+  'application/xml',
+  'text/xml',
+])
+
+const RawQuerySchema = z.object({
+  path: z.string().min(1).max(4096),
+  download: z.enum(['0', '1', 'true', 'false']).optional(),
+})
+
+const RevealSchema = z.object({ path: z.string().min(1).max(4096) })
+
+class FileAccessError extends Error {
+  constructor(
+    message: string,
+    readonly status: 400 | 403 | 404,
+  ) {
+    super(message)
+  }
+}
+
+function isInside(root: string, candidate: string): boolean {
+  const rel = relative(root, candidate)
+  return (
+    rel !== '' &&
+    rel !== '..' &&
+    !rel.startsWith('../') &&
+    !rel.startsWith('..\\') &&
+    !isAbsolute(rel)
+  )
+}
+
+/** Canonical path of a regular file inside the tool output dir, or a FileAccessError. */
+async function resolveShelfFile(
+  inputPath: string,
+  outputRoot: string,
+): Promise<{ path: string; size: number; mtimeMs: number }> {
+  if (!isAbsolute(inputPath)) {
+    throw new FileAccessError('Path must be absolute', 400)
+  }
+  let path: string
+  try {
+    path = await realpath(inputPath)
+  } catch {
+    throw new FileAccessError('File not found', 404)
+  }
+  if (!isInside(outputRoot, path)) {
+    throw new FileAccessError(
+      'Only files in the agent output folder can be opened',
+      403,
+    )
+  }
+  const info = await stat(path)
+  if (!info.isFile()) throw new FileAccessError('Not a file', 404)
+  return { path, size: info.size, mtimeMs: info.mtimeMs }
+}
+
+async function listShelfFiles(outputRoot: string): Promise<ShelfFile[]> {
+  const files: ShelfFile[] = []
+  const walk = async (dir: string, depth: number): Promise<void> => {
+    let entries: Dirent[]
+    try {
+      entries = (await readdir(dir, { withFileTypes: true })) as Dirent[]
+    } catch {
+      return
+    }
+    for (const entry of entries) {
+      const name = String(entry.name)
+      if (name.startsWith('.')) continue
+      const full = join(dir, name)
+      // Symlinks are skipped outright: the shelf lists what tools wrote.
+      if (entry.isDirectory() && depth < MAX_DEPTH) {
+        await walk(full, depth + 1)
+      } else if (entry.isFile()) {
+        const info = await stat(full).catch(() => null)
+        if (!info) continue
+        files.push({
+          name,
+          path: full,
+          size: info.size,
+          mtime: new Date(info.mtimeMs).toISOString(),
+          mediaType: mediaTypeForName(name),
+          kind: basename(dirname(full)).startsWith('download-')
+            ? 'download'
+            : CAPTURE_NAME.test(name)
+              ? 'capture'
+              : 'document',
+        })
+      }
+    }
+  }
+  await walk(outputRoot, 0)
+  return files
+    .sort((a, b) => b.mtime.localeCompare(a.mtime))
+    .slice(0, MAX_LISTED_FILES)
+}
+
+/** RFC 6266 Content-Disposition with an ASCII fallback and a UTF-8 name. */
+function contentDisposition(type: 'inline' | 'attachment', name: string) {
+  const ascii = name.replace(/[^\x20-\x7e]|["\\]/g, '_')
+  return `${type}; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(name)}`
+}
+
+function revealCommand(
+  path: string,
+): { command: string; args: string[] } | undefined {
+  if (process.platform === 'darwin')
+    return { command: 'open', args: ['-R', path] }
+  if (process.platform === 'win32') {
+    // "/select," and the path as separate argv entries survive Node's
+    // Windows quoting of paths with spaces.
+    return { command: 'explorer.exe', args: ['/select,', path] }
+  }
+  if (process.platform === 'linux') {
+    // No standard "select this file"; open the folder that holds it.
+    return { command: 'xdg-open', args: [dirname(path)] }
+  }
+  return undefined
+}
+
+export function createFilesRoutes(
+  options: { getOutputDir?: () => Promise<string> } = {},
+) {
+  const getOutputDir = options.getOutputDir ?? getToolOutputDir
+
+  return new Hono<Env>()
+    .get('/', async (c) => {
+      const outputRoot = await getOutputDir()
+      return c.json({ files: await listShelfFiles(outputRoot) })
+    })
+    .get('/raw', zValidator('query', RawQuerySchema), async (c) => {
+      const query = c.req.valid('query')
+      let file: Awaited<ReturnType<typeof resolveShelfFile>>
+      try {
+        file = await resolveShelfFile(query.path, await getOutputDir())
+      } catch (error) {
+        if (error instanceof FileAccessError) {
+          return c.json({ error: error.message }, error.status)
+        }
+        throw error
+      }
+      const name = basename(file.path)
+      const mediaType = mediaTypeForName(name)
+      const download = query.download === '1' || query.download === 'true'
+      const headers = new Headers({
+        'Content-Type': mediaType.startsWith('text/')
+          ? `${mediaType}; charset=utf-8`
+          : mediaType,
+        'Content-Length': String(file.size),
+        'Content-Disposition': contentDisposition(
+          download ? 'attachment' : 'inline',
+          name,
+        ),
+        'X-Content-Type-Options': 'nosniff',
+        'Cache-Control': 'no-store',
+        'Last-Modified': new Date(file.mtimeMs).toUTCString(),
+      })
+      // Downloaded pages are untrusted. Served from this loopback origin,
+      // which the API trusts, a script in one could call the API. The CSP
+      // sandbox gives the document an opaque origin and no scripts.
+      if (ACTIVE_CONTENT_TYPES.has(mediaType)) {
+        headers.set(
+          'Content-Security-Policy',
+          "sandbox; default-src 'none'; img-src data: blob:; style-src 'unsafe-inline'; font-src data:",
+        )
+      }
+      return new Response(Bun.file(file.path).stream(), { headers })
+    })
+    .post('/reveal', zValidator('json', RevealSchema), async (c) => {
+      let file: Awaited<ReturnType<typeof resolveShelfFile>>
+      try {
+        file = await resolveShelfFile(
+          c.req.valid('json').path,
+          await getOutputDir(),
+        )
+      } catch (error) {
+        if (error instanceof FileAccessError) {
+          return c.json({ error: error.message }, error.status)
+        }
+        throw error
+      }
+      const reveal = revealCommand(file.path)
+      if (!reveal) {
+        return c.json(
+          { error: 'Reveal is not supported on this platform' },
+          501,
+        )
+      }
+      // Arguments are passed as argv, never through a shell. The child is
+      // detached: Finder/Explorer outlive the request.
+      const child = spawn(reveal.command, reveal.args, {
+        detached: true,
+        stdio: 'ignore',
+        windowsHide: false,
+      })
+      child.on('error', (error) =>
+        logger.warn('Reveal in file manager failed', { error: error.message }),
+      )
+      child.unref()
+      return c.json({ revealed: true })
+    })
+}

@@ -36,6 +36,8 @@ export interface AcpAgentRuntimeOptions {
   browserosDir?: string
   stateDir?: string
   idleTimeoutMs?: number
+  /** Most idle agent processes kept alive; see MAX_IDLE_ACP_SESSIONS. */
+  maxIdleSessions?: number
   createProvider?: (settings: AcpxProviderSettings) => AcpxProvider
 }
 
@@ -77,6 +79,19 @@ interface ActiveAcpSession {
 // tests that need deterministic teardown.
 const DEFAULT_IDLE_TIMEOUT_MS = 0
 
+/**
+ * Resource bound on warm agent processes that are not running a turn.
+ *
+ * With no idle deadline, every conversation that ever ran an ACP agent would
+ * otherwise keep its CLI process (and its memory) until the conversation is
+ * deleted. Past this count the least recently used idle session is closed.
+ * Closing keeps acpx's persistent record, so the next message to that
+ * conversation resumes the CLI session (or, if the CLI cannot resume, reseeds
+ * it from the saved history) instead of losing context. A session with a turn
+ * in flight, or one being warmed, is never evicted.
+ */
+const MAX_IDLE_ACP_SESSIONS = 6
+
 export class AcpAgentSessionBusyError extends Error {
   constructor() {
     super('An ACP turn is already running for this conversation')
@@ -85,9 +100,24 @@ export class AcpAgentSessionBusyError extends Error {
 }
 
 export class AcpAgentPreparationError extends Error {
-  constructor() {
-    super('Unable to start the ACP agent.')
+  constructor(message = 'Unable to start the ACP agent.') {
+    super(message)
     this.name = 'AcpAgentPreparationError'
+  }
+}
+
+/**
+ * The conversation asked for a model the agent would not switch to. The turn
+ * fails with this message rather than running on the CLI's default model,
+ * which the user did not choose and may not be able to pay for.
+ */
+export class AcpAgentModelError extends Error {
+  constructor(modelId: string, options?: { cause?: unknown }) {
+    super(
+      `The agent could not switch to the model "${modelId}". Pick another model, or choose Agent default.`,
+      options,
+    )
+    this.name = 'AcpAgentModelError'
   }
 }
 
@@ -102,6 +132,7 @@ export class AcpAgentRuntime {
   private readonly browserosDir: string
   private readonly stateDir: string
   private readonly idleTimeoutMs: number
+  private readonly maxIdleSessions: number
   private readonly createProvider: (
     settings: AcpxProviderSettings,
   ) => AcpxProvider
@@ -109,6 +140,12 @@ export class AcpAgentRuntime {
   private readonly activeTurns = new Set<string>()
   /** Session keys currently being prepared by `warm`, so a turn can await them. */
   private readonly warming = new Map<string, Promise<void>>()
+  /**
+   * Evicted sessions whose process is still shutting down. A new message to
+   * the same conversation waits for the close before resuming the session, so
+   * two runtimes never hold the same acpx record at once.
+   */
+  private readonly evicting = new Map<string, Promise<void>>()
   private workspaceReady?: Promise<string>
 
   // Materialize the single shared ACP workspace (CLAUDE.md / AGENTS.md) once and
@@ -125,6 +162,7 @@ export class AcpAgentRuntime {
     this.stateDir =
       options.stateDir ?? join(this.browserosDir, 'agents', 'acp-sessions')
     this.idleTimeoutMs = options.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS
+    this.maxIdleSessions = options.maxIdleSessions ?? MAX_IDLE_ACP_SESSIONS
     this.createProvider = options.createProvider ?? createAcpxProvider
   }
 
@@ -237,6 +275,7 @@ export class AcpAgentRuntime {
         this.activeTurns.delete(sessionKey)
         const active = this.sessions.get(sessionKey)
         if (active) this.scheduleIdleClose(sessionKey, active)
+        this.evictIdleSessions()
       })
     } catch (error) {
       if (createdSession) {
@@ -247,53 +286,19 @@ export class AcpAgentRuntime {
         conversationId: input.conversationId,
         error: error instanceof Error ? error.message : String(error),
       })
-      throw new AcpAgentPreparationError()
+      throw new AcpAgentPreparationError(
+        error instanceof AcpAgentModelError ? error.message : undefined,
+      )
     } finally {
       if (!streamStarted) this.activeTurns.delete(sessionKey)
     }
   }
 
-  /**
-   * Injects a user message into a live CLI turn instead of waiting for it to
-   * end. The CLI receives it as a steering prompt, so the agent folds the new
-   * instruction into the work it is already doing and the run keeps going.
-   *
-   * Returns false when the session is not prepared or the CLI refuses; the
-   * caller then delivers the message as the next turn, so it is never lost.
-   */
-  async steer(input: {
-    agentId: string
-    conversationId: string
-    text: string
-  }): Promise<boolean> {
-    const sessionKey = deriveAcpSessionKey(input.agentId, input.conversationId)
-    const session = this.sessions.get(sessionKey)
-    if (!session) return false
-    try {
-      const result = streamText({
-        model: session.provider.languageModel(undefined, { mode: 'steer' }),
-        messages: [
-          {
-            role: 'user',
-            content: [{ type: 'text', text: input.text }],
-          },
-        ],
-      })
-      // Drain the turn so it fully dispatches; its output belongs to the CLI's
-      // own transcript, not to this panel.
-      for await (const _chunk of result.textStream) {
-        // no display
-      }
-      return true
-    } catch (error) {
-      logger.warn('ACP steer was refused', {
-        agentId: input.agentId,
-        conversationId: input.conversationId,
-        error: error instanceof Error ? error.message : String(error),
-      })
-      return false
-    }
-  }
+  // There is deliberately no `steer()`. acpx's "steer" prompt mode does not
+  // inject into the running turn: it queues a full extra turn behind it, with
+  // no abort signal and outside `activeTurns`, so it would run twice (once
+  // hidden, still running after Stop). A message typed mid-turn stays queued
+  // on the conversation run and is sent as the run's next turn instead.
 
   /**
    * Starts the agent process for a conversation before its first turn.
@@ -326,6 +331,7 @@ export class AcpAgentRuntime {
       await pending
     } finally {
       this.warming.delete(sessionKey)
+      this.evictIdleSessions()
     }
   }
 
@@ -402,6 +408,10 @@ export class AcpAgentRuntime {
     const existing = this.sessions.get(policy.sessionKey)
     if (existing?.policyFingerprint === fingerprint) {
       clearIdleTimer(existing)
+      // Map order is the LRU order for eviction: re-inserting marks this
+      // session as the most recently used.
+      this.sessions.delete(policy.sessionKey)
+      this.sessions.set(policy.sessionKey, existing)
       return { session: existing, created: false }
     }
 
@@ -411,6 +421,7 @@ export class AcpAgentRuntime {
       await existing.provider.close('policy-change')
     }
 
+    await this.evicting.get(policy.sessionKey)
     const provider = this.createProvider({
       agent: policy.adapter,
       cwd: policy.cwd,
@@ -445,7 +456,44 @@ export class AcpAgentRuntime {
       idleTimer: null,
     }
     this.sessions.set(policy.sessionKey, session)
+    this.evictIdleSessions()
     return { session, created: true }
+  }
+
+  /**
+   * Closes the least recently used idle sessions beyond `maxIdleSessions`.
+   *
+   * Only sessions with no turn in flight and no warm-up in progress count as
+   * idle; a busy session is skipped, never closed, so eviction cannot cut off
+   * a running turn or a process a turn is about to use. Closing releases the
+   * process but keeps acpx's persistent record, so `acquireSession` resumes it
+   * on the conversation's next message.
+   */
+  private evictIdleSessions(): void {
+    const idle = [...this.sessions.keys()].filter(
+      (key) => !this.activeTurns.has(key) && !this.warming.has(key),
+    )
+    const excess = idle.length - this.maxIdleSessions
+    for (const sessionKey of idle.slice(0, Math.max(0, excess))) {
+      const session = this.sessions.get(sessionKey)
+      if (!session) continue
+      this.sessions.delete(sessionKey)
+      clearIdleTimer(session)
+      const closing = session.provider
+        .close('evicted')
+        .catch((error) => {
+          logger.warn('Failed to close evicted ACP session', {
+            sessionKey,
+            error: error instanceof Error ? error.message : String(error),
+          })
+        })
+        .finally(() => {
+          if (this.evicting.get(sessionKey) === closing) {
+            this.evicting.delete(sessionKey)
+          }
+        })
+      this.evicting.set(sessionKey, closing)
+    }
   }
 
   private async resetSession(sessionKey: string): Promise<void> {
@@ -655,8 +703,11 @@ async function applyReasoningEffort(
  * `sessionOptions.model` when it creates the session. A model chosen after the
  * session was warmed therefore never reached the CLI, which quietly stayed on
  * its own default (for OpenCode, a free model whose quota runs out). This
- * switches the live session explicitly, and does nothing when the agent has no
- * model control or already runs the requested model.
+ * switches the live session explicitly, and does nothing when the agent
+ * advertises no models (there is nothing to switch) or already runs the
+ * requested one. When the switch is refused it throws AcpAgentModelError, so
+ * the turn fails with a clear message instead of running on a model the user
+ * did not pick.
  */
 async function applyRequestedModel(
   provider: AcpxProvider,
@@ -664,20 +715,31 @@ async function applyRequestedModel(
 ): Promise<void> {
   const modelId = requestedModelId?.trim()
   if (!modelId) return
+  let models: Awaited<ReturnType<AcpxProvider['getModels']>>
+  let statusKnown = true
   try {
-    const models = await provider.getModels()
-    if (!models) return
-    if (models.currentModelId === modelId) return
-    // The agent advertised a fixed set; a stale id should surface as a normal
-    // turn error rather than a silent fallback to its default model.
+    models = await provider.getModels()
+  } catch (error) {
+    // Without status the current model is unknown, so try the switch anyway:
+    // it either succeeds or fails the turn below, never runs silently.
+    statusKnown = false
+    logger.warn('ACP model status was unavailable', {
+      modelId,
+      error: error instanceof Error ? error.message : String(error),
+    })
+  }
+  if (statusKnown && !models) return
+  if (models?.currentModelId === modelId) return
+  try {
     await provider.setModel(modelId)
-    logger.info('ACP model switched for the live session', { modelId })
   } catch (error) {
     logger.warn('ACP model switch was rejected', {
       modelId,
       error: error instanceof Error ? error.message : String(error),
     })
+    throw new AcpAgentModelError(modelId, { cause: error })
   }
+  logger.info('ACP model switched for the live session', { modelId })
 }
 
 // ACPX uses these detail codes only before a prompt can execute. Other

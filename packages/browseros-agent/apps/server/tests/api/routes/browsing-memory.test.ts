@@ -1,0 +1,157 @@
+/**
+ * @license
+ * Copyright 2025 BrowserOS
+ */
+
+import { afterEach, describe, expect, it } from 'bun:test'
+import { mkdtempSync } from 'node:fs'
+import { rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { createBrowsingMemoryRoutes } from '../../../src/api/routes/browsing-memory'
+import { createSearchRoutes } from '../../../src/api/routes/search'
+import { BrowsingMemoryCapturer } from '../../../src/lib/browsing-memory/browsing-capture'
+import { dbBrowsingMemoryStore as store } from '../../../src/lib/browsing-memory/browsing-store'
+import { closeDb, initializeDb } from '../../../src/lib/db'
+
+const tempDirs: string[] = []
+
+afterEach(async () => {
+  closeDb()
+  await Promise.all(
+    tempDirs.map((dir) => rm(dir, { recursive: true, force: true })),
+  )
+  tempDirs.length = 0
+})
+
+function useTempDb() {
+  const dir = mkdtempSync(join(tmpdir(), 'browseros-browsing-routes-'))
+  tempDirs.push(dir)
+  initializeDb({ dbPath: join(dir, 'browseros.sqlite') })
+}
+
+const json = (body: unknown, method = 'POST') => ({
+  method,
+  headers: { 'content-type': 'application/json' },
+  body: JSON.stringify(body),
+})
+
+describe('/browsing-memory routes', () => {
+  it('settings, capture decisions, pause, search and delete everything', async () => {
+    useTempDb()
+    const app = createBrowsingMemoryRoutes({
+      capturer: new BrowsingMemoryCapturer({
+        store,
+        reader: {
+          read: async (_tabId, url) => ({
+            kind: 'read',
+            url,
+            title: 'Octopus facts',
+            markdown: 'Octopuses have three hearts.',
+          }),
+        },
+        wait: async () => {},
+      }),
+    })
+
+    const initial = (await (await app.request('/settings')).json()) as {
+      enabled: boolean
+      pageCount: number
+      defaultExcludedDomains: string[]
+    }
+    expect(initial).toMatchObject({ enabled: false, pageCount: 0 })
+    expect(initial.defaultExcludedDomains).toContain('gov')
+
+    const off = await app.request(
+      '/capture',
+      json({ tabId: 1, url: 'https://sea.example/octopus' }),
+    )
+    expect(await off.json()).toEqual({ status: 'skipped', reason: 'disabled' })
+
+    await app.request('/settings', json({ enabled: true }, 'PUT'))
+    const queued = await app.request(
+      '/capture',
+      json({ tabId: 1, url: 'https://sea.example/octopus' }),
+    )
+    expect(queued.status).toBe(202)
+    for (let i = 0; i < 100 && (await store.countPages()) === 0; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 2))
+    }
+
+    const search = (await (
+      await app.request('/search?q=hearts&since=7d')
+    ).json()) as { pages: Array<{ title: string }> }
+    expect(search.pages.map((page) => page.title)).toEqual(['Octopus facts'])
+
+    const paused = (await (
+      await app.request('/pause', json({ host: 'sea.example', paused: true }))
+    ).json()) as { pausedHosts: string[] }
+    expect(paused.pausedHosts).toEqual(['sea.example'])
+    const skipped = await app.request(
+      '/capture',
+      json({ tabId: 2, url: 'https://sea.example/squid' }),
+    )
+    expect(await skipped.json()).toEqual({
+      status: 'skipped',
+      reason: 'paused-site',
+    })
+
+    // Excluding a site also forgets what was already remembered from it.
+    await app.request(
+      '/settings',
+      json({ excludedDomains: ['gov', 'sea.example'] }, 'PUT'),
+    )
+    expect(await store.countPages()).toBe(0)
+
+    await store.upsertPage({
+      url: 'https://b.example/',
+      host: 'b.example',
+      title: 'B',
+      content: 'bee',
+      visitedAt: Date.now(),
+    })
+    const cleared = await app.request('/pages', { method: 'DELETE' })
+    expect(await cleared.json()).toEqual({ deleted: 1 })
+  })
+
+  it('/search adds "Pages I\'ve seen" next to conversations and memory', async () => {
+    const routes = createSearchRoutes({
+      conversations: { search: async () => [] },
+      memory: { listNotes: async () => [] },
+      pages: {
+        search: async ({ query }) => [
+          {
+            id: 'p1',
+            url: 'https://a.example/',
+            host: 'a.example',
+            title: `about ${query}`,
+            snippet: query,
+            highlights: [[0, query.length]],
+            visitedAt: 1,
+            visitCount: 1,
+          },
+        ],
+      },
+    })
+    const body = (await (await routes.request('/?q=kelp')).json()) as {
+      pages: Array<{ title: string }>
+    }
+    expect(body.pages).toEqual([
+      expect.objectContaining({ title: 'about kelp' }),
+    ])
+
+    const failing = createSearchRoutes({
+      conversations: { search: async () => [] },
+      memory: { listNotes: async () => [] },
+      pages: {
+        search: async () => {
+          throw new Error('no fts')
+        },
+      },
+    })
+    const unavailable = (await (await failing.request('/?q=kelp')).json()) as {
+      pages: unknown
+    }
+    expect(unavailable.pages).toBeNull()
+  })
+})

@@ -1,0 +1,344 @@
+/**
+ * @license
+ * Copyright 2025 BrowserOS
+ */
+
+import { afterEach, describe, expect, it } from 'bun:test'
+import { mkdtempSync } from 'node:fs'
+import { rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import {
+  BrowsingMemoryCapturer,
+  type CaptureOutcome,
+} from '../../../src/lib/browsing-memory/browsing-capture'
+import {
+  parseMarkedSnippet,
+  dbBrowsingMemoryStore as store,
+} from '../../../src/lib/browsing-memory/browsing-store'
+import { DEFAULT_EXCLUDED_DOMAINS } from '../../../src/lib/browsing-memory/exclusions'
+import type {
+  TabReader,
+  TabReadResult,
+} from '../../../src/lib/browsing-memory/page-reader'
+import { closeDb, initializeDb } from '../../../src/lib/db'
+
+const DAY = 86_400_000
+const NOW = Date.UTC(2026, 11, 9, 12)
+
+const tempDirs: string[] = []
+
+afterEach(async () => {
+  closeDb()
+  await Promise.all(
+    tempDirs.map((dir) => rm(dir, { recursive: true, force: true })),
+  )
+  tempDirs.length = 0
+})
+
+function useTempDb() {
+  const dir = mkdtempSync(join(tmpdir(), 'browseros-browsing-memory-'))
+  tempDirs.push(dir)
+  initializeDb({ dbPath: join(dir, 'browseros.sqlite') })
+}
+
+async function page(
+  url: string,
+  title: string,
+  content: string,
+  visitedAt = NOW,
+) {
+  await store.upsertPage({
+    url,
+    host: new URL(url).hostname,
+    title,
+    content,
+    visitedAt,
+  })
+}
+
+describe('browsing memory settings', () => {
+  it('defaults to off, 90 days and the editable shipped exclusions', async () => {
+    useTempDb()
+    expect(await store.getSettings()).toEqual({
+      enabled: false,
+      retentionDays: 90,
+      excludedDomains: [...DEFAULT_EXCLUDED_DOMAINS],
+      pausedHosts: [],
+    })
+  })
+
+  it('stores user edits, normalised, and clamps retention', async () => {
+    useTempDb()
+    const next = await store.updateSettings({
+      enabled: true,
+      retentionDays: 100_000,
+      excludedDomains: ['*.Example.com', 'gov', 'gov'],
+    })
+    expect(next).toMatchObject({
+      enabled: true,
+      retentionDays: 3650,
+      excludedDomains: ['example.com', 'gov'],
+    })
+    expect(await store.getSettings()).toEqual(next)
+  })
+})
+
+describe('browsing memory search', () => {
+  it('ranks a title match above a body-only match and returns highlights', async () => {
+    useTempDb()
+    await page(
+      'https://blog.example/body',
+      'Weekend notes',
+      'Somewhere in here we mention sourdough once, among many other unrelated words about gardening and travel.',
+    )
+    await page(
+      'https://bake.example/guide',
+      'The sourdough guide',
+      'Feed the starter, then wait for it to double before mixing.',
+    )
+
+    const hits = await store.search({ query: 'sourdough', now: NOW })
+    expect(hits.map((hit) => hit.url)).toEqual([
+      'https://bake.example/guide',
+      'https://blog.example/body',
+    ])
+    const body = hits[1]
+    expect(body.snippet).toContain('sourdough')
+    expect(body.highlights.length).toBeGreaterThan(0)
+    const [start, end] = body.highlights[0]
+    expect(body.snippet.slice(start, end).toLowerCase()).toBe('sourdough')
+  })
+
+  it('prefers pages matching more of the query', async () => {
+    useTempDb()
+    await page('https://a.example/1', 'One', 'quantum computing basics')
+    await page('https://a.example/2', 'Two', 'quantum entanglement and qubits')
+    const hits = await store.search({ query: 'quantum qubits', now: NOW })
+    expect(hits[0].url).toBe('https://a.example/2')
+  })
+
+  it('filters by since and site, and treats punctuation as text', async () => {
+    useTempDb()
+    await page(
+      'https://news.example/old',
+      'Rust',
+      'rust release',
+      NOW - 20 * DAY,
+    )
+    await page('https://news.example/new', 'Rust', 'rust release', NOW - DAY)
+    await page('https://other.example/new', 'Rust', 'rust release', NOW - DAY)
+
+    const recent = await store.search({
+      query: 'rust',
+      since: NOW - 7 * DAY,
+      now: NOW,
+    })
+    expect(recent.map((hit) => hit.url).sort()).toEqual([
+      'https://news.example/new',
+      'https://other.example/new',
+    ])
+    const onSite = await store.search({
+      query: 'rust',
+      site: 'example',
+      now: NOW,
+    })
+    expect(onSite).toHaveLength(3)
+    const oneSite = await store.search({
+      query: 'rust "NEAR(',
+      site: 'other.example',
+      now: NOW,
+    })
+    expect(oneSite.map((hit) => hit.url)).toEqual(['https://other.example/new'])
+  })
+
+  it('lists recent pages when the query has no indexable words', async () => {
+    useTempDb()
+    await page('https://a.example/1', 'First', 'alpha', NOW - 2 * DAY)
+    await page('https://a.example/2', 'Second', 'beta', NOW - DAY)
+    const hits = await store.search({ query: '', now: NOW })
+    expect(hits.map((hit) => hit.title)).toEqual(['Second', 'First'])
+  })
+
+  it('a revisit updates the row instead of adding one, and re-indexes text', async () => {
+    useTempDb()
+    await page('https://a.example/p', 'Draft', 'old words', NOW - DAY)
+    await page('https://a.example/p', 'Final', 'new words', NOW)
+    expect(await store.countPages()).toBe(1)
+    expect(await store.search({ query: 'old', now: NOW })).toEqual([])
+    const [hit] = await store.search({ query: 'new', now: NOW })
+    expect(hit).toMatchObject({ title: 'Final', visitCount: 2, visitedAt: NOW })
+    expect(await store.touchVisit('https://a.example/p', NOW + 1)).toBe(true)
+    expect(await store.touchVisit('https://a.example/none', NOW)).toBe(false)
+  })
+})
+
+describe('browsing memory retention and deletion', () => {
+  it('purges pages older than the retention window and hides them from search before the purge', async () => {
+    useTempDb()
+    await store.updateSettings({ retentionDays: 30 })
+    await page('https://a.example/old', 'Old', 'archive', NOW - 31 * DAY)
+    await page('https://a.example/new', 'New', 'archive', NOW - 29 * DAY)
+
+    const visible = await store.search({ query: 'archive', now: NOW })
+    expect(visible.map((hit) => hit.title)).toEqual(['New'])
+
+    expect(await store.purgeExpired(NOW)).toBe(1)
+    expect(await store.countPages()).toBe(1)
+  })
+
+  it('deletes everything, a host suffix, or one page', async () => {
+    useTempDb()
+    await page('https://a.example/1', 'A1', 'x words')
+    await page('https://sub.a.example/2', 'A2', 'x words')
+    await page('https://b.example/3', 'B3', 'x words')
+    expect(await store.deleteHosts(['a.example'])).toBe(2)
+    const [remaining] = await store.search({ query: 'words', now: NOW })
+    expect(await store.deletePage(remaining.id)).toBe(true)
+    await page('https://c.example/4', 'C4', 'x words')
+    expect(await store.deleteAll()).toBe(1)
+    expect(await store.search({ query: 'words', now: NOW })).toEqual([])
+  })
+})
+
+describe('parseMarkedSnippet', () => {
+  it('turns FTS markers into ranges', () => {
+    expect(parseMarkedSnippet('…the \u0001cat\u0002 sat')).toEqual({
+      snippet: '…the cat sat',
+      highlights: [[5, 8]],
+    })
+  })
+})
+
+describe('BrowsingMemoryCapturer', () => {
+  function fakeReader(result: TabReadResult): TabReader & { reads: number } {
+    const reader = {
+      reads: 0,
+      async read() {
+        reader.reads++
+        return result
+      },
+    }
+    return reader
+  }
+
+  function capturer(reader: TabReader) {
+    const outcomes: CaptureOutcome[] = []
+    let resolveNext: (() => void) | null = null
+    const instance = new BrowsingMemoryCapturer({
+      store,
+      reader,
+      wait: async () => {},
+      now: () => NOW,
+      onOutcome: (_request, outcome) => {
+        outcomes.push(outcome)
+        resolveNext?.()
+      },
+    })
+    const nextOutcome = () =>
+      new Promise<void>((resolve) => {
+        resolveNext = resolve
+      })
+    return { instance, outcomes, nextOutcome }
+  }
+
+  const article: TabReadResult = {
+    kind: 'read',
+    url: 'https://example.com/a',
+    title: 'Tidepools',
+    markdown: 'Anemones and sea stars live in tidepools.',
+  }
+
+  it('does nothing while browsing memory is off', async () => {
+    useTempDb()
+    const reader = fakeReader(article)
+    const { instance } = capturer(reader)
+    expect(
+      await instance.submit({ tabId: 1, url: 'https://example.com/a' }),
+    ).toEqual({ status: 'skipped', reason: 'disabled' })
+    expect(reader.reads).toBe(0)
+  })
+
+  it('indexes a page after it settles, then only bumps the visit on a quick reload', async () => {
+    useTempDb()
+    await store.updateSettings({ enabled: true })
+    const reader = fakeReader(article)
+    const { instance, outcomes, nextOutcome } = capturer(reader)
+
+    const done = nextOutcome()
+    expect(
+      await instance.submit({ tabId: 1, url: 'https://example.com/a#x' }),
+    ).toEqual({ status: 'queued' })
+    await done
+    expect(outcomes).toEqual([
+      { status: 'indexed', url: 'https://example.com/a' },
+    ])
+    const [hit] = await store.search({ query: 'anemones', now: NOW })
+    expect(hit).toMatchObject({ title: 'Tidepools', host: 'example.com' })
+
+    expect(
+      await instance.submit({ tabId: 1, url: 'https://example.com/a' }),
+    ).toEqual({ status: 'refreshed' })
+    expect(reader.reads).toBe(1)
+  })
+
+  it('never reads excluded or paused sites', async () => {
+    useTempDb()
+    await store.updateSettings({ enabled: true, pausedHosts: ['news.example'] })
+    const reader = fakeReader(article)
+    const { instance } = capturer(reader)
+    expect(
+      await instance.submit({ tabId: 1, url: 'https://www.irs.gov/' }),
+    ).toEqual({ status: 'skipped', reason: 'excluded-domain' })
+    expect(
+      await instance.submit({ tabId: 1, url: 'https://news.example/a' }),
+    ).toEqual({ status: 'skipped', reason: 'paused-site' })
+    expect(reader.reads).toBe(0)
+  })
+
+  it('drops a previously indexed page that now shows a password field', async () => {
+    useTempDb()
+    await store.updateSettings({ enabled: true })
+    await page('https://example.com/account', 'Account', 'balance overview')
+    const { instance, outcomes, nextOutcome } = capturer(
+      fakeReader({ kind: 'sensitive', reason: 'password-field' }),
+    )
+    const done = nextOutcome()
+    await instance.submit({ tabId: 2, url: 'https://example.com/account' })
+    await done
+    expect(outcomes).toEqual([{ status: 'skipped', reason: 'password-field' }])
+    expect(await store.countPages()).toBe(0)
+  })
+
+  it('lets a newer load of the same tab supersede an unsettled one', async () => {
+    useTempDb()
+    await store.updateSettings({ enabled: true })
+    const reader = fakeReader(article)
+    const outcomes: CaptureOutcome[] = []
+    let release: () => void = () => {}
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    let settled = 0
+    const instance = new BrowsingMemoryCapturer({
+      store,
+      reader,
+      wait: () => gate,
+      now: () => NOW,
+      onOutcome: (_request, outcome) => {
+        outcomes.push(outcome)
+        settled++
+      },
+    })
+    await instance.submit({ tabId: 3, url: 'https://example.com/first' })
+    await instance.submit({ tabId: 3, url: 'https://example.com/a' })
+    release()
+    while (settled < 2) await new Promise((resolve) => setTimeout(resolve, 1))
+    expect(outcomes).toContainEqual({ status: 'superseded' })
+    expect(outcomes).toContainEqual({
+      status: 'indexed',
+      url: 'https://example.com/a',
+    })
+    expect(reader.reads).toBe(1)
+  })
+})

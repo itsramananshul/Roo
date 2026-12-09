@@ -20,6 +20,11 @@ import {
   BROWSEROS_ACP_INSTRUCTIONS,
 } from './browseros-instructions'
 import { buildAcpMcpServers } from './mcp-servers'
+import {
+  mcpToolCallBudgetMs,
+  mcpToolTimeoutEnv,
+  mergeMcpToolTimeoutEnv,
+} from './mcp-tool-timeouts'
 
 export interface BuildAcpAgentPolicyInput {
   agent: AcpAgentDefinition
@@ -91,6 +96,7 @@ export async function buildAcpAgentPolicy(
       browserToolLeaseToken: input.browserToolLeaseToken,
       readOnly: input.readOnly,
       browserContext: input.browserContext,
+      toolCallBudgetMs: mcpToolCallBudgetMs(input.agent),
     }),
     sessionOptions: buildSessionOptions(input.agent, instructions, accessMode),
     fullAccessModeCandidates: resolveFullAccessModeCandidates(input.agent),
@@ -141,7 +147,16 @@ function buildSpawnEnvironment(
   instructions: string,
   accessMode: ChatAccessMode,
 ): Record<string, string> | undefined {
-  if (agent.type === 'custom') return agent.customConfig?.env
+  // Lifts the CLI's own MCP tool-call limit where it has a supported channel
+  // (Claude Code, OpenCode); see mcp-tool-timeouts.ts.
+  const timeoutEnv = mcpToolTimeoutEnv(agent)
+
+  if (agent.type === 'custom') {
+    const env = mergeMcpToolTimeoutEnv(timeoutEnv, agent.customConfig?.env)
+    return Object.keys(env).length > 0 ? env : undefined
+  }
+
+  if (agent.type === 'claude') return timeoutEnv
 
   if (agent.type !== 'codex') return undefined
 

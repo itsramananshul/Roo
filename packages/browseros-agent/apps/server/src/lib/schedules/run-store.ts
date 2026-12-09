@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { desc, eq, inArray } from 'drizzle-orm'
+import { and, desc, eq, inArray, lt, ne } from 'drizzle-orm'
 import { getDb } from '../db'
 import {
   type NewScheduledJobRunRow,
@@ -41,6 +41,15 @@ export interface ScheduledJobRunStore {
   remove(id: string): Promise<boolean>
   /** Drops all but the newest `keep` runs of a job. Returns how many went. */
   prune(jobId: string, keep?: number): Promise<number>
+  /**
+   * The job's newest completed run that started before `startedAt`, other
+   * than `excludeId`. The baseline a finished run is diffed against.
+   */
+  previousCompleted(
+    jobId: string,
+    startedAt: number,
+    excludeId: string,
+  ): Promise<ScheduledJobRunRow | null>
 }
 
 async function list(): Promise<ScheduledJobRunRow[]> {
@@ -101,10 +110,32 @@ async function remove(id: string): Promise<boolean> {
   return deleted.length > 0
 }
 
+async function previousCompleted(
+  jobId: string,
+  startedAt: number,
+  excludeId: string,
+): Promise<ScheduledJobRunRow | null> {
+  const [row] = await getDb()
+    .select()
+    .from(scheduledJobRuns)
+    .where(
+      and(
+        eq(scheduledJobRuns.jobId, jobId),
+        eq(scheduledJobRuns.status, 'completed'),
+        lt(scheduledJobRuns.startedAt, startedAt),
+        ne(scheduledJobRuns.id, excludeId),
+      ),
+    )
+    .orderBy(desc(scheduledJobRuns.startedAt))
+    .limit(1)
+  return row ?? null
+}
+
 export const dbScheduledJobRunStore: ScheduledJobRunStore = {
   list,
   get,
   upsert,
   remove,
   prune,
+  previousCompleted,
 }

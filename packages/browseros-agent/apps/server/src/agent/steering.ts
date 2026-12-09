@@ -6,30 +6,150 @@
  * Mid-run instructions ("steering").
  *
  * The queue itself lives on the live run (see ConversationRuns), because it is
- * only meaningful while a turn is in flight. This module holds the one piece
- * that also applies after the turn: putting a delivered instruction back into
- * durable history.
+ * only meaningful while a turn is in flight. This module holds the pieces that
+ * also apply around the turn: where a delivered instruction goes in the model
+ * prompt and in durable history, and how an instruction the agent never saw is
+ * kept instead of being dropped.
  */
+
+import type { ModelMessage, UIMessage } from 'ai'
+
+/**
+ * Appends freshly delivered instructions to a model step's prompt.
+ *
+ * They go after the latest message, which is the moment they were delivered.
+ * The AI SDK carries a step's prompt into the next step, so each instruction
+ * is added exactly once and keeps that chronological place for the rest of
+ * the turn; re-inserting the whole set every step would duplicate it.
+ */
+export function appendSteerModelMessages(
+  messages: ModelMessage[],
+  fresh: readonly string[],
+): ModelMessage[] {
+  if (fresh.length === 0) return messages
+  return [
+    ...messages,
+    ...fresh.map(
+      (text): ModelMessage => ({
+        role: 'user',
+        content: [{ type: 'text', text }],
+      }),
+    ),
+  ]
+}
 
 /**
  * Re-adds steered instructions to durable history.
  *
  * The SDK's finished message list does not contain text that was injected into
  * a step's prompt, so without this the next turn would reload a transcript with
- * the user's mid-run instructions missing. They are placed after the opening
- * user message, which is where the prompt put them.
+ * the user's mid-run instructions missing. They are placed right after the
+ * user message that opened the current turn (`anchorId`), so they stay in the
+ * turn they belong to. Without an anchor they follow the latest user message.
  */
-export function insertSteerMessages<T extends { role: string }>(
+export function insertSteerMessages<T extends { role: string; id?: string }>(
   messages: T[],
   steered: readonly string[],
   make: (text: string) => T,
+  anchorId?: string,
 ): T[] {
   if (steered.length === 0) return messages
-  const anchor = messages.findIndex((message) => message.role === 'user')
-  const insertAt = anchor >= 0 ? anchor + 1 : messages.length
+  let anchor =
+    anchorId === undefined
+      ? -1
+      : messages.findIndex((message) => message.id === anchorId)
+  if (anchor < 0) anchor = messages.findLastIndex((m) => m.role === 'user')
+  // Keep any instructions already placed after the anchor ahead of new ones.
+  let insertAt = anchor >= 0 ? anchor + 1 : messages.length
+  while (
+    anchor >= 0 &&
+    insertAt < messages.length &&
+    messages[insertAt]?.role === 'user'
+  ) {
+    insertAt += 1
+  }
   return [
     ...messages.slice(0, insertAt),
     ...steered.map((text) => make(text)),
     ...messages.slice(insertAt),
   ]
+}
+
+/** Metadata on a user message the agent never received (the run stopped). */
+export interface UndeliveredSteerMetadata {
+  undeliveredSteer: true
+}
+
+export function isUndeliveredSteer(message: {
+  role: string
+  metadata?: unknown
+}): boolean {
+  return (
+    message.role === 'user' &&
+    typeof message.metadata === 'object' &&
+    message.metadata !== null &&
+    (message.metadata as { undeliveredSteer?: unknown }).undeliveredSteer ===
+      true
+  )
+}
+
+/** A queued instruction that never reached the agent, as a history entry. */
+export function undeliveredSteerMessage(id: string, text: string): UIMessage {
+  return {
+    id,
+    role: 'user',
+    metadata: { undeliveredSteer: true } satisfies UndeliveredSteerMetadata,
+    parts: [{ type: 'text', text }],
+  }
+}
+
+/** Appends pending undelivered entries that the list does not hold yet. */
+export function mergeUndeliveredSteers(
+  messages: UIMessage[],
+  pending: readonly UIMessage[],
+): UIMessage[] {
+  if (pending.length === 0) return messages
+  const present = new Set(messages.map((message) => message.id))
+  const missing = pending.filter((message) => !present.has(message.id))
+  return missing.length > 0 ? [...messages, ...missing] : messages
+}
+
+/**
+ * The prompt form of an undelivered instruction. The user typed it and then
+ * stopped the run, so the agent must know it was not acted on rather than
+ * treating it as an instruction it already followed or must now follow.
+ */
+export function promptTextForUndeliveredSteer(text: string): string {
+  return `[Not delivered: the user stopped the run before this message reached you. Do not act on it unless the user asks again.]\n${text}`
+}
+
+/**
+ * Rewrites undelivered entries into their prompt form; everything else is
+ * returned untouched. The caller restores the raw text by id afterwards.
+ */
+export function withUndeliveredPromptText(messages: UIMessage[]): UIMessage[] {
+  return messages.map((message) =>
+    isUndeliveredSteer(message)
+      ? {
+          ...message,
+          parts: message.parts.map((part) =>
+            part.type === 'text'
+              ? { ...part, text: promptTextForUndeliveredSteer(part.text) }
+              : part,
+          ),
+        }
+      : message,
+  )
+}
+
+/** Durable history must end on an assistant reply, ignoring undelivered notes. */
+export function endsWithAssistantReply(
+  messages: readonly UIMessage[],
+): boolean {
+  for (let index = messages.length - 1; index >= 0; index--) {
+    const message = messages[index]
+    if (!message || isUndeliveredSteer(message)) continue
+    return message.role === 'assistant'
+  }
+  return false
 }

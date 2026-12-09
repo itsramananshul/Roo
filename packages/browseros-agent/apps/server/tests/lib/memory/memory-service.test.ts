@@ -25,6 +25,7 @@ function note(overrides: Partial<MemoryNote> = {}): MemoryNote {
     lastUsedAt: null,
     useCount: 0,
     pinned: false,
+    scope: null,
     ...overrides,
   }
 }
@@ -49,7 +50,11 @@ function createStore(initial: MemoryRetrieval = { notes: [], summaries: [] }) {
     listNotes: async () => state.notes,
     getNote: async (id) => state.notes.find((n) => n.id === id) ?? null,
     addNote: async (input: AddMemoryNoteInput) => {
-      const created = note({ text: input.text, kind: input.kind ?? 'fact' })
+      const created = note({
+        text: input.text,
+        kind: input.kind ?? 'fact',
+        scope: input.scope ?? null,
+      })
       state.notes.push(created)
       return created
     },
@@ -71,6 +76,7 @@ function createStore(initial: MemoryRetrieval = { notes: [], summaries: [] }) {
       } satisfies ConversationSummary
     },
     retrieve: async () => state.retrieval,
+    listSiteRules: async () => state.retrieval.site?.rules ?? [],
     markNotesUsed: async (ids) => {
       state.markedUsed.push(...ids)
     },
@@ -188,5 +194,138 @@ describe('MemoryService', () => {
     })
 
     await expect(service.learn(turn(candidates))).resolves.toBeUndefined()
+  })
+
+  test('learn drops notes that look like secrets and keeps their targets', async () => {
+    const old = note({ id: 'old-login', text: 'Uses the work laptop' })
+    const candidates = { notes: [old], summaries: [] }
+    const { store, state } = createStore(candidates)
+    const service = new MemoryService({
+      store,
+      extract: async () => ({
+        notes: [
+          {
+            text: 'My bank password is Tr0ub4dor&3',
+            kind: 'fact',
+            // A refused note must not delete what it claimed to replace.
+            supersedes: ['old-login'],
+          },
+          { text: 'API key sk-ant-abcdefghijklmnopqrstuv', kind: 'fact' },
+          { text: 'Prefers aisle seats', kind: 'preference' },
+        ],
+        summary: 'The user shared login code 482913 by mistake.',
+      }),
+    })
+
+    await service.learn(turn(candidates))
+
+    expect(state.deleted).toEqual([])
+    expect(state.notes.map((n) => n.text)).toEqual(['Prefers aisle seats'])
+    expect(state.summaries[0]?.summary).not.toContain('482913')
+  })
+
+  test('learn scopes site rules to their host or the active tab', async () => {
+    const candidates = {
+      notes: [],
+      summaries: [],
+      activeDomain: 'mail.example.com',
+    }
+    const { store, state } = createStore(candidates)
+    const service = new MemoryService({
+      store,
+      extract: async () => ({
+        notes: [
+          {
+            text: 'Open pull requests in the Files tab first',
+            kind: 'site_rule',
+            scope: 'https://www.GitHub.com/pulls',
+          },
+          {
+            text: 'Archive newsletters instead of deleting',
+            kind: 'site_rule',
+          },
+          { text: 'Maya Chen is the design lead', kind: 'person' },
+        ],
+      }),
+    })
+
+    await service.learn(turn(candidates))
+
+    expect(
+      state.notes.map((n) => ({ text: n.text, kind: n.kind, scope: n.scope })),
+    ).toEqual([
+      {
+        text: 'Open pull requests in the Files tab first',
+        kind: 'site_rule',
+        scope: 'github.com',
+      },
+      {
+        text: 'Archive newsletters instead of deleting',
+        kind: 'site_rule',
+        scope: 'mail.example.com',
+      },
+      { text: 'Maya Chen is the design lead', kind: 'person', scope: null },
+    ])
+  })
+
+  test('learn drops a site rule when no site is known', async () => {
+    const candidates = { notes: [], summaries: [] }
+    const { store, state } = createStore(candidates)
+    const service = new MemoryService({
+      store,
+      extract: async () => ({
+        notes: [{ text: 'Always sort by newest', kind: 'site_rule' }],
+      }),
+    })
+    await service.learn(turn(candidates))
+    expect(state.notes).toEqual([])
+  })
+
+  test('retrieve adds site playbooks for the active tab and marks rules used', async () => {
+    const rule = note({ id: 'rule-1', kind: 'site_rule', scope: 'github.com' })
+    const { store, state } = createStore({
+      notes: [],
+      summaries: [],
+      site: { domain: 'github.com', rules: [rule], playbooks: [] },
+      activeDomain: 'github.com',
+    })
+    const urls: string[] = []
+    const service = new MemoryService({
+      store,
+      playbooks: {
+        siteEntriesForUrl: async (url) => {
+          urls.push(url)
+          return [
+            {
+              id: 'p1',
+              name: 'Review PRs',
+              kind: 'site',
+              domain: 'github.com',
+              description: 'How to review',
+              steps: '1. Open Files',
+              sourceConversationId: null,
+              useCount: 0,
+              lastUsedAt: null,
+              createdAt: 1,
+              updatedAt: 1,
+            },
+          ]
+        },
+      },
+    })
+
+    const retrieval = await service.retrieve('review', 'conversation-1', {
+      url: 'https://github.com/org/repo/pull/1',
+    })
+    expect(urls).toEqual(['https://github.com/org/repo/pull/1'])
+    expect(retrieval.site?.rules).toEqual([rule])
+    expect(retrieval.site?.playbooks).toEqual([
+      {
+        name: 'Review PRs',
+        description: 'How to review',
+        steps: '1. Open Files',
+      },
+    ])
+    expect(state.markedUsed).toEqual(['rule-1'])
   })
 })

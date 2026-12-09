@@ -1,0 +1,153 @@
+/**
+ * @license
+ * Copyright 2025 BrowserOS
+ */
+
+import { afterAll, beforeAll, describe, expect, it } from 'bun:test'
+import {
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { createFilesRoutes } from '../../../src/api/routes/files'
+
+let root = ''
+let outputDir = ''
+let app: ReturnType<typeof createFilesRoutes>
+
+beforeAll(() => {
+  root = realpathSync(mkdtempSync(join(tmpdir(), 'roo-files-route-')))
+  outputDir = join(root, 'tool-output')
+  mkdirSync(join(outputDir, 'download-abc'), { recursive: true })
+  writeFileSync(join(outputDir, 'report.pdf'), '%PDF-1.4 test')
+  writeFileSync(
+    join(outputDir, 'download-abc', 'Statement March.csv'),
+    'a,b\n1,2',
+  )
+  writeFileSync(
+    join(
+      outputDir,
+      'snapshot-1765000000000-0f8fad5b-d9cb-469f-a165-70867728950e.txt',
+    ),
+    'dump',
+  )
+  writeFileSync(
+    join(outputDir, 'page.html'),
+    '<script>fetch("/memory")</script>',
+  )
+  writeFileSync(join(root, 'secret.txt'), 'outside')
+  symlinkSync(join(root, 'secret.txt'), join(outputDir, 'link.txt'))
+  const now = Date.now() / 1000
+  utimesSync(join(outputDir, 'report.pdf'), now - 60, now - 60)
+  utimesSync(
+    join(outputDir, 'download-abc', 'Statement March.csv'),
+    now + 60,
+    now + 60,
+  )
+  app = createFilesRoutes({ getOutputDir: async () => outputDir })
+})
+
+afterAll(() => {
+  rmSync(root, { recursive: true, force: true })
+})
+
+describe('GET /files', () => {
+  it('lists generated files and tool downloads newest first, without symlinks', async () => {
+    const response = await app.request('/')
+    expect(response.status).toBe(200)
+    const { files } = (await response.json()) as {
+      files: Array<{
+        name: string
+        path: string
+        kind: string
+        mediaType: string
+        size: number
+      }>
+    }
+    expect(files[0]).toMatchObject({
+      name: 'Statement March.csv',
+      path: join(outputDir, 'download-abc', 'Statement March.csv'),
+      kind: 'download',
+      mediaType: 'text/csv',
+      size: 7,
+    })
+    const byName = new Map(files.map((file) => [file.name, file]))
+    expect(byName.get('report.pdf')?.kind).toBe('document')
+    expect(byName.get('report.pdf')?.mediaType).toBe('application/pdf')
+    expect(
+      byName.get(
+        'snapshot-1765000000000-0f8fad5b-d9cb-469f-a165-70867728950e.txt',
+      )?.kind,
+    ).toBe('capture')
+    expect(byName.has('link.txt')).toBe(false)
+  })
+})
+
+describe('GET /files/raw', () => {
+  it('streams a file with its content type', async () => {
+    const path = join(outputDir, 'report.pdf')
+    const response = await app.request(`/raw?path=${encodeURIComponent(path)}`)
+    expect(response.status).toBe(200)
+    expect(response.headers.get('content-type')).toBe('application/pdf')
+    expect(response.headers.get('content-disposition')).toStartWith('inline;')
+    expect(response.headers.get('x-content-type-options')).toBe('nosniff')
+    expect(await response.text()).toBe('%PDF-1.4 test')
+  })
+
+  it('adds an attachment disposition with download=1', async () => {
+    const path = join(outputDir, 'download-abc', 'Statement March.csv')
+    const response = await app.request(
+      `/raw?path=${encodeURIComponent(path)}&download=1`,
+    )
+    expect(response.headers.get('content-type')).toBe('text/csv; charset=utf-8')
+    expect(response.headers.get('content-disposition')).toBe(
+      `attachment; filename="Statement March.csv"; filename*=UTF-8''Statement%20March.csv`,
+    )
+  })
+
+  it('sandboxes active content so it cannot script the local API', async () => {
+    const path = join(outputDir, 'page.html')
+    const response = await app.request(`/raw?path=${encodeURIComponent(path)}`)
+    expect(response.headers.get('content-security-policy')).toStartWith(
+      'sandbox;',
+    )
+  })
+
+  it('refuses paths outside the output folder, traversal and symlink escapes', async () => {
+    const outside = await app.request(
+      `/raw?path=${encodeURIComponent(join(root, 'secret.txt'))}`,
+    )
+    expect(outside.status).toBe(403)
+    const traversal = await app.request(
+      `/raw?path=${encodeURIComponent(`${outputDir}/../secret.txt`)}`,
+    )
+    expect(traversal.status).toBe(403)
+    const link = await app.request(
+      `/raw?path=${encodeURIComponent(join(outputDir, 'link.txt'))}`,
+    )
+    expect(link.status).toBe(403)
+    const relative = await app.request('/raw?path=report.pdf')
+    expect(relative.status).toBe(400)
+    const missing = await app.request(
+      `/raw?path=${encodeURIComponent(join(outputDir, 'nope.pdf'))}`,
+    )
+    expect(missing.status).toBe(404)
+  })
+})
+
+describe('POST /files/reveal', () => {
+  it('refuses a file outside the output folder', async () => {
+    const response = await app.request('/reveal', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path: join(root, 'secret.txt') }),
+    })
+    expect(response.status).toBe(403)
+  })
+})

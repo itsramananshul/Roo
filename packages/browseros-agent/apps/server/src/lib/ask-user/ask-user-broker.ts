@@ -1,0 +1,340 @@
+/**
+ * @license
+ * Copyright 2025 BrowserOS
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+
+/**
+ * Pending questions from agents to the human, and their answers.
+ *
+ *   agent -> ask_user tool -> broker.ask()      (registers, then waits)
+ *   side panel / phone / notification -> GET /ask-user/pending, /events
+ *   user -> POST /ask-user/:id/answer -> broker.answer() -> tool resolves
+ *   Stop -> the run's abort signal -> broker drops the request -> tool rejects
+ *
+ * The broker is in-memory on purpose: a pending question belongs to a live
+ * tool call, and a server restart ends that call anyway. There is no timeout
+ * (owner policy: agent work is never cut off by a clock); only an answer or
+ * the run's abort signal ends the wait.
+ *
+ * Some MCP clients abandon a tool call after a fixed time Roo cannot raise
+ * (Codex: 300 s). For them a wait carries a budget: when it runs out the
+ * question stays open, the tool returns "still waiting", and the agent picks
+ * the same question up again with `ask_user_wait`. An answer given between
+ * those calls is held until the next one collects it.
+ */
+
+export const ASK_USER_KINDS = ['question', 'approval', 'takeover'] as const
+export type AskUserKind = (typeof ASK_USER_KINDS)[number]
+
+export const MAX_ASK_QUESTION_CHARS = 2_000
+export const MAX_ASK_CHOICES = 8
+export const MAX_ASK_CHOICE_CHARS = 200
+export const MAX_ASK_ANSWER_CHARS = 4_000
+
+export interface AskUserPage {
+  pageId: number
+  tabId?: number
+  url?: string
+  title?: string
+}
+
+export interface AskUserRequest {
+  id: string
+  /** Undefined for MCP clients without a conversation lease. */
+  conversationId?: string
+  kind: AskUserKind
+  question: string
+  choices: string[]
+  page?: AskUserPage
+  createdAt: number
+}
+
+export type AskUserResponse =
+  | { kind: 'question'; answer: string; choice?: string }
+  | { kind: 'question'; declined: true }
+  | { kind: 'approval'; approved: boolean; note?: string }
+  | { kind: 'takeover'; done: true; note?: string }
+  | { kind: 'takeover'; declined: true; note?: string }
+
+/** What a client posts; validated against the request's kind. */
+export interface AskUserAnswerInput {
+  text?: string
+  choice?: string
+  approved?: boolean
+  done?: boolean
+  declined?: boolean
+}
+
+export interface AskUserInput {
+  conversationId?: string
+  kind: AskUserKind
+  question: string
+  choices?: string[]
+  page?: AskUserPage
+}
+
+export type AnswerResult =
+  | { ok: true }
+  | { ok: false; reason: 'not-found' }
+  | { ok: false; reason: 'invalid'; message: string }
+
+export class AskUserAbortedError extends Error {
+  constructor() {
+    super('The run was stopped before the user answered')
+    this.name = 'AbortError'
+  }
+}
+
+interface PendingEntry {
+  request: AskUserRequest
+  /** The calls currently waiting on this question. */
+  waiters: Set<(response: AskUserResponse) => void>
+  /**
+   * An answer that arrived while no call was waiting (a client with a
+   * per-call limit is between `ask_user_wait` calls). Kept until collected.
+   */
+  response?: AskUserResponse
+}
+
+/** How a bounded wait ended: the answer, or the budget ran out first. */
+export type AskUserWaitResult =
+  | { status: 'answered'; response: AskUserResponse }
+  | { status: 'waiting' }
+
+export interface AskUserWaitOptions {
+  /** Stop: withdraws the question and rejects the wait. */
+  signal?: AbortSignal
+  /**
+   * Resolve `{ status: 'waiting' }` after this long, leaving the question
+   * open for a later `wait`. Undefined waits for the answer.
+   */
+  budgetMs?: number
+}
+
+/** Largest delay a JavaScript timer accepts. */
+const MAX_TIMER_DELAY_MS = 2_147_483_647
+
+type Listener = (pending: AskUserRequest[]) => void
+
+/**
+ * Checks a posted answer against the question it answers. Pure, so the card
+ * rules (a choice must be one offered, approval needs a verdict) are tested
+ * without HTTP.
+ */
+export function validateAnswer(
+  request: Pick<AskUserRequest, 'kind' | 'choices'>,
+  input: AskUserAnswerInput,
+): AskUserResponse | { error: string } {
+  const text = input.text?.trim().slice(0, MAX_ASK_ANSWER_CHARS) || undefined
+  switch (request.kind) {
+    case 'question': {
+      if (input.declined) return { kind: 'question', declined: true }
+      if (input.choice !== undefined) {
+        if (!request.choices.includes(input.choice)) {
+          return { error: 'That choice was not offered' }
+        }
+        return {
+          kind: 'question',
+          answer: text ?? input.choice,
+          choice: input.choice,
+        }
+      }
+      if (!text) return { error: 'Type an answer or pick a choice' }
+      return { kind: 'question', answer: text }
+    }
+    case 'approval': {
+      if (typeof input.approved !== 'boolean') {
+        return { error: 'Approve or deny' }
+      }
+      return {
+        kind: 'approval',
+        approved: input.approved,
+        ...(text && { note: text }),
+      }
+    }
+    case 'takeover': {
+      if (input.declined) {
+        return { kind: 'takeover', declined: true, ...(text && { note: text }) }
+      }
+      if (input.done !== true) return { error: 'Press Done when finished' }
+      return { kind: 'takeover', done: true, ...(text && { note: text }) }
+    }
+  }
+}
+
+function buildRequest(input: AskUserInput, now: number): AskUserRequest {
+  return {
+    id: crypto.randomUUID(),
+    ...(input.conversationId && { conversationId: input.conversationId }),
+    kind: input.kind,
+    question: input.question.trim().slice(0, MAX_ASK_QUESTION_CHARS),
+    choices: input.kind === 'question' ? normalizeChoices(input.choices) : [],
+    ...(input.page && { page: input.page }),
+    createdAt: now,
+  }
+}
+
+export function normalizeChoices(choices: readonly string[] | undefined) {
+  const out: string[] = []
+  for (const choice of choices ?? []) {
+    const trimmed = choice.trim().slice(0, MAX_ASK_CHOICE_CHARS)
+    if (trimmed && !out.includes(trimmed)) out.push(trimmed)
+    if (out.length >= MAX_ASK_CHOICES) break
+  }
+  return out
+}
+
+export class AskUserBroker {
+  private readonly pending = new Map<string, PendingEntry>()
+  private readonly listeners = new Set<Listener>()
+
+  /**
+   * Registers a question and waits for its answer. Rejects with an AbortError
+   * when `signal` aborts (the user pressed Stop, or the MCP request was
+   * cancelled); the question disappears from every surface either way.
+   */
+  ask(
+    input: AskUserInput,
+    signal?: AbortSignal,
+    now: number = Date.now(),
+  ): { request: AskUserRequest; answer: Promise<AskUserResponse> } {
+    if (signal?.aborted) {
+      return {
+        request: buildRequest(input, now),
+        answer: Promise.reject(new AskUserAbortedError()),
+      }
+    }
+    const request = this.register(input, now)
+    const answer = this.wait(request.id, { signal }).then((result) => {
+      // Unbounded, so only an answer (or Stop, which rejects) ends it.
+      if (result.status !== 'answered') throw new AskUserAbortedError()
+      return result.response
+    })
+    return { request, answer }
+  }
+
+  /** Shows a question on every surface without waiting for it. */
+  register(input: AskUserInput, now: number = Date.now()): AskUserRequest {
+    const request = buildRequest(input, now)
+    this.pending.set(request.id, { request, waiters: new Set() })
+    this.emit()
+    return request
+  }
+
+  /** The question with this id, open or answered but not yet collected. */
+  get(id: string): AskUserRequest | undefined {
+    return this.pending.get(id)?.request
+  }
+
+  /**
+   * Waits for the answer to a registered question. With a budget the wait
+   * may end first with `{ status: 'waiting' }`; the question stays open (and
+   * an answer given meanwhile is kept) for the next `wait`. A collected
+   * answer forgets the question. Rejects with an AbortError when `signal`
+   * aborts, withdrawing the question, or when the id is unknown.
+   */
+  wait(
+    id: string,
+    options: AskUserWaitOptions = {},
+  ): Promise<AskUserWaitResult> {
+    const entry = this.pending.get(id)
+    if (!entry) return Promise.reject(new AskUserAbortedError())
+    if (entry.response) {
+      this.pending.delete(id)
+      return Promise.resolve({ status: 'answered', response: entry.response })
+    }
+    const { signal, budgetMs } = options
+    if (signal?.aborted) {
+      this.withdraw(id)
+      return Promise.reject(new AskUserAbortedError())
+    }
+    return new Promise<AskUserWaitResult>((resolve, reject) => {
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const cleanup = () => {
+        entry.waiters.delete(waiter)
+        signal?.removeEventListener('abort', onAbort)
+        if (timer !== undefined) clearTimeout(timer)
+      }
+      const waiter = (response: AskUserResponse) => {
+        cleanup()
+        resolve({ status: 'answered', response })
+      }
+      const onAbort = () => {
+        cleanup()
+        this.withdraw(id)
+        reject(new AskUserAbortedError())
+      }
+      entry.waiters.add(waiter)
+      signal?.addEventListener('abort', onAbort, { once: true })
+      if (budgetMs !== undefined) {
+        timer = setTimeout(
+          () => {
+            cleanup()
+            resolve({ status: 'waiting' })
+          },
+          Math.min(Math.max(budgetMs, 0), MAX_TIMER_DELAY_MS),
+        )
+      }
+    })
+  }
+
+  answer(id: string, input: AskUserAnswerInput): AnswerResult {
+    const entry = this.pending.get(id)
+    if (!entry || entry.response) return { ok: false, reason: 'not-found' }
+    const response = validateAnswer(entry.request, input)
+    if ('error' in response) {
+      return { ok: false, reason: 'invalid', message: response.error }
+    }
+    if (entry.waiters.size > 0) {
+      this.pending.delete(id)
+      for (const waiter of [...entry.waiters]) waiter(response)
+    } else {
+      // No call is waiting right now: hold the answer for the next one.
+      entry.response = response
+    }
+    this.emit()
+    return { ok: true }
+  }
+
+  /** Oldest first, so surfaces show questions in the order they were asked. */
+  list(conversationId?: string): AskUserRequest[] {
+    return [...this.pending.values()]
+      .filter((entry) => !entry.response)
+      .map((entry) => entry.request)
+      .filter(
+        (request) =>
+          conversationId === undefined ||
+          request.conversationId === conversationId,
+      )
+      .sort((a, b) => a.createdAt - b.createdAt)
+  }
+
+  subscribe(listener: Listener): () => void {
+    this.listeners.add(listener)
+    return () => {
+      this.listeners.delete(listener)
+    }
+  }
+
+  private withdraw(id: string): void {
+    const entry = this.pending.get(id)
+    if (!entry) return
+    this.pending.delete(id)
+    if (!entry.response) this.emit()
+  }
+
+  private emit(): void {
+    const snapshot = this.list()
+    for (const listener of this.listeners) {
+      try {
+        listener(snapshot)
+      } catch {
+        // A broken subscriber (closed SSE stream) must not block the others.
+      }
+    }
+  }
+}
+
+/** The process-wide broker shared by the tool, the routes and the phone proxy. */
+export const askUserBroker = new AskUserBroker()

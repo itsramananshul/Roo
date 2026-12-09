@@ -17,6 +17,11 @@ import {
   type UIMessageChunk,
 } from 'ai'
 import { AiSdkAgent } from '../../agent/ai-sdk-agent'
+import {
+  formatAttachmentsForPrompt,
+  prepareAttachments,
+  scopeDocumentReads,
+} from '../../agent/attachments'
 import { toChatErrorText } from '../../agent/chat-error'
 import { formatUserMessage } from '../../agent/format-message'
 import {
@@ -27,15 +32,25 @@ import {
   getGoal,
   goalOutcomeFromText,
   hydrateGoal,
+  pauseGoal,
   setGoal,
 } from '../../agent/goals'
 import {
+  closeUnfinishedToolParts,
   filterValidMessages,
+  STOPPED_TOOL_ERROR_TEXT,
   sanitizeMessagesForToolset,
   stripReasoningParts,
 } from '../../agent/message-validation'
 import type { AgentSession, SessionStore } from '../../agent/session-store'
-import { insertSteerMessages } from '../../agent/steering'
+import {
+  endsWithAssistantReply,
+  insertSteerMessages,
+  isUndeliveredSteer,
+  mergeUndeliveredSteers,
+  undeliveredSteerMessage,
+  withUndeliveredPromptText,
+} from '../../agent/steering'
 import type { ResolvedAgentConfig } from '../../agent/types'
 import {
   AcpAgentPreparationError,
@@ -71,7 +86,6 @@ import { resolveBrowserContextPageIds } from '../utils/resolve-browser-context-p
 import { shouldPersist } from './chat-persistence-mode'
 import {
   describeMcpChange,
-  describeModeChange,
   describeWorkspaceChange,
 } from './chat-service.helpers'
 import {
@@ -80,6 +94,13 @@ import {
   ConversationRuns,
   type ConversationTabGroupPresentation,
 } from './conversation-runs'
+import {
+  chainTurnStreams,
+  followUpRequest,
+  refreshBrowserContext,
+  type TurnOutcome,
+} from './turn-chain'
+import { noteLegacyChatMode } from './unified-mode'
 
 export interface ChatServiceDeps {
   sessionStore: SessionStore
@@ -92,7 +113,7 @@ export interface ChatServiceDeps {
   resourcesDir?: string | null
   activity?: ServerActivity
   acpAgentStore?: Pick<AcpAgentStore, 'get'>
-  acpRuntime?: Pick<AcpAgentRuntime, 'stream' | 'close' | 'warm' | 'steer'>
+  acpRuntime?: Pick<AcpAgentRuntime, 'stream' | 'close' | 'warm'>
   conversationStore?: Pick<ConversationStore, 'get' | 'save'>
   conversationRuns?: ConversationRuns
   /** Injectable so chat tests do not need a database or a model. */
@@ -102,7 +123,7 @@ export interface ChatServiceDeps {
 export class ChatService {
   private acpAgentStore: Pick<AcpAgentStore, 'get'> | undefined
   private acpRuntime:
-    | Pick<AcpAgentRuntime, 'stream' | 'close' | 'warm' | 'steer'>
+    | Pick<AcpAgentRuntime, 'stream' | 'close' | 'warm'>
     | undefined
   private readonly acpMessages = new Map<string, UIMessage[]>()
   private readonly acpConversationAgents = new Map<string, string>()
@@ -127,6 +148,16 @@ export class ChatService {
       deps.conversationRuns ?? new ConversationRuns({ activity: deps.activity })
   }
 
+  /**
+   * Instructions a stopped or failed run never delivered, per conversation.
+   * They are already in the history, but a stopped turn's own onFinish can
+   * still rewrite that history afterwards, so they are re-merged there and
+   * kept until the next turn has picked them up.
+   */
+  private readonly undeliveredSteers = new Map<string, UIMessage[]>()
+  /** Id of the user message that opened the current ACP turn. */
+  private readonly acpTurnStarts = new Map<string, string>()
+
   async processMessage(
     request: HydratedChatRequest,
     _requestAbortSignal: AbortSignal,
@@ -134,14 +165,11 @@ export class ChatService {
     // A goal is per conversation and outlives the process, so it is loaded
     // before the turn decides whether to run a goal loop.
     await hydrateGoal(request.conversationId)
-    if (request.goal === null) {
-      clearGoal(request.conversationId)
-    } else if (typeof request.goal === 'string' && request.goal.length > 0) {
-      setGoal(request.conversationId, request.goal)
-    }
 
     try {
-      await this.startRun(request)
+      // The goal change rides on this turn, so it applies only once the run
+      // is admitted: a request refused with 409 must leave the goal alone.
+      await this.startRun(request, () => applyRequestGoal(request))
     } catch (error) {
       if (error instanceof ConversationRunAlreadyActiveError) {
         return Response.json(
@@ -162,73 +190,39 @@ export class ChatService {
    * Adds a message to the turn that is already running.
    *
    * Returns false when nothing is live, so the caller can fall back to an
-   * ordinary send. A delivered message never stops the run: the model path
-   * folds it into the next model step, and the ACP path injects a steering
-   * prompt, downgrading to the next turn if the CLI refuses.
+   * ordinary send. A queued message never stops the run: the model path folds
+   * it into the next model step, and an ACP run, whose CLI cannot take input
+   * mid-turn, sends it as the next turn of the same run. Until then it stays
+   * queued, so the user can still edit or cancel it.
    */
   async steer(conversationId: string, message: string): Promise<boolean> {
-    // Delivery is owned by whoever is running: the model path drains the queue
-    // at its next step, and an ACP run has a handler that injects the message
-    // into the live CLI turn. Neither stops the run.
     return this.conversationRuns.steer(conversationId, message)
-  }
-
-  /**
-   * Best-effort injection into the live CLI turn. A refusal is not an error:
-   * the run manager keeps the message and delivers it as the next turn.
-   */
-  private async injectAcpSteer(
-    request: AcpChatRequest,
-    message: string,
-  ): Promise<boolean> {
-    const delivered = await this.getAcpRuntime()
-      .steer({
-        agentId: request.target.agentId,
-        conversationId: request.conversationId,
-        text: message,
-      })
-      .catch(() => false)
-    if (delivered) this.appendAcpSteerToHistory(request, message)
-    return delivered
-  }
-
-  private appendAcpSteerToHistory(
-    request: AcpChatRequest,
-    message: string,
-  ): void {
-    const historyKey = `${request.target.agentId}:${request.conversationId}`
-    const history = this.acpMessages.get(historyKey)
-    if (!history) return
-    history.push({
-      id: crypto.randomUUID(),
-      role: 'user',
-      parts: [{ type: 'text', text: message }],
-    })
   }
 
   private async startRun(
     request: HydratedChatRequest,
-    steers: readonly string[] = [],
+    onAdmitted?: () => void,
   ): Promise<void> {
     const isAcp =
       request.target.type === 'claude' ||
       request.target.type === 'codex' ||
       request.target.type === 'custom'
+    let publish: ((messages: UIMessage[]) => boolean) | undefined
 
     await this.conversationRuns.start({
       conversationId: request.conversationId,
       messages: [],
       panelTabIds: browserContextTabIds(request.browserContext),
       panelsVisible: !request.isScheduledTask,
-      steers,
       tabGroup: request.isScheduledTask
         ? undefined
         : conversationTabGroup(request),
-      createStream: async (abortSignal, _runId, updateMessages, steer) => {
-        steer.register((message) => {
-          if (!isAcp) return false
-          return this.injectAcpSteer(request as AcpChatRequest, message)
-        })
+      // No steer consumer is registered. acpx has no mid-turn injection: its
+      // "steer" mode queues a full extra turn behind the active one, outside
+      // this run's abort signal. Queued messages are taken between turns.
+      createStream: async (abortSignal, _runId, updateMessages) => {
+        publish = updateMessages
+        onAdmitted?.()
         return await this.createTurnStream(
           request,
           isAcp,
@@ -236,11 +230,16 @@ export class ChatService {
           updateMessages,
         )
       },
-      // Undelivered instructions become the next turn instead of being lost.
-      // Only a turn that ended on its own chains: a stop or a failure must not
-      // immediately restart the agent.
-      onSettled: (status, leftovers) => {
-        if (status !== 'completed' || leftovers.length === 0) return
+      // A message queued too late for the run's last turn starts a follow-up
+      // run when the run ended on its own. A stop or a failure must not
+      // restart the agent, so those messages are kept in the history, marked
+      // as never delivered, instead of being dropped.
+      onSettled: (status, leftovers, entries) => {
+        if (leftovers.length === 0) return
+        if (status !== 'completed') {
+          this.keepUndeliveredSteers(request, isAcp, entries, publish)
+          return
+        }
         void this.startFollowUp(request, leftovers).catch((error) => {
           logger.warn('Follow-up turn failed to start', {
             conversationId: request.conversationId,
@@ -259,26 +258,104 @@ export class ChatService {
       this.conversationRuns.getSnapshot(request.conversationId)?.status ===
       'running'
     ) {
+      // Another turn started first: it takes the messages instead.
+      for (const message of messages) {
+        this.conversationRuns.enqueueSteer(request.conversationId, message)
+      }
       return
     }
     // The undelivered instruction becomes the next turn's user message, so the
     // agent continues from what the user actually asked, not from the prompt
     // that started the previous turn.
-    const followUp = {
-      ...request,
-      message: messages.join('\n\n'),
-    } as HydratedChatRequest
-    await this.startRun(followUp)
+    await this.startRun(
+      followUpRequest(
+        request,
+        messages.join('\n\n'),
+        await refreshBrowserContext(this.deps.browser, request.browserContext),
+      ),
+    )
   }
 
   /**
-   * One user turn plus the goal loop around it.
+   * Records queued instructions that a stopped or failed run never handed to
+   * the agent. They join the history as user messages marked undelivered, so
+   * the panel can show them as such and the agent is told it never saw them.
+   */
+  private keepUndeliveredSteers(
+    request: HydratedChatRequest,
+    isAcp: boolean,
+    entries: readonly { id: string; text: string }[],
+    publish: ((messages: UIMessage[]) => boolean) | undefined,
+  ): void {
+    const conversationId = request.conversationId
+    const notes = entries.map((entry) =>
+      undeliveredSteerMessage(entry.id, entry.text),
+    )
+    this.undeliveredSteers.set(conversationId, [
+      ...(this.undeliveredSteers.get(conversationId) ?? []),
+      ...notes,
+    ])
+
+    let messages: UIMessage[] | undefined
+    let persistInput: Omit<SaveConversationInput, 'messages'> | undefined
+    if (isAcp) {
+      const acp = request as AcpChatRequest
+      const history = this.acpMessages.get(
+        `${acp.target.agentId}:${conversationId}`,
+      )
+      if (history) {
+        // In place: a late onFinish of the stopped turn holds this array.
+        const merged = mergeUndeliveredSteers(history, notes)
+        history.splice(0, history.length, ...merged)
+        messages = history
+        persistInput = {
+          id: conversationId,
+          targetType: acp.target.type,
+          origin: acp.origin,
+          agentId: acp.target.agentId,
+        }
+      }
+    } else {
+      const session = this.deps.sessionStore.get(conversationId)
+      if (session) {
+        session.agent.messages = mergeUndeliveredSteers(
+          session.agent.messages,
+          notes,
+        )
+        messages = session.agent.messages
+        persistInput = {
+          id: conversationId,
+          targetType: 'browseros',
+          origin: request.origin,
+        }
+      }
+    }
+    if (!messages || !persistInput) return
+    publish?.(messages)
+    // Same durability rule as a turn: only a history that ends on a reply.
+    if (shouldPersist(request) && endsWithAssistantReply(messages)) {
+      void this.persistConversation({
+        ...persistInput,
+        messages: [...messages],
+      })
+    }
+  }
+
+  /** Hands pending undelivered notes to the turn that is starting. */
+  private takeUndeliveredSteers(conversationId: string): UIMessage[] {
+    const pending = this.undeliveredSteers.get(conversationId) ?? []
+    this.undeliveredSteers.delete(conversationId)
+    return pending
+  }
+
+  /**
+   * A run: the user's turn, then as many further turns as it needs.
    *
-   * Without a goal this is exactly one turn. With one, the loop re-enters the
-   * model every time the turn ends while the goal is still active, so a
-   * progress update or a summary cannot end the work. Only `goal_complete`,
-   * `goal_blocked`, a stop, or an empty turn (which would otherwise spin
-   * forever at zero cost) ends it.
+   * After each turn the run decides whether to continue. Messages queued
+   * while the turn was busy go first; an active goal (checked now, not when
+   * the run began, so a goal set mid-run takes effect) adds a continuation.
+   * Only `goal_complete`, `goal_blocked`, a stop, a failed turn, or an empty
+   * goal turn (which would otherwise spin forever at zero cost) ends a goal.
    */
   private async createTurnStream(
     request: HydratedChatRequest,
@@ -286,56 +363,86 @@ export class ChatService {
     abortSignal: AbortSignal,
     updateMessages: (messages: UIMessage[]) => boolean,
   ): Promise<ReadableStream<UIMessageChunk>> {
-    if (!activeGoal(request.conversationId)) {
-      return this.runTurn(request, isAcp, abortSignal, updateMessages)
-    }
-
-    return createUIMessageStream({
-      execute: async ({ writer }) => {
-        await this.runGoalLoop(
+    // The first turn is prepared before the stream is returned, so setup
+    // errors (unknown agent, busy session) still answer the HTTP request.
+    const first = await this.runTurn(
+      request,
+      isAcp,
+      abortSignal,
+      updateMessages,
+    )
+    let iterations = 0
+    return chainTurnStreams(
+      first,
+      (outcome) => {
+        iterations += 1
+        const message = this.nextTurnMessage(
           request,
           isAcp,
           abortSignal,
+          outcome,
+          iterations,
+        )
+        if (message === undefined) return undefined
+        return this.startNextTurn(
+          request,
+          message,
+          isAcp,
+          abortSignal,
           updateMessages,
-          writer,
         )
       },
-    })
+      (error) => (error instanceof Error ? error.message : String(error)),
+    )
   }
 
-  private async runGoalLoop(
+  private async startNextTurn(
     request: HydratedChatRequest,
+    message: string,
     isAcp: boolean,
     abortSignal: AbortSignal,
     updateMessages: (messages: UIMessage[]) => boolean,
-    writer: { write(chunk: UIMessageChunk): void },
-  ): Promise<void> {
-    let message = request.message
-    let iterations = 0
-    while (!abortSignal.aborted) {
-      const turnRequest = { ...request, message } as HydratedChatRequest
-      const turn = await this.runTurn(
-        turnRequest,
-        isAcp,
-        abortSignal,
-        updateMessages,
-      )
-      const producedOutput = await forwardTurn(turn, writer)
-      if (abortSignal.aborted) return
-      if (isAcp) this.settleAcpGoalFromText(request)
-      if (!activeGoal(request.conversationId)) return
-      iterations += 1
+  ): Promise<ReadableStream<UIMessageChunk>> {
+    return await this.runTurn(
+      followUpRequest(
+        request,
+        message,
+        await refreshBrowserContext(this.deps.browser, request.browserContext),
+      ),
+      isAcp,
+      abortSignal,
+      updateMessages,
+    )
+  }
+
+  /** The next turn's user message, or undefined when the run is done. */
+  private nextTurnMessage(
+    request: HydratedChatRequest,
+    isAcp: boolean,
+    abortSignal: AbortSignal,
+    outcome: TurnOutcome,
+    iterations: number,
+  ): string | undefined {
+    if (abortSignal.aborted) return undefined
+    if (isAcp) this.settleAcpGoalFromText(request)
+    // A failed turn is not retried on its own. Anything still queued stays on
+    // the run and is kept as undelivered when the run settles as failed.
+    if (outcome.errored) return undefined
+    const steers = this.conversationRuns.takeSteers(request.conversationId)
+    const goal = activeGoal(request.conversationId)
+    if (steers.length === 0) {
+      if (!goal) return undefined
       // Nothing was produced and no tools ran: re-entering would repeat an
       // empty message forever. Stop and say so rather than spin.
-      if (!producedOutput) {
+      if (!outcome.produced) {
         logger.warn('Goal loop stopped after an empty turn', {
           conversationId: request.conversationId,
           iterations,
         })
-        return
+        return undefined
       }
-      message = GOAL_CONTINUE_MESSAGE
     }
+    return [...steers, ...(goal ? [GOAL_CONTINUE_MESSAGE] : [])].join('\n\n')
   }
 
   /**
@@ -351,12 +458,20 @@ export class ChatService {
     }
   }
 
+  /**
+   * The latest assistant text of the turn that just ended. Only messages after
+   * that turn's own user message count: an older reply's marker must not end
+   * (or block) a goal that is still being worked on.
+   */
   private lastAcpAssistantText(request: AcpChatRequest): string | undefined {
     const history = this.acpMessages.get(
       `${request.target.agentId}:${request.conversationId}`,
     )
-    if (!history) return undefined
-    for (let index = history.length - 1; index >= 0; index--) {
+    const turnStart = this.acpTurnStarts.get(request.conversationId)
+    if (!history || !turnStart) return undefined
+    const start = history.findIndex((message) => message.id === turnStart)
+    if (start < 0) return undefined
+    for (let index = history.length - 1; index > start; index--) {
       const message = history[index]
       if (message?.role !== 'assistant') continue
       const text = message.parts
@@ -421,6 +536,7 @@ export class ChatService {
   ): Promise<void> {
     const agent = await this.getAcpAgentStore().get(request.target.agentId)
     if (!agent || agent.type !== request.target.type) return
+    noteLegacyChatMode(request, 'warm')
 
     const browserContext = await resolveBrowserContextPageIds(
       this.deps.browser,
@@ -441,7 +557,8 @@ export class ChatService {
       },
       conversationId: request.conversationId,
       browserToolLeaseToken: acpToolLease.token,
-      readOnly: request.mode === 'chat',
+      // One mode: chat turns always get the full tool catalogue.
+      readOnly: false,
       accessMode: request.accessMode,
       browserContext,
     })
@@ -452,7 +569,11 @@ export class ChatService {
   }
 
   async stop(conversationId: string): Promise<boolean> {
-    return await this.conversationRuns.stop(conversationId)
+    const stopped = await this.conversationRuns.stop(conversationId)
+    // Stop is an explicit "not now": an active goal must not silently resume
+    // on the next, possibly unrelated, message. It waits to be resumed.
+    if (stopped) pauseGoal(conversationId)
+    return stopped
   }
 
   subscribePanelAssignments() {
@@ -466,6 +587,7 @@ export class ChatService {
     updateMessages: (messages: UIMessage[]) => boolean,
   ): Promise<ReadableStream<UIMessageChunk>> {
     const { sessionStore } = this.deps
+    noteLegacyChatMode(request, 'browseros')
 
     const llmConfig = await resolveLLMConfig(request, this.deps.browserosId)
 
@@ -493,7 +615,6 @@ export class ChatService {
       workingDir: request.userWorkingDir,
       supportsImages: request.supportsImages,
       supportsReasoning: request.supportsReasoning,
-      chatMode: request.mode === 'chat',
       accessMode: request.accessMode,
       isScheduledTask: request.isScheduledTask,
       origin: request.origin,
@@ -510,35 +631,28 @@ export class ChatService {
     // rebuild. rebuildSession restamps these, so both change detection and the
     // notices below must read from this snapshot, not from the (possibly
     // rebuilt) session.
-    const requestChatMode = agentConfig.chatMode ?? false
     const requestAccessMode = agentConfig.accessMode ?? 'full'
     const prior = session && {
       mcpServerKey: session.mcpServerKey,
       workingDir: session.workingDir,
-      chatMode: session.chatMode,
       accessMode: session.accessMode,
     }
 
     const mcpChanged = !!prior && prior.mcpServerKey !== mcpServerKey
     const workspaceChanged =
       !!prior && prior.workingDir !== request.userWorkingDir
-    const modeChanged = !!prior && prior.chatMode !== requestChatMode
     const accessModeChanged = !!prior && prior.accessMode !== requestAccessMode
 
     // One rebuild reflects every change, because rebuildSession reads the
-    // current agentConfig, mcpServerKey, and request. Switching to chat mode
-    // drops the agent's record of tool calls it already made
-    // (sanitizeMessagesForToolset removes parts the narrower toolset lacks) and
-    // switching back does not restore them.
-    if (
-      session &&
-      (mcpChanged || workspaceChanged || modeChanged || accessModeChanged)
-    ) {
+    // current agentConfig, mcpServerKey, and request. A narrower toolset drops
+    // the agent's record of tool calls it already made
+    // (sanitizeMessagesForToolset removes parts the toolset lacks) and widening
+    // it again does not restore them.
+    if (session && (mcpChanged || workspaceChanged || accessModeChanged)) {
       logger.info('Rebuilding session for mid-conversation input changes', {
         conversationId: request.conversationId,
         mcpChanged,
         workspaceChanged,
-        modeChanged,
         accessModeChanged,
       })
       session = await this.rebuildSession(
@@ -557,16 +671,7 @@ export class ChatService {
     }
     if (workspaceChanged && prior) {
       contextChanges.push(
-        describeWorkspaceChange(
-          prior.workingDir,
-          request.userWorkingDir,
-          requestChatMode,
-        ),
-      )
-    }
-    if (modeChanged) {
-      contextChanges.push(
-        describeModeChange(requestChatMode, !!request.userWorkingDir),
+        describeWorkspaceChange(prior.workingDir, request.userWorkingDir),
       )
     }
 
@@ -635,7 +740,6 @@ export class ChatService {
         browserContext,
         mcpServerKey,
         workingDir: request.userWorkingDir,
-        chatMode: requestChatMode,
         accessMode: requestAccessMode,
         outputFileAccess,
       }
@@ -689,16 +793,38 @@ export class ChatService {
     // Memory is read before the message is wrapped, so the prompt carries it
     // alongside the page. A disabled toggle or an incognito turn skips the
     // read entirely rather than leaving the block empty.
+    // The active tab's URL selects site rules and site playbooks too.
     const memory = this.shouldUseMemory(request)
-      ? await this.getMemory().retrieve(request.message, request.conversationId)
+      ? await this.getMemory().retrieve(
+          request.message,
+          request.conversationId,
+          { url: resolvedMessageContext?.activeTab?.url },
+        )
       : undefined
-    const userContent = formatUserMessage(
-      request.message,
-      resolvedMessageContext,
-      request.selectedText,
-      request.selectedTextSource,
-      memory,
+    // Attachments are read into the prompt: images stay images for a vision
+    // model, documents become text. A file the model cannot read is reported
+    // in the prompt instead of silently disappearing.
+    const preparedAttachments = await prepareAttachments(
+      request.attachments ?? [],
+      {
+        imagesSupported: request.supportsImages !== false,
+        signal: abortSignal,
+      },
     )
+    // document_read / document_parse_invoice follow filesystem_read's rules;
+    // they learn this session's workspace here. Chat turns are never read-only.
+    scopeDocumentReads(session.outputFileAccess, {
+      readOnly: false,
+      workspaceDir: session.workingDir,
+    })
+    const userContent =
+      formatUserMessage(
+        request.message,
+        resolvedMessageContext,
+        request.selectedText,
+        request.selectedTextSource,
+        memory,
+      ) + formatAttachmentsForPrompt(preparedAttachments)
 
     const contextPrefix =
       contextChanges.length > 0
@@ -711,11 +837,31 @@ export class ChatService {
     // <selected_text> + <USER_QUERY>) is built as a transient prompt
     // copy below — the LLM sees it, the user-visible state never
     // does.
+    // Instructions an earlier stopped run never delivered join the history
+    // before this turn's message, in the order they were typed.
+    // Whatever produced this history (a reload from SQLite, a rebuilt session,
+    // a fork or edit-and-resend branch, client-supplied history), a tool call
+    // left without a result would make the provider reject the whole prompt,
+    // so one is closed here before the turn starts.
+    session.agent.messages = closeUnfinishedToolParts(
+      mergeUndeliveredSteers(
+        session.agent.messages,
+        this.takeUndeliveredSteers(request.conversationId),
+      ),
+    )
     const messagesBeforeTurn = [...session.agent.messages]
     // A turn owns its steers. Clearing here means a steer delivered in an
     // earlier turn is never replayed into this one on a reused session.
     session.steered = []
-    session.agent.appendUserMessage(request.message)
+    session.agent.appendUserMessage(
+      request.message,
+      preparedAttachments.images.map((image) => ({
+        type: 'file' as const,
+        mediaType: image.mediaType,
+        url: image.dataUrl,
+        filename: image.name,
+      })),
+    )
     const promptUserText = contextPrefix + userContent
     const wrappedUserMessageId =
       session.agent.messages[session.agent.messages.length - 1]?.id
@@ -723,13 +869,16 @@ export class ChatService {
     // Strip reasoning from the request copy only. session.agent.messages keeps
     // reasoning so it still persists to SQLite and renders in the client history;
     // the model must not see replayed reasoning (see stripReasoningParts).
-    const promptUiMessages: UIMessage[] = stripReasoningParts(
-      filterValidMessages(session.agent.messages),
+    const promptUiMessages: UIMessage[] = withUndeliveredPromptText(
+      stripReasoningParts(filterValidMessages(session.agent.messages)),
     ).map((message) =>
       message.id === wrappedUserMessageId && message.role === 'user'
         ? {
             ...message,
-            parts: [{ type: 'text' as const, text: promptUserText }],
+            parts: [
+              { type: 'text' as const, text: promptUserText },
+              ...message.parts.filter((part) => part.type !== 'text'),
+            ],
           }
         : message,
     )
@@ -755,25 +904,61 @@ export class ChatService {
           })
           return toChatErrorText(error, { provider: agentConfig.provider })
         },
-        onFinish: async ({ messages }: { messages: UIMessage[] }) => {
-          const restored = messages.map((message) =>
+        onFinish: async ({
+          messages,
+          isAborted,
+        }: {
+          messages: UIMessage[]
+          isAborted: boolean
+        }) => {
+          const undelivered = new Map(
+            messagesBeforeTurn
+              .filter(isUndeliveredSteer)
+              .map((message) => [message.id, message]),
+          )
+          // A Stop or a failure mid-tool leaves that tool call without a
+          // result. Record one now, or the next turn's prompt is rejected
+          // (MissingToolResultsError) and the panel shows it running forever.
+          // A Stop cancels the stream, which the SDK does not always report
+          // as isAborted, so the run's own signal decides the wording.
+          const settled = closeUnfinishedToolParts(
+            messages,
+            abortSignal.aborted || isAborted
+              ? STOPPED_TOOL_ERROR_TEXT
+              : undefined,
+          )
+          const restored = settled.map((message) =>
             message.id === wrappedUserMessageId && message.role === 'user'
               ? {
                   ...message,
-                  parts: [{ type: 'text' as const, text: request.message }],
+                  parts: [
+                    { type: 'text' as const, text: request.message },
+                    ...message.parts.filter((part) => part.type !== 'text'),
+                  ],
                 }
-              : message,
+              : (undelivered.get(message.id) ?? message),
           )
           // Mid-run instructions were folded into the model prompt, not into the
-          // SDK's message list, so they are merged back here. Without this the
-          // next turn reloads a transcript that has lost them.
+          // SDK's message list, so they are merged back here, inside the turn
+          // they were typed in. Without this the next turn reloads a
+          // transcript that has lost them.
           const steered = session.steered?.splice(0) ?? []
-          session.agent.messages = filterValidMessages(
-            insertSteerMessages(restored, steered, (text) => ({
-              id: crypto.randomUUID(),
-              role: 'user' as const,
-              parts: [{ type: 'text' as const, text }],
-            })),
+          session.agent.messages = mergeUndeliveredSteers(
+            filterValidMessages(
+              insertSteerMessages(
+                restored,
+                steered,
+                (text) => ({
+                  id: crypto.randomUUID(),
+                  role: 'user' as const,
+                  parts: [{ type: 'text' as const, text }],
+                }),
+                wrappedUserMessageId,
+              ),
+            ),
+            // A stop can settle the run before this callback lands; the
+            // instructions it never delivered must survive this rewrite.
+            this.undeliveredSteers.get(request.conversationId) ?? [],
           )
           updateMessages(session.agent.messages)
 
@@ -782,9 +967,7 @@ export class ChatService {
           // message; persisting that corrupts durable history, because the next
           // turn reloads it and appends another user message, and the provider
           // rejects back-to-back user messages.
-          const turnCompleted =
-            session.agent.messages[session.agent.messages.length - 1]?.role ===
-            'assistant'
+          const turnCompleted = endsWithAssistantReply(session.agent.messages)
 
           logger.info('Agent execution complete', {
             conversationId: request.conversationId,
@@ -838,6 +1021,10 @@ export class ChatService {
     conversationId: string,
   ): Promise<{ deleted: boolean; sessionCount: number }> {
     const runDeleted = await this.conversationRuns.delete(conversationId)
+    // A deleted conversation's goal must not linger in memory or SQLite.
+    clearGoal(conversationId)
+    this.undeliveredSteers.delete(conversationId)
+    this.acpTurnStarts.delete(conversationId)
     let acpDeleted = false
     const acpAgentId = this.acpConversationAgents.get(conversationId)
     if (acpAgentId) {
@@ -884,6 +1071,7 @@ export class ChatService {
         Response.json({ error: 'Agent type mismatch' }, { status: 400 }),
       )
     }
+    noteLegacyChatMode(request, 'acp')
 
     const browserContext = await resolveBrowserContextPageIds(
       this.deps.browser,
@@ -895,15 +1083,34 @@ export class ChatService {
       browserContext,
     )
     const memory = this.shouldUseMemory(request)
-      ? await this.getMemory().retrieve(request.message, request.conversationId)
+      ? await this.getMemory().retrieve(
+          request.message,
+          request.conversationId,
+          { url: browserContext?.activeTab?.url },
+        )
       : undefined
-    const userContent = formatUserMessage(
-      request.message,
-      browserContext,
-      request.selectedText,
-      request.selectedTextSource,
-      memory,
+    const preparedAttachments = await prepareAttachments(
+      request.attachments ?? [],
+      {
+        imagesSupported: request.supportsImages !== false,
+        signal: abortSignal,
+      },
     )
+    scopeDocumentReads(
+      this.acpToolLeases.get(request.conversationId)?.outputFileAccess,
+      {
+        readOnly: false,
+        workspaceDir: request.userWorkingDir ?? agent.workingDirectory,
+      },
+    )
+    const userContent =
+      formatUserMessage(
+        request.message,
+        browserContext,
+        request.selectedText,
+        request.selectedTextSource,
+        memory,
+      ) + formatAttachmentsForPrompt(preparedAttachments)
     const promptBase = request.userSystemPrompt?.trim()
       ? `${request.userSystemPrompt.trim()}\n\n${userContent}`
       : userContent
@@ -917,14 +1124,19 @@ export class ChatService {
     const history: UIMessage[] =
       this.acpMessages.get(historyKey) ??
       (await this.loadAcpDisplayHistory(agent.id, request))
+    // Instructions an earlier stopped run never delivered join the history
+    // before this turn's message. In place: other closures hold this array.
+    for (const note of this.takeUndeliveredSteers(request.conversationId)) {
+      if (!history.some((message) => message.id === note.id)) history.push(note)
+    }
     const priorHistoryLength = history.length
     const messageId = crypto.randomUUID()
-    const files = (request.attachments ?? []).map((attachment) => ({
+    // Images travel as attachments; documents were already folded into the
+    // prompt text, so sending them as binaries would only waste tokens.
+    const files = preparedAttachments.images.map((image) => ({
       type: 'file' as const,
-      mediaType: attachment.mediaType,
-      url: attachment.data.startsWith('data:')
-        ? attachment.data
-        : `data:${attachment.mediaType};base64,${attachment.data}`,
+      mediaType: image.mediaType,
+      url: image.dataUrl,
     }))
     const visibleUserMessage: UIMessage = {
       id: messageId,
@@ -939,7 +1151,9 @@ export class ChatService {
     history.push(visibleUserMessage)
     this.acpMessages.set(historyKey, history)
     this.acpConversationAgents.set(request.conversationId, agent.id)
-    const promptMessages = history.map((message) =>
+    // The goal outcome is read only from replies after this message.
+    this.acpTurnStarts.set(request.conversationId, messageId)
+    const promptMessages = withUndeliveredPromptText(history).map((message) =>
       message.id === messageId
         ? {
             ...message,
@@ -958,23 +1172,45 @@ export class ChatService {
       },
       conversationId: request.conversationId,
       browserToolLeaseToken: acpToolLease.token,
-      readOnly: request.mode === 'chat',
+      readOnly: false,
       accessMode: request.accessMode,
       messages: promptMessages,
       browserContext,
       abortSignal,
       onFinish: async ({ messages, isAborted }) => {
         const existingIds = new Set(history.map((message) => message.id))
-        history.push(
-          ...messages.filter((message) => !existingIds.has(message.id)),
+        // ACP replays history with ignoreIncompleteToolCalls, so an unfinished
+        // tool call cannot break the next prompt; it is closed anyway so the
+        // panel shows it stopped instead of running forever.
+        const settled = closeUnfinishedToolParts(
+          messages,
+          abortSignal.aborted || isAborted
+            ? STOPPED_TOOL_ERROR_TEXT
+            : undefined,
         )
+        history.push(
+          ...settled.filter((message) => !existingIds.has(message.id)),
+        )
+        // A stop can settle the run before this callback lands; keep the
+        // instructions it never delivered after the partial reply.
+        const pending = new Set(
+          (this.undeliveredSteers.get(request.conversationId) ?? []).map(
+            (message) => message.id,
+          ),
+        )
+        if (pending.size > 0) {
+          const ordered = [
+            ...history.filter((message) => !pending.has(message.id)),
+            ...history.filter((message) => pending.has(message.id)),
+          ]
+          history.splice(0, history.length, ...ordered)
+        }
         updateMessages(history)
 
         // Same rule as the LLM path above: an incognito turn never reaches
         // SQLite, and a turn without an assistant reply is not durable history
         // (the next turn would append a second user message).
-        const turnCompleted =
-          !isAborted && history[history.length - 1]?.role === 'assistant'
+        const turnCompleted = !isAborted && endsWithAssistantReply(history)
         if (shouldPersist(request) && turnCompleted) {
           await this.persistConversation({
             id: request.conversationId,
@@ -1031,10 +1267,7 @@ export class ChatService {
     return this.acpAgentStore
   }
 
-  private getAcpRuntime(): Pick<
-    AcpAgentRuntime,
-    'stream' | 'close' | 'warm' | 'steer'
-  > {
+  private getAcpRuntime(): Pick<AcpAgentRuntime, 'stream' | 'close' | 'warm'> {
     this.acpRuntime ??= new AcpAgentRuntime({
       serverPort: this.deps.serverPort,
       resourcesDir: this.deps.resourcesDir,
@@ -1070,15 +1303,14 @@ export class ChatService {
 
   private getOrCreateAcpToolLease(
     agentId: string,
-    request: { conversationId: string; mode?: 'chat' | 'agent' },
+    request: { conversationId: string },
     browserContext: BrowserContext | undefined,
   ): BrowserToolLease {
-    const readOnly = request.mode === 'chat'
-    // Only the agent identity and the read-only flag require a new capability.
-    // The browser context is refreshed in place instead: re-minting the token
-    // on every context change restarts the ACP agent process, and a custom
-    // agent re-opens its workspace window on each fresh connection.
-    const fingerprint = JSON.stringify({ agentId, readOnly })
+    // Only the agent identity requires a new capability; chat turns are never
+    // read-only. The browser context is refreshed in place instead: re-minting
+    // the token on every context change restarts the ACP agent process, and a
+    // custom agent re-opens its workspace window on each fresh connection.
+    const fingerprint = JSON.stringify({ agentId })
     const existing = this.acpToolLeases.get(request.conversationId)
     if (existing?.fingerprint === fingerprint) {
       existing.lease.updateBrowserContext(browserContext)
@@ -1090,7 +1322,7 @@ export class ChatService {
       existing?.outputFileAccess ?? createBrowserOutputFileAccess()
     const lease = this.deps.browserMcp.createLease({
       conversationId: request.conversationId,
-      readOnly,
+      readOnly: false,
       outputFileAccess,
       browserContext,
       source: 'acp',
@@ -1132,7 +1364,7 @@ export class ChatService {
       // Only reuse the display copy when it belongs to this agent; the in-memory
       // key is agent-scoped, so a shared conversationId must not cross agents.
       if (stored?.messages.length && stored.agentId === agentId) {
-        return stored.messages
+        return closeUnfinishedToolParts(stored.messages)
       }
     } catch (error) {
       logger.warn('Failed to load ACP display history', {
@@ -1194,7 +1426,6 @@ export class ChatService {
       browserContext,
       mcpServerKey,
       workingDir: request.userWorkingDir,
-      chatMode: agentConfig.chatMode ?? false,
       accessMode: agentConfig.accessMode ?? 'full',
       outputFileAccess,
     }
@@ -1214,7 +1445,8 @@ export class ChatService {
   ): Promise<{ agent: AiSdkAgent; browserToolLease: BrowserToolLease }> {
     const browserToolLease = this.deps.browserMcp.createLease({
       conversationId: agentConfig.conversationId,
-      readOnly: agentConfig.chatMode ?? false,
+      // One mode: the panel never selects the read-only catalogue.
+      readOnly: false,
       outputFileAccess,
       browserContext,
       source: 'chat',
@@ -1237,12 +1469,13 @@ export class ChatService {
             agentConfig.conversationId,
           )
           const live = this.deps.sessionStore.get(agentConfig.conversationId)
-          if (!live) return texts
-          live.steered ??= []
-          if (texts.length > 0) live.steered.push(...texts)
-          // The whole turn's set, so every later step keeps seeing it and no
-          // earlier turn's steer leaks into this one.
-          return [...live.steered]
+          if (live && texts.length > 0) {
+            live.steered ??= []
+            live.steered.push(...texts)
+          }
+          // Only the new ones: the SDK carries earlier steps' prompts forward,
+          // so returning the whole set would repeat each instruction.
+          return texts
         },
       })
       return { agent, browserToolLease }
@@ -1304,25 +1537,11 @@ function conversationTabGroup(
   return { title: `${prefix}/${task}`, colorKey }
 }
 
-/**
- * Forwards one turn's UI chunks and reports whether it produced anything the
- * user can see. An empty turn is the one case the goal loop must not repeat.
- */
-async function forwardTurn(
-  stream: ReadableStream<UIMessageChunk>,
-  writer: { write(chunk: UIMessageChunk): void },
-): Promise<boolean> {
-  let produced = false
-  for await (const chunk of stream) {
-    if (
-      chunk.type === 'text-delta' ||
-      chunk.type === 'tool-input-start' ||
-      chunk.type === 'tool-input-available' ||
-      chunk.type === 'tool-output-available'
-    ) {
-      produced = true
-    }
-    writer.write(chunk)
+/** Applies a turn's `/goal` change: a string sets it, `null` clears it. */
+function applyRequestGoal(request: HydratedChatRequest): void {
+  if (request.goal === null) {
+    clearGoal(request.conversationId)
+  } else if (typeof request.goal === 'string' && request.goal.length > 0) {
+    setGoal(request.conversationId, request.goal)
   }
-  return produced
 }

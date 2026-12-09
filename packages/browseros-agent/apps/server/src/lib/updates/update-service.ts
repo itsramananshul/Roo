@@ -1,0 +1,545 @@
+/**
+ * @license
+ * Copyright 2025 BrowserOS
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ *
+ * Roo's self-updater, driven by GitHub Releases on the owner's repository.
+ *
+ *   GET  /updates/status   check (cached ~1h) + download progress + last install
+ *   POST /updates/download stream the installer into the updates dir, verified
+ *   POST /updates/install  hand the verified installer to the OS (installer.ts)
+ *
+ * One instance lives for the server's lifetime and owns all update state, so
+ * concurrent status polls share one GitHub request and one download. Nothing
+ * here touches the user's data directory beyond its own `updates/` folder,
+ * and an unreachable or rate-limited GitHub always yields `available: null`
+ * with an error, never a guessed "up to date".
+ */
+
+import { existsSync, readFileSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
+import { logger } from '../logger'
+import {
+  downloadReleaseAsset,
+  isVerifiedDownload,
+  parseSha256Digest,
+} from './asset-download'
+import {
+  type ReleaseAssetInfo,
+  selectReleaseAsset,
+  toUpdateTarget,
+  type UpdateArch,
+  type UpdatePlatform,
+} from './asset-selection'
+import {
+  type CurrentVersionSource,
+  detectRunningAppBundle,
+  resolveCurrentVersion,
+} from './current-version'
+import {
+  fetchLatestRelease,
+  type GithubRelease,
+  ReleaseCheckError,
+  type ReleaseCheckErrorKind,
+  resolveUpdateRepo,
+} from './github-releases'
+import {
+  type DetachedSpawner,
+  INSTALL_RESULT_NAME,
+  InstallError,
+  startMacInstall,
+  startWindowsInstall,
+} from './installer'
+import { compareVersions, normalizeVersionTag } from './version-compare'
+
+export const STATUS_CACHE_TTL_MS = 60 * 60 * 1000
+/** Failed checks are retried sooner than successful ones are refreshed. */
+export const ERROR_CACHE_TTL_MS = 5 * 60 * 1000
+
+export interface UpdateAssetStatus {
+  name: string
+  size: number
+  url: string
+  sha256?: string
+}
+
+export type DownloadPhase = 'idle' | 'downloading' | 'ready' | 'failed'
+
+export interface DownloadStatus {
+  phase: DownloadPhase
+  version: string | null
+  received: number
+  total: number
+  /** True when the file was checked against GitHub's published SHA-256. */
+  digestVerified?: boolean
+  error?: string
+}
+
+export interface LastInstallResult {
+  result: 'ok' | 'failed'
+  reason: string
+  at: string
+}
+
+export interface UpdateStatus {
+  repo: string
+  current: string | null
+  currentSource: CurrentVersionSource
+  latest: string | null
+  /** null means unknown: the check failed or a version could not be read. */
+  available: boolean | null
+  notes: string | null
+  releaseName: string | null
+  releaseUrl: string | null
+  publishedAt: string | null
+  asset: UpdateAssetStatus | null
+  checkedAt: string | null
+  error?: string
+  errorKind?: ReleaseCheckErrorKind | 'unsupported_platform'
+  download: DownloadStatus
+  install: {
+    supported: boolean
+    reason?: string
+    bundlePath?: string | null
+    lastResult?: LastInstallResult | null
+  }
+}
+
+interface CheckResult {
+  at: number
+  release: GithubRelease | null
+  error: ReleaseCheckError | null
+}
+
+export interface UpdateServiceOptions {
+  serverVersion: string
+  resourcesDir?: string
+  repo?: string
+  apiBase?: string
+  fetchImpl?: typeof fetch
+  platform?: NodeJS.Platform
+  arch?: string
+  updatesDir?: string
+  bundlePath?: string | null
+  /** Lets tests download from a loopback HTTP server; production needs https. */
+  allowLoopbackHttp?: boolean
+  spawner?: DetachedSpawner
+  now?: () => number
+  env?: NodeJS.ProcessEnv
+}
+
+/** Where installers are downloaded. ROO_UPDATES_DIR overrides it. */
+export function defaultUpdatesDir(
+  platform: NodeJS.Platform = process.platform,
+  env: NodeJS.ProcessEnv = process.env,
+): string {
+  const override = env.ROO_UPDATES_DIR?.trim()
+  if (override) return override
+  if (platform === 'darwin') {
+    return join(homedir(), 'Library', 'Application Support', 'Roo', 'updates')
+  }
+  if (platform === 'win32') {
+    const base = env.LOCALAPPDATA?.trim() || join(homedir(), 'AppData', 'Local')
+    return join(base, 'Roo', 'updates')
+  }
+  return join(homedir(), '.roo', 'updates')
+}
+
+function isAllowedDownloadUrl(
+  url: string,
+  allowLoopbackHttp: boolean,
+): boolean {
+  try {
+    const parsed = new URL(url)
+    if (parsed.protocol === 'https:') return true
+    return (
+      allowLoopbackHttp &&
+      parsed.protocol === 'http:' &&
+      (parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost')
+    )
+  } catch {
+    return false
+  }
+}
+
+export class UpdateService {
+  private readonly repo: string
+  private readonly target: { platform: UpdatePlatform; arch: UpdateArch } | null
+  private readonly updatesDir: string
+  private readonly bundlePath: string | null
+  private readonly now: () => number
+  private cache: CheckResult | null = null
+  private inflight: Promise<CheckResult> | null = null
+  private download: DownloadStatus = {
+    phase: 'idle',
+    version: null,
+    received: 0,
+    total: 0,
+  }
+  private downloadPath: string | null = null
+  private downloading: Promise<void> | null = null
+
+  constructor(private readonly options: UpdateServiceOptions) {
+    const env = options.env ?? process.env
+    const platform = options.platform ?? process.platform
+    this.repo = options.repo ?? resolveUpdateRepo(env)
+    this.target = toUpdateTarget(platform, options.arch ?? process.arch)
+    this.updatesDir = options.updatesDir ?? defaultUpdatesDir(platform, env)
+    this.bundlePath =
+      options.bundlePath !== undefined
+        ? options.bundlePath
+        : platform === 'darwin'
+          ? detectRunningAppBundle({
+              resourcesDir: options.resourcesDir,
+              execPath: process.execPath,
+              env,
+            })
+          : null
+    this.now = options.now ?? Date.now
+  }
+
+  /** Current status; re-checks GitHub when the cache is stale or `refresh`. */
+  async getStatus(options: { refresh?: boolean } = {}): Promise<UpdateStatus> {
+    const check = await this.check(options.refresh === true)
+    return this.buildStatus(check)
+  }
+
+  private isFresh(check: CheckResult): boolean {
+    const age = this.now() - check.at
+    if (!check.error) return age < STATUS_CACHE_TTL_MS
+    if (check.error.kind === 'rate_limited' && check.error.retryAfter) {
+      return (
+        this.now() <
+        Math.min(check.error.retryAfter, check.at + STATUS_CACHE_TTL_MS)
+      )
+    }
+    return age < ERROR_CACHE_TTL_MS
+  }
+
+  private async check(refresh: boolean): Promise<CheckResult> {
+    if (!refresh && this.cache && this.isFresh(this.cache)) return this.cache
+    if (this.inflight) return this.inflight
+    this.inflight = (async () => {
+      try {
+        const release = await fetchLatestRelease({
+          repo: this.repo,
+          apiBase: this.options.apiBase,
+          fetchImpl: this.options.fetchImpl,
+        })
+        return { at: this.now(), release, error: null }
+      } catch (error) {
+        const classified =
+          error instanceof ReleaseCheckError
+            ? error
+            : new ReleaseCheckError(
+                'http_error',
+                error instanceof Error ? error.message : String(error),
+              )
+        logger.warn('Update check failed', {
+          kind: classified.kind,
+          error: classified.message,
+        })
+        return { at: this.now(), release: null, error: classified }
+      }
+    })()
+    try {
+      this.cache = await this.inflight
+      return this.cache
+    } finally {
+      this.inflight = null
+    }
+  }
+
+  private currentVersion() {
+    return resolveCurrentVersion({
+      bundlePath: this.bundlePath,
+      serverVersion: this.options.serverVersion,
+    })
+  }
+
+  private selectAsset(
+    release: GithubRelease,
+    version: string,
+  ): ReleaseAssetInfo | null {
+    if (!this.target) return null
+    return selectReleaseAsset(
+      release.assets,
+      version,
+      this.target.platform,
+      this.target.arch,
+    )
+  }
+
+  private readLastInstall(): LastInstallResult | null {
+    const path = join(this.updatesDir, INSTALL_RESULT_NAME)
+    if (!existsSync(path)) return null
+    try {
+      const parsed = JSON.parse(
+        readFileSync(path, 'utf8'),
+      ) as Partial<LastInstallResult>
+      if (parsed.result !== 'ok' && parsed.result !== 'failed') return null
+      return {
+        result: parsed.result,
+        reason: String(parsed.reason ?? ''),
+        at: String(parsed.at ?? ''),
+      }
+    } catch {
+      return null
+    }
+  }
+
+  private installSupport(): UpdateStatus['install'] {
+    const lastResult = this.readLastInstall()
+    if (!this.target) {
+      return {
+        supported: false,
+        reason: 'Roo is not published for this platform.',
+        lastResult,
+      }
+    }
+    if (this.target.platform === 'darwin' && !this.bundlePath) {
+      return {
+        supported: false,
+        reason: 'This server is not running from an installed Roo.app.',
+        bundlePath: null,
+        lastResult,
+      }
+    }
+    return { supported: true, bundlePath: this.bundlePath, lastResult }
+  }
+
+  private buildStatus(check: CheckResult): UpdateStatus {
+    const current = this.currentVersion()
+    const base: UpdateStatus = {
+      repo: this.repo,
+      current: current.version,
+      currentSource: current.source,
+      latest: null,
+      available: null,
+      notes: null,
+      releaseName: null,
+      releaseUrl: null,
+      publishedAt: null,
+      asset: null,
+      checkedAt: new Date(check.at).toISOString(),
+      download: { ...this.download },
+      install: this.installSupport(),
+    }
+    if (check.error || !check.release) {
+      return {
+        ...base,
+        error: check.error?.message ?? 'Update check failed.',
+        errorKind: check.error?.kind ?? 'http_error',
+      }
+    }
+
+    const release = check.release
+    const latest = normalizeVersionTag(release.tagName)
+    const status: UpdateStatus = {
+      ...base,
+      latest,
+      notes: release.body,
+      releaseName: release.name,
+      releaseUrl: release.htmlUrl,
+      publishedAt: release.publishedAt,
+    }
+    if (!latest) {
+      return {
+        ...status,
+        error: `The latest release tag "${release.tagName}" is not a version.`,
+        errorKind: 'invalid_response',
+      }
+    }
+    const order = current.version
+      ? compareVersions(latest, current.version)
+      : null
+    status.available = order === null ? null : order > 0
+    if (order === null && !current.version) {
+      status.error = 'The installed Roo version is unknown.'
+    }
+
+    const asset = this.selectAsset(release, latest)
+    if (asset) {
+      const sha256 = parseSha256Digest(asset.digest)
+      status.asset = {
+        name: asset.name,
+        size: asset.size,
+        url: asset.url,
+        ...(sha256 ? { sha256 } : {}),
+      }
+    } else if (status.available) {
+      status.error = this.target
+        ? `Release ${latest} has no installer for this computer.`
+        : 'Roo is not published for this platform.'
+      status.errorKind = 'unsupported_platform'
+    }
+    return status
+  }
+
+  /**
+   * Starts (or joins) the download of the latest release's installer and
+   * returns immediately; progress is reported through getStatus().
+   */
+  async startDownload(): Promise<UpdateStatus> {
+    const check = await this.check(false)
+    const status = this.buildStatus(check)
+    if (this.downloading) return status
+    if (!status.available || !status.latest || !check.release) {
+      throw new UpdateActionError(
+        status.error ?? 'No newer version is available to download.',
+        409,
+      )
+    }
+    const asset = this.selectAsset(check.release, status.latest)
+    if (!asset) {
+      throw new UpdateActionError(
+        status.error ?? 'No installer for this computer.',
+        409,
+      )
+    }
+    if (
+      !isAllowedDownloadUrl(asset.url, this.options.allowLoopbackHttp === true)
+    ) {
+      throw new UpdateActionError('Refusing a non-HTTPS download URL.', 400)
+    }
+
+    const version = status.latest
+    const finalPath = join(this.updatesDir, asset.name)
+    if (await isVerifiedDownload(finalPath, asset)) {
+      this.downloadPath = finalPath
+      this.download = {
+        phase: 'ready',
+        version,
+        received: asset.size,
+        total: asset.size,
+        digestVerified: Boolean(parseSha256Digest(asset.digest)),
+      }
+      return this.buildStatus(check)
+    }
+
+    this.downloadPath = null
+    this.download = {
+      phase: 'downloading',
+      version,
+      received: 0,
+      total: asset.size,
+    }
+    this.downloading = downloadReleaseAsset({
+      asset,
+      directory: this.updatesDir,
+      fetchImpl: this.options.fetchImpl,
+      onProgress: ({ received, total }) => {
+        this.download = { ...this.download, received, total }
+      },
+    })
+      .then((result) => {
+        this.downloadPath = result.path
+        this.download = {
+          phase: 'ready',
+          version,
+          received: asset.size,
+          total: asset.size,
+          digestVerified: result.digestVerified,
+        }
+        logger.info('Update downloaded', { version, asset: asset.name })
+      })
+      .catch((error: unknown) => {
+        const message = error instanceof Error ? error.message : String(error)
+        this.download = { ...this.download, phase: 'failed', error: message }
+        logger.warn('Update download failed', { version, error: message })
+      })
+      .finally(() => {
+        this.downloading = null
+      })
+    return this.buildStatus(check)
+  }
+
+  /** Resolves when the current download (if any) settles. For tests and callers that wait. */
+  async waitForDownload(): Promise<void> {
+    await this.downloading
+  }
+
+  /**
+   * Hands the verified installer to the OS. On macOS the detached helper
+   * quits Roo and swaps the bundle; on Windows the setup program is launched
+   * and `onExit` is called so this server releases its files.
+   */
+  async install(options: { onExit?: () => void } = {}): Promise<{
+    started: true
+    platform: UpdatePlatform
+    logPath?: string
+  }> {
+    const support = this.installSupport()
+    if (!support.supported || !this.target) {
+      throw new UpdateActionError(
+        support.reason ?? 'Install is not supported here.',
+        409,
+      )
+    }
+    const check = await this.check(false)
+    const status = this.buildStatus(check)
+    const asset =
+      check.release && status.latest
+        ? this.selectAsset(check.release, status.latest)
+        : null
+    if (
+      this.download.phase !== 'ready' ||
+      !this.downloadPath ||
+      !asset ||
+      this.download.version !== status.latest
+    ) {
+      throw new UpdateActionError(
+        'Download the update before installing it.',
+        409,
+      )
+    }
+    if (!(await isVerifiedDownload(this.downloadPath, asset))) {
+      this.download = {
+        ...this.download,
+        phase: 'failed',
+        error: 'The downloaded file changed on disk.',
+      }
+      throw new UpdateActionError(
+        'The downloaded installer no longer verifies; download it again.',
+        409,
+      )
+    }
+
+    try {
+      if (this.target.platform === 'darwin') {
+        const { logPath } = await startMacInstall({
+          dmgPath: this.downloadPath,
+          bundlePath: this.bundlePath as string,
+          updatesDir: this.updatesDir,
+          spawner: this.options.spawner,
+          env: this.options.env,
+        })
+        logger.info('Update install helper started', { version: status.latest })
+        return { started: true, platform: 'darwin', logPath }
+      }
+      startWindowsInstall({
+        installerPath: this.downloadPath,
+        spawner: this.options.spawner,
+        env: this.options.env,
+      })
+      logger.info('Update installer launched', { version: status.latest })
+      options.onExit?.()
+      return { started: true, platform: 'win32' }
+    } catch (error) {
+      if (error instanceof InstallError)
+        throw new UpdateActionError(error.message, 409)
+      throw error
+    }
+  }
+}
+
+export class UpdateActionError extends Error {
+  constructor(
+    message: string,
+    readonly status: 400 | 409 | 500,
+  ) {
+    super(message)
+    this.name = 'UpdateActionError'
+  }
+}

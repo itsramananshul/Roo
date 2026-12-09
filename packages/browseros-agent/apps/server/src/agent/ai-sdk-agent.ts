@@ -25,6 +25,8 @@ import { createFindTool } from '../tools/filesystem/find'
 import { createGrepTool } from '../tools/filesystem/grep'
 import { createLsTool } from '../tools/filesystem/ls'
 import { createReadTool } from '../tools/filesystem/read'
+import { buildMacAppsToolSet } from '../tools/mac-apps/ai-sdk-tools'
+import { buildSandboxToolSet } from '../tools/sandbox/ai-sdk-tools'
 import { createCompactionPrepareStep, type StepWithUsage } from './compaction'
 import { activeGoal, buildGoalToolSet } from './goals'
 import {
@@ -38,12 +40,13 @@ import {
   stripReasoningFromModelMessages,
 } from './message-normalization'
 import { buildNudgeToolSet } from './nudge-tools'
-import { buildSystemPrompt } from './prompt'
+import { type BuildSystemPromptOptions, buildSystemPrompt } from './prompt'
 import {
   createLanguageModel,
   serializesReasoningContent,
 } from './provider-factory'
 import { buildAgentReasoningConfig } from './reasoning-config'
+import { appendSteerModelMessages } from './steering'
 import type { ResolvedAgentConfig } from './types'
 
 export interface AiSdkAgentConfig {
@@ -56,8 +59,9 @@ export interface AiSdkAgentConfig {
   outputFileAccess?: BrowserOutputFileAccess
   /**
    * Mid-run instructions the user typed while this turn was already running.
-   * Drained once per model step and kept for the rest of the run, so the model
-   * sees them immediately and never loses them on a later step.
+   * Called once per model step; returns only instructions not handed over
+   * before. The AI SDK carries each step's prompt into the next step, so a
+   * delivered instruction stays in place for the rest of the turn.
    */
   drainSteers?: () => string[]
 }
@@ -119,11 +123,60 @@ function summarizeToolResultError(
 }
 
 /** Builds filesystem tools for model-backed sessions, with scoped readback outside full workspace mode. */
+/**
+ * Builds the per-step hook: normalizes the carried prompt, appends any
+ * instruction typed since the last step, compacts, and sets the instructions
+ * for the conversation's *current* goal.
+ *
+ * Both the steer and the goal are read per step rather than per session. A
+ * session is cached across turns, so anything frozen into it at creation
+ * (a goal set later, cleared, or replaced) would otherwise be wrong for every
+ * turn after the first.
+ */
+/** What the step hook reads from the AI SDK's prepareStep options. */
+export interface AgentStepOptions {
+  messages: ModelMessage[]
+  steps: ReadonlyArray<StepWithUsage>
+  model: LanguageModel
+  runtimeContext: unknown
+}
+
+export function createAgentPrepareStep(input: {
+  conversationId: string
+  instructions: string
+  instructionsForGoal: (goal: string) => string
+  prepareMessages: (messages: ModelMessage[]) => ModelMessage[]
+  drainSteers?: () => string[]
+  compact: (
+    options: AgentStepOptions,
+  ) => Promise<{ messages: ModelMessage[] }> | { messages: ModelMessage[] }
+}): (
+  options: AgentStepOptions,
+) => Promise<{ messages: ModelMessage[]; instructions: string }> {
+  let goalText: string | undefined
+  let goalInstructions = input.instructions
+  return async (options) => {
+    const messages = appendSteerModelMessages(
+      input.prepareMessages(options.messages),
+      input.drainSteers?.() ?? [],
+    )
+    const result = await input.compact({ ...options, messages })
+    const goal = activeGoal(input.conversationId)?.text
+    if (goal !== goalText) {
+      goalText = goal
+      goalInstructions = goal
+        ? input.instructionsForGoal(goal)
+        : input.instructions
+    }
+    return { ...result, instructions: goalInstructions }
+  }
+}
+
 export function buildAgentFilesystemToolSet(
   resolvedConfig: ResolvedAgentConfig,
   options: { outputFileAccess?: BrowserOutputFileAccess } = {},
 ): ToolSet {
-  if (resolvedConfig.chatMode || !resolvedConfig.workingDir) {
+  if (!resolvedConfig.workingDir) {
     return {
       filesystem_read: createReadTool(undefined, {
         allowedOutputPaths: options.outputFileAccess?.paths,
@@ -196,7 +249,9 @@ export class AiSdkAgent {
       const internalSpec = buildInternalBrowserMcpSpec({
         serverPort: config.serverPort,
         leaseToken: config.browserToolLeaseToken,
-        readOnly: config.resolvedConfig.chatMode ?? false,
+        // One mode: chat turns always get the full catalogue. The read-only
+        // catalogue remains for external MCP clients that ask for it.
+        readOnly: false,
       })
       const internalMcp = await createMcpClients([internalSpec])
       connectedMcpClients.push(...internalMcp.clients)
@@ -288,47 +343,47 @@ export class AiSdkAgent {
         },
       )
       const workspaceDirForPrompt =
-        !config.resolvedConfig.chatMode && 'filesystem_write' in filesystemTools
+        'filesystem_write' in filesystemTools
           ? config.resolvedConfig.workingDir
           : undefined
       const tools = {
         ...internalMcp.tools,
         ...externalMcpTools,
         ...filesystemTools,
+        // Overrides the /mcp sandbox_* tools: this set knows the access mode.
+        ...buildSandboxToolSet(config.resolvedConfig),
+        // Native macOS apps; Full access on macOS only, never over /mcp.
+        ...buildMacAppsToolSet(config.resolvedConfig),
         ...buildNudgeToolSet(),
         ...buildGoalToolSet(config.resolvedConfig.conversationId),
       }
 
-      if (
-        config.resolvedConfig.isScheduledTask ||
-        config.resolvedConfig.chatMode
-      ) {
+      if (config.resolvedConfig.isScheduledTask) {
         delete tools.suggest_schedule
         delete tools.suggest_app_connection
       }
 
       // Build system prompt with optional section exclusions
       const excludeSections: string[] = []
-      if (
-        config.resolvedConfig.isScheduledTask ||
-        config.resolvedConfig.chatMode
-      ) {
+      if (config.resolvedConfig.isScheduledTask) {
         excludeSections.push('nudges')
       }
-      const instructions = buildSystemPrompt({
+      const promptOptions: BuildSystemPromptOptions = {
         userSystemPrompt: config.resolvedConfig.userSystemPrompt,
         exclude: excludeSections,
         isScheduledTask: config.resolvedConfig.isScheduledTask,
         scheduledTaskPageId: config.browserContext?.activeTab?.pageId,
         workspaceDir: workspaceDirForPrompt,
-        chatMode: config.resolvedConfig.chatMode,
         accessMode: config.resolvedConfig.accessMode,
         connectedApps: config.browserContext?.enabledMcpServers,
         declinedApps: config.resolvedConfig.declinedApps,
         origin: config.resolvedConfig.origin,
-        goal: activeGoal(config.resolvedConfig.conversationId)?.text,
         generatedOutputReadAvailable: 'filesystem_read' in filesystemTools,
-      })
+      }
+      // The goal is not part of these cached instructions: the session outlives
+      // a goal being set, replaced, paused, or finished. prepareStep adds the
+      // current one to every step instead.
+      const instructions = buildSystemPrompt(promptOptions)
 
       // Configure compaction for context window management
       const compactionPrepareStep = createCompactionPrepareStep({
@@ -337,49 +392,26 @@ export class AiSdkAgent {
       const normalizationOptions = getMessageNormalizationOptions(
         config.resolvedConfig,
       )
-      let steeringHistory: string[] = []
       const stripReplayedReasoning = serializesReasoningContent(
         config.resolvedConfig.provider,
       )
-      const prepareStep = async (options: {
-        messages: ModelMessage[]
-        steps: ReadonlyArray<StepWithUsage>
-        model: LanguageModel
-        runtimeContext: unknown
-      }) => {
-        let messages = normalizeMessagesForModel(
-          options.messages,
-          normalizationOptions,
-        )
-        if (stripReplayedReasoning) {
-          messages = stripReasoningFromModelMessages(messages)
-        }
-        // A message typed during a run is folded into the very next model
-        // step, pinned after the opening user turn so every later step in the
-        // loop still sees it. This is the steering path: the run is not
-        // stopped and restarted, and the instruction is not lost. The list is
-        // replaced, not appended, because it is the whole turn's set and must
-        // not leak into the next turn on a reused session.
-        if (config.drainSteers) {
-          steeringHistory = config.drainSteers()
-        }
-        if (steeringHistory.length > 0) {
-          const anchor = messages.findIndex(
-            (message) => message.role === 'user',
+      const prepareStep = createAgentPrepareStep({
+        conversationId: config.resolvedConfig.conversationId,
+        instructions,
+        instructionsForGoal: (goal) =>
+          buildSystemPrompt({ ...promptOptions, goal }),
+        prepareMessages: (messages) => {
+          const normalized = normalizeMessagesForModel(
+            messages,
+            normalizationOptions,
           )
-          const insertAt = anchor >= 0 ? anchor + 1 : messages.length
-          const steerMessages: ModelMessage[] = steeringHistory.map((text) => ({
-            role: 'user',
-            content: [{ type: 'text', text }],
-          }))
-          messages = [
-            ...messages.slice(0, insertAt),
-            ...steerMessages,
-            ...messages.slice(insertAt),
-          ]
-        }
-        return compactionPrepareStep({ ...options, messages })
-      }
+          return stripReplayedReasoning
+            ? stripReasoningFromModelMessages(normalized)
+            : normalized
+        },
+        drainSteers: config.drainSteers,
+        compact: (options) => compactionPrepareStep(options),
+      })
 
       const agent = new ToolLoopAgent({
         model,
@@ -431,11 +463,11 @@ export class AiSdkAgent {
     this._messages = msgs
   }
 
-  appendUserMessage(content: string): void {
+  appendUserMessage(content: string, files: UIMessage['parts'] = []): void {
     this._messages.push({
       id: crypto.randomUUID(),
       role: 'user',
-      parts: [{ type: 'text', text: content }],
+      parts: [{ type: 'text', text: content }, ...files],
     })
   }
 

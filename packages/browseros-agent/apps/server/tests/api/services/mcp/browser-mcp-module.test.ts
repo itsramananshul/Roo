@@ -87,17 +87,38 @@ describe('BrowserMcpModule', () => {
     )
 
     expect(Object.keys(server._registeredTools).sort()).toEqual([
+      'ask_user',
+      'ask_user_wait',
+      'console',
       'diff',
+      'document_csv',
+      'document_docx',
+      'document_parse_invoice',
       'document_pdf',
       'document_pptx',
+      'document_read',
+      'document_xlsx',
+      'extract',
+      'find',
       'grep',
+      'highlight',
       'history',
+      'image_annotate',
+      'network',
       'pdf',
+      'playbook_list',
       'read',
+      'recall',
+      'sandbox_list',
+      'sandbox_read',
       'screenshot',
+      'screenshot_marks',
+      'site_notes',
       'snapshot',
       'tabs',
+      'verify',
       'wait',
+      'web_read',
     ])
 
     const result = await server._registeredTools.tabs.handler({
@@ -456,24 +477,21 @@ describe('BrowserMcpModule', () => {
             })
           },
         }),
-        pages: {
-          getSession: async () => ({
-            session: {
-              Page: {
-                setDownloadBehavior: async (params: {
-                  downloadPath?: string
-                }) => {
-                  if (params.downloadPath) downloadDir = params.downloadPath
-                },
-                on: (event: string, handler: DownloadHandler) => {
-                  handlers[event] = handler
-                  return () => {
-                    delete handlers[event]
-                  }
-                },
-              },
+        // Downloads are browser-wide: Browser.setDownloadBehavior + events.
+        protocol: {
+          Browser: {
+            setDownloadBehavior: async (params: { downloadPath?: string }) => {
+              if (params.downloadPath) downloadDir = params.downloadPath
             },
-          }),
+            on: (event: string, handler: DownloadHandler) => {
+              handlers[event] = handler
+              return () => {
+                delete handlers[event]
+              }
+            },
+          },
+        },
+        pages: {
           getInfo: () => ({ url: 'https://example.com' }),
           getTabId: () => 101,
         },

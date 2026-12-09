@@ -1,7 +1,7 @@
 /**
  * Pure builders for the model-visible notices that describe mid-conversation
- * changes to a cached agent session's inputs (connected MCP servers, workspace,
- * chat mode). Kept side-effect free so ChatService.processMessage stays plain
+ * changes to a cached agent session's inputs (connected MCP servers,
+ * workspace). Kept side-effect free so ChatService.processMessage stays plain
  * control flow: detect the change, rebuild once, then emit these notices.
  */
 
@@ -52,7 +52,6 @@ export function describeMcpChange(
 export function describeWorkspaceChange(
   previousWorkingDir: string | undefined,
   currentWorkingDir: string | undefined,
-  chatMode: boolean,
 ): string {
   if (!currentWorkingDir) {
     return [
@@ -64,32 +63,7 @@ export function describeWorkspaceChange(
     ].join(' ')
   }
   if (!previousWorkingDir) {
-    return chatMode
-      ? [
-          'The user connected a workspace during this conversation, but read-only chat mode cannot use workspace filesystem tools.',
-          'filesystem_read can only read BrowserOS-generated output files returned in this session.',
-        ].join(' ')
-      : `The user connected a workspace during this conversation. Filesystem tools are now available. Working directory: ${currentWorkingDir}`
+    return `The user connected a workspace during this conversation. Filesystem tools are now available. Working directory: ${currentWorkingDir}`
   }
-  return chatMode
-    ? [
-        'The user switched workspace during this conversation, but read-only chat mode cannot use workspace filesystem tools.',
-        'filesystem_read can only read BrowserOS-generated output files returned in this session.',
-      ].join(' ')
-    : `The user switched workspace during this conversation. Filesystem tools now use the new working directory: ${currentWorkingDir}`
-}
-
-/** Notice for a chat/agent mode switch mid-conversation. */
-export function describeModeChange(
-  chatMode: boolean,
-  workspaceConnected: boolean,
-): string {
-  if (chatMode) {
-    return workspaceConnected
-      ? 'The user switched to read-only chat mode during this conversation. You can observe pages but can no longer interact with them, and workspace filesystem tools other than reading BrowserOS output files are no longer available.'
-      : 'The user switched to read-only chat mode during this conversation. You can observe pages but can no longer interact with them or modify files.'
-  }
-  return workspaceConnected
-    ? 'The user switched to agent mode during this conversation. You can interact with pages and perform browser actions again, and the workspace filesystem tools are available again. Any earlier statement that read-only chat mode blocked them no longer applies.'
-    : 'The user switched to agent mode during this conversation. You can interact with pages and perform browser actions again.'
+  return `The user switched workspace during this conversation. Filesystem tools now use the new working directory: ${currentWorkingDir}`
 }

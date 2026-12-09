@@ -38,6 +38,12 @@ export const scheduledJobs = sqliteTable(
       onDelete: 'set null',
     }),
     lastRunAt: integer('last_run_at'),
+    /** Extra attempts after a failed run, with backoff. 0 disables retry. */
+    maxRetries: integer('max_retries').notNull().default(2),
+    /** Raise a system notification when the final attempt fails. */
+    notifyOnFailure: integer('notify_on_failure', { mode: 'boolean' })
+      .notNull()
+      .default(true),
     createdAt: integer('created_at').notNull(),
     updatedAt: integer('updated_at').notNull(),
   },

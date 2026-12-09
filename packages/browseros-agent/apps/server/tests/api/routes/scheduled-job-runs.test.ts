@@ -20,6 +20,8 @@ function row(overrides: Partial<ScheduledJobRunRow> = {}): ScheduledJobRunRow {
     executionLog: null,
     toolCalls: null,
     error: null,
+    attempt: 1,
+    diffFromPrevious: null,
     createdAt: 1,
     updatedAt: 2,
     ...overrides,
@@ -51,6 +53,16 @@ function memoryStore(initial: ScheduledJobRunRow[] = []) {
       for (const run of stale) rows.delete(run.id)
       return stale.length
     },
+    previousCompleted: async (jobId, startedAt, excludeId) =>
+      [...rows.values()]
+        .filter(
+          (r) =>
+            r.jobId === jobId &&
+            r.status === 'completed' &&
+            r.startedAt < startedAt &&
+            r.id !== excludeId,
+        )
+        .sort((a, b) => b.startedAt - a.startedAt)[0] ?? null,
   }
   return { store, rows }
 }
@@ -145,5 +157,58 @@ describe('scheduled job run routes', () => {
       (await routes.request(`/${RUN_ID}`, { method: 'DELETE' })).status,
     ).toBe(200)
     expect(rows.size).toBe(0)
+  })
+
+  it('diffs a completed run against the previous completed run', async () => {
+    const { store, rows } = memoryStore([
+      row({ id: 'older', startedAt: 100, result: 'Price: $8' }),
+      row({ id: 'prev', startedAt: 500, result: 'Headline\nPrice: $10' }),
+      row({ id: 'failed', status: 'failed', startedAt: 700, result: 'boom' }),
+    ])
+    const routes = createScheduledJobRunRoutes({ store })
+
+    await put(routes, body, 'run-new')
+    expect(rows.get('run-new')?.diffFromPrevious ?? null).toBeNull()
+
+    await put(
+      routes,
+      {
+        ...body,
+        startedAt: 1000,
+        status: 'completed',
+        result: 'Headline\nPrice: $12',
+        attempt: 2,
+      },
+      'run-new',
+    )
+    const saved = rows.get('run-new')
+    expect(saved?.attempt).toBe(2)
+    expect(saved?.diffFromPrevious).toContain('-Price: $10')
+    expect(saved?.diffFromPrevious).toContain('+Price: $12')
+  })
+
+  it('stores an empty diff when nothing changed and null with no baseline', async () => {
+    const { store, rows } = memoryStore([
+      row({ id: 'prev', startedAt: 500, result: 'same' }),
+    ])
+    const routes = createScheduledJobRunRoutes({ store })
+    await put(
+      routes,
+      { ...body, startedAt: 1000, status: 'completed', result: 'same' },
+      'run-new',
+    )
+    expect(rows.get('run-new')?.diffFromPrevious).toBe('')
+
+    await put(
+      routes,
+      { ...body, startedAt: 10, status: 'completed', result: 'first' },
+      'run-first',
+    )
+    expect(rows.get('run-first')?.diffFromPrevious).toBeNull()
+  })
+
+  it('rejects an attempt below 1', async () => {
+    const routes = createScheduledJobRunRoutes(memoryStore())
+    expect((await put(routes, { ...body, attempt: 0 })).status).toBe(400)
   })
 })

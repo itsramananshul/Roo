@@ -1,0 +1,361 @@
+import { afterEach, describe, expect, test } from 'bun:test'
+import { mkdtempSync } from 'node:fs'
+import { rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import type { UIMessage } from 'ai'
+import {
+  extractMessageText,
+  searchConversationMessages,
+  tokenizeSearchQuery,
+} from '../../../src/lib/conversations/conversation-search'
+import { DbConversationStore } from '../../../src/lib/conversations/conversation-store'
+import { closeDb, initializeDb } from '../../../src/lib/db'
+
+const SOURCE_ID = '00000000-0000-4000-8000-000000000001'
+const OTHER_ID = '00000000-0000-4000-8000-000000000002'
+const FORK_ID = '00000000-0000-4000-8000-0000000000f1'
+
+describe('DbConversationStore fork', () => {
+  const tempDirs: string[] = []
+  afterEach(async () => {
+    closeDb()
+    await Promise.all(
+      tempDirs.map((dir) => rm(dir, { recursive: true, force: true })),
+    )
+    tempDirs.length = 0
+  })
+
+  test('copies the prefix through a message and records lineage', async () => {
+    const store = createStore(tempDirs)
+    await store.save({
+      id: SOURCE_ID,
+      messages: thread(),
+      targetType: 'claude',
+      agentId: 'agent-1',
+      modelId: 'model-a',
+    })
+
+    const result = await store.fork({
+      sourceId: SOURCE_ID,
+      messageId: 'a1',
+      mode: 'through',
+      newId: FORK_ID,
+    })
+    if (!result.ok) throw new Error(result.reason)
+    expect(result.conversation.messages.map((m) => m.id)).toEqual(['u1', 'a1'])
+
+    const fork = await store.get(FORK_ID)
+    expect(fork?.forkedFromConversationId).toBe(SOURCE_ID)
+    expect(fork?.forkedFromMessageId).toBe('a1')
+    expect(fork?.agentId).toBe('agent-1')
+    expect(fork?.modelId).toBe('model-a')
+    expect(fork?.lastUserMessage).toBe('find flights to Lisbon')
+
+    // The source is unchanged.
+    expect((await store.get(SOURCE_ID))?.messages).toHaveLength(4)
+    expect(
+      (await store.get(SOURCE_ID))?.forkedFromConversationId,
+    ).toBeUndefined()
+  })
+
+  test('before-mode stops ahead of the edited message, even the first one', async () => {
+    const store = createStore(tempDirs)
+    await store.save({
+      id: SOURCE_ID,
+      messages: thread(),
+      targetType: 'browseros',
+    })
+
+    const edited = await store.fork({
+      sourceId: SOURCE_ID,
+      messageId: 'u2',
+      mode: 'before',
+    })
+    if (!edited.ok) throw new Error(edited.reason)
+    expect(edited.conversation.messages.map((m) => m.id)).toEqual(['u1', 'a1'])
+
+    const empty = await store.fork({
+      sourceId: SOURCE_ID,
+      messageId: 'u1',
+      mode: 'before',
+    })
+    if (!empty.ok) throw new Error(empty.reason)
+    expect(empty.conversation.messages).toEqual([])
+  })
+
+  test('lineage survives later saves of the fork', async () => {
+    const store = createStore(tempDirs)
+    await store.save({
+      id: SOURCE_ID,
+      messages: thread(),
+      targetType: 'browseros',
+    })
+    await store.fork({
+      sourceId: SOURCE_ID,
+      messageId: 'u1',
+      mode: 'through',
+      newId: FORK_ID,
+    })
+    await store.save({
+      id: FORK_ID,
+      messages: [...thread().slice(0, 1), assistant('b1', 'a new answer')],
+      targetType: 'browseros',
+    })
+    const fork = await store.get(FORK_ID)
+    expect(fork?.forkedFromConversationId).toBe(SOURCE_ID)
+    expect(fork?.forkedFromMessageId).toBe('u1')
+    expect(fork?.messages.map((m) => m.id)).toEqual(['u1', 'b1'])
+  })
+
+  test('re-finds a message the client knows by a different id', async () => {
+    const store = createStore(tempDirs)
+    await store.save({
+      id: SOURCE_ID,
+      messages: [
+        user('s1', 'again'),
+        assistant('s2', 'ok'),
+        user('s3', 'again'),
+        assistant('s4', 'done'),
+      ],
+      targetType: 'browseros',
+    })
+
+    const second = await store.fork({
+      sourceId: SOURCE_ID,
+      messageId: 'client-id',
+      mode: 'before',
+      hint: { role: 'user', text: ' again ', occurrence: 1 },
+    })
+    if (!second.ok) throw new Error(second.reason)
+    expect(second.conversation.forkedFromMessageId).toBe('s3')
+    expect(second.conversation.messages.map((m) => m.id)).toEqual(['s1', 's2'])
+
+    // Text that does not match exactly is refused, never guessed.
+    expect(
+      await store.fork({
+        sourceId: SOURCE_ID,
+        messageId: 'client-id',
+        mode: 'through',
+        hint: { role: 'assistant', text: 'do', occurrence: 1 },
+      }),
+    ).toEqual({ ok: false, reason: 'message_not_found' })
+  })
+
+  test('re-finds a long message from a bounded prefix and its length', async () => {
+    const store = createStore(tempDirs)
+    const long = `${'step '.repeat(30_000)}done`
+    const normalized = long.replace(/\s+/g, ' ').trim()
+    await store.save({
+      id: SOURCE_ID,
+      messages: [
+        user('s1', long),
+        assistant('s2', 'ok'),
+        user('s3', `${long} and more`),
+      ],
+      targetType: 'browseros',
+    })
+
+    const prefix = normalized.slice(0, 2_000)
+    const found = await store.fork({
+      sourceId: SOURCE_ID,
+      messageId: 'client-id',
+      mode: 'through',
+      hint: {
+        role: 'user',
+        text: prefix,
+        occurrence: 0,
+        length: normalized.length,
+      },
+    })
+    if (!found.ok) throw new Error(found.reason)
+    // s3 shares the prefix but not the length.
+    expect(found.conversation.forkedFromMessageId).toBe('s1')
+
+    expect(
+      await store.fork({
+        sourceId: SOURCE_ID,
+        messageId: 'client-id',
+        mode: 'through',
+        hint: { role: 'user', text: prefix, occurrence: 0, length: 5 },
+      }),
+    ).toEqual({ ok: false, reason: 'message_not_found' })
+  })
+
+  test('reports an unknown source or anchor', async () => {
+    const store = createStore(tempDirs)
+    expect(
+      await store.fork({
+        sourceId: SOURCE_ID,
+        messageId: 'u1',
+        mode: 'through',
+      }),
+    ).toEqual({ ok: false, reason: 'source_not_found' })
+    await store.save({
+      id: SOURCE_ID,
+      messages: thread(),
+      targetType: 'browseros',
+    })
+    expect(
+      await store.fork({
+        sourceId: SOURCE_ID,
+        messageId: 'zz',
+        mode: 'through',
+      }),
+    ).toEqual({ ok: false, reason: 'message_not_found' })
+  })
+
+  test('search finds message text, not JSON keys or tool payloads', async () => {
+    const store = createStore(tempDirs)
+    await store.save({
+      id: SOURCE_ID,
+      messages: thread(),
+      targetType: 'browseros',
+    })
+    await store.save({
+      id: OTHER_ID,
+      messages: [
+        user('x1', 'what is the weather'),
+        {
+          id: 'x2',
+          role: 'assistant',
+          parts: [
+            {
+              type: 'tool-navigate',
+              toolCallId: 't1',
+              state: 'output-available',
+              input: { url: 'https://lisbon.example' },
+              output: 'Lisbon',
+            },
+            { type: 'text', text: 'It is sunny.' },
+          ],
+        } as UIMessage,
+      ],
+      targetType: 'browseros',
+    })
+
+    const hits = await store.search('lisbon', 10)
+    expect(hits.map((hit) => [hit.conversationId, hit.messageId])).toEqual([
+      [SOURCE_ID, 'u1'],
+      [SOURCE_ID, 'a1'],
+    ])
+    expect(hits[0]?.snippet).toContain('Lisbon')
+    expect(hits[0]?.title).toBe('find flights to Lisbon')
+
+    // A JSON key present in every row matches nothing human-readable.
+    expect(await store.search('parts', 10)).toEqual([])
+    expect(await store.search('   ', 10)).toEqual([])
+    // LIKE wildcards in the query are literals, not "match everything".
+    expect(await store.search('%', 10)).toEqual([])
+  })
+})
+
+describe('conversation search scoring', () => {
+  test('tokenizes to unique lowercase words', () => {
+    expect(tokenizeSearchQuery('  Hello, hello WORLD!  a ')).toEqual([
+      'hello',
+      'world',
+    ])
+    expect(tokenizeSearchQuery('x')).toEqual(['x'])
+  })
+
+  test('extracts only text parts', () => {
+    expect(
+      extractMessageText({
+        id: 'm',
+        role: 'assistant',
+        parts: [
+          { type: 'reasoning', text: 'hidden' },
+          { type: 'text', text: 'one\n\n two' },
+        ],
+      }),
+    ).toBe('one two')
+  })
+
+  test('ranks full coverage and exact phrases above partial matches', () => {
+    const hits = searchConversationMessages(
+      [
+        {
+          id: 'c1',
+          updatedAt: 1,
+          lastMessagedAt: 1,
+          messages: [
+            user('m1', 'quarterly report draft'),
+            user('m2', 'the report is late, report it, report everything'),
+            user('m3', 'draft quarterly numbers for the report'),
+          ],
+        },
+      ],
+      'quarterly report',
+      10,
+    )
+    expect(hits.map((hit) => hit.messageId)).toEqual(['m1', 'm3', 'm2'])
+  })
+
+  test('cuts a snippet around the match with highlight ranges', () => {
+    const filler = 'lorem ipsum dolor sit amet '.repeat(20)
+    const [hit] = searchConversationMessages(
+      [
+        {
+          id: 'c1',
+          updatedAt: 1,
+          lastMessagedAt: 1,
+          messages: [user('m1', `${filler}the Needle is here ${filler}`)],
+        },
+      ],
+      'needle',
+      5,
+    )
+    if (!hit) throw new Error('no hit')
+    expect(hit.snippet.startsWith('…')).toBe(true)
+    expect(hit.snippet.endsWith('…')).toBe(true)
+    expect(hit.snippet.length).toBeLessThan(200)
+    const [start, end] = hit.highlights[0] ?? [0, 0]
+    expect(hit.snippet.slice(start, end)).toBe('Needle')
+  })
+
+  test('caps hits per conversation and breaks ties by recency', () => {
+    const many = Array.from({ length: 6 }, (_, index) =>
+      user(`m${index}`, 'alpha'),
+    )
+    const hits = searchConversationMessages(
+      [
+        { id: 'old', updatedAt: 1, lastMessagedAt: 1, messages: many },
+        {
+          id: 'new',
+          updatedAt: 2,
+          lastMessagedAt: 2,
+          messages: [user('n1', 'alpha')],
+        },
+      ],
+      'alpha',
+      10,
+    )
+    expect(hits[0]?.conversationId).toBe('new')
+    expect(hits.filter((hit) => hit.conversationId === 'old')).toHaveLength(3)
+  })
+})
+
+function createStore(tempDirs: string[]): DbConversationStore {
+  const dir = mkdtempSync(join(tmpdir(), 'browseros-conversation-fork-'))
+  tempDirs.push(dir)
+  const handle = initializeDb({ dbPath: join(dir, 'db', 'browseros.sqlite') })
+  return new DbConversationStore({ db: handle.db })
+}
+
+function thread(): UIMessage[] {
+  return [
+    user('u1', 'find flights to Lisbon'),
+    assistant('a1', 'Here are three flights to Lisbon.'),
+    user('u2', 'book the cheapest'),
+    assistant('a2', 'Booked.'),
+  ]
+}
+
+function user(id: string, text: string): UIMessage {
+  return { id, role: 'user', parts: [{ type: 'text', text }] }
+}
+
+function assistant(id: string, text: string): UIMessage {
+  return { id, role: 'assistant', parts: [{ type: 'text', text }] }
+}

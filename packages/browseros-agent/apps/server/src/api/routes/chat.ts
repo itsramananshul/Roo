@@ -3,6 +3,7 @@ import type { ConversationPanelAssignments } from '@browseros/shared/schemas/con
 import { zValidator } from '@hono/zod-validator'
 import { createUIMessageStreamResponse } from 'ai'
 import { Hono } from 'hono'
+import { z } from 'zod'
 import { clearGoal, hydrateGoal, setGoal } from '../../agent/goals'
 import { SessionStore } from '../../agent/session-store'
 import type { AcpAgentRuntime } from '../../lib/agents/acp/acp-agent-runtime'
@@ -18,7 +19,8 @@ import {
 import { ChatService } from '../services/chat-service'
 import {
   ConversationRunNotFoundError,
-  type ConversationRuns,
+  ConversationRuns,
+  type SteerMutationResult,
 } from '../services/conversation-runs'
 import type { KlavisService } from '../services/klavis'
 import type { BrowserMcpModule } from '../services/mcp/browser-mcp-module'
@@ -71,6 +73,10 @@ export function createChatRoutes(deps: ChatRouteDeps): Hono<Env> {
   const { browserosId } = deps
 
   const sessionStore = new SessionStore()
+  // The steer-queue routes read the same run manager the service drives, so a
+  // standalone router (tests) still shares one instance between them.
+  const conversationRuns =
+    deps.conversationRuns ?? new ConversationRuns({ activity: deps.activity })
   const service = new ChatService({
     sessionStore,
     klavis: deps.klavis,
@@ -82,7 +88,7 @@ export function createChatRoutes(deps: ChatRouteDeps): Hono<Env> {
     resourcesDir: deps.resourcesDir,
     activity: deps.activity,
     acpRuntime: deps.acpRuntime,
-    conversationRuns: deps.conversationRuns,
+    conversationRuns,
   })
 
   const app = new Hono<Env>()
@@ -246,6 +252,10 @@ export function createChatRoutes(deps: ChatRouteDeps): Hono<Env> {
     '/:conversationId/stop',
     zValidator('param', ConversationIdParamSchema),
     async (c) => {
+      // Same gate as steer and goal: stopping someone's run is a write, so a
+      // web page cannot trigger it through the loopback port. The remote
+      // gateway forwards with the extension origin and still passes.
+      if (!isTrustedAppRequest(c)) return c.json({ error: 'Forbidden' }, 403)
       const { conversationId } = c.req.valid('param')
       return c.json({ stopped: await service.stop(conversationId) })
     },
@@ -258,13 +268,57 @@ export function createChatRoutes(deps: ChatRouteDeps): Hono<Env> {
   app.post(
     '/:conversationId/steer',
     zValidator('param', ConversationIdParamSchema),
-    zValidator('json', SteerRequestSchema),
+    zValidator('json', SteerWithIdSchema),
     async (c) => {
       const { conversationId } = c.req.valid('param')
       if (!isTrustedAppRequest(c)) return c.json({ error: 'Forbidden' }, 403)
-      const { message } = c.req.valid('json')
-      const accepted = await service.steer(conversationId, message)
-      return c.json({ accepted, conversationId }, accepted ? 202 : 409)
+      const { message, id } = c.req.valid('json')
+      const steer = conversationRuns.enqueueSteer(conversationId, message, id)
+      return c.json(
+        { accepted: steer !== undefined, conversationId, steer: steer ?? null },
+        steer ? 202 : 409,
+      )
+    },
+  )
+  /**
+   * The live run's undelivered instructions, for the queue chips above the
+   * composer. Empty (not 404) when nothing is running: an idle conversation
+   * simply has nothing queued.
+   */
+  app.get(
+    '/:conversationId/steers',
+    zValidator('param', ConversationIdParamSchema),
+    (c) => {
+      const { conversationId } = c.req.valid('param')
+      if (!isTrustedAppRequest(c)) return c.json({ error: 'Forbidden' }, 403)
+      c.header('Cache-Control', 'no-store')
+      return c.json({ steers: conversationRuns.listSteers(conversationId) })
+    },
+  )
+  /** Rewrites a queued instruction; 409 once the agent has it. */
+  app.patch(
+    '/:conversationId/steers/:steerId',
+    zValidator('param', SteerParamSchema),
+    zValidator('json', EditSteerSchema),
+    (c) => {
+      const { conversationId, steerId } = c.req.valid('param')
+      if (!isTrustedAppRequest(c)) return c.json({ error: 'Forbidden' }, 403)
+      const { text } = c.req.valid('json')
+      return steerMutationResponse(
+        conversationRuns.editSteer(conversationId, steerId, text),
+      )
+    },
+  )
+  /** Withdraws a queued instruction; 409 once the agent has it. */
+  app.delete(
+    '/:conversationId/steers/:steerId',
+    zValidator('param', SteerParamSchema),
+    (c) => {
+      const { conversationId, steerId } = c.req.valid('param')
+      if (!isTrustedAppRequest(c)) return c.json({ error: 'Forbidden' }, 403)
+      return steerMutationResponse(
+        conversationRuns.cancelSteer(conversationId, steerId),
+      )
     },
   )
   /** Sets, replaces, or clears the conversation's standing goal. */
@@ -322,6 +376,41 @@ export function createChatRoutes(deps: ChatRouteDeps): Hono<Env> {
     },
   )
   return app
+}
+
+const SteerWithIdSchema = SteerRequestSchema.extend({
+  /** Client id, so the optimistic message and the queue chip share a key. */
+  id: z.string().uuid().optional(),
+})
+
+const SteerParamSchema = ConversationIdParamSchema.extend({
+  steerId: z.string().min(1).max(64),
+})
+
+const EditSteerSchema = z.object({
+  text: z.string().trim().min(1).max(32_000),
+})
+
+/**
+ * Maps a queue mutation to HTTP. A steer the agent already has (or is being
+ * handed right now) is a conflict, not a missing resource: the client keeps
+ * showing it as sent rather than as lost.
+ */
+function steerMutationResponse(result: SteerMutationResult): Response {
+  if (result.ok) return Response.json({ steer: result.steer })
+  if (result.reason === 'not_found') {
+    return Response.json({ error: 'Unknown steer' }, { status: 404 })
+  }
+  return Response.json(
+    {
+      error:
+        result.reason === 'delivered'
+          ? 'Already delivered to the agent'
+          : 'Being delivered to the agent',
+      reason: result.reason,
+    },
+    { status: 409 },
+  )
 }
 
 function isBrowserOsChatRequest(

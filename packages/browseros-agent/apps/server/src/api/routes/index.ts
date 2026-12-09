@@ -9,6 +9,7 @@ import { Hono } from 'hono'
 import { cors } from 'hono/cors'
 import { AcpAgentRuntime } from '../../lib/agents/acp/acp-agent-runtime'
 import type { OAuthTokenManager } from '../../lib/clients/oauth/token-manager'
+import { UpdateService } from '../../lib/updates/update-service'
 import { requireTrustedOrigin } from '../middleware/require-trusted-origin'
 import { ConversationRuns } from '../services/conversation-runs'
 import type { KlavisService } from '../services/klavis'
@@ -20,20 +21,29 @@ import { createAcpxProbeRoutes } from './acpx-probe'
 import { createAgentRoutes } from './agents'
 import { createChatRoutes } from './chat'
 import { createConversationRoutes } from './conversations'
+import { createFilesRoutes } from './files'
 import { createHealthRoute } from './health'
 import { createKlavisRoutes } from './klavis'
 import { createMcpRoutes } from './mcp'
 import { createMcpManagerRoutes } from './mcp-manager'
 import { createMemoryRoutes } from './memory'
 import { createOAuthRoutes } from './oauth'
+import { createPlaybookRoutes } from './playbooks'
 import { createProviderRoutes } from './provider'
+import { createProviderModelRoutes } from './provider-models'
 import { createProvidersRoutes } from './providers'
+import { mountRecallAndAskUserRoutes } from './recall-ask-user'
 import { createRefinePromptRoutes } from './refine-prompt'
 import { createRemoteRoutes } from './remote'
 import { createScheduledJobRunRoutes } from './scheduled-job-runs'
 import { createScheduledJobRoutes } from './scheduled-jobs'
+import { createSearchRoutes } from './search'
 import { createShutdownRoute } from './shutdown'
 import { createStatusRoute } from './status'
+import { createSurveyRoutes } from './survey'
+import { createTranscribeRoutes } from './transcribe'
+import { createUpdatesRoutes } from './updates'
+import { createWatchRoutes } from './watches'
 
 interface CreateApiRoutesDeps {
   agentRoutes?: Hono<Env>
@@ -44,7 +54,7 @@ interface CreateApiRoutesDeps {
 }
 
 /** Composes the BrowserOS HTTP API from the existing route factories. */
-export function createApiRoutes(deps: CreateApiRoutesDeps) {
+export function createApiRoutes(deps: CreateApiRoutesDeps): Hono<Env> {
   const { agentRoutes, config, klavis, onShutdown, tokenManager } = deps
   const { browser, browserosId, browserSession, port, resourcesDir, version } =
     config
@@ -63,6 +73,7 @@ export function createApiRoutes(deps: CreateApiRoutesDeps) {
   const resolvedAgentRoutes =
     agentRoutes ??
     createAgentRoutes({
+      resourcesDir,
       onDelete: (agentId) =>
         acpRuntime.closeAllForAgent(agentId, {
           discardPersistentState: true,
@@ -73,91 +84,135 @@ export function createApiRoutes(deps: CreateApiRoutesDeps) {
         }),
     })
 
-  return (
-    new Hono<Env>()
-      .use('/*', cors(defaultCorsConfig))
-      // Remote phone access is mounted before the blanket trusted-origin
-      // middleware on purpose: a phone's Origin is its LAN address, which that
-      // middleware rejects. The remote module gates every call on its own
-      // bearer token and an allowlist instead.
-      .route(
-        '/remote',
-        createRemoteRoutes({ serverPort: port, browserSession }),
-      )
-      // Hono mounts the module at '/remote', so the trailing-slash form a
-      // browser may add is not routed; send it to the canonical page.
-      .get('/remote/', (c) => c.redirect('/remote', 302))
-      .use('/*', requireTrustedOrigin())
-      .route('/system/health', createHealthRoute({ browser }))
-      .route('/system/diagnostics', createDiagnosticsRoute(version))
-      .route('/system/shutdown', createShutdownRoute({ onShutdown }))
-      // Compatibility aliases for shipped browsers that still probe root paths
-      // while the server binary can update independently during OTA.
-      .route('/health', createHealthRoute({ browser }))
-      .route('/shutdown', createShutdownRoute({ onShutdown }))
-      .route('/status', createStatusRoute({ browser, activity }))
-      .route('/oauth', oauthRoutes(tokenManager))
-      .route('/klavis', createKlavisRoutes({ klavis }))
-      .route(
-        '/mcp',
-        createMcpRoutes({
-          browserMcp,
-        }),
-      )
-      .route(
-        '/mcp-manager',
-        createMcpManagerRoutes({
-          getMcpUrl: () => `http://127.0.0.1:${port}/mcp`,
-          klavis,
-        }),
-      )
-      .route(
-        '/chat',
-        createChatRoutes({
-          browser,
-          browserMcp,
-          browserosId,
-          klavis,
-          aiSdkDevtoolsEnabled: config.aiSdkDevtoolsEnabled,
-          serverPort: port,
-          resourcesDir,
-          activity,
-          acpRuntime,
-          conversationRuns,
-        }),
-      )
-      // Protected routes. The extension-origin auth middleware is applied per
-      // path prefix (Hono's `/prefix/*` also matches the bare list route), so
-      // unregistered paths stay 404 and public routes are untouched. Routes are
-      // mounted directly; the typed client derives per-route types from the
-      // factories (see rpc.ts), not from this composition.
-      .use('/acpx/probe/*', requireTrustedAppOrigin())
-      .use('/agents/*', requireTrustedAppOrigin())
-      .use('/conversations/*', requireTrustedAppOrigin())
-      // Memory is a record of the user's own conversations and preferences.
-      // Only the extension may read, edit or clear it.
-      .use('/memory/*', requireTrustedAppOrigin())
-      // These carry provider credentials in the clear, so they need the
-      // localhost + extension-origin check. The blanket requireTrustedOrigin
-      // above only rejects a request that carries a disallowed Origin header;
-      // one with no Origin at all passes it. /test-provider reuses a saved
-      // credential server-side and /refine-prompt drives an outbound LLM call,
-      // so they belong here too.
-      .use('/providers/*', requireTrustedAppOrigin())
-      .use('/test-provider/*', requireTrustedAppOrigin())
-      .use('/refine-prompt/*', requireTrustedAppOrigin())
-      .use('/scheduled-jobs/*', requireTrustedAppOrigin())
-      .use('/scheduled-job-runs/*', requireTrustedAppOrigin())
-      .route('/acpx/probe', createAcpxProbeRoutes({ resourcesDir }))
-      .route('/agents', resolvedAgentRoutes)
-      .route('/conversations', createConversationRoutes())
-      .route('/memory', createMemoryRoutes())
-      .route('/providers', createProvidersRoutes())
-      .route('/test-provider', createProviderRoutes({ browserosId }))
-      .route('/refine-prompt', createRefinePromptRoutes({ browserosId }))
-      .route('/scheduled-jobs', createScheduledJobRoutes())
-      .route('/scheduled-job-runs', createScheduledJobRunRoutes())
+  // Registered as statements on a plain Hono<Env> rather than one long method
+  // chain. A chain folds every mounted route's schema into one ever-deeper
+  // inferred type (MergeSchemaPath over each link), which tsc must also print
+  // into this module's declaration whenever an incremental check recomputes
+  // its signature; Hono's recursive JSONParsed over the responses then hit
+  // TS2589 with no location. Nothing consumes the composed schema (the
+  // extension's hc clients use per-route types from rpc.ts), and `use`/`route`
+  // mutate the app in place, so registration order and behaviour are unchanged.
+  const app = new Hono<Env>()
+
+  // Public transport: CORS, then the bearer-gated phone gateway, then the
+  // blanket trusted-origin check that guards everything registered after it.
+  app.use('/*', cors(defaultCorsConfig))
+  // Remote phone access is mounted before the blanket trusted-origin
+  // middleware on purpose: a phone's Origin is its LAN address, which that
+  // middleware rejects. The remote module gates every call on its own
+  // bearer token and an allowlist instead.
+  app.route('/remote', createRemoteRoutes({ serverPort: port, browserSession }))
+  // Hono mounts the module at '/remote', so the trailing-slash form a
+  // browser may add is not routed; send it to the canonical page.
+  app.get('/remote/', (c) => c.redirect('/remote', 302))
+  app.use('/*', requireTrustedOrigin())
+
+  // System and runtime routes behind the trusted-origin check.
+  app.route('/system/health', createHealthRoute({ browser }))
+  app.route('/system/diagnostics', createDiagnosticsRoute(version))
+  app.route('/system/shutdown', createShutdownRoute({ onShutdown }))
+  // Compatibility aliases for shipped browsers that still probe root paths
+  // while the server binary can update independently during OTA.
+  app.route('/health', createHealthRoute({ browser }))
+  app.route('/shutdown', createShutdownRoute({ onShutdown }))
+  app.route('/status', createStatusRoute({ browser, activity }))
+  app.route('/oauth', oauthRoutes(tokenManager))
+  app.route('/klavis', createKlavisRoutes({ klavis }))
+  app.route(
+    '/mcp',
+    createMcpRoutes({
+      browserMcp,
+    }),
   )
+  app.route(
+    '/mcp-manager',
+    createMcpManagerRoutes({
+      getMcpUrl: () => `http://127.0.0.1:${port}/mcp`,
+      klavis,
+    }),
+  )
+  app.route(
+    '/chat',
+    createChatRoutes({
+      browser,
+      browserMcp,
+      browserosId,
+      klavis,
+      aiSdkDevtoolsEnabled: config.aiSdkDevtoolsEnabled,
+      serverPort: port,
+      resourcesDir,
+      activity,
+      acpRuntime,
+      conversationRuns,
+    }),
+  )
+
+  // Protected routes. The extension-origin auth middleware is applied per
+  // path prefix (Hono's `/prefix/*` also matches the bare list route), so
+  // unregistered paths stay 404 and public routes are untouched. Routes are
+  // mounted directly; the typed client derives per-route types from the
+  // factories (see rpc.ts), not from this composition.
+  app.use('/acpx/probe/*', requireTrustedAppOrigin())
+  app.use('/agents/*', requireTrustedAppOrigin())
+  app.use('/conversations/*', requireTrustedAppOrigin())
+  // Memory is a record of the user's own conversations and preferences.
+  // Only the extension may read, edit or clear it.
+  app.use('/memory/*', requireTrustedAppOrigin())
+  // Playbooks are recorded from the user's conversations.
+  app.use('/playbooks/*', requireTrustedAppOrigin())
+  // Search returns snippets of conversations and memory notes.
+  app.use('/search/*', requireTrustedAppOrigin())
+  // These carry provider credentials in the clear, so they need the
+  // localhost + extension-origin check. The blanket requireTrustedOrigin
+  // above only rejects a request that carries a disallowed Origin header;
+  // one with no Origin at all passes it. /test-provider reuses a saved
+  // credential server-side and /refine-prompt drives an outbound LLM call,
+  // so they belong here too.
+  app.use('/providers/*', requireTrustedAppOrigin())
+  app.use('/test-provider/*', requireTrustedAppOrigin())
+  app.use('/refine-prompt/*', requireTrustedAppOrigin())
+  // Voice input: carries the user's recorded speech and spends a stored
+  // provider credential on it.
+  app.use('/transcribe/*', requireTrustedAppOrigin())
+  // Product survey: the user's interview answers, run on a stored
+  // provider credential.
+  app.use('/survey/*', requireTrustedAppOrigin())
+  app.use('/scheduled-jobs/*', requireTrustedAppOrigin())
+  app.use('/scheduled-job-runs/*', requireTrustedAppOrigin())
+  // Agent output files: what the user downloaded or had generated.
+  app.use('/files/*', requireTrustedAppOrigin())
+  // Download and install replace the running app.
+  app.use('/updates/*', requireTrustedAppOrigin())
+  // Watched URLs and their diffs reveal what the user reads and where.
+  app.use('/watches/*', requireTrustedAppOrigin())
+
+  app.route('/acpx/probe', createAcpxProbeRoutes({ resourcesDir }))
+  app.route('/agents', resolvedAgentRoutes)
+  app.route('/conversations', createConversationRoutes())
+  app.route('/files', createFilesRoutes())
+  app.route('/memory', createMemoryRoutes())
+  app.route('/playbooks', createPlaybookRoutes())
+  app.route('/search', createSearchRoutes())
+  app.route('/providers/models', createProviderModelRoutes())
+  app.route('/providers', createProvidersRoutes())
+  app.route('/test-provider', createProviderRoutes({ browserosId }))
+  app.route('/refine-prompt', createRefinePromptRoutes({ browserosId }))
+  app.route('/transcribe', createTranscribeRoutes({ resourcesDir }))
+  app.route('/survey', createSurveyRoutes({ browserosId }))
+  app.route('/scheduled-jobs', createScheduledJobRoutes())
+  app.route('/scheduled-job-runs', createScheduledJobRunRoutes())
+  app.route(
+    '/updates',
+    createUpdatesRoutes({
+      service: new UpdateService({ serverVersion: version, resourcesDir }),
+      activity,
+      onShutdown,
+    }),
+  )
+  app.route('/watches', createWatchRoutes({ browserSession }))
+
+  // Mounted after /watches, as before: see recall-ask-user.ts.
+  return mountRecallAndAskUserRoutes(app, { browserSession })
 }
 
 function oauthRoutes(tokenManager: OAuthTokenManager | null) {

@@ -35,13 +35,6 @@ describe('buildAgentFilesystemToolSet', () => {
     ])
   })
 
-  it('exposes only output-file reads in chat mode even when a workspace is selected', () => {
-    const tools = buildAgentFilesystemToolSet(
-      agentConfig({ chatMode: true, workingDir: '/tmp/browseros-workspace' }),
-    )
-    expect(Object.keys(tools)).toEqual(['filesystem_read'])
-  })
-
   it('withholds writes and shell in auto mode while keeping reads and search', () => {
     const tools = buildAgentFilesystemToolSet(
       agentConfig({

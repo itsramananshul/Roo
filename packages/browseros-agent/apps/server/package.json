@@ -1,6 +1,6 @@
 {
   "name": "@browseros/server",
-  "version": "0.0.169",
+  "version": "0.0.170",
   "description": "BrowserOS server",
   "type": "module",
   "main": "./src/index.ts",
@@ -11,6 +11,7 @@
     "start": "bun --watch --env-file=.env.development src/index.ts --config ../../config.dev.json",
     "start:ci": "bun --env-file=.env.development src/index.ts --config ../../config.dev.json",
     "build": "bun ../../scripts/build/server.ts --target=all",
+    "build:transcribe": "./native/macos/build.sh",
     "db:generate": "drizzle-kit generate --config drizzle.config.ts",
     "test": "bun run test:all",
     "test:all": "bun run ./tests/__helpers__/run-test-group.ts all",

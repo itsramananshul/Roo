@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'bun:test'
+import { BROWSER_TOOLS } from '@browseros/browser-mcp/registry'
 import { createMcpRoutes } from '../../../src/api/routes/mcp'
 import { BrowserMcpModule } from '../../../src/api/services/mcp/browser-mcp-module'
+import { buildServerTools } from '../../../src/api/services/mcp/server-tools'
 
 const BASE = {
   'Content-Type': 'application/json',
@@ -103,7 +105,14 @@ describe('mcp dual-era serving', () => {
     })
     expect(list.status).toBe(200)
     const tools = (list.json.result as { tools?: unknown[] })?.tools ?? []
-    expect(tools).toHaveLength(19)
+    // The unleased catalogue is every browser tool plus the server-owned ones.
+    const expected = [
+      ...BROWSER_TOOLS,
+      ...buildServerTools({ getBrowserContext: () => undefined }, false),
+    ].map((tool) => tool.name)
+    expect(
+      (tools as Array<{ name: string }>).map((tool) => tool.name).sort(),
+    ).toEqual([...expected].sort())
   })
 
   it('serves modern clients over server/discover, advertising 2026-07-28', async () => {

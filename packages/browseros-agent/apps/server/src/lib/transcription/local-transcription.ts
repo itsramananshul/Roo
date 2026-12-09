@@ -1,0 +1,688 @@
+/**
+ * @license
+ * Copyright 2025 BrowserOS
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+
+import { accessSync, constants, readdirSync, statSync } from 'node:fs'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { homedir, tmpdir } from 'node:os'
+import { delimiter, join, resolve } from 'node:path'
+import { isoLanguage } from './transcription-providers'
+
+/**
+ * Speech-to-text that never leaves the machine, for voice input.
+ *
+ * - `apple`: the `roo-transcribe` Swift helper (apps/server/native/macos),
+ *   which runs Apple's SpeechAnalyzer/SpeechTranscriber on macOS 26+ and
+ *   falls back to on-device SFSpeechRecognizer on older macOS. Its language
+ *   models are system assets downloaded through AssetInventory.
+ * - `whisper`: a whisper.cpp CLI and ggml model the user installed themselves.
+ *   Detected only; Roo never installs either.
+ *
+ * Both read audio files that AVFoundation / whisper.cpp understand, so the
+ * extension uploads 16 kHz mono WAV for these engines (MediaRecorder's WebM has
+ * no AVFoundation demuxer).
+ */
+
+export const LOCAL_HELPER_NAME = 'roo-transcribe'
+
+/** Where `native/macos/build.sh` puts the helper without a resources dir. */
+const DEV_HELPER_PATH = resolve(
+  import.meta.dir,
+  '../../../native/macos/.build',
+  LOCAL_HELPER_NAME,
+)
+
+export const LOCAL_UNSUPPORTED_OS_MESSAGE =
+  'Local transcription isn’t available on this OS yet.'
+
+export type LocalEngine = 'apple' | 'whisper'
+
+export type PermissionStatus =
+  | 'authorized'
+  | 'denied'
+  | 'restricted'
+  | 'not-determined'
+  | 'unknown'
+
+export type ModelStatus =
+  | 'installed'
+  | 'not-installed'
+  | 'downloading'
+  | 'unsupported'
+  | 'unknown'
+
+export interface DownloadState {
+  state: 'idle' | 'downloading' | 'done' | 'failed'
+  locale?: string
+  /** 0..1 while downloading, when the system reports progress. */
+  fraction?: number
+  error?: string
+}
+
+export interface AppleLocalStatus {
+  available: boolean
+  /** Why it is unavailable, in words the settings page can show. */
+  reason?: string
+  engine?: 'speech-analyzer' | 'sf-speech'
+  /** The supported locale the requested language maps to, if any. */
+  locale?: string | null
+  requestedLocale?: string
+  modelStatus: ModelStatus
+  /** Locales whose model is already on this Mac. */
+  installedLocales: string[]
+  permission: { required: boolean; status: PermissionStatus }
+  download: DownloadState
+}
+
+export interface WhisperLocalStatus {
+  available: boolean
+  binary: string | null
+  model: string | null
+  reason?: string
+}
+
+export interface LocalTranscriptionStatus {
+  platform: NodeJS.Platform
+  apple: AppleLocalStatus
+  whisper: WhisperLocalStatus
+}
+
+export type LocalTranscriptionErrorCode =
+  | 'unsupported_os'
+  | 'helper_missing'
+  | 'unsupported_format'
+  | 'model_not_installed'
+  | 'locale_unsupported'
+  | 'permission_denied'
+  | 'whisper_missing'
+  | 'local_error'
+
+export class LocalTranscriptionError extends Error {
+  constructor(
+    readonly code: LocalTranscriptionErrorCode,
+    message: string,
+  ) {
+    super(message)
+    this.name = 'LocalTranscriptionError'
+  }
+}
+
+/** One JSON object per stdout line; the last one is the result. */
+export type HelperLine = Record<string, unknown>
+
+export interface HelperRun {
+  exitCode: number
+  /** The last JSON line, for roo-transcribe. */
+  result: HelperLine | null
+  /** All of stdout, for plain-text tools such as whisper.cpp. */
+  stdout: string
+}
+
+export type HelperRunner = (
+  binary: string,
+  args: string[],
+  options?: { onLine?: (line: HelperLine) => void; signal?: AbortSignal },
+) => Promise<HelperRun>
+
+/** Spawns a helper and parses its JSON-lines stdout. stderr is system noise. */
+export const spawnHelper: HelperRunner = async (binary, args, options) => {
+  const child = Bun.spawn([binary, ...args], {
+    stdout: 'pipe',
+    stderr: 'ignore',
+    stdin: 'ignore',
+  })
+  const onAbort = () => child.kill()
+  options?.signal?.addEventListener('abort', onAbort, { once: true })
+  let result: HelperLine | null = null
+  let buffer = ''
+  let stdout = ''
+  const decoder = new TextDecoder()
+  const take = (line: string) => {
+    const trimmed = line.trim()
+    if (!trimmed.startsWith('{')) return
+    try {
+      const parsed = JSON.parse(trimmed) as HelperLine
+      result = parsed
+      options?.onLine?.(parsed)
+    } catch {
+      // Not ours (a framework printed to stdout); ignore it.
+    }
+  }
+  try {
+    for await (const chunk of child.stdout) {
+      const text = decoder.decode(chunk, { stream: true })
+      stdout += text
+      buffer += text
+      let newline = buffer.indexOf('\n')
+      while (newline >= 0) {
+        take(buffer.slice(0, newline))
+        buffer = buffer.slice(newline + 1)
+        newline = buffer.indexOf('\n')
+      }
+    }
+    take(buffer)
+    const exitCode = await child.exited
+    return { exitCode, result, stdout }
+  } finally {
+    options?.signal?.removeEventListener('abort', onAbort)
+  }
+}
+
+function isRegularFile(path: string): boolean {
+  try {
+    return statSync(path).isFile()
+  } catch {
+    return false
+  }
+}
+
+function isExecutableFile(path: string): boolean {
+  try {
+    if (!statSync(path).isFile()) return false
+    accessSync(path, constants.X_OK)
+    return true
+  } catch {
+    return false
+  }
+}
+
+/** The packaged helper in `<resourcesDir>/bin`, else a dev build. */
+export function resolveAppleHelper(input: {
+  resourcesDir?: string | null
+  isExecutable?: (path: string) => boolean
+  devPath?: string
+}): string | null {
+  const isExecutable = input.isExecutable ?? isExecutableFile
+  const candidates = [
+    input.resourcesDir?.trim()
+      ? join(input.resourcesDir.trim(), 'bin', LOCAL_HELPER_NAME)
+      : null,
+    input.devPath ?? DEV_HELPER_PATH,
+  ]
+  return candidates.find((path) => path && isExecutable(path)) ?? null
+}
+
+const WHISPER_BINARIES = ['whisper-cli', 'whisper-cpp']
+
+/** Package-manager prefixes a GUI-launched server's PATH usually lacks. */
+const WHISPER_BIN_DIRS = ['/opt/homebrew/bin', '/usr/local/bin']
+
+function whisperModelDirs(home: string): string[] {
+  return [
+    '/opt/homebrew/share/whisper-cpp',
+    '/opt/homebrew/share/whisper.cpp',
+    '/usr/local/share/whisper-cpp',
+    '/usr/local/share/whisper.cpp',
+    join(home, '.cache', 'whisper.cpp'),
+    join(home, '.cache', 'whisper-cpp'),
+    join(home, 'whisper.cpp', 'models'),
+    join(home, '.whisper.cpp', 'models'),
+    join(home, 'Library', 'Application Support', 'whisper.cpp'),
+  ]
+}
+
+function listDirectory(dir: string): string[] {
+  try {
+    return readdirSync(dir)
+  } catch {
+    return []
+  }
+}
+
+/**
+ * whisper.cpp's model naming: `ggml-<size>[.en][-q5_0].bin`. Bigger is more
+ * accurate and slower; prefer the largest one present. whisper.cpp's own
+ * `for-tests-*` files hold no weights and are skipped.
+ */
+const WHISPER_SIZE_RANK = ['tiny', 'base', 'small', 'medium', 'large', 'turbo']
+
+function whisperModelRank(file: string): number {
+  const name = file.toLowerCase()
+  const index = WHISPER_SIZE_RANK.findIndex((size) => name.includes(size))
+  return index < 0 ? -1 : index
+}
+
+/** Finds a whisper.cpp CLI and a ggml model. Detection only. */
+export function detectWhisper(
+  input: {
+    env?: Record<string, string | undefined>
+    home?: string
+    isExecutable?: (path: string) => boolean
+    listDir?: (dir: string) => string[]
+    isFile?: (path: string) => boolean
+  } = {},
+): WhisperLocalStatus {
+  const isFile = input.isFile ?? isRegularFile
+  const env = input.env ?? process.env
+  const isExecutable = input.isExecutable ?? isExecutableFile
+  const listDir = input.listDir ?? listDirectory
+  const home = input.home ?? homedir()
+
+  const pathDirs = (env.PATH ?? '').split(delimiter).filter(Boolean)
+  const binDirs = [...new Set([...pathDirs, ...WHISPER_BIN_DIRS])]
+  let binary: string | null = null
+  for (const name of WHISPER_BINARIES) {
+    for (const dir of binDirs) {
+      const candidate = join(dir, name)
+      if (isExecutable(candidate)) {
+        binary = candidate
+        break
+      }
+    }
+    if (binary) break
+  }
+
+  const explicitModel = env.WHISPER_CPP_MODEL?.trim()
+  let model: string | null = null
+  if (explicitModel && isFile(explicitModel)) model = explicitModel
+  if (!model) {
+    const found = whisperModelDirs(home).flatMap((dir) =>
+      listDir(dir)
+        .filter(
+          (file) =>
+            file.startsWith('ggml-') &&
+            file.endsWith('.bin') &&
+            !file.includes('for-tests'),
+        )
+        .map((file) => join(dir, file)),
+    )
+    found.sort(
+      (a, b) =>
+        whisperModelRank(b.split('/').pop() ?? '') -
+        whisperModelRank(a.split('/').pop() ?? ''),
+    )
+    model = found[0] ?? null
+  }
+
+  if (!binary) {
+    return {
+      available: false,
+      binary: null,
+      model,
+      reason: 'whisper.cpp (whisper-cli) isn’t installed.',
+    }
+  }
+  if (!model) {
+    return {
+      available: false,
+      binary,
+      model: null,
+      reason:
+        'whisper.cpp is installed but no ggml model was found. Download one (for example ggml-base.en.bin) into ~/.cache/whisper.cpp, or set WHISPER_CPP_MODEL.',
+    }
+  }
+  return { available: true, binary, model }
+}
+
+const LANGUAGE_TAG = /^[A-Za-z]{2,3}([-_][A-Za-z0-9]{2,8})*$/
+
+/** A BCP 47 tag safe to hand to a helper, or undefined (use the default). */
+export function safeLanguageTag(tag: string | undefined): string | undefined {
+  const trimmed = tag?.trim()
+  return trimmed && LANGUAGE_TAG.test(trimmed) ? trimmed : undefined
+}
+
+/** File extensions AVFoundation reads, by upload media type. */
+const LOCAL_AUDIO_EXTENSIONS: Record<string, string> = {
+  'audio/wav': 'wav',
+  'audio/wave': 'wav',
+  'audio/x-wav': 'wav',
+  'audio/vnd.wave': 'wav',
+  'audio/aiff': 'aiff',
+  'audio/x-aiff': 'aiff',
+  'audio/x-caf': 'caf',
+  'audio/mp4': 'm4a',
+  'audio/x-m4a': 'm4a',
+  'audio/m4a': 'm4a',
+}
+
+export function localAudioExtension(mediaType: string): string | undefined {
+  return LOCAL_AUDIO_EXTENSIONS[
+    mediaType.split(';')[0]?.trim().toLowerCase() ?? ''
+  ]
+}
+
+const PERMISSION_VALUES: PermissionStatus[] = [
+  'authorized',
+  'denied',
+  'restricted',
+  'not-determined',
+]
+const MODEL_VALUES: ModelStatus[] = [
+  'installed',
+  'not-installed',
+  'downloading',
+  'unsupported',
+]
+
+function stringList(value: unknown): string[] {
+  return Array.isArray(value)
+    ? value.filter((item): item is string => typeof item === 'string')
+    : []
+}
+
+function oneOf<T extends string>(value: unknown, allowed: T[], fallback: T): T {
+  return allowed.includes(value as T) ? (value as T) : fallback
+}
+
+const HELPER_CODES: Record<string, LocalTranscriptionErrorCode> = {
+  model_not_installed: 'model_not_installed',
+  locale_unsupported: 'locale_unsupported',
+  permission_denied: 'permission_denied',
+  bad_audio: 'unsupported_format',
+  unavailable: 'unsupported_os',
+}
+
+interface LocalTranscriptionDeps {
+  resourcesDir?: string | null
+  platform?: NodeJS.Platform
+  runHelper?: HelperRunner
+  /** Overrides helper lookup (tests). */
+  helperPath?: string | null
+  detectWhisper?: () => WhisperLocalStatus
+}
+
+/**
+ * Owns the local engines: status, the one-time model download (one at a time
+ * per locale, progress kept in memory for the settings page) and transcription.
+ */
+export class LocalTranscriptionService {
+  private readonly platform: NodeJS.Platform
+  private readonly runHelper: HelperRunner
+  private readonly resourcesDir: string | null
+  private readonly helperOverride: string | null | undefined
+  private readonly whisperDetector: () => WhisperLocalStatus
+  private readonly downloads = new Map<string, DownloadState>()
+
+  constructor(deps: LocalTranscriptionDeps = {}) {
+    this.platform = deps.platform ?? process.platform
+    this.runHelper = deps.runHelper ?? spawnHelper
+    this.resourcesDir = deps.resourcesDir ?? null
+    this.helperOverride = deps.helperPath
+    this.whisperDetector = deps.detectWhisper ?? (() => detectWhisper())
+  }
+
+  private helper(): string | null {
+    if (this.helperOverride !== undefined) return this.helperOverride
+    return resolveAppleHelper({ resourcesDir: this.resourcesDir })
+  }
+
+  private downloadKey(language: string | undefined): string {
+    return language?.toLowerCase().replace('_', '-') || 'default'
+  }
+
+  private downloadFor(language: string | undefined, locale?: string | null) {
+    return (
+      this.downloads.get(this.downloadKey(language)) ??
+      (locale ? this.downloads.get(this.downloadKey(locale)) : undefined) ?? {
+        state: 'idle' as const,
+      }
+    )
+  }
+
+  async status(languageInput?: string): Promise<LocalTranscriptionStatus> {
+    const language = safeLanguageTag(languageInput)
+    return {
+      platform: this.platform,
+      apple: await this.appleStatus(language),
+      whisper: this.whisperDetector(),
+    }
+  }
+
+  private unavailable(reason: string): AppleLocalStatus {
+    return {
+      available: false,
+      reason,
+      modelStatus: 'unknown',
+      installedLocales: [],
+      permission: { required: false, status: 'unknown' },
+      download: { state: 'idle' },
+    }
+  }
+
+  private async appleStatus(language?: string): Promise<AppleLocalStatus> {
+    if (this.platform !== 'darwin') {
+      return this.unavailable(LOCAL_UNSUPPORTED_OS_MESSAGE)
+    }
+    const helper = this.helper()
+    if (!helper) {
+      return this.unavailable(
+        'Roo’s on-device speech helper (roo-transcribe) is missing from this build.',
+      )
+    }
+    const args = ['status', ...(language ? ['--locale', language] : [])]
+    let run: HelperRun
+    try {
+      run = await this.runHelper(helper, args)
+    } catch (error) {
+      return this.unavailable(
+        `The on-device speech helper couldn’t start: ${error instanceof Error ? error.message : String(error)}`,
+      )
+    }
+    const out = run.result
+    if (!out || typeof out.error === 'string') {
+      return this.unavailable(
+        typeof out?.error === 'string'
+          ? out.error
+          : 'The on-device speech helper gave no answer.',
+      )
+    }
+    const locale = typeof out.locale === 'string' ? out.locale : null
+    const download = this.downloadFor(language, locale)
+    let modelStatus = oneOf(out.modelStatus, MODEL_VALUES, 'unknown')
+    if (download.state === 'downloading') modelStatus = 'downloading'
+    const available = out.available === true && modelStatus !== 'unsupported'
+    return {
+      available,
+      ...(!available && {
+        reason:
+          out.available === true
+            ? `This Mac has no on-device speech model for ${language ?? 'your language'}.`
+            : 'On-device speech recognition isn’t available on this Mac.',
+      }),
+      engine:
+        out.engine === 'sf-speech' ? 'sf-speech' : ('speech-analyzer' as const),
+      locale,
+      requestedLocale:
+        typeof out.requestedLocale === 'string'
+          ? out.requestedLocale
+          : undefined,
+      modelStatus,
+      installedLocales: stringList(out.installedLocales),
+      permission: {
+        required: out.authorizationRequired === true,
+        status: oneOf(out.authorization, PERMISSION_VALUES, 'unknown'),
+      },
+      download,
+    }
+  }
+
+  /**
+   * Starts the model download for a language (or asks for the Speech
+   * Recognition grant on the SFSpeechRecognizer engine) and returns at once;
+   * progress shows in `status`. A second call while one runs joins it.
+   */
+  prepare(languageInput?: string): DownloadState {
+    const language = safeLanguageTag(languageInput)
+    if (this.platform !== 'darwin') {
+      throw new LocalTranscriptionError(
+        'unsupported_os',
+        LOCAL_UNSUPPORTED_OS_MESSAGE,
+      )
+    }
+    const helper = this.helper()
+    if (!helper) {
+      throw new LocalTranscriptionError(
+        'helper_missing',
+        'Roo’s on-device speech helper (roo-transcribe) is missing from this build.',
+      )
+    }
+    const key = this.downloadKey(language)
+    const current = this.downloads.get(key)
+    if (current?.state === 'downloading') return current
+
+    const state: DownloadState = {
+      state: 'downloading',
+      ...(language && { locale: language }),
+    }
+    this.downloads.set(key, state)
+    const args = ['prepare', ...(language ? ['--locale', language] : [])]
+    void this.runHelper(helper, args, {
+      onLine: (line) => {
+        if (line.event === 'progress' && typeof line.fraction === 'number') {
+          state.fraction = line.fraction
+          if (typeof line.locale === 'string') state.locale = line.locale
+        }
+      },
+    })
+      .then(({ exitCode, result }) => {
+        if (exitCode === 0 && result && typeof result.error !== 'string') {
+          this.downloads.set(key, {
+            state: 'done',
+            locale:
+              typeof result.locale === 'string' ? result.locale : state.locale,
+            fraction: 1,
+          })
+          return
+        }
+        this.downloads.set(key, {
+          state: 'failed',
+          locale: state.locale,
+          error:
+            typeof result?.error === 'string'
+              ? result.error
+              : `The speech model download stopped (exit ${exitCode}).`,
+        })
+      })
+      .catch((error: unknown) => {
+        this.downloads.set(key, {
+          state: 'failed',
+          locale: state.locale,
+          error: error instanceof Error ? error.message : String(error),
+        })
+      })
+    return state
+  }
+
+  async transcribe(input: {
+    engine: LocalEngine
+    audio: Uint8Array
+    mediaType: string
+    language?: string
+    signal?: AbortSignal
+  }): Promise<{ text: string; engine: string; locale: string | null }> {
+    const extension = localAudioExtension(input.mediaType)
+    if (!extension) {
+      throw new LocalTranscriptionError(
+        'unsupported_format',
+        `Local transcription needs WAV audio, but the recording is ${input.mediaType || 'of an unknown type'}. Reload Roo so its voice input sends WAV.`,
+      )
+    }
+    const language = safeLanguageTag(input.language)
+    const command =
+      input.engine === 'apple'
+        ? this.appleCommand(language)
+        : this.whisperCommand(language)
+
+    const dir = await mkdtemp(join(tmpdir(), 'roo-voice-'))
+    const file = join(dir, `speech.${extension}`)
+    try {
+      await writeFile(file, input.audio)
+      const run = await this.runHelper(
+        command.binary,
+        [...command.args, file],
+        {
+          signal: input.signal,
+        },
+      )
+      return command.parse(run)
+    } finally {
+      // The recording is the user's voice: never leave it on disk.
+      await rm(dir, { recursive: true, force: true })
+    }
+  }
+
+  private appleCommand(language?: string) {
+    if (this.platform !== 'darwin') {
+      throw new LocalTranscriptionError(
+        'unsupported_os',
+        LOCAL_UNSUPPORTED_OS_MESSAGE,
+      )
+    }
+    const binary = this.helper()
+    if (!binary) {
+      throw new LocalTranscriptionError(
+        'helper_missing',
+        'Roo’s on-device speech helper (roo-transcribe) is missing from this build.',
+      )
+    }
+    return {
+      binary,
+      args: ['transcribe', ...(language ? ['--locale', language] : [])],
+      parse: ({ exitCode, result }: HelperRun) => {
+        if (exitCode === 0 && typeof result?.text === 'string') {
+          return {
+            text: result.text.trim(),
+            engine:
+              typeof result.engine === 'string'
+                ? result.engine
+                : 'speech-analyzer',
+            locale: typeof result.locale === 'string' ? result.locale : null,
+          }
+        }
+        const helperCode =
+          typeof result?.code === 'string' ? result.code : 'failed'
+        const code = HELPER_CODES[helperCode] ?? 'local_error'
+        if (code === 'model_not_installed') {
+          // Start the one-time download now so the next try works.
+          const download = this.prepare(language)
+          const locale =
+            typeof result?.locale === 'string'
+              ? result.locale
+              : (download.locale ?? 'your language')
+          throw new LocalTranscriptionError(
+            code,
+            `Downloading the on-device speech model for ${locale} (one time). Try again when Settings → Voice input shows it installed.`,
+          )
+        }
+        throw new LocalTranscriptionError(
+          code,
+          typeof result?.error === 'string'
+            ? result.error
+            : `On-device transcription failed (exit ${exitCode}).`,
+        )
+      },
+    }
+  }
+
+  private whisperCommand(language?: string) {
+    const whisper = this.whisperDetector()
+    if (!whisper.available || !whisper.binary || !whisper.model) {
+      throw new LocalTranscriptionError(
+        'whisper_missing',
+        whisper.reason ?? 'whisper.cpp isn’t available.',
+      )
+    }
+    const iso = isoLanguage(language)
+    return {
+      binary: whisper.binary,
+      // -nt: no timestamps, -np: no progress prints, so stdout is the text.
+      args: ['-m', whisper.model, '-nt', '-np', '-l', iso ?? 'auto', '-f'],
+      parse: ({ exitCode, stdout }: HelperRun) => {
+        if (exitCode !== 0) {
+          throw new LocalTranscriptionError(
+            'local_error',
+            `whisper.cpp couldn’t transcribe the recording (exit ${exitCode}).`,
+          )
+        }
+        return {
+          text: stdout.replace(/\s+/g, ' ').trim(),
+          engine: 'whisper.cpp',
+          locale: iso ?? null,
+        }
+      },
+    }
+  }
+}

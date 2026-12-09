@@ -31,9 +31,10 @@ export interface ConversationTabGroupPresentation {
 
 export interface SteerChannel {
   /**
-   * Registers a consumer for mid-run messages. Only a path that must talk to an
-   * external process (ACP) needs one: the model path drains the queue itself at
-   * each step. Returning false keeps the message queued for the next turn.
+   * Registers a consumer that is offered each mid-run message as it arrives.
+   * Neither chat path registers one: the model path drains the queue at each
+   * step, and an ACP run takes it between turns (acpx cannot inject into a
+   * live turn). Returning false keeps the message queued.
    */
   register(
     handler: (
@@ -60,18 +61,63 @@ export interface StartConversationRunInput {
   ) => ReadableStream<UIMessageChunk> | Promise<ReadableStream<UIMessageChunk>>
   /**
    * Called once the run is over, with any instructions that were never folded
-   * into it. The service uses this to chain a follow-up turn instead of
-   * dropping the user's message.
+   * into it (texts, and the same entries with their ids). The service chains a
+   * follow-up turn for a completed run, and keeps them as undelivered history
+   * for a stopped or failed one, instead of dropping the user's message.
    */
   onSettled?: (
     status: Exclude<ConversationRunStatus, 'running'>,
     leftovers: string[],
+    entries: SettledSteer[],
   ) => void
+}
+
+/** An instruction still queued when its run ended. */
+export interface SettledSteer {
+  id: string
+  text: string
 }
 
 export interface StartedConversationRun {
   runId: string
 }
+
+/**
+ * One mid-run instruction as the composer shows it. `delivering` means a
+ * consumer (the ACP steer handler) is handing it to the CLI right now, so it
+ * can no longer be changed; a refused hand-off returns it to `queued`.
+ */
+export interface PendingSteer {
+  id: string
+  text: string
+  createdAt: number
+  updatedAt: number
+  state: 'queued' | 'delivering'
+}
+
+/**
+ * Outcome of editing or cancelling a queued steer. `delivered` and
+ * `delivering` are distinct from `not_found` so the route can answer 409 (too
+ * late, the agent already has it) rather than 404 (never existed).
+ */
+export type SteerMutationResult =
+  | { ok: true; steer: PendingSteer }
+  | { ok: false; reason: 'not_found' | 'delivered' | 'delivering' }
+
+interface SteerEntry {
+  id: string
+  text: string
+  createdAt: number
+  updatedAt: number
+  delivering: boolean
+}
+
+/**
+ * How many delivered steer ids a conversation remembers. Only needed so a late
+ * edit/cancel answers "already delivered" instead of "unknown"; older ids fall
+ * back to 404, which the client treats the same way.
+ */
+const MAX_REMEMBERED_DELIVERED_STEERS = 200
 
 /**
  * A request-scoped capability pinned to the run that authorized a tool call.
@@ -114,14 +160,17 @@ interface ConversationRunRecord {
   finished: Promise<void>
   resolveFinished: () => void
   /** Instructions typed while this run was live and not yet delivered. */
-  steers: string[]
+  steers: SteerEntry[]
+  /**
+   * Ids of steers already handed to the agent, shared across a conversation's
+   * successive runs so a follow-up turn built from leftovers still reports
+   * them as delivered.
+   */
+  deliveredSteerIds: Set<string>
   steerHandler?: (
     message: string,
   ) => boolean | undefined | Promise<boolean | undefined>
-  onSettled?: (
-    status: Exclude<ConversationRunStatus, 'running'>,
-    leftovers: string[],
-  ) => void
+  onSettled?: StartConversationRunInput['onSettled']
 }
 
 interface PanelAssignmentsSubscriber {
@@ -199,7 +248,8 @@ export class ConversationRuns {
       resolvePrepared,
       finished,
       resolveFinished,
-      steers: [...(input.steers ?? [])],
+      steers: (input.steers ?? []).map((text) => newSteerEntry(text)),
+      deliveredSteerIds: existing?.deliveredSteerIds ?? new Set(),
       onSettled: input.onSettled,
     }
 
@@ -314,32 +364,79 @@ export class ConversationRuns {
    *
    * Returns false when nothing is running, which lets the caller fall back to
    * an ordinary send. A true result means the message is owned by the live run:
-   * it is folded into the next model step or delivered as the next CLI turn,
-   * and the run is never stopped to accept it.
+   * it is folded into the next model step or sent as the run's next turn once
+   * the current one ends, and the run is never stopped to accept it.
    */
   steer(conversationId: string, message: string): boolean {
+    return this.enqueueSteer(conversationId, message) !== undefined
+  }
+
+  /**
+   * Queues an instruction on the live run and returns it with its id, or
+   * undefined when nothing is running or the text is empty.
+   *
+   * A client-supplied id makes a retried POST idempotent and lets the panel
+   * key its optimistic message and the queue chip by the same id.
+   */
+  enqueueSteer(
+    conversationId: string,
+    message: string,
+    id?: string,
+  ): PendingSteer | undefined {
     const record = this.runs.get(conversationId)
     if (
       record?.status !== 'running' ||
       record.deleting ||
       record.abortController.signal.aborted
     ) {
-      return false
+      return undefined
     }
     const text = message.trim()
-    if (!text) return false
-    record.steers.push(text)
-    const handler = record.steerHandler
-    if (handler) {
-      // A consumer that delivers the message elsewhere (ACP steering) owns it
-      // once it reports success. Anything else stays queued for the next turn.
-      void Promise.resolve(handler(text))
-        .then((consumed) => {
-          if (consumed === true) this.removeSteer(record, text)
-        })
-        .catch(() => undefined)
+    if (!text) return undefined
+    if (id) {
+      const existing = record.steers.find((entry) => entry.id === id)
+      if (existing) return toPendingSteer(existing)
+      if (record.deliveredSteerIds.has(id)) return undefined
     }
-    return true
+    const entry = newSteerEntry(text, id)
+    record.steers.push(entry)
+    this.offerSteer(record, entry)
+    return toPendingSteer(entry)
+  }
+
+  /** Undelivered instructions for the live run, oldest first. */
+  listSteers(conversationId: string): PendingSteer[] {
+    const record = this.runs.get(conversationId)
+    if (record?.status !== 'running') return []
+    return record.steers.map(toPendingSteer)
+  }
+
+  /**
+   * Rewrites a queued instruction. Refused once a consumer has started
+   * delivering it: everything here is synchronous on the event loop, so the
+   * check and the write cannot interleave with `takeSteers`.
+   */
+  editSteer(
+    conversationId: string,
+    steerId: string,
+    text: string,
+  ): SteerMutationResult {
+    const found = this.findMutableSteer(conversationId, steerId)
+    if (!found.ok) return found
+    const next = text.trim()
+    if (!next) return this.cancelSteer(conversationId, steerId)
+    found.entry.text = next
+    found.entry.updatedAt = Date.now()
+    return { ok: true, steer: toPendingSteer(found.entry) }
+  }
+
+  /** Withdraws a queued instruction before the agent sees it. */
+  cancelSteer(conversationId: string, steerId: string): SteerMutationResult {
+    const found = this.findMutableSteer(conversationId, steerId)
+    if (!found.ok) return found
+    const index = found.record.steers.indexOf(found.entry)
+    if (index >= 0) found.record.steers.splice(index, 1)
+    return { ok: true, steer: toPendingSteer(found.entry) }
   }
 
   /**
@@ -349,12 +446,84 @@ export class ConversationRuns {
    */
   takeSteers(conversationId: string): string[] {
     const record = this.runs.get(conversationId)
-    return record ? record.steers.splice(0) : []
+    if (!record) return []
+    return this.markDelivered(record, record.steers.splice(0))
   }
 
-  private removeSteer(record: ConversationRunRecord, text: string): void {
-    const index = record.steers.indexOf(text)
-    if (index >= 0) record.steers.splice(index, 1)
+  private findMutableSteer(
+    conversationId: string,
+    steerId: string,
+  ):
+    | { ok: true; record: ConversationRunRecord; entry: SteerEntry }
+    | { ok: false; reason: 'not_found' | 'delivered' | 'delivering' } {
+    const record = this.runs.get(conversationId)
+    if (!record) return { ok: false, reason: 'not_found' }
+    const entry = record.steers.find((candidate) => candidate.id === steerId)
+    if (entry) {
+      return entry.delivering
+        ? { ok: false, reason: 'delivering' }
+        : { ok: true, record, entry }
+    }
+    return {
+      ok: false,
+      reason: record.deliveredSteerIds.has(steerId) ? 'delivered' : 'not_found',
+    }
+  }
+
+  /**
+   * Offers a new entry to the registered consumer (ACP). A synchronous answer
+   * settles immediately so the model path, whose handler declines at once,
+   * never shows a transient `delivering` state that would block an edit.
+   */
+  private offerSteer(record: ConversationRunRecord, entry: SteerEntry): void {
+    const handler = record.steerHandler
+    if (!handler) return
+    let result: ReturnType<typeof handler>
+    try {
+      result = handler(entry.text)
+    } catch {
+      return
+    }
+    if (!(result instanceof Promise)) {
+      if (result === true) this.consumeSteer(record, entry)
+      return
+    }
+    // While the CLI is receiving it the text is in flight and must not change.
+    entry.delivering = true
+    void result
+      .then((consumed) => {
+        if (consumed === true) this.consumeSteer(record, entry)
+        else entry.delivering = false
+      })
+      .catch(() => {
+        entry.delivering = false
+      })
+  }
+
+  private consumeSteer(record: ConversationRunRecord, entry: SteerEntry): void {
+    const index = record.steers.indexOf(entry)
+    // Already taken by `takeSteers` or the settle hand-off: it is delivered
+    // either way, and removing it twice would drop a different entry.
+    if (index < 0) return
+    record.steers.splice(index, 1)
+    this.markDelivered(record, [entry])
+  }
+
+  private markDelivered(
+    record: ConversationRunRecord,
+    entries: SteerEntry[],
+  ): string[] {
+    for (const entry of entries) {
+      entry.delivering = false
+      record.deliveredSteerIds.add(entry.id)
+    }
+    // Sets iterate in insertion order, so this trims the oldest ids.
+    while (record.deliveredSteerIds.size > MAX_REMEMBERED_DELIVERED_STEERS) {
+      const oldest = record.deliveredSteerIds.values().next().value
+      if (oldest === undefined) break
+      record.deliveredSteerIds.delete(oldest)
+    }
+    return entries.map((entry) => entry.text)
   }
 
   async stop(conversationId: string): Promise<boolean> {
@@ -597,14 +766,24 @@ export class ConversationRuns {
       record.resolveFinished()
     }
     // Chained work belongs to a new run, so it is started after this record is
-    // fully settled and can no longer be mistaken for the live one.
-    const leftovers = record.steers.splice(0)
+    // fully settled and can no longer be mistaken for the live one. Only a
+    // completed run hands its leftovers on as delivered (they become the next
+    // turn); a stopped or failed run's leftovers never reached the agent.
+    const remaining = record.steers.splice(0)
+    const entries = remaining.map((entry) => ({
+      id: entry.id,
+      text: entry.text,
+    }))
+    const leftovers =
+      status === 'completed'
+        ? this.markDelivered(record, remaining)
+        : entries.map((entry) => entry.text)
     record.steerHandler = undefined
     const onSettled = record.onSettled
     record.onSettled = undefined
     if (onSettled) {
       try {
-        onSettled(status, leftovers)
+        onSettled(status, leftovers, entries)
       } catch {
         // A failed follow-up must not turn into an unhandled rejection inside
         // stream teardown.
@@ -616,5 +795,26 @@ export class ConversationRuns {
     if (record.preparedResolved) return
     record.preparedResolved = true
     record.resolvePrepared()
+  }
+}
+
+function newSteerEntry(text: string, id?: string): SteerEntry {
+  const now = Date.now()
+  return {
+    id: id ?? crypto.randomUUID(),
+    text,
+    createdAt: now,
+    updatedAt: now,
+    delivering: false,
+  }
+}
+
+function toPendingSteer(entry: SteerEntry): PendingSteer {
+  return {
+    id: entry.id,
+    text: entry.text,
+    createdAt: entry.createdAt,
+    updatedAt: entry.updatedAt,
+    state: entry.delivering ? 'delivering' : 'queued',
   }
 }

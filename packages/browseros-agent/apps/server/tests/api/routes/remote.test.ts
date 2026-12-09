@@ -204,6 +204,46 @@ describe('remote routes', () => {
     expect(wrongMethod.status).toBe(404)
   })
 
+  it('lets a paired phone list and answer ask_user questions, nothing more', async () => {
+    const { phone, service, forwarded } = createApp(true)
+    const { code } = await service.createPairingCode()
+    const paired = await phone('/pair', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ code }),
+    })
+    const { token } = (await paired.json()) as { token: string }
+    const authorization = { authorization: `Bearer ${token}` }
+    const id = '00000000-0000-4000-8000-000000000000'
+
+    expect(
+      (await phone('/api/ask-user/pending', { headers: authorization })).status,
+    ).toBe(200)
+    expect(
+      (
+        await phone(`/api/ask-user/${id}/answer`, {
+          method: 'POST',
+          headers: { ...authorization, 'content-type': 'application/json' },
+          body: JSON.stringify({ approved: true }),
+        })
+      ).status,
+    ).toBe(200)
+    expect(forwarded.map((request) => new URL(request.url).pathname)).toEqual([
+      '/remote/api/ask-user/pending',
+      `/remote/api/ask-user/${id}/answer`,
+    ])
+    expect(
+      (await phone('/api/ask-user/events', { headers: authorization })).status,
+    ).toBe(404)
+    expect(
+      (
+        await phone('/api/browsing-memory/search?q=x', {
+          headers: authorization,
+        })
+      ).status,
+    ).toBe(404)
+  })
+
   it('keeps settings, pairing and devices restricted to the extension', async () => {
     const { phone, trusted } = createApp()
 

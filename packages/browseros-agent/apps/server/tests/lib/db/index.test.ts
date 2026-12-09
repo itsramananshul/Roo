@@ -375,6 +375,30 @@ function rewindConversationPinColumns(sqlite: BunDatabase): void {
  * mismatch rather than the reuse that actually happened.
  */
 function rewindTablesCreatedAfter0012(sqlite: BunDatabase): void {
+  // 0020 (the FTS virtual table first; dropping it drops nothing else, and
+  // the content table's triggers go with the content table)
+  sqlite.exec('DROP TABLE IF EXISTS browsing_pages_fts')
+  sqlite.exec('DROP TABLE IF EXISTS browsing_pages')
+  sqlite.exec('DROP TABLE IF EXISTS browsing_memory_settings')
+  // 0019
+  sqlite.exec('DROP TABLE IF EXISTS page_watch_checks')
+  sqlite.exec('DROP TABLE IF EXISTS page_watches')
+  sqlite.exec('DROP TABLE IF EXISTS playbooks')
+  for (const [table, column] of [
+    ['conversations', 'forked_from_conversation_id'],
+    ['conversations', 'forked_from_message_id'],
+    ['scheduled_jobs', 'max_retries'],
+    ['scheduled_jobs', 'notify_on_failure'],
+    ['scheduled_job_runs', 'attempt'],
+    ['scheduled_job_runs', 'diff_from_previous'],
+  ] as const) {
+    const columns = sqlite.query(`PRAGMA table_info(${table})`).all() as Array<{
+      name: string
+    }>
+    if (columns.some((entry) => entry.name === column)) {
+      sqlite.exec(`ALTER TABLE ${table} DROP COLUMN ${column}`)
+    }
+  }
   // 0018
   sqlite.exec('DROP TABLE IF EXISTS conversation_goals')
   // 0017

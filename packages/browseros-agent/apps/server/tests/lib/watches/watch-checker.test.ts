@@ -1,0 +1,153 @@
+import { describe, expect, it } from 'bun:test'
+import type { PageWatchRow } from '../../../src/lib/db/schema'
+import {
+  checkWatch,
+  compareSnapshot,
+  isWatchDue,
+  selectDueWatches,
+} from '../../../src/lib/watches/watch-checker'
+import type {
+  PageWatchCheckOutcome,
+  PageWatchStore,
+} from '../../../src/lib/watches/watch-store'
+
+function watch(overrides: Partial<PageWatchRow> = {}): PageWatchRow {
+  return {
+    id: 'w1',
+    name: 'Pricing',
+    url: 'https://example.com/pricing',
+    selector: null,
+    intervalMinutes: 60,
+    enabled: true,
+    notify: true,
+    lastCheckedAt: null,
+    lastChangedAt: null,
+    lastContentHash: null,
+    lastContent: null,
+    lastError: null,
+    createdAt: 0,
+    updatedAt: 0,
+    ...overrides,
+  }
+}
+
+const MIN = 60_000
+
+describe('due-watch selection', () => {
+  it('treats a never-checked enabled watch as due', () => {
+    expect(isWatchDue(watch(), 0)).toBe(true)
+  })
+
+  it('skips disabled watches', () => {
+    expect(isWatchDue(watch({ enabled: false }), 0)).toBe(false)
+  })
+
+  it('waits for the interval to elapse', () => {
+    const w = watch({ lastCheckedAt: 1_000, intervalMinutes: 5 })
+    expect(isWatchDue(w, 1_000 + 5 * MIN - 1)).toBe(false)
+    expect(isWatchDue(w, 1_000 + 5 * MIN)).toBe(true)
+  })
+
+  it('orders the longest-waiting first', () => {
+    const due = selectDueWatches(
+      [
+        watch({ id: 'recent', lastCheckedAt: 50 * MIN, intervalMinutes: 1 }),
+        watch({ id: 'never', lastCheckedAt: null }),
+        watch({ id: 'old', lastCheckedAt: 10 * MIN, intervalMinutes: 1 }),
+        watch({ id: 'not-due', lastCheckedAt: 99 * MIN, intervalMinutes: 60 }),
+      ],
+      100 * MIN,
+    )
+    expect(due.map((w) => w.id)).toEqual(['never', 'old', 'recent'])
+  })
+})
+
+describe('compareSnapshot', () => {
+  it('records a baseline without a change', () => {
+    const outcome = compareSnapshot(watch(), ' Price:  $10 \n\n', 5)
+    expect(outcome).toMatchObject({
+      ok: true,
+      changed: false,
+      diff: null,
+      content: 'Price: $10',
+      checkedAt: 5,
+    })
+  })
+
+  it('ignores whitespace-only differences', () => {
+    const first = compareSnapshot(watch(), 'Price: $10', 1)
+    const second = compareSnapshot(
+      watch({
+        lastContent: first.content,
+        lastContentHash: first.contentHash,
+      }),
+      '  Price:   $10\n',
+      2,
+    )
+    expect(second.changed).toBe(false)
+  })
+
+  it('diffs a real change', () => {
+    const first = compareSnapshot(watch(), 'Plan A\nPrice: $10', 1)
+    const second = compareSnapshot(
+      watch({
+        lastContent: first.content,
+        lastContentHash: first.contentHash,
+      }),
+      'Plan A\nPrice: $12',
+      2,
+    )
+    expect(second.changed).toBe(true)
+    expect(second.diff).toContain('-Price: $10')
+    expect(second.diff).toContain('+Price: $12')
+  })
+})
+
+describe('checkWatch', () => {
+  function recordingStore() {
+    const recorded: PageWatchCheckOutcome[] = []
+    const store = {
+      recordCheck: async (_id: string, outcome: PageWatchCheckOutcome) => {
+        recorded.push(outcome)
+        return null
+      },
+    } as unknown as PageWatchStore
+    return { store, recorded }
+  }
+
+  it('records a read failure as an error outcome', async () => {
+    const { store, recorded } = recordingStore()
+    const result = await checkWatch(watch(), {
+      store,
+      readText: async () => {
+        throw new Error('net down')
+      },
+      now: () => 42,
+    })
+    expect(result.outcome).toEqual({
+      ok: false,
+      checkedAt: 42,
+      error: 'net down',
+    })
+    expect(recorded).toHaveLength(1)
+  })
+
+  it('shares one in-flight check per watch', async () => {
+    const { store, recorded } = recordingStore()
+    let reads = 0
+    let release: (text: string) => void = () => {}
+    const readText = () => {
+      reads++
+      return new Promise<string>((resolve) => {
+        release = resolve
+      })
+    }
+    const a = checkWatch(watch(), { store, readText })
+    const b = checkWatch(watch(), { store, readText })
+    release('hello')
+    const [ra, rb] = await Promise.all([a, b])
+    expect(reads).toBe(1)
+    expect(ra).toBe(rb)
+    expect(recorded).toHaveLength(1)
+  })
+})

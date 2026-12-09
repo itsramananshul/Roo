@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'bun:test'
 import { AGENT_LIMITS } from '@browseros/shared/constants/limits'
 import { LLM_PROVIDERS } from '@browseros/shared/schemas/llm'
-import type { ModelMessage, ToolResultPart } from 'ai'
+import { type ModelMessage, pruneMessages, type ToolResultPart } from 'ai'
 import {
   computeBudget,
   createCompactionPrepareStep,
@@ -299,7 +299,7 @@ describe('createCompactionPrepareStep', () => {
     expectNoOrphanedToolResults(result.messages)
   })
 
-  it('falls back to clearing every tool call when recent messages alone overflow', async () => {
+  it('drops a recent tool exchange too large to keep, without orphaning its result', async () => {
     const messages = [
       userMsg('summarize this page'),
       assistantToolCall('snapshot', {}),
@@ -367,6 +367,176 @@ describe('createCompactionPrepareStep', () => {
     // 12 exchanges is far under a 200K window, so nothing should change.
     const result = await defaultStep({ messages, steps: NO_STEPS })
     expect(result.messages).toEqual(messages)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Context retention: compaction must keep as much of the run as fits
+// ---------------------------------------------------------------------------
+
+/**
+ * The shape from the review probe: 1 opening request plus 40 exchanges of
+ * call, result and a short note, so 121 messages and about 261K estimated
+ * tokens against a 200K window.
+ */
+function buildLongRun(): ModelMessage[] {
+  const messages: ModelMessage[] = [userMsg('Research flights and hotels')]
+  for (let i = 0; i < 40; i++) {
+    messages.push({
+      role: 'assistant',
+      content: [
+        {
+          type: 'tool-call',
+          toolCallId: `call_${i}`,
+          toolName: 'snapshot',
+          input: { step: i },
+        },
+      ],
+    })
+    messages.push(toolResult('snapshot', repeat('x', 18_900), `call_${i}`))
+    messages.push(assistantMsg(`Noted page ${i}`))
+  }
+  return messages
+}
+
+function pruneOnly(messages: ModelMessage[]): ModelMessage[] {
+  return pruneMessages({
+    messages: stripBinaryContent(messages),
+    reasoning: 'all',
+    toolCalls: `before-last-${AGENT_LIMITS.COMPACTION_PRUNE_KEEP_RECENT_MESSAGES}-messages`,
+    emptyMessages: 'remove',
+  })
+}
+
+describe('createCompactionPrepareStep: context retention', () => {
+  const contextWindow = 200_000
+  const { threshold, overhead } = computeBudget(contextWindow)
+  const prepareStep = createCompactionPrepareStep({ contextWindow })
+
+  it('returns the pruned transcript when pruning alone fits, with no usage reported', async () => {
+    const messages = buildLongRun()
+    expect(messages).toHaveLength(121)
+    const before = estimateTotalTokens(messages, overhead)
+    expect(before).toBeGreaterThan(250_000)
+
+    const result = await prepareStep({ messages, steps: NO_STEPS })
+
+    // Pruning alone lands near 100K. Before the fix the savings were read as
+    // "excess" and the run collapsed to 3 messages.
+    expect(result.messages).toEqual(pruneOnly(messages))
+    expect(result.messages.length).toBeGreaterThan(60)
+    expect(result.messages.slice(-40)).toEqual(messages.slice(-40))
+    expect(estimateTotalTokens(result.messages, overhead)).toBeGreaterThan(
+      80_000,
+    )
+    expect(estimateTotalTokens(result.messages, overhead)).toBeLessThanOrEqual(
+      threshold,
+    )
+  })
+
+  it('returns the pruned transcript when reported usage roughly matches the estimate', async () => {
+    const messages = buildLongRun()
+    const estimate = estimateTotalTokens(messages, overhead)
+    // The provider counted 5K more than the estimate for this same prompt.
+    const steps: StepWithUsage[] = [
+      { usage: { inputTokens: estimate + 5_000, outputTokens: 0 } },
+    ]
+
+    const result = await prepareStep({ messages, steps })
+
+    expect(result.messages).toEqual(pruneOnly(messages))
+  })
+
+  it('drops only the fewest oldest messages when pruning is not enough', async () => {
+    // Text-only turns cannot be pruned, so the fallback has to drop some.
+    const messages: ModelMessage[] = [userMsg('Write the report')]
+    for (let i = 0; i < 60; i++) {
+      messages.push(userMsg(`q${i} ${repeat('q', 9_000)}`))
+      messages.push(assistantMsg(`a${i} ${repeat('a', 9_000)}`))
+    }
+
+    const result = await prepareStep({ messages, steps: NO_STEPS })
+    const kept = result.messages
+    const tailLength = kept.length - 1
+
+    expect(kept[0]).toEqual(messages[0])
+    expect(kept.slice(1)).toEqual(messages.slice(-tailLength))
+    expect(estimateTotalTokens(kept, overhead)).toBeLessThanOrEqual(threshold)
+    // Keeping one more of the dropped messages would not fit, so nothing was
+    // dropped that did not have to be.
+    const oneMore = [messages[0], ...messages.slice(-(tailLength + 1))]
+    const oneMoreCost = oneMore.reduce(
+      (sum, message) => sum + estimateTokens([message]),
+      overhead,
+    )
+    expect(oneMoreCost).toBeGreaterThan(threshold)
+    expect(kept.length).toBeGreaterThan(50)
+  })
+
+  it('lowers the budget only by the real excess of reported usage over the estimate', async () => {
+    const messages = buildLongRun()
+    const estimate = estimateTotalTokens(messages, overhead)
+    const prunedTokens = estimateTotalTokens(pruneOnly(messages), overhead)
+    // The provider counts 100K more than the estimate (for example, tool
+    // schemas far larger than the overhead allowance). Pruning alone then no
+    // longer fits, so some oldest turns must go, but not all of them.
+    const excess = threshold - prunedTokens + 10_000
+    const steps: StepWithUsage[] = [
+      { usage: { inputTokens: estimate + excess, outputTokens: 0 } },
+    ]
+
+    const result = await prepareStep({ messages, steps })
+    const resultTokens = estimateTotalTokens(result.messages, overhead)
+
+    expect(resultTokens + excess).toBeLessThanOrEqual(threshold)
+    expect(resultTokens + excess).toBeGreaterThan(threshold - 10_000)
+    expect(result.messages[0]).toEqual(messages[0])
+    expect(result.messages.at(-1)).toEqual(messages.at(-1))
+    expectNoOrphanedToolResults(result.messages)
+  })
+
+  it('still compacts an uncompacted transcript when usage came from a smaller earlier prompt', async () => {
+    // If a step's usage described a compacted prompt but the messages handed
+    // in were the full history, trusting usage alone would send the full
+    // history to the provider. The estimate catches it.
+    const messages = buildLongRun()
+    const steps: StepWithUsage[] = [
+      { usage: { inputTokens: 90_000, outputTokens: 500 } },
+    ]
+
+    const result = await prepareStep({ messages, steps })
+
+    expect(result.messages).toEqual(pruneOnly(messages))
+  })
+
+  it('keeps the call with an oversized last tool result that follows the opening message', async () => {
+    const small = createCompactionPrepareStep({ contextWindow: 8_000 })
+    const messages = [
+      userMsg('click it'),
+      assistantToolCall('click', {}),
+      toolResult('click', repeat('x', 9_000)),
+    ]
+
+    const result = await small({ messages, steps: NO_STEPS })
+
+    // Before the fix this returned [user, tool]: an orphaned result that
+    // providers reject outright.
+    expectNoOrphanedToolResults(result.messages)
+    expect(result.messages).toEqual(messages)
+  })
+
+  it('leaves a compacted transcript alone on the next step', async () => {
+    const messages = buildLongRun()
+    const once = await prepareStep({ messages, steps: NO_STEPS })
+    const reported = estimateTotalTokens(once.messages, overhead)
+    const next = [...once.messages, assistantMsg('Next step')]
+
+    const twice = await prepareStep({
+      messages: next,
+      steps: [{ usage: { inputTokens: reported, outputTokens: 10 } }],
+    })
+
+    expect(twice.messages).toEqual(next)
   })
 })
 

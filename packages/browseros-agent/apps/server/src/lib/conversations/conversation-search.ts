@@ -1,0 +1,235 @@
+/**
+ * @license
+ * Copyright 2025 BrowserOS
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ *
+ * Message-level search over stored conversations.
+ *
+ * The store pre-filters rows with LIKE over the raw JSON blob, which is cheap
+ * but also matches JSON keys, tool payloads and base64 screenshots. This
+ * module does the real work on what a person actually reads: it extracts the
+ * text parts of each message, scores them against the query, and cuts a
+ * snippet around the match so the panel can jump straight to that message.
+ */
+
+import type { UIMessage } from 'ai'
+
+export interface ConversationSearchHit {
+  conversationId: string
+  messageId: string
+  role: UIMessage['role']
+  /** Text around the match, with an ellipsis where it was cut. */
+  snippet: string
+  /** Half-open [start, end) ranges inside `snippet` that matched a term. */
+  highlights: Array<[number, number]>
+  score: number
+  updatedAt: number
+  lastMessagedAt: number
+  /** The conversation's opening request, to label the hit. */
+  title?: string
+}
+
+export interface SearchableConversation {
+  id: string
+  messages: UIMessage[]
+  updatedAt: number
+  lastMessagedAt: number
+}
+
+/** A query longer than this many terms adds noise, not precision. */
+const MAX_TERMS = 8
+const MAX_HITS_PER_CONVERSATION = 3
+const SNIPPET_CHARS = 180
+const SNIPPET_LEAD_CHARS = 60
+const MAX_TITLE_CHARS = 120
+
+/** Lowercased, de-duplicated word terms; one-letter words only if alone. */
+export function tokenizeSearchQuery(query: string): string[] {
+  const tokens = query.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []
+  const meaningful =
+    tokens.length > 1 ? tokens.filter((token) => token.length > 1) : tokens
+  return [...new Set(meaningful)].slice(0, MAX_TERMS)
+}
+
+/** Escapes LIKE wildcards for a pattern used with `ESCAPE '\'`. */
+export function escapeLikePattern(term: string): string {
+  return term.replace(/[\\%_]/g, (char) => `\\${char}`)
+}
+
+/** The human-readable text of a message: its text parts, in order. */
+export function extractMessageText(message: UIMessage): string {
+  return message.parts
+    .map((part) => (part.type === 'text' ? part.text : ''))
+    .filter(Boolean)
+    .join('\n')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+/**
+ * Scores every message of every candidate and returns the best hits.
+ *
+ * Coverage dominates (a message containing every term beats one repeating a
+ * single term), then an exact phrase bonus, then occurrence count and
+ * word-start matches; recency breaks ties. At most three hits come from one
+ * conversation so a single long thread cannot fill the list.
+ */
+export function searchConversationMessages(
+  conversations: readonly SearchableConversation[],
+  query: string,
+  limit: number,
+): ConversationSearchHit[] {
+  const terms = tokenizeSearchQuery(query)
+  if (terms.length === 0 || limit <= 0) return []
+  const phrase = query.trim().toLowerCase().replace(/\s+/g, ' ')
+  const termPatterns = terms.map(
+    (term) => new RegExp(escapeRegExp(term), 'giu'),
+  )
+  const wordStartPatterns = terms.map(
+    (term) => new RegExp(`(?<![\\p{L}\\p{N}])${escapeRegExp(term)}`, 'giu'),
+  )
+
+  const hits: ConversationSearchHit[] = []
+  for (const conversation of conversations) {
+    const title = conversationTitle(conversation.messages)
+    const perConversation: ConversationSearchHit[] = []
+    for (const message of conversation.messages) {
+      if (message.role === 'system') continue
+      const text = extractMessageText(message)
+      if (!text) continue
+      const score = scoreText(
+        text,
+        terms.length,
+        phrase,
+        termPatterns,
+        wordStartPatterns,
+      )
+      if (score <= 0) continue
+      const { snippet, highlights } = buildSnippet(text, phrase, termPatterns)
+      perConversation.push({
+        conversationId: conversation.id,
+        messageId: message.id,
+        role: message.role,
+        snippet,
+        highlights,
+        score: message.role === 'user' ? score + 2 : score,
+        updatedAt: conversation.updatedAt,
+        lastMessagedAt: conversation.lastMessagedAt,
+        title,
+      })
+    }
+    perConversation.sort((a, b) => b.score - a.score)
+    hits.push(...perConversation.slice(0, MAX_HITS_PER_CONVERSATION))
+  }
+
+  return hits
+    .sort((a, b) => b.score - a.score || b.lastMessagedAt - a.lastMessagedAt)
+    .slice(0, limit)
+}
+
+function scoreText(
+  text: string,
+  termCount: number,
+  phrase: string,
+  termPatterns: RegExp[],
+  wordStartPatterns: RegExp[],
+): number {
+  let matchedTerms = 0
+  let occurrences = 0
+  let wordStarts = 0
+  for (let index = 0; index < termPatterns.length; index += 1) {
+    const count = countMatches(text, termPatterns[index])
+    if (count === 0) continue
+    matchedTerms += 1
+    occurrences += Math.min(count, 5)
+    wordStarts += Math.min(countMatches(text, wordStartPatterns[index]), 5)
+  }
+  if (matchedTerms === 0) return 0
+  const lower = text.toLowerCase()
+  const phraseBonus = termCount > 1 && lower.includes(phrase) ? 50 : 0
+  return (
+    Math.round((matchedTerms / termCount) * 100) +
+    phraseBonus +
+    Math.min(occurrences, 10) * 2 +
+    wordStarts * 3
+  )
+}
+
+function buildSnippet(
+  text: string,
+  phrase: string,
+  termPatterns: RegExp[],
+): { snippet: string; highlights: Array<[number, number]> } {
+  const anchor = findAnchor(text, phrase, termPatterns)
+  let start = Math.max(0, anchor - SNIPPET_LEAD_CHARS)
+  let end = Math.min(text.length, start + SNIPPET_CHARS)
+  start = Math.max(0, Math.min(start, end - SNIPPET_CHARS))
+  // Snap to word boundaries so a snippet does not open mid-word.
+  if (start > 0) {
+    const space = text.indexOf(' ', start)
+    if (space >= 0 && space < anchor) start = space + 1
+  }
+  if (end < text.length) {
+    const space = text.lastIndexOf(' ', end)
+    if (space > anchor) end = space
+  }
+  const prefix = start > 0 ? '…' : ''
+  const suffix = end < text.length ? '…' : ''
+  const snippet = `${prefix}${text.slice(start, end)}${suffix}`
+  return { snippet, highlights: findHighlights(snippet, termPatterns) }
+}
+
+function findAnchor(
+  text: string,
+  phrase: string,
+  termPatterns: RegExp[],
+): number {
+  const phraseAt = text.toLowerCase().indexOf(phrase)
+  if (phrase && phraseAt >= 0) return phraseAt
+  let best = text.length
+  for (const pattern of termPatterns) {
+    pattern.lastIndex = 0
+    const match = pattern.exec(text)
+    if (match && match.index < best) best = match.index
+  }
+  return best === text.length ? 0 : best
+}
+
+function findHighlights(
+  snippet: string,
+  termPatterns: RegExp[],
+): Array<[number, number]> {
+  const ranges: Array<[number, number]> = []
+  for (const pattern of termPatterns) {
+    pattern.lastIndex = 0
+    for (const match of snippet.matchAll(pattern)) {
+      if (match[0].length === 0) continue
+      ranges.push([match.index, match.index + match[0].length])
+    }
+  }
+  ranges.sort((a, b) => a[0] - b[0])
+  const merged: Array<[number, number]> = []
+  for (const range of ranges) {
+    const last = merged[merged.length - 1]
+    if (last && range[0] <= last[1]) last[1] = Math.max(last[1], range[1])
+    else merged.push([range[0], range[1]])
+  }
+  return merged
+}
+
+function conversationTitle(messages: readonly UIMessage[]): string | undefined {
+  const first = messages.find((message) => message.role === 'user')
+  const text = first ? extractMessageText(first) : ''
+  return text ? text.slice(0, MAX_TITLE_CHARS) : undefined
+}
+
+function countMatches(text: string, pattern: RegExp): number {
+  pattern.lastIndex = 0
+  let count = 0
+  while (pattern.exec(text)) count += 1
+  return count
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}

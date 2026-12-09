@@ -1,0 +1,165 @@
+/**
+ * Per-conversation sandbox workspaces.
+ *
+ * Every conversation gets its own scratch directory under the Roo data dir
+ * (`<browseros dir>/sandbox/<conversation>`). The sandbox_* tools resolve every
+ * path against that root and reject traversal and symlink escapes, and on
+ * macOS sandbox_exec is additionally confined by the kernel (see exec.ts).
+ */
+
+import { createHash } from 'node:crypto'
+import type { Dirent } from 'node:fs'
+import {
+  appendFile,
+  chmod,
+  lstat,
+  mkdir,
+  readdir,
+  readFile,
+  realpath,
+  stat,
+  writeFile,
+} from 'node:fs/promises'
+import { dirname, join, relative } from 'node:path'
+import { getBrowserosDir } from '../../lib/browseros-dir'
+import {
+  resolveWorkspacePathFromRoot,
+  resolveWorkspaceWritePath,
+} from '../filesystem/path-boundary'
+
+export const SANDBOX_DIR_NAME = 'sandbox'
+const SANDBOX_DIR_MODE = 0o700
+export const MAX_SANDBOX_WRITE_BYTES = 10 * 1024 * 1024
+export const MAX_SANDBOX_READ_CHARS = 50_000
+const MAX_LIST_ENTRIES = 1000
+
+/** Conversation ids become directory names; anything unusual is hashed instead. */
+export function sandboxDirName(conversationId: string): string {
+  if (/^[A-Za-z0-9_-]{1,100}$/.test(conversationId)) return conversationId
+  return createHash('sha256').update(conversationId).digest('hex').slice(0, 32)
+}
+
+export function sandboxWorkspacePath(conversationId: string): string {
+  return join(
+    getBrowserosDir(),
+    SANDBOX_DIR_NAME,
+    sandboxDirName(conversationId),
+  )
+}
+
+/** Creates (if needed) and returns the canonical, private workspace root. */
+export async function ensureSandboxWorkspace(
+  conversationId: string,
+): Promise<string> {
+  const path = sandboxWorkspacePath(conversationId)
+  await mkdir(path, { recursive: true, mode: SANDBOX_DIR_MODE })
+  const info = await lstat(path)
+  if (!info.isDirectory() || info.isSymbolicLink()) {
+    throw new Error('Sandbox workspace must be a real directory.')
+  }
+  await chmod(path, SANDBOX_DIR_MODE)
+  return await realpath(path)
+}
+
+/** Overrides workspace-only path resolution (full access); see operations.ts. */
+export type SandboxPathResolver = (
+  root: string,
+  path: string,
+) => Promise<string>
+
+export async function sandboxWrite(
+  root: string,
+  path: string,
+  content: string,
+  append: boolean,
+  resolvePath?: SandboxPathResolver,
+): Promise<string> {
+  const bytes = Buffer.byteLength(content, 'utf-8')
+  if (bytes > MAX_SANDBOX_WRITE_BYTES) {
+    throw new Error(
+      `Content is larger than ${MAX_SANDBOX_WRITE_BYTES / 1024 / 1024} MB.`,
+    )
+  }
+  const resolved = resolvePath
+    ? await resolvePath(root, path)
+    : await resolveWorkspaceWritePath(root, path)
+  await mkdir(dirname(resolved), { recursive: true })
+  if (append) await appendFile(resolved, content, 'utf-8')
+  else await writeFile(resolved, content, 'utf-8')
+  const shown = resolvePath ? resolved : relative(root, resolved) || path
+  return `${append ? 'Appended' : 'Wrote'} ${bytes} bytes to ${shown}`
+}
+
+export async function sandboxRead(
+  root: string,
+  path: string,
+  offset = 0,
+  maxChars = MAX_SANDBOX_READ_CHARS,
+  resolvePath?: SandboxPathResolver,
+): Promise<string> {
+  const resolved = resolvePath
+    ? await resolvePath(root, path)
+    : await resolveWorkspacePathFromRoot(root, path)
+  const info = await stat(resolved)
+  if (info.isDirectory())
+    throw new Error(`${path} is a directory; use sandbox_list.`)
+  const buffer = await readFile(resolved)
+  // A NUL byte in the first 8 KB is the usual binary-file heuristic.
+  if (buffer.subarray(0, 8192).includes(0)) {
+    return `${path} is a binary file (${info.size} bytes); it cannot be shown as text.`
+  }
+  const text = buffer.toString('utf-8')
+  const start = Math.max(0, Math.min(offset, text.length))
+  const slice = text.slice(start, start + maxChars)
+  const rest = text.length - (start + slice.length)
+  return rest > 0
+    ? `${slice}\n\n[${rest} more characters; read again with offset=${start + slice.length}]`
+    : slice
+}
+
+export async function sandboxList(
+  root: string,
+  path: string,
+  recursive: boolean,
+  resolvePath?: SandboxPathResolver,
+): Promise<string> {
+  const resolved = resolvePath
+    ? await resolvePath(root, path)
+    : await resolveWorkspacePathFromRoot(root, path)
+  const lines: string[] = []
+  let truncated = false
+  const visit = async (dir: string) => {
+    let entries: Dirent[]
+    try {
+      entries = (await readdir(dir, { withFileTypes: true })) as Dirent[]
+    } catch {
+      return
+    }
+    entries.sort((a, b) => String(a.name).localeCompare(String(b.name)))
+    for (const entry of entries) {
+      if (lines.length >= MAX_LIST_ENTRIES) {
+        truncated = true
+        return
+      }
+      const full = join(dir, String(entry.name))
+      const shown = resolvePath ? full : relative(root, full)
+      if (entry.isDirectory()) {
+        lines.push(`${shown}/`)
+        if (recursive) await visit(full)
+      } else if (entry.isSymbolicLink()) {
+        lines.push(`${shown} -> (symlink)`)
+      } else {
+        const size = await stat(full).then(
+          (info) => info.size,
+          () => 0,
+        )
+        lines.push(`${shown} (${size} bytes)`)
+      }
+    }
+  }
+  await visit(resolved)
+  if (lines.length === 0) return '(empty)'
+  return truncated
+    ? `${lines.join('\n')}\n[listing stopped at ${MAX_LIST_ENTRIES} entries]`
+    : lines.join('\n')
+}

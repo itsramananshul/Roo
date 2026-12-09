@@ -1,0 +1,341 @@
+import { afterAll, beforeAll, describe, expect, it } from 'bun:test'
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import type { AcpAgentDefinition } from '../../../../src/lib/agents/agent-types'
+import { KNOWN_ACP_CLIS } from '../../../../src/lib/agents/discovery/known-acp-clis'
+import {
+  type DetectedCli,
+  detectInstalledClis,
+  findConfiguredAgent,
+  findExecutable,
+  helpAdvertises,
+  parseVersion,
+  type ScanEnvironment,
+  scanAndAddAgents,
+} from '../../../../src/lib/agents/discovery/scan-acp-clis'
+import type { CreateAcpAgentInput } from '../../../../src/lib/agents/storage/acp-agent-store'
+
+let root: string
+let shellBin: string
+let installerBin: string
+
+function fakeCli(dir: string, name: string, script: string) {
+  const path = join(dir, name)
+  writeFileSync(path, `#!/bin/sh\n${script}\n`)
+  chmodSync(path, 0o755)
+}
+
+beforeAll(() => {
+  root = mkdtempSync(join(tmpdir(), 'acp-scan-'))
+  shellBin = join(root, 'shell-bin')
+  installerBin = join(root, 'installer bin')
+  mkdirSync(shellBin)
+  mkdirSync(installerBin)
+  fakeCli(shellBin, 'claude', 'echo "2.1.0 (Claude Code)"')
+  fakeCli(
+    shellBin,
+    'gemini',
+    [
+      'case "$1" in',
+      '  --version) echo "0.9.0" ;;',
+      '  --help) echo "Options:"; echo "  --experimental-acp  Start in ACP mode" ;;',
+      'esac',
+    ].join('\n'),
+  )
+  fakeCli(
+    shellBin,
+    'goose',
+    [
+      'case "$1" in',
+      '  --version) echo "goose 1.0" ;;',
+      '  --help) echo "Commands:"; echo "  session  Start a session" ;;',
+      'esac',
+    ].join('\n'),
+  )
+  // Found only in an installer directory the launcher's PATH lacks.
+  fakeCli(
+    installerBin,
+    'opencode',
+    [
+      'case "$1" in',
+      '  --version) echo "\u001b[1mopencode v2.0\u001b[0m" ;;',
+      '  --help) echo "Commands:"; echo "  acp   Start an ACP server" ;;',
+      'esac',
+    ].join('\n'),
+  )
+  // Present but not executable: must be ignored.
+  writeFileSync(join(shellBin, 'codex'), 'not a program')
+  chmodSync(join(shellBin, 'codex'), 0o644)
+})
+
+afterAll(() => {
+  rmSync(root, { recursive: true, force: true })
+})
+
+function environment(): ScanEnvironment {
+  return {
+    searchPath: `${shellBin}:${installerBin}`,
+    launchPath: shellBin,
+    platform: 'linux',
+    env: { PATH: `${shellBin}:/usr/bin:/bin` },
+  }
+}
+
+function agent(
+  overrides: Partial<AcpAgentDefinition> & Pick<AcpAgentDefinition, 'type'>,
+): AcpAgentDefinition {
+  return {
+    id: crypto.randomUUID(),
+    name: 'Agent',
+    createdAt: 1,
+    updatedAt: 1,
+    ...overrides,
+  }
+}
+
+function knownCli(kind: string) {
+  const cli = KNOWN_ACP_CLIS.find((entry) => entry.kind === kind)
+  if (!cli) throw new Error(`No catalog entry for ${kind}`)
+  return cli
+}
+
+class MemoryStore {
+  agents: AcpAgentDefinition[] = []
+  failFor = new Set<string>()
+  async list() {
+    return [...this.agents]
+  }
+  async create(input: CreateAcpAgentInput) {
+    if (this.failFor.has(input.name)) throw new Error('disk full')
+    const created = agent({ ...input })
+    this.agents.push(created)
+    return created
+  }
+}
+
+describe('findExecutable', () => {
+  it('finds executables on the PATH and skips non-executable files', () => {
+    const search = `${shellBin}:${installerBin}`
+    expect(findExecutable('claude', search, 'linux')).toBe(
+      join(shellBin, 'claude'),
+    )
+    expect(findExecutable('opencode', search, 'linux')).toBe(
+      join(installerBin, 'opencode'),
+    )
+    expect(findExecutable('codex', search, 'linux')).toBeNull()
+    expect(findExecutable('kimi', search, 'linux')).toBeNull()
+  })
+})
+
+describe('helpAdvertises', () => {
+  it('matches flags exactly and subcommands at line start', () => {
+    const help = 'Options:\n  --experimental-acp  ACP\n  --acp-port N\n'
+    expect(helpAdvertises(help, { kind: 'flag', flag: '--acp' })).toBe(false)
+    expect(
+      helpAdvertises(help, { kind: 'flag', flag: '--experimental-acp' }),
+    ).toBe(true)
+    expect(
+      helpAdvertises('Commands:\n  acp  Start ACP\n', {
+        kind: 'subcommand',
+        name: 'acp',
+      }),
+    ).toBe(true)
+    expect(
+      helpAdvertises('Use acp for editors', {
+        kind: 'subcommand',
+        name: 'acp',
+      }),
+    ).toBe(false)
+  })
+})
+
+describe('parseVersion', () => {
+  it('takes the first line and strips ANSI escapes', () => {
+    expect(
+      parseVersion({
+        ok: true,
+        stdout: '\n\u001b[1mv1.2\u001b[0m\nmore',
+        stderr: '',
+      }),
+    ).toBe('v1.2')
+    expect(parseVersion({ ok: false, stdout: '', stderr: '' })).toBeNull()
+  })
+})
+
+describe('detectInstalledClis', () => {
+  it('detects CLIs on a fake PATH and picks the advertised ACP mode', async () => {
+    const detected = await detectInstalledClis({ environment: environment() })
+    const byKind = Object.fromEntries(detected.map((cli) => [cli.kind, cli]))
+
+    expect(Object.keys(byKind).sort()).toEqual([
+      'claude',
+      'gemini',
+      'goose',
+      'opencode',
+    ])
+    expect(byKind.claude).toMatchObject({
+      path: join(shellBin, 'claude'),
+      version: '2.1.0 (Claude Code)',
+      launch: { agentType: 'claude' },
+    })
+    expect(byKind.gemini?.launch).toEqual({
+      agentType: 'custom',
+      command: 'gemini --experimental-acp',
+    })
+    // Help lists no ACP mode: reported, never given a guessed command.
+    expect(byKind.goose?.launch).toBeNull()
+    expect(byKind.goose?.unavailableReason).toContain('no ACP mode')
+    // Outside the launcher's PATH, so saved by (quoted) absolute path.
+    expect(byKind.opencode).toMatchObject({
+      version: 'opencode v2.0',
+      launch: {
+        agentType: 'custom',
+        command: `"${join(installerBin, 'opencode')}" acp`,
+      },
+    })
+  })
+})
+
+describe('findConfiguredAgent', () => {
+  const claude = knownCli('claude')
+  const codex = knownCli('codex')
+  const opencode = knownCli('opencode')
+
+  it('matches built-ins by type, custom agents by program, adapter or icon', () => {
+    expect(
+      findConfiguredAgent(claude, [agent({ type: 'claude' })]),
+    ).toBeTruthy()
+    expect(findConfiguredAgent(claude, [agent({ type: 'codex' })])).toBeFalsy()
+    expect(
+      findConfiguredAgent(codex, [
+        agent({
+          type: 'custom',
+          customConfig: { command: 'npx -y @agentclientprotocol/codex-acp@^1' },
+        }),
+      ]),
+    ).toBeTruthy()
+    expect(
+      findConfiguredAgent(opencode, [
+        agent({
+          type: 'custom',
+          customConfig: { command: '/Users/me/.opencode/bin/opencode acp' },
+        }),
+      ]),
+    ).toBeTruthy()
+    expect(
+      findConfiguredAgent(opencode, [
+        agent({
+          type: 'custom',
+          customConfig: { command: 'my-wrapper --stdio', icon: 'opencode' },
+        }),
+      ]),
+    ).toBeTruthy()
+    expect(
+      findConfiguredAgent(opencode, [
+        agent({ type: 'custom', customConfig: { command: 'gemini --acp' } }),
+      ]),
+    ).toBeFalsy()
+  })
+})
+
+describe('scanAndAddAgents', () => {
+  const detected: DetectedCli[] = [
+    {
+      kind: 'claude',
+      name: 'Claude Code',
+      path: '/bin/claude',
+      version: '2.1',
+      launch: { agentType: 'claude' },
+    },
+    {
+      kind: 'gemini',
+      name: 'Gemini CLI',
+      path: '/bin/gemini',
+      version: '0.9',
+      launch: { agentType: 'custom', command: 'gemini --acp' },
+    },
+    {
+      kind: 'goose',
+      name: 'Goose',
+      path: '/bin/goose',
+      version: null,
+      launch: null,
+      unavailableReason: 'no ACP mode',
+    },
+  ]
+
+  it('adds only unconfigured, launchable CLIs and never duplicates', async () => {
+    const store = new MemoryStore()
+    const existing = agent({
+      type: 'claude',
+      name: 'My Claude',
+      modelId: 'opus',
+    })
+    store.agents.push(existing)
+
+    const first = await scanAndAddAgents({
+      store,
+      detect: async () => detected,
+    })
+    expect(first.found).toEqual([
+      expect.objectContaining({
+        kind: 'claude',
+        alreadyConfigured: true,
+        configuredAgentId: existing.id,
+      }),
+      expect.objectContaining({
+        kind: 'gemini',
+        alreadyConfigured: false,
+        acpCommand: 'gemini --acp',
+      }),
+      expect.objectContaining({
+        kind: 'goose',
+        alreadyConfigured: false,
+        unavailableReason: 'no ACP mode',
+      }),
+    ])
+    expect(first.added).toEqual([
+      expect.objectContaining({
+        kind: 'gemini',
+        name: 'Gemini CLI',
+        type: 'custom',
+      }),
+    ])
+    expect(store.agents[1]?.customConfig).toEqual({
+      command: 'gemini --acp',
+      icon: 'gemini',
+    })
+    // The existing agent is untouched.
+    expect(store.agents[0]).toEqual(existing)
+
+    const second = await scanAndAddAgents({
+      store,
+      detect: async () => detected,
+    })
+    expect(second.added).toEqual([])
+    expect(second.found.find((item) => item.kind === 'gemini')).toMatchObject({
+      alreadyConfigured: true,
+    })
+    expect(store.agents).toHaveLength(2)
+  })
+
+  it('reports a failed create and keeps going', async () => {
+    const store = new MemoryStore()
+    store.failFor.add('Claude Code')
+    const result = await scanAndAddAgents({
+      store,
+      detect: async () => detected,
+    })
+    expect(result.failed).toEqual([
+      { kind: 'claude', name: 'Claude Code', error: 'disk full' },
+    ])
+    expect(result.added.map((item) => item.kind)).toEqual(['gemini'])
+  })
+})
