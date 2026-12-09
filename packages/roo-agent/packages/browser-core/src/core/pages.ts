@@ -164,6 +164,14 @@ export class PageManager {
     return this.findByTarget(targetId)
   }
 
+  /** The registered page whose attached CDP session is `sessionId`. */
+  getInfoBySession(sessionId: string): PageInfo | undefined {
+    for (const [targetId, attached] of this.sessions) {
+      if (attached === sessionId) return this.findByTarget(targetId)
+    }
+    return undefined
+  }
+
   /**
    * Resolve a pageId to its attached CDP session, listing pages first if
    * unseen. Throws PageUnresponsiveError when the page cannot answer (see
