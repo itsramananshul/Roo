@@ -1,16 +1,16 @@
 import { TOOL_LIMITS } from '@roo/shared/constants/limits'
 import { z } from 'zod/v4'
-import { clampTimeout, defineTool, errorResult, textResult } from './framework'
+import { defineTool, errorResult, textResult } from './framework'
 import { writeTempToolOutputFile } from './output-file'
 import { wrapUntrusted } from './trust-boundary'
 
-// Runtime.evaluate's `timeout` terminates only synchronous execution (a
-// runaway loop freezing the user's tab); awaited work (fetch, timers) is not
-// cut off by it, nor by the CDP request timeout (see backends/cdp.ts), and
-// runs until it settles or the user presses Stop. A safety bound, not a
-// limit on how long the agent's page work may take.
-const DEFAULT_TIMEOUT_MS = 30_000
-const MAX_TIMEOUT_MS = 30_000
+// No fixed limit on how long a script may run (owner policy: agent work is
+// never cut off by a clock). Awaited work (fetch, timers) is not cut off by
+// the CDP request timeout either (see backends/cdp.ts). The user's Stop is
+// what ends a script: it aborts the call's signal, and the handler then calls
+// Runtime.terminateExecution so a runaway synchronous loop stops freezing the
+// tab. The agent may still pass its own `timeout` for a script it expects to
+// misbehave; that is the agent's choice, not a ceiling.
 
 // Ceiling for the opt-in `maxChars`: a caller may pull up to this much of a large
 // result inline instead of having it spilled to a local file. The default inline
@@ -18,7 +18,7 @@ const MAX_TIMEOUT_MS = 30_000
 // flood the model's context.
 const MAX_INLINE_OVERRIDE_CHARS = 200_000
 
-const DESCRIPTION = `Evaluate JavaScript in a page context through CDP Runtime.evaluate. Use this for page-state reads or small DOM scripts that are awkward with read/grep. Return a value to read it back. \`timeout\` (max 30000 ms) stops only synchronous code that blocks the page that long; awaited work (fetches, timers, promises) is not cut off and is awaited until it settles or the user stops the task. A result larger than the inline limit is truncated and its full text is written to a local file whose path a remote MCP client cannot read; return only what you need, or raise \`maxChars\` to receive more of the value inline.`
+const DESCRIPTION = `Evaluate JavaScript in a page context through CDP Runtime.evaluate. Use this for page-state reads or small DOM scripts that are awkward with read/grep. Return a value to read it back. There is no time limit: the script runs until it settles or the user stops the task, which terminates it. Pass \`timeout\` only to stop synchronous code you expect may block the page longer than that; awaited work (fetches, timers, promises) is never cut off by it. A result larger than the inline limit is truncated and its full text is written to a local file whose path a remote MCP client cannot read; return only what you need, or raise \`maxChars\` to receive more of the value inline.`
 
 export const evaluate = defineTool({
   name: 'evaluate',
@@ -35,7 +35,7 @@ export const evaluate = defineTool({
         .number()
         .optional()
         .describe(
-          'Max time synchronous code may block the page, in ms (default and cap 30000). Awaited work is not limited by it.',
+          'Optional: stop synchronous code that blocks the page longer than this, in ms. Default: no limit (Stop ends the script). Awaited work is not limited by it.',
         ),
       maxChars: z
         .number()
@@ -52,28 +52,42 @@ export const evaluate = defineTool({
   },
   handler: async (args, ctx) => {
     const { session } = await ctx.session.pages.getSession(args.page)
-    const timeout = clampTimeout(
-      args.timeout,
-      DEFAULT_TIMEOUT_MS,
-      MAX_TIMEOUT_MS,
-    )
+    const timeout = agentTimeout(args.timeout)
     const startedAt = performance.now()
+    // Stop must reach a script that is still running: the call's abort alone
+    // only stops waiting for it, while a synchronous loop would keep the
+    // user's tab frozen. terminateExecution ends the current (or next) script
+    // in this page's isolate; it is best effort, since the page may be gone.
+    let stopped = false
+    const onStop = () => {
+      stopped = true
+      void Promise.resolve()
+        .then(() => session.Runtime.terminateExecution())
+        .catch(() => undefined)
+    }
+    ctx.signal?.addEventListener('abort', onStop, { once: true })
     let result: Awaited<ReturnType<typeof session.Runtime.evaluate>>
     try {
       result = await session.Runtime.evaluate({
         expression: wrapAsAsyncIife(args.code),
         returnByValue: true,
         awaitPromise: true,
-        timeout,
+        ...(timeout !== undefined && { timeout }),
         userGesture: true,
       })
     } catch (error) {
-      if (isTimeoutTermination(error, performance.now() - startedAt, timeout)) {
+      const elapsed = performance.now() - startedAt
+      if (
+        (stopped && isTermination(error)) ||
+        (timeout !== undefined && isTimeoutTermination(error, elapsed, timeout))
+      ) {
         return errorResult(
-          `evaluate: script stopped after ${formatSeconds(timeout)}: it was still running`,
+          `evaluate: script stopped after ${formatSeconds(stopped ? elapsed : (timeout as number))}: it was still running`,
         )
       }
       throw error
+    } finally {
+      ctx.signal?.removeEventListener('abort', onStop)
     }
 
     if (result.exceptionDetails) {
@@ -148,12 +162,25 @@ function isTimeoutTermination(
   elapsedMs: number,
   timeoutMs: number,
 ): boolean {
+  // Small allowance for clock skew between this process and the renderer.
+  return isTermination(error) && elapsedMs >= timeoutMs * 0.9
+}
+
+/** Chromium's report of a script it terminated (timeout or terminateExecution). */
+function isTermination(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error)
-  const terminated =
+  return (
     /\bInternal error\b/.test(message) ||
     /Execution was terminated/.test(message)
-  // Small allowance for clock skew between this process and the renderer.
-  return terminated && elapsedMs >= timeoutMs * 0.9
+  )
+}
+
+/** The agent's own optional `timeout`, or undefined for no limit. */
+function agentTimeout(value: number | undefined): number | undefined {
+  if (value === undefined || !Number.isFinite(value) || value <= 0) {
+    return undefined
+  }
+  return Math.round(value)
 }
 
 /** 30000 -> "30 s", 1500 -> "1.5 s". */
