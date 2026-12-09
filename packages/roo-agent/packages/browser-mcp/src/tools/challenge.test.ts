@@ -122,7 +122,7 @@ describe('detectChallenge', () => {
       evidence: 'visible hcaptcha.com frame',
     })
     expect(note).toContain('Do not try to solve')
-    expect(note).toContain('ask the user')
+    expect(note).toContain('ask_user with kind "takeover"')
   })
 
   it('probe treats evaluate failures and junk as not detected', async () => {

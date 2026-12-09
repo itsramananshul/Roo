@@ -1,5 +1,6 @@
 import type { BrowserSession } from '@roo/browser-core/core/session'
 import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
+import { challengeHandoffOf, describeSolverState } from './challenge-handoff'
 import { formatFileChooserNote, pageUiOf } from './page-ui-notes'
 
 /**
@@ -204,6 +205,7 @@ export async function pageAttentionNotes(
   session: BrowserSession,
   pageId: number,
   url: string,
+  options: { attended?: boolean } = {},
 ): Promise<{ notes: string[]; challenge?: ChallengeDetection }> {
   const notes: string[] = []
   let challenge: ChallengeDetection | null = null
@@ -213,7 +215,16 @@ export async function pageAttentionNotes(
   } catch {
     challenge = null
   }
-  if (challenge) notes.push(formatChallengeNote(challenge))
+  const handoff = challengeHandoffOf(session, pageId)
+  if (challenge) {
+    notes.push(formatChallengeNote(challenge))
+    const solver = describeSolverState(handoff, options.attended)
+    if (solver) notes.push(solver)
+  } else if (handoff?.state === 'solving') {
+    // The check may already be gone while the user finishes up in the tab.
+    const solver = describeSolverState(handoff, options.attended)
+    if (solver) notes.push(solver)
+  }
   const chooser = pageUiOf(session)?.pendingFileChooser(pageId)
   if (chooser) notes.push(formatFileChooserNote(chooser))
   return { notes, ...(challenge && { challenge }) }

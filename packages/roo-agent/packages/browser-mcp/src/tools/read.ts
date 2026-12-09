@@ -73,7 +73,9 @@ export const read = defineTool({
 
     const text = (result.result?.value as string) ?? ''
     const origin = ctx.session.pages.getInfo(args.page)?.url ?? 'unknown'
-    const attention = await pageAttentionNotes(ctx.session, args.page, origin)
+    const attention = await pageAttentionNotes(ctx.session, args.page, origin, {
+      attended: ctx.attended,
+    })
     const lead = attention.notes.length
       ? `${attention.notes.join('\n')}\n\n`
       : ''
