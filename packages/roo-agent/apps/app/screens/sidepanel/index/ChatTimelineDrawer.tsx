@@ -290,6 +290,9 @@ const TimelineRow: FC<{ entry: TimelineEntry }> = ({ entry }) => (
         {entry.argsSummary}
       </p>
     )}
+    {entry.cacheNote && (
+      <p className="text-[11px] text-muted-foreground">{entry.cacheNote}</p>
+    )}
     {entry.cacheSteps.length > 0 && <CacheSteps steps={entry.cacheSteps} />}
     {entry.errorText && (
       <p className={cn('line-clamp-3 text-[11px] text-red-600')}>

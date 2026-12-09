@@ -5,6 +5,7 @@ import type { ExecutionStepRecord } from '@/lib/execution-history/types'
 import { buildForkHint } from './conversation-branch'
 import {
   buildRunTimeline,
+  extractCacheNote,
   extractCacheSteps,
   extractToolImages,
   formatDuration,
@@ -208,5 +209,36 @@ describe('extractCacheSteps', () => {
       extractCacheSteps({ content: [{ type: 'text', text: 'ok' }] }),
     ).toEqual([])
     expect(extractCacheSteps(undefined)).toEqual([])
+  })
+})
+
+describe('extractCacheNote', () => {
+  it('marks a replay of steps saved from an earlier visit', () => {
+    expect(
+      extractCacheNote({
+        content: [{ type: 'text', text: 'Reused steps' }],
+        structuredContent: { replay: { source: 'site_recipe', steps: [] } },
+      }),
+    ).toBe('Reused steps from a previous visit')
+    expect(
+      extractCacheNote({
+        content: [
+          {
+            type: 'text',
+            text: 'Reused steps from a previous visit to https://shop.test (recipe "r1"):',
+          },
+        ],
+      }),
+    ).toBe('Reused steps from a previous visit')
+  })
+
+  it('leaves playbook replays and other calls alone', () => {
+    expect(
+      extractCacheNote({
+        content: [{ type: 'text', text: 'Replayed playbook "x"' }],
+        structuredContent: { replay: { steps: [] } },
+      }),
+    ).toBeUndefined()
+    expect(extractCacheNote(undefined)).toBeUndefined()
   })
 })

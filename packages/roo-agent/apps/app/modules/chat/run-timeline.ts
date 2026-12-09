@@ -50,6 +50,8 @@ export interface TimelineEntry {
    * playbook_replay, or the step an action was recorded as.
    */
   cacheSteps: TimelineCacheStep[]
+  /** Set when the call replayed steps saved from an earlier visit to the site. */
+  cacheNote?: string
 }
 
 export interface TimelineTurn {
@@ -248,6 +250,26 @@ export function extractCacheSteps(output: unknown): TimelineCacheStep[] {
   return steps
 }
 
+export const SITE_RECIPE_NOTE = 'Reused steps from a previous visit'
+
+/**
+ * A note for a call that replayed a site recipe (steps an earlier chat
+ * finished on the same site). Structured content says so in
+ * `replay.source`; the text's first line is the fallback.
+ */
+export function extractCacheNote(output: unknown): string | undefined {
+  const record = asObject(output)
+  if (!record) return undefined
+  const replay = asObject(asObject(record.structuredContent)?.replay)
+  if (replay?.source === 'site_recipe') return SITE_RECIPE_NOTE
+  const blocks = record.content ?? record.value
+  if (!Array.isArray(blocks)) return undefined
+  const text = asObject(blocks[0])?.text
+  return typeof text === 'string' && text.startsWith(SITE_RECIPE_NOTE)
+    ? SITE_RECIPE_NOTE
+    : undefined
+}
+
 function durationOf(step: ExecutionStepRecord | undefined): number | undefined {
   if (!step?.startedAt || !step.completedAt) return undefined
   const ms = Date.parse(step.completedAt) - Date.parse(step.startedAt)
@@ -314,6 +336,7 @@ export function buildRunTimeline(
             ? liveImages
             : (storedImages.get(tool.toolCallId) ?? []),
         cacheSteps: extractCacheSteps(tool.output),
+        cacheNote: extractCacheNote(tool.output),
       })
     }
   }
