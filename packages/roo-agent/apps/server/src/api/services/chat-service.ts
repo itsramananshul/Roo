@@ -69,6 +69,10 @@ import {
   DbConversationStore,
   type SaveConversationInput,
 } from '../../lib/conversations/conversation-store'
+import {
+  DbRunStateStore,
+  type RunStateStore,
+} from '../../lib/conversations/run-state-store'
 import { logger } from '../../lib/logger'
 import { MemoryService } from '../../lib/memory/memory-service'
 import type { KlavisService } from '../services/klavis'
@@ -98,6 +102,16 @@ import {
   type ConversationTabGroupPresentation,
 } from './conversation-runs'
 import {
+  type AbandonReason,
+  browserContextForResume,
+  checkpointSteps,
+  planRunRecovery,
+  type RunResumedMetadata,
+  resumeAfterRestartMessage,
+  runAbandonedMessage,
+  sanitizeRunRequest,
+} from './run-recovery'
+import {
   chainTurnStreams,
   followUpRequest,
   isTransientTurnError,
@@ -126,6 +140,28 @@ export interface ChatServiceDeps {
   conversationRuns?: ConversationRuns
   /** Injectable so chat tests do not need a database or a model. */
   memory?: Pick<MemoryService, 'retrieve' | 'learn'>
+  /** Durable run records for resume after a restart (run-recovery.ts). */
+  runStates?: RunStateStore
+}
+
+/** Carries a resumed run's history across the restart. */
+interface RunResumption {
+  resumeCount: number
+  startedAt: number
+  userRequest: string
+}
+
+/** Turns a stored run request back into one the service can run. */
+export type RunRequestHydrator = (
+  stored: Record<string, unknown>,
+) => Promise<
+  | { ok: true; request: HydratedChatRequest }
+  | { ok: false; reason: AbandonReason }
+>
+
+export interface RunRecoveryResult {
+  resumed: string[]
+  abandoned: { conversationId: string; reason: AbandonReason }[]
 }
 
 export class ChatService {
@@ -147,11 +183,15 @@ export class ChatService {
   private conversationStore: Pick<ConversationStore, 'get' | 'save'> | undefined
   private readonly conversationRuns: ConversationRuns
   private memoryService: Pick<MemoryService, 'retrieve' | 'learn'> | undefined
+  private runStates: RunStateStore | undefined
+  /** Conversations whose next turn is the note that resumes a run. */
+  private readonly resumingTurns = new Set<string>()
 
   constructor(private deps: ChatServiceDeps) {
     this.acpAgentStore = deps.acpAgentStore
     this.acpRuntime = deps.acpRuntime
     this.conversationStore = deps.conversationStore
+    this.runStates = deps.runStates
     this.conversationRuns =
       deps.conversationRuns ?? new ConversationRuns({ activity: deps.activity })
   }
@@ -210,32 +250,43 @@ export class ChatService {
   private async startRun(
     request: HydratedChatRequest,
     onAdmitted?: () => void,
+    resumption?: RunResumption,
   ): Promise<void> {
     const isAcp =
       request.target.type === 'claude' ||
       request.target.type === 'codex' ||
       request.target.type === 'custom'
     let publish: ((messages: UIMessage[]) => boolean) | undefined
+    let admittedRunId: string | undefined
+    // A resumed run is named after what the user asked, not the resume note.
+    const userRequest = resumption?.userRequest ?? request.message
 
     await this.conversationRuns.start({
       conversationId: request.conversationId,
       messages: [],
-      panelTabIds: browserContextTabIds(request.browserContext),
+      // A resumed run starts with nobody watching: it must not open a panel
+      // or pull a tab forward. Opening the conversation attaches to it.
+      panelTabIds: resumption
+        ? []
+        : browserContextTabIds(request.browserContext),
       panelsVisible: !request.isScheduledTask,
       tabGroup: request.isScheduledTask
         ? undefined
-        : conversationTabGroup(request),
+        : conversationTabGroup({ ...request, message: userRequest }),
       // No steer consumer is registered. acpx has no mid-turn injection: its
       // "steer" mode queues a full extra turn behind the active one, outside
       // this run's abort signal. Queued messages are taken between turns.
-      createStream: async (abortSignal, _runId, updateMessages) => {
+      createStream: async (abortSignal, runId, updateMessages) => {
         publish = updateMessages
+        admittedRunId = runId
         onAdmitted?.()
+        // Recorded before any model work, so a restart from here on finds it.
+        this.beginRunState(request, isAcp, runId, resumption)
         // An ordinary chat run learns site recipes, native and ACP alike
         // (lib/action-cache/site-recipes.ts); a scheduled run has its own
         // cache, and an incognito or memory-off run keeps nothing.
         if (!request.isScheduledTask && this.shouldUseMemory(request)) {
-          siteRecipeRecorder.begin(request.conversationId, request.message)
+          siteRecipeRecorder.begin(request.conversationId, userRequest)
         }
         return await this.createTurnStream(
           request,
@@ -249,6 +300,9 @@ export class ChatService {
       // restart the agent, so those messages are kept in the history, marked
       // as never delivered, instead of being dropped.
       onSettled: (status, leftovers, entries) => {
+        if (admittedRunId) {
+          this.settleRunState(request.conversationId, admittedRunId, status)
+        }
         // Only a run that completed saves what it learned about a site.
         void siteRecipeRecorder
           .finish(request.conversationId, status === 'completed')
@@ -1004,6 +1058,13 @@ export class ChatService {
     const promptUserText = contextPrefix + userContent
     const wrappedUserMessageId =
       session.agent.messages[session.agent.messages.length - 1]?.id
+    if (this.takeResumingTurn(request)) {
+      session.agent.messages = session.agent.messages.map((message) =>
+        message.id === wrappedUserMessageId
+          ? { ...message, metadata: RUN_RESUMED_METADATA }
+          : message,
+      )
+    }
 
     // Strip reasoning from the request copy only. session.agent.messages keeps
     // reasoning so it still persists to SQLite and renders in the client history;
@@ -1025,6 +1086,9 @@ export class ChatService {
     // Publish canonical display history before model work can call loopback MCP
     // or a second panel hydrates this server-owned run.
     updateMessages(session.agent.messages)
+    // What a mid-turn checkpoint saves before the reply built so far.
+    const checkpointBase = [...session.agent.messages]
+    let turnSettled = false
 
     try {
       const stream = await createAgentUIStream({
@@ -1050,6 +1114,9 @@ export class ChatService {
           messages: UIMessage[]
           isAborted: boolean
         }) => {
+          // From here the turn's own save is authoritative; a checkpoint still
+          // in flight must not overwrite it with a partial reply.
+          turnSettled = true
           const undelivered = new Map(
             messagesBeforeTurn
               .filter(isUndeliveredSteer)
@@ -1148,7 +1215,19 @@ export class ChatService {
         },
       })
 
-      return stream
+      return this.withStepCheckpoints(
+        request,
+        stream,
+        checkpointBase,
+        () => turnSettled || abortSignal.aborted,
+        {
+          id: request.conversationId,
+          targetType: 'browseros',
+          origin: request.origin,
+          providerId: agentConfig.providerId,
+          modelId: agentConfig.model,
+        },
+      )
     } catch (error) {
       session.agent.messages = messagesBeforeTurn
       updateMessages(messagesBeforeTurn)
@@ -1164,6 +1243,11 @@ export class ChatService {
     clearGoal(conversationId)
     this.undeliveredSteers.delete(conversationId)
     this.acpTurnStarts.delete(conversationId)
+    this.resumingTurns.delete(conversationId)
+    // A deleted conversation must not be resumed after a restart.
+    await this.getRunStates()
+      .delete(conversationId)
+      .catch(() => undefined)
     let acpDeleted = false
     const acpAgentId = this.acpConversationAgents.get(conversationId)
     if (acpAgentId) {
@@ -1282,6 +1366,9 @@ export class ChatService {
     const visibleUserMessage: UIMessage = {
       id: messageId,
       role: 'user',
+      ...(this.takeResumingTurn(request) && {
+        metadata: RUN_RESUMED_METADATA,
+      }),
       parts: [
         ...(request.message
           ? [{ type: 'text' as const, text: request.message }]
@@ -1302,6 +1389,8 @@ export class ChatService {
           }
         : message,
     )
+    const checkpointBase = [...history]
+    let turnSettled = false
     const streamInput: AcpAgentStreamInput = {
       agent: {
         ...agent,
@@ -1319,6 +1408,7 @@ export class ChatService {
       browserContext,
       abortSignal,
       onFinish: async ({ messages, isAborted }) => {
+        turnSettled = true
         const existingIds = new Set(history.map((message) => message.id))
         // ACP replays history with ignoreIncompleteToolCalls, so an unfinished
         // tool call cannot break the next prompt; it is closed anyway so the
@@ -1381,7 +1471,19 @@ export class ChatService {
     updateMessages(history)
     let stream: ReadableStream<UIMessageChunk>
     try {
-      stream = await this.getAcpRuntime().stream(streamInput)
+      stream = this.withStepCheckpoints(
+        request,
+        await this.getAcpRuntime().stream(streamInput),
+        checkpointBase,
+        () => turnSettled || abortSignal.aborted,
+        {
+          id: request.conversationId,
+          targetType: agent.type,
+          origin: request.origin,
+          agentId: agent.id,
+          modelId: streamInput.agent.modelId,
+        },
+      )
     } catch (error) {
       history.length = priorHistoryLength
       updateMessages(history)
@@ -1401,6 +1503,208 @@ export class ChatService {
       })
     }
     return stream
+  }
+
+  /**
+   * Saves the turn's progress after each completed step, so a restart
+   * mid-turn loses at most the step in flight. Only persisted conversations
+   * are saved, and never after the turn's own final save has begun.
+   */
+  private withStepCheckpoints(
+    request: HydratedChatRequest,
+    stream: ReadableStream<UIMessageChunk>,
+    base: readonly UIMessage[],
+    settled: () => boolean,
+    persistInput: Omit<SaveConversationInput, 'messages'>,
+  ): ReadableStream<UIMessageChunk> {
+    if (!shouldPersist(request)) return stream
+    let assistantId: string | undefined
+    return checkpointSteps(stream, async (assistant) => {
+      // The id stays stable across this turn's checkpoints even when the
+      // stream did not name its message.
+      assistantId ??= assistant.id || crypto.randomUUID()
+      const messages = closeUnfinishedToolParts([
+        ...base.filter((message) => message.id !== assistantId),
+        { ...assistant, id: assistantId },
+      ])
+      // Checked right before the save is queued: the store writes in order,
+      // so the turn's final save (queued after this flag is set) lands last.
+      if (settled()) return
+      await this.persistConversation({ ...persistInput, messages })
+    })
+  }
+
+  private getRunStates(): RunStateStore {
+    this.runStates ??= new DbRunStateStore()
+    return this.runStates
+  }
+
+  private beginRunState(
+    request: HydratedChatRequest,
+    isAcp: boolean,
+    runId: string,
+    resumption: RunResumption | undefined,
+  ): void {
+    // A resumed run continues the saved conversation, so only persisted,
+    // non-scheduled runs are recorded. Scheduled runs keep their own history.
+    if (!shouldPersist(request)) return
+    void this.getRunStates()
+      .begin({
+        conversationId: request.conversationId,
+        runId,
+        mode: isAcp ? 'acp' : 'native',
+        userRequest: resumption?.userRequest ?? request.message,
+        request: sanitizeRunRequest(request),
+        resumeCount: resumption?.resumeCount ?? 0,
+        startedAt: resumption?.startedAt ?? Date.now(),
+      })
+      .catch((error) => {
+        logger.warn('Failed to record run state', {
+          conversationId: request.conversationId,
+          error: error instanceof Error ? error.message : String(error),
+        })
+      })
+  }
+
+  private settleRunState(
+    conversationId: string,
+    runId: string,
+    status: 'completed' | 'aborted' | 'failed',
+  ): void {
+    void this.getRunStates()
+      .settle(conversationId, runId, status)
+      .catch(() => undefined)
+  }
+
+  /** True once for the turn that opens a resumed run. */
+  private takeResumingTurn(request: HydratedChatRequest): boolean {
+    if (!this.resumingTurns.has(request.conversationId)) return false
+    this.resumingTurns.delete(request.conversationId)
+    return true
+  }
+
+  /**
+   * Resumes each run a restart interrupted, once, in its own conversation.
+   *
+   * Called after the server is listening and the browser is connected. Runs
+   * the user stopped are settled as `aborted` and never listed; runs that are
+   * too old, already resumed twice, or whose provider is gone are marked
+   * abandoned, with a note in the conversation saying so.
+   */
+  async resumeInterruptedRuns(
+    hydrate: RunRequestHydrator,
+    now = Date.now(),
+  ): Promise<RunRecoveryResult> {
+    const result: RunRecoveryResult = { resumed: [], abandoned: [] }
+    let records: Awaited<ReturnType<RunStateStore['listRunning']>>
+    try {
+      records = await this.getRunStates().listRunning()
+    } catch (error) {
+      logger.warn('Failed to read interrupted runs', {
+        error: error instanceof Error ? error.message : String(error),
+      })
+      return result
+    }
+    const plan = planRunRecovery(records, now)
+    const abandon = async (
+      record: (typeof records)[number],
+      reason: AbandonReason,
+    ) => {
+      result.abandoned.push({ conversationId: record.conversationId, reason })
+      logger.info('Not resuming an interrupted run', {
+        conversationId: record.conversationId,
+        reason,
+      })
+      await this.getRunStates()
+        .abandon(record.conversationId, record.runId, reason)
+        .catch(() => undefined)
+      await this.noteAbandonedRun(record.conversationId, reason, record)
+    }
+    for (const { record, reason } of plan.abandon) await abandon(record, reason)
+
+    for (const record of plan.resume) {
+      if (
+        this.conversationRuns.getSnapshot(record.conversationId)?.status ===
+        'running'
+      ) {
+        continue
+      }
+      const hydrated = await hydrate(record.request).catch(() => ({
+        ok: false as const,
+        reason: 'invalid_request' as const,
+      }))
+      if (!hydrated.ok) {
+        await abandon(record, hydrated.reason)
+        continue
+      }
+      const pages = await this.deps.browser.listPages().catch(() => undefined)
+      const request = followUpRequest(
+        hydrated.request,
+        resumeAfterRestartMessage(record.userRequest),
+        browserContextForResume(hydrated.request.browserContext, pages),
+      )
+      try {
+        await hydrateGoal(record.conversationId)
+        this.resumingTurns.add(record.conversationId)
+        await this.startRun(request, undefined, {
+          resumeCount: record.resumeCount + 1,
+          startedAt: record.startedAt,
+          userRequest: record.userRequest,
+        })
+        result.resumed.push(record.conversationId)
+        logger.info('Resumed a run interrupted by a restart', {
+          conversationId: record.conversationId,
+          resumeCount: record.resumeCount + 1,
+        })
+      } catch (error) {
+        this.resumingTurns.delete(record.conversationId)
+        logger.warn('Failed to resume an interrupted run', {
+          conversationId: record.conversationId,
+          error: error instanceof Error ? error.message : String(error),
+        })
+        await abandon(record, 'resume_failed')
+      }
+    }
+    return result
+  }
+
+  /** Leaves a visible note in a conversation whose run was not resumed. */
+  private async noteAbandonedRun(
+    conversationId: string,
+    reason: AbandonReason,
+    record: { userRequest: string; request: Record<string, unknown> },
+  ): Promise<void> {
+    try {
+      const stored = await this.getConversationStore().get(conversationId)
+      const target = record.request.target as
+        | { type?: SaveConversationInput['targetType']; agentId?: string }
+        | undefined
+      // A run interrupted before its first step was never saved; its request
+      // is kept with the note so the conversation still shows what was asked.
+      const history = stored
+        ? closeUnfinishedToolParts(stored.messages)
+        : [
+            {
+              id: crypto.randomUUID(),
+              role: 'user' as const,
+              parts: [{ type: 'text' as const, text: record.userRequest }],
+            },
+          ]
+      await this.persistConversation({
+        id: conversationId,
+        messages: [...history, runAbandonedMessage(reason, record.userRequest)],
+        targetType: stored?.targetType ?? target?.type ?? 'browseros',
+        origin: stored?.origin,
+        agentId: stored?.agentId ?? target?.agentId,
+        providerId: stored?.providerId,
+        modelId: stored?.modelId,
+      })
+    } catch (error) {
+      logger.warn('Failed to note an abandoned run', {
+        conversationId,
+        error: error instanceof Error ? error.message : String(error),
+      })
+    }
   }
 
   private getAcpAgentStore(): Pick<AcpAgentStore, 'get'> {
@@ -1650,6 +1954,8 @@ export class ChatService {
     return [klavisState, ...managed, ...custom].filter(Boolean).join(',')
   }
 }
+
+const RUN_RESUMED_METADATA: RunResumedMetadata = { runResumed: true }
 
 /** Carries an intentional HTTP result through the run's stream factory. */
 class ChatRequestError extends Error {

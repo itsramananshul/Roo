@@ -14,7 +14,7 @@ import {
   type ChatProviderLookup,
   hydrateChatProvider,
 } from '../services/chat-provider-config'
-import { ChatService } from '../services/chat-service'
+import { ChatService, type RunRequestHydrator } from '../services/chat-service'
 import {
   ConversationRunNotFoundError,
   ConversationRuns,
@@ -50,6 +50,11 @@ interface ChatRouteDeps {
   conversationRuns?: ConversationRuns
   /** Injectable so the hydration path is testable without a database. */
   providerStore?: ChatProviderLookup
+  /**
+   * Receives work to run once the server is listening. The chat routes use it
+   * to resume runs a restart interrupted (services/run-recovery.ts).
+   */
+  registerStartupTask?: (task: () => Promise<void>) => void
 }
 
 /**
@@ -87,6 +92,12 @@ export function createChatRoutes(deps: ChatRouteDeps): Hono<Env> {
     activity: deps.activity,
     acpRuntime: deps.acpRuntime,
     conversationRuns,
+  })
+
+  deps.registerStartupTask?.(async () => {
+    await service.resumeInterruptedRuns(
+      storedRunHydrator(deps.providerStore ?? credentialedProviderLookup),
+    )
   })
 
   const app = new Hono<Env>()
@@ -385,6 +396,33 @@ function steerMutationResponse(result: SteerMutationResult): Response {
     },
     { status: 409 },
   )
+}
+
+/**
+ * Rebuilds a stored run's request for a resume. The run record holds no
+ * credentials, so a native run is hydrated from its stored provider row again,
+ * exactly as its original request was. A provider whose key only ever arrived
+ * inline cannot be resumed and is reported so.
+ */
+export function storedRunHydrator(
+  providerStore: ChatProviderLookup,
+): RunRequestHydrator {
+  return async (stored) => {
+    const parsed = ChatRequestSchema.safeParse(stored)
+    if (!parsed.success) return { ok: false, reason: 'invalid_request' }
+    if (!isRooChatRequest(parsed.data)) {
+      return { ok: true, request: parsed.data as AcpChatRequest }
+    }
+    const hydrated = await hydrateChatProvider(parsed.data, providerStore)
+    if (!hydrated.ok) return { ok: false, reason: 'provider_unavailable' }
+    if (
+      !hydrated.usedStoredProvider &&
+      !SERVER_CREDENTIALED_PROVIDERS.has(hydrated.request.provider)
+    ) {
+      return { ok: false, reason: 'credentials_unavailable' }
+    }
+    return { ok: true, request: hydrated.request }
+  }
 }
 
 function isRooChatRequest(request: ChatRequest): request is RooChatRequest {

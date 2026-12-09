@@ -312,6 +312,11 @@ const currentMigrationHistory = [
     hash: '2d0fb6a310137118c3d7a5cea5747d33f3fbadc98818c5484b6c0fba279e1f1f',
     createdAt: 1796844990459,
   },
+  {
+    tag: '0023_conversation_run_states',
+    hash: '13e1809efe9dcef2a396efe14201419fd02d68a16b381764cb5dfbf10dd71906',
+    createdAt: 1796846054997,
+  },
 ]
 
 // TODO(nikhil): Remove this fallback once Windows/Linux packaging always includes Drizzle migrations.
@@ -671,6 +676,25 @@ const currentSchemaStatements = [
   `
     CREATE INDEX IF NOT EXISTS site_recipes_origin_idx
     ON site_recipes (origin)
+  `,
+  // 0023: the latest run of each conversation, for resume after a restart.
+  `
+    CREATE TABLE IF NOT EXISTS conversation_run_states (
+      conversation_id text PRIMARY KEY NOT NULL,
+      run_id text NOT NULL,
+      mode text NOT NULL,
+      status text NOT NULL,
+      user_request text NOT NULL,
+      request_json text NOT NULL,
+      resume_count integer DEFAULT 0 NOT NULL,
+      abandoned_reason text,
+      started_at integer NOT NULL,
+      updated_at integer NOT NULL
+    )
+  `,
+  `
+    CREATE INDEX IF NOT EXISTS conversation_run_states_status_idx
+    ON conversation_run_states (status)
   `,
   `
     CREATE TABLE IF NOT EXISTS __drizzle_migrations (

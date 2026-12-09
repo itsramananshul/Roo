@@ -793,6 +793,33 @@ export const useChatSession = (options?: ChatSessionOptions) => {
     if (cleaned !== messages) setMessages(cleaned)
   }, [messages, status, setMessages])
 
+  /**
+   * Shows a conversation's in-flight run and follows its stream, when it has
+   * one. Best effort: without a live run the saved history is already shown.
+   */
+  const attachLiveRun = async (id: string, isCancelled: () => boolean) => {
+    let state: Awaited<ReturnType<typeof fetchConversationRunState>>
+    try {
+      const serverUrl = agentUrlRef.current ?? (await resolveAgentServerUrl())
+      state = await fetchConversationRunState(serverUrl, id)
+    } catch {
+      // 404: nothing is running for this conversation.
+      return
+    }
+    if (
+      state.status !== 'running' ||
+      isCancelled() ||
+      conversationIdRef.current !== id
+    ) {
+      return
+    }
+    messagesRef.current = state.messages
+    setMessages(state.messages)
+    streamRequestRef.current = resumeStream({
+      body: { conversationId: id, runId: state.runId },
+    })
+  }
+
   // The URL is retained in new tabs for refresh/back navigation. Its keyed
   // provider isolates each selection; sidepanel keeps its existing transient URL.
   // biome-ignore lint/correctness/useExhaustiveDependencies: target selection changes during restore; only restart for route/load/retry changes
@@ -848,6 +875,10 @@ export const useChatSession = (options?: ChatSessionOptions) => {
         messagesRef.current = conversation.messages
         setConversationId(id)
         setMessages(conversation.messages)
+        // The conversation may have a run still going in the background (its
+        // panel was closed, or it was resumed after a restart). The saved
+        // history lags behind it, so show the live run and follow it.
+        void attachLiveRun(id, () => cancelled)
         if (options?.origin === 'newtab' && !target)
           setRestoreError(
             'The agent used for this conversation is no longer available. Restore it in Settings to continue.',
