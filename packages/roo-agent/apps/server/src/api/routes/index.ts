@@ -9,6 +9,10 @@ import { cors } from 'hono/cors'
 import { AcpAgentRuntime } from '../../lib/agents/acp/acp-agent-runtime'
 import type { OAuthTokenManager } from '../../lib/clients/oauth/token-manager'
 import { LocalTranscriptionService } from '../../lib/transcription/local-transcription'
+import {
+  installScreenTextRecognizer,
+  ScreenTextService,
+} from '../../lib/transcription/screen-text'
 import { installVideoSpeechTranscriber } from '../../lib/transcription/video-speech'
 import { UpdateService } from '../../lib/updates/update-service'
 import { requireTrustedOrigin } from '../middleware/require-trusted-origin'
@@ -230,9 +234,11 @@ export function createApiRoutes(deps: CreateApiRoutesDeps): Hono<Env> {
   app.route('/providers', createProvidersRoutes())
   app.route('/test-provider', createProviderRoutes({ rooId }))
   app.route('/refine-prompt', createRefinePromptRoutes({ rooId }))
-  // One on-device speech service for voice input and the `video` tool.
+  // One on-device speech service for voice input and the `video`/`audio`
+  // tools; roo-ocr reads text in their frames.
   const localTranscription = new LocalTranscriptionService({ resourcesDir })
   installVideoSpeechTranscriber(localTranscription)
+  installScreenTextRecognizer(new ScreenTextService({ resourcesDir }))
   app.route(
     '/transcribe',
     createTranscribeRoutes({ resourcesDir, local: localTranscription }),

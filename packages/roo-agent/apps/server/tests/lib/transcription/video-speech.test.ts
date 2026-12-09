@@ -10,6 +10,12 @@ import {
   videoSpeechTranscriber,
 } from '@roo/browser-mcp/tools/video/audio'
 import {
+  audioConverter,
+  setAudioConverter,
+  setTranscriptTranslator,
+  transcriptTranslator,
+} from '@roo/browser-mcp/tools/video/native'
+import {
   type LocalEngine,
   LocalTranscriptionError,
   type LocalTranscriptionService,
@@ -33,7 +39,11 @@ function fakeService(
 const wav = new Uint8Array([1, 2, 3])
 
 describe('installVideoSpeechTranscriber', () => {
-  afterEach(() => setVideoSpeechTranscriber(undefined))
+  afterEach(() => {
+    setVideoSpeechTranscriber(undefined)
+    setTranscriptTranslator(undefined)
+    setAudioConverter(undefined)
+  })
 
   it('uses the on-device Apple engine', async () => {
     const { service, engines } = fakeService(() => ({
@@ -86,5 +96,46 @@ describe('installVideoSpeechTranscriber', () => {
       videoSpeechTranscriber()?.({ audio: wav, mediaType: 'audio/wav' }),
     ).rejects.toThrow('downloading')
     expect(engines).toEqual(['apple'])
+  })
+
+  it('passes word requests through and installs translation and conversion', async () => {
+    const seen: unknown[] = []
+    const service = {
+      transcribe: async (input: { words?: boolean }) => {
+        seen.push(['transcribe', input.words])
+        return {
+          text: 'hi',
+          engine: 'speech-analyzer',
+          locale: null,
+          words: [{ text: 'hi', start: 0, end: 0.2 }],
+        }
+      },
+      translate: async (input: { texts: string[]; to: string }) => {
+        seen.push(['translate', input.to])
+        return { texts: ['salut'], source: 'en', target: 'fr', engine: 'x' }
+      },
+      convertAudio: async (input: { format: string }) => {
+        seen.push(['convert', input.format])
+        return { path: '/o.m4a', format: 'm4a', duration: 1 }
+      },
+    } as unknown as LocalTranscriptionService
+    installVideoSpeechTranscriber(service)
+    const result = await videoSpeechTranscriber()?.({
+      audio: wav,
+      mediaType: 'audio/wav',
+      words: true,
+    })
+    expect(result?.words).toEqual([{ text: 'hi', start: 0, end: 0.2 }])
+    await transcriptTranslator()?.({ texts: ['hi'], to: 'fr' })
+    await audioConverter()?.({
+      input: '/i.wav',
+      output: '/o.m4a',
+      format: 'm4a',
+    })
+    expect(seen).toEqual([
+      ['transcribe', true],
+      ['translate', 'fr'],
+      ['convert', 'm4a'],
+    ])
   })
 })
