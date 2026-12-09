@@ -208,6 +208,17 @@ const PAGE_SCOPED_METHODS: ReadonlySet<PropertyKey> = new Set([
   'observe',
   'input',
   'nav',
+  'screenshot',
+  'screenshotForTarget',
+  'cdpJsonForPage',
+])
+
+/** Raw CDP senders whose third argument is the session they talk to. */
+const RAW_SEND_METHODS: ReadonlySet<PropertyKey> = new Set([
+  'cdp',
+  'cdpJson',
+  'rawSend',
+  'rawSendJson',
 ])
 
 /**
@@ -234,6 +245,76 @@ function trackBrowserSessionPages(
       run.markWorkingTabs([tabId])
     } catch {}
   }
+  // A `run` script can skip the SDK and drive a tab over raw CDP: through
+  // cdp()/cdpJson() with a session id, or the connection itself (attach to
+  // a target, then talk to that session). Sessions the script attaches are
+  // not the page manager's, so they are remembered here for this call.
+  const scriptSessions = new Map<string, string>()
+  const markTarget = (targetId: unknown) => {
+    if (typeof targetId !== 'string') return
+    try {
+      markWorking(session.pages.getInfoByTarget(targetId)?.pageId)
+    } catch {}
+  }
+  const markSession = (sessionId: unknown) => {
+    if (typeof sessionId !== 'string') return
+    const scripted = scriptSessions.get(sessionId)
+    if (scripted) return markTarget(scripted)
+    try {
+      markWorking(session.pages.getInfoBySession(sessionId)?.pageId)
+    } catch {}
+  }
+  const noteAttach = (params: unknown, attached: unknown) => {
+    const targetId = asRecord(params)?.targetId
+    if (typeof targetId !== 'string') return
+    const sessionId = asRecord(attached)?.sessionId
+    if (typeof sessionId === 'string') scriptSessions.set(sessionId, targetId)
+    markTarget(targetId)
+  }
+  const rawSender =
+    (value: (...args: unknown[]) => unknown, target: object) =>
+    async (...args: unknown[]) => {
+      const result = await Reflect.apply(value, target, args)
+      markSession(args[2])
+      if (args[0] === 'Target.attachToTarget') {
+        const params = typeof args[1] === 'string' ? safeJson(args[1]) : args[1]
+        noteAttach(params, result)
+      }
+      return result
+    }
+  const trackConnection = (connection: object) =>
+    new Proxy(connection, {
+      get(target, property) {
+        const value = Reflect.get(target, property, target)
+        if (property === 'Target' && value && typeof value === 'object') {
+          return new Proxy(value, {
+            get(domain, method) {
+              const fn = Reflect.get(domain, method, domain)
+              if (typeof fn !== 'function') return fn
+              if (method !== 'attachToTarget') return fn.bind(domain)
+              return async (params: unknown, ...rest: unknown[]) => {
+                const attached = await Reflect.apply(fn, domain, [
+                  params,
+                  ...rest,
+                ])
+                noteAttach(params, attached)
+                return attached
+              }
+            },
+          })
+        }
+        if (typeof value !== 'function') return value
+        if (RAW_SEND_METHODS.has(property)) return rawSender(value, target)
+        if (property === 'session') {
+          return (...args: unknown[]) => {
+            const scoped = Reflect.apply(value, target, args)
+            markSession(args[0])
+            return scoped
+          }
+        }
+        return value.bind(target)
+      },
+    })
   const trackedPages = new Proxy(session.pages, {
     get(target, property) {
       const value = Reflect.get(target, property, target)
@@ -263,6 +344,13 @@ function trackBrowserSessionPages(
           return pageId
         }
       }
+      if (property === 'getAttachedSession') {
+        return (...args: unknown[]) => {
+          const pageSession = Reflect.apply(value, target, args)
+          if (pageSession) markWorking(args[0])
+          return pageSession
+        }
+      }
       if (property === 'getSession') {
         // Opening a page's CDP session is how tools without an observer
         // (read, web_read, tabs_read, a `run` script) reach a page.
@@ -276,11 +364,20 @@ function trackBrowserSessionPages(
     },
   })
 
+  let trackedConnection: object | undefined
   return new Proxy(session, {
     get(target, property) {
       if (property === 'pages') return trackedPages
       const value = Reflect.get(target, property, target)
+      // The private connection is what `run` scripts reach for raw CDP. Not
+      // `protocol`: tools key per-browser state (tab ownership, kept-live
+      // sessions) by that object, and a proxy would split those tables.
+      if (property === 'connection' && value && typeof value === 'object') {
+        trackedConnection ??= trackConnection(value)
+        return trackedConnection
+      }
       if (typeof value !== 'function') return value
+      if (RAW_SEND_METHODS.has(property)) return rawSender(value, target)
       if (PAGE_SCOPED_METHODS.has(property)) {
         // observe/input/nav are how tools read, act on and navigate a page.
         // They run only after the tab guard admitted the call, so a refused
@@ -294,6 +391,14 @@ function trackBrowserSessionPages(
       return value.bind(target)
     },
   })
+}
+
+function safeJson(text: string): unknown {
+  try {
+    return JSON.parse(text)
+  } catch {
+    return undefined
+  }
 }
 
 function asRecord(value: unknown): Record<string, unknown> | undefined {

@@ -49,6 +49,10 @@ function browserSession(): BrowserSession {
       getInfo: (pageId: number) => pages.find((page) => page.pageId === pageId),
       getTabId: (pageId: number) =>
         pages.find((page) => page.pageId === pageId)?.tabId,
+      getInfoByTarget: (targetId: string) =>
+        pages.find((page) => page.targetId === targetId),
+      getInfoBySession: (sessionId: string) =>
+        sessionId === 'session-1' ? pages[0] : undefined,
       newPage: async (url: string) => {
         pages.push({
           ...pages[0],
@@ -65,6 +69,16 @@ function browserSession(): BrowserSession {
     nav: (_pageId: number) => ({
       reload: async () => undefined,
     }),
+    cdp: async () => ({}),
+    cdpJsonForPage: async () => ({}),
+    connection: {
+      Target: {
+        getTargets: async () => ({ targetInfos: [] }),
+        attachToTarget: async () => ({ sessionId: 'script-session' }),
+      },
+      rawSend: async () => ({}),
+      session: () => ({}),
+    },
   } as unknown as BrowserSession
 }
 
@@ -185,6 +199,55 @@ describe('BrowserMcpModule', () => {
     expect(runs.working).toEqual([
       { conversationId, runId: 'run-2', tabIds: [101] },
     ])
+  })
+
+  it('lights a tab a script drives over raw CDP', async () => {
+    const scripts = [
+      'await browser.cdpJsonForPage(1, "Runtime.evaluate", "{}")',
+      'await browser.cdp("Runtime.evaluate", {}, "session-1")',
+      'await browser.connection.Target.attachToTarget({ targetId: "target-1", flatten: true })',
+      'const { sessionId } = await browser.connection.Target.attachToTarget({ targetId: "target-1" }); await browser.connection.rawSend("Page.reload", {}, sessionId)',
+      'browser.connection.session("session-1")',
+    ]
+    for (const code of scripts) {
+      const conversationId = crypto.randomUUID()
+      const { browserMcp: runtime, runs } = moduleFixture()
+      const lease = runtime.createLease({
+        conversationId,
+        readOnly: false,
+        outputFileAccess: createBrowserOutputFileAccess(),
+      })
+      runs.start(conversationId, 'run-raw')
+      const server = inspect(
+        runtime.createMcpServer({ leaseToken: lease.token }),
+      )
+
+      const result = await server._registeredTools.run.handler({ code })
+
+      expect(result.isError).toBeFalsy()
+      expect(runs.working.length).toBeGreaterThan(0)
+      expect(new Set(runs.working.flatMap((entry) => entry.tabIds))).toEqual(
+        new Set([101]),
+      )
+    }
+  })
+
+  it('does not light a tab for raw CDP that names no page', async () => {
+    const conversationId = crypto.randomUUID()
+    const { browserMcp: runtime, runs } = moduleFixture()
+    const lease = runtime.createLease({
+      conversationId,
+      readOnly: false,
+      outputFileAccess: createBrowserOutputFileAccess(),
+    })
+    runs.start(conversationId, 'run-raw-2')
+    const server = inspect(runtime.createMcpServer({ leaseToken: lease.token }))
+
+    await server._registeredTools.run.handler({
+      code: 'await browser.connection.Target.getTargets({}); await browser.cdp("Browser.getVersion")',
+    })
+
+    expect(runs.working).toEqual([])
   })
 
   it('publishes a created tab before tool completion even if loading later fails', async () => {
