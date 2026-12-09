@@ -19,6 +19,7 @@ import {
   wrapLanguageModel,
 } from 'ai'
 import { logger } from '../lib/logger'
+import { buildComputeToolSet } from '../tools/compute/ai-sdk-tools'
 import { buildFilesystemToolSet } from '../tools/filesystem/build-toolset'
 import { createFindTool } from '../tools/filesystem/find'
 import { createGrepTool } from '../tools/filesystem/grep'
@@ -349,6 +350,8 @@ export class AiSdkAgent {
         ...buildSandboxToolSet(config.resolvedConfig),
         // Native macOS apps; Full access on macOS only, never over /mcp.
         ...buildMacAppsToolSet(config.resolvedConfig),
+        // Overrides the /mcp compute tools: this set knows the access mode.
+        ...buildComputeToolSet(config.resolvedConfig),
         ...buildNudgeToolSet(),
         ...buildGoalToolSet(config.resolvedConfig.conversationId),
         // Models trained on computer use get their provider's tool in place

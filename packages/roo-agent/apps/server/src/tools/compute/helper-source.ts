@@ -1,0 +1,765 @@
+/**
+ * The Python half of the `math` and `plot` tools (science.ts, plot-tool.ts).
+ *
+ * Each call runs this program once in the managed environment, confined like
+ * a kernel (no network, writes only to the workspace). The request is one
+ * JSON object on stdin; the reply is one JSON object printed after REPLY_MARKER
+ * on stdout. Anything else the libraries print goes to stderr, so it cannot
+ * be mistaken for the reply.
+ *
+ * Expressions are parsed with sympy's parse_expr, which evaluates Python:
+ * the confinement, not the parser, is what makes untrusted input safe here.
+ */
+
+export const REPLY_MARKER = '@@ROO-COMPUTE-REPLY@@'
+
+export const COMPUTE_HELPER = String.raw`
+import json, math, os, re, sys, contextlib
+
+MARKER = '@@ROO-COMPUTE-REPLY@@'
+
+
+class UserError(Exception):
+    pass
+
+
+# ---------------------------------------------------------------- sympy ----
+
+def _sympy():
+    import sympy
+    from sympy.parsing.sympy_parser import (
+        parse_expr, standard_transformations,
+        implicit_multiplication_application, convert_xor)
+    return sympy, parse_expr, standard_transformations + (implicit_multiplication_application, convert_xor)
+
+
+def _locals(sympy, names=()):
+    local = {'e': sympy.E, 'E': sympy.E, 'pi': sympy.pi, 'oo': sympy.oo, 'inf': sympy.oo,
+             'i': sympy.I, 'I': sympy.I, 'ln': sympy.log, 'Matrix': sympy.Matrix}
+    for name in names:
+        local[name] = sympy.Symbol(name)
+    return local
+
+
+def _parse(text, names=()):
+    sympy, parse_expr, transformations = _sympy()
+    text = text.strip()
+    if not text:
+        raise UserError('empty expression')
+    try:
+        return parse_expr(text, local_dict=_locals(sympy, names), transformations=transformations)
+    except Exception as error:
+        raise UserError('could not parse %r: %s' % (text, error))
+
+
+def _split_equations(text):
+    parts = []
+    for chunk in text.replace('\n', ';').split(';'):
+        if chunk.strip():
+            parts.append(chunk.strip())
+    return parts
+
+
+def _parse_relation(text, names=()):
+    sympy = _sympy()[0]
+    for op in ('<=', '>=', '!=', '==', '<', '>'):
+        if op in text:
+            left, right = text.split(op, 1)
+            lhs, rhs = _parse(left, names), _parse(right, names)
+            return {'<=': sympy.Le, '>=': sympy.Ge, '!=': sympy.Ne, '==': sympy.Eq,
+                    '<': sympy.Lt, '>': sympy.Gt}[op](lhs, rhs)
+    if '=' in text:
+        left, right = text.split('=', 1)
+        return sympy.Eq(_parse(left, names), _parse(right, names))
+    return _parse(text, names)
+
+
+def _symbols(names_text):
+    sympy = _sympy()[0]
+    if not names_text:
+        return []
+    return [sympy.Symbol(n.strip()) for n in names_text.replace(' ', ',').split(',') if n.strip()]
+
+
+def _var_names(req):
+    return [s.name for s in _symbols(req.get('var') or '')]
+
+
+def _pick_var(expr, req):
+    syms = _symbols(req.get('var') or '')
+    if syms:
+        return syms[0]
+    free = sorted(getattr(expr, 'free_symbols', []), key=lambda s: s.name)
+    if len(free) == 1:
+        return free[0]
+    if not free:
+        return _sympy()[0].Symbol('x')
+    raise UserError('the expression has several variables (%s); say which one with var' % ', '.join(s.name for s in free))
+
+
+def _out(value, numeric=None, extra=None):
+    sympy = _sympy()[0]
+    reply = {'text': sympy.sstr(value), 'latex': sympy.latex(value)}
+    if numeric is not None:
+        reply['numeric'] = numeric
+    if extra:
+        reply.update(extra)
+    return reply
+
+
+def _numeric(value, digits=15):
+    sympy = _sympy()[0]
+    try:
+        if getattr(value, 'free_symbols', None) or getattr(value, 'is_Integer', False):
+            return None
+        approx = sympy.N(value, digits)
+        if approx == value:
+            return None
+        return sympy.sstr(approx)
+    except Exception:
+        return None
+
+
+def op_sympy(req):
+    sympy = _sympy()[0]
+    action = req['action']
+    expr_text = req.get('expr') or ''
+    names = _var_names(req)
+    digits = int(req.get('digits') or 15)
+
+    if action == 'simplify':
+        expr = _parse_relation(expr_text, names)
+        value = sympy.simplify(expr)
+        return _out(value, _numeric(value, digits))
+    if action == 'expand':
+        value = sympy.expand(_parse(expr_text, names))
+        return _out(value)
+    if action == 'factor':
+        value = sympy.factor(_parse(expr_text, names))
+        return _out(value)
+    if action == 'evaluate':
+        value = _parse(expr_text, names)
+        if req.get('subs'):
+            value = value.subs({sympy.Symbol(k): _parse(str(v)) for k, v in req['subs'].items()})
+        exact = sympy.nsimplify(value) if value.is_Float else sympy.simplify(value)
+        approx = sympy.N(exact, digits)
+        return {'text': '%s = %s' % (sympy.sstr(exact), sympy.sstr(approx)) if approx != exact else sympy.sstr(exact),
+                'latex': sympy.latex(exact) + (' \\approx ' + sympy.latex(approx) if approx != exact else ''),
+                'numeric': sympy.sstr(approx)}
+    if action == 'solve':
+        relations = [_parse_relation(part, names) for part in _split_equations(expr_text)]
+        if not relations:
+            raise UserError('nothing to solve')
+        syms = _symbols(req.get('var') or '')
+        if not syms:
+            free = set()
+            for rel in relations:
+                free |= rel.free_symbols
+            syms = sorted(free, key=lambda s: s.name)
+        if any(isinstance(rel, sympy.core.relational.Relational) and not isinstance(rel, (sympy.Eq, sympy.Ne)) for rel in relations):
+            if len(syms) != 1:
+                raise UserError('inequalities need exactly one variable')
+            value = sympy.reduce_inequalities(relations, syms[0])
+            return _out(value)
+        solutions = sympy.solve(relations, syms, dict=True)
+        if not solutions:
+            if len(relations) == 1 and len(syms) == 1:
+                value = sympy.solveset(relations[0], syms[0], domain=sympy.S.Complexes)
+                return _out(value, extra={'note': 'solve found no closed form; solveset result shown'})
+            return {'text': 'No solution found.', 'latex': '\\emptyset'}
+        lines, latex, numeric = [], [], []
+        for sol in solutions:
+            lines.append(', '.join('%s = %s' % (k, sympy.sstr(v)) for k, v in sol.items()))
+            latex.append(', '.join('%s = %s' % (sympy.latex(k), sympy.latex(v)) for k, v in sol.items()))
+            approx = []
+            for k, v in sol.items():
+                n = _numeric(v, digits)
+                if n is not None:
+                    approx.append('%s ≈ %s' % (k, n))
+            if approx:
+                numeric.append(', '.join(approx))
+        reply = {'text': '\n'.join(lines), 'latex': ' \\quad '.join(latex)}
+        if numeric:
+            reply['numeric'] = '\n'.join(numeric)
+        return reply
+    if action == 'diff':
+        expr = _parse(expr_text, names)
+        var = _pick_var(expr, req)
+        value = sympy.diff(expr, var, int(req.get('order') or 1))
+        return _out(sympy.simplify(value))
+    if action == 'integrate':
+        expr = _parse(expr_text, names)
+        var = _pick_var(expr, req)
+        lower, upper = req.get('lower'), req.get('upper')
+        if (lower is None) != (upper is None):
+            raise UserError('a definite integral needs both lower and upper')
+        if lower is not None:
+            value = sympy.integrate(expr, (var, _parse(str(lower)), _parse(str(upper))))
+            approx = _numeric(value, digits)
+            if value.has(sympy.Integral):
+                approx = sympy.sstr(sympy.N(sympy.Integral(expr, (var, _parse(str(lower)), _parse(str(upper)))), digits))
+            return _out(value, approx)
+        value = sympy.integrate(expr, var)
+        note = None if not value.has(sympy.Integral) else 'no closed form found'
+        return _out(value, extra={'note': note} if note else {'note': 'plus an arbitrary constant C'})
+    if action == 'limit':
+        expr = _parse(expr_text, names)
+        var = _pick_var(expr, req)
+        to = _parse(str(req.get('to', '0')))
+        value = sympy.limit(expr, var, to, req.get('direction') or '+-')
+        return _out(value, _numeric(value, digits))
+    if action == 'series':
+        expr = _parse(expr_text, names)
+        var = _pick_var(expr, req)
+        at = _parse(str(req.get('at', '0')))
+        value = sympy.series(expr, var, at, int(req.get('order') or 6))
+        return _out(value)
+    if action == 'matrix':
+        value = _parse(expr_text, names)
+        if isinstance(value, (list, tuple)):
+            value = sympy.Matrix(value)
+        if not isinstance(value, sympy.MatrixBase):
+            raise UserError('matrix needs a matrix such as [[1, 2], [3, 4]] or an expression of Matrix(...)')
+        op = req.get('matrixOp') or 'summary'
+        if op == 'det':
+            return _out(sympy.simplify(value.det()))
+        if op == 'inverse':
+            if value.rows != value.cols or value.det() == 0:
+                raise UserError('the matrix is not invertible')
+            return _out(sympy.simplify(value.inv()))
+        if op == 'rref':
+            reduced, pivots = value.rref()
+            return _out(reduced, extra={'pivots': list(pivots)})
+        if op == 'rank':
+            return _out(value.rank())
+        if op == 'transpose':
+            return _out(value.T)
+        if op == 'nullspace':
+            return _out(value.nullspace())
+        if op == 'eigen':
+            vals = value.eigenvals()
+            vects = value.eigenvects()
+            lines = ['eigenvalue %s (multiplicity %d): %s' % (sympy.sstr(v), m, sympy.sstr([list(vec) for vec in vs])) for v, m, vs in vects]
+            latex = ',\\ '.join('\\lambda = %s' % sympy.latex(v) for v in vals)
+            return {'text': '\n'.join(lines), 'latex': latex}
+        if op == 'charpoly':
+            lam = sympy.Symbol('lambda')
+            return _out(value.charpoly(lam).as_expr())
+        lines = ['%d x %d matrix' % (value.rows, value.cols), 'rank: %d' % value.rank()]
+        latex = [sympy.latex(value)]
+        if value.rows == value.cols:
+            det = sympy.simplify(value.det())
+            lines.append('determinant: %s' % sympy.sstr(det))
+            latex.append('\\det = %s' % sympy.latex(det))
+            if det != 0:
+                inv = sympy.simplify(value.inv())
+                lines.append('inverse: %s' % sympy.sstr(inv))
+                latex.append('A^{-1} = %s' % sympy.latex(inv))
+        return {'text': '\n'.join(lines), 'latex': ' \\quad '.join(latex)}
+    raise UserError('unknown action %s' % action)
+
+
+# ---------------------------------------------------------------- units ----
+
+_ureg = None
+
+
+def _registry():
+    global _ureg
+    if _ureg is None:
+        import pint
+        _ureg = pint.UnitRegistry(autoconvert_offset_to_baseunit=True)
+    return _ureg
+
+
+def _quantity(text):
+    ureg = _registry()
+    text = text.strip().replace('^', '**')
+    try:
+        return ureg.Quantity(text)
+    except Exception:
+        try:
+            return ureg.parse_expression(text)
+        except Exception as error:
+            raise UserError('could not read %r as a quantity: %s' % (text, error))
+
+
+def _fmt_q(q, spec):
+    # 12 significant digits hides float noise (211.99999999999991 -> 212).
+    try:
+        return format(q, '.12g' + spec)
+    except Exception:
+        try:
+            return format(q, spec)
+        except Exception:
+            return str(q)
+
+
+def op_units(req):
+    import pint
+    q = _quantity(req['expr'])
+    if not isinstance(q, pint.Quantity):
+        q = _registry().Quantity(q)
+    target = (req.get('to') or '').strip()
+    dims = str(q.dimensionality) or 'dimensionless'
+    if target:
+        try:
+            unit = _registry().parse_units(target.replace('^', '**'))
+        except Exception as error:
+            raise UserError('unknown unit %r: %s' % (target, error))
+        try:
+            converted = q.to(unit)
+        except pint.DimensionalityError:
+            target_dims = str(_registry().Quantity(1, unit).dimensionality) or 'dimensionless'
+            raise UserError('cannot convert %s (dimension %s) to %s (dimension %s): the dimensions differ' % (
+                _fmt_q(q, '~P'), dims, target, target_dims))
+        return {'text': '%s = %s' % (_fmt_q(q, '~P'), _fmt_q(converted, '~P')),
+                'latex': '%s = %s' % (_fmt_q(q, '~L'), _fmt_q(converted, '~L')),
+                'value': float(converted.magnitude) if hasattr(converted.magnitude, '__float__') else None,
+                'unit': str(converted.units), 'dimension': dims}
+    base = q.to_base_units()
+    return {'text': '%s = %s (SI base units)\ndimension: %s' % (_fmt_q(q, '~P'), _fmt_q(base, '~P'), dims),
+            'latex': '%s = %s' % (_fmt_q(q, '~L'), _fmt_q(base, '~L')),
+            'dimension': dims}
+
+
+# ------------------------------------------------------------ constants ----
+
+_ALIASES = {
+    'c': 'speed of light in vacuum', 'speed of light': 'speed of light in vacuum',
+    'h': 'Planck constant', 'planck': 'Planck constant',
+    'hbar': 'reduced Planck constant', 'k': 'Boltzmann constant', 'k_b': 'Boltzmann constant',
+    'kb': 'Boltzmann constant', 'boltzmann': 'Boltzmann constant',
+    'n_a': 'Avogadro constant', 'na': 'Avogadro constant', 'avogadro': 'Avogadro constant',
+    'r': 'molar gas constant', 'gas constant': 'molar gas constant',
+    'e': 'elementary charge', 'elementary charge': 'elementary charge',
+    'g': 'standard acceleration of gravity', 'g_n': 'standard acceleration of gravity',
+    'big_g': 'Newtonian constant of gravitation', 'gravitational constant': 'Newtonian constant of gravitation',
+    'm_e': 'electron mass', 'm_p': 'proton mass', 'm_n': 'neutron mass',
+    'epsilon_0': 'vacuum electric permittivity', 'eps0': 'vacuum electric permittivity',
+    'mu_0': 'vacuum mag. permeability', 'mu0': 'vacuum mag. permeability',
+    'f': 'Faraday constant', 'faraday': 'Faraday constant',
+    'sigma': 'Stefan-Boltzmann constant', 'stefan-boltzmann': 'Stefan-Boltzmann constant',
+    'a_0': 'Bohr radius', 'a0': 'Bohr radius', 'r_inf': 'Rydberg constant',
+    'rydberg': 'Rydberg constant', 'u': 'atomic mass constant', 'amu': 'atomic mass constant',
+    'atm': 'standard atmosphere', 'alpha': 'fine-structure constant',
+    'wien': 'Wien wavelength displacement law constant', 'b': 'Wien wavelength displacement law constant',
+    'mu_b': 'Bohr magneton',
+}
+
+
+def op_constant(req):
+    from scipy import constants
+    table = constants.physical_constants
+    query = (req.get('name') or '').strip()
+    if not query:
+        raise UserError('constant needs a name, such as "Avogadro", "h" or "electron mass"')
+    key = query.lower()
+    names = []
+    if key in _ALIASES:
+        names = [_ALIASES[key]]
+    elif query in table:
+        names = [query]
+    else:
+        names = constants.find(query)[:8]
+        if not names:
+            words = [w for w in key.replace('-', ' ').split() if w]
+            names = [n for n in table if all(w in n.lower() for w in words)][:8]
+    if not names:
+        raise UserError('no CODATA constant matches %r' % query)
+    lines, latex = [], []
+    for name in names:
+        value, unit, uncertainty = table[name]
+        exact = uncertainty == 0
+        lines.append('%s = %r %s%s' % (name, value, unit, ' (exact)' if exact else ' (standard uncertainty %r)' % uncertainty))
+        mantissa, exponent = ('%.12e' % value).split('e')
+        mantissa = mantissa.rstrip('0').rstrip('.')
+        exponent = int(exponent)
+        number = mantissa if exponent == 0 else '%s \\times 10^{%d}' % (mantissa, exponent)
+        unit_tex = re.sub(r'\^(-?\d+)', r'^{\1}', unit).replace(' ', '\\,')
+        latex.append('%s\\ \\mathrm{%s}' % (number, unit_tex) if unit else number)
+    return {'text': '\n'.join(lines) + '\nSource: CODATA via scipy.constants.', 'latex': ' \\\\ '.join(latex)}
+
+
+# ---------------------------------------------------------------- plots ----
+
+PALETTE = ['#257de0', '#f47230', '#00b894', '#f2a600', '#ee7fac', '#008a17', '#6a4ce2', '#ec4647']
+
+
+def _pyplot():
+    import matplotlib
+    matplotlib.use('Agg')
+    import matplotlib.pyplot as plt
+    from cycler import cycler
+    plt.rcParams.update({
+        'figure.figsize': (7, 4.5), 'figure.dpi': 100, 'savefig.dpi': 150,
+        'axes.prop_cycle': cycler(color=PALETTE), 'axes.edgecolor': '#999999',
+        'axes.labelcolor': '#191919', 'axes.titlesize': 13, 'axes.labelsize': 11,
+        'axes.spines.top': False, 'axes.spines.right': False,
+        'axes.grid': True, 'grid.color': '#dddddd', 'grid.linewidth': 0.6,
+        'xtick.color': '#666666', 'ytick.color': '#666666',
+        'lines.linewidth': 1.6, 'lines.markersize': 6, 'legend.frameon': False,
+        'font.size': 10, 'text.color': '#191919',
+    })
+    return plt
+
+
+def _save(plt, fig, req, stem):
+    outdir = req['outdir']
+    os.makedirs(outdir, exist_ok=True)
+    base = os.path.join(outdir, stem)
+    n = 1
+    while os.path.exists('%s-%d.png' % (base, n)) or os.path.exists('%s-%d.svg' % (base, n)):
+        n += 1
+    base = '%s-%d' % (base, n)
+    files = []
+    png = base + '.png'
+    fig.savefig(png, bbox_inches='tight')
+    files.append(png)
+    if req.get('format') == 'svg':
+        fig.savefig(base + '.svg', bbox_inches='tight')
+        files.append(base + '.svg')
+    plt.close(fig)
+    return files
+
+
+def _decorate(ax, req, legend):
+    if req.get('title'):
+        ax.set_title(req['title'])
+    if req.get('xlabel'):
+        ax.set_xlabel(req['xlabel'])
+    if req.get('ylabel'):
+        ax.set_ylabel(req['ylabel'])
+    if req.get('logx'):
+        ax.set_xscale('log')
+    if req.get('logy'):
+        ax.set_yscale('log')
+    if legend:
+        ax.legend()
+
+
+def _floats(values, name):
+    try:
+        return [float(v) for v in values]
+    except Exception:
+        raise UserError('%s must be a list of numbers' % name)
+
+
+def op_plot_function(req):
+    import numpy as np
+    sympy = _sympy()[0]
+    plt = _pyplot()
+    exprs = req.get('functions') or []
+    if not exprs:
+        raise UserError('function plots need functions, such as ["sin(x)", "x^2/4"]')
+    var_name = req.get('var') or 'x'
+    var = sympy.Symbol(var_name)
+    lo, hi = req.get('range') or [-10, 10]
+    lo, hi = float(_parse(str(lo))), float(_parse(str(hi)))
+    if not lo < hi:
+        raise UserError('range must be [low, high] with low < high')
+    xs = np.linspace(lo, hi, int(req.get('samples') or 800))
+    fig, ax = plt.subplots()
+    labels = req.get('labels') or []
+    for index, text in enumerate(exprs):
+        expr = _parse(text, [var_name])
+        extra = expr.free_symbols - {var}
+        if extra:
+            raise UserError('%s has other free symbols (%s); substitute numbers first' % (text, ', '.join(s.name for s in extra)))
+        f = sympy.lambdify(var, expr, modules=['numpy'])
+        with np.errstate(all='ignore'):
+            ys = np.asarray(f(xs), dtype=complex) * np.ones_like(xs)
+        ys = np.where(np.abs(ys.imag) < 1e-12, ys.real, np.nan)
+        # Break the line at poles instead of drawing a vertical spike.
+        jumps = np.abs(np.diff(ys))
+        finite = jumps[np.isfinite(jumps)]
+        if finite.size:
+            cutoff = np.nanmedian(finite) * 1000 + 1e-12
+            ys[1:][jumps > cutoff] = np.nan
+        label = labels[index] if index < len(labels) else '$%s$' % sympy.latex(expr)
+        ax.plot(xs, ys, label=label)
+    if req.get('ylim'):
+        ax.set_ylim(*[float(v) for v in req['ylim']])
+    else:
+        finite_vals = [line.get_ydata() for line in ax.get_lines()]
+        allv = np.concatenate([np.asarray(v, dtype=float) for v in finite_vals])
+        allv = allv[np.isfinite(allv)]
+        if allv.size:
+            # Near a pole the extremes dwarf everything else; then show the
+            # central part of the values instead of the full range.
+            lo_y, hi_y = np.percentile(allv, [5, 95])
+            full_lo, full_hi = float(allv.min()), float(allv.max())
+            if hi_y > lo_y and full_hi - full_lo > 4 * (hi_y - lo_y):
+                span = hi_y - lo_y
+                ax.set_ylim(max(full_lo, lo_y - span / 2), min(full_hi, hi_y + span / 2))
+    ax.axhline(0, color='#999999', linewidth=0.8)
+    if lo < 0 < hi:
+        ax.axvline(0, color='#999999', linewidth=0.8)
+    req.setdefault('xlabel', var_name)
+    _decorate(ax, req, legend=len(exprs) > 1 or bool(labels))
+    files = _save(plt, fig, req, req.get('name') or 'function')
+    return {'text': 'Plotted %s for %s in [%g, %g].' % (', '.join(exprs), var_name, lo, hi), 'files': files}
+
+
+def op_plot_data(req):
+    plt = _pyplot()
+    kind = req.get('kind') or 'line'
+    series = req.get('series') or []
+    if not series and req.get('y') is not None:
+        series = [{'x': req.get('x'), 'y': req['y'], 'label': req.get('label')}]
+    if not series:
+        raise UserError('data plots need y (and usually x) or series')
+    if len(series) > 8:
+        raise UserError('at most 8 series per chart; split the rest into another chart')
+    fig, ax = plt.subplots()
+    labelled = False
+    if kind == 'bar':
+        import numpy as np
+        cats = series[0].get('x') or list(range(1, len(series[0]['y']) + 1))
+        n = len(series)
+        width = 0.8 / n
+        positions = np.arange(len(cats))
+        for i, s in enumerate(series):
+            ys = _floats(s['y'], 'y')
+            if len(ys) != len(cats):
+                raise UserError('every bar series needs one value per category')
+            ax.bar(positions + (i - (n - 1) / 2) * width, ys, width * 0.92, label=s.get('label'))
+            labelled = labelled or bool(s.get('label'))
+        ax.set_xticks(positions)
+        ax.set_xticklabels([str(c) for c in cats])
+        ax.grid(axis='x', visible=False)
+    elif kind == 'histogram':
+        for s in series:
+            ax.hist(_floats(s['y'], 'y'), bins=req.get('bins') or 'auto', alpha=0.75 if len(series) > 1 else 1,
+                    label=s.get('label'), edgecolor='white', linewidth=0.8)
+            labelled = labelled or bool(s.get('label'))
+        req.setdefault('ylabel', 'count')
+    else:
+        for s in series:
+            ys = _floats(s['y'], 'y')
+            xs = _floats(s['x'], 'x') if s.get('x') is not None else list(range(len(ys)))
+            if len(xs) != len(ys):
+                raise UserError('x and y must have the same length')
+            if kind == 'scatter':
+                ax.scatter(xs, ys, s=36, label=s.get('label'), edgecolors='white', linewidths=0.8, zorder=3)
+            else:
+                ax.plot(xs, ys, marker='o' if len(xs) <= 30 else None, label=s.get('label'))
+            labelled = labelled or bool(s.get('label'))
+    _decorate(ax, req, legend=labelled and len(series) > 1)
+    files = _save(plt, fig, req, req.get('name') or kind)
+    return {'text': 'Plotted a %s chart with %d series.' % (kind, len(series)), 'files': files}
+
+
+def _fit_model(model, degree):
+    import numpy as np
+    if model == 'linear':
+        return (lambda x, a, b: a * x + b), ['slope', 'intercept'], 'y = slope*x + intercept'
+    if model == 'proportional':
+        return (lambda x, a: a * x), ['slope'], 'y = slope*x'
+    if model == 'polynomial':
+        names = ['a%d' % k for k in range(degree, -1, -1)]
+        def f(x, *coeffs):
+            return np.polyval(coeffs, x)
+        terms = ' + '.join('a%d*x^%d' % (k, k) if k > 1 else ('a1*x' if k == 1 else 'a0') for k in range(degree, -1, -1))
+        return f, names, 'y = ' + terms
+    if model == 'exponential':
+        return (lambda x, a, b: a * np.exp(b * x)), ['a', 'b'], 'y = a*exp(b*x)'
+    if model == 'power':
+        return (lambda x, a, b: a * np.power(x, b)), ['a', 'b'], 'y = a*x^b'
+    if model == 'logarithmic':
+        return (lambda x, a, b: a + b * np.log(x)), ['a', 'b'], 'y = a + b*ln(x)'
+    raise UserError('unknown model %s' % model)
+
+
+def _initial_guess(model, x, y, degree):
+    import numpy as np
+    if model in ('linear', 'polynomial', 'proportional'):
+        deg = 1 if model != 'polynomial' else degree
+        coeffs = np.polyfit(x, y, deg)
+        return list(coeffs) if model != 'proportional' else [coeffs[0]]
+    if model == 'exponential':
+        if np.all(y > 0):
+            b, ln_a = np.polyfit(x, np.log(y), 1)
+            return [math.exp(ln_a), b]
+        return [y[0] or 1.0, 0.0]
+    if model == 'power':
+        if np.all(x > 0) and np.all(y > 0):
+            b, ln_a = np.polyfit(np.log(x), np.log(y), 1)
+            return [math.exp(ln_a), b]
+        return [1.0, 1.0]
+    if model == 'logarithmic':
+        if np.all(x > 0):
+            b, a = np.polyfit(np.log(x), y, 1)
+            return [a, b]
+    return [1.0, 1.0]
+
+
+def _sig(value, digits=6):
+    return float('%.*g' % (digits, value))
+
+
+def _plain_equation(model, params, degree):
+    def signed(value, text):
+        return ('- ' if value < 0 else '+ ') + '%.6g%s' % (abs(value), text)
+    if model == 'linear':
+        return 'y = %.6g*x %s' % (params[0], signed(params[1], ''))
+    if model == 'proportional':
+        return 'y = %.6g*x' % params[0]
+    if model == 'exponential':
+        return 'y = %.6g*exp(%.6g*x)' % (params[0], params[1])
+    if model == 'power':
+        return 'y = %.6g*x^%.6g' % (params[0], params[1])
+    if model == 'logarithmic':
+        return 'y = %.6g %s' % (params[0], signed(params[1], '*ln(x)'))
+    terms = []
+    for k, value in zip(range(degree, -1, -1), params):
+        power = '*x^%d' % k if k > 1 else ('*x' if k == 1 else '')
+        terms.append(signed(value, power) if terms else '%.6g%s' % (value, power))
+    return 'y = ' + ' '.join(terms)
+
+
+def op_fit(req):
+    import numpy as np
+    from scipy import optimize, stats
+    x = np.asarray(_floats(req.get('x') or [], 'x'))
+    y = np.asarray(_floats(req.get('y') or [], 'y'))
+    if len(x) != len(y) or len(x) < 2:
+        raise UserError('fit needs x and y lists of the same length (at least 2 points)')
+    model = req.get('model') or 'linear'
+    degree = int(req.get('degree') or 2)
+    if model == 'linear' and req.get('throughOrigin'):
+        model = 'proportional'
+    if model in ('power', 'logarithmic') and np.any(x <= 0):
+        raise UserError('%s fits need every x > 0' % model)
+    f, names, form = _fit_model(model, degree)
+    if len(x) <= len(names):
+        raise UserError('a %s fit has %d parameters and needs more than %d points' % (model, len(names), len(names)))
+    sigma = None
+    if req.get('yErr') is not None:
+        sigma = np.asarray(_floats(req['yErr'], 'yErr'))
+        if len(sigma) != len(y) or np.any(sigma <= 0):
+            raise UserError('yErr needs one positive uncertainty per point')
+    p0 = _initial_guess(model, x, y, degree)
+    try:
+        params, cov = optimize.curve_fit(f, x, y, p0=p0, sigma=sigma, absolute_sigma=sigma is not None, maxfev=20000)
+    except Exception as error:
+        raise UserError('the %s fit did not converge: %s' % (model, error))
+    errors = np.sqrt(np.clip(np.diag(cov), 0, None)) if np.all(np.isfinite(cov)) else [float('nan')] * len(params)
+    fitted = f(x, *params)
+    residuals = y - fitted
+    ss_res = float(np.sum(residuals ** 2))
+    ss_tot = float(np.sum((y - np.mean(y)) ** 2))
+    r2 = 1 - ss_res / ss_tot if ss_tot > 0 else float('nan')
+    dof = len(x) - len(params)
+    rmse = math.sqrt(ss_res / dof) if dof > 0 else float('nan')
+    t = stats.t.ppf(0.975, dof) if dof > 0 else float('nan')
+    lines = ['Model: %s (%d points, %d degrees of freedom)' % (form, len(x), dof)]
+    param_out = []
+    for name, value, err in zip(names, params, errors):
+        lines.append('%s = %.6g ± %.2g (standard error; 95%% CI ± %.2g)' % (name, value, err, err * t))
+        param_out.append({'name': name, 'value': float(value), 'stderr': float(err)})
+    lines.append('R² = %.6f%s' % (r2, ' (relative to the mean; the fit is forced through the origin)' if model == 'proportional' else ''))
+    lines.append('Residual standard error = %.4g' % rmse)
+    reply = {'params': param_out, 'r2': r2}
+    if model == 'linear':
+        r = stats.pearsonr(x, y)
+        lines.append('Pearson r = %.6f' % r.statistic)
+    eq_terms = {
+        'linear': 'y = %.6g x %s %.6g' % (params[0], '-' if params[1] < 0 else '+', abs(params[1])),
+        'proportional': 'y = %.6g x' % params[0],
+        'exponential': 'y = %.6g e^{%.6g x}' % (params[0], params[1]),
+        'power': 'y = %.6g x^{%.6g}' % (params[0], params[1]),
+        'logarithmic': 'y = %.6g %s %.6g \\ln x' % (params[0], '-' if params[1] < 0 else '+', abs(params[1])),
+    }
+    if model == 'polynomial':
+        terms = []
+        for k, value in zip(range(degree, -1, -1), params):
+            power = 'x^{%d}' % k if k > 1 else ('x' if k == 1 else '')
+            terms.append('%.6g %s' % (value, power))
+        latex = 'y = ' + ' + '.join(terms).replace('+ -', '- ')
+    else:
+        latex = eq_terms[model]
+    latex = latex.strip() + ',\\quad R^2 = %.6f' % r2
+    lines.append('Equation: ' + _plain_equation(model, params, degree))
+    predictions = []
+    for value in req.get('predict') or []:
+        predictions.append('x = %g → y = %.6g' % (value, float(f(np.asarray([float(value)]), *params)[0])))
+    for value in req.get('inverse') or []:
+        target = float(value)
+        if model == 'linear' and params[0] != 0:
+            xv = (target - params[1]) / params[0]
+            # Uncertainty of x from a single y reading (standard calibration formula).
+            sxx = float(np.sum((x - np.mean(x)) ** 2))
+            sx = rmse / abs(params[0]) * math.sqrt(1 + 1 / len(x) + (target - np.mean(y)) ** 2 / (params[0] ** 2 * sxx))
+            predictions.append('y = %g → x = %.6g ± %.2g (standard uncertainty of a single reading)' % (target, xv, sx))
+        elif model == 'proportional' and params[0] != 0:
+            predictions.append('y = %g → x = %.6g' % (target, target / params[0]))
+        else:
+            lo, hi = float(np.min(x)), float(np.max(x))
+            grid = np.linspace(lo, hi, 2001)
+            vals = f(grid, *params) - target
+            roots = [optimize.brentq(lambda q: f(np.asarray([q]), *params)[0] - target, grid[i], grid[i + 1])
+                     for i in range(len(grid) - 1) if np.sign(vals[i]) != np.sign(vals[i + 1])]
+            predictions.append('y = %g → x = %s' % (target, ', '.join('%.6g' % r for r in roots) if roots else 'none in the data range'))
+    if predictions:
+        lines.append('Predictions:\n' + '\n'.join(predictions))
+    files = []
+    if req.get('plot', True):
+        plt = _pyplot()
+        fig, ax = plt.subplots()
+        if sigma is not None:
+            ax.errorbar(x, y, yerr=sigma, fmt='o', color=PALETTE[0], ecolor='#999999', elinewidth=1, capsize=3, label='data', zorder=3)
+        else:
+            ax.scatter(x, y, s=36, color=PALETTE[0], edgecolors='white', linewidths=0.8, label='data', zorder=3)
+        lo, hi = float(np.min(x)), float(np.max(x))
+        if model == 'proportional':
+            lo = min(lo, 0.0)
+        xs = np.linspace(lo, hi, 400)
+        ax.plot(xs, f(xs, *params), color=PALETTE[1], label='$%s$' % latex.replace('\\quad', '\\ '))
+        _decorate(ax, req, legend=True)
+        files = _save(plt, fig, req, req.get('name') or 'fit')
+    reply.update({'text': '\n'.join(lines), 'latex': latex, 'files': files})
+    return reply
+
+
+def op_equation(req):
+    plt = _pyplot()
+    text = (req.get('latex') or '').strip()
+    if not text:
+        raise UserError('equation needs latex, such as "E = mc^2"')
+    if not text.startswith('$'):
+        text = '$%s$' % text
+    from matplotlib import mathtext
+    fig = plt.figure(figsize=(0.01, 0.01))
+    fig.text(0, 0, text, fontsize=req.get('fontsize') or 22, color='#191919')
+    try:
+        files = _save(plt, fig, dict(req, format=req.get('format')), req.get('name') or 'equation')
+    except Exception as error:
+        plt.close(fig)
+        raise UserError('matplotlib mathtext could not render this (it supports a subset of LaTeX: no \\begin{...} environments or \\text with packages): %s' % error)
+    return {'text': 'Rendered %s' % text, 'files': files}
+
+
+OPS = {'sympy': op_sympy, 'units': op_units, 'constant': op_constant,
+       'plot_function': op_plot_function, 'plot_data': op_plot_data,
+       'fit': op_fit, 'equation': op_equation}
+
+
+def main():
+    request = json.loads(sys.stdin.read() or '{}')
+    real_stdout = sys.stdout
+    with contextlib.redirect_stdout(sys.stderr):
+        try:
+            reply = OPS[request['op']](request)
+        except UserError as error:
+            reply = {'error': str(error)}
+        except KeyError as error:
+            reply = {'error': 'unknown operation or missing field %s' % error}
+        except Exception as error:
+            reply = {'error': '%s: %s' % (type(error).__name__, error)}
+    real_stdout.write('\n' + MARKER + json.dumps(reply, default=str) + '\n')
+    real_stdout.flush()
+
+
+main()
+`
