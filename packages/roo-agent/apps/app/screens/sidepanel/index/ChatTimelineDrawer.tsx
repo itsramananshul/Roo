@@ -10,6 +10,7 @@ import {
   RotateCcw,
 } from 'lucide-react'
 import { type FC, useEffect, useRef, useState } from 'react'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
   Sheet,
@@ -25,7 +26,9 @@ import { fetchStoredMessages } from '@/modules/chat/conversation-branch'
 import { readConversationExecutionSteps } from '@/modules/chat/execution-history-tracker.hooks'
 import {
   buildRunTimeline,
+  type CacheStepStatus,
   formatDuration,
+  type TimelineCacheStep,
   type TimelineEntry,
   type TimelineStatus,
   type TimelineTurn,
@@ -214,6 +217,47 @@ const StatusIcon: FC<{ status: TimelineStatus }> = ({ status }) => {
   }
 }
 
+const CACHE_STATUS_LABEL: Record<CacheStepStatus, string> = {
+  hit: 'Cache hit',
+  healed: 'Healed',
+  model: 'Model',
+}
+
+const CACHE_STATUS_CLASS: Record<CacheStepStatus, string> = {
+  hit: 'border-green-600/40 text-green-700 dark:text-green-400',
+  healed: 'border-[var(--accent-orange)]/50 text-[var(--accent-orange)]',
+  model: 'border-border text-muted-foreground',
+}
+
+/** Per-step action-cache outcome: replayed from cache, healed, or done by the model. */
+const CacheSteps: FC<{ steps: TimelineCacheStep[] }> = ({ steps }) => (
+  <ul className="flex flex-col gap-0.5">
+    {steps.map((step, index) => (
+      <li
+        // biome-ignore lint/suspicious/noArrayIndexKey: steps are positional within a call
+        key={index}
+        className="flex items-center gap-1.5 text-[11px]"
+      >
+        <Badge
+          variant="outline"
+          className={cn(
+            'shrink-0 px-1 py-0 font-normal text-[10px]',
+            CACHE_STATUS_CLASS[step.status],
+          )}
+        >
+          {CACHE_STATUS_LABEL[step.status]}
+        </Badge>
+        <span
+          className="min-w-0 truncate text-muted-foreground"
+          title={step.label}
+        >
+          {step.label}
+        </span>
+      </li>
+    ))}
+  </ul>
+)
+
 const TimelineRow: FC<{ entry: TimelineEntry }> = ({ entry }) => (
   <li className="flex flex-col gap-1 rounded-md bg-muted/30 px-2 py-1.5">
     <div className="flex items-center gap-1.5 text-xs">
@@ -246,6 +290,7 @@ const TimelineRow: FC<{ entry: TimelineEntry }> = ({ entry }) => (
         {entry.argsSummary}
       </p>
     )}
+    {entry.cacheSteps.length > 0 && <CacheSteps steps={entry.cacheSteps} />}
     {entry.errorText && (
       <p className={cn('line-clamp-3 text-[11px] text-red-600')}>
         {entry.errorText}

@@ -27,6 +27,14 @@ export interface TimelineImage {
   mediaType: string
 }
 
+/** How a step of a cached playbook or scheduled run was resolved. */
+export type CacheStepStatus = 'hit' | 'healed' | 'model'
+
+export interface TimelineCacheStep {
+  status: CacheStepStatus
+  label: string
+}
+
 export interface TimelineEntry {
   toolCallId: string
   toolName: string
@@ -37,6 +45,11 @@ export interface TimelineEntry {
   startedAt?: string
   durationMs?: number
   images: TimelineImage[]
+  /**
+   * Action-cache steps the call reported: each replayed step of
+   * playbook_replay, or the step an action was recorded as.
+   */
+  cacheSteps: TimelineCacheStep[]
 }
 
 export interface TimelineTurn {
@@ -182,6 +195,59 @@ export function extractToolImages(output: unknown): TimelineImage[] {
   return images
 }
 
+const CACHE_LINE = /^\[cache (hit|healed|model)\]\s*(.*)$/
+const MAX_CACHE_STEPS = 200
+
+function asObject(value: unknown): Record<string, unknown> | undefined {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : undefined
+}
+
+function isCacheStatus(value: unknown): value is CacheStepStatus {
+  return value === 'hit' || value === 'healed' || value === 'model'
+}
+
+/**
+ * Cache status lines a tool result carries. The server reports them both in
+ * structured content (`replay.steps`, `actionCache`) and as `[cache hit]`
+ * lines in the text; the text is the fallback because MCP clients may drop
+ * structured content before it reaches the transcript.
+ */
+export function extractCacheSteps(output: unknown): TimelineCacheStep[] {
+  const record = asObject(output)
+  if (!record) return []
+  const structured = asObject(record.structuredContent)
+  const replaySteps = asObject(structured?.replay)?.steps
+  if (Array.isArray(replaySteps)) {
+    return replaySteps
+      .map((step) => asObject(step))
+      .filter((step) => step && isCacheStatus(step.status))
+      .slice(0, MAX_CACHE_STEPS)
+      .map((step) => ({
+        status: step?.status as CacheStepStatus,
+        label: typeof step?.label === 'string' ? step.label : '',
+      }))
+  }
+  const steps: TimelineCacheStep[] = []
+  const blocks = record.content ?? record.value
+  if (!Array.isArray(blocks)) return steps
+  for (const block of blocks) {
+    const text = asObject(block)?.text
+    if (typeof text !== 'string') continue
+    for (const line of text.split('\n')) {
+      const match = CACHE_LINE.exec(line.trim())
+      if (!match) continue
+      steps.push({
+        status: match[1] as CacheStepStatus,
+        label: match[2] ?? '',
+      })
+      if (steps.length >= MAX_CACHE_STEPS) return steps
+    }
+  }
+  return steps
+}
+
 function durationOf(step: ExecutionStepRecord | undefined): number | undefined {
   if (!step?.startedAt || !step.completedAt) return undefined
   const ms = Date.parse(step.completedAt) - Date.parse(step.startedAt)
@@ -247,6 +313,7 @@ export function buildRunTimeline(
           liveImages.length > 0
             ? liveImages
             : (storedImages.get(tool.toolCallId) ?? []),
+        cacheSteps: extractCacheSteps(tool.output),
       })
     }
   }
