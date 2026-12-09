@@ -49,6 +49,8 @@ export type TranscriptTranslator = (input: {
   source: string
   target: string
   engine: string
+  /** The texts were already in the target language. */
+  unchanged?: boolean
 }>
 
 export interface ConvertedAudio {

@@ -13,7 +13,12 @@ import {
 } from './framework'
 import { wrapUntrusted } from './trust-boundary'
 import { pcmTimeline, videoSpeechTranscriber } from './video/audio'
-import { spill, translateLines } from './video/call'
+import {
+  spill,
+  translateLines,
+  translateSchema,
+  translateTarget,
+} from './video/call'
 import { clock, formatTranscript, type TranscriptLine } from './video/captions'
 import { audioConverter } from './video/native'
 import { PCM_SAMPLE_RATE } from './video/page-scripts'
@@ -24,6 +29,13 @@ import {
   recognizeCaptured,
   TRANSCRIPT_LIMITS,
 } from './video/transcript'
+import {
+  listVoiceMemos,
+  pickVoiceMemo,
+  type VoiceMemo,
+  VoiceMemosError,
+  voiceMemoPath,
+} from './voice-memos'
 
 /**
  * `audio`: transcribes sound that is not playing in a page, with the same
@@ -93,8 +105,11 @@ export function parseWav(bytes: Uint8Array): {
 }
 
 interface AudioInput {
+  action: 'transcribe' | 'voice_memos'
   url?: string
   path?: string
+  memo?: 'latest' | number
+  count: number
   from?: number
   to?: number
   language?: string
@@ -295,6 +310,50 @@ async function decodeUrl(
   }
 }
 
+/** Decodes the asked-for range of the url, path or voice memo. */
+async function decodeSource(
+  ctx: ToolContext,
+  args: AudioInput,
+  from: number,
+): Promise<{ label: string; origin: string; decoded: Decoded }> {
+  const fromLibrary =
+    'read from the Voice Memos library and decoded on this Mac'
+  if (args.memo !== undefined) {
+    const memo = await pickVoiceMemo(args.memo)
+    // The title is the user's text: it stays out of the header (it is in
+    // action="voice_memos", fenced).
+    return {
+      label: `the voice memo ${memo.path}${memo.date ? ` (recorded ${memo.date.slice(0, 16).replace('T', ' ')} UTC)` : ''}`,
+      origin: `file://${memo.path}`,
+      decoded: await decodeLocal(ctx, memo.path, from, args.to, fromLibrary),
+    }
+  }
+  if (args.path || args.url?.startsWith('file:')) {
+    const raw = args.path ?? fileURLToPath(args.url as string)
+    // The Voice Memos library is readable here (read-only), beyond
+    // document_read's places.
+    const memoPath = await voiceMemoPath(raw)
+    const path = memoPath ?? (await resolveReadableDocumentPath(raw)).path
+    return {
+      label: path,
+      origin: `file://${path}`,
+      decoded: await decodeLocal(
+        ctx,
+        path,
+        from,
+        args.to,
+        memoPath ? fromLibrary : 'decoded on this Mac',
+      ),
+    }
+  }
+  const url = args.url as string
+  return {
+    label: url,
+    origin: url,
+    decoded: await decodeUrl(ctx, url, from, args.to),
+  }
+}
+
 async function transcribeAudio(
   ctx: ToolContext,
   args: AudioInput,
@@ -306,31 +365,10 @@ async function transcribeAudio(
     )
   }
   const from = Math.max(0, args.from ?? 0)
-  let label: string
-  let decoded: Decoded
-  let origin: string
-  const fileUrl = args.url?.startsWith('file:')
-  if (args.path || fileUrl) {
-    const raw = args.path ?? fileURLToPath(args.url as string)
-    const file = await resolveReadableDocumentPath(raw)
-    label = file.path
-    origin = `file://${file.path}`
-    decoded = await decodeLocal(
-      ctx,
-      file.path,
-      from,
-      args.to,
-      'decoded on this Mac',
-    )
-  } else {
-    const url = args.url as string
-    if (!/^https?:\/\//i.test(url)) {
-      return errorResult('audio: `url` must be an http(s) or file URL.')
-    }
-    label = url
-    origin = url
-    decoded = await decodeUrl(ctx, url, from, args.to)
+  if (args.url && !/^(https?|file):/i.test(args.url)) {
+    return errorResult('audio: `url` must be an http(s) or file URL.')
   }
+  const { label, origin, decoded } = await decodeSource(ctx, args, from)
   const recognized = await recognizeCaptured({
     ctx,
     captured: decoded.captured,
@@ -373,7 +411,7 @@ async function transcribeAudio(
   const continueText =
     next === undefined
       ? ''
-      : `\n\nStopped at ${clock(next)} to stay within this call's limits. Continue with audio ${args.path ? `path=${JSON.stringify(args.path)}` : `url=${JSON.stringify(args.url)}`} from=${Math.floor(next)}.`
+      : `\n\nStopped at ${clock(next)} to stay within this call's limits. Continue with audio ${args.memo !== undefined ? `memo=${JSON.stringify(args.memo)}` : args.path ? `path=${JSON.stringify(args.path)}` : `url=${JSON.stringify(args.url)}`} from=${Math.floor(next)}.`
   if (!text) {
     return {
       content: [
@@ -410,17 +448,67 @@ async function transcribeAudio(
   }
 }
 
+function memoLine(memo: VoiceMemo, index: number): string {
+  const when = memo.date
+    ? memo.date.slice(0, 16).replace('T', ' ')
+    : 'date unknown'
+  const length =
+    memo.duration !== undefined ? clock(memo.duration) : 'length unknown'
+  return `${index + 1}. ${memo.title} — ${when} UTC, ${length}${memo.inICloudOnly ? ' (only in iCloud, not on this Mac yet)' : ''}\n   ${memo.path}`
+}
+
+async function voiceMemosResult(count: number): Promise<ToolResult> {
+  const { memos, total, titles } = await listVoiceMemos(count)
+  const header = [
+    `${total} voice memo${total === 1 ? '' : 's'} in the Voice Memos library${total > memos.length ? `; the ${memos.length} newest` : ''}, newest first. Transcribe one with audio memo=<number> (or memo="latest").`,
+    ...(titles
+      ? []
+      : [
+          "Note: the app's recordings database could not be read, so titles are file names.",
+        ]),
+  ]
+  const body = memos.map(memoLine).join('\n')
+  return {
+    content: [
+      {
+        type: 'text',
+        text: `${header.join('\n')}${body ? `\n\n${wrapUntrusted(body, 'voice-memos')}` : ''}`,
+      },
+    ],
+    structuredContent: { total, memos },
+  }
+}
+
 export const audio = defineTool({
   name: 'audio',
   description:
-    'Transcribe audio that is not playing in a page, on this device: a podcast episode or audio file URL (`url`, fetched with the browser and your session; downloaded and decoded locally if the browser cannot), or a local file (`path`: a download, or a voice memo the user saved to Downloads or the workspace; the same read rules as document_read apply, and the Voice Memos library itself is not readable). Returns timestamped lines; `words`=true adds per-word timings; `translate`="fr" translates on this device when Apple Translation has the languages, otherwise it says to translate yourself. Long files stop at the call limit and continue with `from`. For a player on a web page, use the video tool.',
+    'Transcribe audio that is not playing in a page, on this device: a podcast episode or audio file URL (`url`, fetched with the browser and your session; downloaded and decoded locally if the browser cannot), a local file (`path`: Downloads, the workspace or a file a tool gave you, as for document_read), or a recording from the Voice Memos app (`memo`="latest" or a number from action="voice_memos", which lists recent memos with title, date and length; read only, and macOS may ask the user once to let Roo access data from other apps). Returns timestamped lines; `words`=true adds per-word timings. `translate`=true translates into English (or give a language, e.g. "es") with Apple Translation on this device, only for language pairs already downloaded on this Mac; Roo cannot download a missing pair itself (macOS only offers that through an on-screen prompt), so then the original text comes back and you translate it yourself. Long files stop at the call limit and continue with `from`. For a player on a web page, use the video tool.',
   input: z
     .object({
+      action: z
+        .enum(['transcribe', 'voice_memos'])
+        .default('transcribe')
+        .describe(
+          'transcribe (default) a url, path or memo; voice_memos lists recent Voice Memos recordings.',
+        ),
       url: z
         .string()
         .url()
         .optional()
         .describe('Audio file URL (http, https or file).'),
+      memo: z
+        .union([z.literal('latest'), z.number().int().min(1)])
+        .optional()
+        .describe(
+          'A Voice Memos recording: "latest" or its number in action="voice_memos" (1 = newest).',
+        ),
+      count: z
+        .number()
+        .int()
+        .min(1)
+        .max(200)
+        .default(20)
+        .describe('voice_memos: how many recent memos to list.'),
       path: z
         .string()
         .min(1)
@@ -436,11 +524,9 @@ export const audio = defineTool({
           'BCP 47 language of the speech, e.g. "en" or "es-MX". Default: the system language.',
         ),
       words: z.boolean().default(false).describe('Include per-word timings.'),
-      translate: z
-        .string()
-        .regex(/^[A-Za-z]{2,3}([-_][A-Za-z0-9]{2,8})*$/)
-        .optional()
-        .describe('BCP 47 language to translate into, on this device.'),
+      translate: translateSchema.describe(
+        'Translate on this device: true for English (the default target), or a language such as "es".',
+      ),
       maxChars: z
         .number()
         .int()
@@ -458,17 +544,34 @@ export const audio = defineTool({
     openWorldHint: true,
   },
   handler: async (rawArgs, ctx) => {
-    const args = rawArgs as AudioInput
-    if (Boolean(args.url) === Boolean(args.path)) {
-      return errorResult('audio: give either `url` or `path`.')
+    const args = {
+      ...(rawArgs as AudioInput),
+      translate: translateTarget(
+        (rawArgs as { translate?: unknown }).translate,
+      ),
     }
-    if (
-      args.from !== undefined &&
-      args.to !== undefined &&
-      args.to <= args.from
-    ) {
-      return errorResult('audio: `to` must be after `from`.')
+    try {
+      if (args.action === 'voice_memos')
+        return await voiceMemosResult(args.count)
+      const sources = [args.url, args.path, args.memo].filter(
+        (value) => value !== undefined,
+      )
+      if (sources.length !== 1) {
+        return errorResult('audio: give one of `url`, `path` or `memo`.')
+      }
+      if (
+        args.from !== undefined &&
+        args.to !== undefined &&
+        args.to <= args.from
+      ) {
+        return errorResult('audio: `to` must be after `from`.')
+      }
+      return await transcribeAudio(ctx, args, startCallBudget(ctx))
+    } catch (error) {
+      if (error instanceof VoiceMemosError) {
+        return errorResult(`audio: ${error.message}`)
+      }
+      throw error
     }
-    return transcribeAudio(ctx, args, startCallBudget(ctx))
   },
 })
