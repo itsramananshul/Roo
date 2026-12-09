@@ -10,9 +10,25 @@
  * Every line is a claim about the product; keep it as true as the scene it
  * plays over (see README, "Feature check"). A scene left out by its feature
  * gate takes its line with it.
+ *
+ * NARRATION_VOICE is the one place the voice is chosen. While it is null no
+ * narration audio is generated; the timeline still leaves room for each line
+ * using an estimate of its spoken length.
  */
 
 import type { SceneId } from './timeline'
+
+/**
+ * The voice that speaks the narration; the one place it is set.
+ * 'kokoro:<voice>' uses Kokoro-82M (open source, Apache-2.0) through
+ * mlx-audio, e.g. 'kokoro:af_heart'. Any other value is a macOS `say` voice
+ * name; 'system' uses the Spoken Content voice. null means no narration (the
+ * soundtrack is music only). See scripts/voice-roo-narration.ts.
+ */
+export const NARRATION_VOICE: string | null = 'kokoro:af_heart'
+
+/** Speaking rate for `say` voices, in words per minute (Kokoro ignores it). */
+export const NARRATION_RATE = 178
 
 export interface NarrationLine {
   text: string
@@ -26,9 +42,12 @@ export const VOICE_LEAD = 10
 export const VOICE_TAIL = 14
 
 export const NARRATION: Partial<Record<SceneId, NarrationLine>> = {
-  tabs: { text: 'Work happens in tabs. Dozens of them.', at: 14 },
-  repeat: { text: 'Copy. Paste. Repeat. All day long.', at: 16 },
-  todo: { text: 'And the list only gets longer.', at: 16 },
+  question: { text: 'What does your day actually look like?', at: 14 },
+  apps: { text: 'Email. Chat. Tickets. Calendars.' },
+  dayRuns: { text: 'All of it lives in your browser.' },
+  tabs: { text: 'Tab after tab after tab.' },
+  chaos: { text: 'Copy, paste, repeat.', at: 70 },
+  hours: { text: 'Hours lost, every single week.', at: 24 },
   logo: { text: 'Meet Roo.', at: 40 },
   pillars: { text: 'An open-source browser, with an agent built in.' },
   prompt: { text: 'Just say what you need.' },
@@ -52,8 +71,11 @@ export const NARRATION: Partial<Record<SceneId, NarrationLine>> = {
     text: 'It clears pop-ups and prompts, and hands you the captcha.',
   },
   recall: { text: 'Turn on recall, and find that page from last week.' },
-  private: {
-    text: 'Open source. Local models, or your own keys. Updates verified from GitHub.',
+  onDevice: {
+    text: 'It runs on your computer. Your chats and memory are saved right there. Use local models, or your own keys.',
+  },
+  updates: {
+    text: 'Updates come straight from GitHub, and each one is checked before it installs.',
   },
   agents: { text: 'Your browser, working for you.' },
   outro: { text: 'Roo. Free for Mac and Windows.', at: 20 },

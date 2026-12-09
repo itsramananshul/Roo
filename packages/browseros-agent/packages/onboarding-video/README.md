@@ -32,22 +32,28 @@ Then copy the outputs into `apps/claw-app/public/onboarding/` and swap the `<Pla
 
 ## RooLaunch (Roo's launch video)
 
-`RooLaunch` is Roo's launch video, about 92 s, narrated. It is laid out at
-1920x1080, 30 fps, and rendered at 3840x2160 with `--scale=2`, so every mock
-(DOM, SVG icons, fonts) is drawn natively at 4K rather than upscaled. It
-ships in the extension as `apps/app/public/media/roo-launch.mp4`, with
-`roo-launch-poster.png` and `roo-launch.vtt` (captions), which the
-Settings → Features page ("Why switch to Roo") plays.
+`RooLaunch` is Roo's launch video, about 100 s, with a voiceover. It is laid
+out at 1920x1080, 30 fps. Drafts render at 1080p (`render:roo`) or 720p
+(`render:roo-720p`). `render:roo-4k` renders a native 4K master with
+`--scale=2`, so every mock is drawn at full resolution rather than upscaled;
+use it only for the approved cut. The shipped files are
+`apps/app/public/media/roo-launch.mp4`, `roo-launch-poster.png` and
+`roo-launch.vtt` (captions), which the Settings → Features page ("Why switch
+to Roo") plays.
 
 ```bash
-bun run render:roo          # voice + soundtrack, then out/roo-launch.mp4 (4K)
-bun run render:roo-1440p    # out/roo-launch-1440p.mp4, if 4K is too big to ship
+bun run render:roo          # voice (if chosen) + soundtrack, out/roo-launch.mp4 at 1080p
+bun run render:roo-720p     # out/roo-launch-720p.mp4
+bun run render:roo-4k       # out/roo-launch-4k.mp4, approved cut only
 bun run render:roo-poster   # out/roo-launch-poster.png
-cp out/roo-launch.mp4 out/roo-launch-poster.png ../../apps/app/public/media/
-cp public/roo-launch/captions.vtt ../../apps/app/public/media/roo-launch.vtt
 ```
 
-Render with `--concurrency=1` (the scripts do) on a 16 GB machine.
+Render with `--concurrency=1` (the scripts do) on a 16 GB machine. After
+rendering, the scripts remux the audio 2048 samples (42.7 ms) earlier with
+`-c copy`. Remotion's AAC track keeps its encoder priming without an edit
+list to skip it, so without the remux the narration lands 42.7 ms late. The
+remux writes that edit list, and the voice then lines up with the cuts to
+within a millisecond.
 
 - Source: `src/roo/`. `timeline.ts` holds the scene order and timing in
   soundtrack beats (112.5 bpm, 16 frames a beat), `scenes/` the four acts,
@@ -55,15 +61,21 @@ Render with `--concurrency=1` (the scripts do) on a 16 GB machine.
   in `apps/app` (side panel header/composer/footer, ToolBatch, Files shelf,
   GoalBanner, SteerQueueChips, provider chooser, Playbooks, Scheduled tasks
   and Watches, Memory, voice status pill, Phone control).
-- Narration: `src/roo/narration.ts` has one line per scene.
-  `bun run voice:roo` speaks each line with macOS `say` (local, no paid
-  TTS) into `public/roo-launch/voice/` (gitignored), and writes the clip
-  lengths to `src/roo/narrationTiming.ts`. The timeline then makes each
-  scene long enough for its line. The default voice is `Samantha`, the best
-  one installed when this was rendered. To use a better voice, install a
-  Premium one (System Settings → Accessibility → Spoken Content → System
-  Voice → Manage Voices, e.g. "Ava (Premium)" or "Zoe (Premium)"), then run
-  `ROO_VOICE="Ava (Premium)" bun run render:roo`.
+- Narration: `src/roo/narration.ts` has one line per scene and the voice,
+  `NARRATION_VOICE`, the only place it is set. It is `'kokoro:af_heart'`:
+  Kokoro-82M (open source, Apache-2.0) run locally through mlx-audio. Set
+  `ROO_TTS_PYTHON` to the python of a venv with `mlx-audio` and
+  `misaki[en]` (and, if misaki cannot find espeak-ng, `ROO_TTS_GEN` to a
+  wrapper script that points it at Homebrew's), then run
+  `bun run voice:roo`. It speaks each new or changed line (a clip already
+  spoken by the same voice from the same text is kept, so an approved take
+  survives re-renders; `--fresh` speaks them all again), upsamples Kokoro's 24 kHz to
+  lossless 16-bit 48 kHz WAV in `public/roo-launch/voice/` (gitignored),
+  writes `_preview.wav` (every line with short gaps) there too, and records
+  the clip lengths in `src/roo/narrationTiming.ts`, which the timeline uses
+  to give each scene room for its line. Any other value is a macOS `say`
+  voice (`'system'` for the Spoken Content voice); `null` means music only.
+  The only lossy encode is the final mix, as 160 kbps AAC in the video.
 - Soundtrack: `scripts/synth-roo-soundtrack.ts` generates an original music
   bed and UI effects from the timeline (no samples or third-party music). It
   mixes in the narration with the music ducked to about 18 dB under the
@@ -80,7 +92,8 @@ Render with `--concurrency=1` (the scripts do) on a 16 GB machine.
   Icon geometry is lucide (ISC). Agent/model marks are the ones `apps/app`
   already renders (`src/roo/ui/brandPaths.ts` lists their sources).
 - Fonts (fetched at render time via `@remotion/google-fonts`): EB Garamond
-  for the feature headlines, Geist / Geist Mono for the opening and the UI.
+  for the feature headlines, Geist / Geist Mono for the opening, the close
+  and the UI.
 
 ### Feature check
 
@@ -90,17 +103,23 @@ video was last rendered; a scene or line whose gate is false is left out.
 Flip a gate only after the feature ships, then re-render. At the last render
 the site crawl tool and fill-a-form-from-a-document tool were registered in
 `packages/browser-mcp/src/tools/registry.ts`, so the real-work scene shows
-them; update checks verify GitHub's SHA-256 digests rather than a
-signature, so the video says "verified", not "signed"; the paired phone can
+them; updates are checked for size and GitHub's SHA-256 digest before they
+install (`apps/server/src/lib/updates/asset-download.ts`), so the video says
+"checked", not "signed"; chats, memory and files are stored on the device
+with no cloud sync, so the video says "saved on this device" (a cloud API
+key still sends the chat to that provider); the paired phone can
 watch and chat but not click, so the video says "follow along".
 
 ### Attribution
 
-RooLaunch follows the arc of the BrowserOS launch video
+RooLaunch remakes the BrowserOS launch video
 (`animated-launch-vide.mp4`, by the BrowserOS team, the upstream this
-AGPL-3.0 project is forked from). From the reveal onwards it keeps some of
-that video's visual language, recreated in code: the slate stage with a warm
-glow, serif headlines with orange italic accents, the pillars over a new tab,
-the Teach Mode beat, the orbit and globe, the agent wall and the download
-card. The opening (tabs, copy and paste, the to-do list) and the reveal are
-Roo's own designs. No footage or audio from the original is embedded.
+AGPL-3.0 project is forked from). Its opening and reveal keep that video's
+shots and beats, restyled for Roo with a warm charcoal stage, Geist
+headlines, re-placed layouts and new wording. The middle keeps the
+original's visual language, recreated in code: serif headlines with orange
+italic accents, the pillars over a new tab and the Teach Mode beat, with
+Roo's feature scenes added in between. The close returns to the charcoal
+stage: the original's privacy orbit becomes two concrete scenes (runs on
+your computer; updates checked from GitHub), then the agent wall and the
+download card. No footage or audio from the original is embedded.
