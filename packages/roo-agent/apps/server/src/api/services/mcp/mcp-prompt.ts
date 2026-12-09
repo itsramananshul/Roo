@@ -20,6 +20,7 @@ Observe → Act → Verify:
 - extract pulls tables (mode="tables"), repeated items (mode="records" with itemSelector + fields) or an auto-detected list (mode="auto") into json/csv/xlsx deterministically; scroll=N loads lazy content first.
 - tabs_read reads several open tabs (up to 10) in one call: use it to compare, cross-reference or summarize across tabs.
 - pdf_read reads a PDF from an open tab or a URL with the user's session; long PDFs continue with document_read.
+- video watches a video in a tab: timestamped transcript (captions, else on-device speech recognition) and frames.
 
 Files and documents:
 - document_docx (blocks or Markdown), document_xlsx (sheets, formulas), document_csv, document_pdf (from HTML) and document_pptx save deliverables and return the path.
