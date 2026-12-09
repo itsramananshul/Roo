@@ -1,4 +1,3 @@
-import { resolveProviderHeaders } from './headers'
 /**
  * @license
  * Copyright 2025 BrowserOS
@@ -20,6 +19,7 @@ import type { LanguageModel } from 'ai'
 import { createOpenRouterCompatibleFetch } from '../../openrouter-fetch'
 import { createCodexFetch } from '../oauth/codex-fetch'
 import { createCopilotFetch } from '../oauth/copilot-fetch'
+import { resolveProviderHeaders } from './headers'
 import {
   createMockLanguageModel,
   shouldUseMockLLM,
