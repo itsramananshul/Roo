@@ -1,11 +1,10 @@
 import { env } from '../env'
-import { BrowserOSAdapter } from './adapter'
-
-const SERVER_VERSION_PREF = 'browseros.server.version'
+import { RooAdapter } from './adapter'
+import { BROWSER_PREFS } from './prefs'
 
 type FeatureConfig = {
-  minBrowserOSVersion?: string
-  maxBrowserOSVersion?: string
+  minRooVersion?: string
+  maxRooVersion?: string
   minServerVersion?: string
   maxServerVersion?: string
   requiresAlphaFlag?: boolean
@@ -27,18 +26,18 @@ export enum Feature {
 
 const FEATURE_CONFIG: { [K in Feature]: FeatureConfig } = {
   [Feature.ALPHA_FEATURES_SUPPORT]: { requiresAlphaFlag: true },
-  [Feature.NEWTAB_CHAT_SUPPORT]: { minBrowserOSVersion: '0.40.0.0' },
-  [Feature.VERTICAL_TABS_SUPPORT]: { minBrowserOSVersion: '0.42.0.0' },
+  [Feature.NEWTAB_CHAT_SUPPORT]: { minRooVersion: '0.40.0.0' },
+  [Feature.VERTICAL_TABS_SUPPORT]: { minRooVersion: '0.42.0.0' },
   [Feature.CHATGPT_PRO_SUPPORT]: { minServerVersion: '0.0.77' },
   [Feature.GITHUB_COPILOT_SUPPORT]: { minServerVersion: '0.0.77' },
   [Feature.QWEN_CODE_SUPPORT]: { minServerVersion: '0.0.77' },
-  [Feature.AGENT_HARNESS_SUPPORT]: { minBrowserOSVersion: '0.46.0.0' },
+  [Feature.AGENT_HARNESS_SUPPORT]: { minRooVersion: '0.46.0.0' },
 }
 
 function hasVersionConstraints(config: FeatureConfig): boolean {
   return Boolean(
-    config.minBrowserOSVersion ||
-      config.maxBrowserOSVersion ||
+    config.minRooVersion ||
+      config.maxRooVersion ||
       config.minServerVersion ||
       config.maxServerVersion,
   )
@@ -128,7 +127,7 @@ export function resolveFeatureStaticSupport({
 }
 
 export type CapabilitiesState = {
-  browserOSVersion: number[] | null
+  rooVersion: number[] | null
   serverVersion: number[] | null
 }
 
@@ -143,21 +142,21 @@ function getStaticFeatureSupport(feature: Feature): boolean | null {
 }
 
 async function doInitialize(): Promise<CapabilitiesState> {
-  const adapter = BrowserOSAdapter.getInstance()
+  const adapter = RooAdapter.getInstance()
   const state: CapabilitiesState = {
-    browserOSVersion: null,
+    rooVersion: null,
     serverVersion: null,
   }
 
   try {
-    const versionStr = await adapter.getBrowserosVersion()
+    const versionStr = await adapter.getRooVersion()
     if (versionStr) {
-      state.browserOSVersion = parseVersion(versionStr)
+      state.rooVersion = parseVersion(versionStr)
     }
   } catch {}
 
   try {
-    const pref = await adapter.getPref(SERVER_VERSION_PREF)
+    const pref = await adapter.getPref(BROWSER_PREFS.SERVER_VERSION)
     if (pref?.value) {
       state.serverVersion = parseVersion(pref.value)
     }
@@ -180,14 +179,13 @@ export function checkFeatureSupport(
   const config = FEATURE_CONFIG[feature]
   if (!config) return false
 
-  const hasBrowserOSConstraints =
-    config.minBrowserOSVersion || config.maxBrowserOSVersion
+  const hasRooConstraints = config.minRooVersion || config.maxRooVersion
   if (
-    hasBrowserOSConstraints &&
+    hasRooConstraints &&
     !checkVersionConstraints(
-      state.browserOSVersion,
-      config.minBrowserOSVersion,
-      config.maxBrowserOSVersion,
+      state.rooVersion,
+      config.minRooVersion,
+      config.maxRooVersion,
     )
   ) {
     return false
@@ -221,10 +219,10 @@ export const Capabilities = {
     return checkFeatureSupport(state, feature)
   },
 
-  async getBrowserOSVersion(): Promise<string | null> {
+  async getRooVersion(): Promise<string | null> {
     const state = await ensureInitialized()
-    if (!state.browserOSVersion) return null
-    return state.browserOSVersion.join('.')
+    if (!state.rooVersion) return null
+    return state.rooVersion.join('.')
   },
 
   async getServerVersion(): Promise<string | null> {

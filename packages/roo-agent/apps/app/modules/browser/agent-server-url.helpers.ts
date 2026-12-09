@@ -1,4 +1,4 @@
-import { getAgentServerUrl } from '@/lib/browseros/helpers'
+import { getAgentServerUrl } from '@/lib/browser/helpers'
 
 const MAX_ATTEMPTS = 3
 const RETRY_DELAY_MS = 500

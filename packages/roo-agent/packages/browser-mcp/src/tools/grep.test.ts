@@ -30,37 +30,37 @@ function textOf(result: { content?: unknown } | undefined): string {
     .join('\n')
 }
 
-async function withBrowserosDir<T>(run: () => Promise<T>): Promise<T> {
-  const previous = process.env.BROWSEROS_DIR
-  const browserosDir = mkdtempSync(join(tmpdir(), 'grep-test-'))
-  process.env.BROWSEROS_DIR = browserosDir
+async function withRooDir<T>(run: () => Promise<T>): Promise<T> {
+  const previous = process.env.ROO_DIR
+  const rooDir = mkdtempSync(join(tmpdir(), 'grep-test-'))
+  process.env.ROO_DIR = rooDir
   try {
     return await run()
   } finally {
-    restoreBrowserosDir(previous)
-    rmSync(browserosDir, { recursive: true, force: true })
+    restoreRooDir(previous)
+    rmSync(rooDir, { recursive: true, force: true })
   }
 }
 
 async function withOutputWriteFailure<T>(run: () => Promise<T>): Promise<T> {
-  const previous = process.env.BROWSEROS_DIR
-  const browserosDir = mkdtempSync(join(tmpdir(), 'grep-fail-'))
-  const filePath = join(browserosDir, 'not-a-directory')
+  const previous = process.env.ROO_DIR
+  const rooDir = mkdtempSync(join(tmpdir(), 'grep-fail-'))
+  const filePath = join(rooDir, 'not-a-directory')
   writeFileSync(filePath, 'x')
-  process.env.BROWSEROS_DIR = filePath
+  process.env.ROO_DIR = filePath
   try {
     return await run()
   } finally {
-    restoreBrowserosDir(previous)
-    rmSync(browserosDir, { recursive: true, force: true })
+    restoreRooDir(previous)
+    rmSync(rooDir, { recursive: true, force: true })
   }
 }
 
-function restoreBrowserosDir(previous: string | undefined): void {
+function restoreRooDir(previous: string | undefined): void {
   if (previous === undefined) {
-    delete process.env.BROWSEROS_DIR
+    delete process.env.ROO_DIR
   } else {
-    process.env.BROWSEROS_DIR = previous
+    process.env.ROO_DIR = previous
   }
 }
 
@@ -103,7 +103,7 @@ describe('grep tool', () => {
   })
 
   it('preserves refs while clamping matches and spills the full line', async () => {
-    await withBrowserosDir(async () => {
+    await withRooDir(async () => {
       const ref = '[ref=e123]'
       const line = `needle ${'x'.repeat(100_000)} ${ref}`
       const result = await executeTool(
@@ -149,7 +149,7 @@ describe('grep tool', () => {
   })
 
   it('does not preserve ref-like suffixes that exceed the line budget', async () => {
-    await withBrowserosDir(async () => {
+    await withRooDir(async () => {
       const oversizedSuffix = ` [ref=e${'1'.repeat(1_000)}]`
       const line = `needle ${'x'.repeat(6_000)}${oversizedSuffix}`
       const result = await executeTool(

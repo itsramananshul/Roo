@@ -2,7 +2,7 @@
 
 [test]
 # Increase timeout to 30 seconds to account for:
-# - BrowserOS cold start (10-15 seconds)
+# - Roo cold start (10-15 seconds)
 # - Slow integration tests
 # - Browser automation overhead
 timeout = 30000

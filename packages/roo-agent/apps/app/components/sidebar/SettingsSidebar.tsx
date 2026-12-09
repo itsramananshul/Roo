@@ -16,9 +16,9 @@ import {
 import type { FC } from 'react'
 import { NavLink } from 'react-router'
 import { ThemeToggle } from '@/components/elements/theme-toggle'
-import type { Feature } from '@/lib/browseros/capabilities'
+import type { Feature } from '@/lib/browser/capabilities'
 import { cn } from '@/lib/utils'
-import { useCapabilities } from '@/modules/browseros/capabilities.hooks'
+import { useCapabilities } from '@/modules/browser/capabilities.hooks'
 
 type BaseNavItem = {
   name: string

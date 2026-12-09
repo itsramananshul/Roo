@@ -231,7 +231,7 @@ export function resolveEnv(options: {
     sources[key] = 'override'
   }
 
-  // Env files and shells written before the rename still use BROWSEROS_ names.
+  // Env files and shells written before the rename still use ROO_ names.
   for (const [key, value] of Object.entries(withLegacyEnvAliases(values))) {
     if (key in values) continue
     values[key] = value

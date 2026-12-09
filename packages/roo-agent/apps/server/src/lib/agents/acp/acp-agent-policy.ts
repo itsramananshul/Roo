@@ -15,16 +15,13 @@ import type { AcpAgentDefinition } from '../agent-types'
 import { DANGEROUS_ALLOW_MODE_CANDIDATES } from '../host-acp/config'
 import { resolveAcpSpawnCommand } from '../host-acp/launcher'
 import { deriveAcpSessionKey } from '../storage/acp-agent-store'
-import {
-  acpWorkspaceDir,
-  BROWSEROS_ACP_INSTRUCTIONS,
-} from './browseros-instructions'
 import { buildAcpMcpServers } from './mcp-servers'
 import {
   mcpToolCallBudgetMs,
   mcpToolTimeoutEnv,
   mergeMcpToolTimeoutEnv,
 } from './mcp-tool-timeouts'
+import { acpWorkspaceDir, ROO_ACP_INSTRUCTIONS } from './roo-instructions'
 
 export interface BuildAcpAgentPolicyInput {
   agent: AcpAgentDefinition
@@ -36,7 +33,7 @@ export interface BuildAcpAgentPolicyInput {
   accessMode?: ChatAccessMode
   browserContext?: BrowserContext
   resourcesDir?: string | null
-  browserosDir?: string | null
+  rooDir?: string | null
 }
 
 export interface AcpAgentPolicy {
@@ -61,12 +58,12 @@ export async function buildAcpAgentPolicy(
   const accessMode = input.accessMode ?? 'full'
   const instructions =
     accessMode === 'manual'
-      ? `${BROWSEROS_ACP_INSTRUCTIONS}\n${MANUAL_MODE_INSTRUCTIONS}\n`
-      : BROWSEROS_ACP_INSTRUCTIONS
+      ? `${ROO_ACP_INSTRUCTIONS}\n${MANUAL_MODE_INSTRUCTIONS}\n`
+      : ROO_ACP_INSTRUCTIONS
   // One shared workspace for every conversation; holds the CLAUDE.md / AGENTS.md
   // copy of the instructions and is the default working directory. The runtime
   // materializes it once; here we only need its path.
-  const workspace = acpWorkspaceDir(input.browserosDir?.trim() || getDataDir())
+  const workspace = acpWorkspaceDir(input.rooDir?.trim() || getDataDir())
   // Custom agents get a per-agent registry id so two concurrent custom agents
   // with different commands never collide on a shared 'custom' key.
   const adapter =
@@ -79,7 +76,7 @@ export async function buildAcpAgentPolicy(
       input.agent.type === 'custom'
         ? input.agent.customConfig?.command
         : undefined,
-    browserosDir: input.browserosDir,
+    rooDir: input.rooDir,
     resourcesDir: input.resourcesDir,
     spawnEnv: buildSpawnEnvironment(input.agent, instructions, accessMode),
   })
@@ -122,7 +119,7 @@ function buildSessionOptions(
   }
 
   if (agent.type === 'custom') {
-    // Custom CLIs have no built-in channel for BrowserOS instructions, so the
+    // Custom CLIs have no built-in channel for Roo instructions, so the
     // one rule that must reach them regardless of configuration is appended to
     // whatever the user already supplied.
     const append = [
@@ -163,7 +160,7 @@ function buildSpawnEnvironment(
   return {
     CODEX_CONFIG: JSON.stringify(buildCodexConfig(agent, instructions)),
     // codex-acp 2.x skips an ACP MCP server whose name any Codex config layer
-    // already defines. Roo's MCP integration writes `mcp_servers.browseros`
+    // already defines. Roo's MCP integration writes `mcp_servers.roo`
     // into ~/.codex/config.toml, so without this the session would run Roo's
     // tools without the turn's lease, read-only flag and call budget.
     DISABLE_MCP_CONFIG_FILTERING: 'true',

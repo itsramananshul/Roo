@@ -1,6 +1,6 @@
 # @roo/onboarding-video
 
-Remotion compositions for the BrowserOS neo cockpit first-run motion demo.
+Remotion compositions for the Roo neo cockpit first-run motion demo.
 
 ## Usage
 
@@ -112,8 +112,8 @@ watch and chat but not click, so the video says "follow along".
 
 ### Attribution
 
-RooLaunch remakes the BrowserOS launch video
-(`animated-launch-vide.mp4`, by the BrowserOS team, the upstream this
+RooLaunch remakes the Roo launch video
+(`animated-launch-vide.mp4`, by the Roo team, the upstream this
 AGPL-3.0 project is forked from). Its opening and reveal keep that video's
 shots and beats, restyled for Roo with a warm charcoal stage, Geist
 headlines, re-placed layouts and new wording. The middle keeps the

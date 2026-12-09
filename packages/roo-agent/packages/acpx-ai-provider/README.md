@@ -4,7 +4,7 @@
 > One install, any ACP agent — Claude Code, Codex, Gemini, Copilot, Cursor, Pi, and more.
 
 > [!NOTE]
-> This is BrowserOS's in-repo fork of
+> This is Roo's in-repo fork of
 > [`acpx-ai-provider`](https://github.com/DaniAkash/agent-toolkit/tree/acpx-ai-provider-v0.0.6/packages/acpx-ai-provider).
 > Internal consumers use the scoped workspace package. See
 > [PROVENANCE.md](./PROVENANCE.md) for the pinned upstream revision and local
@@ -599,8 +599,8 @@ class with the runtime's `code` preserved.
 
 ## Repository
 
-BrowserOS source and issues live in the
-[BrowserOS repository](https://github.com/browseros-ai/BrowserOS/tree/main/packages/roo-agent/packages/acpx-ai-provider).
+Roo source and issues live in the
+[Roo repository](https://github.com/roo-ai/Roo/tree/main/packages/roo-agent/packages/acpx-ai-provider).
 The pinned upstream source lives in
 [`DaniAkash/agent-toolkit`](https://github.com/DaniAkash/agent-toolkit/tree/acpx-ai-provider-v0.0.6/packages/acpx-ai-provider).
 

@@ -72,7 +72,7 @@ export interface OutputProvider {
 }
 
 /**
- * BrowserOS id for the provider added by signing in with a ChatGPT
+ * Roo id for the provider added by signing in with a ChatGPT
  * subscription. models.dev has no entry for it: it describes the platform API,
  * and a subscription reaches the Codex backend instead. So this one is derived
  * rather than mapped, from the openai catalogue plus the corrections below.
@@ -186,7 +186,7 @@ function isNonChatModelClass(model: ModelsDevModel): boolean {
   })
 }
 
-/** Converts a models.dev model into the compact BrowserOS snapshot shape. */
+/** Converts a models.dev model into the compact Roo snapshot shape. */
 export function transformModel(model: ModelsDevModel): OutputModel | null {
   if (model.status === 'deprecated') return null
   if (isNonChatModelClass(model)) return null
@@ -238,14 +238,14 @@ function assertUniqueModels(providerId: string, models: OutputModel[]) {
   }
 }
 
-/** Builds the BrowserOS provider snapshot from raw models.dev API data. */
+/** Builds the Roo provider snapshot from raw models.dev API data. */
 export function generateModelsData(
   data: Record<string, ModelsDevProvider>,
   providerMap: Record<string, string> = PROVIDER_MAP,
 ): Record<string, OutputProvider> {
   const output: Record<string, OutputProvider> = {}
 
-  for (const [modelsDevId, browserosId] of Object.entries(providerMap)) {
+  for (const [modelsDevId, rooId] of Object.entries(providerMap)) {
     const provider = data[modelsDevId]
     if (!provider) {
       throw new Error(`Provider not found in models.dev: ${modelsDevId}`)
@@ -254,9 +254,9 @@ export function generateModelsData(
     const dated = datedModels(provider)
     const models = sortByRecency(dated)
 
-    assertUniqueModels(browserosId, models)
+    assertUniqueModels(rooId, models)
 
-    output[browserosId] = {
+    output[rooId] = {
       name: provider.name,
       ...(provider.api && { api: provider.api }),
       doc: provider.doc,
@@ -329,7 +329,7 @@ export function formatModelsData(
   return `${JSON.stringify(output, null, 2)}\n`
 }
 
-/** Fetches live models.dev data and writes the checked-in BrowserOS snapshot. */
+/** Fetches live models.dev data and writes the checked-in Roo snapshot. */
 export async function main() {
   console.log(`Fetching ${API_URL}...`)
   const response = await fetch(API_URL)

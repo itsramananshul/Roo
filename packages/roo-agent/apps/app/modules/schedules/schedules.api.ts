@@ -4,7 +4,7 @@ import type {
   ScheduledJob,
   ScheduledJobRun,
 } from '@/lib/schedules/scheduleTypes'
-import { resolveAgentServerUrl } from '@/modules/browseros/agent-server-url.helpers'
+import { resolveAgentServerUrl } from '@/modules/browser/agent-server-url.helpers'
 import {
   type ScheduledJobRow,
   type ScheduledJobRunRow,

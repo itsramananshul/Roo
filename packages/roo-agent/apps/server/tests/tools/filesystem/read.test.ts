@@ -20,8 +20,8 @@ import {
 } from '../../../src/tools/filesystem/utils'
 
 let tmpDir: string
-let browserosDir: string
-let previousBrowserosDir: string | undefined
+let rooDir: string
+let previousRooDir: string | undefined
 let exec: (params: Record<string, unknown>) => Promise<FilesystemToolResult>
 
 type ReadToolExecutor = {
@@ -34,12 +34,12 @@ function createReadExec(cwd?: string, options?: ReadToolOptions) {
 }
 
 beforeEach(async () => {
-  previousBrowserosDir = process.env.BROWSEROS_DIR
-  browserosDir = join(
+  previousRooDir = process.env.ROO_DIR
+  rooDir = join(
     tmpdir(),
-    `fs-read-browseros-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+    `fs-read-roo-${Date.now()}-${Math.random().toString(36).slice(2)}`,
   )
-  process.env.BROWSEROS_DIR = browserosDir
+  process.env.ROO_DIR = rooDir
   tmpDir = join(
     tmpdir(),
     `fs-read-test-${Date.now()}-${Math.random().toString(36).slice(2)}`,
@@ -50,11 +50,11 @@ beforeEach(async () => {
 
 afterEach(async () => {
   await rm(tmpDir, { recursive: true, force: true })
-  await rm(browserosDir, { recursive: true, force: true })
-  if (previousBrowserosDir === undefined) {
-    delete process.env.BROWSEROS_DIR
+  await rm(rooDir, { recursive: true, force: true })
+  if (previousRooDir === undefined) {
+    delete process.env.ROO_DIR
   } else {
-    process.env.BROWSEROS_DIR = previousBrowserosDir
+    process.env.ROO_DIR = previousRooDir
   }
 })
 
@@ -175,7 +175,7 @@ describe('filesystem_read', () => {
     }
   })
 
-  it('reads BrowserOS-generated output files', async () => {
+  it('reads Roo-generated output files', async () => {
     const outputDir = await getToolOutputDir()
     const outputPath = join(outputDir, 'snapshot.md')
     await writeFile(outputPath, 'generated snapshot')
@@ -185,17 +185,17 @@ describe('filesystem_read', () => {
     expect(result.text).toContain('generated snapshot')
   })
 
-  it('rejects absolute BrowserOS state paths outside generated outputs', async () => {
+  it('rejects absolute Roo state paths outside generated outputs', async () => {
     await getToolOutputDir()
-    const statePath = join(browserosDir, 'config.json')
+    const statePath = join(rooDir, 'config.json')
     await writeFile(statePath, '{}')
 
     const result = await exec({ path: statePath })
     expect(result.isError).toBe(true)
-    expect(result.text).toContain('outside BrowserOS tool output')
+    expect(result.text).toContain('outside Roo tool output')
   })
 
-  it('reads BrowserOS-generated output files without a workspace', async () => {
+  it('reads Roo-generated output files without a workspace', async () => {
     const outputDir = await getToolOutputDir()
     const outputPath = join(outputDir, 'snapshot.md')
     await writeFile(outputPath, 'generated snapshot without workspace')
@@ -209,7 +209,7 @@ describe('filesystem_read', () => {
     expect(result.text).toContain('generated snapshot without workspace')
   })
 
-  it('rejects unregistered BrowserOS-generated output files without a workspace', async () => {
+  it('rejects unregistered Roo-generated output files without a workspace', async () => {
     const outputDir = await getToolOutputDir()
     const outputPath = join(outputDir, 'snapshot.md')
     await writeFile(outputPath, 'generated snapshot from another session')
@@ -228,19 +228,19 @@ describe('filesystem_read', () => {
 
     expect(result.isError).toBe(true)
     expect(result.text).toContain('No workspace selected')
-    expect(result.text).toContain('BrowserOS-generated tool output')
+    expect(result.text).toContain('Roo-generated tool output')
   })
 
-  it('rejects BrowserOS state paths outside generated outputs without a workspace', async () => {
+  it('rejects Roo state paths outside generated outputs without a workspace', async () => {
     await getToolOutputDir()
-    const statePath = join(browserosDir, 'config.json')
+    const statePath = join(rooDir, 'config.json')
     await writeFile(statePath, '{}')
     const noWorkspaceExec = createReadExec()
 
     const result = await noWorkspaceExec({ path: statePath })
 
     expect(result.isError).toBe(true)
-    expect(result.text).toContain('outside BrowserOS tool output')
+    expect(result.text).toContain('outside Roo tool output')
   })
 
   it('preserves browser trust markers when reading saved page content without a workspace', async () => {

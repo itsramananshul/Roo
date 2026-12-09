@@ -8,7 +8,7 @@ export interface DiagnosticsSnapshot {
   product: 'browseros' | 'browseros-neo' | 'browseros-feedback'
   collectedAt: string
   versions: {
-    browseros: string | null
+    roo: string | null
     chromium: string | null
     server: string | null
     appExtension: string | null
@@ -84,7 +84,7 @@ export function parseDiagnostics(value: unknown): DiagnosticsSnapshot | null {
       product: data.product as DiagnosticsSnapshot['product'],
       collectedAt: data.collectedAt,
       versions: {
-        browseros: text(versions.browseros),
+        roo: text(versions.roo),
         chromium: text(versions.chromium),
         server: text(versions.server),
         appExtension: text(versions.appExtension),
@@ -139,7 +139,7 @@ export function diagnosticSections(snapshot: DiagnosticsSnapshot) {
     {
       title: 'Versions',
       rows: [
-        ['Roo', versions.browseros],
+        ['Roo', versions.roo],
         ['Chromium', versions.chromium],
         [
           snapshot.product === 'browseros-neo' ? 'MCP server' : 'Agent server',

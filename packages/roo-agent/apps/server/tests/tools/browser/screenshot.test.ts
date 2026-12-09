@@ -167,9 +167,7 @@ describe('captureScreenshotWithAnnotations', () => {
       'remove',
       'release',
     ])
-    expect(harness.expressions[1]).toContain(
-      'data-browseros-screenshot-annotation',
-    )
+    expect(harness.expressions[1]).toContain('data-roo-screenshot-annotation')
     expect(harness.expressions[1]).not.toContain('getElementById')
     expect(harness.expressions[1]).toContain(
       'var useDocumentSpaceLabels = false;',

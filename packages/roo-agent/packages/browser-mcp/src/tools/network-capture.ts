@@ -277,7 +277,7 @@ export function buildHar(
   return {
     log: {
       version: '1.2',
-      creator: { name: 'BrowserOS network tool', version: creatorVersion },
+      creator: { name: 'Roo network tool', version: creatorVersion },
       pages: [],
       entries: entries.map((entry) => {
         const url = safeUrl(entry.url)

@@ -15,19 +15,19 @@ function textOf(result: {
     .join('\n')
 }
 
-async function withBrowserosDir<T>(run: () => Promise<T>): Promise<T> {
-  const previous = process.env.BROWSEROS_DIR
-  const browserosDir = mkdtempSync(join(tmpdir(), 'browseros-response-test-'))
-  process.env.BROWSEROS_DIR = browserosDir
+async function withRooDir<T>(run: () => Promise<T>): Promise<T> {
+  const previous = process.env.ROO_DIR
+  const rooDir = mkdtempSync(join(tmpdir(), 'roo-response-test-'))
+  process.env.ROO_DIR = rooDir
   try {
     return await run()
   } finally {
     if (previous === undefined) {
-      delete process.env.BROWSEROS_DIR
+      delete process.env.ROO_DIR
     } else {
-      process.env.BROWSEROS_DIR = previous
+      process.env.ROO_DIR = previous
     }
-    rmSync(browserosDir, { recursive: true, force: true })
+    rmSync(rooDir, { recursive: true, force: true })
   }
 }
 
@@ -110,8 +110,8 @@ describe('ToolResponse', () => {
     assert.ok(text.includes('[42] button "Submit"'))
   })
 
-  it('writes large snapshot post-actions to a BrowserOS output file', async () => {
-    await withBrowserosDir(async () => {
+  it('writes large snapshot post-actions to a Roo output file', async () => {
+    await withRooDir(async () => {
       const response = new ToolResponse({ postActionTimeoutMs: 200 })
       const firstMarker = 'first-node'
       const lastMarker = 'last-node'

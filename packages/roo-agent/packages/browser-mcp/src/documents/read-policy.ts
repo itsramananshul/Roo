@@ -20,7 +20,7 @@
  * filesystem_read checks: a file appears there only after a tool returned it
  * to this agent. The server records the scope and workspace for a session with
  * setDocumentReadScope() each turn; until it has, the strict row applies.
- * BrowserOS's own state directory is never readable except its tool output.
+ * Roo's own state directory is never readable except its tool output.
  */
 
 import { realpath, stat } from 'node:fs/promises'

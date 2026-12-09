@@ -27,7 +27,7 @@ export const CustomAcpAgentConfigSchema = z
   })
   .strict()
 
-export const BrowserOsAgentTargetSchema: z.ZodObject<{
+export const RooAgentTargetSchema: z.ZodObject<{
   type: z.ZodLiteral<'browseros'>
   providerId: z.ZodString
 }> = z.object({
@@ -60,7 +60,7 @@ export const CustomAgentTargetSchema: z.ZodObject<{
 })
 
 export const AgentTargetSchema = z.discriminatedUnion('type', [
-  BrowserOsAgentTargetSchema,
+  RooAgentTargetSchema,
   ClaudeAgentTargetSchema,
   CodexAgentTargetSchema,
   CustomAgentTargetSchema,

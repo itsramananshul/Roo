@@ -51,6 +51,6 @@ export interface ResolvedAgentConfig {
   declinedApps?: string[]
   /** Where the chat session originates from — determines navigation behavior. */
   origin?: 'sidepanel' | 'newtab'
-  /** BrowserOS installation ID for credit-based tracking. */
-  browserosId?: string
+  /** Roo installation ID for credit-based tracking. */
+  rooId?: string
 }

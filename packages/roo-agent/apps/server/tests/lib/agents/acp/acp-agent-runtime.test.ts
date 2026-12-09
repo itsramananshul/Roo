@@ -30,10 +30,10 @@ import {
   AcpAgentRuntime,
   AcpAgentSessionBusyError,
 } from '../../../../src/lib/agents/acp/acp-agent-runtime'
-import { BROWSEROS_ACP_INSTRUCTIONS } from '../../../../src/lib/agents/acp/browseros-instructions'
+import { ROO_ACP_INSTRUCTIONS } from '../../../../src/lib/agents/acp/roo-instructions'
 import type { AcpAgentDefinition } from '../../../../src/lib/agents/agent-types'
 import { DbConversationStore } from '../../../../src/lib/conversations/conversation-store'
-import { openBrowserOsDatabase } from '../../../../src/lib/db/client'
+import { openRooDatabase } from '../../../../src/lib/db/client'
 
 const temporaryDirectories: string[] = []
 const BROWSER_TOOL_LEASE_TOKEN = 'runtime-test-lease'
@@ -70,7 +70,7 @@ async function runtimeFixture(options: {
   const stateDir = join(root, 'state')
   const runtime = new AcpAgentRuntime({
     serverPort: 9100,
-    browserosDir: root,
+    rooDir: root,
     resourcesDir,
     stateDir,
     idleTimeoutMs: options.idleTimeoutMs,
@@ -125,7 +125,7 @@ function launchCommandText(override: string | string[]): string {
 }
 
 describe('AcpAgentRuntime', () => {
-  it('streams Claude directly through the ACP provider with BrowserOS policy', async () => {
+  it('streams Claude directly through the ACP provider with Roo policy', async () => {
     const acpRuntime = new RecordingAcpRuntime({
       turns: [[{ type: 'text_delta', text: 'hello', stream: 'output' }]],
     })
@@ -162,15 +162,15 @@ describe('AcpAgentRuntime', () => {
       nonInteractivePermissions: 'deny',
       sessionOptions: {
         model: 'claude-opus-4-1',
-        systemPrompt: { append: BROWSEROS_ACP_INSTRUCTIONS },
+        systemPrompt: { append: ROO_ACP_INSTRUCTIONS },
       },
       mcpServers: [
         {
           type: 'http',
-          name: 'browseros',
+          name: 'roo',
           url: 'http://127.0.0.1:9100/mcp',
           headers: {
-            'X-BrowserOS-Internal-Lease': BROWSER_TOOL_LEASE_TOKEN,
+            'X-Roo-Internal-Lease': BROWSER_TOOL_LEASE_TOKEN,
           },
         },
       ],
@@ -594,7 +594,7 @@ describe('AcpAgentRuntime', () => {
         ),
       }),
     })
-    const handle = openBrowserOsDatabase({
+    const handle = openRooDatabase({
       dbPath: join(fixture.stateDir, 'history.sqlite'),
     })
     const store = new DbConversationStore({ db: handle.db })

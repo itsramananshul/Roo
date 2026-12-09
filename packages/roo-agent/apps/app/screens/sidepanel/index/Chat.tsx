@@ -9,7 +9,7 @@ import {
   type StagedAttachment,
   toFilePart,
 } from '@/lib/attachments'
-import { createBrowserOSAction } from '@/lib/chat-actions/types'
+import { createRooAction } from '@/lib/chat-actions/types'
 import { useChatSessionContext } from '@/modules/chat/chat-session-context'
 import type { ChatAccessMode } from '@/modules/chat/chat-types'
 import { parseGoalCommand } from '@/modules/chat/goal-command'
@@ -221,7 +221,7 @@ export const Chat = () => {
     const sent = attachedTabs.length
       ? sendMessage({
           text: sendText,
-          action: createBrowserOSAction({
+          action: createRooAction({
             message: sendText,
             tabs: attachedTabs,
           }),

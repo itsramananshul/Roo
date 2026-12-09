@@ -197,9 +197,9 @@ function structuredKeys(structuredContent: unknown): string[] {
 
 describe('browser tool structured contract', () => {
   it('pins the exact structured keys emitted by every browser tool', async () => {
-    const previous = process.env.BROWSEROS_DIR
-    const browserosDir = mkdtempSync(join(tmpdir(), 'structured-contract-'))
-    process.env.BROWSEROS_DIR = browserosDir
+    const previous = process.env.ROO_DIR
+    const rooDir = mkdtempSync(join(tmpdir(), 'structured-contract-'))
+    process.env.ROO_DIR = rooDir
     try {
       const session = createContractSession()
       const byName = new Map(BROWSER_TOOLS.map((tool) => [tool.name, tool]))
@@ -323,11 +323,11 @@ describe('browser tool structured contract', () => {
       })
     } finally {
       if (previous === undefined) {
-        delete process.env.BROWSEROS_DIR
+        delete process.env.ROO_DIR
       } else {
-        process.env.BROWSEROS_DIR = previous
+        process.env.ROO_DIR = previous
       }
-      rmSync(browserosDir, { recursive: true, force: true })
+      rmSync(rooDir, { recursive: true, force: true })
     }
   })
 })

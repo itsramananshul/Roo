@@ -5,7 +5,7 @@
  */
 
 import { and, eq } from 'drizzle-orm'
-import type { BrowserOsDatabase } from '../../db'
+import type { RooDatabase } from '../../db'
 import { type OAuthTokenRow, oauthTokens } from '../../db/schema'
 import type {
   OAuthStatus,
@@ -13,17 +13,17 @@ import type {
   StoredOAuthTokens,
 } from './token-manager'
 
-/** Persists OAuth tokens in the BrowserOS Drizzle database for server-managed LLM providers. */
+/** Persists OAuth tokens in the Roo Drizzle database for server-managed LLM providers. */
 export class OAuthTokenStore implements OAuthTokenStoreContract {
-  constructor(private readonly db: BrowserOsDatabase) {}
+  constructor(private readonly db: RooDatabase) {}
 
   upsertTokens(
-    browserosId: string,
+    rooId: string,
     provider: string,
     tokens: StoredOAuthTokens,
   ): void {
     const row: OAuthTokenRow = {
-      browserosId,
+      rooId,
       provider,
       accessToken: tokens.accessToken,
       refreshToken: tokens.refreshToken,
@@ -36,14 +36,14 @@ export class OAuthTokenStore implements OAuthTokenStoreContract {
       .insert(oauthTokens)
       .values(row)
       .onConflictDoUpdate({
-        target: [oauthTokens.browserosId, oauthTokens.provider],
+        target: [oauthTokens.rooId, oauthTokens.provider],
         set: row,
       })
       .run()
   }
 
-  getTokens(browserosId: string, provider: string): StoredOAuthTokens | null {
-    const row = this.findRow(browserosId, provider)
+  getTokens(rooId: string, provider: string): StoredOAuthTokens | null {
+    const row = this.findRow(rooId, provider)
     if (!row) return null
     return {
       accessToken: row.accessToken,
@@ -54,12 +54,12 @@ export class OAuthTokenStore implements OAuthTokenStoreContract {
     }
   }
 
-  deleteTokens(browserosId: string, provider: string): void {
-    this.db.delete(oauthTokens).where(tokenKey(browserosId, provider)).run()
+  deleteTokens(rooId: string, provider: string): void {
+    this.db.delete(oauthTokens).where(tokenKey(rooId, provider)).run()
   }
 
-  getStatus(browserosId: string, provider: string): OAuthStatus {
-    const row = this.findRow(browserosId, provider)
+  getStatus(rooId: string, provider: string): OAuthStatus {
+    const row = this.findRow(rooId, provider)
     return {
       authenticated: row !== null,
       email: row?.email ?? undefined,
@@ -67,20 +67,17 @@ export class OAuthTokenStore implements OAuthTokenStoreContract {
     }
   }
 
-  private findRow(browserosId: string, provider: string): OAuthTokenRow | null {
+  private findRow(rooId: string, provider: string): OAuthTokenRow | null {
     return (
       this.db
         .select()
         .from(oauthTokens)
-        .where(tokenKey(browserosId, provider))
+        .where(tokenKey(rooId, provider))
         .get() ?? null
     )
   }
 }
 
-function tokenKey(browserosId: string, provider: string) {
-  return and(
-    eq(oauthTokens.browserosId, browserosId),
-    eq(oauthTokens.provider, provider),
-  )
+function tokenKey(rooId: string, provider: string) {
+  return and(eq(oauthTokens.rooId, rooId), eq(oauthTokens.provider, provider))
 }

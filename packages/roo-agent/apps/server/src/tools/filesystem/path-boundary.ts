@@ -14,9 +14,7 @@ export function isPathInside(root: string, candidate: string): boolean {
   return rel === '' || (!escapesRoot && !isAbsoluteInput(rel))
 }
 
-export async function isBrowserosStatePath(
-  inputPath: string,
-): Promise<boolean> {
+export async function isRooStatePath(inputPath: string): Promise<boolean> {
   if (!isAbsoluteInput(inputPath)) return false
 
   const candidate = resolve(inputPath)
@@ -42,9 +40,9 @@ function assertRelativeWorkspaceInput(inputPath: string): void {
   }
 }
 
-function assertAbsoluteBrowserosOutputInput(inputPath: string): void {
+function assertAbsoluteRooOutputInput(inputPath: string): void {
   if (!isAbsoluteInput(inputPath)) {
-    throw new Error('Path must be an absolute BrowserOS tool output path.')
+    throw new Error('Path must be an absolute Roo tool output path.')
   }
 }
 
@@ -132,16 +130,16 @@ export async function resolveWorkspaceWritePath(
   return resolved
 }
 
-/** Resolves a BrowserOS-generated output file without exposing sibling app state. */
+/** Resolves a Roo-generated output file without exposing sibling app state. */
 export async function resolveBrowserToolOutputPath(
   inputPath: string,
 ): Promise<string> {
-  assertAbsoluteBrowserosOutputInput(inputPath)
+  assertAbsoluteRooOutputInput(inputPath)
   const outputRoot = await getToolOutputDir()
   const candidate = resolve(inputPath)
   const canonical = await realpath(candidate)
   if (!isPathInside(outputRoot, canonical)) {
-    throw new Error('Path is outside BrowserOS tool output.')
+    throw new Error('Path is outside Roo tool output.')
   }
   return canonical
 }

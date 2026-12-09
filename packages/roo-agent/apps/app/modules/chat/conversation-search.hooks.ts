@@ -1,5 +1,5 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
-import { resolveAgentServerUrl } from '@/modules/browseros/agent-server-url.helpers'
+import { resolveAgentServerUrl } from '@/modules/browser/agent-server-url.helpers'
 import type { BrowsingPageHit } from '@/modules/browsing-memory/browsing-memory.api'
 import { CHAT_PLATFORM_QUERY_KEYS } from './chat-platform-queries'
 

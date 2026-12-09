@@ -28,12 +28,12 @@ import { logger } from '../../logger'
 import type { AcpAgentDefinition } from '../agent-types'
 import { deriveAcpSessionKey } from '../storage/acp-agent-store'
 import { type AcpAgentPolicy, buildAcpAgentPolicy } from './acp-agent-policy'
-import { ensureAcpWorkspace } from './browseros-instructions'
+import { ensureAcpWorkspace } from './roo-instructions'
 
 export interface AcpAgentRuntimeOptions {
   serverPort: number
   resourcesDir?: string | null
-  browserosDir?: string
+  rooDir?: string
   stateDir?: string
   idleTimeoutMs?: number
   /** Most idle agent processes kept alive; see MAX_IDLE_ACP_SESSIONS. */
@@ -129,7 +129,7 @@ export class AcpAgentModelError extends Error {
 export class AcpAgentRuntime {
   private readonly serverPort: number
   private readonly resourcesDir: string | null
-  private readonly browserosDir: string
+  private readonly rooDir: string
   private readonly stateDir: string
   private readonly idleTimeoutMs: number
   private readonly maxIdleSessions: number
@@ -151,16 +151,16 @@ export class AcpAgentRuntime {
   // Materialize the single shared ACP workspace (CLAUDE.md / AGENTS.md) once and
   // reuse it for every conversation.
   private ensureWorkspace(): Promise<string> {
-    this.workspaceReady ??= ensureAcpWorkspace(this.browserosDir)
+    this.workspaceReady ??= ensureAcpWorkspace(this.rooDir)
     return this.workspaceReady
   }
 
   constructor(options: AcpAgentRuntimeOptions) {
     this.serverPort = options.serverPort
     this.resourcesDir = options.resourcesDir ?? null
-    this.browserosDir = options.browserosDir ?? getDataDir()
+    this.rooDir = options.rooDir ?? getDataDir()
     this.stateDir =
-      options.stateDir ?? join(this.browserosDir, 'agents', 'acp-sessions')
+      options.stateDir ?? join(this.rooDir, 'agents', 'acp-sessions')
     this.idleTimeoutMs = options.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS
     this.maxIdleSessions = options.maxIdleSessions ?? MAX_IDLE_ACP_SESSIONS
     this.createProvider = options.createProvider ?? createAcpxProvider
@@ -354,7 +354,7 @@ export class AcpAgentRuntime {
       accessMode: input.accessMode,
       browserContext: input.browserContext,
       resourcesDir: this.resourcesDir,
-      browserosDir: this.browserosDir,
+      rooDir: this.rooDir,
     })
     const acquired = await this.acquireSession(policy)
     // Full access is the product default; the narrower modes deliberately

@@ -25,7 +25,7 @@ describe('OAuthTokenStore', () => {
   it('stores, updates, reads, reports status, and deletes provider tokens', () => {
     const store = createStore()
 
-    store.upsertTokens('browseros-1', 'github-copilot', {
+    store.upsertTokens('roo-1', 'github-copilot', {
       accessToken: 'access-1',
       refreshToken: 'refresh-1',
       expiresAt: 1234,
@@ -33,26 +33,26 @@ describe('OAuthTokenStore', () => {
       accountId: 'account-1',
     })
 
-    expect(store.getTokens('browseros-1', 'github-copilot')).toEqual({
+    expect(store.getTokens('roo-1', 'github-copilot')).toEqual({
       accessToken: 'access-1',
       refreshToken: 'refresh-1',
       expiresAt: 1234,
       email: 'user@example.com',
       accountId: 'account-1',
     })
-    expect(store.getStatus('browseros-1', 'github-copilot')).toEqual({
+    expect(store.getStatus('roo-1', 'github-copilot')).toEqual({
       authenticated: true,
       email: 'user@example.com',
       provider: 'github-copilot',
     })
 
-    store.upsertTokens('browseros-1', 'github-copilot', {
+    store.upsertTokens('roo-1', 'github-copilot', {
       accessToken: 'access-2',
       refreshToken: '',
       expiresAt: 0,
     })
 
-    expect(store.getTokens('browseros-1', 'github-copilot')).toEqual({
+    expect(store.getTokens('roo-1', 'github-copilot')).toEqual({
       accessToken: 'access-2',
       refreshToken: '',
       expiresAt: 0,
@@ -60,10 +60,10 @@ describe('OAuthTokenStore', () => {
       accountId: undefined,
     })
 
-    store.deleteTokens('browseros-1', 'github-copilot')
+    store.deleteTokens('roo-1', 'github-copilot')
 
-    expect(store.getTokens('browseros-1', 'github-copilot')).toBeNull()
-    expect(store.getStatus('browseros-1', 'github-copilot')).toEqual({
+    expect(store.getTokens('roo-1', 'github-copilot')).toBeNull()
+    expect(store.getStatus('roo-1', 'github-copilot')).toEqual({
       authenticated: false,
       email: undefined,
       provider: 'github-copilot',
@@ -71,10 +71,10 @@ describe('OAuthTokenStore', () => {
   })
 
   function createStore(): OAuthTokenStore {
-    const dir = mkdtempSync(join(tmpdir(), 'browseros-oauth-store-test-'))
+    const dir = mkdtempSync(join(tmpdir(), 'roo-oauth-store-test-'))
     tempDirs.push(dir)
     const handle = initializeDb({
-      dbPath: join(dir, 'db', 'browseros.sqlite'),
+      dbPath: join(dir, 'db', 'roo.sqlite'),
     })
     return new OAuthTokenStore(handle.db)
   }

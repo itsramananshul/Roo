@@ -2,9 +2,9 @@
 
 import { runProdResourceBuild } from '@roo/build-server-tools'
 
-import { browserosServerBuildProduct } from './server/descriptor'
+import { rooServerBuildProduct } from './server/descriptor'
 
-runProdResourceBuild(browserosServerBuildProduct, process.argv.slice(2)).catch(
+runProdResourceBuild(rooServerBuildProduct, process.argv.slice(2)).catch(
   (error) => {
     const message = error instanceof Error ? error.message : String(error)
     console.error(`\n✗ ${message}\n`)

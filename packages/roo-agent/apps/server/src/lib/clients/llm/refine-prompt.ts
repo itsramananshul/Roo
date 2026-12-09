@@ -38,11 +38,11 @@ Write it as a natural instruction — like telling a capable assistant what to d
 export async function refinePrompt(
   llmConfig: RefinePromptConfig,
   request: RefinePromptRequest,
-  browserosId?: string,
+  rooId?: string,
   runStreamText: typeof streamText = streamText,
 ): Promise<RefinePromptResult> {
   try {
-    const resolvedConfig = await resolveLLMConfig(llmConfig, browserosId)
+    const resolvedConfig = await resolveLLMConfig(llmConfig, rooId)
     const model = createLLMProvider(resolvedConfig)
 
     // AI SDK reports provider failures through onError while textStream ends cleanly.

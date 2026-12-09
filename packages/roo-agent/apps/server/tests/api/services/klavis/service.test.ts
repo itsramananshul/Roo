@@ -48,7 +48,7 @@ function createHandle(
   overrides: Partial<KlavisSessionHandle> = {},
 ): KlavisSessionHandle {
   return {
-    browserosId: 'browseros-1',
+    rooId: 'roo-1',
     tools: [
       {
         name: 'gmail_search',
@@ -78,7 +78,7 @@ describe('KlavisService', () => {
     const client = new StubKlavisClient()
     client.integrations = [{ name: 'Slack', isAuthenticated: true }]
     const service = new KlavisService({
-      browserosId: 'browseros-1',
+      rooId: 'roo-1',
       client: asClient(client),
       connect: async () => await new Promise(() => {}),
     })
@@ -102,7 +102,7 @@ describe('KlavisService', () => {
   it('maps MCP content results into model content parts when ready', async () => {
     const handle = createHandle()
     const service = new KlavisService({
-      browserosId: 'browseros-1',
+      rooId: 'roo-1',
       client: asClient(new StubKlavisClient()),
       connect: async () => handle,
     })
@@ -158,7 +158,7 @@ describe('KlavisService', () => {
       ],
     })
     const service = new KlavisService({
-      browserosId: 'browseros-1',
+      rooId: 'roo-1',
       client: asClient(new StubKlavisClient()),
       connect: async () => handle,
     })
@@ -192,7 +192,7 @@ describe('KlavisService', () => {
       callTool: mock(async () => null as never),
     })
     const service = new KlavisService({
-      browserosId: 'browseros-1',
+      rooId: 'roo-1',
       client: asClient(new StubKlavisClient()),
       connect: async () => handle,
     })
@@ -218,7 +218,7 @@ describe('KlavisService', () => {
   it('returns an auth URL for an unconnected requested connector', async () => {
     const client = new StubKlavisClient()
     const service = new KlavisService({
-      browserosId: 'browseros-1',
+      rooId: 'roo-1',
       client: asClient(client),
       retryDelaysMs: [],
       connect: async () => {
@@ -247,7 +247,7 @@ describe('KlavisService', () => {
     const handle = createHandle({ tools: [] })
     let attempts = 0
     const service = new KlavisService({
-      browserosId: 'browseros-1',
+      rooId: 'roo-1',
       client: asClient(new StubKlavisClient()),
       retryDelaysMs: [1],
       connect: async () => {
@@ -274,7 +274,7 @@ describe('KlavisService', () => {
     })
     const handle = createHandle({ tools: [] })
     const service = new KlavisService({
-      browserosId: 'browseros-2',
+      rooId: 'roo-2',
       client: asClient(new StubKlavisClient()),
       connect: async () => {
         await connectStarted
@@ -298,7 +298,7 @@ describe('KlavisService', () => {
     })
     let attempts = 0
     const service = new KlavisService({
-      browserosId: 'browseros-3',
+      rooId: 'roo-3',
       client: asClient(new StubKlavisClient()),
       retryDelaysMs: [20],
       connect: async () => {

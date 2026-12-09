@@ -1,6 +1,6 @@
 import type { AgentRoutes, ConversationRoutes } from '@roo/server'
 import { hc } from 'hono/client'
-import { getAgentServerUrl } from '../browseros/helpers'
+import { getAgentServerUrl } from '../browser/helpers'
 
 // Per-domain typed clients. The server exports one contract per protected route
 // group (see rpc.ts); each client is pointed at that group's mount path so the

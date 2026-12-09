@@ -4,18 +4,18 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 import {
-  type BrowserOsDatabase,
   type DbHandle,
   type OpenDbOptions,
-  openBrowserOsDatabase,
+  openRooDatabase,
+  type RooDatabase,
 } from './client'
 
 let handle: DbHandle | null = null
 
-/** Initializes the process-wide BrowserOS database handle used by server services. */
+/** Initializes the process-wide Roo database handle used by server services. */
 export function initializeDb(options: OpenDbOptions): DbHandle {
   if (!handle) {
-    handle = openBrowserOsDatabase(options)
+    handle = openRooDatabase(options)
   }
   return handle
 }
@@ -27,7 +27,7 @@ export function getDbHandle(): DbHandle {
   return handle
 }
 
-export function getDb(): BrowserOsDatabase {
+export function getDb(): RooDatabase {
   return getDbHandle().db
 }
 
@@ -38,4 +38,4 @@ export function closeDb(): void {
   }
 }
 
-export type { BrowserOsDatabase, DbHandle, OpenDbOptions }
+export type { DbHandle, OpenDbOptions, RooDatabase }

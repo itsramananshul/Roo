@@ -1,4 +1,4 @@
-import { openSidePanel } from '@/lib/browseros/toggleSidePanel'
+import { openSidePanel } from '@/lib/browser/toggleSidePanel'
 import {
   onVoiceMessage,
   type PushToTalkPanelState,

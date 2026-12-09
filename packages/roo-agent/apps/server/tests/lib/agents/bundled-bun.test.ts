@@ -31,7 +31,7 @@ describe('bundled Bun helpers', () => {
   })
 
   it('resolves the macOS bundled Bun executable', async () => {
-    const resourcesDir = await mkdtemp(join(tmpdir(), 'browseros-bun-'))
+    const resourcesDir = await mkdtemp(join(tmpdir(), 'roo-bun-'))
     tempDirs.push(resourcesDir)
     const bunPath = join(resourcesDir, 'bin', 'third_party', 'bun')
     await mkdir(dirname(bunPath), { recursive: true })
@@ -44,7 +44,7 @@ describe('bundled Bun helpers', () => {
   })
 
   it('resolves the Linux bundled Bun executable', async () => {
-    const resourcesDir = await mkdtemp(join(tmpdir(), 'browseros-bun-'))
+    const resourcesDir = await mkdtemp(join(tmpdir(), 'roo-bun-'))
     tempDirs.push(resourcesDir)
     const bunPath = join(resourcesDir, 'bin', 'third_party', 'bun')
     await mkdir(dirname(bunPath), { recursive: true })
@@ -55,7 +55,7 @@ describe('bundled Bun helpers', () => {
   })
 
   it('resolves the Windows bundled Bun executable', async () => {
-    const resourcesDir = await mkdtemp(join(tmpdir(), 'browseros-bun-'))
+    const resourcesDir = await mkdtemp(join(tmpdir(), 'roo-bun-'))
     tempDirs.push(resourcesDir)
     const bunPath = join(resourcesDir, 'bin', 'third_party', 'bun.exe')
     await mkdir(dirname(bunPath), { recursive: true })
@@ -65,7 +65,7 @@ describe('bundled Bun helpers', () => {
   })
 
   it('ignores non-executable bundled Bun files on macOS', async () => {
-    const resourcesDir = await mkdtemp(join(tmpdir(), 'browseros-bun-'))
+    const resourcesDir = await mkdtemp(join(tmpdir(), 'roo-bun-'))
     tempDirs.push(resourcesDir)
     const bunPath = join(resourcesDir, 'bin', 'third_party', 'bun')
     await mkdir(dirname(bunPath), { recursive: true })
@@ -76,7 +76,7 @@ describe('bundled Bun helpers', () => {
   })
 
   it('ignores non-executable bundled Bun files on Linux', async () => {
-    const resourcesDir = await mkdtemp(join(tmpdir(), 'browseros-bun-'))
+    const resourcesDir = await mkdtemp(join(tmpdir(), 'roo-bun-'))
     tempDirs.push(resourcesDir)
     const bunPath = join(resourcesDir, 'bin', 'third_party', 'bun')
     await mkdir(dirname(bunPath), { recursive: true })
@@ -87,7 +87,7 @@ describe('bundled Bun helpers', () => {
   })
 
   it('ignores bundled Bun on unsupported platforms', async () => {
-    const resourcesDir = await mkdtemp(join(tmpdir(), 'browseros-bun-'))
+    const resourcesDir = await mkdtemp(join(tmpdir(), 'roo-bun-'))
     tempDirs.push(resourcesDir)
     const bunPath = join(resourcesDir, 'bin', 'third_party', 'bun')
     await mkdir(dirname(bunPath), { recursive: true })
@@ -97,9 +97,9 @@ describe('bundled Bun helpers', () => {
   })
 
   it('creates a private node shim for Unix ACP adapter launches', async () => {
-    const resourcesDir = await mkdtemp(join(tmpdir(), 'browseros-bun-'))
-    const browserosDir = await mkdtemp(join(tmpdir(), 'browseros-dir-'))
-    tempDirs.push(resourcesDir, browserosDir)
+    const resourcesDir = await mkdtemp(join(tmpdir(), 'roo-bun-'))
+    const rooDir = await mkdtemp(join(tmpdir(), 'roo-dir-'))
+    tempDirs.push(resourcesDir, rooDir)
     const bunPath = join(resourcesDir, 'bin', 'third_party', 'bun')
     await mkdir(dirname(bunPath), { recursive: true })
     await writeFile(bunPath, '#!/bin/sh\n')
@@ -107,26 +107,24 @@ describe('bundled Bun helpers', () => {
 
     const env = withBundledBunAcpAdapterEnv({
       bunPath,
-      browserosDir,
+      rooDir,
       env: { PATH: '/usr/bin' },
       platform: 'darwin',
     })
 
-    const shimPath = join(browserosDir, 'cache', 'acp-node-shim', 'node')
+    const shimPath = join(rooDir, 'cache', 'acp-node-shim', 'node')
     expect(env.PATH.split(':').slice(0, 3)).toEqual([
       dirname(shimPath),
       dirname(bunPath),
       '/usr/bin',
     ])
-    expect(env.BUN_INSTALL_CACHE_DIR).toBe(
-      join(browserosDir, 'cache', 'bun-install'),
-    )
+    expect(env.BUN_INSTALL_CACHE_DIR).toBe(join(rooDir, 'cache', 'bun-install'))
     expect(await readFile(shimPath, 'utf8')).toContain(bunPath)
     expect((await stat(shimPath)).mode & 0o111).not.toBe(0)
   })
 
-  it('prepends the bundled Bun directory even without a writable BrowserOS dir', async () => {
-    const resourcesDir = await mkdtemp(join(tmpdir(), 'browseros-bun-'))
+  it('prepends the bundled Bun directory even without a writable Roo dir', async () => {
+    const resourcesDir = await mkdtemp(join(tmpdir(), 'roo-bun-'))
     tempDirs.push(resourcesDir)
     const bunPath = join(resourcesDir, 'bin', 'third_party', 'bun')
     await mkdir(dirname(bunPath), { recursive: true })

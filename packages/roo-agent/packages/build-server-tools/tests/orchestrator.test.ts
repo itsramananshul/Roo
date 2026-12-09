@@ -116,7 +116,7 @@ describe('compiled resource orchestration', () => {
       'git',
       [
         '-c',
-        'user.name=BrowserOS Test',
+        'user.name=Roo Test',
         '-c',
         'user.email=test@example.com',
         'commit',

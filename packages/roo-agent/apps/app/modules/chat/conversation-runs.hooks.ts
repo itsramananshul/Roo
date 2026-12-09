@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { useAgentServerUrl } from '@/modules/browseros/agent-server-url.hooks'
+import { useAgentServerUrl } from '@/modules/browser/agent-server-url.hooks'
 import { fetchRunningConversationIds } from './conversation-run-client'
 
 const RUNNING_CONVERSATIONS_QUERY_KEY = 'running-conversations'

@@ -25,9 +25,9 @@ describe('remote store', () => {
   })
 
   function useTempDb(): RemoteStore {
-    const dir = mkdtempSync(join(tmpdir(), 'browseros-remote-test-'))
+    const dir = mkdtempSync(join(tmpdir(), 'roo-remote-test-'))
     tempDirs.push(dir)
-    initializeDb({ dbPath: join(dir, 'browseros.sqlite') })
+    initializeDb({ dbPath: join(dir, 'roo.sqlite') })
     return dbRemoteStore
   }
 
@@ -38,7 +38,7 @@ describe('remote store', () => {
     await store.updateSettings({ enabled: true })
     closeDb()
     const dir = tempDirs[tempDirs.length - 1]
-    initializeDb({ dbPath: join(dir, 'browseros.sqlite') })
+    initializeDb({ dbPath: join(dir, 'roo.sqlite') })
     expect(await dbRemoteStore.getSettings()).toEqual({ enabled: true })
   })
 

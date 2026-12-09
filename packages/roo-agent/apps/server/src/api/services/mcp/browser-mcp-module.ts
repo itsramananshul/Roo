@@ -25,7 +25,7 @@ import { ConversationTabGroups } from './conversation-tab-groups'
 import { MCP_INSTRUCTIONS } from './mcp-prompt'
 import { buildServerTools } from './server-tools'
 
-export { BROWSEROS_TOOL_LEASE_HEADER } from '../../../lib/browser-tool-lease'
+export { ROO_TOOL_LEASE_HEADER } from '../../../lib/browser-tool-lease'
 
 export interface BrowserMcpModuleDeps {
   version: string
@@ -89,7 +89,7 @@ const READ_ONLY_BROWSER_TOOLS: readonly ToolDefinition[] = [
 
 export class InvalidBrowserToolLeaseError extends Error {
   constructor() {
-    super('Invalid or expired BrowserOS tool lease')
+    super('Invalid or expired Roo tool lease')
     this.name = 'InvalidBrowserToolLeaseError'
   }
 }
@@ -157,8 +157,8 @@ export class BrowserMcpModule {
     const selectedServerNames = lease?.browserContext?.enabledMcpServers ?? []
 
     const server = createBrowserMcpServer({
-      name: 'browseros_mcp',
-      title: 'BrowserOS MCP server',
+      name: 'roo_mcp',
+      title: 'Roo MCP server',
       version: this.deps.version,
       browserSession: this.deps.browserSession,
       defaultWindowId: lease?.browserContext?.windowId,

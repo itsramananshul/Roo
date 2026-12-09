@@ -27,7 +27,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { is } from 'drizzle-orm'
 import { getTableConfig, SQLiteTable } from 'drizzle-orm/sqlite-core'
-import { openBrowserOsDatabase } from '../../../src/lib/db/client'
+import { openRooDatabase } from '../../../src/lib/db/client'
 import * as schema from '../../../src/lib/db/schema'
 
 const sourceMigrationsDir = join(
@@ -49,13 +49,13 @@ afterEach(() => {
 })
 
 function mkTempDir(): string {
-  const dir = mkdtempSync(join(tmpdir(), 'browseros-db-bootstrap-'))
+  const dir = mkdtempSync(join(tmpdir(), 'roo-db-bootstrap-'))
   tempDirs.push(dir)
   return dir
 }
 
 function open(dbPath: string, migrationsDir: string): BunDatabase {
-  const { sqlite } = openBrowserOsDatabase({ dbPath, migrationsDir })
+  const { sqlite } = openRooDatabase({ dbPath, migrationsDir })
   openHandles.push(sqlite)
   return sqlite
 }

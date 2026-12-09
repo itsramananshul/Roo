@@ -6,7 +6,7 @@
 
 import type { UIMessage } from 'ai'
 import { desc, eq, or, type SQL, sql } from 'drizzle-orm'
-import { type BrowserOsDatabase, getDb } from '../db'
+import { getDb, type RooDatabase } from '../db'
 import { type ConversationRow, conversations } from '../db/schema'
 import { logger } from '../logger'
 import {
@@ -156,16 +156,16 @@ const MAX_SNIPPET_CHARS = 200
 const MAX_SEARCH_CANDIDATES = 200
 
 export class DbConversationStore implements ConversationStore {
-  private readonly injectedDb?: BrowserOsDatabase
+  private readonly injectedDb?: RooDatabase
   private writeQueue: Promise<unknown> = Promise.resolve()
 
-  constructor(options: { db?: BrowserOsDatabase } = {}) {
+  constructor(options: { db?: RooDatabase } = {}) {
     this.injectedDb = options.db
   }
 
   // Resolve the shared handle lazily: routes (and this store) are constructed at
   // registration time, which can precede initializeDb().
-  private get db(): BrowserOsDatabase {
+  private get db(): RooDatabase {
     return this.injectedDb ?? getDb()
   }
 

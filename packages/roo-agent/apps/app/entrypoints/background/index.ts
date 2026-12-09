@@ -1,18 +1,18 @@
 import { registerDiagnostics } from '@roo/diagnostics/extension'
 import { storage } from '@wxt-dev/storage'
-import { Capabilities } from '@/lib/browseros/capabilities'
-import { createConversationPanelBroker } from '@/lib/browseros/conversationPanelBroker.browser'
+import { Capabilities } from '@/lib/browser/capabilities'
+import { createConversationPanelBroker } from '@/lib/browser/conversationPanelBroker.browser'
 import {
   getAgentServerUrl,
   getHealthCheckUrl,
   getMcpServerUrl,
-} from '@/lib/browseros/helpers'
+} from '@/lib/browser/helpers'
 import {
   initializeSidePanelOptions,
   openSidePanel,
   prepareTabSidePanel,
   toggleSidePanel,
-} from '@/lib/browseros/toggleSidePanel'
+} from '@/lib/browser/toggleSidePanel'
 import { checkAndShowChangelog } from '@/lib/changelog/changelog-notifier'
 import { fetchMcpTools } from '@/lib/mcp/client'
 import {

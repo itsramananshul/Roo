@@ -9,9 +9,9 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from '@/components/ui/popover'
-import { getBrowserOSAdapter } from '@/lib/browseros/adapter'
-import { getProxyPort } from '@/lib/browseros/helpers'
-import { BROWSEROS_PREFS } from '@/lib/browseros/prefs'
+import { getRooAdapter } from '@/lib/browser/adapter'
+import { getProxyPort } from '@/lib/browser/helpers'
+import { BROWSER_PREFS } from '@/lib/browser/prefs'
 import { waitForServerHealth } from './server-health'
 import { PROXY_PORT_MIN, parseProxyPort } from './server-port-editor.helpers'
 
@@ -23,12 +23,12 @@ async function readCurrentPort(): Promise<number> {
   try {
     return await getProxyPort()
   } catch {
-    // Pref unset or BrowserOS API unavailable — fall back to the default port
+    // Pref unset or Roo API unavailable — fall back to the default port
     return PROXY_PORT_MIN
   }
 }
 
-/** Popover for editing the MCP proxy port and waiting for BrowserOS to rebind it. */
+/** Popover for editing the MCP proxy port and waiting for Roo to rebind it. */
 export const ServerPortEditor: FC<ServerPortEditorProps> = ({
   onPortChanged,
 }) => {
@@ -70,8 +70,8 @@ export const ServerPortEditor: FC<ServerPortEditorProps> = ({
     setIsSaving(true)
     setError(null)
     try {
-      const success = await getBrowserOSAdapter().setPref(
-        BROWSEROS_PREFS.PROXY_PORT,
+      const success = await getRooAdapter().setPref(
+        BROWSER_PREFS.PROXY_PORT,
         result.port,
       )
       if (!success) {

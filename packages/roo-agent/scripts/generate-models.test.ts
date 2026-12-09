@@ -72,11 +72,11 @@ describe('generateModelsData', () => {
           }),
         }),
       },
-      { 'source-provider': 'browseros-provider' },
+      { 'source-provider': 'roo-provider' },
     )
 
-    expect(Object.keys(output)).toEqual(['browseros-provider'])
-    expect(output['browseros-provider']).toEqual({
+    expect(Object.keys(output)).toEqual(['roo-provider'])
+    expect(output['roo-provider']).toEqual({
       name: 'Source Provider',
       doc: 'https://example.com/docs',
       models: [
@@ -112,10 +112,10 @@ describe('generateModelsData', () => {
           plain: model({ id: 'plain-model' }),
         }),
       },
-      { 'source-provider': 'browseros-provider' },
+      { 'source-provider': 'roo-provider' },
     )
 
-    const models = output['browseros-provider']?.models ?? []
+    const models = output['roo-provider']?.models ?? []
     const reasoner = models.find((m) => m.id === 'reasoner-model')
     const plain = models.find((m) => m.id === 'plain-model')
 
@@ -166,10 +166,10 @@ describe('generateModelsData', () => {
           }),
         }),
       },
-      { 'source-provider': 'browseros-provider' },
+      { 'source-provider': 'roo-provider' },
     )
 
-    expect(output['browseros-provider']?.models.map((m) => m.id)).toEqual([
+    expect(output['roo-provider']?.models.map((m) => m.id)).toEqual([
       'chat-model',
     ])
   })
@@ -183,10 +183,10 @@ describe('generateModelsData', () => {
           c: model({ id: 'c-model', last_updated: '2026-02-01' }),
         }),
       },
-      { 'source-provider': 'browseros-provider' },
+      { 'source-provider': 'roo-provider' },
     )
 
-    expect(output['browseros-provider']?.models.map((m) => m.id)).toEqual([
+    expect(output['roo-provider']?.models.map((m) => m.id)).toEqual([
       'c-model',
       'a-model',
       'b-model',
@@ -202,20 +202,20 @@ describe('generateModelsData', () => {
             second: model({ id: 'duplicate-model' }),
           }),
         },
-        { 'source-provider': 'browseros-provider' },
+        { 'source-provider': 'roo-provider' },
       ),
-    ).toThrow('Duplicate model id for browseros-provider: duplicate-model')
+    ).toThrow('Duplicate model id for roo-provider: duplicate-model')
   })
 
   test('rejects missing required providers', () => {
     expect(() =>
-      generateModelsData({}, { 'source-provider': 'browseros-provider' }),
+      generateModelsData({}, { 'source-provider': 'roo-provider' }),
     ).toThrow('Provider not found in models.dev: source-provider')
   })
 
   test('formats generated JSON with a trailing newline', () => {
     const output = {
-      'browseros-provider': {
+      'roo-provider': {
         name: 'Source Provider',
         doc: 'https://example.com/docs',
         models: [],

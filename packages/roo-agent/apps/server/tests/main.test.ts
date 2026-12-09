@@ -10,8 +10,8 @@ const config = {
   serverPort: 9100,
   agentPort: 9100,
   extensionPort: null,
-  resourcesDir: '/tmp/browseros-resources',
-  executionDir: '/tmp/browseros-execution',
+  resourcesDir: '/tmp/roo-resources',
+  executionDir: '/tmp/roo-execution',
   mcpAllowRemote: false,
   aiSdkDevtoolsEnabled: false,
   instanceClientId: 'client-test',
@@ -51,9 +51,9 @@ describe('Application.start', () => {
     expect(loggerError).not.toHaveBeenCalled()
   })
 
-  it('stores the database below the BrowserOS directory instead of the execution directory', async () => {
-    const originalBrowserosDir = process.env.BROWSEROS_DIR
-    process.env.BROWSEROS_DIR = '/tmp/browseros-test-state'
+  it('stores the database below the Roo directory instead of the execution directory', async () => {
+    const originalRooDir = process.env.ROO_DIR
+    process.env.ROO_DIR = '/tmp/roo-test-state'
 
     try {
       const { Application, initializeDb } = await setupApplicationTest()
@@ -62,14 +62,14 @@ describe('Application.start', () => {
       await app.start()
 
       expect(initializeDb).toHaveBeenCalledWith({
-        dbPath: '/tmp/browseros-test-state/db/roo.sqlite',
+        dbPath: '/tmp/roo-test-state/db/roo.sqlite',
         resourcesDir: config.resourcesDir,
       })
     } finally {
-      if (originalBrowserosDir === undefined) {
-        delete process.env.BROWSEROS_DIR
+      if (originalRooDir === undefined) {
+        delete process.env.ROO_DIR
       } else {
-        process.env.BROWSEROS_DIR = originalBrowserosDir
+        process.env.ROO_DIR = originalRooDir
       }
     }
   })
@@ -91,7 +91,7 @@ async function setupApplicationTest() {
   const apiServer = await import('../src/api/server')
   const browserModule = await import('@roo/browser-core/browser')
   const cdpModule = await import('@roo/browser-core/backends/cdp')
-  const browserosDir = await import('../src/lib/data-dir')
+  const rooDir = await import('../src/lib/data-dir')
   const dbModule = await import('../src/lib/db')
   const identityModule = await import('../src/lib/identity')
   const installationIdModule = await import('../src/lib/installation-id')
@@ -105,17 +105,17 @@ async function setupApplicationTest() {
     cdpConnect,
   )
 
-  spyOn(browserosDir, 'cleanOldSessions').mockImplementation(async () => {})
-  spyOn(browserosDir, 'migrateLegacyDataDir').mockImplementation(() => {})
-  spyOn(browserosDir, 'ensureDataDir').mockImplementation(async () => {})
-  spyOn(browserosDir, 'writeServerConfig').mockImplementation(async () => {})
-  spyOn(browserosDir, 'removeServerConfigSync').mockImplementation(() => {})
+  spyOn(rooDir, 'cleanOldSessions').mockImplementation(async () => {})
+  spyOn(rooDir, 'migrateLegacyDataDir').mockImplementation(() => {})
+  spyOn(rooDir, 'ensureDataDir').mockImplementation(async () => {})
+  spyOn(rooDir, 'writeServerConfig').mockImplementation(async () => {})
+  spyOn(rooDir, 'removeServerConfigSync').mockImplementation(() => {})
 
   const initializeDb = spyOn(dbModule, 'initializeDb').mockImplementation(
     () =>
       ({
-        path: '/tmp/browseros-state/db/browseros.sqlite',
-        migrationsDir: '/tmp/browseros-resources/db/migrations',
+        path: '/tmp/roo-state/db/roo.sqlite',
+        migrationsDir: '/tmp/roo-resources/db/migrations',
         sqlite: { close: () => {} },
         db: {},
       }) as never,
@@ -128,9 +128,7 @@ async function setupApplicationTest() {
     identityModule.identity,
     'initialize',
   ).mockImplementation(() => {})
-  spyOn(identityModule.identity, 'getBrowserOSId').mockImplementation(
-    () => 'browseros-id',
-  )
+  spyOn(identityModule.identity, 'getRooId').mockImplementation(() => 'roo-id')
 
   const loggerInfo = spyOn(loggerModule.logger, 'info').mockImplementation(
     () => {},

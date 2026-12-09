@@ -49,9 +49,9 @@ function fakeBrowser(
     )
       return 3_000
     if (expression.includes('matchedSelectors')) return pageSignals
-    if (expression === 'Boolean(window.__browserosAutoconsent)') return true
-    if (expression.includes('__browserosAutoconsent.start(')) return undefined
-    if (expression.includes('__browserosAutoconsent.state')) {
+    if (expression === 'Boolean(window.__rooAutoconsent)') return true
+    if (expression.includes('__rooAutoconsent.start(')) return undefined
+    if (expression.includes('__rooAutoconsent.state')) {
       return {
         lifecycle: 'nothingDetected',
         detectedCmps: [],
@@ -107,17 +107,17 @@ function textOf(result: { content: unknown[] }): string {
     .join('\n')
 }
 
-let browserosDir = ''
+let rooDir = ''
 let previousDir: string | undefined
 beforeEach(() => {
-  previousDir = process.env.BROWSEROS_DIR
-  browserosDir = mkdtempSync(join(tmpdir(), 'web-read-test-'))
-  process.env.BROWSEROS_DIR = browserosDir
+  previousDir = process.env.ROO_DIR
+  rooDir = mkdtempSync(join(tmpdir(), 'web-read-test-'))
+  process.env.ROO_DIR = rooDir
 })
 afterEach(() => {
-  if (previousDir === undefined) delete process.env.BROWSEROS_DIR
-  else process.env.BROWSEROS_DIR = previousDir
-  rmSync(browserosDir, { recursive: true, force: true })
+  if (previousDir === undefined) delete process.env.ROO_DIR
+  else process.env.ROO_DIR = previousDir
+  rmSync(rooDir, { recursive: true, force: true })
 })
 
 describe('web_read', () => {

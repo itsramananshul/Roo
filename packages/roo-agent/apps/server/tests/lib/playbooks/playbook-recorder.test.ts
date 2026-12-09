@@ -167,7 +167,7 @@ const ACP_RUN: UIMessage[] = [
     parts: [
       {
         type: 'dynamic-tool',
-        toolName: 'mcp__browseros__navigate',
+        toolName: 'mcp__roo__navigate',
         toolCallId: 'd1',
         state: 'output-available',
         input: { page: 2, url: 'https://github.com/issues' },
@@ -175,7 +175,7 @@ const ACP_RUN: UIMessage[] = [
       },
       {
         type: 'dynamic-tool',
-        toolName: 'mcp__browseros__act',
+        toolName: 'mcp__roo__act',
         toolCallId: 'd2',
         state: 'output-available',
         input: { page: 2, kind: 'fill', ref: 'e7', value: 'bun crash' },
@@ -183,7 +183,7 @@ const ACP_RUN: UIMessage[] = [
       },
       {
         type: 'dynamic-tool',
-        toolName: 'mcp__browseros__some_new_tool',
+        toolName: 'mcp__roo__some_new_tool',
         toolCallId: 'd3',
         state: 'output-available',
         input: { page: 2, query: 'x', password: 'hunter2!' },
@@ -259,7 +259,7 @@ describe('playbook recorder', () => {
   })
 
   test('helpers', () => {
-    expect(normalizeToolName('mcp__browseros_mcp__act')).toBe('act')
+    expect(normalizeToolName('mcp__roo_mcp__act')).toBe('act')
     expect(normalizeToolName('act')).toBe('act')
     expect(redactUrl('https://user:pw@example.com/?q=1&api_key=zzz')).toBe(
       'https://example.com/?q=1&api_key=[redacted]',

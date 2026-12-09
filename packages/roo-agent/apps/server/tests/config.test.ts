@@ -10,17 +10,17 @@ describe('loadServerConfig', () => {
   let originalEnv: NodeJS.ProcessEnv
 
   beforeEach(() => {
-    tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'browseros-config-test-'))
+    tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'roo-config-test-'))
     originalEnv = { ...process.env }
 
-    delete process.env.BROWSEROS_CDP_PORT
-    delete process.env.BROWSEROS_SERVER_PORT
-    delete process.env.BROWSEROS_EXTENSION_PORT
-    delete process.env.BROWSEROS_RESOURCES_DIR
-    delete process.env.BROWSEROS_EXECUTION_DIR
-    delete process.env.BROWSEROS_INSTALL_ID
-    delete process.env.BROWSEROS_CLIENT_ID
-    delete process.env.BROWSEROS_AI_SDK_DEVTOOLS
+    delete process.env.ROO_CDP_PORT
+    delete process.env.ROO_SERVER_PORT
+    delete process.env.ROO_EXTENSION_PORT
+    delete process.env.ROO_RESOURCES_DIR
+    delete process.env.ROO_EXECUTION_DIR
+    delete process.env.ROO_INSTALL_ID
+    delete process.env.ROO_CLIENT_ID
+    delete process.env.ROO_AI_SDK_DEVTOOLS
   })
 
   afterEach(() => {
@@ -74,7 +74,7 @@ describe('loadServerConfig', () => {
     assert.strictEqual(result.value.mcpAllowRemote, true)
     assert.strictEqual(result.value.instanceClientId, 'user-123')
     assert.strictEqual(result.value.instanceInstallId, 'install-456')
-    assert.strictEqual(result.value.instanceBrowserosVersion, '1.0.0')
+    assert.strictEqual(result.value.instanceRooVersion, '1.0.0')
     assert.strictEqual(result.value.instanceChromiumVersion, '140.0.0.0')
   })
 
@@ -82,7 +82,7 @@ describe('loadServerConfig', () => {
     const configPath = writeSidecarConfig()
 
     const result = loadServerConfig([
-      '/usr/bin/browseros_server',
+      '/usr/bin/roo-server',
       '--config',
       configPath,
     ])
@@ -94,10 +94,10 @@ describe('loadServerConfig', () => {
   })
 
   it('requires --config instead of falling back to defaults or env', () => {
-    process.env.BROWSEROS_CDP_PORT = '9222'
-    process.env.BROWSEROS_SERVER_PORT = '9223'
-    process.env.BROWSEROS_RESOURCES_DIR = tempDir
-    process.env.BROWSEROS_EXECUTION_DIR = tempDir
+    process.env.ROO_CDP_PORT = '9222'
+    process.env.ROO_SERVER_PORT = '9223'
+    process.env.ROO_RESOURCES_DIR = tempDir
+    process.env.ROO_EXECUTION_DIR = tempDir
 
     const result = loadServerConfig(['bun', 'src/index.ts'])
 
@@ -135,13 +135,13 @@ describe('loadServerConfig', () => {
   })
 
   it('ignores old server runtime env vars when --config is present', () => {
-    process.env.BROWSEROS_CDP_PORT = '1111'
-    process.env.BROWSEROS_SERVER_PORT = '2222'
-    process.env.BROWSEROS_EXTENSION_PORT = '3333'
-    process.env.BROWSEROS_RESOURCES_DIR = '/wrong/resources'
-    process.env.BROWSEROS_EXECUTION_DIR = '/wrong/execution'
-    process.env.BROWSEROS_INSTALL_ID = 'wrong-install'
-    process.env.BROWSEROS_CLIENT_ID = 'wrong-client'
+    process.env.ROO_CDP_PORT = '1111'
+    process.env.ROO_SERVER_PORT = '2222'
+    process.env.ROO_EXTENSION_PORT = '3333'
+    process.env.ROO_RESOURCES_DIR = '/wrong/resources'
+    process.env.ROO_EXECUTION_DIR = '/wrong/execution'
+    process.env.ROO_INSTALL_ID = 'wrong-install'
+    process.env.ROO_CLIENT_ID = 'wrong-client'
 
     const configPath = writeSidecarConfig()
     const result = loadServerConfig([
@@ -220,7 +220,7 @@ describe('loadServerConfig', () => {
   })
 
   it('keeps the AI SDK devtools toggle outside the sidecar contract', () => {
-    process.env.BROWSEROS_AI_SDK_DEVTOOLS = 'true'
+    process.env.ROO_AI_SDK_DEVTOOLS = 'true'
     const configPath = writeSidecarConfig()
 
     const result = loadServerConfig([

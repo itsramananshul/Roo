@@ -59,10 +59,10 @@ const MISSING_INSTALL_ID_MESSAGE =
   'App connectors are unavailable because this installation has no ID yet.'
 
 function disabledStatus(
-  browserosId: string | undefined,
+  rooId: string | undefined,
   apiKey: string | undefined,
 ): Extract<KlavisProxyStatus, { state: 'disabled' }> | null {
-  if (!browserosId) {
+  if (!rooId) {
     return {
       state: 'disabled',
       reason: 'missing_install_id',
@@ -86,7 +86,7 @@ export interface KlavisApiKeyStatus {
 }
 
 export interface KlavisServiceDeps {
-  browserosId?: string | null
+  rooId?: string | null
   /** The user's own Klavis API key; connectors stay off without one. */
   apiKey?: string | null
   /** Where the user's key is saved; required for the Settings routes. */
@@ -103,7 +103,7 @@ export interface KlavisServiceDeps {
 
 /** Owns Klavis catalog, auth, Strata lifecycle, cache, and tool exposure. */
 export class KlavisService {
-  private readonly browserosId?: string
+  private readonly rooId?: string
   private readonly apiKeyStore?: KlavisApiKeyStore
   private readonly createClient: (apiKey: string) => KlavisClient
   private client: KlavisClient | null
@@ -118,7 +118,7 @@ export class KlavisService {
   private status: KlavisProxyStatus
 
   constructor(deps: KlavisServiceDeps) {
-    this.browserosId = deps.browserosId ?? undefined
+    this.rooId = deps.rooId ?? undefined
     this.apiKeyStore = deps.apiKeyStore
     this.createClient =
       deps.createClient ?? ((apiKey) => new KlavisClient({ apiKey }))
@@ -132,7 +132,7 @@ export class KlavisService {
 
   private idleStatus(): KlavisProxyStatus {
     return (
-      disabledStatus(this.browserosId, this.client ? 'set' : undefined) ?? {
+      disabledStatus(this.rooId, this.client ? 'set' : undefined) ?? {
         state: 'stopped',
       }
     )
@@ -140,9 +140,7 @@ export class KlavisService {
 
   /** True once both the installation ID and a Klavis API key are present. */
   isConfigured(): boolean {
-    return (
-      disabledStatus(this.browserosId, this.client ? 'set' : undefined) === null
-    )
+    return disabledStatus(this.rooId, this.client ? 'set' : undefined) === null
   }
 
   /**
@@ -152,7 +150,7 @@ export class KlavisService {
   async setApiKey(apiKey: string | null): Promise<void> {
     await this.stop()
     this.client = apiKey ? this.createClient(apiKey) : null
-    if (this.browserosId) this.cache.invalidate(this.browserosId)
+    if (this.rooId) this.cache.invalidate(this.rooId)
     this.status = this.idleStatus()
     this.start()
   }
@@ -234,8 +232,8 @@ export class KlavisService {
   }
 
   async getUserIntegrations(): Promise<UserIntegration[]> {
-    const { browserosId, client } = this.requireConfigured()
-    return client.getUserIntegrations(browserosId)
+    const { rooId, client } = this.requireConfigured()
+    return client.getUserIntegrations(rooId)
   }
 
   async getConnectorInventory(
@@ -259,19 +257,19 @@ export class KlavisService {
     if (!intent) {
       throw new Error(`Invalid server: ${serverName}`)
     }
-    const { browserosId } = this.requireConfigured()
-    this.cache.invalidate(browserosId)
+    const { rooId } = this.requireConfigured()
+    this.cache.invalidate(rooId)
     return intent
   }
 
   async createConnectionIntents(
     serverNames: readonly string[],
   ): Promise<ConnectorConnectionIntent[]> {
-    const { browserosId, client } = this.requireConfigured()
+    const { rooId, client } = this.requireConfigured()
     for (const serverName of serverNames) {
       this.requireSupportedConnector(serverName)
     }
-    const result = await client.createStrata(browserosId, [...serverNames])
+    const result = await client.createStrata(rooId, [...serverNames])
     return serverNames.map((serverName) => ({
       serverName,
       strataId: result.strataId,
@@ -282,18 +280,18 @@ export class KlavisService {
   }
 
   async submitApiKey(input: SubmitApiKeyInput): Promise<void> {
-    const { browserosId, client } = this.requireConfigured()
+    const { rooId, client } = this.requireConfigured()
     this.requireSupportedConnector(input.serverName)
     await client.submitApiKey(input.apiKeyUrl, input.apiKey)
-    this.cache.invalidate(browserosId)
+    this.cache.invalidate(rooId)
   }
 
   async removeConnector(serverName: string): Promise<void> {
-    const { browserosId, client } = this.requireConfigured()
+    const { rooId, client } = this.requireConfigured()
     this.requireSupportedConnector(serverName)
-    const strata = await client.createStrata(browserosId, [serverName])
+    const strata = await client.createStrata(rooId, [serverName])
     await client.deleteServersFromStrata(strata.strataId, [serverName])
-    this.cache.invalidate(browserosId)
+    this.cache.invalidate(rooId)
   }
 
   buildAiSdkToolSet(scope: ConnectorToolScope = {}): ToolSet {
@@ -324,7 +322,7 @@ export class KlavisService {
   }
 
   private async attemptConnect(attemptIndex: number): Promise<void> {
-    if (this.stopped || !this.browserosId || !this.client) {
+    if (this.stopped || !this.rooId || !this.client) {
       return
     }
 
@@ -332,7 +330,7 @@ export class KlavisService {
       const session = await this.connect({
         client: this.client,
         cache: this.cache,
-        browserosId: this.browserosId,
+        rooId: this.rooId,
         servers: getConnectorServerNames(),
       })
       if (this.stopped) {
@@ -401,16 +399,13 @@ export class KlavisService {
     }
   }
 
-  private requireConfigured(): { browserosId: string; client: KlavisClient } {
-    const disabled = disabledStatus(
-      this.browserosId,
-      this.client ? 'set' : undefined,
-    )
+  private requireConfigured(): { rooId: string; client: KlavisClient } {
+    const disabled = disabledStatus(this.rooId, this.client ? 'set' : undefined)
     if (disabled) {
       throw new KlavisNotConfiguredError(disabled.reason, disabled.message)
     }
     return {
-      browserosId: this.browserosId as string,
+      rooId: this.rooId as string,
       client: this.client as KlavisClient,
     }
   }

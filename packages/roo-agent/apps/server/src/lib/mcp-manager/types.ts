@@ -3,7 +3,7 @@
  * Copyright 2025 BrowserOS
  * SPDX-License-Identifier: AGPL-3.0-or-later
  *
- * Public types the BrowserOS mcp-manager service exposes. Mirrors
+ * Public types the Roo mcp-manager service exposes. Mirrors
  * just enough of `agent-mcp-manager`'s surface for the API + UI to
  * consume without leaking the upstream's library types everywhere.
  */
@@ -18,7 +18,7 @@ export interface McpAgentRow {
   displayName: string
   /** True when one of the agent's install-check paths resolves on disk. */
   installed: boolean
-  /** True when BrowserOS is currently linked into this agent's config. */
+  /** True when Roo is currently linked into this agent's config. */
   linked: boolean
   /** Absolute path of the agent's config file (when resolvable). */
   configPath: string | null

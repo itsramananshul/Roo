@@ -1,6 +1,6 @@
 # @roo/cdp-protocol
 
-Type-safe Chrome DevTools Protocol bindings for BrowserOS.
+Type-safe Chrome DevTools Protocol bindings for Roo.
 
 > **Internal package** — auto-generated TypeScript types and API wrappers for all CDP domains. Used by `@roo/server` to communicate with Chromium.
 
@@ -54,7 +54,7 @@ All standard Chrome DevTools Protocol domains are supported:
 | **Security** | Security, WebAuthn, FedCm |
 | **Storage** | IndexedDB, Storage, FileSystem |
 | **Other** | Accessibility, Animation, Audits, Autofill, BackgroundService, BluetoothEmulation, EventBreakpoints, HeadlessExperimental, LayerTree, Log, Preload, Schema, SystemInfo, Tethering |
-| **BrowserOS Custom** | Bookmarks, CrashReportContext, History, WebMCP |
+| **Roo Custom** | Bookmarks, CrashReportContext, History, WebMCP |
 
 ## Structure
 

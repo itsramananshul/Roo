@@ -9,7 +9,7 @@ type SwitchProps = ComponentProps<'button'> & {
   onCheckedChange?: (checked: boolean) => void
 }
 
-const BROWSEROS_PREFS = {
+const BROWSER_PREFS = {
   MCP_PORT: 'browseros.server.mcp_port',
   PROVIDERS: 'browseros.providers',
   THIRD_PARTY_LLM_PROVIDERS: 'browseros.third_party_llm.providers',
@@ -36,7 +36,7 @@ const Feature = {
 
 type FeatureValue = (typeof Feature)[keyof typeof Feature]
 type CapabilitiesState = {
-  browserOSVersion: number[] | null
+  rooVersion: number[] | null
   serverVersion: number[] | null
 }
 
@@ -92,7 +92,7 @@ function checkFeatureSupport(
   feature: FeatureValue,
 ): boolean {
   if (feature === Feature.AGENT_HARNESS_SUPPORT) {
-    return compareVersionAtLeast(state.browserOSVersion, [0, 46, 0, 0])
+    return compareVersionAtLeast(state.rooVersion, [0, 46, 0, 0])
   }
   return false
 }
@@ -106,8 +106,8 @@ let renderedSwitches: Array<{
   onCheckedChange?: (checked: boolean) => void
 }> = []
 
-const browserOSAdapter = {
-  getBrowserosVersion: async () => null,
+const rooAdapter = {
+  getRooVersion: async () => null,
   getPref: async (name: string) =>
     new Promise<{ value: unknown } | null>((resolve) => {
       if (getPrefError) {
@@ -122,7 +122,7 @@ const browserOSAdapter = {
         getPref(name, resolve)
         return
       }
-      resolve(name === BROWSEROS_PREFS.MCP_PORT ? { value: 9105 } : null)
+      resolve(name === BROWSER_PREFS.MCP_PORT ? { value: 9105 } : null)
     }),
   setPref: async (name: string, value: unknown) => {
     setPrefCalls.push({ name, value })
@@ -156,22 +156,22 @@ mock.module('@/components/ui/switch', () => ({
   },
 }))
 
-mock.module('@/lib/browseros/adapter', () => ({
-  BrowserOSAdapter: {
-    getInstance: () => browserOSAdapter,
+mock.module('@/lib/browser/adapter', () => ({
+  RooAdapter: {
+    getInstance: () => rooAdapter,
   },
-  getBrowserOSAdapter: () => browserOSAdapter,
+  getRooAdapter: () => rooAdapter,
 }))
 
-mock.module('@/lib/browseros/prefs', () => ({
-  BROWSEROS_PREFS,
+mock.module('@/lib/browser/prefs', () => ({
+  BROWSER_PREFS,
 }))
 
-mock.module('@/lib/browseros/capabilities', () => ({
+mock.module('@/lib/browser/capabilities', () => ({
   Capabilities: {
     getStaticSupport: () => null,
     supports: async () => false,
-    getBrowserOSVersion: async () => null,
+    getRooVersion: async () => null,
     getServerVersion: async () => null,
     initialize: async () => {},
     reset: () => {},

@@ -21,7 +21,7 @@ const executeTool: typeof executeToolRaw = (...args) =>
 const session = {} as BrowserSession
 let dir: string
 let formPath: string
-const previous = process.env.BROWSEROS_DIR
+const previous = process.env.ROO_DIR
 
 /** A small AcroForm with one field of each fillable type. */
 async function createForm(path: string): Promise<void> {
@@ -55,13 +55,13 @@ function textOf(result: ToolResult): string {
 beforeAll(async () => {
   dir = mkdtempSync(join(tmpdir(), 'pdf-form-'))
   setDocumentReadScope(access, { readOnly: false, workspaceDir: dir })
-  process.env.BROWSEROS_DIR = join(dir, 'state')
+  process.env.ROO_DIR = join(dir, 'state')
   formPath = join(dir, 'application.pdf')
   await createForm(formPath)
 })
 afterAll(() => {
-  if (previous === undefined) delete process.env.BROWSEROS_DIR
-  else process.env.BROWSEROS_DIR = previous
+  if (previous === undefined) delete process.env.ROO_DIR
+  else process.env.ROO_DIR = previous
   rmSync(dir, { recursive: true, force: true })
 })
 

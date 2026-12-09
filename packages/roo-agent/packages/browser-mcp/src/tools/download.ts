@@ -10,7 +10,7 @@ import { recordBrowserOutputFile } from './output-file'
 export const download = defineTool({
   name: 'download',
   description:
-    'Click an element (by ref from the last snapshot) to trigger a file download, and save it to a BrowserOS output file. Waits until the download finishes, however long it takes. Returns the saved path and filename. For downloads started some other way, use `downloads`.',
+    'Click an element (by ref from the last snapshot) to trigger a file download, and save it to a Roo output file. Waits until the download finishes, however long it takes. Returns the saved path and filename. For downloads started some other way, use `downloads`.',
   input: z
     .object({
       page: z.number().int().describe('Page id from `tabs`.'),

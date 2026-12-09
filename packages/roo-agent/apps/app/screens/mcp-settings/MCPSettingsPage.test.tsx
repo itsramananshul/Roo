@@ -21,7 +21,7 @@ mock.module('@/components/ui/button', () => ({
     createElement('button', { type: 'button' }, children),
 }))
 
-mock.module('@/lib/browseros/helpers', () => ({
+mock.module('@/lib/browser/helpers', () => ({
   getMcpServerUrl: async () => 'http://127.0.0.1:9200/mcp',
 }))
 

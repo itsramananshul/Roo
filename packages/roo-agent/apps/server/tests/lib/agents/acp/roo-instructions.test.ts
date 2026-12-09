@@ -10,9 +10,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
   acpWorkspaceDir,
-  BROWSEROS_ACP_INSTRUCTIONS,
   ensureAcpWorkspace,
-} from '../../../../src/lib/agents/acp/browseros-instructions'
+  ROO_ACP_INSTRUCTIONS,
+} from '../../../../src/lib/agents/acp/roo-instructions'
 
 const dirs: string[] = []
 
@@ -23,37 +23,37 @@ afterEach(async () => {
 })
 
 describe('acpWorkspaceDir', () => {
-  it('is a stable path under the BrowserOS dir', () => {
-    expect(acpWorkspaceDir('/home/x/.browseros')).toBe(
-      '/home/x/.browseros/agents/acp-workspace',
+  it('is a stable path under the Roo dir', () => {
+    expect(acpWorkspaceDir('/home/x/.roo')).toBe(
+      '/home/x/.roo/agents/acp-workspace',
     )
   })
 })
 
 describe('ensureAcpWorkspace', () => {
   it('creates the workspace and writes CLAUDE.md and AGENTS.md with the instructions', async () => {
-    const browserosDir = await mkdtemp(join(tmpdir(), 'acp-instructions-'))
-    dirs.push(browserosDir)
+    const rooDir = await mkdtemp(join(tmpdir(), 'acp-instructions-'))
+    dirs.push(rooDir)
 
-    const workspace = await ensureAcpWorkspace(browserosDir)
-    expect(workspace).toBe(acpWorkspaceDir(browserosDir))
+    const workspace = await ensureAcpWorkspace(rooDir)
+    expect(workspace).toBe(acpWorkspaceDir(rooDir))
 
     const claude = await readFile(join(workspace, 'CLAUDE.md'), 'utf8')
     const agents = await readFile(join(workspace, 'AGENTS.md'), 'utf8')
-    expect(claude).toBe(BROWSEROS_ACP_INSTRUCTIONS)
-    expect(agents).toBe(BROWSEROS_ACP_INSTRUCTIONS)
+    expect(claude).toBe(ROO_ACP_INSTRUCTIONS)
+    expect(agents).toBe(ROO_ACP_INSTRUCTIONS)
     expect(claude).toContain('use only the MCP server named')
     expect(claude).toContain('browseros-neo')
   })
 
   it('is idempotent across repeated calls', async () => {
-    const browserosDir = await mkdtemp(join(tmpdir(), 'acp-instructions-'))
-    dirs.push(browserosDir)
+    const rooDir = await mkdtemp(join(tmpdir(), 'acp-instructions-'))
+    dirs.push(rooDir)
 
-    await ensureAcpWorkspace(browserosDir)
-    const workspace = await ensureAcpWorkspace(browserosDir)
+    await ensureAcpWorkspace(rooDir)
+    const workspace = await ensureAcpWorkspace(rooDir)
     expect(await readFile(join(workspace, 'CLAUDE.md'), 'utf8')).toBe(
-      BROWSEROS_ACP_INSTRUCTIONS,
+      ROO_ACP_INSTRUCTIONS,
     )
   })
 })

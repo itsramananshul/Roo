@@ -23,4 +23,9 @@ export const PATHS = {
   SOUL_FILE_NAME: 'SOUL.md',
   SERVER_CONFIG_FILE_NAME: 'server.json',
   SESSION_RETENTION_DAYS: 30,
+  /** The browser bundle inside an installed Roo.app (macOS). */
+  DEFAULT_BROWSER_APP: '/Applications/Roo.app/Contents/Resources/Browser.app',
+  /** Its executable, as renamed by packaging/macos/tools/rebrand-browser.py. */
+  DEFAULT_BROWSER_BINARY:
+    '/Applications/Roo.app/Contents/Resources/Browser.app/Contents/MacOS/Roo Navigator',
 } as const

@@ -31,9 +31,10 @@ import {
 } from '@roo/agent-mcp-manager'
 import { logger } from '../logger'
 import {
-  BROWSEROS_MCP_SERVER_NAME,
-  BROWSEROS_MCP_STDIO_SERVER_NAME,
   getMcpManager,
+  MANAGED_MCP_SERVER_NAMES,
+  ROO_MCP_SERVER_NAME,
+  ROO_MCP_STDIO_SERVER_NAME,
 } from './manager'
 import type {
   InstallAgentResult,
@@ -70,15 +71,12 @@ export const CURATED_AGENTS: readonly AgentId[] = [
 ]
 
 /**
- * The two server-names BrowserOS manages in the manifest. Every
- * surfaced agent supports HTTP, so installs only ever write the HTTP
- * entry; the stdio name is swept on uninstall to clean up any legacy
- * link left by an earlier catalog version.
+ * The server-names Roo manages in the manifest. Every surfaced agent supports
+ * HTTP, so installs only ever write the HTTP entry; the stdio name and the
+ * pre-rename names are swept on install and uninstall to clean up links left
+ * by earlier versions.
  */
-const BROWSEROS_SERVER_NAMES: readonly string[] = [
-  BROWSEROS_MCP_SERVER_NAME,
-  BROWSEROS_MCP_STDIO_SERVER_NAME,
-]
+const ROO_SERVER_NAMES = MANAGED_MCP_SERVER_NAMES
 
 interface AgentServerPlan {
   serverName: string
@@ -103,14 +101,14 @@ function planFor(agentId: AgentId, currentUrl: string): AgentServerPlan {
       command: 'npx',
       args: ['mcp-remote', currentUrl],
     }
-    return { serverName: BROWSEROS_MCP_STDIO_SERVER_NAME, spec }
+    return { serverName: ROO_MCP_STDIO_SERVER_NAME, spec }
   }
   const spec: McpHttpSpec = { transport: 'http', url: currentUrl }
-  return { serverName: BROWSEROS_MCP_SERVER_NAME, spec }
+  return { serverName: ROO_MCP_SERVER_NAME, spec }
 }
 
 /**
- * Detects the curated agents on disk and reports BrowserOS's link
+ * Detects the curated agents on disk and reports Roo's link
  * state per agent. Only agents installed on the machine or already
  * linked are returned, in curated order. Detection is injectable so
  * tests can avoid the real filesystem-walking implementation.
@@ -122,7 +120,7 @@ export async function listAgents(
   const detect = options.detect ?? detectInstalledAgents
   const [detectedRaw, links] = await Promise.all([
     detect(),
-    mgr.listLinks({ serverNames: [...BROWSEROS_SERVER_NAMES] }),
+    mgr.listLinks({ serverNames: [...ROO_SERVER_NAMES] }),
   ])
   const linkedByAgent = new Map(links.map((l) => [l.agent, l]))
   const detectedById = new Map(detectedRaw.map((a) => [a.id, a]))
@@ -132,7 +130,7 @@ export async function listAgents(
     const detected = detectedById.get(id)
     const link = linkedByAgent.get(id)
     const linked = link !== undefined
-    // An existing BrowserOS link means a working install regardless of
+    // An existing Roo link means a working install regardless of
     // what disk detection reports, so linked wins the `installed` flag.
     const installed = linked || (detected?.installed ?? false)
     // Only surface agents the user actually has, matching the cockpit
@@ -150,7 +148,7 @@ export async function listAgents(
 }
 
 /**
- * Install BrowserOS into the given agent's config. Idempotent: a
+ * Install Roo into the given agent's config. Idempotent: a
  * second call against the same agent + URL is a no-op at the disk
  * layer; if the URL drifted, `link` upserts the entry before writing.
  * Stdio-only agents are linked under a separate server name so each
@@ -158,7 +156,7 @@ export async function listAgents(
  *
  * Also sweeps the OPPOSITE server name's link for this agent. Without
  * this, an agent that was first installed under the http server
- * `browseros` and later re-routed to stdio by the upstream catalog
+ * `roo` and later re-routed to stdio by the upstream catalog
  * (or vice versa) would end up double-linked, with the stale entry
  * surviving every uninstall click that targets only the current
  * planFor() server.
@@ -183,7 +181,7 @@ export async function installInto(
     agent: agentId,
     allowOverwrite: true,
   })
-  logger.info('Installed BrowserOS MCP into agent', {
+  logger.info('Installed Roo MCP into agent', {
     agent: agentId,
     serverName,
   })
@@ -191,9 +189,9 @@ export async function installInto(
 }
 
 /**
- * Uninstall BrowserOS from the given agent's config. Tries every
- * server name BrowserOS manages because the same agent may be linked
- * under either `browseros` (http) or `browseros-stdio` depending on
+ * Uninstall Roo from the given agent's config. Tries every
+ * server name Roo manages because the same agent may be linked
+ * under either `roo` (http) or `roo-stdio` depending on
  * when it was last installed: the upstream catalog's transport
  * classification for a given agent can flip between library versions,
  * and a stale link under the prior server name would otherwise survive
@@ -210,10 +208,10 @@ export async function uninstallFrom(
   }
   const mgr = getMcpManager()
   let foreignError: ForeignEntryError | null = null
-  for (const serverName of BROWSEROS_SERVER_NAMES) {
+  for (const serverName of ROO_SERVER_NAMES) {
     try {
       await mgr.disconnect({ serverName, agent: agentId, removeIfLast: true })
-      logger.info('Uninstalled BrowserOS MCP from agent', {
+      logger.info('Uninstalled Roo MCP from agent', {
         agent: agentId,
         serverName,
       })
@@ -232,14 +230,14 @@ export async function uninstallFrom(
     return {
       success: false,
       message:
-        'Cannot remove a user-edited entry. Please remove BrowserOS from this agent manually and try again.',
+        'Cannot remove a user-edited entry. Please remove Roo from this agent manually and try again.',
     }
   }
   return { success: true }
 }
 
 /**
- * Cleans any pre-existing BrowserOS link for `agentId` under server
+ * Cleans any pre-existing Roo link for `agentId` under server
  * names other than the one we're about to link under. Best-effort:
  * ForeignEntryError and ServerNotFoundError are swallowed (nothing we
  * own to remove); any other error rethrows so install fails loudly.
@@ -249,7 +247,7 @@ async function sweepLegacyLinks(
   targetServerName: string,
 ): Promise<void> {
   const mgr = getMcpManager()
-  for (const serverName of BROWSEROS_SERVER_NAMES) {
+  for (const serverName of ROO_SERVER_NAMES) {
     if (serverName === targetServerName) continue
     try {
       await mgr.unlink({ serverName, agent: agentId })
@@ -271,7 +269,7 @@ export function humaniseInstallError(err: unknown): {
   if (err instanceof ForeignEntryError) {
     return {
       message:
-        "Cannot replace a user-edited entry. Please remove BrowserOS from this agent's config manually and try again.",
+        "Cannot replace a user-edited entry. Please remove Roo from this agent's config manually and try again.",
       status: 409,
     }
   }
@@ -284,7 +282,7 @@ export function humaniseInstallError(err: unknown): {
   }
   if (err instanceof UnsupportedTransportError) {
     return {
-      message: `This agent does not support BrowserOS's MCP transport. ${err.message}`,
+      message: `This agent does not support Roo's MCP transport. ${err.message}`,
       status: 400,
     }
   }
@@ -293,10 +291,10 @@ export function humaniseInstallError(err: unknown): {
 }
 
 /**
- * Startup self-heal. Disconnects BrowserOS from any agent that is no
+ * Startup self-heal. Disconnects Roo from any agent that is no
  * longer part of the curated surface, e.g. a Gemini or Claude Desktop
  * link created by an earlier build before those were dropped. Leaving
- * them linked would strand a BrowserOS entry in a config the panel can
+ * them linked would strand a Roo entry in a config the panel can
  * no longer show a disconnect row for. Runs non-blocking at boot;
  * per-agent failures are swallowed so one bad config cannot block the
  * rest. Returns the agents that were actually unlinked.
@@ -306,7 +304,7 @@ export async function cleanupNonCuratedLinks(): Promise<AgentId[]> {
   const curated = new Set<string>(CURATED_AGENTS)
   let links: Awaited<ReturnType<typeof mgr.listLinks>>
   try {
-    links = await mgr.listLinks({ serverNames: [...BROWSEROS_SERVER_NAMES] })
+    links = await mgr.listLinks({ serverNames: [...ROO_SERVER_NAMES] })
   } catch (err) {
     logger.warn('MCP manager: could not list links for non-curated cleanup', {
       error: err instanceof Error ? err.message : String(err),
@@ -319,7 +317,7 @@ export async function cleanupNonCuratedLinks(): Promise<AgentId[]> {
   const removed: AgentId[] = []
   for (const agent of stale) {
     let didRemove = false
-    for (const serverName of BROWSEROS_SERVER_NAMES) {
+    for (const serverName of ROO_SERVER_NAMES) {
       try {
         const summary = await mgr.disconnect({
           serverName,

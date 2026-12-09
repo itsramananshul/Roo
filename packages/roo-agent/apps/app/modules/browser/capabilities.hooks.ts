@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Capabilities, Feature } from '@/lib/browseros/capabilities'
+import { Capabilities, Feature } from '@/lib/browser/capabilities'
 
 interface CapabilitiesState {
-  browserOSVersion: string | null
+  rooVersion: string | null
   serverVersion: string | null
   supportedFeatures: Map<Feature, boolean>
 }
@@ -10,7 +10,7 @@ interface CapabilitiesState {
 export interface UseCapabilitiesResult {
   supports: (feature: Feature) => boolean
   isLoading: boolean
-  browserOSVersion: string | null
+  rooVersion: string | null
   serverVersion: string | null
 }
 
@@ -42,7 +42,7 @@ function getInitialSupportedFeatures(): Map<Feature, boolean> {
 export function useCapabilities(): UseCapabilitiesResult {
   const [isLoading, setIsLoading] = useState(true)
   const [state, setState] = useState<CapabilitiesState>(() => ({
-    browserOSVersion: null,
+    rooVersion: null,
     serverVersion: null,
     supportedFeatures: getInitialSupportedFeatures(),
   }))
@@ -51,8 +51,8 @@ export function useCapabilities(): UseCapabilitiesResult {
     let cancelled = false
 
     async function init() {
-      const [browserOSVersion, serverVersion] = await Promise.all([
-        Capabilities.getBrowserOSVersion(),
+      const [rooVersion, serverVersion] = await Promise.all([
+        Capabilities.getRooVersion(),
         Capabilities.getServerVersion(),
       ])
 
@@ -68,7 +68,7 @@ export function useCapabilities(): UseCapabilitiesResult {
 
       if (!cancelled) {
         setState({
-          browserOSVersion,
+          rooVersion,
           serverVersion,
           supportedFeatures: new Map(featureChecks),
         })
@@ -93,7 +93,7 @@ export function useCapabilities(): UseCapabilitiesResult {
   return {
     supports,
     isLoading,
-    browserOSVersion: state.browserOSVersion,
+    rooVersion: state.rooVersion,
     serverVersion: state.serverVersion,
   }
 }

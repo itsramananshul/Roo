@@ -8,37 +8,37 @@ import {
 } from '@roo/browser-core/core/snapshot/diff'
 import { formatDiffResult } from './diff-format'
 
-async function withBrowserosDir<T>(run: () => Promise<T>): Promise<T> {
-  const previous = process.env.BROWSEROS_DIR
-  const browserosDir = mkdtempSync(join(tmpdir(), 'diff-format-test-'))
-  process.env.BROWSEROS_DIR = browserosDir
+async function withRooDir<T>(run: () => Promise<T>): Promise<T> {
+  const previous = process.env.ROO_DIR
+  const rooDir = mkdtempSync(join(tmpdir(), 'diff-format-test-'))
+  process.env.ROO_DIR = rooDir
   try {
     return await run()
   } finally {
-    restoreBrowserosDir(previous)
-    rmSync(browserosDir, { recursive: true, force: true })
+    restoreRooDir(previous)
+    rmSync(rooDir, { recursive: true, force: true })
   }
 }
 
 async function withOutputWriteFailure<T>(run: () => Promise<T>): Promise<T> {
-  const previous = process.env.BROWSEROS_DIR
-  const browserosDir = mkdtempSync(join(tmpdir(), 'diff-format-fail-'))
-  const filePath = join(browserosDir, 'not-a-directory')
+  const previous = process.env.ROO_DIR
+  const rooDir = mkdtempSync(join(tmpdir(), 'diff-format-fail-'))
+  const filePath = join(rooDir, 'not-a-directory')
   writeFileSync(filePath, 'x')
-  process.env.BROWSEROS_DIR = filePath
+  process.env.ROO_DIR = filePath
   try {
     return await run()
   } finally {
-    restoreBrowserosDir(previous)
-    rmSync(browserosDir, { recursive: true, force: true })
+    restoreRooDir(previous)
+    rmSync(rooDir, { recursive: true, force: true })
   }
 }
 
-function restoreBrowserosDir(previous: string | undefined): void {
+function restoreRooDir(previous: string | undefined): void {
   if (previous === undefined) {
-    delete process.env.BROWSEROS_DIR
+    delete process.env.ROO_DIR
   } else {
-    process.env.BROWSEROS_DIR = previous
+    process.env.ROO_DIR = previous
   }
 }
 
@@ -111,7 +111,7 @@ describe('formatDiffResult', () => {
   })
 
   it('writes large diffs to a file with metadata-only structured content', async () => {
-    await withBrowserosDir(async () => {
+    await withRooDir(async () => {
       const firstMarker = 'first-diff-node'
       const lastMarker = 'last-diff-node'
       const result = await formatDiffResult(
@@ -188,9 +188,7 @@ describe('formatDiffResult', () => {
         'https://example.com/fail',
       )
 
-      expect(result.text).toContain(
-        'saving it to a BrowserOS output file failed',
-      )
+      expect(result.text).toContain('saving it to a Roo output file failed')
       expect(result.text).not.toContain(lastMarker)
       expect(result.structured).toMatchObject({
         changed: true,
@@ -277,7 +275,7 @@ describe('formatDiffResult detail modes (#2700)', () => {
   })
 
   it('maxChars truncates a large diff inline and spills the rest to a file', async () => {
-    await withBrowserosDir(async () => {
+    await withRooDir(async () => {
       const firstMarker = 'first-diff-node'
       const lastMarker = 'last-diff-node'
       const result = await formatDiffResult(

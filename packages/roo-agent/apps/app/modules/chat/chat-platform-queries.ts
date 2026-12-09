@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { resolveAgentServerUrl } from '@/modules/browseros/agent-server-url.helpers'
+import { resolveAgentServerUrl } from '@/modules/browser/agent-server-url.helpers'
 
 /**
  * Query keys for the chat-platform features (steer queue, lineage, search,

@@ -6,10 +6,7 @@
 
 import type { LLMConfig } from '@roo/shared/schemas/llm'
 import type { ProviderRow } from '../../lib/db/schema'
-import type {
-  BrowserOsChatRequest,
-  HydratedBrowserOsChatRequest,
-} from '../types'
+import type { HydratedRooChatRequest, RooChatRequest } from '../types'
 
 export interface ChatProviderLookup {
   get(id: string): Promise<ProviderRow | null>
@@ -19,7 +16,7 @@ export interface ChatProviderLookup {
 export type HydrationResult =
   | {
       ok: true
-      request: HydratedBrowserOsChatRequest
+      request: HydratedRooChatRequest
       /**
        * Whether the configuration came from a stored row rather than from the
        * request. The caller has to gate on this: supplying the user's
@@ -64,19 +61,19 @@ export function providerRowToLlmConfig(
  * configuration and never relies on the lookup.
  */
 export async function hydrateChatProvider(
-  request: BrowserOsChatRequest,
+  request: RooChatRequest,
   store: ChatProviderLookup,
 ): Promise<HydrationResult> {
   const namedId = request.target.providerId
   const row = namedId ? await store.get(namedId) : await store.getDefault()
 
   if (row && row.kind !== 'llm') {
-    // Reached by naming an acp agent on the browseros path, or by having one
+    // Reached by naming an acp agent on the roo path, or by having one
     // selected while the client sends no target. Falling through would run the
     // conversation on some other provider entirely.
     return {
       ok: false,
-      error: `Provider ${row.id} is a coding agent and cannot serve a browseros chat request`,
+      error: `Provider ${row.id} is a coding agent and cannot serve a roo chat request`,
     }
   }
 

@@ -103,7 +103,7 @@ function providerFor(events: AcpRuntimeEvent[]) {
 
 describe('ACP message boundaries', () => {
   // Exercise the AI SDK conversion as well as the provider: these UI parts
-  // are what BrowserOS persists and renders as separate Markdown blocks.
+  // are what Roo persists and renders as separate Markdown blocks.
   test.each(cases)('UI stream: $name', async ({ events, expected }) => {
     const provider = providerFor(events)
     const result = streamText({ model: provider.languageModel(), prompt: 'hi' })

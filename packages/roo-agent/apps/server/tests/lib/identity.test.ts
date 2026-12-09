@@ -12,7 +12,7 @@ describe('IdentityService', () => {
 
     service.initialize({ installId: 'install-123' })
 
-    expect(service.getBrowserOSId()).toBe('install-123')
+    expect(service.getRooId()).toBe('install-123')
   })
 
   it('uses an ephemeral UUID when durable installation state is unavailable', () => {
@@ -20,7 +20,7 @@ describe('IdentityService', () => {
 
     service.initialize({ installId: '' })
 
-    expect(service.getBrowserOSId()).toMatch(
+    expect(service.getRooId()).toMatch(
       /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/,
     )
   })

@@ -8,7 +8,7 @@
     "turbo.json"
   ],
   "globalEnv": ["CI"],
-  "globalPassThroughEnv": ["BROWSEROS_*", "NODE_ENV"],
+  "globalPassThroughEnv": ["ROO_*", "BROWSEROS_*", "NODE_ENV"],
   "tasks": {
     "build": {
       "dependsOn": ["^build"],

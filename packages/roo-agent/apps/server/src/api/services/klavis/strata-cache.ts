@@ -22,10 +22,10 @@ function normalizeServers(servers: readonly string[]): string {
   return [...new Set(servers)].sort().join(',')
 }
 
-function keyOf(browserosId: string, normalized: string): string {
+function keyOf(rooId: string, normalized: string): string {
   // The serverKey check below makes compact hash-key collisions harmless.
   const hash = Bun.hash(normalized).toString(16).padStart(16, '0')
-  return `${browserosId}|${hash}`
+  return `${rooId}|${hash}`
 }
 
 /** Caches immutable Strata metadata, never live MCP client sessions. */
@@ -36,11 +36,11 @@ export class KlavisStrataCache {
 
   async getOrFetch(
     client: KlavisClient,
-    browserosId: string,
+    rooId: string,
     servers: readonly string[],
   ): Promise<StrataCreateResponse> {
     const normalized = normalizeServers(servers)
-    const key = keyOf(browserosId, normalized)
+    const key = keyOf(rooId, normalized)
     const existing = this.entries.get(key)
 
     if (existing) {
@@ -62,7 +62,7 @@ export class KlavisStrataCache {
       key,
       serverCount: servers.length,
     })
-    const inflight = this.fetch(client, browserosId, servers, normalized)
+    const inflight = this.fetch(client, rooId, servers, normalized)
     this.entries.set(key, inflight)
 
     try {
@@ -75,8 +75,8 @@ export class KlavisStrataCache {
     }
   }
 
-  invalidate(browserosId: string): void {
-    const prefix = `${browserosId}|`
+  invalidate(rooId: string): void {
+    const prefix = `${rooId}|`
     let dropped = 0
     for (const key of this.entries.keys()) {
       if (key.startsWith(prefix)) {
@@ -86,7 +86,7 @@ export class KlavisStrataCache {
     }
     if (dropped > 0) {
       logger.debug('Klavis strata cache invalidated', {
-        browserosId: browserosId.slice(0, 12),
+        rooId: rooId.slice(0, 12),
         dropped,
       })
     }
@@ -98,11 +98,11 @@ export class KlavisStrataCache {
 
   private async fetch(
     client: KlavisClient,
-    browserosId: string,
+    rooId: string,
     servers: readonly string[],
     normalized: string,
   ): Promise<CacheEntry> {
-    const result = await client.createStrata(browserosId, [...servers])
+    const result = await client.createStrata(rooId, [...servers])
     return {
       strataServerUrl: result.strataServerUrl,
       strataId: result.strataId,

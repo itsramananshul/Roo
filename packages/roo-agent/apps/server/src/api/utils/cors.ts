@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { readEnv } from '@roo/shared/env/roo-env'
 import type { cors } from 'hono/cors'
 import { logger } from '../../lib/logger'
 
@@ -35,14 +36,14 @@ function normalizeTrustedOrigin(value: string): string | null {
       : url.origin
 
     if (normalized === 'null' || url.host.length === 0) {
-      logger.warn('Ignoring invalid BROWSEROS_TRUSTED_ORIGINS entry', {
+      logger.warn('Ignoring invalid ROO_TRUSTED_ORIGINS entry', {
         value,
       })
       return null
     }
 
     if (normalized !== value) {
-      logger.warn('Normalized BROWSEROS_TRUSTED_ORIGINS entry to origin', {
+      logger.warn('Normalized ROO_TRUSTED_ORIGINS entry to origin', {
         value,
         normalized,
       })
@@ -50,13 +51,13 @@ function normalizeTrustedOrigin(value: string): string | null {
 
     return normalized
   } catch {
-    logger.warn('Ignoring invalid BROWSEROS_TRUSTED_ORIGINS entry', { value })
+    logger.warn('Ignoring invalid ROO_TRUSTED_ORIGINS entry', { value })
     return null
   }
 }
 
 function buildAllowedOrigins(): Set<string> {
-  const fromEnv = (process.env.BROWSEROS_TRUSTED_ORIGINS ?? '')
+  const fromEnv = (readEnv('ROO_TRUSTED_ORIGINS') ?? '')
     .split(',')
     .map((value) => value.trim())
     .filter((value) => value.length > 0)

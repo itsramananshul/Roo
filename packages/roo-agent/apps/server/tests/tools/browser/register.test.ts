@@ -70,19 +70,19 @@ function textOf(result: { content?: unknown } | undefined): string {
     .join('\n')
 }
 
-async function withBrowserosDir<T>(run: () => Promise<T>): Promise<T> {
-  const previous = process.env.BROWSEROS_DIR
-  const browserosDir = mkdtempSync(join(tmpdir(), 'browseros-output-test-'))
-  process.env.BROWSEROS_DIR = browserosDir
+async function withRooDir<T>(run: () => Promise<T>): Promise<T> {
+  const previous = process.env.ROO_DIR
+  const rooDir = mkdtempSync(join(tmpdir(), 'roo-output-test-'))
+  process.env.ROO_DIR = rooDir
   try {
     return await run()
   } finally {
     if (previous === undefined) {
-      delete process.env.BROWSEROS_DIR
+      delete process.env.ROO_DIR
     } else {
-      process.env.BROWSEROS_DIR = previous
+      process.env.ROO_DIR = previous
     }
-    rmSync(browserosDir, { recursive: true, force: true })
+    rmSync(rooDir, { recursive: true, force: true })
   }
 }
 
@@ -861,7 +861,7 @@ return 'late'
   })
 
   it('returns old-threshold-sized direct diffs inline', async () => {
-    await withBrowserosDir(async () => {
+    await withRooDir(async () => {
       const fake = createFakeServer()
       const inlineDiff = Array.from(
         { length: 2001 },
@@ -918,8 +918,8 @@ return 'late'
     })
   })
 
-  it('writes large direct diffs to a BrowserOS output markdown file', async () => {
-    await withBrowserosDir(async () => {
+  it('writes large direct diffs to a Roo output markdown file', async () => {
+    await withRooDir(async () => {
       const fake = createFakeServer()
       const firstMarker = 'first-diff-node'
       const lastMarker = 'last-diff-node'
@@ -1068,8 +1068,8 @@ return 'late'
     expect(calls).toEqual(['click'])
   })
 
-  it('writes large URL-change act readbacks to a BrowserOS output file', async () => {
-    await withBrowserosDir(async () => {
+  it('writes large URL-change act readbacks to a Roo output file', async () => {
+    await withRooDir(async () => {
       const fake = createFakeServer()
       const firstMarker = 'destination-first-node'
       const lastMarker = 'destination-final-node'
@@ -1228,8 +1228,8 @@ return 'late'
     expect(evaluateCalls[0]?.timeout).toBe(30_000)
   })
 
-  it('caps large read results and writes the full content to a BrowserOS output file', async () => {
-    await withBrowserosDir(async () => {
+  it('caps large read results and writes the full content to a Roo output file', async () => {
+    await withRooDir(async () => {
       const fake = createFakeServer()
       const largeText = 'x'.repeat(
         TOOL_LIMITS.INLINE_PAGE_CONTENT_MAX_CHARS + 1,
@@ -1286,8 +1286,8 @@ return 'late'
     })
   })
 
-  it('prints a page to a BrowserOS output PDF file', async () => {
-    await withBrowserosDir(async () => {
+  it('prints a page to a Roo output PDF file', async () => {
+    await withRooDir(async () => {
       const fake = createFakeServer()
       const pdfBytes = Buffer.from('%PDF-1.4 fake pdf', 'utf8')
       const printCalls: Array<Record<string, unknown>> = []
@@ -1336,8 +1336,8 @@ return 'late'
     })
   })
 
-  it('downloads a file via a ref click into the BrowserOS output dir', async () => {
-    await withBrowserosDir(async () => {
+  it('downloads a file via a ref click into the Roo output dir', async () => {
+    await withRooDir(async () => {
       const fake = createFakeServer()
       const behaviors: string[] = []
       const clicks: string[] = []
@@ -1482,7 +1482,7 @@ return 'late'
   })
 
   it('returns word-threshold-only snapshots inline', async () => {
-    await withBrowserosDir(async () => {
+    await withRooDir(async () => {
       const fake = createFakeServer()
       const inlineSnapshot = `${'x '.repeat(15_001)}last-node`
       const session = {
@@ -1529,8 +1529,8 @@ return 'late'
     })
   })
 
-  it('writes very large snapshots to a BrowserOS output markdown file', async () => {
-    await withBrowserosDir(async () => {
+  it('writes very large snapshots to a Roo output markdown file', async () => {
+    await withRooDir(async () => {
       const fake = createFakeServer()
       const firstMarker = 'first-node'
       const lastMarker = 'last-node'
@@ -1594,8 +1594,8 @@ return 'late'
     })
   })
 
-  it('writes very long unbroken snapshots to a BrowserOS output markdown file', async () => {
-    await withBrowserosDir(async () => {
+  it('writes very long unbroken snapshots to a Roo output markdown file', async () => {
+    await withRooDir(async () => {
       const fake = createFakeServer()
       const largeSnapshot = 'x'.repeat(45_001)
       const session = {

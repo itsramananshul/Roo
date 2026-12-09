@@ -32,7 +32,7 @@ export interface ResolveAcpSpawnCommandInput {
    * as given (no bundled-bun package wrapping).
    */
   customCommand?: string
-  browserosDir?: string | null
+  rooDir?: string | null
   env?: NodeJS.ProcessEnv
   resourcesDir?: string | null
   platform?: NodeJS.Platform
@@ -96,7 +96,7 @@ export function resolveAcpSpawnCommand(
             resourcesDir: input.resourcesDir,
             env: withBundledBunAcpAdapterEnv({
               bunPath,
-              browserosDir: input.browserosDir,
+              rooDir: input.rooDir,
               env: input.env,
               platform,
             }),

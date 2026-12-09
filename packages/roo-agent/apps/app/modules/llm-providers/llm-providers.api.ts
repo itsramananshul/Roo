@@ -1,7 +1,7 @@
 import type { ProviderRoutes } from '@roo/server'
 import { hc } from 'hono/client'
 import type { LlmProviderConfig } from '@/lib/llm-providers/types'
-import { resolveAgentServerUrl } from '@/modules/browseros/agent-server-url.helpers'
+import { resolveAgentServerUrl } from '@/modules/browser/agent-server-url.helpers'
 import { toProviderConfigs, toProviderPayload } from './llm-providers.helpers'
 import { bumpProviderRevision } from './llm-providers.revision'
 

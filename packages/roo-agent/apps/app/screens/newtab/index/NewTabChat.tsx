@@ -2,10 +2,7 @@ import { Loader2 } from 'lucide-react'
 import { type FC, useEffect, useRef } from 'react'
 import { useSearchParams } from 'react-router'
 import { NoProviderNotice } from '@/components/chat/NoProviderNotice'
-import {
-  createAITabAction,
-  createBrowserOSAction,
-} from '@/lib/chat-actions/types'
+import { createAITabAction, createRooAction } from '@/lib/chat-actions/types'
 import { consumePendingHomeMessage } from '@/modules/chat/pending-home-message'
 import { useChatActions } from '@/modules/chat-actions/chat-actions.hooks'
 import { useActiveConversation } from '@/modules/conversations/active-conversation-context'
@@ -97,7 +94,7 @@ export const NewTabChat: FC = () => {
                   description: tabDescription ?? '',
                   tabs: matchedTabs,
                 })
-              : createBrowserOSAction({
+              : createRooAction({
                   message: query,
                   tabs: matchedTabs,
                 })

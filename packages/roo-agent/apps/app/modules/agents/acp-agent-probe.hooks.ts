@@ -1,5 +1,5 @@
 import { useMutation, useQuery } from '@tanstack/react-query'
-import { useAgentServerUrl } from '@/modules/browseros/agent-server-url.hooks'
+import { useAgentServerUrl } from '@/modules/browser/agent-server-url.hooks'
 import type { AcpAgentType, AcpProbeResult } from './acp-agent-types'
 
 export interface ProbeCustomAgentInput {

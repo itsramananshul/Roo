@@ -17,7 +17,7 @@ import type { KlavisService } from '../services/klavis'
 
 interface McpManagerRouteOptions {
   /**
-   * Fallback BrowserOS MCP URL the agent server bound to internally.
+   * Fallback Roo MCP URL the agent server bound to internally.
    * Only used when the client doesn't pass `mcpUrl` in the install
    * request body. Hot because the URL can change between server
    * restarts.

@@ -1,8 +1,8 @@
 import { storage } from '@wxt-dev/storage'
 import { EventSourceParserStream } from 'eventsource-parser/stream'
-import { conversationPanelViewsStorage } from '@/lib/browseros/conversationPanelStorage'
-import { getAgentServerUrl } from '@/lib/browseros/helpers'
-import { openSidePanel } from '@/lib/browseros/toggleSidePanel'
+import { conversationPanelViewsStorage } from '@/lib/browser/conversationPanelStorage'
+import { getAgentServerUrl } from '@/lib/browser/helpers'
+import { openSidePanel } from '@/lib/browser/toggleSidePanel'
 import { logError } from '@/lib/log-error'
 import type { AskUserRequest } from '@/modules/ask-user/ask-user.api'
 import {

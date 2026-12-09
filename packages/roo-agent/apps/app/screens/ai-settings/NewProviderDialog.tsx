@@ -49,7 +49,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
-import { Feature } from '@/lib/browseros/capabilities'
+import { Feature } from '@/lib/browser/capabilities'
 import {
   getDefaultBaseUrlForProviders,
   getProviderTemplate,
@@ -58,8 +58,8 @@ import {
 import { type TestResult, testProvider } from '@/lib/llm-providers/testProvider'
 import type { LlmProviderConfig, ProviderType } from '@/lib/llm-providers/types'
 import { cn } from '@/lib/utils'
-import { useAgentServerUrl } from '@/modules/browseros/agent-server-url.hooks'
-import { useCapabilities } from '@/modules/browseros/capabilities.hooks'
+import { useAgentServerUrl } from '@/modules/browser/agent-server-url.hooks'
+import { useCapabilities } from '@/modules/browser/capabilities.hooks'
 import {
   getIncompleteCatalogHint,
   getModelPickerRows,

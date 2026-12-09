@@ -3,14 +3,14 @@
  * Copyright 2025 BrowserOS
  * SPDX-License-Identifier: AGPL-3.0-or-later
  *
- * Boot-time self-heal for the BrowserOS MCP integration.
+ * Boot-time self-heal for the Roo MCP integration.
  *
- * Two managed manifest entries carry BrowserOS's server spec:
- *   - `browseros` (HTTP spec for HTTP-native agents)
- *   - `browseros-stdio` (stdio spec wrapping `npx mcp-remote <url>`)
+ * Two managed manifest entries carry Roo's server spec:
+ *   - `roo` (HTTP spec for HTTP-native agents)
+ *   - `roo-stdio` (stdio spec wrapping `npx mcp-remote <url>`)
  *
- * When BrowserOS restarts on a different port every agent config that
- * previously linked to BrowserOS still points at the stale URL. The
+ * When Roo restarts on a different port every agent config that
+ * previously linked to Roo still points at the stale URL. The
  * reconciler repairs them. It cannot trust the manifest's own recorded
  * URL as a drift signal: the manifest carries ONE spec per server that
  * every linked agent shares, so if one agent's config write failed
@@ -19,7 +19,7 @@
  * mask the broken agent forever.
  *
  * Instead it asks the library to `rescan()`, which reads every linked
- * agent's config off disk and reports which still carry a BrowserOS
+ * agent's config off disk and reports which still carry a Roo
  * entry (`verified`) versus which the user removed by hand (`drifted`
  * / `missing`). Every verified curated entry is re-linked to the
  * current URL, so a stale entry is always repaired regardless of what
@@ -36,9 +36,9 @@
 import type { McpHttpSpec, McpStdioSpec } from '@roo/agent-mcp-manager'
 import { logger } from '../logger'
 import {
-  BROWSEROS_MCP_SERVER_NAME,
-  BROWSEROS_MCP_STDIO_SERVER_NAME,
   getMcpManager,
+  isStdioServerName,
+  MANAGED_MCP_SERVER_NAMES,
 } from './manager'
 import { CURATED_AGENTS, cleanupNonCuratedLinks } from './service'
 import type { McpAgentId, ReconcileResult } from './types'
@@ -48,10 +48,9 @@ export interface ReconcileUrlInput {
   currentUrl: string
 }
 
-const MANAGED_SERVER_NAMES: ReadonlySet<string> = new Set([
-  BROWSEROS_MCP_SERVER_NAME,
-  BROWSEROS_MCP_STDIO_SERVER_NAME,
-])
+const MANAGED_SERVER_NAMES: ReadonlySet<string> = new Set(
+  MANAGED_MCP_SERVER_NAMES,
+)
 
 /**
  * Rebuilds a server spec for the current URL while preserving its
@@ -62,7 +61,7 @@ function rebuildSpec(
   serverName: string,
   currentUrl: string,
 ): McpHttpSpec | McpStdioSpec {
-  if (serverName === BROWSEROS_MCP_STDIO_SERVER_NAME) {
+  if (isStdioServerName(serverName)) {
     return {
       transport: 'stdio',
       command: 'npx',
@@ -73,7 +72,7 @@ function rebuildSpec(
 }
 
 /**
- * Repairs every still-present BrowserOS entry to point at `currentUrl`.
+ * Repairs every still-present Roo entry to point at `currentUrl`.
  * Uses `rescan()` so a stale entry is caught even when the shared
  * manifest spec already reads the new URL, and so user-removed entries
  * are never resurrected.
@@ -121,7 +120,7 @@ export async function reconcileUrl(
     return { action: 'noop', affectedAgents: [] }
   }
 
-  logger.info('MCP manager reconciled BrowserOS URL', {
+  logger.info('MCP manager reconciled Roo URL', {
     newUrl: input.currentUrl,
     relinked: affected,
   })
@@ -139,7 +138,7 @@ export interface SelfHealInput {
 
 /**
  * One-shot boot self-heal, run non-blocking. First disconnects
- * BrowserOS from any agent no longer in the curated surface (Gemini,
+ * Roo from any agent no longer in the curated surface (Gemini,
  * Claude Desktop from older builds), then repairs the URL on every
  * remaining agent. The two steps are serialised so their manifest
  * writes cannot race.

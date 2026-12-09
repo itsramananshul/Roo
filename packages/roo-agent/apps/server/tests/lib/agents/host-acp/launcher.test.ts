@@ -8,9 +8,9 @@ import { dirname } from 'node:path'
 import { HOST_ACP_ADAPTER_CONFIG } from '../../../../src/lib/agents/host-acp/config'
 import { resolveAcpSpawnCommand } from '../../../../src/lib/agents/host-acp/launcher'
 
-const FAKE_BUN_PATH = '/Volumes/BrowserOS/bin/third_party/bun'
+const FAKE_BUN_PATH = '/Volumes/Roo/bin/third_party/bun'
 const WINDOWS_BUN_PATH =
-  'C:\\Users\\shadowfax\\AppData\\Local\\BrowserOS\\Application\\148.0.7947.97\\BrowserOSServer\\default\\resources\\bin\\third_party\\bun.exe'
+  'C:\\Users\\shadowfax\\AppData\\Local\\Roo\\Application\\148.0.7947.97\\RooServer\\default\\resources\\bin\\third_party\\bun.exe'
 
 const stubBunPresent: typeof import('../../../../src/lib/agents/host-acp/bundled-bun').resolveBundledBun =
   () => FAKE_BUN_PATH
@@ -83,7 +83,7 @@ describe('resolveAcpSpawnCommand', () => {
 
   it('passes Codex process configuration through the bundled launcher', () => {
     const codexConfig = JSON.stringify({
-      developer_instructions: "Use BrowserOS, not Codex's browser.\n",
+      developer_instructions: "Use Roo, not Codex's browser.\n",
     })
     const out = resolveAcpSpawnCommand({
       agentType: 'codex',
@@ -156,11 +156,10 @@ describe('resolveAcpSpawnCommand', () => {
   })
 
   it('preserves a bundled bun path with spaces', () => {
-    const bunWithSpaces =
-      '/Applications/BrowserOS App/Contents/bin/third party/bun'
+    const bunWithSpaces = '/Applications/Roo App/Contents/bin/third party/bun'
     const out = resolveAcpSpawnCommand({
       agentType: 'claude',
-      resourcesDir: '/Applications/BrowserOS.app/Contents/Resources',
+      resourcesDir: '/Applications/Roo.app/Contents/Resources',
       resolveBundledBun: () => bunWithSpaces,
       resolveInstalledCli: noInstalledCli,
     })

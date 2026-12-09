@@ -1,4 +1,4 @@
-# BrowserOS Code Review
+# Roo Code Review
 
 You are a code review specialist. Identify genuine issues while filtering out false positives.
 

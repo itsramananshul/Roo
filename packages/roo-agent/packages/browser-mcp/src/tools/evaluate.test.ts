@@ -60,37 +60,37 @@ function textOf(result: { content?: unknown } | undefined): string {
     .join('\n')
 }
 
-async function withBrowserosDir<T>(run: () => Promise<T>): Promise<T> {
-  const previous = process.env.BROWSEROS_DIR
-  const browserosDir = mkdtempSync(join(tmpdir(), 'evaluate-test-'))
-  process.env.BROWSEROS_DIR = browserosDir
+async function withRooDir<T>(run: () => Promise<T>): Promise<T> {
+  const previous = process.env.ROO_DIR
+  const rooDir = mkdtempSync(join(tmpdir(), 'evaluate-test-'))
+  process.env.ROO_DIR = rooDir
   try {
     return await run()
   } finally {
-    restoreBrowserosDir(previous)
-    rmSync(browserosDir, { recursive: true, force: true })
+    restoreRooDir(previous)
+    rmSync(rooDir, { recursive: true, force: true })
   }
 }
 
 async function withOutputWriteFailure<T>(run: () => Promise<T>): Promise<T> {
-  const previous = process.env.BROWSEROS_DIR
-  const browserosDir = mkdtempSync(join(tmpdir(), 'evaluate-fail-'))
-  const filePath = join(browserosDir, 'not-a-directory')
+  const previous = process.env.ROO_DIR
+  const rooDir = mkdtempSync(join(tmpdir(), 'evaluate-fail-'))
+  const filePath = join(rooDir, 'not-a-directory')
   writeFileSync(filePath, 'x')
-  process.env.BROWSEROS_DIR = filePath
+  process.env.ROO_DIR = filePath
   try {
     return await run()
   } finally {
-    restoreBrowserosDir(previous)
-    rmSync(browserosDir, { recursive: true, force: true })
+    restoreRooDir(previous)
+    rmSync(rooDir, { recursive: true, force: true })
   }
 }
 
-function restoreBrowserosDir(previous: string | undefined): void {
+function restoreRooDir(previous: string | undefined): void {
   if (previous === undefined) {
-    delete process.env.BROWSEROS_DIR
+    delete process.env.ROO_DIR
   } else {
-    process.env.BROWSEROS_DIR = previous
+    process.env.ROO_DIR = previous
   }
 }
 
@@ -123,7 +123,7 @@ describe('evaluate tool', () => {
   })
 
   it('spills huge string results and omits structured value', async () => {
-    await withBrowserosDir(async () => {
+    await withRooDir(async () => {
       const tail = 'tail-marker'
       const value = `${'x'.repeat(TOOL_LIMITS.INLINE_PAGE_CONTENT_MAX_CHARS + 1)}${tail}`
       const result = await executeTool(
@@ -161,7 +161,7 @@ describe('evaluate tool', () => {
   })
 
   it('spills huge object results to a text output file', async () => {
-    await withBrowserosDir(async () => {
+    await withRooDir(async () => {
       const value = {
         html: 'x'.repeat(TOOL_LIMITS.INLINE_PAGE_CONTENT_MAX_CHARS + 1),
       }

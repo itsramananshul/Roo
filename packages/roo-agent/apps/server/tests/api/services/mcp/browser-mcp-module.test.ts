@@ -271,7 +271,7 @@ describe('BrowserMcpModule', () => {
 
     expect(() =>
       runtime.createMcpServer({ leaseToken: 'stale-token' }),
-    ).toThrow('Invalid or expired BrowserOS tool lease')
+    ).toThrow('Invalid or expired Roo tool lease')
   })
 
   it('does not add a per-call lease-liveness guard', async () => {
@@ -292,7 +292,7 @@ describe('BrowserMcpModule', () => {
 
     expect(result.isError).toBeUndefined()
     expect(() => runtime.createMcpServer({ leaseToken: lease.token })).toThrow(
-      'Invalid or expired BrowserOS tool lease',
+      'Invalid or expired Roo tool lease',
     )
   })
 
@@ -318,7 +318,7 @@ describe('BrowserMcpModule', () => {
     const getUserIntegrations = mock(async () => [])
     const { browserMcp: runtime, runs } = moduleFixture({
       klavis: new KlavisService({
-        browserosId: 'browseros-test',
+        rooId: 'roo-test',
         client: { getUserIntegrations } as never,
       }),
     })
@@ -393,9 +393,9 @@ describe('BrowserMcpModule', () => {
   })
 
   it('grants filesystem readback for output created through loopback MCP', async () => {
-    const browserosDir = mkdtempSync(join(tmpdir(), 'browser-mcp-module-'))
-    const previousBrowserosDir = process.env.BROWSEROS_DIR
-    process.env.BROWSEROS_DIR = browserosDir
+    const rooDir = mkdtempSync(join(tmpdir(), 'browser-mcp-module-'))
+    const previousRooDir = process.env.ROO_DIR
+    process.env.ROO_DIR = rooDir
     try {
       const largeText = 'x'.repeat(
         TOOL_LIMITS.INLINE_PAGE_CONTENT_MAX_CHARS + 1,
@@ -443,19 +443,19 @@ describe('BrowserMcpModule', () => {
       const readback = await filesystemRead.execute({ path: savedPath ?? '' })
       expect(readback.text).toContain('x'.repeat(100))
     } finally {
-      if (previousBrowserosDir === undefined) {
-        delete process.env.BROWSEROS_DIR
+      if (previousRooDir === undefined) {
+        delete process.env.ROO_DIR
       } else {
-        process.env.BROWSEROS_DIR = previousBrowserosDir
+        process.env.ROO_DIR = previousRooDir
       }
-      rmSync(browserosDir, { recursive: true, force: true })
+      rmSync(rooDir, { recursive: true, force: true })
     }
   })
 
   it('grants filesystem readback for downloads created through loopback MCP', async () => {
-    const browserosDir = mkdtempSync(join(tmpdir(), 'browser-tool-download-'))
-    const previousBrowserosDir = process.env.BROWSEROS_DIR
-    process.env.BROWSEROS_DIR = browserosDir
+    const rooDir = mkdtempSync(join(tmpdir(), 'browser-tool-download-'))
+    const previousRooDir = process.env.ROO_DIR
+    process.env.ROO_DIR = rooDir
     try {
       let downloadDir = ''
       type DownloadHandler = (params: Record<string, unknown>) => void
@@ -526,12 +526,12 @@ describe('BrowserMcpModule', () => {
       const readback = await filesystemRead.execute({ path: savedPath ?? '' })
       expect(readback.text).toContain('neo,1')
     } finally {
-      if (previousBrowserosDir === undefined) {
-        delete process.env.BROWSEROS_DIR
+      if (previousRooDir === undefined) {
+        delete process.env.ROO_DIR
       } else {
-        process.env.BROWSEROS_DIR = previousBrowserosDir
+        process.env.ROO_DIR = previousRooDir
       }
-      rmSync(browserosDir, { recursive: true, force: true })
+      rmSync(rooDir, { recursive: true, force: true })
     }
   })
 })
@@ -555,7 +555,7 @@ class TestConversationRuns {
       conversationId,
       runId,
       panelsVisible: true,
-      tabGroup: { title: 'browseros/test', colorKey: 'browseros' },
+      tabGroup: { title: 'roo/test', colorKey: 'browseros' },
       signal: abortController.signal,
       associateTabs: (tabIds) => {
         if (this.active.get(conversationId) !== run) return false

@@ -1,5 +1,5 @@
-import { getBrowserOSAdapter } from './adapter'
-import { BROWSEROS_PREFS } from './prefs'
+import { getRooAdapter } from './adapter'
+import { BROWSER_PREFS } from './prefs'
 
 class McpPortError extends Error {
   constructor() {
@@ -9,8 +9,8 @@ class McpPortError extends Error {
 }
 
 /**
- * Returns the local BrowserOS server base URL for chat and agent APIs.
- * BrowserOS publishes this through the unified MCP/server-port preference.
+ * Returns the local Roo server base URL for chat and agent APIs.
+ * Roo publishes this through the unified MCP/server-port preference.
  */
 export async function getAgentServerUrl(): Promise<string> {
   const port = await getMcpPort()
@@ -19,14 +19,14 @@ export async function getAgentServerUrl(): Promise<string> {
 
 async function getMcpPort(): Promise<number> {
   try {
-    const adapter = getBrowserOSAdapter()
-    const pref = await adapter.getPref(BROWSEROS_PREFS.MCP_PORT)
+    const adapter = getRooAdapter()
+    const pref = await adapter.getPref(BROWSER_PREFS.MCP_PORT)
 
     if (pref?.value && typeof pref.value === 'number') {
       return pref.value
     }
   } catch {
-    // BrowserOS API not available
+    // Roo API not available
   }
 
   throw new McpPortError()
@@ -47,14 +47,14 @@ class ProxyPortError extends Error {
 
 export async function getProxyPort(): Promise<number> {
   try {
-    const adapter = getBrowserOSAdapter()
-    const pref = await adapter.getPref(BROWSEROS_PREFS.PROXY_PORT)
+    const adapter = getRooAdapter()
+    const pref = await adapter.getPref(BROWSER_PREFS.PROXY_PORT)
 
     if (pref?.value && typeof pref.value === 'number') {
       return pref.value
     }
   } catch {
-    // BrowserOS API not available
+    // Roo API not available
   }
 
   throw new ProxyPortError()

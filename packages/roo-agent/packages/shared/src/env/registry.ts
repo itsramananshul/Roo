@@ -48,19 +48,19 @@ export const ENV_REGISTRY: readonly EnvKeySpec[] = [
     },
   },
   {
-    key: 'BROWSEROS_BINARY',
+    key: 'ROO_BINARY',
     section: 'dev-tools',
     description: 'Browser binary used by app development.',
     secret: false,
     schema: stringSchema,
     modes: {
       development: {
-        value: '/Applications/BrowserOS.app/Contents/MacOS/BrowserOS',
+        value: '/Applications/Roo.app/Contents/MacOS/Roo',
       },
     },
   },
   {
-    key: 'BROWSEROS_CDP_PORT',
+    key: 'ROO_CDP_PORT',
     section: 'app',
     description: 'Chromium remote debugging port for app development.',
     secret: false,
@@ -68,7 +68,7 @@ export const ENV_REGISTRY: readonly EnvKeySpec[] = [
     modes: { development: { value: '9005' } },
   },
   {
-    key: 'BROWSEROS_SERVER_PORT',
+    key: 'ROO_SERVER_PORT',
     section: 'app',
     description: 'Local agent server port for app development.',
     secret: false,
@@ -76,7 +76,7 @@ export const ENV_REGISTRY: readonly EnvKeySpec[] = [
     modes: { development: { value: '9105' } },
   },
   {
-    key: 'BROWSEROS_EXTENSION_PORT',
+    key: 'ROO_EXTENSION_PORT',
     section: 'app',
     description: 'Extension dev server port for app development.',
     secret: false,
@@ -92,16 +92,16 @@ export const ENV_REGISTRY: readonly EnvKeySpec[] = [
     modes: { development: { value: 'true' } },
   },
   {
-    key: 'BROWSEROS_USER_DATA_DIR',
+    key: 'ROO_USER_DATA_DIR',
     section: 'app',
     description:
       'Optional Chromium user data directory override for dev browser launches.',
     secret: false,
     schema: stringSchema,
-    modes: { development: { value: '/tmp/my-browseros-dev', commented: true } },
+    modes: { development: { value: '/tmp/my-roo-dev', commented: true } },
   },
   {
-    key: 'BROWSEROS_TRUSTED_ORIGINS',
+    key: 'ROO_TRUSTED_ORIGINS',
     section: 'server',
     description: 'Trusted origins for local server development.',
     secret: false,
@@ -128,7 +128,7 @@ export const ENV_REGISTRY: readonly EnvKeySpec[] = [
     modes: { development: { value: 'info' }, production: { value: 'info' } },
   },
   {
-    key: 'BROWSEROS_AI_SDK_DEVTOOLS',
+    key: 'ROO_AI_SDK_DEVTOOLS',
     section: 'server',
     description:
       'Optional AI SDK DevTools capture toggle for local server runs.',
@@ -137,7 +137,7 @@ export const ENV_REGISTRY: readonly EnvKeySpec[] = [
     modes: { development: { value: 'true', commented: true } },
   },
   {
-    key: 'BROWSEROS_TEST_HEADLESS',
+    key: 'ROO_TEST_HEADLESS',
     section: 'server',
     description: 'Headless browser setting for local server tests.',
     secret: false,
@@ -174,13 +174,12 @@ export const ENV_REGISTRY: readonly EnvKeySpec[] = [
     description: 'R2 bucket for production artifact uploads.',
     secret: false,
     schema: stringSchema,
-    modes: { production: { value: 'browseros' } },
+    modes: { production: { value: 'roo-artifacts' } },
   },
   {
     key: 'ESIGNER_USERNAME',
     section: 'sign',
-    description:
-      'BrowserOS build eSigner username for Windows production signing.',
+    description: 'Roo build eSigner username for Windows production signing.',
     secret: false,
     schema: stringSchema,
     modes: { production: { value: '' } },
@@ -188,8 +187,7 @@ export const ENV_REGISTRY: readonly EnvKeySpec[] = [
   {
     key: 'ESIGNER_PASSWORD',
     section: 'sign',
-    description:
-      'BrowserOS build eSigner password for Windows production signing.',
+    description: 'Roo build eSigner password for Windows production signing.',
     secret: true,
     schema: stringSchema,
     modes: { production: { value: '' } },
@@ -198,7 +196,7 @@ export const ENV_REGISTRY: readonly EnvKeySpec[] = [
     key: 'ESIGNER_TOTP_SECRET',
     section: 'sign',
     description:
-      'BrowserOS build eSigner TOTP secret for Windows production signing.',
+      'Roo build eSigner TOTP secret for Windows production signing.',
     secret: true,
     schema: stringSchema,
     modes: { production: { value: '' } },
@@ -207,7 +205,7 @@ export const ENV_REGISTRY: readonly EnvKeySpec[] = [
     key: 'ESIGNER_CREDENTIAL_ID',
     section: 'sign',
     description:
-      'BrowserOS build eSigner credential ID for Windows production signing.',
+      'Roo build eSigner credential ID for Windows production signing.',
     secret: false,
     schema: stringSchema,
     modes: { production: { value: '' } },

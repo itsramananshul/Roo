@@ -13,7 +13,7 @@ import { migrate } from 'drizzle-orm/bun-sqlite/migrator'
 import { logger } from '../logger'
 import * as schema from './schema'
 
-export type BrowserOsDatabase = BunSQLiteDatabase<typeof schema>
+export type RooDatabase = BunSQLiteDatabase<typeof schema>
 
 interface DrizzleJournalEntry {
   tag: string
@@ -23,7 +23,7 @@ export interface DbHandle {
   path: string
   migrationsDir: string | null
   sqlite: BunDatabase
-  db: BrowserOsDatabase
+  db: RooDatabase
 }
 
 export interface OpenDbOptions {
@@ -37,8 +37,8 @@ const sourceMigrationsDir = fileURLToPath(
   new URL('./migrations', import.meta.url),
 )
 
-/** Opens BrowserOS SQLite and applies checked-in Drizzle migrations before callers use the DB. */
-export function openBrowserOsDatabase(options: OpenDbOptions): DbHandle {
+/** Opens Roo SQLite and applies checked-in Drizzle migrations before callers use the DB. */
+export function openRooDatabase(options: OpenDbOptions): DbHandle {
   const migrationsDir = resolveMigrationsDir(options)
   mkdirSync(dirname(options.dbPath), { recursive: true })
 

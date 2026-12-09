@@ -26,6 +26,7 @@ export interface SidecarConfig {
   instance: {
     client_id?: string
     install_id?: string
+    /** Named by the browser binary; see SIDECAR_BROWSER_VERSION_KEY. */
     browseros_version?: string
     chromium_version?: string
   }

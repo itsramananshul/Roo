@@ -1,6 +1,6 @@
 import { chatErrorMessage } from '@roo/shared/schemas/chat-error'
 import { createParser, type EventSourceMessage } from 'eventsource-parser'
-import { getAgentServerUrl } from '@/lib/browseros/helpers'
+import { getAgentServerUrl } from '@/lib/browser/helpers'
 import { mcpServerStorage } from '@/lib/mcp/mcpServerStorage'
 import { buildChatRequestBody } from '@/lib/messaging/server/buildChatRequestBody'
 import { personalizationStorage } from '../personalization/personalizationStorage'

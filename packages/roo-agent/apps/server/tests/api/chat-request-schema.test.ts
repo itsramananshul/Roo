@@ -8,7 +8,7 @@ import { describe, expect, it } from 'bun:test'
 import { ChatRequestSchema } from '../../src/api/types'
 
 describe('ChatRequestSchema agent targets', () => {
-  it('normalizes a legacy BrowserOS request without a target', () => {
+  it('normalizes a legacy Roo request without a target', () => {
     const parsed = ChatRequestSchema.parse({
       conversationId: crypto.randomUUID(),
       message: 'hello',
@@ -40,7 +40,7 @@ describe('ChatRequestSchema agent targets', () => {
     })
   }
 
-  it('accepts a BrowserOS target with ordinary provider configuration', () => {
+  it('accepts a Roo target with ordinary provider configuration', () => {
     const parsed = ChatRequestSchema.parse({
       target: { type: 'browseros', providerId: 'provider-1' },
       conversationId: crypto.randomUUID(),
@@ -69,10 +69,10 @@ describe('ChatRequestSchema agent targets', () => {
     })
   }
 
-  // A browseros target no longer has to name a provider. The server holds the
+  // A roo target no longer has to name a provider. The server holds the
   // list and which one is selected, so the id is resolved there; this used to
   // be rejected because the request had to carry the whole configuration.
-  it('accepts a browseros target with no provider id', () => {
+  it('accepts a roo target with no provider id', () => {
     const parsed = ChatRequestSchema.safeParse({
       target: { type: 'browseros' },
       conversationId: crypto.randomUUID(),

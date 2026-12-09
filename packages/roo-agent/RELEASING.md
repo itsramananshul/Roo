@@ -51,7 +51,7 @@ The version is stamped in several places today. They must all agree, or the
 updater will keep offering the release you just installed.
 
 1. `apps/server/package.json` → `"version"`. This is what the server reports
-   as `current` (via `__BROWSEROS_VERSION__`).
+   as `current` (via `__ROO_VERSION__`).
 2. **External packaging** `build-macos.sh` → `ROO_VERSION="…"` (names the DMG).
 3. **External packaging** `build-macos.sh` → the `"browseros_version": "…"`
    literal inside the `launch.sh` heredoc (written to `server.config.json`;
@@ -80,10 +80,10 @@ Steps, on an Apple Silicon Mac:
    bun scripts/build/server.ts --target=darwin-arm64 --ci
    ```
 
-   The artifact is `dist/prod/server/browseros-server-resources-darwin-arm64.zip`.
+   The artifact is `dist/prod/server/roo-server-resources-darwin-arm64.zip`.
    Check that its `artifact-metadata.json` says the new version:
-   `unzip -p dist/prod/server/browseros-server-resources-darwin-arm64.zip artifact-metadata.json | head -3`.
-2. Copy it to `…/packaging/macos/assets/browseros-server-resources-darwin-arm64.zip`
+   `unzip -p dist/prod/server/roo-server-resources-darwin-arm64.zip artifact-metadata.json | head -3`.
+2. Copy it to `…/packaging/macos/assets/roo-server-resources-darwin-arm64.zip`
    and update `SERVER_ZIP_SHA256` in `build-macos.sh`
    (`shasum -a 256 <zip>`).
 3. Bump `ROO_VERSION` and the `browseros_version` literal (section 3).

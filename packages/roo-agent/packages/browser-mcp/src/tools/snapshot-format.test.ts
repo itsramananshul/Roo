@@ -10,37 +10,37 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { annotateControlHints, formatSnapshotResult } from './snapshot-format'
 
-async function withBrowserosDir<T>(run: () => Promise<T>): Promise<T> {
-  const previous = process.env.BROWSEROS_DIR
-  const browserosDir = mkdtempSync(join(tmpdir(), 'snapshot-format-test-'))
-  process.env.BROWSEROS_DIR = browserosDir
+async function withRooDir<T>(run: () => Promise<T>): Promise<T> {
+  const previous = process.env.ROO_DIR
+  const rooDir = mkdtempSync(join(tmpdir(), 'snapshot-format-test-'))
+  process.env.ROO_DIR = rooDir
   try {
     return await run()
   } finally {
-    restoreBrowserosDir(previous)
-    rmSync(browserosDir, { recursive: true, force: true })
+    restoreRooDir(previous)
+    rmSync(rooDir, { recursive: true, force: true })
   }
 }
 
 async function withOutputWriteFailure<T>(run: () => Promise<T>): Promise<T> {
-  const previous = process.env.BROWSEROS_DIR
-  const browserosDir = mkdtempSync(join(tmpdir(), 'snapshot-format-fail-'))
-  const filePath = join(browserosDir, 'not-a-directory')
+  const previous = process.env.ROO_DIR
+  const rooDir = mkdtempSync(join(tmpdir(), 'snapshot-format-fail-'))
+  const filePath = join(rooDir, 'not-a-directory')
   writeFileSync(filePath, 'x')
-  process.env.BROWSEROS_DIR = filePath
+  process.env.ROO_DIR = filePath
   try {
     return await run()
   } finally {
-    restoreBrowserosDir(previous)
-    rmSync(browserosDir, { recursive: true, force: true })
+    restoreRooDir(previous)
+    rmSync(rooDir, { recursive: true, force: true })
   }
 }
 
-function restoreBrowserosDir(previous: string | undefined): void {
+function restoreRooDir(previous: string | undefined): void {
   if (previous === undefined) {
-    delete process.env.BROWSEROS_DIR
+    delete process.env.ROO_DIR
   } else {
-    process.env.BROWSEROS_DIR = previous
+    process.env.ROO_DIR = previous
   }
 }
 
@@ -62,7 +62,7 @@ describe('formatSnapshotResult', () => {
   })
 
   it('writes large snapshots to a file without duplicating the snapshot in structured content', async () => {
-    await withBrowserosDir(async () => {
+    await withRooDir(async () => {
       const firstMarker = 'first-node'
       const lastMarker = 'last-node'
       const result = await formatSnapshotResult(

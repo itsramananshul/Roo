@@ -30,7 +30,7 @@ const { probeAcpAgent } = mod
 beforeEach(() => {
   lastCall = null
   nextResult = null
-  delete process.env.BROWSEROS_ACPX_PROBE_TIMEOUT_MS
+  delete process.env.ROO_ACPX_PROBE_TIMEOUT_MS
 })
 
 /**
@@ -119,22 +119,22 @@ describe('probeAcpAgent — input shape', () => {
     expect(lastCall?.timeoutMs).toBe(5_000)
   })
 
-  it('honours BROWSEROS_ACPX_PROBE_TIMEOUT_MS when in the [1000, 120000] range', async () => {
-    process.env.BROWSEROS_ACPX_PROBE_TIMEOUT_MS = '90000'
+  it('honours ROO_ACPX_PROBE_TIMEOUT_MS when in the [1000, 120000] range', async () => {
+    process.env.ROO_ACPX_PROBE_TIMEOUT_MS = '90000'
     nextResult = baseProbeResult()
     await probeAcpAgent({ type: 'claude' })
     expect(lastCall?.timeoutMs).toBe(90_000)
   })
 
-  it('ignores BROWSEROS_ACPX_PROBE_TIMEOUT_MS when below the floor', async () => {
-    process.env.BROWSEROS_ACPX_PROBE_TIMEOUT_MS = '999'
+  it('ignores ROO_ACPX_PROBE_TIMEOUT_MS when below the floor', async () => {
+    process.env.ROO_ACPX_PROBE_TIMEOUT_MS = '999'
     nextResult = baseProbeResult()
     await probeAcpAgent({ type: 'claude' })
     expect(lastCall?.timeoutMs).toBe(120_000)
   })
 
-  it('ignores BROWSEROS_ACPX_PROBE_TIMEOUT_MS when above the ceiling', async () => {
-    process.env.BROWSEROS_ACPX_PROBE_TIMEOUT_MS = '300000'
+  it('ignores ROO_ACPX_PROBE_TIMEOUT_MS when above the ceiling', async () => {
+    process.env.ROO_ACPX_PROBE_TIMEOUT_MS = '300000'
     nextResult = baseProbeResult()
     await probeAcpAgent({ type: 'claude' })
     expect(lastCall?.timeoutMs).toBe(120_000)

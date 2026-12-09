@@ -1,9 +1,9 @@
 import { CheckCircle2, Circle, User } from 'lucide-react'
 import { cn } from '@/lib/utils'
-import type { BrowserOSImportSource } from '../browseros-onboarding-api'
+import type { RooImportSource } from '../roo-onboarding-api'
 
 interface ImportSourceTileProps {
-  source: BrowserOSImportSource
+  source: RooImportSource
   selected: boolean
   onSelect: () => void
 }
@@ -25,7 +25,7 @@ export function ImportSourceTile({
     >
       <input
         type="radio"
-        name="browseros-import-source"
+        name="roo-import-source"
         checked={selected}
         onChange={onSelect}
         className="sr-only"

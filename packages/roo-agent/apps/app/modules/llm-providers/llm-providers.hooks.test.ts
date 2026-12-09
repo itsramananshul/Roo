@@ -33,8 +33,8 @@ mock.module('@wxt-dev/storage', () => ({
   },
 }))
 
-const browserOSAdapter = {
-  getBrowserosVersion: async () => null,
+const rooAdapter = {
+  getRooVersion: async () => null,
   getPref: async (name: string) =>
     new Promise<{ value?: unknown }>((resolve) => {
       const getPref = globalThis.chrome?.browserOS?.getPref
@@ -47,11 +47,11 @@ const browserOSAdapter = {
   setPref: async () => {},
 }
 
-const MockBrowserOSAdapter = {
-  getInstance: () => browserOSAdapter,
+const MockRooAdapter = {
+  getInstance: () => rooAdapter,
 }
 
-const createBrowserOSProvider = () => ({
+const createRooProvider = () => ({
   id: 'openai-1',
   type: 'openai',
   name: 'OpenAI',
@@ -63,13 +63,13 @@ const createBrowserOSProvider = () => ({
   updatedAt: 0,
 })
 
-mock.module('@/lib/browseros/adapter', () => ({
-  BrowserOSAdapter: MockBrowserOSAdapter,
-  getBrowserOSAdapter: () => browserOSAdapter,
+mock.module('@/lib/browser/adapter', () => ({
+  RooAdapter: MockRooAdapter,
+  getRooAdapter: () => rooAdapter,
 }))
 
-mock.module('@/lib/browseros/prefs', () => ({
-  BROWSEROS_PREFS: {
+mock.module('@/lib/browser/prefs', () => ({
+  BROWSER_PREFS: {
     PROVIDERS: 'browseros.providers',
     MCP_PORT: 'browseros.server.mcp_port',
   },
@@ -77,8 +77,8 @@ mock.module('@/lib/browseros/prefs', () => ({
 
 mock.module('../../lib/llm-providers/storage', () => ({
   DEFAULT_PROVIDER_ID: 'openai-1',
-  createDefaultBrowserOSProvider: createBrowserOSProvider,
-  createDefaultProvidersConfig: () => [createBrowserOSProvider()],
+  createDefaultRooProvider: createRooProvider,
+  createDefaultProvidersConfig: () => [createRooProvider()],
   defaultProviderIdStorage: {
     getValue: async () => storageValues.get('local:default-provider-id'),
     setValue: async (value: string) => {

@@ -27,7 +27,7 @@ describe('compiled server native addon policy', () => {
   })
 
   it('installs the native-addon guard idempotently', async () => {
-    tempDir = await mkdtemp(join(tmpdir(), 'browseros-native-addon-policy-'))
+    tempDir = await mkdtemp(join(tmpdir(), 'roo-native-addon-policy-'))
     const sourcePath = join(tempDir, 'idempotent.ts')
     await writeFile(
       sourcePath,
@@ -53,7 +53,7 @@ describe('compiled server native addon policy', () => {
   it('prevents Bun from opening hidden temp native addons', async () => {
     if (process.platform !== 'darwin') return
 
-    tempDir = await mkdtemp(join(tmpdir(), 'browseros-native-addon-policy-'))
+    tempDir = await mkdtemp(join(tmpdir(), 'roo-native-addon-policy-'))
     const sourcePath = join(tempDir, 'app.js')
     const addonPath = join(tempDir, 'addon.node')
     const binaryPath = join(tempDir, 'app')
@@ -110,7 +110,7 @@ describe('compiled server native addon policy', () => {
     const appResult = await collectProcess(app)
 
     expect(appResult.stderr).toContain(
-      'BrowserOS server disables native addon loading in compiled production builds',
+      'Roo server disables native addon loading in compiled production builds',
     )
     expect(await listFiles(runTmpDir)).toEqual([])
     expect(openFiles.stdout).not.toContain('.node')

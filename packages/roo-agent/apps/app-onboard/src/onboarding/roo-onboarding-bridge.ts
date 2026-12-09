@@ -4,36 +4,36 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { MOCK_ROO_IMPORT_SOURCES } from './onboarding-v2.helpers'
 import {
-  BROWSEROS_ONBOARDING_API_VERSION,
-  type BrowserOSImportProgress,
-  type BrowserOSImportSource,
-  type BrowserOSImportSourceResult,
-  type BrowserOSOnboardingChrome,
-  BrowserOSOnboardingMessage,
-  type BrowserOSOnboardingState,
-  type BrowserOSSetupState,
-  type BrowserOSStartImportRequest,
-} from './browseros-onboarding-api'
-import { MOCK_BROWSEROS_IMPORT_SOURCES } from './onboarding-v2.helpers'
+  ROO_ONBOARDING_API_VERSION,
+  type RooImportProgress,
+  type RooImportSource,
+  type RooImportSourceResult,
+  type RooOnboardingChrome,
+  RooOnboardingMessage,
+  type RooOnboardingState,
+  type RooSetupState,
+  type RooStartImportRequest,
+} from './roo-onboarding-api'
 
-export interface BrowserOSOnboardingBridge {
+export interface RooOnboardingBridge {
   isMock: boolean
   complete(): void
   pageReady(): void
   refreshSources(): void
   retrySetup(): void
   registerReceiver(
-    receiveState: (state: BrowserOSOnboardingState) => void,
+    receiveState: (state: RooOnboardingState) => void,
   ): () => void
-  startImport(request: BrowserOSStartImportRequest): void
+  startImport(request: RooStartImportRequest): void
 }
 
-interface BrowserOSOnboardingBridgeOptions {
-  chrome?: BrowserOSOnboardingChrome | null
+interface RooOnboardingBridgeOptions {
+  chrome?: RooOnboardingChrome | null
   mockTiming?: 'delayed' | 'sync'
   /** Explicit preview outcome; setup never infers readiness from a timer. */
-  mockSetupResult?: Exclude<BrowserOSSetupState, 'idle'>
+  mockSetupResult?: Exclude<RooSetupState, 'idle'>
 }
 
 const MOCK_READY_DELAY_MS = 250
@@ -46,64 +46,63 @@ function getHostWindow(): Window | undefined {
 }
 
 function getChromeBridge(
-  chromeOverride: BrowserOSOnboardingChrome | null | undefined,
-): BrowserOSOnboardingChrome | null {
+  chromeOverride: RooOnboardingChrome | null | undefined,
+): RooOnboardingChrome | null {
   if (chromeOverride !== undefined) return chromeOverride
   const candidate = (
     globalThis as typeof globalThis & {
-      chrome?: BrowserOSOnboardingChrome
+      chrome?: RooOnboardingChrome
     }
   ).chrome
   return typeof candidate?.send === 'function' ? candidate : null
 }
 
 function createState(
-  status: BrowserOSOnboardingState['status'],
-  progress?: BrowserOSImportProgress,
-  results?: BrowserOSImportSourceResult[],
-): BrowserOSOnboardingState {
+  status: RooOnboardingState['status'],
+  progress?: RooImportProgress,
+  results?: RooImportSourceResult[],
+): RooOnboardingState {
   return {
-    apiVersion: BROWSEROS_ONBOARDING_API_VERSION,
+    apiVersion: ROO_ONBOARDING_API_VERSION,
     status,
-    sources: [...MOCK_BROWSEROS_IMPORT_SOURCES],
+    sources: [...MOCK_ROO_IMPORT_SOURCES],
     ...(progress ? { progress } : {}),
     ...(results ? { results } : {}),
   }
 }
 
-function emitMockState(state: BrowserOSOnboardingState) {
-  getHostWindow()?.browserosOnboarding?.receiveState(state)
+function emitMockState(state: RooOnboardingState) {
+  getHostWindow()?.rooOnboarding?.receiveState(state)
 }
 
-function scheduleMockState(state: BrowserOSOnboardingState, delayMs: number) {
+function scheduleMockState(state: RooOnboardingState, delayMs: number) {
   const hostWindow = getHostWindow()
   const schedule = hostWindow?.setTimeout ?? globalThis.setTimeout
   schedule(() => emitMockState(state), delayMs)
 }
 
-function recommendedItemsFor(request: BrowserOSStartImportRequest) {
+function recommendedItemsFor(request: RooStartImportRequest) {
   if (request.items?.length) return request.items
   return (
-    MOCK_BROWSEROS_IMPORT_SOURCES.find(
-      (source) => source.id === request.sourceId,
-    )?.recommendedItems ?? []
+    MOCK_ROO_IMPORT_SOURCES.find((source) => source.id === request.sourceId)
+      ?.recommendedItems ?? []
   )
 }
 
-function mockSourceFor(request: BrowserOSStartImportRequest) {
-  return MOCK_BROWSEROS_IMPORT_SOURCES.find(
+function mockSourceFor(request: RooStartImportRequest) {
+  return MOCK_ROO_IMPORT_SOURCES.find(
     (source) => source.id === request.sourceId,
   )
 }
 
 function sourceDisplayNameFor(
-  request: BrowserOSStartImportRequest,
-  source: BrowserOSImportSource | undefined,
+  request: RooStartImportRequest,
+  source: RooImportSource | undefined,
 ) {
   return source?.displayName ?? request.sourceId
 }
 
-function emitMockImport(request: BrowserOSStartImportRequest, sync: boolean) {
+function emitMockImport(request: RooStartImportRequest, sync: boolean) {
   const items = recommendedItemsFor(request)
   const source = mockSourceFor(request)
   const sourceName = sourceDisplayNameFor(request, source)
@@ -173,18 +172,18 @@ function emitMockImport(request: BrowserOSStartImportRequest, sync: boolean) {
 }
 
 /** Creates the Chromium WebUI bridge, falling back to mock state in Vite. */
-export function createBrowserOSOnboardingBridge(
-  options: BrowserOSOnboardingBridgeOptions = {},
-): BrowserOSOnboardingBridge {
+export function createRooOnboardingBridge(
+  options: RooOnboardingBridgeOptions = {},
+): RooOnboardingBridge {
   const chromeBridge = getChromeBridge(options.chrome)
   const isMock = !chromeBridge
   const mockIsSync = options.mockTiming === 'sync'
 
-  let currentState: BrowserOSOnboardingState | undefined
-  let receiver: ((state: BrowserOSOnboardingState) => void) | undefined
+  let currentState: RooOnboardingState | undefined
+  let receiver: ((state: RooOnboardingState) => void) | undefined
   let completionRequested = false
 
-  function updateState(state: BrowserOSOnboardingState) {
+  function updateState(state: RooOnboardingState) {
     // Older native snapshots omit setupState. Keep the local handoff visible
     // without changing importer status/error or requiring both releases at once.
     const setupState = state.setupState ?? currentState?.setupState
@@ -195,9 +194,9 @@ export function createBrowserOSOnboardingBridge(
     receiver?.(currentState)
   }
 
-  function requestSetup(message: BrowserOSOnboardingMessage) {
+  function requestSetup(message: RooOnboardingMessage) {
     const state = currentState ?? {
-      apiVersion: BROWSEROS_ONBOARDING_API_VERSION,
+      apiVersion: ROO_ONBOARDING_API_VERSION,
       status: 'idle',
       sources: [],
     }
@@ -218,17 +217,17 @@ export function createBrowserOSOnboardingBridge(
     isMock,
     complete() {
       if (completionRequested) return
-      requestSetup(BrowserOSOnboardingMessage.COMPLETE)
+      requestSetup(RooOnboardingMessage.COMPLETE)
     },
     retrySetup() {
       // Import failure cannot enable this action. A pending retry consumes the
       // setup failure immediately, so rapid repeated clicks send only once.
       if (currentState?.setupState !== 'failed') return
-      requestSetup(BrowserOSOnboardingMessage.RETRY_SETUP)
+      requestSetup(RooOnboardingMessage.RETRY_SETUP)
     },
     pageReady() {
       if (!isMock) {
-        chromeBridge.send(BrowserOSOnboardingMessage.PAGE_READY)
+        chromeBridge.send(RooOnboardingMessage.PAGE_READY)
         return
       }
       emitMockState(createState('detecting'))
@@ -240,7 +239,7 @@ export function createBrowserOSOnboardingBridge(
     },
     refreshSources() {
       if (!isMock) {
-        chromeBridge.send(BrowserOSOnboardingMessage.REFRESH_SOURCES)
+        chromeBridge.send(RooOnboardingMessage.REFRESH_SOURCES)
         return
       }
       emitMockState(createState('detecting'))
@@ -253,22 +252,22 @@ export function createBrowserOSOnboardingBridge(
     registerReceiver(receiveState) {
       const hostWindow = getHostWindow()
       if (!hostWindow) return () => undefined
-      const previousClient = hostWindow.browserosOnboarding
+      const previousClient = hostWindow.rooOnboarding
       const previousReceiver = receiver
       receiver = receiveState
       const client = { receiveState: updateState }
-      hostWindow.browserosOnboarding = client
+      hostWindow.rooOnboarding = client
       // Effect reattachment (including StrictMode) must not lose a synchronous
       // pageReady snapshot or issue another completion request.
       if (currentState) receiveState(currentState)
       return () => {
-        if (hostWindow.browserosOnboarding !== client) return
+        if (hostWindow.rooOnboarding !== client) return
         receiver = previousReceiver
         if (previousClient) {
-          hostWindow.browserosOnboarding = previousClient
+          hostWindow.rooOnboarding = previousClient
           return
         }
-        delete hostWindow.browserosOnboarding
+        delete hostWindow.rooOnboarding
       }
     },
     startImport(request) {
@@ -283,7 +282,7 @@ export function createBrowserOSOnboardingBridge(
         // this snapshot and permit retry, including synchronous replies.
         // Keep send on the click stack: Chromium requires recent interaction.
         updateState({
-          apiVersion: BROWSEROS_ONBOARDING_API_VERSION,
+          apiVersion: ROO_ONBOARDING_API_VERSION,
           ...currentState,
           status: 'importing',
           sources: currentState?.sources ?? [],
@@ -297,7 +296,7 @@ export function createBrowserOSOnboardingBridge(
           },
           results: [],
         })
-        chromeBridge.send(BrowserOSOnboardingMessage.START_IMPORT, [request])
+        chromeBridge.send(RooOnboardingMessage.START_IMPORT, [request])
         return
       }
       emitMockImport(request, mockIsSync)

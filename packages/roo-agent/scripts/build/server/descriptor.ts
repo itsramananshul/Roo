@@ -11,14 +11,14 @@ const CI_INLINE_ENV_DEFAULTS = {
   NODE_ENV: 'production',
 }
 
-export const browserosServerBuildProduct: BuildProductDescriptor = {
-  label: 'BrowserOS server',
+export const rooServerBuildProduct: BuildProductDescriptor = {
+  label: 'Roo server',
   packageDir: 'apps/server',
   entrypoint: SERVER_BUNDLE_ENTRYPOINT,
   distRoot: 'dist/prod/server',
-  rawBinaryBaseName: 'browseros-server',
-  stagedBinaryBaseName: 'browseros_server',
-  archiveBaseName: 'browseros-server-resources',
+  rawBinaryBaseName: 'roo-server',
+  stagedBinaryBaseName: 'roo-server',
+  archiveBaseName: 'roo-server-resources',
   defaultManifestPath: 'scripts/build/config/server-prod-resources.json',
   env: {
     requiredInlineEnvKeys: [],

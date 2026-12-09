@@ -45,7 +45,7 @@ describe('diagnostics browser boundary', () => {
         getVersionNumber: (callback: (value: string) => void) =>
           callback('chromium-version'),
         getBrowserosVersionNumber: (callback: (value: string) => void) =>
-          callback('browseros-version'),
+          callback('roo-version'),
       },
       system: {
         cpu: {
@@ -63,7 +63,7 @@ describe('diagnostics browser boundary', () => {
       throw new Error('server unavailable')
     })
     expect(snapshot.versions).toEqual({
-      browseros: 'browseros-version',
+      roo: 'roo-version',
       chromium: 'chromium-version',
       server: null,
       appExtension: 'extension-version',

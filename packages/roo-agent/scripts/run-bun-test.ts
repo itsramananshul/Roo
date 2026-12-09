@@ -38,9 +38,10 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, relative, resolve } from 'node:path'
+import { readEnv } from '@roo/shared/env/roo-env'
 
 const projectRoot = resolve(import.meta.dir, '..')
-const junitPath = process.env.BROWSEROS_JUNIT_PATH?.trim()
+const junitPath = readEnv('ROO_JUNIT_PATH')?.trim()
 const args = process.argv.slice(2)
 const cwdArgs = args.filter((arg) => arg.startsWith('--cwd='))
 
@@ -76,7 +77,7 @@ if (files.length === 0) {
 }
 
 const perFileJunitDir = junitPath
-  ? mkdtempSync(join(tmpdir(), 'browseros-junit-'))
+  ? mkdtempSync(join(tmpdir(), 'roo-junit-'))
   : null
 
 let failed = 0

@@ -24,9 +24,9 @@ describe('watch routes', () => {
   })
 
   function setup(pageText: () => string = () => 'Price: $10') {
-    const dir = mkdtempSync(join(tmpdir(), 'browseros-watch-routes-'))
+    const dir = mkdtempSync(join(tmpdir(), 'roo-watch-routes-'))
     tempDirs.push(dir)
-    initializeDb({ dbPath: join(dir, 'db', 'browseros.sqlite') })
+    initializeDb({ dbPath: join(dir, 'db', 'roo.sqlite') })
     return createWatchRoutes({
       check: (watch, deps: CheckWatchDeps) =>
         checkWatch(watch, { ...deps, readText: async () => pageText() }),

@@ -28,19 +28,19 @@ async function waitForFile(path: string): Promise<void> {
 
 /** Runs the real spawn path and returns argv captured by a fake browser binary. */
 async function captureBrowserArgs(headless: boolean): Promise<string[]> {
-  const tempDir = mkdtempSync(join(tmpdir(), 'browseros-launch-args-'))
+  const tempDir = mkdtempSync(join(tmpdir(), 'roo-launch-args-'))
   const argsPath = join(tempDir, 'args.txt')
-  const binaryPath = join(tempDir, 'browseros-fake')
+  const binaryPath = join(tempDir, 'roo-fake')
   await Bun.write(
     binaryPath,
     [
       '#!/bin/sh',
-      'args_file="$BROWSEROS_TEST_ARGS_FILE.tmp"',
+      'args_file="$ROO_TEST_ARGS_FILE.tmp"',
       ': > "$args_file"',
       'for arg in "$@"; do',
       '  printf "%s\\n" "$arg" >> "$args_file"',
       'done',
-      'mv "$args_file" "$BROWSEROS_TEST_ARGS_FILE"',
+      'mv "$args_file" "$ROO_TEST_ARGS_FILE"',
       'sleep 60',
     ].join('\n'),
   )
@@ -48,7 +48,7 @@ async function captureBrowserArgs(headless: boolean): Promise<string[]> {
 
   const cdpServer = createServer((_request, response) => {
     response.writeHead(200, { 'content-type': 'application/json' })
-    response.end('{"Browser":"BrowserOS"}')
+    response.end('{"Browser":"Roo"}')
   })
   await new Promise<void>((resolve) => cdpServer.listen(0, resolve))
   const address = cdpServer.address()
@@ -56,15 +56,15 @@ async function captureBrowserArgs(headless: boolean): Promise<string[]> {
     throw new Error('failed to allocate CDP test port')
   }
 
-  const originalArgsFile = process.env.BROWSEROS_TEST_ARGS_FILE
-  process.env.BROWSEROS_TEST_ARGS_FILE = argsPath
+  const originalArgsFile = process.env.ROO_TEST_ARGS_FILE
+  process.env.ROO_TEST_ARGS_FILE = argsPath
   try {
     await spawnBrowser({
       cdpPort: address.port,
       serverPort: address.port + 1,
       extensionPort: address.port + 2,
       binaryPath,
-      userDataDir: mkdtempSync(join(tmpdir(), 'browseros-test-')),
+      userDataDir: mkdtempSync(join(tmpdir(), 'roo-test-')),
       headless,
       extraArgs: [],
     })
@@ -73,9 +73,9 @@ async function captureBrowserArgs(headless: boolean): Promise<string[]> {
     return readFileSync(argsPath, 'utf8').split('\n')
   } finally {
     if (originalArgsFile === undefined) {
-      delete process.env.BROWSEROS_TEST_ARGS_FILE
+      delete process.env.ROO_TEST_ARGS_FILE
     } else {
-      process.env.BROWSEROS_TEST_ARGS_FILE = originalArgsFile
+      process.env.ROO_TEST_ARGS_FILE = originalArgsFile
     }
     await killBrowser()
     await new Promise<void>((resolve, reject) => {

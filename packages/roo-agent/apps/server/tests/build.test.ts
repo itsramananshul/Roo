@@ -51,17 +51,17 @@ describe('server build', () => {
   const target = getNativeTarget()
   const binaryPath = resolve(
     rootDir,
-    `dist/prod/server/.tmp/binaries/browseros-server-${target.id}${target.ext}`,
+    `dist/prod/server/.tmp/binaries/roo-server-${target.id}${target.ext}`,
   )
   const stagedBinaryPath = resolve(
     rootDir,
-    `dist/prod/server/${target.id}/resources/bin/browseros_server${target.ext}`,
+    `dist/prod/server/${target.id}/resources/bin/roo-server${target.ext}`,
   )
   const zipPath = resolve(
     rootDir,
-    `dist/prod/server/browseros-server-resources-${target.id}.zip`,
+    `dist/prod/server/roo-server-resources-${target.id}.zip`,
   )
-  const tempDir = mkdtempSync(join(tmpdir(), 'browseros-build-test-'))
+  const tempDir = mkdtempSync(join(tmpdir(), 'roo-build-test-'))
   const emptyManifestPath = join(tempDir, 'empty-manifest.json')
   writeFileSync(emptyManifestPath, JSON.stringify({ resources: [] }))
 

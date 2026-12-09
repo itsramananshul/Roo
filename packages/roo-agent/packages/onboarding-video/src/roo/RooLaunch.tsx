@@ -5,7 +5,7 @@
  *
  * RooLaunch: Roo's launch video, laid out at 1920x1080, 30 fps (drafts
  * render at 720p or 1080p; --scale=2 gives a native 4K master). It follows
- * the BrowserOS launch video shot for shot through the reveal, restyled for
+ * the Roo launch video shot for shot through the reveal, restyled for
  * Roo, then adds Roo's features, with a voiceover from ./narration.ts. Scene order and timing live in
  * ./timeline.ts; the soundtrack is synthesised by
  * scripts/synth-roo-soundtrack.ts from that same timeline.

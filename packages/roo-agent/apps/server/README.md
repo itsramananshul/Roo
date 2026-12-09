@@ -1,6 +1,6 @@
-# BrowserOS Server
+# Roo Server
 
-MCP server and AI agent loop powering BrowserOS browser automation. This is the core backend — it connects to Chromium via CDP, exposes 53+ MCP tools, and runs the AI agent that interprets natural language into browser actions.
+MCP server and AI agent loop powering Roo browser automation. This is the core backend — it connects to Chromium via CDP, exposes 53+ MCP tools, and runs the AI agent that interprets natural language into browser actions.
 
 > **Runtime:** [Bun](https://bun.sh) · **Framework:** [Hono](https://hono.dev) · **AI:** [Vercel AI SDK](https://sdk.vercel.ai) · **License:** [AGPL-3.0](../../../../LICENSE)
 
@@ -15,7 +15,7 @@ MCP server and AI agent loop powering BrowserOS browser automation. This is the 
                                 │ HTTP / SSE / StreamableHTTP
                                 ▼
 ┌──────────────────────────────────────────────────────────────────────┐
-│                    BrowserOS Server (Bun)                             │
+│                    Roo Server (Bun)                             │
 │                                                                      │
 │   /mcp ─────── MCP tool endpoints (53+ tools)                       │
 │   /chat ────── Agent streaming (AI SDK)                              │
@@ -66,7 +66,7 @@ Tools organized by category:
 | **Filesystem** | `ls`, `read`, `write`, `edit`, `find`, `grep`, `bash` |
 | **DOM** | `dom`, `dom_search` |
 | **Console** | `get_console_messages` |
-| **Other** | `browseros_info`, `handle_dialog`, `wait_for`, `download`, `export_pdf`, `output_file`, `nudges` |
+| **Other** | `roo_info`, `handle_dialog`, `wait_for`, `download`, `export_pdf`, `output_file`, `nudges` |
 
 ## Agent Loop
 
@@ -75,7 +75,7 @@ The agent loop uses the [Vercel AI SDK](https://sdk.vercel.ai) to orchestrate mu
 - **Multi-provider support** — OpenAI, Anthropic, Google, Azure, Bedrock, OpenRouter, Ollama, LM Studio, and any OpenAI-compatible endpoint
 - **Session management** — conversations persist in a local SQLite database
 - **Context overflow handling** — automatic message compaction when context windows fill up
-- **MCP clients** — use the same loopback `/mcp` runtime for BrowserOS tools and connect to external MCP servers for additional integrations
+- **MCP clients** — use the same loopback `/mcp` runtime for Roo tools and connect to external MCP servers for additional integrations
 - **Server-owned execution** — browser permissions, output grants, and tab-presence effects live behind `BrowserToolRuntime`
 
 ### Provider Factory
@@ -118,7 +118,7 @@ apps/server/
 ### Prerequisites
 
 - [Bun](https://bun.sh) runtime
-- A running BrowserOS instance (for CDP connectivity)
+- A running Roo instance (for CDP connectivity)
 
 ### Setup
 
@@ -136,7 +136,7 @@ See the [agent monorepo README](../../README.md) for full environment variable r
 
 ```bash
 bun run test:tools          # Tool-level tests
-bun run test:integration    # Full integration tests (requires running BrowserOS)
+bun run test:integration    # Full integration tests (requires running Roo)
 ```
 
 ### Building
@@ -159,7 +159,7 @@ Server releases are GitHub Releases for annotated component tags. They do not bu
 Bump `packages/roo-agent/apps/server/package.json` and the matching `bun.lock` entry in a PR, merge it, then tag the merged commit:
 
 ```bash
-git tag -a agent-server/v0.0.123 -m "BrowserOS Server - v0.0.123"
+git tag -a agent-server/v0.0.123 -m "Roo Server - v0.0.123"
 git push origin agent-server/v0.0.123
 ```
 

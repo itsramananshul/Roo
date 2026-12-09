@@ -3,12 +3,10 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { useForm } from 'react-hook-form'
 import { MemoryRouter } from 'react-router'
 import { Form } from '@/components/ui/form'
-import type { BrowserOSOnboardingState } from '../browseros-onboarding-api'
-import { BROWSEROS_ONBOARDING_API_VERSION } from '../browseros-onboarding-api'
 import {
   defaultImportItemsForSource,
   importItemLabel,
-  MOCK_BROWSEROS_IMPORT_SOURCES,
+  MOCK_ROO_IMPORT_SOURCES,
 } from '../onboarding-v2.helpers'
 import {
   type OnboardingFormValues,
@@ -17,6 +15,8 @@ import {
   onboardingFormSchema,
 } from '../onboarding-v2.schemas'
 import type { ImportPhase } from '../onboarding-v2.types'
+import type { RooOnboardingState } from '../roo-onboarding-api'
+import { ROO_ONBOARDING_API_VERSION } from '../roo-onboarding-api'
 import { ImportStep } from './ImportStep'
 
 // Take the message from the resolver rather than restating it, so these tests
@@ -30,12 +30,12 @@ const PICK_PROFILE_MESSAGE = unpickedResult.success
   : (unpickedResult.error.issues[0]?.message ?? '')
 
 function readyState(
-  overrides: Partial<BrowserOSOnboardingState> = {},
-): BrowserOSOnboardingState {
+  overrides: Partial<RooOnboardingState> = {},
+): RooOnboardingState {
   return {
-    apiVersion: BROWSEROS_ONBOARDING_API_VERSION,
+    apiVersion: ROO_ONBOARDING_API_VERSION,
     status: 'ready',
-    sources: [...MOCK_BROWSEROS_IMPORT_SOURCES],
+    sources: [...MOCK_ROO_IMPORT_SOURCES],
     ...overrides,
   }
 }
@@ -47,7 +47,7 @@ function Harness({
   unpicked = false,
 }: {
   phase: ImportPhase
-  state?: BrowserOSOnboardingState
+  state?: RooOnboardingState
   formValues?: Partial<OnboardingFormValues>
   unpicked?: boolean
 }) {
@@ -81,7 +81,7 @@ function Harness({
 
 function render(
   phase: ImportPhase,
-  state: BrowserOSOnboardingState = readyState(),
+  state: RooOnboardingState = readyState(),
   formValues: Partial<OnboardingFormValues> = {},
   unpicked = false,
 ): string {
@@ -134,7 +134,7 @@ describe('ImportStep', () => {
     expect(html).toContain('Microsoft Edge')
     expect(html).toContain('What to copy')
     for (const item of defaultImportItemsForSource(
-      MOCK_BROWSEROS_IMPORT_SOURCES[0],
+      MOCK_ROO_IMPORT_SOURCES[0],
     )) {
       expect(checklistRowFor(html, importItemLabel(item))).toContain(
         'aria-checked="true"',
@@ -151,7 +151,7 @@ describe('ImportStep', () => {
   })
 
   it('checks every supported non-optional item by default', () => {
-    const source = MOCK_BROWSEROS_IMPORT_SOURCES[1]
+    const source = MOCK_ROO_IMPORT_SOURCES[1]
     const html = render('picker', readyState(), {
       selectedSourceId: source.id,
       selectedItems: defaultImportItemsForSource(source),
@@ -226,7 +226,7 @@ describe('ImportStep', () => {
       readyState({
         sources: [
           {
-            ...MOCK_BROWSEROS_IMPORT_SOURCES[0],
+            ...MOCK_ROO_IMPORT_SOURCES[0],
             recommendedItems: [],
             supportedItems: [],
           },
@@ -254,8 +254,8 @@ describe('ImportStep', () => {
         status: 'importing',
         progress: {
           currentItem: 'cookies',
-          currentSourceId: MOCK_BROWSEROS_IMPORT_SOURCES[0].id,
-          currentSourceName: MOCK_BROWSEROS_IMPORT_SOURCES[0].displayName,
+          currentSourceId: MOCK_ROO_IMPORT_SOURCES[0].id,
+          currentSourceName: MOCK_ROO_IMPORT_SOURCES[0].displayName,
           completedItems: ['history', 'bookmarks'],
           totalItems: 7,
           completedSources: 0,
@@ -263,8 +263,8 @@ describe('ImportStep', () => {
         },
         results: [
           {
-            sourceId: MOCK_BROWSEROS_IMPORT_SOURCES[0].id,
-            displayName: MOCK_BROWSEROS_IMPORT_SOURCES[0].displayName,
+            sourceId: MOCK_ROO_IMPORT_SOURCES[0].id,
+            displayName: MOCK_ROO_IMPORT_SOURCES[0].displayName,
             status: 'importing',
           },
         ],
@@ -299,15 +299,15 @@ describe('ImportStep', () => {
       readyState({
         status: 'succeeded',
         progress: {
-          completedItems: MOCK_BROWSEROS_IMPORT_SOURCES[0].recommendedItems,
+          completedItems: MOCK_ROO_IMPORT_SOURCES[0].recommendedItems,
           totalItems: 7,
           completedSources: 1,
           totalSources: 1,
         },
         results: [
           {
-            sourceId: MOCK_BROWSEROS_IMPORT_SOURCES[0].id,
-            displayName: MOCK_BROWSEROS_IMPORT_SOURCES[0].displayName,
+            sourceId: MOCK_ROO_IMPORT_SOURCES[0].id,
+            displayName: MOCK_ROO_IMPORT_SOURCES[0].displayName,
             status: 'succeeded',
           },
         ],
@@ -420,7 +420,7 @@ describe('ImportStep', () => {
   })
   it('shows four profiles while keeping a selection outside the first four visible', () => {
     const sources = Array.from({ length: 7 }, (_, index) => ({
-      ...MOCK_BROWSEROS_IMPORT_SOURCES[0],
+      ...MOCK_ROO_IMPORT_SOURCES[0],
       id: `profile-${index}`,
       profileName: `Person ${index}`,
     }))

@@ -60,7 +60,7 @@ function tabSession() {
   return { pages: { list: async () => [TAB] } }
 }
 
-const SESSION_META_KEY = 'com.browseros/session'
+const SESSION_META_KEY = 'roo/session'
 
 function sessionHandle(result: Record<string, unknown> | undefined) {
   const meta = result?._meta as Record<string, unknown> | undefined

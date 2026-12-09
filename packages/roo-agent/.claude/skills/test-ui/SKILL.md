@@ -1,12 +1,12 @@
 ---
 name: test-ui
-description: Test the BrowserOS app extension UI by starting the dev environment and visually verifying changes via CDP. Covers the new tab page (left sidebar — Home, Scheduled Tasks, Settings, etc.) and the right side panel (chat interface). Use after making UI changes to apps/app/.
+description: Test the Roo app extension UI by starting the dev environment and visually verifying changes via CDP. Covers the new tab page (left sidebar — Home, Scheduled Tasks, Settings, etc.) and the right side panel (chat interface). Use after making UI changes to apps/app/.
 argument-hint: [what to test, e.g. "verify the new settings page renders correctly"]
 ---
 
 # Test App UI
 
-Visually test the BrowserOS app extension UI — both the new tab page (left sidebar) and the right side panel (chat) — by starting the dev environment and inspecting via CDP.
+Visually test the Roo app extension UI — both the new tab page (left sidebar) and the right side panel (chat) — by starting the dev environment and inspecting via CDP.
 
 ## When to use
 
@@ -19,7 +19,7 @@ After making code changes to `apps/app/` (the Chrome extension), use this skill 
 ## Prerequisites
 
 - **Go** must be installed (`brew install go`) — the dev tool is written in Go
-- **BrowserOS.app** must be installed at `/Applications/BrowserOS.app/`
+- **Roo.app** must be installed at `/Applications/Roo.app/`
 - The `scripts/dev/inspect-ui.ts` utility must exist (CDP inspector script)
 
 ## Step 1: Start the dev environment
@@ -46,7 +46,7 @@ Run it in the background and **read the output to find the CDP port**:
 The CDP port is randomized. You MUST extract it from the output and set it for all subsequent commands:
 
 ```bash
-export BROWSEROS_CDP_PORT=<port from output>
+export ROO_CDP_PORT=<port from output>
 ```
 
 Wait for these messages before proceeding:
@@ -143,7 +143,7 @@ React re-renders change element IDs. **Always run snapshot again** before clicki
 
 ## Step 5: Open and test the right side panel
 
-The side panel starts **disabled** in a fresh profile. Open it using BrowserOS-specific APIs:
+The side panel starts **disabled** in a fresh profile. Open it using Roo-specific APIs:
 
 ```bash
 bun scripts/dev/inspect-ui.ts open-sidepanel
@@ -279,7 +279,7 @@ These can be used with `eval app.html "window.location.hash = '#/<route>'"`:
 1. **Ports are randomized** with `--new` — always extract from dev server output
 2. **Fresh profile = onboarding page** — navigate to `#/home` to see the main UI
 3. **Element IDs change after navigation** — always re-snapshot before clicking
-4. **Side panel starts disabled** — `open-sidepanel` handles the BrowserOS-specific enable + toggle API
+4. **Side panel starts disabled** — `open-sidepanel` handles the Roo-specific enable + toggle API
 5. **`Input.enable` does not exist** — the CDP Input domain has no enable method (already handled in the script)
 6. **`DOM.getDocument` required** — must be called before DOM operations like `pushNodesByBackendIdsToFrontend` (already handled in the script)
-7. **Settings sub-navigation** — the settings page has its own left sidebar (BrowserOS AI, Chat & Council Provider, Search Provider, Customize BrowserOS, BrowserOS as MCP, Workflows) — use snapshot + click to navigate within settings
+7. **Settings sub-navigation** — the settings page has its own left sidebar (Roo AI, Chat & Council Provider, Search Provider, Customize Roo, Roo as MCP, Workflows) — use snapshot + click to navigate within settings

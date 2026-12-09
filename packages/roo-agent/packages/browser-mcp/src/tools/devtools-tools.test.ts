@@ -146,17 +146,17 @@ function textOf(result: { content: unknown[] }): string {
     .join('\n')
 }
 
-let browserosDir = ''
+let rooDir = ''
 let previousDir: string | undefined
 beforeEach(() => {
-  previousDir = process.env.BROWSEROS_DIR
-  browserosDir = mkdtempSync(join(tmpdir(), 'devtools-test-'))
-  process.env.BROWSEROS_DIR = browserosDir
+  previousDir = process.env.ROO_DIR
+  rooDir = mkdtempSync(join(tmpdir(), 'devtools-test-'))
+  process.env.ROO_DIR = rooDir
 })
 afterEach(() => {
-  if (previousDir === undefined) delete process.env.BROWSEROS_DIR
-  else process.env.BROWSEROS_DIR = previousDir
-  rmSync(browserosDir, { recursive: true, force: true })
+  if (previousDir === undefined) delete process.env.ROO_DIR
+  else process.env.ROO_DIR = previousDir
+  rmSync(rooDir, { recursive: true, force: true })
 })
 
 describe('console tool', () => {

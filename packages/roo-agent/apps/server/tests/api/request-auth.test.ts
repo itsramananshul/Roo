@@ -16,8 +16,8 @@ describe('request auth', () => {
   it('accepts loopback and extension origins', () => {
     expect(isTrustedAppOrigin('http://127.0.0.1:9105')).toBe(true)
     expect(isTrustedAppOrigin('http://localhost:3000')).toBe(true)
-    expect(isTrustedAppOrigin('chrome-extension://browseros')).toBe(true)
-    expect(isTrustedAppOrigin('moz-extension://browseros')).toBe(true)
+    expect(isTrustedAppOrigin('chrome-extension://roo')).toBe(true)
+    expect(isTrustedAppOrigin('moz-extension://roo')).toBe(true)
   })
 
   it('rejects missing and untrusted origins', () => {
@@ -49,7 +49,7 @@ describe('request auth', () => {
       {
         headers: {
           Host: 'localhost',
-          Origin: 'chrome-extension://browseros',
+          Origin: 'chrome-extension://roo',
         },
       },
       localServer,

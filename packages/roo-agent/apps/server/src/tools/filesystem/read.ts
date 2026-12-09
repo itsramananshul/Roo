@@ -7,7 +7,7 @@ import {
   type FilesystemToolResult,
   IMAGE_EXTENSIONS,
   IMAGE_MIME_TYPES,
-  isBrowserosStatePath,
+  isRooStatePath,
   MAX_READ_CHARS,
   MAX_READ_LINES,
   resolveBrowserToolOutputPath,
@@ -105,7 +105,7 @@ function formatReadResult(args: {
 }
 
 const NO_WORKSPACE_READ_ERROR =
-  'No workspace selected. filesystem_read can only read BrowserOS-generated tool output files by absolute path.'
+  'No workspace selected. filesystem_read can only read Roo-generated tool output files by absolute path.'
 
 function assertAllowedGeneratedOutputPath(
   resolvedPath: string,
@@ -113,7 +113,7 @@ function assertAllowedGeneratedOutputPath(
 ): void {
   if (!allowedOutputPaths.has(resolvedPath)) {
     throw new Error(
-      'filesystem_read can only read BrowserOS-generated tool output files returned in this session.',
+      'filesystem_read can only read Roo-generated tool output files returned in this session.',
     )
   }
 }
@@ -122,7 +122,7 @@ async function resolveGeneratedOutputPath(
   inputPath: string,
   allowedOutputPaths: ReadonlySet<string>,
 ): Promise<string> {
-  if (!(await isBrowserosStatePath(inputPath))) {
+  if (!(await isRooStatePath(inputPath))) {
     throw new Error(NO_WORKSPACE_READ_ERROR)
   }
   const resolved = await resolveBrowserToolOutputPath(inputPath)
@@ -142,7 +142,7 @@ async function resolveReadPath(
   try {
     return await resolveWorkspacePath(cwd, inputPath)
   } catch (error) {
-    if (error instanceof Error && (await isBrowserosStatePath(inputPath))) {
+    if (error instanceof Error && (await isRooStatePath(inputPath))) {
       if (requireAllowedOutputPath) {
         return await resolveGeneratedOutputPath(inputPath, allowedOutputPaths)
       }
@@ -162,15 +162,15 @@ export function createReadTool(
 
   return tool({
     description: cwd
-      ? `Read a file from the filesystem. Returns text content with line numbers, or image data for image files. Text reads are limited to ${MAX_READ_LINES} lines and ${MAX_READ_CHARS} characters per call. Use offset and limit to paginate through large files.${supportsGeneratedOutputs ? ' Also accepts absolute BrowserOS-generated output file paths returned by browser tools.' : ''}`
-      : `Read BrowserOS-generated tool output files by absolute path. Returns text content with line numbers, or image data for image files. Text reads are limited to ${MAX_READ_LINES} lines and ${MAX_READ_CHARS} characters per call. Use offset and limit to paginate through large files.`,
+      ? `Read a file from the filesystem. Returns text content with line numbers, or image data for image files. Text reads are limited to ${MAX_READ_LINES} lines and ${MAX_READ_CHARS} characters per call. Use offset and limit to paginate through large files.${supportsGeneratedOutputs ? ' Also accepts absolute Roo-generated output file paths returned by browser tools.' : ''}`
+      : `Read Roo-generated tool output files by absolute path. Returns text content with line numbers, or image data for image files. Text reads are limited to ${MAX_READ_LINES} lines and ${MAX_READ_CHARS} characters per call. Use offset and limit to paginate through large files.`,
     inputSchema: z.object({
       path: z
         .string()
         .describe(
           cwd
-            ? `File path relative to the selected workspace${supportsGeneratedOutputs ? ', or an absolute BrowserOS-generated output path returned by a browser tool' : ''}`
-            : 'Absolute BrowserOS-generated tool output path returned by a browser tool',
+            ? `File path relative to the selected workspace${supportsGeneratedOutputs ? ', or an absolute Roo-generated output path returned by a browser tool' : ''}`
+            : 'Absolute Roo-generated tool output path returned by a browser tool',
         ),
       offset: z
         .number()

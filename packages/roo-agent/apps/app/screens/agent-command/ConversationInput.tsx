@@ -50,7 +50,7 @@ export interface ConversationInputProps {
   onSend: (input: ConversationInputSendInput) => void
   /**
    * Merged provider/agent picker shown only on the `home` variant. Lets the
-   * composer target either an LLM provider (BrowserOS, etc.) or a named agent.
+   * composer target either an LLM provider (Roo, etc.) or a named agent.
    */
   providers?: Provider[]
   selectedProvider?: Provider | null

@@ -3,7 +3,7 @@
  * Copyright 2025 BrowserOS
  * SPDX-License-Identifier: AGPL-3.0-or-later
  *
- * LLM config resolution - handles BROWSEROS provider lookup.
+ * LLM config resolution - handles ROO provider lookup.
  */
 
 import { LLM_PROVIDERS, type LLMConfig } from '@roo/shared/schemas/llm'
@@ -29,7 +29,7 @@ export const SERVER_CREDENTIALED_PROVIDERS: ReadonlySet<string> = new Set([
 
 export async function resolveLLMConfig(
   config: LLMConfig,
-  browserosId?: string,
+  rooId?: string,
 ): Promise<ResolvedLLMConfig> {
   // Ahead of every branch below: with the harness on, nothing has to resolve a
   // credential it does not have.
@@ -37,7 +37,7 @@ export async function resolveLLMConfig(
 
   // OAuth providers: resolve token from server-side storage
   if (config.provider === LLM_PROVIDERS.CHATGPT_PRO) {
-    return resolveOAuthConfig(config, browserosId, {
+    return resolveOAuthConfig(config, rooId, {
       providerId: 'chatgpt-pro',
       displayName: CHATGPT_PROVIDER_DISPLAY_NAME,
       defaultModel: 'gpt-5.5',
@@ -49,7 +49,7 @@ export async function resolveLLMConfig(
     })
   }
   if (config.provider === LLM_PROVIDERS.GITHUB_COPILOT) {
-    return resolveOAuthConfig(config, browserosId, {
+    return resolveOAuthConfig(config, rooId, {
       providerId: 'github-copilot',
       displayName: 'GitHub Copilot',
       defaultModel: 'gpt-5-mini',
@@ -57,7 +57,7 @@ export async function resolveLLMConfig(
     })
   }
   if (config.provider === LLM_PROVIDERS.QWEN_CODE) {
-    return resolveOAuthConfig(config, browserosId, {
+    return resolveOAuthConfig(config, rooId, {
       providerId: 'qwen-code',
       displayName: 'Qwen Code',
       defaultModel: 'coder-model',
@@ -82,11 +82,11 @@ interface OAuthResolveOptions {
 
 async function resolveOAuthConfig(
   config: LLMConfig,
-  browserosId: string | undefined,
+  rooId: string | undefined,
   opts: OAuthResolveOptions,
 ): Promise<ResolvedLLMConfig> {
   const tokenManager = getOAuthTokenManager()
-  if (!tokenManager || !browserosId) {
+  if (!tokenManager || !rooId) {
     throw new Error(
       `Not authenticated with ${opts.displayName}. Please login first.`,
     )

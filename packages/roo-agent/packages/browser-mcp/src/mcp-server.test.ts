@@ -39,8 +39,8 @@ describe('createBrowserMcpServer', () => {
   it('creates a browser-only MCP server with the shared tool catalogue', () => {
     const server = inspect(
       createBrowserMcpServer({
-        name: 'browseros_mcp',
-        title: 'BrowserOS MCP server',
+        name: 'roo_mcp',
+        title: 'Roo MCP server',
         version: '1.2.3',
         browserSession: { pages: {} } as unknown as BrowserSession,
       }),
@@ -58,8 +58,8 @@ describe('createBrowserMcpServer', () => {
 
   it('exposes a real JSON input schema for tools/list', () => {
     const server = createBrowserMcpServer({
-      name: 'browseros_mcp',
-      title: 'BrowserOS MCP server',
+      name: 'roo_mcp',
+      title: 'Roo MCP server',
       version: '1.2.3',
       browserSession: { pages: {} } as unknown as BrowserSession,
     }) as unknown as {
@@ -92,8 +92,8 @@ describe('createBrowserMcpServer', () => {
     const events: Array<Record<string, unknown>> = []
     const server = inspect(
       createBrowserMcpServer({
-        name: 'browseros_mcp',
-        title: 'BrowserOS MCP server',
+        name: 'roo_mcp',
+        title: 'Roo MCP server',
         version: '1.2.3',
         browserSession: {
           pages: {
@@ -162,8 +162,8 @@ describe('createBrowserMcpServer', () => {
     }
     const server = inspect(
       createBrowserMcpServer({
-        name: 'browseros_mcp',
-        title: 'BrowserOS MCP server',
+        name: 'roo_mcp',
+        title: 'Roo MCP server',
         version: '1.2.3',
         browserSession: {
           pages: {
@@ -193,8 +193,8 @@ describe('createBrowserMcpServer', () => {
   it('returns an error when no focused page exists', async () => {
     const server = inspect(
       createBrowserMcpServer({
-        name: 'browseros_mcp',
-        title: 'BrowserOS MCP server',
+        name: 'roo_mcp',
+        title: 'Roo MCP server',
         version: '1.2.3',
         browserSession: {
           pages: {
@@ -220,8 +220,8 @@ describe('createBrowserMcpServer', () => {
   it('mints, echoes, and strips a session handle when sessionIdentity is on', async () => {
     const debugLogs: Array<{ msg: string; meta?: Record<string, unknown> }> = []
     const raw = createBrowserMcpServer({
-      name: 'browseros_mcp',
-      title: 'BrowserOS MCP server',
+      name: 'roo_mcp',
+      title: 'Roo MCP server',
       version: '1.2.3',
       browserSession: {
         pages: {
@@ -254,9 +254,7 @@ describe('createBrowserMcpServer', () => {
       url: 'https://example.com',
     })
     const mintedMeta = (minted as { _meta?: Record<string, unknown> })?._meta
-    const mintedSession = mintedMeta?.['com.browseros/session'] as
-      | string
-      | undefined
+    const mintedSession = mintedMeta?.['roo/session'] as string | undefined
     expect(typeof mintedSession).toBe('string')
     expect(mintedSession).toHaveLength(36)
     // The handle rides in _meta, never in structuredContent (issue #2651).
@@ -276,17 +274,15 @@ describe('createBrowserMcpServer', () => {
       session: 'agent-supplied-handle',
     })
     expect(
-      (reused as { _meta?: Record<string, unknown> })?._meta?.[
-        'com.browseros/session'
-      ],
+      (reused as { _meta?: Record<string, unknown> })?._meta?.['roo/session'],
     ).toBe('agent-supplied-handle')
   })
 
   it('threads the abort signal from extra.mcpReq.signal into the tool', async () => {
     const server = inspect(
       createBrowserMcpServer({
-        name: 'browseros_mcp',
-        title: 'BrowserOS MCP server',
+        name: 'roo_mcp',
+        title: 'Roo MCP server',
         version: '1.2.3',
         browserSession: { pages: {} } as unknown as BrowserSession,
       }),

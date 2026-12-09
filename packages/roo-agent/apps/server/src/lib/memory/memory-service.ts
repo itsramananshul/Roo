@@ -79,7 +79,7 @@ export type MemoryExtractor = (
 
 export interface MemoryServiceDeps {
   store?: MemoryStore
-  browserosId?: string
+  rooId?: string
   /** Injectable so extraction has no network dependency in tests. */
   extract?: MemoryExtractor
   /** Source of site playbooks for the active tab's domain. */
@@ -188,7 +188,7 @@ function toLlmConfig(row: ProviderRow): LLMConfig {
  * LLM provider, the same rule /refine-prompt uses.
  */
 async function resolveMemoryProvider(
-  browserosId?: string,
+  rooId?: string,
 ): Promise<ReturnType<typeof createLLMProvider> | null> {
   let row = await dbProviderStore.getDefaultWithCredentials()
   if (row?.kind !== 'llm') {
@@ -201,7 +201,7 @@ async function resolveMemoryProvider(
 
   const resolved = await resolveLLMConfig(
     { ...toLlmConfig(row), model: row.modelId },
-    browserosId,
+    rooId,
   )
   return createLLMProvider(resolved)
 }

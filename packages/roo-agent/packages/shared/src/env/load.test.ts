@@ -111,7 +111,7 @@ describe('resolveEnv', () => {
     expect(loadRootEnvFile(tempRoot, 'production')).toEqual({})
     expect(
       resolveEnv({ rootDir: tempRoot, mode: 'production' }).values,
-    ).not.toHaveProperty('BROWSEROS_TRUSTED_ORIGINS')
+    ).not.toHaveProperty('ROO_TRUSTED_ORIGINS')
   })
 
   test('uses overrides before process env before the root env file', async () => {
@@ -149,16 +149,16 @@ describe('resolveEnv', () => {
   test('demotes wrong-source values when the target file lacks the key', async () => {
     tempRoot = await mkdtemp(join(tmpdir(), 'root-env-load-'))
     await writeEnvFile(tempRoot, '.env.development', {
-      BROWSEROS_TRUSTED_ORIGINS: 'http://localhost:5173',
+      ROO_TRUSTED_ORIGINS: 'http://localhost:5173',
     })
     await writeEnvFile(tempRoot, '.env.production', { NODE_ENV: 'production' })
-    process.env.BROWSEROS_TRUSTED_ORIGINS = 'http://localhost:5173'
+    process.env.ROO_TRUSTED_ORIGINS = 'http://localhost:5173'
 
     const resolved = resolveEnv({ rootDir: tempRoot, mode: 'production' })
 
-    expect(resolved.values).not.toHaveProperty('BROWSEROS_TRUSTED_ORIGINS')
-    expect(resolved.sources).not.toHaveProperty('BROWSEROS_TRUSTED_ORIGINS')
-    expect(resolved.demotedKeys).toEqual(['BROWSEROS_TRUSTED_ORIGINS'])
+    expect(resolved.values).not.toHaveProperty('ROO_TRUSTED_ORIGINS')
+    expect(resolved.sources).not.toHaveProperty('ROO_TRUSTED_ORIGINS')
+    expect(resolved.demotedKeys).toEqual(['ROO_TRUSTED_ORIGINS'])
   })
 
   test('keeps explicit process env when it does not match a wrong-source file', async () => {
@@ -174,12 +174,12 @@ describe('resolveEnv', () => {
 
   test('throws one missing-key error with section and file guidance', async () => {
     tempRoot = await writeRootEnv('production', {
-      BROWSEROS_TRUSTED_ORIGINS: '   ',
+      ROO_TRUSTED_ORIGINS: '   ',
     })
     const resolved = resolveEnv({ rootDir: tempRoot, mode: 'production' })
 
-    expect(() => requireEnv(resolved, ['BROWSEROS_TRUSTED_ORIGINS'])).toThrow(
-      /BROWSEROS_TRUSTED_ORIGINS \(section: server\).*\.env\.production/,
+    expect(() => requireEnv(resolved, ['ROO_TRUSTED_ORIGINS'])).toThrow(
+      /ROO_TRUSTED_ORIGINS \(section: server\).*\.env\.production/,
     )
   })
 
@@ -199,7 +199,7 @@ describe('resolveEnv', () => {
     tempRoot = await writeRootEnv('production', {
       LOG_LEVEL: 'info',
     })
-    process.env.BROWSEROS_SERVER_PORT = 'not a port'
+    process.env.ROO_SERVER_PORT = 'not a port'
     const resolved = resolveEnv({ rootDir: tempRoot, mode: 'production' })
 
     expect(requireEnv(resolved, ['LOG_LEVEL'])).toEqual({ LOG_LEVEL: 'info' })
@@ -207,12 +207,12 @@ describe('resolveEnv', () => {
 
   test('validates requested non-empty values only', async () => {
     tempRoot = await writeRootEnv('production', {
-      BROWSEROS_SERVER_PORT: 'not a port',
+      ROO_SERVER_PORT: 'not a port',
     })
     const resolved = resolveEnv({ rootDir: tempRoot, mode: 'production' })
 
-    expect(() => requireEnv(resolved, ['BROWSEROS_SERVER_PORT'])).toThrow(
-      /Invalid env: BROWSEROS_SERVER_PORT \(section: app\).*port/i,
+    expect(() => requireEnv(resolved, ['ROO_SERVER_PORT'])).toThrow(
+      /Invalid env: ROO_SERVER_PORT \(section: app\).*port/i,
     )
   })
 

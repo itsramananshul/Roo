@@ -2,7 +2,7 @@
  * Per-conversation sandbox workspaces.
  *
  * Every conversation gets its own scratch directory under the Roo data dir
- * (`<browseros dir>/sandbox/<conversation>`). The sandbox_* tools resolve every
+ * (`<roo dir>/sandbox/<conversation>`). The sandbox_* tools resolve every
  * path against that root and reject traversal and symlink escapes, and on
  * macOS sandbox_exec is additionally confined by the kernel (see exec.ts).
  */

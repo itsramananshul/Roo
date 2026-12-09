@@ -1,7 +1,7 @@
 import type { RemotePairingCode, RemoteRoutes, RemoteStatus } from '@roo/server'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { hc } from 'hono/client'
-import { useAgentServerUrl } from '@/modules/browseros/agent-server-url.hooks'
+import { useAgentServerUrl } from '@/modules/browser/agent-server-url.hooks'
 
 const REMOTE_QUERY_KEYS = {
   status: (baseUrl: string) => ['remote-status', baseUrl] as const,

@@ -17,7 +17,7 @@ import type { LoggerInterface, LogLevel } from '@roo/shared/types/logger'
 import pino from 'pino'
 
 const isDev = process.env.NODE_ENV === 'development'
-const LOG_FILE_NAME = 'browseros-server.log'
+const LOG_FILE_NAME = 'roo-server.log'
 const LOG_FILE_MAX_AGE_MS = 24 * 60 * 60 * 1000 // 1 day
 const LOG_FILE_MAX_BYTES = 50 * 1024 * 1024 // 50 MB
 const LOG_ROTATE_CHECK_MS = 5 * 60 * 1000 // check log size every 5 minutes

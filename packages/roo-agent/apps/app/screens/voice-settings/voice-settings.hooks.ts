@@ -20,7 +20,7 @@ import {
   voiceSettingsStorage,
   withVoiceDefaults,
 } from '@/lib/voice/voiceSettings'
-import { useAgentServerUrl } from '@/modules/browseros/agent-server-url.hooks'
+import { useAgentServerUrl } from '@/modules/browser/agent-server-url.hooks'
 
 const VOICE_QUERY_KEYS = {
   providers: (baseUrl: string) => ['voice-transcription-providers', baseUrl],

@@ -1,4 +1,4 @@
-import { resolveAgentServerUrl } from '@/modules/browseros/agent-server-url.helpers'
+import { resolveAgentServerUrl } from '@/modules/browser/agent-server-url.helpers'
 
 /**
  * REST client for the human side of the `ask_user` agent tool

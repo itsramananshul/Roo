@@ -27,9 +27,9 @@ afterEach(async () => {
 })
 
 function useTempDb() {
-  const dir = mkdtempSync(join(tmpdir(), 'browseros-playbook-routes-'))
+  const dir = mkdtempSync(join(tmpdir(), 'roo-playbook-routes-'))
   tempDirs.push(dir)
-  initializeDb({ dbPath: join(dir, 'browseros.sqlite') })
+  initializeDb({ dbPath: join(dir, 'roo.sqlite') })
 }
 
 const MESSAGES = [

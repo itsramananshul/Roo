@@ -322,6 +322,6 @@ describe('registerBrowserTools', () => {
     expect(textOf(result)).toContain('boom')
     expect(result).not.toHaveProperty('structuredContent')
     const meta = (result as { _meta?: Record<string, unknown> })?._meta
-    expect(typeof meta?.['com.browseros/session']).toBe('string')
+    expect(typeof meta?.['roo/session']).toBe('string')
   })
 })

@@ -60,14 +60,11 @@ interface SurveyModelInfo {
 }
 
 interface SurveyRouteDeps {
-  browserosId?: string
+  rooId?: string
   /** Injectable so resolution is testable without a database. */
   providerStore?: SurveyProviderLookup
   /** Injectable so a test can supply a scripted model. */
-  resolveModel?: (
-    config: LLMConfig,
-    browserosId?: string,
-  ) => Promise<LanguageModel>
+  resolveModel?: (config: LLMConfig, rooId?: string) => Promise<LanguageModel>
 }
 
 const NO_LLM_MESSAGE =
@@ -109,9 +106,9 @@ async function resolveSurveyProvider(
 
 async function defaultResolveModel(
   config: LLMConfig,
-  browserosId?: string,
+  rooId?: string,
 ): Promise<LanguageModel> {
-  return createLLMProvider(await resolveLLMConfig(config, browserosId))
+  return createLLMProvider(await resolveLLMConfig(config, rooId))
 }
 
 function errorMessage(error: unknown): string {
@@ -155,7 +152,7 @@ export function createSurveyRoutes(deps: SurveyRouteDeps = {}) {
     try {
       const model = await resolveModel(
         { ...config, provider: config.provider, model: config.model },
-        deps.browserosId,
+        deps.rooId,
       )
       return {
         ok: true,

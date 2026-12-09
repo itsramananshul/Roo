@@ -5,6 +5,7 @@
  */
 
 import { homedir } from 'node:os'
+import { readEnv } from '@roo/shared/env/roo-env'
 import type { AcpAgentType } from '@roo/shared/schemas/agent'
 import { type AgentProbeResult, probeAgent as runProbe } from 'acp-probe'
 import { resolveAcpSpawnCommand } from '../../../lib/agents/host-acp/launcher'
@@ -21,7 +22,7 @@ export interface ServerAcpxProbeInput {
   cwd?: string
   timeoutMs?: number
   resourcesDir?: string | null
-  browserosDir?: string | null
+  rooDir?: string | null
   platform?: NodeJS.Platform
 }
 
@@ -56,7 +57,7 @@ const DEFAULT_PROBE_TIMEOUT_MS = 120_000
 const MAX_PROBE_TIMEOUT_MS = 120_000
 
 function resolveTimeout(requested?: number): number {
-  const envValue = Number(process.env.BROWSEROS_ACPX_PROBE_TIMEOUT_MS)
+  const envValue = Number(readEnv('ROO_ACPX_PROBE_TIMEOUT_MS'))
   if (
     Number.isFinite(envValue) &&
     envValue >= 1_000 &&
@@ -76,7 +77,7 @@ export async function probeAcpAgent(
     agentType: input.type,
     customCommand: input.command,
     spawnEnv: input.env,
-    browserosDir: input.browserosDir ?? getDataDir(),
+    rooDir: input.rooDir ?? getDataDir(),
     resourcesDir: input.resourcesDir,
     platform: input.platform,
   })

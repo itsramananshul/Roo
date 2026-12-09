@@ -1,11 +1,11 @@
 {
   "name": "@roo/server",
   "version": "0.0.170",
-  "description": "BrowserOS server",
+  "description": "Roo server",
   "type": "module",
   "main": "./src/index.ts",
   "bin": {
-    "browseros-server": "./src/index.ts"
+    "roo-server": "./src/index.ts"
   },
   "scripts": {
     "start": "bun --watch --env-file=.env.development src/index.ts --config ../../config.dev.json",

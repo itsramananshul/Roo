@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import type { BrowserOsDatabase } from '../../db'
+import type { RooDatabase } from '../../db'
 import { OAuthCallbackServer } from './callback-server'
 import type { OAuthTokenManager } from './token-manager'
 import { OAuthTokenManager as OAuthTokenManagerImpl } from './token-manager'
@@ -12,15 +12,15 @@ import { OAuthTokenStore } from './token-store'
 
 let tokenManager: OAuthTokenManager | null = null
 
-/** Initializes the process OAuth manager using the BrowserOS Drizzle database. */
+/** Initializes the process OAuth manager using the Roo Drizzle database. */
 export function initializeOAuth(
-  db: BrowserOsDatabase,
-  browserosId: string,
+  db: RooDatabase,
+  rooId: string,
 ): OAuthTokenManager {
   shutdownOAuth()
   const store = new OAuthTokenStore(db)
   const callbackServer = new OAuthCallbackServer()
-  tokenManager = new OAuthTokenManagerImpl(store, browserosId, callbackServer)
+  tokenManager = new OAuthTokenManagerImpl(store, rooId, callbackServer)
   callbackServer.setTokenManager(tokenManager)
   return tokenManager
 }

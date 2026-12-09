@@ -21,7 +21,7 @@ const executeTool: typeof executeToolRaw = (...args) =>
 
 let dir: string
 let sourcePath: string
-const previous = process.env.BROWSEROS_DIR
+const previous = process.env.ROO_DIR
 const WHITE = { r: 255, g: 255, b: 255 }
 const RED = { r: 0xe1, g: 0x1d, b: 0x48 }
 
@@ -47,13 +47,13 @@ function outputPath(result: ToolResult): string {
 beforeAll(async () => {
   dir = mkdtempSync(join(tmpdir(), 'image-annotate-'))
   setDocumentReadScope(access, { readOnly: false, workspaceDir: dir })
-  process.env.BROWSEROS_DIR = join(dir, 'state')
+  process.env.ROO_DIR = join(dir, 'state')
   sourcePath = join(dir, 'shot.png')
   writeFileSync(sourcePath, await whitePng(200, 120))
 })
 afterAll(() => {
-  if (previous === undefined) delete process.env.BROWSEROS_DIR
-  else process.env.BROWSEROS_DIR = previous
+  if (previous === undefined) delete process.env.ROO_DIR
+  else process.env.ROO_DIR = previous
   rmSync(dir, { recursive: true, force: true })
 })
 

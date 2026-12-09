@@ -1,13 +1,13 @@
 import { ChevronRight } from 'lucide-react'
 import { useId } from 'react'
 import { Checkbox } from '@/components/ui/checkbox'
-import type { BrowserOSImportItem } from '../browseros-onboarding-api'
 import { importItemLabel, splitImportSelection } from '../onboarding-v2.helpers'
+import type { RooImportItem } from '../roo-onboarding-api'
 
 interface ImportItemChecklistProps {
-  items: readonly BrowserOSImportItem[]
-  checkedItems: readonly BrowserOSImportItem[]
-  onToggle: (item: BrowserOSImportItem) => void
+  items: readonly RooImportItem[]
+  checkedItems: readonly RooImportItem[]
+  onToggle: (item: RooImportItem) => void
 }
 
 export function ImportItemChecklist({
@@ -19,7 +19,7 @@ export function ImportItemChecklist({
   const checkedItemSet = new Set(checkedItems)
   const { defaultItems, optionalItems } = splitImportSelection(items)
 
-  function renderRow(item: BrowserOSImportItem) {
+  function renderRow(item: RooImportItem) {
     const controlId = `${checklistId}-${item}`
     return (
       <label

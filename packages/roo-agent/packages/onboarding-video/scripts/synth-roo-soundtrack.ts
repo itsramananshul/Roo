@@ -6,7 +6,7 @@
  * Synthesises the RooLaunch soundtrack: an original, royalty-free music
  * bed plus UI sound effects, mixed under the narration clips from
  * scripts/voice-roo-narration.ts, written as public/roo-launch/soundtrack.wav
- * (48 kHz stereo); music only while no narration voice is chosen. The BrowserOS launch video's music is not reused: its
+ * (48 kHz stereo); music only while no narration voice is chosen. The Roo launch video's music is not reused: its
  * licence is unknown. The music is generated here, not sampled, and the
  * output is deterministic.
  *

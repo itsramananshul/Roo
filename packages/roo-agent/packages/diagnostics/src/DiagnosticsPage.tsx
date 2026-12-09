@@ -53,7 +53,7 @@ export function DiagnosticsPage() {
 
   return (
     <section
-      className="browseros-diagnostics ph-no-capture"
+      className="roo-diagnostics ph-no-capture"
       aria-labelledby="diagnostics-title"
     >
       <p className="diagnostics-breadcrumb">

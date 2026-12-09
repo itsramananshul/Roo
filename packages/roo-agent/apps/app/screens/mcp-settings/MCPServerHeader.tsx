@@ -45,10 +45,10 @@ export const MCPServerHeader: FC<MCPServerHeaderProps> = ({
   const handleRestart = async () => {
     setIsRestarting(true)
     try {
-      const { getBrowserOSAdapter } = await import('@/lib/browseros/adapter')
-      const { BROWSEROS_PREFS } = await import('@/lib/browseros/prefs')
-      const adapter = getBrowserOSAdapter()
-      await adapter.setPref(BROWSEROS_PREFS.RESTART_SERVER, true)
+      const { getRooAdapter } = await import('@/lib/browser/adapter')
+      const { BROWSER_PREFS } = await import('@/lib/browser/prefs')
+      const adapter = getRooAdapter()
+      await adapter.setPref(BROWSER_PREFS.RESTART_SERVER, true)
 
       const healthy = await waitForServerHealth()
       if (healthy) {

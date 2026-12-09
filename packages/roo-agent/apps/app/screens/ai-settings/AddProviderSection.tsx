@@ -3,14 +3,14 @@ import { type FC, useId, useState } from 'react'
 import { AdapterIcon, adapterLabel } from '@/components/agents/AdapterIcon'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { Feature } from '@/lib/browseros/capabilities'
+import { Feature } from '@/lib/browser/capabilities'
 import { ProviderIcon } from '@/lib/llm-providers/providerIcons'
 import {
   type ProviderTemplate,
   providerTemplates,
 } from '@/lib/llm-providers/providerTemplates'
 import type { AcpAgentType } from '@/modules/agents/acp-agent-types'
-import { useCapabilities } from '@/modules/browseros/capabilities.hooks'
+import { useCapabilities } from '@/modules/browser/capabilities.hooks'
 import { AddProviderTile } from './AddProviderTile'
 import {
   type AddProviderEntryMeta,

@@ -1,4 +1,4 @@
-import { getAgentServerUrl } from '@/lib/browseros/helpers'
+import { getAgentServerUrl } from '@/lib/browser/helpers'
 import { VoiceError, type VoiceErrorCode } from './engines/types'
 import type { RecordingTarget } from './voiceSettings'
 

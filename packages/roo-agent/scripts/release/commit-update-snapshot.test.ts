@@ -227,7 +227,7 @@ exec "$SNAPSHOT_REAL_GIT" "$@"
         [
           script,
           'main',
-          'snapshot BrowserOS server alpha 1.2.3',
+          'snapshot Roo server alpha 1.2.3',
           'updates/server/appcast-server.alpha.xml',
         ],
         {
@@ -269,7 +269,7 @@ exec "$SNAPSHOT_REAL_GIT" "$@"
         [
           script,
           'main',
-          'snapshot BrowserOS server alpha 1.2.3',
+          'snapshot Roo server alpha 1.2.3',
           'updates/server/appcast-server.alpha.xml',
         ],
         scriptEnv(fixture),
@@ -295,7 +295,7 @@ exec "$SNAPSHOT_REAL_GIT" "$@"
         [
           script,
           'main',
-          'snapshot BrowserOS server alpha 1.2.3',
+          'snapshot Roo server alpha 1.2.3',
           'updates/server/appcast-server.alpha.xml',
         ],
         {

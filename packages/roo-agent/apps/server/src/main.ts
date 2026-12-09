@@ -9,6 +9,7 @@ import path from 'node:path'
 import { CdpBackend } from '@roo/browser-core/backends/cdp'
 import { Browser } from '@roo/browser-core/browser'
 import { EXIT_CODES } from '@roo/shared/constants/exit-codes'
+import { readEnv } from '@roo/shared/env/roo-env'
 import { createHttpServer } from './api/server'
 import type { ServerConfig } from './config'
 import {
@@ -36,7 +37,7 @@ export class Application {
   }
 
   async start(): Promise<void> {
-    logger.info(`Starting BrowserOS Server v${VERSION}`)
+    logger.info(`Starting Roo Server v${VERSION}`)
     logger.debug('Directory config', {
       executionDir: path.resolve(this.config.executionDir),
       resourcesDir: path.resolve(this.config.resourcesDir),
@@ -68,7 +69,7 @@ export class Application {
         version: VERSION,
         browser,
         browserSession,
-        browserosId: identity.getBrowserOSId(),
+        rooId: identity.getRooId(),
         executionDir: this.config.executionDir,
         resourcesDir: this.config.resourcesDir,
         aiSdkDevtoolsEnabled: this.config.aiSdkDevtoolsEnabled,
@@ -84,9 +85,9 @@ export class Application {
         cdp_port: this.config.cdpPort ?? undefined,
         url: `http://127.0.0.1:${this.config.serverPort}`,
         server_version: VERSION,
-        browseros_version: this.config.instanceBrowserosVersion,
+        browser_version: this.config.instanceRooVersion,
         chromium_version: this.config.instanceChromiumVersion,
-        browseros_id: identity.getBrowserOSId(),
+        install_id: identity.getRooId(),
       })
     } catch (error) {
       logger.warn('Failed to write server config for auto-discovery', {
@@ -94,18 +95,18 @@ export class Application {
       })
     }
 
-    // Boot self-heal for the MCP integration. First drops BrowserOS
+    // Boot self-heal for the MCP integration. First drops Roo
     // from any agent no longer in the curated surface, then repairs
-    // every remaining agent's BrowserOS MCP URL against the proxy URL
+    // every remaining agent's Roo MCP URL against the proxy URL
     // external clients actually reach. The agent server's own
     // `serverPort` is NOT that URL: in production the browser proxies
     // `/mcp` from a separately-configured proxy port. The URL repair
     // only runs when the launching process passes the public URL via
-    // `BROWSEROS_MCP_PUBLIC_URL`; otherwise we'd rewrite every agent
+    // `ROO_MCP_PUBLIC_URL`; otherwise we'd rewrite every agent
     // config with the wrong port. The non-curated cleanup needs no URL
     // and always runs. The UI's install flow records the correct URL
     // per click; this is the boot-time recovery path.
-    const publicMcpUrl = process.env.BROWSEROS_MCP_PUBLIC_URL
+    const publicMcpUrl = readEnv('ROO_MCP_PUBLIC_URL')
     selfHealMcpLinks({ currentUrl: publicMcpUrl }).catch((err) => {
       logger.warn('MCP manager self-heal failed; agent configs may be stale', {
         error: err instanceof Error ? err.message : String(err),
@@ -113,7 +114,7 @@ export class Application {
     })
     if (!publicMcpUrl) {
       logger.debug(
-        'MCP manager URL reconcile skipped — BROWSEROS_MCP_PUBLIC_URL not set',
+        'MCP manager URL reconcile skipped — ROO_MCP_PUBLIC_URL not set',
       )
     }
 
@@ -166,9 +167,9 @@ export class Application {
       installId: installationId,
     })
 
-    const browserosId = identity.getBrowserOSId()
-    logger.info('BrowserOS ID initialized', {
-      browserosId: browserosId.slice(0, 12),
+    const rooId = identity.getRooId()
+    logger.info('Roo ID initialized', {
+      rooId: rooId.slice(0, 12),
       durable: !!installationId,
     })
   }

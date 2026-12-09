@@ -15,7 +15,7 @@ const provider: LlmProviderConfig = {
 }
 
 describe('buildChatRequestBody', () => {
-  it('creates an explicit BrowserOS target', () => {
+  it('creates an explicit Roo target', () => {
     const body = buildChatRequestBody({
       conversationId: '6ff46e3b-e45a-40a4-9157-ca520e800f43',
       provider: { ...provider, id: 'provider-1' },

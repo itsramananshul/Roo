@@ -19,10 +19,10 @@ import { BROWSER_TOOLS } from './registry'
 // Code) would otherwise receive only the handle for the schemaless tools that
 // emit no structured payload, and it would collide with `run`'s declared output
 // schema. See issue #2651 (and #2513, the same fix on the neo server).
-const SESSION_META_KEY = 'com.browseros/session'
+const SESSION_META_KEY = 'roo/session'
 
 const SESSION_ARG_DESCRIPTION =
-  'Opaque session handle for this browser session. The server returns it in every tool result under `_meta` at the key `com.browseros/session`; read it from there and pass it back as this `session` argument on every later call to keep the same browser session and its tab ownership. Omit it only on the first call to start a new session.'
+  'Opaque session handle for this browser session. The server returns it in every tool result under `_meta` at the key `roo/session`; read it from there and pass it back as this `session` argument on every later call to keep the same browser session and its tab ownership. Omit it only on the first call to start a new session.'
 
 function resolveSessionHandle(
   args: Record<string, unknown>,

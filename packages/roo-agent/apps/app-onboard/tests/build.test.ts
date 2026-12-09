@@ -35,7 +35,7 @@ describe('app onboard resources archive', () => {
   const metadataPath = resolve(artifactRoot, 'artifact-metadata.json')
   const zipPath = resolve(
     rootDir,
-    'dist/prod/app-onboard/browseros-app-onboard-resources.zip',
+    'dist/prod/app-onboard/roo-app-onboard-resources.zip',
   )
 
   afterAll(() => {

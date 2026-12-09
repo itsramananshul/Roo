@@ -1,4 +1,4 @@
-import { getAgentServerUrl } from '@/lib/browseros/helpers'
+import { getAgentServerUrl } from '@/lib/browser/helpers'
 import { logError } from '@/lib/log-error'
 import {
   browsingMemoryRequest,

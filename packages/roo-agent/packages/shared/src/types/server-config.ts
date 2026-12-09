@@ -3,8 +3,8 @@
  * Copyright 2025 BrowserOS
  * SPDX-License-Identifier: AGPL-3.0-or-later
  *
- * Shape of ~/.browseros/server.json written by the server on startup.
- * The CLI reads this file for auto-discovery of the server URL.
+ * Shape of server.json, written to the data directory (~/.roo) on startup
+ * so local tools can discover the server URL.
  */
 
 export interface ServerDiscoveryConfig {
@@ -12,7 +12,7 @@ export interface ServerDiscoveryConfig {
   cdp_port?: number
   url: string
   server_version: string
-  browseros_version?: string
+  browser_version?: string
   chromium_version?: string
-  browseros_id?: string
+  install_id?: string
 }

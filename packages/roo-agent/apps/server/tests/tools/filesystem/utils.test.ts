@@ -258,16 +258,16 @@ describe('walkFiles', () => {
 describe('filesystem path boundaries', () => {
   let tmpDir: string
   let outsideDir: string
-  let browserosDir: string
-  let previousBrowserosDir: string | undefined
+  let rooDir: string
+  let previousRooDir: string | undefined
 
   beforeEach(async () => {
-    previousBrowserosDir = process.env.BROWSEROS_DIR
-    browserosDir = join(
+    previousRooDir = process.env.ROO_DIR
+    rooDir = join(
       tmpdir(),
-      `fs-boundary-browseros-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+      `fs-boundary-roo-${Date.now()}-${Math.random().toString(36).slice(2)}`,
     )
-    process.env.BROWSEROS_DIR = browserosDir
+    process.env.ROO_DIR = rooDir
     tmpDir = join(
       tmpdir(),
       `fs-boundary-test-${Date.now()}-${Math.random().toString(36).slice(2)}`,
@@ -278,17 +278,17 @@ describe('filesystem path boundaries', () => {
     )
     await mkdir(tmpDir, { recursive: true })
     await mkdir(outsideDir, { recursive: true })
-    await mkdir(browserosDir, { recursive: true })
+    await mkdir(rooDir, { recursive: true })
   })
 
   afterEach(async () => {
     await rm(tmpDir, { recursive: true, force: true })
     await rm(outsideDir, { recursive: true, force: true })
-    await rm(browserosDir, { recursive: true, force: true })
-    if (previousBrowserosDir === undefined) {
-      delete process.env.BROWSEROS_DIR
+    await rm(rooDir, { recursive: true, force: true })
+    if (previousRooDir === undefined) {
+      delete process.env.ROO_DIR
     } else {
-      process.env.BROWSEROS_DIR = previousBrowserosDir
+      process.env.ROO_DIR = previousRooDir
     }
   })
 
@@ -354,7 +354,7 @@ describe('filesystem path boundaries', () => {
     ).rejects.toThrow('outside the selected workspace')
   })
 
-  it('accepts BrowserOS tool output paths under the dedicated output directory', async () => {
+  it('accepts Roo tool output paths under the dedicated output directory', async () => {
     const outputDir = await getToolOutputDir()
     const outputPath = join(outputDir, 'snapshot.md')
     await writeFile(outputPath, 'snapshot')
@@ -365,25 +365,25 @@ describe('filesystem path boundaries', () => {
     )
   })
 
-  it('rejects relative BrowserOS tool output paths', async () => {
+  it('rejects relative Roo tool output paths', async () => {
     await expect(resolveBrowserToolOutputPath('snapshot.md')).rejects.toThrow(
-      'absolute BrowserOS tool output path',
+      'absolute Roo tool output path',
     )
   })
 
-  it('rejects sibling BrowserOS state paths outside the output directory', async () => {
+  it('rejects sibling Roo state paths outside the output directory', async () => {
     const outputDir = await getToolOutputDir()
     const siblingPath = join(outputDir, '..', 'config.json')
     await mkdir(join(outputDir, '..'), { recursive: true })
     await writeFile(siblingPath, '{}')
 
     await expect(resolveBrowserToolOutputPath(siblingPath)).rejects.toThrow(
-      'outside BrowserOS tool output',
+      'outside Roo tool output',
     )
   })
 
-  it('rejects symlinked BrowserOS tool output roots', async () => {
-    const rawOutputDir = join(browserosDir, 'tool-output')
+  it('rejects symlinked Roo tool output roots', async () => {
+    const rawOutputDir = join(rooDir, 'tool-output')
     await symlink(outsideDir, rawOutputDir)
     const outputPath = join(rawOutputDir, 'snapshot.md')
     await writeFile(join(outsideDir, 'snapshot.md'), 'snapshot')

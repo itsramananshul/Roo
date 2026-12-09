@@ -71,14 +71,14 @@ function textOf(result: ToolResult): string {
 }
 
 let dir: string
-const previous = process.env.BROWSEROS_DIR
+const previous = process.env.ROO_DIR
 beforeAll(() => {
   dir = mkdtempSync(join(tmpdir(), 'act-mark-'))
-  process.env.BROWSEROS_DIR = dir
+  process.env.ROO_DIR = dir
 })
 afterAll(() => {
-  if (previous === undefined) delete process.env.BROWSEROS_DIR
-  else process.env.BROWSEROS_DIR = previous
+  if (previous === undefined) delete process.env.ROO_DIR
+  else process.env.ROO_DIR = previous
   rmSync(dir, { recursive: true, force: true })
 })
 beforeEach(() => clearMarks())

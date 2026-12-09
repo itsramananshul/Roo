@@ -20,7 +20,7 @@ describe('withBundledNativeBinaryPath', () => {
   })
 
   it('prepends the bundled CLI directory once', async () => {
-    const resourcesDir = await mkdtemp(join(tmpdir(), 'browseros-native-cli-'))
+    const resourcesDir = await mkdtemp(join(tmpdir(), 'roo-native-cli-'))
     tempDirs.push(resourcesDir)
     const bundledDir = join(resourcesDir, 'bin', 'third_party')
     await mkdir(bundledDir, { recursive: true })

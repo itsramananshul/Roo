@@ -25,14 +25,10 @@ export interface OAuthStatus {
 }
 
 export interface OAuthTokenStore {
-  upsertTokens(
-    browserosId: string,
-    provider: string,
-    tokens: StoredOAuthTokens,
-  ): void
-  getTokens(browserosId: string, provider: string): StoredOAuthTokens | null
-  deleteTokens(browserosId: string, provider: string): void
-  getStatus(browserosId: string, provider: string): OAuthStatus
+  upsertTokens(rooId: string, provider: string, tokens: StoredOAuthTokens): void
+  getTokens(rooId: string, provider: string): StoredOAuthTokens | null
+  deleteTokens(rooId: string, provider: string): void
+  getStatus(rooId: string, provider: string): OAuthStatus
 }
 
 interface PendingOAuthFlow {
@@ -82,7 +78,7 @@ export class OAuthTokenManager {
 
   constructor(
     private readonly store: OAuthTokenStore,
-    private readonly browserosId: string,
+    private readonly rooId: string,
     private readonly callbackServer: OAuthCallbackServer,
   ) {}
 
@@ -181,7 +177,7 @@ export class OAuthTokenManager {
       accountId,
     }
 
-    this.store.upsertTokens(this.browserosId, flow.provider, tokens)
+    this.store.upsertTokens(this.rooId, flow.provider, tokens)
     this.pendingFlows.delete(state)
     this.stopCallbackIfIdle()
 
@@ -330,7 +326,7 @@ export class OAuthTokenManager {
             email: undefined,
             accountId: undefined,
           }
-          this.store.upsertTokens(this.browserosId, providerId, tokens)
+          this.store.upsertTokens(this.rooId, providerId, tokens)
           logger.info('Device code OAuth successful', { provider: providerId })
           return
         }
@@ -369,7 +365,7 @@ export class OAuthTokenManager {
   // --- Token refresh ---
 
   async refreshIfExpired(provider: string): Promise<StoredOAuthTokens | null> {
-    const tokens = this.store.getTokens(this.browserosId, provider)
+    const tokens = this.store.getTokens(this.rooId, provider)
     if (!tokens) return null
 
     // GitHub Copilot tokens never expire (expiresAt = 0)
@@ -397,7 +393,7 @@ export class OAuthTokenManager {
     tokens: StoredOAuthTokens,
   ): Promise<StoredOAuthTokens> {
     if (!tokens.refreshToken) {
-      this.store.deleteTokens(this.browserosId, provider)
+      this.store.deleteTokens(this.rooId, provider)
       throw new Error(
         `${provider} session expired (no refresh token). Please re-login.`,
       )
@@ -425,7 +421,7 @@ export class OAuthTokenManager {
         provider,
         status: response.status,
       })
-      this.store.deleteTokens(this.browserosId, provider)
+      this.store.deleteTokens(this.rooId, provider)
       const providerName = providerConfig.name
       throw new Error(`${providerName} session expired. Please re-login.`)
     }
@@ -441,7 +437,7 @@ export class OAuthTokenManager {
       accountId: accountId ?? tokens.accountId,
     }
 
-    this.store.upsertTokens(this.browserosId, provider, refreshed)
+    this.store.upsertTokens(this.rooId, provider, refreshed)
     return refreshed
   }
 
@@ -459,19 +455,19 @@ export class OAuthTokenManager {
       email: undefined,
       accountId: undefined,
     }
-    this.store.upsertTokens(this.browserosId, provider, tokens)
+    this.store.upsertTokens(this.rooId, provider, tokens)
   }
 
   getTokens(provider: string): StoredOAuthTokens | null {
-    return this.store.getTokens(this.browserosId, provider)
+    return this.store.getTokens(this.rooId, provider)
   }
 
   getStatus(provider: string) {
-    return this.store.getStatus(this.browserosId, provider)
+    return this.store.getStatus(this.rooId, provider)
   }
 
   deleteTokens(provider: string): void {
-    this.store.deleteTokens(this.browserosId, provider)
+    this.store.deleteTokens(this.rooId, provider)
   }
 
   stopCallbackServer(): void {

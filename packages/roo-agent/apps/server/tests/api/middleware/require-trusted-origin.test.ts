@@ -16,14 +16,14 @@ function buildApp() {
 }
 
 describe('requireTrustedOrigin', () => {
-  const previousEnv = process.env.BROWSEROS_TRUSTED_ORIGINS
+  const previousEnv = process.env.ROO_TRUSTED_ORIGINS
 
   beforeEach(() => {
-    process.env.BROWSEROS_TRUSTED_ORIGINS = 'chrome-extension://allowed'
+    process.env.ROO_TRUSTED_ORIGINS = 'chrome-extension://allowed'
     resetAllowedOriginsForTesting()
   })
   afterEach(() => {
-    process.env.BROWSEROS_TRUSTED_ORIGINS = previousEnv
+    process.env.ROO_TRUSTED_ORIGINS = previousEnv
     resetAllowedOriginsForTesting()
   })
 
@@ -70,7 +70,7 @@ describe('requireTrustedOrigin', () => {
   })
 
   it('rejects port mismatches even when host matches', async () => {
-    process.env.BROWSEROS_TRUSTED_ORIGINS = 'http://localhost:5173'
+    process.env.ROO_TRUSTED_ORIGINS = 'http://localhost:5173'
     resetAllowedOriginsForTesting()
     const res = await buildApp().request('/probe', {
       headers: { Origin: 'http://localhost:5174' },

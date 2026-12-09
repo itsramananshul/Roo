@@ -44,9 +44,9 @@ describe('dbScheduledJobRunStore', () => {
   })
 
   async function useTempDbWithJob() {
-    const dir = mkdtempSync(join(tmpdir(), 'browseros-runs-test-'))
+    const dir = mkdtempSync(join(tmpdir(), 'roo-runs-test-'))
     tempDirs.push(dir)
-    initializeDb({ dbPath: join(dir, 'db', 'browseros.sqlite') })
+    initializeDb({ dbPath: join(dir, 'db', 'roo.sqlite') })
     await dbScheduledJobStore.upsert(baseJob())
   }
 
