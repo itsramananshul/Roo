@@ -168,7 +168,8 @@ describe('AcpAgentRuntime', () => {
         {
           type: 'http',
           name: 'roo',
-          url: 'http://127.0.0.1:9100/mcp',
+          // Claude Code's lifted per-call limit, less the hand-back margin.
+          url: 'http://127.0.0.1:9100/mcp?call_budget_ms=2147453647',
           headers: {
             'X-Roo-Internal-Lease': BROWSER_TOOL_LEASE_TOKEN,
           },
