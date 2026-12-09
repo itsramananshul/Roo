@@ -76,7 +76,11 @@ export const CustomCodingAgentDialog: FC<CustomCodingAgentDialogProps> = ({
   // Seed the form when the dialog opens. Matches the sibling coding-agent
   // dialog; the shadcn Dialog stays mounted, so state is reset here on open.
   useEffect(() => {
-    if (!open) return
+    // Closing the dialog cancels a probe still running (it has no time limit).
+    if (!open) {
+      probe.cancel()
+      return
+    }
     const config = agent?.customConfig
     setName(agent?.name ?? '')
     setCommand(config?.command ?? '')
@@ -92,7 +96,14 @@ export const CustomCodingAgentDialog: FC<CustomCodingAgentDialogProps> = ({
     createAgent.reset()
     updateAgent.reset()
     probe.reset()
-  }, [open, agent, createAgent.reset, updateAgent.reset, probe.reset])
+  }, [
+    open,
+    agent,
+    createAgent.reset,
+    updateAgent.reset,
+    probe.reset,
+    probe.cancel,
+  ])
 
   const probeResult = probe.data
   const models = probeResult?.models ?? []
@@ -110,8 +121,13 @@ export const CustomCodingAgentDialog: FC<CustomCodingAgentDialogProps> = ({
         cwd: workingDirectory.trim() || undefined,
       })
     } catch {
-      // Surfaced via probe.error below.
+      // Surfaced via probe.error below (a cancel is reset, not an error).
     }
+  }
+
+  const handleCancelTest = () => {
+    probe.cancel()
+    probe.reset()
   }
 
   const handleSubmit = async () => {
@@ -213,8 +229,10 @@ export const CustomCodingAgentDialog: FC<CustomCodingAgentDialogProps> = ({
 
             <Button
               variant="outline"
-              onClick={() => void handleTest()}
-              disabled={!command.trim() || probe.isPending}
+              onClick={() =>
+                probe.isPending ? handleCancelTest() : void handleTest()
+              }
+              disabled={!command.trim()}
               className="border-[var(--accent-orange)] text-[var(--accent-orange)] hover:bg-[var(--accent-orange)]/10 hover:text-[var(--accent-orange)]"
             >
               {probe.isPending ? (
@@ -222,7 +240,7 @@ export const CustomCodingAgentDialog: FC<CustomCodingAgentDialogProps> = ({
               ) : (
                 <RefreshCw className="h-4 w-4" />
               )}
-              Test connection
+              {probe.isPending ? 'Testing… click to cancel' : 'Test connection'}
             </Button>
 
             {probeResult && !probeResult.error ? (

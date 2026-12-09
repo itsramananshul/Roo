@@ -10,6 +10,7 @@ import { Hono } from 'hono'
 import { z } from 'zod'
 import { logger } from '../../lib/logger'
 import {
+  MAX_PROBE_TIMEOUT_MS,
   probeAcpAgent,
   type ServerAcpxProbeInput,
   type ServerAcpxProbeResult,
@@ -26,7 +27,9 @@ const probeRequestSchema = z
     command: z.string().trim().min(1).optional(),
     env: z.record(z.string(), z.string()).optional(),
     cwd: z.string().trim().min(1).optional(),
-    timeoutMs: z.number().int().min(1_000).max(120_000).optional(),
+    // Optional caller limit; by default the probe runs until it ends or the
+    // request is cancelled.
+    timeoutMs: z.number().int().min(1_000).max(MAX_PROBE_TIMEOUT_MS).optional(),
   })
   .strict()
   .superRefine((value, ctx) => {
@@ -50,7 +53,13 @@ export function createAcpxProbeRoutes(
     async (c) => {
       const body = c.req.valid('json')
       try {
-        const result = await probe({ ...body, resourcesDir })
+        // The request signal aborts when the client goes away (dialog
+        // closed, Cancel), which stops the probe and its adapter process.
+        const result = await probe({
+          ...body,
+          resourcesDir,
+          signal: c.req.raw.signal,
+        })
         return c.json(result, 200)
       } catch (err) {
         logger.warn('ACP probe wrapper crashed', {
