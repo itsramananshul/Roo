@@ -17,6 +17,7 @@ import {
   dispatchScroll,
   type MouseButton,
 } from './mouse'
+import { ElementCoveredError, findCoveringElement } from './occlusion'
 
 export interface ClickOptions {
   button?: MouseButton | string
@@ -120,6 +121,10 @@ export class Input {
       await jsClick(session, backendNodeId)
       return undefined
     }
+    // A banner or backdrop over the target would take the click: refuse and
+    // name it instead of clicking the wrong thing.
+    const cover = await findCoveringElement(session, backendNodeId, point)
+    if (cover) throw new ElementCoveredError(cover, point)
     // Outside the fallback on purpose: a dispatch that fails after the press
     // (e.g. its ack times out behind a JavaScript dialog the click opened)
     // has already clicked, and a JS click would click a second time.
