@@ -57,13 +57,24 @@ export const evaluate = defineTool({
       DEFAULT_TIMEOUT_MS,
       MAX_TIMEOUT_MS,
     )
-    const result = await session.Runtime.evaluate({
-      expression: wrapAsAsyncIife(args.code),
-      returnByValue: true,
-      awaitPromise: true,
-      timeout,
-      userGesture: true,
-    })
+    const startedAt = performance.now()
+    let result: Awaited<ReturnType<typeof session.Runtime.evaluate>>
+    try {
+      result = await session.Runtime.evaluate({
+        expression: wrapAsAsyncIife(args.code),
+        returnByValue: true,
+        awaitPromise: true,
+        timeout,
+        userGesture: true,
+      })
+    } catch (error) {
+      if (isTimeoutTermination(error, performance.now() - startedAt, timeout)) {
+        return errorResult(
+          `evaluate: script stopped after ${formatSeconds(timeout)}: it was still running`,
+        )
+      }
+      throw error
+    }
 
     if (result.exceptionDetails) {
       return errorResult(
@@ -124,6 +135,31 @@ export const evaluate = defineTool({
     })
   },
 })
+
+/**
+ * Whether a failed Runtime.evaluate is Chromium terminating a script that was
+ * still running at the `timeout` bound. Chromium reports that as a bare
+ * protocol "Internal error" (or "Execution was terminated"), which says nothing
+ * about why, so it is only read as the timeout once that much time has passed;
+ * an early internal error is a different failure and is passed through.
+ */
+function isTimeoutTermination(
+  error: unknown,
+  elapsedMs: number,
+  timeoutMs: number,
+): boolean {
+  const message = error instanceof Error ? error.message : String(error)
+  const terminated =
+    /\bInternal error\b/.test(message) ||
+    /Execution was terminated/.test(message)
+  // Small allowance for clock skew between this process and the renderer.
+  return terminated && elapsedMs >= timeoutMs * 0.9
+}
+
+/** 30000 -> "30 s", 1500 -> "1.5 s". */
+function formatSeconds(ms: number): string {
+  return `${Number((ms / 1000).toFixed(2))} s`
+}
 
 function wrapAsAsyncIife(code: string): string {
   return `(async () => {\n${code}\n})()`

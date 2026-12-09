@@ -23,6 +23,27 @@ function sessionWithEvaluateValue(value: unknown): BrowserSession {
   } as unknown as BrowserSession
 }
 
+function sessionWithEvaluateFailure(
+  message: string,
+  delayMs: number,
+): BrowserSession {
+  return {
+    pages: {
+      getSession: async () => ({
+        session: {
+          Runtime: {
+            evaluate: async () => {
+              await new Promise((resolve) => setTimeout(resolve, delayMs))
+              throw new Error(message)
+            },
+          },
+        },
+      }),
+      getInfo: () => ({ url: 'https://example.com/evaluate' }),
+    },
+  } as unknown as BrowserSession
+}
+
 function textOf(result: { content?: unknown } | undefined): string {
   if (!Array.isArray(result?.content)) return ''
   return result.content
@@ -194,6 +215,32 @@ describe('evaluate tool', () => {
       expect(result.structuredContent).not.toHaveProperty('value')
       expect(textOf(result)).toContain('could not be saved')
     })
+  })
+
+  it('reports a script stopped at the timeout as still running', async () => {
+    const result = await executeTool(
+      evaluate,
+      { page: 3, code: 'while (true) {}', timeout: 60 },
+      { session: sessionWithEvaluateFailure('CDP error: Internal error', 70) },
+    )
+
+    expect(result.isError).toBe(true)
+    expect(textOf(result)).toContain(
+      'script stopped after 0.06 s: it was still running',
+    )
+    expect(textOf(result)).not.toContain('Internal error')
+  })
+
+  it('passes through an internal error that comes before the timeout', async () => {
+    const result = await executeTool(
+      evaluate,
+      { page: 3, code: 'return 1', timeout: 30_000 },
+      { session: sessionWithEvaluateFailure('CDP error: Internal error', 0) },
+    )
+
+    expect(result.isError).toBe(true)
+    expect(textOf(result)).toContain('Internal error')
+    expect(textOf(result)).not.toContain('still running')
   })
 })
 
