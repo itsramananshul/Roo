@@ -170,7 +170,8 @@ export async function axIdentity(
   const nodes = (tree.nodes ?? []) as AXNode[]
   const node =
     nodes.find((entry) => entry.backendDOMNodeId === backendNodeId) ?? nodes[0]
-  if (!node) return undefined
+  // A hidden or presentational node has no identity to match against.
+  if (!node || node.ignored) return undefined
   const role = typeof node.role?.value === 'string' ? node.role.value : ''
   const name = typeof node.name?.value === 'string' ? node.name.value : ''
   return { role, name }

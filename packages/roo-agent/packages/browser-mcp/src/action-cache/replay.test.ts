@@ -234,6 +234,28 @@ describe('replayActions', () => {
     expect(updates).toEqual([{ index: 0, css: '#save-v2', status: 'hit' }])
   })
 
+  it('refreshes the selectors before acting, so a click that removes the element still heals the entry', async () => {
+    const moved = { ...save, css: '#save-v2' }
+    const { driver, page } = fakePage(ORDERS, [moved])
+    const perform = driver.perform
+    driver.perform = async (action, id) => {
+      await perform(action, id)
+      page.elements = []
+    }
+    const updates: string[] = []
+    const outcome = await replayActions(
+      [{ kind: 'click', locator: bundle({}) }],
+      driver,
+      {
+        onUpdate: async (_index, action) => {
+          updates.push(action.locator?.css ?? '')
+        },
+      },
+    )
+    expect(outcome.completed).toBe(true)
+    expect(updates).toEqual(['#save-v2'])
+  })
+
   it('rejects a candidate whose role/name changed, even if the selector matches', async () => {
     const swapped = { ...save, name: 'Delete' }
     const { driver, performed } = fakePage(ORDERS, [swapped])

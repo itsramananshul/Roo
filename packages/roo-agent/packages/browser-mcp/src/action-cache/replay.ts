@@ -166,6 +166,30 @@ function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
+/** Performs one step and waits for the page to settle; returns the error text on failure. */
+async function performStep(
+  driver: ReplayDriver,
+  action: CachedAction,
+  backendNodeId?: number,
+): Promise<string | undefined> {
+  try {
+    await driver.perform(action, backendNodeId)
+    await driver.settle()
+    return undefined
+  } catch (error) {
+    return errorText(error)
+  }
+}
+
+/** A step that types a value the cache does not hold (never stored, or a secret). */
+function lacksValue(action: CachedAction): boolean {
+  const needsValue =
+    action.kind === 'fill' || action.kind === 'type' || action.kind === 'select'
+  return (
+    Boolean(action.secret) || (needsValue && typeof action.value !== 'string')
+  )
+}
+
 /** Replays `actions` from `startAt`, reporting each step's cache status. */
 export async function replayActions(
   actions: readonly CachedAction[],
@@ -192,11 +216,7 @@ export async function replayActions(
   for (let index = start; index < actions.length; index++) {
     const action = actions[index] as CachedAction
     const label = describeAction(action)
-    const needsValue =
-      action.kind === 'fill' ||
-      action.kind === 'type' ||
-      action.kind === 'select'
-    if (action.secret || (needsValue && typeof action.value !== 'string')) {
+    if (lacksValue(action)) {
       return stop(
         index,
         'needs_value',
@@ -205,12 +225,8 @@ export async function replayActions(
     }
 
     if (!TARGETED_KINDS.has(action.kind)) {
-      try {
-        await driver.perform(action)
-        await driver.settle()
-      } catch (error) {
-        return stop(index, 'failed', errorText(error))
-      }
+      const failed = await performStep(driver, action)
+      if (failed) return stop(index, 'failed', failed)
       steps.push({ index, label, status: 'hit' })
       continue
     }
@@ -225,26 +241,24 @@ export async function replayActions(
       options.pauseMs,
     )
     if (found.ok) {
-      try {
-        await driver.perform(action, found.backendNodeId)
-        await driver.settle()
-      } catch (error) {
-        return stop(index, 'failed', errorText(error))
-      }
+      // Found through a fallback: rewrite the selectors so the next run hits
+      // on the first try. Captured before acting, while the element is
+      // certainly still there (a click may navigate away or remove it).
+      const refreshed =
+        found.via === 'css'
+          ? undefined
+          : await driver
+              .capture(found.backendNodeId, found.identity)
+              .catch(() => undefined)
+      const failed = await performStep(driver, action, found.backendNodeId)
+      if (failed) return stop(index, 'failed', failed)
       steps.push({ index, label, status: 'hit', via: found.via })
-      if (found.via !== 'css') {
-        // Found through a fallback: rewrite the selectors so the next run
-        // hits on the first try.
-        const refreshed = await driver
-          .capture(found.backendNodeId, found.identity)
-          .catch(() => undefined)
-        if (refreshed) {
-          await options.onUpdate?.(
-            index,
-            { ...action, locator: refreshed },
-            'hit',
-          )
-        }
+      if (refreshed) {
+        await options.onUpdate?.(
+          index,
+          { ...action, locator: refreshed },
+          'hit',
+        )
       }
       continue
     }
@@ -254,12 +268,8 @@ export async function replayActions(
       : undefined
     if (!healed) return stop(index, 'needs_model', found.reason)
     const rewritten: CachedAction = { ...action, locator: healed.locator }
-    try {
-      await driver.perform(rewritten, healed.backendNodeId)
-      await driver.settle()
-    } catch (error) {
-      return stop(index, 'failed', errorText(error))
-    }
+    const failed = await performStep(driver, rewritten, healed.backendNodeId)
+    if (failed) return stop(index, 'failed', failed)
     steps.push({ index, label: describeAction(rewritten), status: 'healed' })
     await options.onUpdate?.(index, rewritten, 'healed')
   }

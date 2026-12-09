@@ -82,17 +82,16 @@ export function createCdpReplayDriver(
     (await session.pages.getSession(pageId)).session
   const input = () => session.input(pageId)
 
+  const currentUrl = async () => {
+    const evaluated = await (await pageSession()).Runtime.evaluate({
+      expression: 'location.href',
+      returnByValue: true,
+    })
+    const href = evaluated.result?.value
+    return typeof href === 'string' ? href : session.pages.getInfo(pageId)?.url
+  }
   return {
-    async currentUrl() {
-      const evaluated = await (await pageSession()).Runtime.evaluate({
-        expression: 'location.href',
-        returnByValue: true,
-      })
-      const href = evaluated.result?.value
-      return typeof href === 'string'
-        ? href
-        : session.pages.getInfo(pageId)?.url
-    },
+    currentUrl,
     async candidates(bundle, strategy) {
       return elementsFrom(
         await pageSession(),
@@ -108,7 +107,7 @@ export function createCdpReplayDriver(
       return captureLocator(
         await pageSession(),
         backendNodeId,
-        await this.currentUrl(),
+        await currentUrl(),
         identity,
       )
     },
