@@ -4,8 +4,10 @@ import {
   askUserTitle,
   buildAnswer,
   newQuestions,
+  notificationAnswers,
   notificationFor,
   questionsForConversation,
+  revealQuestion,
 } from './ask-user.helpers'
 
 function request(overrides: Partial<AskUserRequest> = {}): AskUserRequest {
@@ -94,9 +96,75 @@ describe('notifications', () => {
     const takeover = notificationFor(
       request({ kind: 'takeover', question: 'Solve the captcha' }),
     )
-    expect(takeover.title).toBe('Roo: Your turn in this tab')
-    expect(takeover.message).toContain('Press Done')
+    expect(takeover.title).toBe('Roo needs you in a tab')
+    expect(takeover.message).toContain('press Done')
     const long = notificationFor(request({ question: 'x'.repeat(500) }))
     expect(long.message.length).toBeLessThanOrEqual(180)
+    expect(long.message).toEndWith('Click to answer in Roo.')
+  })
+
+  it('says where to answer', () => {
+    const asked = notificationFor(request({ question: 'Which file?' }))
+    expect(asked.title).toBe('Roo needs your answer')
+    expect(asked.message).toBe('Which file?\nClick to answer in Roo.')
+  })
+
+  it('offers buttons only for answers that fit in two', () => {
+    expect(
+      notificationAnswers({ kind: 'approval', choices: [] }).map(
+        (a) => a.answer,
+      ),
+    ).toEqual([{ approved: true }, { approved: false }])
+    expect(
+      notificationAnswers({ kind: 'question', choices: ['Yes', 'No'] }),
+    ).toEqual([
+      { title: 'Yes', answer: { choice: 'Yes' } },
+      { title: 'No', answer: { choice: 'No' } },
+    ])
+    expect(
+      notificationAnswers({ kind: 'question', choices: ['a', 'b', 'c'] }),
+    ).toEqual([])
+    expect(notificationAnswers({ kind: 'question', choices: [] })).toEqual([])
+    expect(notificationAnswers({ kind: 'takeover', choices: [] })).toEqual([])
+  })
+})
+
+describe('revealQuestion', () => {
+  function deps(tabs: Record<number, number>, active?: number) {
+    const calls: string[] = []
+    return {
+      calls,
+      deps: {
+        getTab: async (tabId: number) => {
+          if (!(tabId in tabs)) throw new Error('No tab with id')
+          return { id: tabId, windowId: tabs[tabId] }
+        },
+        activeTab: async () =>
+          active === undefined ? undefined : { id: active, windowId: 9 },
+        activateTab: async (tabId: number) => {
+          calls.push(`activate ${tabId}`)
+        },
+        focusWindow: async (windowId: number) => {
+          calls.push(`focus window ${windowId}`)
+        },
+        openPanel: async (target: { tabId: number; windowId: number }) => {
+          calls.push(`panel ${target.tabId}`)
+        },
+      },
+    }
+  }
+
+  it("focuses the panel tab's window and opens its side panel", async () => {
+    const { calls, deps: d } = deps({ 5: 2, 7: 3 })
+    expect(await revealQuestion([5, 7], d)).toBe(5)
+    expect(calls).toEqual(['activate 5', 'focus window 2', 'panel 5'])
+  })
+
+  it('skips a closed tab and falls back to the active one', async () => {
+    const closed = deps({ 7: 3 })
+    expect(await revealQuestion([5, 7], closed.deps)).toBe(7)
+    const none = deps({}, 11)
+    expect(await revealQuestion([undefined, 5], none.deps)).toBe(11)
+    expect(none.calls).toEqual(['activate 11', 'focus window 9', 'panel 11'])
   })
 })

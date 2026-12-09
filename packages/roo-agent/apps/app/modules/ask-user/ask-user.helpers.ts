@@ -106,15 +106,82 @@ export function notificationFor(request: AskUserRequest): {
   title: string
   message: string
 } {
+  // The notification must say where to answer: the card is in Roo's side
+  // panel, which a click opens on the question's tab.
+  const where =
+    request.kind === 'takeover'
+      ? 'Click to open the tab; press Done in the side panel when finished.'
+      : 'Click to answer in Roo.'
+  const room = NOTIFICATION_MESSAGE_CHARS - where.length - 1
   const question =
-    request.question.length > NOTIFICATION_MESSAGE_CHARS
-      ? `${request.question.slice(0, NOTIFICATION_MESSAGE_CHARS - 1)}…`
+    request.question.length > room
+      ? `${request.question.slice(0, room - 1)}…`
       : request.question
   return {
-    title: `Roo: ${askUserTitle(request.kind)}`,
-    message:
+    title:
       request.kind === 'takeover'
-        ? `${question}\nPress Done in the side panel when finished.`
-        : question,
+        ? 'Roo needs you in a tab'
+        : 'Roo needs your answer',
+    message: `${question}\n${where}`,
   }
+}
+
+/**
+ * Up to two answers a notification can offer as buttons: approve/deny, or a
+ * question's choices when there are at most two. Anything else is answered
+ * in the side panel.
+ */
+export function notificationAnswers(
+  request: Pick<AskUserRequest, 'kind' | 'choices'>,
+): Array<{ title: string; answer: AskUserAnswerBody }> {
+  if (request.kind === 'approval') {
+    return [
+      { title: 'Approve', answer: { approved: true } },
+      { title: 'Deny', answer: { approved: false } },
+    ]
+  }
+  if (
+    request.kind === 'question' &&
+    request.choices.length > 0 &&
+    request.choices.length <= 2
+  ) {
+    return request.choices.map((choice) => ({
+      title: choice,
+      answer: { choice },
+    }))
+  }
+  return []
+}
+
+export interface RevealDeps {
+  /** Resolves the tab, or rejects/undefined when it no longer exists. */
+  getTab(tabId: number): Promise<{ id?: number; windowId?: number } | undefined>
+  activeTab(): Promise<{ id?: number; windowId?: number } | undefined>
+  activateTab(tabId: number): Promise<void>
+  focusWindow(windowId: number): Promise<void>
+  openPanel(target: { tabId: number; windowId: number }): Promise<void>
+}
+
+/**
+ * Brings a question in front of the user: the first candidate tab that still
+ * exists (the conversation's panel tab, then the question's own tab), else
+ * the active tab; its window is focused and its side panel opened. Returns
+ * the tab used. A closed candidate is skipped instead of ending the click.
+ */
+export async function revealQuestion(
+  candidates: ReadonlyArray<number | undefined>,
+  deps: RevealDeps,
+): Promise<number | undefined> {
+  let tab: { id?: number; windowId?: number } | undefined
+  for (const tabId of new Set(candidates)) {
+    if (tabId === undefined) continue
+    tab = await deps.getTab(tabId).catch(() => undefined)
+    if (tab?.id !== undefined) break
+  }
+  if (tab?.id === undefined) tab = await deps.activeTab()
+  if (tab?.id === undefined || tab.windowId === undefined) return undefined
+  await deps.activateTab(tab.id)
+  await deps.focusWindow(tab.windowId)
+  await deps.openPanel({ tabId: tab.id, windowId: tab.windowId })
+  return tab.id
 }
