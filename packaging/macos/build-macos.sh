@@ -323,6 +323,33 @@ else
   rm -f "$BROWSER_APP/Contents/Resources/Assets.car"
 fi
 
+step "Branding the notification helpers"
+# macOS shows a notification under the app that posts it: Chromium's "Alerts"
+# helpers, not the browser. Their name (InfoPlist.strings) and icon still said
+# BrowserOS, so Roo's own notifications appeared as "BrowserOS neo" with the
+# dog icon. Only the visible name and icon change; bundle ids and executables
+# stay, so an identity-preserving build keeps every permission.
+find "$FRAMEWORK_DIR/Versions/Current/Helpers" -maxdepth 1 -type d -name '*Alerts*.app' -print0 |
+  while IFS= read -r -d '' helper; do
+    helper_plist="$helper/Contents/Info.plist"
+    plutil -replace CFBundleName -string "Roo" "$helper_plist"
+    plutil -replace CFBundleDisplayName -string "Roo" "$helper_plist"
+    find "$helper/Contents/Resources" -name InfoPlist.strings -print0 |
+      while IFS= read -r -d '' strings_file; do
+        plutil -replace CFBundleDisplayName -string "Roo" "$strings_file"
+      done
+    cp "$ASSETS/Roo.icns" "$helper/Contents/Resources/app.icns"
+    if [ -f "$WORK/Assets/Assets.car" ] && plutil -extract CFBundleIconName raw "$PLIST" >/dev/null 2>&1; then
+      cp "$WORK/Assets/Assets.car" "$helper/Contents/Resources/Assets.car"
+      plutil -replace CFBundleIconName -string AppIcon "$helper_plist" 2>/dev/null ||
+        plutil -insert CFBundleIconName -string AppIcon "$helper_plist"
+    else
+      plutil -remove CFBundleIconName "$helper_plist" 2>/dev/null || true
+      rm -f "$helper/Contents/Resources/Assets.car"
+    fi
+    echo "Branded $(basename "$helper")."
+  done
+
 # ROO_KEEP_BROWSER_IDENTITY=1 skips the bundle rebrand below, so the browser keeps
 # its current bundle id and keychain entry. Use it to update an existing install
 # when nobody is at the Mac to approve the one-time keychain migration
