@@ -1,0 +1,199 @@
+/**
+ * Tab ownership: which agent may drive which browser tab.
+ *
+ * Roo runs several agents against one browser at once (chat runs, scheduled
+ * runs, ACP CLIs, external MCP clients). Without bookkeeping any of them can
+ * click in the user's own tabs or in a tab another run is working in. This
+ * registry records a claim per Chrome tab id (stable across renderer swaps):
+ *
+ *   - a caller claims every tab it opens (and popups its own tabs open);
+ *   - the user hands a tab over by starting a run on it or attaching it to the
+ *     message (`grantedTabIds` on the caller);
+ *   - `release` gives a tab back to the user, `handoff` gives it back with a
+ *     note that the result is there for the user to look at or finish.
+ *
+ * Unclaimed tabs, released or handed-off tabs and tabs whose owner is no longer
+ * live belong to the user. Reading a tab is never restricted here; the policy
+ * applies to tools that change a page (see `checkDrive`).
+ */
+
+export interface TabCaller {
+  /** Stable owner identity, e.g. `conversation:<id>` or `mcp:<session>`. */
+  readonly id: string
+  /** Short human label shown to other agents, e.g. "chat run" or "MCP client". */
+  readonly label: string
+  /** Chrome tab ids the user handed to this caller for the current turn. */
+  readonly grantedTabIds?: readonly number[]
+}
+
+export type TabMark = 'handoff' | 'released'
+
+export interface TabClaim {
+  ownerId: string
+  label: string
+  claimedAt: number
+  lastUsedAt: number
+  /** Set when the owner gave the tab back; the tab is the user's again. */
+  mark?: TabMark
+  markedAt?: number
+}
+
+export type TabOwnerView =
+  | { kind: 'you'; claim: TabClaim }
+  | { kind: 'user'; claim?: TabClaim }
+  | { kind: 'agent'; claim: TabClaim }
+
+export type DriveDecision =
+  | { ok: true; claimed: boolean }
+  | { ok: false; reason: 'other-agent'; claim: TabClaim }
+  | { ok: false; reason: 'user-tab'; claim?: TabClaim }
+
+/**
+ * How long a claim held by a caller without a liveness probe (an external MCP
+ * session) stays authoritative after its last tool call. Those clients never
+ * say goodbye, and a dead client must not lock a tab forever. Conversation
+ * owners are probed directly instead.
+ */
+export const IDLE_CLAIM_EXPIRY_MS = 30 * 60_000
+
+export class TabOwnership {
+  private readonly claims = new Map<number, TabClaim>()
+  private liveness: ((ownerId: string) => boolean | undefined) | undefined
+
+  constructor(private readonly now: () => number = Date.now) {}
+
+  /**
+   * Installs the server's probe for owner liveness (for example "this
+   * conversation has a running run"). Returning undefined falls back to the
+   * idle expiry.
+   */
+  setLivenessProbe(probe: (ownerId: string) => boolean | undefined): void {
+    this.liveness = probe
+  }
+
+  get(tabId: number): TabClaim | undefined {
+    return this.claims.get(tabId)
+  }
+
+  /** Records `caller` as the owner of `tabId`, replacing any previous claim. */
+  claim(tabId: number, caller: TabCaller): TabClaim {
+    const at = this.now()
+    const claim: TabClaim = {
+      ownerId: caller.id,
+      label: caller.label,
+      claimedAt: at,
+      lastUsedAt: at,
+    }
+    this.claims.set(tabId, claim)
+    return claim
+  }
+
+  /** True while the owner should still be treated as working in its tabs. */
+  isLive(claim: TabClaim): boolean {
+    if (claim.mark) return false
+    const probed = this.liveness?.(claim.ownerId)
+    if (probed !== undefined) return probed
+    return this.now() - claim.lastUsedAt < IDLE_CLAIM_EXPIRY_MS
+  }
+
+  /** How `caller` should see the tab in listings. */
+  view(tabId: number, caller: TabCaller | undefined): TabOwnerView {
+    const claim = this.claims.get(tabId)
+    if (!claim || claim.mark) return { kind: 'user', claim }
+    if (caller && claim.ownerId === caller.id) return { kind: 'you', claim }
+    return this.isLive(claim)
+      ? { kind: 'agent', claim }
+      : { kind: 'user', claim }
+  }
+
+  /**
+   * Decides whether `caller` may change `tabId`, claiming it when the user
+   * handed it over. `openerTabId` lets a popup inherit its opener's owner.
+   */
+  checkDrive(
+    tabId: number,
+    caller: TabCaller,
+    openerTabId?: number,
+  ): DriveDecision {
+    const claim = this.claims.get(tabId)
+    if (claim && !claim.mark && claim.ownerId === caller.id) {
+      claim.lastUsedAt = this.now()
+      return { ok: true, claimed: false }
+    }
+    const heldByOther = claim && !claim.mark && this.isLive(claim)
+    if (heldByOther) return { ok: false, reason: 'other-agent', claim }
+
+    const granted = caller.grantedTabIds?.includes(tabId) ?? false
+    const inherited =
+      !claim &&
+      openerTabId !== undefined &&
+      this.claims.get(openerTabId)?.ownerId === caller.id &&
+      !this.claims.get(openerTabId)?.mark
+    if (granted || inherited) {
+      this.claim(tabId, caller)
+      return { ok: true, claimed: true }
+    }
+    return { ok: false, reason: 'user-tab', ...(claim && { claim }) }
+  }
+
+  /** Gives a tab back to the user. Only its current owner may mark it. */
+  mark(tabId: number, caller: TabCaller, mark: TabMark): boolean {
+    const claim = this.claims.get(tabId)
+    if (!claim || claim.ownerId !== caller.id || claim.mark) return false
+    claim.mark = mark
+    claim.markedAt = this.now()
+    return true
+  }
+
+  /** Tabs `caller` currently owns (unmarked claims). */
+  ownedBy(callerId: string): number[] {
+    return [...this.claims]
+      .filter(([, claim]) => claim.ownerId === callerId && !claim.mark)
+      .map(([tabId]) => tabId)
+  }
+
+  /** Drops the claim of a closed tab. */
+  forget(tabId: number): void {
+    this.claims.delete(tabId)
+  }
+
+  /** Drops claims for tabs that no longer exist. */
+  retainOnly(liveTabIds: Iterable<number>): void {
+    const live = new Set(liveTabIds)
+    for (const tabId of this.claims.keys()) {
+      if (!live.has(tabId)) this.claims.delete(tabId)
+    }
+  }
+}
+
+/** One-line owner label for tab listings. */
+export function describeOwner(view: TabOwnerView): string {
+  switch (view.kind) {
+    case 'you':
+      return 'yours'
+    case 'agent':
+      return `in use by another agent (${view.claim.label})`
+    case 'user':
+      if (view.claim?.mark === 'handoff') return 'user (handed off)'
+      return 'user'
+  }
+}
+
+const registries = new WeakMap<object, TabOwnership>()
+
+/**
+ * The ownership registry shared by everything driving one browser
+ * connection. Keyed by the connection object, so per-call proxies of a
+ * BrowserSession (the server wraps it to trace created pages) share it.
+ */
+export function tabOwnershipOf(session: object): TabOwnership {
+  const key =
+    ((session as { protocol?: unknown }).protocol as object | undefined) ??
+    session
+  let registry = registries.get(key)
+  if (!registry) {
+    registry = new TabOwnership()
+    registries.set(key, registry)
+  }
+  return registry
+}

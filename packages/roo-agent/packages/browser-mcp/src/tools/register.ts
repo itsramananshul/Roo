@@ -248,10 +248,24 @@ export function registerBrowserTools(
         })
         options.onToolExecutionStart?.(lifecycleEvent)
         try {
-          const context = {
+          const context: ToolContext = {
             session,
             ...defaults,
             signal: extra?.mcpReq?.signal,
+            // A session handle is the identity of an external MCP client:
+            // its tabs are its own (tab-guard.ts). Clients that never pass
+            // the handle back share one anonymous identity, so they still
+            // keep the tabs they open. A policy-aware executor may replace
+            // this with a stronger identity (a conversation).
+            ...(sessionHandle !== undefined && {
+              caller: {
+                id:
+                  typeof args.session === 'string' && args.session.trim()
+                    ? `mcp:${sessionHandle}`
+                    : 'mcp:anonymous',
+                label: 'MCP client',
+              },
+            }),
           }
           const result = options.executor
             ? await options.executor(tool, toolArgs, context)
