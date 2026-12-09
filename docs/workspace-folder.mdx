@@ -1,0 +1,42 @@
+---
+title: "Workspace folder"
+description: "Let the agent work with files in a folder you choose: read, search, write, edit and run commands."
+---
+
+By default Roo's own agent can only read files its tools produced. Pick a **workspace folder**
+and it can work with your files too: research on the web, then write the results into your
+project; read a spreadsheet, then fill a web form from it.
+
+## Choose a folder
+
+Use **Select workspace folder** under the composer. Choose no folder to turn file access off
+again.
+
+## What the agent can do there
+
+| Tool | Does |
+|---|---|
+| `filesystem_read` | Read a file with line numbers (or an image), paginated |
+| `filesystem_ls`, `filesystem_find`, `filesystem_grep` | List folders, find files by glob, search contents by regex (skipping `node_modules`, `.git`, build folders and binaries) |
+| `filesystem_write` | Create or overwrite a file, creating parent folders |
+| `filesystem_edit` | Replace one exact passage in a file |
+| `filesystem_bash` | Run a shell command, starting in the folder |
+
+The read, search, write and edit tools resolve paths inside the folder and reject anything
+outside it. A shell command runs with your own permissions, so it is not confined to the
+folder.
+
+## Access modes decide the rest
+
+| Mode | Workspace tools |
+|---|---|
+| **Full access** | All of them |
+| **Auto** | Read, list, find and grep only. No writing, editing or shell |
+| **Manual** | All of them, but changes happen only when your message explicitly asks |
+
+See [Access modes](/access-modes). Documents the agent creates with its document tools go
+to the tool-output folder and the [Files shelf](/side-panel#the-files-shelf), not into your
+workspace.
+
+CLI agents (Claude Code, Codex and others) work in their own working directory with their
+own file tools; this folder applies to Roo's own agent.

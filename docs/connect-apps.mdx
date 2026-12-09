@@ -1,0 +1,38 @@
+---
+title: "Connect apps"
+description: "Give the agent direct access to Gmail, Calendar, Slack, GitHub, Notion and 40 more apps, or any MCP server you run."
+---
+
+Driving a website works everywhere, but an app's own API is faster and more reliable. Connect
+apps gives the agent tools for the services you use, alongside its browser tools.
+
+Open **Connect Apps** from Roo's main sidebar, or the **Connect apps** control under the
+composer.
+
+## Built-in apps
+
+**Add built-in app** lists 45 services, including:
+
+| Area | Apps |
+|---|---|
+| Google | Gmail, Google Calendar, Google Docs, Google Drive, Google Sheets, Google Forms, YouTube |
+| Microsoft | Outlook Mail, Outlook Calendar, Microsoft Teams, OneDrive |
+| Work and chat | Slack, Discord, WhatsApp, Notion, Confluence, Airtable, Asana, ClickUp, Monday, Linear, Jira |
+| Development | GitHub, GitLab, Supabase, Vercel, Cloudflare, Postman, PostHog, Mixpanel |
+| Business | Salesforce, HubSpot, Stripe, Shopify, Zendesk, Intercom, Cal.com, Resend |
+| Files and more | Dropbox, Box, Figma, WordPress, LinkedIn, Brave Search, Mem0 |
+
+Connecting one opens the service's own sign-in page. Built-in apps are served through the
+Klavis Strata service via a hosted proxy, so using them sends those requests over the
+internet (see [Privacy & security](/privacy-and-security#what-leaves-your-computer)).
+
+## Custom apps
+
+**Add custom app** connects any MCP server that speaks HTTP: give it a name, the server URL
+and an optional description. Its tools then become available to the agent.
+
+## In chat
+
+When you ask for something an unconnected app would do better, the agent can show a card
+offering to connect it. You can connect it right there, or choose **Do it manually** and the
+agent uses the browser instead. Roo remembers apps you declined and doesn't keep asking.

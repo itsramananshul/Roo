@@ -1,8 +1,36 @@
 ---
-title: "Contributing to BrowserOS"
-description: "Guide to contributing to BrowserOS"
+title: "Contributing"
+description: "Where Roo's code lives and how to work on it."
 ---
 
-import Shared from '/snippets/contributing.mdx'
+Roo's code is on [GitHub](https://github.com/itsramananshul/Roo). Almost everything you will
+want to change lives in the agent platform, a Bun workspace under the repository's
+`packages/` folder:
 
-<Shared />
+| Path | What it is |
+|---|---|
+| `apps/app` | The extension: side panel, settings, new tab, content scripts (WXT + React, Manifest V3) |
+| `apps/server` | The local server: chat routes, the native agent loop, the ACP runtime for CLI agents, memory, schedules, watches, playbooks, updates, phone access, SQLite storage (Bun + Hono + Drizzle) |
+| `packages/browser-mcp` | The browser tool catalogue and document engine |
+| `packages/shared` | Schemas and constants shared by the app and server |
+| `packages/acpx-ai-provider` | The ACP provider that drives CLI agents |
+
+The browser build itself sits next to it in `packages/`.
+
+## Get set up
+
+The agent platform's `README.md` is the developer guide: install, typecheck, tests, lint, the
+server and extension builds, and the dev loop. `RELEASING.md` in the same folder describes how
+a release is cut.
+
+## Conventions
+
+- Keep changes inside the agent platform where you can, and touch the browser build only when a
+  feature truly needs it.
+- New agent tools go in `packages/browser-mcp/src/tools/registry.ts` (browser tools) or
+  `apps/server/src/api/services/mcp/server-tools.ts` (tools that need server state). Mark a
+  tool `readOnlyHint: true` only if it changes nothing. Update the [Tools reference](/tools)
+  in the same change.
+- User-facing documentation lives in `docs/` (this site). Engineering notes live in
+  `docs/project/`.
+- Contributions are under AGPL-3.0, and the repository's `CLA.md` applies.

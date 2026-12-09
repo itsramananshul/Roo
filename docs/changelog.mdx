@@ -1,8 +1,119 @@
 ---
 title: "Changelog"
-description: "What's new in BrowserOS"
+description: "What's new in Roo."
 ---
 
-import Shared from '/snippets/changelog.mdx'
+<Update label="0.0.170" description="Documents, playbooks, watches, voice and a verified updater">
 
-<Shared />
+**Read and write real documents**
+- `document_read` reads PDF, DOCX, XLSX, PPTX, CSV, Markdown, text, JSON, HTML and images.
+  Scanned pages and images go through the operating system's OCR (Apple Vision on macOS,
+  Windows.Media.Ocr on Windows).
+- New creators: `document_docx`, `document_xlsx` (sheets, frozen headers, formulas) and
+  `document_csv`, alongside `document_pdf` and `document_pptx`.
+- `pdf_form` inspects and fills fillable PDFs, optionally flattening them, and saves a new file.
+- `document_parse_invoice` extracts invoice fields and line items with arithmetic checks.
+- `extract` pulls tables, records or auto-detected lists from a page into JSON, CSV or XLSX.
+- `screenshot_marks` numbers every interactive element so the agent can `act` with
+  `mark=N`. `image_annotate` draws boxes, arrows and labels to show you where things are.
+
+**More of the web, handled**
+- `web_read` reads any URL as clean Markdown through your signed-in browser, using site APIs
+  and feeds (GitHub, Reddit, YouTube transcripts, RSS) where they exist, and reports login
+  walls and CAPTCHAs.
+- New tools for what used to stop a run: `dialog`, `file_chooser`, `popups`, `downloads`,
+  `consent_dismiss` (always rejects), `site_permissions`, `http_auth` and `native_prompt`.
+- Developer and site tools: `console`, `network` (HAR export, auth headers redacted),
+  `cookies`, `emulate` (device, viewport, locale, timezone, geolocation, throttling) and
+  `webmcp`.
+- `find` locates elements from a plain-language description, and `verify` checks the page
+  (elements, text, URL, counts, input values) before the agent calls a task done. Both are
+  deterministic and make no model call.
+- `drop` handles drag-and-drop upload zones, `clipboard` reads, writes and pastes (for rich
+  editors and canvases), `highlight` outlines what the agent wants to show you, and
+  `tabs focus` brings that page to the front.
+- `ask_user` lets the agent stop and ask a question, ask approval before a risky step, or hand
+  you a tab to finish a sign-in or CAPTCHA, then wait for your answer. You can answer from the
+  phone page.
+
+**Chat**
+- Attach files in the side panel: images, PDF, Office, CSV and more, up to 10 per message.
+- The **Files** shelf lists everything the agent created or downloaded, with open, download
+  and show-in-folder actions.
+- Previews under messages for images, PDFs, CSV tables and Office files the agent mentions.
+- **Search** across all conversations and memory.
+- **Branch from here**, **Edit and resend** into a new branch, and **Replay** a request. The
+  original conversation is never rewritten.
+- **Run timeline** of every tool call, with status, timing, arguments and screenshots.
+- Messages sent while the agent works show as chips you can **edit** or **cancel** until the
+  agent reads them.
+- **Voice**: dictation through your own transcription provider, a hold-to-talk hotkey (Right
+  Option/Alt by default), **Read aloud**, and a new **Settings → Voice input** page.
+
+**Agents and models**
+- **Scan & refresh** finds Claude Code, Codex, OpenCode, Gemini CLI, Qwen Code, Goose, Cursor
+  Agent, Kimi CLI, Auggie, Hermes and OpenClaw on your PATH and adds the missing ones. It then
+  refreshes the model lists of every agent and provider.
+- The model you pick for a CLI agent is remembered per agent across new chats, windows and
+  restarts. Picking **Agent default** no longer overwrites the default in the agent's
+  settings.
+
+**Work that runs without you**
+- **Playbooks**: save any run as a reusable skill (secrets redacted), run it by name, or keep
+  site playbooks the agent sees on that site. New **Settings → Playbooks** page.
+- **Page watches**: watch a page or a CSS selector from every minute to once a week, checked in
+  your own browser, with notifications and a change history. Ask the agent to "watch this
+  page" or use **Scheduled Tasks → Watches**.
+- **Scheduled tasks** retry failed runs (default 2 retries, backing off 1, 5, 15, 30 and 60
+  minutes), notify you when the last attempt fails, and show what changed since the previous
+  run.
+
+**Memory**
+- New note kinds: **Person** and **Site rule** (applies only on its site).
+- A **credential guard** refuses passwords, API keys, tokens, one-time codes, card numbers,
+  SSNs and private keys in memory, and redacts them from playbooks.
+
+**Browsing memory**
+- Opt-in: Roo can remember the text of pages you visit (90 days by default) so you and the
+  agent (`recall`) can find them again. Incognito windows and pages with password or payment
+  fields are never saved, sensitive categories of site are excluded by default, and any site
+  can be paused from the side panel.
+
+**Sandbox and access**
+- Every conversation gets its own sandbox folder with `sandbox_write`, `sandbox_read` and
+  `sandbox_list` (CLI agents included).
+- In **Full access**, the native agent also gets `sandbox_exec`, and the sandbox tools can
+  reach any folder your account can.
+
+**Updates**
+- Roo updates itself from GitHub Releases: an **Update** pill when a release is out, and
+  release notes and one-click install in **Settings → Updates**.
+- Every download must match GitHub's published SHA-256. On macOS the new app's bundle id and
+  code signature are checked before Roo quits, and a failed install restores the previous
+  version.
+
+</Update>
+
+<Update label="0.0.169 and earlier" description="The native Roo side panel">
+
+- A native agent side panel (Alt+A or the toolbar)
+  backed by a local server. Runs continue while you browse, and conversations run in parallel,
+  each pinned to its agent and model.
+- One composer with **Full access**, **Auto** and **Manual** access modes; there is no
+  separate chat mode.
+- One picker for model providers and CLI agents (Claude Code, Codex, custom ACP agents such as
+  Gemini CLI and OpenCode). CLI sessions are pre-warmed while you type.
+- Every message carries the active tab's visible text, headings and metadata, and `@` adds
+  other tabs.
+- Local personal memory with notes, conversation summaries, search, pinning, provenance and a
+  per-conversation switch.
+- Phone control over the local network with QR pairing, hashed device tokens and an
+  allowlisted proxy.
+- `document_pdf` and `document_pptx` create PDFs and PowerPoint decks.
+- Steer a running turn, and `/goal` to keep working until a goal is complete or blocked. The
+  100-step cap and the CLI time limit are gone, and compaction keeps the recent exchange
+  intact.
+- Drag and drop that sortable lists and HTML5 drop targets actually register.
+- Roo branding throughout the extension.
+
+</Update>

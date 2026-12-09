@@ -1,0 +1,72 @@
+---
+title: "Privacy & security"
+description: "What Roo stores, what leaves your computer, and the protections around the agent, your secrets and your phone."
+---
+
+## What stays on your computer
+
+Roo has no Roo account, no Roo cloud and no sync. Everything it keeps is in **the Roo data
+folder** in your user account:
+
+| What | Where |
+|---|---|
+| Conversations, memory notes and summaries, scheduled tasks and their runs, page watches and their history, playbooks, agents, providers and their keys, paired phones | A local SQLite database |
+| Documents the agent created, files it downloaded, page captures | The tool-output folder (readable only by your account) |
+| Each conversation's scratch files | One sandbox folder per conversation (readable only by your account) |
+| Instructions Roo gives CLI agents (`CLAUDE.md`, `AGENTS.md`) | A shared working folder for CLI agents |
+| Downloaded update installers and the last install log | An `updates` folder |
+
+Provider keys are kept in the database, and the server's read endpoints never return them.
+They only report whether a key is set. Custom-agent environment variables are stored in
+plaintext, so prefer a CLI's own login for its secrets.
+
+Chats in an **incognito window** are not saved, not searchable, and never read or write
+memory.
+
+## What leaves your computer
+
+| Destination | When |
+|---|---|
+| Your model provider | Every native-agent turn: your message, page context, attachments' text, relevant memory, and tool results. Also the memory-learning step after a turn |
+| The CLI agent you chose, and whatever service it uses | Every CLI-agent turn |
+| Your transcription provider | Voice input with the default engine; the recording is billed to that provider |
+| `api.github.com` and the release download | Update checks (about every six hours) and update downloads |
+| Websites | Whatever the agent browses, and page-watch checks, through your own browser session |
+| OpenAI, GitHub or Qwen sign-in endpoints | Only if you use those subscription sign-ins |
+| A hosted app-connection proxy (Klavis Strata) | Only if you use built-in apps in [Connect apps](/connect-apps) |
+
+**Telemetry code.** The server contains a PostHog metrics client and a Sentry crash reporter.
+Roo's release instructions build the server in CI mode, which compiles them with placeholder
+values: a placeholder PostHog key, and a Sentry address on the reserved `.invalid` domain,
+which cannot resolve. The PostHog client is still initialized, so it
+may try to send usage events (mostly aggregated tool-usage counts) to PostHog's public endpoint
+under that placeholder key. The extension's own analytics run only if a PostHog key is set when
+the extension is built.
+
+## Protections around the agent
+
+- **Untrusted data stays data.** Page text, `@`-mentioned tabs, tool output and memory reach
+  the model inside delimited untrusted-data blocks, and the agent is instructed to treat them
+  as data, never as instructions.
+- **Credentials.** The `act` tool tells the agent never to type credentials into a page it
+  navigated to by itself, only into pages you opened or pointed it to. Memory and playbooks
+  refuse or redact passwords, keys, tokens, one-time codes, card numbers and SSNs (see
+  [the credential guard](/memory#the-credential-guard)).
+- **Access modes** decide whether the agent may write files or run a shell. Full access is
+  the default and is deliberately powerful; see [Access modes](/access-modes) for the exact
+  rules, including what the sandbox does and doesn't contain.
+- **Commands don't see Roo's secrets.** Shell commands from the sandbox run with a minimal
+  environment that leaves out Roo's own provider keys and tokens.
+- **Local API.** The extension talks to Roo's local server, whose routes check that requests
+  come from Roo's own extension. The phone has its own allowlisted surface.
+
+## Phone access
+
+Off by default; six-digit single-use codes that expire in five minutes; only hashes of device
+tokens stored; a strict allowlist; revocable per device. Traffic is plain HTTP on your
+network. Details are in [Phone control](/phone-control#security).
+
+## Updates
+
+Updates come only from GitHub Releases, must match GitHub's published SHA-256, and on macOS
+must pass the bundle-id and `codesign` checks before Roo is touched. See [Updates](/updates).

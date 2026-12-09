@@ -1,0 +1,53 @@
+---
+title: "Phone control"
+description: "Pair a phone over your local network to chat with Roo, watch tool activity and stop runs from anywhere in the house."
+---
+
+Roo's local server can serve a small phone page. Once a phone is paired, it can use the same
+conversations as the desktop. The runs still happen on your computer, so the computer must
+stay awake and reachable. There's no cloud relay: the phone talks directly to your computer
+over your network.
+
+## Turn it on
+
+<Steps>
+  <Step title="Allow paired phones">
+    **Settings → Phone control → Allow paired phones.** It's off by default.
+  </Step>
+  <Step title="Show a pairing code">
+    Click **Show pairing code**. Roo shows a QR code, a six-digit code, and this computer's network addresses (every non-loopback IPv4 address, so a Tailscale `100.x.y.z` address is listed when Tailscale is connected).
+  </Step>
+  <Step title="Pair">
+    Scan the QR code with the phone, or open the shown address on the phone and type the code. The phone stores its device token, and you're in.
+  </Step>
+</Steps>
+
+## What the phone can do
+
+- list conversations and agents, and open a conversation with its pinned agent;
+- send a message and start a run;
+- watch the reply stream in, with tool activity;
+- stop a run;
+- answer the agent's questions. When the agent pauses with `ask_user`, the question appears
+  at the top of the phone page (the phone vibrates for a new one where supported): pick a
+  choice or type an answer, **Approve** or **Deny** a risky step, or press **Done** once you've
+  finished something in a handed-over tab;
+- view a **screenshot of the active tab**. On Windows with `ffmpeg` on the PATH, it can also
+  show the **whole screen** (3 frames a second, stopping after 30 seconds without a viewer).
+
+It cannot reach settings, memory, provider keys or any other part of Roo.
+
+## Security
+
+- **Off by default.** Turning it off cancels any code on screen and makes every paired
+  phone's token fail immediately.
+- **Pairing codes** are six digits, work once, expire after five minutes, and are destroyed
+  after ten wrong attempts.
+- **Tokens** are random 32-byte values. Roo stores only their SHA-256 hash. **Paired devices**
+  shows when each phone was paired and last used, and you can revoke any of them.
+- **Allowlist.** The phone's requests go through a proxy that forwards only these calls:
+  list and read conversations, list agents and providers, list runs, read a run's state and
+  stream, send a message, stop a run, and list and answer the agent's pending questions. Everything else returns 404, whatever token is
+  presented. The proxy drops the phone's credentials and re-issues each call to Roo locally.
+- **Plain HTTP.** Traffic on your network is not encrypted. Use it on a network you trust,
+  or over Tailscale or another VPN, and never forward the port to the internet.

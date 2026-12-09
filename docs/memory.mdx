@@ -1,0 +1,85 @@
+---
+title: "Memory"
+description: "What Roo remembers about you, how it learns, how it recalls past conversations, and how secrets are kept out."
+---
+
+Roo's memory is a set of short notes and conversation summaries in its local database. They
+leave your computer only as part of a turn (to the model or CLI agent doing the work) or of the
+learning step described below.
+
+## Kinds of note
+
+| Kind | For |
+|---|---|
+| **Fact** | Durable statements about you or your work |
+| **Preference** | Standing tastes and defaults ("answers short and direct") |
+| **Project** | Ongoing work |
+| **Person** | Someone you work with |
+| **Instruction** | How you want the assistant to behave |
+| **Site rule** | A standing rule for one website ("on github.com, open PRs as drafts"). It applies only while the agent works on that site or its subdomains |
+
+Each note shows whether you added it or it was **learned from a chat**, which conversation it
+came from, and how often it has been used. **Pinned** notes go into every turn.
+
+## How Roo learns
+
+After a turn finishes and is saved, Roo makes one extra, quiet model call that reads your
+message and the reply and proposes up to five new notes (each up to 500 characters). A new
+note can replace older notes that turn was shown, so a changed preference overwrites the stale
+one instead of contradicting it. This never delays or changes the answer you got.
+
+Learning uses the model provider of the conversation. When the conversation uses a CLI agent,
+it uses your first configured model provider instead. With no model provider at all, nothing
+is learned automatically, but notes you add by hand still work.
+
+Roo also keeps one short summary per conversation (with secrets redacted) for **recall**.
+
+## How Roo uses memory
+
+On each turn Roo gives the agent, inside an untrusted-data block:
+
+- pinned notes plus notes that match your message (full-text search), up to 12;
+- up to 4 summaries of related past conversations;
+- the site rules (and [site playbooks](/playbooks#site-playbooks)) for the active tab's site.
+
+The agent is told to say "from memory" when it relies on a note.
+
+## The credential guard
+
+Memory refuses to store secrets. A note is rejected if it contains:
+
+- private keys (PEM blocks);
+- API keys and tokens: OpenAI/Anthropic-style `sk-…`, Stripe, AWS access keys, GitHub,
+  GitLab, npm, Slack and Google keys, JWTs, and `Bearer` tokens;
+- labelled secrets such as "password: …", "token = …" or "my password is …";
+- PINs, and one-time codes (OTP, 2FA, MFA, verification, SMS codes);
+- US Social Security numbers;
+- card numbers that pass the Luhn check.
+
+A note you type with a secret in it gets an error. A learned note with a secret is dropped.
+[Playbooks](/playbooks#secrets-are-never-stored) use the same guard and redact instead.
+
+## Control it
+
+**Settings → Memory**:
+
+- **Learn notes from chats**: automatic learning on or off.
+- **Recall past conversations**: conversation summaries on or off.
+- **Add a note** of any kind. Notes you write are kept even when learning is off.
+- **Search notes**, filter by kind, **pin** ("Always include note"), edit and delete.
+- **Past conversations** lists the recall summaries.
+
+Turning a switch off stops new learning or recall. It doesn't delete what's stored.
+
+In a conversation, the **Memory** pill under the composer turns memory off for that
+conversation only. Chats in an incognito window never read or write memory, whatever the
+switches say.
+
+The agent has no tool to write memory directly. Notes come from learning or from you.
+
+## Browsing memory
+
+Separately from notes, the **Browsing memory** card on the same page can remember the text of
+pages you visit, so you and the agent (with its `recall` tool) can find them again. It is off
+until you turn it on. See [Everyday browsing](/browsing#browsing-memory) for what it records,
+what it skips, and how long it keeps pages.

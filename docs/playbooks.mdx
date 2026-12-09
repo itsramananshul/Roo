@@ -1,0 +1,72 @@
+---
+title: "Playbooks"
+description: "Turn a finished run into a reusable task you can run by name, and keep standing instructions for individual websites."
+---
+
+A playbook is a short, numbered list of steps in Markdown that the agent can follow again.
+There are two kinds:
+
+| Kind | What it is | How it's used |
+|---|---|---|
+| **Skill** | A whole task, such as "weekly expense report" | You say *"Run playbook weekly expense report"*. The agent fetches the steps and does them, adapting to the current page |
+| **Site playbook** | Standing guidance for one website, such as "on github.com, always open PRs as drafts" | Shown to the agent automatically whenever you're on that site |
+
+## Save a run as a playbook
+
+Every assistant message has a **Save as playbook** action. Roo records the conversation up to
+that message and turns its tool calls into steps:
+
+- page elements are described by role and label ("click the **Submit** button") rather than
+  internal ids, so the steps survive a page reload;
+- repeated snapshots and screenshots collapse into one "Look at the page" step;
+- your original request and the outcome are kept as context.
+
+A recorded playbook is always a skill, and you can rename and edit it afterwards. Chats in
+incognito windows aren't stored, so they can't be recorded.
+
+You can also just ask: *"Remember how to do this as a playbook called invoice download."* The
+agent saves it with `playbook_save`, as a skill or (with a domain) a site playbook.
+
+## Secrets are never stored
+
+When a run is recorded:
+
+- anything typed into a field labelled password, passcode, token, API key, PIN, OTP,
+  verification or 2FA/MFA code, CVV/CVC, card number, SSN, routing or account number, or IBAN
+  is replaced;
+- URL parameters such as `token`, `secret`, `password`, `key`, `auth`, `code`, `otp`, `sig`,
+  `session` and `jwt` are blanked;
+- the whole text then goes through the same [credential guard](/memory#the-credential-guard)
+  as memory, and a final check refuses to save if anything slipped through.
+
+`playbook_save` refuses steps that contain secrets, and agents are told to write
+`[ask the user]` instead. When a playbook runs, values shown as `[redacted]` are asked for or
+left for you to type.
+
+## Site playbooks
+
+A site playbook is matched by domain: one for `github.com` also applies on `www.github.com`
+and `gist.github.com`. More specific domains rank first, then the most-used. While you're on a
+matching http(s) page, up to three site playbooks and your memory **site rules** for that site
+are given to the agent (about 2,000 characters). The agent can call `site_notes` for the full
+text. This rides on memory retrieval, so it is skipped when memory is off for the
+conversation or the chat is in an incognito window.
+
+## Manage playbooks
+
+**Settings → Playbooks** has two lists, **Skills** and **Site playbooks**. Each shows its site,
+description and how many times it has run, with **Run** (starts a new chat with
+`Run playbook <name>`), **Edit** and **Delete**. The editor has Name (up to 120 characters),
+Description (500), Site, and Steps (20,000).
+
+## Agent tools
+
+| Tool | |
+|---|---|
+| `playbook_list` | List skills and site playbooks |
+| `playbook_run` | Fetch a playbook by name. Matching is case-insensitive, and close names also match |
+| `playbook_save` | Save a skill or site playbook; `replace` overwrites one with the same name |
+| `site_notes` | Site playbooks and site rules for the active tab's site, or a given domain |
+
+These are on the shared tool catalogue, so CLI agents like Claude Code and Codex can use your
+playbooks too.

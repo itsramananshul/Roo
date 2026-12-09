@@ -1,0 +1,83 @@
+---
+title: "Access modes"
+description: "Full access, Auto and Manual: exactly what the agent may do in each, and what the sandbox is."
+---
+
+The pill under the composer sets how much the agent may do in this conversation. The default
+is **Full access**. No mode adds per-action approval prompts: you choose the level up front,
+and the agent works without interrupting you.
+
+| Mode | In the picker | In one line |
+|---|---|---|
+| **Full access** | "Acts on pages and files without asking" | The agent can act anywhere on your computer that your user account can |
+| **Auto** | "Browses freely; leaves your files and shell alone" | Fully autonomous in the browser, read-only on your disk, no shell |
+| **Manual** | "Acts only when you explicitly order it" | Same tools as Full access, but it only changes things when your message tells it to |
+
+## What each mode allows
+
+For a **native model agent** (a provider you added in Roo):
+
+| | Full access | Auto | Manual |
+|---|---|---|---|
+| Browser tools (read, click, type, navigate, tabs, downloads, documents…) | Yes | Yes | Yes; changes only on explicit orders |
+| Server tools (playbooks, page watches, sandbox files) | Yes | Yes | Yes; changes only on explicit orders |
+| Workspace folder: read, list, find, grep | Yes | Yes | Yes |
+| Workspace folder: write, edit, shell | Yes | No | Yes; only on explicit orders |
+| Sandbox file tools reach outside the sandbox (absolute and `~` paths) | Yes | No | No |
+| `sandbox_exec` shell | Yes, unconfined | No | No |
+
+The workspace tools exist only when you have picked a folder with the workspace control in
+the composer. Without one, the file tools can read only the files Roo's own tools produced.
+
+For a **CLI agent** (Claude Code, Codex, OpenCode…):
+
+- Every mode gives it Roo's full browser and server tool catalogue over MCP, and Roo
+  approves the permission requests the CLI raises.
+- **Full access** also switches the CLI into its own unattended mode: `bypassPermissions` for
+  Claude Code, full access for Codex, or the mode ids you set on a custom agent.
+- **Auto** and **Manual** leave the CLI in its own default permission mode. **Manual** adds
+  the explicit-orders rule to its instructions.
+- A CLI agent always keeps its own file and shell tools. Auto mode restricts Roo's tools,
+  not the CLI's.
+
+## What "Manual" means
+
+Manual is a rule, not a smaller toolset. The tools stay available because the same message
+that asks for something may also authorize it. The agent is told:
+
+> Act on the browser only when the current user message explicitly orders it: clicking,
+> typing, submitting, navigating, opening or closing tabs, and filesystem writes. When the
+> message only asks a question, asks for an opinion, or asks you to look at something,
+> observe and report.
+
+Use it when you want to look and ask without anything changing behind your back.
+
+## The sandbox, plainly
+
+Every conversation gets its **own private scratch folder** inside the Roo data folder. It is
+created on first use, readable only by your account, and kept between turns. The agent uses
+it for scripts, intermediate data and converted files:
+
+- `sandbox_write`, `sandbox_read` and `sandbox_list` work inside that folder. Paths that try
+  to climb out, including through symlinks, are rejected. CLI agents get these three tools
+  too.
+- `sandbox_exec` runs a shell command with the sandbox folder as its working directory. It
+  is offered **only in Full access**, and there it is **not confined**: the command runs with
+  your permissions and can read, change and delete files anywhere your account can, install
+  software and use the network. Roo strips its own secrets (provider keys, tokens) from the
+  command's environment. There is no time limit, and pressing **Stop** kills the command and
+  everything it started.
+
+So the sandbox is a separate workspace that keeps the agent's scratch files out of your
+folders. It is not a security boundary in Full access. If you want the agent kept off your
+disk and shell, use **Auto**.
+
+## Choosing a mode
+
+- **Full access**: you trust the task and want it done end to end, including files and
+  commands.
+- **Auto**: browser work (research, forms, extraction, documents into the tool-output folder)
+  without touching your files.
+- **Manual**: reading, reviewing, asking questions about pages you have open.
+
+Full access is the default.
