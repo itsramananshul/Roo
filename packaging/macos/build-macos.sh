@@ -536,10 +536,13 @@ warm_acp_adapter() {
 
 # ROO_DIR keeps the server's state (db/roo.sqlite, moved once from
 # db/browseros.sqlite by the server) under Roo's data root.
-NODE_ENV=production ROO_DIR="$DATA_DIR" \
-  ROO_TRUSTED_ORIGINS="${ROO_TRUSTED_ORIGINS:-$ROO_EXTENSION_ORIGIN}" \
-  "$SERVER_BIN" --config "$DATA_ROOT/server.config.json" >>"$LOG_DIR/server.log" 2>&1 &
-SERVER_PID=$!
+start_server() {
+  NODE_ENV=production ROO_DIR="$DATA_DIR" \
+    ROO_TRUSTED_ORIGINS="${ROO_TRUSTED_ORIGINS:-$ROO_EXTENSION_ORIGIN}" \
+    "$SERVER_BIN" --config "$DATA_ROOT/server.config.json" >>"$LOG_DIR/server.log" 2>&1 &
+  SERVER_PID=$!
+}
+start_server
 
 healthy=0
 for ((i = 0; i < 120; i++)); do
@@ -601,7 +604,29 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 0' INT TERM
 
-wait "$BROWSER_PID"
+# Keep the server up for as long as the browser is open. If it exits, every
+# task in every tab loses its agent, so start it again; interrupted runs
+# resume on their own. Restarts back off, and a server that keeps dying is
+# reported once instead of restarted forever.
+restarts=0
+last_restart=0
+while kill -0 "$BROWSER_PID" 2>/dev/null; do
+  if ! kill -0 "$SERVER_PID" 2>/dev/null; then
+    now="$(/bin/date +%s)"
+    if [ $((now - last_restart)) -gt 600 ]; then restarts=0; fi
+    restarts=$((restarts + 1))
+    if [ "$restarts" -gt 5 ]; then
+      show_error "Roo's local server keeps stopping. See $LOG_DIR/server.log."
+      wait "$BROWSER_PID"
+      break
+    fi
+    echo "[$(/bin/date '+%Y-%m-%d %H:%M:%S')] server exited; restarting (attempt $restarts)"
+    /bin/sleep "$restarts"
+    last_restart="$now"
+    start_server
+  fi
+  /bin/sleep 2
+done
 LAUNCH_SCRIPT
 sed -i '' -e "s/@ROO_VERSION@/$ROO_VERSION/" -e "s/@ROO_EXTENSION_ID@/$ROO_EXTENSION_ID/" \
   "$OUTER_APP/Contents/Resources/launch.sh"
