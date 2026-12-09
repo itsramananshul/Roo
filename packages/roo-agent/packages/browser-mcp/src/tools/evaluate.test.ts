@@ -244,6 +244,71 @@ describe('evaluate tool', () => {
   })
 })
 
+describe('evaluate has no fixed limit, and Stop terminates the script', () => {
+  it('passes no timeout to Chromium unless the agent sets one', async () => {
+    const calls: Array<Record<string, unknown>> = []
+    const session = {
+      pages: {
+        getSession: async () => ({
+          session: {
+            Runtime: {
+              evaluate: async (params: Record<string, unknown>) => {
+                calls.push(params)
+                return { result: { value: 1 } }
+              },
+            },
+          },
+        }),
+        getInfo: () => ({ url: 'https://example.com/evaluate' }),
+      },
+    } as unknown as BrowserSession
+    await executeTool(evaluate, { page: 3, code: 'return 1' }, { session })
+    expect('timeout' in (calls[0] ?? {})).toBe(false)
+  })
+
+  it('calls Runtime.terminateExecution when the run is stopped', async () => {
+    let terminated = 0
+    let rejectEvaluate: (error: Error) => void = () => {}
+    let handlerResult: unknown
+    const session = {
+      pages: {
+        getSession: async () => ({
+          session: {
+            Runtime: {
+              evaluate: () =>
+                new Promise((_, reject) => {
+                  rejectEvaluate = reject
+                }),
+              terminateExecution: async () => {
+                terminated++
+                rejectEvaluate(new Error('CDP error: Execution was terminated'))
+              },
+            },
+          },
+        }),
+        getInfo: () => ({ url: 'https://example.com/evaluate' }),
+      },
+    } as unknown as BrowserSession
+    const controller = new AbortController()
+    const handler = evaluate
+      .handler(
+        { page: 3, code: 'while (true) {}' },
+        { session, signal: controller.signal },
+        undefined as never,
+      )
+      .then((result) => {
+        handlerResult = result
+      })
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    controller.abort()
+    await handler
+    expect(terminated).toBe(1)
+    expect(textOf(handlerResult as { content?: unknown })).toMatch(
+      /script stopped after [\d.]+ s: it was still running/,
+    )
+  })
+})
+
 describe('resolveInlineLimit', () => {
   it('defaults, raises, and clamps to the ceiling', () => {
     expect(resolveInlineLimit(undefined)).toBe(

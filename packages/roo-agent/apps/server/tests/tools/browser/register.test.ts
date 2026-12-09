@@ -1225,7 +1225,8 @@ return 'late'
     })
 
     expect(result?.isError).toBeFalsy()
-    expect(evaluateCalls[0]?.timeout).toBe(30_000)
+    // No fixed ceiling: the agent's own timeout is passed through as given.
+    expect(evaluateCalls[0]?.timeout).toBe(120_000)
   })
 
   it('caps large read results and writes the full content to a Roo output file', async () => {
