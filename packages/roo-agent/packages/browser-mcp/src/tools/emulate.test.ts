@@ -264,6 +264,24 @@ describe('emulate tool', () => {
     expect(full.structuredContent).toMatchObject({ overrides: {} })
   })
 
+  it('remembers overrides across tool calls that get a new session wrapper', async () => {
+    // The server hands each tool call its own proxy of the same connection.
+    const { browser } = fakeBrowser()
+    await executeTool(
+      emulate,
+      { page: 1, timezone: 'Asia/Tokyo', cpuThrottling: 2 },
+      { session: { ...browser } as typeof browser },
+    )
+    const later = await executeTool(
+      emulate,
+      { page: 1, action: 'reset', only: ['cpu'] },
+      { session: { ...browser } as typeof browser },
+    )
+    expect(later.structuredContent).toMatchObject({
+      overrides: { timezone: 'Asia/Tokyo' },
+    })
+  })
+
   it('reports overrides lost after the session reattached', async () => {
     const { browser, reattach } = fakeBrowser()
     await executeTool(
