@@ -1,18 +1,20 @@
 #!/bin/bash
-# Compiles roo-transcribe, the on-device speech helper for voice input.
+# Compiles Roo's on-device macOS helpers:
+#   roo-transcribe  speech-to-text (voice input, video/audio transcripts with
+#                   word timings), audio conversion (WAV/M4A) and translation
+#   roo-ocr         text recognition in images (Vision), for screen text
 #
-#   native/macos/build.sh                 → native/macos/.build/roo-transcribe (dev)
-#   native/macos/build.sh <resources-dir> → <resources-dir>/bin/roo-transcribe
+#   native/macos/build.sh                 → native/macos/.build/<helper> (dev)
+#   native/macos/build.sh <resources-dir> → <resources-dir>/bin/<helper>
 #
 # The server looks in <resourcesDir>/bin first, then in the dev build path.
 # macOS only; needs the Xcode command line tools (swiftc).
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
-SOURCE="$HERE/roo-transcribe.swift"
 
 if [ "$(uname -s)" != "Darwin" ]; then
-  echo "roo-transcribe is macOS-only; skipping." >&2
+  echo "roo-transcribe and roo-ocr are macOS-only; skipping." >&2
   exit 0
 fi
 
@@ -22,16 +24,27 @@ else
   OUT_DIR="$HERE/.build"
 fi
 mkdir -p "$OUT_DIR"
-OUT="$OUT_DIR/roo-transcribe"
+TARGET="$(uname -m)-apple-macos13.0"
 
-# SpeechAnalyzer is macOS 26+; the binary still runs on macOS 13+ and falls back
-# to SFSpeechRecognizer there.
+# SpeechAnalyzer and the Translation CLI session are macOS 26+; the binary still
+# runs on macOS 13+ (Translation is weak-linked) and falls back to
+# SFSpeechRecognizer there.
+TRANSCRIBE="$OUT_DIR/roo-transcribe"
 /usr/bin/xcrun swiftc -O -parse-as-library \
-  -target "$(uname -m)-apple-macos13.0" \
-  -framework Speech -framework AVFoundation \
-  "$SOURCE" -o "$OUT"
+  -target "$TARGET" \
+  -framework Speech -framework AVFoundation -framework NaturalLanguage \
+  -Xlinker -weak_framework -Xlinker Translation \
+  "$HERE/roo-transcribe.swift" -o "$TRANSCRIBE"
 
-# Ad-hoc signature so Gatekeeper and TCC see a stable code identity.
-/usr/bin/codesign --force -s - --identifier com.roo.transcribe "$OUT" >/dev/null 2>&1 || true
+OCR="$OUT_DIR/roo-ocr"
+/usr/bin/xcrun swiftc -O -parse-as-library \
+  -target "$TARGET" \
+  -framework Vision -framework ImageIO \
+  "$HERE/roo-ocr.swift" -o "$OCR"
 
-echo "$OUT"
+# Ad-hoc signatures so Gatekeeper and TCC see a stable code identity.
+/usr/bin/codesign --force -s - --identifier com.roo.transcribe "$TRANSCRIBE" >/dev/null 2>&1 || true
+/usr/bin/codesign --force -s - --identifier com.roo.ocr "$OCR" >/dev/null 2>&1 || true
+
+echo "$TRANSCRIBE"
+echo "$OCR"
