@@ -69,10 +69,11 @@ export async function fetchServerConversation(
     throw new Error('Failed to load conversation')
   }
   // hc applies a JSON transform to the response type, and UIMessage[]'s union is
-  // too deep for the compiler to instantiate through it (TS2589). The runtime
-  // shape is UIMessage[] exactly as the server stored it, so assert it here at
-  // the JSON boundary.
-  const messages = data.conversation.messages as UIMessage[]
+  // too deep for the compiler to instantiate through it (TS2589), so the route
+  // types messages as plain JSON values (see ConversationJson in the server's
+  // conversations route). The runtime shape is UIMessage[] exactly as the
+  // server stored it, so assert it here at the JSON boundary.
+  const messages = data.conversation.messages as unknown as UIMessage[]
   return {
     id: data.conversation.id,
     messages,

@@ -47,17 +47,22 @@ export const navigate = defineTool({
     const refreshed = await ctx.session.pages.refresh(args.page)
     const origin =
       refreshed?.url ?? ctx.session.pages.getInfo(args.page)?.url ?? 'unknown'
-    // `load` is undefined only for lightweight test fakes of Navigation.
-    const stillLoading = load !== undefined && !load.complete
+    // Only an explicit incomplete LoadState means "still loading"; anything
+    // else (e.g. a Navigation stand-in returning nothing) counts as arrived.
+    const stillLoading = load?.complete === false
+    const where = `navigated (${args.action}) -> ${origin}`
     response.text(
-      stillLoading
-        ? `navigated (${args.action}) -> ${origin}; page still loading (${load?.url || origin}, readyState=${load?.readyState}). The browser keeps loading it; snapshot or wait again to see more.`
-        : `navigated (${args.action}) -> ${origin}`,
+      load?.dialog
+        ? `${where}; a JavaScript dialog opened before the page finished loading. Answer it with \`dialog\`; loading resumes after.`
+        : stillLoading
+          ? `${where}; page still loading (${load?.url || origin}, readyState=${load?.readyState}). The browser keeps loading it; snapshot or wait again to see more.`
+          : where,
     )
     response.data({
       page: args.page,
       url: origin,
       ...(stillLoading && { loading: true, readyState: load?.readyState }),
+      ...(load?.dialog && { dialog: true }),
     })
     response.includeSnapshot(args.page)
     return undefined

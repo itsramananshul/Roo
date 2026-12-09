@@ -162,9 +162,9 @@ export class PageManager {
   /**
    * Resolve a pageId to its attached CDP session, listing pages first if
    * unseen. Throws PageUnresponsiveError when the page cannot answer (see
-   * there); `allowUnresponsive` returns the session anyway, for browser-side
-   * commands (Page.navigate, Page.reload, Page.handleJavaScriptDialog) that
-   * work while the renderer is blocked.
+   * there); `allowUnresponsive` returns the session as soon as it is
+   * attached, without waiting on the renderer, for browser-side commands
+   * (Page.navigate, Page.reload) that work while the renderer is blocked.
    */
   async getSession(
     pageId: number,
@@ -374,8 +374,10 @@ export class PageManager {
 
     const pending =
       this.attaching.get(targetId) ?? (await this.startAttach(targetId, pageId))
+    // Browser-side commands need only the attached session, not the enables.
+    if (allowUnresponsive) return pending.sessionId
     const outcome = await this.awaitAttach(pending)
-    if (outcome === 'unresponsive' && !allowUnresponsive) {
+    if (outcome === 'unresponsive') {
       throw new PageUnresponsiveError(pageId, this.pages.get(pageId)?.url ?? '')
     }
     return pending.sessionId

@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import type { BrowserSession } from '@browseros/browser-core/core/session'
 import ExcelJS from 'exceljs'
 import { parseHTML } from 'linkedom'
-import { extract } from './extract'
+import { extract, grewAfterScroll } from './extract'
 import {
   type ExtractPageResult,
   type ExtractSpec,
@@ -327,5 +327,45 @@ describe('extract tool', () => {
       { session: fixtureSession() },
     )
     expect(result.isError).toBe(true)
+  })
+})
+
+describe('grewAfterScroll', () => {
+  const ctx = { signal: new AbortController().signal }
+
+  it('keeps waiting while a lazy-load request is in flight, past the quiet window', async () => {
+    let polls = 0
+    let inFlight = 3
+    const grew = await grewAfterScroll(
+      async () => {
+        polls++
+        return { height: 100 }
+      },
+      100,
+      0,
+      {
+        inFlight: () => (inFlight > 0 ? inFlight-- : 0),
+        lastActivityAt: () => 0,
+        dispose: () => {},
+      },
+      ctx,
+      // Far past the quiet window from the start: only the in-flight
+      // requests keep the wait going.
+      () => 1e9,
+    )
+    expect(grew).toBe(false)
+    expect(polls).toBe(4)
+  })
+
+  it('reports growth as soon as the page gets taller', async () => {
+    let polls = 0
+    const grew = await grewAfterScroll(
+      async () => ({ height: ++polls >= 2 ? 180 : 100 }),
+      100,
+      Date.now(),
+      undefined,
+      ctx,
+    )
+    expect(grew).toBe(true)
   })
 })
