@@ -10,6 +10,13 @@ export interface ScheduledJob {
   createdAt: string
   updatedAt: string
   lastRunAt?: string
+  /**
+   * Extra attempts after a failed run, each after a longer wait (see
+   * retry.ts). Absent on jobs read from an older server; treat as the default.
+   */
+  maxRetries?: number
+  /** Raise a system notification when the final attempt fails. */
+  notifyOnFailure?: boolean
 }
 
 export interface ToolCallExecution {
@@ -32,4 +39,11 @@ export interface ScheduledJobRun {
   executionLog?: string
   toolCalls?: ToolCallExecution[]
   error?: string
+  /** 1 for a firing's first attempt, 2+ for its automatic retries. */
+  attempt?: number
+  /**
+   * Server-computed unified diff against the job's previous completed run:
+   * '' when nothing changed, absent when there was nothing to compare.
+   */
+  diffFromPrevious?: string
 }

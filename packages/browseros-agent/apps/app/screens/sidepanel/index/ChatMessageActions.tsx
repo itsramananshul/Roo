@@ -1,3 +1,4 @@
+import type { UIMessage } from 'ai'
 import { CheckIcon, CopyIcon, ThumbsDownIcon, ThumbsUpIcon } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
 import { type FC, useState } from 'react'
@@ -14,8 +15,13 @@ import {
 import { Input } from '@/components/ui/input'
 import { SIDEPANEL_MESSAGE_COPIED_EVENT } from '@/lib/constants/analyticsEvents'
 import { track } from '@/lib/metrics/track'
+import { SavePlaybookAction } from '@/screens/playbooks/SavePlaybookAction'
+import { BranchFromHereButton } from './MessageBranchActions'
+import { ReadAloudButton } from './ReadAloudButton'
 
 export interface ChatMessageActionsProps {
+  /** Enables "Branch from here" when the full message is available. */
+  message?: UIMessage
   messageId: string
   messageText: string
   liked: boolean
@@ -25,6 +31,7 @@ export interface ChatMessageActionsProps {
 }
 
 export const ChatMessageActions: FC<ChatMessageActionsProps> = ({
+  message,
   messageId,
   messageText,
   liked,
@@ -68,6 +75,9 @@ export const ChatMessageActions: FC<ChatMessageActionsProps> = ({
       >
         <CopyIcon className="size-3" />
       </MessageAction>
+      <SavePlaybookAction messageId={messageId} />
+      <ReadAloudButton messageId={messageId} text={messageText} />
+      {message && <BranchFromHereButton message={message} />}
       <AnimatePresence mode="wait" initial={false}>
         {feedbackSubmitted ? (
           <motion.div

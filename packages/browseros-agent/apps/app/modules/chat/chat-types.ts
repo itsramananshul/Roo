@@ -1,4 +1,11 @@
-export type ChatMode = 'chat' | 'agent'
+/**
+ * There is one chat mode: every turn answers questions and acts when the
+ * request needs it. Actions and search hand-offs stored by older versions may
+ * still carry this value; it is read and ignored, never written.
+ *
+ * @deprecated Do not branch on it.
+ */
+export type LegacyChatMode = 'chat' | 'agent'
 
 /**
  * How much autonomy the next turn has. `manual` acts only on explicit orders,

@@ -17,10 +17,20 @@ import {
   ReasoningTrigger,
 } from '@/components/ai-elements/reasoning'
 import type { ChatAction } from '@/lib/chat-actions/types'
+import { cn } from '@/lib/utils'
+import { useChatSessionContext } from '@/modules/chat/chat-session-context'
+import { useMessageFocus } from '@/modules/chat/message-focus.hooks'
+import { isUndeliveredSteerMessage } from '@/modules/chat/steer-display'
+import { BranchedFromLink } from './BranchedFromLink'
 import { ChatMessageActions } from './ChatMessageActions'
 import { ConnectAppCard } from './ConnectAppCard'
 import { getMessageSegments } from './getMessageSegments'
 import { JtbdPopup } from './JtbdPopup'
+import { UserMessageActions } from './MessageBranchActions'
+import {
+  LOCAL_FILE_MARKDOWN_COMPONENTS,
+  MessagePreviews,
+} from './MessagePreviews'
 import { ScheduleSuggestionCard } from './ScheduleSuggestionCard'
 import { ToolBatch } from './ToolBatch'
 import { UserActionMessage } from './UserActionMessage'
@@ -53,11 +63,15 @@ export const ChatMessages: FC<ChatMessagesProps> = ({
   onDismissJtbdPopup,
 }) => {
   const isStreaming = status === 'streaming' || status === 'submitted'
+  const { conversationId } = useChatSessionContext()
+  // A search hit or "Branched from" link may ask to scroll to a message.
+  const focusedMessageId = useMessageFocus(conversationId, messages)
 
   return (
     <>
       <Conversation className="ph-mask">
         <ConversationContent>
+          <BranchedFromLink />
           {messages.map((message, messageIndex) => {
             const action = getActionForMessage?.(message)
             const isLastMessage = messageIndex === messages.length - 1
@@ -78,9 +92,21 @@ export const ChatMessages: FC<ChatMessagesProps> = ({
             const dislikeAction = (comment?: string) =>
               onClickDislike(message.id, comment)
 
+            // Previews wait for a streaming message to settle, so a path the
+            // agent is still typing does not fetch a half-written name.
+            const showPreviews = !(isLastMessage && isStreaming)
+
             return (
               <Fragment key={message.id}>
-                <Message from={message.role}>
+                <Message
+                  from={message.role}
+                  data-message-id={message.id}
+                  className={cn(
+                    'scroll-mt-4 rounded-lg transition-shadow duration-700',
+                    focusedMessageId === message.id &&
+                      'ring-2 ring-[var(--accent-orange)]/50 ring-offset-2 ring-offset-background',
+                  )}
+                >
                   <MessageContent>
                     {action ? (
                       <UserActionMessage action={action} />
@@ -89,7 +115,10 @@ export const ChatMessages: FC<ChatMessagesProps> = ({
                         switch (segment.type) {
                           case 'text':
                             return (
-                              <MessageResponse key={segment.key}>
+                              <MessageResponse
+                                key={segment.key}
+                                components={LOCAL_FILE_MARKDOWN_COMPONENTS}
+                              >
                                 {segment.text}
                               </MessageResponse>
                             )
@@ -137,10 +166,22 @@ export const ChatMessages: FC<ChatMessagesProps> = ({
                       })
                     )}
                   </MessageContent>
+                  {showPreviews && !action && (
+                    <MessagePreviews message={message} text={messageText} />
+                  )}
+                  {isUndeliveredSteerMessage(message) && (
+                    <span className="self-end text-[11px] text-muted-foreground">
+                      Not delivered: the run stopped before the agent read it
+                    </span>
+                  )}
+                  {message.role === 'user' && !action && (
+                    <UserMessageActions message={message} />
+                  )}
                 </Message>
                 {message.role === 'assistant' &&
                 (!isLastMessage || !isStreaming) ? (
                   <ChatMessageActions
+                    message={message}
                     messageId={message.id}
                     messageText={messageText}
                     liked={liked[message.id] ?? false}

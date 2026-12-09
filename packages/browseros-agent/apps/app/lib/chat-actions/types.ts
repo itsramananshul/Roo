@@ -1,3 +1,5 @@
+import type { LegacyChatMode } from '@/modules/chat/chat-types'
+
 /**
  * Base interface for all chat actions
  * @public
@@ -19,12 +21,13 @@ export interface AITabAction extends BaseChatAction {
 }
 
 /**
- * Action for BrowserOS chat/agent queries
+ * Action for BrowserOS queries
  * @public
  */
 export interface BrowserOSAction extends BaseChatAction {
   type: 'browseros'
-  mode: 'chat' | 'agent'
+  /** Written by older versions only; ignored. */
+  mode?: LegacyChatMode
   message: string
   tabs?: chrome.tabs.Tab[]
 }
@@ -41,7 +44,8 @@ export type ChatAction = AITabAction | BrowserOSAction
  */
 export interface SearchActionData {
   query: string
-  mode: 'chat' | 'agent'
+  /** Written by older versions only; ignored. */
+  mode?: LegacyChatMode
   action?: ChatAction
 }
 
@@ -67,14 +71,12 @@ export const createAITabAction = (params: {
  * @public
  */
 export const createBrowserOSAction = (params: {
-  mode: 'chat' | 'agent'
   message: string
   tabs?: chrome.tabs.Tab[]
 }): BrowserOSAction => ({
   id: crypto.randomUUID(),
   type: 'browseros',
   timestamp: Date.now(),
-  mode: params.mode,
   message: params.message,
   tabs: params.tabs,
 })

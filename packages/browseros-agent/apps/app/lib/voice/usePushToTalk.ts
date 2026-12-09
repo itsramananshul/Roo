@@ -1,0 +1,327 @@
+import { useEffect, useRef, useState } from 'react'
+import { toast } from 'sonner'
+import { resolvePanelTabId } from '@/lib/browseros/panelTab'
+import { sentry } from '@/lib/sentry/sentry'
+import { createBrowserSpeechEngine } from './engines/browserSpeechEngine'
+import { createRecorderEngine } from './engines/recorderEngine'
+import {
+  type VoiceEngine,
+  VoiceError,
+  type VoicePhase,
+  type VoiceSession,
+} from './engines/types'
+import {
+  PENDING_PRESS_MAX_AGE_MS,
+  type PushToTalkSignal,
+  pushToTalkSignalStorage,
+} from './hotkeyMessages'
+import { openMicPermissionPage, openMicSiteSettings } from './micPermission'
+import {
+  IDLE,
+  type PushToTalkEffect,
+  type PushToTalkEvent,
+  type PushToTalkState,
+  pushToTalkTransition,
+} from './pushToTalk'
+import { HotkeyTracker, hasNonModifierKey } from './shortcut'
+import { isLocalTranscriptionAvailable } from './transcriptionClient'
+import {
+  DEFAULT_VOICE_SETTINGS,
+  readVoiceSettings,
+  resolveVoiceEngine,
+  resolveVoiceLanguage,
+  type VoiceSettings,
+  voiceSettingsStorage,
+  withVoiceDefaults,
+} from './voiceSettings'
+
+export const VOICE_SETTINGS_URL = '/app.html#/settings/voice'
+
+export function openVoiceSettings(): void {
+  void chrome.tabs.create({ url: chrome.runtime.getURL(VOICE_SETTINGS_URL) })
+}
+
+export function createVoiceEngine(settings: VoiceSettings): VoiceEngine {
+  const language = resolveVoiceLanguage(settings)
+  if (settings.engine === 'browser') {
+    return createBrowserSpeechEngine({ language })
+  }
+  return createRecorderEngine({
+    target:
+      settings.engine === 'auto'
+        ? async () => {
+            const engine = resolveVoiceEngine(
+              'auto',
+              await isLocalTranscriptionAvailable(language),
+            )
+            return engine === 'local' ? 'local' : 'provider'
+          }
+        : settings.engine,
+    language,
+    providerId: settings.providerId,
+    model: settings.model,
+  })
+}
+
+/** Shows an engine failure with its one-click fix, if it has one. */
+export function reportVoiceError(error: unknown): void {
+  if (error instanceof DOMException && error.name === 'AbortError') return
+  if (!(error instanceof VoiceError)) {
+    sentry.captureException(error, {
+      extra: { message: 'Voice input failed unexpectedly' },
+    })
+    toast.error('Voice input failed. Try again.')
+    return
+  }
+  const action =
+    error.action === 'open-permission-page'
+      ? { label: 'Allow microphone', onClick: openMicPermissionPage }
+      : error.action === 'open-site-settings'
+        ? { label: 'Open site settings', onClick: openMicSiteSettings }
+        : error.action === 'open-voice-settings'
+          ? { label: 'Voice settings', onClick: openVoiceSettings }
+          : undefined
+  toast.error(error.message, { action, duration: 10_000 })
+}
+
+export interface PushToTalkOptions {
+  /** Receives each finished transcript; `hold` is true for hold-to-talk. */
+  onTranscript: (text: string, info: { hold: boolean }) => void
+  /**
+   * Also react to the hotkey pressed on a web page (relayed by the
+   * background). Only the side panel sets this; it knows its tab.
+   */
+  listenToPageHotkey?: boolean
+  /** False while something else owns the keyboard (the shortcut recorder). */
+  hotkeyEnabled?: boolean
+}
+
+/**
+ * Owns one push-to-talk control: the state machine, the active engine session,
+ * the panel's own hotkey listener and, in the side panel, hotkey presses
+ * relayed from the page. Several sessions can overlap (speak again while the
+ * last clip is still transcribing); each inserts its own text when done.
+ */
+export function usePushToTalk({
+  onTranscript,
+  listenToPageHotkey = false,
+  hotkeyEnabled = true,
+}: PushToTalkOptions) {
+  const [settings, setSettings] = useState<VoiceSettings>(
+    DEFAULT_VOICE_SETTINGS,
+  )
+  const [machine, setMachine] = useState<PushToTalkState>(IDLE)
+  const [phase, setPhase] = useState<VoicePhase | null>(null)
+  const [interim, setInterim] = useState('')
+  const [startedAt, setStartedAt] = useState<number | null>(null)
+  const [transcribing, setTranscribing] = useState(0)
+
+  const machineRef = useRef<PushToTalkState>(IDLE)
+  const settingsRef = useRef(settings)
+  settingsRef.current = settings
+  const onTranscriptRef = useRef(onTranscript)
+  onTranscriptRef.current = onTranscript
+  /** The live session; a newer start replaces it. */
+  const sessionRef = useRef<{
+    id: number
+    session: Promise<VoiceSession | null>
+  } | null>(null)
+  const nextId = useRef(0)
+
+  useEffect(() => {
+    void readVoiceSettings().then(setSettings)
+    return voiceSettingsStorage.watch((next) =>
+      setSettings(withVoiceDefaults(next)),
+    )
+  }, [])
+
+  const resetLive = () => {
+    setPhase(null)
+    setInterim('')
+    setStartedAt(null)
+  }
+
+  const perform = (effect: PushToTalkEffect) => {
+    if (!effect) return
+    if (effect.kind === 'start') {
+      const id = ++nextId.current
+      const isCurrent = () => sessionRef.current?.id === id
+      setInterim('')
+      setStartedAt(Date.now())
+      setPhase('starting')
+      const engine = createVoiceEngine(settingsRef.current)
+      const session = engine
+        .start({
+          onPhase: (next) => {
+            if (isCurrent()) setPhase(next)
+          },
+          onInterim: (text) => {
+            if (isCurrent()) setInterim(text)
+          },
+          onEnded: (error) => {
+            if (!isCurrent()) return
+            if (error) reportVoiceError(error)
+            dispatch({ type: 'ended' })
+            resetLive()
+          },
+        })
+        .catch((error: unknown) => {
+          if (isCurrent()) {
+            reportVoiceError(error)
+            dispatch({ type: 'ended' })
+            resetLive()
+          }
+          return null
+        })
+      sessionRef.current = { id, session }
+      return
+    }
+
+    const current = sessionRef.current
+    sessionRef.current = null
+    resetLive()
+    if (!current) return
+    if (effect.kind === 'cancel') {
+      void current.session.then((session) => session?.cancel())
+      return
+    }
+    setTranscribing((count) => count + 1)
+    void current.session
+      .then(async (session) => {
+        if (!session) return
+        const text = await session.stop()
+        if (text) onTranscriptRef.current(text, { hold: effect.hold })
+        else if (settingsRef.current.engine === 'browser') {
+          toast.info(
+            'The browser’s speech engine returned no text. If that keeps happening, switch to “This Mac” or your AI provider in Settings → Voice input.',
+            {
+              action: { label: 'Voice settings', onClick: openVoiceSettings },
+            },
+          )
+        }
+      })
+      .catch(reportVoiceError)
+      .finally(() => setTranscribing((count) => count - 1))
+  }
+
+  const dispatch = (event: PushToTalkEvent) => {
+    const { state, effect } = pushToTalkTransition(machineRef.current, event)
+    machineRef.current = state
+    setMachine(state)
+    perform(effect)
+  }
+  const dispatchRef = useRef(dispatch)
+  dispatchRef.current = dispatch
+
+  // Hotkey while this document (side panel or settings page) has focus.
+  useEffect(() => {
+    if (!settings.shortcutEnabled || !hotkeyEnabled) return
+    const tracker = new HotkeyTracker(settings.shortcut)
+    const swallow = hasNonModifierKey(settings.shortcut)
+    const onKeyDown = (event: KeyboardEvent) => {
+      const edge = tracker.keyDown(event)
+      if (edge === 'press') {
+        dispatchRef.current({ type: 'hotkeyDown', at: Date.now() })
+      }
+      if (edge === 'interrupt') dispatchRef.current({ type: 'hotkeyInterrupt' })
+      if (swallow && tracker.isActive && tracker.isComboKey(event.code)) {
+        event.preventDefault()
+      }
+    }
+    const onKeyUp = (event: KeyboardEvent) => {
+      if (tracker.keyUp(event) === 'release') {
+        dispatchRef.current({ type: 'hotkeyUp', at: Date.now() })
+      } else if (
+        machineRef.current.mode === 'hotkey' &&
+        tracker.isComboKey(event.code)
+      ) {
+        // The press began on the page and focus moved here mid-hold (the
+        // press opened this panel): this document sees only the release.
+        dispatchRef.current({ type: 'hotkeyUp', at: Date.now() })
+      }
+    }
+    const onBlur = () => {
+      tracker.reset()
+      dispatchRef.current({ type: 'blur' })
+    }
+    window.addEventListener('keydown', onKeyDown, true)
+    window.addEventListener('keyup', onKeyUp, true)
+    window.addEventListener('blur', onBlur)
+    return () => {
+      window.removeEventListener('keydown', onKeyDown, true)
+      window.removeEventListener('keyup', onKeyUp, true)
+      window.removeEventListener('blur', onBlur)
+    }
+  }, [settings.shortcutEnabled, settings.shortcut, hotkeyEnabled])
+
+  // Hotkey held on the web page this panel belongs to, relayed through the
+  // background. A panel opened by that very press finds it pending on mount.
+  useEffect(() => {
+    if (!listenToPageHotkey) return
+    let tabId: number | undefined
+    let lastSeq = -1
+    let disposed = false
+    const apply = (signal: PushToTalkSignal | null) => {
+      if (!signal || signal.tabId !== tabId || signal.seq === lastSeq) return
+      lastSeq = signal.seq
+      const at = Date.now()
+      if (signal.phase === 'down') {
+        dispatchRef.current({ type: 'hotkeyDown', at })
+      }
+      if (signal.phase === 'up') dispatchRef.current({ type: 'hotkeyUp', at })
+      if (signal.phase === 'cancel') {
+        dispatchRef.current({ type: 'hotkeyInterrupt' })
+      }
+      // Focus here means this panel took it mid-hold; the key's release
+      // arrives as a keyup in this document instead.
+      if (signal.phase === 'blur' && !document.hasFocus()) {
+        dispatchRef.current({ type: 'blur' })
+      }
+    }
+    const unwatch = pushToTalkSignalStorage.watch(apply)
+    void resolvePanelTabId().then(async (resolved) => {
+      if (disposed) return
+      tabId = resolved
+      const pending = await pushToTalkSignalStorage.getValue()
+      const fresh =
+        pending && Date.now() - pending.at < PENDING_PRESS_MAX_AGE_MS
+      if (fresh && pending.phase === 'down') {
+        apply(pending)
+      } else if (fresh && pending.phase === 'blur' && document.hasFocus()) {
+        // Opened by the press and took focus from the page, key still held.
+        lastSeq = pending.seq
+        dispatchRef.current({ type: 'hotkeyDown', at: Date.now() })
+      } else if (pending) {
+        lastSeq = pending.seq
+      }
+    })
+    return () => {
+      disposed = true
+      unwatch()
+    }
+  }, [listenToPageHotkey])
+
+  // Unmount (panel closed) drops whatever is still recording.
+  useEffect(
+    () => () => {
+      const current = sessionRef.current
+      sessionRef.current = null
+      void current?.session.then((session) => session?.cancel())
+    },
+    [],
+  )
+
+  return {
+    settings,
+    mode: machine.mode,
+    /** What the live session is doing, or null when nothing is recording. */
+    phase,
+    interim,
+    startedAt,
+    /** Clips still waiting for their transcript. */
+    transcribing: transcribing > 0,
+    pointerDown: () => dispatch({ type: 'pointerDown', at: Date.now() }),
+    pointerUp: () => dispatch({ type: 'pointerUp', at: Date.now() }),
+    blur: () => dispatch({ type: 'blur' }),
+  }
+}

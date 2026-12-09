@@ -3,6 +3,7 @@ import { useEffect } from 'react'
 import { createQuery } from 'react-query-kit'
 import { sendScheduleMessage } from '@/lib/messaging/schedules/scheduleMessages'
 import { createAlarmFromJob } from '@/lib/schedules/createAlarmFromJob'
+import { clearRetryAlarms } from '@/lib/schedules/retry'
 import type {
   ScheduledJob,
   ScheduledJobRun,
@@ -83,6 +84,8 @@ export function useScheduledJobs(): UseScheduledJobsReturn {
       // rebuilt from the saved job rather than the requested one.
       await chrome.alarms.clear(getAlarmName(job.id))
       if (job.enabled) await createAlarmFromJob(job)
+      // A pending retry of a job the user just paused would run anyway.
+      else await clearRetryAlarms(job.id)
     },
     onSuccess: invalidate,
   })
@@ -90,6 +93,7 @@ export function useScheduledJobs(): UseScheduledJobsReturn {
   const removeMutation = useMutation({
     mutationFn: async (id: string) => {
       await chrome.alarms.clear(getAlarmName(id))
+      await clearRetryAlarms(id)
       // Runs are removed with the job by the cascade on the row.
       await deleteScheduledJob(id)
     },

@@ -1,7 +1,7 @@
 import type { PageSnapshot } from '@browseros/shared/schemas/browser-context'
 import { getModelsDevModels } from '@/lib/llm-providers/models-dev'
 import type { LlmProviderConfig } from '@/lib/llm-providers/types'
-import type { ChatAccessMode, ChatMode } from '@/modules/chat/chat-types'
+import type { ChatAccessMode } from '@/modules/chat/chat-types'
 
 /**
  * Resolves whether the selected model supports reasoning from the models.dev
@@ -41,6 +41,16 @@ export interface ChatRequestBrowserContext {
   }[]
 }
 
+/**
+ * A file sent with a message: a data URL (or raw base64) plus its name. The
+ * server reads it into the prompt (apps/server/src/agent/attachments.ts).
+ */
+export interface ChatRequestAttachment {
+  mediaType: string
+  data: string
+  name?: string
+}
+
 export interface ChatRequestBodyParams {
   conversationId: string
   /**
@@ -54,7 +64,6 @@ export interface ChatRequestBodyParams {
   provider?: LlmProviderConfig
   providerId?: string
   message?: string
-  mode?: ChatMode
   /** Autonomy for this turn; the server enforces it. */
   accessMode?: ChatAccessMode
   /** Per-conversation memory switch. Absent means on. */
@@ -73,6 +82,7 @@ export interface ChatRequestBodyParams {
     title: string
   }
   isScheduledTask?: boolean
+  attachments?: ChatRequestAttachment[]
 }
 
 export const buildChatRequestBody = ({
@@ -80,7 +90,6 @@ export const buildChatRequestBody = ({
   provider,
   providerId,
   message = '',
-  mode,
   accessMode,
   memoryEnabled,
   browserContext,
@@ -93,6 +102,7 @@ export const buildChatRequestBody = ({
   selectedText,
   selectedTextSource,
   isScheduledTask,
+  attachments,
 }: ChatRequestBodyParams) => ({
   // The provider is named, not described. The server holds the list and which
   // one is selected, so it resolves the model, endpoint and credentials from
@@ -106,7 +116,6 @@ export const buildChatRequestBody = ({
   },
   message,
   conversationId,
-  mode,
   accessMode,
   memoryEnabled,
   browserContext,
@@ -122,4 +131,5 @@ export const buildChatRequestBody = ({
   selectedText,
   selectedTextSource,
   isScheduledTask,
+  attachments: attachments?.length ? attachments : undefined,
 })

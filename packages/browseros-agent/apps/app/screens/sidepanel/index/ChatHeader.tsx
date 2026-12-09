@@ -1,22 +1,21 @@
-import {
-  Bot,
-  ChevronDown,
-  Github,
-  History,
-  Plus,
-  SettingsIcon,
-} from 'lucide-react'
+import { Bot, ChevronDown, History, Plus } from 'lucide-react'
 import type { FC } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router'
 import { BRAND_MARKS } from '@/components/agents/agent-brand-marks'
 import { ChatProviderSelector } from '@/components/chat/ChatProviderSelector'
 import type { Provider } from '@/components/chat/chatComponentTypes'
-import { ThemeToggle } from '@/components/elements/theme-toggle'
-import { productRepositoryUrl } from '@/lib/constants/productUrls'
+import { UpdateAvailableBadge } from '@/components/updates/UpdateAvailableBadge'
 import { ProviderIcon } from '@/lib/llm-providers/providerIcons'
 import type { ProviderType } from '@/lib/llm-providers/types'
 import { cn } from '@/lib/utils'
 import { ChatModelSelector } from './ChatModelSelector'
+import { ChatSearchButton } from './ChatSearchDialog'
+import { HeaderOverflowMenu } from './HeaderOverflowMenu'
+import {
+  HEADER_PILL_CHEVRON_CLASS,
+  HEADER_PILL_CLASS,
+  HEADER_PILL_LABEL_CLASS,
+} from './header-pill'
 
 export interface ChatHeaderProps {
   /** Null while nothing is connected. The header still renders, saying so. */
@@ -66,28 +65,29 @@ export const ChatHeader: FC<ChatHeaderProps> = ({
         className,
       )}
     >
-      <div className="flex min-w-0 flex-1 items-center gap-2">
+      <div className="flex min-w-0 flex-1 items-center gap-1.5">
         {/* Provider Selector */}
         <ChatProviderSelector
           providers={providers}
           selectedProvider={selectedProvider}
           onSelectProvider={onSelectProvider}
         >
+          {/* Same pill as the model selector, so the chevron stays inside. */}
           <button
             type="button"
-            className="group relative inline-flex min-w-0 max-w-36 cursor-pointer items-center gap-1.5 rounded-lg border border-border px-2 py-1 text-foreground transition-colors hover:border-[var(--accent-orange)]/40 hover:bg-muted/50 data-[state=open]:border-[var(--accent-orange)]/50 data-[state=open]:bg-accent"
-            title="Change AI Provider"
+            className={HEADER_PILL_CLASS}
+            title={selectedProvider?.name ?? 'Change AI Provider'}
           >
             <HeaderProviderIcon provider={selectedProvider} />
             <span
               className={cn(
-                'truncate font-medium text-sm',
+                HEADER_PILL_LABEL_CLASS,
                 !selectedProvider && 'text-muted-foreground',
               )}
             >
               {selectedProvider?.name ?? 'No provider'}
             </span>
-            <ChevronDown className="h-3 w-3 shrink-0 text-muted-foreground transition-transform group-data-[state=open]:rotate-180" />
+            <ChevronDown className={HEADER_PILL_CHEVRON_CLASS} />
           </button>
         </ChatProviderSelector>
 
@@ -102,6 +102,7 @@ export const ChatHeader: FC<ChatHeaderProps> = ({
       </div>
 
       <div className="flex shrink-0 items-center gap-0.5">
+        <UpdateAvailableBadge />
         {!isHistoryPage && (
           <button
             type="button"
@@ -133,44 +134,28 @@ export const ChatHeader: FC<ChatHeaderProps> = ({
             </Link>
           ))}
 
-        <a
-          href={productRepositoryUrl}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="cursor-pointer rounded-lg p-1.5 text-muted-foreground transition-colors hover:bg-muted/50 hover:text-foreground"
-          title="Star on Github"
-        >
-          <Github className="h-4 w-4" />
-        </a>
-
-        <a
-          href="/app.html#/settings"
-          target="_blank"
-          rel="noopener noreferrer"
-          className="cursor-pointer rounded-lg p-1.5 text-muted-foreground transition-colors hover:bg-muted/50 hover:text-foreground"
-          title="Settings"
-        >
-          <SettingsIcon className="h-4 w-4" />
-        </a>
-
-        <ThemeToggle
-          className="rounded-lg p-1.5 text-muted-foreground transition-colors hover:bg-muted/50 hover:text-foreground"
-          iconClassName="h-4 w-4"
-        />
+        <ChatSearchButton />
+        <HeaderOverflowMenu showTimeline={!isHistoryPage} />
       </div>
     </header>
   )
 }
 
 function HeaderProviderIcon({ provider }: { provider: Provider | null }) {
-  if (!provider) return <Bot className="h-4 w-4 shrink-0" />
+  if (!provider) return <Bot className="h-3.5 w-3.5 shrink-0" />
   if (provider.kind === 'acp') {
     const Mark = BRAND_MARKS[provider.brandKey ?? '']
     return Mark ? (
-      <Mark className="h-4 w-4 shrink-0" />
+      <Mark className="h-3.5 w-3.5 shrink-0" />
     ) : (
-      <Bot className="h-4 w-4 shrink-0" />
+      <Bot className="h-3.5 w-3.5 shrink-0" />
     )
   }
-  return <ProviderIcon type={provider.type as ProviderType} size={16} />
+  return (
+    <ProviderIcon
+      type={provider.type as ProviderType}
+      size={14}
+      className="shrink-0"
+    />
+  )
 }

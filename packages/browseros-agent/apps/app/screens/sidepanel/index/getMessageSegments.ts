@@ -18,6 +18,8 @@ export interface ToolInvocationInfo {
   toolName: string
   input: Record<string, unknown>
   output: unknown
+  /** Set for `output-error`; a stopped call carries STOPPED_TOOL_ERROR_TEXT. */
+  errorText?: string
   approval?: { id: string; approved?: boolean; reason?: string }
 }
 
@@ -110,6 +112,7 @@ export const getMessageSegments = (
         state: ToolInvocationState
         input: Record<string, unknown>
         output: unknown
+        errorText?: string
         approval?: { id: string; approved?: boolean; reason?: string }
       }
       const toolName =
@@ -135,6 +138,7 @@ export const getMessageSegments = (
           toolName,
           input: toolPart?.input ?? {},
           output: toolPart?.output,
+          errorText: toolPart?.errorText,
           approval: toolPart?.approval,
         })
       }

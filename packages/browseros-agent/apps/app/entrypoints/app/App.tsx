@@ -16,8 +16,11 @@ import { NewTabChat } from '@/screens/newtab/index/NewTabChat'
 import { NewTabLayout } from '@/screens/newtab/layout/NewTabLayout'
 import { Personalize } from '@/screens/newtab/personalize/Personalize'
 import { OnboardingAiPage } from '@/screens/onboarding-ai/OnboardingAiPage'
+import { PlaybooksPage } from '@/screens/playbooks/PlaybooksPage'
 import { RemotePage } from '@/screens/remote/RemotePage'
 import { ScheduledTasksPage } from '@/screens/scheduled-tasks/ScheduledTasksPage'
+import { UpdatesPage } from '@/screens/updates/UpdatesPage'
+import { VoiceSettingsPage } from '@/screens/voice-settings/VoiceSettingsPage'
 
 function getSurveyParams(): { maxTurns?: number; experimentId?: string } {
   const params = new URLSearchParams(window.location.search)
@@ -70,9 +73,12 @@ export const App: FC = () => {
             <Route path="chat" element={<LlmHubPage />} />
             <Route path="mcp" element={<MCPSettingsPage />} />
             <Route path="memory" element={<MemoryPage />} />
+            <Route path="playbooks" element={<PlaybooksPage />} />
             <Route path="remote" element={<RemotePage />} />
             <Route path="customization" element={<CustomizationPage />} />
+            <Route path="voice" element={<VoiceSettingsPage />} />
             <Route path="diagnostics" element={<DiagnosticsPage />} />
+            <Route path="updates" element={<UpdatesPage />} />
             <Route
               path="search"
               element={<Navigate to="/settings/ai" replace />}

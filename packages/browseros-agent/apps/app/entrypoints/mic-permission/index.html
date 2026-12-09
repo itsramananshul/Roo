@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="UTF-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+        <title>Allow microphone · Roo</title>
+        <script type="module">
+            import { themeStorage } from '@/lib/theme/theme-storage';
+
+            themeStorage.getValue().then((theme) => {
+                const dark =
+                    theme === 'dark' ||
+                    (theme !== 'light' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+                document.documentElement.classList.add(dark ? 'dark' : 'light');
+            });
+        </script>
+    </head>
+    <body class="bg-background min-h-screen">
+        <div id="root"></div>
+        <script type="module" src="./main.tsx"></script>
+    </body>
+</html>

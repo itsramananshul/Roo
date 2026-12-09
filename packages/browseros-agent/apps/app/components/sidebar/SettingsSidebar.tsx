@@ -1,11 +1,15 @@
 import {
   Activity,
   ArrowLeft,
+  BookOpen,
   Bot,
   Brain,
   Compass,
   MessageSquare,
+  MessageSquareHeart,
+  Mic,
   Palette,
+  RefreshCw,
   Server,
   Smartphone,
 } from 'lucide-react'
@@ -65,6 +69,7 @@ const primarySettingsSections: NavSection[] = [
         to: '/settings/chat',
         icon: MessageSquare,
       },
+      { name: 'Voice input', to: '/settings/voice', icon: Mic },
     ],
   },
   {
@@ -73,7 +78,10 @@ const primarySettingsSections: NavSection[] = [
   },
   {
     label: 'Roo Memory',
-    items: [{ name: 'Memory', to: '/settings/memory', icon: Brain }],
+    items: [
+      { name: 'Memory', to: '/settings/memory', icon: Brain },
+      { name: 'Playbooks', to: '/settings/playbooks', icon: BookOpen },
+    ],
   },
   {
     label: 'Roo Connect',
@@ -89,6 +97,7 @@ const primarySettingsSections: NavSection[] = [
         to: '/settings/customization',
         icon: Palette,
       },
+      { name: 'Updates', to: '/settings/updates', icon: RefreshCw },
     ],
   },
   {
@@ -96,6 +105,11 @@ const primarySettingsSections: NavSection[] = [
     items: [
       { name: 'Features', to: '/features', icon: Compass },
       { name: 'Diagnostics', to: '/settings/diagnostics', icon: Activity },
+      {
+        name: 'Product survey',
+        to: '/settings/survey',
+        icon: MessageSquareHeart,
+      },
     ],
   },
 ]

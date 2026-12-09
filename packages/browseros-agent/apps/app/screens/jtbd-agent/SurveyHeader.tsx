@@ -11,7 +11,9 @@ export const Header: FC = () => {
         <div className="flex-1">
           <h2 className="mb-1 font-semibold text-xl">Product Survey</h2>
           <p className="text-muted-foreground text-sm">
-            We'd love your honest feedback. All responses are anonymous.
+            A short interview about how you use Roo. It runs on your own model,
+            and your answers stay on this computer unless you choose to send
+            them.
           </p>
         </div>
       </div>

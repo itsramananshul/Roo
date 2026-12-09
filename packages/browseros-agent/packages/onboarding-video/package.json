@@ -9,7 +9,12 @@
     "test": "bun test",
     "render": "remotion render src/index-render.ts FirstRunDemo out/first-run-demo.mp4",
     "render:poster": "remotion still src/index-render.ts FirstRunDemo out/first-run-demo-poster.png --frame 0",
-    "studio": "remotion studio src/index-render.ts"
+    "studio": "remotion studio src/index-render.ts",
+    "voice:roo": "bun scripts/voice-roo-narration.ts",
+    "soundtrack:roo": "bun scripts/synth-roo-soundtrack.ts",
+    "render:roo": "bun scripts/voice-roo-narration.ts && bun scripts/synth-roo-soundtrack.ts && remotion render src/index-render.ts RooLaunch out/roo-launch.mp4 --scale=2 --concurrency=1 --crf=23 --x264-preset=slow --audio-bitrate=160k",
+    "render:roo-1440p": "remotion render src/index-render.ts RooLaunch out/roo-launch-1440p.mp4 --scale=1.3333333 --concurrency=1 --crf=22 --x264-preset=slow --audio-bitrate=160k",
+    "render:roo-poster": "remotion still src/index-render.ts RooLaunch out/roo-launch-poster.png --scale=2 --frame=520"
   },
   "exports": {
     ".": {

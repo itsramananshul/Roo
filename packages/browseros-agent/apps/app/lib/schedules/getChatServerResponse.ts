@@ -3,7 +3,6 @@ import { createParser, type EventSourceMessage } from 'eventsource-parser'
 import { getAgentServerUrl } from '@/lib/browseros/helpers'
 import { mcpServerStorage } from '@/lib/mcp/mcpServerStorage'
 import { buildChatRequestBody } from '@/lib/messaging/server/buildChatRequestBody'
-import type { ChatMode } from '@/modules/chat/chat-types'
 import { personalizationStorage } from '../personalization/personalizationStorage'
 import { scheduleSystemPrompt } from './scheduleSystemPrompt'
 import type { ToolCallExecution } from './scheduleTypes'
@@ -16,7 +15,6 @@ export interface ActiveTab {
 
 export interface ChatServerRequest {
   message: string
-  mode?: ChatMode
   conversationId?: string
   windowId?: number
   activeTab?: ActiveTab
@@ -97,7 +95,6 @@ export async function getChatServerResponse(
         providerId: request.providerId,
         message: request.message,
         conversationId,
-        mode: request.mode ?? 'agent',
         browserContext:
           request.activeTab ||
           request.windowId ||

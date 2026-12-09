@@ -24,7 +24,12 @@ import { onOpenSidePanelWithSearch } from '@/lib/messaging/sidepanel/openSidepan
 import { searchActionsStorage } from '@/lib/search-actions/searchActionsStorage'
 import { selectedTextStorage } from '@/lib/selected-text/selectedTextStorage'
 import { stopAgentStorage } from '@/lib/stop-agent/stop-agent-storage'
+import { askUserNotifications } from './askUserNotifications'
+import { browsingMemoryCapture } from './browsingMemoryCapture'
+import { pageWatchNotifications } from './pageWatchNotifications'
 import { scheduledJobRuns } from './scheduledJobRuns'
+import { updateChecks } from './updateChecks'
+import { voicePushToTalk } from './voicePushToTalk'
 
 const RETIRED_STORAGE_KEYS = [
   // The unshipped Tool Approvals feature.
@@ -67,6 +72,11 @@ export default defineBackground(() => {
   Capabilities.initialize().catch(() => null)
 
   scheduledJobRuns()
+  updateChecks()
+  pageWatchNotifications()
+  askUserNotifications()
+  browsingMemoryCapture()
+  voicePushToTalk()
 
   chrome.action.onClicked.addListener(async (tab) => {
     if (typeof tab.id === 'number' && typeof tab.windowId === 'number') {

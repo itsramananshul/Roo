@@ -40,7 +40,15 @@ function retireSignedInIdentity() {
   }
 }
 
-if (env.VITE_PUBLIC_POSTHOG_KEY && env.VITE_PUBLIC_POSTHOG_HOST) {
+// Roo ships with usage analytics switched off: PostHog is never initialised,
+// so nothing is captured or sent, whatever key a build happens to carry.
+const ANALYTICS_ENABLED = false
+
+if (
+  ANALYTICS_ENABLED &&
+  env.VITE_PUBLIC_POSTHOG_KEY &&
+  env.VITE_PUBLIC_POSTHOG_HOST
+) {
   posthog.init(env.VITE_PUBLIC_POSTHOG_KEY, {
     api_host: env.VITE_PUBLIC_POSTHOG_HOST,
     person_profiles: 'identified_only',

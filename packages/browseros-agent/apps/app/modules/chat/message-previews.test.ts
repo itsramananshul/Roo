@@ -1,0 +1,191 @@
+import { describe, expect, it } from 'bun:test'
+import type { UIMessage } from 'ai'
+import {
+  decodeDataUrl,
+  findFilePartTargets,
+  findTextPreviewTargets,
+  isPdfBytes,
+  openableBlobFromDataUrl,
+  parseDelimited,
+  pdfBlobFromDataUrl,
+  rawFileUrl,
+  resolveLocalHref,
+  toLocalPath,
+} from './message-previews'
+
+describe('findTextPreviewTargets', () => {
+  it('finds absolute local paths by kind, in backticks or bare', () => {
+    const targets = findTextPreviewTargets(
+      [
+        'Saved the chart to `/Users/me/My Charts/sales.png`.',
+        'Data: /Users/me/out/report.csv and /tmp/deck.pptx.',
+        'The PDF is at file:///Users/me/a%20b.pdf',
+      ].join('\n'),
+    )
+    expect(targets.map((t) => [t.kind, t.name])).toEqual([
+      ['image', 'sales.png'],
+      ['csv', 'report.csv'],
+      ['office', 'deck.pptx'],
+      ['pdf', 'a b.pdf'],
+    ])
+    expect(targets[0]?.source).toEqual({
+      type: 'path',
+      path: '/Users/me/My Charts/sales.png',
+    })
+    expect(targets[1]?.delimiter).toBe(',')
+  })
+
+  it('ignores URLs, relative paths, traversal and unknown extensions', () => {
+    expect(
+      findTextPreviewTargets(
+        'See https://example.com/a.png, ./local.png, a/b.png, /etc/../x.png, /usr/bin/tool and /tmp/x.csv.bak',
+      ),
+    ).toEqual([])
+  })
+
+  it('skips images the Markdown renderer already shows', () => {
+    const targets = findTextPreviewTargets(
+      '![chart](/Users/me/chart.png)\nAlso /Users/me/chart.png and /Users/me/data.tsv',
+    )
+    expect(targets.map((t) => t.name)).toEqual(['data.tsv'])
+    expect(targets[0]?.delimiter).toBe('\t')
+  })
+
+  it('previews inline data URLs once', () => {
+    const url = 'data:image/png;base64,iVBORw0KGgo='
+    const targets = findTextPreviewTargets(`${url} and again ${url}`)
+    expect(targets).toHaveLength(1)
+    expect(targets[0]).toMatchObject({
+      kind: 'image',
+      source: { type: 'url', url },
+    })
+  })
+})
+
+describe('file parts', () => {
+  it('maps attachments to previews by media type', () => {
+    const message: UIMessage = {
+      id: 'm',
+      role: 'user',
+      parts: [
+        { type: 'text', text: 'here' },
+        {
+          type: 'file',
+          mediaType: 'application/pdf',
+          filename: 'spec.pdf',
+          url: 'data:application/pdf;base64,AAA=',
+        },
+        {
+          type: 'file',
+          mediaType: 'image/jpeg',
+          url: 'file:///Users/me/photo.jpg',
+        },
+      ],
+    }
+    expect(findFilePartTargets(message)).toMatchObject([
+      { kind: 'pdf', name: 'spec.pdf', source: { type: 'url' } },
+      {
+        kind: 'image',
+        source: { type: 'path', path: '/Users/me/photo.jpg' },
+      },
+    ])
+  })
+})
+
+describe('local URLs', () => {
+  it('builds the files/raw contract URL', () => {
+    expect(rawFileUrl('http://127.0.0.1:9100', '/a b/c.pdf')).toBe(
+      'http://127.0.0.1:9100/files/raw?path=%2Fa+b%2Fc.pdf',
+    )
+    expect(
+      rawFileUrl('http://127.0.0.1:9100', '/x.xlsx', { download: true }),
+    ).toBe('http://127.0.0.1:9100/files/raw?path=%2Fx.xlsx&download=1')
+  })
+
+  it('rewrites only local Markdown targets with a known extension', () => {
+    const base = 'http://127.0.0.1:9100'
+    expect(resolveLocalHref('/Users/me/c.png', base)).toBe(
+      `${base}/files/raw?path=%2FUsers%2Fme%2Fc.png`,
+    )
+    expect(resolveLocalHref('https://x.dev/c.png', base)).toBe(
+      'https://x.dev/c.png',
+    )
+    expect(resolveLocalHref('/docs/page', base)).toBe('/docs/page')
+    expect(resolveLocalHref('/Users/me/c.png', undefined)).toBe(
+      '/Users/me/c.png',
+    )
+  })
+
+  it('normalizes file URLs and refuses non-absolute paths', () => {
+    expect(toLocalPath('file:///tmp/a%20b.csv')).toBe('/tmp/a b.csv')
+    expect(toLocalPath('tmp/a.csv')).toBeNull()
+    expect(toLocalPath('//host/share.csv')).toBeNull()
+  })
+})
+
+describe('parseDelimited', () => {
+  it('handles quotes, escaped quotes, separators and newlines in fields', () => {
+    expect(
+      parseDelimited('name,note\r\n"Smith, J","said ""hi""\nthen left"\nx,y'),
+    ).toEqual([
+      ['name', 'note'],
+      ['Smith, J', 'said "hi"\nthen left'],
+      ['x', 'y'],
+    ])
+  })
+
+  it('parses TSV and stops at the row cap', () => {
+    expect(parseDelimited('a\tb\n1\t2\n3\t4\n', '\t', 2)).toEqual([
+      ['a', 'b'],
+      ['1', '2'],
+    ])
+  })
+})
+
+describe('data URL blobs', () => {
+  const b64 = (text: string) => Buffer.from(text).toString('base64')
+
+  it('frames only real PDF bytes, always typed application/pdf', async () => {
+    const pdf = pdfBlobFromDataUrl(
+      `data:application/pdf;base64,${b64('%PDF-1.7\n...')}`,
+    )
+    expect(pdf?.type).toBe('application/pdf')
+    expect(await pdf?.text()).toStartWith('%PDF-')
+    // A *.pdf part whose data is HTML is never framed.
+    expect(
+      pdfBlobFromDataUrl(
+        `data:text/html;base64,${b64('<script>alert(1)</script>')}`,
+      ),
+    ).toBeNull()
+    expect(
+      pdfBlobFromDataUrl(
+        `data:application/pdf;base64,${b64('<html>not a pdf</html>')}`,
+      ),
+    ).toBeNull()
+  })
+
+  it('opens attachments with an inert type', () => {
+    expect(
+      openableBlobFromDataUrl(`data:image/png;base64,${b64('png')}`)?.type,
+    ).toBe('image/png')
+    expect(
+      openableBlobFromDataUrl(`data:text/csv;base64,${b64('a,b')}`)?.type,
+    ).toBe('text/plain;charset=utf-8')
+    expect(
+      openableBlobFromDataUrl(`data:text/html;base64,${b64('<b>x</b>')}`)?.type,
+    ).toBe('application/octet-stream')
+    expect(
+      openableBlobFromDataUrl(`data:image/svg+xml;base64,${b64('<svg/>')}`)
+        ?.type,
+    ).toBe('application/octet-stream')
+    expect(openableBlobFromDataUrl('not a data url')).toBeNull()
+  })
+
+  it('decodes base64 and percent-encoded data URLs', () => {
+    const decoded = decodeDataUrl('data:text/plain,hello%20world')
+    expect(decoded?.mediaType).toBe('text/plain')
+    expect(new TextDecoder().decode(decoded?.bytes)).toBe('hello world')
+    expect(isPdfBytes(new TextEncoder().encode('%PDF-1.4'))).toBe(true)
+    expect(isPdfBytes(new TextEncoder().encode('%PD'))).toBe(false)
+  })
+})

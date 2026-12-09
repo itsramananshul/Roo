@@ -20,8 +20,7 @@ export interface ChatActionsConfig {
 
 export function useChatActions(config: ChatActionsConfig) {
   const session = useChatSessionContext()
-  const { mode, accessMode, setAccessMode, sendMessage, stop, messages } =
-    session
+  const { accessMode, setAccessMode, sendMessage, stop, messages } = session
 
   const [input, setInput] = useState('')
   const [attachedTabs, setAttachedTabs] = useState<chrome.tabs.Tab[]>([])
@@ -78,7 +77,6 @@ export function useChatActions(config: ChatActionsConfig) {
       ? sendMessage({
           text: messageText,
           action: createBrowserOSAction({
-            mode,
             message: messageText,
             tabs: attachedTabs,
           }),
@@ -96,7 +94,6 @@ export function useChatActions(config: ChatActionsConfig) {
     e.preventDefault()
     if (messages.length === 0) {
       track(config.events.aiTriggered, {
-        mode,
         tabs_count: attachedTabs.length,
       })
     }
@@ -104,7 +101,7 @@ export function useChatActions(config: ChatActionsConfig) {
   }
 
   const handleSuggestionClick = (suggestion: string) => {
-    track(config.events.suggestionClicked, { mode })
+    track(config.events.suggestionClicked)
     executeMessage(suggestion)
   }
 

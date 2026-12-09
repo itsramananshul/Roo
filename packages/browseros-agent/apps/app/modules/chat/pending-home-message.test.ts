@@ -33,11 +33,12 @@ function textAttachment(): StagedAttachment {
     kind: 'file',
     mediaType: 'text/plain',
     name: 'notes.txt',
+    size: 5,
     payload: {
       kind: 'file',
       mediaType: 'text/plain',
       name: 'notes.txt',
-      text: 'hello',
+      dataUrl: 'data:text/plain;base64,aGVsbG8=',
     },
   }
 }

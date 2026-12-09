@@ -1,6 +1,14 @@
-import { Loader2, Target, X } from 'lucide-react'
+import { Loader2 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
+import { toast } from 'sonner'
 import { NoProviderNotice } from '@/components/chat/NoProviderNotice'
+import {
+  type AttachmentStager,
+  attachmentSendError,
+  createAttachmentStager,
+  type StagedAttachment,
+  toFilePart,
+} from '@/lib/attachments'
 import { createBrowserOSAction } from '@/lib/chat-actions/types'
 import {
   SIDEPANEL_AI_TRIGGERED_EVENT,
@@ -15,19 +23,21 @@ import { useChatSessionContext } from '@/modules/chat/chat-session-context'
 import type { ChatAccessMode } from '@/modules/chat/chat-types'
 import { parseGoalCommand } from '@/modules/chat/goal-command'
 import { useJtbdPopup } from '@/modules/jtbd-popup/jtbd-popup.hooks'
+import { AskUserCards } from './AskUserCard'
 import { buildChatErrorProps } from './Chat.helpers'
 import { ChatEmptyState } from './ChatEmptyState'
 import { ChatError } from './ChatError'
 import { ChatFooter } from './ChatFooter'
 import { ChatMessages } from './ChatMessages'
+import { GoalBanner } from './GoalBanner'
 import { IncognitoNotice } from './IncognitoNotice'
+import { SteerQueueChips } from './SteerQueueChips'
 
 /**
  * @public
  */
 export const Chat = () => {
   const {
-    mode,
     accessMode,
     setAccessMode,
     memoryEnabled,
@@ -52,8 +62,8 @@ export const Chat = () => {
     isSettled,
     sendBlocked,
     steerMessage,
-    goal,
     setConversationGoal,
+    conversationId,
   } = useChatSessionContext()
 
   const {
@@ -67,6 +77,56 @@ export const Chat = () => {
 
   const [input, setInput] = useState('')
   const [attachedTabs, setAttachedTabs] = useState<chrome.tabs.Tab[]>([])
+  // Files are validated, read and (for large images) downscaled once, when
+  // attached, by the shared composer helpers; sending only maps them to parts.
+  const [pendingAttachments, setPendingAttachments] = useState<
+    StagedAttachment[]
+  >([])
+
+  // The list also lives in a ref, and adds go through one serial stager, so
+  // two overlapping adds are validated against each other rather than the
+  // same stale render (which let 12 files through to a 10-file server cap).
+  const pendingAttachmentsRef = useRef<StagedAttachment[]>([])
+  const replacePendingAttachments = (next: StagedAttachment[]) => {
+    pendingAttachmentsRef.current = next
+    setPendingAttachments(next)
+  }
+  const stagerRef = useRef<AttachmentStager | null>(null)
+  // A batch still being read when the conversation changes belongs to the old
+  // one: only the current stager may commit.
+  const createStager = (): AttachmentStager => {
+    const stager = createAttachmentStager({
+      current: () => pendingAttachmentsRef.current,
+      commit: (next) => {
+        if (stagerRef.current === stager) replacePendingAttachments(next)
+      },
+    })
+    return stager
+  }
+  stagerRef.current ??= createStager()
+
+  const addFiles = async (files: File[]) => {
+    const stager = stagerRef.current ?? createStager()
+    const { errors } = await stager.add(files)
+    for (const error of errors) toast.error(error.message)
+  }
+
+  const removeAttachment = (id: string) => {
+    replacePendingAttachments(
+      pendingAttachmentsRef.current.filter((entry) => entry.id !== id),
+    )
+  }
+
+  // Files staged for one conversation are not carried into another (a search
+  // hit, a branch, "Branched from", or a new conversation).
+  const stagedForConversationRef = useRef(conversationId)
+  // biome-ignore lint/correctness/useExhaustiveDependencies: reset only when the conversation changes
+  useEffect(() => {
+    if (stagedForConversationRef.current === conversationId) return
+    stagedForConversationRef.current = conversationId
+    stagerRef.current = createStager()
+    replacePendingAttachments([])
+  }, [conversationId])
   const [mounted, setMounted] = useState(false)
 
   useEffect(() => {
@@ -162,21 +222,34 @@ export const Chat = () => {
       return
     }
 
+    // A send the server would refuse keeps the draft (text and files).
+    const staged = pendingAttachmentsRef.current
+    const attachmentProblem = attachmentSendError(staged)
+    if (attachmentProblem) {
+      toast.error(attachmentProblem)
+      return
+    }
+
     // The goal must exist on the server before the turn that starts it.
     if (goalCommand?.kind === 'set') {
       await setConversationGoal(goalCommand.goal)
     }
 
+    const files = staged.length ? staged.map(toFilePart) : undefined
+
     const sent = attachedTabs.length
       ? sendMessage({
           text: sendText,
           action: createBrowserOSAction({
-            mode,
             message: sendText,
             tabs: attachedTabs,
           }),
+          files,
         })
-      : sendMessage({ text: sendText })
+      : sendMessage({
+          text: sendText,
+          files,
+        })
 
     // Keep the draft when the send did not happen. Clearing unconditionally
     // threw away what the user typed whenever sendMessage refused, which is
@@ -184,13 +257,13 @@ export const Chat = () => {
     if (!sent) return
     setInput('')
     setAttachedTabs([])
+    replacePendingAttachments([])
   }
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault()
     if (messages.length === 0) {
       track(SIDEPANEL_AI_TRIGGERED_EVENT, {
-        mode,
         tabs_count: attachedTabs.length,
       })
     }
@@ -198,7 +271,7 @@ export const Chat = () => {
   }
 
   const handleSuggestionClick = (suggestion: string) => {
-    track(SIDEPANEL_SUGGESTION_CLICKED_EVENT, { mode })
+    track(SIDEPANEL_SUGGESTION_CLICKED_EVENT)
     void executeMessage(suggestion)
   }
 
@@ -217,7 +290,6 @@ export const Chat = () => {
           </div>
         ) : messages.length === 0 ? (
           <ChatEmptyState
-            mode={mode}
             mounted={mounted}
             onSuggestionClick={handleSuggestionClick}
           />
@@ -250,29 +322,13 @@ export const Chat = () => {
 
       {isIncognito && <IncognitoNotice />}
 
-      {goal && (
-        <div className="mx-3 mb-1 flex items-center gap-2 rounded-lg border border-[var(--accent-orange)]/30 bg-[var(--accent-orange)]/5 px-2.5 py-1.5 text-xs">
-          <Target className="h-3.5 w-3.5 shrink-0 text-[var(--accent-orange)]" />
-          <span className="min-w-0 flex-1 truncate" title={goal.text}>
-            <span className="font-medium">Goal:</span> {goal.text}
-          </span>
-          <span className="shrink-0 text-muted-foreground">
-            {goal.status === 'active' ? 'working' : goal.status}
-          </span>
-          <button
-            type="button"
-            title="Clear goal"
-            onClick={() => void setConversationGoal(null)}
-            className="shrink-0 cursor-pointer rounded p-0.5 text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground"
-          >
-            <X className="h-3.5 w-3.5" />
-            <span className="sr-only">Clear goal</span>
-          </button>
-        </div>
-      )}
+      <AskUserCards />
+
+      <GoalBanner />
+
+      <SteerQueueChips />
 
       <ChatFooter
-        mode={mode}
         accessMode={accessMode}
         onAccessModeChange={handleAccessModeChange}
         memoryEnabled={memoryEnabled}
@@ -286,6 +342,15 @@ export const Chat = () => {
         attachedTabs={attachedTabs}
         onToggleTab={toggleTabSelection}
         onRemoveTab={removeTab}
+        attachments={pendingAttachments.map((entry) => ({
+          id: entry.id,
+          name: entry.name,
+          mediaType: entry.mediaType,
+          size: entry.size,
+          previewUrl: entry.dataUrl,
+        }))}
+        onAddFiles={addFiles}
+        onRemoveAttachment={removeAttachment}
       />
     </>
   )

@@ -1,3 +1,4 @@
+import { storage } from '@wxt-dev/storage'
 import type { ChatStatus, UIMessage } from 'ai'
 import { useCallback, useEffect, useRef } from 'react'
 import {
@@ -7,6 +8,8 @@ import {
 import { upsertConversationExecutionTask } from '@/lib/execution-history/storage'
 import { taskChangeKey } from '@/lib/execution-history/task-change-key'
 import type {
+  ExecutionHistoryByConversation,
+  ExecutionStepRecord,
   ExecutionTaskRecord,
   ExecutionTaskStatus,
 } from '@/lib/execution-history/types'
@@ -62,6 +65,28 @@ function getFinishedStatus(
 }
 
 const WRITE_THROTTLE_MS = 400
+
+/**
+ * Storage key the tracker writes through `lib/execution-history/storage`.
+ * Read here (never written) so the run timeline can show when each tool call
+ * started and how long it took, which message parts do not record.
+ */
+const EXECUTION_HISTORY_STORAGE_KEY = 'local:executionHistoryByConversation'
+
+/**
+ * Every step the tracker recorded for a conversation, across its turns.
+ * Empty for incognito chats, which the tracker never persists.
+ */
+export async function readConversationExecutionSteps(
+  conversationId: string,
+): Promise<ExecutionStepRecord[]> {
+  const history = await storage.getItem<ExecutionHistoryByConversation>(
+    EXECUTION_HISTORY_STORAGE_KEY,
+  )
+  return (
+    history?.[conversationId]?.tasks.flatMap((task) => task.steps ?? []) ?? []
+  )
+}
 
 export function useExecutionHistoryTracker(options?: { enabled?: boolean }) {
   // When disabled (incognito), the active task is still tracked in memory so the

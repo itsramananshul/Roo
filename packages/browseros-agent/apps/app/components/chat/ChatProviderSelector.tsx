@@ -2,6 +2,7 @@ import { Bot, Check, Plus } from 'lucide-react'
 import type { FC, PropsWithChildren } from 'react'
 import { useState } from 'react'
 import { BRAND_MARKS } from '@/components/agents/agent-brand-marks'
+import { ScanRefreshButton } from '@/components/agents/ScanRefreshButton'
 import {
   Command,
   CommandEmpty,
@@ -18,6 +19,7 @@ import {
 import { ProviderIcon } from '@/lib/llm-providers/providerIcons'
 import type { ProviderType } from '@/lib/llm-providers/types'
 import { cn } from '@/lib/utils'
+import { useProviderModelStatus } from '@/modules/agents/scan-refresh.hooks'
 import {
   getProviderSearchValue,
   getProviderSubtitle,
@@ -37,6 +39,14 @@ export const ChatProviderSelector: FC<
 > = ({ children, providers, selectedProvider, onSelectProvider }) => {
   const [open, setOpen] = useState(false)
   const groups = groupProviderOptions(providers)
+  // A refresh never switches a provider's saved model; when the model left the
+  // provider's latest list it stays selected and is marked instead.
+  const { data: modelStatus } = useProviderModelStatus()
+  const missingModelOf = (provider: Provider) =>
+    modelStatus?.find(
+      (item) =>
+        item.providerId === provider.id && item.selectedModelListed === false,
+    )?.selectedModelId ?? undefined
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
@@ -53,7 +63,12 @@ export const ChatProviderSelector: FC<
               <CommandGroup key={group.key} heading={group.label}>
                 {group.options.map((provider) => {
                   const isSelected = selectedProvider?.id === provider.id
-                  const subtitle = getProviderSubtitle(provider)
+                  const missingModel = missingModelOf(provider)
+                  const subtitle =
+                    getProviderSubtitle(provider) ??
+                    (missingModel
+                      ? `${missingModel} (not in latest list)`
+                      : undefined)
                   return (
                     <CommandItem
                       key={provider.id}
@@ -100,6 +115,7 @@ export const ChatProviderSelector: FC<
                 <Plus className="h-3.5 w-3.5" />
                 Add Provider
               </button>
+              <ScanRefreshButton variant="menu" />
             </div>
           </CommandList>
         </Command>

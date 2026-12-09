@@ -32,8 +32,6 @@ export const NewTabChat: FC = () => {
   const { setId: setActiveConversationId } = useActiveConversation()
 
   const {
-    mode,
-    setMode,
     messages,
     sendMessage,
     status,
@@ -96,14 +94,12 @@ export const NewTabChat: FC = () => {
     if (searchParams.has('conversationId')) return
     const pending = consumePendingHomeMessage(searchParams.get('handoff'))
     const query = pending?.text ?? searchParams.get('q') ?? ''
-    const chatMode = searchParams.get('mode')
     const tabIdsParam = searchParams.get('tabs')
     if (!query && !pending?.files.length) return
 
     hasSentInitialRef.current = true
-    if (chatMode === 'chat' || chatMode === 'agent') {
-      setMode(chatMode)
-    }
+    // An older link may still carry `mode=chat|agent`; there is one mode, so
+    // it is dropped with the rest of the params.
     setSearchParams({}, { replace: true })
 
     const actionType = searchParams.get('actionType')
@@ -125,7 +121,6 @@ export const NewTabChat: FC = () => {
                   tabs: matchedTabs,
                 })
               : createBrowserOSAction({
-                  mode: (chatMode as 'chat' | 'agent') ?? 'agent',
                   message: query,
                   tabs: matchedTabs,
                 })
@@ -177,7 +172,6 @@ export const NewTabChat: FC = () => {
           </div>
         ) : messages.length === 0 && !restoreError ? (
           <ChatEmptyState
-            mode={mode}
             mounted={mounted}
             onSuggestionClick={handleSuggestionClick}
           />
@@ -252,7 +246,6 @@ export const NewTabChat: FC = () => {
 
       <div className="mx-auto w-full max-w-5xl flex-shrink-0 px-4 pb-2 sm:w-[calc(100%-4rem)]">
         <ChatFooter
-          mode={mode}
           accessMode={accessMode}
           onAccessModeChange={handleAccessModeChange}
           memoryEnabled={memoryEnabled}

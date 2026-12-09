@@ -41,6 +41,10 @@ import { ProviderIcon } from '@/lib/llm-providers/providerIcons'
 import type { ProviderType } from '@/lib/llm-providers/types'
 import { track } from '@/lib/metrics/track'
 import { refinePrompt } from '@/lib/schedules/refine-prompt'
+import {
+  DEFAULT_MAX_RETRIES,
+  DEFAULT_NOTIFY_ON_FAILURE,
+} from '@/lib/schedules/retry'
 import { useAcpAgents } from '@/modules/agents/agents.hooks'
 import { toProviderOption } from '@/modules/chat/chat-session-request'
 import { buildSidepanelChatTargets } from '@/modules/chat/sidepanel-chat-targets'
@@ -59,6 +63,13 @@ const formSchema = z
     scheduleInterval: z.number().int().min(1).max(60).optional(),
     providerId: z.string().optional(),
     enabled: z.boolean(),
+    // Matches the server bound in routes/scheduled-jobs.ts.
+    maxRetries: z
+      .number({ invalid_type_error: 'Enter a number' })
+      .int()
+      .min(0, 'Cannot be negative')
+      .max(10, 'At most 10 retries'),
+    notifyOnFailure: z.boolean(),
   })
   .superRefine((data, ctx) => {
     if (data.scheduleType === 'daily' && !data.scheduleTime) {
@@ -114,6 +125,8 @@ export const NewScheduledTaskDialog: FC<NewScheduledTaskDialogProps> = ({
       scheduleInterval: 1,
       providerId: undefined,
       enabled: true,
+      maxRetries: DEFAULT_MAX_RETRIES,
+      notifyOnFailure: DEFAULT_NOTIFY_ON_FAILURE,
     },
   })
 
@@ -139,6 +152,9 @@ export const NewScheduledTaskDialog: FC<NewScheduledTaskDialogProps> = ({
           scheduleInterval: initialValues.scheduleInterval || 1,
           providerId: initialValues.providerId,
           enabled: initialValues.enabled,
+          maxRetries: initialValues.maxRetries ?? DEFAULT_MAX_RETRIES,
+          notifyOnFailure:
+            initialValues.notifyOnFailure ?? DEFAULT_NOTIFY_ON_FAILURE,
         })
       } else {
         form.reset({
@@ -149,6 +165,8 @@ export const NewScheduledTaskDialog: FC<NewScheduledTaskDialogProps> = ({
           scheduleInterval: 1,
           providerId: undefined,
           enabled: true,
+          maxRetries: DEFAULT_MAX_RETRIES,
+          notifyOnFailure: DEFAULT_NOTIFY_ON_FAILURE,
         })
       }
     }
@@ -252,6 +270,8 @@ export const NewScheduledTaskDialog: FC<NewScheduledTaskDialogProps> = ({
         values.scheduleType !== 'daily' ? values.scheduleInterval : undefined,
       providerId: provider?.id,
       enabled: values.enabled,
+      maxRetries: values.maxRetries,
+      notifyOnFailure: values.notifyOnFailure,
     })
     form.reset()
     originalPromptRef.current = null
@@ -451,6 +471,55 @@ export const NewScheduledTaskDialog: FC<NewScheduledTaskDialogProps> = ({
                 />
               )}
             </div>
+
+            <FormField
+              control={form.control}
+              name="maxRetries"
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>Retries if it fails</FormLabel>
+                  <FormControl>
+                    <Input
+                      type="number"
+                      min={0}
+                      max={10}
+                      className="w-24"
+                      value={field.value ?? ''}
+                      onChange={(e) =>
+                        field.onChange(
+                          e.target.value === ''
+                            ? undefined
+                            : Number(e.target.value),
+                        )
+                      }
+                    />
+                  </FormControl>
+                  <FormDescription>
+                    Tried again after 1, 5, 15… minutes. A cancelled run is
+                    never retried.
+                  </FormDescription>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+
+            <FormField
+              control={form.control}
+              name="notifyOnFailure"
+              render={({ field }) => (
+                <FormItem className="flex flex-row items-center gap-3 space-y-0">
+                  <FormControl>
+                    <Checkbox
+                      checked={field.value}
+                      onCheckedChange={field.onChange}
+                    />
+                  </FormControl>
+                  <FormLabel className="font-normal">
+                    Notify me if the last attempt fails
+                  </FormLabel>
+                </FormItem>
+              )}
+            />
 
             <FormField
               control={form.control}

@@ -1,7 +1,9 @@
+import { STOPPED_TOOL_ERROR_TEXT } from '@browseros/shared/constants/tool-results'
 import {
   BotIcon,
   CheckCircle2,
   CircleDashed,
+  CircleStop,
   Clock,
   Loader2,
   ShieldX,
@@ -33,6 +35,8 @@ export const ToolBatch: FC<ToolBatchProps> = ({
   isStreaming,
 }) => {
   const shouldBeOpen = isLastMessage && isLastBatch && isStreaming
+  // Only the newest batch of a turn that is still streaming can be running.
+  const isLive = shouldBeOpen
   const [isOpen, setIsOpen] = useState(shouldBeOpen)
   const [hasUserInteracted, setHasUserInteracted] = useState(false)
 
@@ -61,7 +65,10 @@ export const ToolBatch: FC<ToolBatchProps> = ({
         {tools.map((tool) => (
           <div key={tool.toolCallId}>
             <TaskItem className="flex items-center gap-2">
-              <ToolStatusIcon state={tool.state} />
+              <ToolStatusIcon
+                state={tool.state}
+                stopped={isToolStopped(tool, isLive)}
+              />
               <span className="flex-1">{formatToolName(tool.toolName)}</span>
             </TaskItem>
           </div>
@@ -91,7 +98,34 @@ const isToolDenied = (state: ToolInvocationState) => state === 'output-denied'
 const isToolWaitingForApproval = (state: ToolInvocationState) =>
   state === 'approval-requested'
 
-const ToolStatusIcon: FC<{ state: ToolInvocationState }> = ({ state }) => {
+const isToolUnfinished = (state: ToolInvocationState) =>
+  isToolInProgress(state) ||
+  state === 'input-streaming' ||
+  state === 'partial-call'
+
+/**
+ * A call that a Stop cut short: the server records it as an `output-error`
+ * with STOPPED_TOOL_ERROR_TEXT. A call still unfinished once its turn is no
+ * longer streaming (the live stream ended before that record arrived, or an
+ * older history) has stopped as well, and must not spin forever.
+ */
+const isToolStopped = (tool: ToolInvocationInfo, isLive: boolean) =>
+  (tool.state === 'output-error' &&
+    tool.errorText === STOPPED_TOOL_ERROR_TEXT) ||
+  (!isLive && isToolUnfinished(tool.state))
+
+const ToolStatusIcon: FC<{ state: ToolInvocationState; stopped: boolean }> = ({
+  state,
+  stopped,
+}) => {
+  if (stopped) {
+    return (
+      <CircleStop
+        className="h-3.5 w-3.5 text-muted-foreground"
+        aria-label="Stopped"
+      />
+    )
+  }
   if (isToolCompleted(state)) {
     return <CheckCircle2 className="h-3.5 w-3.5 text-green-500" />
   }
