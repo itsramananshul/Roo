@@ -160,7 +160,7 @@ gh workflow run release-browseros.yml --ref main
 ```
 
 BrowserOS has no platform, component, extension-channel, or signing inputs.
-Standalone/reusable Linux workflows default to x64. See [the Linux arm64 design and build instructions](docs/linux-arm64.md).
+Standalone/reusable Linux workflows default to x64.
 The workflow freezes the dispatch SHA, publishes the product server and
 extension to alpha in strict order, and passes their exact output versions into
 every native browser lane. The committed onboarding version is pinned too, so queued

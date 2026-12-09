@@ -70,10 +70,9 @@ BROWSER_KEYCHAIN_GROUP_SUFFIXES = (
 class BrowserPasskeyProductConfig:
     """Bind a release product to its app-specific Apple authorization profile.
 
-    BrowserOS and BrowserOS neo use the same certificate and team, but Apple
-    grants the managed capability to an exact App ID. Keeping the environment
-    mapping product-owned prevents either profile from being used for the
-    other bundle.
+    Apple grants the managed capability to an exact App ID, so the profile
+    environment mapping is owned by the product and never shared between
+    bundles.
     """
 
     profile_env: str
@@ -830,8 +829,6 @@ def find_components_to_sign(
         framework_names = [
             "BrowserOS Framework.framework",
             "BrowserOS Dev Framework.framework",
-            "BrowserOS neo Framework.framework",
-            "BrowserOS neo Dev Framework.framework",
         ]
     nxtscape_framework_paths = []
 
