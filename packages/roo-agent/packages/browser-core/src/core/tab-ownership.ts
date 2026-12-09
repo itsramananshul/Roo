@@ -43,6 +43,11 @@ export type TabOwnerView =
   | { kind: 'user'; claim?: TabClaim }
   | { kind: 'agent'; claim: TabClaim }
 
+export type ShowDecision =
+  | { ok: true }
+  | { ok: false; reason: 'other-agent'; claim: TabClaim }
+  | { ok: false; reason: 'user-tab' }
+
 export type DriveDecision =
   | { ok: true; claimed: boolean }
   | { ok: false; reason: 'other-agent'; claim: TabClaim }
@@ -134,6 +139,34 @@ export class TabOwnership {
       return { ok: true, claimed: true }
     }
     return { ok: false, reason: 'user-tab', ...(claim && { claim }) }
+  }
+
+  /**
+   * Whether `caller` may bring `tabId` in front of the user. Showing is not
+   * driving, so nothing is claimed: the caller's own tabs (including one it
+   * handed off as a result), tabs the user handed over for this turn and
+   * popups of its own tabs qualify; the user's other tabs and other agents'
+   * tabs do not.
+   */
+  checkShow(
+    tabId: number,
+    caller: TabCaller,
+    openerTabId?: number,
+  ): ShowDecision {
+    const claim = this.claims.get(tabId)
+    if (claim?.ownerId === caller.id && claim.mark !== 'released') {
+      return { ok: true }
+    }
+    if (claim && !claim.mark && this.isLive(claim)) {
+      return { ok: false, reason: 'other-agent', claim }
+    }
+    if (caller.grantedTabIds?.includes(tabId)) return { ok: true }
+    const opener =
+      openerTabId === undefined ? undefined : this.claims.get(openerTabId)
+    if (!claim && opener?.ownerId === caller.id && !opener.mark) {
+      return { ok: true }
+    }
+    return { ok: false, reason: 'user-tab' }
   }
 
   /** Gives a tab back to the user. Only its current owner may mark it. */

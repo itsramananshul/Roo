@@ -29,8 +29,12 @@ export function drivesPage(
   if (def.annotations?.readOnlyHint) return false
   // crawl reads the page's URL only; it never touches the page itself.
   if (def.name === 'crawl') return false
-  // Showing a tab to the user is not driving it.
-  if (def.name === 'tabs' && args.action === 'focus') return false
+  // Showing a tab to the user is not driving it (tabs checks it itself).
+  if (
+    def.name === 'tabs' &&
+    (args.action === 'show' || args.action === 'focus')
+  )
+    return false
   if (typeof args.action === 'string' && READING_ACTIONS.has(args.action)) {
     return false
   }
@@ -74,7 +78,8 @@ export async function checkTabDrive(
     : `Page ${pageId} is the user's own tab, which agents do not drive unless the user hands it over (starts the task on it or attaches it to the message). Open your own copy with tabs action="new" and its URL from tabs list, or ask the user (ask_user kind "takeover") to do this step.`
 }
 
-function openerTabId(
+/** The tab that opened the popup `targetId`, when it was recorded as one. */
+export function openerTabId(
   session: BrowserSession,
   targetId: string,
 ): number | undefined {

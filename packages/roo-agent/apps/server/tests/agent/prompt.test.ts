@@ -264,6 +264,13 @@ describe('execution', () => {
     expect(prompt).toContain('narrate progress in chat')
   })
 
+  it('keeps tabs in the background and shows them only on purpose', () => {
+    const prompt = buildRegular()
+    expect(prompt).toContain('New tabs stay in the background')
+    expect(prompt).toContain('`tabs` show (with a reason)')
+    expect(prompt).toContain("Don't bounce the user between tabs")
+  })
+
   it('keeps obstacle handling and forbids stopping early', () => {
     const prompt = buildRegular()
     expect(prompt).toContain('cookie')

@@ -45,6 +45,28 @@ describe('PageManager', () => {
     expect(await creating).toBe(1)
   })
 
+  it('opens new pages in the background unless asked otherwise', async () => {
+    const params: unknown[] = []
+    const cdp = {
+      Browser: {
+        createTab: async (p: unknown) => {
+          params.push(p)
+          return { tab: tab('new', 'https://new.example') }
+        },
+        getTabInfo: async () => ({ tab: tab('new', 'https://new.example') }),
+      },
+      connectionEpoch: () => 1,
+      isConnected: () => true,
+    } as unknown as CdpConnection
+    const pages = new PageManager(cdp)
+    await pages.newPage('https://new.example')
+    await pages.newPage('https://new.example', { background: false })
+    expect(params).toEqual([
+      { url: 'https://new.example', background: true },
+      { url: 'https://new.example', background: false },
+    ])
+  })
+
   it('projects protocol tabs into the owned page model', async () => {
     const getTabsCalls: unknown[][] = []
     const cdp = {
