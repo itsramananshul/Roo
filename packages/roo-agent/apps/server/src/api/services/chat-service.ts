@@ -688,11 +688,15 @@ export class ChatService {
             background: true,
           })
           let scheduledWindowId: number | undefined
+          // A TabSchema id is a Chrome tab id, not Roo's page id; panels and
+          // tab ownership key on it.
+          let scheduledTabId: number | undefined
           try {
             const scheduledPage = (await this.deps.browser.listPages()).find(
               (page) => page.pageId === scheduledPageId,
             )
             scheduledWindowId = scheduledPage?.windowId
+            scheduledTabId = scheduledPage?.tabId
           } catch (error) {
             logger.warn('Failed to look up scheduled page metadata', {
               conversationId: request.conversationId,
@@ -706,7 +710,7 @@ export class ChatService {
             selectedTabs: undefined,
             tabs: undefined,
             activeTab: {
-              id: scheduledPageId,
+              id: scheduledTabId ?? scheduledPageId,
               pageId: scheduledPageId,
               url: 'about:blank',
               title: 'Scheduled Task',
@@ -809,6 +813,7 @@ export class ChatService {
       {
         imagesSupported: request.supportsImages !== false,
         signal: abortSignal,
+        outputFileAccess: session.outputFileAccess,
       },
     )
     // document_read / document_parse_invoice follow filesystem_read's rules;
@@ -1094,6 +1099,8 @@ export class ChatService {
       {
         imagesSupported: request.supportsImages !== false,
         signal: abortSignal,
+        outputFileAccess: this.acpToolLeases.get(request.conversationId)
+          ?.outputFileAccess,
       },
     )
     scopeDocumentReads(

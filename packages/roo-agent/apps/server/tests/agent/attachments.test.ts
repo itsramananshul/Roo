@@ -8,6 +8,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { createBrowserOutputFileAccess } from '@roo/browser-mcp/output-file'
 import {
   formatAttachmentsForPrompt,
   prepareAttachments,
@@ -133,22 +134,72 @@ describe('prepareAttachments', () => {
     )
   })
 
-  it('caps each document so one file cannot flood the prompt', async () => {
-    const big = 'x'.repeat(60_000)
-    const prepared = await prepareAttachments(
-      [
-        {
-          name: 'big.txt',
-          mediaType: 'text/plain',
-          data: toBase64(new TextEncoder().encode(big)),
-        },
-      ],
-      { imagesSupported: true },
-    )
-    expect(prepared.documents[0]?.text.length).toBe(50_000)
-    expect(prepared.documents[0]?.details.truncated).toBe(
-      'first 50000 of 60000 characters',
-    )
+  it('inlines part of a long document and saves the rest for paging', async () => {
+    const rooDir = mkdtempSync(join(tmpdir(), 'roo-attachments-dir-'))
+    const previous = process.env.ROO_DIR
+    process.env.ROO_DIR = rooDir
+    try {
+      const big = 'x'.repeat(60_000)
+      const access = createBrowserOutputFileAccess()
+      const prepared = await prepareAttachments(
+        [
+          {
+            name: 'big.txt',
+            mediaType: 'text/plain',
+            data: toBase64(new TextEncoder().encode(big)),
+          },
+        ],
+        { imagesSupported: true, outputFileAccess: access },
+      )
+      const [document] = prepared.documents
+      expect(document?.text.length).toBe(50_000)
+      expect(document?.details.shown).toBe('first 50000 of 60000 characters')
+      const path = document?.details.full_text as string
+      expect(readFileSync(path, 'utf-8')).toBe(big)
+      // The agent session may open the saved file with document_read.
+      expect(access.paths.has(path)).toBe(true)
+      expect(document?.details.more).toContain(
+        'read the full_text file with document_read from offset 1',
+      )
+      expect(formatAttachmentsForPrompt(prepared)).toContain('full_text=')
+    } finally {
+      if (previous === undefined) delete process.env.ROO_DIR
+      else process.env.ROO_DIR = previous
+      rmSync(rooDir, { recursive: true, force: true })
+    }
+  })
+
+  it('never drops a document because earlier ones filled the prompt', async () => {
+    const rooDir = mkdtempSync(join(tmpdir(), 'roo-attachments-dir-'))
+    const previous = process.env.ROO_DIR
+    process.env.ROO_DIR = rooDir
+    try {
+      const file = (name: string) => ({
+        name,
+        mediaType: 'text/plain',
+        data: toBase64(new TextEncoder().encode('y'.repeat(50_000))),
+      })
+      const prepared = await prepareAttachments(
+        [file('a.txt'), file('b.txt'), file('c.txt'), file('d.txt')],
+        { imagesSupported: true },
+      )
+      expect(prepared.skipped).toEqual([])
+      expect(prepared.documents.map((d) => d.name)).toEqual([
+        'a.txt',
+        'b.txt',
+        'c.txt',
+        'd.txt',
+      ])
+      const last = prepared.documents[3]
+      expect(last?.text).toContain('Not inlined')
+      expect(readFileSync(last?.details.full_text as string, 'utf-8')).toBe(
+        'y'.repeat(50_000),
+      )
+    } finally {
+      if (previous === undefined) delete process.env.ROO_DIR
+      else process.env.ROO_DIR = previous
+      rmSync(rooDir, { recursive: true, force: true })
+    }
   })
 
   it.if(process.platform === 'darwin')(
