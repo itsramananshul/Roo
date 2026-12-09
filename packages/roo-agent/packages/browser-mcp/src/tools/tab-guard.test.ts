@@ -178,23 +178,31 @@ describe('tab ownership guard', () => {
     ])
   })
 
-  it("refuses to show the user's own tab or another agent's tab", async () => {
+  it('takes the user to their own tab without claiming it', async () => {
     const { session, calls } = fakeSession()
     const user = await executeTool(
       tabs,
-      { action: 'show', page: 1 },
+      { action: 'show', page: 1, reason: 'your Gmail tab' },
       { session, caller: agent },
     )
-    expect(user.isError).toBe(true)
-    expect(JSON.stringify(user.content)).toContain("user's own tab")
+    expect(user.isError).toBeFalsy()
     // The legacy alias follows the same rule.
     const alias = await executeTool(
       tabs,
       { action: 'focus', page: 1 },
       { session, caller: agent },
     )
-    expect(alias.isError).toBe(true)
+    expect(alias.isError).toBeFalsy()
+    expect(calls.filter((call) => call.startsWith('activate:'))).toEqual([
+      'activate:1',
+      'activate:1',
+    ])
+    // Showing is not driving: the user's tab stays theirs.
+    expect(tabOwnershipOf(session).get(101)).toBeUndefined()
+  })
 
+  it("refuses to show another agent's tab", async () => {
+    const { session, calls } = fakeSession()
     const other = { id: 'conversation:y', label: 'run y' }
     await executeTool(tabs, { action: 'new' }, { session, caller: other })
     const taken = await executeTool(
@@ -207,7 +215,7 @@ describe('tab ownership guard', () => {
     expect(calls.some((call) => call.startsWith('activate:'))).toBe(false)
   })
 
-  it('shows a handed-over tab and a result it handed off, not one it released', async () => {
+  it('shows a handed-over tab, a result it handed off and one it released', async () => {
     const { session, calls } = fakeSession()
     const granted = { ...agent, grantedTabIds: [101] }
     const handed = await executeTool(
@@ -242,10 +250,12 @@ describe('tab ownership guard', () => {
       { action: 'show', page: 4 },
       { session, caller: agent },
     )
-    expect(released.isError).toBe(true)
+    // A released tab is the user's again, and the user's tabs may be shown.
+    expect(released.isError).toBeFalsy()
     expect(calls.filter((call) => call.startsWith('activate:'))).toEqual([
       'activate:1',
       'activate:3',
+      'activate:4',
     ])
   })
 
