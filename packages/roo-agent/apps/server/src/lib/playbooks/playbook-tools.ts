@@ -24,6 +24,16 @@ import {
 import { PLAYBOOK_LIMITS } from '@roo/shared/constants/limits'
 import type { BrowserContext } from '@roo/shared/schemas/browser-context'
 import { z } from 'zod/v4'
+import {
+  type ActionCacheRecorder,
+  actionCacheRecorder,
+  playbookScope,
+} from '../action-cache/action-cache-recorder'
+import {
+  type ActionCacheStore,
+  dbActionCacheStore,
+} from '../action-cache/action-cache-store'
+import { createPlaybookReplayTool } from '../action-cache/replay-tool'
 import { describeSecret, detectSecret } from '../memory/credential-guard'
 import { dbMemoryStore, type MemoryStore } from '../memory/memory-store'
 import {
@@ -43,6 +53,9 @@ export interface PlaybookToolScope {
 export interface PlaybookToolDeps {
   playbooks?: PlaybookStore
   memory?: Pick<MemoryStore, 'listSiteRules'>
+  /** The deterministic action cache (lib/action-cache). */
+  actionCache?: ActionCacheStore
+  recorder?: ActionCacheRecorder
 }
 
 const MAX_LISTED = 100
@@ -100,10 +113,12 @@ export function createPlaybookListTool(
 }
 
 export function createPlaybookRunTool(
-  _scope: PlaybookToolScope,
+  scope: PlaybookToolScope,
   deps: PlaybookToolDeps = {},
 ): ToolDefinition {
   const store = deps.playbooks ?? dbPlaybookStore
+  const actionCache = deps.actionCache ?? dbActionCacheStore
+  const recorder = deps.recorder ?? actionCacheRecorder
   return defineTool({
     name: 'playbook_run',
     description:
@@ -137,11 +152,24 @@ export function createPlaybookRunTool(
       const description = playbook.description
         ? `\nPurpose: ${playbook.description}`
         : ''
+      // A cached run replays without re-planning; without one, this run is
+      // recorded so the next one can (see lib/action-cache).
+      const cacheScope = playbookScope(playbook.id, playbook.steps)
+      const cached = (
+        await actionCache.entries(cacheScope.scope, cacheScope.version)
+      ).length
+      if (!cached && scope.conversationId) {
+        recorder.begin(scope.conversationId, cacheScope)
+      }
+      const cacheNote = cached
+        ? `\n\nThis playbook has ${cached} cached actions. Call playbook_replay with name "${playbook.name}" and the page first; it runs them without re-planning and tells you if a step needs you.`
+        : ''
       return textResult(
-        `${header}${where}${description}\n\nFollow these steps, adapting them to what the page shows now:\n\n${playbook.steps}`,
+        `${header}${where}${description}${cacheNote}\n\nFollow these steps, adapting them to what the page shows now:\n\n${playbook.steps}`,
         {
           playbook: { ...publicPlaybook(playbook), steps: playbook.steps },
           match,
+          cachedActions: cached,
         },
       )
     },
@@ -311,4 +339,5 @@ export const PLAYBOOK_TOOL_FACTORIES: Array<
   (scope) => createPlaybookRunTool(scope),
   (scope) => createPlaybookSaveTool(scope),
   (scope) => createSiteNotesTool(scope),
+  (scope) => createPlaybookReplayTool(scope),
 ]

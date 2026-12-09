@@ -1,5 +1,6 @@
 import type { BrowserSession } from '@roo/browser-core/core/session'
 import { z } from 'zod/v4'
+import { captureLocator, type LocatorBundle } from '../action-cache/locator'
 import { runWithBrowserUi } from './act-browser-ui'
 import type { DiffDetail } from './diff-format'
 import {
@@ -115,6 +116,10 @@ export const act = defineTool({
     )
     if ('content' in resolved) return resolved
     const input = ctx.session.input(args.page)
+    // Read the target's locator before acting: a click may navigate away.
+    const locators = ctx.captureLocators
+      ? await captureActLocators(ctx.session, args.page, resolved)
+      : undefined
 
     // Dialogs, file choosers, popups and downloads the action opens are
     // browser UI the diff cannot show; see act-browser-ui.ts.
@@ -129,7 +134,11 @@ export const act = defineTool({
     }
     if (outcome.status === 'done' && outcome.value) return outcome.value
 
-    response.data({ kind: args.kind, ...outcome.data })
+    response.data({
+      kind: args.kind,
+      ...outcome.data,
+      ...(locators && { locators }),
+    })
     const notes = outcome.notes.length ? `\n${outcome.notes.join('\n')}` : ''
     // A pending dialog freezes the page, so a diff readback would only hang.
     const detail = resolveDiffDetail(args.diff)
@@ -139,6 +148,39 @@ export const act = defineTool({
     return textResult(`ok (${args.kind})${notes}`)
   },
 })
+
+/**
+ * Locator bundles for the elements an act call targets (one ref, or each
+ * field of a multi-fill), keyed by ref. Best effort: a target that cannot be
+ * described is left out and the server records nothing for it.
+ */
+async function captureActLocators(
+  session: BrowserSession,
+  page: number,
+  args: ActArgs,
+): Promise<Record<string, LocatorBundle> | undefined> {
+  const refs =
+    args.fields?.map((field) => field.ref) ?? (args.ref ? [args.ref] : [])
+  if (!REF_KINDS.has(args.kind) || refs.length === 0) return undefined
+  const observer = session.observe(page)
+  const url = session.pages.getInfo(page)?.url
+  const out: Record<string, LocatorBundle> = {}
+  for (const ref of refs) {
+    const entry = observer.lastRefs.get(ref)
+    try {
+      const target = await observer.resolveRef(ref)
+      out[ref] = await captureLocator(
+        target.session,
+        target.backendNodeId,
+        url,
+        entry ? { role: entry.role, name: entry.name } : undefined,
+      )
+    } catch {
+      // Recording is an optimisation; the action itself still runs.
+    }
+  }
+  return Object.keys(out).length ? out : undefined
+}
 
 /** Maps the act `diff` arg to a diff detail, or 'none' to skip the readback entirely (#2700). */
 function resolveDiffDetail(

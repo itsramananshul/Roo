@@ -46,7 +46,7 @@ export type ServerToolFactory = (scope: ServerToolScope) => ToolDefinition
 
 export const SERVER_TOOL_FACTORIES: ServerToolFactory[] = [
   createWatchPageToolFactory(),
-  // playbook_list, playbook_run, playbook_save, site_notes
+  // playbook_list, playbook_run, playbook_save, site_notes, playbook_replay
   ...PLAYBOOK_TOOL_FACTORIES,
   // sandbox_write, sandbox_read, sandbox_list, sandbox_exec (macOS only)
   ...sandboxServerToolFactories(),

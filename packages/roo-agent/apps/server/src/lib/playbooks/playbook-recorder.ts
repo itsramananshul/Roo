@@ -57,6 +57,7 @@ const META_TOOLS = new Set([
   'playbook_list',
   'playbook_run',
   'playbook_save',
+  'playbook_replay',
   'site_notes',
 ])
 
@@ -179,7 +180,12 @@ function describeElement(ref: unknown, refs: Map<string, ElementInfo>): string {
 
 function isSensitiveElement(info: ElementInfo | undefined): boolean {
   if (!info) return false
-  return SENSITIVE_FIELD.test(info.name)
+  return isSensitiveFieldLabel(info.name)
+}
+
+/** Whether a field's label says it holds a password, code, key or card number. */
+export function isSensitiveFieldLabel(label: string): boolean {
+  return SENSITIVE_FIELD.test(label)
 }
 
 /**
@@ -188,7 +194,7 @@ function isSensitiveElement(info: ElementInfo | undefined): boolean {
  * letters, digits and symbols with no spaces, which is what passwords and
  * keys look like and ordinary search text rarely does.
  */
-function looksLikeTypedSecret(value: string): boolean {
+export function looksLikeTypedSecret(value: string): boolean {
   if (redactSecrets(value) !== value) return true
   const trimmed = value.trim()
   if (trimmed.length < 8 || /\s/.test(trimmed)) return false

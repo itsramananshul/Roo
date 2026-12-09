@@ -1,0 +1,169 @@
+import { waitForLoad } from '@roo/browser-core/core/navigation'
+import type { BrowserSession } from '@roo/browser-core/core/session'
+import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
+import { selectInControl } from '../tools/select-widget'
+import type { CachedAction } from './cached-action'
+import { axIdentity, captureLocator, type LocatorBundle } from './locator'
+import type { LocateStrategy, ReplayDriver } from './replay'
+
+/**
+ * ReplayDriver over a live page through CDP. Targets are looked up in the
+ * page's main document (cross-site frames are out of reach of a selector
+ * evaluated there) and actions go through the same Input layer `act` uses,
+ * so a replayed click is the same trusted mouse event an agent's click is.
+ */
+
+const MAX_CANDIDATES = 5
+const OBJECT_GROUP = 'roo-action-replay'
+/** How long one settle waits for a load an action started before moving on. */
+const SETTLE_LOAD_MS = 10_000
+const SETTLE_START_MS = 150
+
+/** Finds elements for one strategy in the page; returns an array object. */
+function candidateExpression(
+  bundle: LocatorBundle,
+  strategy: LocateStrategy,
+): string {
+  const max = MAX_CANDIDATES
+  if (strategy === 'css') {
+    return `(function(){try{return Array.prototype.slice.call(document.querySelectorAll(${JSON.stringify(bundle.css)}),0,${max})}catch(e){return []}})()`
+  }
+  if (strategy === 'xpath') {
+    return `(function(){try{var r=document.evaluate(${JSON.stringify(bundle.xpath)},document,null,XPathResult.ORDERED_NODE_SNAPSHOT_TYPE,null),out=[];for(var i=0;i<r.snapshotLength&&out.length<${max};i++){var n=r.snapshotItem(i);if(n&&n.nodeType===1)out.push(n)}return out}catch(e){return []}})()`
+  }
+  // Text: the deepest elements whose visible text is exactly the recorded text.
+  return `(function(){var want=${JSON.stringify((bundle.text ?? '').replace(/\s+/g, ' ').trim())};
+    var tag=${JSON.stringify(bundle.tag ?? '')};
+    var all=document.querySelectorAll(tag||'a,button,input,select,textarea,label,summary,option,li,td,th,span,div,p,h1,h2,h3,h4,[role]');
+    var out=[];for(var i=0;i<all.length&&out.length<${max * 4};i++){var el=all[i];
+      var t=(el.innerText||el.textContent||'').replace(/\\s+/g,' ').trim();if(t===want)out.push(el)}
+    out=out.filter(function(el){return !out.some(function(o){return o!==el&&el.contains(o)})});
+    return out.slice(0,${max})})()`
+}
+
+async function elementsFrom(
+  session: ProtocolApi,
+  expression: string,
+): Promise<number[]> {
+  const evaluated = await session.Runtime.evaluate({
+    expression,
+    objectGroup: OBJECT_GROUP,
+  })
+  const arrayId = evaluated.result?.objectId
+  if (!arrayId) return []
+  try {
+    const props = await session.Runtime.getProperties({
+      objectId: arrayId,
+      ownProperties: true,
+    })
+    const ids: number[] = []
+    for (const prop of props.result ?? []) {
+      if (!/^\d+$/.test(prop.name)) continue
+      const objectId = prop.value?.objectId
+      if (!objectId) continue
+      const described = await session.DOM.describeNode({ objectId })
+      const id = described.node?.backendNodeId
+      if (typeof id === 'number') ids.push(id)
+    }
+    return ids
+  } finally {
+    await session.Runtime.releaseObjectGroup({
+      objectGroup: OBJECT_GROUP,
+    }).catch(() => {})
+  }
+}
+
+export function createCdpReplayDriver(
+  session: BrowserSession,
+  pageId: number,
+  signal?: AbortSignal,
+): ReplayDriver {
+  const pageSession = async () =>
+    (await session.pages.getSession(pageId)).session
+  const input = () => session.input(pageId)
+
+  return {
+    async currentUrl() {
+      const evaluated = await (await pageSession()).Runtime.evaluate({
+        expression: 'location.href',
+        returnByValue: true,
+      })
+      const href = evaluated.result?.value
+      return typeof href === 'string'
+        ? href
+        : session.pages.getInfo(pageId)?.url
+    },
+    async candidates(bundle, strategy) {
+      return elementsFrom(
+        await pageSession(),
+        candidateExpression(bundle, strategy),
+      )
+    },
+    async identity(backendNodeId) {
+      return axIdentity(await pageSession(), backendNodeId).catch(
+        () => undefined,
+      )
+    },
+    async capture(backendNodeId, identity) {
+      return captureLocator(
+        await pageSession(),
+        backendNodeId,
+        await this.currentUrl(),
+        identity,
+      )
+    },
+    async perform(action: CachedAction, backendNodeId?: number) {
+      const id = backendNodeId as number
+      switch (action.kind) {
+        case 'navigate':
+          await session
+            .nav(pageId)
+            .goto(action.url ?? 'about:blank', { signal })
+          return
+        case 'press':
+          await input().press(action.key ?? '')
+          return
+        case 'type':
+          await input().type(action.value ?? '')
+          return
+        case 'click':
+          await input().clickBackendNode(id)
+          return
+        case 'fill':
+          await input().fillBackendNode(id, action.value ?? '')
+          return
+        case 'select': {
+          const outcome = await selectInControl(
+            await pageSession(),
+            { press: (key) => input().press(key) },
+            id,
+            action.value ?? '',
+          )
+          if (!outcome.ok)
+            throw new Error(`${outcome.code}: ${outcome.message}`)
+          return
+        }
+        case 'check':
+          await input().checkBackendNode(id)
+          return
+        case 'uncheck':
+          await input().uncheckBackendNode(id)
+          return
+        case 'hover':
+          await input().hoverBackendNode(id)
+          return
+        case 'focus':
+          await input().focusBackendNode(id)
+          return
+      }
+    },
+    async settle() {
+      await new Promise((resolve) => setTimeout(resolve, SETTLE_START_MS))
+      await waitForLoad(await pageSession(), {
+        returnAfterMs: SETTLE_LOAD_MS,
+        ...(signal && { signal }),
+      })
+    },
+    pause: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+  }
+}

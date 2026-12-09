@@ -1,0 +1,221 @@
+import type { AXNode } from '@roo/browser-core/core/snapshot/ax-types'
+import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
+
+/**
+ * Locator bundles: several independent ways to find one element again on a
+ * later visit, so a cached action can be replayed without asking a model.
+ *
+ * A bundle is recorded when an action runs (an agent's `act` during a
+ * playbook or scheduled run, or a human demonstration) and resolved on
+ * replay. Resolution tries the CSS selector, then the XPath, then the visible
+ * text, and accepts a candidate only when its accessibility role and name
+ * still match what was recorded; snapshot refs come from the same
+ * accessibility tree, so "the same element" means the same thing to the
+ * cache as to the agent. A bundle never holds a typed value.
+ */
+export interface LocatorBundle {
+  /** Accessibility role and name when recorded (validation target). */
+  role: string
+  name: string
+  /** Generated CSS selector, unique in the document when recorded. */
+  css?: string
+  /** Absolute XPath from the document root. */
+  xpath?: string
+  /** Visible text (trimmed, bounded). */
+  text?: string
+  tag?: string
+  /** Viewport box when recorded; a hint for humans, never used to click. */
+  bbox?: { x: number; y: number; width: number; height: number }
+  /** Page URL shape the element lives on; see urlPatternOf. */
+  urlPattern: string
+  /**
+   * True for a password, one-time-code or payment-card field. Whatever is
+   * typed into such a field is never cached or recorded.
+   */
+  sensitive?: boolean
+}
+
+/** Bounds: a bundle is small enough to store thousands of. */
+const MAX_TEXT_CHARS = 120
+const MAX_NAME_CHARS = 200
+const MAX_SELECTOR_CHARS = 1000
+
+/**
+ * The URL shape a step applies to: origin and path, with ids (numbers, long
+ * hex, UUIDs) replaced by `*`, and no query or fragment. `/orders/8812/edit`
+ * and `/orders/9921/edit` are the same step on a different record.
+ */
+export function urlPatternOf(url: string | undefined): string {
+  if (!url) return ''
+  let parsed: URL
+  try {
+    parsed = new URL(url)
+  } catch {
+    return ''
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    return `${parsed.protocol}${parsed.pathname}`
+  }
+  const path = parsed.pathname
+    .split('/')
+    .map((segment) =>
+      /^\d+$/.test(segment) ||
+      /^[0-9a-f]{12,}$/i.test(segment) ||
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+        segment,
+      )
+        ? '*'
+        : segment,
+    )
+    .join('/')
+  return `${parsed.origin}${path}`
+}
+
+/** True when `url` has the shape `pattern` recorded (an empty pattern matches anything). */
+export function urlMatches(pattern: string, url: string | undefined): boolean {
+  if (!pattern) return true
+  const current = urlPatternOf(url)
+  if (current === pattern) return true
+  const a = pattern.split('/')
+  const b = current.split('/')
+  return (
+    a.length === b.length &&
+    a.every((segment, i) => segment === '*' || b[i] === '*' || segment === b[i])
+  )
+}
+
+const normalize = (text: string | undefined) =>
+  (text ?? '').replace(/\s+/g, ' ').trim().toLowerCase()
+
+/**
+ * Whether an element's live accessibility identity is still the recorded
+ * one. The role must match; the name must match when one was recorded. A
+ * recorded name that was the element's value (a filled textbox) is not
+ * required to match, since the value is not part of identity.
+ */
+export function matchesIdentity(
+  bundle: Pick<LocatorBundle, 'role' | 'name'>,
+  live: { role: string; name: string },
+): boolean {
+  if (bundle.role && live.role && bundle.role !== live.role) return false
+  if (!bundle.name) return true
+  return normalize(bundle.name) === normalize(live.name)
+}
+
+/** One-line human description of the target, for steps and errors. */
+export function describeLocator(bundle: LocatorBundle): string {
+  const role = bundle.role || bundle.tag || 'element'
+  const name = bundle.name || bundle.text
+  return name ? `${role} "${name.slice(0, 80)}"` : role
+}
+
+/**
+ * Runs on the element. Builds a CSS selector that is unique in its document
+ * (stable attributes first, then an nth-of-type path), an absolute XPath, the
+ * visible text and the viewport box. Ids that look generated (long digit
+ * runs, React's `:r1:`) are skipped because they change between visits.
+ */
+export const LOCATOR_FN = `function(maxText){
+  var el=this,doc=el.ownerDocument||document;
+  function esc(s){return (window.CSS&&CSS.escape)?CSS.escape(s):String(s).replace(/[^a-zA-Z0-9_-]/g,function(c){return '\\\\'+c})}
+  function uniq(sel){try{return doc.querySelectorAll(sel).length===1}catch(e){return false}}
+  function stableId(id){return id&&!/\\d{3,}|^\\d|[:]/.test(id)&&id.length<64}
+  function css(){
+    var tag=el.localName;
+    if(stableId(el.id)){var s='#'+esc(el.id);if(uniq(s))return s}
+    var attrs=['data-testid','data-test','data-qa','data-cy','name','aria-label','placeholder','title','href','type'];
+    for(var i=0;i<attrs.length;i++){var v=el.getAttribute&&el.getAttribute(attrs[i]);
+      if(v&&v.length<100){var q=tag+'['+attrs[i]+'="'+v.replace(/\\\\/g,'\\\\\\\\').replace(/"/g,'\\\\"')+'"]';if(uniq(q))return q}}
+    var parts=[],cur=el;
+    while(cur&&cur.nodeType===1&&cur!==doc.documentElement){
+      var t=cur.localName,part=t;
+      if(cur!==el&&stableId(cur.id)){parts.unshift('#'+esc(cur.id));var a=parts.join(' > ');if(uniq(a))return a;parts.shift()}
+      var p=cur.parentElement;
+      if(p){var same=0,idx=0;for(var c=p.firstElementChild;c;c=c.nextElementSibling){if(c.localName===t){same++;if(c===cur)idx=same}}
+        if(same>1)part+=':nth-of-type('+idx+')'}
+      parts.unshift(part);var sel=parts.join(' > ');if(uniq(sel))return sel;
+      cur=p;
+    }
+    return parts.join(' > ');
+  }
+  function xpath(){
+    var parts=[],cur=el;
+    while(cur&&cur.nodeType===1){
+      var t=cur.localName,i=1;
+      for(var s=cur.previousElementSibling;s;s=s.previousElementSibling){if(s.localName===t)i++}
+      parts.unshift(t+'['+i+']');cur=cur.parentElement;
+    }
+    return '/'+parts.join('/');
+  }
+  var text=(el.innerText||el.textContent||'');
+  if(el.localName==='input'||el.localName==='textarea'||el.localName==='select')text='';
+  text=text.replace(/\\s+/g,' ').trim().slice(0,maxText);
+  var ac=((el.getAttribute&&el.getAttribute('autocomplete'))||'').toLowerCase();
+  var sensitive=(el.localName==='input'&&(el.type||'').toLowerCase()==='password')||
+    /(current-password|new-password|one-time-code|cc-number|cc-csc|cc-exp)/.test(ac);
+  var r=el.getBoundingClientRect?el.getBoundingClientRect():{left:0,top:0,width:0,height:0};
+  return {css:css(),xpath:xpath(),text:text,tag:el.localName,sensitive:sensitive,
+    bbox:{x:Math.round(r.left),y:Math.round(r.top),width:Math.round(r.width),height:Math.round(r.height)}};
+}`
+
+/** Live accessibility role and name of one element. */
+export async function axIdentity(
+  session: ProtocolApi,
+  backendNodeId: number,
+): Promise<{ role: string; name: string } | undefined> {
+  const tree = await session.Accessibility.getPartialAXTree({
+    backendNodeId,
+    fetchRelatives: false,
+  })
+  const nodes = (tree.nodes ?? []) as AXNode[]
+  const node =
+    nodes.find((entry) => entry.backendDOMNodeId === backendNodeId) ?? nodes[0]
+  if (!node) return undefined
+  const role = typeof node.role?.value === 'string' ? node.role.value : ''
+  const name = typeof node.name?.value === 'string' ? node.name.value : ''
+  return { role, name }
+}
+
+/**
+ * Records a bundle for the element at `backendNodeId` in `session`'s
+ * document. `identity` is the role/name the caller already knows (a snapshot
+ * ref); without it the accessibility tree is asked.
+ */
+export async function captureLocator(
+  session: ProtocolApi,
+  backendNodeId: number,
+  pageUrl: string | undefined,
+  identity?: { role: string; name: string },
+): Promise<LocatorBundle> {
+  const resolved = await session.DOM.resolveNode({ backendNodeId })
+  const objectId = resolved.object?.objectId
+  if (!objectId) throw new Error('Element is no longer in the page.')
+  let raw: Partial<LocatorBundle> = {}
+  try {
+    const result = await session.Runtime.callFunctionOn({
+      functionDeclaration: LOCATOR_FN,
+      objectId,
+      returnByValue: true,
+      arguments: [{ value: MAX_TEXT_CHARS }],
+    })
+    raw = (result.result?.value ?? {}) as Partial<LocatorBundle>
+  } finally {
+    await session.Runtime.releaseObject({ objectId }).catch(() => {})
+  }
+  const who = identity ??
+    (await axIdentity(session, backendNodeId).catch(() => undefined)) ?? {
+      role: '',
+      name: '',
+    }
+  return {
+    role: who.role,
+    name: who.name.slice(0, MAX_NAME_CHARS),
+    ...(raw.css && { css: raw.css.slice(0, MAX_SELECTOR_CHARS) }),
+    ...(raw.xpath && { xpath: raw.xpath.slice(0, MAX_SELECTOR_CHARS) }),
+    ...(raw.text && { text: raw.text }),
+    ...(raw.tag && { tag: raw.tag }),
+    ...(raw.bbox && { bbox: raw.bbox }),
+    urlPattern: urlPatternOf(pageUrl),
+    ...(raw.sensitive && { sensitive: true }),
+  }
+}
