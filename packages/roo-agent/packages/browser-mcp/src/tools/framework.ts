@@ -14,6 +14,13 @@ export interface ToolContext {
   defaultWindowId?: number
   defaultTabGroupId?: string
   signal?: AbortSignal
+  /**
+   * The calling MCP client abandons a tool call after about this long (the
+   * `/mcp?call_budget_ms=` value; see call-budget.ts). Tools that can run
+   * long hand back partial progress and a continuation before it runs out.
+   * Undefined: the caller waits as long as the tool takes.
+   */
+  callBudgetMs?: number
 }
 
 export type ContentBlock = ContentItem
