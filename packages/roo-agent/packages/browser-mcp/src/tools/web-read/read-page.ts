@@ -10,6 +10,7 @@ import {
   extractWithDefuddle,
   extractWithReadability,
 } from './html-extract'
+import { tryMarkdownFirst } from './markdown-first'
 import {
   evaluateValue,
   getPageHtml,
@@ -280,6 +281,33 @@ export async function runWebRead(
         keptOpen: false,
         ...(options.page !== undefined && { page: options.page }),
       }
+    }
+  }
+
+  // Markdown the site publishes beats anything extracted from HTML, and it
+  // needs no tab. Only for plain article reads of a URL: structured readers
+  // (GitHub, Reddit, feeds) and keepOpen callers want the browser path.
+  if (
+    options.url &&
+    !options.keepOpen &&
+    (options.mode === 'auto' || options.mode === 'article') &&
+    initialPlan.serverSide.length === 0
+  ) {
+    const markdown = await tryMarkdownFirst(options.url, {
+      signal: ctx.signal,
+    })
+    if (markdown.extracted && markdown.sourceUrl) {
+      return {
+        status: 'ok',
+        sourceUrl: markdown.sourceUrl,
+        extracted: markdown.extracted,
+        attempts: [...attempts, ...markdown.attempts.slice(-1)],
+        openedTab: false,
+        keptOpen: false,
+      }
+    }
+    if (markdown.llmsTxt) {
+      attempts.push(`site index for agents: ${markdown.llmsTxt}`)
     }
   }
 
