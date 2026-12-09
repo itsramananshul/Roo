@@ -3,7 +3,9 @@ import {
   type BrowsingMemorySettings,
   type BrowsingMemorySettingsPatch,
   deleteAllBrowsingMemory,
+  forgetSiteRecipes,
   getBrowsingMemorySettings,
+  getSiteRecipeCount,
   setBrowsingMemorySitePaused,
   updateBrowsingMemorySettings,
 } from './browsing-memory.api'
@@ -12,12 +14,33 @@ import { browsingMemoryEnabledHint } from './browsing-memory.storage'
 /** Query keys for browsing memory; invalidate through these, never literals. */
 export const BROWSING_MEMORY_QUERY_KEYS = {
   settings: ['browsing-memory', 'settings'] as const,
+  siteRecipes: ['browsing-memory', 'site-recipes'] as const,
 }
 
 export function useBrowsingMemorySettings() {
   return useQuery({
     queryKey: BROWSING_MEMORY_QUERY_KEYS.settings,
     queryFn: getBrowsingMemorySettings,
+  })
+}
+
+/** How many site steps the agent learned from chats are kept. */
+export function useSiteRecipeCount() {
+  return useQuery({
+    queryKey: BROWSING_MEMORY_QUERY_KEYS.siteRecipes,
+    queryFn: getSiteRecipeCount,
+  })
+}
+
+/** Forgets every learned site step. */
+export function useForgetSiteRecipes() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: forgetSiteRecipes,
+    onSuccess: () =>
+      queryClient.invalidateQueries({
+        queryKey: BROWSING_MEMORY_QUERY_KEYS.siteRecipes,
+      }),
   })
 }
 
@@ -45,10 +68,16 @@ export function useBrowsingMemoryMutations() {
   })
   const deleteAll = useMutation({
     mutationFn: deleteAllBrowsingMemory,
+    // Deleting every page forgets learned site steps too.
     onSuccess: () =>
-      queryClient.invalidateQueries({
-        queryKey: BROWSING_MEMORY_QUERY_KEYS.settings,
-      }),
+      Promise.all([
+        queryClient.invalidateQueries({
+          queryKey: BROWSING_MEMORY_QUERY_KEYS.settings,
+        }),
+        queryClient.invalidateQueries({
+          queryKey: BROWSING_MEMORY_QUERY_KEYS.siteRecipes,
+        }),
+      ]),
   })
   return { update, pause, deleteAll }
 }

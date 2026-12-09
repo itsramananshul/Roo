@@ -48,6 +48,8 @@ import {
 import {
   useBrowsingMemoryMutations,
   useBrowsingMemorySettings,
+  useForgetSiteRecipes,
+  useSiteRecipeCount,
 } from '@/modules/browsing-memory/browsing-memory.hooks'
 
 const exclusionsSchema = z.object({
@@ -64,7 +66,8 @@ type ExclusionsValues = z.infer<typeof exclusionsSchema>
 /**
  * Settings for browsing memory: the opt-in switch, retention, the editable
  * exclusion list (seeded with bank/health/government defaults), per-site
- * pauses made from the side panel, and "delete everything".
+ * pauses made from the side panel, "delete everything", and forgetting the
+ * site steps the assistant learned from chats.
  */
 export const BrowsingMemoryCard: FC = () => {
   const { data: settings, error } = useBrowsingMemorySettings()
@@ -187,6 +190,7 @@ export const BrowsingMemoryCard: FC = () => {
             Delete everything
           </Button>
         </div>
+        <LearnedSiteSteps />
         {update.error && (
           <p className="text-destructive text-xs">{update.error.message}</p>
         )}
@@ -200,8 +204,8 @@ export const BrowsingMemoryCard: FC = () => {
           <AlertDialogHeader>
             <AlertDialogTitle>Delete all remembered pages?</AlertDialogTitle>
             <AlertDialogDescription>
-              This removes every page browsing memory has saved. It cannot be
-              undone.
+              This removes every page browsing memory has saved, and the site
+              steps the assistant learned from your chats. It cannot be undone.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -213,6 +217,47 @@ export const BrowsingMemoryCard: FC = () => {
         </AlertDialogContent>
       </AlertDialog>
     </Card>
+  )
+}
+
+/**
+ * Site steps the assistant learned from finished chats, so it can repeat a
+ * similar task on that site faster. Kept on this device; this forgets them.
+ */
+const LearnedSiteSteps: FC = () => {
+  const { data: count, error } = useSiteRecipeCount()
+  const forget = useForgetSiteRecipes()
+
+  return (
+    <div className="space-y-1 border-t pt-4">
+      <div className="flex items-center justify-between gap-4">
+        <div>
+          <p className="font-medium text-sm">Learned site steps</p>
+          <p className="text-muted-foreground text-xs">
+            Steps the assistant reuses on sites it has worked on before. Text
+            you typed is kept only when your request contained it.
+            {count !== undefined && ` ${count} saved.`}
+          </p>
+        </div>
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={!count || forget.isPending}
+          onClick={() => forget.mutate()}
+        >
+          <Trash2 className="h-4 w-4" />
+          Forget learned site steps
+        </Button>
+      </div>
+      {error && (
+        <p className="text-destructive text-xs">
+          Could not load learned site steps: {error.message}
+        </p>
+      )}
+      {forget.error && (
+        <p className="text-destructive text-xs">{forget.error.message}</p>
+      )}
+    </div>
   )
 }
 

@@ -18,6 +18,7 @@
  * does next is written into the cache for the following run.
  */
 
+import type { CachedAction } from '@roo/browser-mcp/action-cache/cached-action'
 import { createCdpReplayDriver } from '@roo/browser-mcp/action-cache/cdp-driver'
 import { captureLocator } from '@roo/browser-mcp/action-cache/locator'
 import {
@@ -47,11 +48,34 @@ import {
 import { type ActionCacheStore, dbActionCacheStore } from './action-cache-store'
 import {
   dbSiteRecipeStore,
+  type RecipeOutcome,
   recipeScope,
   type SiteRecipe,
   type SiteRecipeStore,
 } from './site-recipe-store'
-import { originOf } from './site-recipes'
+import {
+  describeRecipeStep,
+  isSubmitLikeStep,
+  needsTypedValue,
+  originOf,
+} from './site-recipes'
+
+/** Characters of one remaining step listed when a recipe replay stops. */
+const MAX_REMAINING_STEP_CHARS = 160
+
+function remainingSteps(
+  actions: readonly CachedAction[],
+  from: number,
+): string[] {
+  return actions.slice(from).map((action, offset) => {
+    const text = describeRecipeStep(action)
+    const step =
+      text.length > MAX_REMAINING_STEP_CHARS
+        ? `${text.slice(0, MAX_REMAINING_STEP_CHARS - 1)}…`
+        : text
+    return `  ${from + offset + 1}. ${step}`
+  })
+}
 
 export interface ReplayToolScope {
   conversationId?: string
@@ -260,8 +284,11 @@ async function replayRecipeById(
  * Replays a site recipe. Unlike a playbook there is nothing to heal into
  * and nothing to record: each step's target is verified (page shape, role
  * and name) before it runs, and the first mismatch stops the replay with a
- * plain result so the model continues the task itself. The outcome is
- * counted so a recipe that keeps failing is no longer offered.
+ * plain result so the model continues the task itself. It never performs a
+ * step that submits (send, pay, order, delete, Enter in a form): it stops
+ * before it and lists what remains, so the model does that step only when
+ * this request asks for it. The outcome is counted so a recipe that keeps
+ * failing is no longer offered.
  */
 async function replayRecipe(
   recipe: SiteRecipe,
@@ -295,32 +322,48 @@ async function replayRecipe(
       )
     }
   }
-  const outcome = await replayActions(
-    entries.map((entry) => entry.action),
-    driver,
-    {
-      startAt,
-      onUpdate: (index, action, status) =>
-        deps.cache.putStep(scope, '', index, action, status),
-    },
+  const actions = entries.map((entry) => entry.action)
+  // Replay ends before the first step that would submit something.
+  const submitAt = actions.findIndex(
+    (action, index) => index >= startAt && isSubmitLikeStep(action),
   )
+  const end = submitAt === -1 ? actions.length : submitAt
+  const outcome = await replayActions(actions.slice(0, end), driver, {
+    startAt,
+    onUpdate: (index, action, status) =>
+      deps.cache.putStep(scope, '', index, action, status),
+  })
   for (const step of outcome.steps) {
     if (step.status === 'hit' && step.via === 'css') {
       await deps.cache.markStatus(scope, step.index, 'hit')
     }
   }
-  const stopped = outcome.stoppedAt
+  const heldBack = outcome.completed && submitAt !== -1
   await deps.recipes
-    .recordOutcome(
-      recipe.id,
-      outcome.completed
-        ? 'success'
-        : stopped?.reason === 'needs_value'
-          ? 'used'
-          : 'failure',
-    )
+    .recordOutcome(recipe.id, recipeOutcome(outcome, heldBack))
     .catch(() => undefined)
+  return recipeResult(recipe, scope, actions, outcome, heldBack ? submitAt : -1)
+}
 
+function recipeOutcome(
+  outcome: ReplayOutcome,
+  heldBack: boolean,
+): RecipeOutcome {
+  if (heldBack) return 'used'
+  if (outcome.completed) return 'success'
+  return outcome.stoppedAt?.reason === 'needs_value' ? 'used' : 'failure'
+}
+
+/** The tool result of a recipe replay: what ran, and what is left. */
+function recipeResult(
+  recipe: SiteRecipe,
+  scope: string,
+  actions: readonly CachedAction[],
+  outcome: ReplayOutcome,
+  submitAt: number,
+): ToolResult {
+  const stopped = outcome.stoppedAt
+  const submitAction = submitAt === -1 ? undefined : actions[submitAt]
   const lines = [
     `Reused steps from a previous visit to ${recipe.origin} (recipe "${recipe.id}"):`,
     ...stepLines(outcome.steps),
@@ -330,33 +373,49 @@ async function replayRecipe(
       scope,
       recipe: recipe.id,
       source: 'site_recipe',
-      total: entries.length,
-      completed: outcome.completed,
+      total: actions.length,
+      completed: outcome.completed && !submitAction,
       steps: outcome.steps.map((step) => ({
         index: step.index,
         label: step.label,
         status: step.status,
       })),
+      ...(submitAction && {
+        stoppedAt: {
+          step: submitAt + 1,
+          reason: 'needs_confirmation',
+          detail: 'this step would submit or change something',
+        },
+      }),
       ...(stopped && {
         stoppedAt: {
           step: stopped.index + 1,
           reason: stopped.reason,
-          detail: stopped.detail,
+          detail: typedValueDetail(stopped) ?? stopped.detail,
         },
       }),
     },
   }
-  if (outcome.completed) {
+  if (submitAction) {
+    const step = submitAt + 1
     lines.push(
-      `All ${entries.length} steps done. Snapshot the page to check it shows what this request needs, then continue.`,
+      `Stopped before step ${step} (${describeRecipeStep(submitAction)}): it would submit or change something, so replay does not do it. Snapshot the page and check it; do this step yourself only if this request clearly asks for it, otherwise ask the user first. Steps left from the earlier visit:`,
+      ...remainingSteps(actions, submitAt),
+      `After that step you may call playbook_replay with recipe="${recipe.id}" and resumeFrom=${step + 1}, or carry on with the normal browser tools.`,
+    )
+  } else if (outcome.completed) {
+    lines.push(
+      `All ${actions.length} steps done. Snapshot the page to check it shows what this request needs, then continue.`,
     )
   } else if (stopped) {
     const step = stopped.index + 1
     const what = describeStopped(stopped)
+    const detail = typedValueDetail(stopped) ?? stopped.detail
     lines.push(
       stopped.reason === 'needs_value'
-        ? `Stopped at step ${step} (${what}): ${stopped.detail}. Do this step yourself (ask the user for the value, or let them type it); you may then call playbook_replay with recipe="${recipe.id}" and resumeFrom=${step + 1}.`
-        : `Stopped at step ${step} (${what}): ${stopped.detail}. The page differs from the earlier visit from here, so nothing more was done. Take a snapshot and continue the task with the normal browser tools.`,
+        ? `Stopped at step ${step} (${what}): ${detail}. Do this step yourself (use the value this request gives, or ask the user for it, or let them type it); you may then call playbook_replay with recipe="${recipe.id}" and resumeFrom=${step + 1}. Steps left from the earlier visit:`
+        : `Stopped at step ${step} (${what}): ${detail}. The page differs from the earlier visit from here, so nothing more was done. Take a snapshot and continue the task with the normal browser tools. Steps left from the earlier visit:`,
+      ...remainingSteps(actions, stopped.index),
     )
   }
   return textResult(lines.join('\n'), structured)
@@ -417,6 +476,16 @@ function replayResult(
     )
   }
   return textResult(lines.join('\n'), structured)
+}
+
+/** A placeholder step (typed text the recipe did not keep), explained. */
+function typedValueDetail(
+  stopped: NonNullable<ReplayOutcome['stoppedAt']>,
+): string | undefined {
+  if (stopped.reason !== 'needs_value' || !needsTypedValue(stopped.action)) {
+    return undefined
+  }
+  return 'the text typed here last time was not saved with the recipe'
 }
 
 function describeStopped(

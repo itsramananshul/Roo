@@ -88,3 +88,20 @@ export async function deleteAllBrowsingMemory(): Promise<number> {
   )
   return deleted
 }
+
+/** How many learned site steps (site recipes) are kept. */
+export async function getSiteRecipeCount(): Promise<number> {
+  const { count } = await browsingMemoryRequest<{ count: number }>(
+    '/site-recipes',
+  )
+  return count
+}
+
+/** Forgets every learned site step; returns how many there were. */
+export async function forgetSiteRecipes(): Promise<number> {
+  const { deleted } = await browsingMemoryRequest<{ deleted: number }>(
+    '/site-recipes',
+    { method: 'DELETE' },
+  )
+  return deleted
+}
