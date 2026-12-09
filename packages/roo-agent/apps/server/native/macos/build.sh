@@ -39,7 +39,7 @@ TRANSCRIBE="$OUT_DIR/roo-transcribe"
 OCR="$OUT_DIR/roo-ocr"
 /usr/bin/xcrun swiftc -O -parse-as-library \
   -target "$TARGET" \
-  -framework Vision -framework ImageIO \
+  -framework Vision -framework ImageIO -framework CoreText \
   "$HERE/roo-ocr.swift" -o "$OCR"
 
 # Ad-hoc signatures so Gatekeeper and TCC see a stable code identity.
