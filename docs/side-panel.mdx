@@ -50,6 +50,14 @@ Legacy `.doc`, `.xls` and `.ppt` files are refused with a hint to save them in t
 format. Attachments are added before sending. While a run is live, the paperclip waits for
 the next turn.
 
+### Point at it
+
+The crosshair next to the paperclip puts the current tab into an element picker. Hover to see
+the outline, then click the element you mean: the page doesn't receive that click. Roo adds a
+note such as `[Pointed at: button "Export" (ref e12) on https://…]` to your message and attaches
+a cropped screenshot of the element. Press Esc on the page, or the crosshair again, to cancel.
+The agent can ask you the same way with its `point` tool.
+
 ## The Files shelf
 
 The folder icon in the header opens **Files**: "Documents the agent created and files it
@@ -108,7 +116,8 @@ A branch shows a "Branched from …" link back to the exact message it came from
 The timeline icon in the header opens **Run timeline**: every tool call in the conversation,
 grouped by the request that caused it. Each call shows its status, tool name, duration, start
 time, a summary of its arguments, any error, and up to two screenshots. Timings update live
-while a run is going.
+while a run is going. Playbook and scheduled-task replays list each step as **Cache hit**,
+**Healed** or **Model** (see [Playbooks](/playbooks#replay-without-the-model)).
 
 ## Search
 

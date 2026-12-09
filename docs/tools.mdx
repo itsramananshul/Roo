@@ -40,7 +40,7 @@ Roo serves **47 browser tools** and **10 server tools** on one MCP catalogue. Na
 
 | Tool | What it does | Access |
 |---|---|---|
-| `act` | Click, type, fill one or many fields, press keys, hover, focus, check, select, scroll, drag. Targets can be refs, coordinates, or `mark=N` from the latest `screenshot_marks`. Reads back a diff. | Changes state |
+| `act` | Click, type, fill one or many fields, press keys, hover, focus, check, select, scroll, drag. Targets can be refs, coordinates, or `mark=N` from the latest `screenshot_marks`. Reads back a diff. `select` also works on custom comboboxes and listboxes (Radix, Headless UI, MUI style) and refuses with a code: `option_not_found` (with the available options), `ambiguous`, `not_editable` or `malformed_value`. | Changes state |
 | `dialog` | List, accept or dismiss JavaScript dialogs (alert, confirm, prompt, "Leave site?"), which otherwise freeze the page. | Changes state |
 | `file_chooser` | Answer a file picker that a custom upload button opens, or cancel it. | Changes state |
 | `upload` | Set local file paths on a file input. | Changes state |
@@ -56,6 +56,7 @@ Roo serves **47 browser tools** and **10 server tools** on one MCP catalogue. Na
 |---|---|---|
 | `verify` | Check the page before calling a task done: elements visible or absent, text, URL and title, counts, input values. Every check returns pass or fail with evidence. No model call, nothing changes. | Read-only |
 | `highlight` | Draw a labelled outline around elements or areas to show you where something is. Purely visual; it clears on the next navigation, after a set time or on request. | Read-only |
+| `point` | Ask you to point at something: the tab shows the agent's prompt and the element picker, and the element you click (the page doesn't receive the click) comes back with its ref, role, name and a cropped screenshot. Esc cancels. A long wait hands back "still waiting" and continues with `action=wait`. | Read-only |
 
 ### Browser prompts and permissions
 
@@ -117,6 +118,7 @@ These need Roo's database or the calling conversation, so the server adds them t
 | `watch_page` | Start watching a page (default: the active tab), optionally a CSS selector, every N minutes. You get a notification when its text changes. | Changes state |
 | `playbook_list` | List saved skills and site playbooks. | Read-only |
 | `playbook_run` | Fetch a playbook by name (case-insensitive, close names match) and return its steps to carry out now. | Changes state |
+| `playbook_replay` | Replay a playbook's cached steps in a tab without the model, checking each target's role and name first. Reports each step as cache hit, healed or model, and stops at a step it can't find so the agent can do it and resume. | Changes state |
 | `playbook_save` | Save a skill (a whole task) or a site playbook (guidance for one domain). Refuses steps containing secrets. | Changes state |
 | `site_notes` | Show the site playbooks and memory site rules for the active tab's site or a given domain. | Read-only |
 | `sandbox_write` | Write or append a text file in this conversation's sandbox folder. | Changes state |
