@@ -298,6 +298,20 @@ describe('ConversationPanelBroker', () => {
     ])
   })
 
+  it('switches off (and unmarks) a tab that leaves the working set mid-run', async () => {
+    // The same message drives the glow and the favicon dot in the tab.
+    const fixture = createFixture()
+    const routing = assignments([assignment(10, 'chat', 'run', 'running')])
+    await fixture.broker.reconcile(working(routing, [10, 12]))
+    fixture.glow.length = 0
+
+    await fixture.broker.reconcile(working(routing, [10]))
+
+    expect(fixture.glow).toEqual([
+      { tabId: 12, conversationId: 'chat', isActive: false },
+    ])
+  })
+
   it('relights a glowing tab after it reloads, and only that tab', async () => {
     const fixture = createFixture()
     await fixture.broker.reconcile(
