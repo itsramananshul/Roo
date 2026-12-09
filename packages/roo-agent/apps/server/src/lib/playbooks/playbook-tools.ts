@@ -21,6 +21,7 @@ import {
   type ToolDefinition,
   textResult,
 } from '@roo/browser-mcp/tools/framework'
+import { PLAYBOOK_LIMITS } from '@roo/shared/constants/limits'
 import type { BrowserContext } from '@roo/shared/schemas/browser-context'
 import { z } from 'zod/v4'
 import { describeSecret, detectSecret } from '../memory/credential-guard'
@@ -160,7 +161,7 @@ export function createPlaybookSaveTool(
       .object({
         name: z.string().trim().min(1).max(120),
         description: z.string().trim().max(500).optional(),
-        steps: z.string().trim().min(1).max(20_000),
+        steps: z.string().trim().min(1).max(PLAYBOOK_LIMITS.STEPS_MAX_CHARS),
         kind: z.enum(['skill', 'site']).default('skill'),
         domain: z
           .string()

@@ -258,6 +258,23 @@ describe('playbook recorder', () => {
     expect(recorded.steps).toContain('No browser actions were recorded')
   })
 
+  test('keeps every step of a long run (no step cap)', () => {
+    const parts = Array.from({ length: 400 }, (_, index) => ({
+      type: 'tool-navigate',
+      toolCallId: `n${index}`,
+      state: 'output-available',
+      input: { page: 1, action: 'url', url: `https://example.com/p/${index}` },
+      output: mcpOutput('ok'),
+    }))
+    const recorded = recordPlaybookFromMessages([
+      { id: 'u', role: 'user', parts: [{ type: 'text', text: 'Visit all' }] },
+      { id: 'a', role: 'assistant', parts },
+    ] as unknown as UIMessage[])
+    expect(recorded.actionCount).toBe(400)
+    expect(recorded.steps).toContain('400. Open https://example.com/p/399')
+    expect(recorded.steps).not.toContain('omitted')
+  })
+
   test('helpers', () => {
     expect(normalizeToolName('mcp__roo_mcp__act')).toBe('act')
     expect(normalizeToolName('act')).toBe('act')

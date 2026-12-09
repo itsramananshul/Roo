@@ -1,5 +1,6 @@
 import { zodResolver } from '@hookform/resolvers/zod'
 import type { Playbook } from '@roo/server'
+import { PLAYBOOK_LIMITS } from '@roo/shared/constants/limits'
 import type { FC } from 'react'
 import { useForm } from 'react-hook-form'
 import { z } from 'zod/v3'
@@ -31,7 +32,11 @@ const formSchema = z
     description: z.string().trim().max(500),
     kind: z.enum(['skill', 'site']),
     domain: z.string().trim().max(253),
-    steps: z.string().trim().min(1, 'Steps are required').max(20_000),
+    steps: z
+      .string()
+      .trim()
+      .min(1, 'Steps are required')
+      .max(PLAYBOOK_LIMITS.STEPS_MAX_CHARS),
   })
   .refine((values) => values.kind !== 'site' || values.domain.length > 0, {
     message: 'A site playbook needs a site, e.g. github.com',
@@ -148,7 +153,7 @@ export const EditPlaybookDialog: FC<EditPlaybookDialogProps> = ({
                     <Textarea
                       rows={14}
                       className="font-mono text-xs"
-                      maxLength={20_000}
+                      maxLength={PLAYBOOK_LIMITS.STEPS_MAX_CHARS}
                       {...field}
                     />
                   </FormControl>
