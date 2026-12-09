@@ -15,9 +15,12 @@
  *                                are OCR'd natively)
  *   unreadable                -> listed with a reason, never silently dropped
  *
- * Nothing is persisted: OCR may stage bytes in a private temp dir that is
- * removed before the call returns. Both the native agent path and the ACP
- * path in chat-service.ts call this.
+ * OCR may stage bytes in a private temp dir that is removed before the call
+ * returns. Nothing is silently cut: a document longer than its share of the
+ * prompt is inlined in part, and its full extracted text is saved to a Roo
+ * output file granted to this agent session, which the prompt names along
+ * with the `document_read` offset to continue from. Both the native agent
+ * path and the ACP path in chat-service.ts call this.
  */
 
 import {
@@ -27,7 +30,11 @@ import {
 } from '@roo/browser-mcp/documents/extract'
 import { normalizeMediaType } from '@roo/browser-mcp/documents/formats'
 import { setDocumentReadScope } from '@roo/browser-mcp/documents/read-policy'
-import type { BrowserOutputFileAccess } from '@roo/browser-mcp/output-file'
+import {
+  type BrowserOutputFileAccess,
+  withBrowserOutputFileAccess,
+  writeTempToolOutputFile,
+} from '@roo/browser-mcp/output-file'
 
 export interface RawAttachment {
   /** Optional display name, used in the prompt and the skipped list. */
@@ -58,7 +65,11 @@ export interface PreparedAttachments {
   skipped: Array<{ name: string; mediaType: string; reason: string }>
 }
 
-/** Per-document and total character caps, so one file cannot flood a prompt. */
+/**
+ * How much of each document, and of all documents together, is inlined in
+ * the prompt. A prompt-size bound, not a reading limit: the rest of a longer
+ * document is saved to a file the agent pages through with `document_read`.
+ */
 const MAX_DOCUMENT_CHARS = 50_000
 const MAX_TOTAL_CHARS = 120_000
 /** Per-file bound; matches the composer's limit and the chat schema cap. */
@@ -73,7 +84,15 @@ const VISION_IMAGE_TYPES = new Set([
 
 export async function prepareAttachments(
   attachments: readonly RawAttachment[],
-  options: { imagesSupported: boolean; signal?: AbortSignal },
+  options: {
+    imagesSupported: boolean
+    signal?: AbortSignal
+    /**
+     * The agent session's output-file grants. A document's full text saved
+     * for paging is recorded here so `document_read` may open it.
+     */
+    outputFileAccess?: BrowserOutputFileAccess
+  },
 ): Promise<PreparedAttachments> {
   const images: PreparedImage[] = []
   const documents: PreparedDocument[] = []
@@ -128,19 +147,16 @@ export async function prepareAttachments(
       continue
     }
 
-    const remaining = MAX_TOTAL_CHARS - totalChars
-    if (remaining <= 0) {
-      skipped.push({ name, mediaType, reason: 'the prompt is already full' })
-      continue
-    }
+    const remaining = Math.max(0, MAX_TOTAL_CHARS - totalChars)
     const limit = Math.min(MAX_DOCUMENT_CHARS, remaining)
-    const text = documentText(extracted)
-    const body = text.slice(0, limit)
-    totalChars += body.length
     const details = documentDetails(extracted)
-    if (text.length > body.length) {
-      details.truncated = `first ${body.length} of ${text.length} characters`
-    }
+    const body = await inlineDocument(
+      documentText(extracted),
+      limit,
+      details,
+      options.outputFileAccess,
+    )
+    totalChars += Math.min(body.length, limit)
     documents.push({
       name,
       mediaType: extracted.mediaType,
@@ -150,6 +166,40 @@ export async function prepareAttachments(
   }
 
   return { images, documents, skipped }
+}
+
+/**
+ * The part of a document's text that goes in the prompt. When the text is
+ * longer than `limit`, the full text is saved to a Roo output file granted
+ * to the agent session, and `details` tell the model where it is and the
+ * `document_read` line offset to continue from, so nothing is silently cut.
+ */
+async function inlineDocument(
+  text: string,
+  limit: number,
+  details: Record<string, string>,
+  outputFileAccess: BrowserOutputFileAccess | undefined,
+): Promise<string> {
+  const body = text.slice(0, limit)
+  if (text.length <= body.length) return body
+  details.shown = `first ${body.length} of ${text.length} characters`
+  try {
+    const path = await withBrowserOutputFileAccess(outputFileAccess, () =>
+      writeTempToolOutputFile({
+        toolName: 'attachment',
+        extension: 'txt',
+        content: text,
+      }),
+    )
+    // document_read pages by line; continue at the line the excerpt cut
+    // into, so nothing between the excerpt and the next page is missed.
+    const nextLine = body ? body.split('\n').length : 1
+    details.full_text = path
+    details.more = `the rest is not shown here: read the full_text file with document_read from offset ${nextLine}, continuing with the offset each result gives`
+  } catch (error) {
+    details.more = `the rest could not be saved for reading (${error instanceof Error ? error.message : String(error)})`
+  }
+  return body || '[Not inlined: earlier attachments fill the prompt.]'
 }
 
 /** The text the model sees, with an explicit statement when there is none. */
