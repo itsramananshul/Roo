@@ -11,8 +11,10 @@
  * AES-256-GCM with a random 12-byte IV per value and the record's purpose as
  * additional data, so a ciphertext copied into another record fails to open.
  * The 32-byte key lives in the macOS Keychain (generic password "Roo Secret
- * Vault"); elsewhere, under tests, or when the Keychain cannot be used, it is
- * a 0600 file in the vault directory. Nothing here logs a key or a value.
+ * Vault"); off macOS and under tests it is a 0600 file in the vault
+ * directory. On macOS there is deliberately no fallback: a second key would
+ * make every value sealed with the first one unreadable, so a locked or
+ * refusing Keychain is reported instead. Nothing here logs a key or a value.
  */
 
 import { spawn } from 'node:child_process'
@@ -35,6 +37,8 @@ const KEYCHAIN_SERVICE = 'Roo Secret Vault'
 const KEYCHAIN_ACCOUNT = 'vault-key'
 /** Bounds the `security` CLI; a locked keychain prompt must not hang startup. */
 const KEYCHAIN_TIMEOUT_MS = 15_000
+/** `security` exit status for errSecItemNotFound: no key has been made yet. */
+const SECURITY_ITEM_NOT_FOUND = 44
 
 export const VAULT_DIR_MODE = 0o700
 export const VAULT_FILE_MODE = 0o600
@@ -90,6 +94,14 @@ export function fileKeyProvider(dir: string): VaultKeyProvider {
   }
 }
 
+export type SecurityRunner = (
+  args: string[],
+  stdin?: string,
+) => Promise<{ code: number; stdout: string }>
+
+const KEYCHAIN_UNAVAILABLE =
+  'The macOS Keychain is locked or refused access to the Roo Secret Vault key. Unlock the Keychain (or allow access) and try again; nothing was changed.'
+
 function runSecurity(
   args: string[],
   stdin?: string,
@@ -122,7 +134,9 @@ function runSecurity(
  * The key in the login Keychain. It is created through `security -i` reading
  * commands from stdin, so the key never appears in a process argument list.
  */
-export function keychainKeyProvider(): VaultKeyProvider {
+export function keychainKeyProvider(
+  run: SecurityRunner = runSecurity,
+): VaultKeyProvider {
   let cached: Promise<Buffer> | undefined
   return {
     getKey() {
@@ -135,26 +149,32 @@ export function keychainKeyProvider(): VaultKeyProvider {
           KEYCHAIN_ACCOUNT,
           '-w',
         ]
-        const found = await runSecurity(findArgs)
-        if (found.code === 0) {
-          const key = Buffer.from(found.stdout.trim(), 'base64')
+        const decode = (stdout: string) => {
+          const key = Buffer.from(stdout.trim(), 'base64')
           if (key.length === KEY_BYTES) return key
           throw new Error('The vault key in the Keychain is damaged.')
         }
+        const found = await run(findArgs)
+        if (found.code === 0) return decode(found.stdout)
+        // Only a definite "no such item" may create a key. Any other failure
+        // (locked, denied, timed out) must not: replacing an existing key
+        // would make every sealed value unreadable.
+        if (found.code !== SECURITY_ITEM_NOT_FOUND) {
+          throw new Error(KEYCHAIN_UNAVAILABLE)
+        }
         const key = randomBytes(KEY_BYTES)
-        await runSecurity(
+        // No -U: never overwrite a key that appeared in the meantime.
+        await run(
           ['-i'],
-          `add-generic-password -U -s "${KEYCHAIN_SERVICE}" -a "${KEYCHAIN_ACCOUNT}" -w "${key.toString('base64')}"\n`,
+          `add-generic-password -s "${KEYCHAIN_SERVICE}" -a "${KEYCHAIN_ACCOUNT}" -w "${key.toString('base64')}"\n`,
         )
-        // `security -i` exits 0 even when a command fails: read it back.
-        const stored = await runSecurity(findArgs)
-        if (
-          stored.code !== 0 ||
-          !sameSecret(stored.stdout.trim(), key.toString('base64'))
-        ) {
+        // `security -i` exits 0 even when a command fails: read it back and
+        // use whatever key the Keychain now holds (ours, or a racing one).
+        const stored = await run(findArgs)
+        if (stored.code !== 0) {
           throw new Error('Could not store the vault key in the Keychain.')
         }
-        return key
+        return decode(stored.stdout)
       })()
       cached.catch(() => {
         cached = undefined
@@ -164,26 +184,24 @@ export function keychainKeyProvider(): VaultKeyProvider {
   }
 }
 
-/** Keychain on macOS outside tests, falling back to the key file. */
+/**
+ * The Keychain on macOS outside tests; the key file elsewhere. On macOS a
+ * Keychain failure is reported, never papered over with a second key.
+ */
 export function defaultKeyProvider(dir: string): VaultKeyProvider {
-  const file = fileKeyProvider(dir)
   if (process.platform !== 'darwin' || process.env.NODE_ENV === 'test') {
-    return file
+    return fileKeyProvider(dir)
   }
   const keychain = keychainKeyProvider()
-  let warned = false
   return {
     async getKey() {
       try {
         return await keychain.getKey()
       } catch (error) {
-        if (!warned) {
-          warned = true
-          logger.warn('Secret vault: Keychain unavailable, using a key file', {
-            error: error instanceof Error ? error.message : String(error),
-          })
-        }
-        return await file.getKey()
+        logger.warn('Secret vault: Keychain unavailable', {
+          error: error instanceof Error ? error.message : String(error),
+        })
+        throw error
       }
     },
   }

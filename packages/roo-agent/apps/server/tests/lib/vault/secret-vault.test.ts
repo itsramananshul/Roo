@@ -4,7 +4,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
   fileKeyProvider,
+  keychainKeyProvider,
   SecretVault,
+  type SecurityRunner,
 } from '../../../src/lib/vault/secret-vault'
 
 const dirs: string[] = []
@@ -52,6 +54,57 @@ describe('SecretVault', () => {
     // A new provider over the same directory opens old values.
     expect(await new SecretVault(fileKeyProvider(dir)).open(sealed, 'p')).toBe(
       'x',
+    )
+  })
+})
+
+describe('keychainKeyProvider', () => {
+  const KEY = Buffer.alloc(32, 7).toString('base64')
+
+  function fakeSecurity(findCodes: number[], stored = KEY) {
+    const calls: Array<{ args: string[]; stdin?: string }> = []
+    let finds = 0
+    const run: SecurityRunner = async (args, stdin) => {
+      calls.push({ args, stdin })
+      if (args[0] === 'find-generic-password') {
+        const code = findCodes[Math.min(finds++, findCodes.length - 1)]
+        return { code, stdout: code === 0 ? `${stored}\n` : '' }
+      }
+      return { code: 0, stdout: '' }
+    }
+    return { run, calls }
+  }
+
+  it('uses the stored key without writing anything', async () => {
+    const fake = fakeSecurity([0])
+    const key = await keychainKeyProvider(fake.run).getKey()
+    expect(key.toString('base64')).toBe(KEY)
+    expect(fake.calls.some((c) => c.args[0] === '-i')).toBe(false)
+  })
+
+  it('creates a key only when the item does not exist, never overwriting', async () => {
+    const fake = fakeSecurity([44, 0])
+    const key = await keychainKeyProvider(fake.run).getKey()
+    expect(key.toString('base64')).toBe(KEY)
+    const add = fake.calls.find((c) => c.args[0] === '-i')
+    expect(add?.stdin).toContain('add-generic-password')
+    expect(add?.stdin).not.toContain(' -U ')
+  })
+
+  it('refuses to make a new key when the Keychain is locked or denies access', async () => {
+    for (const code of [51, 128, 1]) {
+      const fake = fakeSecurity([code])
+      await expect(keychainKeyProvider(fake.run).getKey()).rejects.toThrow(
+        /locked or refused/,
+      )
+      expect(fake.calls.some((c) => c.args[0] === '-i')).toBe(false)
+    }
+  })
+
+  it('reports a failed store instead of inventing a key', async () => {
+    const fake = fakeSecurity([44, 44])
+    await expect(keychainKeyProvider(fake.run).getKey()).rejects.toThrow(
+      /Could not store/,
     )
   })
 })
