@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { type EnvMode, findEnvKeySpec } from './registry'
+import { legacyEnvKey, withLegacyEnvAliases } from './roo-env'
 
 export type EnvValueSource = 'root-file' | 'process' | 'override'
 
@@ -14,7 +15,7 @@ export interface ResolvedEnv {
   demotedKeys: string[]
 }
 
-/** Parses the subset of dotenv syntax used by BrowserOS env files. */
+/** Parses the subset of dotenv syntax used by Roo env files. */
 export function parseEnvFile(text: string): Record<string, string> {
   const values: Record<string, string> = {}
   let index = 0
@@ -228,6 +229,14 @@ export function resolveEnv(options: {
   for (const [key, value] of Object.entries(options.overrides ?? {})) {
     values[key] = value
     sources[key] = 'override'
+  }
+
+  // Env files and shells written before the rename still use BROWSEROS_ names.
+  for (const [key, value] of Object.entries(withLegacyEnvAliases(values))) {
+    if (key in values) continue
+    values[key] = value
+    const legacy = legacyEnvKey(key)
+    if (legacy) sources[key] = sources[legacy]
   }
 
   return {
