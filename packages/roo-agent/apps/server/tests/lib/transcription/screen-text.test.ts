@@ -167,4 +167,32 @@ describe('ScreenTextService', () => {
     )
     expect(screenTextRecognizer()).toBeUndefined()
   })
+
+  it('warms Vision up once, niced, and never throws', async () => {
+    const runs: { binary: string; args: string[] }[] = []
+    const service = new ScreenTextService({
+      platform: 'darwin',
+      helperPath: '/res/bin/roo-ocr',
+      runHelper: async (binary, args) => {
+        runs.push({ binary, args })
+        throw new Error('helper crashed')
+      },
+    })
+    await service.warmUp()
+    await service.warmUp()
+    expect(runs).toEqual([
+      {
+        binary: '/usr/bin/nice',
+        args: ['-n', '15', '/res/bin/roo-ocr', '--warm-up'],
+      },
+    ])
+    const missing = new ScreenTextService({
+      platform: 'darwin',
+      helperPath: null,
+      runHelper: async () => {
+        throw new Error('must not run')
+      },
+    })
+    await missing.warmUp()
+  })
 })

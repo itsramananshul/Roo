@@ -238,7 +238,11 @@ export function createApiRoutes(deps: CreateApiRoutesDeps): Hono<Env> {
   // tools; roo-ocr reads text in their frames.
   const localTranscription = new LocalTranscriptionService({ resourcesDir })
   installVideoSpeechTranscriber(localTranscription)
-  installScreenTextRecognizer(new ScreenTextService({ resourcesDir }))
+  const screenText = new ScreenTextService({ resourcesDir })
+  installScreenTextRecognizer(screenText)
+  // After startup, in the background: the first screen-text read would
+  // otherwise wait while Vision loads its models.
+  deps.registerStartupTask?.(() => screenText.warmUp())
   app.route(
     '/transcribe',
     createTranscribeRoutes({ resourcesDir, local: localTranscription }),
