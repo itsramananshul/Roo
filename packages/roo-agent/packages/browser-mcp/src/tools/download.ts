@@ -1,16 +1,25 @@
 import { mkdtemp } from 'node:fs/promises'
 import { join } from 'node:path'
-import { TIMEOUTS } from '@roo/shared/constants/timeouts'
 import { z } from 'zod/v4'
 import { getToolOutputDir } from '../tool-output-dir'
-import { downloadsOf } from './downloads-tracker'
+import { boundedByBudget, startCallBudget } from './call-budget'
+import { downloadsOf, formatDownload } from './downloads-tracker'
 import { defineTool, errorResult, textResult } from './framework'
 import { recordBrowserOutputFile } from './output-file'
+
+/**
+ * How long `download` waits for a click to start a download before it reports
+ * back. This is a progress report, not a cutoff: the tracker keeps watching,
+ * a download that starts later is still recorded, and `downloads` with the
+ * returned `since` handle waits for it. Without it, a click on something that
+ * never downloads would leave the agent waiting with nothing to tell it why.
+ */
+const DOWNLOAD_START_CHECK_IN_MS = 60_000
 
 export const download = defineTool({
   name: 'download',
   description:
-    'Click an element (by ref from the last snapshot) to trigger a file download, and save it to a Roo output file. Waits until the download finishes, however long it takes. Returns the saved path and filename. For downloads started some other way, use `downloads`.',
+    'Click an element (by ref from the last snapshot) to trigger a file download, and save it to a Roo output file. Waits until the download finishes, however long it takes. Returns the saved path and filename. If the result says it is still downloading, or still waiting for the download to start, nothing was cancelled: call `downloads` with action "wait" and the guid or since value it gives to keep waiting. For downloads started some other way, use `downloads`.',
   input: z
     .object({
       page: z.number().int().describe('Page id from `tabs`.'),
@@ -28,33 +37,56 @@ export const download = defineTool({
     if (!tracker) {
       return errorResult('download: the browser connection is unavailable.')
     }
+    const budget = startCallBudget(ctx)
     // A fresh subdir avoids Chromium filename uniquifying on repeated downloads.
     const dir = await mkdtemp(join(await getToolOutputDir(), 'download-'))
 
     // Browser.setDownloadBehavior is browser-wide, so the private folder is
-    // only in force between the click and the moment the download is done.
+    // only in force between the click and the moment this call returns. A
+    // download already under way keeps the folder it started with.
     await tracker.captureInto(dir)
     let finished: Awaited<ReturnType<typeof tracker.waitForFinish>>
     try {
       const cursor = tracker.cursor()
       await ctx.session.input(args.page).click(args.ref)
-      // The grace only decides when to hand control back if this click has
-      // not started a download yet; nothing is cancelled. Once a download has
-      // begun there is no time limit.
       const started = await tracker.waitForStart(
         cursor,
-        TIMEOUTS.DOWNLOAD,
+        boundedByBudget(DOWNLOAD_START_CHECK_IN_MS, budget),
         ctx.signal,
       )
       if (!started) {
         return textResult(
-          `download: no download has started ${TIMEOUTS.DOWNLOAD / 1000}s after clicking ${args.ref}. If the site is still preparing the file, it will still download (to the browser's usual download folder) once ready; \`downloads\` lists it. Otherwise snapshot the page to see what happened.`,
-          { page: args.page, ref: args.ref, started: false },
+          `download: no download has started yet after clicking ${args.ref}. Roo keeps watching: if the site is still preparing the file it will download (to the browser's usual download folder) once ready. Call \`downloads\` with action "wait" and since ${cursor} to wait for it, or snapshot the page if the click did nothing.`,
+          {
+            page: args.page,
+            ref: args.ref,
+            started: false,
+            stillWaiting: true,
+            since: cursor,
+          },
         )
       }
-      finished = await tracker.waitForFinish(started.guid, ctx.signal)
+      finished = await tracker.waitForFinish(
+        started.guid,
+        ctx.signal,
+        budget.remainingMs(),
+      )
     } finally {
       await tracker.restoreDefault().catch(() => {})
+    }
+    if (finished.state === 'inProgress') {
+      return textResult(
+        `download: still downloading ${formatDownload(finished)}. Nothing was cancelled; call \`downloads\` with action "wait" and guid "${finished.guid}" to keep waiting for it.`,
+        {
+          page: args.page,
+          ref: args.ref,
+          started: true,
+          stillDownloading: true,
+          guid: finished.guid,
+          receivedBytes: finished.receivedBytes,
+          totalBytes: finished.totalBytes,
+        },
+      )
     }
     if (finished.state === 'canceled') {
       return errorResult('download: the download was canceled.')

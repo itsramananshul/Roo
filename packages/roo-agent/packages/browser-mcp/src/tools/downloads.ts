@@ -1,10 +1,14 @@
+import { isAbsolute, relative } from 'node:path'
 import { z } from 'zod/v4'
+import { getToolOutputDir } from '../tool-output-dir'
+import { startCallBudget } from './call-budget'
 import {
   type DownloadRecord,
   downloadsOf,
   formatDownload,
 } from './downloads-tracker'
 import { defineTool, errorResult, textResult } from './framework'
+import { recordBrowserOutputFile } from './output-file'
 
 function toStructured(record: DownloadRecord) {
   return {
@@ -26,7 +30,7 @@ function toStructured(record: DownloadRecord) {
 export const downloads = defineTool({
   name: 'downloads',
   description:
-    'Track browser downloads, including ones a page started on its own or the user started. `list` shows recent downloads (newest first) with state and saved path. `wait` blocks until a download finishes (the newest in-progress one unless guid is given) and returns its path; there is no time limit, the user can stop it. `cancel` stops an in-progress download; cancel only downloads the agent started or the user asked to stop. Downloads started before the agent first used a page tool are not listed. To click something and save the file in one step, use `download`.',
+    'Track browser downloads, including ones a page started on its own or the user started. `list` shows recent downloads (newest first) with state and saved path. `wait` blocks until a download finishes (the newest in-progress one unless guid is given; with since, the first one that starts after that point, even if it has not started yet) and returns its path; there is no time limit, the user can stop it. If wait says it is still downloading, call it again with the guid it gives. `cancel` stops an in-progress download; cancel only downloads the agent started or the user asked to stop. Downloads started before the agent first used a page tool are not listed. To click something and save the file in one step, use `download`.',
   input: z
     .object({
       action: z.enum(['list', 'wait', 'cancel']).default('list'),
@@ -36,6 +40,14 @@ export const downloads = defineTool({
         .max(200)
         .optional()
         .describe('Download id from `list`; required for cancel.'),
+      since: z
+        .number()
+        .int()
+        .min(0)
+        .optional()
+        .describe(
+          'For wait: the since value a `download` result gave; waits for the first download that starts after that point.',
+        ),
     })
     .strict(),
   annotations: {
@@ -63,12 +75,33 @@ export const downloads = defineTool({
     if (args.action === 'cancel' && !args.guid) {
       return errorResult('downloads cancel: guid is required.')
     }
+    const budget = startCallBudget(ctx)
+    // `since` continues a `download` call that handed back before its click
+    // started anything: the first download at or after that cursor, waiting
+    // for it to begin if need be (no time limit; Stop ends it).
+    let sinceTarget: DownloadRecord | undefined
+    if (args.action === 'wait' && !args.guid && args.since !== undefined) {
+      const started = await tracker.waitForStart(
+        args.since,
+        budget.remainingMs(),
+        ctx.signal,
+      )
+      if (!started) {
+        return textResult(
+          `downloads wait: no download has started yet. Roo keeps watching; call downloads action="wait" with since ${args.since} again to keep waiting.`,
+          { stillWaiting: true, since: args.since },
+        )
+      }
+      sinceTarget = started
+    }
     // Without a guid, wait for the newest unfinished download, or report the
     // newest one when everything has already finished.
     const recent = tracker.list()
     const target = args.guid
       ? tracker.get(args.guid)
-      : (recent.find((record) => record.state === 'inProgress') ?? recent[0])
+      : (sinceTarget ??
+        recent.find((record) => record.state === 'inProgress') ??
+        recent[0])
     if (!target) {
       return errorResult(
         args.guid
@@ -87,9 +120,34 @@ export const downloads = defineTool({
       })
     }
 
-    const finished = await tracker.waitForFinish(target.guid, ctx.signal)
+    const finished = await tracker.waitForFinish(
+      target.guid,
+      ctx.signal,
+      budget.remainingMs(),
+    )
+    if (finished.state === 'inProgress') {
+      return textResult(
+        `Still downloading ${formatDownload(finished)}. Call downloads action="wait" with guid "${finished.guid}" again to keep waiting.`,
+        { download: toStructured(finished), stillDownloading: true },
+      )
+    }
+    // A download `download` handed back mid-way lands in Roo's private
+    // output folder; grant it like `download` would have. Files elsewhere
+    // (the user's own download folder) are only reported.
+    if (
+      finished.state === 'completed' &&
+      finished.filePath &&
+      (await insideToolOutputDir(finished.filePath))
+    ) {
+      recordBrowserOutputFile(finished.filePath)
+    }
     return textResult(formatDownload(finished), {
       download: toStructured(finished),
     })
   },
 })
+
+async function insideToolOutputDir(path: string): Promise<boolean> {
+  const rel = relative(await getToolOutputDir(), path)
+  return rel !== '' && !rel.startsWith('..') && !isAbsolute(rel)
+}
