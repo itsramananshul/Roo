@@ -52,6 +52,7 @@ import {
   withUndeliveredPromptText,
 } from '../../agent/steering'
 import type { ResolvedAgentConfig } from '../../agent/types'
+import { beginScheduledActionCache } from '../../lib/action-cache/action-cache-recorder'
 import {
   AcpAgentPreparationError,
   AcpAgentRuntime,
@@ -830,6 +831,16 @@ export class ChatService {
         request.selectedTextSource,
         memory,
       ) + formatAttachmentsForPrompt(preparedAttachments)
+
+    // A scheduled run records its browser actions into the action cache, or
+    // is told to replay the ones an earlier run recorded (lib/action-cache).
+    if (request.isScheduledTask) {
+      const replayHint = await beginScheduledActionCache(
+        request.conversationId,
+        request.message,
+      ).catch(() => undefined)
+      if (replayHint) contextChanges.push(replayHint)
+    }
 
     const contextPrefix =
       contextChanges.length > 0

@@ -24,6 +24,12 @@ export interface ToolContext {
    */
   callBudgetMs?: number
   /**
+   * Set by the server while a playbook or scheduled run is being recorded
+   * into the action cache: `act` then reports a locator bundle for its
+   * target (see action-cache/locator.ts) in its structured result.
+   */
+  captureLocators?: boolean
+  /**
    * Who is calling, for tab ownership (tab-guard.ts). Set by the MCP layer for
    * conversation runs and external MCP sessions; undefined for in-process
    * helpers, which then bypass ownership.

@@ -20,9 +20,11 @@ import {
   type ToolDefinition,
   type ToolResult,
 } from '@roo/browser-mcp/tools/framework'
+import { actionCacheRecorder } from '../../../lib/action-cache/action-cache-recorder'
 import { logger } from '../../../lib/logger'
 import type { ActiveConversationRun } from '../conversation-runs'
 import type { ConversationTabGroups } from './conversation-tab-groups'
+import { applyActionCache } from './effects/action-cache'
 import { applyConversationTabs } from './effects/conversation-tabs'
 import { applyTabGroups } from './effects/tab-groups'
 import { guardConversationRunning } from './guards/conversation-running'
@@ -79,6 +81,7 @@ const GUARDS: readonly NamedToolGuard[] = [
 const EFFECTS: readonly NamedToolEffect[] = [
   { name: 'conversation-tabs', run: applyConversationTabs },
   { name: 'tab-groups', run: applyTabGroups },
+  { name: 'action-cache', run: applyActionCache },
 ]
 
 /** Dispatches one browser tool through the ordered server-owned pipeline. */
@@ -159,6 +162,10 @@ async function executeBrowserTool(call: BrowserToolCall): Promise<ToolResult> {
       ...call.context,
       session,
       signal,
+      // A playbook or scheduled run being recorded asks act for locators.
+      captureLocators: actionCacheRecorder.isRecording(
+        call.lease?.conversationId,
+      ),
     }),
   )
 }

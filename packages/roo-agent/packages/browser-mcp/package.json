@@ -58,6 +58,10 @@
       "types": "./src/tool-output-dir.ts",
       "default": "./src/tool-output-dir.ts"
     },
+    "./action-cache/*": {
+      "types": "./src/action-cache/*.ts",
+      "default": "./src/action-cache/*.ts"
+    },
     "./documents/*": {
       "types": "./src/documents/*.ts",
       "default": "./src/documents/*.ts"
