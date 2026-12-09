@@ -24,10 +24,13 @@ import type { BrowserSession } from '@roo/browser-core/core/session'
 import { MAX_CONTENT_CHARS } from './text-diff'
 import { isReservedWatchTarget } from './watch-input'
 
-/** Bytes of HTML read by the fetch fallback before the rest is ignored. */
+/**
+ * Bytes of HTML read by the fetch fallback before the rest is ignored: a
+ * payload bound so one huge page cannot exhaust memory. There is no time
+ * bound; a slow page keeps loading and the watch runner reports it as still
+ * loading (watch-runner.ts) instead of failing the check.
+ */
 const MAX_FETCH_BYTES = 4 * 1024 * 1024
-/** Network bound for the fallback fetch only; not a bound on agent work. */
-const FETCH_TIMEOUT_MS = 30_000
 /** Lets client-side rendering settle after the load event before reading. */
 const RENDER_SETTLE_MS = 1_500
 
@@ -50,6 +53,8 @@ export interface ReadPageTextOptions {
   selector?: string | null
   browserSession?: BrowserSession | null
   fetchImpl?: typeof fetch
+  /** Ends the fallback fetch (the runner stopping); there is no timeout. */
+  signal?: AbortSignal
 }
 
 export async function readPageText(
@@ -76,7 +81,12 @@ export async function readPageText(
       }
     }
   }
-  const text = await readWithFetch(url, selector, options.fetchImpl ?? fetch)
+  const text = await readWithFetch(
+    url,
+    selector,
+    options.fetchImpl ?? fetch,
+    options.signal,
+  )
   return { text, source: 'fetch' }
 }
 
@@ -127,10 +137,11 @@ async function readWithFetch(
   url: string,
   selector: string | null | undefined,
   fetchImpl: typeof fetch,
+  signal: AbortSignal | undefined,
 ): Promise<string> {
   const response = await fetchImpl(url, {
     redirect: 'follow',
-    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+    ...(signal && { signal }),
     headers: { accept: 'text/html,application/xhtml+xml,text/plain;q=0.9' },
   })
   if (response.url && isReservedWatchTarget(response.url)) {

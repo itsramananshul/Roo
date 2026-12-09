@@ -9,14 +9,20 @@
  *
  * Started by the HTTP server bootstrap (api/server.ts) with the process's
  * BrowserSession and stopped on shutdown. Every TICK_MS it lists watches,
- * picks the due ones and checks them one at a time, so at most one watch tab
- * is open in the user's browser at once. A tick that is still working when the
- * next one fires is not overlapped; the next tick simply finds the remaining
- * watches still due. The interval timer is unref'd so it never keeps the
- * process alive on its own.
+ * picks the due ones and checks them one at a time. A tick that is still
+ * working when the next one fires is not overlapped; the next tick simply
+ * finds the remaining watches still due. The interval timer is unref'd so it
+ * never keeps the process alive on its own.
+ *
+ * No check is cut off by a clock. A page still loading after one tick is
+ * reported as "still loading" and left running while the tick moves on to
+ * the next watch; it stays due (its last check time only moves when the read
+ * finishes), so the next tick picks it up again and, through checkWatch's
+ * in-flight sharing, waits on the same load rather than starting another.
  */
 
 import type { BrowserSession } from '@roo/browser-core/core/session'
+import type { PageWatchRow } from '../db/schema'
 import { logger } from '../logger'
 import { checkWatch, selectDueWatches } from './watch-checker'
 import { dbPageWatchStore, type PageWatchStore } from './watch-store'
@@ -27,12 +33,23 @@ export interface PageWatchRunnerOptions {
   browserSession?: BrowserSession | null
   store?: PageWatchStore
   now?: () => number
+  /** How long a tick waits on one watch before reporting it still loading. */
+  reportAfterMs?: number
+  /** Injectable for tests; defaults to reading the page. */
+  readText?: (watch: PageWatchRow) => Promise<string>
+}
+
+/** What one tick did with each due watch. */
+export interface PageWatchTickResult {
+  checked: string[]
+  stillLoading: string[]
 }
 
 export class PageWatchRunner {
   private timer: ReturnType<typeof setInterval> | null = null
   private ticking = false
   private stopped = false
+  private abort = new AbortController()
   private readonly store: PageWatchStore
 
   constructor(private readonly options: PageWatchRunnerOptions = {}) {
@@ -42,32 +59,44 @@ export class PageWatchRunner {
   start(): void {
     if (this.timer) return
     this.stopped = false
+    if (this.abort.signal.aborted) this.abort = new AbortController()
     this.timer = setInterval(() => void this.tick(), TICK_MS)
     this.timer.unref?.()
   }
 
   stop(): void {
     this.stopped = true
+    // Ends fallback fetches still loading; there is nobody left to record them.
+    this.abort.abort()
     if (this.timer) clearInterval(this.timer)
     this.timer = null
   }
 
   /** One pass over the due watches. Public for tests and manual triggering. */
-  async tick(): Promise<number> {
-    if (this.ticking) return 0
+  async tick(): Promise<PageWatchTickResult> {
+    const result: PageWatchTickResult = { checked: [], stillLoading: [] }
+    if (this.ticking) return result
     this.ticking = true
-    let checked = 0
     try {
       const now = (this.options.now ?? Date.now)()
       const due = selectDueWatches(await this.store.list(), now)
       for (const watch of due) {
         if (this.stopped) break
-        await checkWatch(watch, {
+        const check = checkWatch(watch, {
           store: this.store,
           browserSession: this.options.browserSession,
           now: this.options.now,
+          readText: this.options.readText,
+          signal: this.abort.signal,
         })
-        checked++
+        if (await settlesWithin(check, this.options.reportAfterMs ?? TICK_MS)) {
+          result.checked.push(watch.id)
+        } else {
+          result.stillLoading.push(watch.id)
+          logger.info('Page watch still loading; checking again next tick', {
+            watchId: watch.id,
+          })
+        }
       }
     } catch (error) {
       logger.warn('Page watch pass failed', {
@@ -76,6 +105,28 @@ export class PageWatchRunner {
     } finally {
       this.ticking = false
     }
-    return checked
+    return result
+  }
+}
+
+/**
+ * Whether `work` settles within `ms`. The work is not cancelled either way;
+ * a false only means the caller stops waiting on it for now.
+ */
+async function settlesWithin(work: Promise<unknown>, ms: number) {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const reported = new Promise<false>((resolve) => {
+    timer = setTimeout(() => resolve(false), ms)
+  })
+  try {
+    return await Promise.race([
+      work.then(
+        () => true,
+        () => true,
+      ),
+      reported,
+    ])
+  } finally {
+    clearTimeout(timer)
   }
 }
