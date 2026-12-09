@@ -1,12 +1,6 @@
 import { useEffect, useState } from 'react'
-import {
-  JTBD_POPUP_CLICKED_EVENT,
-  JTBD_POPUP_DISMISSED_EVENT,
-  JTBD_POPUP_SHOWN_EVENT,
-} from '@/lib/constants/analyticsEvents'
 import { JTBD_POPUP_CONSTANTS } from '@/lib/jtbd-popup/constants'
 import { jtbdPopupStorage } from '@/lib/jtbd-popup/storage'
-import { track } from '@/lib/metrics/track'
 import {
   isPopupEligible,
   markPopupShown,
@@ -41,10 +35,6 @@ export function useJtbdPopup() {
     if (!isPopupEligible(current, JTBD_POPUP_CONSTANTS)) return
     const shown = markPopupShown(current)
     await jtbdPopupStorage.setValue(shown)
-    track(JTBD_POPUP_SHOWN_EVENT, {
-      messageCount: shown.messageCount,
-      shownCount: shown.shownCount,
-    })
     setShowDontShowAgain(
       shown.shownCount >= JTBD_POPUP_CONSTANTS.DONT_SHOW_AGAIN_AFTER,
     )
@@ -65,10 +55,6 @@ export function useJtbdPopup() {
       surveyTaken: true,
       dontShowAgain: current.dontShowAgain || dontShowAgain,
     })
-    track(JTBD_POPUP_CLICKED_EVENT, {
-      messageCount: current.messageCount,
-      dontShowAgain,
-    })
     setPopupVisible(false)
     const query = maxTurns ? `&maxTurns=${maxTurns}` : ''
     window.open(`/app.html?page=survey${query}#/settings/survey`, '_blank')
@@ -76,10 +62,6 @@ export function useJtbdPopup() {
 
   const onDismiss = async (dontShowAgain: boolean) => {
     const current = await jtbdPopupStorage.getValue()
-    track(JTBD_POPUP_DISMISSED_EVENT, {
-      messageCount: current.messageCount,
-      dontShowAgain,
-    })
     if (dontShowAgain) {
       await jtbdPopupStorage.setValue({ ...current, dontShowAgain: true })
     }

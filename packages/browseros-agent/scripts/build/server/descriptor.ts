@@ -5,17 +5,10 @@ import {
 
 export const SERVER_BUNDLE_ENTRYPOINT = 'apps/server/src/compiled-bootstrap.ts'
 
-const REQUIRED_PROD_VARS = ['POSTHOG_API_KEY', 'SENTRY_DSN']
-const INLINED_ENV_VARS = [
-  ...REQUIRED_PROD_VARS,
-  'NODE_ENV',
-  'LOG_LEVEL',
-] as const
+const INLINED_ENV_VARS = ['NODE_ENV', 'LOG_LEVEL'] as const
 const CI_INLINE_ENV_DEFAULTS = {
   LOG_LEVEL: 'info',
   NODE_ENV: 'production',
-  POSTHOG_API_KEY: 'phc_browseros_ci',
-  SENTRY_DSN: 'https://ci@sentry.invalid/1',
 }
 
 export const browserosServerBuildProduct: BuildProductDescriptor = {
@@ -28,7 +21,7 @@ export const browserosServerBuildProduct: BuildProductDescriptor = {
   archiveBaseName: 'browseros-server-resources',
   defaultManifestPath: 'scripts/build/config/server-prod-resources.json',
   env: {
-    requiredInlineEnvKeys: REQUIRED_PROD_VARS,
+    requiredInlineEnvKeys: [],
     inlineEnvKeys: INLINED_ENV_VARS,
     ciInlineEnvDefaults: CI_INLINE_ENV_DEFAULTS,
     defaultR2UploadPrefix: 'artifacts/server',

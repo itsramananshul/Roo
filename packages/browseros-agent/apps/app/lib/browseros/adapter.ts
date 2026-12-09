@@ -51,31 +51,6 @@ export class BrowserOSAdapter {
     })
   }
 
-  async logMetric(
-    eventName: string,
-    properties?: Record<string, any>,
-  ): Promise<void> {
-    if (typeof chrome.browserOS.logMetric !== 'function') {
-      return
-    }
-
-    return new Promise<void>((resolve, reject) => {
-      const callback = () => {
-        if (chrome.runtime.lastError) {
-          reject(new Error(chrome.runtime.lastError.message || 'Unknown error'))
-        } else {
-          resolve()
-        }
-      }
-
-      if (properties) {
-        chrome.browserOS.logMetric(eventName, properties, callback)
-      } else {
-        chrome.browserOS.logMetric(eventName, callback)
-      }
-    })
-  }
-
   async getPref(name: string): Promise<PrefObject> {
     if (typeof chrome.browserOS?.getPref !== 'function') {
       throw new Error('getPref API not available')

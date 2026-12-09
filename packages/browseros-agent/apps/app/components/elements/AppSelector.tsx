@@ -17,10 +17,8 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from '@/components/ui/popover'
-import { MANAGED_MCP_ADDED_EVENT } from '@/lib/constants/analyticsEvents'
+import { logError } from '@/lib/log-error'
 import { useMcpServers } from '@/lib/mcp/mcpServerStorage'
-import { track } from '@/lib/metrics/track'
-import { sentry } from '@/lib/sentry/sentry'
 import { useAddManagedServer } from '@/modules/mcp/add-managed-server.hooks'
 import { useGetMCPServersList } from '@/modules/mcp/managed-mcp-servers.hooks'
 import { useSubmitApiKey } from '@/modules/mcp/submit-api-key.hooks'
@@ -118,7 +116,7 @@ export const AppSelector: FC<AppSelectorProps> = ({
       window.open(response.oauthUrl, '_blank')?.focus()
     } catch (e) {
       toast.error(`Failed to add app: ${serverName}`)
-      sentry.captureException(e)
+      logError(e)
     }
   }
 
@@ -132,7 +130,6 @@ export const AppSelector: FC<AppSelectorProps> = ({
         managedServerName: name,
         managedServerDescription: description,
       })
-      track(MANAGED_MCP_ADDED_EVENT, { server_name: name })
 
       if (response.apiKeyUrl) {
         setApiKeyServer({ name, apiKeyUrl: response.apiKeyUrl })
@@ -145,7 +142,7 @@ export const AppSelector: FC<AppSelectorProps> = ({
       window.open(response.oauthUrl, '_blank')?.focus()
     } catch (e) {
       toast.error(`Failed to add app: ${name}`)
-      sentry.captureException(e)
+      logError(e)
     }
   }
 
@@ -164,7 +161,7 @@ export const AppSelector: FC<AppSelectorProps> = ({
       toast.error(
         `Failed to connect ${apiKeyServer.name}: ${e instanceof Error ? e.message : 'Unknown error'}`,
       )
-      sentry.captureException(e)
+      logError(e)
     }
   }
 

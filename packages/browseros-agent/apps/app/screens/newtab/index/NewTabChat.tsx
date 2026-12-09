@@ -6,16 +6,6 @@ import {
   createAITabAction,
   createBrowserOSAction,
 } from '@/lib/chat-actions/types'
-import {
-  NEWTAB_AI_TRIGGERED_EVENT,
-  NEWTAB_CHAT_MODE_CHANGED_EVENT,
-  NEWTAB_CHAT_RESET_EVENT,
-  NEWTAB_CHAT_STOPPED_EVENT,
-  NEWTAB_CHAT_SUGGESTION_CLICKED_EVENT,
-  NEWTAB_TAB_REMOVED_EVENT,
-  NEWTAB_TAB_TOGGLED_EVENT,
-} from '@/lib/constants/analyticsEvents'
-import { track } from '@/lib/metrics/track'
 import { consumePendingHomeMessage } from '@/modules/chat/pending-home-message'
 import { useChatActions } from '@/modules/chat-actions/chat-actions.hooks'
 import { useActiveConversation } from '@/modules/conversations/active-conversation-context'
@@ -39,10 +29,6 @@ export const NewTabChat: FC = () => {
     chatError,
     canSend,
     getActionForMessage,
-    liked,
-    onClickLike,
-    disliked,
-    onClickDislike,
     isRestoringConversation,
     restoreError,
     retryRestoreConversation,
@@ -70,16 +56,7 @@ export const NewTabChat: FC = () => {
     hasAnyTarget,
     isSettled,
     sendBlocked,
-  } = useChatActions({
-    events: {
-      modeChanged: NEWTAB_CHAT_MODE_CHANGED_EVENT,
-      stopClicked: NEWTAB_CHAT_STOPPED_EVENT,
-      suggestionClicked: NEWTAB_CHAT_SUGGESTION_CLICKED_EVENT,
-      tabToggled: NEWTAB_TAB_TOGGLED_EVENT,
-      tabRemoved: NEWTAB_TAB_REMOVED_EVENT,
-      aiTriggered: NEWTAB_AI_TRIGGERED_EVENT,
-    },
-  })
+  } = useChatActions()
 
   useEffect(() => {
     setActiveConversationId(isRestoringConversation ? null : conversationId)
@@ -135,7 +112,6 @@ export const NewTabChat: FC = () => {
   }, [])
 
   const handleNewConversation = () => {
-    track(NEWTAB_CHAT_RESET_EVENT, { message_count: messages.length })
     resetConversation()
   }
 
@@ -192,10 +168,6 @@ export const NewTabChat: FC = () => {
               messages={messages}
               status={status}
               getActionForMessage={getActionForMessage}
-              liked={liked}
-              onClickLike={onClickLike}
-              disliked={disliked}
-              onClickDislike={onClickDislike}
               showJtbdPopup={false}
               showDontShowAgain={false}
               onTakeSurvey={() => {}}

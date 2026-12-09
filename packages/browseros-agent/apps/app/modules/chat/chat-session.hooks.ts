@@ -15,23 +15,14 @@ import {
 import { isIncognitoWindow } from '@/lib/browseros/incognito'
 import { resolvePanelTabId } from '@/lib/browseros/panelTab'
 import type { ChatAction } from '@/lib/chat-actions/types'
-import {
-  CONVERSATION_RESET_EVENT,
-  GLOW_STOP_CLICKED_EVENT,
-  MESSAGE_DISLIKE_EVENT,
-  MESSAGE_LIKE_EVENT,
-  MESSAGE_SENT_EVENT,
-  PROVIDER_SELECTED_EVENT,
-} from '@/lib/constants/analyticsEvents'
 import { formatConversationHistory } from '@/lib/conversations/formatConversationHistory'
 import { declinedAppsStorage } from '@/lib/declined-apps/storage'
 import { resolveChatProvider } from '@/lib/llm-providers/provider-runtime'
+import { logError } from '@/lib/log-error'
 import { readPageContexts } from '@/lib/messaging/runtime/read-page-context'
 import type { ChatRequestBrowserContext } from '@/lib/messaging/server/buildChatRequestBody'
-import { track } from '@/lib/metrics/track'
 import { searchActionsStorage } from '@/lib/search-actions/searchActionsStorage'
 import { selectedTextStorage } from '@/lib/selected-text/selectedTextStorage'
-import { sentry } from '@/lib/sentry/sentry'
 import { stopAgentStorage } from '@/lib/stop-agent/stop-agent-storage'
 import { selectedWorkspaceStorage } from '@/lib/workspace/workspace-storage'
 import { resolveAgentServerUrl } from '@/modules/browseros/agent-server-url.helpers'
@@ -86,7 +77,6 @@ import {
 } from './conversation-run-client'
 import { useExecutionHistoryTracker } from './execution-history-tracker.hooks'
 import { PanelConversationAttachment } from './panel-conversation-attachment'
-import { toLlmProviderConfig } from './sidepanel-chat-targets'
 import {
   GOAL_RESUME_MESSAGE,
   type LocalSteer,
@@ -121,28 +111,6 @@ const getLastUserMessageFiles = (messages: UIMessage[]) => {
     }
   }
   return []
-}
-
-const getResponseAndQueryFromMessageId = (
-  messages: UIMessage[],
-  messageId: string,
-) => {
-  const messageIndex = messages.findIndex((each) => each.id === messageId)
-  const response = messages?.[messageIndex] ?? []
-  const query = messages?.[messageIndex - 1] ?? []
-  const responseText = response.parts
-    .filter((each) => each.type === 'text')
-    .map((each) => each.text)
-    .join('\n\n')
-  const queryText = query.parts
-    .filter((each) => each.type === 'text')
-    .map((each) => each.text)
-    .join('\n')
-
-  return {
-    responseText,
-    queryText,
-  }
 }
 
 export type ChatOrigin = 'sidepanel' | 'newtab'
@@ -241,7 +209,6 @@ export const useChatSession = (options?: ChatSessionOptions) => {
     selectChatTarget,
     showConversationTarget,
     clearConversationTarget,
-    selectedLlmProvider,
     isLoadingProviders,
     hasAnyTarget,
     isSettled,
@@ -341,9 +308,7 @@ export const useChatSession = (options?: ChatSessionOptions) => {
   useEffect(
     () =>
       observeAcpModelPreferences(setAcpModelPreferences, (error) => {
-        sentry.captureException(error, {
-          extra: { operation: 'read-acp-model-preferences' },
-        })
+        logError(error, { operation: 'read-acp-model-preferences' })
       }),
     [],
   )
@@ -355,8 +320,6 @@ export const useChatSession = (options?: ChatSessionOptions) => {
   const [textToAction, setTextToAction] = useState<Map<string, ChatAction>>(
     new Map(),
   )
-  const [liked, setLiked] = useState<Record<string, boolean>>({})
-  const [disliked, setDisliked] = useState<Record<string, boolean>>({})
   const [conversationId, setConversationId] = useState(crypto.randomUUID())
   const [goal, setGoalView] = useState<ConversationGoalView | null>(null)
   // Messages this panel sent to the live run. Rendered above the composer,
@@ -397,39 +360,6 @@ export const useChatSession = (options?: ChatSessionOptions) => {
     syncFromMessages: syncExecutionHistory,
     finishTask: finishExecutionTask,
   } = useExecutionHistoryTracker({ enabled: persistHistory })
-
-  const onClickLike = (messageId: string) => {
-    const { responseText, queryText } = getResponseAndQueryFromMessageId(
-      messages,
-      messageId,
-    )
-
-    track(MESSAGE_LIKE_EVENT, { responseText, queryText, messageId })
-
-    setLiked((prev) => ({
-      ...prev,
-      [messageId]: !prev[messageId],
-    }))
-  }
-
-  const onClickDislike = (messageId: string, comment?: string) => {
-    const { responseText, queryText } = getResponseAndQueryFromMessageId(
-      messages,
-      messageId,
-    )
-
-    track(MESSAGE_DISLIKE_EVENT, {
-      responseText,
-      queryText,
-      messageId,
-      comment,
-    })
-
-    setDisliked((prev) => ({
-      ...prev,
-      [messageId]: !prev[messageId],
-    }))
-  }
 
   const accessModeRef = useRef<ChatAccessMode>(accessMode)
   const memoryEnabledRef = useRef(memoryEnabled)
@@ -759,11 +689,9 @@ export const useChatSession = (options?: ChatSessionOptions) => {
         throw new Error(`Conversation stop failed (${response.status})`)
       }
     } catch (error) {
-      sentry.captureException(error, {
-        extra: {
-          conversationId: conversationIdRef.current,
-          operation: 'stop-server-conversation',
-        },
+      logError(error, {
+        conversationId: conversationIdRef.current,
+        operation: 'stop-server-conversation',
       })
     } finally {
       await detaching
@@ -825,9 +753,7 @@ export const useChatSession = (options?: ChatSessionOptions) => {
         })
       },
       reportError: (error) =>
-        sentry.captureException(error, {
-          extra: { operation: 'attach-panel-conversation' },
-        }),
+        logError(error, { operation: 'attach-panel-conversation' }),
     })
     attachmentRef.current = attachment
     const unwatch = conversationPanelViewsStorage.watch((views) => {
@@ -841,7 +767,7 @@ export const useChatSession = (options?: ChatSessionOptions) => {
       const views = await conversationPanelViewsStorage.getValue()
       if (!cancelled)
         attachment.update(conversationForTab(latestViews ?? views, tabId))
-    })().catch((error) => sentry.captureException(error))
+    })().catch((error) => logError(error))
     return () => {
       cancelled = true
       attachment.dispose()
@@ -936,9 +862,7 @@ export const useChatSession = (options?: ChatSessionOptions) => {
       onError: (error) => {
         if (options?.origin === 'newtab')
           setRestoreError('Couldn’t open this conversation. Please try again.')
-        sentry.captureException(error, {
-          extra: { conversationId: conversationIdParam },
-        })
+        logError(error, { conversationId: conversationIdParam })
       },
       onSettled: () => {
         setRestoredConversationId(conversationIdParam)
@@ -1031,26 +955,6 @@ export const useChatSession = (options?: ChatSessionOptions) => {
     }>
   >([])
 
-  const trackMessageSent = useCallback(() => {
-    const target = selectedChatTargetRef.current
-    const llmTargetProvider = toLlmProviderConfig(target)
-    const agentTarget = target?.kind === 'acp' ? target : undefined
-    track(MESSAGE_SENT_EVENT, {
-      access_mode: accessModeRef.current,
-      provider_id:
-        agentTarget?.agentId ??
-        llmTargetProvider?.id ??
-        selectedLlmProvider?.id,
-      provider_type: agentTarget ? 'acp' : llmTargetProvider?.type,
-      agent_id: agentTarget?.agentId,
-      adapter: agentTarget?.agentType,
-      model:
-        agentTarget?.modelId ??
-        llmTargetProvider?.modelId ??
-        selectedLlmProvider?.modelId,
-    })
-  }, [selectedChatTargetRef, selectedLlmProvider])
-
   // Both Send and Retry own POST streams. Adopt their assignment once without
   // interrupting the request; later runs from another panel still hydrate.
   const runLocalRequest = useCallback((request: () => Promise<void>) => {
@@ -1076,15 +980,14 @@ export const useChatSession = (options?: ChatSessionOptions) => {
       // Returns the turn's promise so a caller sending several can wait for
       // each before starting the next.
       return runLocalRequest(() => {
-        trackMessageSent()
         startExecutionTask({
           conversationId: conversationIdRef.current,
           promptText: text,
         })
         return baseSendMessage({ text, files })
-      }).catch((error) => sentry.captureException(error))
+      }).catch((error) => logError(error))
     },
-    [baseSendMessage, runLocalRequest, startExecutionTask, trackMessageSent],
+    [baseSendMessage, runLocalRequest, startExecutionTask],
   )
 
   useEffect(() => {
@@ -1193,7 +1096,6 @@ export const useChatSession = (options?: ChatSessionOptions) => {
     const unwatch = stopAgentStorage.watch((signal) => {
       if (signal && signal.conversationId === conversationIdRef.current) {
         stop()
-        track(GLOW_STOP_CLICKED_EVENT)
         stopAgentStorage.setValue(null)
       }
     })
@@ -1213,9 +1115,7 @@ export const useChatSession = (options?: ChatSessionOptions) => {
         }
       })
       .catch((error) => {
-        sentry.captureException(error, {
-          extra: { conversationId },
-        })
+        logError(error, { conversationId })
       })
   }, [])
 
@@ -1234,8 +1134,6 @@ export const useChatSession = (options?: ChatSessionOptions) => {
       setMessages([])
     })
     setTextToAction(new Map())
-    setLiked({})
-    setDisliked({})
     setAcpModelId(undefined)
     setRestoredConversationId(null)
     setRestoreError(null)
@@ -1253,22 +1151,12 @@ export const useChatSession = (options?: ChatSessionOptions) => {
     if (!target) return
 
     const previousTarget = selectedChatTargetRef.current
-    track(PROVIDER_SELECTED_EVENT, {
-      provider_id: target.id,
-      provider_type: target.kind === 'acp' ? 'acp' : target.type,
-      model_id:
-        target.kind === 'acp' ? target.modelId : target.provider.modelId,
-      agent_id: target.kind === 'acp' ? target.agentId : undefined,
-      adapter: target.kind === 'acp' ? target.agentType : undefined,
-    })
 
     void selectChatTarget(target).catch((error) => {
-      sentry.captureException(error, {
-        extra: {
-          message: 'Failed to persist sidepanel chat target selection',
-          targetId: target.id,
-          targetKind: target.kind,
-        },
+      logError(error, {
+        message: 'Failed to persist sidepanel chat target selection',
+        targetId: target.id,
+        targetKind: target.kind,
       })
     })
 
@@ -1315,12 +1203,10 @@ export const useChatSession = (options?: ChatSessionOptions) => {
       savePreference: saveAcpModelPreference,
     }).then((failures) => {
       for (const error of failures) {
-        sentry.captureException(error, {
-          extra: {
-            operation: 'persist-acp-model-choice',
-            conversationId,
-            agentId: target.agentId,
-          },
+        logError(error, {
+          operation: 'persist-acp-model-choice',
+          conversationId,
+          agentId: target.agentId,
         })
       }
     })
@@ -1395,9 +1281,7 @@ export const useChatSession = (options?: ChatSessionOptions) => {
           previous.filter((steer) => steer.id !== id),
         )
         toast.error('Couldn’t send that message to the agent.')
-        sentry.captureException(error, {
-          extra: { operation: 'steer-conversation' },
-        })
+        logError(error, { operation: 'steer-conversation' })
       }
     })()
     return true
@@ -1493,9 +1377,7 @@ export const useChatSession = (options?: ChatSessionOptions) => {
         toast.error(error.message)
       } else {
         toast.error('Couldn’t create the branch. Please try again.')
-        sentry.captureException(error, {
-          extra: { operation: 'fork-conversation', mode },
-        })
+        logError(error, { operation: 'fork-conversation', mode })
       }
       return false
     }
@@ -1563,9 +1445,7 @@ export const useChatSession = (options?: ChatSessionOptions) => {
     } catch (error) {
       // Chips must not outlive the run; a reload shows the server's history.
       if (conversationIdRef.current === id) setPendingSteers(() => [])
-      sentry.captureException(error, {
-        extra: { operation: 'settle-steered-run' },
-      })
+      logError(error, { operation: 'settle-steered-run' })
     }
   }
 
@@ -1593,7 +1473,6 @@ export const useChatSession = (options?: ChatSessionOptions) => {
 
   const resetConversation = () => {
     const previousConversationId = conversationIdRef.current
-    track(CONVERSATION_RESET_EVENT, { message_count: messages.length })
     resetConversationState()
     // A new chat starts from the saved default, not from the agent the last
     // conversation happened to be pinned to.
@@ -1649,10 +1528,6 @@ export const useChatSession = (options?: ChatSessionOptions) => {
     goal,
     refreshGoal,
     setConversationGoal,
-    liked,
-    onClickLike,
-    disliked,
-    onClickDislike,
     conversationId,
   }
 }

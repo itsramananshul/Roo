@@ -1,5 +1,5 @@
 import type { LlmProviderConfig } from '@/lib/llm-providers/types'
-import { sentry } from '@/lib/sentry/sentry'
+import { logError } from '@/lib/log-error'
 import type { ChatTargetRef } from '@/modules/chat/sidepanel-chat-targets'
 import { resolveEffectiveDefaultTarget } from './default-chat-target.helpers'
 
@@ -32,12 +32,10 @@ export function useDefaultChatTarget({
 }: UseDefaultChatTargetInput): DefaultChatTargetController {
   const selectTarget = (next: ChatTargetRef) => {
     setDefaultProvider(next.id).catch((error) => {
-      sentry.captureException(error, {
-        extra: {
-          message: 'Failed to change default chat target',
-          targetId: next.id,
-          targetKind: next.kind,
-        },
+      logError(error, {
+        message: 'Failed to change default chat target',
+        targetId: next.id,
+        targetKind: next.kind,
       })
     })
   }

@@ -6,8 +6,6 @@ import { SettingsSidebar } from '@/components/sidebar/SettingsSidebar'
 import { Button } from '@/components/ui/button'
 import { Sheet, SheetContent } from '@/components/ui/sheet'
 import { useIsMobile } from '@/hooks/use-mobile'
-import { SETTINGS_PAGE_VIEWED_EVENT } from '@/lib/constants/analyticsEvents'
-import { track } from '@/lib/metrics/track'
 import { RpcClientProvider } from '@/lib/rpc/RpcClientProvider'
 
 export const SettingsSidebarLayout: FC = () => {
@@ -15,8 +13,8 @@ export const SettingsSidebarLayout: FC = () => {
   const isMobile = useIsMobile()
   const [mobileOpen, setMobileOpen] = useState(false)
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: close the mobile sheet whenever the route changes
   useEffect(() => {
-    track(SETTINGS_PAGE_VIEWED_EVENT, { page: location.pathname })
     setMobileOpen(false)
   }, [location.pathname])
 

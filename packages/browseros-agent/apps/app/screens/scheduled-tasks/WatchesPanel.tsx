@@ -28,7 +28,7 @@ import {
   CollapsibleTrigger,
 } from '@/components/ui/collapsible'
 import { Switch } from '@/components/ui/switch'
-import { sentry } from '@/lib/sentry/sentry'
+import { logError } from '@/lib/log-error'
 import type { PageWatch } from '@/modules/schedules/watches.api'
 import {
   usePageWatchChecks,
@@ -115,9 +115,7 @@ const WatchCard: FC<{
       else toast('No change')
       setOpen(true)
     } catch (error) {
-      sentry.captureException(error, {
-        extra: { message: 'Failed to check a page watch' },
-      })
+      logError(error, { message: 'Failed to check a page watch' })
       toast.error('Could not reach Roo to check the page')
     }
   }
@@ -127,9 +125,7 @@ const WatchCard: FC<{
       { id: watch.id, patch: { enabled } },
       {
         onError: (error) =>
-          sentry.captureException(error, {
-            extra: { message: 'Failed to toggle a page watch' },
-          }),
+          logError(error, { message: 'Failed to toggle a page watch' }),
       },
     )
   }
@@ -306,8 +302,8 @@ export const WatchesPanel: FC<WatchesPanelProps> = ({ focusWatchId }) => {
                 if (deleteId) {
                   remove.mutate(deleteId, {
                     onError: (error) =>
-                      sentry.captureException(error, {
-                        extra: { message: 'Failed to delete a page watch' },
+                      logError(error, {
+                        message: 'Failed to delete a page watch',
                       }),
                   })
                 }

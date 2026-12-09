@@ -20,15 +20,6 @@ declare namespace chrome.browserOS {
     callback: (success: boolean) => void,
   ): void
 
-  function logMetric(
-    eventName: string,
-    properties: Record<string, any>,
-    callback: () => void,
-  ): void
-  function logMetric(eventName: string, callback: () => void): void
-  function logMetric(eventName: string, properties?: Record<string, any>): void
-  function logMetric(eventName: string): void
-
   function getVersionNumber(callback: (version: string) => void): void
 
   function getBrowserosVersionNumber(callback: (version: string) => void): void

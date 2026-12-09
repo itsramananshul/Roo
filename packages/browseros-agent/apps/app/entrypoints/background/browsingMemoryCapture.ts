@@ -1,5 +1,5 @@
 import { getAgentServerUrl } from '@/lib/browseros/helpers'
-import { sentry } from '@/lib/sentry/sentry'
+import { logError } from '@/lib/log-error'
 import {
   browsingMemoryRequest,
   getBrowsingMemorySettings,
@@ -73,9 +73,7 @@ export function browsingMemoryCapture(): void {
     if (!isCapturableTab(tab)) return
     void report(tab).catch((error) => {
       if (!(error instanceof TypeError)) {
-        sentry.captureException(error, {
-          extra: { message: 'Browsing memory capture request failed' },
-        })
+        logError(error, { message: 'Browsing memory capture request failed' })
       }
     })
   })

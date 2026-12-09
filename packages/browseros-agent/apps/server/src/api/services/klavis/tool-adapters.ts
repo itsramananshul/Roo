@@ -10,7 +10,6 @@ import { fromJsonSchema, type McpServer } from '@modelcontextprotocol/server'
 import { jsonSchema, type ToolSet } from 'ai'
 import { z } from 'zod'
 import { logger } from '../../../lib/logger'
-import { metrics } from '../../../lib/metrics'
 import { findConnector, getConnectorCatalogDescription } from './catalog'
 import { selectedServerNames } from './connector-state'
 import type {
@@ -296,12 +295,6 @@ export function registerKlavisTools(
         const payload = await buildConnectorToolPayload(deps, args)
         const durationMs = Math.round(performance.now() - startTime)
 
-        metrics.log('tool_executed', {
-          tool_name: 'connector_mcp_servers',
-          source: 'mcp',
-          duration_ms: durationMs,
-          success: true,
-        })
         logger.debug('MCP Klavis connector tool completed', {
           ...logBase,
           durationMs,
@@ -320,13 +313,6 @@ export function registerKlavisTools(
         const errorText = error instanceof Error ? error.message : String(error)
         const durationMs = Math.round(performance.now() - startTime)
 
-        metrics.log('tool_executed', {
-          tool_name: 'connector_mcp_servers',
-          source: 'mcp',
-          duration_ms: durationMs,
-          success: false,
-          error_message: errorText,
-        })
         logger.info('MCP Klavis connector tool returned error', {
           ...logBase,
           durationMs,
@@ -383,12 +369,6 @@ export function registerKlavisTools(
           const result = await session.callTool(strataTool.name, args)
           const durationMs = Math.round(performance.now() - startTime)
 
-          metrics.log('tool_executed', {
-            tool_name: strataTool.name,
-            source: 'mcp',
-            duration_ms: durationMs,
-            success: !result?.isError,
-          })
           logger.debug('MCP Klavis tool completed', {
             ...logBase,
             durationMs,
@@ -411,13 +391,6 @@ export function registerKlavisTools(
             error instanceof Error ? error.message : String(error)
           const durationMs = Math.round(performance.now() - startTime)
 
-          metrics.log('tool_executed', {
-            tool_name: strataTool.name,
-            source: 'mcp',
-            duration_ms: durationMs,
-            success: false,
-            error_message: errorText,
-          })
           logger.info('MCP Klavis tool threw', {
             ...logBase,
             durationMs,

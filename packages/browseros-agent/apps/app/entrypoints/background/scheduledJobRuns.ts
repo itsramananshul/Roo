@@ -1,3 +1,4 @@
+import { logError } from '@/lib/log-error'
 import { onScheduleMessage } from '@/lib/messaging/schedules/scheduleMessages'
 import { createAlarmFromJob } from '@/lib/schedules/createAlarmFromJob'
 import { getChatServerResponse } from '@/lib/schedules/getChatServerResponse'
@@ -16,7 +17,6 @@ import type {
   ScheduledJob,
   ScheduledJobRun,
 } from '@/lib/schedules/scheduleTypes'
-import { sentry } from '@/lib/sentry/sentry'
 import {
   listScheduledJobRunsOrNull,
   listScheduledJobsOrNull,
@@ -240,13 +240,11 @@ export const scheduledJobRuns = async () => {
         completedAt: new Date().toISOString(),
         result: message,
         error: message,
-      }).catch((error) => sentry.captureException(error))
+      }).catch((error) => logError(error))
     } finally {
       runAbortControllers.delete(jobRun.id)
       runJobIds.delete(jobRun.id)
-      await updateJobLastRunAt(jobId).catch((error) =>
-        sentry.captureException(error),
-      )
+      await updateJobLastRunAt(jobId).catch((error) => logError(error))
     }
 
     if (failure) {
@@ -348,11 +346,9 @@ export const scheduledJobRuns = async () => {
         await executeScheduledJob(retry.jobId, retry.attempt)
       } catch (error) {
         if (error instanceof ServerUnreachableError) {
-          await handleUnreachableRetry(retry).catch((cause) =>
-            sentry.captureException(cause),
-          )
+          await handleUnreachableRetry(retry).catch((cause) => logError(cause))
         } else {
-          sentry.captureException(error)
+          logError(error)
         }
       }
       return
@@ -361,9 +357,7 @@ export const scheduledJobRuns = async () => {
     const jobId = alarm.name.replace('scheduled-job-', '')
     // A regular firing supersedes any retry still pending from the previous
     // firing; leaving it would run the job twice.
-    await clearRetryAlarms(jobId).catch((error) =>
-      sentry.captureException(error),
-    )
+    await clearRetryAlarms(jobId).catch((error) => logError(error))
     try {
       await executeScheduledJob(jobId)
     } catch (error) {
@@ -375,9 +369,9 @@ export const scheduledJobRuns = async () => {
           attempt: 1,
           maxRetries: DEFAULT_MAX_RETRIES,
           notifyOnFailure: DEFAULT_NOTIFY_ON_FAILURE,
-        }).catch((cause) => sentry.captureException(cause))
+        }).catch((cause) => logError(cause))
       } else {
-        sentry.captureException(error)
+        logError(error)
       }
     }
   })
@@ -405,9 +399,7 @@ export const scheduledJobRuns = async () => {
     // A cancel stops the job, including retries already waiting to fire.
     const jobId = runJobIds.get(data.runId)
     if (jobId) {
-      await clearRetryAlarms(jobId).catch((error) =>
-        sentry.captureException(error),
-      )
+      await clearRetryAlarms(jobId).catch((error) => logError(error))
     }
     controller.abort()
     return { success: true }
@@ -423,5 +415,5 @@ export const scheduledJobRuns = async () => {
   chrome.runtime.onInstalled.addListener(recoverAndCatchUp)
   // A worker restarted without a browser restart (an extension reload, or
   // Chrome evicting it) also loses its runs, and fires neither event above.
-  void recoverOrphanedRuns().catch((error) => sentry.captureException(error))
+  void recoverOrphanedRuns().catch((error) => logError(error))
 }

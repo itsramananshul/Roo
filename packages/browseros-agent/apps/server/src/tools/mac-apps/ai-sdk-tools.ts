@@ -17,7 +17,7 @@
 import type { ChatAccessMode } from '@browseros/shared/schemas/agent'
 import { type Tool, type ToolSet, tool } from 'ai'
 import { askUserBroker } from '../../lib/ask-user/ask-user-broker'
-import { executeWithMetrics, toModelOutput } from '../filesystem/utils'
+import { runFilesystemTool, toModelOutput } from '../filesystem/utils'
 import {
   MAC_APPS_DESCRIPTION,
   type MacAppsContext,
@@ -73,7 +73,7 @@ export function buildMacAppsToolSet(options: MacAppsToolSetOptions): ToolSet {
         requestApproval: (question, signal) =>
           approveViaAskUser(conversationId, question, signal),
       }
-      return executeWithMetrics('mac_apps', () => runMacApps(args, ctx))
+      return runFilesystemTool('mac_apps', () => runMacApps(args, ctx))
     },
     toModelOutput,
   })

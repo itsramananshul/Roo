@@ -9,8 +9,6 @@ import {
 import { type FC, useState } from 'react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
-import { MCP_SERVER_RESTARTED_EVENT } from '@/lib/constants/analyticsEvents'
-import { track } from '@/lib/metrics/track'
 import { ServerPortEditor } from './ServerPortEditor'
 import { waitForServerHealth } from './server-health'
 
@@ -53,7 +51,6 @@ export const MCPServerHeader: FC<MCPServerHeaderProps> = ({
 
       const healthy = await waitForServerHealth()
       if (healthy) {
-        track(MCP_SERVER_RESTARTED_EVENT)
         toast.success('Server restarted successfully')
         onServerRestart?.()
       } else {
@@ -88,8 +85,7 @@ export const MCPServerHeader: FC<MCPServerHeaderProps> = ({
             </a>
           </div>
           <p className="mb-6 text-muted-foreground text-sm">
-            Connect Roo to MCP clients like Claude Code, Gemini CLI and
-            others.
+            Connect Roo to MCP clients like Claude Code, Gemini CLI and others.
           </p>
 
           <div className="flex flex-col gap-2 sm:flex-row sm:items-center">

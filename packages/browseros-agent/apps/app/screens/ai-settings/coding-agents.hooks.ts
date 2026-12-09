@@ -1,6 +1,4 @@
 import { useState } from 'react'
-import { AGENT_DELETED_EVENT } from '@/lib/constants/analyticsEvents'
-import { track } from '@/lib/metrics/track'
 import type { AcpAgent } from '@/modules/agents/acp-agent-types'
 import { useAcpAgents, useDeleteAcpAgent } from '@/modules/agents/agents.hooks'
 
@@ -24,10 +22,6 @@ export function useCodingAgents(): CodingAgentsController {
     setPageError(null)
     try {
       await deleteAgent.mutateAsync(agent.id)
-      track(AGENT_DELETED_EVENT, {
-        runtime: 'acp',
-        agent_id: agent.id,
-      })
       // Nothing to unselect by hand: an agent is a row in the same table the
       // default points into, so deleting it takes the default with it.
     } catch (error) {

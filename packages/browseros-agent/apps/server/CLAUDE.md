@@ -26,7 +26,7 @@ Tool, browser, and integration tests may require a running BrowserOS/CDP target.
 ## Entry points
 
 - `src/index.ts` loads polyfills/config, creates `Application`, starts it, and maps startup failures to exit codes.
-- `src/main.ts` owns lifecycle: runtime setup, DB/identity/metrics init, CDP connection, browser wrapper, tool registry, HTTP startup, and shutdown.
+- `src/main.ts` owns lifecycle: runtime setup, DB/identity init, CDP connection, browser wrapper, tool registry, HTTP startup, and shutdown.
 - `src/api/server.ts` composes Hono routes for `/health`, `/status`, `/chat`, `/mcp`, `/klavis`, `/agents`, provider testing, prompt refinement, and shutdown.
 
 ## Project shape
@@ -37,7 +37,7 @@ apps/server/
 |  |- api/          Hono routes, middleware, route services, HTTP utilities
 |  |- agent/        AI SDK agent loop, providers, sessions, MCP client setup
 |  |- browser/      Browser facade plus CDP-backed core connection/snapshot/input
-|  |- lib/          DB, identity, metrics, OAuth, runtime, clients, process helpers
+|  |- lib/          DB, identity, OAuth, runtime, clients, process helpers
 |  |- tools/        MCP tool registry and browser/filesystem/tool implementations
 |  |- index.ts      process entry
 |  `- main.ts       application lifecycle

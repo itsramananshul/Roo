@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { jtbdPopupStorage } from '@/lib/jtbd-popup/storage'
-import { sentry } from '@/lib/sentry/sentry'
+import { logError } from '@/lib/log-error'
 import {
   requestSurveySummary,
   splitCompletionMarker,
@@ -125,9 +125,7 @@ export function useSurveyInterview(options: { maxQuestions?: number } = {}) {
     try {
       await saveSurveyResult(built)
     } catch (e) {
-      sentry.captureException(e, {
-        extra: { message: 'Failed to save the survey result' },
-      })
+      logError(e, { message: 'Failed to save the survey result' })
     }
     abortRef.current = null
     setSummary(built)
@@ -182,9 +180,7 @@ export function useSurveyInterview(options: { maxQuestions?: number } = {}) {
     try {
       await markSurveyTaken()
     } catch (e) {
-      sentry.captureException(e, {
-        extra: { message: 'Failed to record that the survey was taken' },
-      })
+      logError(e, { message: 'Failed to record that the survey was taken' })
     }
     setSummary(null)
     setPhase('active')
@@ -261,9 +257,7 @@ export function useSavedSurveyResults() {
         if (active) setResults(value)
       })
       .catch((e) =>
-        sentry.captureException(e, {
-          extra: { message: 'Failed to load saved survey results' },
-        }),
+        logError(e, { message: 'Failed to load saved survey results' }),
       )
     const unwatch = surveyResultsStorage.watch((value) => setResults(value))
     return () => {

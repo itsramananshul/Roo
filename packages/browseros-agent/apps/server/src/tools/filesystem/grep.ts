@@ -4,11 +4,11 @@ import { type Tool, tool } from 'ai'
 import { z } from 'zod/v4'
 import {
   DEFAULT_GREP_LIMIT,
-  executeWithMetrics,
   GREP_MAX_LINE_LENGTH,
   isBinaryPath,
   MAX_GREP_FILE_SIZE,
   resolveWorkspacePath,
+  runFilesystemTool,
   toModelOutput,
   truncateLine,
   walkFiles,
@@ -150,7 +150,7 @@ export function createGrepTool(cwd: string): Tool {
     }),
     execute: (params) =>
       // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: grep tool has many output mode and filtering branches
-      executeWithMetrics(TOOL_NAME, async () => {
+      runFilesystemTool(TOOL_NAME, async () => {
         const searchPath = await resolveWorkspacePath(cwd, params.path || '.')
         const limit = params.limit || DEFAULT_GREP_LIMIT
         const context = params.context || 0

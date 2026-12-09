@@ -1,26 +1,16 @@
 import { useEffect, useState } from 'react'
 import { createBrowserOSAction } from '@/lib/chat-actions/types'
-import { track } from '@/lib/metrics/track'
 import { useChatSessionContext } from '@/modules/chat/chat-session-context'
 import type { ChatAccessMode } from '@/modules/chat/chat-types'
 
 export interface ChatActionsConfig {
-  /** Analytics event names scoped to the origin */
-  events: {
-    modeChanged: string
-    stopClicked: string
-    suggestionClicked: string
-    tabToggled: string
-    tabRemoved: string
-    aiTriggered: string
-  }
   /** Auto-attach current active tab on mount (sidepanel only) */
   autoAttachActiveTab?: boolean
 }
 
-export function useChatActions(config: ChatActionsConfig) {
+export function useChatActions(config: ChatActionsConfig = {}) {
   const session = useChatSessionContext()
-  const { accessMode, setAccessMode, sendMessage, stop, messages } = session
+  const { accessMode, setAccessMode, sendMessage, stop } = session
 
   const [input, setInput] = useState('')
   const [attachedTabs, setAttachedTabs] = useState<chrome.tabs.Tab[]>([])
@@ -42,21 +32,16 @@ export function useChatActions(config: ChatActionsConfig) {
   }, [config.autoAttachActiveTab])
 
   const handleAccessModeChange = (newMode: ChatAccessMode) => {
-    track(config.events.modeChanged, { from: accessMode, to: newMode })
     setAccessMode(newMode)
   }
 
   const handleStop = () => {
-    track(config.events.stopClicked)
     stop()
   }
 
   const toggleTabSelection = (tab: chrome.tabs.Tab) => {
     setAttachedTabs((prev) => {
       const isSelected = prev.some((t) => t.id === tab.id)
-      track(config.events.tabToggled, {
-        action: isSelected ? 'removed' : 'added',
-      })
       if (isSelected) {
         return prev.filter((t) => t.id !== tab.id)
       }
@@ -65,7 +50,6 @@ export function useChatActions(config: ChatActionsConfig) {
   }
 
   const removeTab = (tabId?: number) => {
-    track(config.events.tabRemoved)
     setAttachedTabs((prev) => prev.filter((t) => t.id !== tabId))
   }
 
@@ -92,16 +76,10 @@ export function useChatActions(config: ChatActionsConfig) {
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault()
-    if (messages.length === 0) {
-      track(config.events.aiTriggered, {
-        tabs_count: attachedTabs.length,
-      })
-    }
     executeMessage()
   }
 
   const handleSuggestionClick = (suggestion: string) => {
-    track(config.events.suggestionClicked)
     executeMessage(suggestion)
   }
 

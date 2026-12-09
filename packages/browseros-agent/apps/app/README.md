@@ -124,12 +124,11 @@ bun run zip
 
 ### Environment Variables
 
-Set extension development values in the monorepo root `.env.development` file:
+Set extension development values in the monorepo root `.env.development` file.
+`VITE_ALPHA_FEATURES=true` turns on features that are still in testing:
 
 ```env
-SENTRY_ORG=your-org
-SENTRY_PROJECT=your-project
-SENTRY_AUTH_TOKEN=your-token
+VITE_ALPHA_FEATURES=true
 ```
 
 ## Release Flow

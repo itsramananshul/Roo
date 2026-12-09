@@ -3,10 +3,10 @@ import { type Tool, tool } from 'ai'
 import { z } from 'zod/v4'
 import {
   detectLineEnding,
-  executeWithMetrics,
   normalizeToLF,
   resolveWorkspacePath,
   restoreLineEndings,
+  runFilesystemTool,
   stripBom,
   toModelOutput,
 } from './utils'
@@ -82,7 +82,7 @@ export function createEditTool(cwd: string): Tool {
       new_string: z.string().describe('Replacement text'),
     }),
     execute: (params) =>
-      executeWithMetrics(TOOL_NAME, async () => {
+      runFilesystemTool(TOOL_NAME, async () => {
         const resolved = await resolveWorkspacePath(cwd, params.path)
         const raw = await readFile(resolved, 'utf-8')
 

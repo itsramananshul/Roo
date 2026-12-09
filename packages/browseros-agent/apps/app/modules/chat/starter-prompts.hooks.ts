@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { sentry } from '@/lib/sentry/sentry'
+import { logError } from '@/lib/log-error'
 import { getDefaultStarterPrompts } from './starter-prompts'
 import { observeStarterPrompts } from './starter-prompts-storage'
 
@@ -21,9 +21,7 @@ export function useStarterPrompts() {
         setLoadError(false)
       },
       (error) => {
-        sentry.captureException(error, {
-          extra: { message: 'Failed to load starter prompts' },
-        })
+        logError(error, { message: 'Failed to load starter prompts' })
         setLoading(false)
         setLoadError(true)
       },

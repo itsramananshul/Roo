@@ -22,8 +22,6 @@ import {
   FormMessage,
 } from '@/components/ui/form'
 import { Input } from '@/components/ui/input'
-import { HUB_PROVIDER_ADDED_EVENT } from '@/lib/constants/analyticsEvents'
-import { track } from '@/lib/metrics/track'
 import type { LlmHubProvider } from './models'
 
 const formSchema = z.object({
@@ -89,9 +87,6 @@ export const AddHubProviderDialog: FC<AddHubProviderDialogProps> = ({
     }
 
     onSave({ name: values.name.trim(), url })
-    if (!isEditing) {
-      track(HUB_PROVIDER_ADDED_EVENT, { name: values.name.trim(), url })
-    }
     form.reset()
     onOpenChange(false)
   }

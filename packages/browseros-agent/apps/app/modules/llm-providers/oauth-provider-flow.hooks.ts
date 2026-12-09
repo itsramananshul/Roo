@@ -8,15 +8,11 @@ import {
 import { CHATGPT_PROVIDER_DISPLAY_NAME } from '@/lib/llm-providers/provider-display-names'
 import { getProviderTemplate } from '@/lib/llm-providers/providerTemplates'
 import type { LlmProviderConfig, ProviderType } from '@/lib/llm-providers/types'
-import { track } from '@/lib/metrics/track'
 import { useOAuthStatus } from '@/modules/llm-providers/oauth-status.hooks'
 
 export interface OAuthProviderFlowConfig {
   providerType: ProviderType
   displayName: string
-  startedEvent: string
-  completedEvent: string
-  disconnectedEvent: string
   /** Client-side auth for providers with WAF-protected endpoints */
   clientAuth?: ClientAuthConfig
 }
@@ -102,7 +98,6 @@ export function useOAuthProviderFlow(
     providerSaveRef.current
       .then(() => {
         setPendingDeviceCode(null)
-        track(config.completedEvent, { email: status.email })
         toast.success(`${config.displayName} Connected`, {
           description: status.email
             ? `Authenticated as ${status.email}`
@@ -150,7 +145,6 @@ export function useOAuthProviderFlow(
     const verificationUri =
       deviceData.verification_uri_complete ?? deviceData.verification_uri
     window.open(verificationUri, '_blank')
-    track(config.startedEvent)
     setPendingDeviceCode({
       userCode: deviceData.user_code,
       providerName: config.displayName,
@@ -188,7 +182,6 @@ export function useOAuthProviderFlow(
 
       window.open(data.verificationUri, '_blank')
       startPolling()
-      track(config.startedEvent)
       setPendingDeviceCode({
         userCode: data.userCode,
         providerName: config.displayName,
@@ -200,7 +193,6 @@ export function useOAuthProviderFlow(
     if (!res.ok) throw new Error(`Server returned ${res.status}`)
     window.open(res.url, '_blank')
     startPolling()
-    track(config.startedEvent)
     toast.info(`Authenticating with ${config.displayName}`, {
       description: 'Complete the login in the opened tab.',
     })

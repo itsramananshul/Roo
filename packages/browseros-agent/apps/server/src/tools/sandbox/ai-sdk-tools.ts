@@ -10,7 +10,7 @@
 
 import type { ChatAccessMode } from '@browseros/shared/schemas/agent'
 import { type Tool, type ToolSet, tool } from 'ai'
-import { executeWithMetrics, toModelOutput } from '../filesystem/utils'
+import { runFilesystemTool, toModelOutput } from '../filesystem/utils'
 import { sandboxConfinementSupported } from './exec'
 import {
   runSandboxExec,
@@ -59,7 +59,7 @@ export function buildSandboxToolSet(options: SandboxToolSetOptions): ToolSet {
       description: SANDBOX_DESCRIPTIONS.write,
       inputSchema: sandboxWriteInput,
       execute: (args) =>
-        executeWithMetrics('sandbox_write', () =>
+        runFilesystemTool('sandbox_write', () =>
           runSandboxWrite(conversationId, args, access),
         ),
       toModelOutput,
@@ -68,7 +68,7 @@ export function buildSandboxToolSet(options: SandboxToolSetOptions): ToolSet {
       description: SANDBOX_DESCRIPTIONS.read,
       inputSchema: sandboxReadInput,
       execute: (args) =>
-        executeWithMetrics('sandbox_read', () =>
+        runFilesystemTool('sandbox_read', () =>
           runSandboxRead(conversationId, args, access),
         ),
       toModelOutput,
@@ -77,7 +77,7 @@ export function buildSandboxToolSet(options: SandboxToolSetOptions): ToolSet {
       description: SANDBOX_DESCRIPTIONS.list,
       inputSchema: sandboxListInput,
       execute: (args) =>
-        executeWithMetrics('sandbox_list', () =>
+        runFilesystemTool('sandbox_list', () =>
           runSandboxList(conversationId, args, access),
         ),
       toModelOutput,
@@ -87,7 +87,7 @@ export function buildSandboxToolSet(options: SandboxToolSetOptions): ToolSet {
       inputSchema: sandboxExecInput,
       // The AI SDK aborts this signal when the user stops the run.
       execute: (args, { abortSignal }) =>
-        executeWithMetrics('sandbox_exec', () =>
+        runFilesystemTool('sandbox_exec', () =>
           runSandboxExec(conversationId, args, abortSignal, access),
         ),
       toModelOutput,

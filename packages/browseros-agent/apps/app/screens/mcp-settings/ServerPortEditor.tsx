@@ -12,8 +12,6 @@ import {
 import { getBrowserOSAdapter } from '@/lib/browseros/adapter'
 import { getProxyPort } from '@/lib/browseros/helpers'
 import { BROWSEROS_PREFS } from '@/lib/browseros/prefs'
-import { MCP_PROXY_PORT_CHANGED_EVENT } from '@/lib/constants/analyticsEvents'
-import { track } from '@/lib/metrics/track'
 import { waitForServerHealth } from './server-health'
 import { PROXY_PORT_MIN, parseProxyPort } from './server-port-editor.helpers'
 
@@ -83,7 +81,6 @@ export const ServerPortEditor: FC<ServerPortEditorProps> = ({
       // Bail if the settings page unmounted mid-poll — don't poke a stale tree.
       if (!isMountedRef.current) return
       if (healthy) {
-        track(MCP_PROXY_PORT_CHANGED_EVENT, { port: result.port })
         setCurrentPort(result.port)
         toast.success('Server port updated', {
           description: `MCP clients now connect on port ${result.port}.`,

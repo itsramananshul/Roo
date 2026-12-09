@@ -14,11 +14,6 @@ mock.module('sonner', () => ({
 
 // Bun's module registry is process-scoped, so complete replacements are
 // checked against the real module shape and partial mocks pass through exports.
-const trackMock = {
-  track: () => {},
-} satisfies typeof import('@/lib/metrics/track')
-mock.module('@/lib/metrics/track', () => trackMock)
-
 const clientOauthMock = {
   requestDeviceCode: async () => {
     throw new Error('not used')
@@ -65,9 +60,6 @@ mock.module(
 const chatgptConfig: OAuthProviderFlowConfig = {
   providerType: 'chatgpt-pro',
   displayName: 'ChatGPT',
-  startedEvent: 'settings.chatgpt_pro.oauth_started',
-  completedEvent: 'settings.chatgpt_pro.oauth_completed',
-  disconnectedEvent: 'settings.chatgpt_pro.oauth_disconnected',
 }
 
 let saveOAuthProviderFromStatus: typeof import('./oauth-provider-flow.hooks').saveOAuthProviderFromStatus

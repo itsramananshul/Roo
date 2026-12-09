@@ -21,14 +21,6 @@ mock.module('@/components/ui/button', () => ({
     createElement('button', { type: 'button' }, children),
 }))
 
-mock.module('@/lib/metrics/track', () => ({
-  track: () => {},
-}))
-
-mock.module('@/lib/sentry/sentry', () => ({
-  sentry: { captureException: () => {} },
-}))
-
 mock.module('@/lib/browseros/helpers', () => ({
   getMcpServerUrl: async () => 'http://127.0.0.1:9200/mcp',
 }))

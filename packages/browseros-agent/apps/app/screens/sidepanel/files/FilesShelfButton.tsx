@@ -23,7 +23,7 @@ import {
 } from '@/components/ui/sheet'
 import { Switch } from '@/components/ui/switch'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { sentry } from '@/lib/sentry/sentry'
+import { logError } from '@/lib/log-error'
 import { rawFileUrl } from '@/modules/chat/message-previews'
 import {
   type FileIconKind,
@@ -185,9 +185,7 @@ const FileRow: FC<{ file: ShelfFile; baseUrl: string }> = ({
         filename: file.name,
       })
     } catch (error) {
-      sentry.captureException(error, {
-        extra: { message: 'Files shelf download failed' },
-      })
+      logError(error, { message: 'Files shelf download failed' })
       toast.error(`Couldn’t download ${file.name}.`)
     }
   }
