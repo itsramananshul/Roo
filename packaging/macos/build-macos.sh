@@ -676,7 +676,13 @@ step "Signing"
 # (microphone, speech, other apps' data, Full Disk Access) across updates.
 # ROO_SIGN_IDENTITY=- signs ad hoc instead.
 if [ "${ROO_SIGN_IDENTITY:-}" != "-" ]; then
-  eval "$("$SCRIPT_DIR/tools/signing-identity.sh")"
+  # A failure here must stop the build: falling back to ad hoc would quietly
+  # make macOS forget its permissions after the update.
+  signing_env="$("$SCRIPT_DIR/tools/signing-identity.sh")" || {
+    echo "Could not load the Roo signing certificate (set ROO_SIGN_IDENTITY=- to sign ad hoc)." >&2
+    exit 1
+  }
+  eval "$signing_env"
 fi
 export ROO_SIGN_IDENTITY="${ROO_SIGN_IDENTITY:--}" ROO_SIGN_KEYCHAIN="${ROO_SIGN_KEYCHAIN:-}"
 SIGN_ARGS=(--sign "$ROO_SIGN_IDENTITY")
