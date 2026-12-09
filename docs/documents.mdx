@@ -1,0 +1,93 @@
+---
+title: "Documents & OCR"
+description: "Roo reads PDFs, Office files, CSVs and images (with native OCR), creates PDF, Word, Excel, CSV and PowerPoint files, fills PDF forms and parses invoices."
+---
+
+Roo treats documents as first-class work, not as something to copy and paste. Everything
+on this page runs on your machine.
+
+## Reading
+
+Two ways in:
+
+- **Attach** files to a message (see [Attachments](/side-panel#attachments)). Roo extracts
+  the text before the turn.
+- Let the agent open them itself with **`document_read`**. It takes an absolute path, such as
+  a file it just downloaded. In a chat turn it can also read files in your selected workspace
+  folder (relative paths work) and in your **Downloads** folder. Long documents come back a
+  page at a time by line, and the agent continues with an offset.
+
+| Format | How it's read |
+|---|---|
+| PDF | Text layer. Pages with almost no text are treated as scans and OCR'd |
+| Word `.docx`, Excel `.xlsx`, PowerPoint `.pptx` | Parsed directly: paragraphs, sheets as tables, slide text |
+| CSV, Markdown, plain text, JSON, HTML | As text |
+| Images | OCR, plus the image dimensions |
+
+### OCR
+
+Roo uses the operating system's own text recognition, so nothing is bundled or downloaded:
+
+- **macOS**: Apple Vision. Scanned PDF pages are rasterized with PDFKit.
+- **Windows**: `Windows.Media.Ocr`. PDF pages are rasterized with `Windows.Data.Pdf`.
+- Other platforms report that OCR is unavailable.
+
+Recognized lines are laid back out as rows, with tabs between widely separated columns, so
+tables in scans stay readable.
+
+### What the agent may open
+
+`document_read` follows the same rule as Roo's file tools, so it is never a wider window onto
+your disk. It can open files Roo's tools produced for this conversation, plus, in a chat turn,
+your workspace folder and Downloads. Roo's own data folder is off limits except for the
+tool-output folder.
+
+## Invoices
+
+**`document_parse_invoice`** reads an invoice file (any format `document_read` handles,
+including scans) or pasted text. It returns vendor, invoice number, issue and due dates,
+currency, subtotal, tax, total and, when they are tabular, line items. Alongside them come a
+raw-text excerpt, arithmetic checks, and a `missing` list for fields it couldn't find. It is
+heuristic, so the agent is told to verify fields against the excerpt.
+
+## PDF forms
+
+**`pdf_form`** works on fillable (AcroForm) PDFs:
+
+1. `inspect` lists every field: name, type (text, checkbox, radio, dropdown, list, button,
+   signature), options and current value.
+2. `fill` sets values by exact field name. It can optionally **flatten** the form so it can't
+   be edited, and saves a new PDF. The original file is never modified.
+
+A typical request: *"Download the W-9 from this page and fill it from my attached details."*
+
+## Creating files
+
+| Tool | Creates | Input |
+|---|---|---|
+| `document_pdf` | PDF | HTML the agent writes, with its own CSS; paper size, orientation, backgrounds. Rendered in a throwaway background tab |
+| `document_docx` | Word | Markdown (headings, nested lists, pipe tables, code, quotes, bold/italic/links) and/or structured blocks, including page breaks |
+| `document_xlsx` | Excel | One or more sheets with a bold frozen header row, typed cells, column widths and `=` formulas |
+| `document_csv` | CSV | Header plus rows (RFC 4180, UTF-8) |
+| `document_pptx` | PowerPoint | Deck title and subtitle, one slide per entry with bullets, speaker notes (16:9) |
+| `pdf` | PDF | The page the browser is on, printed as-is |
+| `extract` | JSON, CSV or XLSX | Tables, repeated records or auto-detected lists on the current page |
+| `image_annotate` | PNG | Rectangles, arrows and labels drawn on an image or a fresh screenshot |
+
+Created files go to the **tool-output folder** inside the Roo data folder. Documents, extracts,
+filled forms and annotated images keep the name the agent chose, and a name that already exists
+gets a numeric suffix, so nothing is overwritten. Page prints from `pdf` get a generated name. They
+appear in the [Files shelf](/side-panel#the-files-shelf), and the agent's answer previews them.
+
+## Seeing and pointing
+
+Two tools help when words aren't enough:
+
+- **`screenshot_marks`** puts a numbered box on every interactive element in the viewport and
+  returns a table of mark → role, name, element ref and position. The agent can then
+  `act` with `mark=7` instead of guessing coordinates. Marks go stale after a navigation, and
+  `act` refuses stale marks instead of clicking whatever moved there.
+- **`image_annotate`** draws on a screenshot or any image to show you where something is,
+  using the same coordinates `screenshot_marks` reports.
+
+See the [Tools reference](/tools) for every parameter-level detail.

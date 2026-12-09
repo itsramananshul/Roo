@@ -1,78 +1,69 @@
 ---
-title: "BrowserOS neo"
-description: "The browser your AI can actually use. It's your browser, your logins, your control."
-keywords: ["BrowserOS neo", "browser for AI agents", "AI browser", "Claude Code browser", "MCP browser"]
+title: "Introduction"
+description: "Roo is a desktop web browser with an AI agent built in. Browse as you always do, and hand the agent anything from a quick question to a multi-step task in your signed-in tabs."
+keywords: ["Roo", "AI browser", "browser agent", "Claude Code browser", "Codex browser", "local AI agent"]
 ---
 
-<video
-  controls
-  className="w-full aspect-video rounded-xl"
-  src="https://github.com/browseros-ai/BrowserOS/releases/download/onboarding-video/v0.1.0/first-run-demo.mp4"
-  poster="https://github.com/browseros-ai/BrowserOS/releases/download/onboarding-video/v0.1.0/first-run-demo-poster.png"
-></video>
+<img src="/images/roo/home.png" alt="Roo home screen with the provider picker and a running agent" className="rounded-xl" />
 
-BrowserOS neo is a browser your AI can actually use. You install it and use it like any browser. Once you're signed in to the sites you use every day, your AI can use those same logins to get real work done. You watch every step on your new tab page, and replay anything it did like a video.
+Roo is a web browser for macOS and Windows with an AI agent built into its side panel. It is
+a complete browser first: your tabs, sign-ins, extensions, bookmarks and history work the way
+you expect. When you want help, press **Alt+A**, say what you want, and the agent does it in
+the same browser. It reads the page you're on, clicks and types in your signed-in tabs, reads
+and writes PDF, Word, Excel and PowerPoint files, and keeps working until the result exists.
 
-## The problem
+You choose the model. Use your own provider (Anthropic, OpenAI, Google, OpenRouter, Ollama,
+LM Studio and more), sign in with a ChatGPT or Copilot subscription, or drive Roo with a
+coding-agent CLI you already have (Claude Code, Codex, OpenCode, Gemini CLI and others).
+Conversations, memory and files stay in a local database and folder on your computer. Roo has
+no account and no cloud sync.
 
-Your AI is smart. But it can't press the buttons.
+Roo is designed, built and maintained by Anshul Raman as an independent project.
 
-Ask it to book a flight, download an invoice, or send a message from your inbox. It stops at the login screen. Today's tools open a blank browser where nothing is signed in, or a browser running on some remote cloud. Neither one can do your real work.
+## What Roo does
 
-## The idea
-
-BrowserOS neo is a real browser you install and use. Because it's your browser, your logins are already there. Your email, your calendar, your bank, your work tools: all signed in.
-
-When your AI drives BrowserOS neo, it can actually do things. Book a meeting on your calendar. Reply to an email from your inbox. Get the numbers from a Notion doc. File an expense. The 15-minute chores you keep meaning to get to just get done.
-
-## Three things you get
-
-<CardGroup cols={3}>
-  <Card title="Your logins" icon="key">
-    Your Gmail, your calendar, your bank, your work tools. Already signed in. Your AI uses the logins you already have.
+<CardGroup cols={2}>
+  <Card title="Knows the page" icon="eye" href="/side-panel#page-context">
+    Every message carries the visible text, headings and metadata of the active tab. Type `@` to bring in any other tab.
   </Card>
-  <Card title="A dashboard that watches" icon="binoculars">
-    A dashboard on your new tab shows every AI working right now. Which site it's on, what it's doing, how far along.
+  <Card title="Works in your browser" icon="hand" href="/tools">
+    47 browser tools: an accessibility snapshot with stable refs, click-by-number screenshots, forms, dialogs, file pickers, drag-and-drop, downloads, and checks that confirm the job is done.
   </Card>
-  <Card title="Replay every session" icon="rotate-ccw">
-    Every session becomes a video you can replay. If your AI got something wrong, hit rewind and see where. If it went right, you know the recipe.
+  <Card title="Reads and writes documents" icon="file-lines" href="/documents">
+    Reads PDFs (with native OCR for scans), Office files, CSVs and images. Creates PDF, DOCX, XLSX, CSV and PPTX. Fills PDF forms.
+  </Card>
+  <Card title="Finishes the job" icon="flag-checkered" href="/side-panel">
+    No step cap. `/goal` keeps it working until the goal is done or truly blocked, and you can steer it mid-run.
+  </Card>
+  <Card title="Remembers what matters" icon="brain" href="/memory">
+    Local memory with site rules, people and projects, and optional browsing memory. A credential guard keeps passwords and keys out.
+  </Card>
+  <Card title="Works while you don't" icon="clock" href="/schedules-and-watches">
+    Scheduled tasks with retries and diffs, page watches with notifications, and playbooks you can rerun by name.
   </Card>
 </CardGroup>
 
-## See it in action
+## You stay in control
 
-Three steps from asking your AI to replaying what it did.
-
-<Steps>
-  <Step title="Connect BrowserOS neo to your AI">
-    One click connects BrowserOS neo to Claude Code, Cursor, Codex, and other AI tools. Nothing to set up.
-  </Step>
-  <Step title="Give it a real task">
-    In your AI chat, ask it to do something you actually need done. Something like: `Book me the cheapest morning flight from SFO to NYC next Friday.`
-  </Step>
-  <Step title="Watch it work, replay it later">
-    Open a new tab. Your AI's session shows up on your dashboard, live, with a preview of what it's doing. When it's done, you can replay the whole run like a video.
-  </Step>
-</Steps>
-
-## Your stuff stays yours
-
-Everything that happens in BrowserOS neo stays on your computer. Your sessions, your screenshots, your history: none of it goes anywhere. We don't have servers to store it, and no dashboard to peek at what you're doing.
-
-<Card title="Privacy and data" icon="lock" href="/neo/privacy">
-  The full breakdown of what stays on your machine.
-</Card>
+- **Access modes.** Choose **Full access**, **Auto** or **Manual** per conversation. See
+  [Access modes](/access-modes).
+- **Stop at any time.** The tab the agent is working in glows and shows a **Stop** button.
+- **Private by default.** Incognito chats are never saved, browsing memory is off until you
+  turn it on, and phone access is off until you pair a device. See
+  [Privacy & security](/privacy-and-security).
+- **Verified updates.** Roo updates itself from GitHub Releases and refuses any installer whose
+  checksum doesn't match. See [Updates](/updates).
 
 ## Get started
 
 <CardGroup cols={3}>
-  <Card title="Download BrowserOS neo" icon="download" href="https://browseros.com/agents">
-    macOS, Windows, and Linux. Free and open source.
+  <Card title="Install Roo" icon="download" href="/installation">
+    macOS and Windows, from GitHub Releases.
   </Card>
-  <Card title="Connect your AI" icon="plug" href="/neo/mcp">
-    One-click setup for Claude Code, Cursor, Codex, VS Code, Zed, and more.
+  <Card title="Quick start" icon="play" href="/quickstart">
+    Connect a model and run your first task.
   </Card>
-  <Card title="Your first run" icon="play" href="/neo/how-it-works">
-    A guided walkthrough from install to your first task.
+  <Card title="Everyday browsing" icon="globe" href="/browsing">
+    The browser, the toolbar and the agent together.
   </Card>
 </CardGroup>

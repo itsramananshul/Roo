@@ -1,0 +1,71 @@
+---
+title: "Model providers"
+description: "Connect a cloud API key, a subscription sign-in, or a model running on your own machine."
+---
+
+A model provider powers Roo's own agent. Add one in **Settings → AI & Agents**, then pick it in
+the provider picker at the top of the side panel. You can add as many as you like and switch
+per conversation.
+
+## Cloud providers with an API key
+
+| Provider | Notes |
+|---|---|
+| Anthropic | Claude models |
+| OpenAI | GPT models |
+| Google | Gemini models |
+| OpenRouter | Many vendors' models through one key |
+| Azure OpenAI | Needs your resource name or endpoint URL |
+| Amazon Bedrock | AWS access key, secret, region and optional session token |
+| Moonshot | Kimi models |
+| OpenAI-compatible | Any endpoint that speaks the OpenAI API: give a base URL, an optional key and optional extra headers |
+
+## Sign in with a subscription
+
+No API key needed. Roo signs in on your behalf and keeps the token in its local database:
+
+- **ChatGPT Plus/Pro**: sign in with your OpenAI account in the browser.
+- **GitHub Copilot**: Roo shows a device code. Enter it on GitHub and authorize.
+- **Qwen Code**: the same device-code flow, on Qwen's site.
+
+## Local models
+
+Run models on your own computer and nothing leaves it:
+
+| App | Default address |
+|---|---|
+| Ollama | `http://localhost:11434/v1` |
+| LM Studio | `http://localhost:1234/v1` |
+
+Start the app, load a model, then add the provider in Roo with that model's id. Agent work
+needs a long context. Give the model a large context length in Ollama or LM Studio, and set
+the same **context window** on the provider in Roo so Roo manages the conversation to fit.
+
+## Provider settings
+
+Every provider has:
+
+| Setting | |
+|---|---|
+| Model | The model id to use |
+| Context window | 1,000 to 2,000,000 tokens. Roo compacts the conversation before it overflows |
+| Supports images | Send screenshots and image attachments as images; without it, images are OCR'd to text |
+| Temperature | 0 to 2 |
+| Reasoning effort / summary | For models that support reasoning |
+
+Keys are stored in Roo's local database. The settings screens show only whether a key is set,
+never the key itself.
+
+## Keeping model lists current
+
+**Scan & refresh** (in **Settings → AI & Agents** and in the provider picker's menu) pulls the
+live model list from every provider that publishes one, using your own key: OpenAI,
+Anthropic, Google, OpenRouter, Moonshot, Ollama, LM Studio and OpenAI-compatible endpoints.
+The others keep the list that ships with Roo. The same button also finds new
+[coding-agent CLIs](/agents-and-models#cli-agents).
+
+## Choosing a model
+
+Agent work clicks real buttons across many steps, so strong reasoning matters more than raw
+speed. Use a capable cloud model for long multi-step tasks. Local and smaller models work
+well for questions about a page, summaries and extraction.

@@ -1,0 +1,35 @@
+---
+title: "Roo as an MCP server"
+description: "Use Roo's browser tools from Claude Code, Codex, Claude Desktop or any MCP client."
+---
+
+Roo runs a local MCP server that exposes its whole tool catalogue: browser control, documents,
+playbooks, page watches and more. Any MCP client on your computer can use it to drive your
+real, signed-in browser.
+
+## Connect a client
+
+Open **Settings → Roo as MCP**. The **Roo MCP Server** card shows the server URL, and you can
+change the **Server port** there. **Quick setup** gives a copy-ready snippet for each client:
+
+| Client | How |
+|---|---|
+| Claude Code | One `claude mcp add --transport http …` command |
+| Codex | One `codex mcp add …` command |
+| Claude Desktop | A `claude_desktop_config.json` entry that bridges with `mcp-remote` |
+| Other agents | A JSON entry with `type` and `url` for any client that takes an HTTP MCP server |
+
+Paste the snippet, restart the client if it needs it, and Roo's tools appear in that client.
+**Available Tools** on the same page lists what the server offers.
+
+## What clients get
+
+External clients get the same catalogue as Roo's own agents; see the
+[Tools reference](/tools). A few things differ:
+
+- The sandbox tools need a Roo conversation, so they answer with an error for an external
+  client.
+- A client that asks for a read-only catalogue gets only the tools marked read-only.
+
+You don't need this page to use Claude Code or Codex **inside** Roo's side panel; Roo connects
+them itself. See [Agents & models](/agents-and-models#cli-agents).

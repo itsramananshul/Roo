@@ -1,0 +1,137 @@
+---
+title: "The side panel and chat"
+description: "One composer for questions and tasks, with attachments, steering, goals, branching, search, a run timeline and voice."
+---
+
+The side panel is where you work with Roo. Open it with **Alt+A** or the Roo toolbar button
+("Ask Roo"). Runs happen in Roo's local server, so you can switch tabs, close the panel or
+keep browsing while the agent works. Each conversation stays pinned to its own agent and
+model, so several conversations can run at once.
+
+## One composer
+
+There is no Chat/Agent switch. Every message goes to a full agent, and how much it may do
+is set by the **access mode** pill under the composer (**Full access**, **Auto** or
+**Manual**; see [Access modes](/access-modes)). Next to it:
+
+- **Memory**: turns personal memory on or off for this conversation.
+- **Workspace folder**: picks a folder for the file tools ("Select workspace folder").
+- **Connect apps**: opens the app integrations (Gmail, Slack, GitHub and more). See
+  [Connect apps](/connect-apps).
+
+When the selected agent is a coding-agent CLI, the header also shows a **model picker**;
+see [Agents & models](/agents-and-models#models-for-cli-agents).
+
+## Page context
+
+You never paste the page in. When you send, Roo reads the **visible text, up to 40
+headings, and metadata** (URL, title, description, site name) of:
+
+- the active tab, which is attached when the panel opens on a web page;
+- every tab you add with `@` (type `@` at the start of a word, or click the tabs button). A
+  picker lists the tabs in the window.
+
+Text you select on a page (up to 5,000 characters) appears as a chip above the composer
+and goes with your next message. Page text reaches the model inside an untrusted-data block.
+When the agent needs to act, it takes an accessibility snapshot separately.
+
+## Attachments
+
+Drop files on the composer, paste them, or use the paperclip.
+
+| | |
+|---|---|
+| **Images** (sent as images to vision models; OCR'd for text-only models) | PNG, JPEG, WebP, GIF. Images over 1.5 MB are downscaled to 2048 px on the long edge |
+| **Documents** (text extracted on your machine) | PDF (scanned pages OCR'd), DOCX, XLSX, PPTX, CSV, TSV, Markdown, TXT/log, JSON, HTML, XML, YAML |
+| **Other images** | HEIC, TIFF and BMP are OCR'd |
+| **Limits** | 25 MB per file, 10 files and 64 MB per message. Extracted text is capped at 50,000 characters per document and 120,000 per message |
+
+Legacy `.doc`, `.xls` and `.ppt` files are refused with a hint to save them in the modern
+format. Attachments are added before sending. While a run is live, the paperclip waits for
+the next turn.
+
+## The Files shelf
+
+The folder icon in the header opens **Files**: "Documents the agent created and files it
+downloaded." Tabs filter **All / Created / Downloaded**, and a **Captures** switch also
+shows tool scratch output such as page dumps and screenshots. Each file can be opened in a
+new tab, downloaded, or shown in Finder/Explorer.
+
+## Previews
+
+When an answer mentions a local file by absolute path (or you attached one), Roo previews it
+under the message: images and PDFs inline, the first 50 rows of a CSV/TSV as a table, and an
+Open/Download card for Office files. Up to 8 previews per message.
+
+## Steer a running turn
+
+You don't have to wait for the agent to finish. While a run is live, the composer stays
+open: **Send** ("Send without stopping the run") delivers your message into the run, and a
+red **Stop** sits next to it.
+
+- With a model provider, the message is folded into the agent's **next step** of the same turn.
+- With a CLI agent, it is queued and sent as the **next turn** of the same run.
+
+Messages waiting to be read show as chips above the composer ("Sent to the agent while it
+works"). While a chip is still queued you can **Edit** it or **Cancel** it. If you stop the
+run before the agent reads a message, it is marked "Not delivered" and the agent is told
+not to act on it.
+
+## Goals
+
+`/goal <objective>` sets a standing objective for the conversation and starts working on it.
+Normally a turn ends when the agent stops calling tools; with a goal, Roo sends the agent
+back to work after every turn, until it either:
+
+- calls `goal_complete` with a summary, or `goal_blocked` with what only you can resolve
+  (a login, CAPTCHA, 2FA, payment, or a real ambiguity); CLI agents end their reply with
+  `GOAL_COMPLETE:` or `GOAL_BLOCKED:` instead;
+- or you press **Stop**, which pauses the goal; **Resume** continues it.
+
+A banner above the composer shows the goal and its state. `/goal off` (or `clear`) or the ×
+removes it. There is no iteration cap, so use goals for work that has a clear finish line.
+
+## Branch, edit and replay
+
+Nothing you do here rewrites a conversation. Each action creates a new conversation that
+starts from a point in this one:
+
+- **Branch from here** on any message.
+- **Edit and resend** on your own message opens the text (and its attachments) and sends
+  the edited version in a new branch.
+- **Replay** in the run timeline reruns a request in a new branch.
+
+A branch shows a "Branched from …" link back to the exact message it came from.
+
+## Run timeline
+
+The timeline icon in the header opens **Run timeline**: every tool call in the conversation,
+grouped by the request that caused it. Each call shows its status, tool name, duration, start
+time, a summary of its arguments, any error, and up to two screenshots. Timings update live
+while a run is going.
+
+## Search
+
+The magnifier in the header searches **every saved conversation, message by message, and your
+memory notes**, on this device. Click a conversation hit to jump straight to that message;
+memory hits open Settings → Memory. Chats in incognito windows are not saved, so they are not
+searchable. When [browsing memory](/browsing#browsing-memory) is on, pages you've visited
+appear too, under **Pages I've seen**.
+
+## Voice
+
+- **Dictate**: click the mic to start and stop, or hold it and release to insert the text.
+- **Hold-to-talk hotkey**: hold **Right Option/Alt** (configurable) on a web page or in the
+  panel. If the panel is closed, the hotkey opens it. "Send when I let go" is off by default.
+- **Engine**: by default, audio is sent to the `/audio/transcriptions` endpoint of a provider
+  you already configured (OpenAI, an OpenAI-compatible server such as Groq or a local Whisper,
+  or Azure). That provider receives and bills the recording. Browser speech recognition is
+  available as an experimental option.
+- **Read aloud** on any answer uses the browser's built-in speech synthesis.
+
+Configure all of this in **Settings → Voice input**.
+
+## Saving and incognito
+
+Conversations are saved in Roo's local database. Chats in an incognito window show "this chat
+is not saved to history". Nothing from them is stored, searched or learned into memory.

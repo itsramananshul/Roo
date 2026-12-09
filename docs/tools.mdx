@@ -1,0 +1,141 @@
+---
+title: "Tools reference"
+description: "Every tool Roo's agent can call: what it does, whether it changes anything, and which agents get it."
+---
+
+{/* Built from packages/browser-mcp/src/tools/registry.ts and apps/server/src/api/services/mcp/server-tools.ts (names, titles and readOnlyHint). Keep in sync when either list changes. */}
+
+Roo serves **47 browser tools** and **10 server tools** on one MCP catalogue. Native model agents and CLI agents (Claude Code, Codex, OpenCode and the rest) get the same catalogue, and so does any external MCP client you connect to **Settings → Roo as MCP**. Native model agents also get a few tools that only make sense inside Roo's own agent loop (listed at the end).
+
+**Read-only** means the tool carries the MCP `readOnlyHint`: it changes nothing in the browser or in existing files. When an external client asks for a read-only catalogue, it gets only these. Tools that create a *new* file in the tool-output folder (the document creators, `pdf`, `image_annotate`) are marked read-only because nothing existing is modified.
+
+## Browser tools
+
+### Tabs, windows and navigation
+
+| Tool | What it does | Access |
+|---|---|---|
+| `tabs` | List, open, close and find the active tab, or bring a page to the front to show it to you. Prefers cloning a tab you are using over taking it over. | Changes state |
+| `tab_groups` | List groups, group pages, update a group (title, color, collapsed), ungroup pages or close a group. | Changes state |
+| `windows` | List, create, close or focus browser windows. | Changes state |
+| `popups` | List and close tabs or windows that pages opened by themselves (`window.open`, `target=_blank`). | Changes state |
+| `navigate` | Load a URL, or go back, forward or reload. Returns a fresh snapshot. | Changes state |
+| `history` | Recent browsing history: URLs, titles, visit times and counts. | Read-only |
+| `wait` | Pause for a time, or until text or a CSS selector appears (reports whether it matched). | Read-only |
+
+### Seeing the page
+
+| Tool | What it does | Access |
+|---|---|---|
+| `snapshot` | The page as an accessibility tree. Every actionable element gets a stable `[ref=eN]`, and iframes are stitched in. | Read-only |
+| `diff` | What changed on the page since the last snapshot or diff. | Read-only |
+| `read` | Page content as Markdown, plain text or a list of links, optionally limited to a selector or the viewport. | Read-only |
+| `web_read` | Read a URL or open page as clean Markdown, in a background tab of your signed-in browser. Uses site APIs and feeds when they exist (GitHub, Reddit threads, YouTube transcripts, RSS/Atom), rejects cookie banners first, and reports login walls and CAPTCHAs instead of guessing. | Read-only |
+| `grep` | Search the snapshot lines (keeping refs) or the visible text without dumping the page. | Read-only |
+| `find` | Find elements from a plain-language description ("the login button", "basket") and get ranked candidates with refs and a suggested `act` call. Deterministic, no model call. | Read-only |
+| `screenshot` | A screenshot of the viewport or full page, returned inline. | Read-only |
+| `screenshot_marks` | A viewport screenshot with a numbered box on every interactive element, plus a table of mark → role, name, ref and x/y. | Read-only |
+
+### Acting on the page
+
+| Tool | What it does | Access |
+|---|---|---|
+| `act` | Click, type, fill one or many fields, press keys, hover, focus, check, select, scroll, drag. Targets can be refs, coordinates, or `mark=N` from the latest `screenshot_marks`. Reads back a diff. | Changes state |
+| `dialog` | List, accept or dismiss JavaScript dialogs (alert, confirm, prompt, "Leave site?"), which otherwise freeze the page. | Changes state |
+| `file_chooser` | Answer a file picker that a custom upload button opens, or cancel it. | Changes state |
+| `upload` | Set local file paths on a file input. | Changes state |
+| `drop` | Drop local files, text, HTML or a URL onto an element, like dragging from the desktop. For drag-and-drop upload zones and editors without a file input. | Changes state |
+| `clipboard` | Read or write the clipboard through a page, or paste into an element with a real paste command (for canvas and rich editors where typing does not work). | Changes state |
+| `download` | Click an element that triggers a download and save the file to the tool-output folder. | Changes state |
+| `downloads` | List recent downloads, wait for one to finish and get its path, or cancel one. | Changes state |
+| `consent_dismiss` | Dismiss a cookie-consent banner, always choosing reject or only-necessary, never accept. | Changes state |
+
+### Checking and showing results
+
+| Tool | What it does | Access |
+|---|---|---|
+| `verify` | Check the page before calling a task done: elements visible or absent, text, URL and title, counts, input values. Every check returns pass or fail with evidence. No model call, nothing changes. | Read-only |
+| `highlight` | Draw a labelled outline around elements or areas to show you where something is. Purely visual; it clears on the next navigation, after a set time or on request. | Read-only |
+
+### Browser prompts and permissions
+
+| Tool | What it does | Access |
+|---|---|---|
+| `site_permissions` | Grant, deny or reset a site's permission request (camera, microphone, location, notifications, clipboard…) for this browser session, without changing saved site settings. | Changes state |
+| `http_auth` | Detect an HTTP Basic/Digest sign-in prompt and, with credentials you gave for that site, sign in to that origin only. | Changes state |
+| `native_prompt` | Read or answer browser prompts outside any page, such as "Add extension?" or "Save password?" (print and other sheets on macOS). | Changes state |
+
+### Extracting data
+
+| Tool | What it does | Access |
+|---|---|---|
+| `extract` | Pull tables, records (CSS item + fields) or auto-detected repeated items into JSON, CSV or XLSX, optionally after scrolling. Returns a preview and the file path. | Read-only |
+
+### Reading documents
+
+| Tool | What it does | Access |
+|---|---|---|
+| `document_read` | Read a local PDF (scanned pages OCR'd), DOCX, XLSX, PPTX, CSV, Markdown, text, JSON, HTML or image (OCR) as text, paginated by line. | Read-only |
+| `document_parse_invoice` | Extract vendor, invoice number, dates, currency, subtotal, tax, total and line items from an invoice file or text, with arithmetic checks. | Read-only |
+| `pdf_form` | Inspect a fillable PDF's fields, or fill them (optionally flattening) into a new PDF. The source is never modified. | Changes state |
+
+### Creating files
+
+| Tool | What it does | Access |
+|---|---|---|
+| `pdf` | Print the current page to a PDF file. | Read-only |
+| `document_pdf` | Render HTML the agent writes into a PDF (paper size, orientation, backgrounds). | Read-only |
+| `document_docx` | Create a Word document from Markdown and/or structured blocks (headings, lists, tables, code, quotes, page breaks). | Read-only |
+| `document_xlsx` | Create an Excel workbook: several sheets, bold frozen header, typed cells, column widths, formulas. | Read-only |
+| `document_csv` | Create an RFC 4180 CSV file from a header and rows. | Read-only |
+| `document_pptx` | Create a 16:9 PowerPoint deck: title slide, one slide per entry with bullets, speaker notes. | Read-only |
+| `image_annotate` | Draw rectangles, arrows and labels on an image or a fresh screenshot and save a new PNG. | Read-only |
+
+### Developer and site tools
+
+| Tool | What it does | Access |
+|---|---|---|
+| `console` | Read a page's console messages, uncaught exceptions and browser log entries. | Read-only |
+| `network` | Capture a page's network requests, read response bodies, or export a HAR file. Authorization and cookie headers are always redacted. | Read-only |
+| `cookies` | List a page's cookies and storage keys (values hidden unless asked), delete cookies, or clear an origin's site data. | Changes state |
+| `emulate` | Emulate a device or environment in one tab: device preset or viewport, touch, geolocation, timezone, locale, color scheme, reduced motion, print media, network and CPU throttling, user agent, extra headers. Never changes your own settings. | Changes state |
+| `webmcp` | List and call tools a website declares through WebMCP (`navigator.modelContext`). | Changes state |
+
+### Scripting
+
+| Tool | What it does | Access |
+|---|---|---|
+| `evaluate` | Run JavaScript in the page and return the value (30 s cap per call). | Changes state |
+| `run` | Run a script against the browser SDK in the server for multi-step flows and extraction. | Changes state |
+
+## Server tools
+
+These need Roo's database or the calling conversation, so the server adds them to the same catalogue.
+
+| Tool | What it does | Access |
+|---|---|---|
+| `watch_page` | Start watching a page (default: the active tab), optionally a CSS selector, every N minutes. You get a notification when its text changes. | Changes state |
+| `playbook_list` | List saved skills and site playbooks. | Read-only |
+| `playbook_run` | Fetch a playbook by name (case-insensitive, close names match) and return its steps to carry out now. | Changes state |
+| `playbook_save` | Save a skill (a whole task) or a site playbook (guidance for one domain). Refuses steps containing secrets. | Changes state |
+| `site_notes` | Show the site playbooks and memory site rules for the active tab's site or a given domain. | Read-only |
+| `sandbox_write` | Write or append a text file in this conversation's sandbox folder. | Changes state |
+| `sandbox_read` | Read a text file from the sandbox folder. | Read-only |
+| `sandbox_list` | List files in the sandbox folder. | Read-only |
+| `recall` | Search pages you have visited in Roo (browsing memory, off unless you turn it on): title, URL, visit time and a matching snippet. Not a web search. | Read-only |
+| `ask_user` | Pause and ask you something: a question (optionally with choices), an approval before a risky step such as paying, sending or deleting, or a takeover where you finish something in a tab (a CAPTCHA, a sign-in) and press Done. The run waits until you answer or press Stop. | Read-only |
+
+## Native agent only
+
+These are attached inside Roo's own agent loop and are not served over MCP. CLI agents bring their own shell and file tools.
+
+| Tool | What it does | When it is available |
+|---|---|---|
+| `filesystem_read` | Read a file with line numbers (or an image), paginated. Without a workspace folder it reads only files Roo's tools produced. | Always |
+| `filesystem_ls`, `filesystem_find`, `filesystem_grep` | List, glob and regex-search inside the selected workspace folder. | A workspace folder is selected |
+| `filesystem_write`, `filesystem_edit`, `filesystem_bash` | Create or overwrite files, make exact-match edits, and run shell commands in the workspace folder. | A workspace folder is selected, in Full access or Manual (withheld in Auto) |
+| `sandbox_exec` | Run a shell command in the conversation's sandbox folder. No time limit: it runs until it exits or you press Stop, which kills the whole process tree. | Full access only |
+| `goal_complete`, `goal_blocked` | End a `/goal`: complete with a summary, or blocked with what only you can resolve (login, CAPTCHA, 2FA, payment, real ambiguity). | Always attached; they do nothing unless a goal is set |
+| `suggest_schedule`, `suggest_app_connection` | Offer to schedule a task that could recur, or to connect an app. Both appear as cards in the chat. | Interactive chats, not scheduled runs |
+
+In Full access, the native agent's `sandbox_*` tools also accept absolute and `~` paths, so they can work anywhere your user account can. See [Access modes](/access-modes).

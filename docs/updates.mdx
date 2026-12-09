@@ -1,0 +1,61 @@
+---
+title: "Updates"
+description: "How Roo finds, verifies and installs new versions from GitHub Releases."
+---
+
+Roo updates itself from its [GitHub Releases](https://github.com/itsramananshul/Roo/releases).
+Installing an update replaces the app only. Your conversations, memory, settings and browser
+profile stay where they are.
+
+## Finding updates
+
+- Roo checks about a minute after it starts and then every six hours. When a newer version
+  exists, an **Update** pill appears in the side-panel header.
+- **Settings → Updates** shows the installed and latest versions, the release notes, and
+  **Check now**.
+- Only the newest **published** release counts. Drafts and pre-releases are ignored.
+- If GitHub can't be reached or rate-limits the check, the status says so. Roo never reports
+  "Up to date" when it couldn't check.
+
+## Installing
+
+1. **Download & install** fetches the installer for your machine: `Roo-<version>-arm64.dmg`
+   or `-x64.dmg` on macOS, `RooSetup-<version>.exe` on Windows. Asset names are matched
+   exactly, so a file for another version or architecture is never picked.
+2. The download is checked against its expected **size** and the **SHA-256** that GitHub
+   publishes for the asset. If GitHub publishes no checksum, Roo refuses to install the file
+   and asks you to install it by hand if you trust it. Only https downloads are accepted,
+   and the file only gets its final name after both checks pass.
+3. **Install and restart** hands over to the installer. If an agent is still working, Roo
+   asks first; **Install anyway** proceeds.
+
+### macOS
+
+A small helper script takes over:
+
+1. It mounts the DMG and checks the new `Roo.app`: bundle id `com.roo.app`, its launcher,
+   and `codesign --verify --deep --strict`. A bad DMG stops here, and Roo keeps running.
+2. It asks Roo to quit, giving it up to 60 seconds before forcing it.
+3. It moves the running app aside to `Roo.app.previous`, copies the new one into the same
+   place, verifies it again, and clears the download quarantine flag.
+4. It reopens Roo on the new version.
+
+If anything fails after the old app is moved, the helper restores it and reopens the old
+version. Settings → Updates then reports the failed attempt.
+
+To roll back by hand: quit Roo, delete `Roo.app`, and rename `Roo.app.previous` to
+`Roo.app`.
+
+### Windows
+
+Roo starts the downloaded `RooSetup` installer and shuts its server down; the installer
+replaces the files. The Windows path checks the SHA-256 but does not run its own signature
+check, and rollback is up to the installer.
+
+## Where downloads go
+
+Installers are downloaded into an `updates` folder in the Roo data folder. The last install's
+outcome and log are written next to them.
+
+For maintainers, the release checklist (asset names, version stamping, publishing) is the
+`RELEASING.md` file next to the agent platform's developer README.

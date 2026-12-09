@@ -1,0 +1,60 @@
+---
+title: "Troubleshooting"
+description: "Fixes for the problems people actually hit with agents, models, schedules, voice, phone control and updates."
+---
+
+<AccordionGroup>
+  <Accordion title="Scan & refresh didn't find my CLI">
+    The scan searches your **login-shell PATH** (plus the usual installer folders), because an app started from Finder or the Start menu gets a minimal PATH. Make sure the CLI runs from a new terminal window.
+
+    For CLIs that aren't built in, Roo reads the CLI's own `--help` to find its ACP flag or subcommand. If the help text advertises none, the CLI is reported but **not** added, because guessing a launch command would save an agent that can't answer. Update the CLI, or add it by hand in **Settings → AI & Agents** as a custom agent with the right command (for example `opencode acp` or `gemini --acp`).
+  </Accordion>
+  <Accordion title="A CLI agent ignores the model I picked, or the turn fails after picking one">
+    Roo switches the live CLI session to the model you pick. If the CLI refuses, the turn fails with *"The agent could not switch to the model … Pick another model, or choose Agent default."* Pick another model from the header menu, or **Agent default** to use the model in the agent's settings. A model marked "(not in latest list)" is no longer reported by the agent. Run **Scan & refresh** to reload the lists.
+  </Accordion>
+  <Accordion title="The agent can't write files or run commands">
+    Check the access-mode pill. **Auto** keeps only reading and search on your workspace folder and offers no shell. The workspace tools also need a folder selected in the composer. `sandbox_exec` exists only in **Full access**. See [Access modes](/access-modes).
+  </Accordion>
+  <Accordion title="Memory isn't learning anything">
+    Automatic learning needs a **model provider** (not only a CLI agent) configured in Roo, and **Learn notes from chats** on in Settings → Memory. It is also skipped when the conversation's Memory pill is off, and in incognito windows. Notes containing anything that looks like a secret are dropped on purpose.
+  </Accordion>
+  <Accordion title="A scheduled task didn't run">
+    The browser times scheduled tasks, so **Roo has to be open**. When Roo starts, an enabled task that missed its time (and hasn't run in the last 24 hours) runs once to catch up. A run cut short by closing the browser is marked failed ("Interrupted: the browser closed or restarted during this run"). Failed runs are listed under **Scheduled Tasks → Results** with the error.
+  </Accordion>
+  <Accordion title="A page watch says the page changed when nothing important changed">
+    Watches compare the page's whole visible text. Give the watch a **CSS selector** for just the part you care about, such as the price or the status line.
+  </Accordion>
+  <Accordion title="A watch on a logged-in page shows a login screen">
+    Checks normally run in a background tab of your own browser, with your session. If Roo's server has no browser connection at that moment, it falls back to a plain download without cookies or JavaScript. Keep Roo open.
+  </Accordion>
+  <Accordion title="OCR returns nothing">
+    OCR uses Apple Vision on macOS and Windows.Media.Ocr on Windows. Other platforms report "OCR unavailable on this platform". Legacy `.doc`, `.xls` and `.ppt` files are not read: save them as `.docx`, `.xlsx` or `.pptx` first.
+  </Accordion>
+  <Accordion title="Voice input doesn't work">
+    - The default engine sends audio to a provider you configured: OpenAI, an OpenAI-compatible server (such as Groq or a local Whisper), or Azure. Pick it in **Settings → Voice input**. Providers other than OpenAI need a model name there.
+    - The hold-to-talk hotkey doesn't work on `chrome://` pages, the New Tab page, the Web Store or PDFs. If Roo says "Reload this page to use push-to-talk here", reload the page once.
+    - Recordings shorter than about 0.3 seconds are ignored.
+  </Accordion>
+  <Accordion title="The phone can't connect or pair">
+    - **Settings → Phone control → Allow paired phones** must be on, and the phone must be on the same network (or the same Tailscale tailnet).
+    - Codes expire after five minutes and die after ten wrong tries: click **New code**.
+    - The address is plain `http://`, not `https://`. Type it exactly as shown.
+    - The whole-screen view works only on Windows with `ffmpeg` on the PATH. The tab view works everywhere.
+  </Accordion>
+  <Accordion title="Updates say the status is unknown">
+    GitHub couldn't be reached or rate-limited the request. Roo never claims "Up to date" in that case. Try **Check now** later.
+  </Accordion>
+  <Accordion title="Roo refuses to install an update">
+    - *"GitHub published no SHA-256 checksum for this file"*: Roo only installs files it can verify. Download the installer from the release page and install it by hand if you trust it.
+    - *"Downloaded file does not match the SHA-256 digest"*: the download was corrupted or altered. Try again.
+    - On macOS, the in-place install works only when Roo is running from an installed `Roo.app` in a folder your account can write to.
+    - If an install failed, the helper restores the previous app automatically. The install log and result are in the `updates` folder in the Roo data folder.
+  </Accordion>
+  <Accordion title="Branching says the conversation isn't saved yet">
+    A conversation can be branched only after its turn has been saved. Wait for the current turn to finish. Chats in incognito windows are never saved, so they can't be branched.
+  </Accordion>
+</AccordionGroup>
+
+Still stuck? Open an issue on [GitHub](https://github.com/itsramananshul/Roo/issues) with what
+you did, what you expected, and the error text. Leave out keys, tokens and private page
+content.

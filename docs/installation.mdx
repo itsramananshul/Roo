@@ -1,0 +1,52 @@
+---
+title: "Installation"
+description: "Install Roo on macOS or Windows from GitHub Releases."
+---
+
+Roo is published on the [GitHub Releases page](https://github.com/itsramananshul/Roo/releases).
+Use the newest release that is not marked *Pre-release*; that is also the one Roo's built-in
+updater offers.
+
+## macOS
+
+<Steps>
+  <Step title="Download the DMG">
+    From the [latest release](https://github.com/itsramananshul/Roo/releases/latest), download `Roo-<version>-arm64.dmg` for Apple Silicon. An Intel build, `Roo-<version>-x64.dmg`, is attached only to releases that include one.
+  </Step>
+  <Step title="Install">
+    Open the DMG and drag **Roo** into **Applications**.
+  </Step>
+  <Step title="Launch">
+    Open Roo from Applications. The side panel opens with **Alt+A** or the Roo toolbar button.
+  </Step>
+</Steps>
+
+## Windows
+
+<Steps>
+  <Step title="Download the installer">
+    From the [latest release](https://github.com/itsramananshul/Roo/releases/latest), download `RooSetup-<version>.exe` (64-bit).
+  </Step>
+  <Step title="Run it">
+    Run the installer, follow its steps, then start Roo.
+  </Step>
+</Steps>
+
+## Linux
+
+There is no Linux package: releases ship macOS and Windows installers only. To work on
+Roo's code, see [Contributing](/contributing).
+
+## Optional: coding-agent CLIs
+
+To use Claude Code, Codex, OpenCode, Gemini CLI or another ACP-capable CLI as Roo's agent,
+install and sign in to it the usual way first. Then click **Scan & refresh** in Roo, and
+Roo adds each CLI it finds. See [Agents & models](/agents-and-models).
+
+Roo launches Claude Code and Codex through their ACP adapter packages. It uses the Bun
+bundled with Roo, then a Bun on your PATH, then `npx`, so you don't install the adapters
+yourself.
+
+## Updating
+
+Roo updates itself from the same releases. See [Updates](/updates).
