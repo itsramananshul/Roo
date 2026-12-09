@@ -4,7 +4,6 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-export { FirstRunDemo } from './FirstRunDemo'
-export { fonts } from './fonts'
-export { palette } from './palette'
-export { FPS, SCENES, TOTAL_FRAMES } from './timing'
+export { RooLaunch } from './roo/RooLaunch'
+export { HEIGHT, WIDTH } from './roo/theme'
+export { FPS, ROO_TOTAL_FRAMES } from './roo/timeline'
