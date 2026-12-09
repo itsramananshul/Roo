@@ -1,0 +1,299 @@
+import { describe, expect, it } from 'bun:test'
+import type { BrowserSession } from '@browseros/browser-core/core/session'
+import {
+  acceptLanguageFor,
+  chromeMajor,
+  emulate,
+  mediaParams,
+  networkConditionsFor,
+  validateSetArgs,
+} from './emulate'
+import { executeTool } from './framework'
+
+type Call = [string, unknown]
+
+function fakeBrowser(options: { byRuleFails?: boolean } = {}) {
+  const calls: Call[] = []
+  let sessionId = 'session-1'
+  const record =
+    (name: string, fail = false) =>
+    async (params?: unknown) => {
+      calls.push([name, params])
+      if (fail) throw new Error(`'${name}' wasn't found`)
+      return {}
+    }
+  const session = {
+    Emulation: {
+      setDeviceMetricsOverride: record('Emulation.setDeviceMetricsOverride'),
+      clearDeviceMetricsOverride: record(
+        'Emulation.clearDeviceMetricsOverride',
+      ),
+      setTouchEmulationEnabled: record('Emulation.setTouchEmulationEnabled'),
+      setGeolocationOverride: record('Emulation.setGeolocationOverride'),
+      clearGeolocationOverride: record('Emulation.clearGeolocationOverride'),
+      setTimezoneOverride: record('Emulation.setTimezoneOverride'),
+      setLocaleOverride: record('Emulation.setLocaleOverride'),
+      setEmulatedMedia: record('Emulation.setEmulatedMedia'),
+      setCPUThrottlingRate: record('Emulation.setCPUThrottlingRate'),
+      setUserAgentOverride: record('Emulation.setUserAgentOverride'),
+    },
+    Network: {
+      emulateNetworkConditionsByRule: record(
+        'Network.emulateNetworkConditionsByRule',
+        options.byRuleFails,
+      ),
+      overrideNetworkState: record(
+        'Network.overrideNetworkState',
+        options.byRuleFails,
+      ),
+      emulateNetworkConditions: record('Network.emulateNetworkConditions'),
+      setExtraHTTPHeaders: record('Network.setExtraHTTPHeaders'),
+      enable: record('Network.enable'),
+    },
+    Runtime: {
+      evaluate: async () => ({ result: { value: 'page UA' } }),
+    },
+  }
+  const browser = {
+    pages: {
+      getSession: async () => ({ session, sessionId }),
+      getInfo: () => ({ url: 'https://example.test' }),
+    },
+    protocol: {
+      Browser: {
+        getVersion: async () => ({
+          userAgent:
+            'Mozilla/5.0 (Macintosh) AppleWebKit/537.36 Chrome/155.0.8318.26 Safari/537.36',
+        }),
+      },
+    },
+  } as unknown as BrowserSession
+  return {
+    browser,
+    calls,
+    reattach: () => {
+      sessionId = 'session-2'
+    },
+  }
+}
+
+const names = (calls: Call[]) => calls.map(([name]) => name)
+
+describe('emulate helpers', () => {
+  it('builds media params with only the requested features', () => {
+    expect(
+      mediaParams({ colorScheme: 'dark', reducedMotion: 'reduce' }),
+    ).toEqual({
+      media: '',
+      features: [
+        { name: 'prefers-color-scheme', value: 'dark' },
+        { name: 'prefers-reduced-motion', value: 'reduce' },
+      ],
+    })
+  })
+
+  it('converts network presets and custom kbps', () => {
+    expect(networkConditionsFor({ network: 'offline' }).offline).toBe(true)
+    expect(
+      networkConditionsFor({
+        networkConditions: {
+          latencyMs: 100,
+          downloadKbps: 800,
+          uploadKbps: 80,
+        },
+      }),
+    ).toMatchObject({
+      preset: 'custom',
+      downloadBytesPerSec: 100_000,
+      uploadBytesPerSec: 10_000,
+    })
+    expect(networkConditionsFor({ network: 'none' }).downloadBytesPerSec).toBe(
+      -1,
+    )
+  })
+
+  it('validates timezone, locale and headers', () => {
+    expect(validateSetArgs({ timezone: 'Asia/Tokyo' })).toBeUndefined()
+    expect(validateSetArgs({ timezone: 'Mars/Base' })).toContain('timezone')
+    expect(validateSetArgs({ locale: 'de-DE' })).toBeUndefined()
+    expect(validateSetArgs({ locale: 'not a locale!' })).toContain('locale')
+    expect(validateSetArgs({ headers: { 'bad header': 'x' } })).toContain(
+      'header',
+    )
+    expect(validateSetArgs({ only: ['cpu'] })).toContain('reset')
+  })
+
+  it('derives Accept-Language and the Chrome major', () => {
+    expect(acceptLanguageFor('de-DE')).toBe('de-DE,de')
+    expect(acceptLanguageFor('fr')).toBe('fr')
+    expect(chromeMajor('Mozilla/5.0 Chrome/155.0.1 Safari')).toBe('155')
+  })
+})
+
+describe('emulate tool', () => {
+  it('applies a device preset with touch and a matching user agent', async () => {
+    const { browser, calls } = fakeBrowser()
+    const result = await executeTool(
+      emulate,
+      { page: 1, device: 'pixel-8' },
+      { session: browser },
+    )
+    expect(result.isError).toBeFalsy()
+    expect(calls).toContainEqual([
+      'Emulation.setDeviceMetricsOverride',
+      { width: 412, height: 915, deviceScaleFactor: 2.625, mobile: true },
+    ])
+    expect(calls).toContainEqual([
+      'Emulation.setTouchEmulationEnabled',
+      { enabled: true, maxTouchPoints: 5 },
+    ])
+    const ua = calls.find(
+      ([name]) => name === 'Emulation.setUserAgentOverride',
+    )?.[1] as { userAgent: string } | undefined
+    expect(ua?.userAgent).toContain(
+      'Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/155.0.0.0 Mobile',
+    )
+    expect(result.structuredContent).toMatchObject({
+      overrides: { device: { preset: 'pixel-8', touch: true } },
+    })
+  })
+
+  it('applies environment overrides and reports them', async () => {
+    const { browser, calls } = fakeBrowser()
+    const result = await executeTool(
+      emulate,
+      {
+        page: 1,
+        geolocation: { latitude: 52.52, longitude: 13.4 },
+        timezone: 'Europe/Berlin',
+        locale: 'de-DE',
+        colorScheme: 'dark',
+        network: 'slow-3g',
+        cpuThrottling: 4,
+        headers: { 'X-Test': '1' },
+      },
+      { session: browser },
+    )
+    expect(result.isError).toBeFalsy()
+    expect(names(calls)).toEqual([
+      'Emulation.setGeolocationOverride',
+      'Emulation.setTimezoneOverride',
+      'Emulation.setLocaleOverride',
+      'Emulation.setUserAgentOverride',
+      'Emulation.setEmulatedMedia',
+      'Network.enable',
+      'Network.emulateNetworkConditionsByRule',
+      'Network.overrideNetworkState',
+      'Emulation.setCPUThrottlingRate',
+      'Network.enable',
+      'Network.setExtraHTTPHeaders',
+    ])
+    expect(calls[3]?.[1]).toMatchObject({ acceptLanguage: 'de-DE,de' })
+    expect(result.structuredContent).toMatchObject({
+      overrides: {
+        geolocation: { latitude: 52.52, longitude: 13.4, accuracy: 50 },
+        timezone: 'Europe/Berlin',
+        locale: 'de-DE',
+        media: { colorScheme: 'dark' },
+        network: { preset: 'slow-3g', via: 'emulateNetworkConditionsByRule' },
+        cpu: 4,
+        headers: { 'X-Test': '1' },
+      },
+    })
+    expect((result.content[0] as { text: string }).text).toContain(
+      'site_permissions',
+    )
+
+    const status = await executeTool(
+      emulate,
+      { page: 1, action: 'status' },
+      { session: browser },
+    )
+    expect(status.structuredContent).toMatchObject({
+      overrides: { timezone: 'Europe/Berlin' },
+    })
+  })
+
+  it('falls back to the legacy network API', async () => {
+    const { browser, calls } = fakeBrowser({ byRuleFails: true })
+    const result = await executeTool(
+      emulate,
+      { page: 1, network: 'offline' },
+      { session: browser },
+    )
+    expect(result.structuredContent).toMatchObject({
+      overrides: {
+        network: { via: 'emulateNetworkConditions', offline: true },
+      },
+    })
+    expect(names(calls)).toContain('Network.emulateNetworkConditions')
+  })
+
+  it('resets selected or all overrides', async () => {
+    const { browser, calls } = fakeBrowser()
+    await executeTool(
+      emulate,
+      { page: 1, timezone: 'Asia/Tokyo', cpuThrottling: 2 },
+      { session: browser },
+    )
+    calls.length = 0
+    const partial = await executeTool(
+      emulate,
+      { page: 1, action: 'reset', only: ['cpu'] },
+      { session: browser },
+    )
+    expect(names(calls)).toEqual(['Emulation.setCPUThrottlingRate'])
+    expect(partial.structuredContent).toMatchObject({
+      overrides: { timezone: 'Asia/Tokyo' },
+    })
+    calls.length = 0
+    const full = await executeTool(
+      emulate,
+      { page: 1, action: 'reset' },
+      { session: browser },
+    )
+    expect(names(calls)).toContain('Emulation.clearDeviceMetricsOverride')
+    expect(calls).toContainEqual([
+      'Emulation.setTimezoneOverride',
+      { timezoneId: '' },
+    ])
+    expect(calls).toContainEqual([
+      'Emulation.setUserAgentOverride',
+      { userAgent: '' },
+    ])
+    expect(full.structuredContent).toMatchObject({ overrides: {} })
+  })
+
+  it('reports overrides lost after the session reattached', async () => {
+    const { browser, reattach } = fakeBrowser()
+    await executeTool(
+      emulate,
+      { page: 1, timezone: 'Asia/Tokyo' },
+      { session: browser },
+    )
+    reattach()
+    const status = await executeTool(
+      emulate,
+      { page: 1, action: 'status' },
+      { session: browser },
+    )
+    expect(status.structuredContent).toMatchObject({ overrides: {} })
+    expect((status.content[0] as { text: string }).text).toContain('dropped')
+  })
+
+  it('rejects an empty set and invalid values', async () => {
+    const { browser } = fakeBrowser()
+    expect(
+      (await executeTool(emulate, { page: 1 }, { session: browser })).isError,
+    ).toBe(true)
+    expect(
+      (
+        await executeTool(
+          emulate,
+          { page: 1, timezone: 'Nowhere/Land' },
+          { session: browser },
+        )
+      ).isError,
+    ).toBe(true)
+  })
+})

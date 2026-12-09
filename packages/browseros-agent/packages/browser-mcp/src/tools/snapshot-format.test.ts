@@ -8,7 +8,7 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { formatSnapshotResult } from './snapshot-format'
+import { annotateControlHints, formatSnapshotResult } from './snapshot-format'
 
 async function withBrowserosDir<T>(run: () => Promise<T>): Promise<T> {
   const previous = process.env.BROWSEROS_DIR
@@ -118,5 +118,58 @@ describe('formatSnapshotResult', () => {
       expect(result.structured).not.toHaveProperty('snapshot')
       expect(JSON.stringify(result.structured)).not.toContain(lastMarker)
     })
+  })
+})
+
+describe('annotateControlHints', () => {
+  const snapshot = [
+    '- list "Basket"',
+    '  - listitem "Red kettle"',
+    '    - button "" [ref=e1]',
+    '    - button "Remove" [ref=e2] [cursor=pointer]',
+    '    - spinbutton "" [ref=e3]: "1"',
+    '  - button "[ref=e1]" [disabled] [ref=e4]',
+  ].join('\n')
+
+  it('adds compact hints after the ref and keeps values at the line end', () => {
+    const hinted = annotateControlHints(
+      snapshot,
+      new Map([
+        ['e1', 'icon:search; in:Red kettle'],
+        ['e2', 'in:Red kettle'],
+        ['e3', 'in:Red kettle'],
+      ]),
+    )
+    expect(hinted.split('\n')).toEqual([
+      '- list "Basket"',
+      '  - listitem "Red kettle"',
+      '    - button "" [ref=e1] [hint="icon:search; in:Red kettle"]',
+      '    - button "Remove" [ref=e2] [cursor=pointer] [hint="in:Red kettle"]',
+      '    - spinbutton "" [ref=e3] [hint="in:Red kettle"]: "1"',
+      '  - button "[ref=e1]" [disabled] [ref=e4]',
+    ])
+  })
+
+  it('quotes page text inside hints and leaves unhinted snapshots untouched', () => {
+    expect(annotateControlHints(snapshot, new Map())).toBe(snapshot)
+    const hinted = annotateControlHints(
+      '- button "" [ref=e9]',
+      new Map([['e9', 'in:Say "hi"] [ref=e1']]),
+    )
+    expect(hinted).toBe(
+      '- button "" [ref=e9] [hint="in:Say \\"hi\\") (ref=e1"]',
+    )
+  })
+
+  it('keeps hinted lines inside the untrusted page-content wrapper', async () => {
+    const result = await formatSnapshotResult(
+      annotateControlHints(
+        '- button "" [ref=e1]',
+        new Map([['e1', 'icon:heart']]),
+      ),
+      'https://example.com/hints',
+    )
+    expect(result.text).toContain('[UNTRUSTED_PAGE_CONTENT')
+    expect(result.text).toContain('- button "" [ref=e1] [hint="icon:heart"]')
   })
 })

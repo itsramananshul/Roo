@@ -4,6 +4,11 @@ import { clampTimeout, defineTool, errorResult, textResult } from './framework'
 import { writeTempToolOutputFile } from './output-file'
 import { wrapUntrusted } from './trust-boundary'
 
+// Runtime.evaluate's `timeout` terminates only synchronous execution (a
+// runaway loop freezing the user's tab); awaited work (fetch, timers) is not
+// cut off by it, nor by the CDP request timeout (see backends/cdp.ts), and
+// runs until it settles or the user presses Stop. A safety bound, not a
+// limit on how long the agent's page work may take.
 const DEFAULT_TIMEOUT_MS = 30_000
 const MAX_TIMEOUT_MS = 30_000
 
@@ -13,7 +18,7 @@ const MAX_TIMEOUT_MS = 30_000
 // flood the model's context.
 const MAX_INLINE_OVERRIDE_CHARS = 200_000
 
-const DESCRIPTION = `Evaluate JavaScript in a page context through CDP Runtime.evaluate. Use this for page-state reads or small DOM scripts that are awkward with read/grep. Return a value to read it back. \`timeout\` is capped at 30000 ms; for page work that needs longer, start it on the page and poll with short follow-up calls rather than one long evaluate. A result larger than the inline limit is truncated and its full text is written to a local file whose path a remote MCP client cannot read; return only what you need, or raise \`maxChars\` to receive more of the value inline.`
+const DESCRIPTION = `Evaluate JavaScript in a page context through CDP Runtime.evaluate. Use this for page-state reads or small DOM scripts that are awkward with read/grep. Return a value to read it back. \`timeout\` (max 30000 ms) stops only synchronous code that blocks the page that long; awaited work (fetches, timers, promises) is not cut off and is awaited until it settles or the user stops the task. A result larger than the inline limit is truncated and its full text is written to a local file whose path a remote MCP client cannot read; return only what you need, or raise \`maxChars\` to receive more of the value inline.`
 
 export const evaluate = defineTool({
   name: 'evaluate',
@@ -30,7 +35,7 @@ export const evaluate = defineTool({
         .number()
         .optional()
         .describe(
-          'Max evaluation time in ms. Hard cap: 30000 (larger values are clamped to it). For work longer than 30s, start it on the page and poll the result with short follow-up calls instead of one long evaluate.',
+          'Max time synchronous code may block the page, in ms (default and cap 30000). Awaited work is not limited by it.',
         ),
       maxChars: z
         .number()

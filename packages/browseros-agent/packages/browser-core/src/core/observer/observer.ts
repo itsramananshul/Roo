@@ -86,6 +86,16 @@ export class Observer {
     return resolveRefEntry(session, entry, axParams)
   }
 
+  /**
+   * CDP session that owns a frame of this page (main frame when undefined).
+   * Lets callers batch DOM reads for many refs of one frame into a single
+   * call instead of resolving each ref on its own.
+   */
+  async frameSession(frameId: FrameId | undefined): Promise<ProtocolApi> {
+    await this.pages.getSession(this.pageId)
+    return this.frames.resolveFrameTarget(this.pageId, frameId).session
+  }
+
   private async capture(): Promise<CaptureResult> {
     const pageSession = await this.pages.getSession(this.pageId)
     for (let attempt = 0; attempt < MAX_STABLE_CAPTURE_ATTEMPTS; attempt++) {

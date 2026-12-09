@@ -1,76 +1,86 @@
-import { describe, expect, mock, test } from 'bun:test'
-import type { AcpRuntime, AcpRuntimeOptions } from 'acpx/runtime'
+/**
+ * Model switching through the real acpx runtime.
+ *
+ * Earlier versions of `setModel` called `setConfigOption('model', …)`. acpx
+ * rejects that with ACP_BACKEND_UNSUPPORTED_CONTROL for any agent whose model
+ * option is not literally named `model`, and for agents that only support the
+ * legacy `session/set_model` call, so the switch never happened and the turn
+ * ran on the CLI's default model. These tests run the real acpx runtime
+ * against a fake ACP agent process (in a child process, see
+ * `set-model-probe.ts`) and check which protocol call reaches the agent.
+ */
 
-const calls: Array<{ kind: string; args: unknown[] }> = []
+import { describe, expect, test } from 'bun:test'
+import { join } from 'node:path'
 
-const createAcpRuntimeMock = mock(
-  (_options: AcpRuntimeOptions): AcpRuntime =>
-    ({
-      ensureSession: async () => ({ sessionKey: 'session' }),
-      setConfigOption: async (...args: unknown[]) => {
-        calls.push({ kind: 'setConfigOption', args })
-        return {}
-      },
-      getStatus: async () => ({
-        models: {
-          currentModelId: 'opencode/big-pickle',
-          availableModelIds: [
-            'opencode/big-pickle',
-            'explabs/deepseek-v4.1-flash-uncensored',
-          ],
-        },
-      }),
-      cancel: async () => {},
-      close: async () => {},
-    }) as unknown as AcpRuntime,
-)
-const createAgentRegistryMock = mock(() => ({
-  resolve: () => ['codex'],
-  list: () => ['codex'],
-}))
+interface ProbeResult {
+  requests: Array<{ method: string; params: Record<string, unknown> }>
+  currentModelId?: string
+  error?: string
+}
 
-mock.module('acpx/runtime', () => ({
-  createAcpRuntime: createAcpRuntimeMock,
-  createAgentRegistry: createAgentRegistryMock,
-  createFileSessionStore: () => ({}),
-}))
+const probeScript = join(import.meta.dir, '..', 'helpers', 'set-model-probe.ts')
 
-const { createAcpxProvider } = await import('../../src/provider.ts')
-
-describe('AcpxProvider.setModel', () => {
-  test('switches the live session through the agent model config option', async () => {
-    calls.length = 0
-    const provider = createAcpxProvider({
-      agent: 'opencode',
-      cwd: '/tmp',
-      sessionKey: 'conversation-1',
-      sessionMode: 'persistent',
-    })
-
-    await provider.prepare()
-    await provider.setModel('explabs/deepseek-v4.1-flash-uncensored')
-
-    expect(calls).toHaveLength(1)
-    const call = calls[0] as { kind: string; args: unknown[] }
-    expect(call.kind).toBe('setConfigOption')
-    expect((call.args[0] as { key: string }).key).toBe('model')
-    expect((call.args[0] as { value: string }).value).toBe(
-      'explabs/deepseek-v4.1-flash-uncensored',
-    )
+async function probe(
+  control: 'legacy' | 'config',
+  model: string,
+): Promise<ProbeResult> {
+  const child = Bun.spawn([process.execPath, probeScript, control, model], {
+    stdout: 'pipe',
+    stderr: 'pipe',
   })
+  const [stdout, stderr] = await Promise.all([
+    new Response(child.stdout).text(),
+    new Response(child.stderr).text(),
+  ])
+  await child.exited
+  const line = stdout.trim().split('\n').at(-1)
+  if (!line) throw new Error(`probe printed nothing: ${stderr}`)
+  return JSON.parse(line) as ProbeResult
+}
+
+describe('AcpxProvider.setModel against the real acpx runtime', () => {
+  test('uses the legacy session/set_model call for an agent without a model config option', async () => {
+    const result = await probe('legacy', 'model-b')
+
+    expect(result.error).toBeUndefined()
+    const setModel = result.requests.find(
+      (r) => r.method === 'session/set_model',
+    )
+    expect(setModel?.params).toMatchObject({ modelId: 'model-b' })
+    expect(
+      result.requests.some((r) => r.method === 'session/set_config_option'),
+    ).toBe(false)
+    expect(result.currentModelId).toBe('model-b')
+  }, 30_000)
+
+  test('uses the advertised model config id when it is not named "model"', async () => {
+    const result = await probe('config', 'model-b')
+
+    expect(result.error).toBeUndefined()
+    const setOption = result.requests.find(
+      (r) => r.method === 'session/set_config_option',
+    )
+    expect(setOption?.params).toMatchObject({
+      configId: 'model_select',
+      value: 'model-b',
+    })
+    expect(result.currentModelId).toBe('model-b')
+  }, 30_000)
+
+  test('reports a model the agent does not offer instead of keeping the default silently', async () => {
+    const result = await probe('config', 'model-z')
+
+    expect(result.error).toBeString()
+    expect(result.currentModelId).toBe('model-a')
+  }, 30_000)
 
   test('does nothing for an empty model id', async () => {
-    calls.length = 0
-    const provider = createAcpxProvider({
-      agent: 'opencode',
-      cwd: '/tmp',
-      sessionKey: 'conversation-2',
-      sessionMode: 'persistent',
-    })
+    const result = await probe('legacy', '   ')
 
-    await provider.prepare()
-    await provider.setModel('   ')
-
-    expect(calls).toHaveLength(0)
-  })
+    expect(result.error).toBeUndefined()
+    expect(result.requests.some((r) => r.method === 'session/set_model')).toBe(
+      false,
+    )
+  }, 30_000)
 })

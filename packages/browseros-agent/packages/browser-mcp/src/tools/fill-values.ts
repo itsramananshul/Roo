@@ -1,0 +1,562 @@
+/**
+ * Value normalization for `fill_from_document`: turns a fact as written in a
+ * document ("12 March 1990", "+44 20 7946 0958", "United Kingdom") into what
+ * a particular form control accepts (a date input's YYYY-MM-DD, a digits-only
+ * pattern, the option value "GB"). Pure and deterministic; nothing here reads
+ * the clock or the page.
+ */
+
+import { parseAmount } from '../documents/invoice'
+import {
+  type Concept,
+  canonicalSex,
+  normalizeLabel,
+  parseBoolean,
+  resolveCountry,
+  resolveRegion,
+} from './fill-concepts'
+
+export type DateOrder = 'dmy' | 'mdy' | 'ymd'
+
+export interface ParsedDate {
+  year: number
+  month: number
+  day: number
+  /** "HH:MM" when the source carried a time of day. */
+  time?: string
+  /** True when day and month could be swapped and nothing decided the order. */
+  ambiguous: boolean
+}
+
+const MONTHS: Readonly<Record<string, number>> = {
+  jan: 1,
+  january: 1,
+  feb: 2,
+  february: 2,
+  mar: 3,
+  march: 3,
+  apr: 4,
+  april: 4,
+  may: 5,
+  jun: 6,
+  june: 6,
+  jul: 7,
+  july: 7,
+  aug: 8,
+  august: 8,
+  sep: 9,
+  sept: 9,
+  september: 9,
+  oct: 10,
+  october: 10,
+  nov: 11,
+  november: 11,
+  dec: 12,
+  december: 12,
+}
+
+function daysInMonth(year: number, month: number): number {
+  return new Date(Date.UTC(year, month, 0)).getUTCDate()
+}
+
+function validDate(
+  year: number,
+  month: number,
+  day: number,
+): { year: number; month: number; day: number } | undefined {
+  if (year < 1000 || year > 9999) return undefined
+  if (month < 1 || month > 12) return undefined
+  if (day < 1 || day > daysInMonth(year, month)) return undefined
+  return { year, month, day }
+}
+
+/** Two-digit years: 00-29 are 20xx, 30-99 are 19xx (a fixed, documented pivot). */
+function expandYear(raw: string): number {
+  const value = Number(raw)
+  if (raw.length > 2) return value
+  return value < 30 ? 2000 + value : 1900 + value
+}
+
+/**
+ * Parses the common written date shapes. Numeric day/month order is decided
+ * by a value over 12, a "." separator (European convention), or `order`;
+ * otherwise the result is flagged ambiguous rather than guessed.
+ */
+export function parseDate(
+  raw: string,
+  order?: DateOrder,
+): ParsedDate | undefined {
+  const text = raw.trim()
+  const timeOf = (rest: string | undefined) => {
+    const match = /(\d{1,2}):(\d{2})/.exec(rest ?? '')
+    return match ? `${match[1].padStart(2, '0')}:${match[2]}` : undefined
+  }
+
+  const iso = /^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})(?:[T ,]+(.*))?$/.exec(text)
+  if (iso) {
+    const date = validDate(Number(iso[1]), Number(iso[2]), Number(iso[3]))
+    return date && { ...date, time: timeOf(iso[4]), ambiguous: false }
+  }
+
+  const numeric =
+    /^(\d{1,2})([-/.])(\d{1,2})\2(\d{4}|\d{2})(?:[T ,]+(.*))?$/.exec(text)
+  if (numeric) {
+    const first = Number(numeric[1])
+    const second = Number(numeric[3])
+    const year = expandYear(numeric[4])
+    let resolved: DateOrder | undefined
+    if (first > 12 && second <= 12) resolved = 'dmy'
+    else if (second > 12 && first <= 12) resolved = 'mdy'
+    else if (first === second) resolved = 'dmy'
+    else if (order === 'dmy' || order === 'mdy') resolved = order
+    else if (numeric[2] === '.') resolved = 'dmy'
+    const [day, month] = resolved === 'mdy' ? [second, first] : [first, second]
+    const date = validDate(year, month, day)
+    return (
+      date && {
+        ...date,
+        time: timeOf(numeric[5]),
+        ambiguous: resolved === undefined,
+      }
+    )
+  }
+
+  const dayFirst =
+    /^(\d{1,2})(?:st|nd|rd|th)?\s+(?:of\s+)?([a-z]{3,9})\.?,?\s+(\d{4})(?:[T ,]+(.*))?$/i.exec(
+      text,
+    )
+  if (dayFirst) {
+    const month = MONTHS[dayFirst[2].toLowerCase()]
+    const date = month
+      ? validDate(Number(dayFirst[3]), month, Number(dayFirst[1]))
+      : undefined
+    return date && { ...date, time: timeOf(dayFirst[4]), ambiguous: false }
+  }
+
+  const monthFirst =
+    /^([a-z]{3,9})\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})(?:[T ,]+(.*))?$/i.exec(
+      text,
+    )
+  if (monthFirst) {
+    const month = MONTHS[monthFirst[1].toLowerCase()]
+    const date = month
+      ? validDate(Number(monthFirst[3]), month, Number(monthFirst[2]))
+      : undefined
+    return date && { ...date, time: timeOf(monthFirst[4]), ambiguous: false }
+  }
+  return undefined
+}
+
+const pad = (value: number, width = 2) => String(value).padStart(width, '0')
+
+export function isoDate(date: ParsedDate): string {
+  return `${pad(date.year, 4)}-${pad(date.month)}-${pad(date.day)}`
+}
+
+/**
+ * Reads a date layout hint such as "DD/MM/YYYY", "mm-dd-yy" or "yyyy.mm.dd"
+ * from a placeholder, pattern or label. Returns undefined when there is none.
+ */
+export function dateFormatHint(text: string): string | undefined {
+  const match =
+    /\b(d{1,2}|m{1,2}|y{2,4}|j{2}|t{2})([./\- ])(d{1,2}|m{1,2}|y{2,4}|j{2}|t{2})\2(d{1,2}|m{1,2}|y{2,4}|j{2}|t{2})\b/i.exec(
+      text,
+    )
+  if (!match) return undefined
+  const parts = [match[1], match[3], match[4]].map((part) =>
+    part
+      .toLowerCase()
+      .replace(/^j+$/, (j) => 'y'.repeat(j.length * 2))
+      .replace(/^t+$/, 'dd'),
+  )
+  const kinds = parts.map((part) => part[0])
+  if (new Set(kinds).size !== 3) return undefined
+  return parts.join(match[2])
+}
+
+/** Formats a date using a hint from dateFormatHint ("dd/mm/yyyy"). */
+export function formatDate(date: ParsedDate, hint: string): string {
+  return hint.replace(/d{1,2}|m{1,2}|y{2,4}/g, (token) => {
+    if (token[0] === 'd')
+      return token.length === 2 ? pad(date.day) : String(date.day)
+    if (token[0] === 'm') {
+      return token.length === 2 ? pad(date.month) : String(date.month)
+    }
+    return token.length === 2 ? pad(date.year % 100) : pad(date.year, 4)
+  })
+}
+
+export interface FieldShape {
+  kind:
+    | 'text'
+    | 'textarea'
+    | 'select'
+    | 'radio'
+    | 'checkbox'
+    | 'custom-select'
+    | 'contenteditable'
+  inputType: string
+  placeholder: string
+  label: string
+  pattern?: string
+  maxLength?: number
+}
+
+export interface AdaptedValue {
+  value: string
+  /** 0..1: how faithfully the value carries the source fact. */
+  confidence: number
+  note?: string
+  /** Set when the value cannot be used at all. */
+  error?: string
+}
+
+function patternAccepts(pattern: string | undefined, value: string): boolean {
+  if (!pattern) return true
+  try {
+    return new RegExp(`^(?:${pattern})$`, 'v').test(value)
+  } catch {
+    try {
+      return new RegExp(`^(?:${pattern})$`).test(value)
+    } catch {
+      return true
+    }
+  }
+}
+
+/** Phone variants from most to least faithful; the first a pattern accepts wins. */
+function phoneVariants(value: string): string[] {
+  const trimmed = value.trim()
+  const compact = trimmed.replace(/[\s().-]/g, '')
+  const digits = trimmed.replace(/\D/g, '')
+  return [...new Set([trimmed, compact, digits])]
+}
+
+/**
+ * Adapts a text value for a text-like control: date/number/tel/email inputs
+ * get their canonical forms, patterns and maxlength are respected by trying
+ * faithful variants rather than truncating.
+ */
+export function adaptTextValue(
+  raw: string,
+  concept: Concept | undefined,
+  field: FieldShape,
+  dateOrder?: DateOrder,
+): AdaptedValue {
+  const value = raw.replace(/\s+/g, ' ').trim()
+  const type = field.inputType
+  if (DATE_INPUTS.has(type)) return adaptDateInput(value, type, dateOrder)
+  if (DATE_CONCEPTS.has(concept ?? '') && type !== 'number') {
+    return adaptDateText(value, field, dateOrder)
+  }
+  if (type === 'number' || type === 'range') {
+    const amount = parseAmount(value)
+    if (amount === undefined) {
+      return { value, confidence: 0, error: `"${value}" is not a number` }
+    }
+    return { value: String(amount), confidence: 0.95 }
+  }
+  if (type === 'email' || concept === 'email') {
+    const email = /[^\s<>()@,;:"]+@[^\s<>()@,;:"]+\.[a-z]{2,}/i.exec(value)?.[0]
+    if (!email) return { value, confidence: 0.3, note: 'not an email address' }
+    return { value: email.toLowerCase(), confidence: 1 }
+  }
+  return adaptConstrained(value, type === 'tel' || concept === 'tel', field)
+}
+
+const DATE_INPUTS = new Set(['date', 'month', 'datetime-local'])
+const DATE_CONCEPTS = new Set(['bday', 'invoice-date', 'due-date'])
+const ambiguousNote = (value: string) =>
+  `ambiguous day/month in "${value}"; pass dateOrder ("dmy" or "mdy")`
+
+/** <input type=date|month|datetime-local>: always the ISO form the control requires. */
+function adaptDateInput(
+  value: string,
+  type: string,
+  dateOrder?: DateOrder,
+): AdaptedValue {
+  const parsed = parseDate(value, dateOrder)
+  if (!parsed)
+    return { value, confidence: 0, error: `"${value}" is not a date` }
+  if (parsed.ambiguous) {
+    return {
+      value: isoDate(parsed),
+      confidence: 0.35,
+      note: ambiguousNote(value),
+    }
+  }
+  if (type === 'month')
+    return { value: isoDate(parsed).slice(0, 7), confidence: 1 }
+  if (type === 'datetime-local') {
+    return {
+      value: `${isoDate(parsed)}T${parsed.time ?? '00:00'}`,
+      confidence: parsed.time ? 1 : 0.7,
+      ...(!parsed.time && { note: 'no time in source; used 00:00' }),
+    }
+  }
+  return { value: isoDate(parsed), confidence: 1 }
+}
+
+/**
+ * A text box for a date: follow its layout hint ("DD/MM/YYYY") when it has
+ * one, otherwise keep the date exactly as the document wrote it.
+ */
+function adaptDateText(
+  value: string,
+  field: FieldShape,
+  dateOrder?: DateOrder,
+): AdaptedValue {
+  const parsed = parseDate(value, dateOrder)
+  const hint = dateFormatHint(
+    `${field.placeholder} ${field.label} ${field.pattern ?? ''}`,
+  )
+  if (parsed && hint) {
+    return parsed.ambiguous
+      ? {
+          value: formatDate(parsed, hint),
+          confidence: 0.35,
+          note: ambiguousNote(value),
+        }
+      : { value: formatDate(parsed, hint), confidence: 1 }
+  }
+  return { value, confidence: parsed ? 0.9 : 0.75 }
+}
+
+/** Free text under pattern/maxlength constraints; phones try re-punctuated variants. */
+function adaptConstrained(
+  value: string,
+  phone: boolean,
+  field: FieldShape,
+): AdaptedValue {
+  const limit =
+    field.maxLength !== undefined && field.maxLength > 0
+      ? field.maxLength
+      : undefined
+  const fits = (candidate: string) =>
+    patternAccepts(field.pattern, candidate) &&
+    (limit === undefined || candidate.length <= limit)
+  const accepted = (phone ? phoneVariants(value) : [value]).find(fits)
+  if (accepted !== undefined) {
+    return {
+      value: accepted,
+      confidence: accepted === value ? 1 : 0.9,
+      ...(accepted !== value && { note: `reformatted from "${value}"` }),
+    }
+  }
+  return {
+    value,
+    confidence: 0.4,
+    note:
+      limit !== undefined && value.length > limit
+        ? `longer than the field's maxlength (${limit})`
+        : `does not match the field's pattern ${field.pattern}`,
+  }
+}
+
+export interface ChoiceOption {
+  value: string
+  label: string
+  disabled?: boolean
+}
+
+export interface OptionMatch {
+  option: ChoiceOption
+  confidence: number
+  via: string
+}
+
+const PLACEHOLDER_OPTION =
+  /^(?:select|choose|please select|please choose|pick|--+|—+|-)\b|^\s*$/i
+
+/**
+ * Picks the option a fact refers to. Exact value/label beats concept-aware
+ * aliases (country names to ISO codes, state names to abbreviations, yes/no,
+ * gender words), which beat a unique prefix or containment match. Placeholder
+ * entries ("Select a country") are never chosen.
+ */
+export function matchOption(
+  raw: string,
+  options: readonly ChoiceOption[],
+  concept: Concept | undefined,
+  dateOrder?: DateOrder,
+): OptionMatch | undefined {
+  const usable = options.filter(
+    (option) =>
+      !option.disabled &&
+      !(option.value === '' && PLACEHOLDER_OPTION.test(option.label.trim())),
+  )
+  const key = normalizeLabel(raw)
+  if (!key) return undefined
+  const norm = (text: string) => normalizeLabel(text)
+
+  const exact = usable.filter(
+    (option) => norm(option.value) === key || norm(option.label) === key,
+  )
+  if (exact.length >= 1) {
+    return { option: exact[0], confidence: 1, via: 'exact option' }
+  }
+
+  const aliasMatch = (
+    resolve: (text: string) => string | undefined,
+    via: string,
+  ): OptionMatch | undefined => {
+    const target = resolve(raw)
+    if (!target) return undefined
+    const hits = usable.filter(
+      (option) =>
+        resolve(option.value) === target || resolve(option.label) === target,
+    )
+    return hits.length >= 1
+      ? { option: hits[0], confidence: 0.95, via }
+      : undefined
+  }
+
+  if (concept === 'country' || concept === 'nationality') {
+    const hit = aliasMatch(resolveCountry, 'country name/code')
+    if (hit) return hit
+  }
+  if (concept === 'address-level1') {
+    const hit = aliasMatch(resolveRegion, 'state/province name/code')
+    if (hit) return hit
+  }
+  if (concept === 'sex') {
+    const target = canonicalSex(raw)
+    const hits = usable.filter(
+      (option) =>
+        canonicalSex(option.label) === target ||
+        canonicalSex(option.value) === target,
+    )
+    if (hits.length >= 1) {
+      return { option: hits[0], confidence: 0.95, via: 'gender alias' }
+    }
+  }
+  if (concept === 'bday-month') {
+    const parsed = MONTHS[key] ?? Number(key)
+    const hits = usable.filter((option) => {
+      const label = norm(option.label)
+      return (
+        Number(option.value) === parsed ||
+        MONTHS[label] === parsed ||
+        Number(label) === parsed
+      )
+    })
+    if (parsed && hits.length >= 1) {
+      return { option: hits[0], confidence: 0.95, via: 'month' }
+    }
+  }
+  const asBool = parseBoolean(raw)
+  if (asBool !== undefined) {
+    const hits = usable.filter(
+      (option) =>
+        parseBoolean(option.label) === asBool ||
+        parseBoolean(option.value) === asBool,
+    )
+    if (hits.length === 1) {
+      return { option: hits[0], confidence: 0.9, via: 'yes/no' }
+    }
+  }
+  if (dateOrder !== undefined || /\d/.test(raw)) {
+    const date = parseDate(raw, dateOrder)
+    if (date && !date.ambiguous) {
+      const iso = isoDate(date)
+      const hit = usable.find((option) => {
+        const parsed = parseDate(option.value) ?? parseDate(option.label)
+        return parsed !== undefined && isoDate(parsed) === iso
+      })
+      if (hit) return { option: hit, confidence: 0.9, via: 'same date' }
+    }
+  }
+
+  const prefix = usable.filter(
+    (option) =>
+      norm(option.label).startsWith(key) || key.startsWith(norm(option.label)),
+  )
+  const prefixHits = prefix.filter((option) => norm(option.label).length > 0)
+  if (prefixHits.length === 1) {
+    return { option: prefixHits[0], confidence: 0.7, via: 'prefix' }
+  }
+  const contains = usable.filter((option) => {
+    const label = norm(option.label)
+    return (
+      label.length > 2 &&
+      (` ${label} `.includes(` ${key} `) || ` ${key} `.includes(` ${label} `))
+    )
+  })
+  if (contains.length === 1) {
+    return { option: contains[0], confidence: 0.6, via: 'contains' }
+  }
+  return undefined
+}
+
+export interface ParsedAddress {
+  line1?: string
+  line2?: string
+  city?: string
+  region?: string
+  postalCode?: string
+  country?: string
+}
+
+const POSTAL_PATTERNS: readonly RegExp[] = [
+  // UK: "NW1 6XE", "SW1A 1AA"
+  /\b([A-Z]{1,2}\d[A-Z\d]?\s*\d[A-Z]{2})\b/i,
+  // Canada: "K1A 0B1"
+  /\b([A-Z]\d[A-Z]\s?\d[A-Z]\d)\b/i,
+  // US ZIP / ZIP+4
+  /\b(\d{5}(?:-\d{4})?)\b/,
+  // Netherlands "1012 AB"
+  /\b(\d{4}\s?[A-Z]{2})\b/,
+  // Generic 3-6 digit codes (DE, FR, IN, AU, ...), optionally with a dash
+  /\b(\d{3}-?\d{3}|\d{4,6})\b/,
+]
+
+/**
+ * Splits a one-line or multi-line postal address into parts. Best effort:
+ * the plan reports these derived parts with reduced confidence.
+ */
+export function parseAddress(raw: string): ParsedAddress {
+  const parts = raw
+    .split(/\n|,|;/)
+    .map((part) => part.trim())
+    .filter(Boolean)
+  const result: ParsedAddress = {}
+  if (parts.length === 0) return result
+  const last = parts[parts.length - 1]
+  if (parts.length > 1 && resolveCountry(last)) {
+    result.country = last
+    parts.pop()
+  }
+  // Walk from the end: the postal code and city usually share the last part.
+  for (let index = parts.length - 1; index >= 1; index--) {
+    const part = parts[index]
+    if (result.postalCode) break
+    for (const pattern of POSTAL_PATTERNS) {
+      const match = pattern.exec(part)
+      if (!match) continue
+      result.postalCode = match[1].toUpperCase()
+      const rest = part.replace(match[0], ' ').replace(/\s+/g, ' ').trim()
+      const regionMatch = /^(.*?)[\s,]+([A-Z]{2})$/.exec(rest)
+      if (regionMatch && resolveRegion(regionMatch[2])) {
+        result.city = regionMatch[1].trim() || undefined
+        result.region = regionMatch[2]
+      } else if (rest && resolveRegion(rest)) {
+        result.region = rest
+      } else if (rest) {
+        result.city = rest
+      }
+      parts.splice(index, 1)
+      break
+    }
+  }
+  if (!result.city && parts.length > 1) {
+    const candidate = parts[parts.length - 1]
+    if (resolveRegion(candidate) && parts.length > 2) {
+      result.region = candidate
+      parts.pop()
+    }
+    result.city = parts.pop()
+  }
+  result.line1 = parts.shift()
+  if (parts.length) result.line2 = parts.join(', ')
+  return result
+}

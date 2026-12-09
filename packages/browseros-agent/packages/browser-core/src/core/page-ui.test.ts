@@ -1,0 +1,206 @@
+import { describe, expect, it } from 'bun:test'
+import type { CdpConnection } from './connection'
+import { PageUiTracker } from './page-ui'
+
+type Handler = (params: unknown, sessionId?: string) => void
+
+/** Minimal CDP connection: session-tagged and root events, recorded commands. */
+function fakeConnection() {
+  const sessionHandlers = new Map<string, Handler[]>()
+  const rootHandlers = new Map<string, Handler[]>()
+  const calls: Array<{ method: string; params: unknown }> = []
+  let epoch = 0
+  const add = (map: Map<string, Handler[]>, event: string, h: Handler) => {
+    map.set(event, [...(map.get(event) ?? []), h])
+    return () => {
+      map.set(
+        event,
+        (map.get(event) ?? []).filter((x) => x !== h),
+      )
+    }
+  }
+  const connection = {
+    connectionEpoch: () => epoch,
+    onSessionEvent: (event: string, h: Handler) =>
+      add(sessionHandlers, event, h),
+    Target: {
+      on: (event: string, h: Handler) =>
+        add(rootHandlers, `Target.${event}`, h),
+      setDiscoverTargets: async (params: unknown) => {
+        calls.push({ method: 'Target.setDiscoverTargets', params })
+      },
+    },
+  }
+  return {
+    connection: connection as unknown as CdpConnection,
+    calls,
+    bumpEpoch: () => {
+      epoch++
+    },
+    emitSession(event: string, params: unknown, sessionId: string) {
+      for (const h of sessionHandlers.get(event) ?? []) h(params, sessionId)
+    },
+    emitRoot(event: string, params: unknown) {
+      for (const h of rootHandlers.get(event) ?? []) h(params)
+    },
+  }
+}
+
+const confirm = {
+  url: 'https://shop.test/cart',
+  frameId: 'F1',
+  message: 'Remove item?',
+  type: 'confirm',
+  hasBrowserHandler: true,
+}
+
+describe('PageUiTracker', () => {
+  it('tracks dialogs per page by session and clears them on close', () => {
+    const cdp = fakeConnection()
+    const tracker = new PageUiTracker(cdp.connection)
+    tracker.bindPage(1, 'S1', 'T1')
+    tracker.bindPage(2, 'S2', 'T2')
+    const seen: number[] = []
+    tracker.onDialog(2, (d) => seen.push(d.pageId))
+
+    cdp.emitSession('Page.javascriptDialogOpening', confirm, 'S1')
+    expect(tracker.pendingDialog(1)).toMatchObject({
+      pageId: 1,
+      type: 'confirm',
+      message: 'Remove item?',
+    })
+    expect(tracker.pendingDialog(2)).toBeUndefined()
+    expect(seen).toEqual([])
+
+    cdp.emitSession('Page.javascriptDialogOpening', confirm, 'S2')
+    expect(seen).toEqual([2])
+    cdp.emitSession(
+      'Page.javascriptDialogClosed',
+      { frameId: 'F1', result: true, userInput: '' },
+      'S1',
+    )
+    expect(tracker.pendingDialog(1)).toBeUndefined()
+    expect(tracker.pendingDialogs().map((d) => d.pageId)).toEqual([2])
+  })
+
+  it('ignores events from sessions it was never told about', () => {
+    const cdp = fakeConnection()
+    const tracker = new PageUiTracker(cdp.connection)
+    cdp.emitSession('Page.javascriptDialogOpening', confirm, 'OOPIF')
+    expect(tracker.pendingDialogs()).toEqual([])
+  })
+
+  it('drops session state on reconnect, detach and page close', () => {
+    const cdp = fakeConnection()
+    const tracker = new PageUiTracker(cdp.connection)
+    tracker.bindPage(1, 'S1')
+    cdp.emitSession('Page.javascriptDialogOpening', confirm, 'S1')
+    cdp.bumpEpoch()
+    expect(tracker.pendingDialog(1)).toBeUndefined()
+
+    tracker.bindPage(1, 'S1b')
+    cdp.emitSession('Page.javascriptDialogOpening', confirm, 'S1b')
+    cdp.emitRoot('Target.detachedFromTarget', { sessionId: 'S1b' })
+    expect(tracker.pendingDialog(1)).toBeUndefined()
+
+    tracker.bindPage(3, 'S3')
+    cdp.emitSession(
+      'Page.fileChooserOpened',
+      { frameId: 'F', mode: 'selectSingle', backendNodeId: 9 },
+      'S3',
+    )
+    expect(tracker.pendingFileChooser(3)?.backendNodeId).toBe(9)
+    tracker.forgetPage(3)
+    expect(tracker.pendingFileChooser(3)).toBeUndefined()
+  })
+
+  it('pairs window.open with the created target and keeps a cursor', () => {
+    const cdp = fakeConnection()
+    const tracker = new PageUiTracker(cdp.connection)
+    tracker.bindPage(1, 'S1', 'T1')
+    const cursor = tracker.popupCursor()
+
+    cdp.emitSession(
+      'Page.windowOpen',
+      {
+        url: 'https://pay.test/checkout',
+        windowName: '',
+        windowFeatures: [],
+        userGesture: true,
+      },
+      'S1',
+    )
+    cdp.emitRoot('Target.targetCreated', {
+      targetInfo: {
+        targetId: 'T9',
+        type: 'page',
+        url: 'about:blank',
+        openerId: 'T1',
+      },
+    })
+    // An unrelated tab without an opener is not a popup.
+    cdp.emitRoot('Target.targetCreated', {
+      targetInfo: { targetId: 'T10', type: 'page', url: 'https://x.test/' },
+    })
+
+    const popups = tracker.popupsSince(cursor)
+    expect(popups).toHaveLength(1)
+    expect(popups[0]).toMatchObject({
+      openerPageId: 1,
+      targetId: 'T9',
+      url: 'https://pay.test/checkout',
+      userGesture: true,
+    })
+    expect(tracker.popupsSince(tracker.popupCursor())).toEqual([])
+  })
+
+  it('records opener-only popups (noopener links still carry openerId)', () => {
+    const cdp = fakeConnection()
+    const tracker = new PageUiTracker(cdp.connection)
+    tracker.bindPage(4, 'S4', 'T4')
+    cdp.emitRoot('Target.targetCreated', {
+      targetInfo: {
+        targetId: 'T5',
+        type: 'page',
+        url: 'https://docs.test/',
+        openerId: 'T4',
+      },
+    })
+    expect(tracker.recentPopups()[0]).toMatchObject({
+      openerPageId: 4,
+      targetId: 'T5',
+    })
+  })
+
+  it('enables target discovery once per connection epoch', async () => {
+    const cdp = fakeConnection()
+    const tracker = new PageUiTracker(cdp.connection)
+    await tracker.ensureTargetDiscovery()
+    await tracker.ensureTargetDiscovery()
+    cdp.bumpEpoch()
+    await tracker.ensureTargetDiscovery()
+    expect(cdp.calls).toHaveLength(2)
+  })
+
+  it('filters page events to the page session', () => {
+    const cdp = fakeConnection()
+    const tracker = new PageUiTracker(cdp.connection)
+    expect(tracker.onPageEvent(1, 'Fetch.authRequired', () => {})).toBeNull()
+    tracker.bindPage(1, 'S1')
+    const got: unknown[] = []
+    const off = tracker.onPageEvent(1, 'Fetch.authRequired', (p) => got.push(p))
+    cdp.emitSession('Fetch.authRequired', { n: 1 }, 'S1')
+    cdp.emitSession('Fetch.authRequired', { n: 2 }, 'S2')
+    off?.()
+    cdp.emitSession('Fetch.authRequired', { n: 3 }, 'S1')
+    expect(got).toEqual([{ n: 1 }])
+  })
+
+  it('reports unsupported when the transport cannot tag sessions', () => {
+    const tracker = new PageUiTracker({
+      connectionEpoch: () => 0,
+      Target: { on: () => () => {} },
+    } as unknown as CdpConnection)
+    expect(tracker.supported).toBe(false)
+  })
+})

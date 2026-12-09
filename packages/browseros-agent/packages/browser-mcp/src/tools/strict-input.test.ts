@@ -68,6 +68,24 @@ function sampleFor(name: string): Record<string, unknown> {
       return { html: '<p>Report</p>' }
     case 'document_pptx':
       return { title: 'Report', slides: [{ title: 'Intro' }] }
+    case 'document_docx':
+      return { markdown: '# Report' }
+    case 'document_xlsx':
+      return { sheets: [{ name: 'Data', rows: [[1]] }] }
+    case 'document_csv':
+      return { rows: [['a']] }
+    case 'pdf_form':
+      return { action: 'inspect', path: '/tmp/form.pdf' }
+    case 'image_annotate':
+      return { page: 1, shapes: [{ type: 'text', x: 0, y: 0, text: 'x' }] }
+    case 'file_chooser':
+      return { action: 'status', page: 1 }
+    case 'downloads':
+    case 'popups':
+    case 'native_prompt':
+      return { action: 'list' }
+    case 'site_permissions':
+      return { action: 'reset' }
     default:
       return { page: 1 }
   }

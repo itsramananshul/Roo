@@ -4,6 +4,7 @@ import { Input } from './input/input'
 import { Navigation } from './navigation'
 import { FrameRegistry } from './observer/frames'
 import { Observer } from './observer/observer'
+import { PageUiTracker } from './page-ui'
 import { PageManager, type PageManagerHooks } from './pages'
 import {
   captureScreenshotWithAnnotations,
@@ -18,6 +19,8 @@ export interface BrowserSessionHooks extends PageManagerHooks {}
 export class BrowserSession {
   readonly pages: PageManager
   readonly windows: WindowManager
+  /** Dialogs, file choosers and popups: browser UI outside the page DOM. */
+  readonly pageUi: PageUiTracker
   private readonly frames: FrameRegistry
   private readonly observers = new Map<number, Observer>()
 
@@ -27,11 +30,33 @@ export class BrowserSession {
   ) {
     this.frames = new FrameRegistry(connection)
     this.windows = new WindowManager(connection)
+    this.pageUi = new PageUiTracker(connection)
     this.pages = new PageManager(connection, {
       ...hooks,
+      onPageDetached: (pageId) => {
+        this.pageUi.forgetPage(pageId)
+        hooks.onPageDetached?.(pageId)
+      },
+      // Bind before domains are enabled: enabling can be what surfaces a
+      // dialog, and its event must already map to this page.
+      onSessionCreated: (session, pageId, sessionId) => {
+        this.pageUi.bindPage(
+          pageId,
+          sessionId,
+          this.pages.getInfo(pageId)?.targetId,
+        )
+        hooks.onSessionCreated?.(session, pageId, sessionId)
+      },
       onSessionAttached: async (session, pageId, sessionId) => {
         await this.frames.registerPage(session, pageId, sessionId)
         await hooks.onSessionAttached?.(session, pageId, sessionId)
+      },
+      watchDialog: (pageId, listener) => {
+        if (this.pageUi.pendingDialog(pageId)) {
+          listener()
+          return () => {}
+        }
+        return this.pageUi.onDialog(pageId, () => listener())
       },
     })
     this.connection.Target.on('detachedFromTarget', (params) => {

@@ -1,0 +1,649 @@
+/**
+ * In-page half of `fill_from_document`: reads the form controls on the page.
+ *
+ * Like extract-page.ts, these functions are serialized with toString() and
+ * run through Runtime.evaluate, so they must be self-contained (DOM globals
+ * only, no imports or module references). Tests run the same source against
+ * a linkedom fixture.
+ *
+ * The reader returns plain descriptors for the planner plus the matching
+ * element list; the tool resolves those elements to backend node ids so the
+ * fill goes through the same CDP input path as `act`.
+ */
+
+export interface RawFormOption {
+  value: string
+  label: string
+  selected?: boolean
+  disabled?: boolean
+}
+
+export interface RawFormField {
+  kind:
+    | 'text'
+    | 'textarea'
+    | 'select'
+    | 'radio'
+    | 'checkbox'
+    | 'custom-select'
+    | 'contenteditable'
+  inputType: string
+  label: string
+  name: string
+  htmlId: string
+  placeholder: string
+  autocomplete: string
+  required: boolean
+  visible: boolean
+  disabled: boolean
+  readOnly: boolean
+  value: string
+  options?: RawFormOption[]
+  pattern?: string
+  maxLength?: number
+  sensitive?: string
+  section: string
+  frame: string
+  group?: string
+  /** Index into `elements` of the control (the first radio for a group). */
+  element: number
+  /** Radio groups: element index per option, aligned with `options`. */
+  optionElements?: number[]
+}
+
+export interface FormReadSpec {
+  /** Optional CSS selector scoping the read to one form or container. */
+  scope?: string
+  maxFields: number
+}
+
+export interface FormReadResult {
+  fields: RawFormField[]
+  /** Cross-origin frames the reader could not enter. */
+  blockedFrames: number
+  /** Visible "Next"/"Continue" control text when the form looks multi-step. */
+  nextStep?: string
+  error?: string
+}
+
+export function readFormInPage(spec: FormReadSpec): FormReadResult & {
+  elements: Element[]
+} {
+  const elements: Element[] = []
+  const fields: RawFormField[] = []
+  let blockedFrames = 0
+  const squash = (value: string | null | undefined) =>
+    (value ?? '').replace(/\s+/g, ' ').trim()
+  const clip = (value: string, max = 200) =>
+    value.length > max ? `${value.slice(0, max - 1)}…` : value
+
+  const layoutOf = (doc: Document) => {
+    const body = doc.body as HTMLElement | null
+    if (!body || typeof body.getBoundingClientRect !== 'function') return false
+    const rect = body.getBoundingClientRect()
+    return rect.width > 0 || rect.height > 0
+  }
+
+  const isVisible = (element: Element, layout: boolean): boolean => {
+    if (element.closest('[hidden],template')) return false
+    if (!layout) {
+      // Without layout (tests, detached documents) fall back to inline styles.
+      let node: Element | null = element
+      while (node) {
+        const style = (node.getAttribute('style') ?? '').replace(/\s+/g, '')
+        if (/display:none|visibility:hidden/i.test(style)) return false
+        node = node.parentElement
+      }
+      return true
+    }
+    const view = element.ownerDocument.defaultView
+    let node: Element | null = element
+    while (node) {
+      const style = view?.getComputedStyle(node)
+      if (
+        style &&
+        (style.display === 'none' || style.visibility === 'hidden')
+      ) {
+        return false
+      }
+      node = node.parentElement
+    }
+    const rects = (element as HTMLElement).getClientRects?.()
+    return !rects || rects.length > 0
+  }
+
+  /** Text of a label minus the controls inside it (a wrapping label holds the select's options). */
+  const labelText = (label: Element): string => {
+    const clone = label.cloneNode(true) as Element
+    for (const nested of Array.from(
+      clone.querySelectorAll(
+        'input,select,textarea,option,button,[role="listbox"]',
+      ),
+    )) {
+      nested.remove()
+    }
+    return squash(clone.textContent)
+      .replace(/\s*[*:]\s*$/, '')
+      .replace(/^\*\s*/, '')
+  }
+
+  const byIdIn = (doc: Document, id: string) => {
+    try {
+      return doc.getElementById(id)
+    } catch {
+      return null
+    }
+  }
+
+  const labelledBy = (element: Element): string => {
+    const ids = squash(element.getAttribute('aria-labelledby'))
+      .split(' ')
+      .filter(Boolean)
+    return squash(
+      ids
+        .map((id) => byIdIn(element.ownerDocument, id))
+        .filter((node): node is HTMLElement => Boolean(node))
+        .map((node) => labelText(node))
+        .join(' '),
+    )
+  }
+
+  /** Nearest preceding text in the same container, for unlabelled controls. */
+  const nearbyText = (element: Element): string => {
+    let node: Element | null = element
+    for (let depth = 0; node && depth < 3; depth++) {
+      let sibling = node.previousElementSibling
+      while (sibling) {
+        if (!sibling.matches('input,select,textarea,button,br')) {
+          const text = labelText(sibling)
+          if (text && text.length <= 80) return text
+        }
+        sibling = sibling.previousElementSibling
+      }
+      node = node.parentElement
+      if (node?.matches('form,fieldset,body')) break
+    }
+    return ''
+  }
+
+  const labelFor = (element: Element): string => {
+    const doc = element.ownerDocument
+    const id = element.getAttribute('id')
+    const viaLabelledBy = labelledBy(element)
+    if (viaLabelledBy) return viaLabelledBy
+    if (id) {
+      for (const label of Array.from(doc.querySelectorAll('label'))) {
+        if (label.getAttribute('for') === id) {
+          const text = labelText(label)
+          if (text) return text
+        }
+      }
+    }
+    const wrapping = element.closest('label')
+    if (wrapping) {
+      const text = labelText(wrapping)
+      if (text) return text
+    }
+    const aria = squash(element.getAttribute('aria-label'))
+    if (aria) return aria
+    const title = squash(element.getAttribute('title'))
+    if (title) return title
+    return nearbyText(element)
+  }
+
+  const sectionOf = (element: Element): string => {
+    const fieldset = element.closest('fieldset')
+    const legend = fieldset?.querySelector('legend')
+    if (legend) return labelText(legend)
+    const group = element.closest('[role="group"],[role="radiogroup"]')
+    if (group) {
+      return labelledBy(group) || squash(group.getAttribute('aria-label'))
+    }
+    return ''
+  }
+
+  const requiredOf = (element: Element, label: string) =>
+    element.hasAttribute('required') ||
+    element.getAttribute('aria-required') === 'true' ||
+    /\*\s*$/.test(squash(element.closest('label')?.textContent)) ||
+    /\(required\)/i.test(label)
+
+  const sensitiveOf = (element: Element, type: string): string | undefined => {
+    if (type === 'password') return 'password'
+    if (type === 'file') return 'file'
+    const hints =
+      `${element.getAttribute('name') ?? ''} ${element.getAttribute('id') ?? ''} ${element.getAttribute('autocomplete') ?? ''}`.toLowerCase()
+    if (/\bcc-|card.?num|cvv|cvc|security.?code/.test(hints)) return 'card'
+    if (/captcha/.test(hints)) return 'captcha'
+    return undefined
+  }
+
+  const base = (
+    element: Element,
+    frame: string,
+    layout: boolean,
+    kind: RawFormField['kind'],
+    type: string,
+  ): RawFormField => {
+    const label = clip(labelFor(element))
+    const input = element as HTMLInputElement
+    const maxLength = Number(element.getAttribute('maxlength'))
+    elements.push(element)
+    return {
+      kind,
+      inputType: type,
+      label,
+      name: clip(element.getAttribute('name') ?? ''),
+      htmlId: clip(element.getAttribute('id') ?? ''),
+      placeholder: clip(squash(element.getAttribute('placeholder'))),
+      autocomplete: clip(squash(element.getAttribute('autocomplete'))),
+      required: requiredOf(element, label),
+      visible: isVisible(element, layout),
+      disabled:
+        Boolean(input.disabled) ||
+        element.getAttribute('aria-disabled') === 'true' ||
+        Boolean(element.closest('fieldset[disabled]')),
+      readOnly:
+        Boolean(input.readOnly) ||
+        element.getAttribute('aria-readonly') === 'true',
+      value: '',
+      ...(element.getAttribute('pattern') && {
+        pattern: element.getAttribute('pattern') ?? undefined,
+      }),
+      ...(maxLength > 0 && { maxLength }),
+      ...(sensitiveOf(element, type) && {
+        sensitive: sensitiveOf(element, type),
+      }),
+      section: clip(sectionOf(element)),
+      frame,
+      element: elements.length - 1,
+    }
+  }
+
+  const optionsOfListbox = (listbox: Element | null): RawFormOption[] =>
+    listbox
+      ? Array.from(listbox.querySelectorAll('[role="option"]'))
+          .slice(0, 500)
+          .map((option) => ({
+            value: squash(
+              option.getAttribute('data-value') ??
+                option.getAttribute('value') ??
+                option.textContent,
+            ),
+            label: clip(squash(option.textContent)),
+            ...(option.getAttribute('aria-selected') === 'true' && {
+              selected: true,
+            }),
+            ...(option.getAttribute('aria-disabled') === 'true' && {
+              disabled: true,
+            }),
+          }))
+      : []
+
+  const radioGroups = new Map<string, RawFormField>()
+  const roleRadioGroups = new Map<Element, RawFormField>()
+  const checkboxNames = new Map<string, number>()
+
+  /** Adds one option to a radio group, creating the group on its first radio. */
+  const addRadioOption = (
+    groups: Map<string | Element, RawFormField>,
+    key: string | Element,
+    element: Element,
+    frame: string,
+    layout: boolean,
+    groupLabel: () => string,
+    option: RawFormOption,
+  ) => {
+    let group = groups.get(key)
+    if (!group) {
+      group = base(element, frame, layout, 'radio', 'radio')
+      group.label = clip(groupLabel() || group.label || group.name)
+      group.options = []
+      group.optionElements = []
+      group.value = ''
+      group.visible = false
+      groups.set(key, group)
+      fields.push(group)
+    } else {
+      elements.push(element)
+    }
+    group.options?.push(option)
+    group.optionElements?.push(elements.length - 1)
+    if (option.selected) group.value = option.value
+    if (isVisible(element, layout)) group.visible = true
+    if (element.hasAttribute('required')) group.required = true
+  }
+
+  const readFrame = (element: Element) => {
+    let inner: Document | null = null
+    try {
+      inner = (element as HTMLIFrameElement).contentDocument
+    } catch {
+      inner = null
+    }
+    if (inner?.body) {
+      const src =
+        element.getAttribute('src') ?? element.getAttribute('title') ?? 'iframe'
+      readDocument(inner, src.slice(0, 120), inner)
+    } else if (element.getAttribute('src')) {
+      blockedFrames += 1
+    }
+  }
+
+  const readRadio = (element: Element, frame: string, layout: boolean) => {
+    const input = element as HTMLInputElement
+    const name = element.getAttribute('name') ?? `#${fields.length}`
+    const optionLabel = labelFor(element)
+    addRadioOption(
+      radioGroups as Map<string | Element, RawFormField>,
+      `${frame}|${name}`,
+      element,
+      frame,
+      layout,
+      () =>
+        sectionOf(element) ||
+        nearbyText(element.closest('div,p,li,td,fieldset') ?? element),
+      {
+        value: input.value || optionLabel,
+        label: clip(optionLabel || input.value),
+        ...(input.checked && { selected: true }),
+        ...(input.disabled && { disabled: true }),
+      },
+    )
+  }
+
+  // Styled checkboxes hide the input and show the label instead.
+  const labelVisible = (element: Element, doc: Document, layout: boolean) => {
+    const label =
+      element.closest('label') ??
+      (element.id ? doc.querySelector(`label[for="${element.id}"]`) : null)
+    return label !== null && isVisible(label, layout)
+  }
+
+  const readCheckbox = (
+    element: Element,
+    doc: Document,
+    frame: string,
+    layout: boolean,
+  ) => {
+    const field = base(element, frame, layout, 'checkbox', 'checkbox')
+    field.value = String(Boolean((element as HTMLInputElement).checked))
+    const name = element.getAttribute('name') ?? ''
+    if (name && (checkboxNames.get(`${frame}|${name}`) ?? 0) > 1) {
+      field.group = clip(sectionOf(element) || name)
+    }
+    if (!field.visible && labelVisible(element, doc, layout))
+      field.visible = true
+    fields.push(field)
+  }
+
+  const readInput = (
+    element: Element,
+    doc: Document,
+    frame: string,
+    layout: boolean,
+  ) => {
+    const type = (element.getAttribute('type') ?? 'text').toLowerCase()
+    if (['hidden', 'submit', 'button', 'reset', 'image'].includes(type)) return
+    if (type === 'radio') return readRadio(element, frame, layout)
+    if (type === 'checkbox') return readCheckbox(element, doc, frame, layout)
+    // An <input role=combobox> is an autocomplete text box: typed into.
+    const field = base(element, frame, layout, 'text', type)
+    field.value = clip((element as HTMLInputElement).value ?? '', 2000)
+    fields.push(field)
+  }
+
+  const readSelect = (element: Element, frame: string, layout: boolean) => {
+    const select = element as HTMLSelectElement
+    const field = base(
+      element,
+      frame,
+      layout,
+      'select',
+      select.multiple ? 'select-multiple' : 'select',
+    )
+    const options = Array.from(select.querySelectorAll('option')).slice(0, 1000)
+    field.options = options.map((option) => ({
+      value: option.getAttribute('value') ?? squash(option.textContent),
+      label: clip(squash(option.textContent)),
+      ...(option.selected && { selected: true }),
+      ...(option.disabled && { disabled: true }),
+    }))
+    const chosen = options.find((option) => option.selected)
+    field.value = chosen ? chosen.value : (select.value ?? '')
+    fields.push(field)
+  }
+
+  const readRoleControl = (
+    element: Element,
+    doc: Document,
+    frame: string,
+    layout: boolean,
+  ) => {
+    const role = element.getAttribute('role')
+    if (role === 'radio') {
+      const container =
+        element.closest('[role="radiogroup"]') ??
+        element.parentElement ??
+        element
+      const text =
+        squash(element.textContent) ||
+        squash(element.getAttribute('aria-label'))
+      const checked = element.getAttribute('aria-checked') === 'true'
+      addRadioOption(
+        roleRadioGroups as Map<string | Element, RawFormField>,
+        container,
+        element,
+        frame,
+        layout,
+        () =>
+          labelledBy(container) ||
+          squash(container.getAttribute('aria-label')) ||
+          nearbyText(container),
+        {
+          value: element.getAttribute('data-value') ?? text,
+          label: clip(text),
+          ...(checked && { selected: true }),
+        },
+      )
+      return
+    }
+    if (role === 'checkbox' || role === 'switch') {
+      const field = base(element, frame, layout, 'checkbox', role)
+      if (!field.label) field.label = clip(squash(element.textContent))
+      field.value = String(element.getAttribute('aria-checked') === 'true')
+      fields.push(field)
+      return
+    }
+    if (
+      role === 'combobox' ||
+      element.getAttribute('aria-haspopup') === 'listbox'
+    ) {
+      const field = base(element, frame, layout, 'custom-select', 'combobox')
+      const controlsId =
+        element.getAttribute('aria-controls') ??
+        element.getAttribute('aria-owns')
+      field.options = optionsOfListbox(
+        controlsId ? byIdIn(doc, controlsId) : null,
+      )
+      const selected = field.options.find((option) => option.selected)
+      field.value =
+        selected?.value ??
+        clip(
+          squash(element.textContent) ||
+            squash(element.getAttribute('aria-valuetext')),
+        )
+      fields.push(field)
+      return
+    }
+    if (element.getAttribute('contenteditable') !== null) {
+      if (
+        element.parentElement?.closest(
+          '[contenteditable=""],[contenteditable="true"]',
+        )
+      ) {
+        return
+      }
+      const field = base(
+        element,
+        frame,
+        layout,
+        'contenteditable',
+        'contenteditable',
+      )
+      field.value = clip(squash(element.textContent), 2000)
+      fields.push(field)
+    }
+  }
+
+  const readDocument = (doc: Document, frame: string, root: ParentNode) => {
+    const layout = layoutOf(doc)
+    for (const box of Array.from(
+      root.querySelectorAll('input[type="checkbox"][name]'),
+    )) {
+      const key = `${frame}|${box.getAttribute('name') ?? ''}`
+      checkboxNames.set(key, (checkboxNames.get(key) ?? 0) + 1)
+    }
+    const controls = Array.from(
+      root.querySelectorAll(
+        'input,select,textarea,[contenteditable=""],[contenteditable="true"],[role="combobox"],[aria-haspopup="listbox"],[role="radio"],[role="checkbox"],[role="switch"],iframe',
+      ),
+    )
+    for (const element of controls) {
+      if (fields.length >= spec.maxFields) return
+      const tag = element.tagName.toLowerCase()
+      if (tag === 'iframe') readFrame(element)
+      else if (tag === 'input') readInput(element, doc, frame, layout)
+      else if (tag === 'select') readSelect(element, frame, layout)
+      else if (tag === 'textarea') {
+        const field = base(element, frame, layout, 'textarea', 'textarea')
+        field.value = clip((element as HTMLTextAreaElement).value ?? '', 2000)
+        fields.push(field)
+      } else readRoleControl(element, doc, frame, layout)
+    }
+  }
+
+  let root: ParentNode = document
+  if (spec.scope) {
+    let scoped: Element | null = null
+    try {
+      scoped = document.querySelector(spec.scope)
+    } catch {
+      return {
+        fields: [],
+        elements: [],
+        blockedFrames: 0,
+        error: `Invalid scope selector: ${spec.scope}`,
+      }
+    }
+    if (!scoped) {
+      return {
+        fields: [],
+        elements: [],
+        blockedFrames: 0,
+        error: `No element matches scope ${spec.scope}`,
+      }
+    }
+    root = scoped
+  }
+  readDocument(document, 'main', root)
+
+  let nextStep: string | undefined
+  const hiddenCount = fields.filter((field) => !field.visible).length
+  if (hiddenCount > 0) {
+    const layout = layoutOf(document)
+    for (const button of Array.from(
+      document.querySelectorAll(
+        'button,input[type="button"],input[type="submit"],a[role="button"],[role="button"]',
+      ),
+    )) {
+      const text =
+        squash(button.textContent) ||
+        squash(button.getAttribute('value')) ||
+        squash(button.getAttribute('aria-label'))
+      if (
+        /^(next|continue|next step|weiter|suivant|siguiente)\b/i.test(text) &&
+        isVisible(button, layout)
+      ) {
+        nextStep = text.slice(0, 60)
+        break
+      }
+    }
+  }
+  return { fields, elements, blockedFrames, ...(nextStep && { nextStep }) }
+}
+
+/**
+ * Wraps readFormInPage for CDP: the descriptors travel as JSON while the
+ * element array stays a remote object the tool can resolve to backend nodes.
+ */
+export function readFormForCdp(
+  read: typeof readFormInPage,
+  spec: FormReadSpec,
+): { json: string; elements: Element[] } {
+  const { elements, ...rest } = read(spec)
+  return { json: JSON.stringify(rest), elements }
+}
+
+/**
+ * Sets a value the way a user edit would surface it to frameworks: through
+ * the prototype's native setter, then input + change events. Used for date,
+ * time, color and range inputs, where typed keys depend on the locale.
+ */
+export function setNativeValueInPage(
+  this: HTMLInputElement,
+  value: string,
+): string {
+  const proto = Object.getPrototypeOf(this)
+  const descriptor = Object.getOwnPropertyDescriptor(proto, 'value')
+  if (descriptor?.set) descriptor.set.call(this, value)
+  else this.value = value
+  this.dispatchEvent(new Event('input', { bubbles: true }))
+  this.dispatchEvent(new Event('change', { bubbles: true }))
+  return this.value
+}
+
+/** Selects a native <select> option by value, firing input + change like a user pick. */
+export function selectValueInPage(
+  this: HTMLSelectElement,
+  value: string,
+): string | null {
+  const options = Array.from(this.options)
+  const index = options.findIndex((option) => option.value === value)
+  if (index < 0) return null
+  this.selectedIndex = index
+  // Selecting an option deselects the rest of a single select.
+  options[index].selected = true
+  this.dispatchEvent(new Event('input', { bubbles: true }))
+  this.dispatchEvent(new Event('change', { bubbles: true }))
+  return options[index].value
+}
+
+/**
+ * After a custom dropdown opens: the visible option whose text matches,
+ * preferring the listbox the trigger controls. Exact text beats prefix.
+ */
+export function findOptionInPage(this: Element, text: string): Element | null {
+  const squash = (value: string | null | undefined) =>
+    (value ?? '').replace(/\s+/g, ' ').trim().toLowerCase()
+  const wanted = squash(text)
+  const doc = this.ownerDocument
+  const controls =
+    this.getAttribute('aria-controls') ?? this.getAttribute('aria-owns')
+  const scope = (controls && doc.getElementById(controls)) || doc
+  const options = Array.from(scope.querySelectorAll('[role="option"]')).filter(
+    (option) => {
+      const rects = (option as HTMLElement).getClientRects?.()
+      return !rects || rects.length > 0
+    },
+  )
+  return (
+    options.find(
+      (option) =>
+        squash(option.textContent) === wanted ||
+        squash(option.getAttribute('data-value')) === wanted,
+    ) ??
+    options.find((option) => squash(option.textContent).startsWith(wanted)) ??
+    null
+  )
+}

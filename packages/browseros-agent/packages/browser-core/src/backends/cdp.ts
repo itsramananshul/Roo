@@ -13,7 +13,22 @@ import type { CdpTarget, CdpBackend as ICdpBackend } from './types'
 interface PendingRequest {
   resolve: (value: unknown) => void
   reject: (reason: Error) => void
-  timer: ReturnType<typeof setTimeout>
+  /** Absent for page work that may legitimately run long (see awaitsPageWork). */
+  timer?: ReturnType<typeof setTimeout>
+}
+
+/**
+ * Runtime.evaluate / callFunctionOn with awaitPromise wait for a promise the
+ * page (or the agent's own script) controls: a fetch, an export, a long
+ * computation. Cutting those off at CDP_REQUEST_TIMEOUT would end user work,
+ * so they wait until they settle, the tool is stopped, or the connection
+ * drops (which rejects every pending request). All other commands keep the
+ * request timeout as a protocol bound against a lost reply.
+ */
+function awaitsPageWork(params: Record<string, unknown> | string): boolean {
+  return typeof params === 'string'
+    ? /"awaitPromise"\s*:\s*true/.test(params)
+    : params.awaitPromise === true
 }
 
 interface CdpVersion {
@@ -434,10 +449,12 @@ class CdpBackend implements ICdpBackend {
 
     const ws = this.ws
     return new Promise<unknown>((resolve, reject) => {
-      const timer = setTimeout(() => {
-        this.pending.delete(id)
-        reject(new Error(`CDP request timeout: ${method} (id=${id})`))
-      }, TIMEOUTS.CDP_REQUEST_TIMEOUT)
+      const timer = awaitsPageWork(params)
+        ? undefined
+        : setTimeout(() => {
+            this.pending.delete(id)
+            reject(new Error(`CDP request timeout: ${method} (id=${id})`))
+          }, TIMEOUTS.CDP_REQUEST_TIMEOUT)
 
       this.pending.set(id, { resolve, reject, timer })
 

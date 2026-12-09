@@ -13,6 +13,40 @@ export interface FormattedSnapshot {
   structured?: Record<string, unknown>
 }
 
+/** `- role "name"` head of a snapshot line; the name is JSON-quoted page text. */
+const LINE_HEAD = /^(\s*- \S+(?: "(?:[^"\\]|\\.)*")?)(.*)$/
+const REF_TOKEN = /\[ref=(e\d+)\]( \[cursor=pointer\])?/
+
+/**
+ * Adds ` [hint="icon:search; in:Red kettle"]` after the ref of each control
+ * in `hints` (ref → hint text). The hint sits before any `: "value"` suffix so
+ * value parsing, which anchors at the line end, is unaffected. Lines without
+ * a hinted ref are left byte-for-byte unchanged.
+ */
+export function annotateControlHints(
+  snapshot: string,
+  hints: ReadonlyMap<string, string>,
+): string {
+  if (hints.size === 0) return snapshot
+  return snapshot
+    .split('\n')
+    .map((line) => {
+      // Search only after the quoted name: a page can name a control
+      // "[ref=e3]", and that text must not receive another control's hint.
+      const head = LINE_HEAD.exec(line)
+      if (!head) return line
+      const rest = (head[2] ?? '').replace(REF_TOKEN, (token, ref: string) => {
+        const hint = hints.get(ref)
+        // Row text is page-controlled: brackets become parentheses so it can
+        // never read as a `[ref=eN]` or state token of its own.
+        const safe = hint?.replace(/\[/g, '(').replace(/\]/g, ')')
+        return safe ? `${token} [hint=${JSON.stringify(safe)}]` : token
+      })
+      return `${head[1]}${rest}`
+    })
+    .join('\n')
+}
+
 /** Formats page snapshots for direct tools and automatic post-action readback. */
 export async function formatSnapshotResult(
   snapshot: string,

@@ -169,17 +169,28 @@ export class AcpxProvider {
    *
    * A session created before the user picked a model keeps its original one:
    * acpx only reads `sessionOptions.model` when it creates the session, and
-   * reuses a persistent session without re-reading the option. This sets the
-   * agent's model config option explicitly, so a model chosen after a warm-up
-   * actually runs. Throws when the agent does not advertise that option.
+   * reuses a persistent session without re-reading the option. This switches
+   * the live session explicitly, so a model chosen after a warm-up actually
+   * runs.
+   *
+   * It goes through acpx's own `setModel`, not `setConfigOption('model')`:
+   * agents name their model option differently, and some only support the
+   * legacy `session/set_model` call. acpx picks the advertised model config id
+   * or falls back to the legacy call; a raw `model` config option is rejected
+   * with ACP_BACKEND_UNSUPPORTED_CONTROL by every agent that does not happen to
+   * use that exact id. Throws when the runtime cannot switch models, so the
+   * caller can fail the turn instead of running on the CLI's default.
    */
   async setModel(model: string): Promise<void> {
     const trimmed = model.trim()
     if (!trimmed) return
-    if (!this.runtime.setConfigOption) {
-      throw new Error('This agent does not support switching models')
+    const setModelImpl = this.runtime.setModel
+    if (!setModelImpl) {
+      throw new Error('This ACP runtime does not support switching models')
     }
-    await this.setConfigOption('model', trimmed)
+    for (const [, { handle }] of this.handles) {
+      await setModelImpl.call(this.runtime, { handle, model: trimmed })
+    }
   }
 
   async getModels(

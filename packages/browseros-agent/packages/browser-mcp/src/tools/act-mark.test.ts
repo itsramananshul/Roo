@@ -1,0 +1,227 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'bun:test'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import type { ScreenshotAnnotation } from '@browseros/browser-core/core/screenshot'
+import type { BrowserSession } from '@browseros/browser-core/core/session'
+import { act } from './act'
+import { executeTool, type ToolResult } from './framework'
+import { clearMarks } from './marks-store'
+import { screenshot_marks } from './screenshot-marks'
+
+const ANNOTATIONS: ScreenshotAnnotation[] = [
+  {
+    ref: 'e7',
+    number: 7,
+    role: 'button',
+    name: 'Sign in',
+    box: { x: 100, y: 40, width: 80, height: 30 },
+  },
+  {
+    ref: 'e3',
+    number: 3,
+    role: 'textbox',
+    name: 'Email',
+    box: { x: 10, y: 10, width: 200, height: 20 },
+  },
+]
+
+interface Calls {
+  [method: string]: unknown[][]
+}
+
+/** One fake tab: records input calls; `url` can change to simulate navigation. */
+function fakeBrowser(targetId = 'target-1') {
+  const calls: Calls = {}
+  const record =
+    (method: string) =>
+    async (...args: unknown[]) => {
+      calls[method] ??= []
+      calls[method].push(args)
+    }
+  const state = { url: 'https://app.example/login' }
+  const session = {
+    screenshot: async () => ({
+      data: Buffer.from('jpeg').toString('base64'),
+      mimeType: 'image/jpeg',
+      annotations: ANNOTATIONS,
+    }),
+    input: () => ({
+      click: record('click'),
+      clickAt: record('clickAt'),
+      typeAt: record('typeAt'),
+      fill: record('fill'),
+      hover: record('hover'),
+      drag: record('drag'),
+      dragAt: record('dragAt'),
+      focus: record('focus'),
+    }),
+    observe: () => ({
+      diff: async () => ({ changed: false, text: '', added: 0, removed: 0 }),
+    }),
+    pages: { getInfo: () => ({ url: state.url, targetId }) },
+  } as unknown as BrowserSession
+  return { session, calls, state }
+}
+
+function textOf(result: ToolResult): string {
+  return result.content
+    .map((item) => ('text' in item ? item.text : ''))
+    .join('\n')
+}
+
+let dir: string
+const previous = process.env.BROWSEROS_DIR
+beforeAll(() => {
+  dir = mkdtempSync(join(tmpdir(), 'act-mark-'))
+  process.env.BROWSEROS_DIR = dir
+})
+afterAll(() => {
+  if (previous === undefined) delete process.env.BROWSEROS_DIR
+  else process.env.BROWSEROS_DIR = previous
+  rmSync(dir, { recursive: true, force: true })
+})
+beforeEach(() => clearMarks())
+
+describe('screenshot_marks', () => {
+  it('returns the image, a mark table with refs and centers, and a saved file', async () => {
+    const { session } = fakeBrowser()
+    const result = await executeTool(screenshot_marks, { page: 1 }, { session })
+    expect(result.isError).toBeFalsy()
+    expect(result.content[0]).toMatchObject({
+      type: 'image',
+      mimeType: 'image/jpeg',
+    })
+    const text = textOf(result)
+    expect(text).toContain('| 3 | textbox | Email | e3 | 110,20 |')
+    expect(text).toContain('| 7 | button | Sign in | e7 | 140,55 |')
+    const structured = result.structuredContent as {
+      marks: { mark: number }[]
+      path: string
+    }
+    expect(structured.marks.map((mark) => mark.mark)).toEqual([3, 7])
+    expect(structured.path.endsWith('.jpg')).toBe(true)
+  })
+})
+
+describe('act with marks', () => {
+  it('resolves mark to the element ref for ref kinds', async () => {
+    const { session, calls } = fakeBrowser()
+    await executeTool(screenshot_marks, { page: 1 }, { session })
+    const result = await executeTool(
+      act,
+      { page: 1, kind: 'click', mark: 7, diff: 'none' },
+      { session },
+    )
+    expect(result.isError).toBeFalsy()
+    expect(calls.click?.[0]?.[0]).toBe('e7')
+
+    await executeTool(
+      act,
+      { page: 1, kind: 'fill', mark: 3, value: 'a@b.c', diff: 'none' },
+      { session },
+    )
+    expect(calls.fill?.[0]?.slice(0, 2)).toEqual(['e3', 'a@b.c'])
+  })
+
+  it('resolves mark to the center point for coordinate kinds', async () => {
+    const { session, calls } = fakeBrowser()
+    await executeTool(screenshot_marks, { page: 1 }, { session })
+    await executeTool(
+      act,
+      { page: 1, kind: 'click_at', mark: 7, diff: 'none' },
+      { session },
+    )
+    expect(calls.clickAt?.[0]?.slice(0, 2)).toEqual([140, 55])
+    await executeTool(
+      act,
+      { page: 1, kind: 'type_at', mark: 3, text: 'hi', diff: 'none' },
+      { session },
+    )
+    expect(calls.typeAt?.[0]?.slice(0, 3)).toEqual([110, 20, 'hi'])
+    await executeTool(
+      act,
+      { page: 1, kind: 'drag_at', mark: 3, targetMark: 7, diff: 'none' },
+      { session },
+    )
+    expect(calls.dragAt?.[0]).toEqual([
+      { x: 110, y: 20 },
+      { x: 140, y: 55 },
+    ])
+    await executeTool(
+      act,
+      { page: 1, kind: 'drag', mark: 3, targetMark: 7, diff: 'none' },
+      { session },
+    )
+    expect(calls.drag?.[0]).toEqual(['e3', 'e7'])
+  })
+
+  it('fails clearly without marks, for unknown marks, conflicts and stale pages', async () => {
+    const { session, state } = fakeBrowser()
+    const none = await executeTool(
+      act,
+      { page: 1, kind: 'click', mark: 7 },
+      { session },
+    )
+    expect(none.isError).toBe(true)
+    expect(textOf(none)).toContain('Call screenshot_marks first')
+
+    await executeTool(screenshot_marks, { page: 1 }, { session })
+    const unknown = await executeTool(
+      act,
+      { page: 1, kind: 'click', mark: 99 },
+      { session },
+    )
+    expect(textOf(unknown)).toContain('available: 3, 7')
+
+    const conflict = await executeTool(
+      act,
+      { page: 1, kind: 'click', mark: 7, ref: 'e1' },
+      { session },
+    )
+    expect(textOf(conflict)).toContain('either mark or ref')
+
+    const press = await executeTool(
+      act,
+      { page: 1, kind: 'press', mark: 7, key: 'Enter' },
+      { session },
+    )
+    expect(textOf(press)).toContain('mark does not apply')
+
+    state.url = 'https://app.example/home'
+    const stale = await executeTool(
+      act,
+      { page: 1, kind: 'click', mark: 7 },
+      { session },
+    )
+    expect(textOf(stale)).toContain('marks are stale')
+  })
+
+  it('keeps marks per tab', async () => {
+    const first = fakeBrowser('target-a')
+    const second = fakeBrowser('target-b')
+    await executeTool(screenshot_marks, { page: 1 }, { session: first.session })
+    const other = await executeTool(
+      act,
+      { page: 1, kind: 'click', mark: 7 },
+      { session: second.session },
+    )
+    expect(other.isError).toBe(true)
+  })
+
+  it('leaves ordinary ref and coordinate shapes unchanged', async () => {
+    const { session, calls } = fakeBrowser()
+    await executeTool(
+      act,
+      { page: 1, kind: 'click', ref: 'e5', diff: 'none' },
+      { session },
+    )
+    await executeTool(
+      act,
+      { page: 1, kind: 'click_at', x: 1, y: 2, diff: 'none' },
+      { session },
+    )
+    expect(calls.click?.[0]?.[0]).toBe('e5')
+    expect(calls.clickAt?.[0]?.slice(0, 2)).toEqual([1, 2])
+  })
+})

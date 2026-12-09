@@ -2,13 +2,11 @@ import { z } from 'zod/v4'
 import { defineTool, errorResult, textResult } from './framework'
 import { wrapUntrusted } from './trust-boundary'
 
-const DEFAULT_TIMEOUT_MS = 30_000
-
 const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor as new (
   ...args: string[]
 ) => (...injected: unknown[]) => Promise<unknown>
 
-const DESCRIPTION = `Run JavaScript against the \`browser\` SDK in the server runtime for multi-step flows and data extraction that would otherwise take many tool calls. \`console.log\` is captured; \`return\` a value to read it back; exceptions come back as a result, not a thrown error. The run honors its \`timeout\`, but each inner evaluate/wait call is individually capped at 30000 ms; for long or open-ended page-driven loops, do one bounded chunk per call, or start the work on the page and poll its result with short follow-up calls.
+const DESCRIPTION = `Run JavaScript against the \`browser\` SDK in the server runtime for multi-step flows and data extraction that would otherwise take many tool calls. \`console.log\` is captured; \`return\` a value to read it back; exceptions come back as a result, not a thrown error. With no \`timeout\` the run lasts until it finishes or the user stops the task; pass \`timeout\` (ms) only to cap it yourself. \`nav(pageId).goto()\` and friends resolve to { complete, readyState, url } and hand back control after 30 s if the page is still loading (the browser keeps loading it).
 
 Available as \`browser\`. This path predates the uniform page handle the Rust server
 exposes; the call shapes below are the ones it serves, and the canonical surface is
@@ -46,7 +44,7 @@ export const run = defineTool({
         .number()
         .optional()
         .describe(
-          'Max run time in ms (default 30000). The run honors this value, but each inner evaluate/wait call is individually capped at 30000 ms; for long page-driven work, split it across calls or start it and poll with short follow-up calls.',
+          'Optional cap on run time in ms. Omit it to let the run finish (the user can stop it at any time).',
         ),
     })
     .strict(),
@@ -77,13 +75,7 @@ export const run = defineTool({
 
     const logs: string[] = []
     const captured = makeConsole(logs)
-    const outcome = await execute(
-      fn,
-      ctx.session,
-      captured,
-      args.timeout ?? DEFAULT_TIMEOUT_MS,
-      logs,
-    )
+    const outcome = await execute(fn, ctx.session, captured, args.timeout, logs)
     // The return value, logs, and error are page-derived and untrusted. A
     // schema-bearing tool's `structuredContent` is model-visible, so fence these
     // fields too, not just the parallel text content, or hostile page output
@@ -111,23 +103,33 @@ export const run = defineTool({
   },
 })
 
-/** Runs injected agent code and converts script failures into tool results. */
+/**
+ * Runs injected agent code and converts script failures into tool results.
+ * There is no default time limit (the owner forbids cutting off agent work);
+ * Stop aborts the tool call through executeTool, and `timeoutMs` applies only
+ * when the caller asked for one.
+ */
 async function execute(
   fn: (...injected: unknown[]) => Promise<unknown>,
   browser: unknown,
   console: Console,
-  timeoutMs: number,
+  timeoutMs: number | undefined,
   logs: string[],
 ): Promise<RunOutcome> {
   let timer: ReturnType<typeof setTimeout> | undefined
-  const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(
-      () => reject(new Error(`run exceeded ${timeoutMs}ms`)),
-      timeoutMs,
+  const limits: Promise<never>[] = []
+  if (timeoutMs !== undefined && Number.isFinite(timeoutMs) && timeoutMs > 0) {
+    limits.push(
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(
+          () => reject(new Error(`run exceeded ${timeoutMs}ms`)),
+          timeoutMs,
+        )
+      }),
     )
-  })
+  }
   try {
-    const value = await Promise.race([fn(browser, console), timeout])
+    const value = await Promise.race([fn(browser, console), ...limits])
     return { ok: true, value, logs }
   } catch (err) {
     return {

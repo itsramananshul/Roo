@@ -1,0 +1,822 @@
+/**
+ * Vocabulary for `fill_from_document`: which form concept a label, field
+ * name, autocomplete token or data key refers to, plus the value tables
+ * (countries, US states, Canadian provinces) used to match select options.
+ *
+ * Everything here is pure and deterministic. The concept table follows the
+ * HTML autocomplete field names (WHATWG "autofill detail tokens") so an
+ * `autocomplete` attribute maps directly; label synonyms cover forms that do
+ * not declare one. Country names come from ICU (Intl.DisplayNames) rather
+ * than a hand-maintained list, so they stay current with the runtime.
+ */
+
+export type Concept =
+  | 'given-name'
+  | 'additional-name'
+  | 'family-name'
+  | 'name'
+  | 'honorific-prefix'
+  | 'username'
+  | 'email'
+  | 'tel'
+  | 'organization'
+  | 'organization-title'
+  | 'street-address'
+  | 'address-line1'
+  | 'address-line2'
+  | 'address-level2'
+  | 'address-level1'
+  | 'postal-code'
+  | 'country'
+  | 'bday'
+  | 'bday-day'
+  | 'bday-month'
+  | 'bday-year'
+  | 'sex'
+  | 'url'
+  | 'linkedin'
+  | 'github'
+  | 'nationality'
+  | 'language'
+  | 'message'
+  | 'invoice-number'
+  | 'invoice-date'
+  | 'due-date'
+  | 'amount'
+  | 'currency'
+  | 'tax-id'
+  | 'po-number'
+  | 'vendor'
+
+interface ConceptSpec {
+  /** HTML autocomplete detail tokens that name this concept. */
+  autocomplete?: readonly string[]
+  /** Normalized phrases (see normalizeLabel) that name this concept. */
+  phrases: readonly string[]
+}
+
+export const CONCEPTS: Readonly<Record<Concept, ConceptSpec>> = {
+  'given-name': {
+    autocomplete: ['given-name'],
+    phrases: [
+      'first name',
+      'firstname',
+      'given name',
+      'givenname',
+      'forename',
+      'fname',
+      'first',
+      'vorname',
+      'prenom',
+    ],
+  },
+  'additional-name': {
+    autocomplete: ['additional-name'],
+    phrases: ['middle name', 'middlename', 'middle initial', 'middle'],
+  },
+  'family-name': {
+    autocomplete: ['family-name'],
+    phrases: [
+      'last name',
+      'lastname',
+      'surname',
+      'family name',
+      'familyname',
+      'lname',
+      'last',
+      'nachname',
+      'nom de famille',
+    ],
+  },
+  name: {
+    autocomplete: ['name'],
+    phrases: [
+      'name',
+      'full name',
+      'fullname',
+      'your name',
+      'applicant name',
+      'contact name',
+      'candidate name',
+      'legal name',
+      'customer name',
+      'bill to',
+      'billed to',
+    ],
+  },
+  'honorific-prefix': {
+    autocomplete: ['honorific-prefix'],
+    phrases: ['salutation', 'honorific', 'prefix', 'anrede'],
+  },
+  username: {
+    autocomplete: ['username'],
+    phrases: ['username', 'user name', 'user id', 'userid', 'login', 'handle'],
+  },
+  email: {
+    autocomplete: ['email'],
+    phrases: [
+      'email',
+      'e mail',
+      'email address',
+      'e mail address',
+      'mail',
+      'your email',
+      'work email',
+      'contact email',
+    ],
+  },
+  tel: {
+    autocomplete: ['tel', 'tel-national'],
+    phrases: [
+      'phone',
+      'phone number',
+      'telephone',
+      'telephone number',
+      'tel',
+      'mobile',
+      'mobile number',
+      'mobile phone',
+      'cell',
+      'cell phone',
+      'contact number',
+      'phone no',
+      'telefon',
+    ],
+  },
+  organization: {
+    autocomplete: ['organization'],
+    phrases: [
+      'company',
+      'company name',
+      'organization',
+      'organisation',
+      'organization name',
+      'organisation name',
+      'employer',
+      'business name',
+      'business',
+      'firm',
+      'current company',
+      'firma',
+    ],
+  },
+  'organization-title': {
+    autocomplete: ['organization-title'],
+    phrases: [
+      'job title',
+      'jobtitle',
+      'position',
+      'role',
+      'occupation',
+      'designation',
+      'current title',
+      'current role',
+      'current position',
+    ],
+  },
+  'street-address': {
+    autocomplete: ['street-address'],
+    phrases: [
+      'address',
+      'street address',
+      'street',
+      'mailing address',
+      'postal address',
+      'home address',
+      'billing address',
+      'shipping address',
+      'adresse',
+      'strasse',
+    ],
+  },
+  'address-line1': {
+    autocomplete: ['address-line1'],
+    phrases: [
+      'address line 1',
+      'address 1',
+      'address1',
+      'addr1',
+      'street line 1',
+      'address line1',
+    ],
+  },
+  'address-line2': {
+    autocomplete: ['address-line2', 'address-line3'],
+    phrases: [
+      'address line 2',
+      'address 2',
+      'address2',
+      'addr2',
+      'apartment',
+      'apt',
+      'suite',
+      'unit',
+      'apt suite',
+      'apartment suite unit',
+      'address line2',
+      'street line 2',
+    ],
+  },
+  'address-level2': {
+    autocomplete: ['address-level2'],
+    phrases: [
+      'city',
+      'town',
+      'city town',
+      'locality',
+      'suburb',
+      'ort',
+      'stadt',
+      'ville',
+    ],
+  },
+  'address-level1': {
+    autocomplete: ['address-level1'],
+    phrases: [
+      'state',
+      'province',
+      'region',
+      'county',
+      'state province',
+      'state province region',
+      'prefecture',
+      'state region',
+      'bundesland',
+    ],
+  },
+  'postal-code': {
+    autocomplete: ['postal-code'],
+    phrases: [
+      'zip',
+      'zip code',
+      'zipcode',
+      'postcode',
+      'post code',
+      'postal code',
+      'postalcode',
+      'postal',
+      'pin code',
+      'pincode',
+      'plz',
+      'postleitzahl',
+      'code postal',
+      'zip postal code',
+    ],
+  },
+  country: {
+    autocomplete: ['country', 'country-name'],
+    phrases: [
+      'country',
+      'country region',
+      'country name',
+      'country of residence',
+      'land',
+      'pays',
+    ],
+  },
+  bday: {
+    autocomplete: ['bday'],
+    phrases: [
+      'date of birth',
+      'birth date',
+      'birthdate',
+      'birthday',
+      'dob',
+      'born',
+      'geburtsdatum',
+    ],
+  },
+  'bday-day': {
+    autocomplete: ['bday-day'],
+    phrases: ['birth day', 'day of birth', 'dob day'],
+  },
+  'bday-month': {
+    autocomplete: ['bday-month'],
+    phrases: ['birth month', 'month of birth', 'dob month'],
+  },
+  'bday-year': {
+    autocomplete: ['bday-year'],
+    phrases: ['birth year', 'year of birth', 'dob year'],
+  },
+  sex: {
+    autocomplete: ['sex'],
+    phrases: ['gender', 'sex', 'geschlecht'],
+  },
+  url: {
+    autocomplete: ['url'],
+    phrases: [
+      'website',
+      'web site',
+      'url',
+      'homepage',
+      'home page',
+      'portfolio',
+      'personal website',
+      'portfolio url',
+      'website url',
+    ],
+  },
+  linkedin: {
+    phrases: ['linkedin', 'linkedin url', 'linkedin profile', 'linked in'],
+  },
+  github: {
+    phrases: ['github', 'github url', 'github profile', 'git hub'],
+  },
+  nationality: {
+    phrases: ['nationality', 'citizenship'],
+  },
+  language: {
+    autocomplete: ['language'],
+    phrases: ['language', 'preferred language', 'languages'],
+  },
+  message: {
+    phrases: [
+      'message',
+      'comments',
+      'comment',
+      'cover letter',
+      'summary',
+      'about',
+      'about you',
+      'additional information',
+      'notes',
+      'description',
+      'bio',
+    ],
+  },
+  'invoice-number': {
+    phrases: [
+      'invoice number',
+      'invoice no',
+      'invoice id',
+      'invoice',
+      'invoice ref',
+      'invoice reference',
+      'bill number',
+      'rechnungsnummer',
+    ],
+  },
+  'invoice-date': {
+    phrases: [
+      'invoice date',
+      'issue date',
+      'date of issue',
+      'issued',
+      'bill date',
+    ],
+  },
+  'due-date': {
+    phrases: ['due date', 'payment due', 'due', 'pay by'],
+  },
+  amount: {
+    autocomplete: ['transaction-amount'],
+    phrases: [
+      'amount',
+      'total',
+      'total amount',
+      'amount due',
+      'invoice amount',
+      'invoice total',
+      'grand total',
+      'balance due',
+      'sum',
+    ],
+  },
+  currency: {
+    autocomplete: ['transaction-currency'],
+    phrases: ['currency', 'currency code'],
+  },
+  'tax-id': {
+    phrases: [
+      'vat',
+      'vat number',
+      'vat id',
+      'tax id',
+      'tax number',
+      'tin',
+      'ein',
+      'gst number',
+      'abn',
+      'ust id',
+    ],
+  },
+  'po-number': {
+    phrases: ['po number', 'purchase order', 'po', 'order number', 'po no'],
+  },
+  vendor: {
+    phrases: [
+      'vendor',
+      'supplier',
+      'seller',
+      'vendor name',
+      'supplier name',
+      'payee',
+    ],
+  },
+}
+
+/**
+ * Short or generic phrases that only count as a whole label. Inside longer
+ * labels they mislead ("How did you hear about us" is not an "about" field,
+ * "Last updated" is not a family name).
+ */
+const EXACT_ONLY = new Set([
+  'about',
+  'first',
+  'last',
+  'middle',
+  'due',
+  'po',
+  'land',
+  'tin',
+  'mail',
+  'handle',
+  'summary',
+  'notes',
+  'description',
+  'unit',
+  'role',
+  'position',
+  'business',
+  'firm',
+  'born',
+  'sum',
+  'issued',
+  'prefix',
+  'cell',
+  'login',
+  'bio',
+  'invoice',
+  'abn',
+  'ein',
+])
+
+/** Autocomplete tokens that mark a credential or payment field: never filled. */
+const SENSITIVE_AUTOCOMPLETE =
+  /^(?:current-password|new-password|one-time-code|cc-[a-z-]+|webauthn)$/
+
+/** Labels of fields that must never be filled from a document. */
+const SENSITIVE_LABEL =
+  /\b(?:password|passwort|passcode|passphrase|card number|card no|credit card|debit card|cc number|ccnum|cvv|cvc|cvv2|csc|security code|card verification|expiry|expiration|exp date|exp month|exp year|card holder|cardholder|name on card|one time code|otp|verification code|captcha)\b/
+
+/**
+ * Lowercases, splits camelCase / snake_case / kebab-case, and strips
+ * punctuation so "billing-zipCode*" and "Billing ZIP code" compare equal.
+ */
+export function normalizeLabel(raw: string): string {
+  return raw
+    .replace(/([a-z\d])([A-Z])/g, '$1 $2')
+    .toLowerCase()
+    .normalize('NFKD')
+    .replace(/[̀-ͯ]/g, '')
+    .replace(/\((?:required|optional)\)/g, ' ')
+    .replace(/#/g, ' number ')
+    .replace(/\bno\./g, 'no ')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+export interface ConceptMatch {
+  concept: Concept
+  /** 0..1: how sure the text names this concept. */
+  confidence: number
+  /** What matched, for the plan's explanation. */
+  via: string
+}
+
+/** Concept named by an autocomplete attribute ("shipping postal-code" -> postal-code). */
+export function conceptFromAutocomplete(
+  autocomplete: string,
+): Concept | undefined {
+  const tokens = autocomplete.toLowerCase().trim().split(/\s+/).reverse()
+  for (const token of tokens) {
+    for (const [concept, spec] of Object.entries(CONCEPTS) as Array<
+      [Concept, ConceptSpec]
+    >) {
+      if (spec.autocomplete?.includes(token)) return concept
+    }
+  }
+  return undefined
+}
+
+/**
+ * Best concept for one piece of text. An exact phrase beats containment, and
+ * among equals the longer phrase wins, so "last name" outranks "name" and
+ * "email address" outranks "address".
+ */
+export function conceptFromText(
+  text: string,
+): { concept: Concept; exact: boolean; phrase: string } | undefined {
+  const normalized = normalizeLabel(text)
+  if (!normalized) return undefined
+  const padded = ` ${normalized} `
+  let best:
+    | { concept: Concept; exact: boolean; phrase: string; score: number }
+    | undefined
+  for (const [concept, spec] of Object.entries(CONCEPTS) as Array<
+    [Concept, ConceptSpec]
+  >) {
+    for (const phrase of spec.phrases) {
+      const exact = normalized === phrase
+      if (
+        !exact &&
+        (EXACT_ONLY.has(phrase) || !padded.includes(` ${phrase} `))
+      ) {
+        continue
+      }
+      const score = (exact ? 1000 : 0) + phrase.length
+      if (!best || score > best.score) {
+        best = { concept, exact, phrase, score }
+      }
+    }
+  }
+  return (
+    best && { concept: best.concept, exact: best.exact, phrase: best.phrase }
+  )
+}
+
+export function isSensitiveAutocomplete(autocomplete: string): boolean {
+  return autocomplete
+    .toLowerCase()
+    .split(/\s+/)
+    .some((token) => SENSITIVE_AUTOCOMPLETE.test(token))
+}
+
+export function isSensitiveLabel(text: string): boolean {
+  return SENSITIVE_LABEL.test(normalizeLabel(text))
+}
+
+// ---------------------------------------------------------------------------
+// Value tables
+
+const COUNTRY_LOCALES = ['en', 'de', 'fr', 'es', 'it', 'pt', 'nl'] as const
+
+/** Common spellings ICU does not produce (alpha-3 codes and colloquial names). */
+const COUNTRY_ALIASES: Readonly<Record<string, string>> = {
+  usa: 'US',
+  'u s a': 'US',
+  'u s': 'US',
+  'united states of america': 'US',
+  america: 'US',
+  uk: 'GB',
+  'u k': 'GB',
+  'great britain': 'GB',
+  britain: 'GB',
+  england: 'GB',
+  scotland: 'GB',
+  wales: 'GB',
+  'northern ireland': 'GB',
+  gbr: 'GB',
+  uae: 'AE',
+  'south korea': 'KR',
+  'republic of korea': 'KR',
+  'korea republic of': 'KR',
+  'north korea': 'KP',
+  russia: 'RU',
+  'russian federation': 'RU',
+  'czech republic': 'CZ',
+  holland: 'NL',
+  'the netherlands': 'NL',
+  'ivory coast': 'CI',
+  vietnam: 'VN',
+  'viet nam': 'VN',
+  iran: 'IR',
+  'iran islamic republic of': 'IR',
+  syria: 'SY',
+  bolivia: 'BO',
+  venezuela: 'VE',
+  tanzania: 'TZ',
+  moldova: 'MD',
+  laos: 'LA',
+  macedonia: 'MK',
+  'hong kong sar': 'HK',
+  deu: 'DE',
+  fra: 'FR',
+  ind: 'IN',
+  can: 'CA',
+  aus: 'AU',
+  esp: 'ES',
+  ita: 'IT',
+  nld: 'NL',
+  che: 'CH',
+  aut: 'AT',
+  bel: 'BE',
+  swe: 'SE',
+  nor: 'NO',
+  dnk: 'DK',
+  fin: 'FI',
+  irl: 'IE',
+  prt: 'PT',
+  pol: 'PL',
+  jpn: 'JP',
+  chn: 'CN',
+  bra: 'BR',
+  mex: 'MX',
+  nzl: 'NZ',
+  zaf: 'ZA',
+  sgp: 'SG',
+}
+
+/**
+ * ICU still names withdrawn ISO 3166-1 codes (DD "Germany", SU "Russia") and
+ * groupings (EU, UN); they must never shadow the current country code.
+ */
+const NOT_COUNTRIES = new Set([
+  'AN',
+  'BU',
+  'CS',
+  'DD',
+  'FX',
+  'NT',
+  'SU',
+  'TP',
+  'UK',
+  'YD',
+  'YU',
+  'ZR',
+  'EU',
+  'EZ',
+  'UN',
+  'QO',
+])
+
+let countryIndex: Map<string, string> | undefined
+
+/** Normalized country name or code -> ISO 3166-1 alpha-2, built once from ICU. */
+function countries(): Map<string, string> {
+  if (countryIndex) return countryIndex
+  const index = new Map<string, string>()
+  const letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'
+  const displays = COUNTRY_LOCALES.flatMap((locale) => {
+    try {
+      return [new Intl.DisplayNames([locale], { type: 'region' })]
+    } catch {
+      return []
+    }
+  })
+  for (const first of letters) {
+    for (const second of letters) {
+      const code = `${first}${second}`
+      if (NOT_COUNTRIES.has(code)) continue
+      let known = false
+      for (const display of displays) {
+        let name: string | undefined
+        try {
+          name = display.of(code)
+        } catch {
+          name = undefined
+        }
+        if (!name || name === code || /unknown/i.test(name)) continue
+        known = true
+        const key = normalizeLabel(name)
+        if (key && !index.has(key)) index.set(key, code)
+      }
+      if (known) index.set(code.toLowerCase(), code)
+    }
+  }
+  for (const [alias, code] of Object.entries(COUNTRY_ALIASES)) {
+    index.set(alias, code)
+  }
+  countryIndex = index
+  return index
+}
+
+/** ISO alpha-2 code for a country name/code in any of the indexed languages. */
+export function resolveCountry(value: string): string | undefined {
+  const key = normalizeLabel(value)
+  if (!key) return undefined
+  return countries().get(key)
+}
+
+/** US states, DC and Canadian provinces: postal abbreviation -> name. */
+const REGIONS: Readonly<Record<string, string>> = {
+  AL: 'Alabama',
+  AK: 'Alaska',
+  AZ: 'Arizona',
+  AR: 'Arkansas',
+  CA: 'California',
+  CO: 'Colorado',
+  CT: 'Connecticut',
+  DE: 'Delaware',
+  DC: 'District of Columbia',
+  FL: 'Florida',
+  GA: 'Georgia',
+  HI: 'Hawaii',
+  ID: 'Idaho',
+  IL: 'Illinois',
+  IN: 'Indiana',
+  IA: 'Iowa',
+  KS: 'Kansas',
+  KY: 'Kentucky',
+  LA: 'Louisiana',
+  ME: 'Maine',
+  MD: 'Maryland',
+  MA: 'Massachusetts',
+  MI: 'Michigan',
+  MN: 'Minnesota',
+  MS: 'Mississippi',
+  MO: 'Missouri',
+  MT: 'Montana',
+  NE: 'Nebraska',
+  NV: 'Nevada',
+  NH: 'New Hampshire',
+  NJ: 'New Jersey',
+  NM: 'New Mexico',
+  NY: 'New York',
+  NC: 'North Carolina',
+  ND: 'North Dakota',
+  OH: 'Ohio',
+  OK: 'Oklahoma',
+  OR: 'Oregon',
+  PA: 'Pennsylvania',
+  RI: 'Rhode Island',
+  SC: 'South Carolina',
+  SD: 'South Dakota',
+  TN: 'Tennessee',
+  TX: 'Texas',
+  UT: 'Utah',
+  VT: 'Vermont',
+  VA: 'Virginia',
+  WA: 'Washington',
+  WV: 'West Virginia',
+  WI: 'Wisconsin',
+  WY: 'Wyoming',
+  AB: 'Alberta',
+  BC: 'British Columbia',
+  MB: 'Manitoba',
+  NB: 'New Brunswick',
+  NL: 'Newfoundland and Labrador',
+  NS: 'Nova Scotia',
+  NT: 'Northwest Territories',
+  NU: 'Nunavut',
+  ON: 'Ontario',
+  PE: 'Prince Edward Island',
+  QC: 'Quebec',
+  SK: 'Saskatchewan',
+  YT: 'Yukon',
+}
+
+/** Canonical region key (the abbreviation) for a US state / CA province name or code. */
+export function resolveRegion(value: string): string | undefined {
+  const key = normalizeLabel(value)
+  if (!key) return undefined
+  const upper = key.toUpperCase()
+  if (REGIONS[upper]) return upper
+  for (const [code, name] of Object.entries(REGIONS)) {
+    if (normalizeLabel(name) === key) return code
+  }
+  return undefined
+}
+
+const TRUE_WORDS = new Set([
+  'yes',
+  'y',
+  'true',
+  '1',
+  'x',
+  'on',
+  'checked',
+  'agree',
+  'agreed',
+  'accept',
+  'accepted',
+  'ja',
+  'oui',
+  'si',
+])
+const FALSE_WORDS = new Set([
+  'no',
+  'n',
+  'false',
+  '0',
+  'off',
+  'unchecked',
+  'decline',
+  'declined',
+  'nein',
+  'non',
+])
+
+/** true/false for yes/no-like text; undefined when the text is not boolean. */
+export function parseBoolean(value: string): boolean | undefined {
+  const key = normalizeLabel(value)
+  if (TRUE_WORDS.has(key)) return true
+  if (FALSE_WORDS.has(key)) return false
+  return undefined
+}
+
+const SEX_ALIASES: Readonly<Record<string, string>> = {
+  m: 'male',
+  male: 'male',
+  man: 'male',
+  f: 'female',
+  female: 'female',
+  woman: 'female',
+}
+
+/** Canonical gender word for option matching; other values pass through. */
+export function canonicalSex(value: string): string {
+  const key = normalizeLabel(value)
+  return SEX_ALIASES[key] ?? key
+}

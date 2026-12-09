@@ -112,22 +112,26 @@ export class Input {
     opts: ClickOptions = {},
   ): Promise<{ x: number; y: number } | undefined> {
     await scrollIntoView(session, backendNodeId)
+    let point: { x: number; y: number }
     try {
-      const { x, y } = await getElementCenter(session, backendNodeId)
-      await dispatchClick(
-        session,
-        x,
-        y,
-        mouseButton(opts.button),
-        opts.clickCount ?? 1,
-        0,
-      )
-      return { x, y }
+      point = await getElementCenter(session, backendNodeId)
     } catch {
       // No geometry (hidden/zero-size) — fall back to a synthetic DOM click.
       await jsClick(session, backendNodeId)
       return undefined
     }
+    // Outside the fallback on purpose: a dispatch that fails after the press
+    // (e.g. its ack times out behind a JavaScript dialog the click opened)
+    // has already clicked, and a JS click would click a second time.
+    await dispatchClick(
+      session,
+      point.x,
+      point.y,
+      mouseButton(opts.button),
+      opts.clickCount ?? 1,
+      0,
+    )
+    return point
   }
 
   async hover(ref: string): Promise<void> {

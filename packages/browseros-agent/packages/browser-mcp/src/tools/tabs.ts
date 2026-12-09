@@ -4,10 +4,12 @@ import { defineTool, errorResult, textResult } from './framework'
 export const tabs = defineTool({
   name: 'tabs',
   description:
-    'Manage browser tabs. `list` returns every open page, `active` shows the current front page, `new` opens a fresh page, and `close` closes a page. When a task would disrupt a tab the user is actively using, prefer cloning it: copy its URL from `list` into `tabs new`, then work in the new page.',
+    "Manage browser tabs. `list` returns every open page, `active` shows the current front page, `new` opens a fresh page, `focus` switches the user's view to a page (selects its tab and brings its window to the front), and `close` closes a page. Use `focus` when the user asks to see or be taken to a page, or when the result you produced is a page they should look at; do not yank the view away while the user is working elsewhere without a reason. When a task would disrupt a tab the user is actively using, prefer cloning it: copy its URL from `list` into `tabs new`, then work in the new page.",
   input: z
     .object({
-      action: z.enum(['list', 'active', 'new', 'close']).default('list'),
+      action: z
+        .enum(['list', 'active', 'new', 'focus', 'close'])
+        .default('list'),
       url: z
         .string()
         .optional()
@@ -16,7 +18,11 @@ export const tabs = defineTool({
         .boolean()
         .default(true)
         .describe('Open without stealing focus for action="new".'),
-      page: z.number().int().optional().describe('Page id for action="close".'),
+      page: z
+        .number()
+        .int()
+        .optional()
+        .describe('Page id for action="focus" or "close".'),
     })
     .strict(),
   annotations: {
@@ -57,6 +63,16 @@ export const tabs = defineTool({
           },
         )
         return textResult(`opened page ${page}`, { page })
+      }
+      case 'focus': {
+        if (args.page === undefined) {
+          return errorResult('tabs focus: page is required.')
+        }
+        const page = await ctx.session.pages.activate(args.page)
+        return textResult(`Now showing the user: ${formatPageLine(page)}`, {
+          action: 'focus',
+          page: page.pageId,
+        })
       }
       case 'close': {
         if (args.page === undefined) {

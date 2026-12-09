@@ -1,7 +1,7 @@
 import type { BrowserSession } from '@browseros/browser-core/core/session'
 import type { SnapshotDiff } from '@browseros/browser-core/core/snapshot/diff'
-import { TIMEOUTS } from '@browseros/shared/constants/timeouts'
 import { type DiffDetail, formatDiffResult } from './tools/diff-format'
+import { formatDialogNote, pageUiOf, raceDialog } from './tools/page-ui-notes'
 import { formatSnapshotResult } from './tools/snapshot-format'
 
 export type ContentItem =
@@ -38,6 +38,13 @@ export interface ToolResult {
 }
 
 export interface ToolResponseOptions {
+  /**
+   * Optional cap on each post-action readback. By default there is none: a
+   * readback (the snapshot `navigate` promises, the diff after `act`) is part
+   * of the result and is not dropped because a large page takes a while. A
+   * JavaScript dialog, the one thing that would block it indefinitely, ends
+   * it instead (see buildForSession), and Stop aborts the whole call.
+   */
   postActionTimeoutMs?: number
 }
 
@@ -46,11 +53,10 @@ export class ToolResponse {
   private hasError = false
   private structured: unknown
   private postActions: PostAction[] = []
-  private postActionTimeoutMs: number
+  private postActionTimeoutMs: number | undefined
 
   constructor(options: ToolResponseOptions = {}) {
-    this.postActionTimeoutMs =
-      options.postActionTimeoutMs ?? TIMEOUTS.TOOL_POST_ACTION
+    this.postActionTimeoutMs = options.postActionTimeoutMs
   }
 
   text(value: string): void {
@@ -191,6 +197,7 @@ export class ToolResponse {
   }
 
   private async withTimeout<T>(task: Promise<T>): Promise<T> {
+    if (this.postActionTimeoutMs === undefined) return task
     let timeoutId: ReturnType<typeof setTimeout> | undefined
     try {
       return await Promise.race([
@@ -212,9 +219,24 @@ export class ToolResponse {
       this.text('\n--- Additional context (auto-included) ---')
     }
 
+    const tracker = pageUiOf(session)
     for (const action of this.postActions) {
       try {
-        await this.withTimeout(this.runSessionPostAction(action, session))
+        const run = () => this.runSessionPostAction(action, session)
+        if (action.type === 'pages') {
+          await this.withTimeout(run())
+          continue
+        }
+        // A dialog the action opened freezes the page, so the readback
+        // could never finish; report the dialog instead of waiting on it.
+        const raced = await this.withTimeout(
+          raceDialog(tracker, action.page, run),
+        )
+        if (raced.kind === 'dialog') {
+          this.text(
+            `[Page ${action.page} ${action.type}] ${formatDialogNote(raced.dialog)}`,
+          )
+        }
       } catch {
         // Post-action failure doesn't fail the tool
       }

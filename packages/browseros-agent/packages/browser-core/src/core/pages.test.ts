@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test'
 import type { CdpConnection } from './connection'
-import { PageManager } from './pages'
+import { PageManager, PageUnresponsiveError } from './pages'
 
 function tab(targetId: string, url: string) {
   return {
@@ -119,5 +119,136 @@ describe('PageManager', () => {
       targetId: 'target-b',
       url: 'https://b.example',
     })
+  })
+
+  it('focus selects the tab and raises its window for the user', async () => {
+    const calls: string[] = []
+    const shown = { ...tab('target-a', 'https://a.example'), windowId: 7 }
+    const cdp = {
+      Browser: {
+        getTabs: async () => ({ tabs: [shown] }),
+        getTabInfo: async () => ({ tab: shown }),
+        activateTab: async (params: { tabId: number }) => {
+          calls.push(`tab:${params.tabId}`)
+        },
+        activateWindow: async (params: { windowId: number }) => {
+          calls.push(`window:${params.windowId}`)
+        },
+      },
+      connectionEpoch: () => 1,
+      isConnected: () => true,
+    } as unknown as CdpConnection
+    const pages = new PageManager(cdp)
+    const [page] = await pages.list()
+    const focused = await pages.activate(page.pageId)
+    expect(calls).toEqual(['tab:42', 'window:7'])
+    expect(focused.url).toBe('https://a.example')
+  })
+
+  describe('attach on a page a JavaScript dialog blocks', () => {
+    /**
+     * Fake browser where Target.attachToTarget answers (browser side) but the
+     * domain enables wait on the renderer until `unblock()`, as they do while
+     * a JavaScript dialog is open.
+     */
+    function blockedBrowser() {
+      const events: string[] = []
+      let unblock = () => {}
+      const renderer = new Promise<void>((resolve) => {
+        unblock = resolve
+      })
+      const enable = (domain: string) => async () => {
+        events.push(`${domain}.enable`)
+        await renderer
+        return {}
+      }
+      const cdp = {
+        Browser: {
+          getTabs: async () => ({
+            tabs: [tab('target-a', 'https://a.example')],
+          }),
+        },
+        Target: {
+          attachToTarget: async () => {
+            events.push('attach')
+            return { sessionId: 'S1' }
+          },
+        },
+        session: () => ({
+          Page: { enable: enable('Page') },
+          DOM: { enable: enable('DOM') },
+          Runtime: { enable: enable('Runtime') },
+          Accessibility: { enable: enable('Accessibility') },
+        }),
+        connectionEpoch: () => 1,
+        isConnected: () => true,
+      } as unknown as CdpConnection
+      return { cdp, events, unblock: () => unblock() }
+    }
+
+    it('returns as soon as the dialog is reported, bound before enabling', async () => {
+      const browser = blockedBrowser()
+      let notifyDialog = () => {}
+      const pages = new PageManager(browser.cdp, {
+        onSessionCreated: (_session, pageId, sessionId) => {
+          browser.events.push(`bind ${pageId}:${sessionId}`)
+        },
+        onSessionAttached: async () => {
+          browser.events.push('attached')
+        },
+        watchDialog: (_pageId, listener) => {
+          notifyDialog = listener
+          return () => {}
+        },
+      })
+      await pages.list()
+
+      const started = Date.now()
+      const attaching = pages.getSession(1)
+      // Page.enable makes the browser report the dialog to the bound session.
+      await Promise.resolve()
+      await new Promise((resolve) => setTimeout(resolve, 10))
+      notifyDialog()
+      const attached = await attaching
+      expect(attached.sessionId).toBe('S1')
+      expect(Date.now() - started).toBeLessThan(1_000)
+      expect(browser.events.slice(0, 3)).toEqual([
+        'attach',
+        'bind 1:S1',
+        'Page.enable',
+      ])
+      expect(browser.events).not.toContain('attached')
+
+      // Once the dialog is answered the background enables finish the attach,
+      // and later calls reuse the same session without attaching again.
+      browser.unblock()
+      await new Promise((resolve) => setTimeout(resolve, 10))
+      expect(browser.events).toContain('attached')
+      expect((await pages.getSession(1)).sessionId).toBe('S1')
+      expect(browser.events.filter((e) => e === 'attach')).toHaveLength(1)
+    })
+
+    it('reports a page frozen by an unseen dialog instead of hanging', async () => {
+      const browser = blockedBrowser()
+      const pages = new PageManager(browser.cdp)
+      await pages.list()
+
+      const started = Date.now()
+      const error = await pages.getSession(1).catch((e: unknown) => e)
+      const elapsed = Date.now() - started
+      expect(error).toBeInstanceOf(PageUnresponsiveError)
+      expect(String((error as Error).message)).toContain(
+        'navigate action="reload"',
+      )
+      // The responsiveness probe, far below the 60 s CDP request timeout.
+      expect(elapsed).toBeLessThan(10_000)
+
+      // Browser-side commands (reload/navigate) can still get the session;
+      // the in-flight attach is reused, not repeated.
+      const forReload = await pages.getSession(1, { allowUnresponsive: true })
+      expect(forReload.sessionId).toBe('S1')
+      expect(browser.events.filter((e) => e === 'attach')).toHaveLength(1)
+      browser.unblock()
+    }, 30_000)
   })
 })

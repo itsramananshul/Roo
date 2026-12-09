@@ -23,7 +23,7 @@ export const upload = defineTool({
     destructiveHint: true,
   },
   handler: async (args, ctx) => {
-    const files = args.files ?? (args.file === undefined ? [] : [args.file])
+    const files = requestedUploadFiles(args)
     if (files.length === 0) {
       return errorResult('upload: provide file or files[].')
     }
@@ -37,3 +37,15 @@ export const upload = defineTool({
     })
   },
 })
+
+/**
+ * Which local files a page may receive: exactly the paths the agent named,
+ * passed to DOM.setFileInputFiles as-is. `file_chooser` shares this so the two
+ * upload paths never diverge in what they will send.
+ */
+export function requestedUploadFiles(args: {
+  file?: string
+  files?: string[]
+}): string[] {
+  return args.files ?? (args.file === undefined ? [] : [args.file])
+}

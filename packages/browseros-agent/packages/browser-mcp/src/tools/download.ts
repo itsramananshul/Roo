@@ -1,16 +1,16 @@
 import { mkdtemp } from 'node:fs/promises'
 import { join } from 'node:path'
-import type { ProtocolApi } from '@browseros/cdp-protocol/protocol-api'
 import { TIMEOUTS } from '@browseros/shared/constants/timeouts'
 import { z } from 'zod/v4'
 import { getToolOutputDir } from '../tool-output-dir'
-import { defineTool, textResult } from './framework'
+import { downloadsOf } from './downloads-tracker'
+import { defineTool, errorResult, textResult } from './framework'
 import { recordBrowserOutputFile } from './output-file'
 
 export const download = defineTool({
   name: 'download',
   description:
-    'Click an element (by ref from the last snapshot) to trigger a file download, and save it to a BrowserOS output file. Returns the saved path and filename.',
+    'Click an element (by ref from the last snapshot) to trigger a file download, and save it to a BrowserOS output file. Waits until the download finishes, however long it takes. Returns the saved path and filename. For downloads started some other way, use `downloads`.',
   input: z
     .object({
       page: z.number().int().describe('Page id from `tabs`.'),
@@ -24,14 +24,44 @@ export const download = defineTool({
     destructiveHint: true,
   },
   handler: async (args, ctx) => {
-    const { session } = await ctx.session.pages.getSession(args.page)
+    const tracker = downloadsOf(ctx.session)
+    if (!tracker) {
+      return errorResult('download: the browser connection is unavailable.')
+    }
     // A fresh subdir avoids Chromium filename uniquifying on repeated downloads.
     const dir = await mkdtemp(join(await getToolOutputDir(), 'download-'))
 
-    const { suggestedFilename } = await captureDownload(session, dir, () =>
-      ctx.session.input(args.page).click(args.ref),
-    )
-    const path = join(dir, suggestedFilename)
+    // Browser.setDownloadBehavior is browser-wide, so the private folder is
+    // only in force between the click and the moment the download is done.
+    await tracker.captureInto(dir)
+    let finished: Awaited<ReturnType<typeof tracker.waitForFinish>>
+    try {
+      const cursor = tracker.cursor()
+      await ctx.session.input(args.page).click(args.ref)
+      // The grace only decides when to hand control back if this click has
+      // not started a download yet; nothing is cancelled. Once a download has
+      // begun there is no time limit.
+      const started = await tracker.waitForStart(
+        cursor,
+        TIMEOUTS.DOWNLOAD,
+        ctx.signal,
+      )
+      if (!started) {
+        return textResult(
+          `download: no download has started ${TIMEOUTS.DOWNLOAD / 1000}s after clicking ${args.ref}. If the site is still preparing the file, it will still download (to the browser's usual download folder) once ready; \`downloads\` lists it. Otherwise snapshot the page to see what happened.`,
+          { page: args.page, ref: args.ref, started: false },
+        )
+      }
+      finished = await tracker.waitForFinish(started.guid, ctx.signal)
+    } finally {
+      await tracker.restoreDefault().catch(() => {})
+    }
+    if (finished.state === 'canceled') {
+      return errorResult('download: the download was canceled.')
+    }
+
+    const suggestedFilename = finished.suggestedFilename
+    const path = finished.filePath ?? join(dir, suggestedFilename)
     recordBrowserOutputFile(path)
     return textResult(`Downloaded "${suggestedFilename}" to: ${path}`, {
       page: args.page,
@@ -41,53 +71,3 @@ export const download = defineTool({
     })
   },
 })
-
-/** Arms page download capture, runs the trigger, and resolves when the download completes. */
-async function captureDownload(
-  session: ProtocolApi,
-  downloadPath: string,
-  trigger: () => Promise<void>,
-): Promise<{ suggestedFilename: string }> {
-  await session.Page.setDownloadBehavior({ behavior: 'allow', downloadPath })
-
-  return new Promise<{ suggestedFilename: string }>((resolve, reject) => {
-    let guid = ''
-    let suggestedFilename = ''
-
-    const timer = setTimeout(() => {
-      cleanup()
-      reject(new Error(`Download timed out after ${TIMEOUTS.DOWNLOAD}ms`))
-    }, TIMEOUTS.DOWNLOAD)
-
-    const unsubscribeBegin = session.Page.on('downloadWillBegin', (params) => {
-      guid = params.guid
-      suggestedFilename = params.suggestedFilename
-    })
-
-    const unsubscribeProgress = session.Page.on(
-      'downloadProgress',
-      (params) => {
-        if (params.guid !== guid) return
-        if (params.state === 'completed') {
-          cleanup()
-          resolve({ suggestedFilename })
-        } else if (params.state === 'canceled') {
-          cleanup()
-          reject(new Error('Download was canceled'))
-        }
-      },
-    )
-
-    const cleanup = () => {
-      clearTimeout(timer)
-      unsubscribeBegin()
-      unsubscribeProgress()
-      session.Page.setDownloadBehavior({ behavior: 'default' }).catch(() => {})
-    }
-
-    trigger().catch((err) => {
-      cleanup()
-      reject(err instanceof Error ? err : new Error(String(err)))
-    })
-  })
-}

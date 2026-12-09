@@ -34,6 +34,10 @@
       "types": "./src/constants/paths.ts",
       "default": "./src/constants/paths.ts"
     },
+    "./constants/tool-results": {
+      "types": "./src/constants/tool-results.ts",
+      "default": "./src/constants/tool-results.ts"
+    },
     "./env/registry": {
       "types": "./src/env/registry.ts",
       "default": "./src/env/registry.ts"
