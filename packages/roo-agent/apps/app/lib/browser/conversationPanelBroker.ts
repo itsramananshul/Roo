@@ -170,6 +170,20 @@ export class ConversationPanelBroker {
   }
 
   /**
+   * The conversation whose run works in `tabId`, for the glow content script
+   * to ask when its page starts. The push in `applyAssignments` reaches only
+   * a page that is already there: a tab the agent opens is working before
+   * its first page commits, and a page that keeps loading (PDF viewers, SSO
+   * and streaming frames) never reaches the `complete` that `refreshGlow`
+   * waits for, so without this pull such a tab never glows or gets its dot.
+   */
+  async workingConversation(tabId: number): Promise<string | undefined> {
+    await this.reconciliation.catch(() => undefined)
+    await this.ensureLoaded().catch(() => undefined)
+    return this.glow[String(tabId)]?.conversationId
+  }
+
+  /**
    * Re-sends the glow to a tab that just finished loading. A navigation
    * replaces the document and its overlay, so a tab the agent navigates (or
    * opened on about:blank, where content scripts never run) would otherwise

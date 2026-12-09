@@ -1,6 +1,7 @@
 import confetti from 'canvas-confetti'
 import { renderMarkedFavicon } from '@/lib/browser/faviconIcon'
 import { FaviconMarker } from '@/lib/browser/faviconMarker'
+import { WorkingGlow } from '@/lib/browser/workingGlow'
 import {
   RuntimeMessageType,
   sendRuntimeMessage,
@@ -14,7 +15,7 @@ const GLOW_STOP_BTN_ID = 'roo-glow-stop-btn'
 const GLOW_THICKNESS = 1.0
 const GLOW_OPACITY = 0.6
 
-let activeConversationId: string | null = null
+let working: WorkingGlow | null = null
 let faviconMarker: FaviconMarker | null = null
 
 /**
@@ -128,8 +129,8 @@ function injectStyles(): void {
 }
 
 function startGlow(): void {
-  // Idempotent: the background re-sends the glow after a tab loads, and a tab
-  // that is already glowing must not restart its fade-in.
+  // Idempotent: the page asks again when it is shown and the background
+  // re-sends after a load, and a glowing page must not restart its fade-in.
   if (document.getElementById(GLOW_OVERLAY_ID)) return
   injectStyles()
 
@@ -141,10 +142,9 @@ function startGlow(): void {
   button.innerHTML =
     '<svg width="16" height="16" viewBox="0 0 16 16" fill="white" xmlns="http://www.w3.org/2000/svg"><rect x="1" y="1" width="14" height="14" rx="2"/></svg>'
   button.addEventListener('click', () => {
-    if (activeConversationId) {
-      void sendRuntimeMessage(RuntimeMessageType.stopAgent, {
-        conversationId: activeConversationId,
-      })
+    const conversationId = working?.conversationId
+    if (conversationId) {
+      void sendRuntimeMessage(RuntimeMessageType.stopAgent, { conversationId })
     }
   })
 
@@ -216,6 +216,22 @@ export default defineContentScript({
   matches: ['*://*/*'],
   runAt: 'document_start',
   main() {
+    const glow = new WorkingGlow({
+      pull: async () =>
+        (await sendRuntimeMessage(RuntimeMessageType.getWorkingConversation))
+          .conversationId,
+      show: startGlow,
+      hide: stopGlow,
+      mark: () => {
+        void workingFavicon()
+          .mark()
+          .catch(() => undefined)
+      },
+      unmark: () => faviconMarker?.unmark(),
+      celebrate: fireConfetti,
+    })
+    working = glow
+
     browser.runtime.onMessage.addListener(
       (message: GlowMessage, _sender, sendResponse) => {
         if (
@@ -226,36 +242,30 @@ export default defineContentScript({
           return
         }
 
-        if (message.isActive) {
-          activeConversationId = message.conversationId
-          startGlow()
-          void workingFavicon()
-            .mark()
-            .catch(() => undefined)
-        } else if (message.conversationId === activeConversationId) {
-          activeConversationId = null
-          stopGlow()
-          faviconMarker?.unmark()
-          if (message.showConfetti) {
-            fireConfetti()
-          }
-        }
-
+        glow.receive(message)
         sendResponse({ success: true })
         return true
       },
     )
 
-    window.addEventListener('beforeunload', stopGlow)
+    // Not `beforeunload`: it also fires for navigations that end up as a
+    // download or are cancelled, which keep this page (and the run) going.
     // A page kept in the back/forward cache must not come back still marked
-    // after the run ended; a working tab is re-marked when it loads again.
-    window.addEventListener('pagehide', () => faviconMarker?.unmark())
+    // after the run ended; it asks again when it is shown.
+    window.addEventListener('pagehide', () => glow.left())
+    window.addEventListener('pageshow', (event) => {
+      if (event.persisted) void glow.sync()
+    })
 
     document.addEventListener('visibilitychange', () => {
-      // If user navigates away from the tab, remove the glow overlay - no need to re-enable it when they return
-      if (document.hidden) {
-        stopGlow()
-      }
+      // No overlay animating in a hidden page; it comes back with the page
+      // while the agent is still working in this tab.
+      if (document.hidden) glow.hidden()
+      else void glow.sync()
     })
+
+    // The push that lit this tab may have gone to the page before this one
+    // (a tab the agent opens is working before its first page commits).
+    void glow.sync()
   },
 })
