@@ -194,6 +194,13 @@ function collectDeclaredPageEffects(
   call.trace.created.add(pageId)
 }
 
+/** BrowserSession methods whose first argument is the page they work in. */
+const PAGE_SCOPED_METHODS: ReadonlySet<PropertyKey> = new Set([
+  'observe',
+  'input',
+  'nav',
+])
+
 /**
  * Wraps one call's BrowserSession so the open-ended `run` tool emits page facts
  * without mutating the shared session or leaking data across conversations.
@@ -203,6 +210,16 @@ function trackBrowserSessionPages(
   trace: BrowserToolPageTrace,
   run: ActiveConversationRun,
 ): BrowserSession {
+  // Every page the call actually touches glows for this run (see
+  // ConversationRuns.markWorkingTabs); pages merely listed do not.
+  // Presentation only: a failure here must never fail the tool call.
+  const markWorking = (pageId: unknown) => {
+    if (typeof pageId !== 'number') return
+    try {
+      const tabId = session.pages.getTabId(pageId)
+      if (tabId !== undefined) run.markWorkingTabs([tabId])
+    } catch {}
+  }
   const trackedPages = new Proxy(session.pages, {
     get(target, property) {
       const value = Reflect.get(target, property, target)
@@ -221,6 +238,7 @@ function trackBrowserSessionPages(
               ...options,
               onCreated: (tabId: number) => {
                 run.associateTabs([tabId])
+                run.markWorkingTabs([tabId])
                 options?.onCreated?.(tabId)
               },
             },
@@ -229,6 +247,15 @@ function trackBrowserSessionPages(
             trace.created.add(pageId)
           }
           return pageId
+        }
+      }
+      if (property === 'getSession') {
+        // Opening a page's CDP session is how tools without an observer
+        // (read, web_read, tabs_read, a `run` script) reach a page.
+        return async (...args: unknown[]) => {
+          const pageSession = await Reflect.apply(value, target, args)
+          markWorking(args[0])
+          return pageSession
         }
       }
       return value.bind(target)
@@ -240,6 +267,16 @@ function trackBrowserSessionPages(
       if (property === 'pages') return trackedPages
       const value = Reflect.get(target, property, target)
       if (typeof value !== 'function') return value
+      if (PAGE_SCOPED_METHODS.has(property)) {
+        // observe/input/nav are how tools read, act on and navigate a page.
+        // They run only after the tab guard admitted the call, so a refused
+        // call never lights another conversation's or the user's tab.
+        return (...args: unknown[]) => {
+          const scoped = Reflect.apply(value, target, args)
+          markWorking(args[0])
+          return scoped
+        }
+      }
       return value.bind(target)
     },
   })

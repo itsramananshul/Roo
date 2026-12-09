@@ -5,17 +5,23 @@ import {
   type ConversationPanelBrokerDeps,
   type ConversationPanelBrokerErrorContext,
 } from './conversationPanelBroker'
-import type { ConversationPanelViews } from './conversationPanelStorage'
+import type {
+  ConversationGlowTabs,
+  ConversationPanelViews,
+} from './conversationPanelStorage'
 
 describe('ConversationPanelBroker', () => {
   it('opens each newly created tab and retains its conversation mapping', async () => {
     const fixture = createFixture()
 
     await fixture.broker.reconcile(
-      assignments([
-        assignment(10, 'conversation-1', 'run-1', 'running'),
-        assignment(11, 'conversation-1', 'run-1', 'running'),
-      ]),
+      working(
+        assignments([
+          assignment(10, 'conversation-1', 'run-1', 'running'),
+          assignment(11, 'conversation-1', 'run-1', 'running'),
+        ]),
+        [10, 11],
+      ),
     )
 
     expect(fixture.opened).toEqual([
@@ -90,9 +96,15 @@ describe('ConversationPanelBroker', () => {
   it('does not let an older run overwrite a tab claimed by a newer run', async () => {
     const fixture = createFixture()
     await fixture.broker.reconcile(
-      assignments([assignment(20, 'older', 'old-run', 'running')]),
+      working(
+        assignments([assignment(20, 'older', 'old-run', 'running')]),
+        [20],
+      ),
     )
-    const newer = assignments([assignment(20, 'newer', 'new-run', 'running')])
+    const newer = working(
+      assignments([assignment(20, 'newer', 'new-run', 'running')]),
+      [20],
+    )
     await fixture.broker.reconcile(newer)
 
     // A stale run finishing cannot appear in the server's canonical mapping.
@@ -112,7 +124,10 @@ describe('ConversationPanelBroker', () => {
   it('treats reconnect assignments as authoritative', async () => {
     const fixture = createFixture()
     await fixture.broker.reconcile(
-      assignments([assignment(99, 'stale', 'stale-run', 'running')]),
+      working(
+        assignments([assignment(99, 'stale', 'stale-run', 'running')]),
+        [99],
+      ),
     )
     fixture.opened.length = 0
     fixture.glow.length = 0
@@ -137,10 +152,13 @@ describe('ConversationPanelBroker', () => {
   it('deactivates a finished run and shows first-run confetti once', async () => {
     const fixture = createFixture()
     await fixture.broker.reconcile(
-      assignments([
-        assignment(40, 'conversation-4', 'run-4', 'running'),
-        assignment(41, 'conversation-4', 'run-4', 'running'),
-      ]),
+      working(
+        assignments([
+          assignment(40, 'conversation-4', 'run-4', 'running'),
+          assignment(41, 'conversation-4', 'run-4', 'running'),
+        ]),
+        [40, 41],
+      ),
     )
 
     await fixture.broker.reconcile(
@@ -207,9 +225,10 @@ describe('ConversationPanelBroker', () => {
 
   it("preserves a user's close across heartbeats without restarting glow", async () => {
     const fixture = createFixture()
-    const current = assignments([
-      assignment(60, 'conversation-6', 'run-6', 'running'),
-    ])
+    const current = working(
+      assignments([assignment(60, 'conversation-6', 'run-6', 'running')]),
+      [60],
+    )
 
     await fixture.broker.reconcile(current)
     await fixture.broker.reconcile(current)
@@ -217,6 +236,80 @@ describe('ConversationPanelBroker', () => {
     expect(fixture.opened).toEqual([{ tabId: 60, windowId: 1 }])
     expect(fixture.glow).toEqual([
       { tabId: 60, isActive: true, conversationId: 'conversation-6' },
+    ])
+  })
+
+  it('glows only the tabs the run works in, as it starts working in them', async () => {
+    const fixture = createFixture()
+    // Tab 10 sent the message, tab 11 is an older tab of the same chat, and
+    // tab 12 is an unrelated user tab the agent reads.
+    const routing = [
+      assignment(10, 'chat', 'run', 'running'),
+      assignment(11, 'chat', 'run', 'running'),
+    ]
+
+    await fixture.broker.reconcile(assignments(routing))
+    expect(fixture.glow).toEqual([])
+
+    await fixture.broker.reconcile(working(assignments(routing), [12]))
+    expect(fixture.glow).toEqual([
+      { tabId: 12, conversationId: 'chat', isActive: true },
+    ])
+
+    await fixture.broker.reconcile(working(assignments(routing), [10, 12]))
+    expect(fixture.glow.slice(1)).toEqual([
+      { tabId: 10, conversationId: 'chat', isActive: true },
+    ])
+  })
+
+  it('switches every worked-in tab off when the run ends, including unrouted ones', async () => {
+    const fixture = createFixture()
+    await fixture.broker.reconcile(
+      working(
+        assignments([assignment(10, 'chat', 'run', 'running')]),
+        [10, 12],
+      ),
+    )
+    fixture.glow.length = 0
+
+    await fixture.broker.reconcile(
+      assignments([assignment(10, 'chat', 'run', 'aborted')]),
+    )
+
+    expect(fixture.glow).toEqual([
+      { tabId: 10, conversationId: 'chat', isActive: false },
+      { tabId: 12, conversationId: 'chat', isActive: false },
+    ])
+  })
+
+  it('switches glow off after a worker restart that missed the run ending', async () => {
+    const fixture = createFixture()
+    await fixture.broker.reconcile(
+      working(assignments([assignment(10, 'chat', 'run', 'running')]), [10]),
+    )
+    fixture.glow.length = 0
+
+    await fixture
+      .restart()
+      .reconcile(assignments([assignment(10, 'chat', 'run', 'failed')]))
+
+    expect(fixture.glow).toEqual([
+      { tabId: 10, conversationId: 'chat', isActive: false },
+    ])
+  })
+
+  it('relights a glowing tab after it reloads, and only that tab', async () => {
+    const fixture = createFixture()
+    await fixture.broker.reconcile(
+      working(assignments([assignment(10, 'chat', 'run', 'running')]), [12]),
+    )
+    fixture.glow.length = 0
+
+    await fixture.broker.refreshGlow(12)
+    await fixture.broker.refreshGlow(10)
+
+    expect(fixture.glow).toEqual([
+      { tabId: 12, conversationId: 'chat', isActive: true },
     ])
   })
 
@@ -253,6 +346,7 @@ interface FixtureOptions {
 
 function createFixture(options: FixtureOptions = {}) {
   const views: ConversationPanelViews = {}
+  let storedGlow: ConversationGlowTabs = {}
   const opened: Array<{ tabId: number; windowId: number }> = []
   const glow: Array<{
     tabId: number
@@ -287,6 +381,10 @@ function createFixture(options: FixtureOptions = {}) {
       for (const key of Object.keys(views)) delete views[key]
       Object.assign(views, next)
     },
+    readGlow: async () => ({ ...storedGlow }),
+    writeGlow: async (next) => {
+      storedGlow = { ...next }
+    },
     sendGlow: (tabId, message) => {
       glow.push({ tabId, ...message })
     },
@@ -309,7 +407,7 @@ function assignment(
   tabId: number,
   conversationId: string,
   runId: string,
-  status: 'running' | 'completed',
+  status: 'running' | 'completed' | 'aborted' | 'failed',
 ) {
   return {
     tabId,
@@ -324,4 +422,21 @@ function assignments(
   values: ConversationPanelAssignments['assignments'],
 ): ConversationPanelAssignments {
   return { assignments: values }
+}
+
+/** Marks `tabIds` as tabs the assignments' running run is working in. */
+function working(
+  value: ConversationPanelAssignments,
+  tabIds: number[],
+): ConversationPanelAssignments {
+  const running = value.assignments.find((entry) => entry.status === 'running')
+  if (!running) throw new Error('working() needs a running assignment')
+  return {
+    ...value,
+    workingTabs: tabIds.map((tabId) => ({
+      tabId,
+      conversationId: running.conversationId,
+      runId: running.runId,
+    })),
+  }
 }

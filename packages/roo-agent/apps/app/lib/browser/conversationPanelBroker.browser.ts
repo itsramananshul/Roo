@@ -1,6 +1,9 @@
 import { firstRunConfettiShownStorage } from '@/lib/onboarding/onboardingStorage'
 import { ConversationPanelBroker } from './conversationPanelBroker'
-import { conversationPanelViewsStorage } from './conversationPanelStorage'
+import {
+  conversationGlowTabsStorage,
+  conversationPanelViewsStorage,
+} from './conversationPanelStorage'
 import { getAgentServerUrl } from './helpers'
 import { openSidePanel } from './toggleSidePanel'
 
@@ -17,6 +20,8 @@ export function createConversationPanelBroker(): ConversationPanelBroker {
     },
     readViews: () => conversationPanelViewsStorage.getValue(),
     writeViews: (views) => conversationPanelViewsStorage.setValue(views),
+    readGlow: () => conversationGlowTabsStorage.getValue(),
+    writeGlow: (glow) => conversationGlowTabsStorage.setValue(glow),
     sendGlow: (tabId, message) => {
       chrome.tabs.sendMessage(tabId, message).catch(() => undefined)
     },

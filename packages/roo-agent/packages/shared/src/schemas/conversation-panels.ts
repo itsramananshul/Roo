@@ -27,17 +27,34 @@ export const ConversationPanelAssignmentSchema = z.object({
 })
 
 /**
+ * A tab a live run is actually working in: one it read, acted on, navigated or
+ * opened during this run. Only these tabs show the "agent is working" glow;
+ * panel routing alone (the tab a message was sent from, a tab from an earlier
+ * turn) never does.
+ */
+export const ConversationWorkingTabSchema = z.object({
+  tabId: z.number().int(),
+  conversationId: z.string(),
+  runId: z.string(),
+})
+
+/**
  * The server's complete current panel routing table. Every SSE message carries
  * all assignments, so a reconnect or heartbeat can repair missed client work
  * without replaying an event history.
  */
 export const ConversationPanelAssignmentsSchema = z.object({
   assignments: z.array(ConversationPanelAssignmentSchema),
+  /** Tabs running runs work in; absent is the same as none. */
+  workingTabs: z.array(ConversationWorkingTabSchema).optional(),
 })
 
 export type ConversationRunStatus = z.infer<typeof ConversationRunStatusSchema>
 export type ConversationPanelAssignment = z.infer<
   typeof ConversationPanelAssignmentSchema
+>
+export type ConversationWorkingTab = z.infer<
+  typeof ConversationWorkingTabSchema
 >
 export type ConversationPanelAssignments = z.infer<
   typeof ConversationPanelAssignmentsSchema

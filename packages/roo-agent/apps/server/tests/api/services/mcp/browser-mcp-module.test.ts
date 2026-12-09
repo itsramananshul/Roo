@@ -158,6 +158,8 @@ describe('BrowserMcpModule', () => {
 
     await server._registeredTools.tabs.handler({ action: 'active' })
     expect(runs.associated).toEqual([])
+    // Listing tabs is not working in them, so nothing glows either.
+    expect(runs.working).toEqual([])
   })
 
   it('does not replace conversations on tabs merely touched by a script', async () => {
@@ -176,6 +178,10 @@ describe('BrowserMcpModule', () => {
     })
 
     expect(runs.associated).toEqual([])
+    // ...but the tab the script worked in glows for this run.
+    expect(runs.working).toEqual([
+      { conversationId, runId: 'run-2', tabIds: [101] },
+    ])
   })
 
   it('publishes a created tab before tool completion even if loading later fails', async () => {
@@ -545,6 +551,11 @@ class TestConversationRuns {
     runId: string
     tabIds: number[]
   }> = []
+  readonly working: Array<{
+    conversationId: string
+    runId: string
+    tabIds: number[]
+  }> = []
   private readonly active = new Map<string, ActiveConversationRun>()
 
   activeRun(conversationId: string): ActiveConversationRun | undefined {
@@ -563,6 +574,11 @@ class TestConversationRuns {
       associateTabs: (tabIds) => {
         if (this.active.get(conversationId) !== run) return false
         this.associated.push({ conversationId, runId, tabIds: [...tabIds] })
+        return true
+      },
+      markWorkingTabs: (tabIds) => {
+        if (this.active.get(conversationId) !== run) return false
+        this.working.push({ conversationId, runId, tabIds: [...tabIds] })
         return true
       },
     }

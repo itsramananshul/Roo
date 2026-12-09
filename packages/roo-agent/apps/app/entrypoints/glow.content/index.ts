@@ -111,7 +111,9 @@ function injectStyles(): void {
 }
 
 function startGlow(): void {
-  stopGlow()
+  // Idempotent: the background re-sends the glow after a tab loads, and a tab
+  // that is already glowing must not restart its fade-in.
+  if (document.getElementById(GLOW_OVERLAY_ID)) return
   injectStyles()
 
   const overlay = document.createElement('div')

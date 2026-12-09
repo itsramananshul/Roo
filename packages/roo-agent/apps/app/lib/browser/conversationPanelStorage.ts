@@ -1,4 +1,7 @@
-import type { ConversationPanelAssignment } from '@roo/shared/schemas/conversation-panels'
+import type {
+  ConversationPanelAssignment,
+  ConversationWorkingTab,
+} from '@roo/shared/schemas/conversation-panels'
 import { storage } from '@wxt-dev/storage'
 
 export type ConversationPanelViews = Record<
@@ -16,6 +19,21 @@ export const conversationPanelViewsStorage =
     'session:roo.side_panel.conversation_views',
     { fallback: {} },
   )
+
+/** Tabs currently glowing, keyed by tab id, with the run that lit them. */
+export type ConversationGlowTabs = Record<
+  string,
+  Omit<ConversationWorkingTab, 'tabId'>
+>
+
+/**
+ * The glow the broker has switched on, kept beside the routing table so a
+ * worker that wakes after a run ended can still switch those glows off.
+ */
+export const conversationGlowTabsStorage =
+  storage.defineItem<ConversationGlowTabs>('session:roo.side_panel.glow_tabs', {
+    fallback: {},
+  })
 
 export function conversationForTab(
   views: ConversationPanelViews,

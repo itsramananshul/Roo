@@ -369,6 +369,48 @@ describe('ConversationRuns', () => {
     await runs.stop('older')
   })
 
+  it('publishes only the tabs the live run works in, and drops them when it ends', async () => {
+    const runs = new ConversationRuns()
+    const first = controlledSource()
+    const started = await runs.start({
+      conversationId: 'glow',
+      messages: [],
+      panelTabIds: [10],
+      createStream: () => first.stream,
+    })
+    // The tab the message came from is routed, but nothing glows yet.
+    expect((await currentPanelAssignments(runs)).workingTabs).toBeUndefined()
+
+    const run = runs.activeRun('glow')
+    if (!run) throw new Error('Expected active run')
+    // Working in an unrelated user tab lights it without rerouting its panel.
+    expect(run.markWorkingTabs([12, 12])).toBe(true)
+    const working = await currentPanelAssignments(runs)
+    expect(working.workingTabs).toEqual([
+      { tabId: 12, conversationId: 'glow', runId: started.runId },
+    ])
+    expect(working.assignments.map((a) => a.tabId)).toEqual([10])
+
+    first.close()
+    await collect(runs.subscribe('glow'))
+    expect((await currentPanelAssignments(runs)).workingTabs).toBeUndefined()
+    expect(run.markWorkingTabs([13])).toBe(false)
+
+    // The next turn starts with no lit tabs, even though tab 12 was worked in
+    // before.
+    const second = controlledSource()
+    await runs.start({
+      conversationId: 'glow',
+      messages: [],
+      createStream: () => second.stream,
+    })
+    expect((await currentPanelAssignments(runs)).workingTabs).toBeUndefined()
+    runs.activeRun('glow')?.markWorkingTabs([14])
+    runs.removePanelTab(14)
+    expect((await currentPanelAssignments(runs)).workingTabs).toBeUndefined()
+    await runs.stop('glow')
+  })
+
   it('keeps scheduled runs out of panel state', async () => {
     const source = controlledSource()
     const runs = new ConversationRuns()
@@ -381,6 +423,7 @@ describe('ConversationRuns', () => {
     })
 
     expect(runs.activeRun('scheduled')?.associateTabs([31])).toBe(false)
+    expect(runs.activeRun('scheduled')?.markWorkingTabs([31])).toBe(false)
     expect(await currentPanelAssignments(runs)).toEqual({ assignments: [] })
     await runs.stop('scheduled')
   })
