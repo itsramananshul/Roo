@@ -6,6 +6,10 @@
 
 import type { Browser } from '@roo/browser-core/browser'
 import {
+  type TabOwnership,
+  tabOwnershipOf,
+} from '@roo/browser-core/core/tab-ownership'
+import {
   type BrowserOutputFileAccess,
   createBrowserOutputFileAccess,
 } from '@roo/browser-mcp/output-file'
@@ -71,7 +75,10 @@ import {
 } from '../../lib/conversations/conversation-store'
 import {
   DbRunStateStore,
+  type RunProgress,
+  type RunStateRecord,
   type RunStateStore,
+  type RunTab,
 } from '../../lib/conversations/run-state-store'
 import { logger } from '../../lib/logger'
 import { MemoryService } from '../../lib/memory/memory-service'
@@ -101,15 +108,21 @@ import {
   ConversationRuns,
   type ConversationTabGroupPresentation,
 } from './conversation-runs'
+import { conversationOwnerId } from './mcp/tab-caller'
 import {
   type AbandonReason,
   browserContextForResume,
   checkpointSteps,
+  type InternalNoteMetadata,
+  matchSavedTab,
   planRunRecovery,
   type RunResumedMetadata,
   resumeAfterRestartMessage,
   runAbandonedMessage,
+  STORED_CUSTOM_MCP_NAMES_KEY,
   sanitizeRunRequest,
+  storedCustomMcpServerNames,
+  type TurnContinuedMetadata,
 } from './run-recovery'
 import {
   chainTurnStreams,
@@ -149,6 +162,20 @@ interface RunResumption {
   resumeCount: number
   startedAt: number
   userRequest: string
+  /** Saved state and the tabs the run owns again after the restart. */
+  progress: RunProgress
+  /** Custom MCP servers the run had, by name; their URLs are not stored. */
+  customMcpServerNames: string[]
+}
+
+/**
+ * A user message the server wrote for a turn (the note that resumes a run
+ * after a restart or continues one after a provider error), not the user.
+ */
+interface InternalNote {
+  metadata: InternalNoteMetadata
+  /** What the user actually asked, for memory instead of the note. */
+  userText: string
 }
 
 /** Turns a stored run request back into one the service can run. */
@@ -162,6 +189,8 @@ export type RunRequestHydrator = (
 export interface RunRecoveryResult {
   resumed: string[]
   abandoned: { conversationId: string; reason: AbandonReason }[]
+  /** Runs dropped because their conversation was deleted. */
+  discarded: string[]
 }
 
 export class ChatService {
@@ -184,8 +213,19 @@ export class ChatService {
   private readonly conversationRuns: ConversationRuns
   private memoryService: Pick<MemoryService, 'retrieve' | 'learn'> | undefined
   private runStates: RunStateStore | undefined
-  /** Conversations whose next turn is the note that resumes a run. */
-  private readonly resumingTurns = new Set<string>()
+  /**
+   * Requests whose message is an internal note. Keyed by the request object,
+   * so a retry that re-runs the same request keeps the note's metadata.
+   */
+  private readonly internalNotes = new WeakMap<
+    HydratedChatRequest,
+    InternalNote
+  >()
+  /** Recorded runs by conversation, with the progress last written. */
+  private readonly recordedRuns = new Map<
+    string,
+    { runId: string; progress?: string }
+  >()
 
   constructor(private deps: ChatServiceDeps) {
     this.acpAgentStore = deps.acpAgentStore
@@ -301,7 +341,7 @@ export class ChatService {
       // as never delivered, instead of being dropped.
       onSettled: (status, leftovers, entries) => {
         if (admittedRunId) {
-          this.settleRunState(request.conversationId, admittedRunId, status)
+          this.finishRunState(request.conversationId, admittedRunId)
         }
         // Only a run that completed saves what it learned about a site.
         void siteRecipeRecorder
@@ -538,17 +578,20 @@ export class ChatService {
       abortSignal.addEventListener('abort', onAbort, { once: true })
     })
     if (!waited) return undefined
-    const request =
-      !outcome.produced && this.dropUnansweredUserMessage(failed)
-        ? failed
-        : followUpRequest(
-            failed,
-            RESUME_AFTER_ERROR_MESSAGE,
-            await refreshBrowserContext(
-              this.deps.browser,
-              failed.browserContext,
-            ),
-          )
+    // Re-running the same request object keeps its internal-note metadata
+    // (the first turn of a resumed run stays marked as the resume note).
+    let request = failed
+    if (outcome.produced || !this.dropUnansweredUserMessage(failed)) {
+      request = followUpRequest(
+        failed,
+        RESUME_AFTER_ERROR_MESSAGE,
+        await refreshBrowserContext(this.deps.browser, failed.browserContext),
+      )
+      this.internalNotes.set(request, {
+        metadata: TURN_CONTINUED_METADATA,
+        userText: this.userTextOf(failed),
+      })
+    }
     const stream = await this.runTurn(
       request,
       false,
@@ -978,7 +1021,7 @@ export class ChatService {
     // The active tab's URL selects site rules and site playbooks too.
     const memory = this.shouldUseMemory(request)
       ? await this.getMemory().retrieve(
-          request.message,
+          this.userTextOf(request),
           request.conversationId,
           { url: resolvedMessageContext?.activeTab?.url },
         )
@@ -1058,10 +1101,13 @@ export class ChatService {
     const promptUserText = contextPrefix + userContent
     const wrappedUserMessageId =
       session.agent.messages[session.agent.messages.length - 1]?.id
-    if (this.takeResumingTurn(request)) {
+    // A note the server wrote is marked, so it is shown as a notice, kept
+    // out of the conversation preview, and never taken for the user's words.
+    const internalNote = this.internalNotes.get(request)
+    if (internalNote) {
       session.agent.messages = session.agent.messages.map((message) =>
         message.id === wrappedUserMessageId
-          ? { ...message, metadata: RUN_RESUMED_METADATA }
+          ? { ...message, metadata: internalNote.metadata }
           : message,
       )
     }
@@ -1199,7 +1245,7 @@ export class ChatService {
               if (assistantMessage) {
                 void this.getMemory().learn({
                   conversationId: request.conversationId,
-                  userMessage: request.message,
+                  userMessage: this.userTextOf(request),
                   assistantMessage,
                   candidates: memory,
                 })
@@ -1243,7 +1289,7 @@ export class ChatService {
     clearGoal(conversationId)
     this.undeliveredSteers.delete(conversationId)
     this.acpTurnStarts.delete(conversationId)
-    this.resumingTurns.delete(conversationId)
+    this.recordedRuns.delete(conversationId)
     // A deleted conversation must not be resumed after a restart.
     await this.getRunStates()
       .delete(conversationId)
@@ -1307,7 +1353,7 @@ export class ChatService {
     )
     const memory = this.shouldUseMemory(request)
       ? await this.getMemory().retrieve(
-          request.message,
+          this.userTextOf(request),
           request.conversationId,
           { url: browserContext?.activeTab?.url },
         )
@@ -1363,12 +1409,11 @@ export class ChatService {
       mediaType: image.mediaType,
       url: image.dataUrl,
     }))
+    const internalNote = this.internalNotes.get(request)
     const visibleUserMessage: UIMessage = {
       id: messageId,
       role: 'user',
-      ...(this.takeResumingTurn(request) && {
-        metadata: RUN_RESUMED_METADATA,
-      }),
+      ...(internalNote && { metadata: internalNote.metadata }),
       parts: [
         ...(request.message
           ? [{ type: 'text' as const, text: request.message }]
@@ -1457,7 +1502,7 @@ export class ChatService {
             if (assistantMessage) {
               void this.getMemory().learn({
                 conversationId: request.conversationId,
-                userMessage: request.message,
+                userMessage: this.userTextOf(request),
                 assistantMessage,
                 candidates: memory,
               })
@@ -1531,6 +1576,7 @@ export class ChatService {
       // so the turn's final save (queued after this flag is set) lands last.
       if (settled()) return
       await this.persistConversation({ ...persistInput, messages })
+      await this.recordRunProgress(request.conversationId)
     })
   }
 
@@ -1548,13 +1594,23 @@ export class ChatService {
     // A resumed run continues the saved conversation, so only persisted,
     // non-scheduled runs are recorded. Scheduled runs keep their own history.
     if (!shouldPersist(request)) return
+    const progress = resumption?.progress
+    this.recordedRuns.set(request.conversationId, {
+      runId,
+      progress: progress && JSON.stringify(progress),
+    })
+    const names = resumption?.customMcpServerNames ?? []
     void this.getRunStates()
       .begin({
         conversationId: request.conversationId,
         runId,
         mode: isAcp ? 'acp' : 'native',
         userRequest: resumption?.userRequest ?? request.message,
-        request: sanitizeRunRequest(request),
+        request: {
+          ...sanitizeRunRequest(request),
+          ...(names.length > 0 && { [STORED_CUSTOM_MCP_NAMES_KEY]: names }),
+        },
+        progress,
         resumeCount: resumption?.resumeCount ?? 0,
         startedAt: resumption?.startedAt ?? Date.now(),
       })
@@ -1566,38 +1622,135 @@ export class ChatService {
       })
   }
 
-  private settleRunState(
-    conversationId: string,
-    runId: string,
-    status: 'completed' | 'aborted' | 'failed',
-  ): void {
+  /**
+   * A settled run's record is removed: only a run still going is kept, so the
+   * request is not stored any longer than a resume needs it.
+   */
+  private finishRunState(conversationId: string, runId: string): void {
+    if (this.recordedRuns.get(conversationId)?.runId === runId) {
+      this.recordedRuns.delete(conversationId)
+    }
     void this.getRunStates()
-      .settle(conversationId, runId, status)
+      .finish(conversationId, runId)
       .catch(() => undefined)
   }
 
-  /** True once for the turn that opens a resumed run. */
-  private takeResumingTurn(request: HydratedChatRequest): boolean {
-    if (!this.resumingTurns.has(request.conversationId)) return false
-    this.resumingTurns.delete(request.conversationId)
-    return true
+  /**
+   * Records, after a saved step, that the conversation exists and which tabs
+   * the run owns (with their URLs), so a resume can tell a deleted
+   * conversation from an unsaved one and take its own tabs back. Written only
+   * when it changed.
+   */
+  private async recordRunProgress(conversationId: string): Promise<void> {
+    const recorded = this.recordedRuns.get(conversationId)
+    if (!recorded) return
+    const progress: RunProgress = {
+      saved: true,
+      tabs: await this.ownedRunTabs(conversationId),
+    }
+    const serialized = JSON.stringify(progress)
+    if (serialized === recorded.progress) return
+    recorded.progress = serialized
+    await this.getRunStates()
+      .updateProgress(conversationId, recorded.runId, progress)
+      .catch(() => undefined)
+  }
+
+  /** The tabs a conversation's runs own now, with their current URLs. */
+  private async ownedRunTabs(conversationId: string): Promise<RunTab[]> {
+    const ids =
+      this.tabOwnership()?.ownedBy(conversationOwnerId(conversationId)) ?? []
+    if (ids.length === 0) return []
+    const pages = await this.deps.browser.listPages().catch(() => [])
+    return ids.flatMap((id) => {
+      const url = pages.find((page) => page.tabId === id)?.url
+      return url ? [{ id, url }] : []
+    })
+  }
+
+  private tabOwnership(): TabOwnership | undefined {
+    // Tests may pass a browser without a session.
+    const session = (this.deps.browser as Partial<Pick<Browser, 'session'>>)
+      .session
+    return session ? tabOwnershipOf(session) : undefined
+  }
+
+  /**
+   * Gives a resumed run back the tabs it owned before the restart. Ownership
+   * lives in memory, so after a restart they read as the user's. A Chrome tab
+   * id may name a different tab after a browser restart, so a tab is taken
+   * back only while it still shows the page the run left it on, and never
+   * from another agent that is working in it.
+   */
+  private reclaimRunTabs(
+    record: RunStateRecord,
+    pages: Parameters<typeof matchSavedTab>[1],
+    label: string,
+  ): RunTab[] {
+    const ownership = this.tabOwnership()
+    if (!ownership) return []
+    const caller = { id: conversationOwnerId(record.conversationId), label }
+    const reclaimed: RunTab[] = []
+    for (const tab of record.progress.tabs) {
+      const page = matchSavedTab(tab, pages)
+      if (!page) continue
+      const claim = ownership.get(tab.id)
+      if (
+        claim &&
+        claim.ownerId !== caller.id &&
+        !claim.mark &&
+        ownership.isLive(claim)
+      ) {
+        continue
+      }
+      ownership.claim(tab.id, caller)
+      reclaimed.push({ id: tab.id, url: page.url })
+    }
+    return reclaimed
+  }
+
+  /** What the user asked for in a turn whose message may be an internal note. */
+  private userTextOf(request: HydratedChatRequest): string {
+    return this.internalNotes.get(request)?.userText ?? request.message
+  }
+
+  /**
+   * Whether the conversation is still saved: false once it was deleted,
+   * undefined when the store cannot be read.
+   */
+  private async conversationExists(
+    conversationId: string,
+  ): Promise<boolean | undefined> {
+    try {
+      return Boolean(await this.getConversationStore().get(conversationId))
+    } catch {
+      return undefined
+    }
   }
 
   /**
    * Resumes each run a restart interrupted, once, in its own conversation.
    *
-   * Called after the server is listening and the browser is connected. Runs
-   * the user stopped are settled as `aborted` and never listed; runs that are
-   * too old, already resumed twice, or whose provider is gone are marked
-   * abandoned, with a note in the conversation saying so.
+   * Called after the server is listening and the browser is connected. A
+   * settled or stopped run has no record, and neither has a deleted
+   * conversation; a run whose conversation was deleted anyway (it had been
+   * saved and is gone) is dropped without recreating it. Runs that are too
+   * old, already resumed twice, or whose provider is gone are abandoned, with
+   * a note in the conversation saying so.
    */
   async resumeInterruptedRuns(
     hydrate: RunRequestHydrator,
     now = Date.now(),
   ): Promise<RunRecoveryResult> {
-    const result: RunRecoveryResult = { resumed: [], abandoned: [] }
-    let records: Awaited<ReturnType<RunStateStore['listRunning']>>
+    const result: RunRecoveryResult = {
+      resumed: [],
+      abandoned: [],
+      discarded: [],
+    }
+    let records: RunStateRecord[]
     try {
+      // Rows of settled runs from before they were deleted on settle.
+      await this.getRunStates().deleteSettled()
       records = await this.getRunStates().listRunning()
     } catch (error) {
       logger.warn('Failed to read interrupted runs', {
@@ -1605,18 +1758,35 @@ export class ChatService {
       })
       return result
     }
-    const plan = planRunRecovery(records, now)
-    const abandon = async (
-      record: (typeof records)[number],
-      reason: AbandonReason,
-    ) => {
+    // A conversation that was saved during the run and is gone now was
+    // deleted: it must not come back as a resumed run or an abandon note. One
+    // never saved was interrupted before its first step and is kept.
+    const existing = new Map<string, boolean | undefined>()
+    const live: RunStateRecord[] = []
+    for (const record of records) {
+      const exists = await this.conversationExists(record.conversationId)
+      existing.set(record.conversationId, exists)
+      if (exists === false && record.progress.saved) {
+        result.discarded.push(record.conversationId)
+        logger.info('Dropping an interrupted run of a deleted conversation', {
+          conversationId: record.conversationId,
+        })
+        await this.getRunStates()
+          .finish(record.conversationId, record.runId)
+          .catch(() => undefined)
+        continue
+      }
+      live.push(record)
+    }
+    const plan = planRunRecovery(live, now)
+    const abandon = async (record: RunStateRecord, reason: AbandonReason) => {
       result.abandoned.push({ conversationId: record.conversationId, reason })
       logger.info('Not resuming an interrupted run', {
         conversationId: record.conversationId,
         reason,
       })
       await this.getRunStates()
-        .abandon(record.conversationId, record.runId, reason)
+        .finish(record.conversationId, record.runId)
         .catch(() => undefined)
       await this.noteAbandonedRun(record.conversationId, reason, record)
     }
@@ -1638,26 +1808,47 @@ export class ChatService {
         continue
       }
       const pages = await this.deps.browser.listPages().catch(() => undefined)
+      const customMcpServerNames = storedCustomMcpServerNames(record.request)
+      const tabs = this.reclaimRunTabs(
+        record,
+        pages,
+        conversationTabGroup({
+          ...hydrated.request,
+          message: record.userRequest,
+        }).title,
+      )
       const request = followUpRequest(
         hydrated.request,
-        resumeAfterRestartMessage(record.userRequest),
+        resumeAfterRestartMessage(record.userRequest, {
+          droppedCustomMcpServers: customMcpServerNames,
+        }),
         browserContextForResume(hydrated.request.browserContext, pages),
       )
+      this.internalNotes.set(request, {
+        metadata: RUN_RESUMED_METADATA,
+        userText: record.userRequest,
+      })
       try {
         await hydrateGoal(record.conversationId)
-        this.resumingTurns.add(record.conversationId)
         await this.startRun(request, undefined, {
           resumeCount: record.resumeCount + 1,
           startedAt: record.startedAt,
           userRequest: record.userRequest,
+          progress: {
+            saved:
+              record.progress.saved ||
+              existing.get(record.conversationId) === true,
+            tabs,
+          },
+          customMcpServerNames,
         })
         result.resumed.push(record.conversationId)
         logger.info('Resumed a run interrupted by a restart', {
           conversationId: record.conversationId,
           resumeCount: record.resumeCount + 1,
+          reclaimedTabs: tabs.length,
         })
       } catch (error) {
-        this.resumingTurns.delete(record.conversationId)
         logger.warn('Failed to resume an interrupted run', {
           conversationId: record.conversationId,
           error: error instanceof Error ? error.message : String(error),
@@ -1956,6 +2147,7 @@ export class ChatService {
 }
 
 const RUN_RESUMED_METADATA: RunResumedMetadata = { runResumed: true }
+const TURN_CONTINUED_METADATA: TurnContinuedMetadata = { turnContinued: true }
 
 /** Carries an intentional HTTP result through the run's stream factory. */
 class ChatRequestError extends Error {

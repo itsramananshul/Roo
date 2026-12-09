@@ -8,9 +8,11 @@
  * A run keeps going when its panel closes (ConversationRuns owns it, not the
  * HTTP response), but it lives in this process. To survive a server or
  * browser restart, each persisted run is recorded in `conversation_run_states`
- * and its conversation is saved after every completed step. On the next start
- * a run still marked `running` is resumed once, in the same conversation, with
- * a note telling the agent what happened. The bounds below stop a crash loop
+ * while it is going (the row is deleted when it settles) and its conversation
+ * is saved after every completed step, together with the tabs the run owns.
+ * On the next start a run still recorded is resumed once, in the same
+ * conversation, with a note telling the agent what happened, and gets back
+ * its tabs that still show the same page. The bounds below stop a crash loop
  * and keep an old task from waking up a day later.
  */
 
@@ -44,6 +46,17 @@ export interface RunResumedMetadata {
   runResumed: true
 }
 
+/**
+ * Message metadata on the internal note that continues a turn cut off by a
+ * transient provider error (turn-chain.ts RESUME_AFTER_ERROR_MESSAGE).
+ */
+export interface TurnContinuedMetadata {
+  turnContinued: true
+}
+
+/** Metadata of a user message the server wrote, not the user. */
+export type InternalNoteMetadata = RunResumedMetadata | TurnContinuedMetadata
+
 /** Message metadata on the note left in a conversation whose run was abandoned. */
 export interface RunAbandonedMetadata {
   runAbandoned: AbandonReason
@@ -58,15 +71,33 @@ function quoteRequest(userRequest: string): string {
     : text
 }
 
+export interface ResumeNoteOptions {
+  /**
+   * Names of the custom MCP servers the run had. Their addresses are not
+   * stored, so a resumed turn runs without them.
+   */
+  droppedCustomMcpServers?: readonly string[]
+}
+
 /**
  * The user message of a resumed turn. The original request is quoted because
  * a run interrupted before its first step finished never reached the saved
  * history.
  */
-export function resumeAfterRestartMessage(userRequest: string): string {
+export function resumeAfterRestartMessage(
+  userRequest: string,
+  options: ResumeNoteOptions = {},
+): string {
+  const dropped = options.droppedCustomMcpServers ?? []
   return [
     `[Roo restarted while you were working, so your previous turn was interrupted. The request you were working on: "${quoteRequest(userRequest)}"]`,
     'The browser may have restarted too: tabs you opened may be gone or have new ids, and pages may have reloaded or lost what you typed. Before doing anything else, re-check the current state: list the tabs and look at the page you were working in.',
+    'Tabs you were working in that are still open on the same page are yours again and show as yours in the tab list: continue in them rather than opening new ones. Any other tab belongs to the user, even one that looks like yours.',
+    ...(dropped.length > 0
+      ? [
+          `The custom MCP servers this chat had connected (${dropped.join(', ')}) are not available after the restart, because their addresses are not stored. Do not try to use their tools; if the task needs them, say so, and they come back when the user sends a message.`,
+        ]
+      : []),
     'Then continue the task from where you stopped. Do not redo steps that already succeeded. If you cannot tell whether an action went through (a submission, a message, a purchase), check before repeating it.',
   ].join('\n\n')
 }
@@ -111,7 +142,8 @@ export function planRunRecovery(
 ): RecoveryPlan {
   const plan: RecoveryPlan = { resume: [], abandon: [] }
   for (const record of records) {
-    // A stopped run is settled as `aborted`, so it never reaches this list.
+    // A settled or stopped run deletes its row; only rows from before that
+    // carry another status.
     if (record.status !== 'running') continue
     if (now - record.startedAt > RUN_RECOVERY_LIMITS.MAX_AGE_MS) {
       plan.abandon.push({ record, reason: 'too_old' })
@@ -125,6 +157,12 @@ export function planRunRecovery(
   }
   return plan
 }
+
+/**
+ * Top-level key of the stored request that lists the names (never the
+ * addresses) of the custom MCP servers the run had.
+ */
+export const STORED_CUSTOM_MCP_NAMES_KEY = 'customMcpServerNames'
 
 /** Request fields that are never written to the run record. */
 const UNSTORED_REQUEST_FIELDS = [
@@ -145,7 +183,9 @@ const UNSTORED_REQUEST_FIELDS = [
 /**
  * The chat request as it is stored for a resume: no credentials, no
  * attachments, no client-supplied history, and a browser context without page
- * contents or tab lists.
+ * contents, tab lists or custom MCP server addresses (which often carry a
+ * token). Custom servers are kept by name only, so the resume note can say
+ * they are missing.
  */
 export function sanitizeRunRequest(
   request: HydratedChatRequest,
@@ -154,33 +194,83 @@ export function sanitizeRunRequest(
   for (const field of UNSTORED_REQUEST_FIELDS) delete stored[field]
   if (request.browserContext) {
     stored.browserContext = withoutPerMessageContext(request.browserContext)
+    const names = (request.browserContext.customMcpServers ?? []).map(
+      (server) => server.name,
+    )
+    if (names.length > 0) stored[STORED_CUSTOM_MCP_NAMES_KEY] = names
   }
   return stored
 }
 
+/** Names of the custom MCP servers a stored request had. */
+export function storedCustomMcpServerNames(
+  stored: Record<string, unknown>,
+): string[] {
+  const names = stored[STORED_CUSTOM_MCP_NAMES_KEY]
+  return Array.isArray(names)
+    ? names.filter((name): name is string => typeof name === 'string')
+    : []
+}
+
 function withoutPerMessageContext(context: BrowserContext): BrowserContext {
-  const { selectedTabs: _selected, tabs: _tabs, ...rest } = context
+  const {
+    selectedTabs: _selected,
+    tabs: _tabs,
+    customMcpServers: _custom,
+    ...rest
+  } = context
   if (!rest.activeTab) return rest
   const { page: _snapshot, ...activeTab } = rest.activeTab
   return { ...rest, activeTab }
 }
 
 /**
+ * True when two URLs point at the same page: same origin and path. Query and
+ * fragment may differ (a reload, a changed filter). An unparsable URL never
+ * matches.
+ */
+export function isSamePage(a: string | undefined, b: string | undefined) {
+  if (!a || !b) return false
+  try {
+    const left = new URL(a)
+    const right = new URL(b)
+    return left.origin === right.origin && left.pathname === right.pathname
+  } catch {
+    return false
+  }
+}
+
+interface LivePage {
+  tabId?: number
+  windowId?: number
+  url: string
+  title: string
+}
+
+/**
+ * The live tab that is still the one a run saved, or undefined. Chrome tab ids
+ * restart with the browser, so an id alone may now name an unrelated user
+ * tab; the tab must also still show the same page (origin and path).
+ */
+export function matchSavedTab(
+  saved: { id: number; url?: string },
+  pages: readonly LivePage[] | undefined,
+): LivePage | undefined {
+  const page = pages?.find((candidate) => candidate.tabId === saved.id)
+  return page && isSamePage(page.url, saved.url) ? page : undefined
+}
+
+/**
  * The stored browser context checked against the browser as it is now. Tab
- * and window ids from before a browser restart may be gone or reused, so only
- * ones that still exist are kept; page ids are server-internal and are always
- * re-resolved.
+ * and window ids from before a browser restart may be gone or reused, so the
+ * active tab is kept (and so handed to the run again) only while the same id
+ * still shows the page it showed when the run was saved; page ids are
+ * server-internal and are always re-resolved. Custom MCP servers are never
+ * stored, so none are restored.
  */
 export function browserContextForResume(
   context: BrowserContext | undefined,
-  pages:
-    | readonly {
-        tabId?: number
-        windowId?: number
-        url: string
-        title: string
-      }[]
-    | undefined,
+  pages: readonly LivePage[] | undefined,
 ): BrowserContext | undefined {
   if (!context) return undefined
   const {
@@ -188,12 +278,11 @@ export function browserContextForResume(
     windowId,
     selectedTabs: _selected,
     tabs: _tabs,
+    customMcpServers: _custom,
     ...rest
   } = context
   const live = pages ?? []
-  const page = activeTab
-    ? live.find((candidate) => candidate.tabId === activeTab.id)
-    : undefined
+  const page = activeTab ? matchSavedTab(activeTab, live) : undefined
   const windowStillOpen =
     windowId !== undefined &&
     live.some((candidate) => candidate.windowId === windowId)

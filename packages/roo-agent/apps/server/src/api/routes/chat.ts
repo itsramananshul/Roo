@@ -55,6 +55,14 @@ interface ChatRouteDeps {
    * to resume runs a restart interrupted (services/run-recovery.ts).
    */
   registerStartupTask?: (task: () => Promise<void>) => void
+  /**
+   * Receives the cleanup for a conversation deleted elsewhere (History), the
+   * same one DELETE /chat/:conversationId runs: it stops a live run, drops
+   * the run record and releases the session.
+   */
+  registerConversationCleanup?: (
+    cleanup: (conversationId: string) => Promise<void>,
+  ) => void
 }
 
 /**
@@ -98,6 +106,10 @@ export function createChatRoutes(deps: ChatRouteDeps): Hono<Env> {
     await service.resumeInterruptedRuns(
       storedRunHydrator(deps.providerStore ?? credentialedProviderLookup),
     )
+  })
+
+  deps.registerConversationCleanup?.(async (conversationId) => {
+    await service.deleteSession(conversationId)
   })
 
   const app = new Hono<Env>()

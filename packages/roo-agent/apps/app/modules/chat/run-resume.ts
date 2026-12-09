@@ -1,5 +1,6 @@
 /**
- * Notes the server adds to a conversation when Roo restarts mid-run
+ * Notes the server adds to a conversation when Roo restarts mid-run or a
+ * turn is continued after a provider error
  * (apps/server/src/api/services/run-recovery.ts).
  */
 
@@ -18,6 +19,19 @@ export function isRunResumedMessage(message: {
   metadata?: unknown
 }): boolean {
   return message.role === 'user' && metadataFlag(message, 'runResumed') === true
+}
+
+/**
+ * The internal user message that continued a turn cut off by a temporary
+ * model provider error. Shown as a notice, not as something the user typed.
+ */
+export function isTurnContinuedMessage(message: {
+  role: string
+  metadata?: unknown
+}): boolean {
+  return (
+    message.role === 'user' && metadataFlag(message, 'turnContinued') === true
+  )
 }
 
 /** The note left when an interrupted run was not resumed. */

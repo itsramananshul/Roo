@@ -5,20 +5,55 @@
  *
  * Durable record of each conversation's latest agent run, so a run that was
  * still going when the server stopped can be resumed on the next start
- * (api/services/run-recovery.ts). One row per conversation.
+ * (api/services/run-recovery.ts). One row per conversation, kept only while
+ * its run is going: a run that settles or is abandoned deletes its row.
  */
 
-import { and, eq } from 'drizzle-orm'
+import { and, eq, ne } from 'drizzle-orm'
 import { getDb, type RooDatabase } from '../db'
 import { conversationRunStates } from '../db/schema'
 
 export type RunMode = 'native' | 'acp'
+/**
+ * Rows exist only while a run is `running`: a settled or abandoned run's row
+ * is deleted. The other values are only found in rows written before that.
+ */
 export type RunStateStatus =
   | 'running'
   | 'completed'
   | 'aborted'
   | 'failed'
   | 'abandoned'
+
+/** A tab the run owned, as it was at the run's last checkpoint. */
+export interface RunTab {
+  /** Chrome tab id; only trusted again while it still shows `url`. */
+  id: number
+  url: string
+}
+
+/** What a run did so far that a resume needs to know. */
+export interface RunProgress {
+  /** The conversation was saved at least once during this run. */
+  saved: boolean
+  /** Tabs the run owned at its last checkpoint. */
+  tabs: RunTab[]
+}
+
+export const EMPTY_RUN_PROGRESS: RunProgress = { saved: false, tabs: [] }
+
+/**
+ * Rows written before progress was recorded (or damaged ones) cannot say
+ * whether their conversation was ever saved. They count as saved, so a conversation that is
+ * gone is treated as deleted and never recreated by a resume.
+ */
+const LEGACY_RUN_PROGRESS: RunProgress = { saved: true, tabs: [] }
+
+/**
+ * Key of the progress inside `request_json`. Kept apart from the request
+ * itself: `request` on a record never contains it.
+ */
+const PROGRESS_KEY = 'runProgress'
 
 export interface RunStateRecord {
   conversationId: string
@@ -29,6 +64,7 @@ export interface RunStateRecord {
   userRequest: string
   /** The sanitized chat request (see sanitizeRunRequest). */
   request: Record<string, unknown>
+  progress: RunProgress
   resumeCount: number
   abandonedReason?: string
   startedAt: number
@@ -41,6 +77,8 @@ export interface BeginRunInput {
   mode: RunMode
   userRequest: string
   request: Record<string, unknown>
+  /** Carried over by a resumed run; a new run starts with none. */
+  progress?: RunProgress
   resumeCount: number
   startedAt: number
 }
@@ -48,23 +86,28 @@ export interface BeginRunInput {
 export interface RunStateStore {
   /** Records a run as running, replacing the conversation's previous run. */
   begin(input: BeginRunInput): Promise<void>
-  /** Settles a run, but only while it is still the conversation's latest. */
-  settle(
+  /** Records a run's progress, but only while it is still the latest. */
+  updateProgress(
     conversationId: string,
     runId: string,
-    status: Exclude<RunStateStatus, 'running' | 'abandoned'>,
+    progress: RunProgress,
   ): Promise<void>
-  /** Marks an interrupted run as not resumed, with the reason. */
-  abandon(conversationId: string, runId: string, reason: string): Promise<void>
+  /**
+   * Removes a run's record once it settled (completed, stopped, failed) or was
+   * abandoned, but only while it is still the conversation's latest run.
+   */
+  finish(conversationId: string, runId: string): Promise<void>
   /** Runs that were still going when the process last stopped. */
   listRunning(): Promise<RunStateRecord[]>
+  /** Removes rows of settled runs left by earlier versions. */
+  deleteSettled(): Promise<void>
   get(conversationId: string): Promise<RunStateRecord | undefined>
   delete(conversationId: string): Promise<void>
 }
 
 /**
- * SQLite-backed store. Every write is a single synchronous statement, so
- * writes land in the order they are issued (a settle before the next begin).
+ * SQLite-backed store. Every write is synchronous, so writes land in the
+ * order they are issued (a finish before the next begin).
  */
 export class DbRunStateStore implements RunStateStore {
   constructor(private readonly database?: RooDatabase) {}
@@ -81,7 +124,9 @@ export class DbRunStateStore implements RunStateStore {
       mode: input.mode,
       status: 'running' as const,
       userRequest: input.userRequest,
-      requestJson: JSON.stringify(input.request),
+      requestJson: JSON.stringify(
+        withProgress(input.request, input.progress ?? EMPTY_RUN_PROGRESS),
+      ),
       resumeCount: input.resumeCount,
       abandonedReason: null,
       startedAt: input.startedAt,
@@ -97,35 +142,36 @@ export class DbRunStateStore implements RunStateStore {
       .run()
   }
 
-  async settle(
+  async updateProgress(
     conversationId: string,
     runId: string,
-    status: Exclude<RunStateStatus, 'running' | 'abandoned'>,
+    progress: RunProgress,
   ): Promise<void> {
-    this.db
-      .update(conversationRunStates)
-      .set({ status, updatedAt: Date.now() })
-      .where(
-        and(
-          eq(conversationRunStates.conversationId, conversationId),
-          eq(conversationRunStates.runId, runId),
-        ),
-      )
-      .run()
-  }
-
-  async abandon(
-    conversationId: string,
-    runId: string,
-    reason: string,
-  ): Promise<void> {
+    const where = and(
+      eq(conversationRunStates.conversationId, conversationId),
+      eq(conversationRunStates.runId, runId),
+    )
+    // Read and write are both synchronous, so nothing lands in between.
+    const row = this.db
+      .select({ requestJson: conversationRunStates.requestJson })
+      .from(conversationRunStates)
+      .where(where)
+      .get()
+    if (!row) return
+    const { request } = parseRequestJson(row.requestJson)
     this.db
       .update(conversationRunStates)
       .set({
-        status: 'abandoned',
-        abandonedReason: reason,
+        requestJson: JSON.stringify(withProgress(request, progress)),
         updatedAt: Date.now(),
       })
+      .where(where)
+      .run()
+  }
+
+  async finish(conversationId: string, runId: string): Promise<void> {
+    this.db
+      .delete(conversationRunStates)
       .where(
         and(
           eq(conversationRunStates.conversationId, conversationId),
@@ -142,6 +188,13 @@ export class DbRunStateStore implements RunStateStore {
       .where(eq(conversationRunStates.status, 'running'))
       .all()
       .map(toRecord)
+  }
+
+  async deleteSettled(): Promise<void> {
+    this.db
+      .delete(conversationRunStates)
+      .where(ne(conversationRunStates.status, 'running'))
+      .run()
   }
 
   async get(conversationId: string): Promise<RunStateRecord | undefined> {
@@ -161,18 +214,57 @@ export class DbRunStateStore implements RunStateStore {
   }
 }
 
-function toRecord(
-  row: typeof conversationRunStates.$inferSelect,
-): RunStateRecord {
-  let request: Record<string, unknown> = {}
+function withProgress(
+  request: Record<string, unknown>,
+  progress: RunProgress,
+): Record<string, unknown> {
+  return { ...request, [PROGRESS_KEY]: progress }
+}
+
+function parseRequestJson(json: string): {
+  request: Record<string, unknown>
+  progress: RunProgress
+} {
   try {
-    const parsed: unknown = JSON.parse(row.requestJson)
+    const parsed: unknown = JSON.parse(json)
     if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-      request = parsed as Record<string, unknown>
+      const { [PROGRESS_KEY]: progress, ...request } = parsed as Record<
+        string,
+        unknown
+      >
+      return {
+        request,
+        progress:
+          PROGRESS_KEY in parsed ? toProgress(progress) : LEGACY_RUN_PROGRESS,
+      }
     }
   } catch {
     // A damaged row cannot be resumed; recovery abandons it.
   }
+  return { request: {}, progress: LEGACY_RUN_PROGRESS }
+}
+
+function toProgress(value: unknown): RunProgress {
+  if (!value || typeof value !== 'object') return EMPTY_RUN_PROGRESS
+  const { saved, tabs } = value as { saved?: unknown; tabs?: unknown }
+  return {
+    saved: saved === true,
+    tabs: Array.isArray(tabs)
+      ? tabs.filter(
+          (tab): tab is RunTab =>
+            typeof tab === 'object' &&
+            tab !== null &&
+            Number.isInteger((tab as RunTab).id) &&
+            typeof (tab as RunTab).url === 'string',
+        )
+      : [],
+  }
+}
+
+function toRecord(
+  row: typeof conversationRunStates.$inferSelect,
+): RunStateRecord {
+  const { request, progress } = parseRequestJson(row.requestJson)
   return {
     conversationId: row.conversationId,
     runId: row.runId,
@@ -180,6 +272,7 @@ function toRecord(
     status: row.status,
     userRequest: row.userRequest,
     request,
+    progress,
     resumeCount: row.resumeCount,
     abandonedReason: row.abandonedReason ?? undefined,
     startedAt: row.startedAt,

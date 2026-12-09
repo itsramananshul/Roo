@@ -13,6 +13,7 @@ import {
   type ConversationStore,
   DbConversationStore,
 } from '../../lib/conversations/conversation-store'
+import { logger } from '../../lib/logger'
 import type { Env } from '../types'
 import { ConversationIdParamSchema } from '../utils/validation'
 
@@ -83,7 +84,15 @@ const asJson = (conversation: ConversationDetail): ConversationJson =>
   conversation
 
 export function createConversationRoutes(
-  options: { store?: ConversationRouteStore } = {},
+  options: {
+    store?: ConversationRouteStore
+    /**
+     * Stops the conversation's live run and drops its run record before the
+     * row goes, so a deleted conversation is neither kept running nor
+     * resumed after a restart (ChatService.deleteSession).
+     */
+    beforeDelete?: (conversationId: string) => Promise<void>
+  } = {},
 ) {
   const store = options.store ?? new DbConversationStore()
 
@@ -124,7 +133,18 @@ export function createConversationRoutes(
       '/:conversationId',
       zValidator('param', ConversationIdParamSchema),
       async (c) => {
-        const deleted = await store.delete(c.req.valid('param').conversationId)
+        const { conversationId } = c.req.valid('param')
+        try {
+          await options.beforeDelete?.(conversationId)
+        } catch (error) {
+          // The row still goes: a run of a deleted conversation is never
+          // resumed (ChatService.resumeInterruptedRuns).
+          logger.warn('Failed to stop the run of a deleted conversation', {
+            conversationId,
+            error: error instanceof Error ? error.message : String(error),
+          })
+        }
+        const deleted = await store.delete(conversationId)
         if (!deleted) return c.json({ error: 'Unknown conversation' }, 404)
         return c.json({ success: true })
       },

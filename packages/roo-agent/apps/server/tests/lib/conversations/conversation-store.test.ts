@@ -86,6 +86,31 @@ describe('DbConversationStore', () => {
     expect(summaries[0].lastUserMessage).toBe('q2')
   })
 
+  test('lastUserMessage skips notes the server wrote', async () => {
+    const store = createStore()
+    await store.save({
+      id: CONVERSATION_ID,
+      messages: [
+        userMessage('u1', 'book a table'),
+        assistantMessage('a1', 'Looking.'),
+        {
+          ...userMessage('n1', 'Roo restarted while you were working'),
+          metadata: { runResumed: true },
+        },
+        assistantMessage('a2', 'Back on it.'),
+        {
+          ...userMessage('n2', 'Your previous reply was cut off'),
+          metadata: { turnContinued: true },
+        },
+        assistantMessage('a3', 'Booked.'),
+      ],
+      targetType: 'browseros',
+    })
+
+    const summaries = await store.list()
+    expect(summaries[0].lastUserMessage).toBe('book a table')
+  })
+
   test('save persists agent metadata for acp display copies', async () => {
     const store = createStore()
     await store.save({

@@ -8,17 +8,34 @@ import type { InferInsertModel, InferSelectModel } from 'drizzle-orm'
 import { index, integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'
 
 /**
- * The latest agent run of each conversation, kept so a run that was still
- * going when the server or browser stopped can be picked up again on the next
- * start (api/services/run-recovery.ts).
+ * The agent run of each conversation that is going right now, kept so a run
+ * that was still going when the server or browser stopped can be picked up
+ * again on the next start (api/services/run-recovery.ts).
  *
- * One row per conversation: a new run replaces the row. Only persisted,
- * non-scheduled conversations get one, because a resumed run needs the
- * conversation's saved history.
+ * One row per conversation: a new run replaces the row, and a run that
+ * settles (completed, stopped, failed) or is abandoned deletes it, as does
+ * deleting the conversation. Only persisted, non-scheduled conversations get
+ * one, because a resumed run needs the conversation's saved history.
  *
- * `request_json` is the chat request with credentials, attachments and
- * client-supplied history removed; a native run's provider credentials are
- * read again from the provider table when it resumes.
+ * `request_json` holds exactly (see sanitizeRunRequest):
+ *   - the chat request's non-secret fields: conversation id, the message
+ *     that started the run, target, provider type and settings (stored
+ *     provider id, model, base URL, Azure resource name, Bedrock region,
+ *     reasoning options), access mode, origin, the memory and persistence
+ *     switches, working directory, declined apps, model capability flags,
+ *     and the user's custom system prompt (kept so the agent behaves the
+ *     same after a resume);
+ *   - a browser context without page text, tab lists or custom MCP server
+ *     addresses: the window id, the active tab's id, URL and title, and the
+ *     names of the enabled managed MCP servers;
+ *   - `customMcpServerNames`: only the names of the run's custom MCP servers
+ *     (their URLs often carry a token and are never stored);
+ *   - `runProgress`: whether the conversation was saved during the run, and
+ *     the id and URL of each tab the run owned at its last step.
+ * It never holds credentials (API key, AWS keys, session token; a native
+ * run's provider credentials are read again from the provider table when it
+ * resumes), request headers, attachments, selected text, a goal change or
+ * client-supplied history.
  */
 export const conversationRunStates = sqliteTable(
   'conversation_run_states',
@@ -28,9 +45,8 @@ export const conversationRunStates = sqliteTable(
     /** `native` (the built-in agent) or `acp` (an external coding agent). */
     mode: text('mode', { enum: ['native', 'acp'] }).notNull(),
     /**
-     * `running` until the run settles. `abandoned` marks a run that was
-     * interrupted by a restart and not resumed (too old, resumed too often,
-     * or its provider is gone).
+     * Always `running`: a settled or abandoned run deletes its row. The other
+     * values only appear in rows from before that, removed on startup.
      */
     status: text('status', {
       enum: ['running', 'completed', 'aborted', 'failed', 'abandoned'],

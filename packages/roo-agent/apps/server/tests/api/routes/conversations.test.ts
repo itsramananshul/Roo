@@ -126,6 +126,27 @@ describe('conversation routes', () => {
     ).toBe(404)
   })
 
+  it('stops the run of a conversation before deleting it, even if that fails', async () => {
+    const store = new MemoryConversationStore([detail(CONVERSATION_ID, 'hi')])
+    const calls: string[] = []
+    const routes = createConversationRoutes({
+      store,
+      beforeDelete: async (conversationId) => {
+        calls.push(`cleanup:${conversationId}`)
+        // The row is still there while the run is being stopped.
+        calls.push(`row:${Boolean(await store.get(conversationId))}`)
+        throw new Error('runtime gone')
+      },
+    })
+
+    const response = await routes.request(`/${CONVERSATION_ID}`, {
+      method: 'DELETE',
+    })
+    expect(response.status).toBe(200)
+    expect(calls).toEqual([`cleanup:${CONVERSATION_ID}`, 'row:true'])
+    expect(await store.get(CONVERSATION_ID)).toBeNull()
+  })
+
   it('imports a conversation via put, preserving lastMessagedAt', async () => {
     const store = new MemoryConversationStore([])
     const routes = createConversationRoutes({ store })

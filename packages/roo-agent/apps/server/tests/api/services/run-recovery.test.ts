@@ -9,21 +9,28 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { UIMessage, UIMessageChunk } from 'ai'
+import { eq } from 'drizzle-orm'
 import { storedRunHydrator } from '../../../src/api/routes/chat'
 import {
   browserContextForResume,
   buildAssistantMessage,
   checkpointSteps,
+  isSamePage,
   planRunRecovery,
   RUN_RECOVERY_LIMITS,
+  resumeAfterRestartMessage,
   sanitizeRunRequest,
+  storedCustomMcpServerNames,
 } from '../../../src/api/services/run-recovery'
 import {
   DbRunStateStore,
   type RunStateRecord,
 } from '../../../src/lib/conversations/run-state-store'
-import { closeDb, initializeDb } from '../../../src/lib/db'
-import type { ProviderRow } from '../../../src/lib/db/schema'
+import { closeDb, getDb, initializeDb } from '../../../src/lib/db'
+import {
+  conversationRunStates,
+  type ProviderRow,
+} from '../../../src/lib/db/schema'
 
 const NOW = 1_800_000_000_000
 
@@ -35,6 +42,7 @@ function record(overrides: Partial<RunStateRecord> = {}): RunStateRecord {
     status: 'running',
     userRequest: 'do it',
     request: { conversationId: 'x' },
+    progress: { saved: false, tabs: [] },
     resumeCount: 0,
     startedAt: NOW - 1000,
     updatedAt: NOW - 500,
@@ -100,6 +108,9 @@ describe('sanitizeRunRequest', () => {
         },
         tabs: [{ id: 8 }],
         enabledMcpServers: ['slack'],
+        customMcpServers: [
+          { name: 'Linear', url: 'https://mcp.test/sse?token=mcp-secret' },
+        ],
       },
     } as never)
 
@@ -114,6 +125,8 @@ describe('sanitizeRunRequest', () => {
       'old',
       'card number',
       'private page text',
+      'mcp-secret',
+      'mcp.test',
     ]) {
       expect(json).not.toContain(secret)
     }
@@ -127,6 +140,38 @@ describe('sanitizeRunRequest', () => {
         enabledMcpServers: ['slack'],
       },
     })
+    // Custom servers are kept by name only, for the resume note.
+    expect(storedCustomMcpServerNames(stored)).toEqual(['Linear'])
+    expect(
+      (stored.browserContext as { customMcpServers?: unknown })
+        .customMcpServers,
+    ).toBeUndefined()
+  })
+})
+
+describe('resumeAfterRestartMessage', () => {
+  it('says to continue in its own tabs and names custom servers it lost', () => {
+    const note = resumeAfterRestartMessage('ship it', {
+      droppedCustomMcpServers: ['Linear', 'Jira'],
+    })
+    expect(note).toContain('list the tabs')
+    expect(note).toContain('continue in them')
+    expect(note).toContain('(Linear, Jira) are not available')
+    expect(resumeAfterRestartMessage('ship it')).not.toContain('MCP')
+  })
+})
+
+describe('isSamePage', () => {
+  it('compares origin and path only', () => {
+    expect(isSamePage('https://a.test/cart?x=1#y', 'https://a.test/cart')).toBe(
+      true,
+    )
+    expect(isSamePage('https://a.test/cart', 'https://a.test/orders')).toBe(
+      false,
+    )
+    expect(isSamePage('https://a.test/cart', 'http://a.test/cart')).toBe(false)
+    expect(isSamePage('https://a.test/', undefined)).toBe(false)
+    expect(isSamePage('not a url', 'not a url')).toBe(false)
   })
 })
 
@@ -138,16 +183,34 @@ describe('browserContextForResume', () => {
     customMcpServers: [{ name: 'x', url: 'https://mcp.test' }],
   }
 
-  it('keeps a tab that still exists with its current page, without its page id', () => {
+  it('keeps a tab still on the same page with its current URL, without its page id', () => {
     expect(
       browserContextForResume(context, [
-        { tabId: 7, windowId: 1, url: 'https://new.test', title: 'New' },
+        {
+          tabId: 7,
+          windowId: 1,
+          url: 'https://old.test/?reloaded=1',
+          title: 'New',
+        },
       ]),
     ).toEqual({
       windowId: 1,
-      activeTab: { id: 7, url: 'https://new.test', title: 'New' },
-      customMcpServers: [{ name: 'x', url: 'https://mcp.test' }],
+      activeTab: { id: 7, url: 'https://old.test/?reloaded=1', title: 'New' },
     })
+  })
+
+  it('never hands over a tab whose id now shows another page', () => {
+    // After a browser restart id 7 can be any tab, such as the user's mail.
+    expect(
+      browserContextForResume(context, [
+        { tabId: 7, windowId: 1, url: 'https://mail.test/inbox', title: 'M' },
+      ]),
+    ).toEqual({ windowId: 1 })
+    expect(
+      browserContextForResume({ activeTab: { id: 7 } }, [
+        { tabId: 7, url: 'https://old.test', title: 'Old' },
+      ]),
+    ).toEqual({})
   })
 
   it('drops tabs and windows that are gone after a browser restart', () => {
@@ -155,10 +218,8 @@ describe('browserContextForResume', () => {
       browserContextForResume(context, [
         { tabId: 100, windowId: 50, url: 'https://x.test', title: 'X' },
       ]),
-    ).toEqual({ customMcpServers: [{ name: 'x', url: 'https://mcp.test' }] })
-    expect(browserContextForResume(context, undefined)).toEqual({
-      customMcpServers: [{ name: 'x', url: 'https://mcp.test' }],
-    })
+    ).toEqual({})
+    expect(browserContextForResume(context, undefined)).toEqual({})
   })
 })
 
@@ -293,7 +354,7 @@ describe('DbRunStateStore', () => {
     dir = undefined
   })
 
-  it('keeps one row per conversation and settles only the latest run', async () => {
+  it('keeps one row per running conversation and removes it when the run finishes', async () => {
     dir = mkdtempSync(join(tmpdir(), 'roo-run-states-'))
     initializeDb({ dbPath: join(dir, 'roo.sqlite') })
     const store = new DbRunStateStore()
@@ -309,8 +370,8 @@ describe('DbRunStateStore', () => {
     expect((await store.listRunning()).map((row) => row.runId)).toEqual(['r1'])
 
     await store.begin({ ...base, runId: 'r2', resumeCount: 1 })
-    // A late settle from the replaced run does not touch the new one.
-    await store.settle('c1', 'r1', 'completed')
+    // A late finish from the replaced run does not touch the new one.
+    await store.finish('c1', 'r1')
     const running = await store.listRunning()
     expect(running).toHaveLength(1)
     expect(running[0]).toMatchObject({
@@ -318,15 +379,68 @@ describe('DbRunStateStore', () => {
       resumeCount: 1,
       startedAt: 10,
       request: { message: 'first' },
+      progress: { saved: false, tabs: [] },
     })
 
-    await store.abandon('c1', 'r2', 'resume_limit')
-    expect(await store.listRunning()).toEqual([])
+    // Progress lands only on the latest run, beside the request.
+    const progress = {
+      saved: true,
+      tabs: [{ id: 4, url: 'https://shop.test/cart' }],
+    }
+    await store.updateProgress('c1', 'r1', { saved: true, tabs: [] })
+    await store.updateProgress('c1', 'r2', progress)
     expect(await store.get('c1')).toMatchObject({
-      status: 'abandoned',
-      abandonedReason: 'resume_limit',
+      request: { message: 'first' },
+      progress,
     })
+    expect((await store.get('c1'))?.request).not.toHaveProperty('runProgress')
+
+    // A settled run keeps nothing.
+    await store.finish('c1', 'r2')
+    expect(await store.get('c1')).toBeUndefined()
+    expect(await store.listRunning()).toEqual([])
+
+    await store.begin({ ...base, runId: 'r3', progress })
+    expect((await store.get('c1'))?.progress).toEqual(progress)
     await store.delete('c1')
     expect(await store.get('c1')).toBeUndefined()
+  })
+
+  it('reads and cleans up rows left by earlier versions', async () => {
+    dir = mkdtempSync(join(tmpdir(), 'roo-run-states-'))
+    initializeDb({ dbPath: join(dir, 'roo.sqlite') })
+    const store = new DbRunStateStore()
+    const base = {
+      mode: 'native' as const,
+      userRequest: 'x',
+      request: { message: 'x' },
+      resumeCount: 0,
+      startedAt: 10,
+    }
+    await store.begin({ ...base, conversationId: 'old', runId: 'r1' })
+    await store.begin({ ...base, conversationId: 'live', runId: 'r2' })
+    getDb()
+      .update(conversationRunStates)
+      .set({ status: 'completed' })
+      .where(eq(conversationRunStates.conversationId, 'old'))
+      .run()
+
+    // A row from before progress was recorded counts as saved, so a
+    // deleted conversation is not recreated by its resume.
+    getDb()
+      .update(conversationRunStates)
+      .set({ requestJson: JSON.stringify({ message: 'x' }) })
+      .where(eq(conversationRunStates.conversationId, 'live'))
+      .run()
+    expect((await store.get('live'))?.progress).toEqual({
+      saved: true,
+      tabs: [],
+    })
+
+    await store.deleteSettled()
+    expect(await store.get('old')).toBeUndefined()
+    expect(
+      (await store.listRunning()).map((row) => row.conversationId),
+    ).toEqual(['live'])
   })
 })
