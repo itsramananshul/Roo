@@ -302,6 +302,11 @@ const currentMigrationHistory = [
     hash: '0996279a42cc6e5c41948d27202d20667cbc7ab1c5b183e3b8a1d9ae3ed6b1cc',
     createdAt: 1796805085673,
   },
+  {
+    tag: '0021_magical_wasp',
+    hash: '74fd4b4ced0cfd30f79b6f7ec561c9974cbb6310bb78d9b431a8a996357e32ca',
+    createdAt: 1796814929968,
+  },
 ]
 
 // TODO(nikhil): Remove this fallback once Windows/Linux packaging always includes Drizzle migrations.
@@ -611,6 +616,32 @@ const currentSchemaStatements = [
       paused_hosts text NOT NULL,
       updated_at integer NOT NULL
     )
+  `,
+  // 0021: the deterministic action cache (lib/action-cache).
+  `
+    CREATE TABLE IF NOT EXISTS action_cache_entries (
+      id text PRIMARY KEY NOT NULL,
+      scope text NOT NULL,
+      scope_version text DEFAULT '' NOT NULL,
+      step_index integer NOT NULL,
+      cache_key text NOT NULL,
+      instruction text NOT NULL,
+      action text NOT NULL,
+      url_pattern text DEFAULT '' NOT NULL,
+      hit_count integer DEFAULT 0 NOT NULL,
+      heal_count integer DEFAULT 0 NOT NULL,
+      last_status text DEFAULT 'model' NOT NULL,
+      created_at integer NOT NULL,
+      updated_at integer NOT NULL
+    )
+  `,
+  `
+    CREATE UNIQUE INDEX IF NOT EXISTS action_cache_scope_step_idx
+    ON action_cache_entries (scope, step_index)
+  `,
+  `
+    CREATE INDEX IF NOT EXISTS action_cache_key_idx
+    ON action_cache_entries (cache_key)
   `,
   `
     CREATE TABLE IF NOT EXISTS __drizzle_migrations (

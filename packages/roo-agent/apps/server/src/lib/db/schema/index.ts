@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+export * from './action-cache'
 export * from './browsing-memory'
 export * from './conversations'
 export * from './goals'
