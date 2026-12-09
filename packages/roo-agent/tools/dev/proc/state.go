@@ -23,6 +23,12 @@ func Getenv(name string) string {
 	return os.Getenv(LegacyEnvPrefix + name)
 }
 
+// BrowserStateDirEnv is the variable the prebuilt browser reads for its own
+// product state directory (BROWSER_STATE_DIR_ENV in
+// packages/shared/src/constants/browser-interface.ts). It is browser interface,
+// not a legacy alias, so dev runs set it alongside ROO_DIR.
+const BrowserStateDirEnv = "BROWSEROS_DIR"
+
 // State directories under the home folder. The BrowserOS-era names are only
 // read as a fallback or moved to the current name; nothing new is created there.
 const (
