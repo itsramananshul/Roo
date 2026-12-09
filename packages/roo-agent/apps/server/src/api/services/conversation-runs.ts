@@ -9,6 +9,10 @@ import type {
   ConversationRunStatus,
 } from '@roo/shared/schemas/conversation-panels'
 import type { UIMessage, UIMessageChunk } from 'ai'
+import {
+  type AskUserBroker,
+  askUserBroker,
+} from '../../lib/ask-user/ask-user-broker'
 
 export type { ConversationRunStatus } from '@roo/shared/schemas/conversation-panels'
 
@@ -180,6 +184,11 @@ interface PanelAssignmentsSubscriber {
 
 interface ConversationRunsDeps {
   activity?: ConversationRunActivity
+  /**
+   * Closes the conversation's open ask_user questions when a run ends.
+   * Defaults to the process-wide broker.
+   */
+  askUser?: Pick<AskUserBroker, 'withdrawConversation'>
   /** Lower values heal clients faster at the cost of more loopback traffic. */
   panelAssignmentsHeartbeatMs?: number
 }
@@ -745,6 +754,17 @@ export class ConversationRuns {
     if (record.ended) return
     record.ended = true
     record.status = status
+    // A question this run asked has nobody left to receive its answer once
+    // the run is over (an agent may have stopped calling ask_user_wait, or
+    // its client went away between calls), so its card is withdrawn now
+    // rather than left on the side panel and phone.
+    try {
+      ;(this.deps.askUser ?? askUserBroker).withdrawConversation(
+        record.conversationId,
+      )
+    } catch {
+      // Cleanup of cards must not block the run's own teardown.
+    }
     // Setup failures have no stream-return point, but panel hydration must still
     // resolve to the visible failed/aborted state instead of hanging forever.
     this.markPrepared(record)
