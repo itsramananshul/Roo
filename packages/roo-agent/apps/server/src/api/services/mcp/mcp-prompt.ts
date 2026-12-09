@@ -20,7 +20,8 @@ Observe → Act → Verify:
 - extract pulls tables (mode="tables"), repeated items (mode="records" with itemSelector + fields) or an auto-detected list (mode="auto") into json/csv/xlsx deterministically; scroll=N loads lazy content first.
 - tabs_read reads several open tabs (up to 10) in one call: use it to compare, cross-reference or summarize across tabs.
 - pdf_read reads a PDF from an open tab or a URL with the user's session; long PDFs continue with document_read.
-- video watches a video in a tab: timestamped transcript (captions, else on-device speech recognition) and frames.
+- video watches a video in a tab: timestamped transcript (captions, else on-device speech recognition) frames, word times, screen text, slides, chapters, moments and clips, in a hidden copy so the user's player is untouched. audio transcribes audio files and links.
+- python, math, plot, code_check and cite compute exactly, check code against tests and format citations; use them rather than doing math by hand, and check answers before entering them.
 
 Files and documents:
 - document_docx (blocks or Markdown), document_xlsx (sheets, formulas), document_csv, document_pdf (from HTML) and document_pptx save deliverables and return the path.
