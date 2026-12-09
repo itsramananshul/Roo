@@ -13,7 +13,7 @@ import type {
   ExecutionTaskRecord,
   ExecutionTaskStatus,
 } from '@/lib/execution-history/types'
-import { sentry } from '@/lib/sentry/sentry'
+import { logError } from '@/lib/log-error'
 
 interface StartExecutionTaskInput {
   conversationId: string
@@ -113,12 +113,10 @@ export function useExecutionHistoryTracker(options?: { enabled?: boolean }) {
           // transient failure is retried by the next persist, not skipped.
           lastSavedKeyRef.current = taskChangeKey(task)
         } catch (error) {
-          sentry.captureException(error, {
-            extra: {
-              message: 'Failed to persist execution history task',
-              conversationId: task.conversationId,
-              taskId: task.id,
-            },
+          logError(error, {
+            message: 'Failed to persist execution history task',
+            conversationId: task.conversationId,
+            taskId: task.id,
           })
         }
       }

@@ -80,12 +80,6 @@ EXTENSION_SPECS: Tuple[ExtensionSpec, ...] = (
         extension_id=BROWSEROS_AGENT_EXTENSION_ID,
         signing_key_env="BROWSEROS_AGENT_V2_KEY",
         env=(
-            "VITE_PUBLIC_SENTRY_DSN",
-            "SENTRY_AUTH_TOKEN",
-            "SENTRY_ORG",
-            "SENTRY_PROJECT",
-            "VITE_PUBLIC_POSTHOG_KEY",
-            "VITE_PUBLIC_POSTHOG_HOST",
             "VITE_PUBLIC_BROWSEROS_API",
             "GRAPHQL_SCHEMA_PATH",
             "NODE_ENV",

@@ -76,7 +76,7 @@ The agent loop uses the [Vercel AI SDK](https://sdk.vercel.ai) to orchestrate mu
 - **Session management** — conversations persist in a local SQLite database
 - **Context overflow handling** — automatic message compaction when context windows fill up
 - **MCP clients** — use the same loopback `/mcp` runtime for BrowserOS tools and connect to external MCP servers for additional integrations
-- **Server-owned execution** — browser permissions, output grants, metrics, and tab-presence effects live behind `BrowserToolRuntime`
+- **Server-owned execution** — browser permissions, output grants, and tab-presence effects live behind `BrowserToolRuntime`
 
 ### Provider Factory
 

@@ -35,13 +35,11 @@ memory.
 | OpenAI, GitHub or Qwen sign-in endpoints | Only if you use those subscription sign-ins |
 | A hosted app-connection proxy (Klavis Strata) | Only if you use built-in apps in [Connect apps](/connect-apps) |
 
-**Telemetry code.** The server contains a PostHog metrics client and a Sentry crash reporter.
-Roo's release instructions build the server in CI mode, which compiles them with placeholder
-values: a placeholder PostHog key, and a Sentry address on the reserved `.invalid` domain,
-which cannot resolve. The PostHog client is still initialized, so it
-may try to send usage events (mostly aggregated tool-usage counts) to PostHog's public endpoint
-under that placeholder key. The extension's own analytics run only if a PostHog key is set when
-the extension is built.
+**Telemetry code.** The agent server and the extension contain no analytics or crash
+reporting: nothing about how you use Roo is sent anywhere by them. Errors are written only to
+the local log and the extension's console. The browser source this release is built from still
+carries an inherited usage-metrics service that posts events to PostHog
+(`us.i.posthog.com`); removing it is tracked as part of the browser-side work.
 
 ## Protections around the agent
 

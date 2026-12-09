@@ -21,13 +21,6 @@ import {
   CollapsibleTrigger,
 } from '@/components/ui/collapsible'
 import {
-  SCHEDULED_TASK_CANCELLED_EVENT,
-  SCHEDULED_TASK_RETRIED_EVENT,
-  SCHEDULED_TASK_VIEW_MORE_IN_NEWTAB_EVENT,
-  SCHEDULED_TASK_VIEW_RESULTS_IN_NEWTAB_EVENT,
-} from '@/lib/constants/analyticsEvents'
-import { track } from '@/lib/metrics/track'
-import {
   useScheduledJobRuns,
   useScheduledJobs,
 } from '@/modules/schedules/schedules.hooks'
@@ -78,23 +71,19 @@ export const ScheduleResults: FC = () => {
   )
 
   const viewRun = (run: JobRunWithDetails) => {
-    track(SCHEDULED_TASK_VIEW_RESULTS_IN_NEWTAB_EVENT)
     setViewingRun(run)
   }
 
   const handleCancelRun = async (runId: string) => {
     await cancelJobRun(runId)
-    track(SCHEDULED_TASK_CANCELLED_EVENT)
   }
 
   const handleRetryRun = async (jobId: string) => {
     await runJob(jobId)
     setViewingRun(null)
-    track(SCHEDULED_TASK_RETRIED_EVENT)
   }
 
   const handleViewMore = () => {
-    track(SCHEDULED_TASK_VIEW_MORE_IN_NEWTAB_EVENT)
     navigate('/scheduled')
   }
 

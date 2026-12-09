@@ -10,15 +10,6 @@ import {
   toFilePart,
 } from '@/lib/attachments'
 import { createBrowserOSAction } from '@/lib/chat-actions/types'
-import {
-  SIDEPANEL_AI_TRIGGERED_EVENT,
-  SIDEPANEL_MODE_CHANGED_EVENT,
-  SIDEPANEL_STOP_CLICKED_EVENT,
-  SIDEPANEL_SUGGESTION_CLICKED_EVENT,
-  SIDEPANEL_TAB_REMOVED_EVENT,
-  SIDEPANEL_TAB_TOGGLED_EVENT,
-} from '@/lib/constants/analyticsEvents'
-import { track } from '@/lib/metrics/track'
 import { useChatSessionContext } from '@/modules/chat/chat-session-context'
 import type { ChatAccessMode } from '@/modules/chat/chat-types'
 import { parseGoalCommand } from '@/modules/chat/goal-command'
@@ -51,10 +42,6 @@ export const Chat = () => {
     canSend,
     selectedProvider,
     getActionForMessage,
-    liked,
-    onClickLike,
-    disliked,
-    onClickDislike,
     isRestoringConversation,
     isIncognito,
     retryLastTurn,
@@ -161,21 +148,16 @@ export const Chat = () => {
   }, [status])
 
   const handleAccessModeChange = (newMode: ChatAccessMode) => {
-    track(SIDEPANEL_MODE_CHANGED_EVENT, { from: accessMode, to: newMode })
     setAccessMode(newMode)
   }
 
   const handleStop = () => {
-    track(SIDEPANEL_STOP_CLICKED_EVENT)
     stop()
   }
 
   const toggleTabSelection = (tab: chrome.tabs.Tab) => {
     setAttachedTabs((prev) => {
       const isSelected = prev.some((t) => t.id === tab.id)
-      track(SIDEPANEL_TAB_TOGGLED_EVENT, {
-        action: isSelected ? 'removed' : 'added',
-      })
       if (isSelected) {
         return prev.filter((t) => t.id !== tab.id)
       }
@@ -184,7 +166,6 @@ export const Chat = () => {
   }
 
   const removeTab = (tabId?: number) => {
-    track(SIDEPANEL_TAB_REMOVED_EVENT)
     setAttachedTabs((prev) => prev.filter((t) => t.id !== tabId))
   }
 
@@ -262,16 +243,10 @@ export const Chat = () => {
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault()
-    if (messages.length === 0) {
-      track(SIDEPANEL_AI_TRIGGERED_EVENT, {
-        tabs_count: attachedTabs.length,
-      })
-    }
     void executeMessage()
   }
 
   const handleSuggestionClick = (suggestion: string) => {
-    track(SIDEPANEL_SUGGESTION_CLICKED_EVENT)
     void executeMessage(suggestion)
   }
 
@@ -298,10 +273,6 @@ export const Chat = () => {
             messages={messages}
             status={status}
             getActionForMessage={getActionForMessage}
-            liked={liked}
-            onClickLike={onClickLike}
-            disliked={disliked}
-            onClickDislike={onClickDislike}
             showJtbdPopup={popupVisible}
             showDontShowAgain={showDontShowAgain}
             onTakeSurvey={onTakeSurvey}

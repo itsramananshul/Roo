@@ -4,7 +4,6 @@ import {
 } from '@browseros/shared/schemas/sidecar-config'
 import { Command } from 'commander'
 import { z } from 'zod'
-import { INLINED_ENV, REQUIRED_FOR_PRODUCTION } from './env'
 import { VERSION } from './version'
 
 const portSchema = z.number().int().min(1).max(65535)
@@ -44,13 +43,7 @@ export function loadServerConfig(
   const sidecar = parseSidecarConfigFile(cli.value.configPath)
   if (!sidecar.ok) return sidecar
 
-  const projected = projectServerConfig(sidecar.value)
-  if (!projected.ok) return projected
-
-  const inlinedValidation = validateInlinedEnv()
-  if (!inlinedValidation.ok) return inlinedValidation
-
-  return projected
+  return projectServerConfig(sidecar.value)
 }
 
 function parseCliArgs(argv: string[]): ConfigResult<ParsedCliArgs> {
@@ -134,28 +127,6 @@ function requiredSidecarFields(sidecar: SidecarConfig): string[] {
   return fields
     .filter(([, value]) => value === undefined)
     .map(([field]) => field)
-}
-
-function validateInlinedEnv(): ConfigResult<void> {
-  if (process.env.NODE_ENV !== 'production') {
-    return { ok: true, value: undefined }
-  }
-
-  const missing: string[] = []
-  for (const varName of REQUIRED_FOR_PRODUCTION) {
-    if (!INLINED_ENV[varName]) {
-      missing.push(varName)
-    }
-  }
-
-  if (missing.length > 0) {
-    return {
-      ok: false,
-      error: `Missing required environment variables for production:\n${missing.map((v) => `  - ${v}`).join('\n')}`,
-    }
-  }
-
-  return { ok: true, value: undefined }
 }
 
 function toUserArgs(argv: string[]): string[] {

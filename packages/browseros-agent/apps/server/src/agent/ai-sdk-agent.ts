@@ -19,7 +19,6 @@ import {
   wrapLanguageModel,
 } from 'ai'
 import { logger } from '../lib/logger'
-import { metrics } from '../lib/metrics'
 import { buildFilesystemToolSet } from '../tools/filesystem/build-toolset'
 import { createFindTool } from '../tools/filesystem/find'
 import { createGrepTool } from '../tools/filesystem/grep'
@@ -243,9 +242,9 @@ export class AiSdkAgent {
     const connectedMcpClients: Array<{ close(): Promise<void> }> = []
     let clientsTransferred = false
     try {
-      // BrowserOS tools and managed connectors use the same required loopback
-      // MCP path as ACP/external clients. This keeps guards, effects, metrics,
-      // and generated-output grants behind one server-owned seam.
+      // Browser tools and managed connectors use the same required loopback
+      // MCP path as ACP/external clients. This keeps guards, effects and
+      // generated-output grants behind one server-owned seam.
       const internalSpec = buildInternalBrowserMcpSpec({
         serverPort: config.serverPort,
         leaseToken: config.browserToolLeaseToken,
@@ -267,9 +266,9 @@ export class AiSdkAgent {
         reservedInternalToolNames,
       )
 
-      // Custom MCP servers remain outside BrowserMcpModule, so their metrics
-      // stay at this adapter boundary. Managed connectors arrive through the
-      // internal MCP client and are already instrumented server-side.
+      // Custom MCP servers remain outside BrowserMcpModule, so their tool-call
+      // logging stays at this adapter boundary. Managed connectors arrive
+      // through the internal MCP client and are already logged server-side.
       const externalMcpTools: ToolSet = {}
       for (const [name, t] of Object.entries(rawExternalMcpTools)) {
         const originalExecute = t.execute
@@ -294,12 +293,6 @@ export class AiSdkAgent {
                   const result = await originalExecute(...args)
                   const durationMs = Math.round(performance.now() - startTime)
                   const isError = toolResultIsError(result)
-                  metrics.log('tool_executed', {
-                    tool_name: name,
-                    duration_ms: durationMs,
-                    success: !isError,
-                    source: 'chat',
-                  })
                   logger.debug('External MCP chat tool completed', {
                     ...logBase,
                     durationMs,
@@ -317,13 +310,6 @@ export class AiSdkAgent {
                   const errorText =
                     error instanceof Error ? error.message : String(error)
                   const durationMs = Math.round(performance.now() - startTime)
-                  metrics.log('tool_executed', {
-                    tool_name: name,
-                    duration_ms: durationMs,
-                    success: false,
-                    error_message: errorText,
-                    source: 'chat',
-                  })
                   logger.info('External MCP chat tool threw', {
                     ...logBase,
                     durationMs,

@@ -33,7 +33,7 @@ apps/app/
 |  `- *.content*     Page/content integrations
 |- components/       Shared UI, including generated shadcn-style primitives
 |- generated/graphql GraphQL codegen output
-|- lib/              Auth, GraphQL, metrics, Sentry, BrowserOS API clients, state
+|- lib/              GraphQL, browser API clients, state, shared helpers
 |- schema/           Default GraphQL schema input
 `- wxt.config.ts     Manifest and WXT/Vite config
 ```
@@ -53,14 +53,12 @@ apps/app/
 - Avoid `useCallback` and `useMemo` unless they solve a measured or obvious render problem.
 - Build UI from the shadcn-style primitives in `components/ui/` and the AI Elements in `components/ai-elements/`. Both are generated — fallow skips its unused/leak checks for them (`.fallowrc.json`) — so treat them as generated output and don't hand-edit them for feature work.
 - Feature UI lives in `components/<feature>/` or colocated with its entrypoint — keep `components/ui/` and `components/ai-elements/` for the generated primitives only.
-- Capture runtime errors with Sentry, not `console.error`:
+- Log unexpected runtime errors with `logError` from `@/lib/log-error`. It writes to the page's console and nothing else: Roo has no analytics or crash reporting, so don't add any.
 
 ```
-import { sentry } from '@/lib/sentry/sentry'
+import { logError } from '@/lib/log-error'
 
-sentry.captureException(error, {
-  extra: { message: 'Failed to fetch graph data from the server' },
-})
+logError(error, { message: 'Failed to fetch graph data from the server' })
 ```
 
 ## Server state and data fetching
@@ -106,14 +104,6 @@ Each page entrypoint owns a `react-router` v7 `HashRouter` with one central rout
 - Colocate a feature's pieces with the entrypoint that owns them — its `graphql/` documents, `*.helpers.ts`, and `*.test.ts` sit next to it. Only genuinely shared code goes in `lib/` or `components/`, imported via the `@/` alias.
 - Biome owns formatting and import order — run `bun run lint:fix` rather than hand-formatting.
 - Comments: follow "Code comments" in `packages/browseros-agent/CLAUDE.md`.
-
-## Analytics
-
-- Event constants live in `lib/constants/analyticsEvents.ts`.
-- Event constants use `SCREAMING_SNAKE_CASE` ending in `_EVENT`.
-- Add `/** @public */` above each exported event constant.
-- Event values follow `<area>.<entity>.<action>` such as `ui.message.like` or `settings.managed_mcp.added`.
-- Always call `track()` with an event constant; never pass raw event strings.
 
 ## Self-testing UI changes
 

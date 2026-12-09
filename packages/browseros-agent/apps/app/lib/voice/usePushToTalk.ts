@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { resolvePanelTabId } from '@/lib/browseros/panelTab'
-import { sentry } from '@/lib/sentry/sentry'
+import { logError } from '@/lib/log-error'
 import { createBrowserSpeechEngine } from './engines/browserSpeechEngine'
 import { createRecorderEngine } from './engines/recorderEngine'
 import {
@@ -67,9 +67,7 @@ export function createVoiceEngine(settings: VoiceSettings): VoiceEngine {
 export function reportVoiceError(error: unknown): void {
   if (error instanceof DOMException && error.name === 'AbortError') return
   if (!(error instanceof VoiceError)) {
-    sentry.captureException(error, {
-      extra: { message: 'Voice input failed unexpectedly' },
-    })
+    logError(error, { message: 'Voice input failed unexpectedly' })
     toast.error('Voice input failed. Try again.')
     return
   }

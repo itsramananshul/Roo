@@ -3,16 +3,9 @@ import { type FC, useEffect, useState } from 'react'
 import { toast } from 'sonner'
 import { ApiKeyDialog } from '@/components/mcp/ApiKeyDialog'
 import { Button } from '@/components/ui/button'
-import {
-  BREADCRUMB_CONNECT_CLICKED_EVENT,
-  BREADCRUMB_CONNECT_COMPLETED_EVENT,
-  BREADCRUMB_CONNECT_MANUAL_EVENT,
-  MANAGED_MCP_ADDED_EVENT,
-} from '@/lib/constants/analyticsEvents'
 import { declinedAppsStorage } from '@/lib/declined-apps/storage'
+import { logError } from '@/lib/log-error'
 import { useMcpServers } from '@/lib/mcp/mcpServerStorage'
-import { track } from '@/lib/metrics/track'
-import { sentry } from '@/lib/sentry/sentry'
 import { useChatSessionContext } from '@/modules/chat/chat-session-context'
 import { useAddManagedServer } from '@/modules/mcp/add-managed-server.hooks'
 import { useSubmitApiKey } from '@/modules/mcp/submit-api-key.hooks'
@@ -58,7 +51,6 @@ export const ConnectAppCard: FC<ConnectAppCardProps> = ({
 
   const handleConnect = async () => {
     setConnecting(true)
-    track(BREADCRUMB_CONNECT_CLICKED_EVENT, { app_name: appName })
 
     try {
       const response = await addManagedServerMutation({
@@ -82,14 +74,13 @@ export const ConnectAppCard: FC<ConnectAppCardProps> = ({
           managedServerName: appName,
           managedServerDescription: '',
         })
-        track(MANAGED_MCP_ADDED_EVENT, { server_name: appName })
         window.open(response.oauthUrl, '_blank')?.focus()
         setConnecting(false)
         setPhase('oauth-pending')
       }
     } catch (e) {
       toast.error(`Failed to connect ${appName}`)
-      sentry.captureException(e)
+      logError(e)
       setConnecting(false)
     }
   }
@@ -109,7 +100,6 @@ export const ConnectAppCard: FC<ConnectAppCardProps> = ({
         managedServerName: appName,
         managedServerDescription: '',
       })
-      track(MANAGED_MCP_ADDED_EVENT, { server_name: appName })
       toast.success(`${apiKeyServer.name} connected successfully`)
       setApiKeyServer(null)
       setResolvedText(`Connected ${appName}`)
@@ -121,12 +111,11 @@ export const ConnectAppCard: FC<ConnectAppCardProps> = ({
       toast.error(
         `Failed to connect ${apiKeyServer.name}: ${e instanceof Error ? e.message : 'Unknown error'}`,
       )
-      sentry.captureException(e)
+      logError(e)
     }
   }
 
   const handleOAuthComplete = () => {
-    track(BREADCRUMB_CONNECT_COMPLETED_EVENT, { app_name: appName })
     setResolvedText(`Connected ${appName}`)
     setPhase('resolved')
     sendMessage({
@@ -135,7 +124,6 @@ export const ConnectAppCard: FC<ConnectAppCardProps> = ({
   }
 
   const handleManual = async () => {
-    track(BREADCRUMB_CONNECT_MANUAL_EVENT, { app_name: appName })
     const current = await declinedAppsStorage.getValue()
     if (!current.includes(appName)) {
       await declinedAppsStorage.setValue([...current, appName])

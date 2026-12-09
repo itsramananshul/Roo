@@ -51,20 +51,12 @@ import {
 } from '@/components/ui/select'
 import { Feature } from '@/lib/browseros/capabilities'
 import {
-  AI_PROVIDER_ADDED_EVENT,
-  AI_PROVIDER_UPDATED_EVENT,
-  KIMI_API_KEY_CONFIGURED_EVENT,
-  KIMI_API_KEY_GUIDE_CLICKED_EVENT,
-  MODEL_SELECTED_EVENT,
-} from '@/lib/constants/analyticsEvents'
-import {
   getDefaultBaseUrlForProviders,
   getProviderTemplate,
   providerTypeOptions,
 } from '@/lib/llm-providers/providerTemplates'
 import { type TestResult, testProvider } from '@/lib/llm-providers/testProvider'
 import type { LlmProviderConfig, ProviderType } from '@/lib/llm-providers/types'
-import { track } from '@/lib/metrics/track'
 import { cn } from '@/lib/utils'
 import { useAgentServerUrl } from '@/modules/browseros/agent-server-url.hooks'
 import { useCapabilities } from '@/modules/browseros/capabilities.hooks'
@@ -361,7 +353,7 @@ export const NewProviderDialog: FC<NewProviderDialogProps> = ({
     (query) => modelFuse.search(query).map((r) => r.item),
   )
 
-  const commitModelId = (modelId: string, contextLength?: number) => {
+  const commitModelId = (modelId: string) => {
     form.setValue('modelId', modelId)
     const info = modelInfoList.find((m) => m.modelId === modelId)
     if (info?.supportsImages !== undefined) {
@@ -372,12 +364,6 @@ export const NewProviderDialog: FC<NewProviderDialogProps> = ({
       'reasoningEffort',
       pickDefaultEffort(getReasoningEffortOptions(info)),
     )
-    track(MODEL_SELECTED_EVENT, {
-      provider_type: watchedType,
-      model_id: modelId,
-      ...(contextLength === undefined ? {} : { context_window: contextLength }),
-      is_custom_model: !modelInfoList.some((m) => m.modelId === modelId),
-    })
     setModelPickerOpen(false)
     setModelSearch('')
   }
@@ -465,7 +451,6 @@ export const NewProviderDialog: FC<NewProviderDialogProps> = ({
   }, [open, initialValues, form])
 
   const onSubmit = async (values: ProviderFormValues) => {
-    const isNewProvider = !initialValues?.id
     const normalizedValues = normalizeProviderFormValues(values)
     const provider: LlmProviderConfig = {
       id: initialValues?.id || crypto.randomUUID(),
@@ -475,23 +460,6 @@ export const NewProviderDialog: FC<NewProviderDialogProps> = ({
     }
 
     await onSave(provider)
-    if (isNewProvider) {
-      track(AI_PROVIDER_ADDED_EVENT, {
-        provider_type: normalizedValues.type,
-        model: normalizedValues.modelId,
-      })
-    } else {
-      track(AI_PROVIDER_UPDATED_EVENT, {
-        provider_type: normalizedValues.type,
-        model: normalizedValues.modelId,
-      })
-    }
-    if (normalizedValues.type === 'moonshot') {
-      track(KIMI_API_KEY_CONFIGURED_EVENT, {
-        model: normalizedValues.modelId,
-        is_new: isNewProvider,
-      })
-    }
     form.reset()
     onOpenChange(false)
   }
@@ -577,9 +545,6 @@ export const NewProviderDialog: FC<NewProviderDialogProps> = ({
 
   const handleSetupGuideClick = (e: React.MouseEvent) => {
     e.preventDefault()
-    if (watchedType === 'moonshot') {
-      track(KIMI_API_KEY_GUIDE_CLICKED_EVENT)
-    }
     if (setupGuideUrl) chrome.tabs.create({ url: setupGuideUrl })
   }
 
@@ -1056,10 +1021,7 @@ export const NewProviderDialog: FC<NewProviderDialogProps> = ({
                                     key={model.modelId}
                                     value={model.modelId}
                                     onSelect={() =>
-                                      commitModelId(
-                                        model.modelId,
-                                        model.contextLength,
-                                      )
+                                      commitModelId(model.modelId)
                                     }
                                   >
                                     <span className="flex-1 truncate">

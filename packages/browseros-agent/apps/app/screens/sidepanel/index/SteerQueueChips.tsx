@@ -1,7 +1,7 @@
 import { Check, Clock, Loader2, Pencil, X } from 'lucide-react'
 import { type FC, useState } from 'react'
 import { toast } from 'sonner'
-import { sentry } from '@/lib/sentry/sentry'
+import { logError } from '@/lib/log-error'
 import { cn } from '@/lib/utils'
 import { useChatSessionContext } from '@/modules/chat/chat-session-context'
 import {
@@ -36,7 +36,7 @@ export const SteerQueueChips: FC = () => {
       return
     }
     toast.error('Couldn’t update the queued message.')
-    sentry.captureException(error, { extra: { operation: 'steer-queue' } })
+    logError(error, { operation: 'steer-queue' })
   }
 
   return (

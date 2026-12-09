@@ -116,9 +116,8 @@ bun scripts/build/server.ts --target=windows-x64 --ci
 The output is `dist/prod/server/browseros-server-resources-<target>.zip`, and its
 `artifact-metadata.json` carries the version from `apps/server/package.json`.
 
-- `--ci` builds locally without R2 upload credentials and inlines placeholder values for the
-  production-only variables (`POSTHOG_API_KEY`, `SENTRY_DSN`). Without `--ci` or `--no-upload`,
-  a build tries to upload to R2.
+- `--ci` builds locally without R2 upload credentials. Without `--ci` or `--no-upload`, a
+  build tries to upload to R2.
 - Prefer one `--target` at a time for local builds; `--target=all` also stages remote
   resources and needs network access to R2.
 

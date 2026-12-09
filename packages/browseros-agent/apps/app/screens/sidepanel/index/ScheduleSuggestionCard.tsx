@@ -1,11 +1,6 @@
 import { Clock, X } from 'lucide-react'
 import { type FC, useEffect, useState } from 'react'
 import { Button } from '@/components/ui/button'
-import {
-  BREADCRUMB_SCHEDULE_CLICKED_EVENT,
-  BREADCRUMB_SCHEDULE_DISMISSED_EVENT,
-} from '@/lib/constants/analyticsEvents'
-import { track } from '@/lib/metrics/track'
 import type { NudgeData } from './getMessageSegments'
 
 export interface ScheduleSuggestionCardProps {
@@ -31,9 +26,6 @@ export const ScheduleSuggestionCard: FC<ScheduleSuggestionCardProps> = ({
   }, [isLastMessage])
 
   const handleDismiss = () => {
-    track(BREADCRUMB_SCHEDULE_DISMISSED_EVENT, {
-      suggested_name: suggestedName,
-    })
     setDismissed(true)
   }
 
@@ -43,11 +35,6 @@ export const ScheduleSuggestionCard: FC<ScheduleSuggestionCardProps> = ({
     scheduleType === 'daily' ? `daily at ${scheduleTime}` : 'every hour'
 
   const handleSchedule = () => {
-    track(BREADCRUMB_SCHEDULE_CLICKED_EVENT, {
-      suggested_name: suggestedName,
-      schedule_type: scheduleType,
-    })
-
     const params = new URLSearchParams({
       name: suggestedName,
       query,

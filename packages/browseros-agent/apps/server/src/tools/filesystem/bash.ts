@@ -3,7 +3,7 @@ import { type Tool, tool } from 'ai'
 import { z } from 'zod/v4'
 import {
   DEFAULT_BASH_TIMEOUT,
-  executeWithMetrics,
+  runFilesystemTool,
   toModelOutput,
   truncateTail,
 } from './utils'
@@ -27,7 +27,7 @@ export function createBashTool(cwd: string): Tool {
         .describe(`Timeout in seconds (default: ${DEFAULT_BASH_TIMEOUT})`),
     }),
     execute: (params) =>
-      executeWithMetrics(TOOL_NAME, async () => {
+      runFilesystemTool(TOOL_NAME, async () => {
         const [shell, flag] = getShellArgs()
         const timeoutMs = (params.timeout || DEFAULT_BASH_TIMEOUT) * 1000
         const resolvedCwd = resolve(cwd)

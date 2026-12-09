@@ -8,7 +8,7 @@ import {
 import { type FC, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
-import { sentry } from '@/lib/sentry/sentry'
+import { logError } from '@/lib/log-error'
 import type { AskUserRequest } from '@/modules/ask-user/ask-user.api'
 import {
   type AskUserAction,
@@ -51,8 +51,8 @@ async function showTab(tabId: number): Promise<void> {
       await chrome.windows.update(tab.windowId, { focused: true })
     }
   } catch (error) {
-    sentry.captureException(error, {
-      extra: { message: 'Could not bring the takeover tab to the front' },
+    logError(error, {
+      message: 'Could not bring the takeover tab to the front',
     })
   }
 }

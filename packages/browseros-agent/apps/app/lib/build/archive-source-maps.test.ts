@@ -180,7 +180,7 @@ describe('archiveSourceMaps', () => {
 
   it('runs the app hook after Vite upload hooks finish reading full maps', async () => {
     // Separate script entrypoints force multiple Vite builds, like the app's
-    // content scripts. The recorder uses Sentry's awaited writeBundle seam.
+    // content scripts. The recorder awaits Vite's writeBundle hook.
     await write(
       'entrypoints/main.ts',
       'export default { main() { console.log("map fixture") } }',

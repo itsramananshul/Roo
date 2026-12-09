@@ -5,10 +5,10 @@
  *
  * Authoritative browser-tool dispatch:
  *
- *   MCP adapter -> guards -> execute -> effects -> observers
+ *   MCP adapter -> guards -> execute -> effects
  *
- * Guards may reject, effects may enrich server state, and observers only
- * report. Effect and observer failures never replace the browser-tool result.
+ * Guards may reject and effects may enrich server state. Effect failures never
+ * replace the browser-tool result.
  */
 
 import type { BrowserSession } from '@browseros/browser-core/core/session'
@@ -27,7 +27,6 @@ import { applyConversationTabs } from './effects/conversation-tabs'
 import { applyTabGroups } from './effects/tab-groups'
 import { guardConversationRunning } from './guards/conversation-running'
 import { guardReadOnly } from './guards/read-only'
-import { observeToolTelemetry } from './observers/tool-telemetry'
 
 export interface BrowserMcpLeaseScope {
   conversationId: string
@@ -57,20 +56,10 @@ export interface BrowserToolEffectContext {
   durationMs: number
 }
 
-export interface BrowserToolObserverContext {
-  call: BrowserToolCall
-  result?: ToolResult
-  error?: unknown
-  durationMs: number
-}
-
 export type BrowserToolGuard = (call: BrowserToolCall) => ToolResult | null
 export type BrowserToolEffect = (
   context: BrowserToolEffectContext,
 ) => ToolResult | undefined | Promise<ToolResult | undefined>
-export type BrowserToolObserver = (
-  context: BrowserToolObserverContext,
-) => void | Promise<void>
 
 interface NamedToolGuard {
   name: string
@@ -82,11 +71,6 @@ interface NamedToolEffect {
   run: BrowserToolEffect
 }
 
-interface NamedToolObserver {
-  name: string
-  run: BrowserToolObserver
-}
-
 const GUARDS: readonly NamedToolGuard[] = [
   { name: 'conversation-running', run: guardConversationRunning },
   { name: 'read-only', run: guardReadOnly },
@@ -95,10 +79,6 @@ const GUARDS: readonly NamedToolGuard[] = [
 const EFFECTS: readonly NamedToolEffect[] = [
   { name: 'conversation-tabs', run: applyConversationTabs },
   { name: 'tab-groups', run: applyTabGroups },
-]
-
-const OBSERVERS: readonly NamedToolObserver[] = [
-  { name: 'telemetry', run: observeToolTelemetry },
 ]
 
 /** Dispatches one browser tool through the ordered server-owned pipeline. */
@@ -113,25 +93,15 @@ export async function dispatchBrowserTool(
   const durationMs = () => Math.round(performance.now() - startedAt)
 
   const rejection = runGuards(call)
-  if (rejection) {
-    await runObservers({ call, result: rejection, durationMs: durationMs() })
-    return rejection
-  }
+  if (rejection) return rejection
 
-  try {
-    const result = await executeBrowserTool(call)
-    collectDeclaredPageEffects(call, result)
-    const effected = await runEffects({
-      call,
-      result,
-      durationMs: durationMs(),
-    })
-    await runObservers({ call, result: effected, durationMs: durationMs() })
-    return effected
-  } catch (error) {
-    await runObservers({ call, error, durationMs: durationMs() })
-    throw error
-  }
+  const result = await executeBrowserTool(call)
+  collectDeclaredPageEffects(call, result)
+  return runEffects({
+    call,
+    result,
+    durationMs: durationMs(),
+  })
 }
 
 /** Returns the first rejection in declared guard order. */
@@ -165,24 +135,6 @@ export async function runEffects(
     }
   }
   return result
-}
-
-async function runObservers(
-  context: BrowserToolObserverContext,
-  observers: readonly NamedToolObserver[] = OBSERVERS,
-): Promise<void> {
-  for (const observer of observers) {
-    try {
-      await observer.run(context)
-    } catch (error) {
-      logger.warn('Browser MCP observer failed', {
-        tool: context.call.tool.name,
-        conversationId: context.call.run?.conversationId,
-        observer: observer.name,
-        error: errorText(error),
-      })
-    }
-  }
 }
 
 async function executeBrowserTool(call: BrowserToolCall): Promise<ToolResult> {

@@ -11,7 +11,6 @@ import { Browser } from '@browseros/browser-core/browser'
 import { EXIT_CODES } from '@browseros/shared/constants/exit-codes'
 import { createHttpServer } from './api/server'
 import type { ServerConfig } from './config'
-import { INLINED_ENV } from './env'
 import {
   cleanOldSessions,
   ensureBrowserosDir,
@@ -25,9 +24,7 @@ import { identity } from './lib/identity'
 import { loadOrCreateInstallationId } from './lib/installation-id'
 import { logger } from './lib/logger'
 import { selfHealMcpLinks } from './lib/mcp-manager'
-import { metrics } from './lib/metrics'
 import { isPortInUseError } from './lib/port-binding'
-import { Sentry } from './lib/sentry'
 import { VERSION } from './version'
 
 export class Application {
@@ -127,8 +124,6 @@ export class Application {
     )
 
     this.logStartupSummary()
-
-    metrics.log('http_server.started', { version: VERSION })
   }
 
   stop(reason?: string): void {
@@ -158,8 +153,8 @@ export class Application {
       installationId = await loadOrCreateInstallationId(getBrowserosDir())
     } catch (error) {
       // Preserve malformed state instead of silently rotating identity. The
-      // server remains usable with an ephemeral functional ID, while metrics
-      // and Sentry correlation stay disabled until the file is repaired.
+      // server remains usable with an ephemeral functional ID until the file
+      // is repaired.
       logger.error('Installation identity unavailable', {
         error: error instanceof Error ? error.message : String(error),
       })
@@ -173,37 +168,6 @@ export class Application {
     logger.info('BrowserOS ID initialized', {
       browserosId: browserosId.slice(0, 12),
       durable: !!installationId,
-    })
-
-    metrics.initialize({
-      install_id: installationId,
-      browseros_version: this.config.instanceBrowserosVersion,
-      chromium_version: this.config.instanceChromiumVersion,
-      server_version: VERSION,
-    })
-
-    if (!metrics.isEnabled()) {
-      logger.warn('Metrics disabled: missing POSTHOG_API_KEY')
-    } else if (!installationId) {
-      logger.warn(
-        'Metrics will skip events: installation identity unavailable.',
-      )
-    }
-
-    if (!INLINED_ENV.SENTRY_DSN) {
-      logger.debug('Sentry disabled: missing SENTRY_DSN')
-    }
-
-    if (installationId) {
-      Sentry.setUser({ id: installationId })
-    }
-    Sentry.setContext('browseros', {
-      install_id: installationId,
-      product: 'browseros',
-      surface: 'server',
-      browseros_version: this.config.instanceBrowserosVersion,
-      chromium_version: this.config.instanceChromiumVersion,
-      server_version: VERSION,
     })
   }
 
@@ -243,7 +207,6 @@ export class Application {
       process.exit(EXIT_CODES.PORT_CONFLICT)
     }
 
-    Sentry.captureException(error)
     process.exit(EXIT_CODES.GENERAL_ERROR)
   }
 

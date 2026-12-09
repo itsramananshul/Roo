@@ -1,5 +1,5 @@
 import { storage } from '@wxt-dev/storage'
-import { sentry } from '@/lib/sentry/sentry'
+import { logError } from '@/lib/log-error'
 import {
   INITIAL_WATCH_POLL_STATE,
   planWatchNotifications,
@@ -87,7 +87,7 @@ async function pollChanges(): Promise<void> {
   } catch (error) {
     // The server is often not up yet right after browser start; the next
     // minute's poll retries with the same cursor.
-    if (!(error instanceof TypeError)) sentry.captureException(error)
+    if (!(error instanceof TypeError)) logError(error)
   } finally {
     polling = false
   }

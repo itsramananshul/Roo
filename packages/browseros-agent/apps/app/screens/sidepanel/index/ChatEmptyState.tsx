@@ -1,6 +1,6 @@
 import { ArrowRight, Pencil, Sparkles } from 'lucide-react'
 import { type FC, useEffect, useRef, useState } from 'react'
-import { sentry } from '@/lib/sentry/sentry'
+import { logError } from '@/lib/log-error'
 import { cn } from '@/lib/utils'
 import {
   STARTER_PROMPT_SLOTS,
@@ -42,9 +42,7 @@ export const ChatEmptyState: FC<ChatEmptyStateProps> = ({
       await saveStarterPrompts(draft)
       finishEditing()
     } catch (error) {
-      sentry.captureException(error, {
-        extra: { message: 'Failed to save starter prompts' },
-      })
+      logError(error, { message: 'Failed to save starter prompts' })
       throw error
     }
   }

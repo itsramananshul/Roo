@@ -7,7 +7,6 @@
 export const EXTERNAL_URLS = {
   CDN: 'https://cdn.browseros.com',
   KLAVIS_PROXY: 'https://llm.browseros.com/klavis',
-  POSTHOG_DEFAULT: 'https://us.i.posthog.com',
   OPENAI_AUTH: 'https://auth.openai.com/oauth/authorize',
   OPENAI_TOKEN: 'https://auth.openai.com/oauth/token',
   GITHUB_DEVICE_CODE: 'https://github.com/login/device/code',

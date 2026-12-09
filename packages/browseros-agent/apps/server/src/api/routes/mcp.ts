@@ -16,8 +16,6 @@ import {
   MCP_CALL_BUDGET_QUERY_PARAM,
   parseMcpCallBudgetMs,
 } from '../../lib/mcp-call-budget'
-import { metrics } from '../../lib/metrics'
-import { Sentry } from '../../lib/sentry'
 import { rejectBrowserFetch } from '../middleware/reject-browser-fetch'
 import {
   BROWSEROS_TOOL_LEASE_HEADER,
@@ -129,7 +127,6 @@ export function createMcpRoutes(deps: McpRouteDeps) {
       }
     }
 
-    metrics.log('mcp.request', { leased: leaseToken !== undefined })
     logger.debug('MCP request received', logContext)
 
     try {
@@ -164,11 +161,6 @@ export function createMcpRoutes(deps: McpRouteDeps) {
       if (error instanceof InvalidBrowserToolLeaseError) {
         return invalidLeaseResponse(error, logContext)
       }
-      Sentry.withScope((scope) => {
-        scope.setTag('route', 'mcp')
-        scope.setTag('leased', leaseToken !== undefined)
-        Sentry.captureException(error)
-      })
       logger.error('Error handling MCP request', {
         ...logContext,
         error: error instanceof Error ? error.message : String(error),

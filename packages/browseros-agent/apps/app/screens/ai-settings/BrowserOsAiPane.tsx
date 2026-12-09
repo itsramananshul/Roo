@@ -16,7 +16,6 @@ import {
 import { Button } from '@/components/ui/button'
 import { testProvider } from '@/lib/llm-providers/testProvider'
 import type { LlmProviderConfig } from '@/lib/llm-providers/types'
-import { track } from '@/lib/metrics/track'
 import { useAgentServerUrl } from '@/modules/browseros/agent-server-url.hooks'
 import { useLlmProviders } from '@/modules/llm-providers/llm-providers.hooks'
 import { AddProviderSection } from './AddProviderSection'
@@ -80,7 +79,6 @@ export const BrowserOsAiPane: FC = () => {
     const oauthFlow = oauthFlows[providerToDelete.type]
     if (oauthFlow) {
       await oauthFlow.disconnect()
-      track(oauthFlow.disconnectedEvent)
     }
 
     await deleteProvider(providerToDelete.id)

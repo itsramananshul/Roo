@@ -4,13 +4,8 @@ import { toast } from 'sonner'
 import { ApiKeyDialog } from '@/components/mcp/ApiKeyDialog'
 import { McpServerIcon } from '@/components/mcp/McpServerIcon'
 import { Button } from '@/components/ui/button'
-import {
-  CUSTOM_MCP_ADDED_EVENT,
-  MANAGED_MCP_ADDED_EVENT,
-} from '@/lib/constants/analyticsEvents'
+import { logError } from '@/lib/log-error'
 import { useMcpServers } from '@/lib/mcp/mcpServerStorage'
-import { track } from '@/lib/metrics/track'
-import { sentry } from '@/lib/sentry/sentry'
 import { useAddManagedServer } from '@/modules/mcp/add-managed-server.hooks'
 import { useGetMCPServersList } from '@/modules/mcp/managed-mcp-servers.hooks'
 import { useRemoveManagedServer } from '@/modules/mcp/remove-managed-server.hooks'
@@ -23,12 +18,12 @@ import { AvailableManagedServers } from './AvailableManagedServers'
 
 const failedToAddMcp = (serverName: string, e: unknown) => {
   toast.error(`Failed to add app: ${serverName}`)
-  sentry.captureException(e)
+  logError(e)
 }
 
 const failedToRemoveMcp = (serverName: string, e: unknown) => {
   toast.error(`Failed to remove app: ${serverName}`)
-  sentry.captureException(e)
+  logError(e)
 }
 
 /**
@@ -110,7 +105,6 @@ export const ConnectMCP: FC = () => {
         managedServerName: name,
         managedServerDescription: description,
       })
-      track(MANAGED_MCP_ADDED_EVENT, { server_name: name })
 
       if (response.apiKeyUrl) {
         setApiKeyServer({ name, description, apiKeyUrl: response.apiKeyUrl })
@@ -138,7 +132,7 @@ export const ConnectMCP: FC = () => {
       toast.error(
         `Failed to connect ${apiKeyServer.name}: ${e instanceof Error ? e.message : 'Unknown error'}`,
       )
-      sentry.captureException(e)
+      logError(e)
     }
   }
 
@@ -181,7 +175,6 @@ export const ConnectMCP: FC = () => {
         description: config.description,
       },
     })
-    track(CUSTOM_MCP_ADDED_EVENT)
   }
 
   const availableServers = serversList?.servers.filter((eachServer) => {

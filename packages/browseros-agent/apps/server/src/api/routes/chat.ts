@@ -9,9 +9,7 @@ import { SessionStore } from '../../agent/session-store'
 import type { AcpAgentRuntime } from '../../lib/agents/acp/acp-agent-runtime'
 import { SERVER_CREDENTIALED_PROVIDERS } from '../../lib/clients/llm/config'
 import { logger } from '../../lib/logger'
-import { metrics } from '../../lib/metrics'
 import { dbProviderStore } from '../../lib/providers/provider-store'
-import { Sentry } from '../../lib/sentry'
 import {
   type ChatProviderLookup,
   hydrateChatProvider,
@@ -133,30 +131,6 @@ export function createChatRoutes(deps: ChatRouteDeps): Hono<Env> {
 
     const provider = browserRequest?.provider ?? request.target.type
     const model = browserRequest?.model
-    const baseUrl = browserRequest?.baseUrl
-
-    Sentry.getCurrentScope().setTag(
-      'request-type',
-      request.isScheduledTask ? 'schedule' : 'chat',
-    )
-    Sentry.setContext('request', {
-      provider,
-      model,
-      baseUrl: baseUrl
-        ? (() => {
-            try {
-              return new URL(baseUrl).origin
-            } catch {
-              return undefined
-            }
-          })()
-        : undefined,
-    })
-
-    metrics.log('chat.request', {
-      provider,
-      model,
-    })
 
     logger.info('Chat request received', {
       conversationId: request.conversationId,

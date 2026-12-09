@@ -15,7 +15,7 @@ import {
   CollapsibleContent,
   CollapsibleTrigger,
 } from '@/components/ui/collapsible'
-import { sentry } from '@/lib/sentry/sentry'
+import { logError } from '@/lib/log-error'
 import { buildFeedbackIssueUrl } from './survey-feedback-url'
 import {
   type SurveySummary,
@@ -46,9 +46,7 @@ export const SurveySummaryView: FC<Props> = ({ summary, onReset }) => {
       await navigator.clipboard.writeText(surveySummaryToMarkdown(summary))
       toast.success('Summary copied')
     } catch (e) {
-      sentry.captureException(e, {
-        extra: { message: 'Failed to copy the survey summary' },
-      })
+      logError(e, { message: 'Failed to copy the survey summary' })
       toast.error('Could not copy the summary')
     }
   }

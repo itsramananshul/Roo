@@ -1,15 +1,4 @@
 import { type FC, useCallback, useState } from 'react'
-import {
-  CHATGPT_PRO_OAUTH_COMPLETED_EVENT,
-  CHATGPT_PRO_OAUTH_DISCONNECTED_EVENT,
-  CHATGPT_PRO_OAUTH_STARTED_EVENT,
-  GITHUB_COPILOT_OAUTH_COMPLETED_EVENT,
-  GITHUB_COPILOT_OAUTH_DISCONNECTED_EVENT,
-  GITHUB_COPILOT_OAUTH_STARTED_EVENT,
-  QWEN_CODE_OAUTH_COMPLETED_EVENT,
-  QWEN_CODE_OAUTH_DISCONNECTED_EVENT,
-  QWEN_CODE_OAUTH_STARTED_EVENT,
-} from '@/lib/constants/analyticsEvents'
 import { CHATGPT_PROVIDER_DISPLAY_NAME } from '@/lib/llm-providers/provider-display-names'
 import type { ProviderTemplate } from '@/lib/llm-providers/providerTemplates'
 import type { LlmProviderConfig } from '@/lib/llm-providers/types'
@@ -29,16 +18,10 @@ export const OAUTH_PROVIDERS_CONFIG: Record<string, OAuthProviderFlowConfig> = {
   'chatgpt-pro': {
     providerType: 'chatgpt-pro',
     displayName: CHATGPT_PROVIDER_DISPLAY_NAME,
-    startedEvent: CHATGPT_PRO_OAUTH_STARTED_EVENT,
-    completedEvent: CHATGPT_PRO_OAUTH_COMPLETED_EVENT,
-    disconnectedEvent: CHATGPT_PRO_OAUTH_DISCONNECTED_EVENT,
   },
   'github-copilot': {
     providerType: 'github-copilot',
     displayName: 'GitHub Copilot',
-    startedEvent: GITHUB_COPILOT_OAUTH_STARTED_EVENT,
-    completedEvent: GITHUB_COPILOT_OAUTH_COMPLETED_EVENT,
-    disconnectedEvent: GITHUB_COPILOT_OAUTH_DISCONNECTED_EVENT,
     clientAuth: {
       deviceCodeEndpoint: 'https://github.com/login/device/code',
       tokenEndpoint: 'https://github.com/login/oauth/access_token',
@@ -51,9 +34,6 @@ export const OAUTH_PROVIDERS_CONFIG: Record<string, OAuthProviderFlowConfig> = {
   'qwen-code': {
     providerType: 'qwen-code',
     displayName: 'Qwen Code',
-    startedEvent: QWEN_CODE_OAUTH_STARTED_EVENT,
-    completedEvent: QWEN_CODE_OAUTH_COMPLETED_EVENT,
-    disconnectedEvent: QWEN_CODE_OAUTH_DISCONNECTED_EVENT,
     clientAuth: {
       deviceCodeEndpoint: 'https://chat.qwen.ai/api/v1/oauth2/device/code',
       tokenEndpoint: 'https://chat.qwen.ai/api/v1/oauth2/token',
@@ -68,7 +48,6 @@ export const OAUTH_PROVIDERS_CONFIG: Record<string, OAuthProviderFlowConfig> = {
 export interface OAuthFlowEntry {
   startOAuthFlow: (url: string | undefined) => Promise<void>
   disconnect: () => Promise<void>
-  disconnectedEvent: string
 }
 
 export interface AddProviderController {
@@ -179,17 +158,14 @@ export function useAddProvider(input: {
     'chatgpt-pro': {
       startOAuthFlow: chatgptPro.startOAuthFlow,
       disconnect: chatgptPro.disconnect,
-      disconnectedEvent: CHATGPT_PRO_OAUTH_DISCONNECTED_EVENT,
     },
     'github-copilot': {
       startOAuthFlow: copilot.startOAuthFlow,
       disconnect: copilot.disconnect,
-      disconnectedEvent: GITHUB_COPILOT_OAUTH_DISCONNECTED_EVENT,
     },
     'qwen-code': {
       startOAuthFlow: qwenCode.startOAuthFlow,
       disconnect: qwenCode.disconnect,
-      disconnectedEvent: QWEN_CODE_OAUTH_DISCONNECTED_EVENT,
     },
   }
 

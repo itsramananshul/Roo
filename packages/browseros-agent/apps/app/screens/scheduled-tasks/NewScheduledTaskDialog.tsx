@@ -35,11 +35,9 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { Textarea } from '@/components/ui/textarea'
-import { SCHEDULED_TASK_PROMPT_REFINED_EVENT } from '@/lib/constants/analyticsEvents'
 import { resolveChatProvider } from '@/lib/llm-providers/provider-runtime'
 import { ProviderIcon } from '@/lib/llm-providers/providerIcons'
 import type { ProviderType } from '@/lib/llm-providers/types'
-import { track } from '@/lib/metrics/track'
 import { refinePrompt } from '@/lib/schedules/refine-prompt'
 import {
   DEFAULT_MAX_RETRIES,
@@ -235,7 +233,6 @@ export const NewScheduledTaskDialog: FC<NewScheduledTaskDialogProps> = ({
       })
       if (requestId !== refineRequestIdRef.current) return
       setQueryWithUndo(refined)
-      track(SCHEDULED_TASK_PROMPT_REFINED_EVENT)
     } catch {
       if (requestId !== refineRequestIdRef.current) return
       toast.error('Failed to rewrite prompt. Please try again.')

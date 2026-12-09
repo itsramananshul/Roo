@@ -7,7 +7,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from '@/components/ui/tooltip'
-import { sentry } from '@/lib/sentry/sentry'
+import { logError } from '@/lib/log-error'
 import { cn } from '@/lib/utils'
 import { formatScanRefreshSummary } from '@/modules/agents/scan-refresh.helpers'
 import {
@@ -47,9 +47,7 @@ export const ScanRefreshButton: FC<ScanRefreshButtonProps> = ({
       const show = summary.tone === 'success' ? toast.success : toast.warning
       show(summary.title, { description: summary.description })
     } catch (error) {
-      sentry.captureException(error, {
-        extra: { message: 'Scan & refresh failed' },
-      })
+      logError(error, { message: 'Scan & refresh failed' })
       toast.error('Scan & refresh failed', {
         description: error instanceof Error ? error.message : String(error),
       })

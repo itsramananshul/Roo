@@ -75,13 +75,8 @@ describe('Application.start', () => {
   })
 
   it('uses installation.json identity instead of sidecar config identity', async () => {
-    const {
-      Application,
-      identityInitialize,
-      installationId,
-      metricsInitialize,
-      sentrySetUser,
-    } = await setupApplicationTest()
+    const { Application, identityInitialize, installationId } =
+      await setupApplicationTest()
     const app = new Application(config)
 
     await app.start()
@@ -89,11 +84,6 @@ describe('Application.start', () => {
     expect(identityInitialize).toHaveBeenCalledWith({
       installId: installationId,
     })
-    expect(metricsInitialize).toHaveBeenCalledWith(
-      expect.objectContaining({ install_id: installationId }),
-    )
-    expect(metricsInitialize.mock.calls[0]?.[0]).not.toHaveProperty('client_id')
-    expect(sentrySetUser).toHaveBeenCalledWith({ id: installationId })
   })
 })
 
@@ -106,8 +96,6 @@ async function setupApplicationTest() {
   const identityModule = await import('../src/lib/identity')
   const installationIdModule = await import('../src/lib/installation-id')
   const loggerModule = await import('../src/lib/logger')
-  const metricsModule = await import('../src/lib/metrics')
-  const sentryModule = await import('../src/lib/sentry')
 
   const createHttpServer = spyOn(apiServer, 'createHttpServer')
   createHttpServer.mockImplementation(async () => ({}) as never)
@@ -155,20 +143,6 @@ async function setupApplicationTest() {
   )
   spyOn(loggerModule.logger, 'setLogFile').mockImplementation(() => {})
 
-  const metricsInitialize = spyOn(
-    metricsModule.metrics,
-    'initialize',
-  ).mockImplementation(() => {})
-  spyOn(metricsModule.metrics, 'isEnabled').mockImplementation(() => true)
-  spyOn(metricsModule.metrics, 'log').mockImplementation(() => {})
-
-  spyOn(sentryModule.Sentry, 'setContext').mockImplementation(() => {})
-  const sentrySetUser = spyOn(
-    sentryModule.Sentry,
-    'setUser',
-  ).mockImplementation(() => {})
-  spyOn(sentryModule.Sentry, 'captureException').mockImplementation(() => {})
-
   const { Application } = await import('../src/main')
   return {
     Application,
@@ -181,7 +155,5 @@ async function setupApplicationTest() {
     initializeDb,
     identityInitialize,
     installationId,
-    metricsInitialize,
-    sentrySetUser,
   }
 }

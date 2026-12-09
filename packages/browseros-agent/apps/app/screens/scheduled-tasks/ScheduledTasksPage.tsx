@@ -13,17 +13,6 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import {
-  NEW_SCHEDULED_TASK_CREATED_EVENT,
-  SCHEDULED_TASK_CANCELLED_EVENT,
-  SCHEDULED_TASK_DELETED_EVENT,
-  SCHEDULED_TASK_EDITED_EVENT,
-  SCHEDULED_TASK_RETRIED_EVENT,
-  SCHEDULED_TASK_TESTED_EVENT,
-  SCHEDULED_TASK_TOGGLED_EVENT,
-  SCHEDULED_TASK_VIEW_RESULTS_EVENT,
-} from '@/lib/constants/analyticsEvents'
-import { track } from '@/lib/metrics/track'
 import type { ScheduledJobRun } from '@/lib/schedules/scheduleTypes'
 import { useAcpAgents } from '@/modules/agents/agents.hooks'
 import { useLlmProviders } from '@/modules/llm-providers/llm-providers.hooks'
@@ -135,7 +124,6 @@ export const ScheduledTasksPage: FC = () => {
     if (deleteJobId) {
       await removeJob(deleteJobId)
       setDeleteJobId(null)
-      track(SCHEDULED_TASK_DELETED_EVENT)
     }
   }
 
@@ -144,45 +132,30 @@ export const ScheduledTasksPage: FC = () => {
   ) => {
     if (editingJob) {
       await editJob(editingJob.id, data)
-      track(SCHEDULED_TASK_EDITED_EVENT, {
-        scheduleType: data.scheduleType,
-        interval: data.scheduleInterval,
-        time: data.scheduleTime,
-      })
     } else {
       await addJob(data)
       setSelectedTab('tasks')
-      track(NEW_SCHEDULED_TASK_CREATED_EVENT, {
-        scheduleType: data.scheduleType,
-        interval: data.scheduleInterval,
-        time: data.scheduleTime,
-      })
     }
   }
 
   const handleToggle = async (jobId: string, enabled: boolean) => {
     await toggleJob(jobId, enabled)
-    track(SCHEDULED_TASK_TOGGLED_EVENT)
   }
 
   const handleRun = async (jobId: string) => {
     await runJob(jobId)
-    track(SCHEDULED_TASK_TESTED_EVENT)
   }
 
   const handleCancelRun = async (runId: string) => {
     await cancelJobRun(runId)
-    track(SCHEDULED_TASK_CANCELLED_EVENT)
   }
 
   const handleRetryRun = async (jobId: string) => {
     await runJob(jobId)
-    track(SCHEDULED_TASK_RETRIED_EVENT)
   }
 
   const handleViewRun = (run: ScheduledJobRun) => {
     setViewingRunId(run.id)
-    track(SCHEDULED_TASK_VIEW_RESULTS_EVENT)
   }
 
   const jobToDelete = deleteJobId

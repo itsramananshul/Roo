@@ -39,10 +39,6 @@ export interface ChatMessagesProps {
   messages: UIMessage[]
   status: 'streaming' | 'submitted' | 'ready' | 'error'
   getActionForMessage?: (message: UIMessage) => ChatAction | undefined
-  liked: Record<string, boolean>
-  onClickLike: (messageId: string) => void
-  disliked: Record<string, boolean>
-  onClickDislike: (messageId: string, comment?: string) => void
   showJtbdPopup: boolean
   showDontShowAgain: boolean
   onTakeSurvey: (opts?: { dontShowAgain?: boolean }) => void
@@ -53,10 +49,6 @@ export const ChatMessages: FC<ChatMessagesProps> = ({
   messages,
   status,
   getActionForMessage,
-  liked,
-  disliked,
-  onClickLike,
-  onClickDislike,
   showJtbdPopup,
   showDontShowAgain,
   onTakeSurvey,
@@ -87,10 +79,6 @@ export const ChatMessages: FC<ChatMessagesProps> = ({
               ?.filter((each) => each.type === 'text')
               ?.map((each) => each.text)
               ?.join('\n\n')
-
-            const likeAction = () => onClickLike(message.id)
-            const dislikeAction = (comment?: string) =>
-              onClickDislike(message.id, comment)
 
             // Previews wait for a streaming message to settle, so a path the
             // agent is still typing does not fetch a half-written name.
@@ -184,10 +172,6 @@ export const ChatMessages: FC<ChatMessagesProps> = ({
                     message={message}
                     messageId={message.id}
                     messageText={messageText}
-                    liked={liked[message.id] ?? false}
-                    disliked={disliked[message.id] ?? false}
-                    onClickLike={likeAction}
-                    onClickDislike={dislikeAction}
                   />
                 ) : null}
               </Fragment>

@@ -3,7 +3,7 @@ import { EventSourceParserStream } from 'eventsource-parser/stream'
 import { conversationPanelViewsStorage } from '@/lib/browseros/conversationPanelStorage'
 import { getAgentServerUrl } from '@/lib/browseros/helpers'
 import { openSidePanel } from '@/lib/browseros/toggleSidePanel'
-import { sentry } from '@/lib/sentry/sentry'
+import { logError } from '@/lib/log-error'
 import type { AskUserRequest } from '@/modules/ask-user/ask-user.api'
 import {
   newQuestions,
@@ -102,8 +102,8 @@ async function readStream(baseUrl: string): Promise<void> {
       const payload = JSON.parse(event.data) as { requests?: AskUserRequest[] }
       await applySnapshot(payload.requests ?? [])
     } catch (error) {
-      sentry.captureException(error, {
-        extra: { message: 'Could not apply ask_user notification snapshot' },
+      logError(error, {
+        message: 'Could not apply ask_user notification snapshot',
       })
     }
   }
@@ -122,9 +122,7 @@ async function streamLoop(): Promise<void> {
         // The server is often not up right after browser start; a network
         // TypeError is expected then and only retried.
         if (!(error instanceof TypeError)) {
-          sentry.captureException(error, {
-            extra: { message: 'ask_user notification stream failed' },
-          })
+          logError(error, { message: 'ask_user notification stream failed' })
         }
       }
       await new Promise((resolve) => setTimeout(resolve, backoff))
@@ -157,9 +155,7 @@ async function openQuestion(id: string): Promise<void> {
     await chrome.windows.update(tab.windowId, { focused: true })
     await openSidePanel({ tabId: tab.id, windowId: tab.windowId })
   } catch (error) {
-    sentry.captureException(error, {
-      extra: { message: 'Could not open the side panel for a question' },
-    })
+    logError(error, { message: 'Could not open the side panel for a question' })
   }
 }
 
