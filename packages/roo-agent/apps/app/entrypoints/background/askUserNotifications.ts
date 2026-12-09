@@ -5,10 +5,16 @@ import { getAgentServerUrl } from '@/lib/browser/helpers'
 import { stallGuard, watchActivity } from '@/lib/browser/streamKeepalive'
 import { openSidePanel } from '@/lib/browser/toggleSidePanel'
 import { logError } from '@/lib/log-error'
-import type { AskUserRequest } from '@/modules/ask-user/ask-user.api'
+import {
+  type AskUserRequest,
+  answerQuestion,
+  listPendingQuestions,
+} from '@/modules/ask-user/ask-user.api'
 import {
   newQuestions,
+  notificationAnswers,
   notificationFor,
+  revealQuestion,
 } from '@/modules/ask-user/ask-user.helpers'
 
 /**
@@ -70,6 +76,9 @@ async function applySnapshot(requests: AskUserRequest[]): Promise<void> {
   const fresh = newQuestions(requests, new Set(announced))
   for (const request of fresh) {
     const { title, message } = notificationFor(request)
+    const buttons = notificationAnswers(request).map(({ title }) => ({
+      title,
+    }))
     await chrome.notifications.create(notificationId(request), {
       type: 'basic',
       iconUrl: chrome.runtime.getURL(ICON_PATH),
@@ -77,6 +86,7 @@ async function applySnapshot(requests: AskUserRequest[]): Promise<void> {
       message,
       priority: 2,
       requireInteraction: true,
+      ...(buttons.length > 0 && { buttons }),
     })
   }
   const open = new Set(requests.map((request) => request.id))
@@ -171,25 +181,54 @@ async function openQuestion(id: string): Promise<void> {
   const parsed = parseNotificationId(id)
   if (!parsed) return
   void chrome.notifications.clear(id)
-  const views = await conversationPanelViewsStorage.getValue()
+  const views = await conversationPanelViewsStorage
+    .getValue()
+    .catch(() => undefined)
   const panelTab = parsed.conversationId
-    ? Object.values(views).find(
+    ? Object.values(views ?? {}).find(
         (view) => view.conversationId === parsed.conversationId,
       )?.tabId
     : undefined
-  const tabId = panelTab ?? parsed.tabId
   try {
-    const tab =
-      tabId !== undefined
-        ? await chrome.tabs.update(tabId, { active: true })
-        : (
-            await chrome.tabs.query({ active: true, lastFocusedWindow: true })
-          )[0]
-    if (!tab?.id || tab.windowId === undefined) return
-    await chrome.windows.update(tab.windowId, { focused: true })
-    await openSidePanel({ tabId: tab.id, windowId: tab.windowId })
+    await revealQuestion([panelTab, parsed.tabId], {
+      getTab: (tabId) => chrome.tabs.get(tabId),
+      activeTab: async () =>
+        (await chrome.tabs.query({ active: true, lastFocusedWindow: true }))[0],
+      activateTab: async (tabId) => {
+        await chrome.tabs.update(tabId, { active: true })
+      },
+      focusWindow: async (windowId) => {
+        await chrome.windows.update(windowId, { focused: true })
+      },
+      openPanel: async (target) => {
+        await openSidePanel(target)
+      },
+    })
   } catch (error) {
     logError(error, { message: 'Could not open the side panel for a question' })
+  }
+}
+
+/** A notification button answers a yes/no or two-choice question directly. */
+async function answerFromButton(id: string, index: number): Promise<void> {
+  const parsed = parseNotificationId(id)
+  if (!parsed) return
+  try {
+    const pending = await listPendingQuestions(await getAgentServerUrl())
+    const request = pending.find((item) => item.id === parsed.requestId)
+    const choice = request ? notificationAnswers(request)[index] : undefined
+    if (!choice) {
+      // Already answered elsewhere, or nothing to press: show where it is.
+      await openQuestion(id)
+      return
+    }
+    await answerQuestion(parsed.requestId, choice.answer)
+    void chrome.notifications.clear(id)
+  } catch (error) {
+    logError(error, {
+      message: 'Could not answer a question from its notification',
+    })
+    await openQuestion(id)
   }
 }
 
@@ -197,6 +236,16 @@ export function askUserNotifications(): void {
   chrome.notifications.onClicked.addListener((id) => {
     if (id.startsWith(NOTIFICATION_PREFIX)) void openQuestion(id)
   })
+  chrome.notifications.onButtonClicked.addListener((id, index) => {
+    if (id.startsWith(NOTIFICATION_PREFIX)) void answerFromButton(id, index)
+  })
+  // Development builds only: lets a headless test press a notification.
+  if (import.meta.env.MODE !== 'production') {
+    ;(globalThis as { rooAskUserTest?: unknown }).rooAskUserTest = {
+      click: openQuestion,
+      press: answerFromButton,
+    }
+  }
   chrome.alarms.onAlarm.addListener((alarm) => {
     if (alarm.name === KEEPALIVE_ALARM) void streamLoop()
   })
