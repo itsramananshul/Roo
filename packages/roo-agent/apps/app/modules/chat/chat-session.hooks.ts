@@ -1262,8 +1262,12 @@ export const useChatSession = (options?: ChatSessionOptions) => {
    * where the agent received it. If the turn ended between the click and the
    * request, the server answers 409 and the message is sent as a normal new
    * turn instead, so nothing is lost either way.
+   *
+   * With `now` ("steer now") the server also cuts the current turn short, so
+   * the message becomes the run's next turn right away instead of waiting for
+   * the next model step or, for an ACP agent, the end of the turn.
    */
-  const steerMessage = (params: { text: string }): boolean => {
+  const steerMessage = (params: { text: string; now?: boolean }): boolean => {
     const text = params.text.trim()
     if (!text) return false
     const id = crypto.randomUUID()
@@ -1279,7 +1283,11 @@ export const useChatSession = (options?: ChatSessionOptions) => {
             headers: { 'Content-Type': 'application/json' },
             // The local chip and the server's queue entry share this id, so
             // an edit or cancel applies to both.
-            body: JSON.stringify({ message: text, id }),
+            body: JSON.stringify({
+              message: text,
+              id,
+              ...(params.now && { now: true }),
+            }),
           },
         )
         if (response.ok) {

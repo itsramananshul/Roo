@@ -42,6 +42,7 @@ import {
 } from '../../agent/goals'
 import {
   closeUnfinishedToolParts,
+  dropEmptyTextParts,
   filterValidMessages,
   STOPPED_TOOL_ERROR_TEXT,
   sanitizeMessagesForToolset,
@@ -107,6 +108,7 @@ import {
   type ConversationRunSnapshot,
   ConversationRuns,
   type ConversationTabGroupPresentation,
+  type SteerChannel,
 } from './conversation-runs'
 import { conversationOwnerId } from './mcp/tab-caller'
 import {
@@ -315,8 +317,10 @@ export class ChatService {
         : conversationTabGroup({ ...request, message: userRequest }),
       // No steer consumer is registered. acpx has no mid-turn injection: its
       // "steer" mode queues a full extra turn behind the active one, outside
-      // this run's abort signal. Queued messages are taken between turns.
-      createStream: async (abortSignal, runId, updateMessages) => {
+      // this run's abort signal. Queued messages are taken between turns, or
+      // right away when the user asks to "steer now", which cuts the current
+      // turn short (createTurnStream registers that interrupter).
+      createStream: async (abortSignal, runId, updateMessages, steer) => {
         publish = updateMessages
         admittedRunId = runId
         onAdmitted?.()
@@ -333,6 +337,7 @@ export class ChatService {
           isAcp,
           abortSignal,
           updateMessages,
+          steer,
         )
       },
       // A message queued too late for the run's last turn starts a follow-up
@@ -468,21 +473,57 @@ export class ChatService {
    * the run began, so a goal set mid-run takes effect) adds a continuation.
    * Only `goal_complete`, `goal_blocked`, a stop, a failed turn, or an empty
    * goal turn (which would otherwise spin forever at zero cost) ends a goal.
+   *
+   * Each turn runs under its own abort controller combined with the run's
+   * signal. "Steer now" aborts that turn controller only: for a native turn
+   * that cancels the model step or tool call in flight, and for an ACP turn
+   * it cancels the prompt (ACP session/cancel) while the agent process and
+   * its context stay up. The run signal is untouched, so the run keeps its
+   * id, tabs and run record, and the chain below starts the next turn with
+   * the queued instruction as its message.
    */
   private async createTurnStream(
     request: HydratedChatRequest,
     isAcp: boolean,
     abortSignal: AbortSignal,
     updateMessages: (messages: UIMessage[]) => boolean,
+    steer?: SteerChannel,
   ): Promise<ReadableStream<UIMessageChunk>> {
+    // The turn that is streaming now, interruptible; unset while a turn is
+    // being prepared and between turns. An interrupt that finds none leaves
+    // the message queued: a native turn drains it at its first step, and an
+    // ACP turn takes it at its end, the same as an ordinary steer. Aborting a
+    // turn still being prepared could cancel an ACP prompt that carries an
+    // earlier instruction before the CLI ever saw it.
+    let liveTurn: AbortController | undefined
+    let interrupted = false
+    const startTurn = async (
+      turnRequest: HydratedChatRequest,
+    ): Promise<ReadableStream<UIMessageChunk>> => {
+      const turn = new AbortController()
+      const stream = await this.runTurn(
+        turnRequest,
+        isAcp,
+        AbortSignal.any([abortSignal, turn.signal]),
+        updateMessages,
+      )
+      liveTurn = turn
+      return stream
+    }
+    steer?.onInterrupt(() => {
+      const turn = liveTurn
+      if (!turn || abortSignal.aborted) return false
+      liveTurn = undefined
+      interrupted = true
+      turn.abort(
+        new DOMException('Interrupted by a new instruction', 'AbortError'),
+      )
+      return true
+    })
+
     // The first turn is prepared before the stream is returned, so setup
     // errors (unknown agent, busy session) still answer the HTTP request.
-    const first = await this.runTurn(
-      request,
-      isAcp,
-      abortSignal,
-      updateMessages,
-    )
+    const first = await startTurn(request)
     let iterations = 0
     // The request of the turn now streaming, and how many times in a row it
     // has been retried, for the transient-error retry below.
@@ -490,7 +531,14 @@ export class ChatService {
     let retries = 0
     return chainTurnStreams(
       first,
-      (outcome) => {
+      (ended) => {
+        liveTurn = undefined
+        // An interrupted turn is neither a failure nor worth retrying: any
+        // error it held back belongs to the turn the user replaced.
+        const outcome: TurnOutcome = interrupted
+          ? { produced: ended.produced, errored: false }
+          : ended
+        interrupted = false
         if (outcome.heldError) {
           const delayMs = turnRetryDelayMs(
             retries,
@@ -514,7 +562,7 @@ export class ChatService {
             outcome,
             delayMs,
             abortSignal,
-            updateMessages,
+            startTurn,
           ).then((retry) => {
             if (retry) current = retry.request
             return retry?.stream
@@ -530,21 +578,18 @@ export class ChatService {
           iterations,
         )
         if (message === undefined) return undefined
-        return this.startNextTurn(
-          request,
-          message,
-          isAcp,
-          abortSignal,
-          updateMessages,
-          (next) => {
-            current = next
-          },
-        )
+        return this.startNextTurn(request, message, startTurn, (next) => {
+          current = next
+        })
       },
       (error) => (error instanceof Error ? error.message : String(error)),
-      // ACP CLIs retry their own provider calls; only the native turn's
-      // classified errors are retried here.
-      isAcp ? {} : { holdError: isTransientTurnError },
+      {
+        // ACP CLIs retry their own provider calls; only the native turn's
+        // classified errors are retried here.
+        holdError: isAcp ? undefined : isTransientTurnError,
+        // A Stop aborts the run too; that ending is forwarded as before.
+        interrupted: () => interrupted && !abortSignal.aborted,
+      },
     )
   }
 
@@ -560,7 +605,9 @@ export class ChatService {
     outcome: TurnOutcome,
     delayMs: number,
     abortSignal: AbortSignal,
-    updateMessages: (messages: UIMessage[]) => boolean,
+    startTurn: (
+      request: HydratedChatRequest,
+    ) => Promise<ReadableStream<UIMessageChunk>>,
   ): Promise<
     | { request: HydratedChatRequest; stream: ReadableStream<UIMessageChunk> }
     | undefined
@@ -592,12 +639,7 @@ export class ChatService {
         userText: this.userTextOf(failed),
       })
     }
-    const stream = await this.runTurn(
-      request,
-      false,
-      abortSignal,
-      updateMessages,
-    )
+    const stream = await startTurn(request)
     return { request, stream }
   }
 
@@ -622,9 +664,9 @@ export class ChatService {
   private async startNextTurn(
     request: HydratedChatRequest,
     message: string,
-    isAcp: boolean,
-    abortSignal: AbortSignal,
-    updateMessages: (messages: UIMessage[]) => boolean,
+    startTurn: (
+      request: HydratedChatRequest,
+    ) => Promise<ReadableStream<UIMessageChunk>>,
     onRequest?: (request: HydratedChatRequest) => void,
   ): Promise<ReadableStream<UIMessageChunk>> {
     const next = followUpRequest(
@@ -633,7 +675,7 @@ export class ChatService {
       await refreshBrowserContext(this.deps.browser, request.browserContext),
     )
     onRequest?.(next)
-    return await this.runTurn(next, isAcp, abortSignal, updateMessages)
+    return await startTurn(next)
   }
 
   /** The next turn's user message, or undefined when the run is done. */
@@ -649,7 +691,8 @@ export class ChatService {
     // A failed turn is not retried on its own. Anything still queued stays on
     // the run and is kept as undelivered when the run settles as failed.
     if (outcome.errored) return undefined
-    const steers = this.conversationRuns.takeSteers(request.conversationId)
+    // At a turn boundary; this also completes a pending "steer now".
+    const steers = this.conversationRuns.takeTurnSteers(request.conversationId)
     const goal = activeGoal(request.conversationId)
     if (steers.length === 0) {
       if (!goal) return undefined
@@ -1168,16 +1211,17 @@ export class ChatService {
               .filter(isUndeliveredSteer)
               .map((message) => [message.id, message]),
           )
-          // A Stop or a failure mid-tool leaves that tool call without a
-          // result. Record one now, or the next turn's prompt is rejected
-          // (MissingToolResultsError) and the panel shows it running forever.
-          // A Stop cancels the stream, which the SDK does not always report
-          // as isAborted, so the run's own signal decides the wording.
+          // A Stop, a "steer now" or a failure mid-tool leaves that tool call
+          // without a result. Record one now, or the next turn's prompt is
+          // rejected (MissingToolResultsError) and the panel shows it running
+          // forever. A Stop cancels the stream, which the SDK does not always
+          // report as isAborted, so the turn's own signal (aborted by a Stop
+          // and by a "steer now") decides the wording. Partial text is kept;
+          // only a text part cut off before its first delta is dropped.
+          const cutOff = abortSignal.aborted || isAborted
           const settled = closeUnfinishedToolParts(
-            messages,
-            abortSignal.aborted || isAborted
-              ? STOPPED_TOOL_ERROR_TEXT
-              : undefined,
+            cutOff ? dropEmptyTextParts(messages) : messages,
+            cutOff ? STOPPED_TOOL_ERROR_TEXT : undefined,
           )
           const restored = settled.map((message) =>
             message.id === wrappedUserMessageId && message.role === 'user'
@@ -2112,7 +2156,9 @@ export class ChatService {
         // Steering queue for this conversation. The agent drains it at each
         // model step, so a message typed mid-run reaches the model immediately.
         // The drained text is also recorded on the session so it can be merged
-        // into durable history when the turn ends.
+        // into durable history when the turn ends. While a "steer now" is
+        // landing it drains nothing: the queue is the next turn's message,
+        // and folding it into the interrupted turn would leave it unanswered.
         drainSteers: () => {
           const texts = this.conversationRuns.takeSteers(
             agentConfig.conversationId,

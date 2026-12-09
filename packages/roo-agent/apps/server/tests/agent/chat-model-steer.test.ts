@@ -23,6 +23,7 @@ import { MockLanguageModelV3 } from 'ai/test'
 import { z } from 'zod'
 import * as aiSdkAgentModule from '../../src/agent/ai-sdk-agent'
 import { clearGoal, finishGoal, getGoal, setGoal } from '../../src/agent/goals'
+import { STOPPED_TOOL_ERROR_TEXT } from '../../src/agent/message-validation'
 import { ChatService } from '../../src/api/services/chat-service'
 import { ConversationRuns } from '../../src/api/services/conversation-runs'
 
@@ -97,6 +98,8 @@ function fixture(options: {
   onTool?: (call: number) => Promise<void> | void
   /** Holds a model call open after its first part (for a Stop mid-answer). */
   hold?: (call: number) => Promise<void> | undefined
+  /** How many parts a held call sends before it holds; 1 by default. */
+  holdAfter?: number
   history?: UIMessage[]
 }) {
   const conversationId = crypto.randomUUID()
@@ -117,11 +120,36 @@ function fixture(options: {
       return {
         stream: new ReadableStream<LanguageModelV3StreamPart>({
           async start(controller) {
-            const [head, ...rest] = parts
-            if (head) controller.enqueue(head)
-            if (hold) await hold
-            for (const part of rest) controller.enqueue(part)
-            controller.close()
+            const split = options.holdAfter ?? 1
+            for (const part of parts.slice(0, split)) controller.enqueue(part)
+            if (hold) {
+              // Like a provider's fetch, a held call ends when the turn's
+              // signal aborts (a Stop cancels the stream instead).
+              const signal = callOptions.abortSignal
+              const aborted = await Promise.race([
+                hold.then(() => false),
+                new Promise<boolean>((resolve) => {
+                  if (signal?.aborted) resolve(true)
+                  signal?.addEventListener('abort', () => resolve(true), {
+                    once: true,
+                  })
+                }),
+              ])
+              if (aborted) {
+                try {
+                  controller.error(signal?.reason)
+                } catch {
+                  // Already cancelled by a Stop.
+                }
+                return
+              }
+            }
+            try {
+              for (const part of parts.slice(split)) controller.enqueue(part)
+              controller.close()
+            } catch {
+              // A Stop already cancelled this model stream.
+            }
           },
         }),
       }
@@ -349,6 +377,173 @@ describe.skipIf(!isolated)('model-path steering', () => {
     const kept = f.agent.messages.find((m) => m.id === queued.id)
     expect(textOf(kept)).toBe('and export it')
     expect(kept?.metadata).toEqual({ undeliveredSteer: true })
+  })
+})
+
+describe.skipIf(!isolated)('model-path steer now', () => {
+  it('cuts a running tool short and answers the steer in the next turn of the same run', async () => {
+    let conversationId = ''
+    let runs!: ConversationRuns
+    let outcome: string | undefined
+    let runIdDuringTool: string | undefined
+    const f = fixture({
+      script: (call) =>
+        call === 0 ? toolParts() : textParts('switched to the cheaper one'),
+      onTool: async (call) => {
+        if (call !== 1) return
+        runIdDuringTool = runs.getSnapshot(conversationId)?.runId
+        runs.enqueueSteer(conversationId, 'use the cheaper one')
+        outcome = runs.interruptTurn(conversationId)
+        // The tool notices the abort the way a real one does.
+        await new Promise((resolve) => setTimeout(resolve, 10))
+      },
+    })
+    conversationId = f.conversationId
+    runs = f.runs
+
+    const body = await f.send('compare the prices')
+
+    expect(outcome).toBe('interrupted')
+    // No error card, no stopped-run marker: the run simply went on.
+    expect(body).not.toContain('"type":"error"')
+    expect(body).not.toContain('"type":"abort"')
+    expect(body.match(/"type":"start"/g)).toHaveLength(1)
+    expect(runs.getSnapshot(conversationId)).toMatchObject({
+      runId: runIdDuringTool,
+      status: 'completed',
+    })
+
+    // Two model calls: the interrupted step, then the steer's turn. The
+    // second prompt is valid: the cut-off tool call has a result, and the
+    // steer is the last user message, exactly once.
+    expect(f.prompts).toHaveLength(2)
+    const second = f.prompts[1] ?? []
+    expect(second.map((message) => message.role)).toEqual([
+      'system',
+      'user',
+      'assistant',
+      'tool',
+      'user',
+    ])
+    expect(
+      promptTexts(second).filter((text) =>
+        text.includes('use the cheaper one'),
+      ),
+    ).toHaveLength(1)
+    expect(promptTexts(second).at(-1)).toContain('use the cheaper one')
+
+    const history = f.agent.messages
+    expect(history.map((message) => message.role)).toEqual([
+      'user',
+      'assistant',
+      'user',
+      'assistant',
+    ])
+    const toolPart = history[1]?.parts.find((part) =>
+      part.type.startsWith('tool-'),
+    ) as { state?: string; errorText?: string } | undefined
+    expect(toolPart?.state).toBe('output-error')
+    expect(toolPart?.errorText).toBe(STOPPED_TOOL_ERROR_TEXT)
+    expect(textOf(history[2])).toBe('use the cheaper one')
+    expect(textOf(history[3])).toBe('switched to the cheaper one')
+  })
+
+  it('keeps the partial reply when the steer interrupts mid-answer', async () => {
+    let streaming!: () => void
+    const started = new Promise<void>((resolve) => {
+      streaming = resolve
+    })
+    let release!: () => void
+    const held = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const f = fixture({
+      script: (call) =>
+        call === 0
+          ? [
+              { type: 'text-start', id: 't' },
+              { type: 'text-delta', id: 't', delta: 'Comparing the first two' },
+              { type: 'text-end', id: 't' },
+              {
+                type: 'finish',
+                finishReason: { unified: 'stop', raw: 'stop' },
+                usage,
+              },
+            ]
+          : textParts('ok, only the third'),
+      holdAfter: 2,
+      hold: (call) => {
+        if (call !== 0) return undefined
+        streaming()
+        return held
+      },
+    })
+
+    const done = f.send('compare all three')
+    await started
+    // Let the delta reach the turn's message before the click.
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    f.runs.enqueueSteer(f.conversationId, 'only look at the third')
+    expect(f.runs.interruptTurn(f.conversationId)).toBe('interrupted')
+    const body = await done
+    release()
+
+    expect(body).not.toContain('"type":"error"')
+    expect(f.prompts).toHaveLength(2)
+    const second = f.prompts[1] ?? []
+    expect(second.map((message) => message.role)).toEqual([
+      'system',
+      'user',
+      'assistant',
+      'user',
+    ])
+    expect(promptTexts(second)[2]).toBe('Comparing the first two')
+    expect(promptTexts(second).at(-1)).toContain('only look at the third')
+    expect(f.agent.messages.map(textOf)).toEqual([
+      'compare all three',
+      'Comparing the first two',
+      'only look at the third',
+      'ok, only the third',
+    ])
+  })
+
+  it('drops a reply cut off before its first word so the next prompt stays valid', async () => {
+    let streaming!: () => void
+    const started = new Promise<void>((resolve) => {
+      streaming = resolve
+    })
+    let release!: () => void
+    const held = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const f = fixture({
+      script: (call) =>
+        call === 0 ? textParts('never sent') : textParts('ok'),
+      hold: (call) => {
+        if (call !== 0) return undefined
+        streaming()
+        return held
+      },
+    })
+
+    const done = f.send('start')
+    await started
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    f.runs.enqueueSteer(f.conversationId, 'do this instead')
+    expect(f.runs.interruptTurn(f.conversationId)).toBe('interrupted')
+    await done
+    release()
+
+    const second = f.prompts[1] ?? []
+    // No empty assistant text block, which strict providers reject.
+    expect(
+      second.some(
+        (message) =>
+          message.role === 'assistant' &&
+          promptTexts([message]).some((text) => text === ''),
+      ),
+    ).toBe(false)
+    expect(promptTexts(second).at(-1)).toContain('do this instead')
   })
 })
 

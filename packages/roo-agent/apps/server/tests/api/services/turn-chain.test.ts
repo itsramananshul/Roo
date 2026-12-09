@@ -235,6 +235,80 @@ describe('transient turn errors', () => {
   })
 })
 
+describe('interrupted turns (steer now)', () => {
+  /** A turn that streams some text, then is cut off like an aborted turn. */
+  function cutOffTurn(interrupt: () => void): ReadableStream<UIMessageChunk> {
+    const id = crypto.randomUUID()
+    return new ReadableStream<UIMessageChunk>({
+      start(controller) {
+        controller.enqueue({ type: 'start', messageId: id })
+        controller.enqueue({ type: 'text-start', id })
+        controller.enqueue({ type: 'text-delta', id, delta: 'partial' })
+        interrupt()
+        // What a provider cut off mid-request may report, then the SDK's own
+        // abort marker.
+        controller.enqueue({
+          type: 'error',
+          errorText: envelope('connection_failed', { message: 'terminated' }),
+        })
+        controller.enqueue({ type: 'abort' })
+        controller.close()
+      },
+    })
+  }
+
+  it('continues with the next turn without an error card, abort marker or retry', async () => {
+    let interrupted = false
+    const outcomes: unknown[] = []
+    const chunks = await collect(
+      chainTurnStreams(
+        cutOffTurn(() => {
+          interrupted = true
+        }),
+        (outcome) => {
+          outcomes.push(outcome)
+          interrupted = false
+          return outcomes.length === 1 ? turn('switched account') : undefined
+        },
+        String,
+        { holdError: isTransientTurnError, interrupted: () => interrupted },
+      ),
+    )
+
+    // Nothing held, nothing failed: the chain was free to start the next turn
+    // with the queued instruction instead of retrying the replaced one.
+    expect(outcomes[0]).toEqual({ produced: true, errored: false })
+    expect(chunks.filter((c) => c.type === 'error')).toEqual([])
+    expect(chunks.filter((c) => c.type === 'abort')).toEqual([])
+    expect(chunks.filter((c) => c.type === 'start')).toHaveLength(1)
+    expect(chunks.filter((c) => c.type === 'finish')).toHaveLength(1)
+    // The partial reply of the interrupted turn is still shown.
+    expect(
+      chunks
+        .filter((c) => c.type === 'text-delta')
+        .map((c) => (c as { delta: string }).delta),
+    ).toEqual(['partial', 'switched account'])
+  })
+
+  it('forwards errors and aborts of a turn that was not interrupted', async () => {
+    const outcomes: unknown[] = []
+    const chunks = await collect(
+      chainTurnStreams(
+        cutOffTurn(() => {}),
+        (outcome) => {
+          outcomes.push(outcome)
+          return undefined
+        },
+        String,
+        { interrupted: () => false },
+      ),
+    )
+    expect(chunks.map((c) => c.type)).toContain('error')
+    expect(chunks.map((c) => c.type)).toContain('abort')
+    expect(outcomes[0]).toMatchObject({ errored: true })
+  })
+})
+
 describe('follow-up requests', () => {
   it('drops the original attachments, selection and goal', () => {
     const next = followUpRequest(

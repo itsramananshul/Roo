@@ -10,6 +10,10 @@
  * CLI cannot take mid-turn) becomes the next turn. Every turn is streamed into
  * the same run, so the panel keeps one live stream, Stop cancels whichever
  * turn is current, and nothing runs outside the run's abort signal.
+ *
+ * "Steer now" aborts only the current turn (its own signal, combined with the
+ * run's). That turn then ends early, `next` takes the queued instruction as
+ * the following turn's message, and the run carries on as one stream.
  */
 
 import type { Browser } from '@roo/browser-core/browser'
@@ -33,6 +37,18 @@ export interface TurnOutcome {
 export interface ChainTurnOptions {
   /** True for an error worth retrying: it is held instead of forwarded. */
   holdError?: (errorText: string) => boolean
+  /**
+   * True once the user cut the current turn short with "steer now".
+   *
+   * Aborting a turn makes the AI SDK end it with an `abort` chunk, and a
+   * provider or CLI cut off mid-request may report an `error` as well. Neither
+   * is true of the run, which goes on with the user's new message: forwarded,
+   * an `abort` reads as a stopped run and an `error` becomes an error card, a
+   * failed turn, or a transient-error retry of the turn the user replaced. So
+   * from then on both are dropped; what the turn produced before (text, tool
+   * calls) still reaches the client.
+   */
+  interrupted?: () => boolean
 }
 
 /**
@@ -212,6 +228,12 @@ function recordChunk(
   outcome: TurnOutcome,
   options: ChainTurnOptions,
 ): boolean {
+  if (
+    (chunk.type === 'error' || chunk.type === 'abort') &&
+    options.interrupted?.()
+  ) {
+    return false
+  }
   if (chunk.type === 'error') {
     outcome.errored = true
     if (options.holdError?.(chunk.errorText)) {

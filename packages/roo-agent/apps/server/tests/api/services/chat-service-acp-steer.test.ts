@@ -337,6 +337,135 @@ describe('ACP steering', () => {
   })
 })
 
+describe('ACP steer now', () => {
+  it('cancels the running prompt and starts the steer as the next turn of the same run', async () => {
+    const f = fixture()
+    const id = newConversation()
+    const response = await f.service.processMessage(
+      request(id, 'book the 9am train'),
+      new AbortController().signal,
+    )
+    const done = readAll(response)
+    const first = await f.nextTurn(0)
+    await first.started
+    const runId = f.runs.getSnapshot(id)?.runId
+
+    const queued = f.runs.enqueueSteer(id, 'make it the 10am instead')
+    if (!queued) throw new Error('steer was not accepted')
+    expect(f.runs.interruptTurn(id)).toBe('interrupted')
+    // The prompt is cancelled through the turn's signal, the same path Stop
+    // uses to reach acpx, but the run's own signal is untouched.
+    expect(first.input.abortSignal?.aborted).toBe(true)
+
+    const second = await f.nextTurn(1)
+    expect(textOf(second.input.messages.at(-1))).toContain(
+      'make it the 10am instead',
+    )
+    expect(second.input.abortSignal?.aborted).toBe(false)
+    expect(f.runs.getSnapshot(id)).toMatchObject({ runId, status: 'running' })
+    expect(f.runs.listSteers(id)).toEqual([])
+    second.reply('booked the 10am')
+
+    const chunks = await done
+    // Not a stopped or failed run: no abort marker, no error card.
+    expect(chunks.filter((chunk) => chunk.type === 'abort')).toEqual([])
+    expect(chunks.filter((chunk) => chunk.type === 'error')).toEqual([])
+    expect(chunks.filter((chunk) => chunk.type === 'start')).toHaveLength(1)
+    expect(chunks.at(-1)?.type).toBe('finish')
+    expect(f.runs.getSnapshot(id)?.status).toBe('completed')
+    // The agent session (and its context) is kept for the next turn.
+    expect(f.runtime.close).not.toHaveBeenCalled()
+    expect(f.steer).not.toHaveBeenCalled()
+    expect(f.turns).toHaveLength(2)
+
+    const history = f.runs.getSnapshot(id)?.messages ?? []
+    const users = history.filter((message) => message.role === 'user')
+    expect(users.map(textOf)).toEqual([
+      'book the 9am train',
+      'make it the 10am instead',
+    ])
+    expect(textOf(history.at(-1))).toBe('booked the 10am')
+  })
+
+  it('does not interrupt when nothing is queued, and is idempotent', async () => {
+    const f = fixture()
+    const id = newConversation()
+    const response = await f.service.processMessage(
+      request(id, 'audit the page'),
+      new AbortController().signal,
+    )
+    const done = readAll(response)
+    const first = await f.nextTurn(0)
+    await first.started
+
+    expect(f.runs.interruptTurn(id)).toBe('nothing_queued')
+    expect(first.input.abortSignal?.aborted).toBe(false)
+
+    f.runs.enqueueSteer(id, 'skip the images')
+    expect(f.runs.interruptTurn(id)).toBe('interrupted')
+    expect(f.runs.interruptTurn(id)).toBe('interrupted')
+    const second = await f.nextTurn(1)
+    second.reply('done without images')
+    await done
+    expect(f.turns).toHaveLength(2)
+    expect(textOf(second.input.messages.at(-1))).toContain('skip the images')
+  })
+
+  it('leaves the message queued when no turn is streaming, and it rides the next turn boundary', async () => {
+    const f = fixture()
+    const id = newConversation()
+    setGoal(id, 'check every page')
+    let releasePages!: () => void
+    const pagesHeld = new Promise<void>((resolve) => {
+      releasePages = resolve
+    })
+    let markPreparing!: () => void
+    const preparing = new Promise<void>((resolve) => {
+      markPreparing = resolve
+    })
+    // The next turn is prepared (its tab re-read) between turns.
+    f.listPages.mockImplementation(async () => {
+      markPreparing()
+      await pagesHeld
+      return [{ tabId: 7, url: 'https://now.example/page', title: 'Now' }]
+    })
+    const response = await f.service.processMessage(
+      request(id, 'go', {
+        browserContext: {
+          activeTab: { id: 7, url: 'https://old.example', title: 'Old' },
+        },
+      }),
+      new AbortController().signal,
+    )
+    const done = readAll(response)
+    const first = await f.nextTurn(0)
+    await first.started
+    first.reply('first page checked')
+    await preparing
+
+    f.runs.enqueueSteer(id, 'also check the footer')
+    expect(f.runs.interruptTurn(id)).toBe('queued')
+    releasePages()
+
+    const second = await f.nextTurn(1)
+    await second.started
+    expect(second.input.abortSignal?.aborted).toBe(false)
+    expect(textOf(second.input.messages.at(-1))).not.toContain('footer')
+    // Once the turn's stream is handed to the run it is interruptible, so a
+    // second click does cut it short.
+    await new Promise((resolve) => setTimeout(resolve, 1))
+    expect(f.runs.interruptTurn(id)).toBe('interrupted')
+    const third = await f.nextTurn(2)
+    expect(textOf(third.input.messages.at(-1))).toContain(
+      'also check the footer',
+    )
+    third.reply('GOAL_COMPLETE: all pages checked')
+    await done
+    expect(f.turns).toHaveLength(3)
+    expect(f.runs.interruptTurn(id)).toBe('not_running')
+  })
+})
+
 describe('ACP goal loop', () => {
   it('prepends queued messages to the next goal turn and ends on a marker from this turn', async () => {
     const f = fixture()

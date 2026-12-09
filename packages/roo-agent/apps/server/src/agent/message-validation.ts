@@ -113,6 +113,28 @@ export { STOPPED_TOOL_ERROR_TEXT }
 export const INTERRUPTED_TOOL_ERROR_TEXT =
   'Interrupted before this tool finished. No result was recorded.'
 
+/**
+ * Drops assistant text parts that a cut-off reply left empty.
+ *
+ * A Stop or a "steer now" that lands between a text part's start and its
+ * first delta leaves `text: ''` in the history. Replayed, that becomes an
+ * empty text block, which strict providers reject, so the next turn would
+ * fail. Returns the same array when nothing needed dropping.
+ */
+export function dropEmptyTextParts(messages: UIMessage[]): UIMessage[] {
+  let changed = false
+  const result = messages.map((message) => {
+    if (message.role !== 'assistant') return message
+    const parts = message.parts.filter(
+      (part) => part.type !== 'text' || part.text.length > 0,
+    )
+    if (parts.length === message.parts.length) return message
+    changed = true
+    return { ...message, parts }
+  })
+  return changed ? result : messages
+}
+
 /** Tool states that still wait for a result. */
 const UNFINISHED_TOOL_STATES = new Set(['input-streaming', 'input-available'])
 

@@ -30,6 +30,8 @@ export interface ChatFooterProps {
   input: string
   onInputChange: (value: string) => void
   onSubmit: (e: FormEvent) => void
+  /** Sends the typed text and interrupts the running turn ("steer now"). */
+  onSteerNow?: () => void
   status: 'streaming' | 'submitted' | 'ready' | 'error'
   onStop: () => void
   sendDisabled?: boolean
@@ -49,6 +51,7 @@ export const ChatFooter: FC<ChatFooterProps> = ({
   input,
   onInputChange,
   onSubmit,
+  onSteerNow,
   status,
   onStop,
   sendDisabled,
@@ -253,6 +256,7 @@ export const ChatFooter: FC<ChatFooterProps> = ({
           sendDisabled={sendDisabled}
           onInputChange={onInputChange}
           onSubmit={onSubmit}
+          onSteerNow={onSteerNow}
           onStop={onStop}
           selectedTabs={attachedTabs}
           onToggleTab={onToggleTab}

@@ -54,14 +54,23 @@ async function mutateSteer(
   conversationId: string,
   steerId: string,
   init: RequestInit,
+  suffix = '',
 ): Promise<PendingSteer> {
-  const response = await fetch(await steersUrl(conversationId, steerId), init)
+  const response = await fetch(
+    `${await steersUrl(conversationId, steerId)}${suffix}`,
+    init,
+  )
   if (response.status === 404) throw new SteerConflictError('not_found')
   if (response.status === 409) {
     const body = (await response.json().catch(() => ({}))) as {
-      reason?: 'delivered' | 'delivering'
+      reason?: 'delivered' | 'delivering' | 'not_running'
     }
-    throw new SteerConflictError(body.reason ?? 'delivered')
+    // "Steer now" after the run ended: the message is no longer queued.
+    throw new SteerConflictError(
+      body.reason === 'not_running'
+        ? 'not_found'
+        : (body.reason ?? 'delivered'),
+    )
   }
   if (!response.ok) {
     throw new Error(`Failed to update queued message (${response.status})`)
@@ -81,7 +90,11 @@ export function useSteerQueue(conversationId: string, isRunning: boolean) {
   })
 }
 
-/** Edit and cancel with optimistic updates, rolled back on a lost race. */
+/**
+ * Edit and cancel with optimistic updates, rolled back on a lost race, and
+ * "steer now", which asks the server to cut the current turn short so the
+ * queued message becomes the next turn right away.
+ */
 export function useSteerQueueMutations(conversationId: string) {
   const queryClient = useQueryClient()
   const queryKey = CHAT_PLATFORM_QUERY_KEYS.steers(conversationId)
@@ -125,5 +138,11 @@ export function useSteerQueueMutations(conversationId: string) {
     onSettled: () => queryClient.invalidateQueries({ queryKey }),
   })
 
-  return { edit, cancel }
+  const steerNow = useMutation({
+    mutationFn: ({ steerId }: { steerId: string }) =>
+      mutateSteer(conversationId, steerId, { method: 'POST' }, '/now'),
+    onSettled: () => queryClient.invalidateQueries({ queryKey }),
+  })
+
+  return { edit, cancel, steerNow }
 }

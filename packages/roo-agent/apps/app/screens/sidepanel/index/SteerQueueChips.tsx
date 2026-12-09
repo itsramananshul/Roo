@@ -1,4 +1,4 @@
-import { Check, Clock, Loader2, Pencil, X } from 'lucide-react'
+import { Check, Clock, Loader2, Pencil, X, Zap } from 'lucide-react'
 import { type FC, useState } from 'react'
 import { toast } from 'sonner'
 import { logError } from '@/lib/log-error'
@@ -15,17 +15,18 @@ import {
 } from '@/modules/chat/steer-queue.hooks'
 
 /**
- * Messages typed while the agent works. A chip can be edited or withdrawn
- * while it waits in the server queue; once the agent has it, the server
- * refuses (409) and the chip shows it as sent. When the run ends, the
- * server's transcript shows each message where the agent received it.
+ * Messages typed while the agent works. A chip can be edited, withdrawn, or
+ * sent right away ("steer now", which interrupts the current turn) while it
+ * waits in the server queue; once the agent has it, the server refuses (409)
+ * and the chip shows it as sent. When the run ends, the server's transcript
+ * shows each message where the agent received it.
  */
 export const SteerQueueChips: FC = () => {
   const { conversationId, status, reviseSteerMessage, pendingSteers } =
     useChatSessionContext()
   const isRunning = status === 'streaming' || status === 'submitted'
   const { data: queued = [] } = useSteerQueue(conversationId, isRunning)
-  const { edit, cancel } = useSteerQueueMutations(conversationId)
+  const { edit, cancel, steerNow } = useSteerQueueMutations(conversationId)
   const steers = steerChipViews(pendingSteers, queued)
 
   if (!isRunning || steers.length === 0) return null
@@ -72,6 +73,9 @@ export const SteerQueueChips: FC = () => {
                 },
               )
             }
+            onSteerNow={() =>
+              steerNow.mutate({ steerId: steer.id }, { onError: reportFailure })
+            }
           />
         ))}
       </div>
@@ -90,7 +94,8 @@ const SteerChip: FC<{
   steer: SteerChipView
   onSave: (text: string) => void
   onCancel: () => void
-}> = ({ steer, onSave, onCancel }) => {
+  onSteerNow: () => void
+}> = ({ steer, onSave, onCancel, onSteerNow }) => {
   const [draft, setDraft] = useState<string | null>(null)
   const locked = !steer.editable
 
@@ -146,6 +151,15 @@ const SteerChip: FC<{
       <span className="truncate">{steer.text}</span>
       {!locked && (
         <>
+          <button
+            type="button"
+            onClick={onSteerNow}
+            title="Interrupt and send now"
+            className="cursor-pointer rounded-full p-0.5 text-muted-foreground hover:bg-background hover:text-foreground"
+          >
+            <Zap className="h-3 w-3" />
+            <span className="sr-only">Steer now</span>
+          </button>
           <button
             type="button"
             onClick={() => setDraft(steer.text)}

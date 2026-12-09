@@ -169,7 +169,11 @@ export const Chat = () => {
     setAttachedTabs((prev) => prev.filter((t) => t.id !== tabId))
   }
 
-  const executeMessage = async (customMessageText?: string) => {
+  /** `now` ("steer now") only applies while the agent is working. */
+  const executeMessage = async (
+    customMessageText?: string,
+    options: { now?: boolean } = {},
+  ) => {
     const raw = customMessageText ?? input
     const messageText = raw.trim()
     if (!messageText) return
@@ -192,12 +196,13 @@ export const Chat = () => {
     recordMessageSent()
 
     // A message typed while the agent is working joins that run. It is not a
-    // stop: the server folds it into the agent's next step.
+    // stop: the server folds it into the agent's next step, or, with "steer
+    // now", cuts the current turn short and makes it the next turn.
     if (status === 'streaming' || status === 'submitted') {
       if (goalCommand?.kind === 'set') {
         await setConversationGoal(goalCommand.goal)
       }
-      if (!steerMessage({ text: sendText })) return
+      if (!steerMessage({ text: sendText, now: options.now })) return
       setInput('')
       setAttachedTabs([])
       return
@@ -244,6 +249,10 @@ export const Chat = () => {
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault()
     void executeMessage()
+  }
+
+  const handleSteerNow = () => {
+    void executeMessage(undefined, { now: true })
   }
 
   const handleSuggestionClick = (suggestion: string) => {
@@ -307,6 +316,7 @@ export const Chat = () => {
         input={input}
         onInputChange={setInput}
         onSubmit={handleSubmit}
+        onSteerNow={handleSteerNow}
         status={status}
         onStop={handleStop}
         sendDisabled={!canSend}
