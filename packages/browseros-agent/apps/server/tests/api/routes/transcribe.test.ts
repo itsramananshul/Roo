@@ -1,0 +1,236 @@
+import { describe, expect, it } from 'bun:test'
+import { createTranscribeRoutes } from '../../../src/api/routes/transcribe'
+import type { ProviderRow } from '../../../src/lib/db/schema'
+import { isoLanguage } from '../../../src/lib/transcription/transcription-providers'
+
+function row(overrides: Partial<ProviderRow> = {}): ProviderRow {
+  return {
+    id: 'openai-1',
+    kind: 'llm',
+    type: 'openai',
+    name: 'My OpenAI',
+    baseUrl: null,
+    headers: null,
+    modelId: 'gpt-5.5',
+    supportsImages: true,
+    contextWindow: 200000,
+    temperature: 0.2,
+    apiKey: 'sk-stored',
+    accessKeyId: null,
+    secretAccessKey: null,
+    sessionToken: null,
+    resourceName: null,
+    region: null,
+    reasoningEffort: null,
+    reasoningSummary: null,
+    isDefault: false,
+    workingDirectory: null,
+    customConfig: null,
+    createdAt: 1,
+    updatedAt: 1,
+    ...overrides,
+  } as ProviderRow
+}
+
+function store(rows: ProviderRow[]) {
+  return {
+    list: async () =>
+      rows.map(({ apiKey, ...rest }) => ({
+        ...rest,
+        hasApiKey: Boolean(apiKey),
+        hasAccessKeyId: false,
+        hasSecretAccessKey: false,
+        hasSessionToken: false,
+      })),
+    getWithCredentials: async (id: string) =>
+      rows.find((r) => r.id === id) ?? null,
+  } as never
+}
+
+interface Call {
+  model: string
+  rowId: string
+  mediaType: string
+  language?: string
+  bytes: number
+}
+
+function app(rows: ProviderRow[], fail?: string) {
+  const calls: Call[] = []
+  const routes = createTranscribeRoutes({
+    providerStore: store(rows),
+    createModel: (r, model) => ({ rowId: r.id, model }) as never,
+    transcribe: async (input) => {
+      if (fail) throw new Error(fail)
+      const model = input.model as unknown as { rowId: string; model: string }
+      calls.push({
+        model: model.model,
+        rowId: model.rowId,
+        mediaType: input.mediaType,
+        language: input.language,
+        bytes: input.audio.byteLength,
+      })
+      return 'hello world'
+    },
+  })
+  return { routes, calls }
+}
+
+function form(fields: Record<string, string> = {}, audio = true) {
+  const data = new FormData()
+  if (audio) {
+    data.append(
+      'audio',
+      new File([new Uint8Array([1, 2, 3])], 'clip.webm', {
+        type: 'audio/webm;codecs=opus',
+      }),
+    )
+  }
+  for (const [key, value] of Object.entries(fields)) data.append(key, value)
+  return { method: 'POST', body: data }
+}
+
+describe('/transcribe', () => {
+  it('lists only providers that can transcribe, default first', async () => {
+    const { routes } = app([
+      row({ id: 'anthropic', type: 'anthropic' }),
+      row({ id: 'openai-nokey', apiKey: null }),
+      row({ id: 'compat', type: 'openai-compatible', baseUrl: 'http://x/v1' }),
+      row({ id: 'openai-default', isDefault: true }),
+      row({ id: 'agent', kind: 'acp' as never }),
+    ])
+    const res = await routes.request('/providers')
+    const body = (await res.json()) as {
+      providers: Array<{ id: string; defaultModel: string | null }>
+    }
+    expect(body.providers.map((p) => p.id)).toEqual([
+      'openai-default',
+      'compat',
+    ])
+    expect(body.providers[0]?.defaultModel).toBe('whisper-1')
+    expect(body.providers[1]?.defaultModel).toBeNull()
+  })
+
+  it('says how to fix it when no provider can transcribe', async () => {
+    const { routes, calls } = app([row({ type: 'anthropic' })])
+    const res = await routes.request('/', form())
+    expect(res.status).toBe(400)
+    const body = (await res.json()) as { code: string; error: string }
+    expect(body.code).toBe('no_provider')
+    expect(body.error).toContain('Settings → Voice input')
+    expect(calls).toHaveLength(0)
+  })
+
+  it('transcribes with the first eligible provider and its default model', async () => {
+    const { routes, calls } = app([row()])
+    const res = await routes.request('/', form({ language: 'en-US' }))
+    expect(res.status).toBe(200)
+    expect(((await res.json()) as { text: string }).text).toBe('hello world')
+    expect(calls).toEqual([
+      {
+        rowId: 'openai-1',
+        model: 'whisper-1',
+        mediaType: 'audio/webm',
+        language: 'en-US',
+        bytes: 3,
+      },
+    ])
+  })
+
+  it('honours an explicit provider and model', async () => {
+    const { routes, calls } = app([
+      row(),
+      row({ id: 'groq', type: 'openai-compatible', baseUrl: 'http://g/v1' }),
+    ])
+    const res = await routes.request(
+      '/',
+      form({ providerId: 'groq', model: 'whisper-large-v3-turbo' }),
+    )
+    expect(res.status).toBe(200)
+    expect(calls[0]).toMatchObject({
+      rowId: 'groq',
+      model: 'whisper-large-v3-turbo',
+    })
+  })
+
+  it('requires a model where the protocol has no default', async () => {
+    const { routes } = app([
+      row({ id: 'groq', type: 'openai-compatible', baseUrl: 'http://g/v1' }),
+    ])
+    const res = await routes.request('/', form())
+    expect(res.status).toBe(400)
+    expect(((await res.json()) as { code: string }).code).toBe('model_required')
+  })
+
+  it('does not fall back when the named provider is gone', async () => {
+    const { routes, calls } = app([row()])
+    const res = await routes.request('/', form({ providerId: 'deleted' }))
+    expect(res.status).toBe(400)
+    expect(((await res.json()) as { code: string }).code).toBe(
+      'unknown_provider',
+    )
+    expect(calls).toHaveLength(0)
+  })
+
+  it('rejects a request without audio', async () => {
+    const { routes } = app([row()])
+    const res = await routes.request('/', form({}, false))
+    expect(res.status).toBe(400)
+    expect(((await res.json()) as { code: string }).code).toBe('no_audio')
+  })
+
+  it('reports the provider error', async () => {
+    const { routes } = app([row()], 'Incorrect API key provided')
+    const res = await routes.request('/', form())
+    expect(res.status).toBe(502)
+    const body = (await res.json()) as { code: string; error: string }
+    expect(body.code).toBe('provider_error')
+    expect(body.error).toContain('Incorrect API key provided')
+  })
+})
+
+describe('isoLanguage', () => {
+  it('reduces BCP 47 tags to the ISO-639-1 subtag', () => {
+    expect(isoLanguage('en-US')).toBe('en')
+    expect(isoLanguage('pt_BR')).toBe('pt')
+    expect(isoLanguage('')).toBeUndefined()
+    expect(isoLanguage(undefined)).toBeUndefined()
+    expect(isoLanguage('???')).toBeUndefined()
+  })
+})
+
+describe('transcribeAudio', () => {
+  it('uploads a WebM clip under its own extension with an ISO language', async () => {
+    const { createOpenAI } = await import('@ai-sdk/openai')
+    const { transcribeAudio } = await import(
+      '../../../src/lib/transcription/transcription-providers'
+    )
+    const seen: { url?: string; form?: FormData } = {}
+    const model = createOpenAI({
+      apiKey: 'test-key',
+      baseURL: 'http://transcriber.test/v1',
+      fetch: (async (url: string, init: RequestInit) => {
+        seen.url = String(url)
+        seen.form = init.body as FormData
+        return new Response(JSON.stringify({ text: ' hi there ' }), {
+          headers: { 'content-type': 'application/json' },
+        })
+      }) as never,
+    }).transcription('whisper-1')
+
+    const text = await transcribeAudio({
+      model,
+      audio: new Uint8Array([1, 2, 3]),
+      mediaType: 'video/webm;codecs=opus',
+      language: 'en-GB',
+    })
+
+    expect(text).toBe('hi there')
+    expect(seen.url).toBe('http://transcriber.test/v1/audio/transcriptions')
+    // The wire form is what the provider reads the format from.
+    const wire = await new Response(seen.form).text()
+    expect(wire).toContain('name="file"; filename="audio.webm"')
+    expect(seen.form?.get('language')).toBe('en')
+    expect(seen.form?.get('model')).toBe('whisper-1')
+  })
+})

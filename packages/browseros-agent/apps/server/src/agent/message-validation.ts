@@ -4,7 +4,8 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import type { UIMessage } from 'ai'
+import { STOPPED_TOOL_ERROR_TEXT } from '@browseros/shared/constants/tool-results'
+import { isToolUIPart, type UIMessage } from 'ai'
 
 /**
  * Checks whether a UIMessage has meaningful content that can be sent
@@ -100,4 +101,60 @@ export function sanitizeMessagesForToolset(
       return { ...msg, parts: filteredParts }
     })
     .filter(hasMessageContent)
+}
+
+/** The result recorded for a tool call that a Stop cut short. */
+export { STOPPED_TOOL_ERROR_TEXT }
+
+/**
+ * The result recorded for a tool call whose run ended without one for any
+ * other reason (a failed turn, or a history saved before this repair existed).
+ */
+export const INTERRUPTED_TOOL_ERROR_TEXT =
+  'Interrupted before this tool finished. No result was recorded.'
+
+/** Tool states that still wait for a result. */
+const UNFINISHED_TOOL_STATES = new Set(['input-streaming', 'input-available'])
+
+/**
+ * Gives every tool call that never got a result an `output-error` result.
+ *
+ * A run that is stopped or fails while a tool is still running ends with that
+ * tool part in `input-available` (or `input-streaming` if its input was still
+ * arriving). Replayed to the model, such a part becomes an assistant tool call
+ * with no tool result, and the AI SDK rejects the whole prompt with
+ * MissingToolResultsError, so every later turn of the conversation fails. The
+ * panel would also show the tool as running forever.
+ *
+ * Recording an error result keeps the transcript valid for every provider and
+ * tells the model plainly that the call did not complete. Applies to static
+ * (`tool-<name>`) and `dynamic-tool` parts alike. Returns the same array when
+ * nothing needed closing.
+ */
+export function closeUnfinishedToolParts(
+  messages: UIMessage[],
+  errorText: string = INTERRUPTED_TOOL_ERROR_TEXT,
+): UIMessage[] {
+  let changed = false
+  const result = messages.map((message) => {
+    let messageChanged = false
+    const parts = message.parts.map((part) => {
+      if (!isToolUIPart(part) || !UNFINISHED_TOOL_STATES.has(part.state)) {
+        return part
+      }
+      messageChanged = true
+      return {
+        ...part,
+        state: 'output-error',
+        // Input still streaming may be partial or absent; a tool call is
+        // replayed with its input, and providers expect an object there.
+        input: part.input ?? {},
+        errorText,
+      } as UIMessage['parts'][number]
+    })
+    if (!messageChanged) return message
+    changed = true
+    return { ...message, parts }
+  })
+  return changed ? result : messages
 }

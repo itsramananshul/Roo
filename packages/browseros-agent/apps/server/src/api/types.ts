@@ -57,6 +57,11 @@ const ChatInputSchema = z.object({
   userWorkingDir: z.string().min(1).optional(),
   supportsImages: z.boolean().optional().default(true),
   supportsReasoning: z.boolean().optional().default(true),
+  /**
+   * @deprecated There is one mode. Still accepted so older clients, stored
+   * actions and scheduled jobs that send `chat` keep working; every turn runs
+   * the unified agent regardless (see api/services/unified-mode.ts).
+   */
   mode: z.enum(['chat', 'agent']).optional().default('agent'),
   /**
    * How much autonomy the turn has. `manual` acts only on explicit orders,
@@ -97,13 +102,18 @@ const ChatInputSchema = z.object({
   persist: z.boolean().optional(),
   /** @deprecated Superseded by `persist`. Still accepted, since the extension updates independently of the browser binary. */
   historyMode: z.enum(['local', 'cloud']).optional(),
+  // Per file: 25 MB as base64 plus a data-URL header. Bun refuses bodies over
+  // 128 MB before this schema runs, so the composer also caps the total.
   attachments: z
     .array(
       z.object({
-        mediaType: z.string().min(1),
-        data: z.string().min(1),
+        mediaType: z.string().min(1).max(255),
+        data: z.string().min(1).max(35_000_000),
+        /** Optional display name, used when the file is folded into the prompt. */
+        name: z.string().max(255).optional(),
       }),
     )
+    .max(10)
     .optional(),
 })
 

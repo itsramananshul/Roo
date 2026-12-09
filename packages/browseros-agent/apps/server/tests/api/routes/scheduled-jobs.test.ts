@@ -19,6 +19,8 @@ function row(overrides: Partial<ScheduledJobRow> = {}): ScheduledJobRow {
     enabled: true,
     providerId: 'provider-1',
     lastRunAt: null,
+    maxRetries: 2,
+    notifyOnFailure: true,
     createdAt: 1,
     updatedAt: 1,
     ...overrides,
@@ -248,5 +250,32 @@ describe('scheduled job routes', () => {
     expect(
       (await routes.request(`/${JOB_ID}`, { method: 'DELETE' })).status,
     ).toBe(404)
+  })
+
+  it('stores retry and failure-alert settings and bounds retries', async () => {
+    const { store, rows } = memoryStore()
+    const routes = createScheduledJobRoutes({ store })
+    const job = {
+      name: 'Digest',
+      query: 'q',
+      scheduleType: 'daily',
+      scheduleTime: '09:00',
+    }
+    const ok = await routes.request(`/${JOB_ID}`, {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ ...job, maxRetries: 4, notifyOnFailure: false }),
+    })
+    expect(ok.status).toBe(200)
+    expect(rows.get(JOB_ID)).toMatchObject({
+      maxRetries: 4,
+      notifyOnFailure: false,
+    })
+    const tooMany = await routes.request(`/${JOB_ID}`, {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ ...job, maxRetries: 11 }),
+    })
+    expect(tooMany.status).toBe(400)
   })
 })

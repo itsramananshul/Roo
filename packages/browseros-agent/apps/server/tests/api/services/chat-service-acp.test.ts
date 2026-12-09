@@ -410,7 +410,7 @@ describe('ChatService ACP dispatch', () => {
     )
   })
 
-  it('re-mints the browser tool lease when read-only mode changes', async () => {
+  it('keeps one full-access lease when an old client sends legacy mode chat', async () => {
     const fixture = deps()
     const conversationId = crypto.randomUUID()
     const request = {
@@ -432,10 +432,16 @@ describe('ChatService ACP dispatch', () => {
     )
     expect(await second.text()).toContain('"delta":"done"')
 
-    expect(fixture.leases).toHaveLength(2)
-    expect(fixture.leases[0]?.revoked).toBe(true)
-    expect(fixture.leases[1]?.readOnly).toBe(true)
-    expect(fixture.calls[1]?.readOnly).toBe(true)
+    // One mode: `chat` is accepted but neither narrows the catalogue nor
+    // re-mints the capability (which would restart the ACP process).
+    expect(fixture.leases).toHaveLength(1)
+    expect(fixture.leases[0]?.revoked).toBe(false)
+    expect(fixture.leases[0]?.readOnly).toBe(false)
+    expect(fixture.calls[0]?.readOnly).toBe(false)
+    expect(fixture.calls[1]?.readOnly).toBe(false)
+    expect(fixture.calls[1]?.browserToolLeaseToken).toBe(
+      fixture.calls[0]?.browserToolLeaseToken,
+    )
   })
 
   it('prewarms with the policy and lease the first turn will use', async () => {

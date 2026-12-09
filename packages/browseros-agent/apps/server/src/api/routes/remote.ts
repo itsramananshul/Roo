@@ -51,6 +51,9 @@ const ALLOWED_API_CALLS: Array<{ method: string; pattern: RegExp }> = [
   { method: 'GET', pattern: /^\/chat\/[0-9a-f-]{36}\/(state|stream)$/ },
   { method: 'POST', pattern: /^\/chat$/ },
   { method: 'POST', pattern: /^\/chat\/[0-9a-f-]{36}\/stop$/ },
+  // Questions an agent asked with ask_user, answerable from the phone.
+  { method: 'GET', pattern: /^\/ask-user\/pending$/ },
+  { method: 'POST', pattern: /^\/ask-user\/[0-9a-f-]{36}\/answer$/ },
 ]
 
 function isAllowedApiCall(method: string, path: string): boolean {

@@ -18,6 +18,8 @@ const IdParamSchema = z.object({ jobId: z.string().min(1) })
 const HH_MM_24H = /^([01]\d|2[0-3]):[0-5]\d$/
 const MIN_INTERVAL = 1
 const MAX_INTERVAL = 60
+/** Retries after a failed run. Each waits longer (1, 5, 15, … minutes). */
+const MAX_RETRIES_LIMIT = 10
 
 /**
  * Timestamps arrive as epoch numbers. The extension holds ISO strings today,
@@ -33,6 +35,10 @@ const UpsertJobSchema = z.object({
   enabled: z.boolean().optional(),
   providerId: z.string().nullish(),
   lastRunAt: z.number().nullish(),
+  // Optional so an older extension that does not send them keeps the stored
+  // values (or the column defaults on insert) instead of resetting them.
+  maxRetries: z.number().int().min(0).max(MAX_RETRIES_LIMIT).optional(),
+  notifyOnFailure: z.boolean().optional(),
   createdAt: z.number().optional(),
 })
 

@@ -122,7 +122,8 @@ describe('buildAcpAgentPolicy', () => {
     expect(policy.mcpServers[0]).toEqual({
       type: 'http',
       name: 'browseros',
-      url: 'http://127.0.0.1:9001/mcp?read_only=1',
+      // Claude Code's per-call ceiling is the 2^31 - 1 ms timer limit.
+      url: 'http://127.0.0.1:9001/mcp?read_only=1&call_budget_ms=2147453647',
       headers: {
         [BROWSEROS_TOOL_LEASE_HEADER]: 'lease-1',
       },

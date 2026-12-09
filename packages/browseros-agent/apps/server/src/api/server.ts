@@ -12,6 +12,8 @@ import { initializeOAuth, shutdownOAuth } from '../lib/clients/oauth'
 import { getDb } from '../lib/db'
 import { logger } from '../lib/logger'
 import { Sentry } from '../lib/sentry'
+import { reserveWatchLoopbackPort } from '../lib/watches/watch-input'
+import { PageWatchRunner } from '../lib/watches/watch-runner'
 import { createApiRoutes } from './routes'
 import { KlavisService } from './services/klavis'
 import { ServerActivity } from './services/server-activity'
@@ -56,6 +58,13 @@ export async function createHttpServer(config: HttpServerConfig) {
 
   const activity = new ServerActivity()
 
+  // Checks due page watches each minute through the user's browser. Started
+  // once the HTTP server is listening, stopped with the rest on shutdown.
+  reserveWatchLoopbackPort(config.port)
+  const pageWatchRunner = new PageWatchRunner({
+    browserSession: config.browserSession,
+  })
+
   const app = createApiRoutes({
     config: { ...config, activity },
     klavis,
@@ -63,6 +72,7 @@ export async function createHttpServer(config: HttpServerConfig) {
     onShutdown: () => {
       shutdownOAuth()
       void klavis.stop()
+      pageWatchRunner.stop()
       onShutdown?.()
     },
   })
@@ -118,6 +128,7 @@ export async function createHttpServer(config: HttpServerConfig) {
   })
 
   logger.info('Consolidated HTTP Server started', { port, host })
+  pageWatchRunner.start()
 
   if (config.aiSdkDevtoolsEnabled) {
     logger.info(

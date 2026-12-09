@@ -16,18 +16,10 @@ export interface AgentSession {
   /** Workspace directory when the session was created, for change detection. */
   workingDir?: string
   /**
-   * Read-only chat mode when the session was created, for change detection.
-   *
-   * Required, unlike the other change-detection fields: it is never
-   * legitimately absent, and an unstamped session would compare
-   * `undefined !== false` and fake a mode change, rebuilding and announcing a
-   * switch that never happened. Keeping it required makes the compiler enforce
-   * the stamp at every construction site.
-   */
-  chatMode: boolean
-  /**
-   * Autonomy the cached agent was built with. Like `chatMode`, a change has to
-   * rebuild the session: the toolset and system prompt are fixed at creation.
+   * Autonomy the cached agent was built with. A change has to rebuild the
+   * session: the toolset and system prompt are fixed at creation. Required so
+   * the compiler enforces the stamp at every construction site; an unstamped
+   * session would fake a change and rebuild for nothing.
    */
   accessMode: 'auto' | 'manual' | 'full'
   /** Browser-generated output paths returned during this conversation. */

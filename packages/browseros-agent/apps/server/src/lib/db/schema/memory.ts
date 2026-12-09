@@ -23,10 +23,19 @@ export const memoryNotes = sqliteTable(
     /**
      * `fact` covers durable statements about the user or their work,
      * `preference` standing tastes and defaults, `project` ongoing work, and
-     * `instruction` a way the user wants the assistant to behave.
+     * `instruction` a way the user wants the assistant to behave,
+     * `site_rule` a standing rule for one site (see `scope`), and `person`
+     * someone the user works with.
      */
     kind: text('kind', {
-      enum: ['fact', 'preference', 'project', 'instruction'],
+      enum: [
+        'fact',
+        'preference',
+        'project',
+        'instruction',
+        'site_rule',
+        'person',
+      ],
     })
       .notNull()
       .default('fact'),
@@ -42,6 +51,12 @@ export const memoryNotes = sqliteTable(
     useCount: integer('use_count').notNull().default(0),
     /** Pinned notes are injected into every turn, not only keyword matches. */
     pinned: integer('pinned', { mode: 'boolean' }).notNull().default(false),
+    /**
+     * Narrows where a note applies. For `site_rule` it is the lowercased host
+     * ("github.com"), and the note is injected only while the agent works on
+     * that site. Null means the note applies everywhere.
+     */
+    scope: text('scope'),
   },
   (table) => [
     index('memory_notes_updated_at_idx').on(table.updatedAt),

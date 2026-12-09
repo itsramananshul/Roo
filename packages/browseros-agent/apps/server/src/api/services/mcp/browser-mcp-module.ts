@@ -23,6 +23,7 @@ import type { ServerActivity } from '../server-activity'
 import { dispatchBrowserTool } from './browser-tool-dispatch'
 import { ConversationTabGroups } from './conversation-tab-groups'
 import { MCP_INSTRUCTIONS } from './mcp-prompt'
+import { buildServerTools } from './server-tools'
 
 export { BROWSEROS_TOOL_LEASE_HEADER } from '../../../lib/browser-tool-lease'
 
@@ -57,6 +58,8 @@ export interface CreateBrowserMcpServerInput {
   leaseToken?: string
   requestedReadOnly?: boolean
   includeStructuredContent?: boolean
+  /** The client's per-call ceiling minus a margin (lib/mcp-call-budget.ts). */
+  toolCallBudgetMs?: number
 }
 
 interface LeaseRecord extends BrowserToolLeaseInput {
@@ -140,7 +143,17 @@ export class BrowserMcpModule {
     // The query may further restrict a caller but can never weaken a lease.
     const readOnly = Boolean(lease?.readOnly || input.requestedReadOnly)
     const source = lease?.source ?? 'mcp'
-    const tools = readOnly ? READ_ONLY_BROWSER_TOOLS : BROWSER_TOOLS
+    const tools = [
+      ...(readOnly ? READ_ONLY_BROWSER_TOOLS : BROWSER_TOOLS),
+      ...buildServerTools(
+        {
+          conversationId: lease?.conversationId,
+          getBrowserContext: () => lease?.browserContext,
+          toolCallBudgetMs: input.toolCallBudgetMs,
+        },
+        readOnly,
+      ),
+    ]
     const selectedServerNames = lease?.browserContext?.enabledMcpServers ?? []
 
     const server = createBrowserMcpServer({

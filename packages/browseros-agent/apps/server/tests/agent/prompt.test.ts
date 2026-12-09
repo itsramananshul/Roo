@@ -9,7 +9,7 @@
  * descriptions and the runtime untrusted-content fence, so the prompt no longer
  * carries a tool catalog, tool-selection tables, per-tool error recovery, or a
  * final security reminder. These tests validate the surviving cross-cutting
- * guidance, the mode/workspace gating, and that the removed material is gone.
+ * guidance, the unified answer-and-act framing, workspace gating, and that the removed material is gone.
  */
 
 import { describe, expect, it } from 'bun:test'
@@ -23,10 +23,6 @@ function buildRegular(overrides?: Partial<BuildSystemPromptOptions>): string {
     workspaceDir: '/home/user/workspace',
     ...overrides,
   })
-}
-
-function buildChatMode(overrides?: Partial<BuildSystemPromptOptions>): string {
-  return buildSystemPrompt({ chatMode: true, ...overrides })
 }
 
 function buildScheduled(overrides?: Partial<BuildSystemPromptOptions>): string {
@@ -141,7 +137,7 @@ describe('mode-aware framing', () => {
   it('regular mode has no mode-specific framing', () => {
     const prompt = buildRegular()
     expect(prompt).not.toContain('scheduled background task')
-    expect(prompt).not.toContain('read-only chat mode')
+    expect(prompt).not.toContain('You are in read-only chat mode')
   })
 
   it('scheduled mode is autonomous and carries page-management rules', () => {
@@ -157,12 +153,43 @@ describe('mode-aware framing', () => {
     const prompt = buildScheduled({ scheduledTaskPageId: undefined })
     expect(prompt).toContain('the page ID from the Browser Context')
   })
+})
 
-  it('chat mode is read-only and omits page context', () => {
-    const prompt = buildChatMode()
-    expect(prompt).toContain('read-only chat mode')
-    expect(prompt).toContain('cannot interact with them')
-    expect(prompt).not.toContain('<page_context>')
+// ---------------------------------------------------------------------------
+// 3a. ONE MODE: ANSWER AND ACT
+// ---------------------------------------------------------------------------
+
+describe('unified answer-and-act mode', () => {
+  it('answers questions directly, grounded in and citing the page it read', () => {
+    const prompt = buildRegular()
+    expect(prompt).toContain('<requests>')
+    expect(prompt).toContain('One mode: you both answer and act')
+    expect(prompt).toContain('never ask the user which of the two they want')
+    expect(prompt).toContain('answer it directly and concisely')
+    expect(prompt).toContain(
+      'read that page first and answer from what you read',
+    )
+    expect(prompt).toContain('name the page or URL')
+    expect(prompt).toContain(
+      'do not click, type, submit or change anything just to answer a question',
+    )
+  })
+
+  it('acts on tasks end to end and keeps the finish-what-you-start contract', () => {
+    const prompt = buildRegular()
+    expect(prompt).toContain('A task: do it end to end with your tools')
+    expect(prompt).toContain('Finish what you start')
+    expect(prompt).toContain('Stop only when one of these is true')
+    expect(prompt.indexOf('<requests>')).toBeLessThan(
+      prompt.indexOf('<execution>'),
+    )
+  })
+
+  it('always carries page context and tells the model a legacy chat mode is gone', () => {
+    const prompt = buildSystemPrompt({})
+    expect(prompt).toContain('<page_context>')
+    expect(prompt).toContain('that mode no longer exists')
+    expect(prompt).not.toContain('You are in read-only chat mode')
   })
 })
 

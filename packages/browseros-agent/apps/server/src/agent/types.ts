@@ -43,8 +43,6 @@ export interface ResolvedAgentConfig {
   supportsImages?: boolean
   /** Whether the selected model supports reasoning. Gates reasoning provider options. */
   supportsReasoning?: boolean
-  /** Chat mode - restricts to read-only tools (no browser automation). Defaults to false. */
-  chatMode?: boolean
   /** Autonomy for this turn. Defaults to `full`. */
   accessMode?: ChatAccessMode
   /** Scheduled task mode - disables tab grouping. Defaults to false. */

@@ -29,6 +29,10 @@ mock.module('../../src/env', () => ({
   INLINED_ENV: { POSTHOG_API_KEY: 'test-key' },
 }))
 
+// Telemetry is off unless explicitly opted in; these tests exercise the
+// opted-in path.
+process.env.ROO_TELEMETRY = '1'
+
 // Loaded after the module mocks so the metrics module picks them up.
 const metricsModule = await import('../../src/lib/metrics')
 const { metrics, __internal__ } = metricsModule
@@ -315,5 +319,18 @@ describe('MetricsService — flush + shutdown', () => {
       (call.properties.tool_executions_by_tool as Record<string, number>)
         .foo_bar,
     ).toBe(1)
+  })
+
+  it('stays off without the explicit ROO_TELEMETRY=1 opt-in', async () => {
+    await metrics.shutdown()
+    const previous = process.env.ROO_TELEMETRY
+    delete process.env.ROO_TELEMETRY
+    try {
+      metrics.initialize({ install_id: 'install-a' })
+      expect(metrics.isEnabled()).toBe(false)
+    } finally {
+      process.env.ROO_TELEMETRY = previous
+      metrics.initialize({ install_id: 'install-a' })
+    }
   })
 })

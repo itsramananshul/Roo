@@ -452,33 +452,62 @@ describe('ConversationRuns', () => {
     await runs.stop('conversation-messages')
   })
 
-  it('delivers a mid-run message to the live run instead of rejecting it', async () => {
+  it('keeps a mid-run message queued when no consumer takes it', async () => {
+    // Neither chat path registers a consumer: acpx cannot inject into a live
+    // turn, so the message waits on the run, still editable, until the next
+    // turn (or model step) takes it.
     const source = controlledSource()
     const runs = new ConversationRuns()
-    const delivered: string[] = []
 
     await runs.start({
       conversationId: 'conversation-steer',
       messages: [],
-      createStream: (_signal, _runId, _update, steer) => {
-        steer.register((message) => {
-          delivered.push(message)
-          return true
-        })
-        return source.stream
-      },
+      createStream: () => source.stream,
     })
 
     expect(runs.steer('conversation-steer', 'also open the second tab')).toBe(
       true,
     )
-    await eventually(() => {
-      expect(delivered).toEqual(['also open the second tab'])
-      expect(runs.takeSteers('conversation-steer')).toEqual([])
-    })
+    expect(runs.listSteers('conversation-steer')).toEqual([
+      expect.objectContaining({
+        text: 'also open the second tab',
+        state: 'queued',
+      }),
+    ])
+    expect(runs.takeSteers('conversation-steer')).toEqual([
+      'also open the second tab',
+    ])
 
     source.close()
     await runs.getPreparedSnapshot('conversation-steer')
+  })
+
+  it('hands a stopped run its never-delivered messages with their ids', async () => {
+    const source = controlledSource()
+    const runs = new ConversationRuns()
+    const settled: { status: string; leftovers: string[]; ids: string[] }[] = []
+
+    await runs.start({
+      conversationId: 'conversation-stopped',
+      messages: [],
+      createStream: () => source.stream,
+      onSettled: (status, leftovers, entries) => {
+        settled.push({ status, leftovers, ids: entries.map((e) => e.id) })
+      },
+    })
+
+    const steer = runs.enqueueSteer('conversation-stopped', 'and the footer')
+    if (!steer) throw new Error('steer was not queued')
+    await runs.stop('conversation-stopped')
+
+    expect(settled).toEqual([
+      { status: 'aborted', leftovers: ['and the footer'], ids: [steer.id] },
+    ])
+    // Not reported as delivered: the agent never saw it.
+    expect(runs.cancelSteer('conversation-stopped', steer.id)).toEqual({
+      ok: false,
+      reason: 'not_found',
+    })
   })
 
   it('queues mid-run messages for the model path to take at its next step', async () => {

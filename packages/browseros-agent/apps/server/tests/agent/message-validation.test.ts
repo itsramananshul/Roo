@@ -15,7 +15,10 @@
 import { describe, expect, it } from 'bun:test'
 import { convertToModelMessages, type ModelMessage, type UIMessage } from 'ai'
 import {
+  closeUnfinishedToolParts,
   hasMessageContent,
+  INTERRUPTED_TOOL_ERROR_TEXT,
+  STOPPED_TOOL_ERROR_TEXT,
   sanitizeMessagesForToolset,
   stripReasoningParts,
 } from '../../src/agent/message-validation'
@@ -427,5 +430,193 @@ describe('stripReasoningParts', () => {
           m.content.some((p) => p.type === 'text'),
       ),
     ).toBe(true)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// closeUnfinishedToolParts
+// ---------------------------------------------------------------------------
+
+describe('closeUnfinishedToolParts', () => {
+  type AnyPart = Record<string, unknown>
+
+  function partsOf(message: UIMessage | undefined): AnyPart[] {
+    return (message?.parts ?? []) as unknown as AnyPart[]
+  }
+
+  it('closes a static tool part left running with an output-error result', () => {
+    const history: UIMessage[] = [
+      makeUserMessage('open it'),
+      makeAssistantMessage([
+        { type: 'step-start' },
+        {
+          type: 'tool-navigate_page',
+          toolCallId: 'call_static',
+          state: 'input-available',
+          input: { url: 'https://example.com' },
+        },
+      ] as UIMessage['parts']),
+    ]
+
+    const repaired = closeUnfinishedToolParts(history, STOPPED_TOOL_ERROR_TEXT)
+
+    const part = partsOf(repaired[1])[1]
+    expect(part).toEqual({
+      type: 'tool-navigate_page',
+      toolCallId: 'call_static',
+      state: 'output-error',
+      input: { url: 'https://example.com' },
+      errorText: STOPPED_TOOL_ERROR_TEXT,
+    })
+    // The input is never mutated in place.
+    expect(partsOf(history[1])[1]?.state).toBe('input-available')
+  })
+
+  it('closes a dynamic tool part, keeping its tool name', () => {
+    const history: UIMessage[] = [
+      makeUserMessage('search'),
+      makeAssistantMessage([
+        {
+          type: 'dynamic-tool',
+          toolName: 'mcp_search',
+          toolCallId: 'call_dynamic',
+          state: 'input-available',
+          input: { q: 'roo' },
+        },
+      ] as UIMessage['parts']),
+    ]
+
+    const part = partsOf(closeUnfinishedToolParts(history)[1])[0]
+
+    expect(part?.type).toBe('dynamic-tool')
+    expect(part?.toolName).toBe('mcp_search')
+    expect(part?.state).toBe('output-error')
+    expect(part?.errorText).toBe(INTERRUPTED_TOOL_ERROR_TEXT)
+  })
+
+  it('closes a part whose input was still streaming, with an object input', () => {
+    const history: UIMessage[] = [
+      makeAssistantMessage([
+        {
+          type: 'tool-click',
+          toolCallId: 'call_streaming',
+          state: 'input-streaming',
+          input: undefined,
+        },
+        {
+          type: 'dynamic-tool',
+          toolName: 'mcp_fetch',
+          toolCallId: 'call_streaming_dynamic',
+          state: 'input-streaming',
+          input: { url: 'https://exa' },
+        },
+      ] as UIMessage['parts']),
+    ]
+
+    const parts = partsOf(closeUnfinishedToolParts(history)[0])
+
+    expect(parts[0]?.state).toBe('output-error')
+    expect(parts[0]?.input).toEqual({})
+    expect(parts[1]?.state).toBe('output-error')
+    expect(parts[1]?.input).toEqual({ url: 'https://exa' })
+  })
+
+  it('leaves finished tool parts alone and returns the same array when nothing is open', () => {
+    const history: UIMessage[] = [
+      makeUserMessage('hi'),
+      makeAssistantMessage([
+        {
+          type: 'tool-click',
+          toolCallId: 'done',
+          state: 'output-available',
+          input: {},
+          output: 'ok',
+        },
+        {
+          type: 'dynamic-tool',
+          toolName: 'mcp_fetch',
+          toolCallId: 'failed',
+          state: 'output-error',
+          input: {},
+          errorText: 'boom',
+        },
+        { type: 'text', text: 'done' },
+      ] as UIMessage['parts']),
+    ]
+
+    expect(closeUnfinishedToolParts(history)).toBe(history)
+    expect(closeUnfinishedToolParts([])).toEqual([])
+  })
+
+  it('only rewrites the messages that held an open call', () => {
+    const untouched = makeUserMessage('first')
+    const history: UIMessage[] = [
+      untouched,
+      makeAssistantMessage([
+        {
+          type: 'tool-click',
+          toolCallId: 'open',
+          state: 'input-available',
+          input: {},
+        },
+      ] as UIMessage['parts']),
+    ]
+
+    const repaired = closeUnfinishedToolParts(history)
+
+    expect(repaired).not.toBe(history)
+    expect(repaired[0]).toBe(untouched)
+  })
+
+  it('turns a history the provider would reject into a valid prompt', async () => {
+    const history: UIMessage[] = [
+      makeUserMessage('open it'),
+      makeAssistantMessage([
+        {
+          type: 'tool-navigate_page',
+          toolCallId: 'call_a',
+          state: 'input-available',
+          input: { url: 'https://example.com' },
+        },
+        {
+          type: 'dynamic-tool',
+          toolName: 'mcp_search',
+          toolCallId: 'call_b',
+          state: 'input-available',
+          input: { q: 'x' },
+        },
+      ] as UIMessage['parts']),
+      makeUserMessage('what happened?'),
+    ]
+
+    const unanswered = (messages: ModelMessage[]) => {
+      const calls = new Set<string>()
+      for (const message of messages) {
+        if (!Array.isArray(message.content)) continue
+        for (const part of message.content) {
+          if (part.type === 'tool-call') calls.add(part.toolCallId)
+          if (part.type === 'tool-result') calls.delete(part.toolCallId)
+        }
+      }
+      return [...calls]
+    }
+
+    // The bug: both calls reach the provider without a result.
+    expect(unanswered(await convertToModelMessages(history))).toEqual([
+      'call_a',
+      'call_b',
+    ])
+
+    const fixed = await convertToModelMessages(
+      closeUnfinishedToolParts(history, STOPPED_TOOL_ERROR_TEXT),
+    )
+    expect(unanswered(fixed)).toEqual([])
+    const results = fixed.flatMap((message) =>
+      message.role === 'tool' ? message.content : [],
+    )
+    expect(results).toHaveLength(2)
+    for (const result of results) {
+      expect(JSON.stringify(result)).toContain(STOPPED_TOOL_ERROR_TEXT)
+    }
   })
 })

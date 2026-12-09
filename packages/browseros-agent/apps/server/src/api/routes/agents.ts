@@ -13,6 +13,12 @@ import { zValidator } from '@hono/zod-validator'
 import { Hono } from 'hono'
 import { z } from 'zod'
 import type { AcpAgentDefinition } from '../../lib/agents/agent-types'
+import { refreshAgentModels } from '../../lib/agents/discovery/refresh-agent-models'
+import {
+  type DetectedCli,
+  type ScanResult,
+  scanAndAddAgents,
+} from '../../lib/agents/discovery/scan-acp-clis'
 import {
   type AcpAgentStore,
   DbAcpAgentStore,
@@ -89,13 +95,19 @@ interface ModelsCacheEntry {
 }
 
 /** The probe input a saved agent's own settings imply. */
-function probeInputFor(agent: AcpAgentDefinition): ServerAcpxProbeInput {
+function probeInputFor(
+  agent: AcpAgentDefinition,
+  resourcesDir?: string | null,
+): ServerAcpxProbeInput {
   const custom = agent.type === 'custom' ? agent.customConfig : undefined
   return {
     type: agent.type,
     command: custom?.command,
     env: custom?.env,
     cwd: agent.workingDirectory ?? homedir(),
+    // Without it a packaged build skips its bundled Bun and the model probe
+    // falls back to whatever npx the (often minimal GUI) PATH holds.
+    resourcesDir,
   }
 }
 
@@ -106,11 +118,18 @@ export function createAgentRoutes(
     onUpdate?: (agentId: string) => Promise<unknown>
     /** Injected in tests; defaults to the real ACP probe. */
     probe?: AcpProbeFn
+    /** Packaged resources, so probes use the bundled Bun like chat does. */
+    resourcesDir?: string | null
+    /** Injected in tests; defaults to scanning the login-shell PATH. */
+    detectClis?: () => Promise<DetectedCli[]>
   } = {},
 ) {
   const store = options.store ?? new DbAcpAgentStore()
   const probe: AcpProbeFn = options.probe ?? probeAcpAgent
   const modelsCache = new Map<string, ModelsCacheEntry>()
+  // Concurrent scans share one run, so two clicks cannot both create an agent
+  // for the same CLI between the list and the create.
+  let scanInFlight: Promise<ScanResult> | null = null
 
   const dropModelCache = (agentId: string) => {
     const prefix = `${agentId}:`
@@ -125,6 +144,50 @@ export function createAgentRoutes(
       .post('/', zValidator('json', CreateAcpAgentSchema), async (c) =>
         c.json({ agent: await store.create(c.req.valid('json')) }, 201),
       )
+      // Finds ACP-capable CLIs on the login-shell PATH and adds the ones no
+      // saved agent covers yet. Existing agents are never edited or removed.
+      .post('/scan', async (c) => {
+        scanInFlight ??= scanAndAddAgents({
+          store,
+          ...(options.detectClis ? { detect: options.detectClis } : {}),
+        }).finally(() => {
+          scanInFlight = null
+        })
+        try {
+          return c.json(await scanInFlight)
+        } catch (err) {
+          logger.warn('ACP agent scan failed', {
+            error: err instanceof Error ? err.message : String(err),
+          })
+          return c.json(
+            { error: err instanceof Error ? err.message : String(err) },
+            500,
+          )
+        }
+      })
+      // Drops every cached model list and re-probes each agent, reporting
+      // per agent. Saved model choices are reported on, never changed.
+      .post('/models/refresh', async (c) => {
+        modelsCache.clear()
+        const agents = await store.list()
+        const results = await refreshAgentModels({
+          agents,
+          probe: (agent) => probe(probeInputFor(agent, options.resourcesDir)),
+          onProbed: (agent, result) => {
+            const now = Date.now()
+            modelsCache.set(`${agent.id}:${agent.updatedAt}`, {
+              result,
+              fetchedAt: now,
+              expiresAt:
+                now +
+                (result.error
+                  ? MODELS_CACHE_FAILURE_TTL_MS
+                  : MODELS_CACHE_TTL_MS),
+            })
+          },
+        })
+        return c.json({ agents: results })
+      })
       .get('/:agentId', zValidator('param', AgentIdParamsSchema), async (c) => {
         const agent = await store.get(c.req.valid('param').agentId)
         if (!agent) return c.json({ error: 'Unknown agent' }, 404)
@@ -152,7 +215,9 @@ export function createAgentRoutes(
           }
 
           try {
-            const result = await probe(probeInputFor(agent))
+            const result = await probe(
+              probeInputFor(agent, options.resourcesDir),
+            )
             modelsCache.set(cacheKey, {
               result,
               fetchedAt: now,

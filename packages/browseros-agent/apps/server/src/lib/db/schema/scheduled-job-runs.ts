@@ -55,6 +55,10 @@ export const scheduledJobRuns = sqliteTable(
       ToolCallExecution[]
     >(),
     error: text('error'),
+    /** 1 for the first attempt, 2+ for retries of the same scheduled firing. */
+    attempt: integer('attempt').notNull().default(1),
+    /** Line diff of this run's result against the job's previous completed run. */
+    diffFromPrevious: text('diff_from_previous'),
     createdAt: integer('created_at').notNull(),
     updatedAt: integer('updated_at').notNull(),
   },

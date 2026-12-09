@@ -18,7 +18,7 @@ export const conversationGoals = sqliteTable('conversation_goals', {
   conversationId: text('conversation_id').primaryKey(),
   goalText: text('goal_text').notNull(),
   status: text('status', {
-    enum: ['active', 'complete', 'blocked'],
+    enum: ['active', 'paused', 'complete', 'blocked'],
   })
     .notNull()
     .default('active'),

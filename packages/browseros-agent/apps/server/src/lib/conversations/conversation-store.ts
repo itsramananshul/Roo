@@ -5,10 +5,17 @@
  */
 
 import type { UIMessage } from 'ai'
-import { desc, eq } from 'drizzle-orm'
+import { desc, eq, or, type SQL, sql } from 'drizzle-orm'
 import { type BrowserOsDatabase, getDb } from '../db'
 import { type ConversationRow, conversations } from '../db/schema'
 import { logger } from '../logger'
+import {
+  type ConversationSearchHit,
+  escapeLikePattern,
+  extractMessageText,
+  searchConversationMessages,
+  tokenizeSearchQuery,
+} from './conversation-search'
 
 export type ConversationTargetType = 'browseros' | 'claude' | 'codex' | 'custom'
 
@@ -25,6 +32,10 @@ export interface ConversationSummary {
   modelId?: string
   /** When the free-form pin was set; null until someone pins the conversation. */
   pinnedAt?: number
+  /** The conversation this one was branched from, when it is a fork. */
+  forkedFromConversationId?: string
+  /** The last message copied from the source conversation into the fork. */
+  forkedFromMessageId?: string
   lastMessagedAt: number
   createdAt: number
   updatedAt: number
@@ -66,7 +77,53 @@ export interface ConversationStore {
     target: PinConversationTarget | null,
   ): Promise<ConversationSummary | null>
   delete(id: string): Promise<boolean>
+  /**
+   * Copies a prefix of a conversation into a new one that records where it
+   * came from. The source row is never modified.
+   */
+  fork(input: ForkConversationInput): Promise<ForkConversationResult>
+  /** Text search over stored messages, best hits first. */
+  search(query: string, limit: number): Promise<ConversationSearchHit[]>
 }
+
+export interface ForkConversationInput {
+  sourceId: string
+  messageId: string
+  /**
+   * `through` keeps the messages up to and including `messageId` (branch from
+   * here); `before` stops just ahead of it (edit-and-resend of that message).
+   */
+  mode: 'through' | 'before'
+  /** Id for the new conversation; generated when omitted. */
+  newId?: string
+  /**
+   * Fallback anchor for a message the client knows by a different id. A live
+   * panel holds client-generated ids for messages the server stored under its
+   * own, so the anchor is re-found by role and text, nearest to the same
+   * position among that role's messages. Only an exact text match counts:
+   * branching at the wrong place is worse than refusing.
+   */
+  hint?: ForkAnchorHint
+}
+
+export interface ForkAnchorHint {
+  role: 'user' | 'assistant'
+  /** The normalized text, or only its beginning when `length` is given. */
+  text: string
+  /** Zero-based position among the client's messages of the same role. */
+  occurrence: number
+  /**
+   * Full normalized length of a long message whose `text` is a prefix. The
+   * match then needs that prefix and exactly this length.
+   */
+  length?: number
+}
+
+export type ForkConversationResult =
+  | { ok: true; conversation: ConversationDetail }
+  | { ok: false; reason: 'source_not_found' | 'message_not_found' }
+
+export type { ConversationSearchHit } from './conversation-search'
 
 /** The provider/model pair a conversation can be pinned to. */
 export interface PinConversationTarget {
@@ -83,12 +140,20 @@ const SUMMARY_COLUMNS = {
   providerId: conversations.providerId,
   modelId: conversations.modelId,
   pinnedAt: conversations.pinnedAt,
+  forkedFromConversationId: conversations.forkedFromConversationId,
+  forkedFromMessageId: conversations.forkedFromMessageId,
   lastMessagedAt: conversations.lastMessagedAt,
   createdAt: conversations.createdAt,
   updatedAt: conversations.updatedAt,
 } as const
 
 const MAX_SNIPPET_CHARS = 200
+/**
+ * How many matching rows the search scores. LIKE pre-filters in SQLite; the
+ * text extraction and scoring run in JS, so this bounds that work on large
+ * histories while still covering the most recent matches.
+ */
+const MAX_SEARCH_CANDIDATES = 200
 
 export class DbConversationStore implements ConversationStore {
   private readonly injectedDb?: BrowserOsDatabase
@@ -188,6 +253,76 @@ export class DbConversationStore implements ConversationStore {
     })
   }
 
+  async fork(input: ForkConversationInput): Promise<ForkConversationResult> {
+    return this.withWriteLock(async () => {
+      const source =
+        this.db
+          .select()
+          .from(conversations)
+          .where(eq(conversations.id, input.sourceId))
+          .get() ?? null
+      if (!source) return { ok: false, reason: 'source_not_found' } as const
+      const anchor = resolveForkAnchor(
+        source.messages,
+        input.messageId,
+        input.hint,
+      )
+      if (!anchor) return { ok: false, reason: 'message_not_found' } as const
+      const messages = sliceForFork(source.messages, anchor, input.mode)
+      if (!messages) return { ok: false, reason: 'message_not_found' } as const
+
+      const now = Date.now()
+      const row: ConversationRow = {
+        id: input.newId ?? crypto.randomUUID(),
+        messages,
+        lastUserMessage: extractLastUserText(messages) ?? null,
+        origin: source.origin,
+        targetType: source.targetType,
+        agentId: source.agentId,
+        // The fork resumes on the same agent/model as its source.
+        providerId: source.providerId,
+        modelId: source.modelId,
+        pinnedAt: source.pinnedAt,
+        forkedFromConversationId: source.id,
+        forkedFromMessageId: anchor,
+        lastMessagedAt: now,
+        createdAt: now,
+        updatedAt: now,
+      }
+      this.db.insert(conversations).values(row).run()
+      logger.info('Conversation forked', {
+        conversationId: row.id,
+        sourceId: source.id,
+        messageCount: messages.length,
+      })
+      return { ok: true, conversation: toDetail(row) } as const
+    })
+  }
+
+  async search(query: string, limit: number): Promise<ConversationSearchHit[]> {
+    const terms = tokenizeSearchQuery(query)
+    if (terms.length === 0) return []
+    // LIKE is a coarse pre-filter over the JSON blob (it also matches keys and
+    // tool payloads); real matching happens on extracted message text below.
+    const filters: SQL[] = terms.map(
+      (term) =>
+        sql`${conversations.messages} LIKE ${`%${escapeLikePattern(term)}%`} ESCAPE '\\'`,
+    )
+    const rows = this.db
+      .select({
+        id: conversations.id,
+        messages: conversations.messages,
+        updatedAt: conversations.updatedAt,
+        lastMessagedAt: conversations.lastMessagedAt,
+      })
+      .from(conversations)
+      .where(filters.length === 1 ? filters[0] : or(...filters))
+      .orderBy(desc(conversations.lastMessagedAt))
+      .limit(MAX_SEARCH_CANDIDATES)
+      .all()
+    return searchConversationMessages(rows, query, limit)
+  }
+
   private upsert(
     input: SaveConversationInput,
     messages: UIMessage[],
@@ -212,6 +347,10 @@ export class DbConversationStore implements ConversationStore {
       modelId: input.modelId ?? existing?.modelId ?? null,
       pinnedAt:
         input.providerId || input.modelId ? now : (existing?.pinnedAt ?? null),
+      // Lineage is set once at fork time; ordinary saves never change it, which
+      // is also why it is absent from the conflict update below.
+      forkedFromConversationId: existing?.forkedFromConversationId ?? null,
+      forkedFromMessageId: existing?.forkedFromMessageId ?? null,
       lastMessagedAt: input.lastMessagedAt ?? now,
       createdAt: existing?.createdAt ?? now,
       updatedAt: now,
@@ -260,6 +399,8 @@ function toSummary(row: SummaryFields): ConversationSummary {
     providerId: row.providerId ?? undefined,
     modelId: row.modelId ?? undefined,
     pinnedAt: row.pinnedAt ?? undefined,
+    forkedFromConversationId: row.forkedFromConversationId ?? undefined,
+    forkedFromMessageId: row.forkedFromMessageId ?? undefined,
     lastMessagedAt: row.lastMessagedAt,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
@@ -281,4 +422,54 @@ function extractLastUserText(messages: UIMessage[]): string | undefined {
     if (text) return text.slice(0, MAX_SNIPPET_CHARS)
   }
   return undefined
+}
+
+/**
+ * The message prefix a fork keeps, or null when the anchor is not in the
+ * conversation. Messages are copied by value (the JSON column round-trips), so
+ * the fork and its source never share mutable state.
+ */
+export function sliceForFork(
+  messages: UIMessage[],
+  messageId: string,
+  mode: ForkConversationInput['mode'],
+): UIMessage[] | null {
+  const index = messages.findIndex((message) => message.id === messageId)
+  if (index < 0) return null
+  return messages.slice(0, mode === 'through' ? index + 1 : index)
+}
+
+/**
+ * The stored id of the message a fork is anchored on: the id itself when the
+ * store knows it, otherwise the same-role message with identical text closest
+ * to the hinted position. Null when neither finds it.
+ */
+export function resolveForkAnchor(
+  messages: UIMessage[],
+  messageId: string,
+  hint?: ForkAnchorHint,
+): string | null {
+  if (messages.some((message) => message.id === messageId)) return messageId
+  if (!hint) return null
+  // A long message arrives as a prefix plus its full length; the prefix is
+  // compared as sent (normalizing could drop a space cut at its end).
+  const wanted =
+    hint.length === undefined
+      ? hint.text.replace(/\s+/g, ' ').trim()
+      : hint.text
+  if (!wanted.trim()) return null
+  const matches = (text: string) =>
+    hint.length === undefined
+      ? text === wanted
+      : text.length === hint.length && text.startsWith(wanted)
+  let best: { id: string; distance: number } | null = null
+  let occurrence = -1
+  for (const message of messages) {
+    if (message.role !== hint.role) continue
+    occurrence += 1
+    if (!matches(extractMessageText(message))) continue
+    const distance = Math.abs(occurrence - hint.occurrence)
+    if (!best || distance < best.distance) best = { id: message.id, distance }
+  }
+  return best?.id ?? null
 }

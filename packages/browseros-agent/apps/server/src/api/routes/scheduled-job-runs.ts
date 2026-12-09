@@ -7,6 +7,7 @@
 import { zValidator } from '@hono/zod-validator'
 import { Hono } from 'hono'
 import { z } from 'zod'
+import { computeRunDiff } from '../../lib/schedules/run-diff'
 import {
   dbScheduledJobRunStore,
   type ScheduledJobRunStore,
@@ -39,6 +40,8 @@ const UpsertRunSchema = z.object({
   executionLog: z.string().nullish(),
   toolCalls: z.array(ToolCallSchema).nullish(),
   error: z.string().nullish(),
+  /** 1 for a scheduled firing's first attempt, 2+ for its retries. */
+  attempt: z.number().int().min(1).optional(),
   createdAt: z.number().optional(),
 })
 
@@ -59,10 +62,19 @@ export function createScheduledJobRunRoutes(
       zValidator('param', IdParamSchema),
       zValidator('json', UpsertRunSchema),
       async (c) => {
-        const run = await store.upsert({
-          ...c.req.valid('json'),
-          id: c.req.valid('param').runId,
-        })
+        const input = c.req.valid('json')
+        const id = c.req.valid('param').runId
+        // The diff is the server's to compute, never the client's to send:
+        // only a completed write recomputes it, against the previous completed
+        // run, so a running or failed write leaves whatever is stored alone.
+        const diffFromPrevious =
+          input.status === 'completed'
+            ? computeRunDiff(
+                await store.previousCompleted(input.jobId, input.startedAt, id),
+                input,
+              )
+            : undefined
+        const run = await store.upsert({ ...input, id, diffFromPrevious })
         // Every write, not just the first: a run is written twice, when it
         // starts and when it finishes, and pruning is bounded and idempotent.
         // The import path deliberately does not prune, so it stays additive.

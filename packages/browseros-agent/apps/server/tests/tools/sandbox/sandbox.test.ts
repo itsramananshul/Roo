@@ -1,0 +1,319 @@
+import { afterAll, beforeAll, describe, expect, it } from 'bun:test'
+import { randomUUID } from 'node:crypto'
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+} from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { buildServerTools } from '../../../src/api/services/mcp/server-tools'
+import { sandboxToolNames } from '../../../src/tools/sandbox/ai-sdk-tools'
+import {
+  buildMacosSandboxProfile,
+  fullAccessEnv,
+  runSandboxCommand,
+  sandboxConfinementSupported,
+  sandboxEnv,
+} from '../../../src/tools/sandbox/exec'
+import { sandboxServerToolFactories } from '../../../src/tools/sandbox/mcp-tools'
+import {
+  runSandboxExec,
+  runSandboxList,
+  runSandboxRead,
+  runSandboxWrite,
+} from '../../../src/tools/sandbox/operations'
+import {
+  ensureSandboxWorkspace,
+  sandboxDirName,
+} from '../../../src/tools/sandbox/workspace'
+
+const previous = process.env.BROWSEROS_DIR
+let stateDir: string
+const conversationId = `conv-${randomUUID()}`
+const isMac = sandboxConfinementSupported()
+
+beforeAll(() => {
+  stateDir = mkdtempSync(join(tmpdir(), 'sandbox-test-'))
+  process.env.BROWSEROS_DIR = stateDir
+})
+afterAll(() => {
+  if (previous === undefined) delete process.env.BROWSEROS_DIR
+  else process.env.BROWSEROS_DIR = previous
+  rmSync(stateDir, { recursive: true, force: true })
+})
+
+describe('sandbox workspace', () => {
+  it('gives each conversation its own directory under the data dir', async () => {
+    const root = await ensureSandboxWorkspace(conversationId)
+    expect(root.endsWith(join('sandbox', conversationId))).toBe(true)
+    expect(sandboxDirName('../../etc')).toMatch(/^[0-9a-f]{32}$/)
+  })
+
+  it('writes, appends, reads and lists files', async () => {
+    expect(
+      (
+        await runSandboxWrite(conversationId, {
+          path: 'data/a.txt',
+          content: 'one',
+        })
+      ).isError,
+    ).toBeFalsy()
+    await runSandboxWrite(conversationId, {
+      path: 'data/a.txt',
+      content: '+two',
+      append: true,
+    })
+    expect(
+      (await runSandboxRead(conversationId, { path: 'data/a.txt' })).text,
+    ).toBe('one+two')
+    const listing = await runSandboxList(conversationId, { recursive: true })
+    expect(listing.text).toContain('data/')
+    expect(listing.text).toContain('data/a.txt (7 bytes)')
+  })
+
+  it('rejects traversal, absolute paths and symlink escapes', async () => {
+    const outside = await runSandboxWrite(conversationId, {
+      path: '../escape.txt',
+      content: 'x',
+    })
+    expect(outside.isError).toBe(true)
+    const absolute = await runSandboxRead(conversationId, {
+      path: '/etc/hosts',
+    })
+    expect(absolute.isError).toBe(true)
+    const root = await ensureSandboxWorkspace(conversationId)
+    symlinkSync(stateDir, join(root, 'link'))
+    const viaLink = await runSandboxWrite(conversationId, {
+      path: 'link/owned.txt',
+      content: 'x',
+    })
+    expect(viaLink.isError).toBe(true)
+    expect(existsSync(join(stateDir, 'owned.txt'))).toBe(false)
+  })
+
+  it('needs a conversation', async () => {
+    const result = await runSandboxList(undefined, {})
+    expect(result.isError).toBe(true)
+    expect(result.text).toContain('needs a conversation')
+  })
+})
+
+describe('sandbox exposure', () => {
+  it('offers exec only in full-access mode', () => {
+    expect(
+      sandboxToolNames({
+        conversationId,
+        accessMode: 'auto',
+        confinementSupported: false,
+      }),
+    ).not.toContain('sandbox_exec')
+    expect(
+      sandboxToolNames({
+        conversationId,
+        accessMode: 'full',
+        confinementSupported: false,
+      }),
+    ).toContain('sandbox_exec')
+    expect(
+      sandboxToolNames({
+        conversationId,
+        accessMode: 'auto',
+        confinementSupported: true,
+      }),
+    ).not.toContain('sandbox_exec')
+  })
+
+  it('passes commands a minimal environment without server secrets', () => {
+    const env = sandboxEnv({
+      PATH: '/usr/bin',
+      HOME: '/Users/x',
+      OPENAI_API_KEY: 'sk-test',
+      BROWSEROS_DIR: '/secret',
+    })
+    expect(env).toEqual({ PATH: '/usr/bin', HOME: '/Users/x' })
+  })
+
+  it('keeps only read/list in read-only /mcp catalogues and never serves exec', () => {
+    expect(
+      sandboxServerToolFactories().map(
+        (factory) => factory({ getBrowserContext: () => undefined }).name,
+      ),
+    ).toEqual(['sandbox_write', 'sandbox_read', 'sandbox_list'])
+    const readOnly = buildServerTools(
+      { conversationId, getBrowserContext: () => undefined },
+      true,
+    ).map((tool) => tool.name)
+    expect(readOnly).toContain('sandbox_read')
+    expect(readOnly).toContain('sandbox_list')
+    expect(readOnly).not.toContain('sandbox_write')
+    expect(readOnly).not.toContain('sandbox_exec')
+  })
+})
+
+describe('sandbox_exec', () => {
+  it('builds a profile that denies writes except the allowed dirs', () => {
+    const profile = buildMacosSandboxProfile([
+      '/x/ws',
+      '/private/tmp',
+      '/odd "dir"',
+    ])
+    expect(profile).toContain('(allow default)')
+    expect(profile).toContain('(deny file-write*)')
+    expect(profile).toContain('(subpath "/x/ws")')
+    expect(profile).toContain('(subpath "/dev")')
+    expect(profile).toContain('(subpath "/odd \\"dir\\"")')
+  })
+
+  it('runs in the workspace and reports exit codes', async () => {
+    const ok = await runSandboxExec(conversationId, {
+      command: 'echo hello > out.txt && cat out.txt && pwd',
+    })
+    expect(ok.isError).toBeFalsy()
+    expect(ok.text).toContain('Exit code: 0')
+    expect(ok.text).toContain('hello')
+    expect(ok.text).toContain(sandboxDirName(conversationId))
+    const failed = await runSandboxExec(conversationId, {
+      command: 'echo boom >&2; exit 3',
+    })
+    expect(failed.isError).toBe(true)
+    expect(failed.text).toContain('Exit code: 3')
+    expect(failed.text).toContain('stderr:\nboom')
+  })
+
+  it.if(isMac)(
+    'denies writes outside the workspace and temp dirs but allows reads',
+    async () => {
+      // apps/server lives outside /private/tmp and /private/var/folders.
+      const target = join(process.cwd(), `.sandbox-escape-${randomUUID()}`)
+      try {
+        const denied = await runSandboxExec(conversationId, {
+          command: `cat /etc/hosts > /dev/null && echo read-ok; echo pwned > '${target}'`,
+        })
+        expect(denied.text).toContain('read-ok')
+        expect(denied.text).toContain('Operation not permitted')
+        expect(denied.isError).toBe(true)
+        expect(existsSync(target)).toBe(false)
+      } finally {
+        rmSync(target, { force: true })
+      }
+
+      const temp = await runSandboxExec(conversationId, {
+        command: 'f=$(mktemp) && echo ok > "$f" && cat "$f" && rm "$f"',
+      })
+      expect(temp.text).toContain('Exit code: 0')
+    },
+  )
+
+  it.if(isMac)(
+    'denies temp-dir writes when only the workspace is writable',
+    async () => {
+      const root = await ensureSandboxWorkspace(conversationId)
+      const target = join('/private/tmp', `sandbox-escape-${randomUUID()}`)
+      try {
+        const result = await runSandboxCommand({
+          command: `echo x > '${target}'`,
+          cwd: root,
+          writableDirs: [root],
+          confine: true,
+        })
+        expect(result.exitCode).not.toBe(0)
+        expect(existsSync(target)).toBe(false)
+      } finally {
+        rmSync(target, { force: true })
+      }
+    },
+  )
+
+  it('kills the whole process tree on abort', async () => {
+    const marker = `61.${Math.floor(Math.random() * 1e6)}`
+    const controller = new AbortController()
+    const running = runSandboxExec(
+      conversationId,
+      { command: `sleep ${marker} & sleep ${marker}; wait` },
+      controller.signal,
+    )
+    await Bun.sleep(300)
+    controller.abort()
+    const result = await running
+    expect(result.isError).toBe(true)
+    expect(result.text).toContain('Stopped by the user')
+    await Bun.sleep(200)
+    const survivors = Bun.spawnSync(['pgrep', '-f', `sleep ${marker}`])
+      .stdout.toString()
+      .trim()
+    expect(survivors).toBe('')
+  })
+
+  it('caps captured output', async () => {
+    const root = await ensureSandboxWorkspace(conversationId)
+    const result = await runSandboxCommand({
+      command: 'i=0; while [ $i -lt 2000 ]; do echo line-$i; i=$((i+1)); done',
+      cwd: root,
+      confine: false,
+      maxCapturedBytes: 1000,
+    })
+    expect(result.exitCode).toBe(0)
+    expect(result.stdout.length).toBeLessThanOrEqual(1000)
+    expect(result.stdout).toContain('line-1999')
+    expect(result.droppedBytes).toBeGreaterThan(0)
+  })
+
+  it('full access lifts the workspace limits: any folder, absolute paths, no confinement', async () => {
+    const outside = mkdtempSync(join(process.cwd(), '.sandbox-full-'))
+    try {
+      const target = join(outside, 'made-by-agent.txt')
+      const exec = await runSandboxExec(
+        conversationId,
+        { command: `echo full > '${target}' && pwd`, cwd: outside },
+        undefined,
+        { fullAccess: true },
+      )
+      expect(exec.isError).toBeFalsy()
+      expect(exec.text).toContain('Full access: not confined.')
+      expect(readFileSync(target, 'utf-8').trim()).toBe('full')
+
+      const wrote = await runSandboxWrite(
+        conversationId,
+        { path: join(outside, 'nested', 'b.txt'), content: 'abs' },
+        { fullAccess: true },
+      )
+      expect(wrote.isError).toBeFalsy()
+      const read = await runSandboxRead(
+        conversationId,
+        { path: join(outside, 'nested', 'b.txt') },
+        { fullAccess: true },
+      )
+      expect(read.text).toBe('abs')
+      const listed = await runSandboxList(
+        conversationId,
+        { path: outside, recursive: true },
+        { fullAccess: true },
+      )
+      expect(listed.text).toContain(join(outside, 'nested', 'b.txt'))
+
+      // Without full access the same absolute path is refused.
+      const refused = await runSandboxRead(conversationId, {
+        path: join(outside, 'nested', 'b.txt'),
+      })
+      expect(refused.isError).toBe(true)
+    } finally {
+      rmSync(outside, { recursive: true, force: true })
+    }
+  })
+
+  it('full-access env keeps server secrets out but finds user tools', () => {
+    const env = fullAccessEnv({
+      PATH: '/usr/bin:/bin',
+      HOME: '/Users/x',
+      SECRET_TOKEN: 'nope',
+    })
+    expect(env.SECRET_TOKEN).toBeUndefined()
+    if (process.platform !== 'win32') {
+      expect(env.PATH?.split(':')).toContain('/opt/homebrew/bin')
+      expect(env.PATH?.split(':')).toContain('/Users/x/.bun/bin')
+    }
+  })
+})

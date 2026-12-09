@@ -107,7 +107,7 @@ describe('registerBrowserTools', () => {
     registerBrowserTools(fake.server as never, session)
 
     expect([...fake.handlers.keys()]).toEqual(BROWSER_TOOLS.map((t) => t.name))
-    expect(fake.handlers.size).toBe(19)
+    expect(fake.handlers.size).toBe(BROWSER_TOOLS.length)
     expect(fake.configs.get('tabs')?.inputSchema).toBeDefined()
   })
 
@@ -486,7 +486,7 @@ describe('registerBrowserTools', () => {
     )
   })
 
-  it('defaults wait timeouts to two seconds', async () => {
+  it('ends a text wait only at a timeout the caller set', async () => {
     const fake = createFakeServer()
     const session = {
       pages: {
@@ -510,6 +510,7 @@ describe('registerBrowserTools', () => {
         page: 3,
         for: 'text',
         value: 'ready',
+        timeout: 10000,
       })
 
       expect(result?.isError).toBeFalsy()
@@ -517,7 +518,7 @@ describe('registerBrowserTools', () => {
       expect(result?.content).toEqual([
         expect.objectContaining({
           type: 'text',
-          text: 'timed out after 10000ms waiting for text',
+          text: 'not matched within the 10000ms timeout you set, waiting for text',
         }),
       ])
     } finally {
@@ -527,7 +528,9 @@ describe('registerBrowserTools', () => {
     const inputSchema = fake.configs.get('wait')?.inputSchema as
       | { shape?: { timeout?: { description?: string } } }
       | undefined
-    expect(inputSchema?.shape?.timeout?.description).toContain('default 10000')
+    expect(inputSchema?.shape?.timeout?.description).toContain(
+      'default: no limit',
+    )
   })
 
   it('runs server-runtime JavaScript against the browser session', async () => {
@@ -1351,23 +1354,21 @@ return 'late'
             handlers.downloadProgress?.({ guid: 'g1', state: 'completed' })
           },
         }),
-        pages: {
-          getSession: async () => ({
-            session: {
-              Page: {
-                setDownloadBehavior: async (params: { behavior: string }) => {
-                  behaviors.push(params.behavior)
-                },
-                on: (event: string, handler: DownloadHandler) => {
-                  handlers[event] = handler
-                  return () => {
-                    delete handlers[event]
-                  }
-                },
-              },
+        // Downloads are browser-wide: Browser.setDownloadBehavior + events.
+        protocol: {
+          Browser: {
+            setDownloadBehavior: async (params: { behavior: string }) => {
+              behaviors.push(params.behavior)
             },
-          }),
+            on: (event: string, handler: DownloadHandler) => {
+              handlers[event] = handler
+              return () => {
+                delete handlers[event]
+              }
+            },
+          },
         },
+        pages: {},
       } as unknown as BrowserSession
 
       registerBrowserTools(fake.server as never, session)

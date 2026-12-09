@@ -129,12 +129,47 @@ describe('/chat server-owned run routes', () => {
       createStream: () => new ReadableStream<UIMessageChunk>(),
     })
 
-    const response = await route(runs).request(`/${conversationId}/stop`, {
-      method: 'POST',
-    })
+    const response = await route(runs).request(
+      `http://localhost/${conversationId}/stop`,
+      {
+        method: 'POST',
+        headers: { Host: 'localhost', Origin: 'chrome-extension://assistant' },
+      },
+      localServer,
+    )
 
     expect(await response.json()).toEqual({ stopped: true })
     expect(runs.getSnapshot(conversationId)?.status).toBe('aborted')
+  })
+
+  it('refuses a stop from an untrusted origin and leaves the run going', async () => {
+    const runs = new ConversationRuns()
+    const conversationId = crypto.randomUUID()
+    await runs.start({
+      conversationId,
+      messages: [],
+      createStream: () => new ReadableStream<UIMessageChunk>(),
+    })
+    const app = route(runs)
+
+    const fromWebPage = await app.request(
+      `http://localhost/${conversationId}/stop`,
+      {
+        method: 'POST',
+        headers: { Host: 'localhost', Origin: 'https://evil.example' },
+      },
+      localServer,
+    )
+    const withoutOrigin = await app.request(
+      `http://localhost/${conversationId}/stop`,
+      { method: 'POST', headers: { Host: 'localhost' } },
+      localServer,
+    )
+
+    expect(fromWebPage.status).toBe(403)
+    expect(withoutOrigin.status).toBe(403)
+    expect(runs.getSnapshot(conversationId)?.status).toBe('running')
+    await runs.stop(conversationId)
   })
 })
 

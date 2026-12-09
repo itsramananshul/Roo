@@ -1,15 +1,19 @@
 import { describe, expect, it } from 'bun:test'
 import type { UIMessage } from 'ai'
 import { createConversationRoutes } from '../../../src/api/routes/conversations'
-import type {
-  ConversationDetail,
-  ConversationStore,
-  ConversationSummary,
-  PinConversationTarget,
-  SaveConversationInput,
+import {
+  type ConversationDetail,
+  type ConversationStore,
+  type ConversationSummary,
+  type ForkConversationInput,
+  type ForkConversationResult,
+  type PinConversationTarget,
+  type SaveConversationInput,
+  sliceForFork,
 } from '../../../src/lib/conversations/conversation-store'
 
 const CONVERSATION_ID = '00000000-0000-4000-8000-000000000001'
+const FORK_ID = '00000000-0000-4000-8000-0000000000f1'
 
 describe('conversation routes', () => {
   it('lists conversation summaries', async () => {
@@ -36,6 +40,62 @@ describe('conversation routes', () => {
     expect(await response.json()).toMatchObject({
       conversation: { id: CONVERSATION_ID, messages: [{ id: 'u1' }] },
     })
+  })
+
+  it('forks a conversation through a message and exposes its lineage', async () => {
+    const store = new MemoryConversationStore([detail(CONVERSATION_ID, 'hi')])
+    const routes = createConversationRoutes({ store })
+
+    const response = await routes.request(`/${CONVERSATION_ID}/fork`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ messageId: 'u1' }),
+    })
+    expect(response.status).toBe(201)
+    expect(await response.json()).toMatchObject({
+      conversation: {
+        id: FORK_ID,
+        forkedFromConversationId: CONVERSATION_ID,
+        forkedFromMessageId: 'u1',
+        messages: [{ id: 'u1' }],
+      },
+    })
+
+    const loaded = await routes.request(`/${FORK_ID}`)
+    expect(await loaded.json()).toMatchObject({
+      conversation: { forkedFromConversationId: CONVERSATION_ID },
+    })
+    // The source is untouched.
+    expect((await store.get(CONVERSATION_ID))?.messages).toHaveLength(1)
+  })
+
+  it('answers 404 when forking from an unknown message', async () => {
+    const store = new MemoryConversationStore([detail(CONVERSATION_ID, 'hi')])
+    const routes = createConversationRoutes({ store })
+    const response = await routes.request(`/${CONVERSATION_ID}/fork`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ messageId: 'missing', mode: 'before' }),
+    })
+    expect(response.status).toBe(404)
+  })
+
+  it('accepts a long message as a bounded prefix plus its length', async () => {
+    const store = new MemoryConversationStore([detail(CONVERSATION_ID, 'hi')])
+    const routes = createConversationRoutes({ store })
+    const hint = {
+      role: 'user',
+      text: 'x'.repeat(2_000),
+      occurrence: 0,
+      length: 250_000,
+    }
+    const response = await routes.request(`/${CONVERSATION_ID}/fork`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ messageId: 'u1', hint }),
+    })
+    expect(response.status).toBe(201)
+    expect(store.lastFork?.hint).toEqual(hint)
   })
 
   it('returns 404 for an unknown conversation', async () => {
@@ -175,7 +235,7 @@ class MemoryConversationStore
   implements
     Pick<
       ConversationStore,
-      'list' | 'get' | 'save' | 'insertIfAbsent' | 'pin' | 'delete'
+      'list' | 'get' | 'save' | 'insertIfAbsent' | 'pin' | 'delete' | 'fork'
     >
 {
   private readonly byId = new Map<string, ConversationDetail>()
@@ -235,5 +295,24 @@ class MemoryConversationStore
 
   async delete(id: string): Promise<boolean> {
     return this.byId.delete(id)
+  }
+
+  lastFork?: ForkConversationInput
+
+  async fork(input: ForkConversationInput): Promise<ForkConversationResult> {
+    this.lastFork = input
+    const source = this.byId.get(input.sourceId)
+    if (!source) return { ok: false, reason: 'source_not_found' }
+    const messages = sliceForFork(source.messages, input.messageId, input.mode)
+    if (!messages) return { ok: false, reason: 'message_not_found' }
+    const conversation: ConversationDetail = {
+      ...source,
+      id: input.newId ?? FORK_ID,
+      messages,
+      forkedFromConversationId: source.id,
+      forkedFromMessageId: input.messageId,
+    }
+    this.byId.set(conversation.id, conversation)
+    return { ok: true, conversation }
   }
 }

@@ -17,7 +17,7 @@ import { ConversationIdParamSchema } from '../utils/validation'
 
 type ConversationRouteStore = Pick<
   ConversationStore,
-  'list' | 'get' | 'delete' | 'insertIfAbsent' | 'pin'
+  'list' | 'get' | 'delete' | 'insertIfAbsent' | 'pin' | 'fork'
 >
 
 const ImportConversationSchema = z.object({
@@ -39,6 +39,31 @@ const PinConversationSchema = z
   .refine((value) => value.providerId || value.modelId, {
     message: 'providerId or modelId is required',
   })
+
+/**
+ * Re-finds a message the client knows by its own id (see resolveForkAnchor).
+ * A long message is sent as a prefix plus its full `length`; older clients
+ * send the whole text, which the cap still admits.
+ */
+export const ForkAnchorHintSchema = z.object({
+  role: z.enum(['user', 'assistant']),
+  text: z.string().max(100_000),
+  occurrence: z.number().int().min(0),
+  length: z.number().int().min(1).optional(),
+})
+
+/**
+ * Branches a conversation. `before` is the edit-and-resend form: the branch
+ * holds everything ahead of the edited message, which the client then sends
+ * again with new text.
+ */
+const ForkConversationSchema = z
+  .object({
+    messageId: z.string().trim().min(1).max(200),
+    mode: z.enum(['through', 'before']).optional(),
+    hint: ForkAnchorHintSchema.optional(),
+  })
+  .strict()
 
 export function createConversationRoutes(
   options: { store?: ConversationRouteStore } = {},
@@ -85,6 +110,33 @@ export function createConversationRoutes(
         const deleted = await store.delete(c.req.valid('param').conversationId)
         if (!deleted) return c.json({ error: 'Unknown conversation' }, 404)
         return c.json({ success: true })
+      },
+    )
+    .post(
+      '/:conversationId/fork',
+      zValidator('param', ConversationIdParamSchema),
+      zValidator('json', ForkConversationSchema),
+      async (c) => {
+        const { conversationId } = c.req.valid('param')
+        const { messageId, mode, hint } = c.req.valid('json')
+        const result = await store.fork({
+          sourceId: conversationId,
+          messageId,
+          mode: mode ?? 'through',
+          hint,
+        })
+        if (!result.ok) {
+          return c.json(
+            {
+              error:
+                result.reason === 'source_not_found'
+                  ? 'Unknown conversation'
+                  : 'Unknown message',
+            },
+            404,
+          )
+        }
+        return c.json({ conversation: result.conversation }, 201)
       },
     )
     .put(

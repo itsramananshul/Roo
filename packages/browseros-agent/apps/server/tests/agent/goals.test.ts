@@ -11,6 +11,8 @@ import {
   finishGoal,
   getGoal,
   goalOutcomeFromText,
+  pauseGoal,
+  resumeGoal,
   setGoal,
 } from '../../src/agent/goals'
 
@@ -57,6 +59,27 @@ describe('conversation goals', () => {
     clearGoal('goal-b')
   })
 
+  it('pauses an active goal and resumes it with the same text', () => {
+    const id = 'goal-pause'
+    setGoal(id, 'collect every listing')
+    expect(pauseGoal(id)?.status).toBe('paused')
+    // Paused is not active: the run loop must not re-enter it.
+    expect(activeGoal(id)).toBeUndefined()
+    expect(getGoal(id)?.text).toBe('collect every listing')
+    expect(resumeGoal(id)?.status).toBe('active')
+    expect(activeGoal(id)?.text).toBe('collect every listing')
+    clearGoal(id)
+  })
+
+  it('does not pause a goal that already finished', () => {
+    const id = 'goal-pause-finished'
+    setGoal(id, 'x')
+    finishGoal(id, 'complete')
+    expect(pauseGoal(id)).toBeUndefined()
+    expect(getGoal(id)?.status).toBe('complete')
+    clearGoal(id)
+  })
+
   it('reports a finished goal only when it was already active', () => {
     expect(finishGoal('goal-never-set', 'complete')).toBeUndefined()
   })
@@ -80,5 +103,27 @@ describe('goalOutcomeFromText', () => {
 
   it('ignores ordinary text', () => {
     expect(goalOutcomeFromText('I have started the export')).toBeUndefined()
+  })
+
+  it('ignores a marker quoted early in a long message', () => {
+    expect(
+      goalOutcomeFromText(
+        'I will write GOAL_COMPLETE: when done.\nStep 1.\nStep 2.\nStep 3.\nStep 4.',
+      ),
+    ).toBeUndefined()
+  })
+
+  it('ignores a marker that is not at the start of a line', () => {
+    expect(
+      goalOutcomeFromText('Remember to end with GOAL_COMPLETE: summary'),
+    ).toBeUndefined()
+  })
+
+  it('accepts light markdown around a marker near the end', () => {
+    expect(
+      goalOutcomeFromText(
+        'All set.\n**GOAL_COMPLETE:** exported 12 files\nThanks!',
+      ),
+    ).toEqual({ status: 'complete', message: 'exported 12 files\nThanks!' })
   })
 })

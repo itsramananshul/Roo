@@ -15,6 +15,14 @@ Observe → Act → Verify:
 - Use refs with act for click, fill, hover, select, press, scroll, and coordinate actions.
 - Use navigate for url/back/forward/reload; it returns a fresh snapshot because refs are invalidated.
 - Use read or grep for page text, screenshot for visual state, wait for explicit conditions, and run for page-context JavaScript only.
+- screenshot_marks draws numbered boxes over clickable elements; then act mark=N clicks/fills that element (no ref needed).
+- extract pulls tables (mode="tables"), repeated items (mode="records" with itemSelector + fields) or an auto-detected list (mode="auto") into json/csv/xlsx deterministically; scroll=N loads lazy content first.
+
+Files and documents:
+- document_docx (blocks or Markdown), document_xlsx (sheets, formulas), document_csv, document_pdf (from HTML) and document_pptx save deliverables and return the path.
+- pdf_form action="inspect" lists a PDF's form fields; action="fill" writes a filled (optionally flattened) copy.
+- image_annotate draws boxes, arrows and labels on an image or a page screenshot to show the user where something is.
+- sandbox_write / sandbox_read / sandbox_list keep files in a private per-conversation directory; run commands on them with your own shell.
 
 Obstacle handling:
 - Cookie banners, popups → dismiss and continue.

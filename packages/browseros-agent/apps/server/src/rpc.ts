@@ -1,6 +1,8 @@
 import type { createAgentRoutes } from './api/routes/agents'
 import type { createConversationRoutes } from './api/routes/conversations'
 import type { createMemoryRoutes } from './api/routes/memory'
+import type { createPlaybookRoutes } from './api/routes/playbooks'
+import type { createProviderModelRoutes } from './api/routes/provider-models'
 import type { createProvidersRoutes } from './api/routes/providers'
 import type { createRemoteRoutes } from './api/routes/remote'
 import type { createScheduledJobRunRoutes } from './api/routes/scheduled-job-runs'
@@ -23,8 +25,11 @@ export type {
   MemoryNoteKind,
   MemorySettings,
 } from './lib/memory/memory-store'
+export type PlaybookRoutes = ReturnType<typeof createPlaybookRoutes>
+export type { Playbook, PlaybookKind } from './lib/playbooks/playbook-store'
 export type AgentRoutes = ReturnType<typeof createAgentRoutes>
 export type ProviderRoutes = ReturnType<typeof createProvidersRoutes>
+export type ProviderModelRoutes = ReturnType<typeof createProviderModelRoutes>
 export type RemoteRoutes = ReturnType<typeof createRemoteRoutes>
 export type {
   RemotePairingCode,

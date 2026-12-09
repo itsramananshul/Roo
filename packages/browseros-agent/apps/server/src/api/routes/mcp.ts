@@ -12,6 +12,10 @@ import {
 } from '@modelcontextprotocol/server'
 import { Hono } from 'hono'
 import { logger } from '../../lib/logger'
+import {
+  MCP_CALL_BUDGET_QUERY_PARAM,
+  parseMcpCallBudgetMs,
+} from '../../lib/mcp-call-budget'
 import { metrics } from '../../lib/metrics'
 import { Sentry } from '../../lib/sentry'
 import { rejectBrowserFetch } from '../middleware/reject-browser-fetch'
@@ -57,6 +61,9 @@ export function createMcpRoutes(deps: McpRouteDeps) {
       req.headers.get(BROWSEROS_TOOL_LEASE_HEADER)?.trim() || undefined
     const includeStructuredContent = url.searchParams.get('structured') === '1'
     const requestedReadOnly = url.searchParams.get('read_only') === '1'
+    const toolCallBudgetMs = parseMcpCallBudgetMs(
+      url.searchParams.get(MCP_CALL_BUDGET_QUERY_PARAM),
+    )
     const logContext: McpRequestLogContext = {
       leased: leaseToken !== undefined,
       requestedReadOnly,
@@ -66,6 +73,7 @@ export function createMcpRoutes(deps: McpRouteDeps) {
       leaseToken,
       includeStructuredContent,
       requestedReadOnly,
+      toolCallBudgetMs,
       logContext,
     }
   }
@@ -80,11 +88,15 @@ export function createMcpRoutes(deps: McpRouteDeps) {
           leaseToken: undefined,
           includeStructuredContent: false,
           requestedReadOnly: false,
+          toolCallBudgetMs: undefined,
         }
     return deps.browserMcp.createMcpServer({
       leaseToken: scope.leaseToken,
       requestedReadOnly: scope.requestedReadOnly,
       includeStructuredContent: scope.includeStructuredContent,
+      ...(scope.toolCallBudgetMs !== undefined && {
+        toolCallBudgetMs: scope.toolCallBudgetMs,
+      }),
     })
   }
 

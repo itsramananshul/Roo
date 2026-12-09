@@ -626,6 +626,43 @@ describe('compaction E2E: generateText with tools and prepareStep', () => {
     }
   })
 
+  // Compaction's token math assumes the messages `prepareStep` returns are
+  // what the next step starts from, so the next usage reading describes the
+  // compacted prompt. AI SDK v7 does this (`stepMessagesForNextStep`); if an
+  // upgrade stops doing it, steps would alternate between compacted and full
+  // prompts and this test fails.
+  it('the SDK carries the messages prepareStep returns into the next step', async () => {
+    const inputs: ModelMessage[][] = []
+    let stepCount = 0
+    const model = createMock(async () => {
+      stepCount++
+      if (stepCount === 1) {
+        return toolCallResponse('click_element', { selector: '#a' }, 1_000)
+      }
+      return textResponse('Done', 1_000)
+    })
+
+    await generateText({
+      model,
+      system: SYSTEM_PROMPT,
+      tools: testTools,
+      stopWhen: stepCountIs(3),
+      prepareStep: async ({ messages }) => {
+        inputs.push(messages)
+        return {
+          messages: [
+            ...messages,
+            { role: 'user', content: `MARKER_${inputs.length}` },
+          ],
+        }
+      },
+      messages: [{ role: 'user', content: 'go' }],
+    })
+
+    expect(inputs).toHaveLength(2)
+    expect(JSON.stringify(inputs[1])).toContain('MARKER_1')
+  })
+
   it('keeps the original user request across compactions', async () => {
     const contextWindow = 8_000
     const { threshold } = computeBudget(contextWindow)

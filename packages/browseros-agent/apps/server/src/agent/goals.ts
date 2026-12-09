@@ -18,7 +18,12 @@ import { getDb } from '../lib/db'
 import { conversationGoals } from '../lib/db/schema'
 import { logger } from '../lib/logger'
 
-export type GoalStatus = 'active' | 'complete' | 'blocked'
+/**
+ * `paused` is set when the user stops a run that was working on the goal. It
+ * keeps the goal (and its banner) without letting the next, possibly
+ * unrelated, message re-enter the goal loop; resuming sets it active again.
+ */
+export type GoalStatus = 'active' | 'paused' | 'complete' | 'blocked'
 
 export interface GoalState {
   conversationId: string
@@ -59,9 +64,30 @@ export function clearGoal(conversationId: string): void {
   void deleteGoalRow(conversationId)
 }
 
+/**
+ * Pauses an active goal. Called when the user presses Stop: stopping is an
+ * explicit "not now", so the goal must not silently resume on the next turn.
+ * Returns the paused goal, or undefined when there was no active goal.
+ */
+export function pauseGoal(conversationId: string): GoalState | undefined {
+  const goal = states.get(conversationId)
+  if (goal?.status !== 'active') return undefined
+  const next: GoalState = { ...goal, status: 'paused', message: undefined }
+  states.set(conversationId, next)
+  void persistGoal(next)
+  return next
+}
+
+/** Makes a paused (or finished) goal active again with the same text. */
+export function resumeGoal(conversationId: string): GoalState | undefined {
+  const goal = states.get(conversationId)
+  if (!goal) return undefined
+  return setGoal(conversationId, goal.text)
+}
+
 export function finishGoal(
   conversationId: string,
-  status: Exclude<GoalStatus, 'active'>,
+  status: Exclude<GoalStatus, 'active' | 'paused'>,
   message?: string,
 ): GoalState | undefined {
   const goal = states.get(conversationId)
@@ -160,7 +186,7 @@ function sentinel(payload: Record<string, unknown>) {
  */
 export function buildGoalToolSet(conversationId: string): ToolSet {
   const terminal = (
-    status: Exclude<GoalStatus, 'active'>,
+    status: Exclude<GoalStatus, 'active' | 'paused'>,
     text: string | undefined,
     message: string | undefined,
   ) => {
@@ -214,19 +240,41 @@ export function buildGoalToolSet(conversationId: string): ToolSet {
 }
 
 /**
+ * How many non-empty lines may follow the marker line. The instruction asks the
+ * agent to *end* its message with the marker; a little slack allows a trailing
+ * sign-off or a wrapped reason, but a marker quoted early in a long message
+ * ("I will write GOAL_COMPLETE: when done") is not an outcome.
+ */
+const MAX_LINES_AFTER_GOAL_MARKER = 3
+
+const GOAL_MARKER_LINE =
+  /^[\s>*_`#-]*GOAL_(COMPLETE|BLOCKED)[*_`]*\s*:[*_`]*\s*(.*)$/i
+
+/**
  * ACP agents cannot call the goal tools, so they report the same outcome in
- * the text of their final message instead. This reads either marker.
+ * the text of their final message instead. This reads either marker, but only
+ * at the start of a line near the end of the message.
  */
 export function goalOutcomeFromText(
   text: string,
-): { status: Exclude<GoalStatus, 'active'>; message: string } | undefined {
-  const complete = text.match(/GOAL_COMPLETE:\s*([\s\S]*)/i)
-  if (complete) {
-    return { status: 'complete', message: complete[1]?.trim().slice(0, 2000) }
-  }
-  const blocked = text.match(/GOAL_BLOCKED:\s*([\s\S]*)/i)
-  if (blocked) {
-    return { status: 'blocked', message: blocked[1]?.trim().slice(0, 2000) }
+):
+  | { status: Exclude<GoalStatus, 'active' | 'paused'>; message: string }
+  | undefined {
+  const lines = text.split(/\r?\n/)
+  for (let index = lines.length - 1; index >= 0; index--) {
+    const match = GOAL_MARKER_LINE.exec(lines[index] ?? '')
+    if (!match) continue
+    const rest = lines.slice(index + 1)
+    if (
+      rest.filter((line) => line.trim()).length > MAX_LINES_AFTER_GOAL_MARKER
+    ) {
+      return undefined
+    }
+    const message = [match[2] ?? '', ...rest].join('\n').trim().slice(0, 2000)
+    return {
+      status: match[1]?.toUpperCase() === 'BLOCKED' ? 'blocked' : 'complete',
+      message,
+    }
   }
   return undefined
 }

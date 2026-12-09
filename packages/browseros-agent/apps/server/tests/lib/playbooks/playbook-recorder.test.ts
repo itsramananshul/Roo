@@ -1,0 +1,295 @@
+import { describe, expect, test } from 'bun:test'
+import type { UIMessage } from 'ai'
+import {
+  buildPlaybookFromConversation,
+  normalizeToolName,
+  recordPlaybookFromMessages,
+  redactUrl,
+} from '../../../src/lib/playbooks/playbook-recorder'
+
+const SNAPSHOT = [
+  '- main',
+  '  - textbox "Email" [ref=e1]',
+  '  - textbox "Password" [ref=e2]',
+  '  - button "Sign in" [ref=e3]',
+  '  - searchbox "Search expenses" [ref=e4]',
+  '  - textbox "Notes" [ref=e5]',
+].join('\n')
+
+function mcpOutput(text: string) {
+  return { content: [{ type: 'text', text }] }
+}
+
+/** A native run: typed `tool-<name>` parts. */
+const NATIVE_RUN: UIMessage[] = [
+  {
+    id: 'u1',
+    role: 'user',
+    parts: [
+      { type: 'text', text: 'File my weekly expense report.\nUse Concur.' },
+    ],
+  },
+  {
+    id: 'a1',
+    role: 'assistant',
+    parts: [
+      { type: 'step-start' },
+      {
+        type: 'tool-navigate',
+        toolCallId: 't1',
+        state: 'output-available',
+        input: {
+          page: 1,
+          action: 'url',
+          url: 'https://concur.example.com/login?next=/home&token=abc123secret',
+        },
+        output: mcpOutput(SNAPSHOT),
+      },
+      {
+        type: 'tool-snapshot',
+        toolCallId: 't2',
+        state: 'output-available',
+        input: { page: 1 },
+        output: mcpOutput(SNAPSHOT),
+      },
+      {
+        type: 'tool-snapshot',
+        toolCallId: 't3',
+        state: 'output-available',
+        input: { page: 1 },
+        output: mcpOutput(SNAPSHOT),
+      },
+      {
+        type: 'tool-act',
+        toolCallId: 't4',
+        state: 'output-available',
+        input: { page: 1, kind: 'fill', ref: 'e1', value: 'me@example.com' },
+        output: mcpOutput('ok'),
+      },
+      {
+        type: 'tool-act',
+        toolCallId: 't5',
+        state: 'output-available',
+        input: { page: 1, kind: 'click', ref: 'e2' },
+        output: mcpOutput('ok'),
+      },
+      {
+        type: 'tool-act',
+        toolCallId: 't6',
+        state: 'output-available',
+        // Typed into the focused password field: must never be recorded.
+        input: { page: 1, kind: 'type', text: 'Correct-Horse-9' },
+        output: mcpOutput('ok'),
+      },
+      {
+        type: 'tool-act',
+        toolCallId: 't7',
+        state: 'output-error',
+        input: { page: 1, kind: 'click', ref: 'e99' },
+        errorText: 'no such ref',
+      },
+      {
+        type: 'tool-act',
+        toolCallId: 't8',
+        state: 'output-available',
+        input: { page: 1, kind: 'click', ref: 'e3' },
+        output: mcpOutput('ok'),
+      },
+      {
+        type: 'tool-screenshot',
+        toolCallId: 't9',
+        state: 'output-available',
+        input: { page: 1 },
+        output: mcpOutput('image'),
+      },
+      {
+        type: 'tool-act',
+        toolCallId: 't10',
+        state: 'output-available',
+        input: {
+          page: 1,
+          kind: 'fill',
+          fields: [
+            { ref: 'e4', value: 'October travel' },
+            { ref: 'e5', value: 'my api key is sk-ant-FAKEFAKEFAKEFAKEFAKE00' },
+          ],
+        },
+        output: mcpOutput('ok'),
+      },
+      {
+        type: 'tool-act',
+        toolCallId: 't11',
+        state: 'output-available',
+        input: { page: 1, kind: 'press', key: 'Enter' },
+        output: mcpOutput('ok'),
+      },
+      {
+        type: 'tool-playbook_list',
+        toolCallId: 't12',
+        state: 'output-available',
+        input: {},
+        output: mcpOutput('none'),
+      },
+      { type: 'text', text: 'Submitted the October travel report.' },
+    ],
+  },
+  {
+    id: 'u2',
+    role: 'user',
+    parts: [{ type: 'text', text: 'Also download the PDF' }],
+  },
+  {
+    id: 'a2',
+    role: 'assistant',
+    parts: [
+      {
+        type: 'tool-tabs',
+        toolCallId: 't13',
+        state: 'output-available',
+        input: { action: 'new', url: 'https://concur.example.com/reports' },
+        output: mcpOutput('opened'),
+      },
+      { type: 'text', text: 'Downloaded it.' },
+    ],
+  },
+] as unknown as UIMessage[]
+
+/** An ACP run: `dynamic-tool` parts with MCP-prefixed names. */
+const ACP_RUN: UIMessage[] = [
+  {
+    id: 'u1',
+    role: 'user',
+    parts: [{ type: 'text', text: 'Search GitHub for bun issues' }],
+  },
+  {
+    id: 'a1',
+    role: 'assistant',
+    parts: [
+      {
+        type: 'dynamic-tool',
+        toolName: 'mcp__browseros__navigate',
+        toolCallId: 'd1',
+        state: 'output-available',
+        input: { page: 2, url: 'https://github.com/issues' },
+        output: mcpOutput('- searchbox "Search issues" [ref=e7]'),
+      },
+      {
+        type: 'dynamic-tool',
+        toolName: 'mcp__browseros__act',
+        toolCallId: 'd2',
+        state: 'output-available',
+        input: { page: 2, kind: 'fill', ref: 'e7', value: 'bun crash' },
+        output: mcpOutput('ok'),
+      },
+      {
+        type: 'dynamic-tool',
+        toolName: 'mcp__browseros__some_new_tool',
+        toolCallId: 'd3',
+        state: 'output-available',
+        input: { page: 2, query: 'x', password: 'hunter2!' },
+        output: mcpOutput('ok'),
+      },
+    ],
+  },
+] as unknown as UIMessage[]
+
+describe('playbook recorder', () => {
+  test('records a native run as readable, redacted steps', () => {
+    const recorded = recordPlaybookFromMessages(NATIVE_RUN)
+    expect(recorded.name).toBe('File my weekly expense report')
+    expect(recorded.description).toBe(
+      'File my weekly expense report. Use Concur.',
+    )
+    expect(recorded.steps).toBe(
+      [
+        '## Request',
+        '',
+        'File my weekly expense report. Use Concur.',
+        '',
+        '## Steps',
+        '',
+        '1. Open https://concur.example.com/login?next=%2Fhome&token=[redacted]',
+        '2. Look at the page (×2)',
+        '3. Fill the textbox "Email" with "me@example.com"',
+        '4. Click the textbox "Password"',
+        '5. Type [redacted] into the textbox "Password"',
+        '6. Click the button "Sign in"',
+        '7. Look at the page',
+        '8. Fill the searchbox "Search expenses" with "October travel"; the textbox "Notes" with [redacted]',
+        '9. Press Enter',
+        `10. Follow the user's follow-up: "Also download the PDF"`,
+        '11. Open a new tab at https://concur.example.com/reports',
+        '',
+        '## Expected outcome',
+        '',
+        'Downloaded it.',
+      ].join('\n'),
+    )
+    expect(recorded.actionCount).toBe(8)
+    expect(recorded.steps).not.toContain('Correct-Horse-9')
+    expect(recorded.steps).not.toContain('abc123secret')
+    expect(recorded.steps).not.toContain('sk-ant-')
+  })
+
+  test('stops at the given message', () => {
+    const recorded = recordPlaybookFromMessages(NATIVE_RUN, 'a1')
+    expect(recorded.steps).not.toContain('Also download the PDF')
+    expect(recorded.steps).toContain(
+      '## Expected outcome\n\nSubmitted the October travel report.',
+    )
+  })
+
+  test('normalizes ACP dynamic tools and redacts unknown tool args', () => {
+    const recorded = recordPlaybookFromMessages(ACP_RUN)
+    expect(recorded.steps).toContain('1. Open https://github.com/issues')
+    expect(recorded.steps).toContain(
+      '2. Fill the searchbox "Search issues" with "bun crash"',
+    )
+    expect(recorded.steps).toContain('3. Use `some_new_tool` (query="x"')
+    expect(recorded.steps).not.toContain('hunter2')
+  })
+
+  test('a run with no actions still yields a usable playbook', () => {
+    const recorded = recordPlaybookFromMessages([
+      { id: 'u', role: 'user', parts: [{ type: 'text', text: 'Hi' }] },
+    ] as UIMessage[])
+    expect(recorded.name).toBe('Hi')
+    expect(recorded.actionCount).toBe(0)
+    expect(recorded.steps).toContain('No browser actions were recorded')
+  })
+
+  test('helpers', () => {
+    expect(normalizeToolName('mcp__browseros_mcp__act')).toBe('act')
+    expect(normalizeToolName('act')).toBe('act')
+    expect(redactUrl('https://user:pw@example.com/?q=1&api_key=zzz')).toBe(
+      'https://example.com/?q=1&api_key=[redacted]',
+    )
+  })
+
+  test('reads the stored conversation', async () => {
+    const conversations = {
+      get: async (id: string) =>
+        id === 'known'
+          ? ({
+              id,
+              messages: ACP_RUN,
+              targetType: 'claude',
+              lastMessagedAt: 1,
+              createdAt: 1,
+              updatedAt: 1,
+            } as const)
+          : null,
+    }
+    expect(
+      await buildPlaybookFromConversation('missing', undefined, {
+        conversations,
+      }),
+    ).toEqual({ ok: false, reason: 'conversation_not_found' })
+    const recorded = await buildPlaybookFromConversation('known', undefined, {
+      conversations,
+    })
+    expect(recorded.ok && recorded.playbook.name).toBe(
+      'Search GitHub for bun issues',
+    )
+  })
+})

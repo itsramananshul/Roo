@@ -1,0 +1,148 @@
+/**
+ * @license
+ * Copyright 2025 BrowserOS
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+
+/**
+ * How long each ACP CLI lets one call to Roo's MCP server run, and how Roo
+ * lifts that limit.
+ *
+ * Owner policy: agent work is never cut off by a clock, so `ask_user` must be
+ * able to wait for the human for as long as it takes. Each CLI builds its MCP
+ * client from the ACP `mcpServers` list, and each has its own per-call limit:
+ *
+ * - Claude Code (`@agentclientprotocol/claude-agent-acp` -> Claude Agent SDK
+ *   CLI): `MCP_TOOL_TIMEOUT` (ms; default 100000000, clamped to 2147483647)
+ *   is the hard per-call limit and also raises the HTTP first-byte budget,
+ *   which is otherwise 60 s. Roo's MCP answers a legacy request with one JSON
+ *   body, so without it every call over 60 s fails. A separate idle limit
+ *   (`CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT`, 300 s for HTTP servers) aborts a call
+ *   that sends no progress; 0 disables it. The adapter hands its own
+ *   environment to the CLI, so both ride in the spawn environment.
+ * - Codex (`@agentclientprotocol/codex-acp`): Codex applies
+ *   `mcp_servers.<name>.tool_timeout_sec` (default 300 s), but the adapter
+ *   writes ACP servers as `{ url, http_headers }` over the whole
+ *   `mcp_servers` table (1.x) or over the same-named entry (2.x), and 2.x skips
+ *   an ACP server whose name CODEX_CONFIG already defines. No supported
+ *   channel reaches the ACP-provided server, so the 300 s default stays.
+ * - OpenCode (`opencode acp`, a custom agent): 1.x has no per-call default of
+ *   its own, so the MCP SDK's 60 s applies unless `experimental.mcp_timeout`
+ *   is set; Roo sets it through `OPENCODE_CONFIG_CONTENT`, which OpenCode
+ *   merges over the user's config. 2.x gives a server added over ACP a fixed
+ *   12 h execution limit that config does not reach.
+ *
+ * Where a ceiling remains, Roo's long waits stop just short of it and tell the
+ * agent how to keep waiting (`ask_user_wait`), so no answer is lost. The value
+ * reaches the MCP server as the `call_budget_ms` query parameter.
+ */
+
+import type { AcpAgentDefinition } from '../agent-types'
+import { splitCommandLine } from '../host-acp/parse-command'
+
+/** Largest delay a JavaScript timer accepts (2^31 - 1 ms, about 24.8 days). */
+export const MAX_TIMER_DELAY_MS = 2_147_483_647
+
+/** Codex's built-in MCP `tool_timeout_sec` default (codex-rs, 0.153 to 0.175). */
+export const CODEX_MCP_TOOL_TIMEOUT_MS = 300_000
+
+/** OpenCode 2.x's execution limit for an MCP server added at runtime (ACP). */
+export const OPENCODE_ATTACHED_MCP_EXECUTION_MS = 12 * 60 * 60 * 1_000
+
+/**
+ * How far before a client's ceiling a long wait hands back control, leaving
+ * room for the reply to cross the transport before the client gives up.
+ */
+export const CALL_BUDGET_MARGIN_MS = 30_000
+
+export const OPENCODE_CONFIG_CONTENT_ENV = 'OPENCODE_CONFIG_CONTENT'
+
+/** The custom agent runs OpenCode, by saved brand icon or by its program. */
+export function isOpenCodeAgent(agent: AcpAgentDefinition): boolean {
+  if (agent.type !== 'custom' || !agent.customConfig) return false
+  if (agent.customConfig.icon === 'opencode') return true
+  let program: string | undefined
+  try {
+    program = splitCommandLine(agent.customConfig.command)[0]
+  } catch {
+    return false
+  }
+  if (!program) return false
+  const name = (program.split(/[\\/]/).pop() ?? program)
+    .replace(/\.(exe|cmd|bat)$/i, '')
+    .toLowerCase()
+  return name === 'opencode'
+}
+
+/** Process environment that lifts the CLI's MCP tool-call limits. */
+export function mcpToolTimeoutEnv(
+  agent: AcpAgentDefinition,
+): Record<string, string> {
+  if (agent.type === 'claude') {
+    return {
+      MCP_TOOL_TIMEOUT: String(MAX_TIMER_DELAY_MS),
+      CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT: '0',
+    }
+  }
+  if (isOpenCodeAgent(agent)) {
+    return {
+      [OPENCODE_CONFIG_CONTENT_ENV]: JSON.stringify({
+        experimental: { mcp_timeout: MAX_TIMER_DELAY_MS },
+      }),
+    }
+  }
+  return {}
+}
+
+/**
+ * Merges the timeout environment under a custom agent's own environment. The
+ * user's values win, except that an `OPENCODE_CONFIG_CONTENT` they supplied
+ * gains `experimental.mcp_timeout` when it does not set one itself.
+ */
+export function mergeMcpToolTimeoutEnv(
+  timeoutEnv: Record<string, string>,
+  userEnv: Record<string, string> | undefined,
+): Record<string, string> {
+  const merged = { ...timeoutEnv, ...userEnv }
+  const ours = timeoutEnv[OPENCODE_CONFIG_CONTENT_ENV]
+  const theirs = userEnv?.[OPENCODE_CONFIG_CONTENT_ENV]
+  if (ours === undefined || theirs === undefined) return merged
+  try {
+    const parsed: unknown = JSON.parse(theirs)
+    if (!isRecord(parsed)) return merged
+    const experimental = isRecord(parsed.experimental)
+      ? parsed.experimental
+      : {}
+    if (experimental.mcp_timeout !== undefined) return merged
+    merged[OPENCODE_CONFIG_CONTENT_ENV] = JSON.stringify({
+      ...parsed,
+      experimental: { ...experimental, mcp_timeout: MAX_TIMER_DELAY_MS },
+    })
+  } catch {
+    // Not JSON (OpenCode also reads JSONC): leave the user's text untouched.
+  }
+  return merged
+}
+
+/**
+ * How long one call to Roo's MCP server may wait before it must return, for a
+ * CLI whose per-call ceiling Roo cannot lift. Undefined means unbounded.
+ */
+export function mcpToolCallBudgetMs(
+  agent: AcpAgentDefinition,
+): number | undefined {
+  if (agent.type === 'codex') {
+    return CODEX_MCP_TOOL_TIMEOUT_MS - CALL_BUDGET_MARGIN_MS
+  }
+  if (agent.type === 'claude') {
+    return MAX_TIMER_DELAY_MS - CALL_BUDGET_MARGIN_MS
+  }
+  if (isOpenCodeAgent(agent)) {
+    return OPENCODE_ATTACHED_MCP_EXECUTION_MS - CALL_BUDGET_MARGIN_MS
+  }
+  return undefined
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}

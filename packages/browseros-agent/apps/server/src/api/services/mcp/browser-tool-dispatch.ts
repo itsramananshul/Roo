@@ -29,8 +29,6 @@ import { guardConversationRunning } from './guards/conversation-running'
 import { guardReadOnly } from './guards/read-only'
 import { observeToolTelemetry } from './observers/tool-telemetry'
 
-const BROWSER_TOOL_TIMEOUT_MS = 120_000
-
 export interface BrowserMcpLeaseScope {
   conversationId: string
   outputFileAccess: BrowserOutputFileAccess
@@ -188,12 +186,18 @@ async function runObservers(
 }
 
 async function executeBrowserTool(call: BrowserToolCall): Promise<ToolResult> {
-  const signals = [
-    call.context.signal,
-    call.run?.signal,
-    AbortSignal.timeout(BROWSER_TOOL_TIMEOUT_MS),
-  ].filter((signal): signal is AbortSignal => signal !== undefined)
-  const signal = signals.length === 1 ? signals[0] : AbortSignal.any(signals)
+  // No wall-clock cutoff: a tool call (a long OCR, a sandbox build, a slow
+  // page) runs until it finishes. Stop still cancels it through the client's
+  // request signal and the run's own abort signal.
+  const signals = [call.context.signal, call.run?.signal].filter(
+    (signal): signal is AbortSignal => signal !== undefined,
+  )
+  const signal =
+    signals.length === 0
+      ? undefined
+      : signals.length === 1
+        ? signals[0]
+        : AbortSignal.any(signals)
   const session = call.run
     ? trackBrowserSessionPages(call.context.session, call.trace, call.run)
     : call.context.session

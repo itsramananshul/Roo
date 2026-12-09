@@ -111,13 +111,11 @@ function dropOldestTurns(
   if (start >= messages.length) {
     // Nothing fits, but the most recent exchange is the run's working memory:
     // keep the last message and the call that produced it rather than only the
-    // opening request.
-    const lastIndex = messages.length - 1
-    const tailStart =
-      messages[lastIndex]?.role === 'tool'
-        ? Math.max(1, lastIndex - 1)
-        : lastIndex
-    if (tailStart <= 1) return [messages[0], messages[lastIndex]]
+    // opening request. A trailing tool result is walked back to the call that
+    // issued it, so the tail is never an orphaned result, even when that call
+    // sits right after the opening message.
+    let tailStart = messages.length - 1
+    while (tailStart > 1 && messages[tailStart]?.role === 'tool') tailStart -= 1
     return [messages[0], ...messages.slice(tailStart)]
   }
   if (start <= 1) return messages
@@ -158,10 +156,29 @@ export function createCompactionPrepareStep(
     messages: ModelMessage[]
     steps: ReadonlyArray<StepWithUsage>
   }): Promise<{ messages: ModelMessage[] }> => {
-    const currentTokens = getCurrentTokenCount(steps, messages, overhead)
+    // Two readings of the same prompt. The SDK carries the messages this
+    // callback returns into the next step (`stepMessagesForNextStep` in AI SDK
+    // v7), so the last step's reported usage describes the prompt these
+    // messages were built from, plus whatever arrived since. Triggering on the
+    // larger of the two keeps the decision safe even if that ever stops being
+    // true: a usage reading taken from an earlier, already-compacted prompt
+    // cannot hide an uncompacted transcript, because the estimate still sees it.
+    const estimatedTokens = estimateTotalTokens(messages, overhead)
+    const reportedTokens = getCurrentTokenCount(steps, messages, overhead)
+    const currentTokens = Math.max(estimatedTokens, reportedTokens)
     if (currentTokens <= threshold) {
       return { messages }
     }
+
+    // How far the provider's count runs above the estimate for this same,
+    // uncompacted transcript: tool schemas larger than the overhead allowance,
+    // or text that tokenizes denser than the estimate assumes. The same gap
+    // applies to any compacted form, so the estimate has to land that much
+    // under the threshold. It is measured against `messages`, never against
+    // the compacted list: that difference is what pruning saved, and treating
+    // savings as excess is what once collapsed every compaction to a floor.
+    const excess = Math.max(0, reportedTokens - estimatedTokens)
+    const budget = threshold - excess
 
     // One path: drop binary payloads, then let the SDK prune reasoning and the
     // older tool call/result/approval chunks. Pruning through the SDK is what
@@ -174,14 +191,11 @@ export function createCompactionPrepareStep(
     })
 
     const compactedTokens = estimateTotalTokens(compacted, overhead)
-    // A reported usage above the estimate means the real prompt is larger than
-    // the transcript math suggests. It has to shrink even when the estimate
-    // says it fits, or the provider rejects the request.
-    const excess = Math.max(0, currentTokens - compactedTokens)
-    if (compactedTokens <= threshold && excess === 0) {
+    if (compactedTokens <= budget) {
       logger.info('Compacted context', {
         currentTokens,
         compactedTokens,
+        excess,
         threshold,
         before: messages.length,
         after: compacted.length,
@@ -193,23 +207,23 @@ export function createCompactionPrepareStep(
     // opening message and the recent tail intact. Tool calls and their results
     // stay paired, and the run keeps the working memory it is mid-way through
     // using.
-    // A reported usage above the estimate means the real prompt is larger than
-    // the transcript math suggests. Lowering the budget by that excess is what
-    // lets compaction converge on a run that is genuinely full.
-    const floor = dropOldestTurns(compacted, threshold - excess, overhead)
+    // Only reached when pruning alone does not fit, and it drops the fewest
+    // oldest messages that make the rest fit.
+    const floor = dropOldestTurns(compacted, budget, overhead)
     const floorTokens = estimateTotalTokens(floor, overhead)
 
     logger.warn('Compaction dropped oldest turns', {
       currentTokens,
       compactedTokens,
       clearedTokens: floorTokens,
+      excess,
       threshold,
       before: messages.length,
       after: floor.length,
       // A single message larger than the window cannot be shrunk by dropping
       // whole messages. Surfaced so an overflow is diagnosable rather than a
       // bare provider error.
-      stillOverBudget: floorTokens > threshold,
+      stillOverBudget: floorTokens > budget,
     })
 
     return { messages: floor }

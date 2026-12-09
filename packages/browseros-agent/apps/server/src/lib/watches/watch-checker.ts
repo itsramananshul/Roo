@@ -1,0 +1,137 @@
+/**
+ * @license
+ * Copyright 2025 BrowserOS
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+
+/**
+ * One check of one page watch: read the page, normalise and hash its text,
+ * diff it against the stored snapshot and record the outcome.
+ *
+ * Both the minute runner and POST /watches/:id/check-now call checkWatch. A
+ * module-level in-flight map makes a second request for a watch that is
+ * already being checked share the first one's result, so the two callers never
+ * open two tabs for the same page or race each other's snapshot write.
+ */
+
+import type { BrowserSession } from '@browseros/browser-core/core/session'
+import type { PageWatchCheckRow, PageWatchRow } from '../db/schema'
+import { readPageText } from './page-text'
+import { capText, hashText, normalizeText, unifiedLineDiff } from './text-diff'
+import type { PageWatchCheckOutcome, PageWatchStore } from './watch-store'
+
+export interface CheckWatchDeps {
+  store: PageWatchStore
+  browserSession?: BrowserSession | null
+  /** Injectable for tests; defaults to readPageText. */
+  readText?: (watch: PageWatchRow) => Promise<string>
+  now?: () => number
+}
+
+export interface CheckWatchResult {
+  outcome: PageWatchCheckOutcome
+  /** The history row written, or null when the check was not worth keeping. */
+  check: PageWatchCheckRow | null
+}
+
+const inFlight = new Map<string, Promise<CheckWatchResult>>()
+
+/** True when an enabled watch has never been checked or its interval passed. */
+export function isWatchDue(
+  watch: Pick<PageWatchRow, 'enabled' | 'lastCheckedAt' | 'intervalMinutes'>,
+  now: number,
+): boolean {
+  if (!watch.enabled) return false
+  if (watch.lastCheckedAt == null) return true
+  return now - watch.lastCheckedAt >= watch.intervalMinutes * 60_000
+}
+
+/** Due watches, the longest-waiting first so none is starved. */
+export function selectDueWatches<
+  T extends Pick<PageWatchRow, 'enabled' | 'lastCheckedAt' | 'intervalMinutes'>,
+>(watches: readonly T[], now: number): T[] {
+  return watches
+    .filter((watch) => isWatchDue(watch, now))
+    .sort((a, b) => (a.lastCheckedAt ?? 0) - (b.lastCheckedAt ?? 0))
+}
+
+/**
+ * Compares freshly read text with the watch's stored snapshot. Pure, so the
+ * change rules (baseline, unchanged, changed) are testable without a page.
+ */
+export function compareSnapshot(
+  previous: Pick<PageWatchRow, 'lastContent' | 'lastContentHash'>,
+  rawText: string,
+  checkedAt: number,
+): Extract<PageWatchCheckOutcome, { ok: true }> {
+  // Capped before hashing so the stored snapshot is exactly what was hashed
+  // and the next diff compares like with like.
+  const content = capText(normalizeText(rawText))
+  const contentHash = hashText(content)
+  if (previous.lastContentHash === null) {
+    return {
+      ok: true,
+      checkedAt,
+      content,
+      contentHash,
+      changed: false,
+      diff: null,
+    }
+  }
+  if (previous.lastContentHash === contentHash) {
+    return {
+      ok: true,
+      checkedAt,
+      content,
+      contentHash,
+      changed: false,
+      diff: null,
+    }
+  }
+  const diff = unifiedLineDiff(previous.lastContent ?? '', content)
+  return { ok: true, checkedAt, content, contentHash, changed: true, diff }
+}
+
+async function runCheck(
+  watch: PageWatchRow,
+  deps: CheckWatchDeps,
+): Promise<CheckWatchResult> {
+  const now = deps.now ?? Date.now
+  const readText =
+    deps.readText ??
+    (async (target: PageWatchRow) =>
+      (
+        await readPageText({
+          url: target.url,
+          selector: target.selector,
+          browserSession: deps.browserSession,
+        })
+      ).text)
+
+  let outcome: PageWatchCheckOutcome
+  try {
+    const text = await readText(watch)
+    outcome = compareSnapshot(watch, text, now())
+  } catch (error) {
+    outcome = {
+      ok: false,
+      checkedAt: now(),
+      error: error instanceof Error ? error.message : String(error),
+    }
+  }
+  const check = await deps.store.recordCheck(watch.id, outcome)
+  return { outcome, check }
+}
+
+export function checkWatch(
+  watch: PageWatchRow,
+  deps: CheckWatchDeps,
+): Promise<CheckWatchResult> {
+  const pending = inFlight.get(watch.id)
+  if (pending) return pending
+  const started = runCheck(watch, deps).finally(() => {
+    inFlight.delete(watch.id)
+  })
+  inFlight.set(watch.id, started)
+  return started
+}

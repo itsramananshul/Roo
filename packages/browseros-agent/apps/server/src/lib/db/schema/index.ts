@@ -4,10 +4,13 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+export * from './browsing-memory'
 export * from './conversations'
 export * from './goals'
 export * from './memory'
 export * from './oauth'
+export * from './page-watches'
+export * from './playbooks'
 export * from './providers'
 export * from './remote'
 export * from './scheduled-job-runs'

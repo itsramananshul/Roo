@@ -155,4 +155,24 @@ describe('dbScheduledJobRunStore', () => {
     expect(ids).toContain('other')
     expect(ids).toHaveLength(MAX_RUNS_PER_JOB + 1)
   })
+
+  test('finds the previous completed run and stores attempts', async () => {
+    await useTempDbWithJob()
+    await dbScheduledJobRunStore.upsert(baseRun({ id: 'a', startedAt: 100 }))
+    await dbScheduledJobRunStore.upsert(
+      baseRun({ id: 'b', startedAt: 200, status: 'failed' }),
+    )
+    await dbScheduledJobRunStore.upsert(
+      baseRun({ id: 'c', startedAt: 300, attempt: 3 }),
+    )
+
+    expect((await dbScheduledJobRunStore.get('c'))?.attempt).toBe(3)
+    expect((await dbScheduledJobRunStore.get('a'))?.attempt).toBe(1)
+    expect(
+      (await dbScheduledJobRunStore.previousCompleted(JOB_ID, 300, 'c'))?.id,
+    ).toBe('a')
+    expect(
+      await dbScheduledJobRunStore.previousCompleted(JOB_ID, 100, 'a'),
+    ).toBeNull()
+  })
 })

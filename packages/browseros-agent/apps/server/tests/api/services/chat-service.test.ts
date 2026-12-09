@@ -124,6 +124,10 @@ const { ChatService: RealChatService } = await import(
 const { ServerActivity } = await import(
   '../../../src/api/services/server-activity'
 )
+const { BrowserMcpModule } = await import(
+  '../../../src/api/services/mcp/browser-mcp-module'
+)
+type BrowserMcpModule = InstanceType<typeof BrowserMcpModule>
 
 let leaseSequence = 0
 function createBrowserMcpStub() {
@@ -663,9 +667,9 @@ describe('ChatService Klavis session rebuilds', () => {
   })
 })
 
-describe('ChatService chat/agent mode switches', () => {
-  // An agent's toolset and system prompt are frozen when the session is
-  // built, so a mode change only takes effect if the session is rebuilt.
+describe('ChatService single mode', () => {
+  // There is one mode. Older clients, stored actions and scheduled jobs still
+  // send `mode: 'chat'`; the server accepts it and runs the same full agent.
 
   // resolveLLMConfigSpy is module-scoped and shared with every other describe
   // in this file. Pin it per test rather than inheriting whatever the last one
@@ -678,7 +682,16 @@ describe('ChatService chat/agent mode switches', () => {
     }))
   })
 
-  function createModeSwitchService() {
+  function createRealBrowserMcp() {
+    return new BrowserMcpModule({
+      version: 'test',
+      browserSession: {} as never,
+      conversationRuns: { activeRun: () => undefined } as never,
+      tabGroups: { addCreatedPages: () => {} },
+    })
+  }
+
+  function createModeService(browserMcp = createRealBrowserMcp()) {
     const browser = {
       resolveTabIds: mock(
         async (tabIds: number[]) =>
@@ -686,25 +699,25 @@ describe('ChatService chat/agent mode switches', () => {
       ),
       closePage: mock(async () => {}),
     }
-    return new ChatService({
+    const service = new ChatService({
       sessionStore: createSessionStore() as never,
       klavis: createKlavisStub() as never,
       browser: browser as never,
       registry: {} as never,
+      browserMcp: browserMcp as never,
     })
+    return { service, browserMcp }
   }
 
-  function modeRequest(conversationId: string, mode: 'chat' | 'agent') {
+  function modeRequest(conversationId: string, mode?: 'chat' | 'agent') {
     return {
       target: BROWSEROS_TARGET,
       conversationId,
       message: 'please open a new tab and go to github.com',
       isScheduledTask: false,
-      mode,
+      ...(mode ? { mode } : {}),
       origin: 'newtab',
-      // These cases are about rebuilding the tool set, not history. They used
-      // to reach no database only because omitting the flag meant persisting
-      // nothing, which stopped being the default when it became `persist`.
+      // These cases are about the tool set, not history.
       persist: false,
       browserContext: {
         activeTab: { id: 3, url: 'https://example.com', title: 'Example' },
@@ -712,9 +725,69 @@ describe('ChatService chat/agent mode switches', () => {
     } as never
   }
 
-  it('rebuilds the session when the user switches from chat to agent', async () => {
+  function toolNamesFor(browserMcp: BrowserMcpModule, leaseToken: string) {
+    const server = browserMcp.createMcpServer({ leaseToken }) as unknown as {
+      _registeredTools: Record<string, unknown>
+    }
+    return Object.keys(server._registeredTools).sort()
+  }
+
+  function lastCreateConfig() {
+    return createAgentSpy.mock.calls.at(-1)?.[0] as {
+      browserToolLeaseToken: string
+      resolvedConfig: Record<string, unknown>
+    }
+  }
+
+  it('gives a legacy mode chat request the full tool catalogue and the same agent config as agent mode', async () => {
+    streamResponseHandler = async ({ onFinish, uiMessages }) => {
+      await onFinish({ messages: uiMessages ?? [] })
+      return new Response('ok')
+    }
+    const { service, browserMcp } = createModeService()
+
+    agentToReturn = createFakeAgent()
+    await service.processMessage(
+      modeRequest(crypto.randomUUID(), 'chat'),
+      new AbortController().signal,
+    )
+    const chatCall = lastCreateConfig()
+
+    agentToReturn = createFakeAgent()
+    await service.processMessage(
+      modeRequest(crypto.randomUUID(), 'agent'),
+      new AbortController().signal,
+    )
+    const agentCall = lastCreateConfig()
+
+    // The lease the agent connects with serves every browser tool, including
+    // the ones that act, not the read-only subset.
+    const chatTools = toolNamesFor(browserMcp, chatCall.browserToolLeaseToken)
+    const fullTools = toolNamesFor(browserMcp, agentCall.browserToolLeaseToken)
+    expect(chatTools).toEqual(fullTools)
+    for (const name of ['act', 'navigate', 'run', 'upload']) {
+      expect(chatTools).toContain(name)
+    }
+    const readOnlyTools = Object.keys(
+      (
+        browserMcp.createMcpServer({ requestedReadOnly: true }) as unknown as {
+          _registeredTools: Record<string, unknown>
+        }
+      )._registeredTools,
+    )
+    expect(chatTools.length).toBeGreaterThan(readOnlyTools.length)
+
+    // The agent's toolset, filesystem access, nudges and system prompt are all
+    // derived from this config, so identical configs mean the unified prompt.
+    expect('chatMode' in chatCall.resolvedConfig).toBe(false)
+    const { conversationId: _chatId, ...chatConfig } = chatCall.resolvedConfig
+    const { conversationId: _agentId, ...agentConfig } =
+      agentCall.resolvedConfig
+    expect(chatConfig).toEqual(agentConfig)
+  })
+
+  it('does not rebuild or announce a mode switch when the legacy field changes', async () => {
     const firstAgent = createFakeAgent()
-    const secondAgent = createFakeAgent()
     agentToReturn = firstAgent
     let lastPromptUiMessages: MockMessage[] | undefined
     streamResponseHandler = async ({ onFinish, uiMessages }) => {
@@ -723,105 +796,26 @@ describe('ChatService chat/agent mode switches', () => {
       return new Response('ok')
     }
 
-    const service = createModeSwitchService()
+    const { service } = createModeService()
     const createCallsBefore = createAgentSpy.mock.calls.length
     const conversationId = crypto.randomUUID()
 
-    await service.processMessage(
-      modeRequest(conversationId, 'chat'),
-      new AbortController().signal,
-    )
-
-    agentToReturn = secondAgent
-
-    await service.processMessage(
-      modeRequest(conversationId, 'agent'),
-      new AbortController().signal,
-    )
-
-    const createCalls = createAgentSpy.mock.calls.slice(createCallsBefore)
-    expect(createCalls).toHaveLength(2)
-    expect(firstAgent.dispose).toHaveBeenCalledTimes(1)
-
-    const firstConfig = createCalls[0]?.[0] as {
-      resolvedConfig?: { chatMode?: boolean }
+    // Each turn is read to the end so the next one is admitted, not refused
+    // as a concurrent run.
+    for (const mode of ['chat', 'agent', undefined] as const) {
+      const response = await service.processMessage(
+        modeRequest(conversationId, mode),
+        new AbortController().signal,
+      )
+      expect(response.status).toBe(200)
+      await response.text()
     }
-    const secondConfig = createCalls[1]?.[0] as {
-      resolvedConfig?: { chatMode?: boolean }
-    }
-    expect(firstConfig?.resolvedConfig?.chatMode).toBe(true)
-    expect(secondConfig?.resolvedConfig?.chatMode).toBe(false)
-
-    const promptText = lastPromptUiMessages?.at(-1)?.parts[0]?.text ?? ''
-    expect(promptText).toContain('The user switched to agent mode')
-    expect(secondAgent.messages.at(-1)?.parts[0]?.text).toBe(
-      'please open a new tab and go to github.com',
-    )
-  })
-
-  it('re-restricts the session when switching back to chat mode', async () => {
-    // The toggle has to enforce in both directions. Rebuilding only on
-    // chat -> agent would leave chat -> agent -> chat holding full write tools
-    // while the UI reads chat.
-    const firstAgent = createFakeAgent()
-    const secondAgent = createFakeAgent()
-    const thirdAgent = createFakeAgent()
-    agentToReturn = firstAgent
-    streamResponseHandler = async ({ onFinish, uiMessages }) => {
-      await onFinish({ messages: uiMessages ?? [] })
-      return new Response('ok')
-    }
-
-    const service = createModeSwitchService()
-    const createCallsBefore = createAgentSpy.mock.calls.length
-    const conversationId = crypto.randomUUID()
-
-    await service.processMessage(
-      modeRequest(conversationId, 'chat'),
-      new AbortController().signal,
-    )
-    agentToReturn = secondAgent
-    await service.processMessage(
-      modeRequest(conversationId, 'agent'),
-      new AbortController().signal,
-    )
-    agentToReturn = thirdAgent
-    await service.processMessage(
-      modeRequest(conversationId, 'chat'),
-      new AbortController().signal,
-    )
-
-    const createCalls = createAgentSpy.mock.calls.slice(createCallsBefore)
-    expect(createCalls).toHaveLength(3)
-    const thirdConfig = createCalls[2]?.[0] as {
-      resolvedConfig?: { chatMode?: boolean }
-    }
-    expect(thirdConfig?.resolvedConfig?.chatMode).toBe(true)
-  })
-
-  it('does not rebuild the session when the mode is unchanged', async () => {
-    const firstAgent = createFakeAgent()
-    agentToReturn = firstAgent
-    streamResponseHandler = async ({ onFinish, uiMessages }) => {
-      await onFinish({ messages: uiMessages ?? [] })
-      return new Response('ok')
-    }
-
-    const service = createModeSwitchService()
-    const createCallsBefore = createAgentSpy.mock.calls.length
-    const conversationId = crypto.randomUUID()
-
-    await service.processMessage(
-      modeRequest(conversationId, 'agent'),
-      new AbortController().signal,
-    )
-    await service.processMessage(
-      modeRequest(conversationId, 'agent'),
-      new AbortController().signal,
-    )
 
     expect(createAgentSpy.mock.calls.length - createCallsBefore).toBe(1)
     expect(firstAgent.dispose).not.toHaveBeenCalled()
+    const promptText = lastPromptUiMessages?.at(-1)?.parts[0]?.text ?? ''
+    expect(promptText).not.toContain('switched to')
+    expect(promptText).not.toContain('chat mode')
   })
 })
 
@@ -860,7 +854,7 @@ describe('ChatService single-rebuild reconciliation', () => {
     return captured
   }
 
-  it('rebuilds once and emits both notices when MCP servers and mode change together', async () => {
+  it('rebuilds once for an MCP change and ignores the legacy mode field', async () => {
     const firstAgent = createFakeAgent()
     const secondAgent = createFakeAgent()
     agentToReturn = firstAgent
@@ -900,10 +894,10 @@ describe('ChatService single-rebuild reconciliation', () => {
     expect(text).toContain(
       'Klavis app integration tools are now available for the following connected apps: slack.',
     )
-    expect(text).toContain('The user switched to agent mode')
+    expect(text).not.toContain('switched to')
   })
 
-  it('rebuilds once and emits both notices when workspace and mode change together', async () => {
+  it('connects a workspace with full filesystem notice even when legacy mode chat is sent', async () => {
     const firstAgent = createFakeAgent()
     const secondAgent = createFakeAgent()
     agentToReturn = firstAgent
@@ -943,9 +937,9 @@ describe('ChatService single-rebuild reconciliation', () => {
 
     const text = captured.prompt?.at(-1)?.parts[0]?.text ?? ''
     expect(text).toContain(
-      'The user connected a workspace during this conversation, but read-only chat mode',
+      'The user connected a workspace during this conversation. Filesystem tools are now available. Working directory: /ws',
     )
-    expect(text).toContain('The user switched to read-only chat mode')
+    expect(text).not.toContain('chat mode')
   })
 
   it('keeps the workspace notice when MCP servers also change in the same turn', async () => {

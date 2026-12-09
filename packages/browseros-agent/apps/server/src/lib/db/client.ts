@@ -158,27 +158,21 @@ function bootstrapCurrentSchema(sqlite: BunDatabase): void {
     for (const statement of currentSchemaStatements) {
       sqlite.exec(statement)
     }
-    const providerColumns = sqlite
-      .query<{ name: string }, []>('PRAGMA table_info(providers)')
-      .all()
-    if (!providerColumns.some((column) => column.name === 'headers')) {
-      sqlite.exec('ALTER TABLE providers ADD COLUMN headers text')
+    // `CREATE TABLE IF NOT EXISTS` never touches a table that already exists,
+    // so a database created before a column was added (by real migrations or
+    // by an older bootstrap) keeps its old shape. Each column a later
+    // migration added is checked and added here, or the bootstrap would mark
+    // that migration applied while the column is still missing.
+    for (const { table, column, definition } of currentColumnBackfills) {
+      const columns = sqlite
+        .query<{ name: string }, []>(`PRAGMA table_info(${table})`)
+        .all()
+      if (!columns.some((entry) => entry.name === column)) {
+        sqlite.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`)
+      }
     }
-    // Bootstrapped databases can predate the conversation pinning columns the
-    // same way, so add whichever are missing.
-    const conversationColumns = sqlite
-      .query<{ name: string }, []>('PRAGMA table_info(conversations)')
-      .all()
-    const hasConversationColumn = (name: string) =>
-      conversationColumns.some((column) => column.name === name)
-    if (!hasConversationColumn('provider_id')) {
-      sqlite.exec('ALTER TABLE conversations ADD COLUMN provider_id text')
-    }
-    if (!hasConversationColumn('model_id')) {
-      sqlite.exec('ALTER TABLE conversations ADD COLUMN model_id text')
-    }
-    if (!hasConversationColumn('pinned_at')) {
-      sqlite.exec('ALTER TABLE conversations ADD COLUMN pinned_at integer')
+    for (const statement of currentDerivedSchemaStatements) {
+      sqlite.exec(statement)
     }
     const insertMigration = sqlite.prepare(`
       INSERT INTO __drizzle_migrations ("hash", "created_at")
@@ -298,6 +292,16 @@ const currentMigrationHistory = [
     hash: 'ab06aa0e8419bb0128c2c97a9f921b06067f936adc552b4508ada5d5cef78738',
     createdAt: 1796796945610,
   },
+  {
+    tag: '0019_petite_nova',
+    hash: '26bc207513a428adaa9f742f06922fe61aafc98b9eafe1406728152c70ec33c7',
+    createdAt: 1796800355198,
+  },
+  {
+    tag: '0020_aspiring_annihilus',
+    hash: '0996279a42cc6e5c41948d27202d20667cbc7ab1c5b183e3b8a1d9ae3ed6b1cc',
+    createdAt: 1796805085673,
+  },
 ]
 
 // TODO(nikhil): Remove this fallback once Windows/Linux packaging always includes Drizzle migrations.
@@ -349,6 +353,8 @@ const currentSchemaStatements = [
       enabled integer DEFAULT true NOT NULL,
       provider_id text,
       last_run_at integer,
+      max_retries integer DEFAULT 2 NOT NULL,
+      notify_on_failure integer DEFAULT true NOT NULL,
       created_at integer NOT NULL,
       updated_at integer NOT NULL,
       FOREIGN KEY (provider_id) REFERENCES providers(id) ON UPDATE no action ON DELETE set null
@@ -370,6 +376,8 @@ const currentSchemaStatements = [
       execution_log text,
       tool_calls text,
       error text,
+      attempt integer DEFAULT 1 NOT NULL,
+      diff_from_previous text,
       created_at integer NOT NULL,
       updated_at integer NOT NULL,
       FOREIGN KEY (job_id) REFERENCES scheduled_jobs(id) ON UPDATE no action ON DELETE cascade
@@ -411,6 +419,8 @@ const currentSchemaStatements = [
       provider_id text,
       model_id text,
       pinned_at integer,
+      forked_from_conversation_id text,
+      forked_from_message_id text,
       last_messaged_at integer NOT NULL,
       created_at integer NOT NULL,
       updated_at integer NOT NULL
@@ -431,10 +441,299 @@ const currentSchemaStatements = [
     )
   `,
   `
+    CREATE TABLE IF NOT EXISTS playbooks (
+      id text PRIMARY KEY NOT NULL,
+      name text NOT NULL,
+      kind text DEFAULT 'skill' NOT NULL,
+      domain text,
+      description text DEFAULT '' NOT NULL,
+      steps text NOT NULL,
+      source_conversation_id text,
+      use_count integer DEFAULT 0 NOT NULL,
+      last_used_at integer,
+      created_at integer NOT NULL,
+      updated_at integer NOT NULL
+    )
+  `,
+  `
+    CREATE UNIQUE INDEX IF NOT EXISTS playbooks_kind_name_idx
+    ON playbooks (kind, name)
+  `,
+  `
+    CREATE INDEX IF NOT EXISTS playbooks_domain_idx ON playbooks (domain)
+  `,
+  `
+    CREATE TABLE IF NOT EXISTS page_watches (
+      id text PRIMARY KEY NOT NULL,
+      name text NOT NULL,
+      url text NOT NULL,
+      selector text,
+      interval_minutes integer DEFAULT 60 NOT NULL,
+      enabled integer DEFAULT true NOT NULL,
+      notify integer DEFAULT true NOT NULL,
+      last_checked_at integer,
+      last_changed_at integer,
+      last_content_hash text,
+      last_content text,
+      last_error text,
+      created_at integer NOT NULL,
+      updated_at integer NOT NULL
+    )
+  `,
+  `
+    CREATE INDEX IF NOT EXISTS page_watches_enabled_idx ON page_watches (enabled)
+  `,
+  `
+    CREATE TABLE IF NOT EXISTS page_watch_checks (
+      id text PRIMARY KEY NOT NULL,
+      watch_id text NOT NULL,
+      checked_at integer NOT NULL,
+      changed integer NOT NULL,
+      content_hash text,
+      diff text,
+      error text,
+      FOREIGN KEY (watch_id) REFERENCES page_watches(id) ON UPDATE no action ON DELETE cascade
+    )
+  `,
+  `
+    CREATE INDEX IF NOT EXISTS page_watch_checks_watch_id_idx
+    ON page_watch_checks (watch_id)
+  `,
+  `
+    CREATE INDEX IF NOT EXISTS page_watch_checks_checked_at_idx
+    ON page_watch_checks (checked_at)
+  `,
+  // 0016: long-term memory. The FTS tables and their triggers come after the
+  // column backfills (see currentDerivedSchemaStatements).
+  `
+    CREATE TABLE IF NOT EXISTS conversation_summaries (
+      conversation_id text PRIMARY KEY NOT NULL,
+      summary text NOT NULL,
+      topics text NOT NULL,
+      created_at integer NOT NULL,
+      updated_at integer NOT NULL
+    )
+  `,
+  `
+    CREATE INDEX IF NOT EXISTS conversation_summaries_updated_at_idx
+    ON conversation_summaries (updated_at)
+  `,
+  `
+    CREATE TABLE IF NOT EXISTS memory_notes (
+      id text PRIMARY KEY NOT NULL,
+      text text NOT NULL,
+      kind text DEFAULT 'fact' NOT NULL,
+      source text DEFAULT 'auto' NOT NULL,
+      conversation_id text,
+      created_at integer NOT NULL,
+      updated_at integer NOT NULL,
+      last_used_at integer,
+      use_count integer DEFAULT 0 NOT NULL,
+      pinned integer DEFAULT false NOT NULL,
+      scope text
+    )
+  `,
+  `
+    CREATE INDEX IF NOT EXISTS memory_notes_updated_at_idx
+    ON memory_notes (updated_at)
+  `,
+  `
+    CREATE INDEX IF NOT EXISTS memory_notes_conversation_id_idx
+    ON memory_notes (conversation_id)
+  `,
+  `
+    CREATE TABLE IF NOT EXISTS memory_settings (
+      id text PRIMARY KEY NOT NULL,
+      notes_enabled integer DEFAULT true NOT NULL,
+      history_enabled integer DEFAULT true NOT NULL,
+      updated_at integer NOT NULL
+    )
+  `,
+  // 0017: remote access
+  `
+    CREATE TABLE IF NOT EXISTS remote_devices (
+      id text PRIMARY KEY NOT NULL,
+      name text NOT NULL,
+      token_hash text NOT NULL,
+      created_at integer NOT NULL,
+      last_seen_at integer,
+      revoked_at integer
+    )
+  `,
+  `
+    CREATE UNIQUE INDEX IF NOT EXISTS remote_devices_token_hash_unique
+    ON remote_devices (token_hash)
+  `,
+  `
+    CREATE INDEX IF NOT EXISTS remote_devices_created_at_idx
+    ON remote_devices (created_at)
+  `,
+  `
+    CREATE TABLE IF NOT EXISTS remote_settings (
+      id text PRIMARY KEY NOT NULL,
+      enabled integer DEFAULT false NOT NULL,
+      updated_at integer NOT NULL
+    )
+  `,
+  // 0020: browsing memory. Its FTS table and triggers are derived objects
+  // (see currentDerivedSchemaStatements).
+  `
+    CREATE TABLE IF NOT EXISTS browsing_pages (
+      id text PRIMARY KEY NOT NULL,
+      url text NOT NULL,
+      host text NOT NULL,
+      title text DEFAULT '' NOT NULL,
+      content text NOT NULL,
+      visited_at integer NOT NULL,
+      visit_count integer DEFAULT 1 NOT NULL,
+      created_at integer NOT NULL,
+      updated_at integer NOT NULL
+    )
+  `,
+  `
+    CREATE UNIQUE INDEX IF NOT EXISTS browsing_pages_url_unique
+    ON browsing_pages (url)
+  `,
+  `
+    CREATE INDEX IF NOT EXISTS browsing_pages_visited_at_idx
+    ON browsing_pages (visited_at)
+  `,
+  `
+    CREATE INDEX IF NOT EXISTS browsing_pages_host_idx
+    ON browsing_pages (host)
+  `,
+  `
+    CREATE TABLE IF NOT EXISTS browsing_memory_settings (
+      id text PRIMARY KEY NOT NULL,
+      enabled integer DEFAULT false NOT NULL,
+      retention_days integer DEFAULT 90 NOT NULL,
+      excluded_domains text NOT NULL,
+      paused_hosts text NOT NULL,
+      updated_at integer NOT NULL
+    )
+  `,
+  `
     CREATE TABLE IF NOT EXISTS __drizzle_migrations (
       id SERIAL PRIMARY KEY,
       hash text NOT NULL,
       created_at numeric
     )
+  `,
+]
+
+/**
+ * Columns later migrations added to tables that already existed.
+ *
+ * Every `ALTER TABLE ... ADD` in the migrations belongs here, with the same
+ * definition, so a database that predates the column gains it before the
+ * bootstrap marks that migration applied. The schema-drift test compares a
+ * bootstrapped database with a migrated one and fails when one is missing.
+ */
+const currentColumnBackfills: ReadonlyArray<{
+  table: string
+  column: string
+  definition: string
+}> = [
+  // 0012
+  { table: 'providers', column: 'headers', definition: 'text' },
+  // 0015
+  { table: 'conversations', column: 'provider_id', definition: 'text' },
+  { table: 'conversations', column: 'model_id', definition: 'text' },
+  { table: 'conversations', column: 'pinned_at', definition: 'integer' },
+  // 0019
+  {
+    table: 'conversations',
+    column: 'forked_from_conversation_id',
+    definition: 'text',
+  },
+  {
+    table: 'conversations',
+    column: 'forked_from_message_id',
+    definition: 'text',
+  },
+  { table: 'memory_notes', column: 'scope', definition: 'text' },
+  {
+    table: 'scheduled_job_runs',
+    column: 'attempt',
+    definition: 'integer DEFAULT 1 NOT NULL',
+  },
+  {
+    table: 'scheduled_job_runs',
+    column: 'diff_from_previous',
+    definition: 'text',
+  },
+  {
+    table: 'scheduled_jobs',
+    column: 'max_retries',
+    definition: 'integer DEFAULT 2 NOT NULL',
+  },
+  {
+    table: 'scheduled_jobs',
+    column: 'notify_on_failure',
+    definition: 'integer DEFAULT true NOT NULL',
+  },
+]
+
+/**
+ * Schema objects that index other tables' content: 0016's full-text indexes
+ * over memory notes and conversation summaries, 0020's over browsing pages,
+ * and the triggers that keep
+ * them in sync. They run after the column backfills, and their DDL matches the
+ * migration so a bootstrapped database searches the same way a migrated one
+ * does.
+ */
+const currentDerivedSchemaStatements = [
+  "CREATE VIRTUAL TABLE IF NOT EXISTS memory_notes_fts USING fts5(text, content='memory_notes', content_rowid='rowid', tokenize='unicode61')",
+  "CREATE VIRTUAL TABLE IF NOT EXISTS conversation_summaries_fts USING fts5(summary, topics, content='conversation_summaries', content_rowid='rowid', tokenize='unicode61')",
+  `
+    CREATE TRIGGER IF NOT EXISTS memory_notes_fts_ai AFTER INSERT ON memory_notes BEGIN
+      INSERT INTO memory_notes_fts(rowid, text) VALUES (new.rowid, new.text);
+    END
+  `,
+  `
+    CREATE TRIGGER IF NOT EXISTS memory_notes_fts_ad AFTER DELETE ON memory_notes BEGIN
+      INSERT INTO memory_notes_fts(memory_notes_fts, rowid, text) VALUES ('delete', old.rowid, old.text);
+    END
+  `,
+  `
+    CREATE TRIGGER IF NOT EXISTS memory_notes_fts_au AFTER UPDATE ON memory_notes BEGIN
+      INSERT INTO memory_notes_fts(memory_notes_fts, rowid, text) VALUES ('delete', old.rowid, old.text);
+      INSERT INTO memory_notes_fts(rowid, text) VALUES (new.rowid, new.text);
+    END
+  `,
+  `
+    CREATE TRIGGER IF NOT EXISTS conversation_summaries_fts_ai AFTER INSERT ON conversation_summaries BEGIN
+      INSERT INTO conversation_summaries_fts(rowid, summary, topics) VALUES (new.rowid, new.summary, new.topics);
+    END
+  `,
+  `
+    CREATE TRIGGER IF NOT EXISTS conversation_summaries_fts_ad AFTER DELETE ON conversation_summaries BEGIN
+      INSERT INTO conversation_summaries_fts(conversation_summaries_fts, rowid, summary, topics) VALUES ('delete', old.rowid, old.summary, old.topics);
+    END
+  `,
+  `
+    CREATE TRIGGER IF NOT EXISTS conversation_summaries_fts_au AFTER UPDATE ON conversation_summaries BEGIN
+      INSERT INTO conversation_summaries_fts(conversation_summaries_fts, rowid, summary, topics) VALUES ('delete', old.rowid, old.summary, old.topics);
+      INSERT INTO conversation_summaries_fts(rowid, summary, topics) VALUES (new.rowid, new.summary, new.topics);
+    END
+  `,
+  // 0020: browsing memory. The update trigger fires only when indexed text
+  // changes, so a revisit that only bumps visited_at does not re-index.
+  "CREATE VIRTUAL TABLE IF NOT EXISTS browsing_pages_fts USING fts5(title, url, content, content='browsing_pages', content_rowid='rowid', tokenize='unicode61')",
+  `
+    CREATE TRIGGER IF NOT EXISTS browsing_pages_fts_ai AFTER INSERT ON browsing_pages BEGIN
+      INSERT INTO browsing_pages_fts(rowid, title, url, content) VALUES (new.rowid, new.title, new.url, new.content);
+    END
+  `,
+  `
+    CREATE TRIGGER IF NOT EXISTS browsing_pages_fts_ad AFTER DELETE ON browsing_pages BEGIN
+      INSERT INTO browsing_pages_fts(browsing_pages_fts, rowid, title, url, content) VALUES ('delete', old.rowid, old.title, old.url, old.content);
+    END
+  `,
+  `
+    CREATE TRIGGER IF NOT EXISTS browsing_pages_fts_au AFTER UPDATE OF title, url, content ON browsing_pages BEGIN
+      INSERT INTO browsing_pages_fts(browsing_pages_fts, rowid, title, url, content) VALUES ('delete', old.rowid, old.title, old.url, old.content);
+      INSERT INTO browsing_pages_fts(rowid, title, url, content) VALUES (new.rowid, new.title, new.url, new.content);
+    END
   `,
 ]

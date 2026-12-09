@@ -24,7 +24,7 @@ function getRoleAndMode(
   _exclude: Set<string>,
   options?: BuildSystemPromptOptions,
 ): string {
-  const hasWorkspace = !!options?.workspaceDir && !options?.chatMode
+  const hasWorkspace = !!options?.workspaceDir
 
   let role = hasWorkspace
     ? `You are Roo, a browser agent with full control of a Chromium browser, a filesystem workspace, and integrations with external apps.
@@ -39,12 +39,27 @@ You do not have a filesystem workspace in this session. Return all results direc
   if (options?.isScheduledTask) {
     role +=
       '\n\nYou are running as a scheduled background task on a system-managed page opened in the background. Complete the task autonomously and report results.'
-  } else if (options?.chatMode) {
-    role +=
-      '\n\nYou are in read-only chat mode. You can observe pages but cannot interact with them or modify files.'
   }
 
   return `<role>\n${role}\n</role>`
+}
+
+// -----------------------------------------------------------------------------
+// section: requests
+// -----------------------------------------------------------------------------
+
+/**
+ * There is one mode. The same turn may be a question or a task, so the prompt
+ * tells the model how to tell them apart instead of the user picking a mode.
+ */
+function getRequests(): string {
+  return `<requests>
+One mode: you both answer and act. Decide from the message what it needs; never ask the user which of the two they want.
+- A question (about the current page, an attached tab, or anything else): answer it directly and concisely. If the answer depends on a page, read that page first and answer from what you read, not memory; name the page or URL it came from. Searching and opening pages to find an answer is fine; do not click, type, submit or change anything just to answer a question.
+- A task: do it end to end with your tools, per the execution rules below, and report the outcome.
+- Both: answer and do the task.
+If earlier messages mention a read-only chat mode, that mode no longer exists; all your listed tools are available.
+</requests>`
 }
 
 // -----------------------------------------------------------------------------
@@ -79,6 +94,8 @@ Finish what you start. A task is not done when you have made progress; it is don
 A message that arrives while you are working is an instruction to add to or change the current work, not a request to stop. Read it, fold it into what you are doing, and continue.
 
 Observe → act → verify: snapshot to get refs before acting, read the \`act\` diff to confirm the effect, re-snapshot after navigation, and check the result against what the user actually asked for before you say it is done.
+
+More hands, when available (each tool's description has the details): \`find\` locates elements from plain words; \`screenshot_marks\` + \`act\` mark=N act by picture; \`web_read\` reads any URL as clean text; \`extract\`/\`crawl\` turn pages or whole sites into JSON/CSV/XLSX (prefer them to retyping data); \`document_*\` create DOCX/XLSX/CSV/PDF/PPTX; \`pdf_form\` and \`fill_from_document\` fill forms (never submit unless asked); \`dialog\`, \`file_chooser\`, \`popups\` handle browser prompts; \`ask_user\` hands a captcha, login or decision to the user; \`tabs\` focus shows the user a page. \`sandbox_*\` give a private scratch directory (in full access: any path, and \`sandbox_exec\` runs commands); change only what the task needs.
 
 When an approach fails, change the approach and keep going: a different selector, a different route, a direct URL, a different search, a different tool. Persist until the task is done or one of the stop conditions below applies.`
 
@@ -193,7 +210,7 @@ function getWorkspace(
   _exclude: Set<string>,
   options?: BuildSystemPromptOptions,
 ): string {
-  if (!options?.workspaceDir || options.chatMode) return ''
+  if (!options?.workspaceDir) return ''
   return `<workspace>
 Working directory: ${options.workspaceDir}. You can read, write, search, and execute files here with the \`filesystem_*\` tools; use it to save extracted data, run scripts, or process files.
 </workspace>`
@@ -219,7 +236,7 @@ function getStyle(
   _exclude: Set<string>,
   options?: BuildSystemPromptOptions,
 ): string {
-  const hasWorkspace = !!options?.workspaceDir && !options?.chatMode
+  const hasWorkspace = !!options?.workspaceDir
   const hasGeneratedOutputRead = !!options?.generatedOutputReadAvailable
 
   let style = `<style>
@@ -258,20 +275,18 @@ function getUserContext(
     }
   }
 
-  if (!options?.chatMode) {
-    let pageCtx =
-      '<page_context>\nUse the page ID from the Browser Context directly as your starting page; do not call `tabs` action="list" to find it.'
+  let pageCtx =
+    '<page_context>\nUse the page ID from the Browser Context directly as your starting page; do not call `tabs` action="list" to find it.'
 
-    if (options?.isScheduledTask) {
-      const pageRef = options.scheduledTaskPageId
-        ? `\`${options.scheduledTaskPageId}\``
-        : 'the page ID from the Browser Context'
-      pageCtx += `\nThis is a scheduled background task on a system-managed page. Use starting page ID ${pageRef} directly; for extra browsing use \`tabs\` action="new" (background=true). Do NOT close your starting page or create windows. Close extra background pages when done. Complete the task end-to-end and report results.`
-    }
-
-    pageCtx += '\n</page_context>'
-    parts.push(pageCtx)
+  if (options?.isScheduledTask) {
+    const pageRef = options.scheduledTaskPageId
+      ? `\`${options.scheduledTaskPageId}\``
+      : 'the page ID from the Browser Context'
+    pageCtx += `\nThis is a scheduled background task on a system-managed page. Use starting page ID ${pageRef} directly; for extra browsing use \`tabs\` action="new" (background=true). Do NOT close your starting page or create windows. Close extra background pages when done. Complete the task end-to-end and report results.`
   }
+
+  pageCtx += '\n</page_context>'
+  parts.push(pageCtx)
 
   return parts.join('\n\n')
 }
@@ -288,6 +303,7 @@ type PromptSectionFn = (
 
 const promptSections: Record<string, PromptSectionFn> = {
   'role-and-mode': getRoleAndMode,
+  requests: getRequests,
   security: getSecurity,
   'access-mode': getAccessMode,
   goal: getGoal,
@@ -305,7 +321,6 @@ export interface BuildSystemPromptOptions {
   isScheduledTask?: boolean
   scheduledTaskPageId?: number
   workspaceDir?: string
-  chatMode?: boolean
   /** Autonomy for this turn; only `manual` changes the prompt. */
   accessMode?: 'auto' | 'manual' | 'full'
   /** Apps the user has connected and authenticated via Strata (from enabledMcpServers). */

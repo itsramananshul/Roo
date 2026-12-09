@@ -53,6 +53,10 @@ export const REMOTE_MOBILE_PAGE = `<!doctype html>
   .err{color:var(--danger);font-size:13px;margin:6px 0}
   .title{font-size:15px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .center{text-align:center;margin:30vh auto 0;max-width:340px;padding:0 16px}
+  #asks{max-width:760px;margin:10px auto 0;padding:0 14px}
+  .ask{border-color:var(--brand);box-shadow:0 0 0 1px var(--brand) inset}
+  .ask .q{margin:6px 0 8px;white-space:pre-wrap;overflow-wrap:anywhere;font-weight:600}
+  .ask .actions{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
 </style>
 </head>
 <body>
@@ -62,6 +66,8 @@ export const REMOTE_MOBILE_PAGE = `<!doctype html>
   <button id="screenBtn" class="hidden">Screen</button>
   <button id="unpair" class="hidden">Unpair</button>
 </header>
+
+<section id="asks" class="hidden" aria-live="polite"></section>
 
 <main id="pairView" class="hidden">
   <div class="card">
@@ -213,6 +219,9 @@ export const REMOTE_MOBILE_PAGE = `<!doctype html>
   function logout(){
     localStorage.removeItem('bos.remote.token');
     token = null;
+    asksKey = '';
+    $('asks').innerHTML = '';
+    $('asks').classList.add('hidden');
     show('pairView');
   }
 
@@ -610,9 +619,115 @@ export const REMOTE_MOBILE_PAGE = `<!doctype html>
     }
   };
 
+  /* ---------- questions from the agent (ask_user) ----------
+     The agent's run is paused until one of these is answered, here or in
+     the side panel. Polled through the allowlisted proxy; the cards are
+     rebuilt only when the set of open questions changes, so typing into
+     one is never interrupted by a refresh. */
+
+  var asksKey = '';
+  var asksSeen = {};
+
+  async function loadAsks(){
+    if (!token) return;
+    try {
+      var data = await api('/remote/api/ask-user/pending');
+      renderAsks(data.requests || []);
+    } catch (error) { /* the next tick retries */ }
+  }
+
+  function askLabel(kind){
+    if (kind === 'approval') return 'Approval needed';
+    if (kind === 'takeover') return 'Take over a tab';
+    return 'Question';
+  }
+
+  function renderAsks(requests){
+    var box = $('asks');
+    var key = requests.map(function(r){ return r.id; }).join(',');
+    if (key === asksKey) return;
+    asksKey = key;
+    var fresh = false;
+    var html = '';
+    for (var i=0;i<requests.length;i++) {
+      var r = requests[i];
+      if (!asksSeen[r.id]) { asksSeen[r.id] = true; fresh = true; }
+      html += '<div class="card ask" data-id="' + esc(r.id) + '" data-kind="' + esc(r.kind) + '">';
+      html += '<span class="pill">' + esc(askLabel(r.kind)) + '</span>';
+      html += '<div class="q">' + esc(r.question) + '</div>';
+      if (r.page && (r.page.title || r.page.url)) {
+        html += '<div class="muted">' + esc(r.page.title || r.page.url) + '</div>';
+      }
+      if (r.kind === 'question') {
+        if (r.choices && r.choices.length) {
+          html += '<div class="actions">';
+          for (var c=0;c<r.choices.length;c++) {
+            html += '<button data-act="choice" data-choice="' + esc(r.choices[c]) + '">' + esc(r.choices[c]) + '</button>';
+          }
+          html += '</div>';
+        }
+        html += '<textarea rows="2" placeholder="Type an answer" style="margin-top:8px"></textarea>';
+        html += '<div class="actions"><button class="primary" data-act="send">Send</button><button data-act="skip">Skip</button></div>';
+      } else if (r.kind === 'approval') {
+        html += '<textarea rows="1" placeholder="Optional note"></textarea>';
+        html += '<div class="actions"><button class="primary" data-act="approve">Approve</button><button class="danger" data-act="deny">Deny</button></div>';
+      } else {
+        html += '<div class="muted">Finish it in the tab on the computer (Screen shows it here), then press Done.</div>';
+        html += '<textarea rows="1" placeholder="Optional note" style="margin-top:8px"></textarea>';
+        html += '<div class="actions"><button class="primary" data-act="done">Done</button><button data-act="cant">I can&#8217;t</button></div>';
+      }
+      html += '<div class="err"></div></div>';
+    }
+    box.innerHTML = html;
+    box.classList.toggle('hidden', !requests.length);
+    if (fresh && navigator.vibrate) { try { navigator.vibrate(200); } catch (e) {} }
+  }
+
+  async function answerAsk(card, body){
+    var id = card.getAttribute('data-id');
+    var err = card.querySelector('.err');
+    err.textContent = '';
+    var buttons = card.querySelectorAll('button');
+    for (var b=0;b<buttons.length;b++) buttons[b].disabled = true;
+    try {
+      await api('/remote/api/ask-user/' + id + '/answer', { method: 'POST', body: JSON.stringify(body) });
+      card.parentNode.removeChild(card);
+      if (!$('asks').children.length) $('asks').classList.add('hidden');
+      asksKey = '';
+      loadAsks();
+    } catch (error) {
+      for (var k=0;k<buttons.length;k++) buttons[k].disabled = false;
+      err.textContent = error.message;
+      if (String(error.message).indexOf('no longer open') >= 0) { asksKey = ''; loadAsks(); }
+    }
+  }
+
+  $('asks').addEventListener('click', function(event){
+    var button = event.target.closest ? event.target.closest('button[data-act]') : null;
+    if (!button) return;
+    var card = button.closest('.ask');
+    var note = card.querySelector('textarea');
+    var text = note ? note.value.trim() : '';
+    var act = button.getAttribute('data-act');
+    if (act === 'choice') return answerAsk(card, { choice: button.getAttribute('data-choice') });
+    if (act === 'send') {
+      if (!text) { card.querySelector('.err').textContent = 'Type an answer or pick a choice.'; return; }
+      return answerAsk(card, { text: text });
+    }
+    if (act === 'skip') return answerAsk(card, { declined: true });
+    if (act === 'approve') return answerAsk(card, { approved: true, text: text || undefined });
+    if (act === 'deny') return answerAsk(card, { approved: false, text: text || undefined });
+    if (act === 'done') return answerAsk(card, { done: true, text: text || undefined });
+    if (act === 'cant') return answerAsk(card, { declined: true, text: text || undefined });
+  });
+
   /* ---------- boot ---------- */
 
   (async function boot(){
+    // Runs from the start (it no-ops while unpaired) so pairing later in
+    // this page load still shows questions without a reload.
+    setInterval(loadAsks, 3000);
+    loadAsks();
     var params = new URLSearchParams(location.search);
     if (params.get('code')) {
       show('pairView');
