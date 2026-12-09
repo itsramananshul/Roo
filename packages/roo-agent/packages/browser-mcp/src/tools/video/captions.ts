@@ -1,0 +1,159 @@
+/**
+ * Transcript text for the `video` tool: caption-file parsing (WebVTT, SRT),
+ * cue clean-up, and the timestamped line format every transcript source
+ * (HTML5 text tracks, caption files, YouTube, speech recognition) ends in.
+ */
+
+/** One stretch of speech with its start and end in seconds of the video. */
+export interface TranscriptLine {
+  start: number
+  end: number
+  text: string
+}
+
+/** Seconds of speech merged under one timestamp in the formatted transcript. */
+const LINE_SECONDS = 15
+
+/** 75 -> "01:15", 3725 -> "1:02:05". */
+export function clock(seconds: number): string {
+  const total = Math.max(0, Math.floor(seconds))
+  const hours = Math.floor(total / 3600)
+  const minutes = Math.floor((total % 3600) / 60)
+  const secs = total % 60
+  const mm = String(minutes).padStart(2, '0')
+  const ss = String(secs).padStart(2, '0')
+  return hours ? `${hours}:${mm}:${ss}` : `${mm}:${ss}`
+}
+
+function decodeEntities(text: string): string {
+  return text
+    .replace(/&#(\d+);/g, (_, code) => String.fromCodePoint(Number(code)))
+    .replace(/&#x([0-9a-f]+);/gi, (_, code) =>
+      String.fromCodePoint(Number.parseInt(code, 16)),
+    )
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&apos;/g, "'")
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&amp;/g, '&')
+}
+
+/** Cue markup (<v Speaker>, <c.class>, <i>, inline timestamps) to plain text. */
+export function cleanCueText(text: string): string {
+  return decodeEntities(
+    text
+      .replace(/<\d{1,2}:\d{2}(?::\d{2})?[.,]\d{3}>/g, '')
+      .replace(/<[^>]*>/g, ''),
+  )
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+function parseClock(value: string): number {
+  const parts = value.trim().replace(',', '.').split(':').map(Number)
+  if (parts.some((part) => !Number.isFinite(part))) return Number.NaN
+  return parts.reduce((total, part) => total * 60 + part, 0)
+}
+
+const CUE_TIMING =
+  /((?:\d+:)?\d{1,2}:\d{2}[.,]\d{1,3})\s*-->\s*((?:\d+:)?\d{1,2}:\d{2}[.,]\d{1,3})/
+
+/**
+ * Parses WebVTT or SRT. Both are blocks separated by blank lines whose timing
+ * line is "start --> end"; anything without one (WEBVTT header, NOTE, STYLE,
+ * SRT counters) is skipped.
+ */
+export function parseCaptionFile(body: string): TranscriptLine[] {
+  const lines: TranscriptLine[] = []
+  const blocks = body.replace(/\r\n?/g, '\n').split(/\n{2,}/)
+  for (const block of blocks) {
+    const rows = block.split('\n')
+    const timingRow = rows.findIndex((row) => CUE_TIMING.test(row))
+    if (timingRow < 0) continue
+    const match = CUE_TIMING.exec(rows[timingRow] as string)
+    if (!match) continue
+    const start = parseClock(match[1] as string)
+    const end = parseClock(match[2] as string)
+    const text = cleanCueText(rows.slice(timingRow + 1).join(' '))
+    if (Number.isFinite(start) && text) {
+      lines.push({ start, end: Number.isFinite(end) ? end : start, text })
+    }
+  }
+  return lines
+}
+
+/** True when the body looks like a caption file rather than an HTML page. */
+export function looksLikeCaptionFile(body: string): boolean {
+  const head = body.trimStart().slice(0, 2_000)
+  return /^WEBVTT/.test(head) || CUE_TIMING.test(head)
+}
+
+/**
+ * Normalizes cues: sorted, cleaned, and with the repeats of "roll-up"
+ * captions removed (auto captions often repeat the previous line as the
+ * first line of the next cue).
+ */
+export function normalizeCues(cues: TranscriptLine[]): TranscriptLine[] {
+  const sorted = cues
+    .map((cue) => ({ ...cue, text: cleanCueText(cue.text) }))
+    .filter((cue) => cue.text && Number.isFinite(cue.start))
+    .sort((a, b) => a.start - b.start)
+  const out: TranscriptLine[] = []
+  // Full text of the previous cue as captioned, before its repeat was cut.
+  let previousText = ''
+  for (const cue of sorted) {
+    const previous = out[out.length - 1]
+    const text = cue.text
+    if (previous && text === previousText) {
+      previous.end = Math.max(previous.end, cue.end)
+      continue
+    }
+    if (previous && previousText && text.startsWith(previousText)) {
+      const rest = text.slice(previousText.length).trim()
+      previousText = text
+      if (rest) out.push({ ...cue, text: rest })
+      continue
+    }
+    previousText = text
+    out.push(cue)
+  }
+  return out
+}
+
+/** Keeps lines that overlap [from, to). */
+export function clipLines(
+  lines: TranscriptLine[],
+  from: number,
+  to: number | null,
+): TranscriptLine[] {
+  return lines.filter(
+    (line) =>
+      Math.max(line.end, line.start) >= from &&
+      (to === null || line.start < to),
+  )
+}
+
+/** Merges short cues into lines of about LINE_SECONDS, each with its start time. */
+export function mergeLines(
+  lines: TranscriptLine[],
+  seconds = LINE_SECONDS,
+): TranscriptLine[] {
+  const merged: TranscriptLine[] = []
+  let current: TranscriptLine | null = null
+  for (const line of lines) {
+    if (current && line.start - current.start < seconds) {
+      current.text = `${current.text} ${line.text}`
+      current.end = Math.max(current.end, line.end)
+      continue
+    }
+    if (current) merged.push(current)
+    current = { ...line }
+  }
+  if (current) merged.push(current)
+  return merged
+}
+
+export function formatTranscript(lines: TranscriptLine[]): string {
+  return lines.map((line) => `[${clock(line.start)}] ${line.text}`).join('\n')
+}

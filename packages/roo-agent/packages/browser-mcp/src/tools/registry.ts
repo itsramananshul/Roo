@@ -49,6 +49,7 @@ import { tabs } from './tabs'
 import { tabs_read } from './tabs-read'
 import { upload } from './upload'
 import { verify } from './verify'
+import { video } from './video'
 import { wait } from './wait'
 import { web_read } from './web-read'
 import { webmcp } from './webmcp'
@@ -88,6 +89,7 @@ export const BROWSER_TOOLS: readonly ToolDefinition[] = [
   image_annotate,
   pdf,
   pdf_read,
+  video,
   pdf_form,
   document_pdf,
   document_pptx,
