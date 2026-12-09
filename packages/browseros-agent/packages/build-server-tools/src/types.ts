@@ -57,9 +57,7 @@ export interface ProductBuildSpec {
   versionSource?: ProductVersionSource
 }
 
-export type ProductVersionSource =
-  | { type: 'package-json'; path: string }
-  | { type: 'cargo-toml'; path: string }
+export type ProductVersionSource = { type: 'package-json'; path: string }
 
 export interface ResourceBuildProductDescriptor extends ProductBuildSpec {
   distRoot: string

@@ -50,7 +50,7 @@ var (
 )
 
 func init() {
-	resetCmd.Flags().StringVar(&resetTargetName, "target", targetDev, "Reset target: dev, dogfood, or prod")
+	resetCmd.Flags().StringVar(&resetTargetName, "target", targetDev, "Reset target: dev or prod")
 	resetCmd.Flags().StringVar(&resetBrowserOSDir, "browseros-dir", "", "Override target BrowserOS state directory")
 	resetCmd.Flags().StringVar(&resetPortsValue, "ports", "", "Override ports as cdp,server,extension")
 	resetCmd.Flags().StringVar(&resetBrowserUserDataDir, "browser-user-data-dir", "", "Override BrowserOS user-data dir to stop")
@@ -76,10 +76,6 @@ func runReset(cmd *cobra.Command, args []string) error {
 	}
 
 	printResetOverview(out, target)
-
-	if err := ensureTargetStopped(out, target); err != nil {
-		return err
-	}
 
 	if ok, err := confirmYesNo(out, reader, resetPrompt{
 		Title:  "Run safe cleanup first?",

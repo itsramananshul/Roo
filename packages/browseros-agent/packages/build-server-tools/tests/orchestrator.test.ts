@@ -35,31 +35,27 @@ describe('compiled resource orchestration', () => {
   it('passes resolved build inputs to a custom compiler and packages its output', async () => {
     tempDir = await mkdtemp(join(tmpdir(), 'compiled-resource-build-'))
     const rootDir = tempDir
-    const packageDir = join(rootDir, 'apps/test-rust')
+    const packageDir = join(rootDir, 'apps/test-server')
     const manifestPath = join(rootDir, 'resources.json')
     await mkdir(packageDir, { recursive: true })
     await writeFile(
-      join(packageDir, 'Cargo.toml'),
-      '[package]\nname = "test-rust"\nversion = "1.2.3"\n',
+      join(packageDir, 'package.json'),
+      '{"name":"test-server","version":"1.2.3"}\n',
     )
     await writeFile(manifestPath, '{"resources":[]}\n')
 
     const product: ResourceBuildProductDescriptor = {
-      label: 'Test Rust server',
-      packageDir: 'apps/test-rust',
-      versionSource: {
-        type: 'cargo-toml',
-        path: 'apps/test-rust/Cargo.toml',
-      },
-      distRoot: 'dist/test-rust',
-      stagedBinaryBaseName: 'test-rust',
-      archiveBaseName: 'test-rust-resources',
+      label: 'Test compiled server',
+      packageDir: 'apps/test-server',
+      distRoot: 'dist/test-server',
+      stagedBinaryBaseName: 'test-server',
+      archiveBaseName: 'test-server-resources',
       defaultManifestPath: 'resources.json',
       defaultUpload: false,
       env: {
         requiredInlineEnvKeys: [],
         inlineEnvKeys: [],
-        defaultR2UploadPrefix: 'test-rust/prod-resources',
+        defaultR2UploadPrefix: 'test-server/prod-resources',
       },
     }
     const calls: Parameters<ProductCompiler>[] = []
@@ -87,13 +83,19 @@ describe('compiled resource orchestration', () => {
     expect(calls).toHaveLength(1)
     expect(
       await readFile(
-        join(rootDir, 'dist/test-rust/darwin-arm64/resources/bin/test-rust'),
+        join(
+          rootDir,
+          'dist/test-server/darwin-arm64/resources/bin/test-server',
+        ),
         'utf8',
       ),
     ).toBe('compiled-server')
     expect(
       await Bun.file(
-        join(rootDir, 'dist/test-rust/test-rust-resources-darwin-arm64.zip'),
+        join(
+          rootDir,
+          'dist/test-server/test-server-resources-darwin-arm64.zip',
+        ),
       ).exists(),
     ).toBe(true)
   })
@@ -101,11 +103,11 @@ describe('compiled resource orchestration', () => {
   it('rejects an explicit release SHA from a different checkout', async () => {
     tempDir = await mkdtemp(join(tmpdir(), 'compiled-resource-build-'))
     const rootDir = tempDir
-    const packageDir = join(rootDir, 'apps/test-rust')
+    const packageDir = join(rootDir, 'apps/test-server')
     await mkdir(packageDir, { recursive: true })
     await writeFile(
-      join(packageDir, 'Cargo.toml'),
-      '[package]\nname = "test-rust"\nversion = "1.2.3"\n',
+      join(packageDir, 'package.json'),
+      '{"name":"test-server","version":"1.2.3"}\n',
     )
     await writeFile(join(rootDir, 'resources.json'), '{"resources":[]}\n')
     execFileSync('git', ['init', '--quiet'], { cwd: rootDir })
@@ -126,22 +128,18 @@ describe('compiled resource orchestration', () => {
     )
     process.env.RELEASE_SHA = 'b'.repeat(40)
     const product: ResourceBuildProductDescriptor = {
-      label: 'Test Rust server',
-      packageDir: 'apps/test-rust',
-      versionSource: {
-        type: 'cargo-toml',
-        path: 'apps/test-rust/Cargo.toml',
-      },
-      distRoot: 'dist/test-rust',
-      stagedBinaryBaseName: 'test-rust',
-      archiveBaseName: 'test-rust-resources',
+      label: 'Test compiled server',
+      packageDir: 'apps/test-server',
+      distRoot: 'dist/test-server',
+      stagedBinaryBaseName: 'test-server',
+      archiveBaseName: 'test-server-resources',
       defaultManifestPath: 'resources.json',
       defaultUpload: false,
       includeArtifactIdentity: true,
       env: {
         requiredInlineEnvKeys: [],
         inlineEnvKeys: [],
-        defaultR2UploadPrefix: 'test-rust/prod-resources',
+        defaultR2UploadPrefix: 'test-server/prod-resources',
       },
     }
     const compiler: ProductCompiler = async () => {

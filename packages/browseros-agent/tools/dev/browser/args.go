@@ -2,7 +2,6 @@ package browser
 
 import (
 	"fmt"
-	"os"
 	"path/filepath"
 
 	"browseros-dev/proc"
@@ -18,59 +17,23 @@ type ArgsConfig struct {
 }
 
 const (
-	ProductBrowserOS   = "browseros"
-	ProductBrowserClaw = "browserclaw"
+	ProductBrowserOS = "browseros"
 
-	BrowserOSBinaryPath   = "/Applications/BrowserOS.app/Contents/MacOS/BrowserOS"
-	BrowserClawBinaryPath = "/Applications/BrowserOS neo.app/Contents/MacOS/BrowserOS neo"
+	BrowserOSBinaryPath = "/Applications/BrowserOS.app/Contents/MacOS/BrowserOS"
 )
 
-type BinaryResolution struct {
-	Product       string
-	Path          string
-	PreferredPath string
-	Fallback      bool
-}
-
-// ResolveBinary chooses the Chromium app binary for a product with an injectable existence check.
-func ResolveBinary(product string, exists func(string) bool) BinaryResolution {
-	product = normalizeProduct(product)
-	resolution := BinaryResolution{
-		Product:       product,
-		Path:          BrowserOSBinaryPath,
-		PreferredPath: BrowserOSBinaryPath,
-	}
-	if product != ProductBrowserClaw {
-		return resolution
-	}
-
-	resolution.PreferredPath = BrowserClawBinaryPath
-	if exists != nil && exists(BrowserClawBinaryPath) {
-		resolution.Path = BrowserClawBinaryPath
-		return resolution
-	}
-	resolution.Fallback = true
-	return resolution
-}
-
-// ResolveInstalledBinary resolves the product binary against the local macOS app bundle paths.
-func ResolveInstalledBinary(product string) BinaryResolution {
-	return ResolveBinary(product, binaryExists)
-}
-
-// BuildArgs returns the BrowserOS Chromium command for non-WXT dev/test launches.
+// BuildArgs returns the Chromium command for non-WXT dev/test launches.
 func BuildArgs(cfg ArgsConfig) []string {
-	return buildArgs(cfg, ResolveInstalledBinary)
+	return buildArgs(cfg, BrowserOSBinaryPath)
 }
 
-func buildArgs(cfg ArgsConfig, resolveBinary func(string) BinaryResolution) []string {
+func buildArgs(cfg ArgsConfig, binaryPath string) []string {
 	product := cfg.Product
 	if product == "" {
 		product = ProductBrowserOS
 	}
-	resolution := resolveBinary(product)
 
-	args := []string{resolution.Path}
+	args := []string{binaryPath}
 
 	if cfg.LoadDevExtensions {
 		args = append(args, "--no-first-run", "--no-default-browser-check")
@@ -108,16 +71,4 @@ func buildArgs(cfg ArgsConfig, resolveBinary func(string) BinaryResolution) []st
 	}
 
 	return args
-}
-
-func normalizeProduct(product string) string {
-	if product == "" {
-		return ProductBrowserOS
-	}
-	return product
-}
-
-func binaryExists(path string) bool {
-	_, err := os.Stat(path)
-	return err == nil
 }

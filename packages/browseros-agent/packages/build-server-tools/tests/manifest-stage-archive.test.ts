@@ -104,7 +104,7 @@ describe('resource manifest and artifact staging', () => {
     const binaryPath = join(tempDir, 'compiled')
     const product = testProduct({
       distRoot,
-      stagedBinaryBaseName: 'browseros-claw-server',
+      stagedBinaryBaseName: 'example-server',
     })
     const target = testTarget('darwin-arm64')
     await writeFile(binaryPath, 'server')
@@ -116,19 +116,19 @@ describe('resource manifest and artifact staging', () => {
       '0.0.0-test',
     )
 
-    const stagedPath = join(artifact.resourcesDir, 'bin/browseros-claw-server')
-    expect(stagedBinaryName(product, target)).toBe('browseros-claw-server')
+    const stagedPath = join(artifact.resourcesDir, 'bin/example-server')
+    expect(stagedBinaryName(product, target)).toBe('example-server')
     expect(await readFile(stagedPath, 'utf8')).toBe('server')
     expect((await stat(stagedPath)).mode & 0o111).not.toBe(0)
   })
 
   it('adds .exe to staged Windows binaries', async () => {
     const product = testProduct({
-      stagedBinaryBaseName: 'browseros-claw-server',
+      stagedBinaryBaseName: 'example-server',
     })
 
     expect(stagedBinaryName(product, testTarget('windows-x64'))).toBe(
-      'browseros-claw-server.exe',
+      'example-server.exe',
     )
   })
 
@@ -147,14 +147,14 @@ describe('resource manifest and artifact staging', () => {
       [],
       tempDir,
       {
-        component: 'claw-server-rust/prod-resources',
+        component: 'example-server/prod-resources',
         releaseSha,
       },
     )
 
     const metadata = JSON.parse(await readFile(artifact.metadataPath, 'utf8'))
     expect(metadata).toMatchObject({
-      component: 'claw-server-rust/prod-resources',
+      component: 'example-server/prod-resources',
       version: '1.2.3',
       target: 'darwin-arm64',
       releaseSha,
@@ -247,7 +247,7 @@ describe('resource manifest and artifact staging', () => {
     const binaryPath = join(tempDir, 'compiled')
     const product = testProduct({
       distRoot,
-      archiveBaseName: 'browseros-claw-server-resources',
+      archiveBaseName: 'example-server-resources',
     })
     const uploadedKeys: string[] = []
     await writeFile(binaryPath, 'server')
@@ -263,7 +263,7 @@ describe('resource manifest and artifact staging', () => {
       product.archiveBaseName,
     )
     expect(archiveResults[0]?.zipPath).toBe(
-      join(distRoot, 'browseros-claw-server-resources-darwin-arm64.zip'),
+      join(distRoot, 'example-server-resources-darwin-arm64.zip'),
     )
 
     const uploadResults = await archiveAndUploadArtifacts(
@@ -286,8 +286,8 @@ describe('resource manifest and artifact staging', () => {
     )
 
     expect(uploadedKeys).toEqual([
-      'server/prod-resources/0.0.0-test/browseros-claw-server-resources-darwin-arm64.zip',
-      'server/prod-resources/latest/browseros-claw-server-resources-darwin-arm64.zip',
+      'server/prod-resources/0.0.0-test/example-server-resources-darwin-arm64.zip',
+      'server/prod-resources/latest/example-server-resources-darwin-arm64.zip',
     ])
     expect(uploadResults[0]?.versionR2Key).toBe(uploadedKeys[0])
     expect(uploadResults[0]?.latestR2Key).toBe(uploadedKeys[1])

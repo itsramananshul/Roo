@@ -36,7 +36,7 @@ type safeCleanupOptions struct {
 }
 
 func init() {
-	cleanupCmd.Flags().StringVar(&cleanupTarget, "target", targetDev, "Cleanup target: dev, dogfood, or prod")
+	cleanupCmd.Flags().StringVar(&cleanupTarget, "target", targetDev, "Cleanup target: dev or prod")
 	cleanupCmd.Flags().StringVar(&cleanupBrowserOSDir, "browseros-dir", "", "Override target BrowserOS state directory")
 	cleanupCmd.Flags().StringVar(&cleanupPortsValue, "ports", "", "Override ports as cdp,server,extension")
 	cleanupCmd.Flags().StringVar(&cleanupBrowserUserDataDir, "browser-user-data-dir", "", "Override BrowserOS user-data dir to stop")
@@ -77,9 +77,6 @@ func runCleanup(cmd *cobra.Command, args []string) error {
 			return nil
 		}
 	}
-	if err := ensureTargetStopped(out, target); err != nil {
-		return err
-	}
 	return runSafeCleanup(out, target, safeCleanupOptions{
 		ports: !cleanupOnlyTemps || cleanupOnlyPorts,
 		temps: !cleanupOnlyPorts || cleanupOnlyTemps,
@@ -88,8 +85,8 @@ func runCleanup(cmd *cobra.Command, args []string) error {
 
 // runSafeCleanup is shared by cleanup and reset before any destructive repair steps.
 func runSafeCleanup(out io.Writer, target resetTarget, opts safeCleanupOptions) error {
-	// Temp-only cleanup must also drain watch owners: temporary Claw roots
-	// contain live databases, and browser profiles can still have writers too.
+	// Temp-only cleanup must also drain watch owners: temporary browser
+	// profiles can still have writers.
 	// A shutdown timeout returns before deleting anything or clearing ports.
 	if (opts.ports || opts.temps) && target.WatchRunStateDir != "" {
 		stopped, err := proc.StopAllWatchProcessesInDir(target.WatchRunStateDir, watchShutdownTimeout)

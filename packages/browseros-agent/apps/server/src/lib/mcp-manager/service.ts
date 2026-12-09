@@ -44,10 +44,9 @@ import type {
 export type DetectInstalledAgentsFn = () => Promise<AgentInfo[]>
 
 /**
- * The curated harness set BrowserOS surfaces in the Integrations
- * panel, mirroring the cockpit app (claw-server). Order is the render
- * order in the UI. Only these agents appear, and only when detected
- * on the machine or already linked.
+ * The curated harness set Roo surfaces in the Integrations panel. Order
+ * is the render order in the UI. Only these agents appear, and only when
+ * detected on the machine or already linked.
  *
  * The upstream catalog knows ~two dozen clients; the ones left out
  * here are deliberately not one-click surfaces:

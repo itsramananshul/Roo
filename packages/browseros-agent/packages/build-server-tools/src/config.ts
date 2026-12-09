@@ -26,17 +26,8 @@ function readProductVersion(
   }
   const sourcePath = resolve(rootDir, source.path)
   const content = readFileSync(sourcePath, 'utf-8')
-  if (source.type === 'package-json') {
-    const document = JSON.parse(content) as Record<string, unknown>
-    return requireVersion(document.version, source.path)
-  }
-  const document = Bun.TOML.parse(content) as Record<string, unknown>
-  const packageSection = document.package
-  const version =
-    typeof packageSection === 'object' && packageSection !== null
-      ? (packageSection as Record<string, unknown>).version
-      : undefined
-  return requireVersion(version, source.path)
+  const document = JSON.parse(content) as Record<string, unknown>
+  return requireVersion(document.version, source.path)
 }
 
 function buildInlineEnv(

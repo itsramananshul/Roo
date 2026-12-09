@@ -57,8 +57,8 @@ function initFixture() {
     'server-old\n',
   )
   writeFileSync(
-    join(source, 'updates/server/appcast-claw-server.alpha.xml'),
-    'claw-old\n',
+    join(source, 'updates/server/appcast-other.alpha.xml'),
+    'other-old\n',
   )
   mustRun(source, ['git', 'add', 'updates'])
   mustRun(source, ['git', 'commit', '-m', 'initial snapshots'])
@@ -189,22 +189,19 @@ describe('commit-update-snapshot', () => {
         'server-new\n',
       )
       writeFileSync(
-        join(
-          fixture.competitor,
-          'updates/server/appcast-claw-server.alpha.xml',
-        ),
-        'claw-new\n',
+        join(fixture.competitor, 'updates/server/appcast-other.alpha.xml'),
+        'other-new\n',
       )
       mustRun(fixture.competitor, [
         'git',
         'add',
-        'updates/server/appcast-claw-server.alpha.xml',
+        'updates/server/appcast-other.alpha.xml',
       ])
       mustRun(fixture.competitor, [
         'git',
         'commit',
         '-m',
-        'snapshot competing claw feed',
+        'snapshot competing feed',
       ])
 
       const wrapper = join(fixture.wrapperDir, 'git')
@@ -255,9 +252,9 @@ exec "$SNAPSHOT_REAL_GIT" "$@"
           'git',
           `--git-dir=${fixture.remote}`,
           'show',
-          'main:updates/server/appcast-claw-server.alpha.xml',
+          'main:updates/server/appcast-other.alpha.xml',
         ]),
-      ).toBe('claw-new')
+      ).toBe('other-new')
     } finally {
       rmSync(fixture.root, { recursive: true, force: true })
     }
@@ -354,8 +351,8 @@ exec "$SNAPSHOT_REAL_GIT" "$@"
         'server-new\n',
       )
       writeFileSync(
-        join(fixture.source, 'updates/server/appcast-claw-server.alpha.xml'),
-        'claw-new\n',
+        join(fixture.source, 'updates/server/appcast-other.alpha.xml'),
+        'other-new\n',
       )
 
       const result = run(
@@ -365,7 +362,7 @@ exec "$SNAPSHOT_REAL_GIT" "$@"
           'main',
           'snapshot both feeds',
           'updates/server/appcast-server.alpha.xml',
-          'updates/server/appcast-claw-server.alpha.xml',
+          'updates/server/appcast-other.alpha.xml',
         ],
         scriptEnv(fixture),
       )
@@ -385,9 +382,9 @@ exec "$SNAPSHOT_REAL_GIT" "$@"
         mustRun(fixture.remote, [
           'git',
           'show',
-          'main:updates/server/appcast-claw-server.alpha.xml',
+          'main:updates/server/appcast-other.alpha.xml',
         ]),
-      ).toBe('claw-new')
+      ).toBe('other-new')
     } finally {
       rmSync(fixture.root, { recursive: true, force: true })
     }

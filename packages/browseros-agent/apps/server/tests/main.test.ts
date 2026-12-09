@@ -53,7 +53,7 @@ describe('Application.start', () => {
 
   it('stores the database below the BrowserOS directory instead of the execution directory', async () => {
     const originalBrowserosDir = process.env.BROWSEROS_DIR
-    process.env.BROWSEROS_DIR = '/tmp/browseros-dogfood'
+    process.env.BROWSEROS_DIR = '/tmp/browseros-test-state'
 
     try {
       const { Application, initializeDb } = await setupApplicationTest()
@@ -62,7 +62,7 @@ describe('Application.start', () => {
       await app.start()
 
       expect(initializeDb).toHaveBeenCalledWith({
-        dbPath: '/tmp/browseros-dogfood/db/browseros.sqlite',
+        dbPath: '/tmp/browseros-test-state/db/browseros.sqlite',
         resourcesDir: config.resourcesDir,
       })
     } finally {

@@ -16,26 +16,9 @@ describe('ENV_REGISTRY', () => {
       'BROWSEROS_CDP_PORT',
       'BROWSEROS_SERVER_PORT',
       'BROWSEROS_EXTENSION_PORT',
-      'VITE_PUBLIC_POSTHOG_KEY',
-      'VITE_PUBLIC_POSTHOG_HOST',
-      'VITE_PUBLIC_SENTRY_DSN',
       'VITE_ALPHA_FEATURES',
-      'SENTRY_AUTH_TOKEN',
-      'SENTRY_ORG',
-      'SENTRY_PROJECT',
-      'VITE_BROWSEROS_CLAW_API_URL',
       'BROWSEROS_USER_DATA_DIR',
-      'BROWSEROS_CLAW_CDP_PORT',
-      'BROWSERCLAW_DIR',
-      'CLAW_PLAYWRIGHT_RUN',
-      'CLAW_POSTHOG_KEY',
-      'CLAW_POSTHOG_HOST',
-      'CLAW_SENTRY_DSN',
-      'VITE_CLAW_POSTHOG_KEY',
-      'VITE_CLAW_POSTHOG_HOST',
       'BROWSEROS_TRUSTED_ORIGINS',
-      'POSTHOG_API_KEY',
-      'SENTRY_DSN',
       'NODE_ENV',
       'LOG_LEVEL',
       'BROWSEROS_AI_SDK_DEVTOOLS',
@@ -57,58 +40,16 @@ describe('ENV_REGISTRY', () => {
     )
   })
 
-  test('registers the Claw analytics production contract and eSigner inputs', () => {
+  test('carries no analytics or crash-reporting keys', () => {
+    for (const spec of ENV_REGISTRY) {
+      expect(spec.key).not.toMatch(/POSTHOG|SENTRY|CLAW/)
+    }
+  })
+
+  test('registers the eSigner inputs', () => {
     const specs = Object.fromEntries(
       ENV_REGISTRY.map((spec) => [spec.key, spec]),
     )
-
-    expect(specs.CLAW_POSTHOG_KEY).toMatchObject({
-      section: 'claw',
-      secret: true,
-      modes: {
-        development: { value: '' },
-        production: { value: '' },
-      },
-    })
-    expect(specs.CLAW_POSTHOG_HOST).toMatchObject({
-      section: 'claw',
-      secret: false,
-      modes: {
-        development: {
-          value: 'https://us.i.posthog.com',
-          commented: true,
-        },
-        production: {
-          value: 'https://us.i.posthog.com',
-          commented: true,
-        },
-      },
-    })
-    expect(specs.VITE_CLAW_POSTHOG_KEY).toMatchObject({
-      section: 'claw',
-      secret: true,
-      modes: {
-        development: { value: '' },
-        production: { value: '' },
-      },
-    })
-    expect(specs.VITE_CLAW_POSTHOG_KEY.description).toContain(
-      'embedded in the shipped client bundle',
-    )
-    expect(specs.VITE_CLAW_POSTHOG_HOST).toMatchObject({
-      section: 'claw',
-      secret: false,
-      modes: {
-        development: {
-          value: 'https://us.i.posthog.com',
-          commented: true,
-        },
-        production: {
-          value: 'https://us.i.posthog.com',
-          commented: true,
-        },
-      },
-    })
 
     expect(specs.ESIGNER_USERNAME).toMatchObject({
       section: 'sign',
@@ -143,27 +84,11 @@ describe('generateEnvExample', () => {
     )
   })
 
-  test('renders Claw analytics by mode and eSigner inputs for production', () => {
+  test('renders eSigner inputs for production only', () => {
     const development = generateEnvExample('development')
     const production = generateEnvExample('production')
 
-    expect(development).toContain('\nCLAW_POSTHOG_KEY=\n')
-    expect(development).toContain(
-      '\n# CLAW_POSTHOG_HOST=https://us.i.posthog.com\n',
-    )
-    expect(development).toContain('\nVITE_CLAW_POSTHOG_KEY=\n')
-    expect(development).toContain(
-      '\n# VITE_CLAW_POSTHOG_HOST=https://us.i.posthog.com\n',
-    )
-
-    expect(production).toContain('\nCLAW_POSTHOG_KEY=\n')
-    expect(production).toContain(
-      '\n# CLAW_POSTHOG_HOST=https://us.i.posthog.com\n',
-    )
-    expect(production).toContain('\nVITE_CLAW_POSTHOG_KEY=\n')
-    expect(production).toContain(
-      '\n# VITE_CLAW_POSTHOG_HOST=https://us.i.posthog.com\n',
-    )
+    expect(development).not.toContain('ESIGNER_')
     expect(production).toContain('\n# --- sign ---\n')
     expect(production).toContain('\nESIGNER_USERNAME=\n')
     expect(production).toContain('\nESIGNER_PASSWORD=\n')

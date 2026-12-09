@@ -42,16 +42,6 @@ function chromiumProfile(): string {
   return profile
 }
 
-function browserOSProduct(defaultProduct: 'browseros' | 'browserclaw') {
-  const product = env.BROWSEROS_PRODUCT?.trim() || defaultProduct
-  if (product !== 'browseros' && product !== 'browserclaw') {
-    throw new Error(
-      `BROWSEROS_PRODUCT must be browseros or browserclaw: ${product}`,
-    )
-  }
-  return product
-}
-
 const chromiumArgs = [
   '--use-mock-keychain',
   // web-ext 9.x launches Chromium with --disable-blink-features=AutomationControlled,
@@ -62,7 +52,7 @@ const chromiumArgs = [
   '--disable-browseros-server',
   '--disable-browseros-extensions',
   '--browseros-dock-icon=dev',
-  `--browseros-product=${browserOSProduct('browseros')}`,
+  '--browseros-product=browseros',
 ]
 
 if (env.BROWSEROS_CDP_PORT) {

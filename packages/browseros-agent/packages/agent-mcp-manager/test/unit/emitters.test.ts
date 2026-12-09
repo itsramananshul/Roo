@@ -192,10 +192,10 @@ describe('getEmitter: per-transport tag values (Claude Code HTTP + SSE)', () => 
   }
 
   test('claude-code system HTTP entry gets type: "http"', () => {
-    const out = getEmitter(claudeCode).add('', 'browserclaw', HTTP_SPEC)
+    const out = getEmitter(claudeCode).add('', 'example', HTTP_SPEC)
     const parsed = JSON.parse(out)
-    expect(parsed.mcpServers.browserclaw.type).toBe('http')
-    expect(parsed.mcpServers.browserclaw.url).toBe('https://example.com/mcp')
+    expect(parsed.mcpServers.example.type).toBe('http')
+    expect(parsed.mcpServers.example.url).toBe('https://example.com/mcp')
   })
 
   test('claude-code system SSE entry gets type: "sse"', () => {

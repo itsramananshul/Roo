@@ -5,8 +5,6 @@
     "bunfig.toml",
     "tsconfig.json",
     "biome.jsonc",
-    "Cargo.toml",
-    "Cargo.lock",
     "turbo.json"
   ],
   "globalEnv": ["CI"],
@@ -22,12 +20,6 @@
     },
     "test": {
       "outputs": ["test-results/**", "coverage/**"]
-    },
-    "lint:rust": {
-      "cache": false
-    },
-    "test:rust": {
-      "cache": false
     }
   }
 }

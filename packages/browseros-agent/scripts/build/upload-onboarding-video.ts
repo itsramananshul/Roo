@@ -16,7 +16,7 @@ import { requireEnv, resolveEnv } from '@browseros/shared/env/load'
 
 import { log } from './log'
 
-const UPLOAD_PREFIX = 'artifacts/claw/onboarding-video'
+const UPLOAD_PREFIX = 'artifacts/onboarding-video'
 const PACKAGE_DIR = join('packages', 'onboarding-video')
 const OUT_DIR = join(PACKAGE_DIR, 'out')
 
@@ -222,7 +222,7 @@ export async function runOnboardingVideoUpload(
   const plan = buildOnboardingVideoUploadPlan(rootDir)
   validateOnboardingVideoInputs(plan)
 
-  log.header(`BrowserClaw onboarding video v${plan.version}`)
+  log.header(`Onboarding video v${plan.version}`)
   printPlan(plan)
 
   if (options.dryRun) {

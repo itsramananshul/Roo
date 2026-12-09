@@ -3,8 +3,7 @@ import { createElement, type FC, type ReactNode } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 
 // The three sibling sections are stubbed so this exercises the page's own
-// composition, including the removal of the old BrowserClaw promo banner from
-// between the server header and the integrations list.
+// composition: server header, then integrations, then tools.
 mock.module('./MCPServerHeader', () => ({
   MCPServerHeader: () => createElement('div', null, 'server-header'),
 }))
@@ -51,7 +50,7 @@ describe('MCPSettingsPage', () => {
     expect(integrationsIndex).toBeGreaterThan(headerIndex)
     expect(toolsIndex).toBeGreaterThan(integrationsIndex)
 
-    // The product no longer ships the BrowserClaw adoption banner on this page.
+    // No promo banner sits between the sections.
     expect(html).not.toContain('For better MCP support')
   })
 })

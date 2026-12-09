@@ -8,9 +8,7 @@ const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor as new (
 
 const DESCRIPTION = `Run JavaScript against the \`browser\` SDK in the server runtime for multi-step flows and data extraction that would otherwise take many tool calls. \`console.log\` is captured; \`return\` a value to read it back; exceptions come back as a result, not a thrown error. With no \`timeout\` the run lasts until it finishes or the user stops the task; pass \`timeout\` (ms) only to cap it yourself. \`nav(pageId).goto()\` and friends resolve to { complete, readyState, url } and hand back control after 30 s if the page is still loading (the browser keeps loading it).
 
-Available as \`browser\`. This path predates the uniform page handle the Rust server
-exposes; the call shapes below are the ones it serves, and the canonical surface is
-the \`run\` tool description in crates/browseros-mcp/src/tools/run.rs:
+Available as \`browser\`, with these call shapes:
   browser.pages.list() / newPage(url) / close(pageId) / getInfo(pageId)
   browser.observe(pageId).snapshot()  -> { text, refs }
   browser.observe(pageId).diff()      -> { text, added, removed, changed }

@@ -4,7 +4,6 @@ export type EnvMode = 'development' | 'production'
 export type EnvSection =
   | 'dev-tools'
   | 'app'
-  | 'claw'
   | 'server'
   | 'build'
   | 'upload'
@@ -51,7 +50,7 @@ export const ENV_REGISTRY: readonly EnvKeySpec[] = [
   {
     key: 'BROWSEROS_BINARY',
     section: 'dev-tools',
-    description: 'BrowserOS binary used by app and Claw development.',
+    description: 'Browser binary used by app development.',
     secret: false,
     schema: stringSchema,
     modes: {
@@ -71,8 +70,7 @@ export const ENV_REGISTRY: readonly EnvKeySpec[] = [
   {
     key: 'BROWSEROS_SERVER_PORT',
     section: 'app',
-    description:
-      'BrowserOS server port, also used as the Claw browser launch port.',
+    description: 'Local agent server port for app development.',
     secret: false,
     schema: portSchema,
     modes: { development: { value: '9105' } },
@@ -86,30 +84,6 @@ export const ENV_REGISTRY: readonly EnvKeySpec[] = [
     modes: { development: { value: '9305' } },
   },
   {
-    key: 'VITE_PUBLIC_POSTHOG_KEY',
-    section: 'app',
-    description: 'Browser bundle PostHog key.',
-    secret: true,
-    schema: stringSchema,
-    modes: { development: { value: '' } },
-  },
-  {
-    key: 'VITE_PUBLIC_POSTHOG_HOST',
-    section: 'app',
-    description: 'Browser bundle PostHog host.',
-    secret: false,
-    schema: stringSchema,
-    modes: { development: { value: '' } },
-  },
-  {
-    key: 'VITE_PUBLIC_SENTRY_DSN',
-    section: 'app',
-    description: 'Browser bundle Sentry DSN.',
-    secret: false,
-    schema: stringSchema,
-    modes: { development: { value: '' } },
-  },
-  {
     key: 'VITE_ALPHA_FEATURES',
     section: 'app',
     description: 'Alpha feature flag for the browser bundle.',
@@ -118,143 +92,13 @@ export const ENV_REGISTRY: readonly EnvKeySpec[] = [
     modes: { development: { value: 'true' } },
   },
   {
-    key: 'SENTRY_AUTH_TOKEN',
-    section: 'app',
-    description: 'Sentry auth token for source-map uploads.',
-    secret: true,
-    schema: stringSchema,
-    modes: { development: { value: '' } },
-  },
-  {
-    key: 'SENTRY_ORG',
-    section: 'app',
-    description: 'Sentry organization for source-map uploads.',
-    secret: false,
-    schema: stringSchema,
-    modes: { development: { value: '' } },
-  },
-  {
-    key: 'SENTRY_PROJECT',
-    section: 'app',
-    description: 'Sentry project for source-map uploads.',
-    secret: false,
-    schema: stringSchema,
-    modes: { development: { value: '' } },
-  },
-  {
-    key: 'VITE_BROWSEROS_CLAW_API_URL',
-    section: 'claw',
-    description:
-      'Optional Claw API base URL override; tools/dev injects this in dev:claw flows and real env wins.',
-    secret: false,
-    schema: stringSchema,
-    modes: {
-      development: { value: 'http://127.0.0.1:9200', commented: true },
-    },
-  },
-  {
     key: 'BROWSEROS_USER_DATA_DIR',
-    section: 'claw',
+    section: 'app',
     description:
-      'Optional Chromium user data directory override for Claw dev browser launches.',
+      'Optional Chromium user data directory override for dev browser launches.',
     secret: false,
     schema: stringSchema,
     modes: { development: { value: '/tmp/my-browseros-dev', commented: true } },
-  },
-  {
-    key: 'BROWSEROS_CLAW_CDP_PORT',
-    section: 'claw',
-    description:
-      'Optional Chromium remote debugging port override shared by Claw app and server dev.',
-    secret: false,
-    schema: portSchema,
-    modes: { development: { value: '49337', commented: true } },
-  },
-  {
-    key: 'BROWSERCLAW_DIR',
-    section: 'claw',
-    description: 'Optional BrowserClaw state root override.',
-    secret: false,
-    schema: stringSchema,
-    modes: { development: { value: '~/.browserclaw-dev', commented: true } },
-  },
-  {
-    key: 'CLAW_PLAYWRIGHT_RUN',
-    section: 'claw',
-    description:
-      'Desktop Playwright MCP run (1 enables, 0 disables). The runtime value overrides the build default.',
-    secret: false,
-    schema: z.string().regex(/^(?:[01]|\p{White_Space}*)$/u),
-    modes: {
-      development: { value: '0', commented: true },
-      production: { value: '0', commented: true },
-    },
-  },
-  {
-    key: 'CLAW_POSTHOG_KEY',
-    section: 'claw',
-    description:
-      'Claw server PostHog project key required by production builds.',
-    secret: true,
-    schema: stringSchema,
-    modes: { development: { value: '' }, production: { value: '' } },
-  },
-  {
-    key: 'CLAW_POSTHOG_HOST',
-    section: 'claw',
-    description:
-      'Optional Claw server PostHog host; defaults to PostHog US Cloud.',
-    secret: false,
-    schema: stringSchema,
-    modes: {
-      development: {
-        value: 'https://us.i.posthog.com',
-        commented: true,
-      },
-      production: {
-        value: 'https://us.i.posthog.com',
-        commented: true,
-      },
-    },
-  },
-  {
-    key: 'CLAW_SENTRY_DSN',
-    section: 'claw',
-    description:
-      'Optional Claw server Sentry DSN. Without it, redacted run-failure reports are written to a local log file instead of being sent.',
-    secret: true,
-    schema: stringSchema,
-    modes: {
-      development: { value: '', commented: true },
-      production: { value: '', commented: true },
-    },
-  },
-  {
-    key: 'VITE_CLAW_POSTHOG_KEY',
-    section: 'claw',
-    description:
-      'BrowserClaw PostHog project key embedded in the shipped client bundle; required by production builds.',
-    secret: true,
-    schema: stringSchema,
-    modes: { development: { value: '' }, production: { value: '' } },
-  },
-  {
-    key: 'VITE_CLAW_POSTHOG_HOST',
-    section: 'claw',
-    description:
-      'Optional BrowserClaw bundle PostHog host; defaults to PostHog US Cloud.',
-    secret: false,
-    schema: stringSchema,
-    modes: {
-      development: {
-        value: 'https://us.i.posthog.com',
-        commented: true,
-      },
-      production: {
-        value: 'https://us.i.posthog.com',
-        commented: true,
-      },
-    },
   },
   {
     key: 'BROWSEROS_TRUSTED_ORIGINS',
@@ -263,25 +107,6 @@ export const ENV_REGISTRY: readonly EnvKeySpec[] = [
     secret: false,
     schema: stringSchema,
     modes: { development: { value: '' } },
-  },
-  {
-    key: 'POSTHOG_API_KEY',
-    section: 'server',
-    description: 'Server telemetry key; CLI release builds read the same key.',
-    secret: true,
-    schema: stringSchema,
-    modes: { development: { value: '' }, production: { value: '' } },
-  },
-  {
-    key: 'SENTRY_DSN',
-    section: 'server',
-    description: 'Server Sentry DSN.',
-    secret: false,
-    schema: stringSchema,
-    modes: {
-      development: { value: '' },
-      production: { value: '' },
-    },
   },
   {
     key: 'NODE_ENV',
