@@ -107,6 +107,7 @@ describe('BrowserMcpModule', () => {
       'network',
       'pdf',
       'playbook_list',
+      'point',
       'read',
       'recall',
       'sandbox_list',
