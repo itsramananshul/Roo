@@ -32,6 +32,11 @@ export interface DownloadRecord {
   startedAt: number
   finishedAt?: number
   seq: number
+  /**
+   * Set once a finished download has been handed to an agent (`downloads
+   * wait`, `download`), so the next plain wait moves on to the next one.
+   */
+  claimed?: boolean
 }
 
 type BrowserDomain = Pick<
@@ -125,6 +130,23 @@ export class DownloadTracker {
 
   get(guid: string): DownloadRecord | undefined {
     return this.records.get(guid)
+  }
+
+  /**
+   * The oldest download no agent has collected yet, finished or not. A plain
+   * `downloads wait` returns this, so a download that finished before the
+   * wait was called is still found (no race between click and wait).
+   */
+  oldestUnclaimed(): DownloadRecord | undefined {
+    return [...this.records.values()]
+      .filter((record) => !record.claimed)
+      .sort((a, b) => a.seq - b.seq)[0]
+  }
+
+  /** Marks a finished download as collected; in-progress ones stay open. */
+  claim(guid: string): void {
+    const record = this.records.get(guid)
+    if (record && record.state !== 'inProgress') record.claimed = true
   }
 
   /**
@@ -269,5 +291,5 @@ export function formatDownload(record: DownloadRecord): string {
     ? `${formatBytes(record.receivedBytes)} of ${formatBytes(record.totalBytes)}`
     : formatBytes(record.receivedBytes)
   const where = record.filePath ? ` -> ${record.filePath}` : ''
-  return `${record.guid}: ${JSON.stringify(record.suggestedFilename)} ${record.state} (${size})${where}`
+  return `${record.guid}: ${JSON.stringify(record.suggestedFilename)} ${record.state} (${size})${where}${record.claimed ? ' [collected]' : ''}`
 }

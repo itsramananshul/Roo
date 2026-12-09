@@ -30,7 +30,7 @@ function toStructured(record: DownloadRecord) {
 export const downloads = defineTool({
   name: 'downloads',
   description:
-    'Track browser downloads, including ones a page started on its own or the user started. `list` shows recent downloads (newest first) with state and saved path. `wait` blocks until a download finishes (the newest in-progress one unless guid is given; with since, the first one that starts after that point, even if it has not started yet) and returns its path; there is no time limit, the user can stop it. If wait says it is still downloading, call it again with the guid it gives. `cancel` stops an in-progress download; cancel only downloads the agent started or the user asked to stop. Downloads started before the agent first used a page tool are not listed. To click something and save the file in one step, use `download`.',
+    'Track browser downloads, including ones a page started on its own or the user started. `list` shows recent downloads (newest first) with state and saved path. `wait` blocks until a download finishes and returns its path: without guid it returns the oldest download no wait has collected yet (even one that already finished before you called wait), or waits for the next one to start; with since, the first one that starts after that point and returns its path; there is no time limit, the user can stop it. If wait says it is still downloading, call it again with the guid it gives. `cancel` stops an in-progress download; cancel only downloads the agent started or the user asked to stop. Downloads started before the agent first used a page tool are not listed. To click something and save the file in one step, use `download`.',
   input: z
     .object({
       action: z.enum(['list', 'wait', 'cancel']).default('list'),
@@ -94,14 +94,28 @@ export const downloads = defineTool({
       }
       sinceTarget = started
     }
-    // Without a guid, wait for the newest unfinished download, or report the
-    // newest one when everything has already finished.
-    const recent = tracker.list()
-    const target = args.guid
+    // Without a guid, take the oldest download nobody collected yet, so one
+    // that finished between the click and this call is not missed; with none
+    // pending (and no cancel), wait for the next one to start.
+    let target = args.guid
       ? tracker.get(args.guid)
       : (sinceTarget ??
-        recent.find((record) => record.state === 'inProgress') ??
-        recent[0])
+        (args.action === 'cancel' ? undefined : tracker.oldestUnclaimed()))
+    if (!target && !args.guid && args.action === 'wait') {
+      const cursor = tracker.cursor()
+      const started = await tracker.waitForStart(
+        cursor,
+        budget.remainingMs(),
+        ctx.signal,
+      )
+      if (!started) {
+        return textResult(
+          `downloads wait: no download has started yet. Roo keeps watching; call downloads action="wait" with since ${cursor} to keep waiting.`,
+          { stillWaiting: true, since: cursor },
+        )
+      }
+      target = started
+    }
     if (!target) {
       return errorResult(
         args.guid
@@ -141,6 +155,7 @@ export const downloads = defineTool({
     ) {
       recordBrowserOutputFile(finished.filePath)
     }
+    tracker.claim(finished.guid)
     return textResult(formatDownload(finished), {
       download: toStructured(finished),
     })
