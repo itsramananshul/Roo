@@ -1,4 +1,6 @@
 import confetti from 'canvas-confetti'
+import { renderMarkedFavicon } from '@/lib/browser/faviconIcon'
+import { FaviconMarker } from '@/lib/browser/faviconMarker'
 import {
   RuntimeMessageType,
   sendRuntimeMessage,
@@ -13,6 +15,21 @@ const GLOW_THICKNESS = 1.0
 const GLOW_OPACITY = 0.6
 
 let activeConversationId: string | null = null
+let faviconMarker: FaviconMarker | null = null
+
+/**
+ * The orange dot on this tab's favicon. It follows the same working-tab
+ * signal as the glow, but unlike the overlay it stays while the tab is in
+ * the background: that is where the tab list needs it.
+ */
+function workingFavicon(): FaviconMarker {
+  faviconMarker ??= new FaviconMarker({
+    document,
+    pageUrl: () => location.href,
+    render: (source) => renderMarkedFavicon(source),
+  })
+  return faviconMarker
+}
 
 function injectStyles(): void {
   if (document.getElementById(GLOW_STYLES_ID)) {
@@ -212,9 +229,13 @@ export default defineContentScript({
         if (message.isActive) {
           activeConversationId = message.conversationId
           startGlow()
+          void workingFavicon()
+            .mark()
+            .catch(() => undefined)
         } else if (message.conversationId === activeConversationId) {
           activeConversationId = null
           stopGlow()
+          faviconMarker?.unmark()
           if (message.showConfetti) {
             fireConfetti()
           }
@@ -226,6 +247,9 @@ export default defineContentScript({
     )
 
     window.addEventListener('beforeunload', stopGlow)
+    // A page kept in the back/forward cache must not come back still marked
+    // after the run ended; a working tab is re-marked when it loads again.
+    window.addEventListener('pagehide', () => faviconMarker?.unmark())
 
     document.addEventListener('visibilitychange', () => {
       // If user navigates away from the tab, remove the glow overlay - no need to re-enable it when they return
