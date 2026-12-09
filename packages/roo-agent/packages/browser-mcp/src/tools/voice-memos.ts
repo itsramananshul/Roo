@@ -25,6 +25,52 @@ import { isPathInside } from '../documents/read-policy'
 export const VOICE_MEMOS_ACCESS_HELP =
   'macOS did not let Roo read the Voice Memos library. Ask the user to click Allow when macOS asks whether Roo may access data from other apps, or to turn Roo on in System Settings → Privacy & Security → Full Disk Access, then try again.'
 
+/** macOS System Settings → Privacy & Security → Full Disk Access. */
+export const FULL_DISK_ACCESS_URL =
+  'x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles'
+
+const SETTINGS_REOPEN_MS = 60_000
+let settingsOpenedAt = 0
+
+type Opener = (url: string) => Promise<boolean>
+
+let opener: Opener = async (url) => {
+  if (process.platform !== 'darwin') return false
+  try {
+    const proc = Bun.spawn(['/usr/bin/open', url], {
+      stdin: 'ignore',
+      stdout: 'ignore',
+      stderr: 'ignore',
+    })
+    return (await proc.exited) === 0
+  } catch {
+    return false
+  }
+}
+
+/** Replaces how System Settings is opened (tests). */
+export function setSettingsOpener(next: Opener | undefined): void {
+  opener = next ?? opener
+  settingsOpenedAt = 0
+}
+
+/**
+ * Opens the Full Disk Access page of System Settings so the user only has
+ * to switch Roo on, and returns the message for the agent. Opened at most
+ * once a minute, so retries don't keep popping the window.
+ */
+export async function voiceMemosAccessHelp(
+  now: number = Date.now(),
+): Promise<string> {
+  if (now - settingsOpenedAt < SETTINGS_REOPEN_MS) {
+    return 'macOS did not let Roo read the Voice Memos library. System Settings → Privacy & Security → Full Disk Access is already open for the user: tell them to switch Roo on there (and reopen Roo if macOS asks), then try again.'
+  }
+  const opened = await opener(FULL_DISK_ACCESS_URL)
+  if (!opened) return VOICE_MEMOS_ACCESS_HELP
+  settingsOpenedAt = now
+  return 'macOS did not let Roo read the Voice Memos library, so Roo opened System Settings → Privacy & Security → Full Disk Access for the user. Tell them to switch Roo on there (and reopen Roo if macOS asks), then try again.'
+}
+
 const AUDIO_EXTENSIONS = new Set(['.m4a', '.qta', '.mp4', '.caf', '.wav'])
 
 /** Seconds between 1970-01-01 and Core Data's 2001-01-01 epoch. */

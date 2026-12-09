@@ -35,6 +35,7 @@ import {
   type VoiceMemo,
   VoiceMemosError,
   voiceMemoPath,
+  voiceMemosAccessHelp,
 } from './voice-memos'
 
 /**
@@ -569,6 +570,9 @@ export const audio = defineTool({
       return await transcribeAudio(ctx, args, startCallBudget(ctx))
     } catch (error) {
       if (error instanceof VoiceMemosError) {
+        if (error.code === 'denied') {
+          return errorResult(`audio: ${await voiceMemosAccessHelp()}`)
+        }
         return errorResult(`audio: ${error.message}`)
       }
       throw error
