@@ -1,5 +1,4 @@
 import { z } from 'zod'
-import type { ChatMode } from './chat-types'
 
 /** Fixed shortcut slots shared by new-tab and side-panel conversations. */
 export const STARTER_PROMPT_SLOTS = [0, 1, 2] as const
@@ -26,50 +25,30 @@ export const starterPromptsSchema = z
 /** A compact button label and the complete instruction sent when it is run. */
 export type StarterPrompt = z.infer<typeof starterPromptsSchema>[number]
 
-const defaults: Record<ChatMode, StarterPrompt[]> = {
-  chat: [
-    {
-      display: 'Summarize this page',
-      prompt: 'Read the current tab and summarize it in bullet points',
-    },
-    {
-      display: 'What topics does this page talk about?',
-      prompt:
-        'Read the current tab and briefly describe what it is about in 1-2 lines',
-    },
-    {
-      display: 'Extract comments from this page',
-      prompt: 'Read the current tab and extract comments as bullet points',
-    },
-  ],
-  agent: [
-    {
-      display: 'Summarize my open tabs',
-      prompt:
-        'List the tabs open in this window and summarize each one in a line',
-    },
-    {
-      display: 'Research this topic for me',
-      prompt:
-        'Search the web for the latest news about the topic of the current page and summarize what you find',
-    },
-    {
-      display: 'Open amazon.com and order Sensodyne toothpaste',
-      prompt:
-        'Open amazon.com in current tab and add sensodyne toothpaste to cart',
-    },
-  ],
-}
+/** One set: a question about the page, a lookup, and a task the agent does. */
+const defaults: StarterPrompt[] = [
+  {
+    display: 'Summarize this page',
+    prompt: 'Read the current tab and summarize it in bullet points',
+  },
+  {
+    display: 'Research this topic for me',
+    prompt:
+      'Search the web for the latest news about the topic of the current page and summarize what you find',
+  },
+  {
+    display: 'Open amazon.com and order Sensodyne toothpaste',
+    prompt:
+      'Open amazon.com in current tab and add sensodyne toothpaste to cart',
+  },
+]
 
-export function getDefaultStarterPrompts(mode: ChatMode): StarterPrompt[] {
-  return defaults[mode].map((prompt) => ({ ...prompt }))
+export function getDefaultStarterPrompts(): StarterPrompt[] {
+  return defaults.map((prompt) => ({ ...prompt }))
 }
 
 /** Storage is an untrusted boundary: invalid preferences never break new chat. */
-export function resolveStarterPrompts(
-  mode: ChatMode,
-  value: unknown,
-): StarterPrompt[] {
+export function resolveStarterPrompts(value: unknown): StarterPrompt[] {
   const result = starterPromptsSchema.safeParse(value)
-  return result.success ? result.data : getDefaultStarterPrompts(mode)
+  return result.success ? result.data : getDefaultStarterPrompts()
 }

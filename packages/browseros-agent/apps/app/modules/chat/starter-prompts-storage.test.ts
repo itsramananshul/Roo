@@ -49,7 +49,6 @@ const { observeStarterPrompts, saveStarterPrompts } = await import(
 const { getDefaultStarterPrompts } = await import('./starter-prompts')
 
 const agentItem = () => items.get('local:agentStarterPrompts') as FakeItem
-const chatItem = () => items.get('local:chatStarterPrompts') as FakeItem
 const settle = async () => {
   await Promise.resolve()
   await Promise.resolve()
@@ -61,31 +60,32 @@ beforeEach(() => {
     item.writes.length = 0
     item.pendingRead = undefined
     item.failWrite = false
-    item.value = getDefaultStarterPrompts('agent')
+    item.value = getDefaultStarterPrompts()
   }
 })
 
 describe('starter prompt storage', () => {
-  it('updates both surfaces while keeping the other mode untouched', async () => {
+  it('updates both surfaces through the single shortcut store', async () => {
     const first: unknown[] = []
     const second: unknown[] = []
     const stopFirst = observeStarterPrompts(
-      'agent',
       (v) => first.push(v),
       () => {},
     )
     const stopSecond = observeStarterPrompts(
-      'agent',
       (v) => second.push(v),
       () => {},
     )
     await settle()
-    const saved = getDefaultStarterPrompts('agent')
+    const saved = getDefaultStarterPrompts()
     saved[0] = { display: 'My shortcut', prompt: 'Read my current tab' }
-    await saveStarterPrompts('agent', saved)
+    await saveStarterPrompts(saved)
     expect(first.at(-1)).toEqual(saved)
     expect(second.at(-1)).toEqual(saved)
-    expect(chatItem().writes).toEqual([])
+    // One mode, one store: it keeps the former Agent key so saved shortcuts
+    // survive, and the retired Chat key is no longer defined.
+    expect(agentItem().writes).toEqual([saved])
+    expect(items.has('local:chatStarterPrompts')).toBe(false)
     stopFirst()
     stopSecond()
   })
@@ -97,14 +97,13 @@ describe('starter prompt storage', () => {
     })
     const values: unknown[] = []
     const stop = observeStarterPrompts(
-      'agent',
       (v) => values.push(v),
       () => {},
     )
-    const newer = getDefaultStarterPrompts('agent')
+    const newer = getDefaultStarterPrompts()
     newer[0].display = 'Saved in another tab'
     agentItem().emit(newer)
-    finishRead(getDefaultStarterPrompts('agent'))
+    finishRead(getDefaultStarterPrompts())
     await settle()
     expect(values).toEqual([newer])
     stop()
@@ -116,10 +115,10 @@ describe('starter prompt storage', () => {
       finishRead = resolve
     })
     const changed = mock(() => {})
-    const stop = observeStarterPrompts('agent', changed, () => {})
+    const stop = observeStarterPrompts(changed, () => {})
     stop()
-    finishRead(getDefaultStarterPrompts('agent'))
-    agentItem().emit(getDefaultStarterPrompts('agent'))
+    finishRead(getDefaultStarterPrompts())
+    agentItem().emit(getDefaultStarterPrompts())
     await settle()
     expect(changed).not.toHaveBeenCalled()
     expect(agentItem().listeners.size).toBe(0)
@@ -128,7 +127,7 @@ describe('starter prompt storage', () => {
   it('reports read failures so the editor cannot overwrite unread preferences', async () => {
     agentItem().pendingRead = Promise.reject(new Error('Storage unavailable'))
     const failed = mock(() => {})
-    const stop = observeStarterPrompts('agent', () => {}, failed)
+    const stop = observeStarterPrompts(() => {}, failed)
     await settle()
     expect(failed).toHaveBeenCalledTimes(1)
     stop()
@@ -136,12 +135,12 @@ describe('starter prompt storage', () => {
 
   it('rejects failed and invalid writes without replacing saved preferences', async () => {
     const original = agentItem().value
-    const invalid = getDefaultStarterPrompts('agent')
+    const invalid = getDefaultStarterPrompts()
     invalid[0].prompt = ' '
-    await expect(saveStarterPrompts('agent', invalid)).rejects.toThrow()
+    await expect(saveStarterPrompts(invalid)).rejects.toThrow()
     agentItem().failWrite = true
     await expect(
-      saveStarterPrompts('agent', getDefaultStarterPrompts('agent')),
+      saveStarterPrompts(getDefaultStarterPrompts()),
     ).rejects.toThrow('Storage unavailable')
     expect(agentItem().value).toBe(original)
     expect(agentItem().writes).toEqual([])

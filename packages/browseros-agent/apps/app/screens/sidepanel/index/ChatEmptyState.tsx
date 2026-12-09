@@ -2,7 +2,6 @@ import { ArrowRight, Pencil, Sparkles } from 'lucide-react'
 import { type FC, useEffect, useRef, useState } from 'react'
 import { sentry } from '@/lib/sentry/sentry'
 import { cn } from '@/lib/utils'
-import type { ChatMode } from '@/modules/chat/chat-types'
 import {
   STARTER_PROMPT_SLOTS,
   type StarterPrompt,
@@ -12,22 +11,16 @@ import { saveStarterPrompts } from '@/modules/chat/starter-prompts-storage'
 import { StarterPromptEditor } from './StarterPromptEditor'
 
 export interface ChatEmptyStateProps {
-  mode: ChatMode
   mounted: boolean
   onSuggestionClick: (suggestion: string) => void
 }
 
-/** Shared by side-panel and new-tab chat; mode changes discard unsaved drafts. */
-export const ChatEmptyState: FC<ChatEmptyStateProps> = (props) => (
-  <ModeEmptyState key={props.mode} {...props} />
-)
-
-const ModeEmptyState: FC<ChatEmptyStateProps> = ({
-  mode,
+/** Shared by side-panel and new-tab chat. */
+export const ChatEmptyState: FC<ChatEmptyStateProps> = ({
   mounted,
   onSuggestionClick,
 }) => {
-  const { prompts, isLoading, loadError, retry } = useStarterPrompts(mode)
+  const { prompts, isLoading, loadError, retry } = useStarterPrompts()
   const [editing, setEditing] = useState(false)
   const customizeRef = useRef<HTMLButtonElement>(null)
   const restoreFocus = useRef(false)
@@ -46,11 +39,11 @@ const ModeEmptyState: FC<ChatEmptyStateProps> = ({
 
   const save = async (draft: StarterPrompt[]) => {
     try {
-      await saveStarterPrompts(mode, draft)
+      await saveStarterPrompts(draft)
       finishEditing()
     } catch (error) {
       sentry.captureException(error, {
-        extra: { message: 'Failed to save starter prompts', mode },
+        extra: { message: 'Failed to save starter prompts' },
       })
       throw error
     }
@@ -77,15 +70,9 @@ const ModeEmptyState: FC<ChatEmptyStateProps> = ({
             <Sparkles className="h-7 w-7 text-[var(--accent-orange)]" />
           </div>
           <div>
-            <h2 className="mb-1 font-semibold text-lg">
-              {mode === 'chat'
-                ? 'Chat with this page'
-                : 'Agent at your service'}
-            </h2>
+            <h2 className="mb-1 font-semibold text-lg">Ask or delegate</h2>
             <p className="max-w-[230px] text-muted-foreground text-xs">
-              {mode === 'chat'
-                ? 'Ask questions about the current page or any topic'
-                : 'Let AI automate tasks and browse for you'}
+              Ask about this page or anything else, or tell Roo what to do
             </p>
           </div>
           <div className="group/prompts mt-6 flex w-full max-w-[320px] flex-col gap-2">

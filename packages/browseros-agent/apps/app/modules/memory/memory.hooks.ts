@@ -11,8 +11,8 @@ import { useAgentServerUrl } from '@/modules/browseros/agent-server-url.hooks'
 
 const MEMORY_QUERY_KEYS = {
   settings: (baseUrl: string) => ['memory-settings', baseUrl] as const,
-  notes: (baseUrl: string, query: string) =>
-    ['memory-notes', baseUrl, query] as const,
+  notes: (baseUrl: string, query: string, kind: MemoryNoteKind | 'all') =>
+    ['memory-notes', baseUrl, query, kind] as const,
   summaries: (baseUrl: string) => ['memory-summaries', baseUrl] as const,
 }
 
@@ -34,10 +34,22 @@ export interface AddMemoryNoteInput {
   text: string
   kind?: MemoryNoteKind
   pinned?: boolean
+  /** Host a site rule applies to, e.g. "github.com". */
+  scope?: string | null
 }
 
-/** Reads and edits the local memory the assistant keeps. */
-export function useMemory(query = '') {
+interface UpdateMemoryNotePatch {
+  text?: string
+  kind?: MemoryNoteKind
+  pinned?: boolean
+  scope?: string | null
+}
+
+/**
+ * Reads and edits the local memory the assistant keeps. `kind` narrows the
+ * list on the server, so filtering composes with search.
+ */
+export function useMemory(query = '', kind: MemoryNoteKind | 'all' = 'all') {
   const {
     baseUrl,
     isLoading: urlLoading,
@@ -57,10 +69,13 @@ export function useMemory(query = '') {
   })
 
   const notesQuery = useQuery({
-    queryKey: MEMORY_QUERY_KEYS.notes(baseUrl as string, query),
+    queryKey: MEMORY_QUERY_KEYS.notes(baseUrl as string, query, kind),
     queryFn: async () => {
       const response = await memoryClient(baseUrl as string).notes.$get({
-        query: query ? { query } : {},
+        query: {
+          ...(query && { query }),
+          ...(kind !== 'all' && { kind }),
+        },
       })
       if (!response.ok) throw await requestError(response)
       const body = (await response.json()) as { notes: MemoryNote[] }
@@ -118,7 +133,7 @@ export function useMemory(query = '') {
       patch,
     }: {
       id: string
-      patch: { text?: string; kind?: MemoryNoteKind; pinned?: boolean }
+      patch: UpdateMemoryNotePatch
     }) => {
       const response = await memoryClient(baseUrl as string).notes[
         ':noteId'

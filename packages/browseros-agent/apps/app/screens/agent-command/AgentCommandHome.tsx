@@ -63,18 +63,16 @@ export const AgentCommandHome: FC = () => {
     await selectChatTarget(target)
     if (target.kind === 'llm' && llmRoutingMode === 'sidepanel') {
       const action = createBrowserOSAction({
-        mode: 'chat',
         message: input.text,
         tabs: input.selectedTabs,
       })
       await openSidePanelWithSearch('open', {
         query: input.text,
-        mode: 'chat',
         action,
       })
       return
     }
-    const search = new URLSearchParams({ q: input.text, mode: 'agent' })
+    const search = new URLSearchParams({ q: input.text })
     if (input.attachments.length > 0) {
       search.set(
         'handoff',

@@ -28,7 +28,11 @@ import { WorkspaceSelector } from '@/components/elements/workspace-selector'
 import { McpServerIcon } from '@/components/mcp/McpServerIcon'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
-import { type StagedAttachment, stageAttachments } from '@/lib/attachments'
+import {
+  attachmentSendError,
+  createAttachmentStager,
+  type StagedAttachment,
+} from '@/lib/attachments'
 import { ProviderIcon } from '@/lib/llm-providers/providerIcons'
 import type { ProviderType } from '@/lib/llm-providers/types'
 import { useMcpServers } from '@/lib/mcp/mcpServerStorage'
@@ -309,8 +313,31 @@ export const ConversationInput: FC<ConversationInputProps> = ({
   const [input, setInput] = useState('')
   const [selectedTabs, setSelectedTabs] = useState<chrome.tabs.Tab[]>([])
   const [isExpandedDraft, setIsExpandedDraft] = useState(false)
-  const [attachments, setAttachments] = useState<StagedAttachment[]>([])
+  const [attachments, setAttachmentsState] = useState<StagedAttachment[]>([])
+  // The staged list also lives in a ref so overlapping adds (a paste during a
+  // drop) are validated against each other, not the same stale render.
+  const attachmentsRef = useRef<StagedAttachment[]>([])
+  const setAttachments = (
+    update:
+      | StagedAttachment[]
+      | ((previous: StagedAttachment[]) => StagedAttachment[]),
+  ) => {
+    const next =
+      typeof update === 'function' ? update(attachmentsRef.current) : update
+    attachmentsRef.current = next
+    setAttachmentsState(next)
+  }
+  const [stager] = useState(() =>
+    createAttachmentStager({
+      current: () => attachmentsRef.current,
+      commit: (next) => {
+        attachmentsRef.current = next
+        setAttachmentsState(next)
+      },
+    }),
+  )
   const [attachmentError, setAttachmentError] = useState<string | null>(null)
+  const stagingCountRef = useRef(0)
   const [isStaging, setIsStaging] = useState(false)
   const [isDragOver, setIsDragOver] = useState(false)
   const fileInputRef = useRef<HTMLInputElement>(null)
@@ -323,18 +350,19 @@ export const ConversationInput: FC<ConversationInputProps> = ({
       setAttachmentError('Attachments are not supported for this agent yet.')
       return
     }
+    stagingCountRef.current += 1
     setIsStaging(true)
     setAttachmentError(null)
     try {
-      const result = await stageAttachments(files, attachments.length)
-      if (result.staged.length > 0) {
-        setAttachments((prev) => [...prev, ...result.staged])
-      }
+      // Validated against the staged list (not a count): the 64 MB total and
+      // duplicate checks need the files themselves.
+      const result = await stager.add(files)
       if (result.errors.length > 0) {
         setAttachmentError(result.errors.map((e) => e.message).join(' \u2022 '))
       }
     } finally {
-      setIsStaging(false)
+      stagingCountRef.current -= 1
+      if (stagingCountRef.current === 0) setIsStaging(false)
     }
   }
 
@@ -359,7 +387,8 @@ export const ConversationInput: FC<ConversationInputProps> = ({
 
   useEffect(() => {
     if (attachmentsEnabled) return
-    setAttachments([])
+    attachmentsRef.current = []
+    setAttachmentsState([])
     setAttachmentError(null)
   }, [attachmentsEnabled])
 
@@ -386,6 +415,12 @@ export const ConversationInput: FC<ConversationInputProps> = ({
     if (disabled || isStaging) return
     if (streaming && !queueAware) return
     if (!text && attachments.length === 0) return
+    // A send the server would refuse keeps the draft and says why.
+    const refused = attachmentSendError(attachments)
+    if (refused) {
+      setAttachmentError(refused)
+      return
+    }
     onSend({ text, attachments, selectedTabs })
     setInput('')
     setAttachments([])

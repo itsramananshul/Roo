@@ -15,6 +15,9 @@ export interface ScheduledJobRow {
   enabled: boolean
   providerId: string | null
   lastRunAt: number | null
+  // Optional so a row from a server that predates them still converts.
+  maxRetries?: number
+  notifyOnFailure?: boolean
   createdAt: number
   updatedAt: number
 }
@@ -31,6 +34,8 @@ export interface ScheduledJobRunRow {
   executionLog: string | null
   toolCalls: ToolCallExecution[] | null
   error: string | null
+  attempt?: number
+  diffFromPrevious?: string | null
 }
 
 function orUndefined<T>(value: T | null): T | undefined {
@@ -58,6 +63,8 @@ export function toScheduledJob(row: ScheduledJobRow): ScheduledJob {
     enabled: row.enabled,
     providerId: orUndefined(row.providerId),
     lastRunAt: toIso(row.lastRunAt),
+    maxRetries: row.maxRetries,
+    notifyOnFailure: row.notifyOnFailure,
     // Not nullable in the database, so these always convert.
     createdAt: new Date(row.createdAt).toISOString(),
     updatedAt: new Date(row.updatedAt).toISOString(),
@@ -75,6 +82,8 @@ export function toScheduledJobPayload(job: ScheduledJob) {
     enabled: job.enabled,
     providerId: job.providerId,
     lastRunAt: toEpoch(job.lastRunAt),
+    maxRetries: job.maxRetries,
+    notifyOnFailure: job.notifyOnFailure,
     createdAt: toEpoch(job.createdAt),
   }
 }
@@ -110,6 +119,9 @@ export function toScheduledJobRun(row: ScheduledJobRunRow): ScheduledJobRun {
     executionLog: orUndefined(row.executionLog),
     toolCalls: orUndefined(row.toolCalls),
     error: orUndefined(row.error),
+    attempt: row.attempt,
+    // '' survives: it means "no change", unlike null ("nothing to compare").
+    diffFromPrevious: orUndefined(row.diffFromPrevious ?? null),
   }
 }
 
@@ -125,5 +137,7 @@ export function toScheduledJobRunPayload(run: ScheduledJobRun) {
     executionLog: run.executionLog,
     toolCalls: run.toolCalls,
     error: run.error,
+    // diffFromPrevious is computed by the server and never sent.
+    attempt: run.attempt,
   }
 }

@@ -71,7 +71,6 @@ describe('buildChatRequestBody', () => {
     const body = buildChatRequestBody({
       conversationId: '6ff46e3b-e45a-40a4-9157-ca520e800f43',
       provider,
-      mode: 'agent',
       browserContext: {
         windowId: 2,
         activeTab: { id: 10, url: 'https://amazon.com', title: 'Amazon' },
@@ -88,5 +87,16 @@ describe('buildChatRequestBody', () => {
     })
     expect(body.userSystemPrompt).toBe('Stay in the current tab.')
     expect(body.declinedApps).toEqual(['gmail'])
+  })
+
+  it('sends no chat/agent mode: every turn runs the single unified mode', () => {
+    const body = buildChatRequestBody({
+      conversationId: '6ff46e3b-e45a-40a4-9157-ca520e800f43',
+      provider,
+      accessMode: 'auto',
+    })
+
+    expect('mode' in body).toBe(false)
+    expect(body.accessMode).toBe('auto')
   })
 })

@@ -13,9 +13,7 @@ describe('starter prompt preferences', () => {
       [],
       [{ display: 'Only one', prompt: 'Go' }],
     ]) {
-      expect(resolveStarterPrompts('agent', value)).toEqual(
-        getDefaultStarterPrompts('agent'),
-      )
+      expect(resolveStarterPrompts(value)).toEqual(getDefaultStarterPrompts())
     }
   })
 
@@ -26,14 +24,14 @@ describe('starter prompt preferences', () => {
       { display: 'x'.repeat(81) },
       { prompt: 'x'.repeat(4001) },
     ]) {
-      const prompts = getDefaultStarterPrompts('chat')
+      const prompts = getDefaultStarterPrompts()
       prompts[1] = { ...prompts[1], ...change }
       expect(starterPromptsSchema.safeParse(prompts).success).toBe(false)
     }
   })
 
   it('preserves multiline instructions and allows identical button labels', () => {
-    const prompts = getDefaultStarterPrompts('agent').map((prompt) => ({
+    const prompts = getDefaultStarterPrompts().map((prompt) => ({
       ...prompt,
       display: ' My shortcut ',
       prompt: ' Read this page.\n\nReturn three bullets. ',
@@ -47,13 +45,16 @@ describe('starter prompt preferences', () => {
   })
 
   it('returns independent defaults so an editing draft cannot change them', () => {
-    const prompts = getDefaultStarterPrompts('agent')
+    const prompts = getDefaultStarterPrompts()
     prompts[0].display = 'My draft'
-    expect(getDefaultStarterPrompts('agent')[0].display).toBe(
-      'Summarize my open tabs',
-    )
-    expect(getDefaultStarterPrompts('chat')[1].display).toBe(
-      'What topics does this page talk about?',
-    )
+    expect(getDefaultStarterPrompts()[0].display).toBe('Summarize this page')
+  })
+
+  it('offers one set that both answers about the page and acts', () => {
+    expect(getDefaultStarterPrompts().map((prompt) => prompt.display)).toEqual([
+      'Summarize this page',
+      'Research this topic for me',
+      'Open amazon.com and order Sensodyne toothpaste',
+    ])
   })
 })

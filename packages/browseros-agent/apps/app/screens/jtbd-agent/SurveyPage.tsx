@@ -1,83 +1,61 @@
-import { AlertCircle, CheckCircle2, RotateCcw } from 'lucide-react'
+import { Loader2 } from 'lucide-react'
 import type { FC } from 'react'
-import { Button } from '@/components/ui/button'
-import { jtbdPopupStorage } from '@/lib/jtbd-popup/storage'
 import { Chat } from './SurveyChat'
 import { Header } from './SurveyHeader'
+import { SurveySummaryView } from './SurveySummaryView'
 import { Welcome } from './SurveyWelcome'
-import { useChat } from './survey-chat.hooks'
+import { useSavedSurveyResults, useSurveyInterview } from './survey-chat.hooks'
 
 export interface SurveyPageProps {
+  /** Interview length from the page URL; clamped to a sensible range. */
   maxTurns?: number
+  /** Accepted for old links; the local interview has a single script. */
   experimentId?: string
 }
 
-const ThankYouCard: FC<{ onReset: () => void }> = ({ onReset }) => (
-  <div className="rounded-xl border border-border bg-card p-8 text-center shadow-sm">
-    <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-full bg-green-500/10">
-      <CheckCircle2 className="h-8 w-8 text-green-500" />
-    </div>
-    <h3 className="mb-2 font-semibold text-lg">Thank You!</h3>
-    <p className="mx-auto mb-6 max-w-md text-muted-foreground text-sm">
-      Your feedback helps us build better products. We appreciate you taking the
-      time to share your experience.
-    </p>
-    <Button onClick={onReset} variant="outline">
-      <RotateCcw className="mr-2 h-4 w-4" />
-      Start Another Survey
-    </Button>
-  </div>
-)
-
-const ErrorCard: FC<{ error: Error; onRetry: () => void }> = ({
-  error,
-  onRetry,
-}) => (
-  <div className="rounded-xl border border-destructive/50 bg-destructive/10 p-6 text-center">
-    <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-destructive/20">
-      <AlertCircle className="h-6 w-6 text-destructive" />
-    </div>
-    <h3 className="mb-2 font-semibold text-destructive">
-      Something went wrong
-    </h3>
-    <p className="mb-4 text-muted-foreground text-sm">{error.message}</p>
-    <Button onClick={onRetry} variant="outline">
-      <RotateCcw className="mr-2 h-4 w-4" />
-      Try Again
-    </Button>
-  </div>
-)
-
-export const SurveyPage: FC<SurveyPageProps> = ({ maxTurns, experimentId }) => {
-  const chat = useChat({ maxTurns, experimentId })
-
-  const handleStart = async () => {
-    const current = await jtbdPopupStorage.getValue()
-    await jtbdPopupStorage.setValue({ ...current, surveyTaken: true })
-    chat.start()
-  }
+export const SurveyPage: FC<SurveyPageProps> = ({ maxTurns }) => {
+  const survey = useSurveyInterview({ maxQuestions: maxTurns })
+  const saved = useSavedSurveyResults()
+  const lastResult = saved[0]
 
   return (
     <div className="fade-in slide-in-from-bottom-5 animate-in space-y-6 duration-500">
       <Header />
 
-      {chat.phase === 'idle' && (
-        <Welcome onStart={handleStart} isLoading={chat.isStreaming} />
-      )}
-
-      {chat.phase === 'active' && (
-        <Chat
-          messages={chat.messages}
-          isStreaming={chat.isStreaming}
-          onSendMessage={chat.respond}
-          onStop={chat.stop}
+      {survey.phase === 'idle' && (
+        <Welcome
+          onStart={survey.start}
+          isLoading={survey.isStreaming}
+          maxQuestions={survey.maxQuestions}
+          onViewLast={
+            lastResult ? () => survey.showSummary(lastResult) : undefined
+          }
         />
       )}
 
-      {chat.phase === 'completed' && <ThankYouCard onReset={chat.reset} />}
+      {survey.phase === 'active' && (
+        <Chat
+          messages={survey.messages}
+          isStreaming={survey.isStreaming}
+          error={survey.error}
+          answeredCount={survey.answeredCount}
+          onSendMessage={survey.respond}
+          onStop={survey.stop}
+          onRetry={survey.retry}
+          onFinish={survey.finish}
+        />
+      )}
 
-      {chat.phase === 'error' && chat.error && (
-        <ErrorCard error={chat.error} onRetry={chat.reset} />
+      {survey.phase === 'summarizing' && (
+        <div className="flex items-center justify-center gap-3 rounded-xl border border-border bg-card p-8 text-muted-foreground text-sm shadow-sm">
+          <Loader2 className="h-4 w-4 animate-spin" />
+          Writing your summary
+          {survey.model ? ` with ${survey.model.model}` : ''}...
+        </div>
+      )}
+
+      {survey.phase === 'completed' && survey.summary && (
+        <SurveySummaryView summary={survey.summary} onReset={survey.reset} />
       )}
     </div>
   )

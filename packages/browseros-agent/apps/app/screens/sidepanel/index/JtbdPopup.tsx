@@ -24,6 +24,7 @@ export const JtbdPopup: FC<JtbdPopupProps> = ({
           <button
             type="button"
             onClick={() => onDismiss(dontShowAgain)}
+            aria-label="Dismiss"
             className="absolute top-2 right-2 rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
           >
             <X className="h-4 w-4" />
@@ -34,7 +35,8 @@ export const JtbdPopup: FC<JtbdPopupProps> = ({
             <div>
               <p className="font-medium text-sm">Help us improve Roo!</p>
               <p className="mt-1 text-muted-foreground text-xs">
-                Take a quick 3-minute survey.
+                A 3-minute interview, run on your own model. Your answers stay
+                on this computer unless you choose to send them.
               </p>
             </div>
           </div>
@@ -57,7 +59,7 @@ export const JtbdPopup: FC<JtbdPopupProps> = ({
 
           <div className="mt-3 flex gap-2">
             <Button size="sm" onClick={() => onTakeSurvey({ dontShowAgain })}>
-              Take Survey
+              Take survey
             </Button>
             <Button
               size="sm"

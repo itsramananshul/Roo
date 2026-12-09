@@ -4,7 +4,8 @@ import { useQueryClient } from '@tanstack/react-query'
 import { DefaultChatTransport, type FileUIPart, type UIMessage } from 'ai'
 import { compact } from 'es-toolkit/array'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { useSearchParams } from 'react-router'
+import { useNavigate, useSearchParams } from 'react-router'
+import { toast } from 'sonner'
 import useDeepCompareEffect from 'use-deep-compare-effect'
 import type { Provider } from '@/components/chat/chatComponentTypes'
 import {
@@ -33,7 +34,6 @@ import { selectedTextStorage } from '@/lib/selected-text/selectedTextStorage'
 import { sentry } from '@/lib/sentry/sentry'
 import { stopAgentStorage } from '@/lib/stop-agent/stop-agent-storage'
 import { selectedWorkspaceStorage } from '@/lib/workspace/workspace-storage'
-import { useUpdateAcpAgent } from '@/modules/agents/agents.hooks'
 import { resolveAgentServerUrl } from '@/modules/browseros/agent-server-url.helpers'
 import { useAgentServerUrl } from '@/modules/browseros/agent-server-url.hooks'
 import {
@@ -41,6 +41,17 @@ import {
   pinServerConversation,
   SERVER_CONVERSATIONS_QUERY_KEY,
 } from '@/modules/conversations/conversations.hooks'
+import {
+  type AcpModelPreferences,
+  persistAcpModelChoice,
+  resolveAcpModelOverride,
+  withAcpModelPreference,
+} from './acp-model-preference'
+import {
+  observeAcpModelPreferences,
+  saveAcpModelPreference,
+} from './acp-model-preference-storage'
+import { CHAT_PLATFORM_QUERY_KEYS } from './chat-platform-queries'
 import { useChatRefs } from './chat-refs.hooks'
 import { decideChatSend, drainPendingSends } from './chat-send-decision'
 import {
@@ -57,8 +68,18 @@ import {
   resolveRestoredChatTarget,
   restoreServerConversation,
 } from './chat-session-restore'
-import type { ChatAccessMode, ChatMode } from './chat-types'
+import type { ChatAccessMode } from './chat-types'
 import { addContentFilterNotice } from './content-filter-notice'
+import {
+  buildForkHint,
+  ForkUnavailableError,
+  forkConversation,
+  messageFiles,
+  messageRawText,
+  queueSendAfterOpen,
+  requestMessageFocus,
+  takeSendAfterOpen,
+} from './conversation-branch'
 import {
   conversationReconnectUrl,
   fetchConversationRunState,
@@ -66,6 +87,12 @@ import {
 import { useExecutionHistoryTracker } from './execution-history-tracker.hooks'
 import { PanelConversationAttachment } from './panel-conversation-attachment'
 import { toLlmProviderConfig } from './sidepanel-chat-targets'
+import {
+  GOAL_RESUME_MESSAGE,
+  type LocalSteer,
+  reviseLocalSteers,
+} from './steer-display'
+import type { PendingSteer } from './steer-queue.hooks'
 import { stripImageToolOutputs } from './tool-output-strip'
 
 const getLastMessageText = (messages: UIMessage[]) => {
@@ -122,7 +149,8 @@ export type ChatOrigin = 'sidepanel' | 'newtab'
 
 export interface ConversationGoalView {
   text: string
-  status: 'active' | 'complete' | 'blocked'
+  /** `paused`: the user stopped the run; it waits for Resume or Clear. */
+  status: 'active' | 'paused' | 'complete' | 'blocked'
   message?: string
 }
 
@@ -219,9 +247,6 @@ export const useChatSession = (options?: ChatSessionOptions) => {
     isSettled,
   } = useChatRefs()
   const queryClient = useQueryClient()
-  // Selecting a model also becomes the agent's saved default, so a new
-  // conversation keeps the model the user chose instead of falling back.
-  const updateAcpAgent = useUpdateAcpAgent()
 
   // Incognito chats are never written to history or the cloud (#1189). Resolved
   // from the hosting window on mount (chrome.extension.inIncognitoContext is
@@ -246,6 +271,7 @@ export const useChatSession = (options?: ChatSessionOptions) => {
   } = useAgentServerUrl()
 
   const [searchParams, setSearchParams] = useSearchParams()
+  const navigate = useNavigate()
   const setSearchParamsRef = useRef(setSearchParams)
   setSearchParamsRef.current = setSearchParams
   const conversationIdParam = searchParams.get('conversationId')
@@ -297,7 +323,6 @@ export const useChatSession = (options?: ChatSessionOptions) => {
 
   const providers: Provider[] = chatTargets.map(toProviderOption)
 
-  const [mode, setMode] = useState<ChatMode>('agent')
   // Full access is the product default; the narrower modes are opt-in per
   // conversation and can change between turns.
   const [accessMode, setAccessMode] = useState<ChatAccessMode>('full')
@@ -305,10 +330,28 @@ export const useChatSession = (options?: ChatSessionOptions) => {
   // conversation. Incognito turns ignore it: the server never learns from a
   // turn it does not persist.
   const [memoryEnabled, setMemoryEnabled] = useState(true)
-  // The model this conversation runs on. Undefined follows the agent's saved
-  // default; the override is per conversation so choosing one does not rewrite
-  // the agent's own settings.
-  const [acpModelId, setAcpModelId] = useState<string | undefined>(undefined)
+  // The model pinned on this conversation. Undefined follows the user's sticky
+  // choice for the agent, then the agent's configured default (see
+  // acp-model-preference.ts); neither override rewrites the agent's settings.
+  const [conversationAcpModelId, setAcpModelId] = useState<string | undefined>(
+    undefined,
+  )
+  const [acpModelPreferences, setAcpModelPreferences] =
+    useState<AcpModelPreferences>({})
+  useEffect(
+    () =>
+      observeAcpModelPreferences(setAcpModelPreferences, (error) => {
+        sentry.captureException(error, {
+          extra: { operation: 'read-acp-model-preferences' },
+        })
+      }),
+    [],
+  )
+  const acpModelId = resolveAcpModelOverride(
+    conversationAcpModelId,
+    acpModelPreferences,
+    selectedChatTarget?.kind === 'acp' ? selectedChatTarget.agentId : undefined,
+  )
   const [textToAction, setTextToAction] = useState<Map<string, ChatAction>>(
     new Map(),
   )
@@ -316,6 +359,16 @@ export const useChatSession = (options?: ChatSessionOptions) => {
   const [disliked, setDisliked] = useState<Record<string, boolean>>({})
   const [conversationId, setConversationId] = useState(crypto.randomUUID())
   const [goal, setGoalView] = useState<ConversationGoalView | null>(null)
+  // Messages this panel sent to the live run. Rendered above the composer,
+  // never inserted into useChat's list mid-stream (see steer-display.ts).
+  const [pendingSteers, setPendingSteersState] = useState<LocalSteer[]>([])
+  const pendingSteersRef = useRef<LocalSteer[]>([])
+  const setPendingSteers = (
+    update: (previous: LocalSteer[]) => LocalSteer[],
+  ) => {
+    pendingSteersRef.current = update(pendingSteersRef.current)
+    setPendingSteersState(pendingSteersRef.current)
+  }
   const conversationIdRef = useRef(conversationId)
   const optionsRef = useRef(options)
   const panelTabRef = useRef<Promise<number | undefined> | undefined>(undefined)
@@ -378,7 +431,6 @@ export const useChatSession = (options?: ChatSessionOptions) => {
     }))
   }
 
-  const modeRef = useRef<ChatMode>(mode)
   const accessModeRef = useRef<ChatAccessMode>(accessMode)
   const memoryEnabledRef = useRef(memoryEnabled)
   const acpModelIdRef = useRef<string | undefined>(acpModelId)
@@ -424,9 +476,8 @@ export const useChatSession = (options?: ChatSessionOptions) => {
   }, [])
 
   useDeepCompareEffect(() => {
-    modeRef.current = mode
     textToActionRef.current = textToAction
-  }, [mode, textToAction])
+  }, [textToAction])
 
   useEffect(() => {
     accessModeRef.current = accessMode
@@ -457,7 +508,6 @@ export const useChatSession = (options?: ChatSessionOptions) => {
       target.agentId,
       acpModelId ?? '',
       accessMode,
-      mode,
     ].join(':')
     if (warmedConversationRef.current === key) return
 
@@ -479,7 +529,6 @@ export const useChatSession = (options?: ChatSessionOptions) => {
           agentServerUrl,
           conversationId,
           target,
-          mode,
           accessMode,
           browserContext: buildRequestBrowserContext({
             activeTab,
@@ -507,13 +556,19 @@ export const useChatSession = (options?: ChatSessionOptions) => {
     selectedChatTarget,
     acpModelId,
     accessMode,
-    mode,
   ])
 
   const selectedProvider = selectedChatTarget
     ? toProviderOption(selectedChatTarget)
     : providers[0]
 
+  /**
+   * Runs when this panel's view of a run ends: re-reads the goal (it may have
+   * completed, or been paused by Stop) and, if this panel sent messages to the
+   * run, replaces the streamed transcript with the server's, which has them
+   * where the agent received them (or marked as never delivered).
+   */
+  const settleRunViewRef = useRef<() => Promise<void>>(async () => {})
   const transportRef = useRef<DefaultChatTransport<UIMessage> | null>(null)
   if (!transportRef.current) {
     transportRef.current = new DefaultChatTransport<UIMessage>({
@@ -556,7 +611,6 @@ export const useChatSession = (options?: ChatSessionOptions) => {
         const activeTabSelection = activeTab?.id
           ? (selectionMapRef.current[String(activeTab.id)] ?? null)
           : null
-        const currentMode = modeRef.current
         const enabledMcpServers = enabledMcpServersRef.current
         const customMcpServers = enabledCustomServersRef.current
         const lastUserMessage = getLastUserMessageText(messages)
@@ -590,7 +644,6 @@ export const useChatSession = (options?: ChatSessionOptions) => {
         )
         const commonRequest = {
           conversationId: conversationIdRef.current,
-          mode: currentMode,
           accessMode: accessModeRef.current,
           memoryEnabled: memoryEnabledRef.current,
           browserContext: requestBrowserContext,
@@ -599,9 +652,12 @@ export const useChatSession = (options?: ChatSessionOptions) => {
           previousConversation,
           persist,
           declinedApps,
+          // The filename travels so the server can name the file in the
+          // prompt and recognize formats browsers leave untyped (.md, .csv).
           attachments: getLastUserMessageFiles(messages).map((file) => ({
             mediaType: file.mediaType,
             data: file.url,
+            name: file.filename,
           })),
         }
 
@@ -667,6 +723,8 @@ export const useChatSession = (options?: ChatSessionOptions) => {
         isAbort,
         isError,
       })
+      // A stop settles after the server confirms it (see `stop`).
+      if (!isAbort) void settleRunViewRef.current()
     },
   })
 
@@ -710,6 +768,8 @@ export const useChatSession = (options?: ChatSessionOptions) => {
     } finally {
       await detaching
     }
+    // The server has kept any undelivered message and paused the goal by now.
+    void settleRunViewRef.current()
   }, [detachView])
 
   useEffect(() => {
@@ -740,6 +800,9 @@ export const useChatSession = (options?: ChatSessionOptions) => {
         messagesRef.current = state.messages
         setConversationId(id)
         setMessages(state.messages)
+        // The server transcript already holds whatever this panel steered.
+        pendingSteersRef.current = []
+        setPendingSteersState([])
         setSearchParamsRef.current({}, { replace: true })
         if (state.status === 'running') {
           streamRequestRef.current = resumeStream({
@@ -892,6 +955,17 @@ export const useChatSession = (options?: ChatSessionOptions) => {
     restoreAttempt,
   ])
 
+  // A branch opened for edit-and-resend or replay carries a message to send.
+  // It is claimed only once this session has restored that exact
+  // conversation, so the text lands in the branch, never in the source.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: sendMessage is recreated every render; the trigger is the restore settling
+  useEffect(() => {
+    if (isRestoringConversation) return
+    if (restoredConversationId !== conversationId) return
+    const pending = takeSendAfterOpen(conversationId)
+    if (pending) sendMessage(pending)
+  }, [conversationId, isRestoringConversation, restoredConversationId])
+
   // Keep messagesRef in sync on every change (cheap ref assignment)
   useEffect(() => {
     messagesRef.current = messages
@@ -962,7 +1036,6 @@ export const useChatSession = (options?: ChatSessionOptions) => {
     const llmTargetProvider = toLlmProviderConfig(target)
     const agentTarget = target?.kind === 'acp' ? target : undefined
     track(MESSAGE_SENT_EVENT, {
-      mode,
       access_mode: accessModeRef.current,
       provider_id:
         agentTarget?.agentId ??
@@ -976,7 +1049,7 @@ export const useChatSession = (options?: ChatSessionOptions) => {
         llmTargetProvider?.modelId ??
         selectedLlmProvider?.modelId,
     })
-  }, [mode, selectedChatTargetRef, selectedLlmProvider])
+  }, [selectedChatTargetRef, selectedLlmProvider])
 
   // Both Send and Retry own POST streams. Adopt their assignment once without
   // interrupting the request; later runs from another panel still hydrate.
@@ -1106,8 +1179,9 @@ export const useChatSession = (options?: ChatSessionOptions) => {
   // biome-ignore lint/correctness/useExhaustiveDependencies: only need to run this once
   useEffect(() => {
     const unwatch = searchActionsStorage.watch((storageAction) => {
+      // A hand-off may still carry a legacy `mode`; there is one mode now, so
+      // it is ignored.
       if (storageAction) {
-        setMode(storageAction.mode)
         sendMessage({ text: storageAction.query, action: storageAction.action })
       }
     })
@@ -1218,38 +1292,38 @@ export const useChatSession = (options?: ChatSessionOptions) => {
   /**
    * Runs this conversation on the chosen model and remembers the choice.
    *
-   * It is written to the conversation row *and* to the agent's saved default,
-   * so a new chat, another tab, or an app restart keeps running the model the
-   * user picked instead of quietly falling back to the CLI's own default.
-   * Choosing "Agent default" clears the saved default explicitly.
+   * It is pinned on the conversation row and kept as the user's sticky choice
+   * for the agent, so a new chat, another tab, or an app restart keeps running
+   * the model the user picked. Choosing "Agent default" clears only that
+   * sticky choice; the default configured in agent settings is never written
+   * from here.
    */
   const handleAcpModelChange = (modelId: string | undefined) => {
     setAcpModelId(modelId)
     const target = selectedChatTargetRef.current
     if (target?.kind !== 'acp') return
+    // Applied locally first so this panel never runs a turn on the stale
+    // choice while the storage write round-trips.
+    setAcpModelPreferences((current) =>
+      withAcpModelPreference(current, target.agentId, modelId),
+    )
+    const conversationId = conversationIdRef.current
     // Best-effort: before the first turn the conversation has no server row and
     // pinning answers 404, which the helper reports as "not pinned".
-    void pinServerConversation(
-      conversationIdRef.current,
-      modelId ? { modelId } : null,
-    ).catch((error) => {
-      sentry.captureException(error, {
-        extra: { conversationId: conversationIdRef.current },
-      })
-    })
-    void updateAcpAgent
-      .mutateAsync({
-        agentId: target.agentId,
-        patch: { modelId: modelId ?? null },
-      })
-      .catch((error) => {
+    void persistAcpModelChoice(target.agentId, modelId, {
+      pinConversation: (pin) => pinServerConversation(conversationId, pin),
+      savePreference: saveAcpModelPreference,
+    }).then((failures) => {
+      for (const error of failures) {
         sentry.captureException(error, {
           extra: {
-            operation: 'persist-agent-model',
+            operation: 'persist-acp-model-choice',
+            conversationId,
             agentId: target.agentId,
           },
         })
-      })
+      }
+    })
   }
 
   const getActionForMessage = (message: UIMessage) => {
@@ -1264,43 +1338,189 @@ export const useChatSession = (options?: ChatSessionOptions) => {
   /**
    * Sends an instruction to the run that is already live, without stopping it.
    *
-   * The user message appears immediately; if the turn ended between the click
-   * and the request, the server answers 409 and the message is sent as a normal
-   * new turn instead, so nothing is lost either way.
+   * It is shown above the composer (queued, editable) rather than inserted
+   * into the transcript: changing useChat's messages while it streams makes
+   * ai@7 push a duplicate of the streaming assistant message. When the run
+   * ends, the server's transcript replaces the streamed one with the message
+   * where the agent received it. If the turn ended between the click and the
+   * request, the server answers 409 and the message is sent as a normal new
+   * turn instead, so nothing is lost either way.
    */
   const steerMessage = (params: { text: string }): boolean => {
     const text = params.text.trim()
     if (!text) return false
     const id = crypto.randomUUID()
-    setMessages((previous) => [
-      ...previous,
-      {
-        id,
-        role: 'user' as const,
-        parts: [{ type: 'text' as const, text }],
-      },
-    ])
+    const conversation = conversationIdRef.current
+    setPendingSteers((previous) => [...previous, { id, text, posted: false }])
     void (async () => {
       try {
         const serverUrl = agentUrlRef.current ?? (await resolveAgentServerUrl())
         const response = await fetch(
-          `${serverUrl}/chat/${encodeURIComponent(conversationIdRef.current)}/steer`,
+          `${serverUrl}/chat/${encodeURIComponent(conversation)}/steer`,
           {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ message: text }),
+            // The local chip and the server's queue entry share this id, so
+            // an edit or cancel applies to both.
+            body: JSON.stringify({ message: text, id }),
           },
         )
-        if (response.ok) return
-        setMessages((previous) => previous.filter((m) => m.id !== id))
+        if (response.ok) {
+          const body = (await response.json().catch(() => ({}))) as {
+            steer?: PendingSteer | null
+          }
+          setPendingSteers((previous) =>
+            previous.map((steer) =>
+              steer.id === id ? { ...steer, posted: true } : steer,
+            ),
+          )
+          const queryKey = CHAT_PLATFORM_QUERY_KEYS.steers(conversation)
+          // Seed the queue so the chip reads "queued" before the next poll.
+          if (body.steer) {
+            const accepted = body.steer
+            queryClient.setQueryData<PendingSteer[]>(queryKey, (previous) => [
+              ...(previous ?? []).filter((steer) => steer.id !== accepted.id),
+              accepted,
+            ])
+          }
+          void queryClient.invalidateQueries({ queryKey })
+          return
+        }
+        setPendingSteers((previous) =>
+          previous.filter((steer) => steer.id !== id),
+        )
         dispatchMessage(text)
       } catch (error) {
+        setPendingSteers((previous) =>
+          previous.filter((steer) => steer.id !== id),
+        )
+        toast.error('Couldn’t send that message to the agent.')
         sentry.captureException(error, {
           extra: { operation: 'steer-conversation' },
         })
       }
     })()
     return true
+  }
+
+  /** Applies a queued steer's edit (or cancel, with null) to the local chip. */
+  const reviseSteerMessage = (id: string, text: string | null) => {
+    setPendingSteers((previous) => reviseLocalSteers(previous, id, text))
+  }
+
+  /** Makes a paused goal active again and continues working on it. */
+  const resumeGoal = async (): Promise<boolean> => {
+    if (!goal) return false
+    // Setting the same text makes it active again on the server.
+    if (!(await setConversationGoal(goal.text))) return false
+    // A live run checks for an active goal when its turn ends, so it picks
+    // the goal up by itself; otherwise a turn starts the loop.
+    if (status === 'streaming' || status === 'submitted') return true
+    return sendMessage({ text: GOAL_RESUME_MESSAGE })
+  }
+
+  /**
+   * Detaches this panel's tab from a conversation it is leaving, without
+   * touching that conversation's server session or run. Without this, a later
+   * turn of the old conversation would route the tab back to it.
+   */
+  const releasePanelTab = (previousConversationId: string) => {
+    attachmentRef.current?.retire(previousConversationId)
+    void (async () => {
+      const tabId = await owningTab()
+      if (tabId === undefined) return
+      const serverUrl = agentUrlRef.current ?? (await resolveAgentServerUrl())
+      await fetch(`${serverUrl}/chat/panels/${tabId}`, {
+        method: 'DELETE',
+      }).catch(() => undefined)
+      const views = await conversationPanelViewsStorage.getValue()
+      if (views[String(tabId)]) {
+        delete views[String(tabId)]
+        await conversationPanelViewsStorage.setValue(views)
+      }
+    })().catch(() => undefined)
+  }
+
+  /**
+   * Shows a stored conversation in this tab, optionally scrolling to one of
+   * its messages. Unlike "+ new conversation" the conversation being left is
+   * kept intact: its server session and any running turn continue.
+   */
+  const openConversation = (
+    id: string,
+    openOptions?: { focusMessageId?: string },
+  ) => {
+    if (openOptions?.focusMessageId) {
+      requestMessageFocus(id, openOptions.focusMessageId)
+    }
+    if (id === conversationIdRef.current) return
+    pendingMessagesRef.current = []
+    setRestoredConversationId(null)
+    setRestoreError(null)
+    if (options?.origin === 'newtab') {
+      // The new tab keys its session provider by this param, so changing it
+      // mounts a fresh session that restores `id`.
+      setSearchParams({ conversationId: id })
+      return
+    }
+    releasePanelTab(conversationIdRef.current)
+    navigate(`/?conversationId=${encodeURIComponent(id)}`)
+  }
+
+  const branchWith = async (
+    message: UIMessage,
+    mode: 'through' | 'before',
+    resend?: { text: string },
+  ): Promise<boolean> => {
+    try {
+      const { id } = await forkConversation({
+        conversationId: conversationIdRef.current,
+        messageId: message.id,
+        mode,
+        hint: buildForkHint(messagesRef.current, message),
+      })
+      if (resend) {
+        const files = messageFiles(message)
+        queueSendAfterOpen(id, {
+          text: resend.text,
+          files: files.length > 0 ? files : undefined,
+        })
+      }
+      openConversation(id)
+      return true
+    } catch (error) {
+      if (error instanceof ForkUnavailableError) {
+        toast.error(error.message)
+      } else {
+        toast.error('Couldn’t create the branch. Please try again.')
+        sentry.captureException(error, {
+          extra: { operation: 'fork-conversation', mode },
+        })
+      }
+      return false
+    }
+  }
+
+  /** "Branch from here": a new conversation through this message. */
+  const branchFromMessage = (message: UIMessage) =>
+    branchWith(message, 'through')
+
+  /**
+   * Edit-and-resend: branch just before this user message and send the edited
+   * text there. The original conversation keeps the message as it was.
+   */
+  const editAndResend = (message: UIMessage, text: string) => {
+    const next = text.trim()
+    if (!next || message.role !== 'user') return Promise.resolve(false)
+    return branchWith(message, 'before', { text: next })
+  }
+
+  /** Replay: the same request again, as a new turn in a fresh branch. */
+  const replayTurn = (message: UIMessage) => {
+    // The prompt exactly as sent, not the whitespace-collapsed match text.
+    const text = messageRawText(message)
+    if (!text.trim() || message.role !== 'user') return Promise.resolve(false)
+    return branchWith(message, 'before', { text })
   }
 
   const refreshGoal = useCallback(async () => {
@@ -1324,6 +1544,30 @@ export const useChatSession = (options?: ChatSessionOptions) => {
   useEffect(() => {
     void refreshGoal()
   }, [conversationId, agentServerUrl, refreshGoal])
+
+  settleRunViewRef.current = async () => {
+    const id = conversationIdRef.current
+    void refreshGoal()
+    if (pendingSteersRef.current.length === 0) return
+    try {
+      const serverUrl = agentUrlRef.current ?? (await resolveAgentServerUrl())
+      const state = await fetchConversationRunState(serverUrl, id)
+      if (conversationIdRef.current !== id) return
+      // A run still going is a follow-up that took the messages; the panel
+      // attachment shows it. A finished one has them in its history.
+      if (state.status !== 'running') {
+        messagesRef.current = state.messages
+        setMessages(state.messages)
+      }
+      setPendingSteers(() => [])
+    } catch (error) {
+      // Chips must not outlive the run; a reload shows the server's history.
+      if (conversationIdRef.current === id) setPendingSteers(() => [])
+      sentry.captureException(error, {
+        extra: { operation: 'settle-steered-run' },
+      })
+    }
+  }
 
   const setConversationGoal = async (text: string | null): Promise<boolean> => {
     try {
@@ -1355,28 +1599,14 @@ export const useChatSession = (options?: ChatSessionOptions) => {
     // conversation happened to be pinned to.
     clearConversationTarget()
     setGoalView(null)
+    setPendingSteers(() => [])
     // This tab now owns a different conversation. Detaching it on the server
     // stops a heartbeat from routing the tab back to the old one; other tabs
     // keep their own conversations.
-    attachmentRef.current?.retire(previousConversationId)
-    void (async () => {
-      const tabId = await owningTab()
-      if (tabId === undefined) return
-      const serverUrl = agentUrlRef.current ?? (await resolveAgentServerUrl())
-      await fetch(`${serverUrl}/chat/panels/${tabId}`, {
-        method: 'DELETE',
-      }).catch(() => undefined)
-      const views = await conversationPanelViewsStorage.getValue()
-      if (views[String(tabId)]) {
-        delete views[String(tabId)]
-        await conversationPanelViewsStorage.setValue(views)
-      }
-    })().catch(() => undefined)
+    releasePanelTab(previousConversationId)
   }
 
   return {
-    mode,
-    setMode,
     accessMode,
     setAccessMode,
     memoryEnabled,
@@ -1409,6 +1639,13 @@ export const useChatSession = (options?: ChatSessionOptions) => {
     getActionForMessage,
     resetConversation,
     steerMessage,
+    reviseSteerMessage,
+    pendingSteers,
+    resumeGoal,
+    openConversation,
+    branchFromMessage,
+    editAndResend,
+    replayTurn,
     goal,
     refreshGoal,
     setConversationGoal,

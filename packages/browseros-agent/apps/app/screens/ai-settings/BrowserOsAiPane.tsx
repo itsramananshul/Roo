@@ -1,6 +1,7 @@
 import { Plus } from 'lucide-react'
 import { type FC, useState } from 'react'
 import { toast } from 'sonner'
+import { ScanRefreshButton } from '@/components/agents/ScanRefreshButton'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import {
   AlertDialog,
@@ -158,10 +159,13 @@ export const BrowserOsAiPane: FC = () => {
               ({providers.length + coding.agents.length})
             </span>
           </h3>
-          <Button onClick={() => addProvider.openProviderForm()}>
-            <Plus className="size-4" />
-            Add
-          </Button>
+          <div className="flex items-center gap-2">
+            <ScanRefreshButton />
+            <Button onClick={() => addProvider.openProviderForm()}>
+              <Plus className="size-4" />
+              Add
+            </Button>
+          </div>
         </div>
 
         {providersUnavailable ? (

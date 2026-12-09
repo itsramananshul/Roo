@@ -36,6 +36,13 @@ import { ScheduledTaskResults } from './ScheduledTaskResults'
 import { ScheduledTasksHeader } from './ScheduledTasksHeader'
 import { ScheduledTasksList } from './ScheduledTasksList'
 import type { ScheduledJob } from './types'
+import { WatchesPanel } from './WatchesPanel'
+
+const PAGE_TABS = ['results', 'tasks', 'watches'] as const
+type PageTab = (typeof PAGE_TABS)[number]
+
+const isPageTab = (value: string | null): value is PageTab =>
+  PAGE_TABS.includes(value as PageTab)
 
 /**
  * Main page for managing scheduled tasks
@@ -70,6 +77,21 @@ export const ScheduledTasksPage: FC = () => {
   const [prefillValues, setPrefillValues] = useState<ScheduledJob | null>(null)
   const [searchParams, setSearchParams] = useSearchParams()
   const prefillHandled = useRef(false)
+  const [focusWatchId, setFocusWatchId] = useState<string | null>(null)
+
+  // Deep links from system notifications (entrypoints/background/
+  // scheduleNotifications.ts): ?tab=results&run=<id> opens a failed run,
+  // ?tab=watches&watch=<id> expands a watch's change history.
+  useEffect(() => {
+    const tab = searchParams.get('tab')
+    if (!isPageTab(tab)) return
+    setSelectedTab(tab)
+    const runId = searchParams.get('run')
+    if (runId) setViewingRunId(runId)
+    const watchId = searchParams.get('watch')
+    if (watchId) setFocusWatchId(watchId)
+    setSearchParams({}, { replace: true })
+  }, [searchParams, setSearchParams])
 
   useEffect(() => {
     if (prefillHandled.current) return
@@ -179,6 +201,7 @@ export const ScheduledTasksPage: FC = () => {
         <TabsList>
           <TabsTrigger value="results">Results</TabsTrigger>
           <TabsTrigger value="tasks">Scheduled Tasks</TabsTrigger>
+          <TabsTrigger value="watches">Watches</TabsTrigger>
         </TabsList>
 
         <TabsContent value="results">
@@ -200,6 +223,10 @@ export const ScheduledTasksPage: FC = () => {
             onCancelRun={handleCancelRun}
             onRetryRun={handleRetryRun}
           />
+        </TabsContent>
+
+        <TabsContent value="watches">
+          <WatchesPanel focusWatchId={focusWatchId} />
         </TabsContent>
       </Tabs>
 

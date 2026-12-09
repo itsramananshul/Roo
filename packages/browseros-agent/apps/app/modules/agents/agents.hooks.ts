@@ -27,8 +27,8 @@ interface UpdateAcpAgentInput {
   }
 }
 
-const AGENTS_QUERY_KEY = 'acp-agents'
-const AGENT_MODELS_QUERY_KEY = 'acp-agent-models'
+export const AGENTS_QUERY_KEY = 'acp-agents'
+export const AGENT_MODELS_QUERY_KEY = 'acp-agent-models'
 
 function agentsClient(baseUrl: string) {
   return hc<AgentRoutes>(`${baseUrl}/agents`)

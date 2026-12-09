@@ -48,7 +48,6 @@ describe('chat request preparation', () => {
       target: { type: 'codex', agentId: acpTarget.agentId },
       conversationId,
       message: 'Inspect the current tab',
-      mode: 'agent',
       accessMode: 'full',
       memoryEnabled: true,
       modelId: 'gpt-5.5',
@@ -163,7 +162,6 @@ describe('chat request preparation', () => {
 function commonRequestInput() {
   return {
     conversationId,
-    mode: 'agent' as const,
     accessMode: 'full' as const,
     memoryEnabled: true,
     browserContext: {

@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'bun:test'
-import { stageAttachment } from './attachments'
+import {
+  attachmentSendError,
+  clampAttachmentName,
+  createAttachmentStager,
+  MAX_ATTACHMENT_BYTES,
+  type StagedAttachment,
+  stageAttachment,
+  stageAttachments,
+  toFilePart,
+} from './attachments'
 
 function restoreGlobal(name: string, value: unknown) {
   if (value === undefined) {
@@ -72,5 +81,153 @@ describe('stageAttachment', () => {
       restoreGlobal('OffscreenCanvas', originalOffscreenCanvas)
       restoreGlobal('HTMLCanvasElement', originalHTMLCanvasElement)
     }
+  })
+})
+
+describe('stageAttachment documents', () => {
+  it('sends a document as its bytes with a media type from the extension', async () => {
+    const file = new File(['# Notes'], 'notes.md', { type: '' })
+    const result = await stageAttachment(file)
+    expect(result.ok).toBe(true)
+    if (!result.ok) throw new Error(result.error.message)
+    expect(result.attachment).toMatchObject({
+      kind: 'file',
+      mediaType: 'text/markdown',
+      name: 'notes.md',
+      size: 7,
+    })
+    expect(toFilePart(result.attachment)).toEqual({
+      type: 'file',
+      mediaType: 'text/markdown',
+      filename: 'notes.md',
+      url: 'data:text/markdown;base64,IyBOb3Rlcw==',
+    })
+  })
+
+  it('accepts PDFs and Office files and refuses legacy and unknown formats', async () => {
+    const pdf = await stageAttachment(
+      new File(['%PDF-1.4'], 'scan.pdf', { type: 'application/pdf' }),
+    )
+    expect(pdf.ok).toBe(true)
+    const xlsx = await stageAttachment(new File(['PK'], 'costs.xlsx'))
+    expect(xlsx.ok && xlsx.attachment.mediaType).toBe(
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    )
+    const legacy = await stageAttachment(new File(['x'], 'old.doc'))
+    expect(!legacy.ok && legacy.error.message).toContain('.docx')
+    const zip = await stageAttachment(
+      new File(['PK'], 'bundle.zip', { type: 'application/zip' }),
+    )
+    expect(!zip.ok && zip.error.code).toBe('unsupported_type')
+  })
+
+  it('refuses a file over 25 MB before reading it', async () => {
+    const big = new File([new Uint8Array(1)], 'huge.pdf', {
+      type: 'application/pdf',
+    })
+    Object.defineProperty(big, 'size', { value: MAX_ATTACHMENT_BYTES + 1 })
+    const result = await stageAttachment(big)
+    expect(!result.ok && result.error.code).toBe('too_large')
+  })
+
+  it('accepts a 25 MB document', async () => {
+    const file = new File([new Uint8Array(MAX_ATTACHMENT_BYTES)], 'big.pdf', {
+      type: 'application/pdf',
+    })
+    const result = await stageAttachment(file)
+    expect(result.ok).toBe(true)
+  })
+
+  it('skips the same document dropped twice but keeps same-named images', async () => {
+    const doc = () => new File(['a,b'], 'data.csv', { type: 'text/csv' })
+    const first = await stageAttachments([doc()], [])
+    const second = await stageAttachments([doc()], first.staged)
+    expect(second.staged).toEqual([])
+    const image = () =>
+      new File([new Uint8Array(4)], 'image.png', { type: 'image/png' })
+    const images = await stageAttachments([image(), image()], [])
+    expect(images.staged).toHaveLength(2)
+  })
+})
+
+describe('staging limits', () => {
+  const bigPdf = (name: string) =>
+    new File([new Uint8Array(MAX_ATTACHMENT_BYTES)], name, {
+      type: 'application/pdf',
+    })
+
+  it('caps the total size against what is already staged', async () => {
+    const first = await stageAttachments([bigPdf('a.pdf'), bigPdf('b.pdf')], [])
+    expect(first.staged).toHaveLength(2)
+    // 2 x 25 MB staged: a third 25 MB file would pass 64 MB.
+    const third = await stageAttachments([bigPdf('c.pdf')], first.staged)
+    expect(third.staged).toEqual([])
+    expect(third.errors[0]?.code).toBe('too_large')
+  })
+
+  it('validates overlapping adds against each other', async () => {
+    let list: StagedAttachment[] = []
+    const stager = createAttachmentStager({
+      current: () => list,
+      commit: (next) => {
+        list = next
+      },
+    })
+    const batch = (prefix: string) =>
+      Array.from(
+        { length: 6 },
+        (_, index) =>
+          new File([`${prefix}${index}`], `${prefix}${index}.txt`, {
+            type: 'text/plain',
+          }),
+      )
+    const [first, second] = await Promise.all([
+      stager.add(batch('a')),
+      stager.add(batch('b')),
+    ])
+    expect(first.staged).toHaveLength(6)
+    expect(second.staged).toHaveLength(4)
+    expect(second.errors[0]?.code).toBe('too_many')
+    expect(list).toHaveLength(10)
+    expect(attachmentSendError(list)).toBeNull()
+  })
+
+  it('refuses to send a list over the limits', () => {
+    const item = (size: number): StagedAttachment => ({
+      id: crypto.randomUUID(),
+      kind: 'file',
+      mediaType: 'text/plain',
+      name: 'x.txt',
+      size,
+      payload: {
+        kind: 'file',
+        mediaType: 'text/plain',
+        name: 'x.txt',
+        dataUrl: 'data:text/plain;base64,',
+      },
+    })
+    expect(
+      attachmentSendError(Array.from({ length: 11 }, () => item(1))),
+    ).toContain('At most 10')
+    expect(
+      attachmentSendError([item(40 * 1024 * 1024), item(30 * 1024 * 1024)]),
+    ).toContain('64 MB')
+    expect(attachmentSendError([item(1)])).toBeNull()
+  })
+
+  it('clamps over-long file names and keeps the extension', async () => {
+    const long = `${'a'.repeat(400)}.pdf`
+    const clamped = clampAttachmentName(long)
+    expect(clamped.length).toBeLessThanOrEqual(255)
+    expect(clamped.endsWith('….pdf')).toBe(true)
+    expect(clampAttachmentName('short.pdf')).toBe('short.pdf')
+    const staged = await stageAttachment(
+      new File(['x'], `${'b'.repeat(300)}.txt`, { type: 'text/plain' }),
+    )
+    if (!staged.ok) throw new Error(staged.error.message)
+    expect(staged.attachment.name.length).toBeLessThanOrEqual(255)
+    expect(toFilePart(staged.attachment).filename?.length).toBeLessThanOrEqual(
+      255,
+    )
   })
 })

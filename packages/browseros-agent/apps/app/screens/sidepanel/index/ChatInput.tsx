@@ -1,4 +1,4 @@
-import { Send, SquareStop } from 'lucide-react'
+import { FileText, Paperclip, Send, SquareStop, X } from 'lucide-react'
 import type { FormEvent, KeyboardEvent } from 'react'
 import {
   forwardRef,
@@ -9,7 +9,8 @@ import {
   useState,
 } from 'react'
 import { TabPickerPopover } from '@/components/elements/tab-picker-popover'
-import type { ChatMode } from '@/modules/chat/chat-types'
+import { cn } from '@/lib/utils'
+import { VoiceInputButton } from './VoiceInputButton'
 
 interface MentionState {
   isOpen: boolean
@@ -17,10 +18,22 @@ interface MentionState {
   startPosition: number
 }
 
+export interface PendingAttachment {
+  id: string
+  name: string
+  mediaType: string
+  size: number
+  /** Data URL for an image thumbnail; absent for documents. */
+  previewUrl?: string
+}
+
+/** What the file picker offers; validation itself lives in lib/attachments. */
+const ATTACH_ACCEPT =
+  'image/*,.pdf,.docx,.xlsx,.pptx,.csv,.tsv,.md,.markdown,.txt,.json,.html,.htm,.xml,.yaml,.yml,.heic,text/*'
+
 interface ChatInputProps {
   input: string
   status: 'streaming' | 'submitted' | 'ready' | 'error'
-  mode: ChatMode
   onInputChange: (value: string) => void
   onSubmit: (e: FormEvent) => void
   onStop: () => void
@@ -28,6 +41,9 @@ interface ChatInputProps {
   selectedTabs: chrome.tabs.Tab[]
   onToggleTab: (tab: chrome.tabs.Tab) => void
   onTabMentionOpenChange?: (isOpen: boolean) => void
+  attachments?: PendingAttachment[]
+  onAddFiles?: (files: File[]) => void
+  onRemoveAttachment?: (id: string) => void
 }
 
 export interface ChatInputHandle {
@@ -42,7 +58,6 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
     {
       input,
       status,
-      mode,
       onInputChange,
       onSubmit: onSubmitProp,
       onStop,
@@ -50,10 +65,15 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
       selectedTabs,
       onToggleTab,
       onTabMentionOpenChange,
+      attachments = [],
+      onAddFiles,
+      onRemoveAttachment,
     },
     ref,
   ) => {
     const textareaRef = useRef<HTMLTextAreaElement>(null)
+    const fileInputRef = useRef<HTMLInputElement>(null)
+    const [isDragging, setIsDragging] = useState(false)
     const [mentionState, setMentionState] = useState<MentionState>({
       isOpen: false,
       filterText: '',
@@ -264,6 +284,16 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
       return () => document.removeEventListener('mousedown', handleClickOutside)
     }, [mentionState.isOpen, closeMention])
 
+    const canAttach = !isBusy && !sendDisabled && Boolean(onAddFiles)
+
+    // Size, type and count limits are enforced by the owner's staging step,
+    // which can tell the user why a file was refused.
+    const addFiles = (files: FileList | File[] | null) => {
+      if (!files || !onAddFiles) return
+      const list = Array.from(files)
+      if (list.length > 0) onAddFiles(list)
+    }
+
     const renderSendButton = () => {
       if (isBusy) {
         return (
@@ -302,37 +332,139 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
     }
 
     return (
-      <form
-        onSubmit={handleSubmit}
-        className="relative mt-2 flex w-full items-end gap-2"
+      // The composer is also a drop target for files.
+      <section
+        aria-label="Message composer"
+        className={cn(
+          'w-full rounded-2xl transition-colors',
+          isDragging && 'ring-2 ring-[var(--accent-orange)]/50',
+        )}
+        onDragOver={(event) => {
+          if (!canAttach) return
+          if (!event.dataTransfer.types.includes('Files')) return
+          event.preventDefault()
+          setIsDragging(true)
+        }}
+        onDragLeave={() => setIsDragging(false)}
+        onDrop={(event) => {
+          event.preventDefault()
+          setIsDragging(false)
+          if (canAttach) addFiles(event.dataTransfer.files)
+        }}
       >
-        <TabPickerPopover
-          variant="mention"
-          isOpen={mentionState.isOpen}
-          filterText={mentionState.filterText}
-          selectedTabs={selectedTabs}
-          onToggleTab={onToggleTab}
-          onClose={closeMention}
-          anchorRef={textareaRef}
-        />
-        {/* Reserve right padding for the overlaid send/stop button. */}
-        <textarea
-          ref={textareaRef}
-          className="field-sizing-content max-h-60 min-h-[42px] flex-1 resize-none overflow-hidden rounded-2xl border border-border/50 bg-muted/50 py-2.5 pr-11 pl-4 text-sm outline-none transition-colors placeholder:text-muted-foreground/70 hover:border-border focus:border-[var(--accent-orange)]"
-          value={input}
-          onChange={(e) => handleInputChange(e.target.value)}
-          onKeyDown={handleKeyDown}
-          placeholder={
-            mode === 'chat' ? 'Ask about this page...' : 'What should I do?'
-          }
-          rows={1}
-        />
-        <div className="absolute right-1.5 bottom-1.5 flex items-center gap-1">
-          {renderSendButton()}
-        </div>
-      </form>
+        {(attachments.length > 0 || isDragging) && (
+          <div className="flex flex-wrap items-center gap-1.5 px-1 pb-1.5">
+            {attachments.map((attachment) => (
+              <span
+                key={attachment.id}
+                className="inline-flex max-w-56 items-center gap-1 rounded-full border border-border/60 bg-muted/60 py-0.5 pr-1 pl-2.5 text-[11px]"
+                title={`${attachment.name} · ${formatBytes(attachment.size)}`}
+              >
+                {attachment.previewUrl ? (
+                  <img
+                    src={attachment.previewUrl}
+                    alt=""
+                    className="-ml-1.5 size-4 shrink-0 rounded-sm object-cover"
+                  />
+                ) : (
+                  <FileText className="-ml-1 size-3 shrink-0 text-muted-foreground" />
+                )}
+                <span className="truncate">{attachment.name}</span>
+                <button
+                  type="button"
+                  onClick={() => onRemoveAttachment?.(attachment.id)}
+                  className="cursor-pointer rounded-full p-0.5 text-muted-foreground hover:bg-background hover:text-foreground"
+                  title="Remove attachment"
+                >
+                  <X className="h-3 w-3" />
+                  <span className="sr-only">Remove {attachment.name}</span>
+                </button>
+              </span>
+            ))}
+            {isDragging && (
+              <span className="text-[11px] text-muted-foreground">
+                Drop to attach
+              </span>
+            )}
+          </div>
+        )}
+        <form
+          onSubmit={handleSubmit}
+          className="relative mt-2 flex w-full items-end gap-1"
+        >
+          <TabPickerPopover
+            variant="mention"
+            isOpen={mentionState.isOpen}
+            filterText={mentionState.filterText}
+            selectedTabs={selectedTabs}
+            onToggleTab={onToggleTab}
+            onClose={closeMention}
+            anchorRef={textareaRef}
+          />
+          {onAddFiles && (
+            <>
+              <input
+                ref={fileInputRef}
+                type="file"
+                multiple
+                hidden
+                accept={ATTACH_ACCEPT}
+                onChange={(event) => {
+                  addFiles(event.target.files)
+                  event.target.value = ''
+                }}
+              />
+              <button
+                type="button"
+                disabled={!canAttach}
+                onClick={() => fileInputRef.current?.click()}
+                title={
+                  canAttach
+                    ? 'Attach files: images, PDF, Word, Excel, PowerPoint, CSV, Markdown, text, JSON, HTML'
+                    : 'Attach files before sending'
+                }
+                className="mb-1.5 shrink-0 cursor-pointer rounded-full p-1.5 text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                <Paperclip className="h-4 w-4" />
+                <span className="sr-only">Attach files</span>
+              </button>
+            </>
+          )}
+          <VoiceInputButton
+            input={input}
+            onInputChange={onInputChange}
+            disabled={sendDisabled}
+          />
+          {/* Reserve right padding for the overlaid send/stop button. */}
+          <textarea
+            ref={textareaRef}
+            className="field-sizing-content max-h-60 min-h-[42px] flex-1 resize-none overflow-hidden rounded-2xl border border-border/50 bg-muted/50 py-2.5 pr-11 pl-4 text-sm outline-none transition-colors placeholder:text-muted-foreground/70 hover:border-border focus:border-[var(--accent-orange)]"
+            value={input}
+            onChange={(e) => handleInputChange(e.target.value)}
+            onKeyDown={handleKeyDown}
+            onPaste={(event) => {
+              const files = Array.from(event.clipboardData?.files ?? [])
+              if (files.length > 0 && canAttach) {
+                event.preventDefault()
+                addFiles(files)
+              }
+            }}
+            placeholder="Ask anything or tell Roo what to do…"
+            rows={1}
+          />
+          <div className="absolute right-1.5 bottom-1.5 flex items-center gap-1">
+            {renderSendButton()}
+          </div>
+        </form>
+      </section>
     )
   },
 )
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+}
 
 ChatInput.displayName = 'ChatInput'

@@ -10,16 +10,19 @@ import {
   selectedTextStorage,
 } from '@/lib/selected-text/selectedTextStorage'
 import { cn } from '@/lib/utils'
-import type { ChatAccessMode, ChatMode } from '@/modules/chat/chat-types'
+import type { ChatAccessMode } from '@/modules/chat/chat-types'
 import { useGetUserMCPIntegrations } from '@/modules/mcp/user-integrations.hooks'
 import { useWorkspace } from '@/modules/workspace/workspace.hooks'
 import { ChatAccessModeToggle } from './ChatAccessModeToggle'
 import { ChatAttachedTabs } from './ChatAttachedTabs'
-import { ChatInput, type ChatInputHandle } from './ChatInput'
+import {
+  ChatInput,
+  type ChatInputHandle,
+  type PendingAttachment,
+} from './ChatInput'
 import { ChatSelectedText } from './ChatSelectedText'
 
 export interface ChatFooterProps {
-  mode: ChatMode
   accessMode: ChatAccessMode
   onAccessModeChange: (mode: ChatAccessMode) => void
   memoryEnabled: boolean
@@ -33,10 +36,12 @@ export interface ChatFooterProps {
   attachedTabs: chrome.tabs.Tab[]
   onToggleTab: (tab: chrome.tabs.Tab) => void
   onRemoveTab: (tabId?: number) => void
+  attachments?: PendingAttachment[]
+  onAddFiles?: (files: File[]) => void
+  onRemoveAttachment?: (id: string) => void
 }
 
 export const ChatFooter: FC<ChatFooterProps> = ({
-  mode,
   accessMode,
   onAccessModeChange,
   memoryEnabled,
@@ -50,6 +55,9 @@ export const ChatFooter: FC<ChatFooterProps> = ({
   attachedTabs,
   onToggleTab,
   onRemoveTab,
+  attachments,
+  onAddFiles,
+  onRemoveAttachment,
 }) => {
   const { selectedFolder } = useWorkspace()
   const { servers: mcpServers } = useMcpServers()
@@ -242,7 +250,6 @@ export const ChatFooter: FC<ChatFooterProps> = ({
         <ChatInput
           input={input}
           status={status}
-          mode={mode}
           sendDisabled={sendDisabled}
           onInputChange={onInputChange}
           onSubmit={onSubmit}
@@ -250,6 +257,9 @@ export const ChatFooter: FC<ChatFooterProps> = ({
           selectedTabs={attachedTabs}
           onToggleTab={onToggleTab}
           onTabMentionOpenChange={setIsTabMentionOpen}
+          attachments={attachments}
+          onAddFiles={onAddFiles}
+          onRemoveAttachment={onRemoveAttachment}
           ref={chatInputRef}
         />
       </div>

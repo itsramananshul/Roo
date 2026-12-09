@@ -18,9 +18,11 @@ import { Button } from '@/components/ui/button'
 import {
   AGENT_MODE_DEMO_URL,
   AGENTIC_CODING_DEMO_URL,
-  BROWSER_OS_INTRO_VIDEO_URL,
   COWORK_DEMO_URL,
   MCP_SERVER_DEMO_URL,
+  ROO_LAUNCH_CAPTIONS_URL,
+  ROO_LAUNCH_POSTER_URL,
+  ROO_LAUNCH_VIDEO_URL,
   SPLIT_VIEW_GIF_URL,
 } from '@/lib/constants/mediaUrls'
 import {
@@ -192,7 +194,7 @@ export const FeaturesPage: FC = () => {
 
             {/* Centered Large Video */}
             <VideoFrame
-              title="browseros.com/demo"
+              title="github.com/itsramananshul/Roo"
               className={cn(
                 'transition-all delay-500 duration-700',
                 mounted
@@ -202,14 +204,22 @@ export const FeaturesPage: FC = () => {
             >
               <video
                 className="h-full w-full"
-                src={BROWSER_OS_INTRO_VIDEO_URL}
-                title="Roo MCP Server Demonstration"
+                src={chrome.runtime.getURL(ROO_LAUNCH_VIDEO_URL)}
+                poster={chrome.runtime.getURL(ROO_LAUNCH_POSTER_URL)}
+                title="Roo launch video"
                 autoPlay
                 muted
                 loop
                 playsInline
                 controls
-              />
+              >
+                <track
+                  kind="captions"
+                  srcLang="en"
+                  label="English"
+                  src={chrome.runtime.getURL(ROO_LAUNCH_CAPTIONS_URL)}
+                />
+              </video>
             </VideoFrame>
           </div>
         </div>

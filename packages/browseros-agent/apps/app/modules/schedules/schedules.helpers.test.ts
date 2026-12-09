@@ -171,3 +171,35 @@ describe('applyLastRunAt', () => {
     expect(applyLastRunAt([], 'job-1', AT)).toBeNull()
   })
 })
+
+describe('retry, alert and diff fields', () => {
+  it('carries retry and alert settings both ways', () => {
+    const job = toScheduledJob(
+      jobRow({ maxRetries: 4, notifyOnFailure: false }),
+    )
+    expect(job).toMatchObject({ maxRetries: 4, notifyOnFailure: false })
+    expect(toScheduledJobPayload(job)).toMatchObject({
+      maxRetries: 4,
+      notifyOnFailure: false,
+    })
+  })
+
+  it('keeps an empty diff distinct from no diff and never sends one', () => {
+    expect(
+      toScheduledJobRun(runRow({ attempt: 2, diffFromPrevious: '' })),
+    ).toMatchObject({ attempt: 2, diffFromPrevious: '' })
+    expect(
+      toScheduledJobRun(runRow({ diffFromPrevious: null })).diffFromPrevious,
+    ).toBeUndefined()
+    const payload = toScheduledJobRunPayload({
+      id: 'run-1',
+      jobId: 'job-1',
+      status: 'completed',
+      startedAt: ISO,
+      attempt: 3,
+      diffFromPrevious: '+x',
+    })
+    expect(payload.attempt).toBe(3)
+    expect('diffFromPrevious' in payload).toBe(false)
+  })
+})

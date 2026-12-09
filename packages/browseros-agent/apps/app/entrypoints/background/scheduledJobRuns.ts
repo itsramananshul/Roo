@@ -1,7 +1,22 @@
 import { onScheduleMessage } from '@/lib/messaging/schedules/scheduleMessages'
 import { createAlarmFromJob } from '@/lib/schedules/createAlarmFromJob'
 import { getChatServerResponse } from '@/lib/schedules/getChatServerResponse'
-import type { ScheduledJobRun } from '@/lib/schedules/scheduleTypes'
+import {
+  clearRetryAlarms,
+  DEFAULT_MAX_RETRIES,
+  DEFAULT_NOTIFY_ON_FAILURE,
+  nextRetryAttempt,
+  parseRetryAlarm,
+  planUnreachableRetry,
+  type RetryAlarm,
+  retryAlarmName,
+  retryDelayMinutes,
+} from '@/lib/schedules/retry'
+import type {
+  ScheduledJob,
+  ScheduledJobRun,
+} from '@/lib/schedules/scheduleTypes'
+import { sentry } from '@/lib/sentry/sentry'
 import {
   listScheduledJobRunsOrNull,
   listScheduledJobsOrNull,
@@ -9,35 +24,83 @@ import {
   putScheduledJobRun,
 } from '@/modules/schedules/schedules.api'
 import { applyLastRunAt } from '@/modules/schedules/schedules.helpers'
+import {
+  notifyRunFailed,
+  registerScheduleNotificationClicks,
+} from './scheduleNotifications'
 
-const STALE_TIMEOUT_MS = 10 * 60 * 1000 // 10 minutes
 const TWENTY_FOUR_HOURS_MS = 24 * 60 * 60 * 1000
 
+const INTERRUPTED_MESSAGE =
+  'Interrupted: the browser closed or restarted during this run'
+
+/**
+ * Runs this worker is executing, by run id. It is the only evidence that a
+ * 'running' row is still alive: the owner forbids timeouts on agent work, so a
+ * run is never failed for taking long, only for having no live controller here
+ * (its worker died with the browser). Entries are added before the row is
+ * written, so the orphan sweep can never see a just-started run without one.
+ */
 const runAbortControllers = new Map<string, AbortController>()
 
+/**
+ * Every run id this worker started, kept after the run ends. The sweep lists
+ * rows and then writes; a run of ours that finishes in between has already
+ * dropped its controller but must not be overwritten as interrupted, so "ours"
+ * rather than "live right now" is what exempts a row.
+ */
+const runsStartedHere = new Set<string>()
+
+/** The job of each live run, so a cancel can drop that job's pending retries. */
+const runJobIds = new Map<string, string>()
+
+/** The server could not be reached, so no run row could be written. */
+class ServerUnreachableError extends Error {
+  constructor() {
+    super('Cannot reach the Roo server to load the job')
+    this.name = 'ServerUnreachableError'
+  }
+}
+
+/*
+ * Lifecycle of one scheduled firing:
+ *
+ *   alarm `scheduled-job-<id>` / "Run now"   alarm `scheduled-retry:<n>:<id>`
+ *                 \                              /
+ *                  executeScheduledJob(jobId, attempt)
+ *                  writes run row (attempt = n), streams the chat
+ *                        |                 |
+ *                    completed           failed ── cancelled by user ── stop
+ *              (server diffs it         |
+ *               against the last)       ├─ attempts left → one-shot retry alarm
+ *                                       └─ final → system notification
+ */
 export const scheduledJobRuns = async () => {
+  registerScheduleNotificationClicks()
+
   // Every read below distinguishes an unreachable server from an empty list.
   // Treating the two alike would look like "nothing is scheduled": alarms would
   // not be rebuilt on startup and schedules would quietly stop firing, with no
   // failed run to show for it. Skipping the pass instead leaves the next
   // startup to retry.
-  const cleanupStaleJobRuns = async () => {
+  const recoverOrphanedRuns = async () => {
     const current = await listScheduledJobRunsOrNull()
     if (current === null) return
-    const now = Date.now()
 
-    const stale = current.filter(
+    const orphaned = current.filter(
       (run) =>
         run.status === 'running' &&
-        now - new Date(run.startedAt).getTime() > STALE_TIMEOUT_MS,
+        !runAbortControllers.has(run.id) &&
+        !runsStartedHere.has(run.id),
     )
 
-    for (const run of stale) {
+    for (const run of orphaned) {
       await putScheduledJobRun({
         ...run,
         status: 'failed',
         completedAt: new Date().toISOString(),
-        result: 'Job timed out!',
+        result: INTERRUPTED_MESSAGE,
+        error: INTERRUPTED_MESSAGE,
       })
     }
   }
@@ -56,23 +119,6 @@ export const scheduledJobRuns = async () => {
         await createAlarmFromJob(job)
       }
     }
-  }
-
-  const createJobRun = async (
-    jobId: string,
-    status: ScheduledJobRun['status'],
-  ): Promise<ScheduledJobRun> => {
-    // Trimming to the per-job cap happens on the server now, so creating a run
-    // no longer has to rewrite the job's whole history to stay bounded.
-    const jobRun: ScheduledJobRun = {
-      id: crypto.randomUUID(),
-      jobId,
-      startedAt: new Date().toISOString(),
-      status,
-    }
-
-    await putScheduledJobRun(jobRun)
-    return jobRun
   }
 
   // Takes the run rather than its id: the caller already holds it, and merging
@@ -95,22 +141,78 @@ export const scheduledJobRuns = async () => {
     if (updated) await putScheduledJob(updated)
   }
 
-  const executeScheduledJob = async (jobId: string): Promise<void> => {
-    const jobs = await listScheduledJobsOrNull()
-    if (jobs === null) {
-      throw new Error('Cannot reach the Roo server to load the job')
+  /**
+   * After a failed attempt: schedule the next one, or, when this was the last
+   * (or the user cancelled), raise the failure notification if the job wants
+   * it. Re-reads the job so an edit made during the run (fewer retries, alerts
+   * off) is honoured.
+   */
+  const handleFailure = async (
+    job: ScheduledJob,
+    run: ScheduledJobRun,
+    errorMessage: string,
+    cancelled: boolean,
+  ) => {
+    const latest =
+      (await listScheduledJobsOrNull())?.find((each) => each.id === job.id) ??
+      job
+    const attempt = run.attempt ?? 1
+    const next = nextRetryAttempt({
+      failedAttempt: attempt,
+      maxRetries: latest.maxRetries,
+      cancelled,
+    })
+    if (next !== null) {
+      // The policy rides along so a retry that finds the server down can
+      // still count itself against the right limit.
+      await chrome.alarms.create(
+        retryAlarmName(job.id, next, {
+          maxRetries: latest.maxRetries,
+          notifyOnFailure: latest.notifyOnFailure ?? DEFAULT_NOTIFY_ON_FAILURE,
+        }),
+        { delayInMinutes: retryDelayMinutes(attempt) },
+      )
+      return
     }
+    if (cancelled) return
+    if (!(latest.notifyOnFailure ?? DEFAULT_NOTIFY_ON_FAILURE)) return
+    await notifyRunFailed({
+      runId: run.id,
+      jobName: latest.name,
+      error: errorMessage,
+      attempts: attempt,
+    })
+  }
+
+  const executeScheduledJob = async (
+    jobId: string,
+    attempt = 1,
+  ): Promise<void> => {
+    const jobs = await listScheduledJobsOrNull()
+    if (jobs === null) throw new ServerUnreachableError()
 
     const job = jobs.find((each) => each.id === jobId)
     if (!job) {
       throw new Error(`Job not found: ${jobId}`)
     }
 
-    const jobRun = await createJobRun(jobId, 'running')
+    const jobRun: ScheduledJobRun = {
+      id: crypto.randomUUID(),
+      jobId,
+      startedAt: new Date().toISOString(),
+      status: 'running',
+      attempt,
+    }
     const abortController = new AbortController()
+    runsStartedHere.add(jobRun.id)
     runAbortControllers.set(jobRun.id, abortController)
+    runJobIds.set(jobRun.id, jobId)
 
+    let failure: { message: string; cancelled: boolean } | null = null
     try {
+      // Trimming to the per-job cap happens on the server, so creating a run
+      // does not have to rewrite the job's whole history to stay bounded.
+      await putScheduledJobRun(jobRun)
       const response = await getChatServerResponse({
         message: job.query,
         signal: abortController.signal,
@@ -126,22 +228,58 @@ export const scheduledJobRuns = async () => {
         toolCalls: response.toolCalls,
       })
     } catch (e) {
-      const isCancelled = abortController.signal.aborted
-      const errorMessage = isCancelled
+      const cancelled = abortController.signal.aborted
+      const message = cancelled
         ? 'Cancelled by user'
         : e instanceof Error
           ? e.message
           : String(e)
+      failure = { message, cancelled }
       await updateJobRun(jobRun, {
         status: 'failed',
         completedAt: new Date().toISOString(),
-        result: errorMessage,
-        error: errorMessage,
-      })
+        result: message,
+        error: message,
+      }).catch((error) => sentry.captureException(error))
     } finally {
       runAbortControllers.delete(jobRun.id)
-      await updateJobLastRunAt(jobId)
+      runJobIds.delete(jobRun.id)
+      await updateJobLastRunAt(jobId).catch((error) =>
+        sentry.captureException(error),
+      )
     }
+
+    if (failure) {
+      await handleFailure(job, jobRun, failure.message, failure.cancelled)
+    }
+  }
+
+  /**
+   * A retry that could not even load its job (server down) never reaches
+   * handleFailure, so the chain is continued here: the next attempt within
+   * the job's retries, or the failure notification after the last.
+   */
+  const handleUnreachableRetry = async (retry: RetryAlarm) => {
+    const plan = planUnreachableRetry(retry)
+    if (plan.kind === 'retry') {
+      await chrome.alarms.create(
+        retryAlarmName(retry.jobId, plan.attempt, {
+          maxRetries: retry.maxRetries,
+          notifyOnFailure: retry.notifyOnFailure,
+        }),
+        { delayInMinutes: plan.delayInMinutes },
+      )
+      return
+    }
+    if (!plan.notify) return
+    await notifyRunFailed({
+      // No run row could be written; the id only has to be unique.
+      runId: `unreachable-${retry.jobId}-${retry.attempt}`,
+      // The job's name lives on the server that could not be reached.
+      jobName: 'Roo server unreachable',
+      error: 'The Roo server could not be reached, so the task did not run.',
+      attempts: retry.attempt,
+    })
   }
 
   let runningMissedJobs = false
@@ -198,13 +336,57 @@ export const scheduledJobRuns = async () => {
   }
 
   chrome.alarms.onAlarm.addListener(async (alarm) => {
+    const retry = parseRetryAlarm(alarm.name)
+    if (retry) {
+      const jobs = await listScheduledJobsOrNull()
+      const job = jobs?.find((each) => each.id === retry.jobId)
+      // A job deleted or paused since the failure is not retried. An
+      // unreachable server is: that attempt counts as failed and the chain
+      // continues (or ends with the notification) from the alarm's policy.
+      if (jobs !== null && !job?.enabled) return
+      try {
+        await executeScheduledJob(retry.jobId, retry.attempt)
+      } catch (error) {
+        if (error instanceof ServerUnreachableError) {
+          await handleUnreachableRetry(retry).catch((cause) =>
+            sentry.captureException(cause),
+          )
+        } else {
+          sentry.captureException(error)
+        }
+      }
+      return
+    }
     if (!alarm.name.startsWith('scheduled-job-')) return
     const jobId = alarm.name.replace('scheduled-job-', '')
-    await executeScheduledJob(jobId)
+    // A regular firing supersedes any retry still pending from the previous
+    // firing; leaving it would run the job twice.
+    await clearRetryAlarms(jobId).catch((error) =>
+      sentry.captureException(error),
+    )
+    try {
+      await executeScheduledJob(jobId)
+    } catch (error) {
+      if (error instanceof ServerUnreachableError) {
+        // The job (and its own retry policy) lives on the unreachable server,
+        // so this first attempt counts as failed under the default policy.
+        await handleUnreachableRetry({
+          jobId,
+          attempt: 1,
+          maxRetries: DEFAULT_MAX_RETRIES,
+          notifyOnFailure: DEFAULT_NOTIFY_ON_FAILURE,
+        }).catch((cause) => sentry.captureException(cause))
+      } else {
+        sentry.captureException(error)
+      }
+    }
   })
 
   onScheduleMessage('runScheduledJob', async ({ data }) => {
     try {
+      // A manual run (or "Retry") replaces any pending automatic retry;
+      // leaving it would run the job twice.
+      await clearRetryAlarms(data.jobId)
       await executeScheduledJob(data.jobId)
       return { success: true }
     } catch (e) {
@@ -220,19 +402,26 @@ export const scheduledJobRuns = async () => {
     if (!controller) {
       return { success: false, error: 'Run not found or already completed' }
     }
+    // A cancel stops the job, including retries already waiting to fire.
+    const jobId = runJobIds.get(data.runId)
+    if (jobId) {
+      await clearRetryAlarms(jobId).catch((error) =>
+        sentry.captureException(error),
+      )
+    }
     controller.abort()
     return { success: true }
   })
 
-  chrome.runtime.onStartup.addListener(async () => {
-    await cleanupStaleJobRuns()
+  const recoverAndCatchUp = async () => {
+    await recoverOrphanedRuns()
     await syncAlarmState()
     await runMissedJobs()
-  })
+  }
 
-  chrome.runtime.onInstalled.addListener(async () => {
-    await cleanupStaleJobRuns()
-    await syncAlarmState()
-    await runMissedJobs()
-  })
+  chrome.runtime.onStartup.addListener(recoverAndCatchUp)
+  chrome.runtime.onInstalled.addListener(recoverAndCatchUp)
+  // A worker restarted without a browser restart (an extension reload, or
+  // Chrome evicting it) also loses its runs, and fires neither event above.
+  void recoverOrphanedRuns().catch((error) => sentry.captureException(error))
 }

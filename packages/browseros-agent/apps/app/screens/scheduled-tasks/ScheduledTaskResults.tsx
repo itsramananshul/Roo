@@ -3,6 +3,7 @@ import relativeTime from 'dayjs/plugin/relativeTime'
 import {
   Calendar,
   CheckCircle2,
+  ChevronDown,
   Clock,
   Loader2,
   RotateCcw,
@@ -12,6 +13,11 @@ import {
 import type { FC } from 'react'
 import { useMemo } from 'react'
 import { Button } from '@/components/ui/button'
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from '@/components/ui/collapsible'
 import type {
   ScheduledJob,
   ScheduledJobRun,
@@ -20,6 +26,7 @@ import {
   useScheduledJobRuns,
   useScheduledJobs,
 } from '@/modules/schedules/schedules.hooks'
+import { DiffView } from './DiffView'
 
 dayjs.extend(relativeTime)
 
@@ -45,6 +52,24 @@ const getStatusIcon = (status: JobRunWithDetails['status']) => {
 }
 
 const formatTimestamp = (dateString: string) => dayjs(dateString).fromNow()
+
+/**
+ * "What changed since the last run": the server diffs each completed run
+ * against the job's previous completed one. Absent when there was nothing to
+ * compare with (the job's first completed run).
+ */
+const RunChanges: FC<{ diff: string }> = ({ diff }) => (
+  <Collapsible className="px-4 pb-3">
+    <CollapsibleTrigger className="group flex items-center gap-1.5 text-muted-foreground text-xs hover:text-foreground">
+      <ChevronDown className="h-3.5 w-3.5 transition-transform group-data-[state=open]:rotate-180" />
+      What changed since the last run
+      {diff === '' && <span className="opacity-70">(nothing)</span>}
+    </CollapsibleTrigger>
+    <CollapsibleContent className="pt-2">
+      <DiffView diff={diff} />
+    </CollapsibleContent>
+  </Collapsible>
+)
 
 export const ScheduledTaskResults: FC<ScheduledTaskResultsProps> = ({
   onViewRun,
@@ -87,60 +112,72 @@ export const ScheduledTaskResults: FC<ScheduledTaskResultsProps> = ({
   return (
     <div className="space-y-2">
       {sortedRuns.map((run) => (
-        <Button
+        <div
           key={run.id}
-          variant="ghost"
-          onClick={() => onViewRun(run)}
-          className="h-auto w-full justify-start rounded-xl border border-border/50 bg-card p-4 text-left transition-all hover:border-border"
+          className="rounded-xl border border-border/50 bg-card transition-all hover:border-border"
         >
-          <div className="flex w-full items-start gap-3">
-            {getStatusIcon(run.status)}
-            <div className="min-w-0 flex-1">
-              <div className="mb-1 flex items-center gap-2">
-                <span className="truncate font-medium text-foreground text-sm">
-                  {run.job?.name}
-                </span>
-                <span className="flex items-center gap-1 text-muted-foreground text-xs">
-                  <Clock className="h-3 w-3" />
-                  {formatTimestamp(run.startedAt)}
-                </span>
+          <Button
+            variant="ghost"
+            onClick={() => onViewRun(run)}
+            className="h-auto w-full justify-start rounded-xl bg-transparent p-4 text-left"
+          >
+            <div className="flex w-full items-start gap-3">
+              {getStatusIcon(run.status)}
+              <div className="min-w-0 flex-1">
+                <div className="mb-1 flex items-center gap-2">
+                  <span className="truncate font-medium text-foreground text-sm">
+                    {run.job?.name}
+                  </span>
+                  <span className="flex items-center gap-1 text-muted-foreground text-xs">
+                    <Clock className="h-3 w-3" />
+                    {formatTimestamp(run.startedAt)}
+                  </span>
+                  {(run.attempt ?? 1) > 1 && (
+                    <span className="rounded bg-muted px-1.5 py-0.5 text-muted-foreground text-xs">
+                      Retry {(run.attempt ?? 1) - 1}
+                    </span>
+                  )}
+                </div>
+                {run.result && (
+                  <p className="line-clamp-2 text-ellipsis text-muted-foreground text-xs">
+                    {run.result}
+                  </p>
+                )}
               </div>
-              {run.result && (
-                <p className="line-clamp-2 text-ellipsis text-muted-foreground text-xs">
-                  {run.result}
-                </p>
+              {run.status === 'running' && (
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    onCancelRun(run.id)
+                  }}
+                  className="shrink-0 text-destructive hover:bg-destructive/10 hover:text-destructive"
+                  aria-label="Cancel run"
+                >
+                  <Square className="h-3.5 w-3.5" />
+                </Button>
+              )}
+              {run.status === 'failed' && (
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    onRetryRun(run.jobId)
+                  }}
+                  className="shrink-0 text-muted-foreground hover:text-foreground"
+                  aria-label="Retry run"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                </Button>
               )}
             </div>
-            {run.status === 'running' && (
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                onClick={(e) => {
-                  e.stopPropagation()
-                  onCancelRun(run.id)
-                }}
-                className="shrink-0 text-destructive hover:bg-destructive/10 hover:text-destructive"
-                aria-label="Cancel run"
-              >
-                <Square className="h-3.5 w-3.5" />
-              </Button>
-            )}
-            {run.status === 'failed' && (
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                onClick={(e) => {
-                  e.stopPropagation()
-                  onRetryRun(run.jobId)
-                }}
-                className="shrink-0 text-muted-foreground hover:text-foreground"
-                aria-label="Retry run"
-              >
-                <RotateCcw className="h-3.5 w-3.5" />
-              </Button>
-            )}
-          </div>
-        </Button>
+          </Button>
+          {run.status === 'completed' && run.diffFromPrevious !== undefined && (
+            <RunChanges diff={run.diffFromPrevious} />
+          )}
+        </div>
       ))}
     </div>
   )

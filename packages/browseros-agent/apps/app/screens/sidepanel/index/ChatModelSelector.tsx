@@ -10,8 +10,12 @@ import {
   DropdownMenuRadioItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
-import { cn } from '@/lib/utils'
 import { useAcpAgentModels } from '@/modules/agents/agents.hooks'
+import {
+  HEADER_PILL_CHEVRON_CLASS,
+  HEADER_PILL_CLASS,
+  HEADER_PILL_LABEL_CLASS,
+} from './header-pill'
 
 export interface ChatModelSelectorProps {
   agentId: string
@@ -23,8 +27,13 @@ export interface ChatModelSelectorProps {
 }
 
 /**
- * Per-conversation model choice for a CLI agent. Models are read lazily when
- * the menu opens, so the panel costs nothing until someone looks.
+ * Per-conversation model choice for a CLI agent.
+ *
+ * The model list is fetched only when the menu opens. On a cache miss the
+ * server answers by spawning the agent's CLI to probe it, so fetching on every
+ * panel mount (as an earlier version did whenever a model was set) started a
+ * process per panel. Until the menu has been opened once in this session the
+ * trigger shows the model id; afterwards the cached list supplies its name.
  */
 export const ChatModelSelector: FC<ChatModelSelectorProps> = ({
   agentId,
@@ -33,15 +42,11 @@ export const ChatModelSelector: FC<ChatModelSelectorProps> = ({
   onModelChange,
 }) => {
   const [open, setOpen] = useState(false)
-  // The agent's saved default is a model id, not a display name. Fetch the
-  // list whenever one is set so the trigger shows the model's name; the menu
-  // alone is enough when there is nothing to resolve.
+  // The agent's configured default arrives as a model id (or the literal
+  // "Agent default"), not a display name.
   const defaultModelId =
     defaultLabel && defaultLabel !== 'Agent default' ? defaultLabel : undefined
-  const { data, isLoading, error } = useAcpAgentModels(
-    agentId,
-    open || modelId !== undefined || defaultModelId !== undefined,
-  )
+  const { data, isLoading, error } = useAcpAgentModels(agentId, open)
 
   const models = data?.models ?? []
   const activeModelId = modelId ?? defaultModelId
@@ -51,22 +56,28 @@ export const ChatModelSelector: FC<ChatModelSelectorProps> = ({
   const currentLabel = activeModelId
     ? (activeModelName ?? activeModelId)
     : 'Agent default'
+  // Sticky model rule: once a (refreshed) list is loaded, a chosen model that
+  // is no longer in it stays selected and is marked, never swapped out.
+  const isUnlisted = (id: string | undefined) =>
+    Boolean(id) && models.length > 0 && !models.some((model) => model.id === id)
+  const chosenUnlisted = isUnlisted(modelId)
+  const defaultUnlisted = isUnlisted(defaultModelId)
 
   return (
     <DropdownMenu open={open} onOpenChange={setOpen}>
       <DropdownMenuTrigger asChild>
         <button
           type="button"
-          className={cn(
-            'group inline-flex max-w-32 cursor-pointer items-center gap-1 rounded-lg border border-border px-1.5 py-0.5 text-foreground transition-colors hover:border-[var(--accent-orange)]/40 hover:bg-muted/50 data-[state=open]:border-[var(--accent-orange)]/50 data-[state=open]:bg-accent',
-          )}
-          title="Change model for this conversation"
+          className={HEADER_PILL_CLASS}
+          title={
+            isUnlisted(activeModelId)
+              ? `${currentLabel} (not in latest list)`
+              : 'Change model for this conversation'
+          }
         >
-          <Cpu className="h-3 w-3 shrink-0 text-muted-foreground" />
-          <span className="truncate font-medium text-[11px]">
-            {currentLabel}
-          </span>
-          <ChevronDown className="h-2.5 w-2.5 shrink-0 text-muted-foreground transition-transform group-data-[state=open]:rotate-180" />
+          <Cpu className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+          <span className={HEADER_PILL_LABEL_CLASS}>{currentLabel}</span>
+          <ChevronDown className={HEADER_PILL_CHEVRON_CLASS} />
         </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" className="w-56">
@@ -87,6 +98,7 @@ export const ChatModelSelector: FC<ChatModelSelectorProps> = ({
                 <span className="font-medium">Agent default</span>
                 <span className="text-muted-foreground text-xs">
                   {defaultLabel ?? 'Whatever the agent is saved with'}
+                  {defaultUnlisted && ' (not in latest list)'}
                 </span>
               </div>
             </DropdownMenuRadioItem>
@@ -106,6 +118,16 @@ export const ChatModelSelector: FC<ChatModelSelectorProps> = ({
                 </div>
               </DropdownMenuRadioItem>
             ))}
+            {chosenUnlisted && modelId && (
+              <DropdownMenuRadioItem value={modelId} className="items-start">
+                <div className="flex flex-col gap-0.5">
+                  <span className="font-medium">{modelId}</span>
+                  <span className="text-muted-foreground text-xs">
+                    (not in latest list)
+                  </span>
+                </div>
+              </DropdownMenuRadioItem>
+            )}
           </DropdownMenuRadioGroup>
         )}
       </DropdownMenuContent>

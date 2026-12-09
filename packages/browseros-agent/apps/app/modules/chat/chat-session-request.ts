@@ -1,6 +1,9 @@
 import type { Provider } from '../../components/chat/chatComponentTypes'
 import type { LlmProviderConfig } from '../../lib/llm-providers/types'
-import { buildChatRequestBody } from '../../lib/messaging/server/buildChatRequestBody'
+import {
+  buildChatRequestBody,
+  type ChatRequestAttachment,
+} from '../../lib/messaging/server/buildChatRequestBody'
 import {
   type SidepanelChatTarget,
   toLlmProviderConfig,
@@ -24,7 +27,7 @@ export interface BuildSidepanelPreparedSendMessagesRequestInput
    */
   fallbackProvider: LlmProviderConfig | undefined
   message?: string
-  attachments?: Array<{ mediaType: string; data: string }>
+  attachments?: ChatRequestAttachment[]
   /**
    * A model chosen for this conversation, overriding the agent's saved default.
    * Undefined means the agent runs with whatever it is configured with.
@@ -66,7 +69,6 @@ export function buildSidepanelPreparedSendMessagesRequest({
         target: { type: target.agentType, agentId: target.agentId },
         conversationId: common.conversationId,
         message: message ?? '',
-        mode: common.mode,
         accessMode: common.accessMode,
         memoryEnabled: common.memoryEnabled,
         // An explicit per-conversation choice wins. Otherwise 'default' means
@@ -118,22 +120,20 @@ export interface BuildSidepanelWarmRequestInput {
   agentServerUrl: string
   conversationId: string
   target: SidepanelChatTarget
-  mode: CommonSidepanelRequestInput['mode']
   accessMode: CommonSidepanelRequestInput['accessMode']
   browserContext: CommonSidepanelRequestInput['browserContext']
   acpModelIdOverride?: string
 }
 
 /**
- * The pre-warm call for a fresh conversation. It sends the same target, mode and
- * browser context a send would, so the server can start the agent process under
+ * The pre-warm call for a fresh conversation. It sends the same target, access
+ * mode and browser context a send would, so the server can start the agent process under
  * a policy the first turn will accept and reuse.
  */
 export function buildSidepanelWarmRequest({
   agentServerUrl,
   conversationId,
   target,
-  mode,
   accessMode,
   browserContext,
   acpModelIdOverride,
@@ -143,7 +143,6 @@ export function buildSidepanelWarmRequest({
     api: `${agentServerUrl}/chat/${conversationId}/warm`,
     body: {
       target: { type: target.agentType, agentId: target.agentId },
-      mode,
       accessMode,
       browserContext,
       modelId:

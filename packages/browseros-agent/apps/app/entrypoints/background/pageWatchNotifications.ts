@@ -1,0 +1,106 @@
+import { storage } from '@wxt-dev/storage'
+import { sentry } from '@/lib/sentry/sentry'
+import {
+  INITIAL_WATCH_POLL_STATE,
+  planWatchNotifications,
+  type WatchPollState,
+  watchChangesSince,
+} from '@/modules/schedules/watch-notifications'
+import { listPageWatchChanges } from '@/modules/schedules/watches.api'
+import { summarizeDiff } from '@/modules/schedules/watches.helpers'
+import {
+  notifyWatchChanged,
+  notifyWatchesChanged,
+  registerScheduleNotificationClicks,
+} from './scheduleNotifications'
+
+/**
+ * Turns page-watch changes into system notifications.
+ *
+ * The server checks watches on its own (lib/watches/watch-runner.ts); this
+ * side only asks it, once a minute on a chrome.alarm, which checks changed
+ * since the last poll. The cursor is the server's clock, re-read with a short
+ * overlap and de-duplicated by check id (a check can be saved just after the
+ * query that should have seen it), and persisted so a suspended or restarted
+ * worker neither re-announces old changes nor skips new ones. On the very
+ * first poll there is no cursor yet, so it starts from now instead of
+ * replaying history. Which changes notify (one per watch per 15 minutes, one
+ * grouped notification when several watches changed) is decided in
+ * modules/schedules/watch-notifications.ts.
+ */
+
+const POLL_ALARM = 'page-watches-poll'
+/** The server's per-request cap (MAX_CHANGES_PER_POLL in watch-store.ts). */
+const CHANGES_PAGE_SIZE = 50
+
+/** Cursor of the previous version, read once to carry it over. */
+const legacyCursorStorage = storage.defineItem<number | null>(
+  'local:page-watch-changes-since',
+  { fallback: null },
+)
+
+const pollStateStorage = storage.defineItem<WatchPollState | null>(
+  'local:page-watch-poll-state',
+  { fallback: null },
+)
+
+async function loadPollState(): Promise<WatchPollState> {
+  const saved = await pollStateStorage.getValue()
+  if (saved) return saved
+  const legacyCursor = await legacyCursorStorage.getValue()
+  return { ...INITIAL_WATCH_POLL_STATE, cursor: legacyCursor }
+}
+
+let polling = false
+
+async function pollChanges(): Promise<void> {
+  if (polling) return
+  polling = true
+  try {
+    const state = await loadPollState()
+    const { changes, now } = await listPageWatchChanges(
+      watchChangesSince(state, Date.now()),
+    )
+    const { notification, next } = planWatchNotifications({
+      state,
+      changes,
+      serverNow: now,
+      localNow: Date.now(),
+      pageSize: CHANGES_PAGE_SIZE,
+    })
+    // Saved first: a notification that fails to show is not worth a repeat.
+    await pollStateStorage.setValue(next)
+    if (notification?.kind === 'single') {
+      const { change } = notification
+      await notifyWatchChanged({
+        watchId: change.watchId,
+        checkId: change.checkId,
+        name: change.name,
+        summary: summarizeDiff(change.diff),
+      })
+    } else if (notification?.kind === 'group') {
+      await notifyWatchesChanged({
+        groupId: String(now),
+        names: notification.changes.map((each) => each.name),
+      })
+    }
+  } catch (error) {
+    // The server is often not up yet right after browser start; the next
+    // minute's poll retries with the same cursor.
+    if (!(error instanceof TypeError)) sentry.captureException(error)
+  } finally {
+    polling = false
+  }
+}
+
+export function pageWatchNotifications(): void {
+  registerScheduleNotificationClicks()
+  chrome.alarms.onAlarm.addListener((alarm) => {
+    if (alarm.name === POLL_ALARM) void pollChanges()
+  })
+  void chrome.alarms.get(POLL_ALARM).then((existing) => {
+    if (!existing) {
+      void chrome.alarms.create(POLL_ALARM, { periodInMinutes: 1 })
+    }
+  })
+}

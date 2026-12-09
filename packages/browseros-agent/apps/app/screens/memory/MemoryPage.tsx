@@ -1,5 +1,5 @@
 import type { MemoryNote, MemoryNoteKind } from '@browseros/server'
-import { Pencil, Pin, PinOff, Plus, Search, Trash2 } from 'lucide-react'
+import { Globe, Pencil, Pin, PinOff, Plus, Search, Trash2 } from 'lucide-react'
 import type { FC, FormEvent } from 'react'
 import { useState } from 'react'
 import { Badge } from '@/components/ui/badge'
@@ -21,13 +21,18 @@ import {
 } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import { useMemory } from '@/modules/memory/memory.hooks'
+import { BrowsingMemoryCard } from './BrowsingMemoryCard'
 
 const KINDS: Array<{ value: MemoryNoteKind; label: string }> = [
   { value: 'fact', label: 'Fact' },
   { value: 'preference', label: 'Preference' },
   { value: 'project', label: 'Project' },
   { value: 'instruction', label: 'Instruction' },
+  { value: 'person', label: 'Person' },
+  { value: 'site_rule', label: 'Site rule' },
 ]
+
+type KindFilter = MemoryNoteKind | 'all'
 
 const kindLabel = (kind: MemoryNoteKind) =>
   KINDS.find((item) => item.value === kind)?.label ?? kind
@@ -41,6 +46,7 @@ const kindLabel = (kind: MemoryNoteKind) =>
  */
 export const MemoryPage: FC = () => {
   const [search, setSearch] = useState('')
+  const [kindFilter, setKindFilter] = useState<KindFilter>('all')
   const {
     settings,
     notes,
@@ -51,35 +57,56 @@ export const MemoryPage: FC = () => {
     addNote,
     updateNote,
     deleteNote,
-  } = useMemory(search)
+  } = useMemory(search, kindFilter)
   const [draft, setDraft] = useState('')
   const [draftKind, setDraftKind] = useState<MemoryNoteKind>('fact')
+  const [draftScope, setDraftScope] = useState('')
   const [editingId, setEditingId] = useState<string | null>(null)
   const [editingText, setEditingText] = useState('')
+  const [editingScope, setEditingScope] = useState('')
+
+  // A site rule is only ever shown on its own site, so it needs one.
+  const draftNeedsScope = draftKind === 'site_rule' && !draftScope.trim()
 
   const submitNote = (event: FormEvent) => {
     event.preventDefault()
     const text = draft.trim()
-    if (!text) return
+    if (!text || draftNeedsScope) return
     addNote.mutate(
-      { text, kind: draftKind },
+      {
+        text,
+        kind: draftKind,
+        ...(draftScope.trim() && { scope: draftScope.trim() }),
+      },
       {
         onSuccess: () => {
           setDraft('')
           setDraftKind('fact')
+          setDraftScope('')
         },
       },
     )
   }
 
+  const startEdit = (note: MemoryNote) => {
+    setEditingId(note.id)
+    setEditingText(note.text)
+    setEditingScope(note.scope ?? '')
+  }
+
   const saveEdit = (note: MemoryNote) => {
     const text = editingText.trim()
-    if (!text || text === note.text) {
+    const scope = editingScope.trim() || null
+    const patch = {
+      ...(text && text !== note.text && { text }),
+      ...(scope !== note.scope && { scope }),
+    }
+    if (!Object.keys(patch).length) {
       setEditingId(null)
       return
     }
     updateNote.mutate(
-      { id: note.id, patch: { text } },
+      { id: note.id, patch },
       { onSuccess: () => setEditingId(null) },
     )
   }
@@ -144,6 +171,8 @@ export const MemoryPage: FC = () => {
         </CardContent>
       </Card>
 
+      <BrowsingMemoryCard />
+
       <Card>
         <CardHeader>
           <CardTitle>Add a note</CardTitle>
@@ -152,13 +181,33 @@ export const MemoryPage: FC = () => {
           </CardDescription>
         </CardHeader>
         <CardContent>
-          <form onSubmit={submitNote} className="flex items-center gap-2">
+          <form
+            onSubmit={submitNote}
+            className="flex flex-wrap items-center gap-2"
+          >
             <Input
               value={draft}
               onChange={(event) => setDraft(event.target.value)}
-              placeholder="e.g. I prefer short answers without preamble"
+              placeholder={
+                draftKind === 'site_rule'
+                  ? 'e.g. Open pull requests in the Files tab first'
+                  : draftKind === 'person'
+                    ? 'e.g. Maya Chen is my design lead'
+                    : 'e.g. I prefer short answers without preamble'
+              }
               maxLength={500}
+              className="min-w-0 flex-1"
             />
+            {draftKind === 'site_rule' && (
+              <Input
+                value={draftScope}
+                onChange={(event) => setDraftScope(event.target.value)}
+                placeholder="Site, e.g. github.com"
+                maxLength={253}
+                className="w-44"
+                aria-label="Site the rule applies to"
+              />
+            )}
             <Select
               value={draftKind}
               onValueChange={(value) => setDraftKind(value as MemoryNoteKind)}
@@ -174,30 +223,61 @@ export const MemoryPage: FC = () => {
                 ))}
               </SelectContent>
             </Select>
-            <Button type="submit" disabled={!draft.trim() || addNote.isPending}>
+            <Button
+              type="submit"
+              disabled={!draft.trim() || draftNeedsScope || addNote.isPending}
+            >
               <Plus className="size-4" />
               Add
             </Button>
           </form>
+          {addNote.error && (
+            <p className="mt-2 text-destructive text-sm">
+              {addNote.error.message}
+            </p>
+          )}
         </CardContent>
       </Card>
 
       <div className="space-y-3">
-        <div className="relative">
-          <Search className="pointer-events-none absolute top-2.5 left-3 size-4 text-muted-foreground" />
-          <Input
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-            placeholder="Search notes"
-            className="pl-9"
-          />
+        <div className="flex items-center gap-2">
+          <div className="relative flex-1">
+            <Search className="pointer-events-none absolute top-2.5 left-3 size-4 text-muted-foreground" />
+            <Input
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+              placeholder="Search notes"
+              className="pl-9"
+            />
+          </div>
+          <Select
+            value={kindFilter}
+            onValueChange={(value) => setKindFilter(value as KindFilter)}
+          >
+            <SelectTrigger className="w-36" aria-label="Filter by kind">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">All kinds</SelectItem>
+              {KINDS.map((kind) => (
+                <SelectItem key={kind.value} value={kind.value}>
+                  {kind.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
         </div>
+        {updateNote.error && (
+          <p className="text-destructive text-sm">{updateNote.error.message}</p>
+        )}
 
         {isLoading ? (
           <p className="text-muted-foreground text-sm">Loading memory…</p>
         ) : notes.length === 0 ? (
           <p className="text-muted-foreground text-sm">
-            {search ? 'No notes match that search.' : 'Nothing remembered yet.'}
+            {search || kindFilter !== 'all'
+              ? 'No notes match that search.'
+              : 'Nothing remembered yet.'}
           </p>
         ) : (
           <div className="divide-y rounded-xl border">
@@ -208,12 +288,27 @@ export const MemoryPage: FC = () => {
                 </Badge>
                 <div className="min-w-0 flex-1">
                   {editingId === note.id ? (
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <Input
                         value={editingText}
                         onChange={(event) => setEditingText(event.target.value)}
                         maxLength={500}
+                        className="min-w-0 flex-1"
                         autoFocus
+                      />
+                      <Input
+                        value={editingScope}
+                        onChange={(event) =>
+                          setEditingScope(event.target.value)
+                        }
+                        placeholder={
+                          note.kind === 'site_rule'
+                            ? 'Site, e.g. github.com'
+                            : 'Site (optional)'
+                        }
+                        maxLength={253}
+                        className="w-40"
+                        aria-label="Site the note applies to"
                       />
                       <Button
                         size="sm"
@@ -233,6 +328,15 @@ export const MemoryPage: FC = () => {
                   ) : (
                     <>
                       <p className="text-sm">{note.text}</p>
+                      {note.scope && (
+                        <Badge
+                          variant="outline"
+                          className="mt-1 gap-1 font-normal"
+                        >
+                          <Globe className="size-3" />
+                          {note.scope}
+                        </Badge>
+                      )}
                       <p className="mt-0.5 text-muted-foreground text-xs">
                         {note.source === 'explicit'
                           ? 'Added by you'
@@ -264,10 +368,7 @@ export const MemoryPage: FC = () => {
                     size="icon"
                     variant="ghost"
                     title="Edit note"
-                    onClick={() => {
-                      setEditingId(note.id)
-                      setEditingText(note.text)
-                    }}
+                    onClick={() => startEdit(note)}
                   >
                     <Pencil className="size-4" />
                   </Button>
