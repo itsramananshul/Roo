@@ -18,6 +18,7 @@ import { defaultCorsConfig } from '../utils/cors'
 import { requireTrustedAppOrigin } from '../utils/request-auth'
 import { createAcpxProbeRoutes } from './acpx-probe'
 import { createAgentRoutes } from './agents'
+import { createBrowserImportRoutes } from './browser-import'
 import { createChatRoutes } from './chat'
 import { createConversationRoutes } from './conversations'
 import { createDemoRecordingRoutes } from './demo-recording'
@@ -193,6 +194,8 @@ export function createApiRoutes(deps: CreateApiRoutesDeps): Hono<Env> {
   app.use('/watches/*', requireTrustedAppOrigin())
   // Two-factor keys and saved site sessions (lib/vault).
   app.use('/secrets/*', requireTrustedAppOrigin())
+  // Reads other browsers' bookmarks, history and saved passwords on this Mac.
+  app.use('/browser-import/*', requireTrustedAppOrigin())
 
   app.route('/acpx/probe', createAcpxProbeRoutes({ resourcesDir }))
   app.route('/agents', resolvedAgentRoutes)
@@ -221,6 +224,7 @@ export function createApiRoutes(deps: CreateApiRoutesDeps): Hono<Env> {
   )
   app.route('/watches', createWatchRoutes({ browserSession }))
   app.route('/secrets', createSecretsRoutes())
+  app.route('/browser-import', createBrowserImportRoutes())
 
   // Browsing memory and ask-user: extension origin only, see recall-ask-user.ts.
   return mountRecallAndAskUserRoutes(app, { browserSession })
