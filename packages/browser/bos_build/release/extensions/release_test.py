@@ -32,8 +32,6 @@ ALL_KEYS = {
     "BROWSEROS_AGENT_V2_KEY": "agent-pem",
     "BROWSEROS_CONTROLLER_KEY": "controller-pem",
     "BUGREPORTER_KEY": "bugreporter-pem",
-    "BROWSERCLAW_KEY": "claw-pem",
-    "VITE_CLAW_POSTHOG_KEY": "phc-claw-app",
 }
 
 SOURCE_SHA = "a" * 40
@@ -103,126 +101,6 @@ class ExtensionVersionResolutionTest(unittest.TestCase):
         self.assertEqual(normalize_extension_version("0.1.6"), "0.1.6.0")
         self.assertEqual(increment_extension_version("0.1.6.9"), "0.1.7.0")
         self.assertEqual(increment_extension_version("0.0.123.0"), "0.0.124.0")
-
-    def test_allocates_above_tag_and_all_live_manifest_versions(self) -> None:
-        records = [
-            {
-                "tag_name": "ext-browserclaw/v0.1.6.0",
-                "release_sha": "older-sha",
-            }
-        ]
-        manifests = [
-            render_update_manifest({"browserclaw": "0.1.5.0"}),
-            render_update_manifest({"browserclaw": "0.1.7.3"}),
-            render_update_manifest({"browserclaw": "0.1.4.0"}),
-        ]
-
-        self.assertEqual(
-            resolve_extension_version(
-                extension="browserclaw",
-                requested_version="",
-                release_sha="new-sha",
-                release_records=records,
-                manifest_contents=manifests,
-            ),
-            "0.1.8.0",
-        )
-
-    def test_same_source_reuses_highest_matching_tag_or_release(self) -> None:
-        records = [
-            {
-                "tag_name": "ext-browserclaw/v0.1.6.0",
-                "target_commitish": "same-sha",
-                "tag_object": "tag",
-            },
-            {
-                "tag_name": "ext-browserclaw/v0.1.7.0",
-                "release_sha": "same-sha",
-                "tag_object": "tag",
-            },
-            {
-                "tag_name": "ext-browserclaw/v0.1.9.0",
-                "release_sha": "other-sha",
-                "tag_object": "tag",
-            },
-        ]
-
-        self.assertEqual(
-            resolve_extension_version(
-                extension="browserclaw",
-                requested_version="",
-                release_sha="same-sha",
-                release_records=records,
-                manifest_contents=[render_update_manifest({"browserclaw": "0.1.8.0"})],
-            ),
-            "0.1.7.0",
-        )
-
-    def test_private_draft_without_a_tag_is_reusable(self) -> None:
-        self.assertEqual(
-            resolve_extension_version(
-                extension="browserclaw",
-                requested_version="",
-                release_sha="same-sha",
-                release_records=[
-                    {
-                        "tag_name": "ext-browserclaw/v0.1.7.0",
-                        "draft": True,
-                        "target_commitish": "same-sha",
-                        "tag_object": "missing",
-                    }
-                ],
-                manifest_contents=[render_update_manifest({"browserclaw": "0.1.6.0"})],
-            ),
-            "0.1.7.0",
-        )
-
-    def test_historical_lightweight_same_source_allocates_above_history(self) -> None:
-        records = [
-            {
-                "tag_name": "ext-browserclaw/v0.1.7.0",
-                "draft": False,
-                "target_commitish": "main",
-                "tag_object": "commit",
-                "tag_release_sha": "same-sha",
-            },
-            {
-                "tag_name": "ext-browserclaw/v0.1.7.0",
-                "release_sha": "same-sha",
-                "tag_object": "commit",
-            },
-        ]
-
-        self.assertEqual(
-            resolve_extension_version(
-                extension="browserclaw",
-                requested_version="",
-                release_sha="same-sha",
-                release_records=records,
-                manifest_contents=[render_update_manifest({"browserclaw": "0.1.7.0"})],
-            ),
-            "0.1.8.0",
-        )
-
-    def test_private_draft_with_lightweight_tag_is_not_reusable(self) -> None:
-        self.assertEqual(
-            resolve_extension_version(
-                extension="browserclaw",
-                requested_version="",
-                release_sha="same-sha",
-                release_records=[
-                    {
-                        "tag_name": "ext-browserclaw/v0.1.7.0",
-                        "draft": True,
-                        "target_commitish": "same-sha",
-                        "tag_object": "commit",
-                        "tag_release_sha": "same-sha",
-                    }
-                ],
-                manifest_contents=[],
-            ),
-            "0.1.8.0",
-        )
 
     def test_different_source_allocates_above_global_maximum(self) -> None:
         self.assertEqual(
@@ -310,41 +188,9 @@ class ExtensionVersionResolutionTest(unittest.TestCase):
 
 class BoundCrxTest(unittest.TestCase):
     def setUp(self) -> None:
-        self.spec = spec_by_name("browserclaw")
+        self.spec = spec_by_name("agent")
         self.version = "0.1.8.0"
         self.key = self.spec.crx_key(self.version)
-
-    def test_absent_crx_uploads_with_immutable_source_binding(self) -> None:
-        client = BoundCrxClient()
-
-        with tempfile.TemporaryDirectory() as temp_dir:
-            path = Path(temp_dir) / self.spec.crx_filename(self.version)
-            path.write_bytes(b"first-build")
-
-            result = upload_bound_extension_crx(
-                client,
-                "browseros",
-                self.spec,
-                self.version,
-                SOURCE_SHA,
-                path,
-            )
-
-        self.assertEqual(result, "uploaded")
-        self.assertEqual(len(client.puts), 1)
-        self.assertEqual(
-            client.puts[0],
-            {
-                "Bucket": "browseros",
-                "Key": self.key,
-                "Body": b"first-build",
-                "ContentType": "application/x-chrome-extension",
-                "Metadata": _binding(
-                    "browserclaw", self.version, SOURCE_SHA, b"first-build"
-                ),
-                "IfNoneMatch": "*",
-            },
-        )
 
     def test_post_upload_retry_materializes_canonical_attachment(self) -> None:
         client = BoundCrxClient()
@@ -379,99 +225,7 @@ class BoundCrxTest(unittest.TestCase):
             self.assertEqual(path.read_bytes(), canonical)
         self.assertEqual(len(client.puts), 1)
 
-    def test_missing_or_mismatched_binding_fails_closed(self) -> None:
-        for metadata in (
-            {},
-            _binding("browserclaw", self.version, "b" * 40, b"canonical"),
-            _binding("agent", self.version, SOURCE_SHA, b"canonical"),
-        ):
-            with self.subTest(metadata=metadata):
-                client = BoundCrxClient()
-                client.objects[self.key] = (b"canonical", metadata)
-                with tempfile.TemporaryDirectory() as temp_dir:
-                    path = Path(temp_dir) / self.spec.crx_filename(self.version)
-                    with self.assertRaisesRegex(RuntimeError, "binding"):
-                        materialize_bound_extension_crx(
-                            client,
-                            "browseros",
-                            self.spec,
-                            self.version,
-                            SOURCE_SHA,
-                            path,
-                        )
-
-    def test_concurrent_creator_supplies_canonical_retry_asset(self) -> None:
-        canonical = b"concurrent-build"
-        client = RacingBoundCrxClient(
-            canonical,
-            _binding("browserclaw", self.version, SOURCE_SHA, canonical),
-        )
-
-        with tempfile.TemporaryDirectory() as temp_dir:
-            path = Path(temp_dir) / self.spec.crx_filename(self.version)
-            path.write_bytes(b"our-mtime-dependent-build")
-
-            result = upload_bound_extension_crx(
-                client,
-                "browseros",
-                self.spec,
-                self.version,
-                SOURCE_SHA,
-                path,
-            )
-
-            self.assertEqual(result, "reused")
-            self.assertEqual(path.read_bytes(), canonical)
-        self.assertEqual(len(client.puts), 1)
-
-
 class VerifyVersionedObjectsTest(unittest.TestCase):
-    def test_checks_every_selected_versioned_key(self) -> None:
-        client = BoundCrxClient()
-        for name in ("agent", "browserclaw"):
-            spec = spec_by_name(name)
-            key = spec.crx_key("0.1.7.0")
-            data = f"{name}-crx".encode()
-            client.objects[key] = (
-                data,
-                _binding(name, "0.1.7.0", SOURCE_SHA, data),
-            )
-
-        with tempfile.TemporaryDirectory() as temp_dir:
-            output_dir = Path(temp_dir)
-            keys = verify_versioned_crx_objects(
-                client,
-                "browseros",
-                "0.1.7.0",
-                ("agent", "browserclaw"),
-                SOURCE_SHA,
-                output_dir,
-            )
-
-            self.assertEqual(
-                (output_dir / "agent-0.1.7.0.crx").read_bytes(),
-                b"agent-crx",
-            )
-            self.assertEqual(
-                (output_dir / "browserclaw-0.1.7.0.crx").read_bytes(),
-                b"browserclaw-crx",
-            )
-
-        self.assertEqual(
-            keys,
-            (
-                "extensions/agent-0.1.7.0.crx",
-                "extensions/browserclaw-0.1.7.0.crx",
-            ),
-        )
-        self.assertEqual(
-            client.gets,
-            [
-                ("browseros", "extensions/agent-0.1.7.0.crx"),
-                ("browseros", "extensions/browserclaw-0.1.7.0.crx"),
-            ],
-        )
-
     def test_missing_object_fails(self) -> None:
         client = BoundCrxClient()
 
@@ -483,25 +237,6 @@ class VerifyVersionedObjectsTest(unittest.TestCase):
                 ("agent",),
                 SOURCE_SHA,
             )
-
-    def test_mismatched_source_binding_fails(self) -> None:
-        client = BoundCrxClient()
-        spec = spec_by_name("browserclaw")
-        key = spec.crx_key("0.1.7.0")
-        client.objects[key] = (
-            b"canonical",
-            _binding("browserclaw", "0.1.7.0", "b" * 40, b"canonical"),
-        )
-
-        with self.assertRaisesRegex(RuntimeError, "binding mismatch"):
-            verify_versioned_crx_objects(
-                client,
-                "browseros",
-                "0.1.7.0",
-                ("browserclaw",),
-                SOURCE_SHA,
-            )
-
 
 def _ctx(has_r2=True, bucket="browseros"):
     return cast(
@@ -535,21 +270,6 @@ class BuildPipelineTest(unittest.TestCase):
         release = steps[0]
         self.assertIsInstance(release, ExtensionReleaseModule)
         self.assertEqual(release.names, ("agent",))
-
-    def test_all_extensions_get_one_release_step(self):
-        steps = build_pipeline(
-            version="2.0.0",
-            name=None,
-            branch=None,
-            chrome_binary=None,
-            source_sha=SOURCE_SHA,
-        )
-        self.assertEqual(len(steps), 1)
-        release = steps[0]
-        self.assertIsInstance(release, ExtensionReleaseModule)
-        self.assertEqual(
-            release.names, ("agent", "controller", "bugreporter", "browserclaw")
-        )
 
     def test_dash_prefixed_branch_rejected_at_assembly(self):
         with self.assertRaisesRegex(ValueError, "branch"):
@@ -604,14 +324,6 @@ class ValidateTest(unittest.TestCase):
                 with self.assertRaisesRegex(ValidationError, "R2"):
                     self._module().validate(_ctx(has_r2=False))
 
-    def test_missing_browserclaw_build_env_names_the_variable(self):
-        env = dict(ALL_KEYS)
-        env.pop("VITE_CLAW_POSTHOG_KEY")
-        with patch.dict("os.environ", env, clear=True):
-            with patch(f"{MODULE}.find_chrome_binary", return_value="chrome"):
-                with self.assertRaisesRegex(ValidationError, "VITE_CLAW_POSTHOG_KEY"):
-                    self._module(names=("browserclaw",)).validate(_ctx())
-
     def test_chrome_resolution_failure_fails_validation(self):
         with patch.dict("os.environ", ALL_KEYS):
             with patch(
@@ -628,33 +340,8 @@ class ValidateTest(unittest.TestCase):
 
 class ManifestUpdateUrlTest(unittest.TestCase):
     def setUp(self):
-        self.dist_path = Path("apps/claw-app/dist/chrome-mv3")
+        self.dist_path = Path("apps/app/dist/chrome-mv3")
         self.expected_url = "https://cdn.browseros.com/extensions/update-manifest.xml"
-
-    def test_in_feed_extension_without_update_url_fails(self):
-        with self.assertRaisesRegex(
-            RuntimeError, "browserclaw.*apps/claw-app/dist/chrome-mv3"
-        ):
-            _validate_manifest_update_url(
-                spec_by_name("browserclaw"), {}, self.dist_path
-            )
-
-    def test_in_feed_extension_with_wrong_update_url_fails(self):
-        with self.assertRaisesRegex(
-            RuntimeError, "browserclaw.*apps/claw-app/dist/chrome-mv3"
-        ):
-            _validate_manifest_update_url(
-                spec_by_name("browserclaw"),
-                {"update_url": "https://example.com/update.xml"},
-                self.dist_path,
-            )
-
-    def test_in_feed_extension_with_expected_update_url_passes(self):
-        _validate_manifest_update_url(
-            spec_by_name("browserclaw"),
-            {"update_url": self.expected_url},
-            self.dist_path,
-        )
 
     def test_controller_without_update_url_passes(self):
         _validate_manifest_update_url(
@@ -764,23 +451,6 @@ class ExecuteTest(unittest.TestCase):
         self.assertEqual(
             self.mocks["upload_bound_extension_crx"].call_args.args[0], "prebuilt"
         )
-
-    def test_retry_materializes_canonical_crx_without_rebuilding(self):
-        self.mocks["materialize_bound_extension_crx"].return_value = True
-
-        self._module(("browserclaw",)).execute(_ctx())
-
-        self.mocks["build_extension_crx"].assert_not_called()
-        self.mocks["upload_bound_extension_crx"].assert_not_called()
-        self.mocks["materialize_bound_extension_crx"].assert_called_once_with(
-            "r2-client",
-            "browseros",
-            spec_by_name("browserclaw"),
-            "1.0.0",
-            SOURCE_SHA,
-            self.work / "dist" / "browserclaw-1.0.0.crx",
-        )
-
 
 if __name__ == "__main__":
     unittest.main()

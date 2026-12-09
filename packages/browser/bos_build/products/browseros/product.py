@@ -43,5 +43,7 @@ BROWSEROS_SERVER_BUNDLE = ServerBundle(
     windows_binaries=("browseros_server.exe",),
     source_builder="bun",
     source_component="server",
-    runtime_binary_name="browseros_server",
+    # Name inside the server artifact. copy_resources.yaml renames it to
+    # browseros_server, the path the browser starts (macos_binaries above).
+    runtime_binary_name="roo-server",
 )

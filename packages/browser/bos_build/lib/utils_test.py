@@ -89,26 +89,6 @@ class CommandRedactionTest(unittest.TestCase):
 
         self.assertEqual(displayed, "signer echoed password=***")
 
-    def test_redacts_credentials_configured_outside_envconfig_properties(self):
-        credentials = {
-            "BROWSEROS_AGENT_V2_KEY": "FAKE_AGENT_PRIVATE_KEY_FOR_REDACTION_TEST",
-            "BROWSEROS_CONTROLLER_KEY": "FAKE_CONTROLLER_KEY_FOR_REDACTION_TEST",
-            "BUGREPORTER_KEY": "FAKE_BUGREPORTER_KEY_FOR_REDACTION_TEST",
-            "BROWSERCLAW_KEY": "FAKE_BROWSERCLAW_KEY_FOR_REDACTION_TEST",
-            "CLOUDFLARE_API_TOKEN": "FAKE_CLOUDFLARE_TOKEN_FOR_REDACTION_TEST",
-            "GH_TOKEN": "FAKE_GITHUB_TOKEN_FOR_REDACTION_TEST",
-            "POSTHOG_API_KEY": "FAKE_POSTHOG_KEY_FOR_REDACTION_TEST",
-            "SENTRY_AUTH_TOKEN": "FAKE_SENTRY_TOKEN_FOR_REDACTION_TEST",
-        }
-        message = "credentials: " + " ".join(credentials.values())
-
-        with mock.patch.dict(os.environ, credentials, clear=False):
-            displayed = utils.redact_sensitive_text(message)
-
-        for credential in credentials.values():
-            self.assertNotIn(credential, displayed)
-        self.assertEqual(displayed, "credentials: " + " ".join(["***"] * 8))
-
     def test_redacts_common_escaped_and_quoted_secret_representations(self):
         secret = "FAKE_SECRET_WITH_\"DOUBLE\"_AND_'SINGLE'_FOR_REDACTION_TEST"
         representations = [

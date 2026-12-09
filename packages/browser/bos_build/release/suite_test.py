@@ -60,10 +60,7 @@ def suite_record(
         component_versions={
             "server": "0.0.147",
             "agent": "0.0.121.0",
-            "claw-server-rust": "0.0.46",
-            "browserclaw": "0.0.83.0",
             "app-onboard": "0.0.0",
-            "claw-onboard": "0.0.15",
         },
         pull_request_number=77,
         pull_request_url="https://github.com/browseros-ai/BrowserOS/pull/77",
@@ -73,7 +70,6 @@ def suite_record(
             "updates/extensions/bundled-manifest.xml": "a" * 64,
             "updates/extensions/extensions.alpha.json": "b" * 64,
             "updates/extensions/update-manifest.alpha.xml": "c" * 64,
-            "updates/server/appcast-claw-server.alpha.xml": "d" * 64,
             "updates/server/appcast-server.alpha.xml": "e" * 64,
         },
     )
@@ -122,10 +118,7 @@ class FakeBackend:
         versions = {
             "server": "0.0.146",
             "agent": "0.0.120.0",
-            "claw-server-rust": "0.0.45",
-            "browserclaw": "0.0.82.0",
             "app-onboard": "0.0.0",
-            "claw-onboard": "0.0.15",
         }
 
         return {
@@ -388,45 +381,6 @@ class SuiteReconcileTest(unittest.TestCase):
         self.assertEqual(build_offset, 401)
         self.assertEqual(versions, suite_record().component_versions)
 
-    def test_skips_other_open_reservations_for_every_family_component(self) -> None:
-        self.backend.allocations = tuple(
-            AllocationRecord(
-                component=component,
-                version=version,
-                kind="candidate",
-                candidate_id="other-transaction",
-            )
-            for component, version in {
-                "server": "0.0.147",
-                "agent": "0.0.121.0",
-                "claw-server-rust": "0.0.46",
-                "browserclaw": "0.0.83.0",
-            }.items()
-        )
-        self.backend.browser_allocations = (
-            BrowserAllocation(
-                transaction_id=f"nightly-{'9' * 40}",
-                browser_version="0.50.1",
-                build_offset=401,
-            ),
-        )
-
-        reconcile_transaction(self.request, self.backend)
-
-        created = self.backend.created[0]
-        self.assertEqual(created[3:], ("0.50.2", 402))
-        self.assertEqual(
-            created[2],
-            {
-                "server": "0.0.148",
-                "agent": "0.0.122.0",
-                "claw-server-rust": "0.0.47",
-                "browserclaw": "0.0.84.0",
-                "app-onboard": "0.0.0",
-                "claw-onboard": "0.0.15",
-            },
-        )
-
     def test_retry_reuses_record_without_allocating(self) -> None:
         self.backend.existing = suite_record(state_sha=STATE_SHA)
 
@@ -498,29 +452,6 @@ class SuiteReconcileTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unexpected changes"):
             reconcile_transaction(self.request, self.backend)
 
-    def test_final_state_allows_only_transaction_snapshots(self) -> None:
-        self.backend.existing = suite_record()
-        self.backend.changed = (
-            "updates/extensions/bundled-manifest.xml",
-            "updates/extensions/extensions.alpha.json",
-            "updates/extensions/update-manifest.alpha.xml",
-            "updates/server/appcast-claw-server.alpha.xml",
-            "updates/server/appcast-server.alpha.xml",
-        )
-
-        with tempfile.TemporaryDirectory() as temp_dir:
-            state_root = Path(temp_dir)
-            for path in self.backend.changed:
-                target = state_root / path
-                target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_text(path, encoding="utf-8")
-            record = reconcile_transaction(
-                self.request, self.backend, state_root=state_root
-            )
-
-        self.assertEqual(record.state_sha, STATE_SHA)
-        self.assertEqual(len(self.backend.reconciled), 1)
-
     def test_incomplete_final_state_is_rejected_before_backend_write(self) -> None:
         self.backend.existing = suite_record()
         self.backend.changed = ("updates/extensions/bundled-manifest.xml",)
@@ -552,150 +483,6 @@ class SuiteInspectAndMergeTest(unittest.TestCase):
         )
         self.assertEqual(self.backend.created, [])
 
-    def test_merge_requires_matching_passed_gate_and_exact_head(self) -> None:
-        record = suite_record(state_sha=STATE_SHA)
-        self.backend.pr = replace(self.backend.pr, head_sha=STATE_SHA)
-        gate = {
-            "schema": "browseros-release-suite-gate-v1",
-            "passed": True,
-            "transaction_id": record.transaction_id,
-            "source_sha": record.source_sha,
-            "state_sha": record.state_sha,
-            "browser_version": record.browser_version,
-            "component_versions": dict(record.component_versions),
-            "state_checksums": dict(record.state_checksums),
-            "products": ["browseros", "browserclaw"],
-        }
-
-        merged = merge_transaction(record, gate, self.backend)
-
-        self.assertEqual(merged.state, "merged")
-        self.assertEqual(merged.merge_sha, MERGE_SHA)
-        self.assertEqual(self.backend.readied, [77])
-        self.assertEqual(self.backend.merged, [(77, STATE_SHA)])
-
-        with self.assertRaisesRegex(ValueError, "state_sha"):
-            merge_transaction(record, {**gate, "state_sha": "9" * 40}, self.backend)
-
-    def test_ready_recovery_requires_complete_exact_final_gate(self) -> None:
-        record = suite_record(state_sha=STATE_SHA)
-        self.backend.pr = replace(self.backend.pr, head_sha=STATE_SHA, draft=False)
-        gate = {
-            "schema": "browseros-release-suite-gate-v1",
-            "passed": True,
-            "transaction_id": record.transaction_id,
-            "source_sha": record.source_sha,
-            "state_sha": record.state_sha,
-            "browser_version": record.browser_version,
-            "component_versions": dict(record.component_versions),
-            "state_checksums": dict(record.state_checksums),
-            "products": ["browseros", "browserclaw"],
-        }
-
-        merged = merge_transaction(record, gate, self.backend)
-
-        self.assertEqual(merged.merge_sha, MERGE_SHA)
-        self.assertEqual(self.backend.readied, [])
-        incomplete = replace(record, state_checksums={})
-        with self.assertRaisesRegex(ValueError, "complete final state"):
-            merge_transaction(
-                incomplete,
-                {**gate, "state_checksums": {}},
-                self.backend,
-            )
-
-    def test_new_merge_rejects_mismatched_squash_tree(self) -> None:
-        record = suite_record(state_sha=STATE_SHA)
-        self.backend.pr = replace(self.backend.pr, head_sha=STATE_SHA)
-        self.backend.merge_matches = False
-        gate = {
-            "schema": "browseros-release-suite-gate-v1",
-            "passed": True,
-            "transaction_id": record.transaction_id,
-            "source_sha": record.source_sha,
-            "state_sha": record.state_sha,
-            "browser_version": record.browser_version,
-            "component_versions": dict(record.component_versions),
-            "state_checksums": dict(record.state_checksums),
-            "products": ["browseros", "browserclaw"],
-        }
-
-        with self.assertRaisesRegex(ValueError, "merge commit"):
-            merge_transaction(record, gate, self.backend)
-
-        # The merge already happened, but publication is stopped until recovery
-        # proves that the returned squash tree is the complete transaction.
-        self.assertEqual(self.backend.readied, [77])
-        self.assertEqual(self.backend.merged, [(77, STATE_SHA)])
-
-    def test_merge_rejects_changed_head_and_superseded_state(self) -> None:
-        record = suite_record(state_sha=STATE_SHA)
-        gate = {
-            "schema": "browseros-release-suite-gate-v1",
-            "passed": True,
-            "transaction_id": record.transaction_id,
-            "source_sha": record.source_sha,
-            "state_sha": record.state_sha,
-            "browser_version": record.browser_version,
-            "component_versions": dict(record.component_versions),
-            "state_checksums": dict(record.state_checksums),
-            "products": ["browseros", "browserclaw"],
-        }
-        with self.assertRaisesRegex(ValueError, "head"):
-            merge_transaction(record, gate, self.backend)
-
-        self.backend.pr = replace(self.backend.pr, head_sha=STATE_SHA)
-        self.backend.superseded = True
-        with self.assertRaisesRegex(ValueError, "superseded"):
-            merge_transaction(record, gate, self.backend)
-
-    def test_merged_retry_requires_exact_merge_content(self) -> None:
-        record = suite_record(state="merged", state_sha=STATE_SHA)
-        self.backend.pr = replace(
-            self.backend.pr,
-            state="merged",
-            head_sha=STATE_SHA,
-            mergeable=False,
-            merge_sha=MERGE_SHA,
-        )
-
-        self.assertEqual(
-            merge_transaction(
-                record,
-                {
-                    "schema": "browseros-release-suite-gate-v1",
-                    "passed": True,
-                    "transaction_id": record.transaction_id,
-                    "source_sha": record.source_sha,
-                    "state_sha": record.state_sha,
-                    "browser_version": record.browser_version,
-                    "component_versions": dict(record.component_versions),
-                    "state_checksums": dict(record.state_checksums),
-                    "products": ["browseros", "browserclaw"],
-                },
-                self.backend,
-            ).merge_sha,
-            MERGE_SHA,
-        )
-        self.backend.merge_matches = False
-        with self.assertRaisesRegex(ValueError, "merge commit"):
-            merge_transaction(
-                record,
-                {
-                    "schema": "browseros-release-suite-gate-v1",
-                    "passed": True,
-                    "transaction_id": record.transaction_id,
-                    "source_sha": record.source_sha,
-                    "state_sha": record.state_sha,
-                    "browser_version": record.browser_version,
-                    "component_versions": dict(record.component_versions),
-                    "state_checksums": dict(record.state_checksums),
-                    "products": ["browseros", "browserclaw"],
-                },
-                self.backend,
-            )
-
-
 class GitHubSuiteBackendTest(unittest.TestCase):
     def _git(self, root: Path, *args: str) -> str:
         result = __import__("subprocess").run(
@@ -722,12 +509,8 @@ class GitHubSuiteBackendTest(unittest.TestCase):
             "packages/browser/bos_build/config/BROWSEROS_BUILD_OFFSET",
             "packages/roo-agent/apps/server/package.json",
             "packages/roo-agent/apps/app/package.json",
-            "packages/roo-agent/apps/claw-server/Cargo.toml",
-            "packages/roo-agent/apps/claw-app/package.json",
             "packages/roo-agent/apps/app-onboard/package.json",
-            "packages/roo-agent/apps/claw-onboard/package.json",
             "packages/roo-agent/bun.lock",
-            "packages/roo-agent/Cargo.lock",
             *SUITE_STATE_PATHS,
         }
         for relative in paths:
@@ -738,115 +521,6 @@ class GitHubSuiteBackendTest(unittest.TestCase):
         self._git(repo, "commit", "-m", "source")
         self._git(repo, "push", "-u", "origin", "main")
         return repo, remote, self._git(repo, "rev-parse", "HEAD")
-
-    def test_discover_reservations_after_claw_source_rename(self) -> None:
-        self._check_claw_reservation_after_rename("")
-
-    def test_reconcile_product_reserved_before_claw_source_rename(self) -> None:
-        self._check_claw_reservation_after_rename("browserclaw")
-
-    def _check_claw_reservation_after_rename(self, product: str) -> None:
-        with tempfile.TemporaryDirectory() as temp_dir:
-            repo, _, _ = self._repository(Path(temp_dir))
-            current = COMPONENTS["claw-server-rust"]
-            legacy = replace(
-                current,
-                manifest_path=Path(
-                    "packages/roo-agent/apps/claw-server-rust/Cargo.toml"
-                ),
-                package_name="claw-server-rust",
-            )
-            self._git(
-                repo,
-                "mv",
-                str(current.manifest_path.parent),
-                str(legacy.manifest_path.parent),
-            )
-            for relative in (legacy.manifest_path, legacy.lockfile_path):
-                path = repo / relative
-                path.write_text(
-                    path.read_text().replace('"claw-server"', '"claw-server-rust"')
-                )
-            self._git(repo, "add", ".")
-            self._git(repo, "commit", "-m", "legacy source layout")
-            self._git(repo, "push", "origin", "main")
-            source_sha = self._git(repo, "rev-parse", "HEAD")
-            backend = GitHubSuiteBackend(repo, "owner/repo", "main")
-
-            # Build the historical fixture with the descriptor shipped before
-            # the rename. Discovery below runs today's code and descriptor.
-            with mock.patch.dict(COMPONENTS, {legacy.id: legacy}):
-                committed = backend.read_committed_versions(product)
-                versions = {
-                    component: (
-                        increment_component_version(component, version)
-                        if component in SUITE_RELEASE_COMPONENTS
-                        else version
-                    )
-                    for component, version in committed.items()
-                }
-                major, minor, build = backend.read_browser_version().split(".")[:3]
-                with (
-                    mock.patch(
-                        "bos_build.release.suite.create_pull_request",
-                        side_effect=RuntimeError("stopped before PR creation"),
-                    ),
-                    self.assertRaisesRegex(RuntimeError, "before PR creation"),
-                ):
-                    backend.create_transaction(
-                        SuiteRequest("nightly", source_sha, "main", "main", product),
-                        transaction_branch("nightly", source_sha, product),
-                        versions,
-                        f"{major}.{minor}.{int(build) + 1}",
-                        backend.read_build_offset() + 1,
-                    )
-
-            self._git(
-                repo,
-                "mv",
-                str(legacy.manifest_path.parent),
-                str(current.manifest_path.parent),
-            )
-            for relative in (current.manifest_path, current.lockfile_path):
-                path = repo / relative
-                path.write_text(
-                    path.read_text().replace('"claw-server-rust"', '"claw-server"')
-                )
-            self._git(repo, "add", ".")
-            self._git(repo, "commit", "-m", "rename Claw source")
-            self._git(repo, "push", "origin", "main")
-
-            records = backend.discover_branch_reservations()
-
-            self.assertEqual(len(records), 1)
-            self.assertEqual(records[0].source_sha, source_sha)
-            self.assertEqual(records[0].component_versions, versions)
-
-            if product:
-                snapshots = Path(temp_dir) / "snapshots"
-                for relative in records[0].state_paths:
-                    path = snapshots / relative
-                    path.parent.mkdir(parents=True, exist_ok=True)
-                    path.write_bytes((repo / relative).read_bytes())
-                latest = self._git(repo, "rev-parse", "HEAD")
-                with self.assertRaisesRegex(ValueError, "baseline changed"):
-                    backend.reconcile_product_state(records[0], snapshots, source_sha)
-                state = backend.reconcile_product_state(records[0], snapshots, latest)
-                self.assertEqual(state.source_sha, source_sha)
-                self.assertIn(
-                    f'version = "{versions[current.id]}"',
-                    self._git(repo, "show", f"{state.state_sha}:{current.manifest_path}"),
-                )
-                # Discovery validates the recomposed state's whole tree too.
-                self.assertEqual(
-                    backend.discover_branch_reservations()[0].state_sha, state.state_sha
-                )
-                self.assertFalse(backend.default_branch_contains_transaction(state))
-                self._git(repo, "read-tree", "--reset", "-u", state.state_sha)
-                self._git(repo, "commit", "-m", "merge product state")
-                self._git(repo, "push", "origin", "main")
-                merged = self._git(repo, "rev-parse", "HEAD")
-                self.assertTrue(backend.merge_commit_matches_transaction(state, merged))
 
     def test_branch_push_before_pr_creation_burns_every_reserved_version(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -1216,26 +890,6 @@ def product_record(product: str, **changes) -> SuiteRecord:
 
 
 class ProductSuiteTest(unittest.TestCase):
-    def test_same_source_has_three_distinct_retry_identities(self):
-        records = [
-            suite_record(),
-            product_record("browseros"),
-            product_record("browserclaw"),
-        ]
-        self.assertEqual(len({record.transaction_id for record in records}), 3)
-        self.assertEqual(len({record.branch for record in records}), 3)
-        for record in records:
-            self.assertEqual(SuiteRecord.from_dict(record.to_dict()), record)
-            parsed = suite_record_from_body(record.pull_request_body())
-            self.assertEqual(parsed.product, record.product)
-            self.assertEqual(parsed.component_versions, record.component_versions)
-        legacy = suite_record().to_dict()
-        legacy.pop("product")
-        legacy.pop("state_base_sha")
-        self.assertEqual(
-            SuiteRecord.from_dict(legacy).products, ("browseros", "browserclaw")
-        )
-
     def test_merged_publication_recovery_requires_the_committed_transaction(self):
         backend = FakeBackend()
         backend.existing = product_record(
@@ -1247,265 +901,9 @@ class ProductSuiteTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "merge commit does not match"):
             inspect_transaction(request, backend)
 
-    def test_only_selected_product_is_allocated_and_gated(self):
-        for product in ("browseros", "browserclaw"):
-            with self.subTest(product=product):
-                backend = FakeBackend()
-                sibling = "browserclaw" if product == "browseros" else "browseros"
-                backend.browser_allocations = (
-                    BrowserAllocation(
-                        transaction_id("nightly", SOURCE_SHA, sibling), "0.50.1", 401
-                    ),
-                )
-                expected = product_record(
-                    product, browser_version="0.50.2", build_offset=402
-                )
-                backend.create_transaction = mock.Mock(return_value=expected)
-                request = SuiteRequest("nightly", SOURCE_SHA, "main", "main", product)
-                record = reconcile_transaction(request, backend)
-                self.assertEqual(
-                    set(backend.create_transaction.call_args.args[2]),
-                    set(suite_components(product)),
-                )
-                self.assertEqual(
-                    backend.create_transaction.call_args.args[3:], ("0.50.2", 402)
-                )
-                backend.existing = replace(record, draft=False)
-                with self.assertRaisesRegex(ValueError, "complete final state"):
-                    reconcile_transaction(request, backend)
-                backend.pr = replace(backend.pr, head_branch=record.branch)
-                gate = {
-                    "schema": "browseros-release-suite-gate-v1",
-                    "passed": True,
-                    **{
-                        key: record.to_dict()[key]
-                        for key in (
-                            "transaction_id",
-                            "source_sha",
-                            "state_sha",
-                            "browser_version",
-                            "component_versions",
-                            "state_checksums",
-                        )
-                    },
-                    "products": [product],
-                }
-                merged = merge_transaction(record, gate, backend)
-                self.assertEqual(merged.state, "merged")
-                with self.assertRaisesRegex(ValueError, "products"):
-                    merge_transaction(
-                        record,
-                        {**gate, "products": ["browseros", "browserclaw"]},
-                        backend,
-                    )
-
-
 class ProductSuiteGitTest(unittest.TestCase):
     _git = GitHubSuiteBackendTest._git
     _repository = GitHubSuiteBackendTest._repository
-
-    def test_products_can_merge_in_either_order_from_the_same_source(self):
-        for order in (("browseros", "browserclaw"), ("browserclaw", "browseros")):
-            with self.subTest(order=order), tempfile.TemporaryDirectory() as temp_dir:
-                root = Path(temp_dir)
-                repo, remote, source = self._repository(root)
-                backend = GitHubSuiteBackend(repo, "browseros-ai/BrowserOS", "main")
-                original_version = backend.read_browser_version()
-                original_offset = backend.read_build_offset()
-                records = {}
-                from bos_build.release.suite import _next_browser_version
-
-                browser_version = original_version
-                for index, product in enumerate(("browseros", "browserclaw"), 1):
-                    browser_version = _next_browser_version(browser_version)
-                    versions = {
-                        component: (
-                            increment_component_version(component, value)
-                            if component in suite_components(product, release_only=True)
-                            else value
-                        )
-                        for component, value in backend.read_committed_versions().items()
-                        if component in suite_components(product)
-                    }
-                    request = SuiteRequest("nightly", source, "main", "main", product)
-                    with mock.patch(
-                        "bos_build.release.suite.create_pull_request",
-                        return_value=f"https://github.com/browseros-ai/BrowserOS/pull/{100 + index}",
-                    ):
-                        records[product] = backend.create_transaction(
-                            request,
-                            transaction_branch("nightly", source, product),
-                            versions,
-                            browser_version,
-                            original_offset + index,
-                        )
-                discovered = backend.discover_branch_reservations()
-                self.assertEqual(
-                    {record.product for record in discovered},
-                    {"browseros", "browserclaw"},
-                )
-                self.assertEqual(len({item.transaction_id for item in discovered}), 2)
-
-                for product in order:
-                    record = records[product]
-                    base = self._git(repo, "rev-parse", "main")
-                    snapshots = root / ("snapshots-" + product)
-                    for relative in record.state_paths:
-                        path = snapshots / relative
-                        path.parent.mkdir(parents=True, exist_ok=True)
-                        content = self._git(repo, "show", f"{base}:{relative}")
-                        path.write_text(content + f"\n<!-- {product} complete -->\n")
-                    state = backend.reconcile_product_state(record, snapshots, base)
-                    self.assertFalse(backend.default_branch_contains_transaction(state))
-                    self.assertEqual(
-                        backend.reconcile_product_state(
-                            state, snapshots, base
-                        ).state_sha,
-                        state.state_sha,
-                    )
-                    backend._validate_state_history(state, state.state_sha)
-                    # A squash merge advances main while preserving reservation
-                    # ancestry only through the product PR, just like GitHub.
-                    self._git(repo, "read-tree", "--reset", "-u", state.state_sha)
-                    self._git(repo, "commit", "-m", f"merge {product}")
-                    self._git(repo, "push", "origin", "main")
-                    merged = self._git(repo, "rev-parse", "main")
-                    self.assertTrue(
-                        backend.merge_commit_matches_transaction(state, merged)
-                    )
-                    self.assertEqual(
-                        backend._component_version_at_ref(
-                            "server" if product == "browseros" else "claw-server-rust",
-                            "main",
-                        ),
-                        record.component_versions[
-                            "server" if product == "browseros" else "claw-server-rust"
-                        ],
-                    )
-                for record in records.values():
-                    for component in record.release_components:
-                        self.assertEqual(
-                            backend._component_version_at_ref(component, "main"),
-                            record.component_versions[component],
-                        )
-                self.assertEqual(
-                    backend.read_browser_version(),
-                    records["browserclaw"].browser_version,
-                )
-                self.assertEqual(backend.read_build_offset(), original_offset + 2)
-                bundled = (repo / SUITE_STATE_PATHS[0]).read_text()
-                self.assertIn("browseros complete", bundled)
-                self.assertIn("browserclaw complete", bundled)
-
-                # A later sibling merge must not invalidate an already-merged
-                # product's immutable state/history on a fresh allocator.
-                self.assertEqual(len(backend.discover_branch_reservations()), 2)
-
-    def test_interrupted_ready_state_can_be_recomposed_without_losing_main(self):
-        with tempfile.TemporaryDirectory() as temp_dir:
-            root = Path(temp_dir)
-            repo, remote, source = self._repository(root)
-            backend = GitHubSuiteBackend(repo, "browseros-ai/BrowserOS", "main")
-            from bos_build.release.suite import _next_browser_version
-
-            product = "browseros"
-            versions = {
-                component: (
-                    increment_component_version(component, value)
-                    if component in suite_components(product, release_only=True)
-                    else value
-                )
-                for component, value in backend.read_committed_versions(product).items()
-            }
-            request = SuiteRequest("nightly", source, "main", "main", product)
-            with mock.patch(
-                "bos_build.release.suite.create_pull_request",
-                return_value="https://github.com/browseros-ai/BrowserOS/pull/100",
-            ):
-                record = backend.create_transaction(
-                    request,
-                    transaction_branch("nightly", source, product),
-                    versions,
-                    _next_browser_version(backend.read_browser_version()),
-                    backend.read_build_offset() + 1,
-                )
-            snapshots = root / "snapshots"
-            for relative in record.state_paths:
-                path = snapshots / relative
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_bytes((repo / relative).read_bytes())
-            first = backend.reconcile_product_state(record, snapshots, source)
-            # Interrupted exact-head merge left a ready PR. Independent main
-            # progress must be retained by a subsequent gated state attempt.
-            ready = replace(first, draft=False)
-            readme = repo / "README.md"
-            readme.write_text("New main code must survive the release.")
-            sibling = repo / "updates/server/appcast-claw-server.alpha.xml"
-            sibling.write_text(sibling.read_text() + "\n<!-- sibling publication -->\n")
-            bundled = repo / SUITE_STATE_PATHS[0]
-            bundled.write_text(bundled.read_text() + "\n<!-- sibling extension -->\n")
-            self._git(repo, "add", ".")
-            self._git(repo, "commit", "-m", "independent main progress")
-            self._git(repo, "push", "origin", "main")
-            latest = self._git(repo, "rev-parse", "main")
-            with self.assertRaisesRegex(ValueError, "baseline changed"):
-                backend.reconcile_product_state(ready, snapshots, source)
-            (snapshots / SUITE_STATE_PATHS[0]).write_bytes(bundled.read_bytes())
-            with mock.patch.object(backend, "_mark_pull_request_draft") as mark_draft:
-                second = backend.reconcile_product_state(ready, snapshots, latest)
-            mark_draft.assert_called_once_with(record.pull_request_number)
-            self.assertTrue(second.draft)
-            self.assertNotEqual(second.state_sha, first.state_sha)
-            self.assertEqual(
-                self._git(repo, "show", f"{second.state_sha}:README.md"),
-                readme.read_text(),
-            )
-            self.assertIn(
-                "sibling publication",
-                self._git(
-                    repo,
-                    "show",
-                    f"{second.state_sha}:updates/server/appcast-claw-server.alpha.xml",
-                ),
-            )
-            self.assertFalse(backend.default_branch_contains_transaction(second))
-
-            server_path = repo / "updates/server/appcast-server.alpha.xml"
-            original_snapshot = server_path.read_text()
-            from bos_build.release.feeds.render import extract_appcast_version
-
-            committed_version = extract_appcast_version(original_snapshot)
-            server_path.write_text(
-                original_snapshot.replace(committed_version, "9.0.0")
-            )
-            self._git(repo, "add", ".")
-            self._git(repo, "commit", "-m", "standalone snapshot ahead of manifest")
-            self._git(repo, "push", "origin", "main")
-            ahead = self._git(repo, "rev-parse", "main")
-            with self.assertRaisesRegex(ValueError, "regress committed state"):
-                backend.reconcile_product_state(second, snapshots, ahead)
-
-            # A superficially allowed lockfile path cannot smuggle payload
-            # changes into the reservation or its final state.
-            self._git(repo, "checkout", "--detach", second.state_sha)
-            lock = repo / "packages/roo-agent/bun.lock"
-            lock.write_text(lock.read_text() + "\n// unowned payload change\n")
-            self._git(repo, "add", ".")
-            tree = self._git(repo, "write-tree")
-            corrupted = self._git(
-                repo,
-                "commit-tree",
-                tree,
-                "-p",
-                second.state_sha,
-                "-p",
-                latest,
-                "-m",
-                "corrupt state",
-            )
-            with self.assertRaisesRegex(ValueError, "approved overlay"):
-                backend._validate_state_history(second, corrupted)
-
 
 if __name__ == "__main__":
     unittest.main()

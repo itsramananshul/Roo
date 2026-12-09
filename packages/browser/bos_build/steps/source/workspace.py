@@ -19,7 +19,7 @@ from ...lib.utils import log_info, log_warning
 from ..setup.clean import clean_ci_outputs
 from .provision import append_github_file, ensure
 
-PRODUCTS = ("browseros", "browserclaw")
+PRODUCTS = ("browseros",)
 WORKSPACE_PARENT = "browseros-ci-apfs-workspaces"
 WORKSPACE_PREFIX = "browseros-ci-chromium-"
 MARKER = ".browseros-workspace-state.env"

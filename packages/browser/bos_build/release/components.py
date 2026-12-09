@@ -3,8 +3,7 @@
 
 import json
 import re
-import subprocess
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, Mapping, Sequence
 
@@ -76,36 +75,6 @@ COMPONENTS: Mapping[str, ComponentSpec] = {
         workspace_path="apps/app",
         tag_prefix="ext-agent/v",
     ),
-    # Release records persist this ID; only the source package and path were renamed.
-    "claw-server-rust": ComponentSpec(
-        id="claw-server-rust",
-        display_name="BrowserOS neo server",
-        version_scheme="semver",
-        manifest_path=Path("packages/roo-agent/apps/claw-server/Cargo.toml"),
-        lockfile_path=Path("packages/roo-agent/Cargo.lock"),
-        package_name="claw-server",
-        tag_prefix="claw-server/v",
-    ),
-    "browserclaw": ComponentSpec(
-        id="browserclaw",
-        display_name="BrowserOS neo extension",
-        version_scheme="chrome",
-        manifest_path=Path("packages/roo-agent/apps/claw-app/package.json"),
-        lockfile_path=Path("packages/roo-agent/bun.lock"),
-        package_name="@roo/claw-app",
-        workspace_path="apps/claw-app",
-        tag_prefix="ext-browserclaw/v",
-    ),
-    "claw-onboard": ComponentSpec(
-        id="claw-onboard",
-        display_name="BrowserOS neo onboarding",
-        version_scheme="semver",
-        manifest_path=Path("packages/roo-agent/apps/claw-onboard/package.json"),
-        lockfile_path=Path("packages/roo-agent/bun.lock"),
-        package_name="@roo/claw-onboard",
-        workspace_path="apps/claw-onboard",
-        tag_prefix="claw-onboard/v",
-    ),
     "app-onboard": ComponentSpec(
         id="app-onboard",
         display_name="BrowserOS onboarding",
@@ -120,7 +89,6 @@ COMPONENTS: Mapping[str, ComponentSpec] = {
 
 _CANDIDATE_COMPONENTS = {
     "browseros": ("server", "agent"),
-    "browserclaw": ("claw-server-rust", "browserclaw"),
 }
 
 
@@ -138,43 +106,11 @@ def component_for_source(
 ) -> ComponentSpec:
     """Resolve source paths and package identity in a checkout or immutable ref.
 
-    Release IDs outlive source renames. Reservation recovery must read and
-    replay the old manifest and lockfile together to retain exact-tree proofs.
+    Every remaining component keeps its manifest at the current path, so the
+    checkout and ref arguments only exist for callers that pass them.
     """
-    spec = component_by_id(component_id)
-    if component_id != "claw-server-rust":
-        return spec
-    legacy = replace(
-        spec,
-        manifest_path=Path("packages/roo-agent/apps/claw-server-rust/Cargo.toml"),
-        package_name="claw-server-rust",
-    )
-    sources = (spec, legacy)
-    if ref is None:
-        available = {
-            source.manifest_path.as_posix()
-            for source in sources
-            if (repo_root / source.manifest_path).is_file()
-        }
-    else:
-        available = set(
-            subprocess.run(
-                [
-                    "git", "ls-tree", "--name-only", ref, "--",
-                    *(source.manifest_path.as_posix() for source in sources),
-                ],
-                cwd=repo_root,
-                capture_output=True,
-                text=True,
-                check=True,
-            ).stdout.splitlines()
-        )
-    # Prefer the current layout when both exist; a malformed current manifest
-    # must fail at the caller. If neither exists, preserve the missing-file error.
-    return next(
-        (source for source in sources if source.manifest_path.as_posix() in available),
-        spec,
-    )
+    del repo_root, ref
+    return component_by_id(component_id)
 
 
 def components_for_candidate(product_id: str) -> tuple[ComponentSpec, ...]:

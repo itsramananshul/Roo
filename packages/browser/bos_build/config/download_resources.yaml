@@ -22,8 +22,6 @@
 #   - Supported values: file, artifact_zip
 # R2 Path Structure:
 #   artifacts/server/latest/browseros-server-resources-{target}.zip
-#   claw-server-rust/prod-resources/latest/browseros-claw-server-rust-resources-{target}.zip
-#   claw-onboard/prod-resources/latest/browseros-claw-onboard-resources.zip
 #
 # Example:
 #   - name: "My Artifact - macOS ARM64"
@@ -70,44 +68,6 @@ download_operations:
     os: ["windows"]
     arch: ["x64"]
 
-  # BrowserOS Claw Server resource bundles - Platform & Architecture specific.
-  # BrowserClaw now ships claw-server-rust; copy_resources.yaml normalizes
-  # the legacy -rs binary filename from existing CDN resources if present.
-  - name: "BrowserOS Claw Rust Server Resources - macOS ARM64"
-    r2_key: "claw-server-rust/prod-resources/latest/browseros-claw-server-rust-resources-darwin-arm64.zip"
-    destination: "resources/binaries/browseros_claw_server_rust/darwin-arm64"
-    download_type: "artifact_zip"
-    os: ["macos"]
-    arch: ["arm64"]
-
-  - name: "BrowserOS Claw Rust Server Resources - macOS x64"
-    r2_key: "claw-server-rust/prod-resources/latest/browseros-claw-server-rust-resources-darwin-x64.zip"
-    destination: "resources/binaries/browseros_claw_server_rust/darwin-x64"
-    download_type: "artifact_zip"
-    os: ["macos"]
-    arch: ["x64"]
-
-  - name: "BrowserOS Claw Rust Server Resources - Linux ARM64"
-    r2_key: "claw-server-rust/prod-resources/latest/browseros-claw-server-rust-resources-linux-arm64.zip"
-    destination: "resources/binaries/browseros_claw_server_rust/linux-arm64"
-    download_type: "artifact_zip"
-    os: ["linux"]
-    arch: ["arm64"]
-
-  - name: "BrowserOS Claw Rust Server Resources - Linux x64"
-    r2_key: "claw-server-rust/prod-resources/latest/browseros-claw-server-rust-resources-linux-x64.zip"
-    destination: "resources/binaries/browseros_claw_server_rust/linux-x64"
-    download_type: "artifact_zip"
-    os: ["linux"]
-    arch: ["x64"]
-
-  - name: "BrowserOS Claw Rust Server Resources - Windows x64"
-    r2_key: "claw-server-rust/prod-resources/latest/browseros-claw-server-rust-resources-windows-x64.zip"
-    destination: "resources/binaries/browseros_claw_server_rust/windows-x64"
-    download_type: "artifact_zip"
-    os: ["windows"]
-    arch: ["x64"]
-
   # Onboarding static resources - platform-independent, feeds the onboarding
   # grit pak. Each product selects its own independently versioned SPA, then
   # both archives normalize into one staging path because Chromium consumes one
@@ -117,9 +77,3 @@ download_operations:
     destination: "resources/binaries/browseros_onboarding"
     download_type: "artifact_zip"
     product: "browseros"
-
-  - name: "BrowserOS Claw Onboarding Resources"
-    r2_key: "claw-onboard/prod-resources/latest/browseros-claw-onboard-resources.zip"
-    destination: "resources/binaries/browseros_onboarding"
-    download_type: "artifact_zip"
-    product: "browserclaw"

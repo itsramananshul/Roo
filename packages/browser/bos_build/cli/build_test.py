@@ -63,7 +63,7 @@ def scrubbed_env(*extra: str):
 def _hold_checkout_lock(chromium_src: str, ready, release) -> None:
     with ChromiumCheckoutLock(
         Path(chromium_src),
-        product="browserclaw",
+        product="browseros",
         command=("test-holder",),
     ):
         ready.set()
@@ -468,7 +468,7 @@ class CheckoutLockCliTest(_PinnedSourceTest):
                 self.assertNotEqual(result.exit_code, 0)
                 output = plain_output(result)
                 self.assertIn("Chromium checkout is already locked", output)
-                self.assertIn("product=browserclaw", output)
+                self.assertIn("product=browseros", output)
                 self.assertIn("--lock-wait", output)
             finally:
                 release.set()

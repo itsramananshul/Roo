@@ -26,7 +26,6 @@ from . import (
     release_browser,
     release_candidate,
     release_component,
-    release_docker,
     release_feeds,
     release_resources,
     release_suite,
@@ -47,7 +46,6 @@ github_app = typer.Typer(
 app.add_typer(github_app, name="github")
 
 release_feeds.register(app)
-release_docker.register(app)
 app.add_typer(release_candidate.app, name="candidate")
 app.add_typer(release_browser.app, name="browser")
 app.add_typer(release_component.app, name="component")
@@ -159,7 +157,7 @@ def list_releases(
       browseros release list                       # Newest 5 per product
       browseros release list --all                 # Every version
       browseros release list -n 10                 # Newest 10 per product
-      browseros release list --product browserclaw # One product only
+      browseros release list --product browseros  # One product only
       browseros release list 0.31.0                # Artifact details
     """
     if version_arg and version and version_arg != version:

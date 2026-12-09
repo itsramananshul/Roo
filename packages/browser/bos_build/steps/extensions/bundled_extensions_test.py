@@ -13,7 +13,6 @@ from bos_build.core.context import Context
 from bos_build.core.products import (
     BROWSEROS_AGENT_EXTENSION_ID,
     BROWSEROS_BUG_REPORTER_EXTENSION_ID,
-    BROWSERCLAW_EXTENSION_ID,
     get_product_descriptor,
 )
 from bos_build.release.prepared_resources import (
@@ -31,91 +30,6 @@ SOURCE_SHA = "2" * 40
 
 
 class BundledExtensionsTest(unittest.TestCase):
-    def test_manifest_url_defaults_to_live_bundled_manifest(self) -> None:
-        with patch.dict(os.environ, {}, clear=True):
-            self.assertEqual(
-                self._ctx("browserclaw").get_extensions_manifest_url(),
-                "https://cdn.browseros.com/extensions/bundled-manifest.xml",
-            )
-
-    def test_bundled_manifest_staging_file_is_coherent(self) -> None:
-        repo_root = Path(__file__).resolve().parents[5]
-        path = repo_root / "updates/extensions/bundled-manifest.xml"
-        extensions = BundledExtensionsModule()._parse_manifest_xml(path.read_text())
-        by_id = {extension.id: extension for extension in extensions}
-        required = {
-            extension_id: name
-            for product in ("browseros", "browserclaw")
-            for extension_id, name in get_product_descriptor(
-                product
-            ).required_extension_ids
-        }
-        for extension_id, name in required.items():
-            self.assertIn(extension_id, by_id, name)
-        for extension in extensions:
-            self.assertRegex(
-                extension.codebase,
-                r"^https://cdn\.browseros\.com/extensions/[a-z]+-[0-9.]+\.crx$",
-            )
-            self.assertIn(f"-{extension.version}.crx", extension.codebase)
-
-    def test_published_selection_is_product_exact(self) -> None:
-        expected = {
-            "browseros": {
-                BROWSEROS_AGENT_EXTENSION_ID,
-                BROWSEROS_BUG_REPORTER_EXTENSION_ID,
-            },
-            "browserclaw": {
-                BROWSERCLAW_EXTENSION_ID,
-                BROWSEROS_BUG_REPORTER_EXTENSION_ID,
-            },
-        }
-        for product, extension_ids in expected.items():
-            selected = BundledExtensionsModule()._select_product_extensions(
-                self._all_extensions(), self._ctx(product)
-            )
-            self.assertEqual({extension.id for extension in selected}, extension_ids)
-
-    def test_published_selection_pins_product_extension_version(self) -> None:
-        cases = (
-            (
-                "browseros",
-                BROWSEROS_AGENT_EXTENSION_ID,
-                "0.0.125.0",
-                "https://cdn.browseros.com/extensions/agent-0.0.125.0.crx",
-            ),
-            (
-                "browserclaw",
-                BROWSERCLAW_EXTENSION_ID,
-                "0.2.2.0",
-                "https://cdn.browseros.com/extensions/browserclaw-0.2.2.0.crx",
-            ),
-        )
-        for product, product_id, version, url in cases:
-            extensions = [
-                extension
-                for extension in self._all_extensions()
-                if extension.id != product_id
-            ]
-            with (
-                self.subTest(product=product),
-                patch.dict(
-                    os.environ,
-                    {"BUNDLED_PRODUCT_EXTENSION_VERSION": version},
-                    clear=True,
-                ),
-            ):
-                selected = BundledExtensionsModule()._select_product_extensions(
-                    extensions, self._ctx(product)
-                )
-                by_id = {extension.id: extension for extension in selected}
-                self.assertEqual(by_id[product_id].version, version)
-                self.assertEqual(by_id[product_id].codebase, url)
-                self.assertEqual(
-                    by_id[BROWSEROS_BUG_REPORTER_EXTENSION_ID].version,
-                    "52.0.0.0",
-                )
-
     def test_published_manifest_can_be_read_from_exact_checkout(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "bundled-manifest.xml"
@@ -170,56 +84,6 @@ class BundledExtensionsTest(unittest.TestCase):
                 {BROWSEROS_AGENT_EXTENSION_ID, BROWSEROS_BUG_REPORTER_EXTENSION_ID},
             )
 
-    def test_source_mode_copies_only_validated_common_crxs(self) -> None:
-        for product, product_id, product_version in (
-            ("browseros", BROWSEROS_AGENT_EXTENSION_ID, "0.0.116.0"),
-            ("browserclaw", BROWSERCLAW_EXTENSION_ID, "0.0.2.0"),
-        ):
-            with self.subTest(product=product), tempfile.TemporaryDirectory() as temp:
-                root = Path(temp)
-                prepared = root / "prepared"
-                chromium = root / "chromium"
-                chromium.mkdir()
-                manifest = self._prepared_manifest(
-                    prepared, product, product_id, product_version
-                )
-                ctx = self._ctx(
-                    product,
-                    chromium_src=chromium,
-                    resource_mode="source",
-                    prepared_resources=prepared,
-                )
-                module = BundledExtensionsModule()
-                with (
-                    patch(
-                        f"{MODULE}.validated_common_resources", return_value=manifest
-                    ),
-                    patch.object(module, "_fetch_and_parse_manifest") as fetch,
-                    patch.object(module, "_download_extension") as download,
-                ):
-                    module.execute(ctx)
-
-                fetch.assert_not_called()
-                download.assert_not_called()
-                output = module._get_output_dir(ctx)
-                self.assertEqual(
-                    (output / f"{product_id}.crx").read_bytes(), b"product-crx"
-                )
-                self.assertEqual(
-                    (
-                        output / f"{BROWSEROS_BUG_REPORTER_EXTENSION_ID}.crx"
-                    ).read_bytes(),
-                    b"bug-crx",
-                )
-                generated = json.loads((output / "bundled_extensions.json").read_text())
-                self.assertEqual(
-                    generated[product_id]["external_version"], product_version
-                )
-                self.assertEqual(
-                    ctx.artifact_registry.get("common_manifest_digest"),
-                    manifest.digest(),
-                )
-
     def test_source_mode_propagates_validation_failures_before_staging(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
@@ -240,50 +104,6 @@ class BundledExtensionsTest(unittest.TestCase):
 
             output = BundledExtensionsModule()._get_output_dir(ctx)
             self.assertFalse(output.exists())
-
-    def test_switching_product_clears_stale_crx_and_json_entries(self) -> None:
-        with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp)
-            chromium = root / "chromium"
-            chromium.mkdir()
-            prepared = root / "prepared"
-            module = BundledExtensionsModule()
-            manifests = {
-                "browseros": self._prepared_manifest(
-                    prepared, "browseros", BROWSEROS_AGENT_EXTENSION_ID, "0.0.116.0"
-                ),
-                "browserclaw": self._prepared_manifest(
-                    prepared,
-                    "browserclaw",
-                    BROWSERCLAW_EXTENSION_ID,
-                    "0.0.2.0",
-                ),
-            }
-            contexts = [
-                self._ctx(
-                    product,
-                    chromium_src=chromium,
-                    resource_mode="source",
-                    prepared_resources=prepared,
-                )
-                for product in ("browseros", "browserclaw")
-            ]
-            with patch(
-                f"{MODULE}.validated_common_resources",
-                side_effect=[manifests["browseros"], manifests["browserclaw"]],
-            ):
-                for ctx in contexts:
-                    module.execute(ctx)
-
-            output = module._get_output_dir(contexts[-1])
-            self.assertEqual(
-                {path.stem for path in output.glob("*.crx")},
-                {BROWSERCLAW_EXTENSION_ID, BROWSEROS_BUG_REPORTER_EXTENSION_ID},
-            )
-            self.assertNotIn(
-                BROWSEROS_AGENT_EXTENSION_ID,
-                json.loads((output / "bundled_extensions.json").read_text()),
-            )
 
     def _prepared_manifest(
         self,
@@ -308,9 +128,9 @@ class BundledExtensionsTest(unittest.TestCase):
                 extension_id=extension_id,
             )
 
-        component = "agent" if product == "browseros" else "browserclaw"
-        server = "server" if product == "browseros" else "claw-server-rust"
-        onboarding = "app-onboard" if product == "browseros" else "claw-onboard"
+        component = "agent"
+        server = "server"
+        onboarding = "app-onboard"
         return PreparedResourcesManifest(
             product=product,
             parent_sha="1" * 40,
@@ -364,11 +184,6 @@ class BundledExtensionsTest(unittest.TestCase):
                 BROWSEROS_BUG_REPORTER_EXTENSION_ID,
                 "52.0.0.0",
                 "https://cdn.browseros.com/extensions/bugreporter.crx",
-            ),
-            ExtensionInfo(
-                BROWSERCLAW_EXTENSION_ID,
-                "0.0.1.0",
-                "https://cdn.browseros.com/extensions/browserclaw.crx",
             ),
         ]
 

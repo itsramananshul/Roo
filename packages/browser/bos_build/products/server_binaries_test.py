@@ -12,7 +12,6 @@ from .server_binaries import (
     server_ota_bundles_for_product,
     server_bundles_for_product,
 )
-from .browserclaw.product import BROWSERCLAW_SERVER_BUNDLE
 from .browseros.product import BROWSEROS_SERVER_BUNDLE
 
 SERVER_BUNDLES = all_server_bundles()
@@ -27,81 +26,6 @@ ENTITLEMENTS_DIR = Path(__file__).resolve().parents[2] / "resources" / "entitlem
 
 
 class MacosServerBinariesTest(unittest.TestCase):
-    def test_server_bundles_use_rust_claw_for_browser_builds(self):
-        self.assertEqual(
-            all_server_bundles(),
-            (BROWSEROS_SERVER_BUNDLE, BROWSERCLAW_SERVER_BUNDLE),
-        )
-
-    def test_server_bundles_have_separate_resource_roots(self):
-        self.assertEqual(
-            BROWSEROS_SERVER_BUNDLE.local_resources_root,
-            Path("resources/binaries/browseros_server"),
-        )
-        self.assertEqual(
-            BROWSERCLAW_SERVER_BUNDLE.local_resources_root,
-            Path("resources/binaries/browseros_claw_server_rust"),
-        )
-        self.assertEqual(
-            BROWSEROS_SERVER_BUNDLE.chromium_resources_root,
-            Path("chrome/browser/browseros/server/resources"),
-        )
-        self.assertEqual(
-            BROWSERCLAW_SERVER_BUNDLE.chromium_resources_root,
-            Path("chrome/browser/browseros/claw_server/resources"),
-        )
-        self.assertEqual(
-            BROWSEROS_SERVER_BUNDLE.macos_bundle_resources_root,
-            Path("Contents/Resources/BrowserOSServer/default/resources"),
-        )
-        self.assertEqual(
-            BROWSERCLAW_SERVER_BUNDLE.macos_bundle_resources_root,
-            Path("Contents/Resources/BrowserClawServer/default/resources"),
-        )
-        self.assertTrue(BROWSEROS_SERVER_BUNDLE.required_in_chromium_output)
-        self.assertFalse(BROWSERCLAW_SERVER_BUNDLE.required_in_chromium_output)
-        self.assertEqual(BROWSEROS_SERVER_BUNDLE.source_builder, "bun")
-        self.assertEqual(BROWSEROS_SERVER_BUNDLE.source_component, "server")
-        self.assertEqual(BROWSEROS_SERVER_BUNDLE.runtime_binary_name, "browseros_server")
-        self.assertEqual(BROWSERCLAW_SERVER_BUNDLE.source_builder, "cargo")
-        self.assertEqual(
-            BROWSERCLAW_SERVER_BUNDLE.source_component, "claw-server-rust"
-        )
-        self.assertEqual(
-            BROWSERCLAW_SERVER_BUNDLE.runtime_binary_name,
-            "browseros-claw-server",
-        )
-        self.assertEqual(
-            BROWSEROS_SERVER_BUNDLE.unsigned_artifact_key("darwin-arm64"),
-            "artifacts/server/latest/browseros-server-resources-darwin-arm64.zip",
-        )
-        self.assertEqual(
-            BROWSEROS_SERVER_BUNDLE.unsigned_artifact_key(
-                "darwin-arm64", version="0.0.9"
-            ),
-            "artifacts/server/0.0.9/browseros-server-resources-darwin-arm64.zip",
-        )
-        self.assertEqual(
-            BROWSERCLAW_SERVER_BUNDLE.unsigned_artifact_key("darwin-arm64"),
-            "claw-server-rust/prod-resources/latest/browseros-claw-server-rust-resources-darwin-arm64.zip",
-        )
-
-    def test_server_bundles_filter_by_product(self):
-        self.assertEqual(
-            server_bundles_for_product("browseros"),
-            (BROWSEROS_SERVER_BUNDLE,),
-        )
-        self.assertEqual(
-            server_bundles_for_product("browserclaw"),
-            (BROWSERCLAW_SERVER_BUNDLE,),
-        )
-
-    def test_server_ota_bundles_use_the_active_rust_claw_bundle(self):
-        self.assertEqual(
-            server_ota_bundles_for_product("browserclaw"),
-            (BROWSERCLAW_SERVER_BUNDLE,),
-        )
-
     def test_every_entry_has_identifier_and_options(self):
         for stem, spec in MACOS_SERVER_BINARIES.items():
             self.assertTrue(spec.identifier_suffix, f"{stem} missing identifier_suffix")
@@ -119,15 +43,6 @@ class MacosServerBinariesTest(unittest.TestCase):
         assert spec is not None
         self.assertEqual(spec.identifier_suffix, "browseros_server")
         self.assertIsNone(macos_sign_spec_for(Path("/x/not_a_known_binary")))
-
-    def test_macos_sign_spec_for_resolves_claw_server_binary(self):
-        spec = macos_sign_spec_for(Path("/x/browseros-claw-server"))
-        assert spec is not None
-        self.assertEqual(spec.identifier_suffix, "browseros_claw_server")
-        self.assertEqual(spec.options, "runtime")
-        self.assertEqual(
-            spec.entitlements, "browseros-executable-entitlements.plist"
-        )
 
     def test_third_party_tool_entries_use_plain_hardened_runtime(self):
         for binary in ["rg"]:
@@ -172,49 +87,6 @@ class WindowsServerBinariesTest(unittest.TestCase):
         self.assertEqual(
             expected_windows_binary_paths(root, BROWSEROS_SERVER_BUNDLE),
             [root / "browseros_server.exe"],
-        )
-
-    def test_expected_windows_binary_paths_resolves_browserclaw_descriptor(self):
-        root = Path("/tmp/fake/resources/bin")
-        self.assertEqual(
-            expected_windows_binary_paths(root, BROWSERCLAW_SERVER_BUNDLE),
-            [root / "browseros-claw-server.exe"],
-        )
-
-    def test_expected_windows_bundle_binary_paths_includes_claw(self):
-        build_output_dir = Path("/tmp/out/Default")
-
-        self.assertEqual(
-            expected_windows_bundle_binary_paths(build_output_dir),
-            [
-                build_output_dir
-                / "BrowserOSServer"
-                / "default"
-                / "resources"
-                / "bin"
-                / "browseros_server.exe",
-                build_output_dir
-                / "BrowserClawServer"
-                / "default"
-                / "resources"
-                / "bin"
-                / "browseros-claw-server.exe",
-            ],
-        )
-
-    def test_expected_windows_bundle_binary_paths_can_filter_by_product(self):
-        build_output_dir = Path("/tmp/out/Default")
-
-        self.assertEqual(
-            expected_windows_bundle_binary_paths(build_output_dir, "browserclaw"),
-            [
-                build_output_dir
-                / "BrowserClawServer"
-                / "default"
-                / "resources"
-                / "bin"
-                / "browseros-claw-server.exe",
-            ],
         )
 
     def test_windows_has_no_stale_third_party(self):

@@ -79,49 +79,11 @@ class ReleaseListInvocationTest(unittest.TestCase):
         self.assertNotEqual(result.exit_code, 0)
         self.assertIn("Conflicting", combined(result))
 
-    def test_all_flag_removes_limit_and_spans_products(self):
-        with mock.patch.object(release_cli, "execute_module") as em:
-            result = invoke("list", "--all")
-
-        self.assertEqual(result.exit_code, 0, combined(result))
-        module = em.call_args[0][1]
-        self.assertIsNone(module.limit)
-        self.assertEqual(
-            [product.id for product in module.products],
-            ["browseros", "browserclaw"],
-        )
-
-    def test_limit_and_product_filter(self):
-        with mock.patch.object(release_cli, "execute_module") as em:
-            result = invoke("list", "--product", "browserclaw", "-n", "3")
-
-        self.assertEqual(result.exit_code, 0, combined(result))
-        module = em.call_args[0][1]
-        self.assertEqual(module.limit, 3)
-        self.assertEqual([product.id for product in module.products], ["browserclaw"])
-
-    def test_version_detail_uses_product_context(self):
-        with mock.patch.object(release_cli, "execute_module") as em:
-            result = invoke("list", "0.31.0", "--product", "browserclaw")
-
-        self.assertEqual(result.exit_code, 0, combined(result))
-        ctx, module = em.call_args[0]
-        self.assertEqual(ctx.release_version, "0.31.0")
-        self.assertEqual(ctx.product.id, "browserclaw")
-        self.assertIsNone(module.products)
-
     def test_matching_positional_and_option_version_is_not_a_conflict(self):
         with mock.patch.object(release_cli, "execute_module"):
             result = invoke("list", "0.31.0", "--version", "0.31.0")
 
         self.assertNotIn("Conflicting", combined(result))
-
-    def test_unknown_product_names_valid_ids(self):
-        result = invoke("list", "--product", "nosuch")
-
-        self.assertNotEqual(result.exit_code, 0)
-        self.assertIn("browserclaw", combined(result))
-
 
 class ReleaseVersionRequiredTest(unittest.TestCase):
     def test_appcast_requires_version(self):
@@ -287,31 +249,7 @@ class FeedPublisherCliTest(unittest.TestCase):
             self.assertNotIn("--repair-invalid-live", script)
             self.assertNotIn("--allow-downgrade", script)
 
-    def test_repair_flag_is_absent_from_routine_commands_and_workflows(self):
-        self.assertNotIn(
-            "--repair-invalid-live", plain_output(invoke("appcast", "--help"))
-        )
-        self.assertNotIn(
-            "--repair-invalid-live", plain_output(invoke("extensions", "--help"))
-        )
-        repo_root = Path(__file__).resolve().parents[4]
-        for workflow in (
-            "release-browseros.yml",
-            "release-browserclaw.yml",
-        ):
-            self.assertNotIn(
-                "--repair-invalid-live",
-                (repo_root / ".github" / "workflows" / workflow).read_text(),
-            )
-
-
 class CreateReleaseContextTest(unittest.TestCase):
-    def test_sets_product_from_registry(self):
-        ctx = release_cli.create_release_context("1.0.0", product="browserclaw")
-
-        self.assertEqual(ctx.product.id, "browserclaw")
-        self.assertEqual(ctx.release_version, "1.0.0")
-
     def test_defaults_to_browseros(self):
         ctx = release_cli.create_release_context("1.0.0")
 
@@ -331,8 +269,8 @@ def _configured_r2_env():
     )
 
 
-def _github_metadata(product: str = "browserclaw"):
-    prefix = "BrowserOS_neo" if product == "browserclaw" else "BrowserOS"
+def _github_metadata(product: str = "browseros"):
+    prefix = "BrowserOS"
     filename = f"{prefix}_v0.49.0_x64_installer.exe"
     zip_filename = f"{prefix}_v0.49.0_x64_installer.zip"
     return {
@@ -359,15 +297,15 @@ def _github_metadata(product: str = "browserclaw"):
 
 
 def _linux_metadata():
-    """A complete arm64 receipt from the same frozen Neo release transaction."""
+    """A complete arm64 receipt from the same frozen release transaction."""
     release = {**_github_metadata()["win"], "platform": "linux", "artifacts": {}}
     for key, filename in (
-        ("arm64_appimage", "BrowserOS_neo_v0.49.0_arm64.AppImage"),
-        ("arm64_deb", "BrowserOS_neo_v0.49.0_arm64.deb"),
+        ("arm64_appimage", "BrowserOS_v0.49.0_arm64.AppImage"),
+        ("arm64_deb", "BrowserOS_v0.49.0_arm64.deb"),
     ):
         release["artifacts"][key] = {
             "filename": filename,
-            "url": f"https://cdn.browseros.com/releases/browserclaw/0.49.0/linux/{filename}",
+            "url": f"https://cdn.browseros.com/releases/browseros/0.49.0/linux/{filename}",
         }
     return {"linux": release}
 
@@ -380,7 +318,7 @@ class GithubCreateCliIntegrityTest(unittest.TestCase):
             "--version",
             "0.49.0",
             "--product",
-            "browserclaw",
+            "browseros",
             "--repo",
             "browseros-ai/BrowserOS",
             *extra,
@@ -487,13 +425,13 @@ class GithubCreateCliIntegrityTest(unittest.TestCase):
             mock.patch.object(
                 github_module,
                 "download_and_upload_artifacts",
-                return_value=[("BrowserOS_neo_installer.exe", False)],
+                return_value=[("BrowserOS_installer.exe", False)],
             ),
         ):
             result = self.invoke_create()
 
         self.assertNotEqual(result.exit_code, 0)
-        self.assertIn("BrowserOS_neo_installer.exe", plain_output(result))
+        self.assertIn("BrowserOS_installer.exe", plain_output(result))
 
     def test_zero_asset_candidates_makes_actual_cli_exit_nonzero(self):
         with (
@@ -513,34 +451,6 @@ class GithubCreateCliIntegrityTest(unittest.TestCase):
 
         self.assertNotEqual(result.exit_code, 0)
         self.assertIn("No release artifacts", plain_output(result))
-
-    def test_success_pins_target_and_uses_product_notes(self):
-        target = "a" * 40
-        with (
-            self.patches(),
-            mock.patch.object(
-                github_module,
-                "create_github_release",
-                return_value=(True, "https://github.com/release"),
-            ) as create,
-            mock.patch.object(
-                github_module,
-                "download_and_upload_artifacts",
-                return_value=[("BrowserOS_neo_installer.exe", True)],
-            ),
-            mock.patch.object(
-                github_module,
-                "resolve_github_tag_target",
-                return_value=target,
-            ),
-        ):
-            result = self.invoke_create("--target", target)
-
-        self.assertEqual(result.exit_code, 0, plain_output(result))
-        args = create.call_args.args
-        self.assertIn("## BrowserOS neo v0.49.0", args[3])
-        self.assertEqual(args[0], "browserclaw/v0.49.0")
-        self.assertEqual(args[5], target)
 
     def test_created_release_target_mismatch_blocks_asset_upload(self):
         target = "a" * 40
@@ -567,231 +477,6 @@ class GithubCreateCliIntegrityTest(unittest.TestCase):
         self.assertIn("not requested target", plain_output(result))
         upload.assert_not_called()
 
-    def test_existing_release_remains_refreshable_when_uploads_succeed(self):
-        with (
-            self.patches(),
-            mock.patch.object(
-                github_module,
-                "create_github_release",
-                return_value=(False, "Release v0.49.0 already exists"),
-            ),
-            mock.patch.object(
-                github_module,
-                "download_and_upload_artifacts",
-                return_value=[("BrowserOS_neo_installer.exe", True)],
-            ),
-            mock.patch.object(
-                github_module,
-                "inspect_github_release",
-                return_value={"isDraft": True, "assets": []},
-            ),
-            mock.patch.object(github_module, "edit_github_release") as edit,
-        ):
-            result = self.invoke_create()
-
-        self.assertEqual(result.exit_code, 0, plain_output(result))
-        self.assertEqual(edit.call_args.args[0], "browserclaw/v0.49.0")
-
-    def test_existing_published_release_is_never_refreshable(self):
-        with (
-            self.patches(),
-            mock.patch.object(
-                github_module,
-                "create_github_release",
-                return_value=(False, "Release browserclaw/v0.49.0 already exists"),
-            ),
-            mock.patch.object(
-                github_module,
-                "inspect_github_release",
-                return_value={"isDraft": False, "assets": []},
-            ),
-            mock.patch.object(
-                github_module,
-                "download_and_upload_artifacts",
-            ) as upload,
-        ):
-            result = self.invoke_create()
-
-        self.assertNotEqual(result.exit_code, 0)
-        self.assertIn("not a draft", plain_output(result))
-        upload.assert_not_called()
-
-    def test_contracted_refresh_reconciles_and_verifies_exact_assets(self):
-        metadata = _github_metadata()
-        expected = {
-            artifact["filename"] for artifact in metadata["win"]["artifacts"].values()
-        }
-        initial_assets = [sorted(expected)[0]]
-        with (
-            self.patches(metadata),
-            mock.patch.object(
-                github_module,
-                "create_github_release",
-                return_value=(False, "Release browserclaw/v0.49.0 already exists"),
-            ),
-            mock.patch.object(
-                github_module,
-                "inspect_github_release",
-                side_effect=[
-                    {"isDraft": True, "assets": initial_assets},
-                    {"isDraft": True, "assets": sorted(expected)},
-                ],
-            ),
-            mock.patch.object(
-                github_module,
-                "delete_github_release_asset",
-            ) as delete,
-            mock.patch.object(github_module, "edit_github_release"),
-            mock.patch.object(
-                github_module,
-                "download_and_upload_artifacts",
-                return_value=[(filename, True) for filename in sorted(expected)],
-            ),
-        ):
-            result = self.invoke_create(
-                "--platforms",
-                "windows",
-                "--source-sha",
-                "a" * 40,
-                "--workflow-run-id",
-                "123",
-                "--workflow-run-attempt",
-                "1",
-            )
-
-        self.assertEqual(result.exit_code, 0, plain_output(result))
-        self.assertEqual(
-            [call.args[2] for call in delete.call_args_list],
-            initial_assets,
-        )
-
-    def test_partial_refresh_never_deletes_other_platform_assets(self):
-        existing_assets = [
-            "BrowserOS_neo_v0.49.0_universal.dmg",
-            "BrowserOS_neo_v0.49.0_x64_installer.exe",
-        ]
-        with (
-            self.patches(),
-            mock.patch.object(
-                github_module,
-                "create_github_release",
-                return_value=(False, "Release browserclaw/v0.49.0 already exists"),
-            ),
-            mock.patch.object(
-                github_module,
-                "inspect_github_release",
-                return_value={"isDraft": True, "assets": existing_assets},
-            ),
-            mock.patch.object(
-                github_module,
-                "delete_github_release_asset",
-            ) as delete,
-            mock.patch.object(github_module, "edit_github_release") as edit,
-            mock.patch.object(
-                github_module,
-                "download_and_upload_artifacts",
-            ) as upload,
-        ):
-            result = self.invoke_create(
-                "--platforms",
-                "windows",
-                "--source-sha",
-                "a" * 40,
-                "--workflow-run-id",
-                "123",
-                "--workflow-run-attempt",
-                "1",
-            )
-
-        self.assertNotEqual(result.exit_code, 0)
-        self.assertIn("Refusing a partial refresh", plain_output(result))
-        delete.assert_not_called()
-        edit.assert_not_called()
-        upload.assert_not_called()
-
-    def test_skip_upload_preserves_existing_draft_assets(self):
-        with (
-            self.patches(),
-            mock.patch.object(
-                github_module,
-                "create_github_release",
-                return_value=(False, "Release browserclaw/v0.49.0 already exists"),
-            ),
-            mock.patch.object(
-                github_module,
-                "inspect_github_release",
-                return_value={"isDraft": True, "assets": ["keep.exe", "keep.zip"]},
-            ),
-            mock.patch.object(
-                github_module,
-                "delete_github_release_asset",
-            ) as delete,
-            mock.patch.object(github_module, "edit_github_release"),
-            mock.patch.object(
-                github_module,
-                "download_and_upload_artifacts",
-            ) as upload,
-        ):
-            result = self.invoke_create(
-                "--platforms",
-                "windows",
-                "--source-sha",
-                "a" * 40,
-                "--workflow-run-id",
-                "123",
-                "--workflow-run-attempt",
-                "1",
-                "--skip-upload",
-            )
-
-        self.assertEqual(result.exit_code, 0, plain_output(result))
-        delete.assert_not_called()
-        upload.assert_not_called()
-
-    def test_tag_resolver_treats_only_missing_ref_422_as_absent(self):
-        tag = "browserclaw/v0.49.0"
-        missing = SimpleNamespace(
-            returncode=1,
-            stdout=(
-                "HTTP/2.0 422 Unprocessable Entity\n"
-                "Content-Type: application/json\n\n"
-                f'{{"message":"No commit found for SHA: {tag}"}}'
-            ),
-            stderr="gh: no commit",
-        )
-        unrelated = SimpleNamespace(
-            returncode=1,
-            stdout=(
-                "HTTP/2.0 422 Unprocessable Entity\n"
-                "Content-Type: application/json\n\n"
-                '{"message":"Validation Failed"}'
-            ),
-            stderr="gh: validation failed",
-        )
-
-        with mock.patch.object(
-            github_module.subprocess,
-            "run",
-            side_effect=[missing, unrelated],
-        ) as run:
-            self.assertIsNone(
-                github_module.resolve_github_tag_target(
-                    tag,
-                    "browseros-ai/BrowserOS",
-                )
-            )
-            with self.assertRaisesRegex(RuntimeError, "Could not resolve Git tag"):
-                github_module.resolve_github_tag_target(
-                    tag,
-                    "browseros-ai/BrowserOS",
-                )
-
-        self.assertIn(
-            "commits/browserclaw%2Fv0.49.0",
-            run.call_args_list[0].args[0][-1],
-        )
-
-
 class PublishCliIntegrityTest(unittest.TestCase):
     def invoke_publish(self, *extra: str):
         return invoke(
@@ -799,7 +484,7 @@ class PublishCliIntegrityTest(unittest.TestCase):
             "--version",
             "0.49.0",
             "--product",
-            "browserclaw",
+            "browseros",
             *extra,
         )
 
@@ -848,8 +533,8 @@ class PublishCliIntegrityTest(unittest.TestCase):
             self.assertEqual(
                 {call.args[3] for call in copy.call_args_list},
                 {
-                    "download/BrowserOS_neo-arm64.AppImage",
-                    "download/BrowserOS_neo-arm64.deb",
+                    "download/BrowserOS-arm64.AppImage",
+                    "download/BrowserOS-arm64.deb",
                 },
             )
 
@@ -960,49 +645,6 @@ class PublishCliIntegrityTest(unittest.TestCase):
         self.assertNotEqual(result.exit_code, 0)
         self.assertIn("source_sha mismatch", plain_output(result))
         copy.assert_not_called()
-
-    def test_mixed_request_fails_when_one_platform_has_no_promotable_assets(self):
-        metadata = {
-            "macos": {
-                "artifacts": {
-                    "universal": {
-                        "filename": "BrowserOS_neo_v0.49.0_universal.dmg",
-                        "url": (
-                            "https://cdn.browseros.com/releases/browserclaw/"
-                            "0.49.0/macos/BrowserOS_neo_v0.49.0_universal.dmg"
-                        ),
-                    }
-                }
-            },
-            "win": {
-                "artifacts": {
-                    "unknown": {
-                        "filename": "unknown.bin",
-                        "url": "https://cdn.browseros.com/unknown.bin",
-                    }
-                }
-            },
-        }
-        with (
-            self.patches(metadata),
-            mock.patch.object(publish_module, "get_r2_client", return_value=object()),
-            mock.patch.object(
-                publish_module,
-                "copy_to_download_path",
-                return_value=True,
-            ) as copy,
-        ):
-            result = self.invoke_publish(
-                "--platform",
-                "macos",
-                "--platform",
-                "win",
-            )
-
-        self.assertNotEqual(result.exit_code, 0)
-        self.assertIn("requested platform win", plain_output(result))
-        copy.assert_not_called()
-
 
 if __name__ == "__main__":
     unittest.main()

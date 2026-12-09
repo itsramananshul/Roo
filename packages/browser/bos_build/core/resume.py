@@ -355,8 +355,6 @@ def _resource_identity(ctx: Context) -> dict[str, Any]:
     source = source_resources_for_product(ctx.product.id)
     server_version = (
         ctx.env.browseros_server_resource_version
-        if ctx.product.id == "browseros"
-        else ctx.env.browserclaw_server_resource_version
     )
     components = {
         source.server_component: server_version,

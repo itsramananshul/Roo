@@ -42,12 +42,12 @@ def _assert_server_bundles_aligned(root_dir: Path, product_id: str) -> None:
     The universal merge folds both arch server bundles into one app. A
     skewed pair (fresh arm64 vs stale x64) either trips the universalizer
     on differing non-Mach-O files or, for all-Mach-O bundles, silently
-    ships mismatched server versions (BrowserClaw 0.47.11). A correct
+    ships mismatched server versions (seen in a 0.47.11 build). A correct
     universal build re-downloads both dirs, so this only fires on stale
     state left by a --from resume or --no-download flow. Only the merging
     product's registered bundles are checked: retired families leave
     orphaned resources/binaries dirs on persistent runners that downloads
-    never re-align (BrowserClaw 0.48.0), and other products' bundles
+    never re-align (seen in a 0.48.0 build), and other products' bundles
     never enter this app. Bundles missing either metadata file are
     skipped (older layouts, undownloaded dirs).
     """

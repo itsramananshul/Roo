@@ -74,24 +74,6 @@ RESOURCE_FAMILIES = (
         ),
     ),
     ResourceFamily(
-        name="browserclaw_server",
-        component="claw-server-rust/prod-resources",
-        archive_base="browseros-claw-server-rust-resources",
-        targets=(
-            "darwin-arm64",
-            "darwin-x64",
-            "linux-arm64",
-            "linux-x64",
-            "windows-x64",
-        ),
-    ),
-    ResourceFamily(
-        name="browserclaw_onboard",
-        component="claw-onboard/prod-resources",
-        archive_base="browseros-claw-onboard-resources",
-        targets=("universal",),
-    ),
-    ResourceFamily(
         name="browseros_onboard",
         component="app-onboard/prod-resources",
         archive_base="browseros-app-onboard-resources",
@@ -101,8 +83,6 @@ RESOURCE_FAMILIES = (
 
 COMPONENT_RESOURCE_FAMILY = {
     "browseros-server": "browseros_server",
-    "browserclaw-server": "browserclaw_server",
-    "browserclaw-onboard": "browserclaw_onboard",
     "browseros-onboard": "browseros_onboard",
 }
 

@@ -57,12 +57,6 @@ def _write_artifact(root: Path, *, product: str = "browseros") -> None:
             "agent": record.component_versions["agent"],
             "app-onboard": record.component_versions["app-onboard"],
         }
-        if product == "browseros"
-        else {
-            "claw-server-rust": record.component_versions["claw-server-rust"],
-            "browserclaw": record.component_versions["browserclaw"],
-            "claw-onboard": record.component_versions["claw-onboard"],
-        }
     )
     (root / filename).write_bytes(content)
     (root / "release.json").write_text(
@@ -127,47 +121,6 @@ class SuiteArtifactPublicationTest(unittest.TestCase):
         self.assertEqual(
             client.puts, [publication.artifact_key, publication.receipt_key]
         )
-
-    def test_receipt_must_match_merged_transaction(self) -> None:
-        with tempfile.TemporaryDirectory() as temp_dir:
-            root = Path(temp_dir)
-            _write_artifact(root, product="browserclaw")
-            record = replace(suite_record(state="merged"), draft=False)
-            receipt_path = root / "release.json"
-            receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
-            receipt["reservation_sha"] = "f" * 40
-            receipt_path.write_text(json.dumps(receipt), encoding="utf-8")
-
-            with self.assertRaisesRegex(ValueError, "reservation_sha"):
-                publish_suite_browser_artifact(
-                    record,
-                    "browserclaw",
-                    root,
-                    R2ImmutableObjectBackend(_FakeR2Client(), "bucket"),
-                )
-
-    def test_product_transaction_cannot_publish_sibling_artifact(self):
-        for product, sibling in (
-            ("browseros", "browserclaw"),
-            ("browserclaw", "browseros"),
-        ):
-            with (
-                self.subTest(product=product),
-                tempfile.TemporaryDirectory() as temp_dir,
-            ):
-                root = Path(temp_dir)
-                _write_artifact(root, product=product)
-                record = product_record(product, state="merged")
-                client = _FakeR2Client()
-                backend = R2ImmutableObjectBackend(client, "bucket")
-                with self.assertRaisesRegex(ValueError, "Unknown suite product"):
-                    publish_suite_browser_artifact(record, sibling, root, backend)
-                self.assertEqual(client.puts, [])
-                publication = publish_suite_browser_artifact(
-                    record, product, root, backend
-                )
-                self.assertEqual(publication.product, product)
-
 
 if __name__ == "__main__":
     unittest.main()

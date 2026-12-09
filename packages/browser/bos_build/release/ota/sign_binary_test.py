@@ -11,7 +11,6 @@ from typing import cast
 from unittest import mock
 
 from ...lib.env import EnvConfig
-from ...products.browserclaw.product import BROWSERCLAW_SERVER_BUNDLE
 from ...products.browseros.product import BROWSEROS_SERVER_BUNDLE
 from ...steps.sign import windows as windows_signing
 from . import sign_binary
@@ -53,46 +52,6 @@ class SignServerBundleWindowsTest(unittest.TestCase):
         self._assert_signs_bundle_binary(
             BROWSEROS_SERVER_BUNDLE, "browseros_server.exe"
         )
-
-    def test_signs_browserclaw_descriptor_binary(self):
-        self._assert_signs_bundle_binary(
-            BROWSERCLAW_SERVER_BUNDLE, "browseros-claw-server.exe"
-        )
-
-    def test_fails_when_browserclaw_descriptor_binary_is_missing(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            resources = Path(tmp) / "resources"
-            _write_exe(resources / "bin" / "browseros_server.exe")
-
-            with mock.patch.object(sign_binary, "sign_windows_binary") as signer:
-                self.assertFalse(
-                    sign_binary.sign_server_bundle_windows(
-                        resources, EnvConfig(), BROWSERCLAW_SERVER_BUNDLE
-                    )
-                )
-
-            signer.assert_not_called()
-
-    def test_preflights_all_descriptor_binaries_before_signing(self):
-        bundle = replace(
-            BROWSERCLAW_SERVER_BUNDLE,
-            windows_binaries=("browseros-claw-server.exe", "missing.exe"),
-        )
-        with tempfile.TemporaryDirectory() as tmp:
-            resources = Path(tmp) / "resources"
-            _write_exe(resources / "bin" / "browseros-claw-server.exe")
-
-            with mock.patch.object(
-                sign_binary, "sign_windows_binary", return_value=True
-            ) as signer:
-                self.assertFalse(
-                    sign_binary.sign_server_bundle_windows(
-                        resources, EnvConfig(), bundle
-                    )
-                )
-
-            signer.assert_not_called()
-
 
 class SignWindowsBinaryTest(unittest.TestCase):
     """Exercise OTA through the real signer with fake subprocesses and captured logs."""
