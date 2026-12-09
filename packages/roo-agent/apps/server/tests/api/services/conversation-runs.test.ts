@@ -225,13 +225,16 @@ describe('ConversationRuns', () => {
     })
 
     expect(await runs.stop('conversation-2')).toBe(true)
-    await expect(
-      runs.start({
-        conversationId: 'conversation-2',
-        messages: [],
-        createStream: () => new ReadableStream<UIMessageChunk>(),
-      }),
-    ).rejects.toBeInstanceOf(ConversationRunAlreadyActiveError)
+    // Stopped during setup: the run is over at once, so a setup that never
+    // returns cannot block the conversation. A new turn may start while the
+    // old setup unwinds; that setup's late stream is then cancelled.
+    expect(runs.getSnapshot('conversation-2')?.status).toBe('aborted')
+    await runs.start({
+      conversationId: 'conversation-2',
+      messages: [],
+      createStream: () => new ReadableStream<UIMessageChunk>(),
+    })
+    await runs.stop('conversation-2')
 
     provideStream(new ReadableStream<UIMessageChunk>())
     await starting
@@ -409,6 +412,40 @@ describe('ConversationRuns', () => {
     runs.removePanelTab(14)
     expect((await currentPanelAssignments(runs)).workingTabs).toBeUndefined()
     await runs.stop('glow')
+  })
+
+  it('ends a run stopped while its turn is still being set up', async () => {
+    const runs = new ConversationRuns()
+    let release!: (stream: ReadableStream<UIMessageChunk>) => void
+    let cancelled = false
+    const starting = runs.start({
+      conversationId: 'setup-stop',
+      messages: [],
+      createStream: () =>
+        new Promise((resolve) => {
+          release = resolve
+        }),
+    })
+    await Promise.resolve()
+
+    expect(await runs.stop('setup-stop')).toBe(true)
+    expect(runs.getSnapshot('setup-stop')?.status).toBe('aborted')
+    expect(runs.runningConversationIds()).toEqual([])
+    expect((await runs.getPreparedSnapshot('setup-stop'))?.status).toBe(
+      'aborted',
+    )
+
+    // Setup finishing later is cancelled, not run.
+    release(
+      new ReadableStream<UIMessageChunk>({
+        cancel() {
+          cancelled = true
+        },
+      }),
+    )
+    await starting
+    expect(cancelled).toBe(true)
+    expect(runs.getSnapshot('setup-stop')?.status).toBe('aborted')
   })
 
   it('keeps scheduled runs out of panel state', async () => {
