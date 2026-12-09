@@ -1,0 +1,101 @@
+import { describe, expect, it } from 'bun:test'
+import {
+  describeOwner,
+  IDLE_CLAIM_EXPIRY_MS,
+  TabOwnership,
+  tabOwnershipOf,
+} from './tab-ownership'
+
+const alice = { id: 'conversation:a', label: 'run a' }
+const bob = { id: 'conversation:b', label: 'run b' }
+
+describe('TabOwnership', () => {
+  it('lets the owner drive and refuses another live agent', () => {
+    const ownership = new TabOwnership()
+    ownership.claim(1, alice)
+    expect(ownership.checkDrive(1, alice)).toEqual({ ok: true, claimed: false })
+    const refused = ownership.checkDrive(1, bob)
+    expect(refused.ok).toBe(false)
+    if (!refused.ok) expect(refused.reason).toBe('other-agent')
+  })
+
+  it('refuses the user tab unless it is handed over', () => {
+    const ownership = new TabOwnership()
+    const refused = ownership.checkDrive(5, alice)
+    expect(refused).toEqual({ ok: false, reason: 'user-tab' })
+    const granted = ownership.checkDrive(5, { ...alice, grantedTabIds: [5] })
+    expect(granted).toEqual({ ok: true, claimed: true })
+    expect(ownership.get(5)?.ownerId).toBe(alice.id)
+  })
+
+  it('does not let a hand-over take a tab another live run holds', () => {
+    const ownership = new TabOwnership()
+    ownership.claim(3, alice)
+    const decision = ownership.checkDrive(3, { ...bob, grantedTabIds: [3] })
+    expect(decision.ok).toBe(false)
+  })
+
+  it('frees a finished run tab for a new hand-over but not for free', () => {
+    const ownership = new TabOwnership()
+    ownership.setLivenessProbe((owner) => owner !== alice.id)
+    ownership.claim(3, alice)
+    expect(ownership.checkDrive(3, bob).ok).toBe(false)
+    expect(ownership.checkDrive(3, { ...bob, grantedTabIds: [3] }).ok).toBe(
+      true,
+    )
+    // The finished run still sees its own tab as its own on the next turn.
+    ownership.claim(4, alice)
+    expect(ownership.checkDrive(4, alice).ok).toBe(true)
+  })
+
+  it('lets popups inherit their opener owner', () => {
+    const ownership = new TabOwnership()
+    ownership.claim(1, alice)
+    expect(ownership.checkDrive(2, alice, 1)).toEqual({
+      ok: true,
+      claimed: true,
+    })
+    expect(ownership.checkDrive(9, bob, 1).ok).toBe(false)
+  })
+
+  it('release and handoff give the tab back to the user', () => {
+    const ownership = new TabOwnership()
+    ownership.claim(1, alice)
+    expect(ownership.mark(1, bob, 'released')).toBe(false)
+    expect(ownership.mark(1, alice, 'handoff')).toBe(true)
+    expect(ownership.checkDrive(1, alice).ok).toBe(false)
+    const view = ownership.view(1, alice)
+    expect(view.kind).toBe('user')
+    expect(describeOwner(view)).toBe('user (handed off)')
+    expect(ownership.ownedBy(alice.id)).toEqual([])
+    // The user can hand it back.
+    expect(ownership.checkDrive(1, { ...alice, grantedTabIds: [1] }).ok).toBe(
+      true,
+    )
+  })
+
+  it('expires idle claims of callers without a liveness probe', () => {
+    let now = 0
+    const ownership = new TabOwnership(() => now)
+    ownership.claim(1, { id: 'mcp:x', label: 'MCP client' })
+    expect(ownership.view(1, bob).kind).toBe('agent')
+    now = IDLE_CLAIM_EXPIRY_MS + 1
+    expect(ownership.view(1, bob).kind).toBe('user')
+  })
+
+  it('shares one registry across proxies of a session', () => {
+    const protocol = {}
+    const session = { protocol }
+    const proxy = new Proxy(session, {})
+    expect(tabOwnershipOf(session)).toBe(tabOwnershipOf(proxy))
+  })
+
+  it('forgets closed tabs', () => {
+    const ownership = new TabOwnership()
+    ownership.claim(1, alice)
+    ownership.claim(2, alice)
+    ownership.retainOnly([2])
+    expect(ownership.get(1)).toBeUndefined()
+    expect(ownership.ownedBy(alice.id)).toEqual([2])
+  })
+})

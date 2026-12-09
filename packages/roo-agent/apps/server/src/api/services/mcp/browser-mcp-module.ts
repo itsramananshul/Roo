@@ -5,6 +5,7 @@
  */
 
 import type { BrowserSession } from '@roo/browser-core/core/session'
+import { tabOwnershipOf } from '@roo/browser-core/core/tab-ownership'
 import { createBrowserMcpServer } from '@roo/browser-mcp/mcp-server'
 import type { BrowserOutputFileAccess } from '@roo/browser-mcp/output-file'
 import { BROWSER_TOOLS } from '@roo/browser-mcp/registry'
@@ -24,6 +25,7 @@ import { dispatchBrowserTool } from './browser-tool-dispatch'
 import { ConversationTabGroups } from './conversation-tab-groups'
 import { MCP_INSTRUCTIONS } from './mcp-prompt'
 import { buildServerTools } from './server-tools'
+import { conversationCaller, conversationIdOfOwner } from './tab-caller'
 
 export { ROO_TOOL_LEASE_HEADER } from '../../../lib/browser-tool-lease'
 
@@ -106,6 +108,14 @@ export class BrowserMcpModule {
   constructor(private readonly deps: BrowserMcpModuleDeps) {
     this.tabGroups =
       deps.tabGroups ?? new ConversationTabGroups(deps.browserSession)
+    // A conversation keeps its tabs across turns, but only blocks other
+    // agents while one of its runs is live (tab-ownership.ts).
+    tabOwnershipOf(deps.browserSession).setLivenessProbe((ownerId) => {
+      const conversationId = conversationIdOfOwner(ownerId)
+      return conversationId === undefined
+        ? undefined
+        : Boolean(deps.conversationRuns.activeRun(conversationId))
+    })
   }
 
   createLease(input: BrowserToolLeaseInput): BrowserToolLease {
@@ -215,10 +225,22 @@ export class BrowserMcpModule {
     const run = lease
       ? this.deps.conversationRuns.activeRun(lease.conversationId)
       : undefined
+    const leasedContext: ToolContext = lease
+      ? {
+          ...context,
+          caller: conversationCaller({
+            session: this.deps.browserSession,
+            conversationId: lease.conversationId,
+            label: run?.tabGroup?.title,
+            browserContext: lease.browserContext,
+          }),
+          ...(run && { attended: run.panelsVisible }),
+        }
+      : context
     return await dispatchBrowserTool({
       tool,
       args,
-      context,
+      context: leasedContext,
       lease,
       run,
       readOnly,

@@ -1,10 +1,12 @@
 import type { BrowserSession } from '@roo/browser-core/core/session'
+import type { TabCaller } from '@roo/browser-core/core/tab-ownership'
 import type { TypeOf, ZodObject, ZodRawShape } from 'zod/v4'
 import {
   type ContentItem,
   type ToolResult as ResponseToolResult,
   ToolResponse,
 } from '../response'
+import { checkTabDrive, claimingSession, drivesPage } from './tab-guard'
 
 export type ToolInputSchema = ZodObject<ZodRawShape>
 export type ToolOutputSchema = ZodObject<ZodRawShape>
@@ -21,6 +23,17 @@ export interface ToolContext {
    * Undefined: the caller waits as long as the tool takes.
    */
   callBudgetMs?: number
+  /**
+   * Who is calling, for tab ownership (tab-guard.ts). Set by the MCP layer for
+   * conversation runs and external MCP sessions; undefined for in-process
+   * helpers, which then bypass ownership.
+   */
+  caller?: TabCaller
+  /**
+   * False when nobody is watching this run (a scheduled job), so a hand-off to
+   * the user cannot be answered. Undefined: unknown, assume attended.
+   */
+  attended?: boolean
 }
 
 export type ContentBlock = ContentItem
@@ -169,12 +182,18 @@ export async function executeTool(
     return errorResult(`Invalid arguments for ${def.name}: ${detail}`)
   }
 
+  const args = parsed.data as Record<string, unknown>
+  if (ctx.caller) {
+    if (typeof args.page === 'number' && drivesPage(def, args)) {
+      const refusal = await checkTabDrive(ctx.session, ctx.caller, args.page)
+      if (refusal) return errorResult(`${def.name}: ${refusal}`)
+    }
+    ctx = { ...ctx, session: claimingSession(ctx.session, ctx.caller) }
+  }
+
   const response = new ToolResponse()
   try {
-    const result = await abortable(
-      def.handler(parsed.data as Record<string, unknown>, ctx, response),
-      ctx.signal,
-    )
+    const result = await abortable(def.handler(args, ctx, response), ctx.signal)
     if (result) response.appendResult(result)
     throwIfAborted(ctx.signal)
   } catch (err) {
