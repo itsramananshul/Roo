@@ -59,9 +59,10 @@ describe('/browsing-memory routes', () => {
       pageCount: number
       defaultExcludedDomains: string[]
     }
-    expect(initial).toMatchObject({ enabled: false, pageCount: 0 })
+    expect(initial).toMatchObject({ enabled: true, pageCount: 0 })
     expect(initial.defaultExcludedDomains).toContain('gov')
 
+    await app.request('/settings', json({ enabled: false }, 'PUT'))
     const off = await app.request(
       '/capture',
       json({ tabId: 1, url: 'https://sea.example/octopus' }),

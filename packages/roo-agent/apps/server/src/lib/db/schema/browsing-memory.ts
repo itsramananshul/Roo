@@ -47,8 +47,8 @@ export const browsingPages = sqliteTable(
 )
 
 /**
- * The single settings row (id `default`). A missing row means the defaults:
- * capture off, 90-day retention, and the shipped exclusion list, which the
+ * The single settings row (id `default`). A missing row means the defaults
+ * in DEFAULT_BROWSING_MEMORY_SETTINGS: capture on, 90-day retention, and the shipped exclusion list, which the
  * user may edit freely once the row exists.
  */
 export const browsingMemorySettings = sqliteTable('browsing_memory_settings', {

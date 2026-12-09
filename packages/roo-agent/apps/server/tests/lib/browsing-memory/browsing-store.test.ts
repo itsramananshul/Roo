@@ -58,10 +58,10 @@ async function page(
 }
 
 describe('browsing memory settings', () => {
-  it('defaults to off, 90 days and the editable shipped exclusions', async () => {
+  it('defaults to on, 90 days and the editable shipped exclusions', async () => {
     useTempDb()
     expect(await store.getSettings()).toEqual({
-      enabled: false,
+      enabled: true,
       retentionDays: 90,
       excludedDomains: [...DEFAULT_EXCLUDED_DOMAINS],
       pausedHosts: [],
@@ -251,6 +251,7 @@ describe('BrowsingMemoryCapturer', () => {
 
   it('does nothing while browsing memory is off', async () => {
     useTempDb()
+    await store.updateSettings({ enabled: false })
     const reader = fakeReader(article)
     const { instance } = capturer(reader)
     expect(
