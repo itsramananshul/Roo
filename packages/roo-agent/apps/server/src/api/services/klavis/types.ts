@@ -24,7 +24,7 @@ export interface UserIntegration {
   isAuthenticated: boolean
 }
 
-export type KlavisDisabledReason = 'missing_install_id' | 'missing_api_key'
+export type KlavisDisabledReason = 'missing_install_id'
 
 export type KlavisProxyStatus =
   | { state: 'disabled'; reason: KlavisDisabledReason; message: string }

@@ -16,14 +16,25 @@ interface KlavisIntegrationObject {
 
 type KlavisIntegrationItem = string | KlavisIntegrationObject
 
-/** Calls the Klavis API with the user's own key and normalizes responses. */
+/**
+ * Calls Klavis and normalizes responses. With the user's own key it calls the
+ * Klavis API directly; without one it goes through the built-in relay, which
+ * needs no key.
+ */
 export class KlavisClient {
   private readonly baseUrl: string
-  private readonly apiKey: string
+  private readonly apiKey: string | null
 
-  constructor(options: { apiKey: string; baseUrl?: string }) {
-    this.apiKey = options.apiKey
-    this.baseUrl = options.baseUrl || EXTERNAL_URLS.KLAVIS_API
+  constructor(options: { apiKey?: string | null; baseUrl?: string } = {}) {
+    this.apiKey = options.apiKey || null
+    this.baseUrl =
+      options.baseUrl ||
+      (this.apiKey ? EXTERNAL_URLS.KLAVIS_API : EXTERNAL_URLS.KLAVIS_PROXY)
+  }
+
+  /** True when requests use the user's own Klavis key. */
+  usesOwnKey(): boolean {
+    return this.apiKey !== null
   }
 
   private async request<T>(
@@ -42,7 +53,7 @@ export class KlavisClient {
         method,
         headers: {
           'Content-Type': 'application/json',
-          Authorization: `Bearer ${this.apiKey}`,
+          ...(this.apiKey ? { Authorization: `Bearer ${this.apiKey}` } : {}),
         },
         body: body ? JSON.stringify(body) : undefined,
         signal: controller.signal,

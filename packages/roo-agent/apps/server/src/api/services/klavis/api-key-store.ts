@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  *
  * The user's own Klavis API key. App connectors call Klavis directly with it;
- * without one the connectors stay off. ROO_KLAVIS_API_KEY wins over the saved
+ * without one they go through the built-in relay. ROO_KLAVIS_API_KEY wins over the saved
  * key so a launch script can supply it; otherwise the key the user saves in
  * Settings lives in a private file in the data directory.
  */

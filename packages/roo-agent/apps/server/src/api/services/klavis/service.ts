@@ -52,15 +52,11 @@ export class KlavisNotConfiguredError extends Error {
   }
 }
 
-export const KLAVIS_MISSING_API_KEY_MESSAGE =
-  'App connectors use your own Klavis account. Add your Klavis API key in Settings > Connect apps (get one at https://www.klavis.ai).'
-
 const MISSING_INSTALL_ID_MESSAGE =
   'App connectors are unavailable because this installation has no ID yet.'
 
 function disabledStatus(
   rooId: string | undefined,
-  apiKey: string | undefined,
 ): Extract<KlavisProxyStatus, { state: 'disabled' }> | null {
   if (!rooId) {
     return {
@@ -69,30 +65,25 @@ function disabledStatus(
       message: MISSING_INSTALL_ID_MESSAGE,
     }
   }
-  if (!apiKey) {
-    return {
-      state: 'disabled',
-      reason: 'missing_api_key',
-      message: KLAVIS_MISSING_API_KEY_MESSAGE,
-    }
-  }
   return null
 }
 
 export interface KlavisApiKeyStatus {
   configured: boolean
   source: KlavisApiKeySource | null
+  /** 'own-key' with the user's Klavis key, 'built-in' through the relay. */
+  connection: 'own-key' | 'built-in'
   status: KlavisProxyStatus
 }
 
 export interface KlavisServiceDeps {
   rooId?: string | null
-  /** The user's own Klavis API key; connectors stay off without one. */
+  /** The user's own Klavis API key; without one the built-in relay is used. */
   apiKey?: string | null
   /** Where the user's key is saved; required for the Settings routes. */
   apiKeyStore?: KlavisApiKeyStore
-  /** Builds the API client for a key; tests inject a fake. */
-  createClient?: (apiKey: string) => KlavisClient
+  /** Builds the API client for a key (null: the relay); tests inject a fake. */
+  createClient?: (apiKey: string | null) => KlavisClient
   client?: KlavisClient
   cache?: KlavisStrataCache
   connect?: (
@@ -105,8 +96,8 @@ export interface KlavisServiceDeps {
 export class KlavisService {
   private readonly rooId?: string
   private readonly apiKeyStore?: KlavisApiKeyStore
-  private readonly createClient: (apiKey: string) => KlavisClient
-  private client: KlavisClient | null
+  private readonly createClient: (apiKey: string | null) => KlavisClient
+  private client: KlavisClient
   private readonly cache: KlavisStrataCache
   private readonly connect: (
     deps: ConnectKlavisStrataSessionDeps,
@@ -122,8 +113,7 @@ export class KlavisService {
     this.apiKeyStore = deps.apiKeyStore
     this.createClient =
       deps.createClient ?? ((apiKey) => new KlavisClient({ apiKey }))
-    this.client =
-      deps.client ?? (deps.apiKey ? this.createClient(deps.apiKey) : null)
+    this.client = deps.client ?? this.createClient(deps.apiKey ?? null)
     this.cache = deps.cache ?? new KlavisStrataCache()
     this.connect = deps.connect ?? connectKlavisStrataSession
     this.retryDelaysMs = deps.retryDelaysMs ?? KLAVIS_PROXY_RETRY_BACKOFF_MS
@@ -132,15 +122,15 @@ export class KlavisService {
 
   private idleStatus(): KlavisProxyStatus {
     return (
-      disabledStatus(this.rooId, this.client ? 'set' : undefined) ?? {
+      disabledStatus(this.rooId) ?? {
         state: 'stopped',
       }
     )
   }
 
-  /** True once both the installation ID and a Klavis API key are present. */
+  /** True once the installation ID is known; a Klavis key is optional. */
   isConfigured(): boolean {
-    return disabledStatus(this.rooId, this.client ? 'set' : undefined) === null
+    return disabledStatus(this.rooId) === null
   }
 
   /**
@@ -149,7 +139,7 @@ export class KlavisService {
    */
   async setApiKey(apiKey: string | null): Promise<void> {
     await this.stop()
-    this.client = apiKey ? this.createClient(apiKey) : null
+    this.client = this.createClient(apiKey)
     if (this.rooId) this.cache.invalidate(this.rooId)
     this.status = this.idleStatus()
     this.start()
@@ -167,6 +157,7 @@ export class KlavisService {
     return {
       configured: Boolean(active),
       source: active?.source ?? null,
+      connection: active ? 'own-key' : 'built-in',
       status: this.getProxyStatus(),
     }
   }
@@ -322,7 +313,7 @@ export class KlavisService {
   }
 
   private async attemptConnect(attemptIndex: number): Promise<void> {
-    if (this.stopped || !this.rooId || !this.client) {
+    if (this.stopped || !this.rooId) {
       return
     }
 
@@ -400,14 +391,11 @@ export class KlavisService {
   }
 
   private requireConfigured(): { rooId: string; client: KlavisClient } {
-    const disabled = disabledStatus(this.rooId, this.client ? 'set' : undefined)
+    const disabled = disabledStatus(this.rooId)
     if (disabled) {
       throw new KlavisNotConfiguredError(disabled.reason, disabled.message)
     }
-    return {
-      rooId: this.rooId as string,
-      client: this.client as KlavisClient,
-    }
+    return { rooId: this.rooId as string, client: this.client }
   }
 
   private requireSupportedConnector(serverName: string): void {

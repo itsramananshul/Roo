@@ -5,6 +5,8 @@ import { useAgentServerUrl } from '@/modules/browser/agent-server-url.hooks'
 export interface KlavisApiKeyStatus {
   configured: boolean
   source: 'env' | 'settings' | null
+  /** 'own-key' with the user's key, 'built-in' through the relay otherwise. */
+  connection?: 'own-key' | 'built-in'
   status: { state: string; message?: string; error?: string }
 }
 
