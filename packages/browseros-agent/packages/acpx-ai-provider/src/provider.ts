@@ -164,6 +164,24 @@ export class AcpxProvider {
     }
   }
 
+  /**
+   * Switches the live session to another model.
+   *
+   * A session created before the user picked a model keeps its original one:
+   * acpx only reads `sessionOptions.model` when it creates the session, and
+   * reuses a persistent session without re-reading the option. This sets the
+   * agent's model config option explicitly, so a model chosen after a warm-up
+   * actually runs. Throws when the agent does not advertise that option.
+   */
+  async setModel(model: string): Promise<void> {
+    const trimmed = model.trim()
+    if (!trimmed) return
+    if (!this.runtime.setConfigOption) {
+      throw new Error('This agent does not support switching models')
+    }
+    await this.setConfigOption('model', trimmed)
+  }
+
   async getModels(
     opts: AcpxLanguageModelOptions = {},
   ): Promise<AcpRuntimeSessionModels | undefined> {
