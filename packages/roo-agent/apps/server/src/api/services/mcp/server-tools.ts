@@ -19,6 +19,7 @@
  */
 
 import type { ToolDefinition } from '@roo/browser-mcp/tools/framework'
+import type { ChatAccessMode } from '@roo/shared/schemas/agent'
 import type { BrowserContext } from '@roo/shared/schemas/browser-context'
 import {
   createAskUserToolFactory,
@@ -27,6 +28,7 @@ import {
 import { createRecallToolFactory } from '../../../lib/browsing-memory/recall-tool'
 import { PLAYBOOK_TOOL_FACTORIES } from '../../../lib/playbooks/playbook-tools'
 import { createWatchPageToolFactory } from '../../../lib/watches/watch-page-tool'
+import { createMacAppsToolFactory } from '../../../tools/mac-apps/mcp-tool'
 import { sandboxServerToolFactories } from '../../../tools/sandbox/mcp-tools'
 
 export interface ServerToolScope {
@@ -40,9 +42,22 @@ export interface ServerToolScope {
    * waiting" result before it. Undefined: the client waits indefinitely.
    */
   toolCallBudgetMs?: number
+  /**
+   * The conversation's access mode, for ACP leases (chat-service refreshes it
+   * every turn). Undefined for unleased clients and the native agent's lease.
+   */
+  getAccessMode?: () => ChatAccessMode | undefined
+  /** The user's latest message text, for tools that need their consent. */
+  getUserRequest?: () => string | undefined
 }
 
-export type ServerToolFactory = (scope: ServerToolScope) => ToolDefinition
+/**
+ * Builds a tool for one catalogue, or returns undefined to leave it out (a
+ * tool gated by the access mode or the platform).
+ */
+export type ServerToolFactory = (
+  scope: ServerToolScope,
+) => ToolDefinition | undefined
 
 export const SERVER_TOOL_FACTORIES: ServerToolFactory[] = [
   createWatchPageToolFactory(),
@@ -56,13 +71,17 @@ export const SERVER_TOOL_FACTORIES: ServerToolFactory[] = [
   createAskUserToolFactory(),
   // Keep waiting on a question ask_user handed back before the client's limit
   createAskUserWaitToolFactory(),
+  // Native macOS apps for ACP agents; Full access on macOS only
+  createMacAppsToolFactory(),
 ]
 
 export function buildServerTools(
   scope: ServerToolScope,
   readOnly: boolean,
 ): ToolDefinition[] {
-  const tools = SERVER_TOOL_FACTORIES.map((factory) => factory(scope))
+  const tools = SERVER_TOOL_FACTORIES.map((factory) => factory(scope)).filter(
+    (tool): tool is ToolDefinition => tool !== undefined,
+  )
   return readOnly
     ? tools.filter((tool) => tool.annotations?.readOnlyHint === true)
     : tools

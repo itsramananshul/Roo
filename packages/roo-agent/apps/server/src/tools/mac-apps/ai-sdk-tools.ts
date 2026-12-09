@@ -2,12 +2,10 @@
  * Native-agent (AI SDK) adapter for `mac_apps`.
  *
  * Offered only when the conversation is in Full access and the server runs
- * on macOS, like sandbox_exec. It is deliberately not served over /mcp to
- * ACP agents (Claude Code, Codex, OpenCode): the /mcp scope
- * (ServerToolScope) carries only the conversation id and browser context,
- * not the access mode, so it could not keep the tool out of Auto and Manual
- * conversations. Serving it there needs the lease to carry the access mode
- * first.
+ * on macOS, like sandbox_exec. ACP agents (Claude Code, Codex, OpenCode) get
+ * the same tool over /mcp through mcp-tool.ts, gated by the access mode their
+ * lease carries; the native agent's own loopback lease carries none, so it
+ * never sees a second copy there.
  *
  * Destructive controls are allowed when the user's latest message asked for
  * them; otherwise the user is asked to approve through the ask_user broker
