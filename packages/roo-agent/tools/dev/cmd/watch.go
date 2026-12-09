@@ -210,6 +210,8 @@ func buildWatchEnv(p proc.Ports, userDataDir string) ([]string, error) {
 func buildWatchEnvWithResolvedState(p proc.Ports, userDataDir string, stateKey string, stateDir string) []string {
 	env := proc.BuildEnv(p, "development")
 	env = replaceEnvValue(env, stateKey, stateDir)
+	// The browser reads its state dir from BROWSEROS_DIR, not ROO_DIR.
+	env = replaceEnvValue(env, proc.BrowserStateDirEnv, stateDir)
 	return append(env, fmt.Sprintf("%sUSER_DATA_DIR=%s", proc.EnvPrefix, userDataDir))
 }
 

@@ -59,6 +59,7 @@ func TestBuildWatchEnvForwardsProfileAndStateRoot(t *testing.T) {
 	for _, want := range []string{
 		"ROO_USER_DATA_DIR=/tmp/roo-dev-profile",
 		"ROO_DIR=" + filepath.Join(home, ".roo-dev"),
+		"BROWSEROS_DIR=" + filepath.Join(home, ".roo-dev"),
 		"ROO_SERVER_PORT=9123",
 	} {
 		if !hasEnvEntry(env, want) {
@@ -74,7 +75,7 @@ func TestBuildWatchEnvHonorsAndNormalizesStateOverride(t *testing.T) {
 	if err != nil {
 		t.Fatalf("buildWatchEnv returned error: %v", err)
 	}
-	if !hasEnvEntry(env, "ROO_DIR="+stateRoot) {
+	if !hasEnvEntry(env, "ROO_DIR="+stateRoot) || !hasEnvEntry(env, "BROWSEROS_DIR="+stateRoot) {
 		t.Fatalf("expected state override in %#v", env)
 	}
 }

@@ -82,3 +82,12 @@ export const SIDECAR_BROWSER_VERSION_KEY = 'browseros_version'
 
 /** Resource folder inside the browser framework that holds bundled CRXs. */
 export const BROWSER_BUNDLED_EXTENSIONS_DIR = 'browseros_extensions'
+
+/**
+ * Environment variable the browser itself reads for its product state
+ * directory (installation.json and friends); without it the browser uses
+ * ~/.browseros. Anything that launches the browser for development or tests
+ * sets it to the same directory as ROO_DIR so the two never split, and so a
+ * test browser never writes to the real home directory.
+ */
+export const BROWSER_STATE_DIR_ENV = 'BROWSEROS_DIR'
