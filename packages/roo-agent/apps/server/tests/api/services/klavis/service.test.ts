@@ -6,6 +6,7 @@
 import { describe, expect, it, mock } from 'bun:test'
 import { asSchema } from 'ai'
 import type { KlavisClient } from '../../../../src/api/services/klavis/client'
+import { MemoryConnectedAppsStore } from '../../../../src/api/services/klavis/connected-apps-store'
 import { KlavisService } from '../../../../src/api/services/klavis/service'
 import type {
   KlavisSessionHandle,
@@ -33,7 +34,10 @@ class StubKlavisClient {
     }
   }
 
+  getUserIntegrationsCalls = 0
+
   async getUserIntegrations(): Promise<UserIntegration[]> {
+    this.getUserIntegrationsCalls++
     return this.integrations
   }
 
@@ -74,6 +78,95 @@ function createHandle(
 const nextTick = () => new Promise((resolve) => setTimeout(resolve, 0))
 
 describe('KlavisService', () => {
+  it('contacts nothing at launch when the user has no connected apps', async () => {
+    const client = new StubKlavisClient()
+    let connects = 0
+    const service = new KlavisService({
+      rooId: 'roo-1',
+      createClient: () => asClient(client),
+      connectedAppsStore: new MemoryConnectedAppsStore(),
+      connect: async () => {
+        connects++
+        return createHandle()
+      },
+    })
+
+    await service.reloadApiKey()
+    await nextTick()
+
+    expect(connects).toBe(0)
+    expect(service.isActive()).toBe(false)
+    expect(service.getProxyStatus()).toEqual({ state: 'stopped' })
+    expect(service.buildAiSdkToolSet()).toEqual({})
+    expect(service.listAvailableConnectors().length).toBeGreaterThan(0)
+    expect(await service.getUserIntegrations()).toEqual([])
+    expect(client.getUserIntegrationsCalls).toBe(0)
+    expect(client.createStrataCalls).toEqual([])
+  })
+
+  it('connects at launch when the user has connected apps', async () => {
+    const service = new KlavisService({
+      rooId: 'roo-1',
+      createClient: () => asClient(new StubKlavisClient()),
+      connectedAppsStore: new MemoryConnectedAppsStore(['Slack']),
+      connect: async () => createHandle(),
+    })
+
+    await service.reloadApiKey()
+    await nextTick()
+
+    expect(service.getProxyStatus()).toEqual({ state: 'ready', toolCount: 1 })
+    expect(service.buildAiSdkToolSet().gmail_search).toBeDefined()
+    await service.stop()
+  })
+
+  it('starts when the user adds an app and remembers connected apps', async () => {
+    const client = new StubKlavisClient()
+    const store = new MemoryConnectedAppsStore()
+    let connects = 0
+    const service = new KlavisService({
+      rooId: 'roo-1',
+      client: asClient(client),
+      connectedAppsStore: store,
+      connect: async () => {
+        connects++
+        return createHandle({ tools: [] })
+      },
+    })
+
+    const intent = await service.createConnectionIntent('Slack')
+    expect(intent.oauthUrl).toBe('https://oauth.test/Slack')
+    await nextTick()
+    expect(connects).toBe(1)
+    expect(service.isActive()).toBe(true)
+
+    client.integrations = [
+      { name: 'Slack', isAuthenticated: true },
+      { name: 'Gmail', isAuthenticated: false },
+    ]
+    await service.getUserIntegrations()
+    expect(await store.read()).toEqual(['Slack'])
+
+    await service.removeConnector('Slack')
+    expect(await store.read()).toEqual([])
+    await service.stop()
+  })
+
+  it('refreshes integrations once activated from Connect apps', async () => {
+    const client = new StubKlavisClient()
+    client.integrations = [{ name: 'Slack', isAuthenticated: true }]
+    const service = new KlavisService({
+      rooId: 'roo-1',
+      client: asClient(client),
+      connect: async () => await new Promise(() => {}),
+    })
+
+    service.activate()
+
+    expect(await service.getUserIntegrations()).toEqual(client.integrations)
+    expect(client.getUserIntegrationsCalls).toBe(1)
+  })
+
   it('exposes connector discovery before the proxy is ready', async () => {
     const client = new StubKlavisClient()
     client.integrations = [{ name: 'Slack', isAuthenticated: true }]

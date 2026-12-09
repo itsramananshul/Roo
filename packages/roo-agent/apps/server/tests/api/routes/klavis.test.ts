@@ -26,9 +26,13 @@ afterEach(() => {
   globalThis.fetch = originalFetch
 })
 
+// The Strata session never opens in these route tests; each test stubs fetch
+// for the one Klavis call it checks.
+const neverConnect = () => new Promise<never>(() => {})
+
 function createRoute(rooId = 'user-123', apiKey: string | null = 'key') {
   return createKlavisRoutes({
-    klavis: new KlavisService({ rooId, apiKey }),
+    klavis: new KlavisService({ rooId, apiKey, connect: neverConnect }),
   })
 }
 
@@ -40,7 +44,7 @@ describe('createKlavisRoutes', () => {
       })) as typeof fetch
 
     const route = createRoute()
-    const response = await route.request('/user-integrations')
+    const response = await route.request('/user-integrations?refresh=1')
     const body = await response.json()
 
     assert.strictEqual(response.status, 200)
@@ -63,7 +67,7 @@ describe('createKlavisRoutes', () => {
       })) as typeof fetch
 
     const route = createRoute()
-    const response = await route.request('/user-integrations')
+    const response = await route.request('/user-integrations?refresh=1')
     const body = await response.json()
 
     assert.strictEqual(response.status, 200)
@@ -149,7 +153,7 @@ describe('createKlavisRoutes', () => {
     }) as typeof fetch
 
     const route = createRoute('user-123', 'klavis-secret')
-    const response = await route.request('/user-integrations')
+    const response = await route.request('/user-integrations?refresh=1')
 
     assert.strictEqual(response.status, 200)
     assert.deepStrictEqual(calls, [
@@ -172,7 +176,7 @@ describe('createKlavisRoutes', () => {
     }) as typeof fetch
 
     const route = createRoute('user-123', null)
-    const response = await route.request('/user-integrations')
+    const response = await route.request('/user-integrations?refresh=1')
 
     assert.strictEqual(response.status, 200)
     assert.deepStrictEqual(calls, [
@@ -181,6 +185,38 @@ describe('createKlavisRoutes', () => {
         auth: null,
       },
     ])
+  })
+
+  it('contacts nothing at launch or in the app list without connected apps', async () => {
+    const calls: string[] = []
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      calls.push(String(input))
+      return Response.json({ integrations: ['Slack'] })
+    }) as typeof fetch
+    let connects = 0
+    const klavis = new KlavisService({
+      rooId: 'user-123',
+      connect: async () => {
+        connects++
+        return await neverConnect()
+      },
+    })
+    await klavis.reloadApiKey()
+    const route = createKlavisRoutes({ klavis })
+
+    const servers = await (await route.request('/servers')).json()
+    assert.ok(servers.count > 0)
+    const status = await (await route.request('/api-key')).json()
+    assert.strictEqual(status.connection, 'built-in')
+    const integrations = await (
+      await route.request('/user-integrations')
+    ).json()
+    assert.deepStrictEqual(integrations, { integrations: [], count: 0 })
+
+    assert.deepStrictEqual(calls, [])
+    assert.strictEqual(connects, 0)
+    assert.strictEqual(klavis.isActive(), false)
+    await klavis.stop()
   })
 
   it('saves, reports and clears the key without ever returning it', async () => {
