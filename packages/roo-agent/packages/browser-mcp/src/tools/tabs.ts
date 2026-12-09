@@ -15,7 +15,7 @@ import { openerTabId, releaseTabLive } from './tab-guard'
 export const tabs = defineTool({
   name: 'tabs',
   description:
-    "Manage browser tabs. `list` returns every open page, `active` shows the current front page, `new` opens a fresh page in the background (the user's view never changes), `show` takes the user to one of your pages (selects its tab and brings its window to the front; `focus` is the same), `close` closes a page, `release` gives a page you opened back to the user when you no longer need it, and `handoff` gives it back as a result the user should look at or finish (it stays open). Each page in `list` shows its owner: `yours` (opened by you or handed to you), `user` (the user's own tab: read it, but do not drive it unless the user hands it over) or another agent's (never touch it). Work in background pages; use `show` (with a short `reason`) only when seeing the page helps the user: a result to look at, a step they must do themselves (login, payment, captcha), or when they ask to see it. Do not bounce the user between tabs. When a task would disrupt a tab the user is actively using, prefer cloning it: copy its URL from `list` into `tabs new`, then work in the new page.",
+    "Manage browser tabs. `list` returns every open page, `active` shows the current front page, `new` opens a fresh page in the background (the user's view never changes), `show` takes the user to a page (selects its tab and brings its window to the front; `focus` is the same): one of yours, or one of the user's own tabs (for example when they ask to be taken to it), never another agent's, `close` closes a page, `release` gives a page you opened back to the user when you no longer need it, and `handoff` gives it back as a result the user should look at or finish (it stays open). Each page in `list` shows its owner: `yours` (opened by you or handed to you), `user` (the user's own tab: read it, but do not drive it unless the user hands it over) or another agent's (never touch it). Work in background pages; use `show` (with a short `reason`) only when seeing the page helps the user: a result to look at, a step they must do themselves (login, payment, captcha), or when they ask to see it. Do not bounce the user between tabs. When a task would disrupt a tab the user is actively using, prefer cloning it: copy its URL from `list` into `tabs new`, then work in the new page.",
   input: z
     .object({
       action: z
@@ -151,10 +151,11 @@ function ownerField(view: TabOwnerView | undefined): string {
 }
 
 /**
- * `show`: brings one of the caller's pages in front of the user (selects the
- * tab, raises its window). The only agent path that changes the user's view
- * on purpose, so it is limited to pages the caller works in; the user's other
- * tabs and other agents' tabs are refused.
+ * `show`: brings a page in front of the user (selects the tab, raises its
+ * window). The only agent path that changes the user's view, and only when
+ * the agent chooses to show something: its own pages, or the user's own tabs
+ * (as when the user asks to be taken to one). Another agent's tab is
+ * refused. Showing never claims the tab, so a user tab stays the user's.
  */
 async function showPage(
   ctx: ToolContext,
@@ -173,11 +174,10 @@ async function showPage(
         ctx.caller,
         openerTabId(ctx.session, info.targetId),
       )
-      if (!decision.ok) {
+      // The user's own tabs may be shown; only another agent's is refused.
+      if (!decision.ok && decision.reason === 'other-agent') {
         return errorResult(
-          decision.reason === 'other-agent'
-            ? `tabs ${action}: page ${pageId} is in use by another agent (${decision.claim.label}); you can only show the user pages you work in.`
-            : `tabs ${action}: page ${pageId} is the user's own tab, not one you work in, so it was not brought to the front. Show only pages you opened or were handed; if the user should look at their tab, say so in your reply.`,
+          `tabs ${action}: page ${pageId} is in use by another agent (${decision.claim.label}); show the user your own pages or their own tabs.`,
         )
       }
     }
