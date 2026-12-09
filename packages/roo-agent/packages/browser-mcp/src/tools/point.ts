@@ -2,6 +2,7 @@ import { z } from 'zod/v4'
 import { defineTool, errorResult, textResult } from './framework'
 import { pageMarksKey } from './marks-store'
 import { MAX_PROMPT_CHARS, type PickOutcome, pickElement } from './point-picker'
+import { otherAgentRefusal, pageHeldByOther } from './tab-guard'
 
 export {
   type PickedElement,
@@ -69,6 +70,12 @@ export const point = defineTool({
     .strict(),
   annotations: { title: 'Ask the user to point', readOnlyHint: true },
   handler: async (args, ctx, response) => {
+    // point is read-only (it changes nothing in the page), so the drive guard
+    // does not see it; but it raises the tab and puts a picker on it, which
+    // must never happen to a tab another agent is working in.
+    if (pageHeldByOther(ctx.session, ctx.caller, args.page)) {
+      return errorResult(otherAgentRefusal(ctx.session, 'point', args.page))
+    }
     const key = pageMarksKey(ctx.session, args.page)
     const existing = pendingPicks.get(key)
     if (args.action === 'cancel') {

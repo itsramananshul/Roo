@@ -11,7 +11,24 @@ import { defineTool, errorResult, textResult } from './framework'
  * These are DevTools overrides: Chromium keeps them per browser context while
  * this CDP connection lives and drops them when it closes (or on `reset`).
  * They never edit the user's saved site settings.
+ *
+ * Overrides are browser-wide, but each caller only takes back its own: the
+ * overrides are recorded per caller, and `reset` returns just that caller's
+ * to "prompt" while another agent still has overrides of its own (the full
+ * Browser.resetPermissions only when nobody else does).
  */
+
+/** Overrides set per caller ('' = no identity), as "origin\u0000permission". */
+const overridesByCaller = new WeakMap<object, Map<string, Set<string>>>()
+
+function callerOverrides(connection: object): Map<string, Set<string>> {
+  let map = overridesByCaller.get(connection)
+  if (!map) {
+    map = new Map()
+    overridesByCaller.set(connection, map)
+  }
+  return map
+}
 
 /** Model-facing names mapped to W3C PermissionDescriptor names. */
 const PERMISSIONS = {
@@ -81,9 +98,35 @@ export const site_permissions = defineTool({
         'site_permissions: the browser connection is unavailable.',
       )
     }
+    const connection = (ctx.session as { protocol?: object }).protocol ?? {}
+    const byCaller = callerOverrides(connection)
+    const me = ctx.caller?.id ?? ''
     if (args.action === 'reset') {
-      await browser.resetPermissions()
-      return textResult('Cleared all permission overrides.', { reset: true })
+      const mine = byCaller.get(me) ?? new Set<string>()
+      byCaller.delete(me)
+      const othersHold = new Set(
+        [...byCaller.values()].flatMap((keys) => [...keys]),
+      )
+      if (othersHold.size === 0) {
+        await browser.resetPermissions()
+        return textResult('Cleared all permission overrides.', { reset: true })
+      }
+      // Another agent's grants stay; only this caller's go back to asking.
+      let cleared = 0
+      for (const key of mine) {
+        if (othersHold.has(key)) continue
+        const [origin, name] = key.split('\u0000') as [string, PermissionName]
+        await browser.setPermission({
+          permission: PERMISSIONS[name],
+          setting: 'prompt',
+          origin,
+        })
+        cleared++
+      }
+      return textResult(
+        `Cleared your ${cleared} permission override(s); other agents' overrides are kept.`,
+        { reset: true, cleared },
+      )
     }
 
     if (!args.origin || !args.permission || !args.setting) {
@@ -108,6 +151,9 @@ export const site_permissions = defineTool({
       setting,
       origin,
     })
+    const mine = byCaller.get(me) ?? new Set<string>()
+    mine.add(`${origin}\u0000${args.permission}`)
+    byCaller.set(me, mine)
     return textResult(
       `${args.permission} on ${origin}: ${setting}. Reload the page if it already asked.`,
       { origin, permission: args.permission, setting },

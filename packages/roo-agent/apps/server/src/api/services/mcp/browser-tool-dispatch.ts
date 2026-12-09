@@ -12,6 +12,10 @@
  */
 
 import type { BrowserSession } from '@roo/browser-core/core/session'
+import {
+  type TabCaller,
+  tabOwnershipOf,
+} from '@roo/browser-core/core/tab-ownership'
 import type { BrowserOutputFileAccess } from '@roo/browser-mcp/output-file'
 import { withBrowserOutputFileAccess } from '@roo/browser-mcp/output-file'
 import {
@@ -159,7 +163,12 @@ async function executeBrowserTool(call: BrowserToolCall): Promise<ToolResult> {
         ? signals[0]
         : AbortSignal.any(signals)
   const session = call.run
-    ? trackBrowserSessionPages(call.context.session, call.trace, call.run)
+    ? trackBrowserSessionPages(
+        call.context.session,
+        call.trace,
+        call.run,
+        call.context.caller,
+      )
     : call.context.session
 
   return await withBrowserOutputFileAccess(call.lease?.outputFileAccess, () =>
@@ -209,15 +218,20 @@ function trackBrowserSessionPages(
   session: BrowserSession,
   trace: BrowserToolPageTrace,
   run: ActiveConversationRun,
+  caller: TabCaller | undefined,
 ): BrowserSession {
   // Every page the call actually touches glows for this run (see
-  // ConversationRuns.markWorkingTabs); pages merely listed do not.
+  // ConversationRuns.markWorkingTabs); pages merely listed do not. Reading a
+  // tab another agent is working in leaves its glow with that agent: with
+  // several runs at once, one tab must never be claimed by two glows.
   // Presentation only: a failure here must never fail the tool call.
   const markWorking = (pageId: unknown) => {
     if (typeof pageId !== 'number') return
     try {
       const tabId = session.pages.getTabId(pageId)
-      if (tabId !== undefined) run.markWorkingTabs([tabId])
+      if (tabId === undefined) return
+      if (caller && tabOwnershipOf(session).heldByOther(tabId, caller)) return
+      run.markWorkingTabs([tabId])
     } catch {}
   }
   const trackedPages = new Proxy(session.pages, {

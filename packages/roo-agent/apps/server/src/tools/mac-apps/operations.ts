@@ -14,6 +14,10 @@ import { execFile } from 'node:child_process'
 import { chmod, mkdir, readFile, rm } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { isAbsolute, join, resolve } from 'node:path'
+import {
+  ExclusiveLane,
+  ExclusiveLaneBusyError,
+} from '@roo/browser-core/core/exclusive-lane'
 import { ocrImageFile } from '@roo/browser-mcp/documents/ocr'
 import { getToolOutputDir } from '@roo/browser-mcp/tool-output-dir'
 import { z } from 'zod/v4'
@@ -221,7 +225,49 @@ export const AUTOMATION_STEPS =
 export const SCREEN_RECORDING_STEPS =
   'macOS Screen Recording permission is missing, so screenshots would show no window content. Ask the user to open System Settings → Privacy & Security → Screen & System Audio Recording and turn on "Roo", then quit and reopen Roo. tree still works without it.'
 
+/**
+ * Script requests that bring an app to the front or send it clicks and
+ * keystrokes. The frontmost app and keyboard focus are one per Mac: if two
+ * agent runs did this at once, one run's keystrokes could land in the other
+ * run's app between its "activate" and its "type". These requests therefore
+ * run one at a time across every conversation (each is one short osascript),
+ * and a request that waits longer than MAC_FOREGROUND_WAIT_MS is refused with
+ * nothing done. Reads (apps, tree, hit, find, focused) never wait.
+ */
+const FOREGROUND_MODES: ReadonlySet<ScriptRequest['mode']> = new Set([
+  'act',
+  'click_at',
+  'scroll_at',
+  'menu',
+  'keys',
+])
+export const MAC_FOREGROUND_WAIT_MS = 30_000
+export const macForegroundLane = new ExclusiveLane(
+  "The Mac's keyboard and frontmost app",
+  MAC_FOREGROUND_WAIT_MS,
+)
+const FOREGROUND_BUSY = 'foreground-busy'
+const FOREGROUND_BUSY_TEXT =
+  "Another task is using the Mac's keyboard and frontmost app right now, so nothing was done. Try again in a moment."
+
+/** Runs `work` alone in the foreground lane; busy or stopped become values. */
+async function onForeground<T>(
+  work: () => Promise<T>,
+  signal: AbortSignal | undefined,
+  busy: () => T,
+  stopped: () => T,
+): Promise<T> {
+  try {
+    return await macForegroundLane.run(work, { signal })
+  } catch (error) {
+    if (error instanceof ExclusiveLaneBusyError) return busy()
+    if (signal?.aborted) return stopped()
+    throw error
+  }
+}
+
 function failureText(outcome: Extract<ScriptOutcome, { ok: false }>): string {
+  if (outcome.detail === FOREGROUND_BUSY) return FOREGROUND_BUSY_TEXT
   switch (outcome.kind) {
     case 'accessibility':
       return ACCESSIBILITY_STEPS
@@ -397,7 +443,15 @@ export async function runMacApps(
   }
   const run = ctx.run ?? runMacAppsScript
   const session = ctx.session ?? macAppsSessions.get(ctx.conversationId)
-  const call = async (req: ScriptRequest) => run(req, ctx.signal)
+  const call = async (req: ScriptRequest): Promise<ScriptOutcome> =>
+    FOREGROUND_MODES.has(req.mode)
+      ? onForeground(
+          () => run(req, ctx.signal),
+          ctx.signal,
+          () => ({ ok: false, kind: 'other', detail: FOREGROUND_BUSY }),
+          () => ({ ok: false, kind: 'other', detail: 'stopped' }),
+        )
+      : run(req, ctx.signal)
 
   const listApps = async (): Promise<AppEntry[] | MacAppsToolResult> => {
     const out = await call({ mode: 'apps' })
@@ -568,7 +622,13 @@ async function actOpen(kit: Kit): Promise<MacAppsToolResult> {
     ...(target ? [target] : []),
   ]
   const exec = ctx.exec ?? defaultExec
-  const opened = await exec('/usr/bin/open', openArgs, ctx.signal)
+  // Launching or activating an app takes the foreground: same lane as input.
+  const opened = await onForeground(
+    () => exec('/usr/bin/open', openArgs, ctx.signal),
+    ctx.signal,
+    () => ({ ok: false, stdout: '', stderr: FOREGROUND_BUSY_TEXT }),
+    () => ({ ok: false, stdout: '', stderr: 'Stopped by the user.' }),
+  )
   if (!opened.ok) {
     return fail(
       `open failed: ${opened.stderr.trim().slice(0, 300) || 'unknown error'}. Nothing was opened.`,

@@ -78,6 +78,46 @@ export async function checkTabDrive(
     : `Page ${pageId} is the user's own tab, which agents do not drive unless the user hands it over (starts the task on it or attaches it to the message). Open your own copy with tabs action="new" and its URL from tabs list, or ask the user (ask_user kind "takeover") to do this step.`
 }
 
+/**
+ * True when `pageId` is a tab another agent is still working in. Callers
+ * without an identity (in-process helpers) see nothing as foreign. Used by
+ * tools that do not drive a page through `page` (showing, grouping, closing a
+ * window) and by listings that should not attribute another run's dialogs,
+ * popups or downloads to this caller.
+ */
+export function pageHeldByOther(
+  session: BrowserSession,
+  caller: TabCaller | undefined,
+  pageId: number,
+): boolean {
+  if (!caller) return false
+  const pages = session.pages as Partial<BrowserSession['pages']> | undefined
+  const tabId = pages?.getInfo?.(pageId)?.tabId
+  return typeof tabId === 'number' && tabHeldByOther(session, caller, tabId)
+}
+
+/** Like pageHeldByOther, for a Chrome tab id. */
+export function tabHeldByOther(
+  session: BrowserSession,
+  caller: TabCaller | undefined,
+  tabId: number,
+): boolean {
+  if (!caller) return false
+  return tabOwnershipOf(session).heldByOther(tabId, caller)
+}
+
+/** Model-facing refusal for touching another agent's tab. */
+export function otherAgentRefusal(
+  session: BrowserSession,
+  tool: string,
+  pageId: number,
+): string {
+  const tabId = session.pages.getInfo(pageId)?.tabId
+  const claim =
+    typeof tabId === 'number' ? tabOwnershipOf(session).get(tabId) : undefined
+  return `${tool}: page ${pageId} is in use by another agent${claim ? ` (${claim.label})` : ''}. Agents never touch each other's tabs; work in your own pages (tabs action="new").`
+}
+
 /** The tab that opened the popup `targetId`, when it was recorded as one. */
 export function openerTabId(
   session: BrowserSession,

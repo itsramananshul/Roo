@@ -31,4 +31,21 @@ describe('tab caller', () => {
     expect(conversationIdOfOwner(caller.id)).toBe('c1')
     expect(conversationIdOfOwner('mcp:abc')).toBeUndefined()
   })
+
+  it("names the tab the turn started on as the run's own current page", () => {
+    const sidePanel = conversationCaller({
+      session,
+      conversationId: 'c1',
+      browserContext: { activeTab: { id: 7, pageId: 7 } },
+    })
+    expect(sidePanel.contextTabId).toBe(707)
+    const selectedOnly = conversationCaller({
+      session,
+      conversationId: 'c2',
+      browserContext: { selectedTabs: [{ id: 55 }] },
+    })
+    // Attached tabs are handed over, but none is the run's current page.
+    expect(selectedOnly.contextTabId).toBeUndefined()
+    expect(selectedOnly.grantedTabIds).toEqual([55])
+  })
 })

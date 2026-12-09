@@ -1,6 +1,6 @@
 import type { PendingDialog } from '@roo/browser-core/core/page-ui'
 import type { BrowserSession } from '@roo/browser-core/core/session'
-import { downloadsOf } from './downloads-tracker'
+import { downloadsFromPage, downloadsOf } from './downloads-tracker'
 import { setIntercept } from './file-chooser'
 import {
   type DialogRace,
@@ -148,7 +148,12 @@ export async function runWithBrowserUi<T>(
   }
 
   if (downloads && downloadCursor !== undefined) {
-    const started = downloads.since(downloadCursor)
+    // Only this page's downloads: another agent's tab may start one while
+    // this action runs, and it must not be reported as this click's.
+    const started = downloads.since(
+      downloadCursor,
+      downloadsFromPage(session, downloads, pageId),
+    )
     for (const record of started) {
       notes.push(
         `Download started: ${JSON.stringify(record.suggestedFilename)} (guid ${record.guid}, ${record.state}). Use \`downloads\` action="wait" to get the saved file.`,

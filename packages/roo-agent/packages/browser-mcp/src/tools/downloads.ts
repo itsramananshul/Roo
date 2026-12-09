@@ -3,9 +3,11 @@ import { z } from 'zod/v4'
 import { getToolOutputDir } from '../tool-output-dir'
 import { startCallBudget } from './call-budget'
 import {
+  claimerOf,
   type DownloadRecord,
   downloadsOf,
   formatDownload,
+  visibleDownloads,
 } from './downloads-tracker'
 import { defineTool, errorResult, textResult } from './framework'
 import { recordBrowserOutputFile } from './output-file'
@@ -25,7 +27,9 @@ function toStructured(record: DownloadRecord) {
 /**
  * `downloads`: downloads the browser has started since the agent began
  * watching (any tab, including ones the user started), with wait and cancel.
- * Bookkeeping lives in downloads-tracker.ts.
+ * Bookkeeping lives in downloads-tracker.ts. With many agents at once, a
+ * caller sees and collects only downloads that did not come from another
+ * running agent's tabs, and "collected" is tracked per caller.
  */
 export const downloads = defineTool({
   name: 'downloads',
@@ -61,12 +65,18 @@ export const downloads = defineTool({
       return errorResult('downloads: the browser connection is unavailable.')
     }
     await tracker.ensureEvents()
+    const claimer = claimerOf(ctx.caller)
+    const visible = visibleDownloads(ctx.session, tracker, ctx.caller)
+    const lookup = (guid: string) => {
+      const record = tracker.get(guid)
+      return record && (!visible || visible(record)) ? record : undefined
+    }
 
     if (args.action === 'list') {
-      const records = tracker.list()
+      const records = tracker.list(visible)
       return textResult(
         records.length
-          ? records.map(formatDownload).join('\n')
+          ? records.map((record) => formatDownload(record, claimer)).join('\n')
           : 'No downloads seen yet.',
         { downloads: records.map(toStructured) },
       )
@@ -85,6 +95,7 @@ export const downloads = defineTool({
         args.since,
         budget.remainingMs(),
         ctx.signal,
+        visible,
       )
       if (!started) {
         return textResult(
@@ -98,15 +109,18 @@ export const downloads = defineTool({
     // that finished between the click and this call is not missed; with none
     // pending (and no cancel), wait for the next one to start.
     let target = args.guid
-      ? tracker.get(args.guid)
+      ? lookup(args.guid)
       : (sinceTarget ??
-        (args.action === 'cancel' ? undefined : tracker.oldestUnclaimed()))
+        (args.action === 'cancel'
+          ? undefined
+          : tracker.oldestUnclaimed(claimer, visible)))
     if (!target && !args.guid && args.action === 'wait') {
       const cursor = tracker.cursor()
       const started = await tracker.waitForStart(
         cursor,
         budget.remainingMs(),
         ctx.signal,
+        visible,
       )
       if (!started) {
         return textResult(
@@ -129,9 +143,12 @@ export const downloads = defineTool({
         return errorResult(`downloads cancel: it is already ${target.state}.`)
       }
       await tracker.cancel(target.guid)
-      return textResult(`Canceled download ${formatDownload(target)}`, {
-        download: toStructured(target),
-      })
+      return textResult(
+        `Canceled download ${formatDownload(target, claimer)}`,
+        {
+          download: toStructured(target),
+        },
+      )
     }
 
     const finished = await tracker.waitForFinish(
@@ -141,7 +158,7 @@ export const downloads = defineTool({
     )
     if (finished.state === 'inProgress') {
       return textResult(
-        `Still downloading ${formatDownload(finished)}. Call downloads action="wait" with guid "${finished.guid}" again to keep waiting.`,
+        `Still downloading ${formatDownload(finished, claimer)}. Call downloads action="wait" with guid "${finished.guid}" again to keep waiting.`,
         { download: toStructured(finished), stillDownloading: true },
       )
     }
@@ -155,8 +172,8 @@ export const downloads = defineTool({
     ) {
       recordBrowserOutputFile(finished.filePath)
     }
-    tracker.claim(finished.guid)
-    return textResult(formatDownload(finished), {
+    tracker.claim(finished.guid, claimer)
+    return textResult(formatDownload(finished, claimer), {
       download: toStructured(finished),
     })
   },

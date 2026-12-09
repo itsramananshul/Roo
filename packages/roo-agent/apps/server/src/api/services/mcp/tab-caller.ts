@@ -48,15 +48,32 @@ export function grantedTabIds(
   return [...ids]
 }
 
+/**
+ * The Chrome tab this turn started on (the panel's tab, or the New Tab chat
+ * itself): the run's own "current page", whatever tab is in front.
+ */
+export function contextTabId(
+  session: Pick<BrowserSession, 'pages'>,
+  browserContext: BrowserContext | undefined,
+): number | undefined {
+  const tab = browserContext?.activeTab
+  if (!tab) return undefined
+  const fromPage =
+    tab.pageId !== undefined ? session.pages.getTabId(tab.pageId) : undefined
+  return fromPage ?? tab.id
+}
+
 export function conversationCaller(input: {
   session: Pick<BrowserSession, 'pages'>
   conversationId: string
   label?: string
   browserContext: BrowserContext | undefined
 }): TabCaller {
+  const current = contextTabId(input.session, input.browserContext)
   return {
     id: conversationOwnerId(input.conversationId),
     label: input.label ?? 'agent run',
     grantedTabIds: grantedTabIds(input.session, input.browserContext),
+    ...(current !== undefined && { contextTabId: current }),
   }
 }

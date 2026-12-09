@@ -10,6 +10,39 @@ const alice = { id: 'conversation:a', label: 'run a' }
 const bob = { id: 'conversation:b', label: 'run b' }
 
 describe('TabOwnership', () => {
+  it('tells whether another live owner holds a tab', () => {
+    let live = true
+    const ownership = new TabOwnership()
+    ownership.setLivenessProbe(() => live)
+    ownership.claim(1, alice)
+    expect(ownership.heldByOther(1, bob)).toBe(true)
+    expect(ownership.heldByOther(1, alice)).toBe(false)
+    // Unclaimed tabs are the user's, not another agent's.
+    expect(ownership.heldByOther(2, bob)).toBe(false)
+    // A finished run no longer holds its tabs.
+    live = false
+    expect(ownership.heldByOther(1, bob)).toBe(false)
+    live = true
+    ownership.mark(1, alice, 'released')
+    expect(ownership.heldByOther(1, bob)).toBe(false)
+  })
+
+  it('remembers the tab each owner used last', () => {
+    let now = 0
+    const ownership = new TabOwnership(() => now)
+    ownership.claim(1, alice)
+    now = 1
+    ownership.claim(2, alice)
+    now = 2
+    ownership.claim(3, bob)
+    expect(ownership.lastUsedBy(alice.id)).toBe(2)
+    now = 3
+    ownership.checkDrive(1, alice)
+    expect(ownership.lastUsedBy(alice.id)).toBe(1)
+    expect(ownership.lastUsedBy(bob.id)).toBe(3)
+    expect(ownership.lastUsedBy('conversation:none')).toBeUndefined()
+  })
+
   it('lets the owner drive and refuses another live agent', () => {
     const ownership = new TabOwnership()
     ownership.claim(1, alice)
