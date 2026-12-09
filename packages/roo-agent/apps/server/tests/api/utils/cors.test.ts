@@ -34,6 +34,13 @@ describe('isAllowedOrigin', () => {
     ).toBe(true)
   })
 
+  it('accepts the macOS app extension origin when env is unset', () => {
+    delete process.env.ROO_TRUSTED_ORIGINS
+    expect(
+      isAllowedOrigin('chrome-extension://iabchgbhjfnkjmbmhcncfjmjbdiomica'),
+    ).toBe(true)
+  })
+
   it('rejects unknown origins when env is empty', () => {
     process.env.ROO_TRUSTED_ORIGINS = ''
     expect(isAllowedOrigin('https://example.com')).toBe(false)
