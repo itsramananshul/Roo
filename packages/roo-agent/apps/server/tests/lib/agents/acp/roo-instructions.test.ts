@@ -30,6 +30,16 @@ describe('acpWorkspaceDir', () => {
   })
 })
 
+describe('ROO_ACP_INSTRUCTIONS', () => {
+  it('keeps work in background tabs and shows a tab only on purpose', () => {
+    expect(ROO_ACP_INSTRUCTIONS).toContain('Work in background tabs')
+    expect(ROO_ACP_INSTRUCTIONS).toContain('`tabs` action="show"')
+    expect(ROO_ACP_INSTRUCTIONS).toContain(
+      'Do not bounce the user between tabs',
+    )
+  })
+})
+
 describe('ensureAcpWorkspace', () => {
   it('creates the workspace and writes CLAUDE.md and AGENTS.md with the instructions', async () => {
     const rooDir = await mkdtemp(join(tmpdir(), 'acp-instructions-'))

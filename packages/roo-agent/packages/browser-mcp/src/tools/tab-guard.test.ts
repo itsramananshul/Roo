@@ -37,10 +37,15 @@ function fakeSession() {
         sessionId: `s${pageId}`,
         targetId: `t${pageId}`,
       }),
+      activate: async (pageId: number) => {
+        calls.push(`activate:${pageId}`)
+        return pages.get(pageId)
+      },
       newPage: async (
         url: string,
-        opts?: { onCreated?: (tabId: number) => void },
+        opts?: { background?: boolean; onCreated?: (tabId: number) => void },
       ) => {
+        calls.push(`new:background=${opts?.background}`)
         const pageId = nextPage++
         pages.set(pageId, {
           pageId,
@@ -69,6 +74,9 @@ describe('tab ownership guard', () => {
       drivesPage({ name: 'snapshot', annotations: { readOnlyHint: true } }, {}),
     ).toBe(false)
     expect(drivesPage({ name: 'tabs' }, { action: 'focus' })).toBe(false)
+    expect(drivesPage({ name: 'tabs' }, { action: 'show', page: 1 })).toBe(
+      false,
+    )
     expect(drivesPage({ name: 'cookies' }, { action: 'list' })).toBe(false)
     expect(drivesPage({ name: 'crawl' }, { page: 1 })).toBe(false)
   })
@@ -134,6 +142,111 @@ describe('tab ownership guard', () => {
       { session, caller: agent },
     )
     expect(JSON.stringify(again.content)).toContain('handed off')
+  })
+
+  it('opens new tabs in the background even when asked for the foreground', async () => {
+    const { session, calls } = fakeSession()
+    await executeTool(
+      tabs,
+      { action: 'new', url: 'https://a.test', background: false },
+      { session, caller: agent },
+    )
+    expect(calls).toContain('new:background=true')
+    expect(calls.some((call) => call.startsWith('activate:'))).toBe(false)
+  })
+
+  it('shows the user a tab the agent works in, with its reason', async () => {
+    const { session, calls } = fakeSession()
+    const ctx = { session, caller: agent }
+    await executeTool(tabs, { action: 'new', url: 'https://a.test' }, ctx)
+    const shown = await executeTool(
+      tabs,
+      { action: 'show', page: 3, reason: 'your order summary' },
+      ctx,
+    )
+    expect(shown.isError).toBeFalsy()
+    expect(calls).toContain('activate:3')
+    expect(shown.structuredContent).toMatchObject({
+      action: 'show',
+      page: 3,
+      reason: 'your order summary',
+    })
+    // Showing is not driving: the tab stays the agent's and nothing else moves.
+    expect(tabOwnershipOf(session).get(103)?.ownerId).toBe(agent.id)
+    expect(calls.filter((call) => call.startsWith('activate:'))).toEqual([
+      'activate:3',
+    ])
+  })
+
+  it("refuses to show the user's own tab or another agent's tab", async () => {
+    const { session, calls } = fakeSession()
+    const user = await executeTool(
+      tabs,
+      { action: 'show', page: 1 },
+      { session, caller: agent },
+    )
+    expect(user.isError).toBe(true)
+    expect(JSON.stringify(user.content)).toContain("user's own tab")
+    // The legacy alias follows the same rule.
+    const alias = await executeTool(
+      tabs,
+      { action: 'focus', page: 1 },
+      { session, caller: agent },
+    )
+    expect(alias.isError).toBe(true)
+
+    const other = { id: 'conversation:y', label: 'run y' }
+    await executeTool(tabs, { action: 'new' }, { session, caller: other })
+    const taken = await executeTool(
+      tabs,
+      { action: 'show', page: 3 },
+      { session, caller: agent },
+    )
+    expect(taken.isError).toBe(true)
+    expect(JSON.stringify(taken.content)).toContain('another agent (run y)')
+    expect(calls.some((call) => call.startsWith('activate:'))).toBe(false)
+  })
+
+  it('shows a handed-over tab and a result it handed off, not one it released', async () => {
+    const { session, calls } = fakeSession()
+    const granted = { ...agent, grantedTabIds: [101] }
+    const handed = await executeTool(
+      tabs,
+      { action: 'show', page: 1 },
+      { session, caller: granted },
+    )
+    expect(handed.isError).toBeFalsy()
+    // Showing a handed-over tab does not claim it.
+    expect(tabOwnershipOf(session).get(101)).toBeUndefined()
+
+    await executeTool(tabs, { action: 'new' }, { session, caller: agent })
+    await executeTool(tabs, { action: 'new' }, { session, caller: agent })
+    await executeTool(
+      tabs,
+      { action: 'handoff', page: 3 },
+      { session, caller: agent },
+    )
+    await executeTool(
+      tabs,
+      { action: 'release', page: 4 },
+      { session, caller: agent },
+    )
+    const result = await executeTool(
+      tabs,
+      { action: 'show', page: 3 },
+      { session, caller: agent },
+    )
+    expect(result.isError).toBeFalsy()
+    const released = await executeTool(
+      tabs,
+      { action: 'show', page: 4 },
+      { session, caller: agent },
+    )
+    expect(released.isError).toBe(true)
+    expect(calls.filter((call) => call.startsWith('activate:'))).toEqual([
+      'activate:1',
+      'activate:3',
+    ])
   })
 
   it('leaves in-process callers without an identity unrestricted', async () => {

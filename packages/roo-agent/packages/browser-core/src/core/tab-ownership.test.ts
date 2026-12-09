@@ -58,6 +58,34 @@ describe('TabOwnership', () => {
     expect(ownership.checkDrive(9, bob, 1).ok).toBe(false)
   })
 
+  it('lets a caller show only the tabs it works in, without claiming', () => {
+    const ownership = new TabOwnership()
+    ownership.claim(1, alice)
+    ownership.claim(2, bob)
+    expect(ownership.checkShow(1, alice)).toEqual({ ok: true })
+    expect(ownership.checkShow(2, alice)).toMatchObject({
+      ok: false,
+      reason: 'other-agent',
+    })
+    expect(ownership.checkShow(9, alice)).toEqual({
+      ok: false,
+      reason: 'user-tab',
+    })
+    expect(ownership.checkShow(9, { ...alice, grantedTabIds: [9] })).toEqual({
+      ok: true,
+    })
+    // A popup of its own tab, and a result it handed off, but not a released tab.
+    expect(ownership.checkShow(7, alice, 1)).toEqual({ ok: true })
+    ownership.claim(3, alice)
+    ownership.mark(3, alice, 'handoff')
+    expect(ownership.checkShow(3, alice)).toEqual({ ok: true })
+    ownership.claim(4, alice)
+    ownership.mark(4, alice, 'released')
+    expect(ownership.checkShow(4, alice).ok).toBe(false)
+    expect(ownership.get(9)).toBeUndefined()
+    expect(ownership.get(7)).toBeUndefined()
+  })
+
   it('release and handoff give the tab back to the user', () => {
     const ownership = new TabOwnership()
     ownership.claim(1, alice)

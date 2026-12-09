@@ -265,7 +265,9 @@ export class PageManager {
     await this.ensureConnected()
     const created = await this.cdp.Browser.createTab({
       url,
-      ...(opts?.background !== undefined && { background: opts.background }),
+      // Background unless a caller asks otherwise: agent work never changes
+      // the user's view by itself (tabs action="show" does that on purpose).
+      background: opts?.background ?? true,
       ...(opts?.windowId !== undefined && { windowId: opts.windowId }),
     })
     const tabId = (created.tab as ProtocolTabInfo).tabId

@@ -10,16 +10,25 @@ import {
   type ToolContext,
   textResult,
 } from './framework'
-import { releaseTabLive } from './tab-guard'
+import { openerTabId, releaseTabLive } from './tab-guard'
 
 export const tabs = defineTool({
   name: 'tabs',
   description:
-    "Manage browser tabs. `list` returns every open page, `active` shows the current front page, `new` opens a fresh page, `focus` switches the user's view to a page (selects its tab and brings its window to the front), and `close` closes a page, `release` gives a page you opened back to the user when you no longer need it, and `handoff` gives it back as a result the user should look at or finish (it stays open). Each page in `list` shows its owner: `yours` (opened by you or handed to you), `user` (the user's own tab: read it, but do not drive it unless the user hands it over) or another agent's (never touch it). Use `focus` when the user asks to see or be taken to a page, or when the result you produced is a page they should look at; do not yank the view away while the user is working elsewhere without a reason. When a task would disrupt a tab the user is actively using, prefer cloning it: copy its URL from `list` into `tabs new`, then work in the new page.",
+    "Manage browser tabs. `list` returns every open page, `active` shows the current front page, `new` opens a fresh page in the background (the user's view never changes), `show` takes the user to one of your pages (selects its tab and brings its window to the front; `focus` is the same), `close` closes a page, `release` gives a page you opened back to the user when you no longer need it, and `handoff` gives it back as a result the user should look at or finish (it stays open). Each page in `list` shows its owner: `yours` (opened by you or handed to you), `user` (the user's own tab: read it, but do not drive it unless the user hands it over) or another agent's (never touch it). Work in background pages; use `show` (with a short `reason`) only when seeing the page helps the user: a result to look at, a step they must do themselves (login, payment, captcha), or when they ask to see it. Do not bounce the user between tabs. When a task would disrupt a tab the user is actively using, prefer cloning it: copy its URL from `list` into `tabs new`, then work in the new page.",
   input: z
     .object({
       action: z
-        .enum(['list', 'active', 'new', 'focus', 'close', 'release', 'handoff'])
+        .enum([
+          'list',
+          'active',
+          'new',
+          'show',
+          'focus',
+          'close',
+          'release',
+          'handoff',
+        ])
         .default('list'),
       url: z
         .string()
@@ -28,13 +37,22 @@ export const tabs = defineTool({
       background: z
         .boolean()
         .default(true)
-        .describe('Open without stealing focus for action="new".'),
+        .describe(
+          'Ignored: action="new" always opens in the background. Use action="show" to take the user there.',
+        ),
       page: z
         .number()
         .int()
         .optional()
         .describe(
-          'Page id for action="focus", "close", "release" or "handoff".',
+          'Page id for action="show", "focus", "close", "release" or "handoff".',
+        ),
+      reason: z
+        .string()
+        .max(200)
+        .optional()
+        .describe(
+          'For action="show": a few words on why the user should look, e.g. "your order summary" or "needs your login".',
         ),
     })
     .strict(),
@@ -79,22 +97,21 @@ export const tabs = defineTool({
         const page = await ctx.session.pages.newPage(
           args.url ?? 'about:blank',
           {
-            background: args.background,
+            // The user's view never changes on its own; `show` is the
+            // explicit way to take them to a page.
+            background: true,
             windowId: ctx.defaultWindowId,
             tabGroupId: ctx.defaultTabGroupId,
           },
         )
         return textResult(`opened page ${page}`, { page })
       }
+      case 'show':
       case 'focus': {
         if (args.page === undefined) {
-          return errorResult('tabs focus: page is required.')
+          return errorResult(`tabs ${args.action}: page is required.`)
         }
-        const page = await ctx.session.pages.activate(args.page)
-        return textResult(`Now showing the user: ${formatPageLine(page)}`, {
-          action: 'focus',
-          page: page.pageId,
-        })
+        return await showPage(ctx, args.page, args.action, args.reason)
       }
       case 'close': {
         if (args.page === undefined) {
@@ -131,6 +148,50 @@ function ownerField(view: TabOwnerView | undefined): string {
   if (view.kind === 'you') return 'you'
   if (view.kind === 'agent') return 'other-agent'
   return view.claim?.mark === 'handoff' ? 'user-handoff' : 'user'
+}
+
+/**
+ * `show`: brings one of the caller's pages in front of the user (selects the
+ * tab, raises its window). The only agent path that changes the user's view
+ * on purpose, so it is limited to pages the caller works in; the user's other
+ * tabs and other agents' tabs are refused.
+ */
+async function showPage(
+  ctx: ToolContext,
+  pageId: number,
+  action: 'show' | 'focus',
+  reason: string | undefined,
+) {
+  if (ctx.caller) {
+    const info =
+      ctx.session.pages.getInfo(pageId) ??
+      (await ctx.session.pages.list()).find((p) => p.pageId === pageId)
+    if (!info) return errorResult(`tabs ${action}: unknown page ${pageId}.`)
+    if (typeof info.tabId === 'number') {
+      const decision = tabOwnershipOf(ctx.session).checkShow(
+        info.tabId,
+        ctx.caller,
+        openerTabId(ctx.session, info.targetId),
+      )
+      if (!decision.ok) {
+        return errorResult(
+          decision.reason === 'other-agent'
+            ? `tabs ${action}: page ${pageId} is in use by another agent (${decision.claim.label}); you can only show the user pages you work in.`
+            : `tabs ${action}: page ${pageId} is the user's own tab, not one you work in, so it was not brought to the front. Show only pages you opened or were handed; if the user should look at their tab, say so in your reply.`,
+        )
+      }
+    }
+  }
+  const page = await ctx.session.pages.activate(pageId)
+  const why = reason?.trim()
+  return textResult(
+    `Now showing the user: ${formatPageLine(page)}${why ? ` (reason: ${why})` : ''}`,
+    {
+      action: 'show',
+      page: page.pageId,
+      ...(why && { reason: why }),
+    },
+  )
 }
 
 /**
