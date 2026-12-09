@@ -1,9 +1,9 @@
 import type { AgentRoutes } from '@roo/server'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { hc } from 'hono/client'
-import { Feature } from '@/lib/browseros/capabilities'
-import { useAgentServerUrl } from '@/modules/browseros/agent-server-url.hooks'
-import { useCapabilities } from '@/modules/browseros/capabilities.hooks'
+import { Feature } from '@/lib/browser/capabilities'
+import { useAgentServerUrl } from '@/modules/browser/agent-server-url.hooks'
+import { useCapabilities } from '@/modules/browser/capabilities.hooks'
 import type { AcpAgentType, CustomAcpAgentConfig } from './acp-agent-types'
 import { computeAgentsSettled } from './agents.helpers'
 

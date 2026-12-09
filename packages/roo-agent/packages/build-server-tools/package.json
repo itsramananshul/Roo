@@ -3,7 +3,7 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "description": "Shared production artifact tooling for BrowserOS server binaries and static asset bundles",
+  "description": "Shared production artifact tooling for Roo server binaries and static asset bundles",
   "exports": {
     ".": {
       "types": "./src/index.ts",

@@ -21,10 +21,10 @@ export interface AITabAction extends BaseChatAction {
 }
 
 /**
- * Action for BrowserOS queries
+ * Action for Roo queries
  * @public
  */
-export interface BrowserOSAction extends BaseChatAction {
+export interface RooAction extends BaseChatAction {
   type: 'browseros'
   /** Written by older versions only; ignored. */
   mode?: LegacyChatMode
@@ -36,7 +36,7 @@ export interface BrowserOSAction extends BaseChatAction {
  * Union type of all chat actions
  * @public
  */
-export type ChatAction = AITabAction | BrowserOSAction
+export type ChatAction = AITabAction | RooAction
 
 /**
  * Storage format for search actions passed between newtab and sidepanel
@@ -67,13 +67,13 @@ export const createAITabAction = (params: {
 })
 
 /**
- * Helper to create a BrowserOS action
+ * Helper to create a Roo action
  * @public
  */
-export const createBrowserOSAction = (params: {
+export const createRooAction = (params: {
   message: string
   tabs?: chrome.tabs.Tab[]
-}): BrowserOSAction => ({
+}): RooAction => ({
   id: crypto.randomUUID(),
   type: 'browseros',
   timestamp: Date.now(),

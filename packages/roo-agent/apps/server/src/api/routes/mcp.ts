@@ -18,13 +18,13 @@ import {
 } from '../../lib/mcp-call-budget'
 import { rejectBrowserFetch } from '../middleware/reject-browser-fetch'
 import {
-  BROWSEROS_TOOL_LEASE_HEADER,
   type BrowserMcpModule,
   InvalidBrowserToolLeaseError,
+  ROO_TOOL_LEASE_HEADER,
 } from '../services/mcp/browser-mcp-module'
 import type { Env } from '../types'
 
-export { BROWSEROS_TOOL_LEASE_HEADER }
+export { ROO_TOOL_LEASE_HEADER }
 
 type CreateMcpTransportFn = (
   options: ConstructorParameters<
@@ -43,7 +43,7 @@ interface McpRequestLogContext extends Record<string, unknown> {
   includeStructuredContent: boolean
 }
 
-/** Creates the Hono routes that expose BrowserOS as a request-scoped MCP server. */
+/** Creates the Hono routes that expose Roo as a request-scoped MCP server. */
 export function createMcpRoutes(deps: McpRouteDeps) {
   const app = new Hono<Env>()
   app.use('/*', rejectBrowserFetch())
@@ -56,7 +56,7 @@ export function createMcpRoutes(deps: McpRouteDeps) {
   function readScope(req: Request) {
     const url = new URL(req.url)
     const leaseToken =
-      req.headers.get(BROWSEROS_TOOL_LEASE_HEADER)?.trim() || undefined
+      req.headers.get(ROO_TOOL_LEASE_HEADER)?.trim() || undefined
     const includeStructuredContent = url.searchParams.get('structured') === '1'
     const requestedReadOnly = url.searchParams.get('read_only') === '1'
     const toolCallBudgetMs = parseMcpCallBudgetMs(

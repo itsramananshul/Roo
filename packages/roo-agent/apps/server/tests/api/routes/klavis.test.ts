@@ -26,9 +26,9 @@ afterEach(() => {
   globalThis.fetch = originalFetch
 })
 
-function createRoute(browserosId = 'user-123', apiKey: string | null = 'key') {
+function createRoute(rooId = 'user-123', apiKey: string | null = 'key') {
   return createKlavisRoutes({
-    klavis: new KlavisService({ browserosId, apiKey }),
+    klavis: new KlavisService({ rooId, apiKey }),
   })
 }
 
@@ -183,7 +183,7 @@ describe('createKlavisRoutes', () => {
       throw new Error('offline')
     }) as typeof fetch
     const klavis = new KlavisService({
-      browserosId: 'user-123',
+      rooId: 'user-123',
       apiKeyStore: new KlavisApiKeyStore({ dataDir: () => dir, env: {} }),
       retryDelaysMs: [],
     })

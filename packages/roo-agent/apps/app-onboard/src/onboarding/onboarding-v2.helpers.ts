@@ -5,13 +5,13 @@
  */
 
 import type {
-  BrowserOSImportItem,
-  BrowserOSImportProgress,
-  BrowserOSImportSource,
-  BrowserOSStartImportRequest,
-} from './browseros-onboarding-api'
+  RooImportItem,
+  RooImportProgress,
+  RooImportSource,
+  RooStartImportRequest,
+} from './roo-onboarding-api'
 
-export const MOCK_BROWSEROS_IMPORT_SOURCES: readonly BrowserOSImportSource[] = [
+export const MOCK_ROO_IMPORT_SOURCES: readonly RooImportSource[] = [
   {
     id: 'chrome-work',
     displayName: 'Google Chrome - Work',
@@ -66,8 +66,7 @@ export const MOCK_BROWSEROS_IMPORT_SOURCES: readonly BrowserOSImportSource[] = [
   },
 ]
 
-export const DEFAULT_BROWSEROS_IMPORT_SOURCE_ID =
-  MOCK_BROWSEROS_IMPORT_SOURCES[0]?.id ?? ''
+export const DEFAULT_ROO_IMPORT_SOURCE_ID = MOCK_ROO_IMPORT_SOURCES[0]?.id ?? ''
 
 const IMPORT_ITEM_LABELS: Record<string, string> = {
   history: 'History',
@@ -97,28 +96,28 @@ export function importItemListLabel(items: readonly string[]): string {
   return items.map(importItemLabel).join(', ')
 }
 
-export const OPTIONAL_IMPORT_ITEMS: readonly BrowserOSImportItem[] = [
+export const OPTIONAL_IMPORT_ITEMS: readonly RooImportItem[] = [
   'searchEngines',
   'extensions',
 ]
 
-function isOptionalImportItem(item: BrowserOSImportItem): boolean {
+function isOptionalImportItem(item: RooImportItem): boolean {
   return OPTIONAL_IMPORT_ITEMS.includes(item)
 }
 
 export function defaultImportItemsForSource(
-  source: BrowserOSImportSource,
-): BrowserOSImportItem[] {
+  source: RooImportSource,
+): RooImportItem[] {
   return source.supportedItems.filter((item) => !isOptionalImportItem(item))
 }
 
 export interface ImportSelectionSplit {
-  defaultItems: BrowserOSImportItem[]
-  optionalItems: BrowserOSImportItem[]
+  defaultItems: RooImportItem[]
+  optionalItems: RooImportItem[]
 }
 
 export function splitImportSelection(
-  items: readonly BrowserOSImportItem[],
+  items: readonly RooImportItem[],
 ): ImportSelectionSplit {
   return {
     defaultItems: items.filter((item) => !isOptionalImportItem(item)),
@@ -127,11 +126,11 @@ export function splitImportSelection(
 }
 
 export function sanitizeImportSelection(
-  source: BrowserOSImportSource,
-  items: readonly BrowserOSImportItem[],
-): BrowserOSImportItem[] {
+  source: RooImportSource,
+  items: readonly RooImportItem[],
+): RooImportItem[] {
   const selectedItems = new Set(items)
-  const emittedItems = new Set<BrowserOSImportItem>()
+  const emittedItems = new Set<RooImportItem>()
   return source.supportedItems.filter((item) => {
     if (!selectedItems.has(item) || emittedItems.has(item)) return false
     emittedItems.add(item)
@@ -140,19 +139,19 @@ export function sanitizeImportSelection(
 }
 
 export function selectedSourceById(
-  sources: readonly BrowserOSImportSource[],
+  sources: readonly RooImportSource[],
   sourceId: string,
-): BrowserOSImportSource | undefined {
+): RooImportSource | undefined {
   return sources.find((source) => source.id === sourceId)
 }
 
 export interface ImportSourceSelectionChange {
   selectedSourceId: string
-  selectedItems: BrowserOSImportItem[]
+  selectedItems: RooImportItem[]
 }
 
 export function importSourceSelectionChangeFor(
-  sources: readonly BrowserOSImportSource[],
+  sources: readonly RooImportSource[],
   currentSourceId: string,
 ): ImportSourceSelectionChange | null {
   if (sources.length === 0) {
@@ -167,9 +166,9 @@ export function importSourceSelectionChangeFor(
 }
 
 export function startImportRequestFor(
-  source: BrowserOSImportSource,
-  items?: readonly BrowserOSImportItem[],
-): BrowserOSStartImportRequest | null {
+  source: RooImportSource,
+  items?: readonly RooImportItem[],
+): RooStartImportRequest | null {
   const importItems =
     items === undefined
       ? defaultImportItemsForSource(source)
@@ -182,14 +181,14 @@ export function startImportRequestFor(
 }
 
 export function completedImportItemCount(
-  progress: BrowserOSImportProgress | undefined,
+  progress: RooImportProgress | undefined,
 ): number {
   return progress?.completedItems.length ?? 0
 }
 
 export function importProgressTotal(
   selectedItemCount: number,
-  progress: BrowserOSImportProgress | undefined,
+  progress: RooImportProgress | undefined,
 ): number {
   return progress?.totalItems ?? selectedItemCount
 }
@@ -207,8 +206,8 @@ export function isMacOS(): boolean {
 /** Match the Chrome-specific explanation only to supported encrypted data. */
 export function needsMacKeychainPermission(
   isMac: boolean,
-  source: BrowserOSImportSource | undefined,
-  selectedItems: readonly BrowserOSImportItem[],
+  source: RooImportSource | undefined,
+  selectedItems: readonly RooImportItem[],
 ): boolean {
   if (!isMac || !source || !/^(Google )?Chrome$/i.test(source.browserName))
     return false

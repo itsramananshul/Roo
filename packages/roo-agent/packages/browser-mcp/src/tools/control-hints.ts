@@ -26,7 +26,7 @@ import {
 
 /** Payload bound: hints for at most this many controls per snapshot. */
 const MAX_HINTED_CONTROLS = 300
-const OBJECT_GROUP = 'browseros-control-hints'
+const OBJECT_GROUP = 'roo-control-hints'
 
 export interface ControlHint {
   /** Compact model-facing hint, e.g. `icon:search; in:Red kettle`. */

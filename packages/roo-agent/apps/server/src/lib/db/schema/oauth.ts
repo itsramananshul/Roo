@@ -16,7 +16,7 @@ import {
 export const oauthTokens = sqliteTable(
   'oauth_tokens',
   {
-    browserosId: text('browseros_id').notNull(),
+    rooId: text('browseros_id').notNull(),
     provider: text('provider').notNull(),
     accessToken: text('access_token').notNull(),
     refreshToken: text('refresh_token').notNull(),
@@ -26,8 +26,8 @@ export const oauthTokens = sqliteTable(
     updatedAt: integer('updated_at').notNull(),
   },
   (table) => [
-    primaryKey({ columns: [table.browserosId, table.provider] }),
-    index('oauth_tokens_browseros_id_idx').on(table.browserosId),
+    primaryKey({ columns: [table.rooId, table.provider] }),
+    index('oauth_tokens_browseros_id_idx').on(table.rooId),
   ],
 )
 

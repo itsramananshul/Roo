@@ -64,9 +64,9 @@ describe('playbook store', () => {
   })
 
   function useTempDb() {
-    const dir = mkdtempSync(join(tmpdir(), 'browseros-playbook-test-'))
+    const dir = mkdtempSync(join(tmpdir(), 'roo-playbook-test-'))
     tempDirs.push(dir)
-    initializeDb({ dbPath: join(dir, 'browseros.sqlite') })
+    initializeDb({ dbPath: join(dir, 'roo.sqlite') })
     return dbPlaybookStore
   }
 

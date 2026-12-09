@@ -42,14 +42,14 @@ export function resolveBundledBun(input: {
 
 /**
  * Builds the environment used to launch Node-shebang ACP adapter
- * packages through BrowserOS's bundled Bun. Several adapter packages
+ * packages through Roo's bundled Bun. Several adapter packages
  * publish `#!/usr/bin/env node` entrypoints; GUI-launched apps often
  * lack the user's Homebrew/nvm Node on PATH, so provide a private
  * `node` shim that execs bundled Bun.
  */
 export function withBundledBunAcpAdapterEnv(input: {
   bunPath: string
-  browserosDir?: string | null
+  rooDir?: string | null
   env?: Record<string, string | undefined>
   platform?: NodeJS.Platform
 }): Record<string, string> {
@@ -61,7 +61,7 @@ export function withBundledBunAcpAdapterEnv(input: {
   const pathEntries = [
     ensureBundledNodeShim({
       bunPath: input.bunPath,
-      browserosDir: input.browserosDir,
+      rooDir: input.rooDir,
       platform,
     }),
     dirname(input.bunPath),
@@ -69,9 +69,9 @@ export function withBundledBunAcpAdapterEnv(input: {
   ].filter((entry): entry is string => Boolean(entry))
 
   env[pathKey] = dedupe(pathEntries).join(delimiter)
-  const browserosDir = input.browserosDir?.trim()
-  if (browserosDir) {
-    env.BUN_INSTALL_CACHE_DIR = join(browserosDir, 'cache', 'bun-install')
+  const rooDir = input.rooDir?.trim()
+  if (rooDir) {
+    env.BUN_INSTALL_CACHE_DIR = join(rooDir, 'cache', 'bun-install')
   }
   return env
 }
@@ -88,14 +88,14 @@ function bundledBunRelativePath(platform: NodeJS.Platform): string | null {
 
 function ensureBundledNodeShim(input: {
   bunPath: string
-  browserosDir?: string | null
+  rooDir?: string | null
   platform: NodeJS.Platform
 }): string | null {
   if (input.platform === 'win32') return null
-  const browserosDir = input.browserosDir?.trim()
-  if (!browserosDir) return null
+  const rooDir = input.rooDir?.trim()
+  if (!rooDir) return null
 
-  const shimDir = join(browserosDir, 'cache', 'acp-node-shim')
+  const shimDir = join(rooDir, 'cache', 'acp-node-shim')
   const shimPath = join(shimDir, 'node')
   try {
     mkdirSync(shimDir, { recursive: true })

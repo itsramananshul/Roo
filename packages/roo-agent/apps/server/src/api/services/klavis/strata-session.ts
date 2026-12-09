@@ -28,22 +28,22 @@ function withTimeout<T>(promise: Promise<T>, label: string): Promise<T> {
 export interface ConnectKlavisStrataSessionDeps {
   client: KlavisClient
   cache: KlavisStrataCache
-  browserosId: string
+  rooId: string
   servers: readonly string[]
 }
 
-/** Opens one MCP client session for the BrowserOS-managed Klavis Strata server. */
+/** Opens one MCP client session for the Roo-managed Klavis Strata server. */
 export async function connectKlavisStrataSession(
   deps: ConnectKlavisStrataSessionDeps,
 ): Promise<KlavisSessionHandle> {
   const strata = await deps.cache.getOrFetch(
     deps.client,
-    deps.browserosId,
+    deps.rooId,
     deps.servers,
   )
 
   const client = new Client({
-    name: 'browseros-klavis-proxy',
+    name: 'roo-klavis-proxy',
     version: '1.0.0',
   })
   const transport = new StreamableHTTPClientTransport(
@@ -54,7 +54,7 @@ export async function connectKlavisStrataSession(
   const { tools } = await withTimeout(client.listTools(), 'listTools')
 
   return {
-    browserosId: deps.browserosId,
+    rooId: deps.rooId,
     tools,
     callTool: (name, args) =>
       withTimeout(

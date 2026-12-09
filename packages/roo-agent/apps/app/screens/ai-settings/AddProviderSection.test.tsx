@@ -19,7 +19,7 @@ mock.module('@/components/agents/agent-brand-marks', () => ({
   },
   agentBrandKey: () => undefined,
 }))
-mock.module('@/modules/browseros/capabilities.hooks', () => ({
+mock.module('@/modules/browser/capabilities.hooks', () => ({
   useCapabilities: () => ({ supports: () => true }),
 }))
 

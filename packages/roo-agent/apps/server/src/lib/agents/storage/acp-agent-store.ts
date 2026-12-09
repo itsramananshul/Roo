@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { CustomAcpAgentConfigSchema } from '@roo/shared/schemas/agent'
 import { and, desc, eq } from 'drizzle-orm'
-import { type BrowserOsDatabase, getDb } from '../../db'
+import { getDb, type RooDatabase } from '../../db'
 import { type ProviderRow, providers } from '../../db/schema'
 import { logger } from '../../logger'
 import type {
@@ -50,10 +50,10 @@ export interface AcpAgentStore {
 const isAgent = eq(providers.kind, 'acp')
 
 export class DbAcpAgentStore implements AcpAgentStore {
-  private readonly db: BrowserOsDatabase
+  private readonly db: RooDatabase
   private writeQueue: Promise<unknown> = Promise.resolve()
 
-  constructor(options: { db?: BrowserOsDatabase } = {}) {
+  constructor(options: { db?: RooDatabase } = {}) {
     this.db = options.db ?? getDb()
   }
 

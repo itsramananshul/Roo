@@ -2,11 +2,12 @@ import { mkdtempSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { PATHS } from '@roo/shared/constants/paths'
 import { TEST_PORTS } from '@roo/shared/constants/ports'
+import { readEnv } from '@roo/shared/env/roo-env'
 
 const DEFAULT_BINARY_PATH =
-  process.env.BROWSEROS_BINARY ??
-  '/Applications/BrowserOS.app/Contents/MacOS/BrowserOS'
+  readEnv('ROO_BINARY') ?? PATHS.DEFAULT_BROWSER_BINARY
 const PORT_SCAN_RANGE = 100
 
 export interface RuntimePorts {
@@ -78,19 +79,16 @@ async function findAvailablePort(
 
 function resolveFixedPort(
   testEnvName:
-    | 'BROWSEROS_TEST_CDP_PORT'
-    | 'BROWSEROS_TEST_SERVER_PORT'
-    | 'BROWSEROS_TEST_EXTENSION_PORT',
-  baseEnvName:
-    | 'BROWSEROS_CDP_PORT'
-    | 'BROWSEROS_SERVER_PORT'
-    | 'BROWSEROS_EXTENSION_PORT',
+    | 'ROO_TEST_CDP_PORT'
+    | 'ROO_TEST_SERVER_PORT'
+    | 'ROO_TEST_EXTENSION_PORT',
+  baseEnvName: 'ROO_CDP_PORT' | 'ROO_SERVER_PORT' | 'ROO_EXTENSION_PORT',
 ): number | undefined {
   const testPort = parsePort(process.env[testEnvName], testEnvName)
   if (testPort !== undefined) {
     return testPort
   }
-  if (process.env.BROWSEROS_TEST_USE_ENV_PORTS === 'true') {
+  if (readEnv('ROO_TEST_USE_ENV_PORTS') === 'true') {
     return parsePort(process.env[baseEnvName], baseEnvName)
   }
   return undefined
@@ -109,17 +107,14 @@ export async function resolveRuntimePorts(): Promise<{
   ports: RuntimePorts
   usesFixedPorts: boolean
 }> {
-  const cdpOverride = resolveFixedPort(
-    'BROWSEROS_TEST_CDP_PORT',
-    'BROWSEROS_CDP_PORT',
-  )
+  const cdpOverride = resolveFixedPort('ROO_TEST_CDP_PORT', 'ROO_CDP_PORT')
   const serverOverride = resolveFixedPort(
-    'BROWSEROS_TEST_SERVER_PORT',
-    'BROWSEROS_SERVER_PORT',
+    'ROO_TEST_SERVER_PORT',
+    'ROO_SERVER_PORT',
   )
   const extensionOverride = resolveFixedPort(
-    'BROWSEROS_TEST_EXTENSION_PORT',
-    'BROWSEROS_EXTENSION_PORT',
+    'ROO_TEST_EXTENSION_PORT',
+    'ROO_EXTENSION_PORT',
   )
 
   const reserved = new Set<number>()
@@ -147,9 +142,9 @@ export async function resolveRuntimePorts(): Promise<{
 /** Resolves test environment settings into an explicit browser launch plan. */
 export async function createTestRuntimePlan(): Promise<TestRuntimePlan> {
   const resolvedPorts = await resolveRuntimePorts()
-  const userDataDir = mkdtempSync(join(tmpdir(), 'browseros-test-'))
-  const headless = process.env.BROWSEROS_TEST_HEADLESS !== 'false'
-  const extraArgs = parseExtraArgs(process.env.BROWSEROS_TEST_EXTRA_ARGS)
+  const userDataDir = mkdtempSync(join(tmpdir(), 'roo-test-'))
+  const headless = readEnv('ROO_TEST_HEADLESS') !== 'false'
+  const extraArgs = parseExtraArgs(readEnv('ROO_TEST_EXTRA_ARGS'))
 
   return {
     ports: resolvedPorts.ports,

@@ -10,7 +10,7 @@ import {
 
 /** Shaped like the JXA script's output for an "Add extension?" bubble. */
 const EXTENSION_BUBBLE = JSON.stringify({
-  name: 'BrowserOS neo',
+  name: 'Roo neo',
   prompts: [
     {
       id: 'w2',
@@ -63,7 +63,7 @@ function listing(): AxListing {
 describe('native_prompt parsing', () => {
   it('keeps prompts with content, trims and de-duplicates text', () => {
     const parsed = listing()
-    expect(parsed.processName).toBe('BrowserOS neo')
+    expect(parsed.processName).toBe('Roo neo')
     expect(parsed.prompts.map((p) => p.id)).toEqual(['w2', 'w1s1'])
     expect(parsed.prompts[0]?.texts).toEqual([
       'Add "Grammar Helper"?',

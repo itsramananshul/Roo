@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
-import { resolvePanelTabId } from '@/lib/browseros/panelTab'
+import { resolvePanelTabId } from '@/lib/browser/panelTab'
 import { logError } from '@/lib/log-error'
 import { createBrowserSpeechEngine } from './engines/browserSpeechEngine'
 import { createRecorderEngine } from './engines/recorderEngine'

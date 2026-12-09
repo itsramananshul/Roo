@@ -53,7 +53,7 @@ function chatBody(extra: Record<string, unknown> = {}) {
 }
 
 /**
- * A browseros chat request is deliberately allowed without the app-origin
+ * A roo chat request is deliberately allowed without the app-origin
  * check, because it normally carries its own credentials. Naming a stored
  * provider changes that: the server supplies the user's key, so any local
  * process could spend it. These cover the line between the two.

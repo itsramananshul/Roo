@@ -3,7 +3,7 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js'
 import { Mutex } from 'async-mutex'
 
-import { ensureBrowserOS } from './setup'
+import { ensureRoo } from './setup'
 
 // =============================================================================
 // Test Wrappers
@@ -15,10 +15,10 @@ export async function withMcpServer(
   cb: (client: Client) => Promise<void>,
 ): Promise<void> {
   return await envMutex.runExclusive(async () => {
-    const config = await ensureBrowserOS()
+    const config = await ensureRoo()
 
     const client = new Client({
-      name: 'browseros-test-client',
+      name: 'roo-test-client',
       version: '1.0.0',
     })
 

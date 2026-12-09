@@ -45,30 +45,28 @@ declare namespace chrome.browserOS {
 }
 
 declare namespace chrome.sidePanel {
-  interface BrowserosToggleOptions {
+  interface RooToggleOptions {
     tabId: number
     open?: boolean
   }
 
-  interface BrowserosToggleResult {
+  interface RooToggleResult {
     opened: boolean
   }
 
-  interface BrowserosIsOpenOptions {
+  interface RooIsOpenOptions {
     tabId: number
   }
 
+  function browserosToggle(options: RooToggleOptions): Promise<RooToggleResult>
   function browserosToggle(
-    options: BrowserosToggleOptions,
-  ): Promise<BrowserosToggleResult>
-  function browserosToggle(
-    options: BrowserosToggleOptions,
-    callback: (result: BrowserosToggleResult) => void,
+    options: RooToggleOptions,
+    callback: (result: RooToggleResult) => void,
   ): void
 
-  function browserosIsOpen(options: BrowserosIsOpenOptions): Promise<boolean>
+  function browserosIsOpen(options: RooIsOpenOptions): Promise<boolean>
   function browserosIsOpen(
-    options: BrowserosIsOpenOptions,
+    options: RooIsOpenOptions,
     callback: (isOpen: boolean) => void,
   ): void
 

@@ -1,10 +1,11 @@
 #!/usr/bin/env bun
+import { readEnv } from '@roo/shared/env/roo-env'
 
 // Matches DEV_PORTS.cdp from @roo/shared/constants/ports
 const DEFAULT_CDP_PORT = 9010
 const REQUEST_TIMEOUT_MS = 30_000
 const EXTENSION_ID =
-  process.env.BROWSEROS_EXTENSION_ID || 'ljjkjdepjbhlhpenddldhcilghgpbjhl'
+  readEnv('ROO_EXTENSION_ID') || 'ljjkjdepjbhlhpenddldhcilghgpbjhl'
 
 // ─── CDP WebSocket Client ────────────────────────────────────────────
 
@@ -43,7 +44,7 @@ class CDPClient {
       resp = await fetch(versionUrl)
     } catch {
       throw new Error(
-        `Cannot reach CDP at ${versionUrl}. Is BrowserOS running with --cdp-port=${port}?`,
+        `Cannot reach CDP at ${versionUrl}. Is Roo running with --cdp-port=${port}?`,
       )
     }
     const info = (await resp.json()) as { webSocketDebuggerUrl: string }
@@ -1011,7 +1012,7 @@ async function cmdOpenSidepanel(cdp: CDPClient): Promise<void> {
   if (!sw) {
     throw new Error(
       `No service worker found for extension ${EXTENSION_ID}. ` +
-        'Is the BrowserOS agent extension installed and active?',
+        'Is the Roo agent extension installed and active?',
     )
   }
 
@@ -1067,13 +1068,13 @@ Commands:
   select_option <target> <id> <value>  Select dropdown option by value or text
   wait_for <target> text|selector <v>  Wait for text or CSS selector (timeout: 10s)
   eval <target> <expression>           Evaluate JS in target context
-  open-sidepanel                       Open the BrowserOS agent side panel
+  open-sidepanel                       Open the Roo agent side panel
 
 Target resolution:
   <target> can be a numeric index from 'targets' output, or a URL/title substring.
 
 Environment:
-  BROWSEROS_CDP_PORT   CDP port (default: ${DEFAULT_CDP_PORT})
+  ROO_CDP_PORT   CDP port (default: ${DEFAULT_CDP_PORT})
 
 Examples:
   bun scripts/dev/inspect-ui.ts targets
@@ -1103,7 +1104,7 @@ async function main(): Promise<void> {
   }
 
   const command = args[0]
-  const port = Number(process.env.BROWSEROS_CDP_PORT) || DEFAULT_CDP_PORT
+  const port = Number(readEnv('ROO_CDP_PORT')) || DEFAULT_CDP_PORT
   const cdp = await CDPClient.connect(port)
 
   try {

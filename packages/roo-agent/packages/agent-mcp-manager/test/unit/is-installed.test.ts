@@ -125,7 +125,7 @@ describe('isInstalled', () => {
   })
 
   test('returns true when only an installCheckPaths entry exists (systemPath absent)', async () => {
-    // Regression coverage for BrowserOS issue #1861: OpenCode's global
+    // Regression coverage for Roo issue #1861: OpenCode's global
     // `opencode.json` is USER-CREATED. A fresh install has no
     // systemPath file or parent yet, but the catalog's
     // installCheckPaths point at OpenCode's data dirs. The probe must

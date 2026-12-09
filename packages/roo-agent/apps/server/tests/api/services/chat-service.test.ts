@@ -22,7 +22,7 @@ interface StoredSession {
   scheduledPageId?: number
 }
 
-const BROWSEROS_TARGET = { type: 'browseros', providerId: 'browseros' } as const
+const ROO_TARGET = { type: 'browseros', providerId: 'browseros' } as const
 
 interface StreamResponseOptions {
   uiMessages?: MockMessage[]
@@ -247,7 +247,7 @@ describe('ChatService activity tracking', () => {
     const conversationId = crypto.randomUUID()
     const response = await service.processMessage(
       {
-        target: BROWSEROS_TARGET,
+        target: ROO_TARGET,
         persist: false,
         conversationId,
         message: 'stop after the first chunk',
@@ -309,7 +309,7 @@ describe('ChatService scheduled task page lifecycle', () => {
 
     await service.processMessage(
       {
-        target: BROWSEROS_TARGET,
+        target: ROO_TARGET,
         persist: false,
         conversationId: crypto.randomUUID(),
         message: 'Run the scheduled task',
@@ -414,7 +414,7 @@ describe('ChatService scheduled task page lifecycle', () => {
 
     await service.processMessage(
       {
-        target: BROWSEROS_TARGET,
+        target: ROO_TARGET,
         persist: false,
         conversationId: crypto.randomUUID(),
         message: 'Run the scheduled task',
@@ -480,7 +480,7 @@ describe('ChatService browser tool config', () => {
     })
     const createCallsBefore = createAgentSpy.mock.calls.length
     const request = {
-      target: BROWSEROS_TARGET,
+      target: ROO_TARGET,
       persist: false,
       conversationId: crypto.randomUUID(),
       message: 'check integrations',
@@ -554,7 +554,7 @@ describe('ChatService Klavis session rebuilds', () => {
     const createCallsBefore = createAgentSpy.mock.calls.length
     const conversationId = crypto.randomUUID()
     const request = {
-      target: BROWSEROS_TARGET,
+      target: ROO_TARGET,
       persist: false,
       conversationId,
       message: 'check integrations',
@@ -635,7 +635,7 @@ describe('ChatService Klavis session rebuilds', () => {
     const createCallsBefore = createAgentSpy.mock.calls.length
     const conversationId = crypto.randomUUID()
     const request = {
-      target: BROWSEROS_TARGET,
+      target: ROO_TARGET,
       persist: false,
       conversationId,
       message: 'check browser only',
@@ -711,7 +711,7 @@ describe('ChatService single mode', () => {
 
   function modeRequest(conversationId: string, mode?: 'chat' | 'agent') {
     return {
-      target: BROWSEROS_TARGET,
+      target: ROO_TARGET,
       conversationId,
       message: 'please open a new tab and go to github.com',
       isScheduledTask: false,
@@ -865,7 +865,7 @@ describe('ChatService single-rebuild reconciliation', () => {
     const before = createAgentSpy.mock.calls.length
     const conversationId = crypto.randomUUID()
     const base = {
-      target: BROWSEROS_TARGET,
+      target: ROO_TARGET,
       persist: false,
       conversationId,
       isScheduledTask: false,
@@ -907,7 +907,7 @@ describe('ChatService single-rebuild reconciliation', () => {
     const before = createAgentSpy.mock.calls.length
     const conversationId = crypto.randomUUID()
     const base = {
-      target: BROWSEROS_TARGET,
+      target: ROO_TARGET,
       persist: false,
       conversationId,
       isScheduledTask: false,
@@ -953,7 +953,7 @@ describe('ChatService single-rebuild reconciliation', () => {
     const before = createAgentSpy.mock.calls.length
     const conversationId = crypto.randomUUID()
     const base = {
-      target: BROWSEROS_TARGET,
+      target: ROO_TARGET,
       persist: false,
       conversationId,
       isScheduledTask: false,
@@ -1009,9 +1009,9 @@ describe('ChatService history persistence', () => {
     }
   }
 
-  function browserOsRequest(conversationId: string, persist: boolean) {
+  function rooRequest(conversationId: string, persist: boolean) {
     return {
-      target: BROWSEROS_TARGET,
+      target: ROO_TARGET,
       conversationId,
       message: 'hello',
       isScheduledTask: false,
@@ -1073,7 +1073,7 @@ describe('ChatService history persistence', () => {
     const conversationId = crypto.randomUUID()
 
     await service.processMessage(
-      browserOsRequest(conversationId, true),
+      rooRequest(conversationId, true),
       new AbortController().signal,
     )
 
@@ -1116,7 +1116,7 @@ describe('ChatService history persistence', () => {
     })
 
     await service.processMessage(
-      browserOsRequest(conversationId, true),
+      rooRequest(conversationId, true),
       new AbortController().signal,
     )
 
@@ -1153,7 +1153,7 @@ describe('ChatService history persistence', () => {
 
     await service.processMessage(
       {
-        ...browserOsRequest(crypto.randomUUID(), false),
+        ...rooRequest(crypto.randomUUID(), false),
         previousConversation: [{ role: 'user', content: 'from client' }],
       } as never,
       new AbortController().signal,
@@ -1166,7 +1166,7 @@ describe('ChatService history persistence', () => {
     )
   })
 
-  it('ignores a stored record whose target is not browseros in local mode', async () => {
+  it('ignores a stored record whose target is not roo in local mode', async () => {
     const agent = createFakeAgent()
     agentToReturn = agent
     streamResponseHandler = async ({ onFinish }) => {
@@ -1205,7 +1205,7 @@ describe('ChatService history persistence', () => {
     })
 
     await service.processMessage(
-      browserOsRequest(crypto.randomUUID(), true),
+      rooRequest(crypto.randomUUID(), true),
       new AbortController().signal,
     )
 

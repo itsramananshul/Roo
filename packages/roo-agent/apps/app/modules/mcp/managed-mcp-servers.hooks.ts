@@ -1,5 +1,5 @@
 import useSWR from 'swr'
-import { useAgentServerUrl } from '@/modules/browseros/agent-server-url.hooks'
+import { useAgentServerUrl } from '@/modules/browser/agent-server-url.hooks'
 
 interface McpServerResponse {
   servers: {

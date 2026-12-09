@@ -84,12 +84,12 @@ function IconChip({ label, Icon }: IconEntry) {
 }
 
 /**
- * Final step. The actual provider / agent setup lives in the full BrowserOS app;
+ * Final step. The actual provider / agent setup lives in the full Roo app;
  * this screen shows the breadth of what is supported and hands off.
  * `bridge.complete()` lets the native first-run finish and open the app on the
  * first-run setup screen, which is where connecting actually happens.
  *
- * One exit, deliberately. A "later" button here read as though BrowserOS would
+ * One exit, deliberately. A "later" button here read as though Roo would
  * work without a provider, and it no longer does.
  */
 export function SetupAgentStep({ onSetup }: SetupAgentStepProps) {

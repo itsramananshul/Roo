@@ -2,9 +2,9 @@ import { type FC, useEffect, useState } from 'react'
 import { toast } from 'sonner'
 import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
-import { getBrowserOSAdapter } from '@/lib/browseros/adapter'
-import { Capabilities, Feature } from '@/lib/browseros/capabilities'
-import { BROWSEROS_PREFS } from '@/lib/browseros/prefs'
+import { getRooAdapter } from '@/lib/browser/adapter'
+import { Capabilities, Feature } from '@/lib/browser/capabilities'
+import { BROWSER_PREFS } from '@/lib/browser/prefs'
 export type ToolbarSettingsState = {
   showLlmChat: boolean
   showToolbarLabels: boolean
@@ -21,17 +21,17 @@ const DEFAULT_NATIVE_TOOLBAR_SETTINGS_STATE: ToolbarSettingsState = {
 
 export async function loadToolbarSettingsState(): Promise<ToolbarSettingsState> {
   try {
-    const adapter = getBrowserOSAdapter()
+    const adapter = getRooAdapter()
     const [chatPref, labelsPref] = await Promise.all([
-      adapter.getPref(BROWSEROS_PREFS.SHOW_LLM_CHAT),
-      adapter.getPref(BROWSEROS_PREFS.SHOW_TOOLBAR_LABELS),
+      adapter.getPref(BROWSER_PREFS.SHOW_LLM_CHAT),
+      adapter.getPref(BROWSER_PREFS.SHOW_TOOLBAR_LABELS),
     ])
     const supportsVerticalTabs = await Capabilities.supports(
       Feature.VERTICAL_TABS_SUPPORT,
     )
     const verticalTabsEnabled = supportsVerticalTabs
-      ? (await adapter.getPref(BROWSEROS_PREFS.VERTICAL_TABS_ENABLED))
-          ?.value !== false
+      ? (await adapter.getPref(BROWSER_PREFS.VERTICAL_TABS_ENABLED))?.value !==
+        false
       : true
 
     return {
@@ -74,7 +74,7 @@ export const ToolbarSettingsCard: FC = () => {
     setter: (v: boolean) => void,
   ) => {
     try {
-      const adapter = getBrowserOSAdapter()
+      const adapter = getRooAdapter()
       const success = await adapter.setPref(prefKey, value)
       if (!success) {
         throw new Error('Failed to update setting')
@@ -105,11 +105,7 @@ export const ToolbarSettingsCard: FC = () => {
             id="show-llm-chat"
             checked={showLlmChat}
             onCheckedChange={(checked) =>
-              handleToggle(
-                BROWSEROS_PREFS.SHOW_LLM_CHAT,
-                checked,
-                setShowLlmChat,
-              )
+              handleToggle(BROWSER_PREFS.SHOW_LLM_CHAT, checked, setShowLlmChat)
             }
             disabled={isLoading}
           />
@@ -132,7 +128,7 @@ export const ToolbarSettingsCard: FC = () => {
             checked={showToolbarLabels}
             onCheckedChange={(checked) =>
               handleToggle(
-                BROWSEROS_PREFS.SHOW_TOOLBAR_LABELS,
+                BROWSER_PREFS.SHOW_TOOLBAR_LABELS,
                 checked,
                 setShowToolbarLabels,
               )
@@ -159,7 +155,7 @@ export const ToolbarSettingsCard: FC = () => {
               checked={verticalTabsEnabled}
               onCheckedChange={(checked) =>
                 handleToggle(
-                  BROWSEROS_PREFS.VERTICAL_TABS_ENABLED,
+                  BROWSER_PREFS.VERTICAL_TABS_ENABLED,
                   checked,
                   setVerticalTabsEnabled,
                 )

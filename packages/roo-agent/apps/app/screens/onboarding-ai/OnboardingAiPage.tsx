@@ -10,7 +10,7 @@ import {
 /**
  * First-run setup, reached from the native onboarding rather than the sidebar.
  *
- * Deliberately not BrowserOsAiPane: this is someone's first minute with the
+ * Deliberately not RooAiPane: this is someone's first minute with the
  * product, so it carries the catalogue and nothing else, no configured list,
  * promos, default-target control or delete flows. It renders outside every
  * layout route, so there is no sidebar either.

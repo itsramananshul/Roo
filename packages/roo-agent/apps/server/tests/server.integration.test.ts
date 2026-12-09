@@ -13,7 +13,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 
 import { MOCK_LLM_RESPONSE_TEXT } from '../src/lib/clients/llm/mock-language-model'
-import { cleanupBrowserOS, ensureBrowserOS } from './__helpers__/index'
+import { cleanupRoo, ensureRoo } from './__helpers__/index'
 import type { TestEnvironmentConfig } from './__helpers__/setup'
 
 setDefaultTimeout(30000)
@@ -28,10 +28,10 @@ function getBaseUrl(): string {
 
 describe('HTTP Server Integration Tests', () => {
   beforeAll(async () => {
-    config = await ensureBrowserOS()
+    config = await ensureRoo()
 
     mcpClient = new Client({
-      name: 'browseros-integration-test-client',
+      name: 'roo-integration-test-client',
       version: '1.0.0',
     })
 
@@ -52,7 +52,7 @@ describe('HTTP Server Integration Tests', () => {
     }
 
     if (!process.env.KEEP_BROWSER) {
-      await cleanupBrowserOS()
+      await cleanupRoo()
     }
   })
 
@@ -161,7 +161,7 @@ describe('HTTP Server Integration Tests', () => {
 
   describe('Chat endpoint', () => {
     it(
-      'streams a mocked chat response for BrowserOS provider requests in test mode',
+      'streams a mocked chat response for Roo provider requests in test mode',
       async () => {
         const conversationId = crypto.randomUUID()
 
@@ -223,7 +223,7 @@ describe('HTTP Server Integration Tests', () => {
         )
         assert.ok(
           fullResponse.includes(MOCK_LLM_RESPONSE_TEXT),
-          'Should include the mocked BrowserOS chat response',
+          'Should include the mocked Roo chat response',
         )
 
         const deleteResponse = await fetch(

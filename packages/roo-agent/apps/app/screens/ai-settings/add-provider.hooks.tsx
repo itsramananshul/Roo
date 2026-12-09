@@ -3,7 +3,7 @@ import { CHATGPT_PROVIDER_DISPLAY_NAME } from '@/lib/llm-providers/provider-disp
 import type { ProviderTemplate } from '@/lib/llm-providers/providerTemplates'
 import type { LlmProviderConfig } from '@/lib/llm-providers/types'
 import type { AcpAgent, AcpAgentType } from '@/modules/agents/acp-agent-types'
-import { useAgentServerUrl } from '@/modules/browseros/agent-server-url.hooks'
+import { useAgentServerUrl } from '@/modules/browser/agent-server-url.hooks'
 import {
   type OAuthProviderFlowConfig,
   useOAuthProviderFlow,
@@ -86,7 +86,7 @@ interface AddProviderDialogState {
  * the three OAuth flows, the dialog state, and the handlers that decide which
  * of the two paths a template takes.
  *
- * Extracted from BrowserOsAiPane so the first-run setup screen can offer the
+ * Extracted from RooAiPane so the first-run setup screen can offer the
  * same catalogue without inheriting the settings page's configured list,
  * promos, default-target control and delete flows.
  *

@@ -65,7 +65,7 @@ export interface SubmitApiKeyInput {
 }
 
 export interface KlavisSessionHandle {
-  browserosId: string
+  rooId: string
   tools: Tool[]
   callTool: (
     name: string,

@@ -525,7 +525,7 @@ function samePageInfo(left: PageInfo, right: PageInfo): boolean {
 }
 
 /**
- * Projects the generated wire tab into BrowserOS-owned page state so
+ * Projects the generated wire tab into Roo-owned page state so
  * compatibility-only protocol fields cannot escape through structured results.
  */
 function pageInfoFromProtocol(

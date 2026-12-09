@@ -6,7 +6,7 @@ const storageValues = new Map<string, unknown>()
 const fetchBodies: Array<Record<string, unknown>> = []
 const originalFetch = globalThis.fetch
 
-const createBrowserOSProvider = () => ({
+const createRooProvider = () => ({
   id: 'openai-1',
   type: 'openai',
   name: 'OpenAI',
@@ -26,8 +26,8 @@ const createBrowserOSProvider = () => ({
 // reliability audit) covers the general class regardless.
 mock.module('@/lib/llm-providers/storage', () => ({
   DEFAULT_PROVIDER_ID: 'openai-1',
-  createDefaultBrowserOSProvider: createBrowserOSProvider,
-  createDefaultProvidersConfig: () => [createBrowserOSProvider()],
+  createDefaultRooProvider: createRooProvider,
+  createDefaultProvidersConfig: () => [createRooProvider()],
   loadProviders: async () =>
     (storageValues.get('providers') as LlmProviderConfig[]) ?? [],
   providersStorage: {
@@ -55,7 +55,7 @@ mock.module('@/modules/llm-providers/llm-providers.api', () => ({
       : ((storageValues.get('providers') as LlmProviderConfig[]) ?? []),
 }))
 
-mock.module('@/lib/browseros/helpers', () => ({
+mock.module('@/lib/browser/helpers', () => ({
   getAgentServerUrl: async () => 'http://127.0.0.1:9105',
   getMcpServerUrl: async () => 'http://127.0.0.1:9106/mcp',
   getHealthCheckUrl: async () => 'http://127.0.0.1:9106/system/health',

@@ -18,8 +18,8 @@ lerna-debug.log*
 
 
 # sqlite database
-browseros.db
-browseros.db-*
+roo.db
+roo.db-*
 
 # Diagnostic reports (https://nodejs.org/api/report.html)
 report.[0-9]*.[0-9]*.[0-9]*.[0-9]*.json
@@ -183,10 +183,10 @@ packages/*/dist
 target/
 
 # Compiled binaries
-browseros-server
-browseros-server.exe
-browseros-server-*
-tools/dev/browseros-dev
+roo-server
+roo-server.exe
+roo-server-*
+tools/dev/roo-dev
 
 log.txt
 

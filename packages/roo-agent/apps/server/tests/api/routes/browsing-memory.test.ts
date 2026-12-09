@@ -25,9 +25,9 @@ afterEach(async () => {
 })
 
 function useTempDb() {
-  const dir = mkdtempSync(join(tmpdir(), 'browseros-browsing-routes-'))
+  const dir = mkdtempSync(join(tmpdir(), 'roo-browsing-routes-'))
   tempDirs.push(dir)
-  initializeDb({ dbPath: join(dir, 'browseros.sqlite') })
+  initializeDb({ dbPath: join(dir, 'roo.sqlite') })
 }
 
 const json = (body: unknown, method = 'POST') => ({

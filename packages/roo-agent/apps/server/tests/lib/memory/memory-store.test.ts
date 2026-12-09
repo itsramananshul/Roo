@@ -26,9 +26,9 @@ describe('memory store', () => {
   })
 
   function useTempDb(): MemoryStore {
-    const dir = mkdtempSync(join(tmpdir(), 'browseros-memory-test-'))
+    const dir = mkdtempSync(join(tmpdir(), 'roo-memory-test-'))
     tempDirs.push(dir)
-    initializeDb({ dbPath: join(dir, 'browseros.sqlite') })
+    initializeDb({ dbPath: join(dir, 'roo.sqlite') })
     return dbMemoryStore
   }
 
@@ -46,7 +46,7 @@ describe('memory store', () => {
     // A reopen must see the stored row, not the defaults.
     closeDb()
     const dir = tempDirs[tempDirs.length - 1]
-    initializeDb({ dbPath: join(dir, 'browseros.sqlite') })
+    initializeDb({ dbPath: join(dir, 'roo.sqlite') })
     expect(await dbMemoryStore.getSettings()).toEqual({
       notesEnabled: false,
       historyEnabled: true,

@@ -337,9 +337,9 @@ describe('conversation search scoring', () => {
 })
 
 function createStore(tempDirs: string[]): DbConversationStore {
-  const dir = mkdtempSync(join(tmpdir(), 'browseros-conversation-fork-'))
+  const dir = mkdtempSync(join(tmpdir(), 'roo-conversation-fork-'))
   tempDirs.push(dir)
-  const handle = initializeDb({ dbPath: join(dir, 'db', 'browseros.sqlite') })
+  const handle = initializeDb({ dbPath: join(dir, 'db', 'roo.sqlite') })
   return new DbConversationStore({ db: handle.db })
 }
 

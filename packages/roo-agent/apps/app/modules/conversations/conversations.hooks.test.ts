@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test'
 
-mock.module('@/modules/browseros/agent-server-url.helpers', () => ({
+mock.module('@/modules/browser/agent-server-url.helpers', () => ({
   resolveAgentServerUrl: mock(async () => 'http://127.0.0.1:9999'),
 }))
 

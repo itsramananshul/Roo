@@ -13,8 +13,8 @@ import {
   REPORTER_VERSION_REQUEST,
 } from './contract'
 
-const CACHE_KEY = 'browseros.diagnostics.v1'
-const REFRESH_ALARM = 'browseros.diagnostics.refresh'
+const CACHE_KEY = 'roo.diagnostics.v1'
+const REFRESH_ALARM = 'roo.diagnostics.refresh'
 type Product = 'browseros' | 'browseros-neo'
 interface NativeVersions {
   getVersionNumber?: (callback: (value: string) => void) => void
@@ -67,7 +67,7 @@ export async function collectBrowserDiagnostics(
   const api = (chrome as unknown as { browserOS?: NativeVersions }).browserOS
   const safe = <T>(task: () => Promise<T>) =>
     within(task, 2000).catch(() => null)
-  const [browseros, chromium, platform, cpu, memory, server, reporter] =
+  const [roo, chromium, platform, cpu, memory, server, reporter] =
     await Promise.all([
       safe(() => nativeVersion(api, 'getBrowserosVersionNumber')),
       safe(() => nativeVersion(api, 'getVersionNumber')),
@@ -95,7 +95,7 @@ export async function collectBrowserDiagnostics(
     product,
     collectedAt: new Date().toISOString(),
     versions: {
-      browseros,
+      roo,
       chromium,
       server: details.version,
       appExtension: chrome.runtime.getManifest().version,

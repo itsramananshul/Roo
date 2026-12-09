@@ -43,7 +43,7 @@ interface FrameTreeNode {
   childFrames?: FrameTreeNode[]
 }
 
-/** Per-page snapshot, ref, and diff state for one BrowserOS page id. */
+/** Per-page snapshot, ref, and diff state for one Roo page id. */
 export class Observer {
   private baseline?: { text: string; url: string }
   private refs = new RefMap()

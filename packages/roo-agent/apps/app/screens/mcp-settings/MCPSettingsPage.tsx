@@ -1,5 +1,5 @@
 import { type FC, useCallback, useEffect, useState } from 'react'
-import { getMcpServerUrl } from '@/lib/browseros/helpers'
+import { getMcpServerUrl } from '@/lib/browser/helpers'
 import { IntegrationsSection } from './IntegrationsSection'
 import { MCPServerHeader } from './MCPServerHeader'
 import { MCPToolsSection } from './MCPToolsSection'

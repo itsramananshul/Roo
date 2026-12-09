@@ -1,7 +1,7 @@
 import { describe, expect, it, mock } from 'bun:test'
 import {
-  BROWSEROS_TOOL_LEASE_HEADER,
   createMcpRoutes,
+  ROO_TOOL_LEASE_HEADER,
 } from '../../../src/api/routes/mcp'
 import { InvalidBrowserToolLeaseError } from '../../../src/api/services/mcp/browser-mcp-module'
 
@@ -35,7 +35,7 @@ describe('/mcp BrowserMcpModule adapter', () => {
     })
 
     const response = await post(app, '/?read_only=1&structured=1', {
-      [BROWSEROS_TOOL_LEASE_HEADER]: 'lease-1',
+      [ROO_TOOL_LEASE_HEADER]: 'lease-1',
     })
 
     expect(response.status).toBe(200)
@@ -57,7 +57,7 @@ describe('/mcp BrowserMcpModule adapter', () => {
     })
 
     const response = await post(app, '/', {
-      [BROWSEROS_TOOL_LEASE_HEADER]: 'expired',
+      [ROO_TOOL_LEASE_HEADER]: 'expired',
     })
 
     expect(response.status).toBe(401)

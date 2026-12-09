@@ -5,16 +5,16 @@
  */
 
 import type { FieldErrors, Resolver, ResolverResult } from 'react-hook-form'
-import type { BrowserOSImportItem } from './browseros-onboarding-api'
 import {
-  DEFAULT_BROWSEROS_IMPORT_SOURCE_ID,
+  DEFAULT_ROO_IMPORT_SOURCE_ID,
   defaultImportItemsForSource,
-  MOCK_BROWSEROS_IMPORT_SOURCES,
+  MOCK_ROO_IMPORT_SOURCES,
 } from './onboarding-v2.helpers'
+import type { RooImportItem } from './roo-onboarding-api'
 
 export interface OnboardingFormValues {
   selectedSourceId: string
-  selectedItems: BrowserOSImportItem[]
+  selectedItems: RooImportItem[]
 }
 
 interface OnboardingFormIssue {
@@ -27,18 +27,18 @@ interface OnboardingFormError {
 }
 
 export const onboardingFormDefaults: OnboardingFormValues = {
-  selectedSourceId: DEFAULT_BROWSEROS_IMPORT_SOURCE_ID,
-  selectedItems: defaultImportItemsForSource(MOCK_BROWSEROS_IMPORT_SOURCES[0]),
+  selectedSourceId: DEFAULT_ROO_IMPORT_SOURCE_ID,
+  selectedItems: defaultImportItemsForSource(MOCK_ROO_IMPORT_SOURCES[0]),
 }
 
-function sanitizeSelectedItems(value: unknown): BrowserOSImportItem[] {
+function sanitizeSelectedItems(value: unknown): RooImportItem[] {
   const selectedItems =
     typeof value === 'object' && value !== null && 'selectedItems' in value
       ? (value as { selectedItems?: unknown }).selectedItems
       : undefined
   if (!Array.isArray(selectedItems)) return []
   return selectedItems.filter(
-    (item): item is BrowserOSImportItem => typeof item === 'string',
+    (item): item is RooImportItem => typeof item === 'string',
   )
 }
 

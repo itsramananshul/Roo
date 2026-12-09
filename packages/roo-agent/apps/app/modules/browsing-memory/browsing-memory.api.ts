@@ -1,4 +1,4 @@
-import { resolveAgentServerUrl } from '@/modules/browseros/agent-server-url.helpers'
+import { resolveAgentServerUrl } from '@/modules/browser/agent-server-url.helpers'
 
 /**
  * REST client for browsing memory (apps/server/src/api/routes/

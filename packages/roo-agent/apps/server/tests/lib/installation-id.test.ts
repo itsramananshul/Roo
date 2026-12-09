@@ -53,7 +53,7 @@ describe('loadOrCreateInstallationId', () => {
   })
 
   async function makeTempDir(): Promise<string> {
-    const dir = await mkdtemp(join(tmpdir(), 'browseros-installation-test-'))
+    const dir = await mkdtemp(join(tmpdir(), 'roo-installation-test-'))
     tempDirs.push(dir)
     return dir
   }

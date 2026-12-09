@@ -8,25 +8,24 @@ export interface IdentityConfig {
 }
 
 export class IdentityService {
-  private browserOSId: string | null = null
+  private rooId: string | null = null
 
   /** Uses the canonical installation ID, with an ephemeral fallback for damaged state. */
   initialize(config: IdentityConfig): void {
-    this.browserOSId =
-      normalizeInstallId(config.installId) ?? crypto.randomUUID()
+    this.rooId = normalizeInstallId(config.installId) ?? crypto.randomUUID()
   }
 
-  getBrowserOSId(): string {
-    if (!this.browserOSId) {
+  getRooId(): string {
+    if (!this.rooId) {
       throw new Error(
         'IdentityService not initialized. Call initialize() first.',
       )
     }
-    return this.browserOSId
+    return this.rooId
   }
 
   isInitialized(): boolean {
-    return this.browserOSId !== null
+    return this.rooId !== null
   }
 }
 

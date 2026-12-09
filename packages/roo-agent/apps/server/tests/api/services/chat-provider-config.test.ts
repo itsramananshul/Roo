@@ -3,7 +3,7 @@ import {
   type ChatProviderLookup,
   hydrateChatProvider,
 } from '../../../src/api/services/chat-provider-config'
-import type { BrowserOsChatRequest } from '../../../src/api/types'
+import type { RooChatRequest } from '../../../src/api/types'
 import type { ProviderRow } from '../../../src/lib/db/schema'
 
 function row(overrides: Partial<ProviderRow> = {}): ProviderRow {
@@ -42,15 +42,13 @@ function lookup(rows: ProviderRow[] = []): ChatProviderLookup {
   }
 }
 
-function request(
-  overrides: Record<string, unknown> = {},
-): BrowserOsChatRequest {
+function request(overrides: Record<string, unknown> = {}): RooChatRequest {
   return {
     conversationId: '00000000-0000-4000-8000-000000000001',
     message: 'hello',
     target: { type: 'browseros', providerId: undefined },
     ...overrides,
-  } as BrowserOsChatRequest
+  } as RooChatRequest
 }
 
 describe('hydrateChatProvider', () => {
@@ -151,9 +149,9 @@ describe('hydrateChatProvider', () => {
     expect(result.error).toMatch(/none is selected/)
   })
 
-  // Now that either kind can be the default, the browseros path has to say so
+  // Now that either kind can be the default, the roo path has to say so
   // rather than running the conversation on some other provider.
-  it('refuses to serve a coding agent on the browseros path', async () => {
+  it('refuses to serve a coding agent on the roo path', async () => {
     const result = await hydrateChatProvider(
       request(),
       lookup([

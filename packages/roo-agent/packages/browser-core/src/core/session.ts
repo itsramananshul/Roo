@@ -147,7 +147,7 @@ export class BrowserSession {
     return this.connection.rawSendJson(method, paramsJson, sessionId)
   }
 
-  /** Page-scoped raw CDP for CLI/run callers that start from a BrowserOS page id. */
+  /** Page-scoped raw CDP for CLI/run callers that start from a Roo page id. */
   async cdpJsonForPage(
     pageId: number,
     method: string,

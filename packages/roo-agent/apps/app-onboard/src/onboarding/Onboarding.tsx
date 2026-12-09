@@ -8,12 +8,6 @@ import { motion, useReducedMotion } from 'motion/react'
 import { useEffect, useRef, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { Form } from '@/components/ui/form'
-import {
-  BROWSEROS_ONBOARDING_API_VERSION,
-  type BrowserOSImportStatus,
-  type BrowserOSOnboardingState,
-} from './browseros-onboarding-api'
-import { createBrowserOSOnboardingBridge } from './browseros-onboarding-bridge'
 import { OnboardingShell } from './components/OnboardingShell'
 import {
   importSourceSelectionChangeFor,
@@ -26,6 +20,12 @@ import {
   onboardingFormResolver,
 } from './onboarding-v2.schemas'
 import type { ImportPhase, Step } from './onboarding-v2.types'
+import {
+  ROO_ONBOARDING_API_VERSION,
+  type RooImportStatus,
+  type RooOnboardingState,
+} from './roo-onboarding-api'
+import { createRooOnboardingBridge } from './roo-onboarding-bridge'
 import { ImportStep } from './steps/ImportStep'
 import { SetupAgentStep } from './steps/SetupAgentStep'
 import { SetupStep } from './steps/SetupStep'
@@ -33,21 +33,21 @@ import { WelcomeStep } from './steps/WelcomeStep'
 
 const TOTAL_STEPS = 3
 
-const initialOnboardingState: BrowserOSOnboardingState = {
-  apiVersion: BROWSEROS_ONBOARDING_API_VERSION,
+const initialOnboardingState: RooOnboardingState = {
+  apiVersion: ROO_ONBOARDING_API_VERSION,
   status: 'idle',
   sources: [],
 }
 
 /** Maps Chromium importer status into the local three-step onboarding screen state. */
-export function importPhaseFor(status: BrowserOSImportStatus): ImportPhase {
+export function importPhaseFor(status: RooImportStatus): ImportPhase {
   if (status === 'importing') return 'importing'
   if (status === 'failed') return 'failed'
   if (status === 'succeeded') return 'imported'
   return 'picker'
 }
 
-/** Runs the standalone three-step BrowserOS onboarding flow. */
+/** Runs the standalone three-step Roo onboarding flow. */
 export function Onboarding() {
   const reduce = useReducedMotion()
   const form = useForm<OnboardingFormValues>({
@@ -58,9 +58,10 @@ export function Onboarding() {
 
   const [step, setStep] = useState<Step>(0)
   const direction = useRef(1)
-  const [bridge] = useState(() => createBrowserOSOnboardingBridge())
-  const [onboardingState, setOnboardingState] =
-    useState<BrowserOSOnboardingState>(initialOnboardingState)
+  const [bridge] = useState(() => createRooOnboardingBridge())
+  const [onboardingState, setOnboardingState] = useState<RooOnboardingState>(
+    initialOnboardingState,
+  )
   const didNotifyPageReady = useRef(false)
   const importPhase = importPhaseFor(onboardingState.status)
   const isFinishing = Boolean(

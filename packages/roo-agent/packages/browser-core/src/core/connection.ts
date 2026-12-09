@@ -4,7 +4,7 @@ export type SessionId = string
 export type FrameId = string
 
 /**
- * The CDP capability browser-core needs: the root ProtocolApi (custom BrowserOS domains
+ * The CDP capability browser-core needs: the root ProtocolApi (custom Roo domains
  * included) plus the ability to address a per-target session. The concrete websocket client
  * lives in the host app and is injected, so browser-core never imports it (no dependency cycle).
  */

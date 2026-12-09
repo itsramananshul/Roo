@@ -61,7 +61,7 @@ describe('testProvider — request body', () => {
 })
 
 describe('testProvider — client-side fetch failure (issue #1844)', () => {
-  it('wraps a network fetch error as "could not reach BrowserOS server"', async () => {
+  it('wraps a network fetch error as "could not reach Roo server"', async () => {
     globalThis.fetch = (async () => {
       throw new TypeError('Failed to fetch')
     }) as unknown as typeof globalThis.fetch

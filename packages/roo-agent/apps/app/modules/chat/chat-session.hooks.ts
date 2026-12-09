@@ -11,9 +11,9 @@ import type { Provider } from '@/components/chat/chatComponentTypes'
 import {
   conversationForTab,
   conversationPanelViewsStorage,
-} from '@/lib/browseros/conversationPanelStorage'
-import { isIncognitoWindow } from '@/lib/browseros/incognito'
-import { resolvePanelTabId } from '@/lib/browseros/panelTab'
+} from '@/lib/browser/conversationPanelStorage'
+import { isIncognitoWindow } from '@/lib/browser/incognito'
+import { resolvePanelTabId } from '@/lib/browser/panelTab'
 import type { ChatAction } from '@/lib/chat-actions/types'
 import { formatConversationHistory } from '@/lib/conversations/formatConversationHistory'
 import { declinedAppsStorage } from '@/lib/declined-apps/storage'
@@ -25,8 +25,8 @@ import { searchActionsStorage } from '@/lib/search-actions/searchActionsStorage'
 import { selectedTextStorage } from '@/lib/selected-text/selectedTextStorage'
 import { stopAgentStorage } from '@/lib/stop-agent/stop-agent-storage'
 import { selectedWorkspaceStorage } from '@/lib/workspace/workspace-storage'
-import { resolveAgentServerUrl } from '@/modules/browseros/agent-server-url.helpers'
-import { useAgentServerUrl } from '@/modules/browseros/agent-server-url.hooks'
+import { resolveAgentServerUrl } from '@/modules/browser/agent-server-url.helpers'
+import { useAgentServerUrl } from '@/modules/browser/agent-server-url.hooks'
 import {
   fetchServerConversation,
   pinServerConversation,

@@ -1,3 +1,4 @@
+import { readEnv } from '@roo/shared/env/roo-env'
 import {
   parseSidecarConfigFile,
   type SidecarConfig,
@@ -18,7 +19,7 @@ const ServerConfigSchema = z.object({
   mcpAllowRemote: z.boolean(),
   instanceClientId: z.string().optional(),
   instanceInstallId: z.string().optional(),
-  instanceBrowserosVersion: z.string().optional(),
+  instanceRooVersion: z.string().optional(),
   instanceChromiumVersion: z.string().optional(),
   aiSdkDevtoolsEnabled: z.boolean(),
 })
@@ -33,7 +34,7 @@ interface ParsedCliArgs {
   configPath: string
 }
 
-/** Loads BrowserOS server config from the sidecar JSON file passed by Chromium. */
+/** Loads Roo server config from the sidecar JSON file passed by Chromium. */
 export function loadServerConfig(
   argv: string[] = process.argv,
 ): ConfigResult<ServerConfig> {
@@ -51,8 +52,8 @@ function parseCliArgs(argv: string[]): ConfigResult<ParsedCliArgs> {
 
   try {
     program
-      .name('browseros-server')
-      .description('BrowserOS Unified Server - MCP + Agent')
+      .name('roo-server')
+      .description('Roo Unified Server - MCP + Agent')
       .version(VERSION)
       .option('--config <path>', 'Path to sidecar JSON configuration file')
       .configureOutput({ writeErr: () => {} })
@@ -101,9 +102,9 @@ function projectServerConfig(
     mcpAllowRemote: sidecar.flags.allow_remote_in_mcp ?? false,
     instanceClientId: sidecar.instance.client_id,
     instanceInstallId: sidecar.instance.install_id,
-    instanceBrowserosVersion: sidecar.instance.browseros_version,
+    instanceRooVersion: sidecar.instance.browseros_version,
     instanceChromiumVersion: sidecar.instance.chromium_version,
-    aiSdkDevtoolsEnabled: process.env.BROWSEROS_AI_SDK_DEVTOOLS === 'true',
+    aiSdkDevtoolsEnabled: readEnv('ROO_AI_SDK_DEVTOOLS') === 'true',
   })
   if (!result.success) {
     return {

@@ -2,7 +2,7 @@ import { createMCPClient } from '@ai-sdk/mcp'
 import { TIMEOUTS } from '@roo/shared/constants/timeouts'
 import type { BrowserContext } from '@roo/shared/schemas/browser-context'
 import type { ToolSet } from 'ai'
-import { BROWSEROS_TOOL_LEASE_HEADER } from '../lib/browser-tool-lease'
+import { ROO_TOOL_LEASE_HEADER } from '../lib/browser-tool-lease'
 import { logger } from '../lib/logger'
 import {
   detectMcpTransport,
@@ -33,17 +33,17 @@ export interface McpClientBundle {
   tools: ToolSet
 }
 
-/** Builds the sole production browser-tool connection used by BrowserOS chat. */
+/** Builds the sole production browser-tool connection used by Roo chat. */
 export function buildInternalBrowserMcpSpec(
   input: InternalBrowserMcpSpecInput,
 ): McpServerSpec {
   const query = new URLSearchParams({ structured: '1' })
   if (input.readOnly) query.set('read_only', '1')
   return {
-    name: 'browseros',
+    name: 'roo',
     url: `http://127.0.0.1:${input.serverPort}/mcp?${query.toString()}`,
     transport: 'streamable-http',
-    headers: { [BROWSEROS_TOOL_LEASE_HEADER]: input.leaseToken },
+    headers: { [ROO_TOOL_LEASE_HEADER]: input.leaseToken },
     required: true,
   }
 }

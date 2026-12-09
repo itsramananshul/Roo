@@ -50,7 +50,7 @@ async function policyFor(definition: AcpAgentDefinition) {
     readOnly: false,
     // No bundled Bun: the launcher argv carries spawn env as `env K=V ...`.
     resourcesDir: null,
-    browserosDir: '/state/browseros',
+    rooDir: '/state/roo',
   })
 }
 
@@ -157,7 +157,7 @@ describe('buildAcpAgentPolicy timeouts', () => {
     expect(argv).toContain('MCP_TOOL_TIMEOUT=2147483647')
     expect(argv).toContain('CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT=0')
     expect(policy.mcpServers[0]).toMatchObject({
-      name: 'browseros',
+      name: 'roo',
       url: 'http://127.0.0.1:9001/mcp?call_budget_ms=2147453647',
     })
   })

@@ -10,7 +10,7 @@
  *      packaging stamps it. It describes the bundle an update replaces, so it
  *      is the most faithful answer.
  *   2. The server's compiled VERSION (apps/server/package.json, stamped by the
- *      build as __BROWSEROS_VERSION__). Today's packaging ships a server built
+ *      build as __ROO_VERSION__). Today's packaging ships a server built
  *      from the same version it releases, so this matches the release tag.
  *   3. Unknown. A dev build (`0.0.0-dev`) is never reported as a release.
  * The sidecar's `instance.browseros_version` is deliberately not used: the

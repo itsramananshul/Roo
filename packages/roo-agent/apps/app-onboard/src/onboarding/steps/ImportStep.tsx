@@ -10,11 +10,6 @@ import { useId, useRef, useState } from 'react'
 import type { UseFormReturn } from 'react-hook-form'
 import { Button } from '@/components/ui/button'
 import { FormField, FormItem, FormMessage } from '@/components/ui/form'
-import type {
-  BrowserOSImportItem,
-  BrowserOSImportSource,
-  BrowserOSOnboardingState,
-} from '../browseros-onboarding-api'
 import { DisplayHeading, Em, StepCopy } from '../components/DisplayHeading'
 import { ImportedSummaryCard } from '../components/ImportedSummaryCard'
 import { ImportItemChecklist } from '../components/ImportItemChecklist'
@@ -36,10 +31,15 @@ import {
 } from '../onboarding-v2.helpers'
 import type { OnboardingFormValues } from '../onboarding-v2.schemas'
 import type { ImportPhase } from '../onboarding-v2.types'
+import type {
+  RooImportItem,
+  RooImportSource,
+  RooOnboardingState,
+} from '../roo-onboarding-api'
 
 interface ImportStepProps {
   phase: ImportPhase
-  state: BrowserOSOnboardingState
+  state: RooOnboardingState
   form: UseFormReturn<OnboardingFormValues>
   onImport: () => void
   onRefresh: () => void
@@ -49,7 +49,7 @@ interface ImportStepProps {
 function importButtonLabelFor(
   hasSource: boolean,
   hasSupportedItems: boolean,
-  checkedItems: readonly BrowserOSImportItem[],
+  checkedItems: readonly RooImportItem[],
   browserName: string,
 ): string {
   if (!hasSource) return 'Pick a profile'
@@ -61,8 +61,8 @@ function importButtonLabelFor(
 
 /** Collapsing the list must not hide the profile whose data will be copied. */
 function visibleProfiles(
-  sources: readonly BrowserOSImportSource[],
-  selectedSource: BrowserOSImportSource | undefined,
+  sources: readonly RooImportSource[],
+  selectedSource: RooImportSource | undefined,
   expanded: boolean,
 ) {
   if (expanded) return sources
@@ -150,7 +150,7 @@ export function ImportStep({
     if (isPickerValid && (phase === 'picker' || phase === 'failed')) onImport()
   }
 
-  function toggleImportItem(item: BrowserOSImportItem) {
+  function toggleImportItem(item: RooImportItem) {
     if (!selectedSource) return
     const currentItems = sanitizeImportSelection(
       selectedSource,

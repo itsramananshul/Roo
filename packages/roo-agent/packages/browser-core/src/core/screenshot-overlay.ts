@@ -1,6 +1,6 @@
 import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
 
-const ANNOTATION_OVERLAY_ATTR = 'data-browseros-screenshot-annotation'
+const ANNOTATION_OVERLAY_ATTR = 'data-roo-screenshot-annotation'
 
 export interface OverlayAnnotation {
   number: number
@@ -13,7 +13,7 @@ export interface OverlayAnnotation {
 }
 
 export function createOverlayToken(): string {
-  return `browseros-${Date.now()}-${Math.random().toString(36).slice(2)}`
+  return `roo-${Date.now()}-${Math.random().toString(36).slice(2)}`
 }
 
 export async function injectAnnotationOverlay(

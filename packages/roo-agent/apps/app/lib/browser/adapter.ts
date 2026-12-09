@@ -5,16 +5,16 @@ export type PrefObject = chrome.browserOS.PrefObject
 export type ChoosePathOptions = chrome.browserOS.ChoosePathOptions
 export type SelectedPath = chrome.browserOS.SelectedPath
 
-export class BrowserOSAdapter {
-  private static instance: BrowserOSAdapter | null = null
+export class RooAdapter {
+  private static instance: RooAdapter | null = null
 
   private constructor() {}
 
-  static getInstance(): BrowserOSAdapter {
-    if (!BrowserOSAdapter.instance) {
-      BrowserOSAdapter.instance = new BrowserOSAdapter()
+  static getInstance(): RooAdapter {
+    if (!RooAdapter.instance) {
+      RooAdapter.instance = new RooAdapter()
     }
-    return BrowserOSAdapter.instance
+    return RooAdapter.instance
   }
 
   async getVersion(): Promise<string | null> {
@@ -34,7 +34,7 @@ export class BrowserOSAdapter {
     })
   }
 
-  async getBrowserosVersion(): Promise<string | null> {
+  async getRooVersion(): Promise<string | null> {
     return new Promise<string | null>((resolve, reject) => {
       if (typeof chrome.browserOS.getBrowserosVersionNumber !== 'function') {
         resolve(null)
@@ -123,4 +123,4 @@ export class BrowserOSAdapter {
 }
 
 /** @public */
-export const getBrowserOSAdapter = () => BrowserOSAdapter.getInstance()
+export const getRooAdapter = () => RooAdapter.getInstance()

@@ -78,8 +78,8 @@ import type {
   AcpChatRequest,
   BrowserContext,
   ChatRequest,
-  HydratedBrowserOsChatRequest,
   HydratedChatRequest,
+  HydratedRooChatRequest,
   WarmChatRequest,
 } from '../types'
 import { resolveBrowserContextPageIds } from '../utils/resolve-browser-context-page-ids'
@@ -107,7 +107,7 @@ export interface ChatServiceDeps {
   klavis?: KlavisService
   browser: Browser
   browserMcp: Pick<BrowserMcpModule, 'createLease'>
-  browserosId?: string
+  rooId?: string
   aiSdkDevtoolsEnabled?: boolean
   serverPort: number
   resourcesDir?: string | null
@@ -499,8 +499,8 @@ export class ChatService {
         updateMessages,
       )
     }
-    return await this.processBrowserOsMessage(
-      request as HydratedBrowserOsChatRequest,
+    return await this.processRooMessage(
+      request as HydratedRooChatRequest,
       abortSignal,
       updateMessages,
     )
@@ -581,15 +581,15 @@ export class ChatService {
   }
 
   // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: session changes and message persistence must share one ordered transaction
-  private async processBrowserOsMessage(
-    request: HydratedBrowserOsChatRequest,
+  private async processRooMessage(
+    request: HydratedRooChatRequest,
     abortSignal: AbortSignal,
     updateMessages: (messages: UIMessage[]) => boolean,
   ): Promise<ReadableStream<UIMessageChunk>> {
     const { sessionStore } = this.deps
     noteLegacyChatMode(request, 'browseros')
 
-    const llmConfig = await resolveLLMConfig(request, this.deps.browserosId)
+    const llmConfig = await resolveLLMConfig(request, this.deps.rooId)
 
     let session = sessionStore.get(request.conversationId)
 
@@ -619,7 +619,7 @@ export class ChatService {
       isScheduledTask: request.isScheduledTask,
       origin: request.origin,
       declinedApps: request.declinedApps,
-      browserosId: this.deps.browserosId,
+      rooId: this.deps.rooId,
     }
 
     let isNewSession = false
@@ -728,7 +728,7 @@ export class ChatService {
       }
 
       const outputFileAccess = createBrowserOutputFileAccess()
-      const { agent, browserToolLease } = await this.createBrowserOsAgent(
+      const { agent, browserToolLease } = await this.createRooAgent(
         agentConfig,
         browserContext,
         outputFileAccess,
@@ -752,7 +752,7 @@ export class ChatService {
           request.conversationId,
         )
         // Only reuse a record this target owns; a conversationId shared with an
-        // ACP agent must not bleed its history into the BrowserOS agent.
+        // ACP agent must not bleed its history into the Roo agent.
         if (stored?.messages.length && stored.targetType === 'browseros') {
           session.agent.messages = stored.messages
           logger.info('Hydrated conversation history from database', {
@@ -1282,8 +1282,7 @@ export class ChatService {
 
   private getMemory(): Pick<MemoryService, 'retrieve' | 'learn'> {
     this.memoryService ??=
-      this.deps.memory ??
-      new MemoryService({ browserosId: this.deps.browserosId })
+      this.deps.memory ?? new MemoryService({ rooId: this.deps.rooId })
     return this.memoryService
   }
 
@@ -1414,7 +1413,7 @@ export class ChatService {
         )
     const outputFileAccess =
       session.outputFileAccess ?? createBrowserOutputFileAccess()
-    const { agent, browserToolLease } = await this.createBrowserOsAgent(
+    const { agent, browserToolLease } = await this.createRooAgent(
       agentConfig,
       browserContext,
       outputFileAccess,
@@ -1438,7 +1437,7 @@ export class ChatService {
   }
 
   /** Mints the capability before constructing the loopback MCP client. */
-  private async createBrowserOsAgent(
+  private async createRooAgent(
     agentConfig: ResolvedAgentConfig,
     browserContext: BrowserContext | undefined,
     outputFileAccess: BrowserOutputFileAccess,
@@ -1457,7 +1456,7 @@ export class ChatService {
         serverPort: this.deps.serverPort,
         browserToolLeaseToken: browserToolLease.token,
         browserContext,
-        browserosId: this.deps.browserosId,
+        rooId: this.deps.rooId,
         aiSdkDevtoolsEnabled: this.deps.aiSdkDevtoolsEnabled,
         outputFileAccess,
         // Steering queue for this conversation. The agent drains it at each

@@ -1,14 +1,14 @@
 /* Shared layout inherits each product's typography and semantic theme colors. */
-.browseros-diagnostics {
+.roo-diagnostics {
   color: var(--foreground);
   padding: 8px 0 32px;
   width: 100%;
 }
-.browseros-diagnostics p {
+.roo-diagnostics p {
   color: var(--muted-foreground);
   font-size: 14px;
 }
-.browseros-diagnostics .diagnostics-breadcrumb {
+.roo-diagnostics .diagnostics-breadcrumb {
   font-size: 12px;
   margin: 0 0 20px;
 }
@@ -64,7 +64,7 @@
   outline: 2px solid var(--ring);
   outline-offset: 3px;
 }
-.browseros-diagnostics .diagnostics-timestamp {
+.roo-diagnostics .diagnostics-timestamp {
   margin: 24px 0 34px;
   font-size: 12px;
 }
@@ -103,7 +103,7 @@
   font-family: var(--font-mono, monospace);
   overflow-wrap: anywhere;
 }
-.browseros-diagnostics .diagnostics-note {
+.roo-diagnostics .diagnostics-note {
   font-size: 12px;
 }
 .diagnostics-fallback {

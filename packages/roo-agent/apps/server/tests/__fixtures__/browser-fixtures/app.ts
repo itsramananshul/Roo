@@ -209,7 +209,7 @@ function renderIndex(baseUrl: string): string {
     .join('\n')
 
   return page(
-    'BrowserOS tool fixtures',
+    'Roo tool fixtures',
     `<p>Local pages for exercising browser tool migrations. Base URL: <code>${baseUrl}</code></p>
     <nav class="route-list">${links}</nav>`,
   )
@@ -373,7 +373,7 @@ function renderUploadPopupLauncher(): string {
     </section>
     <script>
       document.getElementById('open-upload-popup').addEventListener('click', () => {
-        const popup = window.open('${fixtureRoutes.uploadPopupWindow}', 'browseros-fixture-upload', 'width=520,height=420');
+        const popup = window.open('${fixtureRoutes.uploadPopupWindow}', 'roo-fixture-upload', 'width=520,height=420');
         document.getElementById('popup-status').textContent = popup ? 'popup:opened' : 'popup:blocked';
       });
     </script>`,

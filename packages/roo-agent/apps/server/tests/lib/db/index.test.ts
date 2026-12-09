@@ -26,7 +26,7 @@ describe('database initialization', () => {
 
   it('creates the parent directory, opens sqlite, and runs migrations', () => {
     const dir = mkTempDir()
-    const dbPath = join(dir, 'nested', 'browseros.sqlite')
+    const dbPath = join(dir, 'nested', 'roo.sqlite')
 
     const handle = initializeDb({ dbPath })
     const rows = handle.db.select().from(providers).all()
@@ -37,7 +37,7 @@ describe('database initialization', () => {
 
   it('is idempotent when initialized twice for the same path', () => {
     const dir = mkTempDir()
-    const dbPath = join(dir, 'browseros.sqlite')
+    const dbPath = join(dir, 'roo.sqlite')
 
     const first = initializeDb({ dbPath })
     const second = initializeDb({ dbPath })
@@ -48,7 +48,7 @@ describe('database initialization', () => {
   it.each([false, true])(
     'upgrades an existing provider without changing credentials or selection (missing migrations: %s)',
     (missingMigrations) => {
-      const dbPath = join(mkTempDir(), 'browseros.sqlite')
+      const dbPath = join(mkTempDir(), 'roo.sqlite')
       const old = initializeDb({ dbPath })
       old.sqlite.exec('ALTER TABLE providers DROP COLUMN headers')
       // Drizzle replays from the newest recorded marker, so rewinding to
@@ -83,7 +83,7 @@ describe('database initialization', () => {
   it('bootstraps the current schema when migration files are unavailable', () => {
     const dir = mkTempDir()
     const handle = initializeDb({
-      dbPath: join(dir, 'browseros.sqlite'),
+      dbPath: join(dir, 'roo.sqlite'),
       migrationsDir: join(dir, 'missing-migrations'),
     })
 
@@ -97,7 +97,7 @@ describe('database initialization', () => {
     mkdirSync(migrationsDir)
 
     const handle = initializeDb({
-      dbPath: join(dir, 'browseros.sqlite'),
+      dbPath: join(dir, 'roo.sqlite'),
       migrationsDir,
     })
 
@@ -113,7 +113,7 @@ describe('database initialization', () => {
     mkdirSync(packagedMigrationsDir, { recursive: true })
 
     const handle = initializeDb({
-      dbPath: join(dir, 'browseros.sqlite'),
+      dbPath: join(dir, 'roo.sqlite'),
       resourcesDir,
     })
 
@@ -123,7 +123,7 @@ describe('database initialization', () => {
 
   it('does not rerun old migrations after fallback schema bootstrap', () => {
     const dir = mkTempDir()
-    const dbPath = join(dir, 'browseros.sqlite')
+    const dbPath = join(dir, 'roo.sqlite')
 
     initializeDb({
       dbPath,
@@ -136,7 +136,7 @@ describe('database initialization', () => {
 
   it('deletes legacy agent records instead of migrating them', () => {
     const dir = mkTempDir()
-    const dbPath = join(dir, 'browseros.sqlite')
+    const dbPath = join(dir, 'roo.sqlite')
     const sqlite = new BunDatabase(dbPath)
     sqlite.exec(`
       CREATE TABLE agent_definitions (
@@ -262,7 +262,7 @@ describe('database initialization', () => {
   }
 
   it('drops the retired hosted provider and unassigns the jobs that used it', () => {
-    const dbPath = join(mkTempDir(), 'browseros.sqlite')
+    const dbPath = join(mkTempDir(), 'roo.sqlite')
     const old = initializeDb({ dbPath })
     // Stand the database up as it was before the hosted provider was retired,
     // by undoing the migration that removes it and re-inserting the row.
@@ -306,7 +306,7 @@ describe('database initialization', () => {
   })
 
   function mkTempDir(): string {
-    const dir = mkdtempSync(join(tmpdir(), 'browseros-db-test-'))
+    const dir = mkdtempSync(join(tmpdir(), 'roo-db-test-'))
     tempDirs.push(dir)
     return dir
   }

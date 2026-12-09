@@ -113,7 +113,7 @@ bun scripts/build/server.ts --target=darwin-arm64 --ci
 bun scripts/build/server.ts --target=windows-x64 --ci
 ```
 
-The output is `dist/prod/server/browseros-server-resources-<target>.zip`, and its
+The output is `dist/prod/server/roo-server-resources-<target>.zip`, and its
 `artifact-metadata.json` carries the version from `apps/server/package.json`.
 
 - `--ci` builds locally without R2 upload credentials. Without `--ci` or `--no-upload`, a

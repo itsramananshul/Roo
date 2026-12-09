@@ -82,7 +82,7 @@ const fetchGithubPublic: JsonFetcher = async (url, accept) => {
   const response = await fetch(url, {
     headers: {
       Accept: accept ?? 'application/vnd.github+json',
-      'User-Agent': 'BrowserOS-web_read',
+      'User-Agent': 'Roo-web_read',
       'X-GitHub-Api-Version': '2022-11-28',
     },
   })

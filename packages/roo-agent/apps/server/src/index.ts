@@ -3,7 +3,7 @@
  * @license
  * Copyright 2025 BrowserOS
  *
- * BrowserOS Server - Entry Point
+ * Roo Server - Entry Point
  */
 
 if (typeof Bun === 'undefined') {

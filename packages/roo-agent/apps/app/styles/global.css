@@ -169,7 +169,7 @@
   --animate-shimmer: shimmer 3s ease-in-out infinite;
   --animate-pulse-slow: pulse-slow 4s ease-in-out infinite;
   --animate-pulse-slow-delayed: pulse-slow 4s ease-in-out infinite 2s;
-  /* Added one-time glow animation for BrowserOS text */
+  /* Added one-time glow animation for Roo text */
   --animate-glow-once: glow-once 1.5s ease-out 1s forwards;
   /* Added shine animation for card hover highlight effect */
   --animate-shine: shine 0.8s ease-in-out;

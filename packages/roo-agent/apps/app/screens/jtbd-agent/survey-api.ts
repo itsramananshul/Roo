@@ -1,4 +1,4 @@
-import { getAgentServerUrl } from '@/lib/browseros/helpers'
+import { getAgentServerUrl } from '@/lib/browser/helpers'
 import type { SurveyModelInfo, SurveyTranscriptEntry } from './survey-summary'
 
 /**

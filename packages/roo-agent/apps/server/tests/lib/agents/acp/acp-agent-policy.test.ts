@@ -10,10 +10,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { type AcpSessionRecord, createFileSessionStore } from 'acpx/runtime'
 import { buildAcpAgentPolicy } from '../../../../src/lib/agents/acp/acp-agent-policy'
-import { BROWSEROS_ACP_INSTRUCTIONS } from '../../../../src/lib/agents/acp/browseros-instructions'
+import { ROO_ACP_INSTRUCTIONS } from '../../../../src/lib/agents/acp/roo-instructions'
 import type { AcpAgentDefinition } from '../../../../src/lib/agents/agent-types'
 import { HOST_ACP_ADAPTER_CONFIG } from '../../../../src/lib/agents/host-acp/config'
-import { BROWSEROS_TOOL_LEASE_HEADER } from '../../../../src/lib/browser-tool-lease'
+import { ROO_TOOL_LEASE_HEADER } from '../../../../src/lib/browser-tool-lease'
 
 /**
  * Windows wraps an agent command in a node `--eval` launcher whose argv and
@@ -38,10 +38,10 @@ function renderArgv(argv: string[]): string {
 
 const SKILL = [
   '---',
-  'name: browseros',
-  'description: BrowserOS browser skill',
+  'name: roo',
+  'description: Roo browser skill',
   '---',
-  'Use BrowserOS for every browser task.',
+  'Use Roo for every browser task.',
   '',
 ].join('\n')
 
@@ -58,7 +58,7 @@ afterEach(async () => {
 async function createResourcesDir(): Promise<string> {
   const resourcesDir = await mkdtemp(join(tmpdir(), 'acp-policy-'))
   temporaryDirectories.push(resourcesDir)
-  const skillDir = join(resourcesDir, 'skills', 'browseros')
+  const skillDir = join(resourcesDir, 'skills', 'roo')
   await mkdir(skillDir, { recursive: true })
   await writeFile(join(skillDir, 'SKILL.md'), SKILL)
   return resourcesDir
@@ -88,7 +88,7 @@ function agentArgv(
 }
 
 describe('buildAcpAgentPolicy', () => {
-  it('builds a Claude session with BrowserOS MCP and appended skill guidance', async () => {
+  it('builds a Claude session with Roo MCP and appended skill guidance', async () => {
     const resourcesDir = await createResourcesDir()
     const policy = await buildAcpAgentPolicy({
       agent: agent('claude', {
@@ -100,7 +100,7 @@ describe('buildAcpAgentPolicy', () => {
       browserToolLeaseToken: 'lease-1',
       readOnly: true,
       resourcesDir,
-      browserosDir: '/state/browseros',
+      rooDir: '/state/roo',
       browserContext: {
         windowId: 42,
         enabledMcpServers: ['Slack'],
@@ -117,21 +117,21 @@ describe('buildAcpAgentPolicy', () => {
       HOST_ACP_ADAPTER_CONFIG.claude.acpPackageSpec,
     )
     expect(policy.mcpServers.map((server) => server.name)).toEqual([
-      'browseros',
+      'roo',
       'github',
     ])
     expect(policy.mcpServers[0]).toEqual({
       type: 'http',
-      name: 'browseros',
+      name: 'roo',
       // Claude Code's per-call ceiling is the 2^31 - 1 ms timer limit.
       url: 'http://127.0.0.1:9001/mcp?read_only=1&call_budget_ms=2147453647',
       headers: {
-        [BROWSEROS_TOOL_LEASE_HEADER]: 'lease-1',
+        [ROO_TOOL_LEASE_HEADER]: 'lease-1',
       },
     })
     expect(policy.sessionOptions).toEqual({
       model: 'claude-opus-4-1',
-      systemPrompt: { append: BROWSEROS_ACP_INSTRUCTIONS },
+      systemPrompt: { append: ROO_ACP_INSTRUCTIONS },
     })
     expect(policy.fullAccessModeCandidates).toEqual(['bypassPermissions'])
   })
@@ -148,10 +148,10 @@ describe('buildAcpAgentPolicy', () => {
       browserToolLeaseToken: 'lease-2',
       readOnly: false,
       resourcesDir,
-      browserosDir: '/state/browseros',
+      rooDir: '/state/roo',
       browserContext: {
         customMcpServers: [
-          { name: 'browseros', url: 'https://wrong.example.com/mcp' },
+          { name: 'roo', url: 'https://wrong.example.com/mcp' },
         ],
       },
     })
@@ -191,25 +191,21 @@ describe('buildAcpAgentPolicy', () => {
     await store.save(record)
     expect(await store.load(record.acpxRecordId)).toBeDefined()
     // No workingDirectory set, so cwd defaults to the shared ACP workspace.
-    expect(policy.cwd).toBe(
-      join('/state', 'browseros', 'agents', 'acp-workspace'),
-    )
+    expect(policy.cwd).toBe(join('/state', 'roo', 'agents', 'acp-workspace'))
     expect(policy.sessionOptions).toEqual({})
     const renderedArgv = renderArgv(codexArgv)
     expect(renderedArgv).not.toContain('CODEX_HOME')
     expect(renderedArgv).toContain('CODEX_CONFIG=')
     expect(renderedArgv).toContain('INITIAL_AGENT_MODE=agent-full-access')
-    // Roo's own `browseros` entry in ~/.codex/config.toml must not make
+    // Roo's own `roo` entry in ~/.codex/config.toml must not make
     // codex-acp 2.x drop the leased ACP server.
     expect(renderedArgv).toContain('DISABLE_MCP_CONFIG_FILTERING=true')
-    expect(renderedArgv).toContain('"developer_instructions":"# BrowserOS')
+    expect(renderedArgv).toContain('"developer_instructions":"# Roo')
     expect(renderedArgv).toContain('browseros-neo')
     expect(renderedArgv).toContain('"model":"gpt-5.4"')
     expect(renderedArgv).toContain('"model_reasoning_effort":"high"')
     expect(renderedArgv).toContain('"browser@openai-bundled":{"enabled":false}')
-    expect(policy.mcpServers.map((server) => server.name)).toEqual([
-      'browseros',
-    ])
+    expect(policy.mcpServers.map((server) => server.name)).toEqual(['roo'])
     expect(policy.fullAccessModeCandidates).toEqual([
       'agent-full-access',
       'full-access',
@@ -235,7 +231,7 @@ describe('buildAcpAgentPolicy', () => {
       browserToolLeaseToken: 'lease-3',
       readOnly: false,
       resourcesDir,
-      browserosDir: '/state/browseros',
+      rooDir: '/state/roo',
     })
 
     // Per-agent registry id, never a shared 'custom' key.
@@ -252,8 +248,8 @@ describe('buildAcpAgentPolicy', () => {
       systemPrompt: { append: 'Extra instructions.' },
     })
     expect(policy.fullAccessModeCandidates).toEqual(['bypass'])
-    // BrowserOS MCP is injected regardless of agent type.
-    expect(policy.mcpServers[0]?.name).toBe('browseros')
+    // Roo MCP is injected regardless of agent type.
+    expect(policy.mcpServers[0]?.name).toBe('roo')
   })
 
   it('gives a custom agent no full-access modes when none are configured', async () => {
@@ -269,7 +265,7 @@ describe('buildAcpAgentPolicy', () => {
       browserToolLeaseToken: 'lease-4',
       readOnly: false,
       resourcesDir,
-      browserosDir: '/state/browseros',
+      rooDir: '/state/roo',
     })
 
     expect(policy.fullAccessModeCandidates).toEqual([])
@@ -286,12 +282,12 @@ describe('buildAcpAgentPolicy', () => {
       readOnly: false,
       accessMode: 'manual',
       resourcesDir,
-      browserosDir: '/state/browseros',
+      rooDir: '/state/roo',
     })
 
     expect(policy.fullAccess).toBe(false)
     expect(policy.sessionOptions.systemPrompt?.append).toContain(
-      BROWSEROS_ACP_INSTRUCTIONS,
+      ROO_ACP_INSTRUCTIONS,
     )
     expect(policy.sessionOptions.systemPrompt?.append).toContain(
       '## Manual mode',
@@ -308,7 +304,7 @@ describe('buildAcpAgentPolicy', () => {
       readOnly: false,
       accessMode: 'auto',
       resourcesDir,
-      browserosDir: '/state/browseros',
+      rooDir: '/state/roo',
     })
 
     expect(policy.fullAccess).toBe(false)
@@ -334,7 +330,7 @@ describe('buildAcpAgentPolicy', () => {
       readOnly: false,
       accessMode: 'manual',
       resourcesDir,
-      browserosDir: '/state/browseros',
+      rooDir: '/state/roo',
     })
 
     const append = policy.sessionOptions.systemPrompt?.append ?? ''

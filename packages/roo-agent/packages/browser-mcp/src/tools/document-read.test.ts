@@ -30,8 +30,8 @@ let workspace = ''
 
 beforeAll(async () => {
   root = mkdtempSync(join(tmpdir(), 'roo-document-read-'))
-  previousDir = process.env.BROWSEROS_DIR
-  process.env.BROWSEROS_DIR = join(root, 'state')
+  previousDir = process.env.ROO_DIR
+  process.env.ROO_DIR = join(root, 'state')
   outputDir = await getToolOutputDir()
   workspace = join(root, 'workspace')
   mkdirSync(workspace)
@@ -39,8 +39,8 @@ beforeAll(async () => {
 })
 
 afterAll(() => {
-  if (previousDir === undefined) delete process.env.BROWSEROS_DIR
-  else process.env.BROWSEROS_DIR = previousDir
+  if (previousDir === undefined) delete process.env.ROO_DIR
+  else process.env.ROO_DIR = previousDir
   rmSync(root, { recursive: true, force: true })
 })
 

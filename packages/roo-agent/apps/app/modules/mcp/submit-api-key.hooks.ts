@@ -1,5 +1,5 @@
 import useSWRMutation from 'swr/mutation'
-import { useAgentServerUrl } from '@/modules/browseros/agent-server-url.hooks'
+import { useAgentServerUrl } from '@/modules/browser/agent-server-url.hooks'
 
 interface SubmitApiKeyResponse {
   success: boolean

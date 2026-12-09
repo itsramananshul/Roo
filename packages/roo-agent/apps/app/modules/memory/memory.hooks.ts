@@ -7,7 +7,7 @@ import type {
 } from '@roo/server'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { hc } from 'hono/client'
-import { useAgentServerUrl } from '@/modules/browseros/agent-server-url.hooks'
+import { useAgentServerUrl } from '@/modules/browser/agent-server-url.hooks'
 
 const MEMORY_QUERY_KEYS = {
   settings: (baseUrl: string) => ['memory-settings', baseUrl] as const,

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test'
 import { buildInternalBrowserMcpSpec } from '../../src/agent/mcp-builder'
-import { BROWSEROS_TOOL_LEASE_HEADER } from '../../src/api/routes/mcp'
+import { ROO_TOOL_LEASE_HEADER } from '../../src/api/routes/mcp'
 
 describe('buildInternalBrowserMcpSpec', () => {
   it('builds the required read-only loopback MCP connection', () => {
@@ -11,10 +11,10 @@ describe('buildInternalBrowserMcpSpec', () => {
         readOnly: true,
       }),
     ).toEqual({
-      name: 'browseros',
+      name: 'roo',
       url: 'http://127.0.0.1:32123/mcp?structured=1&read_only=1',
       transport: 'streamable-http',
-      headers: { [BROWSEROS_TOOL_LEASE_HEADER]: 'lease-token' },
+      headers: { [ROO_TOOL_LEASE_HEADER]: 'lease-token' },
       required: true,
     })
   })

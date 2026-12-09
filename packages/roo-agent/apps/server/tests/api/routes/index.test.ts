@@ -28,8 +28,8 @@ function createTestConfig() {
       isCdpConnected: () => false,
     },
     browserSession: {},
-    executionDir: '/tmp/browseros-test',
-    resourcesDir: '/tmp/browseros-resources',
+    executionDir: '/tmp/roo-test',
+    resourcesDir: '/tmp/roo-resources',
     aiSdkDevtoolsEnabled: false,
   } as never
 }
@@ -41,7 +41,7 @@ function createTestApp(
   return createApiRoutes({
     agentRoutes,
     config: createTestConfig(),
-    klavis: new KlavisService({ browserosId: null }),
+    klavis: new KlavisService({ rooId: null }),
     onShutdown,
     tokenManager: null,
   })

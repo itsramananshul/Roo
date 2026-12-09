@@ -1,14 +1,13 @@
 import { describe, expect, it } from 'bun:test'
-import type { BrowserOSImportSource } from './browseros-onboarding-api'
 import {
   completedImportItemCount,
-  DEFAULT_BROWSEROS_IMPORT_SOURCE_ID,
+  DEFAULT_ROO_IMPORT_SOURCE_ID,
   defaultImportItemsForSource,
   importItemLabel,
   importItemListLabel,
   importProgressTotal,
   importSourceSelectionChangeFor,
-  MOCK_BROWSEROS_IMPORT_SOURCES,
+  MOCK_ROO_IMPORT_SOURCES,
   needsMacKeychainPermission,
   OPTIONAL_IMPORT_ITEMS,
   sanitizeImportSelection,
@@ -16,19 +15,20 @@ import {
   splitImportSelection,
   startImportRequestFor,
 } from './onboarding-v2.helpers'
+import type { RooImportSource } from './roo-onboarding-api'
 
-describe('MOCK_BROWSEROS_IMPORT_SOURCES fixture', () => {
+describe('MOCK_ROO_IMPORT_SOURCES fixture', () => {
   it('ships mock import sources with stable ids', () => {
-    expect(MOCK_BROWSEROS_IMPORT_SOURCES.map((source) => source.id)).toEqual([
+    expect(MOCK_ROO_IMPORT_SOURCES.map((source) => source.id)).toEqual([
       'chrome-work',
       'chrome-personal',
       'edge-default',
     ])
-    expect(DEFAULT_BROWSEROS_IMPORT_SOURCE_ID).toBe('chrome-work')
+    expect(DEFAULT_ROO_IMPORT_SOURCE_ID).toBe('chrome-work')
   })
 
   it('uses the Chromium contract source shape', () => {
-    for (const source of MOCK_BROWSEROS_IMPORT_SOURCES) {
+    for (const source of MOCK_ROO_IMPORT_SOURCES) {
       expect(source.displayName.length).toBeGreaterThan(0)
       expect(typeof source.accountName).toBe('string')
       expect(typeof source.isManaged).toBe('boolean')
@@ -41,7 +41,7 @@ describe('MOCK_BROWSEROS_IMPORT_SOURCES fixture', () => {
 describe('source selection helpers', () => {
   it('finds the selected source by contract id', () => {
     expect(
-      selectedSourceById(MOCK_BROWSEROS_IMPORT_SOURCES, 'chrome-personal')
+      selectedSourceById(MOCK_ROO_IMPORT_SOURCES, 'chrome-personal')
         ?.displayName,
     ).toBe('Google Chrome - Personal')
   })
@@ -55,22 +55,17 @@ describe('source selection helpers', () => {
 
   it('selects the first source with default items when the current source vanished', () => {
     expect(
-      importSourceSelectionChangeFor(
-        MOCK_BROWSEROS_IMPORT_SOURCES,
-        'missing-source',
-      ),
+      importSourceSelectionChangeFor(MOCK_ROO_IMPORT_SOURCES, 'missing-source'),
     ).toEqual({
-      selectedSourceId: MOCK_BROWSEROS_IMPORT_SOURCES[0].id,
-      selectedItems: defaultImportItemsForSource(
-        MOCK_BROWSEROS_IMPORT_SOURCES[0],
-      ),
+      selectedSourceId: MOCK_ROO_IMPORT_SOURCES[0].id,
+      selectedItems: defaultImportItemsForSource(MOCK_ROO_IMPORT_SOURCES[0]),
     })
   })
 
   it('does not change selection when the current source still exists', () => {
     expect(
       importSourceSelectionChangeFor(
-        MOCK_BROWSEROS_IMPORT_SOURCES,
+        MOCK_ROO_IMPORT_SOURCES,
         'chrome-personal',
       ),
     ).toBeNull()
@@ -78,7 +73,7 @@ describe('source selection helpers', () => {
 
   it('sanitizes explicit item selections against supported items in source order', () => {
     expect(
-      sanitizeImportSelection(MOCK_BROWSEROS_IMPORT_SOURCES[0], [
+      sanitizeImportSelection(MOCK_ROO_IMPORT_SOURCES[0], [
         'extensions',
         'history',
         'bookmarks',
@@ -90,14 +85,14 @@ describe('source selection helpers', () => {
 
   it('filters unsupported selected items and returns empty for no matches', () => {
     expect(
-      sanitizeImportSelection(MOCK_BROWSEROS_IMPORT_SOURCES[2], [
+      sanitizeImportSelection(MOCK_ROO_IMPORT_SOURCES[2], [
         'extensions',
         'autofill',
         'history',
       ]),
     ).toEqual(['history'])
     expect(
-      sanitizeImportSelection(MOCK_BROWSEROS_IMPORT_SOURCES[2], [
+      sanitizeImportSelection(MOCK_ROO_IMPORT_SOURCES[2], [
         'extensions',
         'autofill',
       ]),
@@ -105,7 +100,7 @@ describe('source selection helpers', () => {
   })
 
   it('builds the Chromium start-import request for one source', () => {
-    expect(startImportRequestFor(MOCK_BROWSEROS_IMPORT_SOURCES[0])).toEqual({
+    expect(startImportRequestFor(MOCK_ROO_IMPORT_SOURCES[0])).toEqual({
       sourceId: 'chrome-work',
       items: ['history', 'bookmarks', 'cookies', 'passwords', 'autofill'],
     })
@@ -113,7 +108,7 @@ describe('source selection helpers', () => {
 
   it('builds the Chromium start-import request for a sanitized subset', () => {
     expect(
-      startImportRequestFor(MOCK_BROWSEROS_IMPORT_SOURCES[0], [
+      startImportRequestFor(MOCK_ROO_IMPORT_SOURCES[0], [
         'extensions',
         'history',
       ]),
@@ -124,18 +119,16 @@ describe('source selection helpers', () => {
   })
 
   it('does not build a start-import request for empty explicit selections', () => {
+    expect(startImportRequestFor(MOCK_ROO_IMPORT_SOURCES[0], [])).toBeNull()
     expect(
-      startImportRequestFor(MOCK_BROWSEROS_IMPORT_SOURCES[0], []),
-    ).toBeNull()
-    expect(
-      startImportRequestFor(MOCK_BROWSEROS_IMPORT_SOURCES[2], ['extensions']),
+      startImportRequestFor(MOCK_ROO_IMPORT_SOURCES[2], ['extensions']),
     ).toBeNull()
   })
 
   it('does not build a start-import request for empty item sources', () => {
     expect(
       startImportRequestFor({
-        ...MOCK_BROWSEROS_IMPORT_SOURCES[0],
+        ...MOCK_ROO_IMPORT_SOURCES[0],
         recommendedItems: [],
         supportedItems: [],
       }),
@@ -149,20 +142,31 @@ describe('default and optional import items', () => {
   })
 
   it('defaults every supported non-optional item', () => {
-    expect(
-      defaultImportItemsForSource(MOCK_BROWSEROS_IMPORT_SOURCES[0]),
-    ).toEqual(['history', 'bookmarks', 'cookies', 'passwords', 'autofill'])
-    expect(
-      defaultImportItemsForSource(MOCK_BROWSEROS_IMPORT_SOURCES[1]),
-    ).toEqual(['history', 'bookmarks', 'cookies', 'passwords', 'autofill'])
-    expect(
-      defaultImportItemsForSource(MOCK_BROWSEROS_IMPORT_SOURCES[2]),
-    ).toEqual(['history', 'bookmarks', 'cookies', 'passwords'])
+    expect(defaultImportItemsForSource(MOCK_ROO_IMPORT_SOURCES[0])).toEqual([
+      'history',
+      'bookmarks',
+      'cookies',
+      'passwords',
+      'autofill',
+    ])
+    expect(defaultImportItemsForSource(MOCK_ROO_IMPORT_SOURCES[1])).toEqual([
+      'history',
+      'bookmarks',
+      'cookies',
+      'passwords',
+      'autofill',
+    ])
+    expect(defaultImportItemsForSource(MOCK_ROO_IMPORT_SOURCES[2])).toEqual([
+      'history',
+      'bookmarks',
+      'cookies',
+      'passwords',
+    ])
   })
 
   it('uses supported items instead of Chromium recommendations', () => {
-    const partiallyRecommended: BrowserOSImportSource = {
-      ...MOCK_BROWSEROS_IMPORT_SOURCES[0],
+    const partiallyRecommended: RooImportSource = {
+      ...MOCK_ROO_IMPORT_SOURCES[0],
       supportedItems: ['extensions', 'autofill', 'searchEngines', 'history'],
       recommendedItems: ['extensions'],
     }
@@ -174,8 +178,8 @@ describe('default and optional import items', () => {
   })
 
   it('leaves optional-only sources unchecked by default', () => {
-    const optionalOnly: BrowserOSImportSource = {
-      ...MOCK_BROWSEROS_IMPORT_SOURCES[0],
+    const optionalOnly: RooImportSource = {
+      ...MOCK_ROO_IMPORT_SOURCES[0],
       supportedItems: ['extensions', 'searchEngines'],
       recommendedItems: ['extensions'],
     }
@@ -241,7 +245,7 @@ describe('import item display helpers', () => {
 })
 
 describe('needsMacKeychainPermission', () => {
-  const source = MOCK_BROWSEROS_IMPORT_SOURCES[0]
+  const source = MOCK_ROO_IMPORT_SOURCES[0]
   it('gates only macOS Chrome imports containing supported encrypted data', () => {
     expect(needsMacKeychainPermission(true, source, ['cookies'])).toBe(true)
     expect(needsMacKeychainPermission(true, source, ['passwords'])).toBe(true)

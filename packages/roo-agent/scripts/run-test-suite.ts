@@ -59,7 +59,7 @@ function isTestSuiteName(value: string): value is TestSuiteName {
 /** Prevents multi-step suites from overwriting a single shared JUnit report path. */
 function buildCommandEnv(): NodeJS.ProcessEnv {
   const env = { ...process.env }
-  delete env.BROWSEROS_JUNIT_PATH
+  delete env.ROO_JUNIT_PATH
   return env
 }
 

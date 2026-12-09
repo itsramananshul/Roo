@@ -30,18 +30,18 @@ import {
   sandboxDirName,
 } from '../../../src/tools/sandbox/workspace'
 
-const previous = process.env.BROWSEROS_DIR
+const previous = process.env.ROO_DIR
 let stateDir: string
 const conversationId = `conv-${randomUUID()}`
 const isMac = sandboxConfinementSupported()
 
 beforeAll(() => {
   stateDir = mkdtempSync(join(tmpdir(), 'sandbox-test-'))
-  process.env.BROWSEROS_DIR = stateDir
+  process.env.ROO_DIR = stateDir
 })
 afterAll(() => {
-  if (previous === undefined) delete process.env.BROWSEROS_DIR
-  else process.env.BROWSEROS_DIR = previous
+  if (previous === undefined) delete process.env.ROO_DIR
+  else process.env.ROO_DIR = previous
   rmSync(stateDir, { recursive: true, force: true })
 })
 
@@ -131,7 +131,7 @@ describe('sandbox exposure', () => {
       PATH: '/usr/bin',
       HOME: '/Users/x',
       OPENAI_API_KEY: 'sk-test',
-      BROWSEROS_DIR: '/secret',
+      ROO_DIR: '/secret',
     })
     expect(env).toEqual({ PATH: '/usr/bin', HOME: '/Users/x' })
   })

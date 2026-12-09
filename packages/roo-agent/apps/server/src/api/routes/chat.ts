@@ -25,12 +25,12 @@ import type { BrowserMcpModule } from '../services/mcp/browser-mcp-module'
 import type { ServerActivity } from '../services/server-activity'
 import {
   type AcpChatRequest,
-  type BrowserOsChatRequest,
   type ChatRequest,
   ChatRequestSchema,
   type Env,
   GoalRequestSchema,
   type HydratedChatRequest,
+  type RooChatRequest,
   SteerRequestSchema,
   WarmChatRequestSchema,
 } from '../types'
@@ -40,7 +40,7 @@ import { ConversationIdParamSchema } from '../utils/validation'
 interface ChatRouteDeps {
   browser: Browser
   browserMcp: BrowserMcpModule
-  browserosId?: string
+  rooId?: string
   klavis?: KlavisService
   aiSdkDevtoolsEnabled?: boolean
   serverPort: number
@@ -68,7 +68,7 @@ const credentialedProviderLookup: ChatProviderLookup = {
 // not an RPC contract, and carrying every inferred route through the root app
 // exceeds TypeScript's instantiation depth.
 export function createChatRoutes(deps: ChatRouteDeps): Hono<Env> {
-  const { browserosId } = deps
+  const { rooId } = deps
 
   const sessionStore = new SessionStore()
   // The steer-queue routes read the same run manager the service drives, so a
@@ -80,7 +80,7 @@ export function createChatRoutes(deps: ChatRouteDeps): Hono<Env> {
     klavis: deps.klavis,
     browser: deps.browser,
     browserMcp: deps.browserMcp,
-    browserosId,
+    rooId,
     aiSdkDevtoolsEnabled: deps.aiSdkDevtoolsEnabled,
     serverPort: deps.serverPort,
     resourcesDir: deps.resourcesDir,
@@ -92,7 +92,7 @@ export function createChatRoutes(deps: ChatRouteDeps): Hono<Env> {
   const app = new Hono<Env>()
   app.post('/', zValidator('json', ChatRequestSchema), async (c) => {
     const parsed = c.req.valid('json')
-    const parsedBrowserRequest = isBrowserOsChatRequest(parsed) ? parsed : null
+    const parsedBrowserRequest = isRooChatRequest(parsed) ? parsed : null
     if (!parsedBrowserRequest && !isTrustedAppRequest(c)) {
       return c.json({ error: 'Forbidden' }, 403)
     }
@@ -107,14 +107,14 @@ export function createChatRoutes(deps: ChatRouteDeps): Hono<Env> {
         deps.providerStore ?? credentialedProviderLookup,
       )
       if (!hydrated.ok) return c.json({ error: hydrated.error }, 400)
-      // A browseros request is otherwise allowed without the app-origin check,
+      // A roo request is otherwise allowed without the app-origin check,
       // on the reasoning that it carries its own credentials and so can only
       // spend what the caller already held.
       //
       // Two things break that reasoning, and both have to be caught. Naming a
       // stored provider has the server supply the key. So does naming one of
       // the provider types the server credentials itself: the oauth three take
-      // a token from this machine's store and browseros takes the gateway
+      // a token from this machine's store and roo takes the gateway
       // credential, none of which the request carries. A caller that genuinely
       // brought its own key is as unrestricted as it was before.
       const usesServerCredentials =
@@ -127,7 +127,7 @@ export function createChatRoutes(deps: ChatRouteDeps): Hono<Env> {
     } else {
       request = parsed as AcpChatRequest
     }
-    const browserRequest = isBrowserOsChatRequest(request) ? request : null
+    const browserRequest = isRooChatRequest(request) ? request : null
 
     const provider = browserRequest?.provider ?? request.target.type
     const model = browserRequest?.model
@@ -387,9 +387,7 @@ function steerMutationResponse(result: SteerMutationResult): Response {
   )
 }
 
-function isBrowserOsChatRequest(
-  request: ChatRequest,
-): request is BrowserOsChatRequest {
+function isRooChatRequest(request: ChatRequest): request is RooChatRequest {
   return request.target.type === 'browseros'
 }
 

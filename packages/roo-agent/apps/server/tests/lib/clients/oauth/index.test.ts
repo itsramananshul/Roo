@@ -27,14 +27,14 @@ describe('OAuth client setup', () => {
     tempDirs.length = 0
   })
 
-  it('initializes a process token manager backed by the BrowserOS database', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'browseros-oauth-index-test-'))
+  it('initializes a process token manager backed by the Roo database', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'roo-oauth-index-test-'))
     tempDirs.push(dir)
     const handle = initializeDb({
-      dbPath: join(dir, 'db', 'browseros.sqlite'),
+      dbPath: join(dir, 'db', 'roo.sqlite'),
     })
 
-    const manager = initializeOAuth(handle.db, 'browseros-1')
+    const manager = initializeOAuth(handle.db, 'roo-1')
 
     expect(getOAuthTokenManager()).toBe(manager)
     expect(manager.getStatus('qwen-code')).toEqual({
@@ -58,10 +58,10 @@ describe('OAuth client setup', () => {
 
   it('stops and clears the current process token manager', () => {
     const handle = initializeTestDb()
-    const firstManager = initializeOAuth(handle.db, 'browseros-1')
+    const firstManager = initializeOAuth(handle.db, 'roo-1')
     const stopFirst = spyOn(firstManager, 'stopCallbackServer')
 
-    const secondManager = initializeOAuth(handle.db, 'browseros-2')
+    const secondManager = initializeOAuth(handle.db, 'roo-2')
 
     expect(stopFirst).toHaveBeenCalledTimes(1)
     expect(getOAuthTokenManager()).toBe(secondManager)
@@ -75,10 +75,10 @@ describe('OAuth client setup', () => {
   })
 
   function initializeTestDb() {
-    const dir = mkdtempSync(join(tmpdir(), 'browseros-oauth-index-test-'))
+    const dir = mkdtempSync(join(tmpdir(), 'roo-oauth-index-test-'))
     tempDirs.push(dir)
     return initializeDb({
-      dbPath: join(dir, 'db', 'browseros.sqlite'),
+      dbPath: join(dir, 'db', 'roo.sqlite'),
     })
   }
 })

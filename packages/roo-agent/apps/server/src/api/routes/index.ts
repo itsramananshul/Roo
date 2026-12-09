@@ -53,11 +53,10 @@ interface CreateApiRoutesDeps {
   tokenManager: OAuthTokenManager | null
 }
 
-/** Composes the BrowserOS HTTP API from the existing route factories. */
+/** Composes the Roo HTTP API from the existing route factories. */
 export function createApiRoutes(deps: CreateApiRoutesDeps): Hono<Env> {
   const { agentRoutes, config, klavis, onShutdown, tokenManager } = deps
-  const { browser, browserosId, browserSession, port, resourcesDir, version } =
-    config
+  const { browser, rooId, browserSession, port, resourcesDir, version } = config
   const { activity } = config
   const acpRuntime = new AcpAgentRuntime({ serverPort: port, resourcesDir })
   const conversationRuns = new ConversationRuns({ activity })
@@ -136,7 +135,7 @@ export function createApiRoutes(deps: CreateApiRoutesDeps): Hono<Env> {
     createChatRoutes({
       browser,
       browserMcp,
-      browserosId,
+      rooId,
       klavis,
       aiSdkDevtoolsEnabled: config.aiSdkDevtoolsEnabled,
       serverPort: port,
@@ -195,10 +194,10 @@ export function createApiRoutes(deps: CreateApiRoutesDeps): Hono<Env> {
   app.route('/search', createSearchRoutes())
   app.route('/providers/models', createProviderModelRoutes())
   app.route('/providers', createProvidersRoutes())
-  app.route('/test-provider', createProviderRoutes({ browserosId }))
-  app.route('/refine-prompt', createRefinePromptRoutes({ browserosId }))
+  app.route('/test-provider', createProviderRoutes({ rooId }))
+  app.route('/refine-prompt', createRefinePromptRoutes({ rooId }))
   app.route('/transcribe', createTranscribeRoutes({ resourcesDir }))
-  app.route('/survey', createSurveyRoutes({ browserosId }))
+  app.route('/survey', createSurveyRoutes({ rooId }))
   app.route('/scheduled-jobs', createScheduledJobRoutes())
   app.route('/scheduled-job-runs', createScheduledJobRunRoutes())
   app.route(

@@ -1,4 +1,4 @@
-import { getAgentServerUrl } from '@/lib/browseros/helpers'
+import { getAgentServerUrl } from '@/lib/browser/helpers'
 import { updateNoticeStorage } from '@/lib/updates/update-notice-storage'
 import { fetchUpdateStatus, noticeFromStatus } from '@/lib/updates/updates'
 

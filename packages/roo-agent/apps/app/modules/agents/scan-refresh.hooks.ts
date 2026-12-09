@@ -2,7 +2,7 @@ import type { AgentRoutes, ProviderModelRoutes } from '@roo/server'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { hc } from 'hono/client'
 import { useState } from 'react'
-import { useAgentServerUrl } from '@/modules/browseros/agent-server-url.hooks'
+import { useAgentServerUrl } from '@/modules/browser/agent-server-url.hooks'
 import { useProvidersQuery } from '@/modules/llm-providers/llm-providers.hooks'
 import { AGENT_MODELS_QUERY_KEY, AGENTS_QUERY_KEY } from './agents.hooks'
 import type {

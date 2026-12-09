@@ -53,7 +53,7 @@ export interface AiSdkAgentConfig {
   serverPort: number
   browserToolLeaseToken: string
   browserContext?: BrowserContext
-  browserosId?: string
+  rooId?: string
   aiSdkDevtoolsEnabled?: boolean
   outputFileAccess?: BrowserOutputFileAccess
   /**
@@ -479,12 +479,9 @@ function withoutReservedInternalToolNames(
     result[name] = value
   }
   if (skipped.length > 0) {
-    logger.warn(
-      'External MCP tools skipped due to BrowserOS tool name collision',
-      {
-        toolNames: skipped,
-      },
-    )
+    logger.warn('External MCP tools skipped due to Roo tool name collision', {
+      toolNames: skipped,
+    })
   }
   return result
 }

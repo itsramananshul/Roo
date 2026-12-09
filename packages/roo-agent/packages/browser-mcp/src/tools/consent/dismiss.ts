@@ -126,14 +126,11 @@ export async function dismissConsent(
   let autoResult: ConsentResult | null = null
   let lastSnapshot: RunnerSnapshot | null = null
   try {
-    const present = await evaluate(
-      session,
-      'Boolean(window.__browserosAutoconsent)',
-    )
+    const present = await evaluate(session, 'Boolean(window.__rooAutoconsent)')
     if (!present) await evaluate(session, AUTOCONSENT_SCRIPT)
     await evaluate(
       session,
-      `window.__browserosAutoconsent.start(${JSON.stringify({ detectRetries: options.detectRetries })})`,
+      `window.__rooAutoconsent.start(${JSON.stringify({ detectRetries: options.detectRetries })})`,
     )
     const startedAt = Date.now()
     // autoconsent waits for a DOM mutation between detection attempts, which
@@ -148,7 +145,7 @@ export async function dismissConsent(
       await abortableDelay(POLL_MS, options.signal)
       const snapshot = (await evaluate(
         session,
-        'window.__browserosAutoconsent ? JSON.parse(JSON.stringify(window.__browserosAutoconsent.state)) : null',
+        'window.__rooAutoconsent ? JSON.parse(JSON.stringify(window.__rooAutoconsent.state)) : null',
       )) as RunnerSnapshot | null
       if (!snapshot) break
       lastSnapshot = snapshot

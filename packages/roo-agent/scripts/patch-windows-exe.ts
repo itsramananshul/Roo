@@ -35,11 +35,11 @@ if (!fs.existsSync(rceditPath)) {
 }
 
 const metadata = {
-  ProductName: 'BrowserOS Agent',
-  FileDescription: 'BrowserOS Agent',
-  CompanyName: 'BrowserOS',
-  LegalCopyright: 'Copyright (C) 2025 BrowserOS',
-  InternalName: 'browseros-server',
+  ProductName: 'Roo Agent',
+  FileDescription: 'Roo Agent',
+  CompanyName: 'Roo',
+  LegalCopyright: 'Copyright (C) 2025 Roo',
+  InternalName: 'roo-server',
   OriginalFilename: path.basename(exePath),
 }
 

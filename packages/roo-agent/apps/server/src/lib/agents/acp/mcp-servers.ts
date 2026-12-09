@@ -6,10 +6,16 @@
 
 import type { AcpxMcpServerConfig } from '@roo/acpx-ai-provider'
 import type { BrowserContext } from '@roo/shared/schemas/browser-context'
-import { BROWSEROS_TOOL_LEASE_HEADER } from '../../browser-tool-lease'
+import { ROO_TOOL_LEASE_HEADER } from '../../browser-tool-lease'
 import { MCP_CALL_BUDGET_QUERY_PARAM } from '../../mcp-call-budget'
+import {
+  LEGACY_MCP_SERVER_NAME,
+  ROO_MCP_SERVER_NAME,
+} from '../../mcp-manager/manager'
 
-const BROWSEROS_MCP_NAME = 'browseros'
+const ROO_MCP_NAME = ROO_MCP_SERVER_NAME
+/** A user-added server under Roo's own name, current or pre-rename, is skipped. */
+const RESERVED_NAMES = new Set([ROO_MCP_SERVER_NAME, LEGACY_MCP_SERVER_NAME])
 
 export interface BuildAcpMcpServersInput {
   serverPort: number
@@ -27,7 +33,7 @@ export function buildAcpMcpServers(
   input: BuildAcpMcpServersInput,
 ): AcpxMcpServerConfig[] {
   const headers: Record<string, string> = {
-    [BROWSEROS_TOOL_LEASE_HEADER]: input.browserToolLeaseToken,
+    [ROO_TOOL_LEASE_HEADER]: input.browserToolLeaseToken,
   }
   const browserContext = input.browserContext
   const query = new URLSearchParams()
@@ -40,14 +46,14 @@ export function buildAcpMcpServers(
   const servers: AcpxMcpServerConfig[] = [
     {
       type: 'http',
-      name: BROWSEROS_MCP_NAME,
+      name: ROO_MCP_NAME,
       url: `http://127.0.0.1:${input.serverPort}/mcp${queryString}`,
       headers,
     },
   ]
 
   for (const server of browserContext?.customMcpServers ?? []) {
-    if (server.name.trim().toLowerCase() === BROWSEROS_MCP_NAME) continue
+    if (RESERVED_NAMES.has(server.name.trim().toLowerCase())) continue
     servers.push({
       type: 'http',
       name: server.name,

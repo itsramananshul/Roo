@@ -114,9 +114,9 @@ describe('DbAcpAgentStore', () => {
   })
 
   test('migration resets legacy harness state without clearing unrelated data', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'browseros-acp-migration-test-'))
+    const dir = mkdtempSync(join(tmpdir(), 'roo-acp-migration-test-'))
     tempDirs.push(dir)
-    const dbPath = join(dir, 'browseros.sqlite')
+    const dbPath = join(dir, 'roo.sqlite')
     const sourceMigrations = resolve(
       import.meta.dir,
       '../../../src/lib/db/migrations',
@@ -167,7 +167,7 @@ describe('DbAcpAgentStore', () => {
       INSERT INTO oauth_tokens (
         browseros_id, provider, access_token, refresh_token, expires_at,
         email, account_id, updated_at
-      ) VALUES ('browseros-1', 'browseros', 'access', 'refresh', 1, NULL, NULL, 1)
+      ) VALUES ('roo-1', 'browseros', 'access', 'refresh', 1, NULL, NULL, 1)
     `)
     legacySqlite.close()
 
@@ -201,10 +201,10 @@ describe('DbAcpAgentStore', () => {
   })
 
   function createStore(): DbAcpAgentStore {
-    const dir = mkdtempSync(join(tmpdir(), 'browseros-acp-agents-test-'))
+    const dir = mkdtempSync(join(tmpdir(), 'roo-acp-agents-test-'))
     tempDirs.push(dir)
     const handle = initializeDb({
-      dbPath: join(dir, 'db', 'browseros.sqlite'),
+      dbPath: join(dir, 'db', 'roo.sqlite'),
     })
     return new DbAcpAgentStore({ db: handle.db })
   }

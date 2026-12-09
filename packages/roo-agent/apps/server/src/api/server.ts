@@ -45,16 +45,14 @@ async function assertPortAvailable(port: number): Promise<void> {
 
 /** Creates the Hono app and Bun server after wiring process-level dependencies. */
 export async function createHttpServer(config: HttpServerConfig) {
-  const { port, host = '0.0.0.0', browserosId } = config
+  const { port, host = '0.0.0.0', rooId } = config
   const { onShutdown } = config
 
-  const tokenManager = browserosId
-    ? initializeOAuth(getDb(), browserosId)
-    : null
-  if (!browserosId) shutdownOAuth()
+  const tokenManager = rooId ? initializeOAuth(getDb(), rooId) : null
+  if (!rooId) shutdownOAuth()
 
   const klavis = new KlavisService({
-    browserosId,
+    rooId,
     apiKeyStore: new KlavisApiKeyStore({ dataDir: getDataDir }),
   })
   await klavis.reloadApiKey()

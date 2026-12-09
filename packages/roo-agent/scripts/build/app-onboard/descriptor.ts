@@ -8,12 +8,12 @@ const PRODUCTION_INLINE_ENV = {
 // build:chromium runs tsc, vite --mode chromium, and the WebUI contract
 // verification, so the staged dist is always contract-checked before upload.
 export const appOnboardBuildProduct: AssetBuildProductDescriptor = {
-  label: 'BrowserOS onboarding',
+  label: 'Roo onboarding',
   packageDir: 'apps/app-onboard',
   buildCommand: ['bun', 'run', 'build:chromium'],
   assetsDir: 'apps/app-onboard/dist/chromium',
   distRoot: 'dist/prod/app-onboard',
-  archiveBaseName: 'browseros-app-onboard-resources',
+  archiveBaseName: 'roo-app-onboard-resources',
   env: {
     requiredInlineEnvKeys: [],
     inlineEnvKeys: INLINED_ENV_VARS,

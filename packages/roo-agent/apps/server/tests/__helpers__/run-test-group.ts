@@ -1,6 +1,7 @@
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, readdirSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
+import { readEnv } from '@roo/shared/env/roo-env'
 
 const projectRoot = resolve(import.meta.dir, '..', '..')
 const testsRoot = resolve(projectRoot, 'tests')
@@ -138,7 +139,7 @@ function runAtomicGroup(group: string): number {
     )
   }
   runCommand(['bash', cleanupScript], `Cleaning up test resources for ${group}`)
-  const junitPath = process.env.BROWSEROS_JUNIT_PATH?.trim()
+  const junitPath = readEnv('ROO_JUNIT_PATH')?.trim()
   const cmd = buildTestCommand(targets, junitPath)
   return runCommand(cmd, `Running ${group} tests`)
 }

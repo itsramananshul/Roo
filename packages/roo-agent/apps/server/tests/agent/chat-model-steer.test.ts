@@ -160,7 +160,7 @@ function fixture(options: {
         instructions: 'BASE PROMPT',
         instructionsForGoal: (goal) => `BASE PROMPT\n<goal>${goal}</goal>`,
         prepareMessages: (messages) => messages,
-        // Same contract as ChatService.createBrowserOsAgent's drain.
+        // Same contract as ChatService.createRooAgent's drain.
         drainSteers: () => {
           const texts = runs.takeSteers(conversationId)
           if (texts.length > 0) {

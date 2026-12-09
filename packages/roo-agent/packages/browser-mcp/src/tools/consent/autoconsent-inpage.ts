@@ -16,17 +16,17 @@ interface RunnerState {
 }
 
 type RunnerWindow = Window & {
-  __browserosAutoconsent?: {
+  __rooAutoconsent?: {
     state: RunnerState
     start(options: { detectRetries: number }): void
   }
 }
 
 const target = window as RunnerWindow
-if (!target.__browserosAutoconsent) {
+if (!target.__rooAutoconsent) {
   const state: RunnerState = { messages: [], detectedCmps: [], clicks: 0 }
   let started = false
-  target.__browserosAutoconsent = {
+  target.__rooAutoconsent = {
     state,
     start(options) {
       if (started) return

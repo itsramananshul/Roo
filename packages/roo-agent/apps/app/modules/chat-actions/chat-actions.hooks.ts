@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { createBrowserOSAction } from '@/lib/chat-actions/types'
+import { createRooAction } from '@/lib/chat-actions/types'
 import { useChatSessionContext } from '@/modules/chat/chat-session-context'
 import type { ChatAccessMode } from '@/modules/chat/chat-types'
 
@@ -60,7 +60,7 @@ export function useChatActions(config: ChatActionsConfig = {}) {
     const sent = attachedTabs.length
       ? sendMessage({
           text: messageText,
-          action: createBrowserOSAction({
+          action: createRooAction({
             message: messageText,
             tabs: attachedTabs,
           }),

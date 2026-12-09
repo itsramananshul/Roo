@@ -32,7 +32,7 @@ type RefineProviderLookup = Pick<
 >
 
 interface RefinePromptRouteDeps {
-  browserosId?: string
+  rooId?: string
   /** Injectable so the resolution is testable without a database. */
   providerStore?: RefineProviderLookup
 }
@@ -121,7 +121,7 @@ export function createRefinePromptRoutes(deps: RefinePromptRouteDeps = {}) {
       const result = await refinePrompt(
         { ...llmConfig, provider: llmConfig.provider, model: llmConfig.model },
         { prompt, name },
-        deps.browserosId,
+        deps.rooId,
       )
 
       logger.info('Refine prompt result', {

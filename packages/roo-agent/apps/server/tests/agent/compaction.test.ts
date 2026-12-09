@@ -129,7 +129,7 @@ function agentConfig(
     conversationId: 'test-conversation',
     provider: LLM_PROVIDERS.OPENROUTER,
     model: 'moonshotai/kimi-k2.5',
-    workingDir: '/tmp/browseros-tests',
+    workingDir: '/tmp/roo-tests',
     ...overrides,
   }
 }
@@ -651,7 +651,7 @@ describe('getMessageNormalizationOptions', () => {
     expect(
       getMessageNormalizationOptions(
         agentConfig({
-          provider: LLM_PROVIDERS.BROWSEROS,
+          provider: LLM_PROVIDERS.ROO,
           upstreamProvider: LLM_PROVIDERS.OPENAI,
         }),
       ).supportsMediaInToolResults,

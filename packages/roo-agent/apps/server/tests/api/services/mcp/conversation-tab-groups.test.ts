@@ -16,7 +16,7 @@ describe('ConversationTabGroups', () => {
     )
 
     expect(fixture.calls.filter((call) => call.method === 'create')).toEqual([
-      expect.objectContaining({ tabIds: [102], title: 'browseros/research' }),
+      expect.objectContaining({ tabIds: [102], title: 'roo/research' }),
     ])
     expect(fixture.calls.filter((call) => call.method === 'add')).toEqual([
       expect.objectContaining({ tabIds: [103], groupId: 'group-1' }),
@@ -47,7 +47,7 @@ function activeRun(conversationId: string): ActiveConversationRun {
     conversationId,
     runId: 'run-1',
     panelsVisible: true,
-    tabGroup: { title: 'browseros/research', colorKey: 'browseros' },
+    tabGroup: { title: 'roo/research', colorKey: 'browseros' },
     signal: new AbortController().signal,
     associateTabs: () => true,
   }

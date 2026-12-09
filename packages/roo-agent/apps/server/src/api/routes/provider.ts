@@ -15,7 +15,7 @@ import {
 import { AgentLLMConfigSchema } from '../types'
 
 interface ProviderRouteDeps {
-  browserosId?: string
+  rooId?: string
   store?: Pick<ProviderStore, 'getWithCredentials'>
 }
 
@@ -87,7 +87,7 @@ export function createProviderRoutes(deps: ProviderRouteDeps = {}) {
         model: resolved.model,
       })
 
-      const result = await testProviderConnection(resolved, deps.browserosId)
+      const result = await testProviderConnection(resolved, deps.rooId)
 
       logger.info('Provider test result', {
         provider: resolved.provider,

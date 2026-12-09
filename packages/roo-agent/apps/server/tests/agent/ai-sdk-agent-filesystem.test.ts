@@ -22,7 +22,7 @@ describe('buildAgentFilesystemToolSet', () => {
 
   it('includes filesystem tools when a workspace is selected', () => {
     const tools = buildAgentFilesystemToolSet(
-      agentConfig({ workingDir: '/tmp/browseros-workspace' }),
+      agentConfig({ workingDir: '/tmp/roo-workspace' }),
     )
     expect(Object.keys(tools).sort()).toEqual([
       'filesystem_bash',
@@ -39,7 +39,7 @@ describe('buildAgentFilesystemToolSet', () => {
     const tools = buildAgentFilesystemToolSet(
       agentConfig({
         accessMode: 'auto',
-        workingDir: '/tmp/browseros-workspace',
+        workingDir: '/tmp/roo-workspace',
       }),
     )
     expect(Object.keys(tools).sort()).toEqual([
@@ -54,7 +54,7 @@ describe('buildAgentFilesystemToolSet', () => {
     const tools = buildAgentFilesystemToolSet(
       agentConfig({
         accessMode: 'manual',
-        workingDir: '/tmp/browseros-workspace',
+        workingDir: '/tmp/roo-workspace',
       }),
     )
     expect(Object.keys(tools)).toContain('filesystem_write')

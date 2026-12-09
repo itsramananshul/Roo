@@ -147,7 +147,7 @@ async function fixture(options: { maxIdleSessions?: number } = {}) {
   const providers: AcpxProviderSettings[] = []
   const runtime = new AcpAgentRuntime({
     serverPort: 9100,
-    browserosDir: root,
+    rooDir: root,
     resourcesDir: join(root, 'resources'),
     stateDir: join(root, 'state'),
     maxIdleSessions: options.maxIdleSessions,

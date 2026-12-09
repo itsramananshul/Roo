@@ -6,7 +6,7 @@ export type { WindowInfo }
 const delay = (ms: number): Promise<void> =>
   new Promise((resolve) => setTimeout(resolve, ms))
 
-/** Wraps BrowserOS window CDP commands for browser-core callers and tools. */
+/** Wraps Roo window CDP commands for browser-core callers and tools. */
 export class WindowManager {
   constructor(private readonly cdp: CdpConnection) {}
 

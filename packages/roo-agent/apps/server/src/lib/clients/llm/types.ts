@@ -11,6 +11,6 @@ import type { LLMConfig } from '@roo/shared/schemas/llm'
 export interface ResolvedLLMConfig extends LLMConfig {
   model: string
   upstreamProvider?: string
-  browserosId?: string
+  rooId?: string
   accountId?: string
 }

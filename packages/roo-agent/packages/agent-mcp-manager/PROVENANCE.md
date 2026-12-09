@@ -10,7 +10,7 @@ Inlined snapshot of `agent-mcp-manager` from https://github.com/DaniAkash/agent-
 
 ## Why inlined
 
-BrowserOS wants to edit this code in place without a round-trip through npm publish. The upstream package continues to exist and may keep publishing separately; this copy is a hard fork with no automatic upstream sync.
+Roo wants to edit this code in place without a round-trip through npm publish. The upstream package continues to exist and may keep publishing separately; this copy is a hard fork with no automatic upstream sync.
 
 ## Divergence policy
 

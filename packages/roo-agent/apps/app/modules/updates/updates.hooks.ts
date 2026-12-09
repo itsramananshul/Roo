@@ -9,7 +9,7 @@ import {
   type UpdateNotice,
   type UpdateStatus,
 } from '@/lib/updates/updates'
-import { useAgentServerUrl } from '@/modules/browseros/agent-server-url.hooks'
+import { useAgentServerUrl } from '@/modules/browser/agent-server-url.hooks'
 
 const UPDATE_QUERY_KEYS = {
   status: (baseUrl: string) => ['update-status', baseUrl] as const,

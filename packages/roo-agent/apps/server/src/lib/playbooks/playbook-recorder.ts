@@ -8,7 +8,7 @@
  *
  * Input is the stored conversation (AI SDK UIMessages). Tool calls appear as
  * `tool-<name>` parts for native agents and `dynamic-tool` parts (often with
- * an MCP prefix such as `mcp__browseros__act`) for ACP agents; both are
+ * an MCP prefix such as `mcp__roo__act`) for ACP agents; both are
  * normalised to the bare browser tool name. Element refs ("e12") mean nothing
  * outside the run, so the recorder reads the snapshot lines the run itself
  * saw (`- textbox "Email" [ref=e12]`) and names elements by role and label.
@@ -90,7 +90,7 @@ interface ToolCall {
   state?: string
 }
 
-/** `mcp__browseros__act` / `browseros_mcp__act` → `act`. */
+/** `mcp__roo__act` / `roo_mcp__act` → `act`. */
 export function normalizeToolName(raw: string): string {
   const index = raw.lastIndexOf('__')
   return index >= 0 ? raw.slice(index + 2) : raw

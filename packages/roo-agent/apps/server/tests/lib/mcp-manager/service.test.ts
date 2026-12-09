@@ -38,18 +38,18 @@ async function withTempMcpEnv<T>(
 ): Promise<T> {
   const root = await mkdtemp(join(tmpdir(), 'mcp-manager-service-'))
   const previous = {
-    BROWSEROS_DIR: process.env.BROWSEROS_DIR,
+    ROO_DIR: process.env.ROO_DIR,
     CLAUDE_CONFIG_DIR: process.env.CLAUDE_CONFIG_DIR,
     HOME: process.env.HOME,
   }
-  const browserosDir = join(root, 'browseros')
+  const rooDir = join(root, 'roo')
   const claudeConfigDir = join(root, 'claude-config')
   const homeDir = join(root, 'home')
   const claudeConfigPath = join(claudeConfigDir, '.claude.json')
   try {
     await mkdir(claudeConfigDir, { recursive: true })
     await mkdir(homeDir, { recursive: true })
-    process.env.BROWSEROS_DIR = browserosDir
+    process.env.ROO_DIR = rooDir
     process.env.CLAUDE_CONFIG_DIR = claudeConfigDir
     process.env.HOME = homeDir
     resetMcpManagerForTesting()
@@ -62,7 +62,7 @@ async function withTempMcpEnv<T>(
 }
 
 function restoreEnv(previous: {
-  BROWSEROS_DIR?: string
+  ROO_DIR?: string
   CLAUDE_CONFIG_DIR?: string
   HOME?: string
 }): void {
@@ -92,7 +92,7 @@ describe('listAgents', () => {
     ]
     const stub = createStubMcpManager()
     stub.seedServer(
-      'browseros',
+      'roo',
       { transport: 'http', url: 'http://127.0.0.1:9100/mcp' },
       [{ agent: 'claude-code' }],
     )
@@ -141,7 +141,7 @@ describe('listAgents', () => {
     stubAgents = [agent('codex', 'Codex', true)]
     const stub = createStubMcpManager()
     stub.seedServer(
-      'browseros-stdio',
+      'roo-stdio',
       { transport: 'stdio', command: 'npx', args: ['mcp-remote', 'x'] },
       [{ agent: 'codex' }],
     )
@@ -151,7 +151,7 @@ describe('listAgents', () => {
     expect(rows.find((r) => r.id === 'codex')?.linked).toBe(true)
   })
 
-  it('ignores manifest links under server names BrowserOS does not manage', async () => {
+  it('ignores manifest links under server names Roo does not manage', async () => {
     stubAgents = [agent('claude-code', 'Claude Code', true)]
     const stub = createStubMcpManager()
     stub.seedServer(
@@ -169,7 +169,7 @@ describe('listAgents', () => {
     stubAgents = [agent('claude-code', 'Claude Code', false)]
     const stub = createStubMcpManager()
     stub.seedServer(
-      'browseros',
+      'roo',
       { transport: 'http', url: 'http://127.0.0.1:9100/mcp' },
       [{ agent: 'claude-code' }],
     )
@@ -184,7 +184,7 @@ describe('listAgents', () => {
 })
 
 describe('installInto', () => {
-  it('links the browseros http entry for claude-code in a single call', async () => {
+  it('links the roo http entry for claude-code in a single call', async () => {
     const stub = createStubMcpManager()
     setMcpManagerForTesting(stub)
 
@@ -195,7 +195,7 @@ describe('installInto', () => {
       agent: string
     }>
     expect(linkCalls).toHaveLength(1)
-    expect(linkCalls[0].server.name).toBe('browseros')
+    expect(linkCalls[0].server.name).toBe('roo')
     expect(linkCalls[0].server.spec).toEqual({
       transport: 'http',
       url: 'http://127.0.0.1:9100/mcp',
@@ -217,7 +217,7 @@ describe('installInto', () => {
 
       expect(result.success).toBe(true)
       const config = JSON.parse(await readFile(claudeConfigPath, 'utf8'))
-      expect(config.mcpServers.browseros).toEqual({
+      expect(config.mcpServers.roo).toEqual({
         url: 'http://127.0.0.1:9100/mcp',
         type: 'http',
       })
@@ -237,7 +237,7 @@ describe('installInto', () => {
       agent: string
     }>
     expect(linkCalls).toHaveLength(1)
-    expect(linkCalls[0].server.name).toBe('browseros')
+    expect(linkCalls[0].server.name).toBe('roo')
     expect(linkCalls[0].server.spec).toEqual({
       transport: 'http',
       url: 'http://127.0.0.1:9100/mcp',
@@ -262,7 +262,7 @@ describe('installInto', () => {
       agent: string
     }>
     expect(linkCalls).toHaveLength(1)
-    expect(linkCalls[0].server.name).toBe('browseros-stdio')
+    expect(linkCalls[0].server.name).toBe('roo-stdio')
     expect(linkCalls[0].server.spec).toEqual({
       transport: 'stdio',
       command: 'npx',
@@ -284,14 +284,18 @@ describe('installInto', () => {
       serverName: string
       agent: string
     }>
-    expect(unlinkCalls).toHaveLength(1)
-    expect(unlinkCalls[0].serverName).toBe('browseros')
-    expect(unlinkCalls[0].agent).toBe('claude-desktop')
+    // The current HTTP name plus both legacy BrowserOS-era names are swept.
+    expect(unlinkCalls.map((c) => c.serverName)).toEqual([
+      'roo',
+      'browseros',
+      'browseros-stdio',
+    ])
+    for (const call of unlinkCalls) expect(call.agent).toBe('claude-desktop')
     const linkCalls = callsOf(stub, 'link') as Array<{
       server: { name: string }
     }>
     expect(linkCalls).toHaveLength(1)
-    expect(linkCalls[0].server.name).toBe('browseros-stdio')
+    expect(linkCalls[0].server.name).toBe('roo-stdio')
   })
 
   it('rejects unsupported agent ids', async () => {
@@ -313,10 +317,12 @@ describe('uninstallFrom', () => {
       serverName: string
       agent: string
     }>
-    expect(disconnectCalls).toHaveLength(2)
+    expect(disconnectCalls).toHaveLength(4)
     expect(disconnectCalls.map((c) => c.serverName).sort()).toEqual([
       'browseros',
       'browseros-stdio',
+      'roo',
+      'roo-stdio',
     ])
     for (const call of disconnectCalls) expect(call.agent).toBe('claude-code')
   })
@@ -324,22 +330,22 @@ describe('uninstallFrom', () => {
   it('tolerates a missing manifest entry (ServerNotFoundError) while sweeping', async () => {
     const stub = createStubMcpManager({
       removeThrowsByServer: new Map([
-        ['browseros-stdio', new ServerNotFoundError('browseros-stdio')],
+        ['roo-stdio', new ServerNotFoundError('roo-stdio')],
       ]),
     })
     setMcpManagerForTesting(stub)
     const out = await uninstallFrom('codex')
     expect(out.success).toBe(true)
-    expect(callsOf(stub, 'disconnect')).toHaveLength(2)
+    expect(callsOf(stub, 'disconnect')).toHaveLength(4)
   })
 
   it('returns a human message on ForeignEntryError instead of throwing', async () => {
     const stub = createStubMcpManager({
       removeThrowsByServer: new Map([
         [
-          'browseros',
+          'roo',
           new ForeignEntryError(
-            'browseros',
+            'roo',
             'claude-code',
             '/tmp/fake/claude-code.json',
           ),
@@ -357,12 +363,12 @@ describe('cleanupNonCuratedLinks', () => {
   it('disconnects agents no longer in the curated surface and leaves curated ones', async () => {
     const stub = createStubMcpManager()
     stub.seedServer(
-      'browseros',
+      'roo',
       { transport: 'http', url: 'http://127.0.0.1:9100/mcp' },
       [{ agent: 'claude-code' }, { agent: 'gemini' }],
     )
     stub.seedServer(
-      'browseros-stdio',
+      'roo-stdio',
       { transport: 'stdio', command: 'npx', args: ['mcp-remote', 'x'] },
       [{ agent: 'claude-desktop' }],
     )
@@ -383,7 +389,7 @@ describe('cleanupNonCuratedLinks', () => {
   it('is a no-op when only curated agents are linked', async () => {
     const stub = createStubMcpManager()
     stub.seedServer(
-      'browseros',
+      'roo',
       { transport: 'http', url: 'http://127.0.0.1:9100/mcp' },
       [{ agent: 'claude-code' }, { agent: 'cursor' }],
     )

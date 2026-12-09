@@ -9,7 +9,7 @@ import type { SidepanelChatTarget } from './sidepanel-chat-targets'
 const conversationId = '00000000-0000-4000-8000-000000000001'
 
 describe('chat request preparation', () => {
-  it('sends BrowserOS providers to the unified chat endpoint', () => {
+  it('sends Roo providers to the unified chat endpoint', () => {
     const request = buildSidepanelPreparedSendMessagesRequest({
       agentServerUrl: 'http://127.0.0.1:5151',
       target: llmTarget,

@@ -1,4 +1,4 @@
-import { getAgentServerUrl } from '@/lib/browseros/helpers'
+import { getAgentServerUrl } from '@/lib/browser/helpers'
 
 interface RefinePromptResponse {
   success: boolean

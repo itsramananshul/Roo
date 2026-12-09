@@ -16,7 +16,7 @@ import {
 import { Button } from '@/components/ui/button'
 import { testProvider } from '@/lib/llm-providers/testProvider'
 import type { LlmProviderConfig } from '@/lib/llm-providers/types'
-import { useAgentServerUrl } from '@/modules/browseros/agent-server-url.hooks'
+import { useAgentServerUrl } from '@/modules/browser/agent-server-url.hooks'
 import { useLlmProviders } from '@/modules/llm-providers/llm-providers.hooks'
 import { AddProviderSection } from './AddProviderSection'
 import { AddProviderDialogs, useAddProvider } from './add-provider.hooks'
@@ -26,9 +26,9 @@ import { useDefaultChatTarget } from './default-chat-target.hooks'
 import { NewProviderDialog } from './NewProviderDialog'
 
 /**
- * BrowserOS AI pane — manage LLM providers and the default model.
+ * Roo AI pane — manage LLM providers and the default model.
  */
-export const BrowserOsAiPane: FC = () => {
+export const RooAiPane: FC = () => {
   const {
     providers,
     storedDefaultTargetId,

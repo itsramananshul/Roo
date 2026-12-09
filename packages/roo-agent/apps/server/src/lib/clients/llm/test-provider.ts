@@ -25,13 +25,13 @@ const TEST_PROMPT = "Respond with exactly: 'ok'"
 
 export async function testProviderConnection(
   config: ProviderTestConfig,
-  browserosId?: string,
+  rooId?: string,
   runStreamText: typeof streamText = streamText,
 ): Promise<ProviderTestResult> {
   const startTime = performance.now()
 
   try {
-    const resolvedConfig = await resolveLLMConfig(config, browserosId)
+    const resolvedConfig = await resolveLLMConfig(config, rooId)
     const model = createLLMProvider(resolvedConfig)
 
     // AI SDK reports provider failures through onError while textStream ends cleanly.

@@ -1,10 +1,10 @@
 import { type FC, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { NoProviderNotice } from '@/components/chat/NoProviderNotice'
-import { Feature } from '@/lib/browseros/capabilities'
-import { createBrowserOSAction } from '@/lib/chat-actions/types'
+import { Feature } from '@/lib/browser/capabilities'
+import { createRooAction } from '@/lib/chat-actions/types'
 import { openSidePanelWithSearch } from '@/lib/messaging/sidepanel/openSidepanelWithSearch'
-import { useCapabilities } from '@/modules/browseros/capabilities.hooks'
+import { useCapabilities } from '@/modules/browser/capabilities.hooks'
 import { stagePendingHomeMessage } from '@/modules/chat/pending-home-message'
 import { useChatTargetSelection } from '@/modules/chat/use-chat-target-selection'
 import { ImportDataHint } from '@/screens/newtab/index/ImportDataHint'
@@ -62,7 +62,7 @@ export const AgentCommandHome: FC = () => {
     if (!target) return
     await selectChatTarget(target)
     if (target.kind === 'llm' && llmRoutingMode === 'sidepanel') {
-      const action = createBrowserOSAction({
+      const action = createRooAction({
         message: input.text,
         tabs: input.selectedTabs,
       })

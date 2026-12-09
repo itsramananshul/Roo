@@ -129,7 +129,7 @@ function scenario(name: string, sourceDmg: string): Scenario {
     'data',
   )
   mkdirSync(dataDir, { recursive: true })
-  const dataFile = join(dataDir, 'browseros.db')
+  const dataFile = join(dataDir, 'roo.db')
   writeFileSync(dataFile, `user data ${name}`)
   const dataHash = createHash('sha256')
     .update(readFileSync(dataFile))

@@ -197,9 +197,9 @@ describe('DbConversationStore', () => {
   })
 
   test('history survives closing and reopening the database', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'browseros-conversations-durable-'))
+    const dir = mkdtempSync(join(tmpdir(), 'roo-conversations-durable-'))
     tempDirs.push(dir)
-    const dbPath = join(dir, 'db', 'browseros.sqlite')
+    const dbPath = join(dir, 'db', 'roo.sqlite')
     const messages = [userMessage('u1', 'persist me')]
 
     const first = initializeDb({ dbPath })
@@ -218,9 +218,9 @@ describe('DbConversationStore', () => {
   })
 
   function createStore(): DbConversationStore {
-    const dir = mkdtempSync(join(tmpdir(), 'browseros-conversations-test-'))
+    const dir = mkdtempSync(join(tmpdir(), 'roo-conversations-test-'))
     tempDirs.push(dir)
-    const handle = initializeDb({ dbPath: join(dir, 'db', 'browseros.sqlite') })
+    const handle = initializeDb({ dbPath: join(dir, 'db', 'roo.sqlite') })
     return new DbConversationStore({ db: handle.db })
   }
 })

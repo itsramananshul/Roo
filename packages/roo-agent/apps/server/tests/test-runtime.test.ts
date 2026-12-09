@@ -10,14 +10,14 @@ import {
   type TestRuntimePlan,
 } from './__helpers__/test-runtime'
 
-const originalHeadless = process.env.BROWSEROS_TEST_HEADLESS
+const originalHeadless = process.env.ROO_TEST_HEADLESS
 const runtimePlans: TestRuntimePlan[] = []
 
 afterEach(() => {
   if (originalHeadless === undefined) {
-    delete process.env.BROWSEROS_TEST_HEADLESS
+    delete process.env.ROO_TEST_HEADLESS
   } else {
-    process.env.BROWSEROS_TEST_HEADLESS = originalHeadless
+    process.env.ROO_TEST_HEADLESS = originalHeadless
   }
 
   for (const plan of runtimePlans) {
@@ -28,9 +28,9 @@ afterEach(() => {
 
 async function resolveHeadless(value: string | undefined): Promise<boolean> {
   if (value === undefined) {
-    delete process.env.BROWSEROS_TEST_HEADLESS
+    delete process.env.ROO_TEST_HEADLESS
   } else {
-    process.env.BROWSEROS_TEST_HEADLESS = value
+    process.env.ROO_TEST_HEADLESS = value
   }
 
   const plan = await createTestRuntimePlan()

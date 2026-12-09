@@ -37,9 +37,9 @@ afterEach(async () => {
 })
 
 function useTempDb() {
-  const dir = mkdtempSync(join(tmpdir(), 'browseros-browsing-memory-'))
+  const dir = mkdtempSync(join(tmpdir(), 'roo-browsing-memory-'))
   tempDirs.push(dir)
-  initializeDb({ dbPath: join(dir, 'browseros.sqlite') })
+  initializeDb({ dbPath: join(dir, 'roo.sqlite') })
 }
 
 async function page(

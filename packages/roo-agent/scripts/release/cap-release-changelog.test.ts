@@ -5,7 +5,7 @@ import {
   renderCappedChangelog,
 } from './cap-release-changelog.mjs'
 
-const repositoryUrl = 'https://github.test/browseros-ai/BrowserOS'
+const repositoryUrl = 'https://github.test/roo-ai/Roo'
 const previousTag = 'server/v0.0.5'
 const releaseTag = 'server/v0.0.6'
 
@@ -52,7 +52,7 @@ describe('renderCappedChangelog', () => {
     expect(result).not.toContain('- change 16')
     expect(result).not.toContain('- change 17')
     expect(result).toContain(
-      '_Showing the latest 15 of 17 changes. [View the full changelog](https://github.test/browseros-ai/BrowserOS/compare/server%2Fv0.0.5...server%2Fv0.0.6)._',
+      '_Showing the latest 15 of 17 changes. [View the full changelog](https://github.test/roo-ai/Roo/compare/server%2Fv0.0.5...server%2Fv0.0.6)._',
     )
   })
 
@@ -98,10 +98,10 @@ describe('buildCompareUrl', () => {
       buildCompareUrl({
         previousTag: 'server/v0.4.0',
         releaseTag: 'server/v0.4.1',
-        repositoryUrl: 'https://github.com/browseros-ai/BrowserOS.git',
+        repositoryUrl: 'https://github.com/roo-ai/Roo.git',
       }),
     ).toBe(
-      'https://github.com/browseros-ai/BrowserOS/compare/server%2Fv0.4.0...server%2Fv0.4.1',
+      'https://github.com/roo-ai/Roo/compare/server%2Fv0.4.0...server%2Fv0.4.1',
     )
   })
 
@@ -111,10 +111,10 @@ describe('buildCompareUrl', () => {
         previousTag,
         releaseTag,
         githubServerUrl: 'https://github.enterprise.test/',
-        githubRepository: '/browseros-ai/BrowserOS/',
+        githubRepository: '/roo-ai/Roo/',
       }),
     ).toBe(
-      'https://github.enterprise.test/browseros-ai/BrowserOS/compare/server%2Fv0.0.5...server%2Fv0.0.6',
+      'https://github.enterprise.test/roo-ai/Roo/compare/server%2Fv0.0.5...server%2Fv0.0.6',
     )
   })
 })

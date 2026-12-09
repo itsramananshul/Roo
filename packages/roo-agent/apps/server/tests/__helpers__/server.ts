@@ -3,7 +3,7 @@
  * Copyright 2025 BrowserOS
  *
  * Low-level MCP server process management.
- * Use setup.ts:ensureBrowserOS() for the full test environment.
+ * Use setup.ts:ensureRoo() for the full test environment.
  */
 import { type ChildProcess, spawn } from 'node:child_process'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -135,8 +135,8 @@ export async function spawnServer(config: ServerConfig): Promise<ServerState> {
     await killServer()
   }
 
-  console.log(`Starting BrowserOS Server on port ${config.serverPort}...`)
-  const configDir = mkdtempSync(join(tmpdir(), 'browseros-server-config-'))
+  console.log(`Starting Roo Server on port ${config.serverPort}...`)
+  const configDir = mkdtempSync(join(tmpdir(), 'roo-server-config-'))
   const configPath = join(configDir, 'sidecar.json')
   writeFileSync(
     configPath,
@@ -176,7 +176,7 @@ export async function spawnServer(config: ServerConfig): Promise<ServerState> {
       env: {
         ...globalThis.process.env,
         NODE_ENV: 'test',
-        BROWSEROS_USE_MOCK_LLM: 'true',
+        ROO_USE_MOCK_LLM: 'true',
       },
     },
   )

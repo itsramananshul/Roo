@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import type { McpTool } from '@/lib/mcp/client'
-import { useAgentServerUrl } from '@/modules/browseros/agent-server-url.hooks'
+import { useAgentServerUrl } from '@/modules/browser/agent-server-url.hooks'
 
 interface ListToolsResponse {
   tools: McpTool[]
@@ -18,7 +18,7 @@ async function fetchTools(agentServerUrl: string): Promise<McpTool[]> {
 }
 
 /**
- * Returns the BrowserOS MCP tool catalogue for the settings UI. Reads the
+ * Returns the Roo MCP tool catalogue for the settings UI. Reads the
  * read-only `/mcp-manager/tools` endpoint rather than speaking MCP to `/mcp`,
  * which the browser cannot reach directly.
  */

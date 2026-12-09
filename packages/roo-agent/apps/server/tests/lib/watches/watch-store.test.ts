@@ -23,9 +23,9 @@ describe('dbPageWatchStore', () => {
   })
 
   function useTempDb() {
-    const dir = mkdtempSync(join(tmpdir(), 'browseros-watches-test-'))
+    const dir = mkdtempSync(join(tmpdir(), 'roo-watches-test-'))
     tempDirs.push(dir)
-    initializeDb({ dbPath: join(dir, 'db', 'browseros.sqlite') })
+    initializeDb({ dbPath: join(dir, 'db', 'roo.sqlite') })
   }
 
   async function mustGet(id: string) {

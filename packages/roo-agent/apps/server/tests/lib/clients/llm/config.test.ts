@@ -31,14 +31,14 @@ describe('resolveLLMConfig', () => {
   })
 
   it('defaults ChatGPT OAuth providers to GPT-5.5', async () => {
-    const browserosId = 'browseros-id'
-    const dir = mkdtempSync(join(tmpdir(), 'browseros-llm-config-test-'))
+    const rooId = 'roo-id'
+    const dir = mkdtempSync(join(tmpdir(), 'roo-llm-config-test-'))
     tempDirs.push(dir)
     const handle = initializeDb({
-      dbPath: join(dir, 'db', 'browseros.sqlite'),
+      dbPath: join(dir, 'db', 'roo.sqlite'),
     })
-    initializeOAuth(handle.db, browserosId)
-    new OAuthTokenStore(handle.db).upsertTokens(browserosId, 'chatgpt-pro', {
+    initializeOAuth(handle.db, rooId)
+    new OAuthTokenStore(handle.db).upsertTokens(rooId, 'chatgpt-pro', {
       accessToken: 'access-token',
       refreshToken: 'refresh-token',
       expiresAt: Date.now() + 3600_000,
@@ -47,7 +47,7 @@ describe('resolveLLMConfig', () => {
 
     const resolved = await resolveLLMConfig(
       { provider: LLM_PROVIDERS.CHATGPT_PRO },
-      browserosId,
+      rooId,
     )
 
     expect(resolved).toMatchObject({

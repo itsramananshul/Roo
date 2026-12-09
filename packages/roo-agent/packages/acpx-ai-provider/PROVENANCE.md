@@ -10,15 +10,15 @@ Inlined snapshot of `acpx-ai-provider` from https://github.com/DaniAkash/agent-t
 
 ## Why inlined
 
-BrowserOS wants to edit the provider in place without a round-trip through npm publish. The upstream package continues to exist and may keep publishing separately; this copy is a hard fork with no automatic upstream sync.
+Roo wants to edit the provider in place without a round-trip through npm publish. The upstream package continues to exist and may keep publishing separately; this copy is a hard fork with no automatic upstream sync.
 
 ## Current compatibility and upstream review
 
-The original snapshot targeted AI SDK v6. BrowserOS has since migrated this fork to AI SDK v7 (`@ai-sdk/provider ^4`, `@ai-sdk/provider-utils ^5`) and incorporated upstream changes. The workspace package is now version `1.0.0`; the snapshot version above records its original provenance.
+The original snapshot targeted AI SDK v6. Roo has since migrated this fork to AI SDK v7 (`@ai-sdk/provider ^4`, `@ai-sdk/provider-utils ^5`) and incorporated upstream changes. The workspace package is now version `1.0.0`; the snapshot version above records its original provenance.
 
 Reviewed against upstream `main` at `1afa195fd576ff4d8af7859c5af8e2d672639ef5` on 2026-09-08; the latest published provider was `1.0.0`. Live usage events, available-command subscriptions, slash-command event routing, defensive-copy getters, tool-input ID correlation, and the explicit event-emitter type were already present locally. Ported the remaining selected-agent compaction lookup fix from upstream commit `0390bb75183bce4a51a13932475c20ea52aada53` (#80).
 
-Upstream's event translator still groups only by text/reasoning stream at that revision. The message-boundary handling described below is a BrowserOS fix.
+Upstream's event translator still groups only by text/reasoning stream at that revision. The message-boundary handling described below is a Roo fix.
 
 Also synchronized five stale usage-test expectations with upstream: `size` is exposed as `providerMetadata.acpx.contextWindow`, not as cached input tokens. The implementation already followed this contract.
 

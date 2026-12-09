@@ -5,7 +5,7 @@
  */
 
 /**
- * BrowserOS Agent System Prompt v7
+ * Roo Agent System Prompt v7
  *
  * v7 reduces the prompt to non-duplicated cross-cutting rules. Tool
  * usage, per-tool security, and per-tool recovery now live in the tool

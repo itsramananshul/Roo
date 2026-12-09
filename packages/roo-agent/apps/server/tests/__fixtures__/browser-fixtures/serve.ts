@@ -1,12 +1,13 @@
+import { readEnv } from '@roo/shared/env/roo-env'
 import { fixtureRouteList, startBrowserFixtureServer } from './app'
 
-const port = process.env.BROWSEROS_FIXTURE_PORT
-  ? Number(process.env.BROWSEROS_FIXTURE_PORT)
+const port = readEnv('ROO_FIXTURE_PORT')
+  ? Number(readEnv('ROO_FIXTURE_PORT'))
   : undefined
 
 const server = await startBrowserFixtureServer({ port })
 
-console.log(`BrowserOS tool fixtures: ${server.baseUrl}`)
+console.log(`Roo tool fixtures: ${server.baseUrl}`)
 for (const route of fixtureRouteList) {
   console.log(`- ${route.title}: ${server.url(route.path)}`)
 }

@@ -3,8 +3,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { UIMessage } from 'ai'
 import { hc } from 'hono/client'
 import { removeConversationExecutionHistory } from '@/lib/execution-history/storage'
-import { resolveAgentServerUrl } from '@/modules/browseros/agent-server-url.helpers'
-import { useAgentServerUrl } from '@/modules/browseros/agent-server-url.hooks'
+import { resolveAgentServerUrl } from '@/modules/browser/agent-server-url.helpers'
+import { useAgentServerUrl } from '@/modules/browser/agent-server-url.hooks'
 
 export const SERVER_CONVERSATIONS_QUERY_KEY = 'server-conversations'
 

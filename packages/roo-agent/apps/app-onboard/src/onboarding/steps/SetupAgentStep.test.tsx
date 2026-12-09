@@ -53,7 +53,7 @@ describe('SetupAgentStep', () => {
     expect(html).toContain('or any other ACP compatible agent')
     expect(html).toContain('+40')
     expect(html).toContain('Set up my agent')
-    // One exit only. A "later" button read as though BrowserOS would work
+    // One exit only. A "later" button read as though Roo would work
     // without a provider, and it no longer does.
     expect(html).not.toContain("I'll do this later")
     // Every chip is a brand SVG; there should be many.

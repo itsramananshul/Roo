@@ -55,7 +55,7 @@ export const fakeR2Config: R2Config = {
   accountId: 'test',
   accessKeyId: 'test',
   secretAccessKey: 'test',
-  bucket: 'browseros-test',
+  bucket: 'roo-test',
   downloadPrefix: 'artifacts/vendor',
   uploadPrefix: 'server/prod-resources',
 }

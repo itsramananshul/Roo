@@ -2,8 +2,8 @@ import { Bot, FileText, Globe } from 'lucide-react'
 import type { FC } from 'react'
 import type {
   AITabAction,
-  BrowserOSAction,
   ChatAction,
+  RooAction,
 } from '@/lib/chat-actions/types'
 
 export interface UserActionMessageProps {
@@ -63,7 +63,7 @@ const AITabActionCard: FC<{ action: AITabAction }> = ({ action }) => {
   )
 }
 
-const BrowserOSActionCard: FC<{ action: BrowserOSAction }> = ({ action }) => (
+const RooActionCard: FC<{ action: RooAction }> = ({ action }) => (
   // One mode: an older stored action may still say chat or agent, but the card
   // no longer labels it.
   <div className="flex flex-col gap-2">
@@ -82,7 +82,7 @@ export const UserActionMessage: FC<UserActionMessageProps> = ({ action }) => {
     case 'ai-tab':
       return <AITabActionCard action={action} />
     case 'browseros':
-      return <BrowserOSActionCard action={action} />
+      return <RooActionCard action={action} />
     default:
       return null
   }

@@ -1,5 +1,5 @@
 import type { FileUIPart, UIMessage } from 'ai'
-import { resolveAgentServerUrl } from '@/modules/browseros/agent-server-url.helpers'
+import { resolveAgentServerUrl } from '@/modules/browser/agent-server-url.helpers'
 
 /**
  * Branching conversations from the panel.

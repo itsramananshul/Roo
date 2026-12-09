@@ -134,7 +134,7 @@ describe('autoconsent runner', () => {
   it('bundles autoconsent into a self-contained in-page script', () => {
     const script = autoconsentInpageScript()
     expect(script.length).toBeGreaterThan(100_000)
-    expect(script).toContain('__browserosAutoconsent')
+    expect(script).toContain('__rooAutoconsent')
     expect(script).not.toMatch(/^\s*import\s/m)
   })
 })

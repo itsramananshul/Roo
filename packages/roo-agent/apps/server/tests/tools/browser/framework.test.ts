@@ -50,35 +50,35 @@ function textOf(result: { content?: unknown }): string {
     .join('\n')
 }
 
-async function withBrowserosDir<T>(run: () => Promise<T>): Promise<T> {
-  const previous = process.env.BROWSEROS_DIR
-  const browserosDir = mkdtempSync(join(tmpdir(), 'browseros-framework-test-'))
-  process.env.BROWSEROS_DIR = browserosDir
+async function withRooDir<T>(run: () => Promise<T>): Promise<T> {
+  const previous = process.env.ROO_DIR
+  const rooDir = mkdtempSync(join(tmpdir(), 'roo-framework-test-'))
+  process.env.ROO_DIR = rooDir
   try {
     return await run()
   } finally {
     if (previous === undefined) {
-      delete process.env.BROWSEROS_DIR
+      delete process.env.ROO_DIR
     } else {
-      process.env.BROWSEROS_DIR = previous
+      process.env.ROO_DIR = previous
     }
-    rmSync(browserosDir, { recursive: true, force: true })
+    rmSync(rooDir, { recursive: true, force: true })
   }
 }
 
-async function withBrowserosFile<T>(run: () => Promise<T>): Promise<T> {
-  const previous = process.env.BROWSEROS_DIR
-  const parentDir = mkdtempSync(join(tmpdir(), 'browseros-framework-test-'))
-  const browserosPath = join(parentDir, 'not-a-directory')
-  writeFileSync(browserosPath, 'not a directory')
-  process.env.BROWSEROS_DIR = browserosPath
+async function withRooFile<T>(run: () => Promise<T>): Promise<T> {
+  const previous = process.env.ROO_DIR
+  const parentDir = mkdtempSync(join(tmpdir(), 'roo-framework-test-'))
+  const rooPath = join(parentDir, 'not-a-directory')
+  writeFileSync(rooPath, 'not a directory')
+  process.env.ROO_DIR = rooPath
   try {
     return await run()
   } finally {
     if (previous === undefined) {
-      delete process.env.BROWSEROS_DIR
+      delete process.env.ROO_DIR
     } else {
-      process.env.BROWSEROS_DIR = previous
+      process.env.ROO_DIR = previous
     }
     rmSync(parentDir, { recursive: true, force: true })
   }
@@ -130,8 +130,8 @@ describe('browser tool framework post-actions', () => {
     expect(text).toContain('[END_UNTRUSTED_PAGE_CONTENT')
   })
 
-  it('writes large snapshot post-actions to a BrowserOS output file', async () => {
-    await withBrowserosDir(async () => {
+  it('writes large snapshot post-actions to a Roo output file', async () => {
+    await withRooDir(async () => {
       const firstMarker = 'first-node'
       const lastMarker = 'last-node'
       const largeSnapshot = `${firstMarker}\n${'x '.repeat(23_000)}${lastMarker}`
@@ -170,7 +170,7 @@ describe('browser tool framework post-actions', () => {
   })
 
   it('keeps large snapshot post-actions visible when output file writes fail', async () => {
-    await withBrowserosFile(async () => {
+    await withRooFile(async () => {
       const firstMarker = 'first-node'
       const lastMarker = 'last-node'
       const largeSnapshot = `${firstMarker}\n${'x '.repeat(23_000)}${lastMarker}`
@@ -197,7 +197,7 @@ describe('browser tool framework post-actions', () => {
 
       expect(result.isError).toBeFalsy()
       expect(text).toContain('[Page 8 snapshot]')
-      expect(text).toContain('could not be saved to a BrowserOS output file')
+      expect(text).toContain('could not be saved to a Roo output file')
       expect(text).toContain('Showing the first')
       expect(text).toContain('[UNTRUSTED_PAGE_CONTENT')
       expect(text).toContain(firstMarker)
@@ -252,8 +252,8 @@ describe('browser tool framework post-actions', () => {
     expect(text).not.toContain('origin=https://example.com/stale')
   })
 
-  it('writes large diff post-actions to a BrowserOS output file', async () => {
-    await withBrowserosDir(async () => {
+  it('writes large diff post-actions to a Roo output file', async () => {
+    await withRooDir(async () => {
       const firstMarker = 'first-diff-node'
       const lastMarker = 'last-diff-node'
       const largeDiff = `${firstMarker}\n${'x'.repeat(30_001)}\n${lastMarker}`
@@ -298,7 +298,7 @@ describe('browser tool framework post-actions', () => {
   })
 
   it('keeps large diff post-actions visible when output file writes fail', async () => {
-    await withBrowserosFile(async () => {
+    await withRooFile(async () => {
       const firstMarker = 'first-diff-node'
       const lastMarker = 'last-diff-node'
       const largeDiff = `${firstMarker}\n${'x'.repeat(30_001)}\n${lastMarker}`
@@ -331,7 +331,7 @@ describe('browser tool framework post-actions', () => {
 
       expect(result.isError).toBeFalsy()
       expect(text).toContain('[Page 4 diff]')
-      expect(text).toContain('saving it to a BrowserOS output file failed')
+      expect(text).toContain('saving it to a Roo output file failed')
       expect(text).toContain('Showing the first')
       expect(text).toContain('[UNTRUSTED_PAGE_CONTENT')
       expect(text).toContain(firstMarker)

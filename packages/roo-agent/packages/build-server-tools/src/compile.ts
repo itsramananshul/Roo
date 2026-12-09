@@ -59,7 +59,7 @@ async function bundleProduct(
           JSON.stringify(value),
         ]),
       ),
-      __BROWSEROS_VERSION__: JSON.stringify(version),
+      __ROO_VERSION__: JSON.stringify(version),
     },
     external: [...(product.bundle?.external ?? [])],
     plugins: product.bundle?.plugins ?? [],

@@ -1,11 +1,11 @@
 import { afterEach, describe, expect, it } from 'bun:test'
+import { MOCK_ROO_IMPORT_SOURCES } from './onboarding-v2.helpers'
 import type {
-  BrowserOSOnboardingState,
-  BrowserOSStartImportRequest,
-} from './browseros-onboarding-api'
-import { BrowserOSOnboardingMessage } from './browseros-onboarding-api'
-import { createBrowserOSOnboardingBridge } from './browseros-onboarding-bridge'
-import { MOCK_BROWSEROS_IMPORT_SOURCES } from './onboarding-v2.helpers'
+  RooOnboardingState,
+  RooStartImportRequest,
+} from './roo-onboarding-api'
+import { RooOnboardingMessage } from './roo-onboarding-api'
+import { createRooOnboardingBridge } from './roo-onboarding-bridge'
 
 const originalWindow = globalThis.window
 const originalChrome = (globalThis as typeof globalThis & { chrome?: unknown })
@@ -37,7 +37,7 @@ afterEach(() => {
   restoreGlobal('chrome', originalChrome)
 })
 
-describe('createBrowserOSOnboardingBridge', () => {
+describe('createRooOnboardingBridge', () => {
   it('sends Chromium messages through the real chrome bridge', () => {
     installWindow()
     const sent: Array<[string, unknown[] | undefined]> = []
@@ -50,7 +50,7 @@ describe('createBrowserOSOnboardingBridge', () => {
       },
     })
 
-    const bridge = createBrowserOSOnboardingBridge()
+    const bridge = createRooOnboardingBridge()
 
     bridge.pageReady()
     bridge.refreshSources()
@@ -59,13 +59,13 @@ describe('createBrowserOSOnboardingBridge', () => {
 
     expect(bridge.isMock).toBe(false)
     expect(sent).toEqual([
-      [BrowserOSOnboardingMessage.PAGE_READY, undefined],
-      [BrowserOSOnboardingMessage.REFRESH_SOURCES, undefined],
+      [RooOnboardingMessage.PAGE_READY, undefined],
+      [RooOnboardingMessage.REFRESH_SOURCES, undefined],
       [
-        BrowserOSOnboardingMessage.START_IMPORT,
+        RooOnboardingMessage.START_IMPORT,
         [{ sourceId: 'source-0', items: ['history'] }],
       ],
-      [BrowserOSOnboardingMessage.COMPLETE, undefined],
+      [RooOnboardingMessage.COMPLETE, undefined],
     ])
   })
 
@@ -81,7 +81,7 @@ describe('createBrowserOSOnboardingBridge', () => {
       },
     })
 
-    createBrowserOSOnboardingBridge().startImport({
+    createRooOnboardingBridge().startImport({
       sourceId: 'source-0',
       items: [],
     })
@@ -91,12 +91,12 @@ describe('createBrowserOSOnboardingBridge', () => {
 
   it('installs and cleans up the window state receiver it owns', () => {
     installWindow()
-    const states: BrowserOSOnboardingState[] = []
-    const bridge = createBrowserOSOnboardingBridge({ chrome: null })
+    const states: RooOnboardingState[] = []
+    const bridge = createRooOnboardingBridge({ chrome: null })
     const cleanup = bridge.registerReceiver((state) => states.push(state))
 
-    expect(window.browserosOnboarding).toBeDefined()
-    window.browserosOnboarding?.receiveState({
+    expect(window.rooOnboarding).toBeDefined()
+    window.rooOnboarding?.receiveState({
       apiVersion: 1,
       status: 'ready',
       sources: [],
@@ -104,13 +104,13 @@ describe('createBrowserOSOnboardingBridge', () => {
     cleanup()
 
     expect(states[0]?.status).toBe('ready')
-    expect(window.browserosOnboarding).toBeUndefined()
+    expect(window.rooOnboarding).toBeUndefined()
   })
 
   it('emits mock ready and import success states without chrome.send', () => {
     installWindow()
-    const states: BrowserOSOnboardingState[] = []
-    const bridge = createBrowserOSOnboardingBridge({
+    const states: RooOnboardingState[] = []
+    const bridge = createRooOnboardingBridge({
       chrome: null,
       mockTiming: 'sync',
     })
@@ -118,8 +118,8 @@ describe('createBrowserOSOnboardingBridge', () => {
 
     bridge.pageReady()
     bridge.startImport({
-      sourceId: MOCK_BROWSEROS_IMPORT_SOURCES[0].id,
-      items: MOCK_BROWSEROS_IMPORT_SOURCES[0].recommendedItems,
+      sourceId: MOCK_ROO_IMPORT_SOURCES[0].id,
+      items: MOCK_ROO_IMPORT_SOURCES[0].recommendedItems,
     })
 
     expect(bridge.isMock).toBe(true)
@@ -131,18 +131,18 @@ describe('createBrowserOSOnboardingBridge', () => {
       'succeeded',
     ])
     expect(states.at(-1)?.progress?.completedItems).toEqual(
-      MOCK_BROWSEROS_IMPORT_SOURCES[0].recommendedItems,
+      MOCK_ROO_IMPORT_SOURCES[0].recommendedItems,
     )
     expect(states[2]?.progress).toMatchObject({
-      currentSourceId: MOCK_BROWSEROS_IMPORT_SOURCES[0].id,
-      currentSourceName: MOCK_BROWSEROS_IMPORT_SOURCES[0].displayName,
+      currentSourceId: MOCK_ROO_IMPORT_SOURCES[0].id,
+      currentSourceName: MOCK_ROO_IMPORT_SOURCES[0].displayName,
       completedSources: 0,
       totalSources: 1,
     })
     expect(states[2]?.results).toEqual([
       {
-        sourceId: MOCK_BROWSEROS_IMPORT_SOURCES[0].id,
-        displayName: MOCK_BROWSEROS_IMPORT_SOURCES[0].displayName,
+        sourceId: MOCK_ROO_IMPORT_SOURCES[0].id,
+        displayName: MOCK_ROO_IMPORT_SOURCES[0].displayName,
         status: 'importing',
       },
     ])
@@ -152,8 +152,8 @@ describe('createBrowserOSOnboardingBridge', () => {
     })
     expect(states.at(-1)?.results).toEqual([
       {
-        sourceId: MOCK_BROWSEROS_IMPORT_SOURCES[0].id,
-        displayName: MOCK_BROWSEROS_IMPORT_SOURCES[0].displayName,
+        sourceId: MOCK_ROO_IMPORT_SOURCES[0].id,
+        displayName: MOCK_ROO_IMPORT_SOURCES[0].displayName,
         status: 'succeeded',
       },
     ])
@@ -164,8 +164,8 @@ describe('native setup lifecycle', () => {
   function nativeBridge(onSend?: (message: string) => void) {
     installWindow()
     const sent: string[] = []
-    const states: BrowserOSOnboardingState[] = []
-    const bridge = createBrowserOSOnboardingBridge({
+    const states: RooOnboardingState[] = []
+    const bridge = createRooOnboardingBridge({
       chrome: {
         send(message) {
           sent.push(message)
@@ -174,8 +174,8 @@ describe('native setup lifecycle', () => {
       },
     })
     bridge.registerReceiver((state) => states.push(state))
-    const receive = (state: Partial<BrowserOSOnboardingState>) => {
-      window.browserosOnboarding?.receiveState({
+    const receive = (state: Partial<RooOnboardingState>) => {
+      window.rooOnboarding?.receiveState({
         apiVersion: 1,
         status: 'ready',
         sources: [],
@@ -187,20 +187,20 @@ describe('native setup lifecycle', () => {
 
   it('shows preparing before sending COMPLETE and sends completion only once', () => {
     const { bridge, sent, states } = nativeBridge((message) => {
-      if (message === BrowserOSOnboardingMessage.COMPLETE) {
+      if (message === RooOnboardingMessage.COMPLETE) {
         expect(states.at(-1)?.setupState).toBe('preparing')
       }
     })
     bridge.complete()
     bridge.complete()
-    expect(sent).toEqual([BrowserOSOnboardingMessage.COMPLETE])
+    expect(sent).toEqual([RooOnboardingMessage.COMPLETE])
     expect(states.at(-1)?.setupState).toBe('preparing')
   })
 
   it('keeps native synchronous failure visible after COMPLETE', () => {
     const { bridge, states } = nativeBridge((message) => {
-      if (message === BrowserOSOnboardingMessage.COMPLETE) {
-        window.browserosOnboarding?.receiveState({
+      if (message === RooOnboardingMessage.COMPLETE) {
+        window.rooOnboarding?.receiveState({
           apiVersion: 1,
           status: 'ready',
           sources: [],
@@ -227,20 +227,20 @@ describe('native setup lifecycle', () => {
     bridge.retrySetup()
     bridge.retrySetup()
     bridge.complete()
-    expect(sent).toEqual([BrowserOSOnboardingMessage.RETRY_SETUP])
+    expect(sent).toEqual([RooOnboardingMessage.RETRY_SETUP])
     expect(states.at(-1)?.setupState).toBe('preparing')
     receive({ setupState: 'failed' })
     bridge.retrySetup()
     expect(sent).toEqual([
-      BrowserOSOnboardingMessage.RETRY_SETUP,
-      BrowserOSOnboardingMessage.RETRY_SETUP,
+      RooOnboardingMessage.RETRY_SETUP,
+      RooOnboardingMessage.RETRY_SETUP,
     ])
   })
 
   it('preserves a synchronous retry failure instead of overwriting it with preparing', () => {
     const { bridge, states, receive } = nativeBridge((message) => {
-      if (message === BrowserOSOnboardingMessage.RETRY_SETUP) {
-        window.browserosOnboarding?.receiveState({
+      if (message === RooOnboardingMessage.RETRY_SETUP) {
+        window.rooOnboarding?.receiveState({
           apiVersion: 1,
           status: 'ready',
           sources: [],
@@ -256,8 +256,8 @@ describe('native setup lifecycle', () => {
   for (const setupState of ['preparing', 'failed', 'ready'] as const) {
     it(`restores native ${setupState} on page-ready without completing again`, () => {
       const { bridge, states, sent } = nativeBridge((message) => {
-        if (message === BrowserOSOnboardingMessage.PAGE_READY) {
-          window.browserosOnboarding?.receiveState({
+        if (message === RooOnboardingMessage.PAGE_READY) {
+          window.rooOnboarding?.receiveState({
             apiVersion: 1,
             status: 'ready',
             sources: [],
@@ -268,7 +268,7 @@ describe('native setup lifecycle', () => {
       bridge.pageReady()
       expect(states.at(-1)?.setupState).toBe(setupState)
       bridge.complete()
-      expect(sent).toEqual([BrowserOSOnboardingMessage.PAGE_READY])
+      expect(sent).toEqual([RooOnboardingMessage.PAGE_READY])
     })
   }
 
@@ -295,7 +295,7 @@ describe('native setup lifecycle', () => {
     receive({ setupState: 'failed' })
     const cleanup = bridge.registerReceiver(() => {})
     cleanup()
-    const states: BrowserOSOnboardingState[] = []
+    const states: RooOnboardingState[] = []
     bridge.registerReceiver((state) => states.push(state))
     expect(states.at(-1)?.setupState).toBe('failed')
   })
@@ -303,8 +303,8 @@ describe('native setup lifecycle', () => {
   for (const mockSetupResult of ['preparing', 'failed', 'ready'] as const) {
     it(`mocks ${mockSetupResult} without readiness timers or navigation`, () => {
       installWindow()
-      const states: BrowserOSOnboardingState[] = []
-      const bridge = createBrowserOSOnboardingBridge({
+      const states: RooOnboardingState[] = []
+      const bridge = createRooOnboardingBridge({
         chrome: null,
         mockTiming: 'sync',
         mockSetupResult,
@@ -333,8 +333,8 @@ describe('native import handoff', () => {
   it('locks repeated submissions before native acknowledgment and permits retry after failure', () => {
     installWindow()
     const sent: string[] = []
-    const states: BrowserOSOnboardingState[] = []
-    const bridge = createBrowserOSOnboardingBridge({
+    const states: RooOnboardingState[] = []
+    const bridge = createRooOnboardingBridge({
       chrome: {
         send(message) {
           sent.push(message)
@@ -342,24 +342,24 @@ describe('native import handoff', () => {
       },
     })
     bridge.registerReceiver((state) => states.push(state))
-    window.browserosOnboarding?.receiveState({
+    window.rooOnboarding?.receiveState({
       apiVersion: 1,
       status: 'ready',
-      sources: [...MOCK_BROWSEROS_IMPORT_SOURCES],
+      sources: [...MOCK_ROO_IMPORT_SOURCES],
     })
-    const request: BrowserOSStartImportRequest = {
-      sourceId: MOCK_BROWSEROS_IMPORT_SOURCES[0].id,
+    const request: RooStartImportRequest = {
+      sourceId: MOCK_ROO_IMPORT_SOURCES[0].id,
       items: ['cookies'],
     }
     bridge.startImport(request)
     bridge.startImport(request)
-    expect(sent).toEqual([BrowserOSOnboardingMessage.START_IMPORT])
+    expect(sent).toEqual([RooOnboardingMessage.START_IMPORT])
     expect(states.at(-1)?.status).toBe('importing')
     expect(states.at(-1)?.progress?.completedItems).toEqual([])
-    window.browserosOnboarding?.receiveState({
+    window.rooOnboarding?.receiveState({
       apiVersion: 1,
       status: 'failed',
-      sources: [...MOCK_BROWSEROS_IMPORT_SOURCES],
+      sources: [...MOCK_ROO_IMPORT_SOURCES],
     })
     bridge.startImport(request)
     expect(sent).toHaveLength(2)
@@ -367,11 +367,11 @@ describe('native import handoff', () => {
 
   it('preserves a synchronous native failure instead of overwriting it with pending state', () => {
     installWindow()
-    const states: BrowserOSOnboardingState[] = []
-    const bridge = createBrowserOSOnboardingBridge({
+    const states: RooOnboardingState[] = []
+    const bridge = createRooOnboardingBridge({
       chrome: {
         send() {
-          window.browserosOnboarding?.receiveState({
+          window.rooOnboarding?.receiveState({
             apiVersion: 1,
             status: 'failed',
             sources: [],

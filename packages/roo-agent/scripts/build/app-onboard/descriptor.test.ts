@@ -104,7 +104,7 @@ describe('app onboard build descriptor', () => {
       'apps/app-onboard/dist/chromium',
     )
     expect(appOnboardBuildProduct.archiveBaseName).toBe(
-      'browseros-app-onboard-resources',
+      'roo-app-onboard-resources',
     )
   })
 

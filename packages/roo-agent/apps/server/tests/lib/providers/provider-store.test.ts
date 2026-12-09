@@ -32,15 +32,15 @@ describe('dbProviderStore', () => {
   })
 
   function useTempDb() {
-    const dir = mkdtempSync(join(tmpdir(), 'browseros-providers-test-'))
+    const dir = mkdtempSync(join(tmpdir(), 'roo-providers-test-'))
     tempDirs.push(dir)
-    initializeDb({ dbPath: join(dir, 'db', 'browseros.sqlite') })
+    initializeDb({ dbPath: join(dir, 'db', 'roo.sqlite') })
   }
 
   test('persists header templates across reopen, edits, and explicit removal', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'browseros-providers-test-'))
+    const dir = mkdtempSync(join(tmpdir(), 'roo-providers-test-'))
     tempDirs.push(dir)
-    const options = { dbPath: join(dir, 'browseros.sqlite') }
+    const options = { dbPath: join(dir, 'roo.sqlite') }
     initializeDb(options)
     const headers = {
       'x-opencode-session': '{{conversationId}}',
