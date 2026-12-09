@@ -415,6 +415,10 @@ function extractLastUserText(messages: UIMessage[]): string | undefined {
   for (let index = messages.length - 1; index >= 0; index--) {
     const message = messages[index]
     if (message.role !== 'user') continue
+    // The note that resumes a run after a restart is not what the user said.
+    if ((message.metadata as { runResumed?: unknown })?.runResumed === true) {
+      continue
+    }
     const text = message.parts
       .map((part) => (part.type === 'text' ? part.text : ''))
       .join(' ')

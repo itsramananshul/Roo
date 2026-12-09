@@ -375,6 +375,8 @@ function rewindConversationPinColumns(sqlite: BunDatabase): void {
  * mismatch rather than the reuse that actually happened.
  */
 function rewindTablesCreatedAfter0012(sqlite: BunDatabase): void {
+  // 0023
+  sqlite.exec('DROP TABLE IF EXISTS conversation_run_states')
   // 0022
   sqlite.exec('DROP TABLE IF EXISTS site_recipes')
   // 0021 (dropping the table drops its indexes)

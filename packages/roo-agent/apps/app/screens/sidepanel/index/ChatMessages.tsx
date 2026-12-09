@@ -1,5 +1,5 @@
 import type { UIMessage } from 'ai'
-import { Bot } from 'lucide-react'
+import { Bot, RotateCcw } from 'lucide-react'
 import { type FC, Fragment } from 'react'
 import {
   Conversation,
@@ -20,6 +20,10 @@ import type { ChatAction } from '@/lib/chat-actions/types'
 import { cn } from '@/lib/utils'
 import { useChatSessionContext } from '@/modules/chat/chat-session-context'
 import { useMessageFocus } from '@/modules/chat/message-focus.hooks'
+import {
+  isRunAbandonedMessage,
+  isRunResumedMessage,
+} from '@/modules/chat/run-resume'
 import { isUndeliveredSteerMessage } from '@/modules/chat/steer-display'
 import { BranchedFromLink } from './BranchedFromLink'
 import { ChatMessageActions } from './ChatMessageActions'
@@ -65,6 +69,21 @@ export const ChatMessages: FC<ChatMessagesProps> = ({
         <ConversationContent>
           <BranchedFromLink />
           {messages.map((message, messageIndex) => {
+            // The server's note that resumed this run after a restart is
+            // shown as a notice, not as a message the user typed.
+            if (isRunResumedMessage(message)) {
+              return (
+                <div
+                  key={message.id}
+                  data-message-id={message.id}
+                  className="flex items-center justify-center gap-1.5 py-1 text-[11px] text-muted-foreground"
+                >
+                  <RotateCcw className="h-3 w-3" />
+                  Resumed after Roo restarted. The agent re-checks the page
+                  before it continues.
+                </div>
+              )
+            }
             const action = getActionForMessage?.(message)
             const isLastMessage = messageIndex === messages.length - 1
             const segments = getMessageSegments(
@@ -160,6 +179,11 @@ export const ChatMessages: FC<ChatMessagesProps> = ({
                   {isUndeliveredSteerMessage(message) && (
                     <span className="self-end text-[11px] text-muted-foreground">
                       Not delivered: the run stopped before the agent read it
+                    </span>
+                  )}
+                  {isRunAbandonedMessage(message) && (
+                    <span className="text-[11px] text-muted-foreground">
+                      Interrupted by a restart and not resumed
                     </span>
                   )}
                   {message.role === 'user' && !action && (

@@ -16,6 +16,7 @@ import { reserveWatchLoopbackPort } from '../lib/watches/watch-input'
 import { PageWatchRunner } from '../lib/watches/watch-runner'
 import { createApiRoutes } from './routes'
 import { KlavisApiKeyStore, KlavisService } from './services/klavis'
+import { RUN_RECOVERY_LIMITS } from './services/run-recovery'
 import { ServerActivity } from './services/server-activity'
 import type { HttpServerConfig } from './types'
 
@@ -66,10 +67,16 @@ export async function createHttpServer(config: HttpServerConfig) {
     browserSession: config.browserSession,
   })
 
+  // Work that needs the server listening first: a resumed agent run calls
+  // its browser tools through this server's own loopback MCP endpoint.
+  const startupTasks: (() => Promise<void>)[] = []
   const app = createApiRoutes({
     config: { ...config, activity },
     klavis,
     tokenManager,
+    registerStartupTask: (task) => {
+      startupTasks.push(task)
+    },
     onShutdown: () => {
       shutdownOAuth()
       void klavis.stop()
@@ -124,6 +131,18 @@ export async function createHttpServer(config: HttpServerConfig) {
 
   logger.info('Consolidated HTTP Server started', { port, host })
   pageWatchRunner.start()
+  // The browser (CDP) is connected before this server is created. The short
+  // wait lets the extension reconnect so resumed runs get their tab groups.
+  const startupTimer = setTimeout(() => {
+    for (const task of startupTasks) {
+      void task().catch((error) => {
+        logger.warn('Startup task failed', {
+          error: error instanceof Error ? error.message : String(error),
+        })
+      })
+    }
+  }, RUN_RECOVERY_LIMITS.START_DELAY_MS)
+  ;(startupTimer as { unref?: () => void }).unref?.()
 
   if (config.aiSdkDevtoolsEnabled) {
     logger.info(

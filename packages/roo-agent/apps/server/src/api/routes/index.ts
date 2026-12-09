@@ -55,6 +55,8 @@ interface CreateApiRoutesDeps {
   klavis: KlavisService
   onShutdown: () => void
   tokenManager: OAuthTokenManager | null
+  /** Work to run once the server is listening (see api/server.ts). */
+  registerStartupTask?: (task: () => Promise<void>) => void
 }
 
 /** Composes the Roo HTTP API from the existing route factories. */
@@ -147,6 +149,7 @@ export function createApiRoutes(deps: CreateApiRoutesDeps): Hono<Env> {
       activity,
       acpRuntime,
       conversationRuns,
+      registerStartupTask: deps.registerStartupTask,
     }),
   )
 
