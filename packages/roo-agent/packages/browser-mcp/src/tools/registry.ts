@@ -30,6 +30,7 @@ import { image_annotate } from './image-annotate'
 import { native_prompt } from './native-prompt'
 import { navigate } from './navigate'
 import { network } from './network'
+import { network_route } from './network-route'
 import { pdf } from './pdf'
 import { pdf_form } from './pdf-form'
 import { popups } from './popups'
@@ -92,6 +93,7 @@ export const BROWSER_TOOLS: readonly ToolDefinition[] = [
   evaluate,
   consoleTool,
   network,
+  network_route,
   cookies,
   webmcp,
   run,

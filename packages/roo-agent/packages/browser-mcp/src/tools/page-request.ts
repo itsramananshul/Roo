@@ -1,0 +1,140 @@
+import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
+
+/**
+ * An HTTP request made by the page itself (`fetch` in the page's main world,
+ * `credentials: 'include'`), so it carries the user's cookies and passes the
+ * site's own same-origin rules exactly like the site's scripts do. Used by
+ * request replay (network_route) and site API adapters (site_api).
+ */
+
+export const PAGE_REQUEST_LIMITS = {
+  /** Response text kept from one request. */
+  RESPONSE_MAX_CHARS: 2_000_000,
+  /** Request body accepted from the model. */
+  BODY_MAX_CHARS: 1_000_000,
+} as const
+
+/** Header names a page script may not set (the browser would drop them). */
+const FORBIDDEN_REQUEST_HEADERS = new Set([
+  'accept-charset',
+  'accept-encoding',
+  'access-control-request-headers',
+  'access-control-request-method',
+  'connection',
+  'content-length',
+  'cookie',
+  'cookie2',
+  'date',
+  'dnt',
+  'expect',
+  'host',
+  'keep-alive',
+  'origin',
+  'referer',
+  'te',
+  'trailer',
+  'transfer-encoding',
+  'upgrade',
+  'user-agent',
+  'via',
+  'authorization',
+  'proxy-authorization',
+])
+
+export interface PageRequestInit {
+  method?: string
+  headers?: Record<string, string>
+  body?: string
+}
+
+export interface PageRequestResult {
+  ok: boolean
+  status: number
+  statusText: string
+  contentType: string
+  url: string
+  text: string
+  truncated: boolean
+  error?: string
+}
+
+/**
+ * Drops headers the page cannot (or must not) set: hop-by-hop and
+ * browser-controlled names, `sec-`/`proxy-` prefixed ones, HTTP/2 pseudo
+ * headers and redacted credential values. The browser adds the user's
+ * cookies itself.
+ */
+export function replayableHeaders(
+  headers: Record<string, string> | undefined,
+): Record<string, string> {
+  const out: Record<string, string> = {}
+  for (const [name, value] of Object.entries(headers ?? {})) {
+    const lower = name.toLowerCase()
+    if (FORBIDDEN_REQUEST_HEADERS.has(lower)) continue
+    if (lower.startsWith(':')) continue
+    if (lower.startsWith('sec-') || lower.startsWith('proxy-')) continue
+    if (value === '[redacted]') continue
+    out[name] = value
+  }
+  return out
+}
+
+export async function pageRequest(
+  session: Pick<ProtocolApi, 'Runtime'>,
+  url: string,
+  init: PageRequestInit = {},
+): Promise<PageRequestResult> {
+  const method = (init.method ?? 'GET').toUpperCase()
+  const options = {
+    method,
+    credentials: 'include',
+    headers: replayableHeaders(init.headers),
+    ...(init.body !== undefined &&
+      method !== 'GET' &&
+      method !== 'HEAD' && { body: init.body }),
+  }
+  const expression = `(async () => {
+    try {
+      const response = await fetch(${JSON.stringify(url)}, ${JSON.stringify(options)});
+      const text = await response.text();
+      return {
+        ok: response.ok,
+        status: response.status,
+        statusText: response.statusText,
+        url: response.url,
+        contentType: response.headers.get('content-type') || '',
+        text: text.slice(0, ${PAGE_REQUEST_LIMITS.RESPONSE_MAX_CHARS}),
+        truncated: text.length > ${PAGE_REQUEST_LIMITS.RESPONSE_MAX_CHARS},
+      };
+    } catch (error) {
+      return { ok: false, status: 0, statusText: '', url: ${JSON.stringify(url)}, contentType: '', text: '', truncated: false, error: String((error && error.message) || error) };
+    }
+  })()`
+  const result = await session.Runtime.evaluate({
+    expression,
+    awaitPromise: true,
+    returnByValue: true,
+  })
+  if (result.exceptionDetails) {
+    return {
+      ok: false,
+      status: 0,
+      statusText: '',
+      url,
+      contentType: '',
+      text: '',
+      truncated: false,
+      error: result.exceptionDetails.text ?? 'request failed in the page',
+    }
+  }
+  return result.result.value as PageRequestResult
+}
+
+/** Origin of a URL, or null when it does not parse. */
+export function originOf(url: string): string | null {
+  try {
+    return new URL(url).origin
+  } catch {
+    return null
+  }
+}
