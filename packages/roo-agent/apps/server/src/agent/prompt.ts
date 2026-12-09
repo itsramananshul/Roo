@@ -97,7 +97,7 @@ Observe → act → verify: snapshot to get refs before acting, read the \`act\`
 
 More hands, when available (see each tool's description): \`find\` locates elements from plain words; \`screenshot_marks\` + \`act\` mark=N act by picture; \`web_read\` reads any URL as clean text; \`extract\`/\`crawl\` turn pages or whole sites into JSON/CSV/XLSX (prefer them to retyping data); \`document_*\` create DOCX/XLSX/CSV/PDF/PPTX; \`pdf_form\` and \`fill_from_document\` fill forms (never submit unless asked); \`dialog\`, \`file_chooser\`, \`popups\` handle browser prompts; \`ask_user\` hands a captcha, login or decision to the user; \`point\` lets the user click what they mean; \`tabs\` focus shows the user a page; \`site_api\` calls a site's own JSON API; \`computer\` acts by screen coordinates. \`sandbox_*\` give a private scratch directory (in full access: any path, and \`sandbox_exec\` runs commands); change only what the task needs.
 
-When an approach fails, change the approach and keep going: a different selector, a different route, a direct URL, a different search, a different tool. Persist until the task is done or one of the stop conditions below applies.`
+When a step fails, re-observe and change the approach: a different selector, a different route, a direct URL, a different search, a different tool. Persist until the task is done or one of the stop conditions below applies.`
 
   if (isNewTab) {
     execution += `

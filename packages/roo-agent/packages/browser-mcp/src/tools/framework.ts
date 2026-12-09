@@ -7,6 +7,11 @@ import {
   ToolResponse,
 } from '../response'
 import { handoffBlocksCall } from './challenge-handoff'
+import {
+  ELEMENT_TARGETING_TOOLS,
+  isStaleTargetFailure,
+  recoverySnapshotText,
+} from './failure-recovery'
 import { checkTabDrive, claimingSession, drivesPage } from './tab-guard'
 
 export type ToolInputSchema = ZodObject<ZodRawShape>
@@ -174,6 +179,12 @@ function abortError(reason?: unknown): Error {
   return error
 }
 
+function resultText(result: ToolResult): string {
+  return result.content
+    .map((item) => (item.type === 'text' ? item.text : ''))
+    .join('\n')
+}
+
 /** Tools whose results carry the WebMCP catalog announcement (webmcp.ts). */
 const ANNOUNCES_WEBMCP = new Set(['navigate', 'snapshot'])
 
@@ -204,9 +215,12 @@ export async function executeTool(
   if (midSolve) return errorResult(`${def.name}: ${midSolve}`)
 
   const response = new ToolResponse()
+  // Text of the failure, when the call failed, for the recovery step below.
+  let failure: string | undefined
   try {
     const result = await abortable(def.handler(args, ctx, response), ctx.signal)
     if (result) response.appendResult(result)
+    if (result?.isError) failure = resultText(result)
     if (
       result &&
       !result.isError &&
@@ -225,9 +239,24 @@ export async function executeTool(
     throwIfAborted(ctx.signal)
   } catch (err) {
     if (ctx.signal?.aborted || isAbortError(err)) throw err
-    response.error(
-      `${def.name} failed: ${err instanceof Error ? err.message : String(err)}`,
-    )
+    failure = `${def.name} failed: ${err instanceof Error ? err.message : String(err)}`
+    response.error(failure)
+  }
+
+  // A stale or vanished target: look again now, so the model can retry with
+  // fresh refs instead of repeating the call that just failed.
+  if (
+    failure !== undefined &&
+    ELEMENT_TARGETING_TOOLS.has(def.name) &&
+    typeof args.page === 'number' &&
+    isStaleTargetFailure(failure)
+  ) {
+    const fresh = await recoverySnapshotText(
+      ctx.session,
+      args.page,
+      ctx.signal,
+    ).catch(() => undefined)
+    if (fresh) response.text(fresh)
   }
 
   throwIfAborted(ctx.signal)

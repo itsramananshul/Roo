@@ -27,6 +27,7 @@ import type { ActiveConversationRun } from '../conversation-runs'
 import type { ConversationTabGroups } from './conversation-tab-groups'
 import { applyActionCache } from './effects/action-cache'
 import { applyConversationTabs } from './effects/conversation-tabs'
+import { applyFailureStreaks } from './effects/failure-streaks'
 import { applySiteRecipes } from './effects/site-recipes'
 import { applyTabGroups } from './effects/tab-groups'
 import { guardConversationRunning } from './guards/conversation-running'
@@ -85,6 +86,7 @@ const EFFECTS: readonly NamedToolEffect[] = [
   { name: 'tab-groups', run: applyTabGroups },
   { name: 'action-cache', run: applyActionCache },
   { name: 'site-recipes', run: applySiteRecipes },
+  { name: 'failure-streaks', run: applyFailureStreaks },
 ]
 
 /** Dispatches one browser tool through the ordered server-owned pipeline. */
