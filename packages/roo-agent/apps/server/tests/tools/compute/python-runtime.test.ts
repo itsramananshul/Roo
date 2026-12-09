@@ -288,6 +288,84 @@ describe.skipIf(!available)('code_check (real toolchains)', () => {
   )
 })
 
+// Java needs only a JDK, not the Python runtime.
+const jdk = findJdk()
+
+describe.skipIf(!jdk)('code_check java (real JDK)', () => {
+  const ctx = { conversationId: `java-${randomUUID()}` }
+  const sum =
+    'import java.util.*;\npublic class Main { public static void main(String[] a) { Scanner s = new Scanner(System.in); int x = s.nextInt(), y = s.nextInt(); System.out.println(x + y); } }'
+
+  it('never uses the /usr/bin launcher stubs', () => {
+    expect(jdk?.java.startsWith('/usr/bin/')).toBe(false)
+    expect(jdk?.javac.startsWith('/usr/bin/')).toBe(false)
+  })
+
+  it('reports pass, fail and runtime exceptions', async () => {
+    const result = await runCodeCheck(
+      {
+        language: 'java',
+        code: sum,
+        tests: [
+          { stdin: '1 2', expected_stdout: '3' },
+          { name: 'wrong', stdin: '2 2', expected_stdout: '5' },
+          { stdin: 'x', expected_stdout: '1' },
+        ],
+      },
+      ctx,
+    )
+    expect(result.text).toContain('java: 1/3 tests passed')
+    expect(result.text).toMatch(/PASS test 1/)
+    expect(result.text).toMatch(
+      /FAIL test 2 "wrong"[\s\S]*expected: "5"[\s\S]*actual: {3}"4\\n"/,
+    )
+    expect(result.text).toMatch(/RE {3}test 3[\s\S]*InputMismatchException/)
+  }, 30_000)
+
+  it('reports compile errors', async () => {
+    const result = await runCodeCheck(
+      {
+        language: 'java',
+        code: 'public class Main { public static void main(String[] a) { int x = "s"; } }',
+        tests: [{ stdin: '', expected_stdout: '' }],
+      },
+      ctx,
+    )
+    expect(result.isError).toBe(true)
+    expect(result.text).toContain('Compilation failed')
+    expect(result.text).toContain('incompatible types')
+  }, 30_000)
+
+  it('stops an infinite loop at the time limit', async () => {
+    const result = await runCodeCheck(
+      {
+        language: 'java',
+        code: 'public class Loop { public static void main(String[] a) { long x = 0; while (true) { x++; } } }',
+        tests: [{ stdin: '', expected_stdout: '' }],
+        time_limit_ms: 1500,
+      },
+      ctx,
+    )
+    expect(result.text).toMatch(/TLE {2}test 1/)
+  }, 30_000)
+
+  it.skipIf(!isMac)(
+    'runs confined: no network, no writes outside the workspace',
+    async () => {
+      const result = await runCodeCheck(
+        {
+          language: 'java',
+          code: 'public class Main { public static void main(String[] a) { try { new java.net.Socket("1.1.1.1", 443); System.out.println("net ok"); } catch (Exception e) { System.out.println("net denied"); } try { new java.io.FileWriter("/private/tmp/roo-java-escape.txt").close(); System.out.println("write ok"); } catch (Exception e) { System.out.println("write denied"); } } }',
+          tests: [{ stdin: '', expected_stdout: 'net denied\nwrite denied' }],
+        },
+        ctx,
+      )
+      expect(result.text).toContain('1/1 tests passed')
+    },
+    30_000,
+  )
+})
+
 describe.skipIf(!available)('math and plot (real runtime)', () => {
   const ctx = { conversationId: `sci-${randomUUID()}` }
 

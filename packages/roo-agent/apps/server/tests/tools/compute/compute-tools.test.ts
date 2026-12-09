@@ -15,6 +15,11 @@ import {
   resolveUv,
   validRequirement,
 } from '../../../src/tools/compute/python-runtime'
+import {
+  findJdk,
+  type JdkProbe,
+  jdkBinCandidates,
+} from '../../../src/tools/compute/toolchains'
 import { COMPUTE_TOOL_NAMES } from '../../../src/tools/compute/tools'
 
 describe('compute confinement profile', () => {
@@ -135,6 +140,86 @@ describe('python runtime', () => {
       text: '1',
     })
     expect(parseHelperOutput('no reply')).toBeUndefined()
+  })
+})
+
+function fakeProbe(options: {
+  executables: string[]
+  dirs?: Record<string, string[]>
+  links?: Record<string, string>
+  javaHome?: string
+}): JdkProbe {
+  return {
+    isExecutable: (path) => options.executables.includes(path),
+    list: (dir) => options.dirs?.[dir] ?? [],
+    realpath: (path) => options.links?.[path] ?? path,
+    javaHome: () => options.javaHome,
+  }
+}
+
+describe('JDK discovery', () => {
+  const env = { HOME: '/Users/u' }
+
+  it('tries JAVA_HOME, java_home, Homebrew kegs, then ~/Library/Java', () => {
+    const probe = fakeProbe({
+      executables: [],
+      javaHome: '/Library/Java/JavaVirtualMachines/zulu-21.jdk/Contents/Home',
+      dirs: {
+        '/opt/homebrew/opt': ['openjdk', 'openjdk@17', 'openjdk@21', 'node'],
+        '/Users/u/Library/Java/JavaVirtualMachines': [
+          'temurin-17',
+          'temurin-25',
+        ],
+      },
+    })
+    expect(
+      jdkBinCandidates({ ...env, JAVA_HOME: '/jdk' }, 'darwin', probe),
+    ).toEqual([
+      '/jdk/bin',
+      '/Library/Java/JavaVirtualMachines/zulu-21.jdk/Contents/Home/bin',
+      '/opt/homebrew/opt/openjdk/bin',
+      '/usr/local/opt/openjdk/bin',
+      '/opt/homebrew/opt/openjdk@21/bin',
+      '/opt/homebrew/opt/openjdk@17/bin',
+      '/Users/u/Library/Java/JavaVirtualMachines/temurin-25/Contents/Home/bin',
+      '/Users/u/Library/Java/JavaVirtualMachines/temurin-17/Contents/Home/bin',
+    ])
+  })
+
+  it('finds keg-only Homebrew openjdk and resolves its symlinks', () => {
+    const real =
+      '/opt/homebrew/Cellar/openjdk/27/libexec/openjdk.jdk/Contents/Home'
+    const probe = fakeProbe({
+      executables: [
+        '/opt/homebrew/opt/openjdk/bin/java',
+        '/opt/homebrew/opt/openjdk/bin/javac',
+      ],
+      links: {
+        '/opt/homebrew/opt/openjdk/bin/java': `${real}/bin/java`,
+        '/opt/homebrew/opt/openjdk/bin/javac': `${real}/bin/javac`,
+      },
+    })
+    expect(findJdk(env, 'darwin', probe)).toEqual({
+      home: real,
+      java: `${real}/bin/java`,
+      javac: `${real}/bin/javac`,
+    })
+  })
+
+  it('never returns the /usr/bin launcher stubs', () => {
+    const probe = fakeProbe({
+      executables: ['/usr/bin/java', '/usr/bin/javac'],
+    })
+    expect(findJdk({ ...env, JAVA_HOME: '/usr' }, 'darwin', probe)).toBe(
+      undefined,
+    )
+  })
+
+  it('skips a JDK without javac (a JRE)', () => {
+    const probe = fakeProbe({ executables: ['/jre/bin/java'] })
+    expect(findJdk({ ...env, JAVA_HOME: '/jre' }, 'darwin', probe)).toBe(
+      undefined,
+    )
   })
 })
 

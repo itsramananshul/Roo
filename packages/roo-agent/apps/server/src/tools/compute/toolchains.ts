@@ -8,7 +8,13 @@
  */
 
 import { spawnSync } from 'node:child_process'
-import { accessSync, constants, existsSync } from 'node:fs'
+import {
+  accessSync,
+  constants,
+  existsSync,
+  readdirSync,
+  realpathSync,
+} from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 
@@ -104,25 +110,110 @@ export function findClang(
 }
 
 export interface JavaToolchain {
+  /** The JDK home (symlinks resolved), kept readable inside the confinement. */
   home: string
   java: string
   javac: string
 }
 
-/** A JDK (javac present): JAVA_HOME, else /usr/libexec/java_home on macOS. */
+export interface JdkProbe {
+  isExecutable(path: string): boolean
+  /** Entry names in a directory, or [] when it does not exist. */
+  list(dir: string): string[]
+  realpath(path: string): string
+  /** Output of /usr/libexec/java_home, or undefined when it finds nothing. */
+  javaHome(): string | undefined
+}
+
+const systemProbe: JdkProbe = {
+  isExecutable,
+  list: (dir) => {
+    try {
+      return readdirSync(dir)
+    } catch {
+      return []
+    }
+  },
+  realpath: (path) => realpathSync(path),
+  javaHome: () =>
+    existsSync('/usr/libexec/java_home')
+      ? run('/usr/libexec/java_home', [])
+      : undefined,
+}
+
+/** Newest first: openjdk@27 before openjdk@21, temurin-25 before temurin-17. */
+function byVersionDescending(a: string, b: string): number {
+  return b.localeCompare(a, 'en', { numeric: true })
+}
+
+/**
+ * The bin directories that may hold a JDK, in the order they are tried:
+ * JAVA_HOME, /usr/libexec/java_home (JDKs in /Library/Java), Homebrew's
+ * openjdk (keg-only, so not on PATH), versioned openjdk@N kegs, then JDKs
+ * IntelliJ and similar tools download into ~/Library/Java.
+ */
+export function jdkBinCandidates(
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
+  probe: JdkProbe = systemProbe,
+): string[] {
+  const candidates: string[] = []
+  const javaHomeEnv = env.JAVA_HOME?.trim()
+  if (javaHomeEnv) candidates.push(join(javaHomeEnv, 'bin'))
+  if (platform !== 'darwin') return candidates
+  const libexecHome = probe.javaHome()
+  if (libexecHome) candidates.push(join(libexecHome, 'bin'))
+  candidates.push('/opt/homebrew/opt/openjdk/bin', '/usr/local/opt/openjdk/bin')
+  for (const prefix of ['/opt/homebrew/opt', '/usr/local/opt']) {
+    const kegs = probe
+      .list(prefix)
+      .filter((name) => /^openjdk@\d+$/.test(name))
+      .sort(byVersionDescending)
+    candidates.push(...kegs.map((name) => join(prefix, name, 'bin')))
+  }
+  const userJvms = join(
+    env.HOME || homedir(),
+    'Library',
+    'Java',
+    'JavaVirtualMachines',
+  )
+  const jvms = probe.list(userJvms).sort(byVersionDescending)
+  candidates.push(
+    ...jvms.map((name) => join(userJvms, name, 'Contents', 'Home', 'bin')),
+  )
+  return candidates
+}
+
+/**
+ * The first real JDK (java and javac both present) among jdkBinCandidates.
+ * The /usr/bin launchers are never used: without a JDK they are stubs that
+ * open an "install Java" dialog, so a JAVA_HOME of /usr is skipped too.
+ */
 export function findJdk(
   env: NodeJS.ProcessEnv = process.env,
   platform: NodeJS.Platform = process.platform,
+  probe: JdkProbe = systemProbe,
 ): JavaToolchain | undefined {
-  const homes = [env.JAVA_HOME?.trim()]
-  if (platform === 'darwin' && existsSync('/usr/libexec/java_home')) {
-    homes.push(run('/usr/libexec/java_home', []))
-  }
-  for (const home of homes) {
-    if (!home) continue
-    const javac = join(home, 'bin', 'javac')
-    const java = join(home, 'bin', 'java')
-    if (isExecutable(javac) && isExecutable(java)) return { home, java, javac }
+  for (const bin of jdkBinCandidates(env, platform, probe)) {
+    const javac = join(bin, 'javac')
+    const java = join(bin, 'java')
+    if (!probe.isExecutable(javac) || !probe.isExecutable(java)) continue
+    let realJavac: string
+    let realJava: string
+    try {
+      realJavac = probe.realpath(javac)
+      realJava = probe.realpath(java)
+    } catch {
+      continue
+    }
+    if (dirname(realJavac) === '/usr/bin' || dirname(realJava) === '/usr/bin') {
+      continue
+    }
+    return {
+      home: dirname(dirname(realJavac)),
+      java: realJava,
+      javac: realJavac,
+    }
   }
   return undefined
 }
