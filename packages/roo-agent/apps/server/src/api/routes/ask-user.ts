@@ -27,8 +27,12 @@ import {
 } from '../../lib/ask-user/ask-user-broker'
 import type { Env } from '../types'
 
-/** Comment frames keep idle proxies from closing the stream. */
-const HEARTBEAT_MS = 25_000
+/**
+ * Comment frames keep idle proxies from closing the stream, and keep the
+ * extension's background worker alive: it is stopped after about 30 s without
+ * activity, so the ping must come well inside that.
+ */
+const HEARTBEAT_MS = 10_000
 
 const PendingQuerySchema = z.object({
   conversationId: z.string().min(1).max(128).optional(),
