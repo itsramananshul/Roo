@@ -3,11 +3,18 @@ import {
   ArrowRight,
   BookOpenText,
   Bot,
-  Code2,
-  FolderOpen,
+  Brain,
+  Briefcase,
+  CalendarClock,
+  Hand,
+  History,
   LinkIcon,
-  Plug,
-  SplitSquareHorizontal,
+  MessageSquarePlus,
+  MessagesSquare,
+  Mic,
+  NotebookPen,
+  ScanText,
+  Smartphone,
 } from 'lucide-react'
 import { type FC, useEffect, useState } from 'react'
 import GithubLogo from '@/assets/github-logo.svg'
@@ -23,92 +30,211 @@ import { cn } from '@/lib/utils'
 import { BentoCard, type Feature } from './BentoCard'
 import { VideoFrame } from './VideoFrame'
 
+// Each card describes a shipped feature; the source of truth is docs/*.mdx.
 const features: Feature[] = [
   {
-    id: 'agent',
+    id: 'one-chat',
+    Icon: MessagesSquare,
+    tag: 'SIDE PANEL',
+    title: 'One chat that asks or does',
+    description:
+      'Ask a question or hand over a task in the same chat. There is no Chat/Agent switch.',
+    detailedDescription:
+      "Open the side panel with Alt+A and type. Every message goes to a full agent that can answer from the page you are on or do the work in your browser. The access mode pill decides how much it may do on its own: Full access, Auto, or Manual. Runs happen in Roo's local server, so you can switch tabs, close the panel or keep browsing while it works, and several conversations can run at once.",
+    highlights: [
+      'Page context included: the active tab and any tab you add with @',
+      'Access modes: Full access, Auto or Manual approval',
+      '/goal keeps working until the goal is done or blocked on you',
+      'Run timeline, branching and search across conversations',
+    ],
+    gridClass: 'md:col-span-2',
+  },
+  {
+    id: 'agents-and-models',
     Icon: Bot,
-    tag: 'AI AGENT',
-    title: 'Built-in AI Agent',
+    tag: 'AGENTS',
+    title: 'Any agent or model',
     description:
-      'Describe any task and watch Roo execute it—clicking, typing, and navigating for you.',
+      'Claude Code, Codex, OpenCode or your own API keys and local models.',
     detailedDescription:
-      'The Roo Agent turns your words into browser actions. Describe what you need in plain English—fill out this form, extract data from that page, navigate through these steps—and the agent handles the rest. It clicks buttons, types text, navigates between pages, and completes multi-step browser tasks automatically. Everything runs locally on your machine with your own API keys, so your data stays private.',
+      "Each conversation is pinned to its own agent and model. Run a coding-agent CLI through the Agent Client Protocol (Claude Code and Codex are built in; add others such as OpenCode or Gemini CLI), or use Roo's native agent with an API key from Anthropic, OpenAI, Google or OpenRouter, a ChatGPT or Copilot subscription, or a local model in Ollama or LM Studio. CLI agents get Roo's browser tools over MCP.",
     highlights: [
-      'Multi-tab execution — run agents in multiple tabs simultaneously',
-      'Smart navigation — automatically finds and interacts with page elements',
-      'Form filling — completes forms with intelligent context understanding',
-      'Data extraction — pulls structured data from any webpage',
-      'Auto-save sessions — pick up where you left off from the Assistant panel',
-    ],
-    gridClass: 'md:col-span-2',
-  },
-  {
-    id: 'mcp-server',
-    Icon: Plug,
-    tag: 'MCP',
-    title: 'Roo as MCP Server',
-    description:
-      'Connect Claude Code, Gemini CLI, or any MCP client to control your browser with 31 tools.',
-    detailedDescription:
-      'Roo includes a built-in MCP server that lets AI coding agents control your browser. Claude Code can open tabs, click elements, fill forms, take screenshots, and read page content—all through natural language commands. Unlike Chrome DevTools MCP which requires debug profiles and separate servers, Roo works out of the box. Just copy the URL from settings and connect.',
-    highlights: [
-      'One-line setup — run `claude mcp add` with your server URL to connect',
-      '31 browser tools — tabs, clicks, typing, screenshots, bookmarks, history',
-      'Works everywhere — Claude Code, Gemini CLI, Codex, Cursor, Zed',
-      'Authenticated access — extract data from logged-in pages like LinkedIn',
+      'Claude Code and Codex built in; add any ACP agent',
+      'Native providers: Anthropic, OpenAI, Google, OpenRouter',
+      'Local models through Ollama and LM Studio',
+      'Pick the model per conversation',
     ],
     gridClass: 'md:col-span-1',
   },
   {
-    id: 'cowork',
-    Icon: FolderOpen,
-    tag: 'FILES',
-    title: 'Cowork',
+    id: 'reads-anything',
+    Icon: ScanText,
+    tag: 'DOCUMENTS',
+    title: 'Reads anything',
     description:
-      'Give the agent access to local files. Research the web, then save reports to your computer.',
+      'PDFs, Word, Excel and PowerPoint files, and scanned pages through on-device OCR.',
     detailedDescription:
-      'Cowork lets the agent read and write files on your computer. Select a folder and the agent can read documents, write reports, and run shell commands—all while browsing the web. Research a topic online and generate an HTML report. Scrape product data and save it as a spreadsheet. The agent is sandboxed to your selected folder and cannot access anything outside it.',
+      "Drop a file on the composer or point the agent at one. Roo reads PDFs (scanned pages are OCR'd with Apple Vision or Windows OCR on your machine), DOCX, XLSX, PPTX, CSV, Markdown, JSON, HTML and images. Long documents are paged rather than cut off, and invoices can be parsed into vendor, dates, totals and line items with arithmetic checks.",
     highlights: [
-      'Read & write files — create reports, spreadsheets, and markdown documents',
-      'Run shell commands — execute commands within your selected folder',
-      'Browser + files — combine web research with local file operations',
-      'Sandboxed security — agent can only access the folder you select',
-    ],
-    gridClass: 'md:col-span-2',
-  },
-  {
-    id: 'split-view',
-    Icon: SplitSquareHorizontal,
-    tag: 'CORE',
-    title: 'Split-View Mode',
-    description:
-      'Open ChatGPT, Claude, or Gemini alongside any webpage. Compare responses in the LLM Hub.',
-    detailedDescription:
-      'Access AI chat on any webpage without switching tabs. Click the Chat button or press Alt+K to open a panel with Claude, ChatGPT, or Gemini right next to your current page. Copy page content, attach screenshots, and get answers in context. Open the LLM Hub (Cmd+Shift+U) to query multiple models simultaneously and compare their responses side-by-side.',
-    highlights: [
-      'AI on any page — chat panel stays open as you browse',
-      'LLM Hub — compare responses from Claude, ChatGPT, and Gemini at once',
-      'Quick toggle — Alt+K opens chat, Alt+L switches providers',
-      'Copy & screenshot — grab page content or capture screenshots for context',
-    ],
-    gridClass: 'md:col-span-2',
-  },
-  {
-    id: 'agentic-coding',
-    Icon: Code2,
-    tag: 'DEV',
-    title: 'Agentic Coding',
-    description:
-      'Claude Code tests your web app, reads console errors, and fixes your code in one loop.',
-    detailedDescription:
-      'The killer workflow for frontend developers. Claude Code connects to Roo, opens your localhost app, clicks through the UI, reads console errors and network failures, then goes back to your codebase to fix the bugs—all in one continuous loop. No more switching between terminal and browser. No more copy-pasting error messages. Just describe the issue and let the agent debug it end-to-end.',
-    highlights: [
-      'Test & fix loop — Claude navigates your app, finds bugs, and patches them',
-      'Console access — read browser console and network errors from your terminal',
-      'Screenshot debugging — Claude captures screenshots to understand visual issues',
-      'Rapid prototyping — build UIs faster with AI that sees your work',
+      'PDF, DOCX, XLSX, PPTX, CSV, Markdown and images',
+      'On-device OCR for scans and screenshots',
+      'Long files are read page by page, never truncated',
+      'Invoice parsing with arithmetic checks',
     ],
     gridClass: 'md:col-span-1',
+  },
+  {
+    id: 'real-work',
+    Icon: Briefcase,
+    tag: 'TASKS',
+    title: 'Does the real work',
+    description:
+      'Fills forms, crawls sites, extracts data and writes the documents you need.',
+    detailedDescription:
+      'The agent works in your signed-in browser: it clicks, types and fills forms, follows a site page by page, and pulls tables and repeated items into JSON, CSV or Excel. When the job needs a deliverable it writes one: a PDF, Word document, Excel workbook, CSV or PowerPoint deck, or a filled-in PDF form. It checks the page before calling a task done.',
+    highlights: [
+      'Fill web forms and fillable PDF forms',
+      'Crawl a site and extract tables into JSON, CSV or XLSX',
+      'Create PDF, DOCX, XLSX, CSV and PPTX files',
+      'Verify the result before reporting it done',
+    ],
+    gridClass: 'md:col-span-2',
+  },
+  {
+    id: 'steering',
+    Icon: MessageSquarePlus,
+    tag: 'STEERING',
+    title: 'Steer it mid-run',
+    description:
+      'Send a correction while the agent works. It picks it up without starting over.',
+    detailedDescription:
+      'You never have to stop a run to change course. Type while the agent works and press Send: with a model, your message is folded into its next step; with a CLI agent, it is queued as the next turn. Pending messages show as chips you can edit or cancel, and anything that could not be delivered is marked so you know.',
+    highlights: [
+      'Send without stopping the run',
+      'Edit or cancel a queued message',
+      'Undelivered messages are clearly marked',
+      'Stop is always one click away',
+    ],
+    gridClass: 'md:col-span-2',
+  },
+  {
+    id: 'playbooks',
+    Icon: NotebookPen,
+    tag: 'PLAYBOOKS',
+    title: 'Playbooks',
+    description:
+      'Save a run as reusable steps, or give the agent standing rules for a site.',
+    detailedDescription:
+      'Every assistant message has a Save as playbook action that turns the run into steps described by role and label, so they survive a page reload. Later, say "Run playbook weekly expense report" and the agent adapts the steps to the current page. Site playbooks hold standing guidance for one website and are shown to the agent whenever you are on it. Secrets are never stored.',
+    highlights: [
+      'Record any run as a skill',
+      'Site playbooks apply automatically on that site',
+      'Steps survive page reloads',
+      'Steps containing secrets are refused',
+    ],
+    gridClass: 'md:col-span-1',
+  },
+  {
+    id: 'schedules',
+    Icon: CalendarClock,
+    tag: 'AUTOMATION',
+    title: 'Schedules and watches',
+    description:
+      'Run a prompt daily or every few hours, and get notified when a page changes.',
+    detailedDescription:
+      'A scheduled task runs a prompt for you on a timer with the agent you choose, retries failed runs, and notifies you if the last attempt fails. Each run shows what changed since last time. Page watches check a page, or one part of it, on an interval you choose and notify you when its text changes.',
+    highlights: [
+      'Daily, every N hours or every N minutes',
+      'Automatic retries and failure notifications',
+      'See what changed since the last run',
+      'Watch a page or a CSS selector for changes',
+    ],
+    gridClass: 'md:col-span-1',
+  },
+  {
+    id: 'memory',
+    Icon: Brain,
+    tag: 'MEMORY',
+    title: 'Memory',
+    description:
+      'Roo remembers your preferences, projects, people and site rules.',
+    detailedDescription:
+      'Personal memory keeps facts, preferences, projects, people, instructions and site rules. Notes can be added by you or learned from a chat, and each one shows where it came from and how often it is used. Pin a note to include it in every turn, or switch memory off for a conversation.',
+    highlights: [
+      'Facts, preferences, projects and people',
+      'Site rules that apply only on that site',
+      'See where each note came from',
+      'Turn memory on or off per conversation',
+    ],
+    gridClass: 'md:col-span-2',
+  },
+  {
+    id: 'voice',
+    Icon: Mic,
+    tag: 'VOICE',
+    title: 'Push-to-talk voice',
+    description:
+      'Hold Right Option/Alt and speak. Roo can read answers aloud too.',
+    detailedDescription:
+      "Hold the hotkey (Right Option/Alt by default) on a web page or in the panel to dictate a message; if the panel is closed, the hotkey opens it. Transcription uses the speech-to-text provider you configure, and Read aloud speaks any answer with the browser's built-in speech synthesis.",
+    highlights: [
+      'Hold-to-talk from any page',
+      'Configurable hotkey',
+      'Optional send when you let go',
+      'Read aloud on any answer',
+    ],
+    gridClass: 'md:col-span-2',
+  },
+  {
+    id: 'handoff',
+    Icon: Hand,
+    tag: 'HANDOFF',
+    title: 'Pop-ups and CAPTCHAs',
+    description:
+      'At a CAPTCHA, sign-in or payment step, the agent hands you the tab and waits.',
+    detailedDescription:
+      'The agent uses the sessions already in your browser and never types credentials into a page it opened on its own. When it reaches a login wall, a CAPTCHA or a payment step, it hands you the tab, waits until you press Done, then carries on. It also closes pop-up windows and answers page dialogs that would otherwise freeze the page, and asks before risky steps such as paying, sending or deleting.',
+    highlights: [
+      'Takeover for CAPTCHAs and sign-ins',
+      'Approval before paying, sending or deleting',
+      'Closes unwanted pop-ups and dialogs',
+      'Rejects cookie banners for you',
+    ],
+    gridClass: 'md:col-span-1',
+  },
+  {
+    id: 'browsing-recall',
+    Icon: History,
+    tag: 'RECALL',
+    title: 'Browsing recall',
+    description:
+      'Ask about a page you saw last week. Off until you turn it on.',
+    detailedDescription:
+      'With browsing memory on, Roo keeps a searchable record of pages you visit, for 7 to 365 days (90 by default), and the agent can search it to find "that article about…" by title, URL, time or content. It is off by default; remembered pages show up under Pages I\'ve seen, and you can delete everything at any time.',
+    highlights: [
+      'Off by default',
+      'Keep 7 to 365 days of pages',
+      'Search by content, title, URL or time',
+      'Delete everything at any time',
+    ],
+    gridClass: 'md:col-span-1',
+  },
+  {
+    id: 'phone-control',
+    Icon: Smartphone,
+    tag: 'PHONE',
+    title: 'Phone control',
+    description:
+      'Pair your phone to chat with Roo, answer its questions and stop runs from anywhere in the house.',
+    detailedDescription:
+      "Turn on Allow paired phones, show a pairing code, and scan it with your phone. From the phone you can send messages, watch tool activity, stop a run, answer the agent's questions and approvals, and view a screenshot of the active tab. It is off by default and works over your local network or Tailscale.",
+    highlights: [
+      'Pair with a QR code or six-digit code',
+      'Answer questions and approve steps remotely',
+      'Stop a run from your phone',
+      'See a screenshot of the active tab',
+    ],
+    gridClass: 'md:col-span-2',
   },
 ]
 
@@ -167,8 +293,8 @@ export const FeaturesPage: FC = () => {
                       : 'translate-y-4 opacity-0',
                   )}
                 >
-                  Watch our launch video to understand the vision of Roo and key
-                  features!
+                  Watch the launch video, then scroll down to see what Roo can
+                  do for you.
                 </p>
               </div>
             </div>
@@ -232,8 +358,7 @@ export const FeaturesPage: FC = () => {
             <span className="text-[var(--accent-orange)]">Possible</span>
           </h2>
           <p className="mx-auto max-w-2xl text-muted-foreground">
-            Skim the highlights below, then click any card to see a focused
-            walkthrough with video and deeper details.
+            Skim the highlights below, then click any card for the details.
           </p>
         </div>
 
@@ -253,7 +378,16 @@ export const FeaturesPage: FC = () => {
 
         <div className="mt-8 text-center">
           <p className="text-muted-foreground text-sm">
-            💡 Tip: Click any card to open a focused walkthrough with video
+            Every feature is covered step by step in the{' '}
+            <a
+              href={docsUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-[var(--accent-orange)] underline-offset-4 hover:underline"
+            >
+              documentation
+            </a>
+            .
           </p>
         </div>
       </section>
