@@ -192,6 +192,182 @@ describe('ConversationRuns steer queue', () => {
   })
 })
 
+describe('ConversationRuns steer now', () => {
+  it('aborts the turn once, keeps the run, and hands the queue to the next turn', async () => {
+    const source = controlledSource()
+    const runs = new ConversationRuns()
+    let interrupts = 0
+    let runSignal!: AbortSignal
+    await runs.start({
+      conversationId: 'conv-now',
+      messages: [],
+      createStream: (signal, _runId, _update, steer) => {
+        runSignal = signal
+        steer.onInterrupt(() => {
+          interrupts += 1
+          return true
+        })
+        return source.stream
+      },
+    })
+    const runId = runs.getSnapshot('conv-now')?.runId
+
+    runs.enqueueSteer('conv-now', 'switch to the other account')
+    expect(runs.interruptTurn('conv-now')).toBe('interrupted')
+    // A second click while the first is landing changes nothing.
+    expect(runs.interruptTurn('conv-now')).toBe('interrupted')
+    expect(interrupts).toBe(1)
+    expect(runSignal.aborted).toBe(false)
+    expect(runs.getSnapshot('conv-now')).toMatchObject({
+      runId,
+      status: 'running',
+    })
+
+    // A model step of the unwinding turn must not take the queue.
+    expect(runs.takeSteers('conv-now')).toEqual([])
+    expect(runs.takeTurnSteers('conv-now')).toEqual([
+      'switch to the other account',
+    ])
+    // Delivered: steps drain again, and a later interrupt is a fresh one.
+    runs.enqueueSteer('conv-now', 'and log out after')
+    expect(runs.takeSteers('conv-now')).toEqual(['and log out after'])
+    runs.enqueueSteer('conv-now', 'one more')
+    expect(runs.interruptTurn('conv-now')).toBe('interrupted')
+    expect(interrupts).toBe(2)
+
+    source.close()
+  })
+
+  it('does nothing when nothing is queued or nothing is running', async () => {
+    const source = controlledSource()
+    const runs = new ConversationRuns()
+    let interrupts = 0
+    await runs.start({
+      conversationId: 'conv-idle-now',
+      messages: [],
+      createStream: (_signal, _runId, _update, steer) => {
+        steer.onInterrupt(() => {
+          interrupts += 1
+          return true
+        })
+        return source.stream
+      },
+    })
+
+    expect(runs.interruptTurn('conv-idle-now')).toBe('nothing_queued')
+    const steer = runs.enqueueSteer('conv-idle-now', 'cancel me')
+    if (!steer) throw new Error('steer was not queued')
+    runs.cancelSteer('conv-idle-now', steer.id)
+    expect(runs.interruptTurn('conv-idle-now')).toBe('nothing_queued')
+    expect(runs.interruptTurn('conv-unknown-now')).toBe('not_running')
+    expect(interrupts).toBe(0)
+
+    source.close()
+    await waitFor(() => runs.getSnapshot('conv-idle-now')?.status !== 'running')
+    expect(runs.interruptTurn('conv-idle-now')).toBe('not_running')
+    expect(runs.steerNow('conv-idle-now', steer.id)).toEqual({
+      ok: false,
+      reason: 'not_running',
+    })
+  })
+
+  it('leaves the message queued when no turn can be cut short', async () => {
+    const source = controlledSource()
+    const runs = new ConversationRuns()
+    await runs.start({
+      conversationId: 'conv-between',
+      messages: [],
+      // Between turns (or while one is prepared) the interrupter declines.
+      createStream: (_signal, _runId, _update, steer) => {
+        steer.onInterrupt(() => false)
+        return source.stream
+      },
+    })
+
+    runs.enqueueSteer('conv-between', 'use the staging site')
+    expect(runs.interruptTurn('conv-between')).toBe('queued')
+    // Not reserved for a next turn: the next model step still delivers it.
+    expect(runs.takeSteers('conv-between')).toEqual(['use the staging site'])
+
+    // A run without an interrupter (a stream that predates steer now).
+    const { runs: plain, source: plainSource } = await startRun('conv-plain')
+    plain.enqueueSteer('conv-plain', 'x')
+    expect(plain.interruptTurn('conv-plain')).toBe('queued')
+
+    source.close()
+    plainSource.close()
+  })
+
+  it('promotes a queued chip, refusing unknown and delivered ids', async () => {
+    const source = controlledSource()
+    const runs = new ConversationRuns()
+    let interrupts = 0
+    await runs.start({
+      conversationId: 'conv-chip',
+      messages: [],
+      createStream: (_signal, _runId, _update, steer) => {
+        steer.onInterrupt(() => {
+          interrupts += 1
+          return true
+        })
+        return source.stream
+      },
+    })
+
+    const early = runs.enqueueSteer('conv-chip', 'already folded in')
+    if (!early) throw new Error('steer was not queued')
+    // A model step delivered it before the click landed: never twice.
+    expect(runs.takeSteers('conv-chip')).toEqual(['already folded in'])
+    expect(runs.steerNow('conv-chip', early.id)).toEqual({
+      ok: false,
+      reason: 'delivered',
+    })
+    expect(runs.steerNow('conv-chip', 'nope')).toEqual({
+      ok: false,
+      reason: 'not_found',
+    })
+    expect(interrupts).toBe(0)
+
+    const chip = runs.enqueueSteer('conv-chip', 'skip the survey')
+    if (!chip) throw new Error('steer was not queued')
+    expect(runs.steerNow('conv-chip', chip.id)).toMatchObject({
+      ok: true,
+      interrupted: true,
+      steer: { id: chip.id, text: 'skip the survey' },
+    })
+    expect(runs.steerNow('conv-chip', chip.id)).toMatchObject({
+      ok: true,
+      interrupted: true,
+    })
+    expect(interrupts).toBe(1)
+
+    source.close()
+  })
+
+  it('clears a pending interrupt when the run settles', async () => {
+    const source = controlledSource()
+    const runs = new ConversationRuns()
+    const leftovers: string[][] = []
+    await runs.start({
+      conversationId: 'conv-settle-now',
+      messages: [],
+      createStream: (_signal, _runId, _update, steer) => {
+        steer.onInterrupt(() => true)
+        return source.stream
+      },
+      onSettled: (_status, texts) => {
+        leftovers.push(texts)
+      },
+    })
+    runs.enqueueSteer('conv-settle-now', 'late')
+    expect(runs.interruptTurn('conv-settle-now')).toBe('interrupted')
+    source.close()
+    await waitFor(() => leftovers.length > 0)
+    // The run ended on its own before a next turn: the follow-up path owns it.
+    expect(leftovers).toEqual([['late']])
+  })
+})
+
 async function startRun(conversationId: string) {
   const source = controlledSource()
   const runs = new ConversationRuns()

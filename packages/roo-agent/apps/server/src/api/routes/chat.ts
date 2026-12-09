@@ -261,6 +261,11 @@ export function createChatRoutes(deps: ChatRouteDeps): Hono<Env> {
    * Adds a message to the run that is already live. This is the path the
    * composer uses when the user sends while the agent is working: the run is
    * never stopped, and the instruction is delivered to the model or the CLI.
+   *
+   * With `now: true` ("steer now") the current turn is also cut short so the
+   * message becomes the run's next turn right away. `interrupted` says whether
+   * a turn was actually cut short; when none could be (it is still being
+   * prepared, or just ended), the message stays queued as an ordinary steer.
    */
   app.post(
     '/:conversationId/steer',
@@ -269,12 +274,49 @@ export function createChatRoutes(deps: ChatRouteDeps): Hono<Env> {
     async (c) => {
       const { conversationId } = c.req.valid('param')
       if (!isTrustedAppRequest(c)) return c.json({ error: 'Forbidden' }, 403)
-      const { message, id } = c.req.valid('json')
+      const { message, id, now } = c.req.valid('json')
       const steer = conversationRuns.enqueueSteer(conversationId, message, id)
+      const interrupted =
+        steer !== undefined &&
+        now === true &&
+        conversationRuns.interruptTurn(conversationId) === 'interrupted'
       return c.json(
-        { accepted: steer !== undefined, conversationId, steer: steer ?? null },
+        {
+          accepted: steer !== undefined,
+          conversationId,
+          steer: steer ?? null,
+          interrupted,
+        },
         steer ? 202 : 409,
       )
+    },
+  )
+  /**
+   * "Steer now" for a message already queued (a chip above the composer):
+   * cuts the current turn short so the queue becomes the next turn. 404 for
+   * an id the run never queued, 409 when nothing is running or the agent
+   * already has the message.
+   */
+  app.post(
+    '/:conversationId/steers/:steerId/now',
+    zValidator('param', SteerParamSchema),
+    (c) => {
+      const { conversationId, steerId } = c.req.valid('param')
+      if (!isTrustedAppRequest(c)) return c.json({ error: 'Forbidden' }, 403)
+      const result = conversationRuns.steerNow(conversationId, steerId)
+      if (result.ok) {
+        return c.json(
+          { steer: result.steer, interrupted: result.interrupted },
+          202,
+        )
+      }
+      if (result.reason === 'not_running') {
+        return c.json(
+          { error: 'No agent turn is running', reason: result.reason },
+          409,
+        )
+      }
+      return steerMutationResponse({ ok: false, reason: result.reason })
     },
   )
   /**
@@ -378,6 +420,8 @@ export function createChatRoutes(deps: ChatRouteDeps): Hono<Env> {
 const SteerWithIdSchema = SteerRequestSchema.extend({
   /** Client id, so the optimistic message and the queue chip share a key. */
   id: z.string().uuid().optional(),
+  /** "Steer now": also cut the current turn short. */
+  now: z.boolean().optional(),
 })
 
 const SteerParamSchema = ConversationIdParamSchema.extend({

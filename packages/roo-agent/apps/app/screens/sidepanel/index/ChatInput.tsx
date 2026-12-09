@@ -1,4 +1,4 @@
-import { FileText, Paperclip, Send, SquareStop, X } from 'lucide-react'
+import { FileText, Paperclip, Send, SquareStop, X, Zap } from 'lucide-react'
 import type { FormEvent, KeyboardEvent } from 'react'
 import {
   forwardRef,
@@ -37,6 +37,11 @@ interface ChatInputProps {
   status: 'streaming' | 'submitted' | 'ready' | 'error'
   onInputChange: (value: string) => void
   onSubmit: (e: FormEvent) => void
+  /**
+   * While the agent works: sends the typed text and interrupts the current
+   * turn, instead of queueing it for the agent's next step like Send does.
+   */
+  onSteerNow?: () => void
   onStop: () => void
   sendDisabled?: boolean
   selectedTabs: chrome.tabs.Tab[]
@@ -61,6 +66,7 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
       status,
       onInputChange,
       onSubmit: onSubmitProp,
+      onSteerNow,
       onStop,
       sendDisabled,
       selectedTabs,
@@ -299,6 +305,25 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
       if (isBusy) {
         return (
           <div className="flex items-center gap-1">
+            {onSteerNow && (
+              <button
+                type="button"
+                onClick={() => {
+                  // Same rule as Send: an open tab mention is closed first.
+                  if (mentionStateRef.current.isOpen) {
+                    closeMention()
+                    return
+                  }
+                  if (canSteer && !sendDisabled) onSteerNow()
+                }}
+                disabled={!canSteer || sendDisabled}
+                title="Interrupt and send now"
+                className="cursor-pointer rounded-full p-2 text-[var(--accent-orange)] transition-colors duration-200 hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <Zap className="h-3.5 w-3.5" />
+                <span className="sr-only">Steer now</span>
+              </button>
+            )}
             <button
               type="submit"
               disabled={!canSteer || sendDisabled}
@@ -447,7 +472,11 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
           {/* Reserve right padding for the overlaid send/stop button. */}
           <textarea
             ref={textareaRef}
-            className="field-sizing-content max-h-60 min-h-[42px] flex-1 resize-none overflow-hidden rounded-2xl border border-border/50 bg-muted/50 py-2.5 pr-11 pl-4 text-sm outline-none transition-colors placeholder:text-muted-foreground/70 hover:border-border focus:border-[var(--accent-orange)]"
+            className={cn(
+              'field-sizing-content max-h-60 min-h-[42px] flex-1 resize-none overflow-hidden rounded-2xl border border-border/50 bg-muted/50 py-2.5 pr-11 pl-4 text-sm outline-none transition-colors placeholder:text-muted-foreground/70 hover:border-border focus:border-[var(--accent-orange)]',
+              // Room for the steer-now, send and stop buttons while busy.
+              isBusy && onSteerNow && 'pr-28',
+            )}
             value={input}
             onChange={(e) => handleInputChange(e.target.value)}
             onKeyDown={handleKeyDown}

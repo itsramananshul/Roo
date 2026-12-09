@@ -804,6 +804,79 @@ describe('AcpAgentRuntime', () => {
     ])
   })
 
+  it('cancels an interrupted prompt but keeps the session, so the next turn continues it', async () => {
+    const acpRuntime = new RecordingAcpRuntime({
+      turns: [
+        [{ type: 'text_delta', text: 'checking the 9am', stream: 'output' }],
+        [{ type: 'text_delta', text: 'booked the 10am', stream: 'output' }],
+      ],
+      holdUntilAborted: [0],
+    })
+    const fixture = await runtimeFixture({ runtime: acpRuntime })
+    // What ChatService passes for a turn: its own controller combined with
+    // the run's signal. "Steer now" aborts only the turn's controller.
+    const run = new AbortController()
+    const turn = new AbortController()
+    const first: UIMessage[] = [textMessage('user-1', 'user', 'book 9am')]
+    let finished: { messages: UIMessage[]; isAborted: boolean } | undefined
+    const stream = await fixture.runtime.stream({
+      agent: fixture.agent,
+      conversationId: 'conversation-steer-now',
+      browserToolLeaseToken: BROWSER_TOOL_LEASE_TOKEN,
+      readOnly: false,
+      messages: first,
+      abortSignal: AbortSignal.any([run.signal, turn.signal]),
+      onFinish: (result) => {
+        finished = result
+      },
+    })
+    const reader = stream.getReader()
+    const parts: UIMessageChunk[] = []
+    while (!parts.some((part) => part.type === 'text-delta')) {
+      const next = await reader.read()
+      if (next.done) throw new Error('turn ended before its first text')
+      parts.push(next.value)
+    }
+    turn.abort(new DOMException('Interrupted', 'AbortError'))
+    while (true) {
+      const next = await reader.read()
+      if (next.done) break
+      parts.push(next.value)
+    }
+
+    // The prompt was cancelled through its signal; nothing was closed.
+    expect(acpRuntime.startTurnCalls[0]?.signal?.aborted).toBe(true)
+    expect(run.signal.aborted).toBe(false)
+    expect(acpRuntime.closeCalls).toEqual([])
+    expect(finished?.isAborted).toBe(true)
+    const partial = finished?.messages.at(-1)
+    expect(partial?.role).toBe('assistant')
+    expect(partial?.parts).toContainEqual(
+      expect.objectContaining({ type: 'text', text: 'checking the 9am' }),
+    )
+
+    // The same process takes the steer as its next turn, and only the new
+    // message is sent: the CLI already holds the interrupted exchange.
+    await collect(
+      await fixture.runtime.stream({
+        agent: fixture.agent,
+        conversationId: 'conversation-steer-now',
+        browserToolLeaseToken: BROWSER_TOOL_LEASE_TOKEN,
+        readOnly: false,
+        messages: [
+          ...first,
+          ...(partial ? [partial] : []),
+          textMessage('user-2', 'user', 'make it 10am'),
+        ],
+        abortSignal: run.signal,
+      }),
+    )
+    expect(fixture.providerSettings).toHaveLength(1)
+    expect(acpRuntime.startTurnCalls).toHaveLength(2)
+    expect(acpRuntime.startTurnCalls[1]?.text).toBe('User: make it 10am')
+    expect(acpRuntime.closeCalls).toEqual([])
+  })
+
   it('closes only the selected persistent ACP session', async () => {
     const fixture = await runtimeFixture({})
     await collect(
@@ -1026,6 +1099,11 @@ interface RecordingAcpRuntimeOptions {
   results?: AcpRuntimeTurnResult[]
   ensureError?: Error
   rejectedModes?: string[]
+  /**
+   * Turns that stream their events and then stay busy until the turn's
+   * signal aborts, ending as cancelled, like acpx after an ACP cancel.
+   */
+  holdUntilAborted?: number[]
 }
 
 class RecordingAcpRuntime implements AcpRuntime {
@@ -1062,6 +1140,29 @@ class RecordingAcpRuntime implements AcpRuntime {
     const turnIndex = this.turnIndex
     const events = this.options.turns?.[turnIndex] ?? []
     this.turnIndex += 1
+    if (this.options.holdUntilAborted?.includes(turnIndex)) {
+      const signal = input.signal
+      const aborted = new Promise<void>((resolve) => {
+        if (signal?.aborted) resolve()
+        signal?.addEventListener('abort', () => resolve(), { once: true })
+      })
+      return {
+        requestId: `request-${this.turnIndex}`,
+        promptStarted: Promise.resolve(),
+        events: (async function* () {
+          yield* events
+          await aborted
+        })(),
+        result: aborted.then(
+          (): AcpRuntimeTurnResult => ({
+            status: 'cancelled',
+            stopReason: 'cancelled',
+          }),
+        ),
+        cancel: async () => {},
+        closeStream: async () => {},
+      }
+    }
     return {
       requestId: `request-${this.turnIndex}`,
       promptStarted: Promise.resolve(),

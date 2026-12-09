@@ -16,6 +16,7 @@ import { describe, expect, it } from 'bun:test'
 import { convertToModelMessages, type ModelMessage, type UIMessage } from 'ai'
 import {
   closeUnfinishedToolParts,
+  dropEmptyTextParts,
   hasMessageContent,
   INTERRUPTED_TOOL_ERROR_TEXT,
   STOPPED_TOOL_ERROR_TEXT,
@@ -618,5 +619,40 @@ describe('closeUnfinishedToolParts', () => {
     for (const result of results) {
       expect(JSON.stringify(result)).toContain(STOPPED_TOOL_ERROR_TEXT)
     }
+  })
+})
+
+describe('dropEmptyTextParts', () => {
+  it('drops a cut-off empty assistant text so no empty block is replayed', async () => {
+    const messages: UIMessage[] = [
+      makeUserMessage('compare prices'),
+      {
+        id: 'a1',
+        role: 'assistant',
+        parts: [
+          { type: 'step-start' },
+          { type: 'text', text: 'partial', state: 'streaming' },
+          { type: 'text', text: '', state: 'streaming' },
+        ],
+      },
+      makeUserMessage('use the cheaper one'),
+    ]
+    const cleaned = dropEmptyTextParts(messages)
+    expect(cleaned[1]?.parts).toEqual([
+      { type: 'step-start' },
+      { type: 'text', text: 'partial', state: 'streaming' },
+    ])
+    const model = await convertToModelMessages(cleaned)
+    for (const message of model) {
+      if (typeof message.content === 'string') continue
+      for (const part of message.content) {
+        if (part.type === 'text') expect(part.text).not.toBe('')
+      }
+    }
+  })
+
+  it('returns the same array when nothing is empty', () => {
+    const messages = [makeUserMessage('hi')]
+    expect(dropEmptyTextParts(messages)).toBe(messages)
   })
 })

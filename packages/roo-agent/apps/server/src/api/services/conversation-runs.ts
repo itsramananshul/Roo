@@ -45,6 +45,15 @@ export interface SteerChannel {
       message: string,
     ) => boolean | undefined | Promise<boolean | undefined>,
   ): void
+  /**
+   * Registers the run's turn interrupter, used by "steer now". It must abort
+   * only the turn in flight, never the run, and return true; the run then
+   * starts its next turn with the queue as the user message. It returns false
+   * when no turn is streaming right now (one is still being prepared, or the
+   * last one already ended), and the message then waits in the queue as an
+   * ordinary steer.
+   */
+  onInterrupt(handler: () => boolean): void
 }
 
 export interface StartConversationRunInput {
@@ -117,6 +126,30 @@ interface SteerEntry {
 }
 
 /**
+ * Outcome of asking the live run to cut its current turn short.
+ *
+ * - `interrupted`: the turn in flight was aborted (now, or by an earlier
+ *   request that is still landing) and the queue becomes the next turn.
+ * - `queued`: no turn could be cut short right now; the queue is delivered at
+ *   the next model step or turn boundary, exactly like an ordinary steer.
+ * - `nothing_queued`: there is no instruction to deliver, so nothing happens.
+ * - `not_running`: the conversation has no live run.
+ */
+export type TurnInterruptOutcome =
+  | 'interrupted'
+  | 'queued'
+  | 'nothing_queued'
+  | 'not_running'
+
+/** Outcome of promoting a queued instruction with "steer now". */
+export type SteerNowResult =
+  | { ok: true; steer: PendingSteer; interrupted: boolean }
+  | {
+      ok: false
+      reason: 'not_running' | 'not_found' | 'delivered' | 'delivering'
+    }
+
+/**
  * How many delivered steer ids a conversation remembers. Only needed so a late
  * edit/cancel answers "already delivered" instead of "unknown"; older ids fall
  * back to 404, which the client treats the same way.
@@ -182,6 +215,15 @@ interface ConversationRunRecord {
   steerHandler?: (
     message: string,
   ) => boolean | undefined | Promise<boolean | undefined>
+  /** Aborts the turn in flight for "steer now"; see SteerChannel.onInterrupt. */
+  interruptHandler?: () => boolean
+  /**
+   * True from an accepted "steer now" until the next turn takes the queue.
+   * While set, a model step must not drain the queue: the interrupted turn is
+   * unwinding, and a steer folded into it would be recorded in its history
+   * but never answered, because the next turn would then find the queue empty.
+   */
+  interruptPending: boolean
   onSettled?: StartConversationRunInput['onSettled']
 }
 
@@ -269,6 +311,7 @@ export class ConversationRuns {
       resolveFinished,
       steers: (input.steers ?? []).map((text) => newSteerEntry(text)),
       deliveredSteerIds: existing?.deliveredSteerIds ?? new Set(),
+      interruptPending: false,
       onSettled: input.onSettled,
     }
 
@@ -288,6 +331,9 @@ export class ConversationRuns {
         {
           register: (handler) => {
             record.steerHandler = handler
+          },
+          onInterrupt: (handler) => {
+            record.interruptHandler = handler
           },
         },
       )
@@ -463,11 +509,89 @@ export class ConversationRuns {
    * Removes and returns every instruction queued for the live run. The model
    * path calls this from `prepareStep`, which is what makes a mid-run message
    * reach the very next model step.
+   *
+   * Empty while a "steer now" interrupt is pending: the queue then belongs to
+   * the next turn (`takeTurnSteers`), so a step that still runs while the
+   * interrupted turn unwinds cannot swallow it.
    */
   takeSteers(conversationId: string): string[] {
     const record = this.runs.get(conversationId)
-    if (!record) return []
+    if (!record || record.interruptPending) return []
     return this.markDelivered(record, record.steers.splice(0))
+  }
+
+  /**
+   * Removes and returns the queue at a turn boundary, as the next turn's user
+   * message. This is the hand-off that completes a "steer now" interrupt, so
+   * it also clears the pending flag and lets model steps drain again.
+   */
+  takeTurnSteers(conversationId: string): string[] {
+    const record = this.runs.get(conversationId)
+    if (!record) return []
+    record.interruptPending = false
+    return this.markDelivered(record, record.steers.splice(0))
+  }
+
+  /**
+   * "Steer now": cuts the live run's current turn short so the queued
+   * instructions become its next turn right away, instead of waiting for the
+   * next model step (native) or the end of the turn (ACP).
+   *
+   * Only the turn is aborted. The run keeps its id, tab ownership, glow and
+   * durable run record, and its turn chain starts the next turn itself. The
+   * call is idempotent: a second request while one is landing reports
+   * `interrupted` again without aborting anything else. Everything here is
+   * synchronous, so it cannot interleave with a step draining the queue.
+   */
+  interruptTurn(conversationId: string): TurnInterruptOutcome {
+    const record = this.liveRecord(conversationId)
+    if (!record) return 'not_running'
+    if (!record.steers.some((entry) => !entry.delivering)) {
+      return 'nothing_queued'
+    }
+    if (record.interruptPending) return 'interrupted'
+    const handler = record.interruptHandler
+    if (!handler) return 'queued'
+    // Set before the abort: an abort listener must already see the queue as
+    // reserved for the next turn.
+    record.interruptPending = true
+    let interrupted = false
+    try {
+      interrupted = handler() === true
+    } catch {
+      interrupted = false
+    }
+    if (!interrupted) record.interruptPending = false
+    return interrupted ? 'interrupted' : 'queued'
+  }
+
+  /** Promotes one queued instruction with "steer now"; see `interruptTurn`. */
+  steerNow(conversationId: string, steerId: string): SteerNowResult {
+    if (!this.liveRecord(conversationId)) {
+      return { ok: false, reason: 'not_running' }
+    }
+    const found = this.findMutableSteer(conversationId, steerId)
+    if (!found.ok) return found
+    const outcome = this.interruptTurn(conversationId)
+    return {
+      ok: true,
+      steer: toPendingSteer(found.entry),
+      interrupted: outcome === 'interrupted',
+    }
+  }
+
+  private liveRecord(
+    conversationId: string,
+  ): ConversationRunRecord | undefined {
+    const record = this.runs.get(conversationId)
+    if (
+      record?.status !== 'running' ||
+      record.deleting ||
+      record.abortController.signal.aborted
+    ) {
+      return undefined
+    }
+    return record
   }
 
   private findMutableSteer(
@@ -860,6 +984,8 @@ export class ConversationRuns {
         ? this.markDelivered(record, remaining)
         : entries.map((entry) => entry.text)
     record.steerHandler = undefined
+    record.interruptHandler = undefined
+    record.interruptPending = false
     const onSettled = record.onSettled
     record.onSettled = undefined
     if (onSettled) {

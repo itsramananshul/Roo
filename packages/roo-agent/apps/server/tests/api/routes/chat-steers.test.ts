@@ -109,6 +109,146 @@ describe('/chat steer queue routes', () => {
   })
 })
 
+describe('/chat steer now routes', () => {
+  async function liveRun() {
+    const runs = new ConversationRuns()
+    const conversationId = crypto.randomUUID()
+    let source!: ReadableStreamDefaultController<UIMessageChunk>
+    let interrupts = 0
+    await runs.start({
+      conversationId,
+      messages: [],
+      createStream: (_signal, _runId, _update, steer) => {
+        steer.onInterrupt(() => {
+          interrupts += 1
+          return true
+        })
+        return new ReadableStream<UIMessageChunk>({
+          start(controller) {
+            source = controller
+          },
+        })
+      },
+    })
+    const app = createChatRoutes({
+      browser: {} as never,
+      browserMcp: {} as never,
+      serverPort: 9000,
+      conversationRuns: runs,
+    })
+    const call = (
+      path: string,
+      body?: unknown,
+      headers: Record<string, string> = appHeaders,
+    ) =>
+      app.request(
+        `http://localhost/${conversationId}${path}`,
+        {
+          method: 'POST',
+          headers,
+          body: body === undefined ? undefined : JSON.stringify(body),
+        },
+        localServer,
+      )
+    return {
+      runs,
+      conversationId,
+      call,
+      interrupts: () => interrupts,
+      close: () => source.close(),
+    }
+  }
+
+  it('sends a new message with now and interrupts the turn once', async () => {
+    const run = await liveRun()
+    const id = crypto.randomUUID()
+    const posted = await run.call('/steer', {
+      message: 'stop and use the other tab',
+      id,
+      now: true,
+    })
+    expect(posted.status).toBe(202)
+    expect(await posted.json()).toMatchObject({
+      accepted: true,
+      interrupted: true,
+      steer: { id, text: 'stop and use the other tab' },
+    })
+    // A retried POST is the same steer and the same interrupt.
+    const retried = await run.call('/steer', {
+      message: 'stop and use the other tab',
+      id,
+      now: true,
+    })
+    expect(retried.status).toBe(202)
+    expect(run.interrupts()).toBe(1)
+    expect(run.runs.listSteers(run.conversationId)).toHaveLength(1)
+
+    // A plain send keeps today's queue behavior.
+    const plain = await run.call('/steer', { message: 'and then close it' })
+    expect(await plain.json()).toMatchObject({ interrupted: false })
+    run.close()
+  })
+
+  it('promotes a queued chip: 202, then 404 for unknown and 409 once delivered', async () => {
+    const run = await liveRun()
+    const chip = run.runs.enqueueSteer(run.conversationId, 'skip the survey')
+    const taken = run.runs.enqueueSteer(run.conversationId, 'already sent')
+    if (!chip || !taken) throw new Error('steer was not queued')
+
+    expect((await run.call('/steers/unknown/now')).status).toBe(404)
+
+    const promoted = await run.call(`/steers/${chip.id}/now`)
+    expect(promoted.status).toBe(202)
+    expect(await promoted.json()).toMatchObject({
+      interrupted: true,
+      steer: { id: chip.id, text: 'skip the survey' },
+    })
+    expect((await run.call(`/steers/${chip.id}/now`)).status).toBe(202)
+    expect(run.interrupts()).toBe(1)
+
+    // The next turn took the queue: the agent has both messages now.
+    run.runs.takeTurnSteers(run.conversationId)
+    const late = await run.call(`/steers/${taken.id}/now`)
+    expect(late.status).toBe(409)
+    expect(await late.json()).toMatchObject({ reason: 'delivered' })
+    run.close()
+  })
+
+  it('answers 409 when nothing is running and 403 to an untrusted origin', async () => {
+    const run = await liveRun()
+    const chip = run.runs.enqueueSteer(run.conversationId, 'x')
+    if (!chip) throw new Error('steer was not queued')
+
+    const forbidden = await run.call(`/steers/${chip.id}/now`, undefined, {
+      ...appHeaders,
+      Origin: 'https://evil.example',
+    })
+    expect(forbidden.status).toBe(403)
+    const forbiddenSend = await run.call(
+      '/steer',
+      { message: 'y', now: true },
+      { ...appHeaders, Origin: 'https://evil.example' },
+    )
+    expect(forbiddenSend.status).toBe(403)
+    expect(run.interrupts()).toBe(0)
+
+    run.close()
+    for (let attempt = 0; attempt < 50; attempt += 1) {
+      if (run.runs.getSnapshot(run.conversationId)?.status !== 'running') break
+      await new Promise((resolve) => setTimeout(resolve, 1))
+    }
+    const idle = await run.call(`/steers/${chip.id}/now`)
+    expect(idle.status).toBe(409)
+    expect(await idle.json()).toMatchObject({ reason: 'not_running' })
+    const idleSend = await run.call('/steer', { message: 'z', now: true })
+    expect(idleSend.status).toBe(409)
+    expect(await idleSend.json()).toMatchObject({
+      accepted: false,
+      interrupted: false,
+    })
+  })
+})
+
 describe('/search', () => {
   it('combines conversation hits and memory notes', async () => {
     const routes = createSearchRoutes({
