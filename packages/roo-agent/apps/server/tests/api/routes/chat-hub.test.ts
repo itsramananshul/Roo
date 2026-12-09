@@ -71,6 +71,35 @@ describe('/chat server-owned run routes', () => {
     await runs.stop(conversationId)
   })
 
+  it('keeps a run working in a tab whose panel moved to another conversation', async () => {
+    const runs = new ConversationRuns()
+    const conversationId = crypto.randomUUID()
+    await runs.start({
+      conversationId,
+      messages: [],
+      panelTabIds: [42],
+      createStream: () => new ReadableStream<UIMessageChunk>(),
+    })
+    runs.activeRun(conversationId)?.markWorkingTabs([42])
+    const app = route(runs)
+    const released = await app.request(
+      'http://localhost/panels/42?scope=panel',
+      {
+        method: 'DELETE',
+        headers: { Host: 'localhost', Origin: 'chrome-extension://assistant' },
+      },
+      localServer,
+    )
+    expect(released.status).toBe(200)
+    const assignments = runs.subscribePanelAssignments().getReader()
+    const state = (await assignments.read()).value
+    expect(state?.assignments).toEqual([])
+    expect(state?.workingTabs?.map((tab) => tab.tabId)).toEqual([42])
+    await assignments.cancel()
+    expect(runs.activeRun(conversationId)?.markWorkingTabs([43])).toBe(true)
+    await runs.stop(conversationId)
+  })
+
   it('replays a run that finishes between state hydration and reconnect', async () => {
     const runs = new ConversationRuns()
     const conversationId = crypto.randomUUID()

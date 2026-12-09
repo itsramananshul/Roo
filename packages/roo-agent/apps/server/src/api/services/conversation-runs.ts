@@ -828,6 +828,16 @@ export class ConversationRuns {
     return true
   }
 
+  /**
+   * A side panel stopped showing its conversation in `tabId` (the user
+   * switched it to another one). Routing only: the run may still be working
+   * in that tab, and its glow and favicon dot must stay until it is done.
+   */
+  releasePanelTab(tabId: number): void {
+    if (this.panelByTab.delete(tabId)) this.publishPanelAssignments()
+  }
+
+  /** The tab closed: drop its routing and any run's work in it. */
   removePanelTab(tabId: number): void {
     let changed = this.panelByTab.delete(tabId)
     for (const record of this.runs.values()) {

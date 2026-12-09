@@ -180,7 +180,10 @@ export function createChatRoutes(deps: ChatRouteDeps): Hono<Env> {
     const tabId = Number(c.req.param('tabId'))
     if (!Number.isInteger(tabId) || tabId < 0)
       return c.json({ error: 'Invalid tab id' }, 400)
-    service.removePanelTab(tabId)
+    // `scope=panel`: the panel moved to another conversation, but the tab is
+    // still open and a run may still be working in it. Otherwise the tab closed.
+    if (c.req.query('scope') === 'panel') service.releasePanelTab(tabId)
+    else service.removePanelTab(tabId)
     return c.json({ success: true })
   })
   // Best-effort pre-warm: the panel calls this when a fresh conversation is
