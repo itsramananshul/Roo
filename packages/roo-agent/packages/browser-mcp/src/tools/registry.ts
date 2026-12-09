@@ -1,5 +1,6 @@
 import { act } from './act'
 import { clipboard } from './clipboard'
+import { computer } from './computer'
 import { consent_dismiss } from './consent-dismiss'
 import { consoleTool } from './console'
 import { cookies } from './cookies'
@@ -78,6 +79,7 @@ export const BROWSER_TOOLS: readonly ToolDefinition[] = [
   fill_from_document,
   screenshot,
   screenshot_marks,
+  computer,
   highlight,
   point,
   image_annotate,
