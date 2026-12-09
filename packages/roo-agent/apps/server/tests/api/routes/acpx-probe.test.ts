@@ -55,7 +55,10 @@ describe('POST /acpx/probe', () => {
     expect(res.status).toBe(200)
     const payload = (await res.json()) as { models: { id: string }[] }
     expect(payload.models[0]?.id).toBe('sonnet')
-    expect(lastInput).toEqual({ type: 'claude' })
+    // The request signal rides along so a cancelled request stops the probe.
+    const { signal, ...rest } = lastInput as { signal?: AbortSignal }
+    expect(rest).toEqual({ type: 'claude' })
+    expect(signal).toBeInstanceOf(AbortSignal)
   })
 
   it('returns 200 with a populated error field when the probe reports a probe-level failure', async () => {

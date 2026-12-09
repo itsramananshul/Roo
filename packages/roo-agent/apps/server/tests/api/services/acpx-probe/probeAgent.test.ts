@@ -16,20 +16,24 @@ interface CapturedCall {
 
 let lastCall: CapturedCall | null = null
 let nextResult: unknown = null
+/** When set, the fake probe runs this instead of returning at once. */
+let runChild: ((argv: readonly string[]) => Promise<void>) | null = null
 
 mock.module('acp-probe', () => ({
   probeAgent: async (input: CapturedCall) => {
     lastCall = input
+    if (runChild && input.argv) await runChild(input.argv)
     return nextResult
   },
 }))
 
 const mod = await import('../../../../src/api/services/acpx-probe/probeAgent')
-const { probeAcpAgent } = mod
+const { probeAcpAgent, MAX_PROBE_TIMEOUT_MS } = mod
 
 beforeEach(() => {
   lastCall = null
   nextResult = null
+  runChild = null
   delete process.env.ROO_ACPX_PROBE_TIMEOUT_MS
 })
 
@@ -100,10 +104,10 @@ describe('probeAcpAgent — input shape', () => {
     expect(lastCall?.authPolicy).toBe('skip')
   })
 
-  it('defaults the timeout to 120 seconds', async () => {
+  it('does not give up by default (largest timer delay)', async () => {
     nextResult = baseProbeResult()
     await probeAcpAgent({ type: 'claude' })
-    expect(lastCall?.timeoutMs).toBe(120_000)
+    expect(lastCall?.timeoutMs).toBe(MAX_PROBE_TIMEOUT_MS)
   })
 
   it('spawns the probe in the home directory, never the sidecar process.cwd()', async () => {
@@ -119,25 +123,73 @@ describe('probeAcpAgent — input shape', () => {
     expect(lastCall?.timeoutMs).toBe(5_000)
   })
 
-  it('honours ROO_ACPX_PROBE_TIMEOUT_MS when in the [1000, 120000] range', async () => {
-    process.env.ROO_ACPX_PROBE_TIMEOUT_MS = '90000'
+  it('honours ROO_ACPX_PROBE_TIMEOUT_MS when set', async () => {
+    process.env.ROO_ACPX_PROBE_TIMEOUT_MS = '300000'
     nextResult = baseProbeResult()
     await probeAcpAgent({ type: 'claude' })
-    expect(lastCall?.timeoutMs).toBe(90_000)
+    expect(lastCall?.timeoutMs).toBe(300_000)
   })
 
   it('ignores ROO_ACPX_PROBE_TIMEOUT_MS when below the floor', async () => {
     process.env.ROO_ACPX_PROBE_TIMEOUT_MS = '999'
     nextResult = baseProbeResult()
     await probeAcpAgent({ type: 'claude' })
-    expect(lastCall?.timeoutMs).toBe(120_000)
+    expect(lastCall?.timeoutMs).toBe(MAX_PROBE_TIMEOUT_MS)
   })
+})
 
-  it('ignores ROO_ACPX_PROBE_TIMEOUT_MS when above the ceiling', async () => {
-    process.env.ROO_ACPX_PROBE_TIMEOUT_MS = '300000'
+describe('probeAcpAgent — cancellation', () => {
+  it('leaves the argv untouched when nothing can cancel it', async () => {
     nextResult = baseProbeResult()
     await probeAcpAgent({ type: 'claude' })
-    expect(lastCall?.timeoutMs).toBe(120_000)
+    expect(lastCall?.argv?.[0]).not.toBe('/bin/sh')
+  })
+
+  it.if(process.platform !== 'win32')(
+    'stops the spawned adapter when the request is cancelled',
+    async () => {
+      const { spawn } = await import('node:child_process')
+      let exit: { code: number | null; signal: string | null } | undefined
+      // Run the real pid wrapper around a long sleep in place of the adapter.
+      runChild = (argv) =>
+        new Promise<void>((resolve) => {
+          const child = spawn('/bin/sh', [
+            '-c',
+            argv[2] as string,
+            argv[3] as string,
+            'sleep',
+            '30',
+          ])
+          child.once('exit', (code, signal) => {
+            exit = { code, signal }
+            resolve()
+          })
+        })
+      nextResult = baseProbeResult()
+      const controller = new AbortController()
+      const pending = probeAcpAgent({
+        type: 'claude',
+        signal: controller.signal,
+      })
+      await new Promise((resolve) => setTimeout(resolve, 200))
+      expect(lastCall?.argv?.[0]).toBe('/bin/sh')
+      controller.abort()
+      const result = await pending
+      expect(exit?.signal).toBe('SIGTERM')
+      expect(result.error?.code).toBe('cancelled')
+    },
+    10_000,
+  )
+
+  it('returns cancelled without spawning when already aborted', async () => {
+    const controller = new AbortController()
+    controller.abort()
+    const result = await probeAcpAgent({
+      type: 'claude',
+      signal: controller.signal,
+    })
+    expect(lastCall).toBeNull()
+    expect(result.error?.code).toBe('cancelled')
   })
 })
 

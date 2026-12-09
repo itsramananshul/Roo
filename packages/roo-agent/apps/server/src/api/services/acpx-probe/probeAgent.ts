@@ -4,7 +4,9 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { homedir } from 'node:os'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { homedir, tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { readEnv } from '@roo/shared/env/roo-env'
 import type { AcpAgentType } from '@roo/shared/schemas/agent'
 import { type AgentProbeResult, probeAgent as runProbe } from 'acp-probe'
@@ -20,7 +22,13 @@ export interface ServerAcpxProbeInput {
   env?: Record<string, string>
   /** Working directory for the probe (defaults to the user's home). */
   cwd?: string
+  /** Optional caller-chosen limit; by default the probe waits until it ends. */
   timeoutMs?: number
+  /**
+   * Cancels the probe and stops the adapter process it spawned (the HTTP
+   * request's signal: the settings dialog closed or the user cancelled).
+   */
+  signal?: AbortSignal
   resourcesDir?: string | null
   rooDir?: string | null
   platform?: NodeJS.Platform
@@ -52,20 +60,28 @@ export interface ServerAcpxProbeResult {
   error?: ServerAcpxProbeError
 }
 
-// Cold adapter downloads can take two minutes on slow networks.
-const DEFAULT_PROBE_TIMEOUT_MS = 120_000
-const MAX_PROBE_TIMEOUT_MS = 120_000
+/**
+ * No give-up by default: a cold adapter download on a slow network can take
+ * minutes, and the user cancels from the settings dialog instead (the request
+ * signal). acp-probe always arms a deadline, so "no limit" is the largest
+ * delay a JavaScript timer accepts (about 24.8 days); a larger value would
+ * overflow and fire at once.
+ */
+export const MAX_PROBE_TIMEOUT_MS = 2_147_483_647
+const MIN_PROBE_TIMEOUT_MS = 1_000
 
 function resolveTimeout(requested?: number): number {
   const envValue = Number(readEnv('ROO_ACPX_PROBE_TIMEOUT_MS'))
   if (
     Number.isFinite(envValue) &&
-    envValue >= 1_000 &&
+    envValue >= MIN_PROBE_TIMEOUT_MS &&
     envValue <= MAX_PROBE_TIMEOUT_MS
   ) {
     return envValue
   }
-  return requested ?? DEFAULT_PROBE_TIMEOUT_MS
+  return requested === undefined
+    ? MAX_PROBE_TIMEOUT_MS
+    : Math.min(Math.max(requested, MIN_PROBE_TIMEOUT_MS), MAX_PROBE_TIMEOUT_MS)
 }
 
 export async function probeAcpAgent(
@@ -89,13 +105,93 @@ export async function probeAcpAgent(
   // Spawn the adapter in a writable dir: acp-probe defaults to the server's
   // process.cwd(), which is the read-only app bundle in a packaged build, so
   // the adapter fails to create session files. Matches the chat provider's cwd.
-  const result = await runProbe({
-    argv: launcher.argv,
-    cwd: input.cwd?.trim() || homedir(),
-    authPolicy: 'skip',
-    timeoutMs,
-  })
-  return normalizeProbeResult(result)
+  const cwd = input.cwd?.trim() || homedir()
+  const signal = input.signal
+  if (signal?.aborted) return cancelledResult()
+  const pidFile = await cancellablePidFile(signal)
+  const argv = pidFile
+    ? withPidFile(launcher.argv, pidFile.path)
+    : launcher.argv
+  const onAbort = () => {
+    if (pidFile) void stopProbeChild(pidFile.path)
+  }
+  signal?.addEventListener('abort', onAbort, { once: true })
+  try {
+    const result = await runProbe({ argv, cwd, authPolicy: 'skip', timeoutMs })
+    return signal?.aborted ? cancelledResult() : normalizeProbeResult(result)
+  } finally {
+    signal?.removeEventListener('abort', onAbort)
+    await pidFile?.dispose()
+  }
+}
+
+/*
+ * Cancelling a probe. acp-probe spawns the adapter itself and takes no
+ * AbortSignal, so Roo cannot reach the child directly. On macOS and Linux the
+ * argv is wrapped in `/bin/sh -c 'echo $$ > pidfile; exec "$@"'`: the shell
+ * writes its pid and then becomes the adapter (exec keeps the pid), so a
+ * cancel can SIGTERM exactly that process. acp-probe then sees the child exit
+ * and returns. On Windows there is no such wrapper; a cancelled probe's
+ * adapter ends when acp-probe's own deadline passes or the adapter exits.
+ */
+const PID_WRAPPER = 'echo $$ > "$0" && exec "$@"'
+/** Waits for the wrapper to write its pid: protocol polling, not a give-up. */
+const PID_POLL_MS = 50
+const PID_POLL_ATTEMPTS = 100
+/** Grace between SIGTERM and SIGKILL for an adapter that ignores SIGTERM. */
+const KILL_GRACE_MS = 2_000
+
+interface PidFile {
+  path: string
+  dispose(): Promise<void>
+}
+
+async function cancellablePidFile(
+  signal: AbortSignal | undefined,
+): Promise<PidFile | undefined> {
+  if (!signal || process.platform === 'win32') return undefined
+  const dir = await mkdtemp(join(tmpdir(), 'roo-acp-probe-'))
+  return {
+    path: join(dir, 'pid'),
+    dispose: () => rm(dir, { recursive: true, force: true }),
+  }
+}
+
+function withPidFile(argv: readonly string[], pidFile: string): string[] {
+  return ['/bin/sh', '-c', PID_WRAPPER, pidFile, ...argv]
+}
+
+async function stopProbeChild(pidFile: string): Promise<void> {
+  let pid: number | undefined
+  for (let attempt = 0; attempt < PID_POLL_ATTEMPTS && !pid; attempt++) {
+    pid = Number((await readFile(pidFile, 'utf8').catch(() => '')).trim())
+    if (!pid) await new Promise((resolve) => setTimeout(resolve, PID_POLL_MS))
+  }
+  if (!pid) return
+  const target = pid
+  try {
+    process.kill(target, 'SIGTERM')
+  } catch {
+    return // Already gone.
+  }
+  setTimeout(() => {
+    try {
+      process.kill(target, 'SIGKILL')
+    } catch {
+      // Exited on SIGTERM.
+    }
+  }, KILL_GRACE_MS).unref?.()
+}
+
+function cancelledResult(): ServerAcpxProbeResult {
+  return {
+    models: [],
+    reasoning: null,
+    supportsConfigOption: false,
+    agentInfo: null,
+    protocolVersion: 0,
+    error: { code: 'cancelled', message: 'The probe was cancelled.' },
+  }
 }
 
 // Codex ACP versions encode effort as either model[effort] or model/effort.
