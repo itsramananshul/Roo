@@ -327,6 +327,25 @@ describe('ConversationPanelBroker', () => {
     ])
   })
 
+  it('tells a page that loads after the push which conversation works in its tab', async () => {
+    // A tab the agent opens is working before its first page commits, so
+    // the push reaches no content script; the page must be able to ask.
+    const fixture = createFixture()
+    await fixture.broker.reconcile(
+      working(assignments([assignment(10, 'chat', 'run', 'running')]), [12]),
+    )
+
+    expect(await fixture.broker.workingConversation(12)).toBe('chat')
+    expect(await fixture.broker.workingConversation(10)).toBeUndefined()
+    // A cold worker answers from the stored glow table.
+    expect(await fixture.restart().workingConversation(12)).toBe('chat')
+
+    await fixture.broker.reconcile(
+      assignments([assignment(10, 'chat', 'run', 'completed')]),
+    )
+    expect(await fixture.broker.workingConversation(12)).toBeUndefined()
+  })
+
   it('does not replay an ambiguous open failure over later user actions', async () => {
     const fixture = createFixture({
       openPanel: async (_target, call) => {

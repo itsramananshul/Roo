@@ -128,6 +128,20 @@ export default defineBackground(() => {
     return { tabId: sender.tab?.id }
   })
 
+  // The glow content script asks on every page start: a page that commits
+  // after its tab became working missed the push and would stay dark.
+  onRuntimeMessage(
+    RuntimeMessageType.getWorkingConversation,
+    async ({ sender }) => {
+      const tabId = sender.tab?.id
+      if (tabId === undefined) return {}
+      return {
+        conversationId:
+          await conversationPanelBroker.workingConversation(tabId),
+      }
+    },
+  )
+
   onRuntimeMessage(RuntimeMessageType.stopAgent, async ({ data }) => {
     await stopAgentStorage.setValue({
       conversationId: data.conversationId,

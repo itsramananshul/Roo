@@ -5,10 +5,16 @@ export const RuntimeMessageType = {
   getTabId: 'runtime.getTabId',
   stopAgent: 'runtime.stopAgent',
   getPageContext: 'runtime.getPageContext',
+  getWorkingConversation: 'runtime.getWorkingConversation',
 } as const
 
 export interface RuntimeTabIdResponse {
   tabId?: number
+}
+
+/** Which conversation's run works in the asking tab, if any. */
+export interface RuntimeWorkingConversationResponse {
+  conversationId?: string
 }
 
 export interface RuntimeStopAgentData {
@@ -19,6 +25,7 @@ type RuntimeMessagesProtocol = {
   [RuntimeMessageType.getTabId](): RuntimeTabIdResponse
   [RuntimeMessageType.stopAgent](data: RuntimeStopAgentData): void
   [RuntimeMessageType.getPageContext](): PageSnapshot
+  [RuntimeMessageType.getWorkingConversation](): RuntimeWorkingConversationResponse
 }
 
 const { sendMessage, onMessage } =
