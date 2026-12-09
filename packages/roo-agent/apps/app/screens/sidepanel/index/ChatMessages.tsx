@@ -23,6 +23,7 @@ import { useMessageFocus } from '@/modules/chat/message-focus.hooks'
 import {
   isRunAbandonedMessage,
   isRunResumedMessage,
+  isTurnContinuedMessage,
 } from '@/modules/chat/run-resume'
 import { isUndeliveredSteerMessage } from '@/modules/chat/steer-display'
 import { BranchedFromLink } from './BranchedFromLink'
@@ -81,6 +82,20 @@ export const ChatMessages: FC<ChatMessagesProps> = ({
                   <RotateCcw className="h-3 w-3" />
                   Resumed after Roo restarted. The agent re-checks the page
                   before it continues.
+                </div>
+              )
+            }
+            // Likewise the server's note that continued a turn after a
+            // temporary model provider error.
+            if (isTurnContinuedMessage(message)) {
+              return (
+                <div
+                  key={message.id}
+                  data-message-id={message.id}
+                  className="flex items-center justify-center gap-1.5 py-1 text-[11px] text-muted-foreground"
+                >
+                  <RotateCcw className="h-3 w-3" />
+                  Continued after a temporary model provider error.
                 </div>
               )
             }

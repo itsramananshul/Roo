@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'bun:test'
-import { isRunAbandonedMessage, isRunResumedMessage } from './run-resume'
+import {
+  isRunAbandonedMessage,
+  isRunResumedMessage,
+  isTurnContinuedMessage,
+} from './run-resume'
 
 describe('run restart notes', () => {
   it('recognizes the note that resumed a run', () => {
@@ -12,6 +16,19 @@ describe('run restart notes', () => {
         role: 'assistant',
         metadata: { runResumed: true },
       }),
+    ).toBe(false)
+  })
+
+  it('recognizes the note that continued a turn after a provider error', () => {
+    expect(
+      isTurnContinuedMessage({
+        role: 'user',
+        metadata: { turnContinued: true },
+      }),
+    ).toBe(true)
+    expect(isTurnContinuedMessage({ role: 'user', metadata: {} })).toBe(false)
+    expect(
+      isRunResumedMessage({ role: 'user', metadata: { turnContinued: true } }),
     ).toBe(false)
   })
 

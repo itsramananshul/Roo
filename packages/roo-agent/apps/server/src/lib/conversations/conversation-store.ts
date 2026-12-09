@@ -411,14 +411,20 @@ function toDetail(row: ConversationRow): ConversationDetail {
   return { ...toSummary(row), messages: row.messages }
 }
 
+function isInternalNote(message: UIMessage): boolean {
+  const metadata = message.metadata as
+    | { runResumed?: unknown; turnContinued?: unknown }
+    | undefined
+  return metadata?.runResumed === true || metadata?.turnContinued === true
+}
+
 function extractLastUserText(messages: UIMessage[]): string | undefined {
   for (let index = messages.length - 1; index >= 0; index--) {
     const message = messages[index]
     if (message.role !== 'user') continue
-    // The note that resumes a run after a restart is not what the user said.
-    if ((message.metadata as { runResumed?: unknown })?.runResumed === true) {
-      continue
-    }
+    // Notes the server wrote to resume a run after a restart or continue one
+    // after a provider error are not what the user said.
+    if (isInternalNote(message)) continue
     const text = message.parts
       .map((part) => (part.type === 'text' ? part.text : ''))
       .join(' ')

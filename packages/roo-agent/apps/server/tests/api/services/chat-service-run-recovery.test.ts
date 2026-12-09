@@ -9,10 +9,13 @@
  */
 
 import { describe, expect, it, mock } from 'bun:test'
+import { tabOwnershipOf } from '@roo/browser-core/core/tab-ownership'
+import { serializeChatError } from '@roo/shared/schemas/chat-error'
 import type { UIMessage, UIMessageChunk } from 'ai'
 import * as _ai from 'ai'
 import type {
   BeginRunInput,
+  RunProgress,
   RunStateRecord,
   RunStateStore,
 } from '../../../src/lib/conversations/run-state-store'
@@ -141,24 +144,33 @@ function createSessionStore() {
 function createRunStates(initial: RunStateRecord[] = []) {
   const rows = new Map(initial.map((row) => [row.conversationId, { ...row }]))
   const begins: BeginRunInput[] = []
+  /** Every row that ever existed, by conversation, so settled ones can be checked. */
+  const finished: string[] = []
+  const progress: { conversationId: string; progress: RunProgress }[] = []
   const store: RunStateStore = {
     async begin(input) {
       begins.push(input)
       rows.set(input.conversationId, {
         ...input,
+        progress: input.progress ?? { saved: false, tabs: [] },
         status: 'running',
         updatedAt: Date.now(),
       })
     },
-    async settle(conversationId, runId, status) {
-      const row = rows.get(conversationId)
-      if (row?.runId === runId) row.status = status
-    },
-    async abandon(conversationId, runId, reason) {
+    async updateProgress(conversationId, runId, next) {
       const row = rows.get(conversationId)
       if (row?.runId !== runId) return
-      row.status = 'abandoned'
-      row.abandonedReason = reason
+      row.progress = next
+      progress.push({ conversationId, progress: next })
+    },
+    async finish(conversationId, runId) {
+      if (rows.get(conversationId)?.runId !== runId) return
+      rows.delete(conversationId)
+      finished.push(conversationId)
+    },
+    async deleteSettled() {
+      for (const [id, row] of rows)
+        if (row.status !== 'running') rows.delete(id)
     },
     async listRunning() {
       return [...rows.values()].filter((row) => row.status === 'running')
@@ -170,7 +182,7 @@ function createRunStates(initial: RunStateRecord[] = []) {
       rows.delete(conversationId)
     },
   }
-  return { store, rows, begins }
+  return { store, rows, begins, finished, progress }
 }
 
 function createConversationStore(
@@ -224,6 +236,12 @@ function createService(
     conversationStore?: ReturnType<typeof createConversationStore>
     pages?: { tabId: number; windowId: number; url: string; title: string }[]
     acpRuntime?: unknown
+    /** A browser session object, so tab ownership is tracked. */
+    session?: object
+    memory?: {
+      retrieve: (...args: unknown[]) => Promise<undefined>
+      learn: (...args: unknown[]) => Promise<void>
+    }
   } = {},
 ) {
   return new ChatService({
@@ -232,6 +250,7 @@ function createService(
       resolveTabIds: mock(async () => new Map<number, number>()),
       listPages: mock(async () => options.pages ?? []),
       closePage: mock(async () => {}),
+      ...(options.session && { session: options.session }),
     } as never,
     browserMcp: {
       createLease: mock(() => ({
@@ -245,7 +264,10 @@ function createService(
     conversationStore: (options.conversationStore ??
       createConversationStore()) as never,
     runStates: options.runStates ?? createRunStates().store,
-    memory: { retrieve: async () => undefined, learn: async () => {} },
+    memory: options.memory ?? {
+      retrieve: async () => undefined,
+      learn: async () => {},
+    },
     acpAgentStore: {
       get: mock(async () => ({
         id: AGENT_ID,
@@ -285,6 +307,26 @@ async function waitFor(check: () => boolean, label: string): Promise<void> {
     await new Promise((resolve) => setTimeout(resolve, 5))
   }
   throw new Error(`Timed out waiting for ${label}`)
+}
+
+/** Like waitFor, for steps behind a retry backoff (about a second). */
+async function waitLong(check: () => boolean, label: string): Promise<void> {
+  for (let attempt = 0; attempt < 120; attempt++) {
+    if (check()) return
+    await new Promise((resolve) => setTimeout(resolve, 50))
+  }
+  throw new Error(`Timed out waiting for ${label}`)
+}
+
+const RATE_LIMITED = serializeChatError({
+  code: 'rate_limited',
+  title: 'Rate limited',
+  message: 'Slow down',
+  retryable: true,
+})
+
+function userMessages(messages: UIMessage[]): UIMessage[] {
+  return messages.filter((message) => message.role === 'user')
 }
 
 async function readAll(
@@ -356,7 +398,12 @@ describe('ChatService background runs', () => {
     expect((await service.getRunSnapshot(conversationId))?.status).toBe(
       'completed',
     )
-    expect(runStates.rows.get(conversationId)?.status).toBe('completed')
+    // A settled run keeps no record (and so no stored request).
+    await waitFor(
+      () => runStates.finished.includes(conversationId),
+      'the run record to be removed',
+    )
+    expect(runStates.rows.has(conversationId)).toBe(false)
 
     // A reopened panel re-attaches and receives everything it missed.
     const replay = service.subscribe(conversationId)
@@ -412,13 +459,13 @@ describe('ChatService background runs', () => {
 
     expect(await service.stop(conversationId)).toBe(true)
     await waitFor(
-      () => runStates.rows.get(conversationId)?.status === 'aborted',
-      'the stop to be recorded',
+      () => !runStates.rows.has(conversationId),
+      'the stopped run record to be removed',
     )
     const result = await service.resumeInterruptedRuns(async () => {
       throw new Error('must not hydrate a stopped run')
     })
-    expect(result).toEqual({ resumed: [], abandoned: [] })
+    expect(result).toEqual({ resumed: [], abandoned: [], discarded: [] })
   })
 })
 
@@ -468,7 +515,7 @@ describe('ChatService incremental persistence', () => {
 
     await finishTurn(call, 'Checked out.')
     await waitFor(
-      () => runStates.rows.get(conversationId)?.status === 'completed',
+      () => runStates.finished.includes(conversationId),
       'the run to settle',
     )
     // The turn's own save lands last, with the whole reply.
@@ -520,6 +567,7 @@ function interruptedRecord(
     status: 'running',
     userRequest: 'check out my cart',
     request: nativeRequest(conversationId, 'check out my cart'),
+    progress: { saved: false, tabs: [] },
     resumeCount: 0,
     startedAt: Date.now() - 60_000,
     updatedAt: Date.now() - 30_000,
@@ -571,7 +619,11 @@ describe('ChatService resume after restart', () => {
     }))
 
     const result = await service.resumeInterruptedRuns(hydrate)
-    expect(result).toEqual({ resumed: [conversationId], abandoned: [] })
+    expect(result).toEqual({
+      resumed: [conversationId],
+      abandoned: [],
+      discarded: [],
+    })
 
     // Continued from the saved history, with the note as the next message.
     expect(agent.messages.map((message) => message.id).slice(0, 2)).toEqual([
@@ -606,7 +658,7 @@ describe('ChatService resume after restart', () => {
     expect(again.resumed).toEqual([])
     if (call) await finishTurn(call, 'Checked out.')
     await waitFor(
-      () => runStates.rows.get(conversationId)?.status === 'completed',
+      () => !runStates.rows.has(conversationId),
       'the resumed run to finish',
     )
   })
@@ -643,10 +695,10 @@ describe('ChatService resume after restart', () => {
         { conversationId: lostProvider, reason: 'provider_unavailable' },
       ]),
     )
+    // The note in the conversation is the record; the run row goes.
     for (const id of [tooOld, resumedTwice, lostProvider]) {
-      expect(runStates.rows.get(id)?.status).toBe('abandoned')
+      expect(runStates.rows.has(id)).toBe(false)
     }
-    expect(runStates.rows.get(tooOld)?.abandonedReason).toBe('too_old')
     // Each conversation shows what happened, after the request it lost.
     const note = conversationStore.saves.find(
       (save) => save.id === resumedTwice,
@@ -711,6 +763,7 @@ describe('ChatService ACP resume', () => {
       interruptedRecord(conversationId, {
         mode: 'acp',
         userRequest: 'refactor the parser',
+        // Interrupted before its first step was saved: no conversation yet.
         request,
       }),
     ])
@@ -734,12 +787,276 @@ describe('ChatService ACP resume', () => {
       ),
     ).toBe(true)
     await waitFor(
-      () => runStates.rows.get(conversationId)?.status === 'completed',
+      () => runStates.finished.includes(conversationId),
       'the resumed ACP run to finish',
     )
     expect(runStates.begins.at(-1)).toMatchObject({
       mode: 'acp',
       resumeCount: 1,
     })
+  })
+})
+
+describe('ChatService run records and deleted conversations', () => {
+  it('stops the run and removes its record when the conversation is deleted', async () => {
+    agentStreamCalls.length = 0
+    agentToReturn = createFakeAgent()
+    const runStates = createRunStates()
+    const service = createService({ runStates: runStates.store })
+    const conversationId = crypto.randomUUID()
+    const response = await service.processMessage(
+      nativeRequest(conversationId, 'book a table') as never,
+      new AbortController().signal,
+    )
+    await response.body?.cancel()
+    expect(runStates.rows.has(conversationId)).toBe(true)
+
+    await service.deleteSession(conversationId)
+    expect(service.runningConversationIds()).toEqual([])
+    expect(runStates.rows.has(conversationId)).toBe(false)
+  })
+
+  it('drops an interrupted run of a deleted conversation without recreating it', async () => {
+    agentStreamCalls.length = 0
+    agentToReturn = createFakeAgent()
+    const deleted = crypto.randomUUID()
+    const tooOldDeleted = crypto.randomUUID()
+    const runStates = createRunStates([
+      interruptedRecord(deleted, { progress: { saved: true, tabs: [] } }),
+      interruptedRecord(tooOldDeleted, {
+        progress: { saved: true, tabs: [] },
+        startedAt: Date.now() - RUN_RECOVERY_LIMITS.MAX_AGE_MS - 1,
+      }),
+    ])
+    const conversationStore = createConversationStore()
+    const service = createService({
+      runStates: runStates.store,
+      conversationStore,
+    })
+
+    const result = await service.resumeInterruptedRuns(async () => {
+      throw new Error('must not hydrate a deleted conversation')
+    })
+    expect(result).toEqual({
+      resumed: [],
+      abandoned: [],
+      discarded: [deleted, tooOldDeleted],
+    })
+    // Neither a resumed run nor an abandon note brings it back.
+    expect(conversationStore.saves).toEqual([])
+    expect(agentStreamCalls).toEqual([])
+    expect(await runStates.store.listRunning()).toEqual([])
+  })
+})
+
+describe('ChatService tabs across a restart', () => {
+  it('records the tabs the run owns after a saved step, only when they change', async () => {
+    agentStreamCalls.length = 0
+    agentToReturn = createFakeAgent()
+    const session = {}
+    const runStates = createRunStates()
+    const service = createService({
+      runStates: runStates.store,
+      session,
+      pages: [
+        { tabId: 21, windowId: 1, url: 'https://shop.test/cart', title: 'C' },
+        { tabId: 22, windowId: 1, url: 'https://mail.test/', title: 'Mail' },
+      ],
+    })
+    const conversationId = crypto.randomUUID()
+    // The agent opened tab 21; tab 22 is the user's.
+    tabOwnershipOf(session).claim(21, {
+      id: `conversation:${conversationId}`,
+      label: 'agent run',
+    })
+    const response = await service.processMessage(
+      nativeRequest(conversationId, 'check out my cart') as never,
+      new AbortController().signal,
+    )
+    await response.body?.cancel()
+    const call = agentStreamCalls[0]
+    if (!call) throw new Error('turn did not start')
+    for (const chunk of STEP_ONE) call.stream.push(chunk)
+    await waitFor(() => runStates.progress.length === 1, 'the progress write')
+    expect(runStates.rows.get(conversationId)?.progress).toEqual({
+      saved: true,
+      tabs: [{ id: 21, url: 'https://shop.test/cart' }],
+    })
+
+    await finishTurn(call, 'Checked out.')
+    await waitFor(
+      () => runStates.finished.includes(conversationId),
+      'the run to settle',
+    )
+    // The second step changed nothing, so nothing more was written.
+    expect(runStates.progress).toHaveLength(1)
+  })
+
+  it('takes back only tabs still on the same page and never grants a reused tab id', async () => {
+    agentStreamCalls.length = 0
+    const agent = createFakeAgent()
+    agentToReturn = agent
+    const session = {}
+    const conversationId = crypto.randomUUID()
+    const runStates = createRunStates([
+      interruptedRecord(conversationId, {
+        request: {
+          ...nativeRequest(conversationId, 'check out my cart'),
+          browserContext: {
+            windowId: 1,
+            activeTab: { id: 7, url: 'https://shop.test/cart', title: 'Cart' },
+          },
+          customMcpServerNames: ['Linear'],
+        },
+        progress: {
+          saved: true,
+          tabs: [
+            { id: 11, url: 'https://shop.test/checkout?step=2' },
+            { id: 12, url: 'https://shop.test/orders' },
+          ],
+        },
+      }),
+    ])
+    const conversationStore = createConversationStore(
+      new Map([[conversationId, { targetType: 'browseros', messages: [] }]]),
+    )
+    // After a browser restart tab 7 is now the user's mail, tab 11 is still
+    // the checkout and tab 12 shows something else.
+    const service = createService({
+      runStates: runStates.store,
+      conversationStore,
+      session,
+      pages: [
+        { tabId: 7, windowId: 1, url: 'https://mail.test/inbox', title: 'M' },
+        {
+          tabId: 11,
+          windowId: 1,
+          url: 'https://shop.test/checkout?step=3',
+          title: 'Checkout',
+        },
+        { tabId: 12, windowId: 1, url: 'https://news.test/', title: 'News' },
+      ],
+    })
+
+    const result = await service.resumeInterruptedRuns(async (stored) => ({
+      ok: true,
+      request: stored as never,
+    }))
+    expect(result.resumed).toEqual([conversationId])
+
+    const ownership = tabOwnershipOf(session)
+    expect(ownership.get(11)?.ownerId).toBe(`conversation:${conversationId}`)
+    expect(ownership.get(12)).toBeUndefined()
+    expect(ownership.get(7)).toBeUndefined()
+    const begun = runStates.begins.at(-1)
+    // The reused id 7 is not handed to the run as its active tab.
+    const resumedContext = begun?.request.browserContext as
+      | { activeTab?: unknown }
+      | undefined
+    expect(resumedContext).toBeDefined()
+    expect(resumedContext?.activeTab).toBeUndefined()
+    expect(begun?.progress).toEqual({
+      saved: true,
+      tabs: [{ id: 11, url: 'https://shop.test/checkout?step=3' }],
+    })
+    // Custom MCP servers are named in the note and stay unstored.
+    expect(begun?.request.customMcpServerNames).toEqual(['Linear'])
+    expect(agent.appended[0]).toContain('continue in them')
+    expect(agent.appended[0]).toContain('(Linear)')
+
+    const call = agentStreamCalls[0]
+    if (call) await finishTurn(call, 'Done.')
+    await waitFor(
+      () => runStates.finished.includes(conversationId),
+      'the resumed run to finish',
+    )
+  })
+})
+
+describe('ChatService internal notes', () => {
+  it('keeps the resume note marked when its turn is retried before any output', async () => {
+    agentStreamCalls.length = 0
+    const agent = createFakeAgent()
+    agentToReturn = agent
+    const retrieve = mock(async (..._args: unknown[]) => undefined)
+    const conversationId = crypto.randomUUID()
+    const runStates = createRunStates([
+      interruptedRecord(conversationId, {
+        request: {
+          ...nativeRequest(conversationId, 'check out my cart'),
+          memoryEnabled: true,
+        },
+      }),
+    ])
+    const service = createService({
+      runStates: runStates.store,
+      memory: { retrieve, learn: async () => {} },
+    })
+    await service.resumeInterruptedRuns(async (stored) => ({
+      ok: true,
+      request: stored as never,
+    }))
+    const first = agentStreamCalls[0]
+    if (!first) throw new Error('resumed turn did not start')
+    first.stream.push({ type: 'error', errorText: RATE_LIMITED })
+    first.stream.close()
+
+    await waitLong(() => agentStreamCalls.length === 2, 'the retry')
+    // The note was taken off and added again, still marked as the resume.
+    const notes = userMessages(agent.messages)
+    expect(notes).toHaveLength(1)
+    expect(notes[0]?.metadata).toEqual({ runResumed: true })
+    // Memory is read with what the user asked, not with the note.
+    expect(retrieve.mock.calls.map((args) => args[0])).toEqual([
+      'check out my cart',
+      'check out my cart',
+    ])
+
+    const retry = agentStreamCalls[1]
+    if (retry) await finishTurn(retry, 'Checked out.')
+    await waitFor(
+      () => runStates.finished.includes(conversationId),
+      'the resumed run to finish',
+    )
+  })
+
+  it('marks the note that continues a cut-off reply and keeps it out of memory', async () => {
+    agentStreamCalls.length = 0
+    const agent = createFakeAgent()
+    agentToReturn = agent
+    const retrieve = mock(async (..._args: unknown[]) => undefined)
+    const service = createService({
+      memory: { retrieve, learn: async () => {} },
+    })
+    const conversationId = crypto.randomUUID()
+    const response = await service.processMessage(
+      {
+        ...nativeRequest(conversationId, 'compare prices'),
+        memoryEnabled: true,
+      } as never,
+      new AbortController().signal,
+    )
+    await response.body?.cancel()
+    const first = agentStreamCalls[0]
+    if (!first) throw new Error('turn did not start')
+    for (const chunk of STEP_ONE) first.stream.push(chunk)
+    first.stream.push({ type: 'error', errorText: RATE_LIMITED })
+    first.stream.close()
+
+    await waitLong(() => agentStreamCalls.length === 2, 'the retry')
+    const continued = userMessages(agent.messages).at(-1)
+    expect(continued?.metadata).toEqual({ turnContinued: true })
+    expect(agent.appended.at(-1)).toContain('cut off')
+    expect(retrieve.mock.calls.map((args) => args[0])).toEqual([
+      'compare prices',
+      'compare prices',
+    ])
+
+    const retry = agentStreamCalls[1]
+    if (retry) await finishTurn(retry, 'Cheapest is B.')
+    await waitFor(
+      () => service.runningConversationIds().length === 0,
+      'the run to finish',
+    )
   })
 })

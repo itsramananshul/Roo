@@ -66,6 +66,11 @@ export function createApiRoutes(deps: CreateApiRoutesDeps): Hono<Env> {
   const { activity } = config
   const acpRuntime = new AcpAgentRuntime({ serverPort: port, resourcesDir })
   const conversationRuns = new ConversationRuns({ activity })
+  // Deleting a conversation from History runs the chat service's own
+  // cleanup, so its run stops and is not resumed after a restart.
+  let cleanUpConversation:
+    | ((conversationId: string) => Promise<void>)
+    | undefined
   // One deep module owns every browser-tool lease and execution effect;
   // both /chat and /mcp must share it for loopback calls to recover context.
   const browserMcp = new BrowserMcpModule({
@@ -150,6 +155,9 @@ export function createApiRoutes(deps: CreateApiRoutesDeps): Hono<Env> {
       acpRuntime,
       conversationRuns,
       registerStartupTask: deps.registerStartupTask,
+      registerConversationCleanup: (cleanup) => {
+        cleanUpConversation = cleanup
+      },
     }),
   )
 
@@ -202,7 +210,14 @@ export function createApiRoutes(deps: CreateApiRoutesDeps): Hono<Env> {
 
   app.route('/acpx/probe', createAcpxProbeRoutes({ resourcesDir }))
   app.route('/agents', resolvedAgentRoutes)
-  app.route('/conversations', createConversationRoutes())
+  app.route(
+    '/conversations',
+    createConversationRoutes({
+      beforeDelete: async (conversationId) => {
+        await cleanUpConversation?.(conversationId)
+      },
+    }),
+  )
   app.route('/files', createFilesRoutes())
   app.route('/memory', createMemoryRoutes())
   app.route('/playbooks', createPlaybookRoutes())
