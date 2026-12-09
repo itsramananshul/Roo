@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createBrowsingMemoryRoutes } from '../../../src/api/routes/browsing-memory'
 import { createSearchRoutes } from '../../../src/api/routes/search'
+import { createMemorySiteRecipeStore } from '../../../src/lib/action-cache/site-recipe-store'
 import { BrowsingMemoryCapturer } from '../../../src/lib/browsing-memory/browsing-capture'
 import { dbBrowsingMemoryStore as store } from '../../../src/lib/browsing-memory/browsing-store'
 import { closeDb, initializeDb } from '../../../src/lib/db'
@@ -112,7 +113,34 @@ describe('/browsing-memory routes', () => {
       visitedAt: Date.now(),
     })
     const cleared = await app.request('/pages', { method: 'DELETE' })
-    expect(await cleared.json()).toEqual({ deleted: 1 })
+    expect(await cleared.json()).toEqual({ deleted: 1, siteRecipesDeleted: 0 })
+  })
+
+  it('counts and forgets learned site steps, also with every page', async () => {
+    useTempDb()
+    const recipes = createMemorySiteRecipeStore()
+    const save = (requestKey: string) =>
+      recipes.save({
+        origin: 'https://shop.test',
+        requestKey,
+        summary: 's',
+        actions: [{ kind: 'navigate', url: 'https://shop.test/' }],
+      })
+    await save('running shoe')
+    await save('blue hat')
+    const app = createBrowsingMemoryRoutes({ siteRecipes: recipes })
+
+    expect(await (await app.request('/site-recipes')).json()).toEqual({
+      count: 2,
+    })
+    const forgot = await app.request('/site-recipes', { method: 'DELETE' })
+    expect(await forgot.json()).toEqual({ deleted: 2 })
+    expect(await recipes.count()).toBe(0)
+
+    await save('running shoe')
+    const cleared = await app.request('/pages', { method: 'DELETE' })
+    expect(await cleared.json()).toEqual({ deleted: 0, siteRecipesDeleted: 1 })
+    expect(await recipes.count()).toBe(0)
   })
 
   it('/search adds "Pages I\'ve seen" next to conversations and memory', async () => {

@@ -26,10 +26,12 @@ import {
   recipeScope,
 } from '../../../src/lib/action-cache/site-recipe-store'
 import {
+  isSubmitLikeStep,
   matchScore,
   redactRecipeAction,
   requestKeywords,
   SiteRecipeRecorder,
+  valueInRequest,
 } from '../../../src/lib/action-cache/site-recipes'
 import { closeDb, initializeDb } from '../../../src/lib/db'
 
@@ -142,7 +144,63 @@ describe('redactRecipeAction', () => {
   })
 })
 
+describe('typed text and submit steps', () => {
+  it('keeps a typed value only when the request contains it word for word', () => {
+    const request = 'search for running shoes, size 42'
+    expect(valueInRequest('Running  Shoes', request)).toBe(true)
+    expect(valueInRequest('size 42', request)).toBe(true)
+    expect(valueInRequest('shoe', request)).toBe(false)
+    expect(valueInRequest('hello', request)).toBe(false)
+    expect(valueInRequest('', request)).toBe(false)
+  })
+
+  it('treats send, pay, order, delete buttons and Enter as submitting', () => {
+    const click = (name: string, role = 'button') => ({
+      kind: 'click' as const,
+      locator: locator({ name, role }),
+    })
+    expect(isSubmitLikeStep(click('Place order'))).toBe(true)
+    expect(isSubmitLikeStep(click('Send'))).toBe(true)
+    expect(isSubmitLikeStep(click('Pay now'))).toBe(true)
+    expect(isSubmitLikeStep(click('Delete message', 'menuitem'))).toBe(true)
+    expect(isSubmitLikeStep(click('Checkout', 'link'))).toBe(true)
+    expect(isSubmitLikeStep({ kind: 'press', key: 'Enter' })).toBe(true)
+    expect(isSubmitLikeStep(click('Search'))).toBe(false)
+    expect(isSubmitLikeStep(click('Orders', 'link'))).toBe(false)
+    expect(isSubmitLikeStep(click('Send', 'textbox'))).toBe(false)
+    expect(isSubmitLikeStep({ kind: 'press', key: 'Tab' })).toBe(false)
+  })
+})
+
 describe('SiteRecipeRecorder', () => {
+  it('saves typed text the request did not ask for as a placeholder', async () => {
+    const cache = createMemoryActionCacheStore()
+    const store = createMemorySiteRecipeStore(cache)
+    const recorder = new SiteRecipeRecorder(store)
+    recorder.begin('t1', 'reply to the landlord on the shop messages')
+    recorder.observe('t1', nav(`${SHOP}/messages`))
+    recorder.observe(
+      't1',
+      act(
+        { kind: 'fill', ref: 'e1', value: 'I will pay on Friday, sorry' },
+        { e1: searchBox },
+      ),
+    )
+    recorder.observe(
+      't1',
+      act({ kind: 'click', ref: 'e2' }, { e2: locator({ name: 'Send' }) }),
+    )
+    const [recipe] = await recorder.finish('t1', true)
+    if (!recipe) throw new Error('expected a recipe')
+    const steps = await store.steps(recipe.id)
+    expect(steps[1]).toMatchObject({ kind: 'fill', value: null })
+    expect(steps[1]?.secret).toBeUndefined()
+    expect(JSON.stringify(steps)).not.toContain('Friday')
+    expect(recipe.summary).not.toContain('Friday')
+    expect(recipe.summary).toContain('[value needed]')
+    expect(recipe.summary).toContain('replay stops before it')
+  })
+
   it('saves a completed run per origin, keyed by the request keywords', async () => {
     const store = createMemorySiteRecipeStore()
     const recorder = new SiteRecipeRecorder(store)
@@ -167,6 +225,8 @@ describe('SiteRecipeRecorder', () => {
       stepCount: 3,
     })
     expect(shop?.summary).toContain('Click button "Search"')
+    // The search term was in the request, so it is kept.
+    expect(shop?.summary).toContain('Type "running shoes" into')
     expect(recorder.isActive('c1')).toBe(false)
   })
 
@@ -265,6 +325,10 @@ describe('SiteRecipeRecorder', () => {
 
     recorder.begin('c9', 'check the weather forecast')
     expect(await recorder.hint('c9', 'navigate', `${SHOP}/`)).toBeUndefined()
+
+    // Every step is listed, one per line, not cut to one summary.
+    expect(hint?.text).toContain('1. Go to https://shop.test/')
+    expect(hint?.text).toContain('3. Click button "Search"')
 
     await store.recordOutcome(recipe.id, 'failure')
     await store.recordOutcome(recipe.id, 'failure')
@@ -374,6 +438,83 @@ describe('playbook_replay with a site recipe', () => {
     expect((await recipes.get(recipe.id))?.failureCount).toBe(1)
   })
 
+  it('stops before a submitting step and lists what remains', async () => {
+    const { cache, recipes } = await setup()
+    const recipe = await recipes.save({
+      origin: SHOP,
+      requestKey: 'order shoe',
+      summary: 's',
+      actions: [
+        { kind: 'click', locator: locator({ name: 'Place order' }) },
+        { kind: 'press', key: 'Enter' },
+      ],
+    })
+    const tool = createPlaybookReplayTool(
+      { conversationId: 'chat-2' },
+      { cache, recipes, recorder: new ActionCacheRecorder(cache) },
+    )
+    const result = await executeTool(
+      tool,
+      { page: 1, recipe: recipe.id },
+      { session: fakeSession(`${SHOP}/`) },
+    )
+    expect(result.isError).toBeUndefined()
+    const text = JSON.stringify(result.content)
+    expect(text).toContain('Stopped before step 1')
+    expect(text).toContain('1. Click button \\"Place order\\"')
+    expect(text).toContain('2. Press Enter')
+    expect(result.structuredContent).toMatchObject({
+      replay: {
+        completed: false,
+        steps: [],
+        stoppedAt: { step: 1, reason: 'needs_confirmation' },
+      },
+    })
+    // Held back is not a failure; the recipe stays on offer.
+    expect(await recipes.get(recipe.id)).toMatchObject({
+      failureCount: 0,
+      offered: true,
+    })
+
+    // Resuming at the submitting step does not perform it either.
+    const resumed = await executeTool(
+      tool,
+      { page: 1, recipe: recipe.id, resumeFrom: 2 },
+      { session: fakeSession(`${SHOP}/`) },
+    )
+    expect(resumed.structuredContent).toMatchObject({
+      replay: { stoppedAt: { step: 2, reason: 'needs_confirmation' } },
+    })
+  })
+
+  it('stops at typed text the recipe did not keep', async () => {
+    const { cache, recipes } = await setup()
+    const recipe = await recipes.save({
+      origin: SHOP,
+      requestKey: 'message landlord',
+      summary: 's',
+      actions: [
+        { kind: 'fill', locator: searchBox, value: null },
+        { kind: 'click', locator: locator({ name: 'Send' }) },
+      ],
+    })
+    const tool = createPlaybookReplayTool(
+      { conversationId: 'chat-3' },
+      { cache, recipes, recorder: new ActionCacheRecorder(cache) },
+    )
+    const result = await executeTool(
+      tool,
+      { page: 1, recipe: recipe.id },
+      { session: fakeSession(`${SHOP}/`) },
+    )
+    const text = JSON.stringify(result.content)
+    expect(text).toContain('was not saved with the recipe')
+    expect(text).toContain('1. Type \\"[value needed]\\" into textbox')
+    expect(result.structuredContent).toMatchObject({
+      replay: { stoppedAt: { step: 1, reason: 'needs_value' } },
+    })
+  })
+
   it('refuses a page on another site and an unknown recipe', async () => {
     const { recipe, tool } = await setup()
     const elsewhere = await executeTool(
@@ -431,6 +572,35 @@ describe('site recipe store on SQLite', () => {
       tempDirs.map((dir) => rm(dir, { recursive: true, force: true })),
     )
     tempDirs.length = 0
+  })
+
+  it('clears every recipe with its steps', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'roo-site-recipes-'))
+    tempDirs.push(dir)
+    initializeDb({ dbPath: join(dir, 'roo.sqlite') })
+    const store = createDbSiteRecipeStore(dbActionCacheStore)
+    const actions: CachedAction[] = [
+      { kind: 'navigate', url: `${SHOP}/` },
+      { kind: 'click', locator: locator() },
+    ]
+    const one = await store.save({
+      origin: SHOP,
+      requestKey: 'running shoe',
+      summary: 's',
+      actions,
+    })
+    await store.save({
+      origin: MAIL,
+      requestKey: 'inbox',
+      summary: 's',
+      actions,
+    })
+    expect(await store.count()).toBe(2)
+    expect(await store.steps(one.id)).toHaveLength(2)
+
+    expect(await store.clearAll()).toBe(2)
+    expect(await store.count()).toBe(0)
+    expect(await store.steps(one.id)).toEqual([])
   })
 
   it('saves, counts outcomes, replaces by request and deletes with its steps', async () => {

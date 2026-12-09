@@ -12,12 +12,20 @@
  * once with the decision; the page itself is read later by the capturer
  * (lib/browsing-memory/browsing-capture.ts). Everything here describes what
  * the user reads, so the whole prefix is extension-origin only.
+ *
+ * /site-recipes counts and forgets the site steps the agent learned from
+ * chats (lib/action-cache/site-recipes.ts); deleting every remembered page
+ * forgets them too.
  */
 
 import { zValidator } from '@hono/zod-validator'
 import type { BrowserSession } from '@roo/browser-core/core/session'
 import { Hono } from 'hono'
 import { z } from 'zod'
+import {
+  dbSiteRecipeStore,
+  type SiteRecipeStore,
+} from '../../lib/action-cache/site-recipe-store'
 import { BrowsingMemoryCapturer } from '../../lib/browsing-memory/browsing-capture'
 import {
   type BrowsingMemorySettings,
@@ -77,6 +85,7 @@ export interface BrowsingMemoryRouteDeps {
   browserSession?: BrowserSession | null
   store?: BrowsingMemoryStore
   capturer?: BrowsingMemoryCapturer
+  siteRecipes?: Pick<SiteRecipeStore, 'count' | 'clearAll'>
 }
 
 async function settingsView(
@@ -96,6 +105,7 @@ async function settingsView(
 
 export function createBrowsingMemoryRoutes(deps: BrowsingMemoryRouteDeps = {}) {
   const store = deps.store ?? dbBrowsingMemoryStore
+  const siteRecipes = deps.siteRecipes ?? dbSiteRecipeStore
   const capturer =
     deps.capturer ??
     new BrowsingMemoryCapturer({
@@ -159,8 +169,16 @@ export function createBrowsingMemoryRoutes(deps: BrowsingMemoryRouteDeps = {}) {
     .delete('/pages', async (c) => {
       const deleted = await store.deleteAll()
       capturer.reset()
-      return c.json({ deleted })
+      const siteRecipesDeleted = await siteRecipes.clearAll()
+      return c.json({ deleted, siteRecipesDeleted })
     })
+    .get('/site-recipes', async (c) => {
+      c.header('Cache-Control', 'no-store')
+      return c.json({ count: await siteRecipes.count() })
+    })
+    .delete('/site-recipes', async (c) =>
+      c.json({ deleted: await siteRecipes.clearAll() }),
+    )
     .delete('/pages/:id', zValidator('param', IdParamSchema), async (c) => {
       const deleted = await store.deletePage(c.req.valid('param').id)
       if (!deleted) return c.json({ error: 'Unknown page' }, 404)

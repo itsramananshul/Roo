@@ -56,9 +56,15 @@ export interface SiteRecipeStore {
   save(input: SaveSiteRecipeInput): Promise<SiteRecipe>
   forOrigin(origin: string): Promise<SiteRecipe[]>
   get(id: string): Promise<SiteRecipe | undefined>
+  /** The recipe's saved steps, in order (empty for an unknown id). */
+  steps(id: string): Promise<CachedAction[]>
   /** Counts one replay: completed, stopped on a mismatch, or neither. */
   recordOutcome(id: string, outcome: RecipeOutcome): Promise<void>
   delete(id: string): Promise<void>
+  /** How many recipes are kept, on every site. */
+  count(): Promise<number>
+  /** Forgets every recipe and its steps; returns how many there were. */
+  clearAll(): Promise<number>
 }
 
 export function recipeScope(id: string): string {
@@ -167,6 +173,12 @@ export function createDbSiteRecipeStore(
       return row ? withOffered(row) : undefined
     },
 
+    async steps(id) {
+      return (await cache.entries(recipeScope(id), '')).map(
+        (entry) => entry.action,
+      )
+    },
+
     async recordOutcome(id, outcome) {
       getDb()
         .update(siteRecipes)
@@ -188,6 +200,21 @@ export function createDbSiteRecipeStore(
     async delete(id) {
       getDb().delete(siteRecipes).where(eq(siteRecipes.id, id)).run()
       await cache.deleteScope(recipeScope(id))
+    },
+
+    async count() {
+      return getDb().select({ id: siteRecipes.id }).from(siteRecipes).all()
+        .length
+    },
+
+    async clearAll() {
+      const ids = getDb()
+        .select({ id: siteRecipes.id })
+        .from(siteRecipes)
+        .all()
+        .map((row) => row.id)
+      for (const id of ids) await store.delete(id)
+      return ids.length
     },
   }
   return store
@@ -239,6 +266,11 @@ export function createMemorySiteRecipeStore(
       const recipe = recipes.get(id)
       return recipe ? withOffered(recipe) : undefined
     },
+    async steps(id: string) {
+      return (await cache.entries(recipeScope(id), '')).map(
+        (entry) => entry.action,
+      )
+    },
     async recordOutcome(id: string, outcome: RecipeOutcome) {
       const recipe = recipes.get(id)
       if (!recipe) return
@@ -254,6 +286,14 @@ export function createMemorySiteRecipeStore(
     async delete(id: string) {
       recipes.delete(id)
       await cache.deleteScope(recipeScope(id))
+    },
+    async count() {
+      return recipes.size
+    },
+    async clearAll() {
+      const ids = [...recipes.keys()]
+      for (const id of ids) await store.delete(id)
+      return ids.length
     },
   }
   return store

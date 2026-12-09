@@ -11,8 +11,16 @@
  *   run ends 'completed' -> finish(): clean segments of 2+ steps are saved
  *                           per origin, keyed by the request's keywords
  *   later run, first navigate/snapshot on that origin -> hint(): matching
- *                           recipe ids and a step summary for the model,
- *                           which may call playbook_replay with recipe=<id>
+ *                           recipe ids and their full step lists for the
+ *                           model, which may call playbook_replay with
+ *                           recipe=<id>
+ *
+ * Typed text is kept only when it appears word for word in the run's own
+ * request (a search term the user asked for); anything else is saved as a
+ * placeholder that replay stops at, so the model takes the value from the
+ * new request or asks the user. Replay also stops before a step that looks
+ * like it submits (send, pay, order, delete, Enter in a form...) and hands
+ * that step back to the model.
  *
  * Unlike a playbook or scheduled recording, one step the cache cannot
  * express does not end everything: it taints only the segment it happened
@@ -54,6 +62,8 @@ const MAX_KEYWORDS = 16
 const MAX_TRACKED_CONVERSATIONS = 500
 /** Closed segments kept per run; older ones are dropped. */
 const MAX_SEGMENTS_PER_RUN = 20
+/** Characters of one step in a hint; the whole step list is shown. */
+const MAX_STEP_CHARS = 160
 /** Tools whose result is the first look at a page: they carry the hint. */
 const HINT_TOOLS = new Set(['navigate', 'snapshot', 'tabs'])
 /** Tools that change nothing a recipe depends on, even without readOnlyHint. */
@@ -178,11 +188,91 @@ interface Segment {
 
 interface RunState {
   keywords: string[]
+  /** The request, secrets redacted, normalised for value matching. */
+  requestText: string
   /** The open segment per page id (-1 when a call names no page). */
   open: Map<number, Segment>
   closed: Segment[]
   /** Origins already given a hint (or found to have none) in this run. */
   hinted: Set<string>
+}
+
+function normalizeForMatch(text: string): string {
+  return text.normalize('NFKC').toLowerCase().replace(/\s+/g, ' ').trim()
+}
+
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+/**
+ * True when `value` appears as whole words in the (normalised) request text:
+ * the user asked for exactly this text, so a recipe may keep it.
+ */
+export function valueInRequest(value: string, requestText: string): boolean {
+  const wanted = normalizeForMatch(value)
+  if (!wanted || !requestText) return false
+  return new RegExp(
+    `(?<![\\p{L}\\p{N}])${escapeRegExp(wanted)}(?![\\p{L}\\p{N}])`,
+    'u',
+  ).test(requestText)
+}
+
+/**
+ * What a recipe keeps of a step: typed text (fill/type) only when the run's
+ * request contains it word for word; otherwise a placeholder (no value) that
+ * replay stops at, so the value is taken from the new request or the user.
+ */
+export function recipeStepFor(
+  action: CachedAction,
+  requestText: string,
+): CachedAction {
+  if (action.kind !== 'fill' && action.kind !== 'type') return action
+  if (typeof action.value !== 'string') return action
+  if (valueInRequest(action.value, requestText)) return action
+  return { ...action, value: null }
+}
+
+/** A typed step whose text a recipe does not hold (and is not a secret). */
+export function needsTypedValue(action: CachedAction): boolean {
+  return (
+    (action.kind === 'fill' || action.kind === 'type') &&
+    !action.secret &&
+    typeof action.value !== 'string'
+  )
+}
+
+const SUBMIT_NAME =
+  /(?<![\p{L}\p{N}])(send|submit|post|pay|buy|order|confirm|delete|remove|book|checkout|check out|place order|purchase|publish|transfer)(?![\p{L}\p{N}])/iu
+const SUBMIT_ROLES = new Set(['button', 'link', 'menuitem'])
+const SUBMIT_TAGS = new Set(['button', 'a', 'input'])
+
+/**
+ * A step that would send, pay, order, delete or otherwise submit: a click or
+ * key press on a button or link whose name says so, or pressing Enter (which
+ * submits the form it is typed in). Site recipe replay never performs one.
+ */
+export function isSubmitLikeStep(action: CachedAction): boolean {
+  if (
+    action.kind === 'press' &&
+    /(^|\+)(enter|return|numpadenter)$/i.test(action.key ?? '')
+  ) {
+    return true
+  }
+  if (action.kind !== 'click' && action.kind !== 'press') return false
+  const locator = action.locator
+  if (!locator) return false
+  const role = locator.role.toLowerCase()
+  const tag = locator.tag?.toLowerCase() ?? ''
+  if (!SUBMIT_ROLES.has(role) && !SUBMIT_TAGS.has(tag)) return false
+  return SUBMIT_NAME.test(`${locator.name} ${locator.text ?? ''}`)
+}
+
+/** One step as a person reads it, with a placeholder for text not kept. */
+export function describeRecipeStep(action: CachedAction): string {
+  return describeAction(
+    needsTypedValue(action) ? { ...action, value: '[value needed]' } : action,
+  )
 }
 
 /** A segment the run produced that is worth saving. */
@@ -236,28 +326,51 @@ export function recipeCandidates(
   return [...best.values()]
 }
 
-/** `Click button "Search" → Type "shoes" into …`, bounded for a hint. */
+/**
+ * Every step, numbered, one per line, each bounded on its own (a long step
+ * is cut, the list never is). Steps replay will not perform are marked.
+ */
 export function summarizeSteps(
   actions: readonly CachedAction[],
-  maxChars = 300,
+  maxStepChars = MAX_STEP_CHARS,
 ): string {
-  const text = actions.map((action) => describeAction(action)).join(' → ')
-  return text.length > maxChars ? `${text.slice(0, maxChars - 1)}…` : text
+  return actions
+    .map((action, index) => {
+      const text = describeRecipeStep(action)
+      const step =
+        text.length > maxStepChars
+          ? `${text.slice(0, maxStepChars - 1)}…`
+          : text
+      const note = isSubmitLikeStep(action)
+        ? ' (submits: replay stops before it)'
+        : ''
+      return `${index + 1}. ${step}${note}`
+    })
+    .join('\n')
+}
+
+/** A matching recipe and its saved steps, for the hint. */
+export interface HintedRecipe {
+  recipe: SiteRecipe
+  steps: readonly CachedAction[]
 }
 
 /** The text appended to a tool result to offer matching recipes. */
 export function formatRecipeHint(
   origin: string,
-  recipes: readonly SiteRecipe[],
+  recipes: readonly HintedRecipe[],
 ): string {
   const lines = [
     `[site recipes] Steps that finished a similar request on ${origin} before:`,
-    ...recipes.map(
-      (recipe) =>
-        `- recipe "${recipe.id}" (${recipe.stepCount} steps): ${recipe.summary}`,
-    ),
-    'If one fits this request, call playbook_replay with recipe=<id> and this page to repeat it without re-planning. It checks every target and stops at the first step that no longer matches; then carry on with the normal tools.',
   ]
+  for (const { recipe, steps } of recipes) {
+    lines.push(`- recipe "${recipe.id}" (${recipe.stepCount} steps):`)
+    const list = steps.length > 0 ? summarizeSteps(steps) : recipe.summary
+    for (const line of list.split('\n')) lines.push(`    ${line}`)
+  }
+  lines.push(
+    'If one fits this request, call playbook_replay with recipe=<id> and this page to repeat it without re-planning. It checks every target and stops at the first step that no longer matches, at a "[value needed]" step (type the value from this request or ask the user), and before any step that submits (send, pay, order, delete, Enter); then do that step only if this request asks for it, and carry on with the normal tools.',
+  )
   return lines.join('\n')
 }
 
@@ -271,6 +384,7 @@ export class SiteRecipeRecorder {
     this.runs.delete(conversationId)
     this.runs.set(conversationId, {
       keywords: requestKeywords(requestText),
+      requestText: normalizeForMatch(redactSecrets(requestText)),
       open: new Map(),
       closed: [],
       hinted: new Set(),
@@ -347,7 +461,7 @@ export class SiteRecipeRecorder {
         origin !== undefined &&
         current.origin === origin
       ) {
-        this.push(current, action)
+        this.push(run, current, action)
         return
       }
       this.close(run, page)
@@ -357,7 +471,7 @@ export class SiteRecipeRecorder {
         tainted: origin === undefined,
       })
       const fresh = run.open.get(page)
-      if (fresh && !fresh.tainted) this.push(fresh, action)
+      if (fresh && !fresh.tainted) this.push(run, fresh, action)
       return
     }
     const origin = action.locator
@@ -378,11 +492,16 @@ export class SiteRecipeRecorder {
       run.open.set(page, { origin, actions: [], tainted: false })
     }
     const segment = run.open.get(page)
-    if (segment && !segment.tainted) this.push(segment, action)
+    if (segment && !segment.tainted) this.push(run, segment, action)
   }
 
-  private push(segment: Segment, action: CachedAction): void {
-    segment.actions.push(redactRecipeAction(action, segment.lastTarget))
+  private push(run: RunState, segment: Segment, action: CachedAction): void {
+    segment.actions.push(
+      recipeStepFor(
+        redactRecipeAction(action, segment.lastTarget),
+        run.requestText,
+      ),
+    )
     if (action.locator) segment.lastTarget = action.locator
     if (segment.actions.length > MAX_RECIPE_STEPS) segment.tainted = true
   }
@@ -430,6 +549,24 @@ export class SiteRecipeRecorder {
     toolName: string,
     url: string | undefined,
   ): Promise<{ text: string; recipes: SiteRecipe[] } | undefined> {
+    const matched = await this.matching(conversationId, toolName, url)
+    if (!matched) return undefined
+    const hinted: HintedRecipe[] = []
+    for (const recipe of matched.recipes) {
+      const steps = await this.store.steps(recipe.id).catch(() => [])
+      hinted.push({ recipe, steps })
+    }
+    return {
+      text: formatRecipeHint(matched.origin, hinted),
+      recipes: matched.recipes,
+    }
+  }
+
+  private async matching(
+    conversationId: string,
+    toolName: string,
+    url: string | undefined,
+  ): Promise<{ origin: string; recipes: SiteRecipe[] } | undefined> {
     const run = this.runs.get(conversationId)
     if (!run || run.keywords.length === 0) return undefined
     if (!HINT_TOOLS.has(normalizeToolName(toolName))) return undefined
@@ -447,7 +584,7 @@ export class SiteRecipeRecorder {
       .slice(0, MAX_HINTED_RECIPES)
       .map((each) => each.recipe)
     if (recipes.length === 0) return undefined
-    return { text: formatRecipeHint(origin, recipes), recipes }
+    return { origin, recipes }
   }
 }
 
