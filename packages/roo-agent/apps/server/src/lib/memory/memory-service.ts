@@ -30,6 +30,7 @@ import { detectSecret, redactSecrets } from './credential-guard'
 import {
   dbMemoryStore,
   MEMORY_NOTE_KINDS,
+  type MemoryNote,
   type MemoryNoteKind,
   type MemoryRetrieval,
   type MemoryStore,
@@ -59,6 +60,12 @@ export const MemoryExtractionSchema = z.object({
       }),
     )
     .max(5),
+  /**
+   * Ids of existing notes the user's message revokes or contradicts with
+   * nothing to store in their place ("keep going, don't stop" against a note
+   * saying to stop). Only notes the turn was shown can be named.
+   */
+  retire: z.array(z.string()).max(5).optional(),
   summary: z.string().trim().max(1200).optional(),
   topics: z.array(z.string().trim().min(1).max(60)).max(8).optional(),
 })
@@ -107,10 +114,12 @@ Do not store:
 - secrets or sensitive identifiers: passwords, API keys, tokens, one-time or verification codes, card or bank numbers, government ids, health conditions, precise home addresses (notes that look like secrets are discarded anyway)
 - private details about other people beyond who they are to the user
 - guesses or inferences the user never confirmed
+- rules about when the assistant should stop, pause, wait, give up, retry or ask the user (for example "if you can't drag it, stop and tell me"): the user's chosen access mode decides that, so such a rule is never stored, whatever kind it would be
+- an instruction tied to the current task or a situation in it; store an instruction only when the user says it applies from now on or in general ("always", "from now on", "remember")
 
 When the user says to remember something, treat it as an explicit instruction and store it.
 
-If a new note contradicts or replaces an existing note listed under "Existing notes", return the replacement and list the old note id in \`supersedes\`. Otherwise leave \`supersedes\` empty. Never invent ids.
+If a new note contradicts or replaces an existing note listed under "Existing notes", return the replacement and list the old note id in \`supersedes\`. Otherwise leave \`supersedes\` empty. If the user's message revokes or contradicts an existing note and there is nothing to store instead (for example "keep working, don't stop" against a note telling the assistant to stop), list that note's id in \`retire\`. Never invent ids.
 
 Also return a two-to-three sentence summary of this conversation and a few topic words. The summary replaces the previous summary for this conversation, which may be supplied below.
 
@@ -235,6 +244,39 @@ type AcceptedNote = {
   scope: string | null
 }
 
+const GIVING_UP =
+  /\b(fail|fails|failed|failing|can'?t|cannot|unable|not able|blocked|stuck|doesn'?t work|does not work)\b/i
+const STOPPING =
+  /\b(stop|stops|pause|wait|give up|ask|report|tell|check with|don'?t retry|do not retry|without retrying|rather than retrying)\b/i
+
+/** Kinds that tell the agent how to behave; facts about people stay. */
+const BEHAVIOUR_KINDS: ReadonlySet<MemoryNoteKind> = new Set([
+  'instruction',
+  'preference',
+  'site_rule',
+])
+
+/**
+ * A rule telling the agent to stop, wait or ask when something fails. The
+ * access mode decides that (agent/access-mode-rules.ts); a learned note like
+ * this once made Full access stop at every failed click, in every chat.
+ */
+export function isStopOnFailureRule(note: {
+  kind: MemoryNoteKind
+  text: string
+}): boolean {
+  return (
+    BEHAVIOUR_KINDS.has(note.kind) &&
+    GIVING_UP.test(note.text) &&
+    STOPPING.test(note.text)
+  )
+}
+
+/** Learned stop-on-failure rules never reach a prompt; the user's own do. */
+function shownToAgent(note: MemoryNote): boolean {
+  return note.source !== 'auto' || !isStopOnFailureRule(note)
+}
+
 /**
  * The extracted notes that may be stored. The prompt already forbids secrets;
  * this is the guarantee. A rejected note is dropped (and only its kind
@@ -248,6 +290,13 @@ function acceptExtractedNotes(
 ): AcceptedNote[] {
   const accepted: AcceptedNote[] = []
   for (const note of extraction.notes) {
+    if (isStopOnFailureRule(note)) {
+      logger.debug('Memory note discarded: stop-on-failure rule', {
+        conversationId: input.conversationId,
+        kind: note.kind,
+      })
+      continue
+    }
     const secret = detectSecret(note.text)
     if (secret) {
       logger.debug('Memory note discarded by credential guard', {
@@ -297,6 +346,12 @@ export class MemoryService {
       const retrieval = await this.store.retrieve(conversationId, query, {
         url: options.url,
       })
+      // Learned before the extractor refused them: never shown to the agent.
+      // A note the user wrote themselves is theirs to keep.
+      retrieval.notes = retrieval.notes.filter(shownToAgent)
+      if (retrieval.site) {
+        retrieval.site.rules = retrieval.site.rules.filter(shownToAgent)
+      }
       const playbooks = await this.sitePlaybooks(options.url)
       if (playbooks.length && retrieval.activeDomain) {
         retrieval.site = {
@@ -361,6 +416,10 @@ export class MemoryService {
         for (const id of note.supersedes ?? []) {
           if (allowedIds.has(id)) superseded.add(id)
         }
+      }
+      // A revoked note goes even with nothing to store in its place.
+      for (const id of extraction.retire ?? []) {
+        if (allowedIds.has(id)) superseded.add(id)
       }
       if (settings.notesEnabled) {
         // Delete before insert: a replaced preference must not survive beside
