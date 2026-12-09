@@ -201,6 +201,14 @@ export interface MacAppsContext {
   ) => Promise<{ ok: boolean; stdout: string; stderr: string }>
   platform?: NodeJS.Platform
   pollMs?: number
+  /**
+   * The MCP client's per-call budget (see lib/mcp-call-budget.ts). wait_for
+   * hands back "still waiting" before it runs out, so a client that abandons
+   * long calls (Codex: 300 s) never loses the wait. Undefined = no limit.
+   */
+  callBudgetMs?: number
+  /** Test seam for the clock. */
+  now?: () => number
 }
 
 const ok = (text: string): MacAppsToolResult => ({ text })
@@ -892,6 +900,12 @@ async function actWaitFor(kit: Kit): Promise<MacAppsToolResult> {
   const what = [args.role, args.title && JSON.stringify(args.title)]
     .filter(Boolean)
     .join(' ')
+  const now = ctx.now ?? Date.now
+  const budget = ctx.callBudgetMs
+  const deadline =
+    budget !== undefined && Number.isFinite(budget) && budget > 0
+      ? now() + budget
+      : undefined
   for (;;) {
     const out = await call({
       mode: 'find',
@@ -935,7 +949,14 @@ async function actWaitFor(kit: Kit): Promise<MacAppsToolResult> {
       })
       return ok(`Found ${what} in ${app.name}:\n${lines.join('\n')}`)
     }
-    if (!(await sleep(ctx.pollMs ?? 1000, ctx.signal))) {
+    const pollMs = ctx.pollMs ?? 1000
+    if (deadline !== undefined && now() + pollMs >= deadline) {
+      // A hand-back point, not a give-up: the app is still being watched for.
+      return ok(
+        `Still waiting for ${what} in ${app.name}; it has not appeared yet. Call mac_apps wait_for again with the same arguments to keep waiting.`,
+      )
+    }
+    if (!(await sleep(pollMs, ctx.signal))) {
       return fail(
         `Stopped waiting for ${what} in ${app.name} (the user stopped the run).`,
       )

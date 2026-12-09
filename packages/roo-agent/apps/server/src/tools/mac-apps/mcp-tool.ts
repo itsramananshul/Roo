@@ -94,6 +94,9 @@ export function createMacAppsToolFactory(
         const macCtx: MacAppsContext = {
           conversationId,
           signal: ctx.signal,
+          ...(ctx.callBudgetMs !== undefined && {
+            callBudgetMs: ctx.callBudgetMs,
+          }),
           userRequest: () => scope.getUserRequest?.() ?? '',
           requestApproval:
             options.requestApproval ??
