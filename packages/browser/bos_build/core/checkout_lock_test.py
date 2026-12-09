@@ -13,7 +13,7 @@ from bos_build.core.checkout_lock import CheckoutLockError, ChromiumCheckoutLock
 def _hold_checkout_lock(chromium_src: str, ready, release) -> None:
     with ChromiumCheckoutLock(
         Path(chromium_src),
-        product="browserclaw",
+        product="browseros",
         command=("test-holder",),
     ):
         ready.set()
@@ -28,11 +28,11 @@ class ChromiumCheckoutLockTest(unittest.TestCase):
 
             with ChromiumCheckoutLock(
                 chromium_src,
-                product="browserclaw",
+                product="browseros",
                 command=("browseros", "build"),
             ) as lock:
                 metadata = json.loads(lock.lock_path.read_text())
-                self.assertEqual(metadata["product"], "browserclaw")
+                self.assertEqual(metadata["product"], "browseros")
                 self.assertEqual(metadata["chromium_src"], str(chromium_src.resolve()))
                 self.assertEqual(metadata["command"], ["browseros", "build"])
 
@@ -62,7 +62,7 @@ class ChromiumCheckoutLockTest(unittest.TestCase):
 
             message = str(raised.exception)
             self.assertIn("Chromium checkout is already locked", message)
-            self.assertIn("product=browserclaw", message)
+            self.assertIn("product=browseros", message)
             self.assertIn("started_at=", message)
             self.assertIn("--lock-wait", message)
 

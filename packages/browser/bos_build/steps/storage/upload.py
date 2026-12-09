@@ -71,8 +71,6 @@ def _release_provenance(ctx: Context) -> dict[str, object]:
         source = source_resources_for_product(ctx.product.id)
         server_version = (
             ctx.env.browseros_server_resource_version
-            if ctx.product.id == "browseros"
-            else ctx.env.browserclaw_server_resource_version
         )
         component_versions = {
             source.server_component: server_version,

@@ -4,8 +4,8 @@ built, signed and shipped to the CDN.
 
 Same descriptor pattern as feeds/spec.py: a frozen dataclass plus a
 module-level table. This absorbs the actions repo's configs/extensions.yaml;
-the correction over that file is source fidelity — agent and browserclaw
-live in THIS monorepo, so they build from the working tree instead of
+the correction over that file is source fidelity — agent lives in THIS
+monorepo, so it builds from the working tree instead of
 cloning the repo they are already in. Extension ids are single-sourced from
 core/products.py; specs_test pins the crx key formula to feeds/spec.py so
 the two tables cannot drift.
@@ -18,7 +18,6 @@ from ...core.products import (
     BROWSEROS_AGENT_EXTENSION_ID,
     BROWSEROS_BUG_REPORTER_EXTENSION_ID,
     BROWSEROS_CONTROLLER_EXTENSION_ID,
-    BROWSERCLAW_EXTENSION_ID,
 )
 
 
@@ -110,23 +109,6 @@ EXTENSION_SPECS: Tuple[ExtensionSpec, ...] = (
         extension_id=BROWSEROS_BUG_REPORTER_EXTENSION_ID,
         signing_key_env="BUGREPORTER_KEY",
         env=("NODE_ENV",),
-    ),
-    ExtensionSpec(
-        name="browserclaw",
-        source=InRepoSource(path="packages/roo-agent"),
-        pre_build="bun ci",
-        build="bun run --filter @roo/claw-app build",
-        dist_path="apps/claw-app/dist/chrome-mv3",
-        manifest_path="apps/claw-app/package.json",
-        extension_id=BROWSERCLAW_EXTENSION_ID,
-        signing_key_env="BROWSERCLAW_KEY",
-        env=(
-            "VITE_CLAW_POSTHOG_KEY",
-            "VITE_CLAW_POSTHOG_HOST",
-            "NODE_ENV",
-        ),
-        required_env=("VITE_CLAW_POSTHOG_KEY",),
-        env_dir="apps/claw-app",
     ),
 )
 

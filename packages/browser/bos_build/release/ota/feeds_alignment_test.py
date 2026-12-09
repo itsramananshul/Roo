@@ -11,7 +11,6 @@ from unittest import mock
 from ...core.context import Context
 from ...core.step import ValidationError
 from ...lib.paths import get_package_root
-from ...products.browserclaw.product import BROWSERCLAW_SERVER_BUNDLE
 from ..feeds.render import ExistingAppcast, SignedArtifact, render_server_appcast
 from ..feeds.spec import server_feed
 from . import server as ota_server
@@ -54,50 +53,6 @@ class BundleDerivationTest(unittest.TestCase):
         self.assertEqual(
             module.zip_filename("darwin_arm64"),
             "browseros_server_0.0.9_darwin_arm64.zip",
-        )
-
-    def test_browserclaw_derives_claw_keys(self):
-        module = ServerOTAModule(
-            version="0.0.9", channel="alpha", product_id="browserclaw"
-        )
-
-        self.assertEqual(
-            module.artifact_key("darwin-arm64"),
-            "claw-server-rust/prod-resources/0.0.9/browseros-claw-server-rust-resources-darwin-arm64.zip",
-        )
-        self.assertEqual(
-            module.zip_filename("darwin_arm64"),
-            "browserclaw_server_0.0.9_darwin_arm64.zip",
-        )
-
-    def test_browserclaw_windows_signing_receives_claw_bundle(self):
-        module = ServerOTAModule(
-            version="0.0.9", channel="alpha", product_id="browserclaw"
-        )
-        resources = Path("/tmp/staged/resources")
-        ctx = cast(Context, SimpleNamespace(env=object()))
-
-        with mock.patch.object(
-            ota_server, "sign_server_bundle_windows", return_value=True
-        ) as signer:
-            self.assertTrue(module._sign_bundle(resources, {"os": "windows"}, ctx))
-
-        signer.assert_called_once_with(resources, ctx.env, BROWSERCLAW_SERVER_BUNDLE)
-
-    def test_appcast_staging_paths_share_updates_server_home(self):
-        root = get_package_root().parent.parent / "updates" / "server"
-
-        self.assertEqual(
-            get_appcast_path("alpha"), root / "appcast-server.alpha.xml"
-        )
-        self.assertEqual(get_appcast_path("prod"), root / "appcast-server.xml")
-        self.assertEqual(
-            get_appcast_path("prod", "browserclaw-server"),
-            root / "appcast-claw-server.xml",
-        )
-        self.assertEqual(
-            get_appcast_path("alpha", "browserclaw-server"),
-            root / "appcast-claw-server.alpha.xml",
         )
 
     def test_validate_rejects_product_without_server_bundle(self):

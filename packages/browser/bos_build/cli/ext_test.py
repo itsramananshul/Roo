@@ -28,47 +28,6 @@ class ExtensionReleaseHelpTest(unittest.TestCase):
         self.assertNotIn("--channel", options)
         self.assertNotIn("--publish-manifest", options)
 
-    def test_resolve_version_writes_reusable_workflow_outputs(self):
-        with tempfile.TemporaryDirectory() as temp_dir:
-            root = Path(temp_dir)
-            records = root / "records.json"
-            records.write_text("[]")
-            manifest = root / "bundled.xml"
-            manifest.write_text(render_update_manifest({"browserclaw": "0.1.6.0"}))
-            output = root / "github-output"
-
-            result = runner.invoke(
-                app,
-                [
-                    "ext",
-                    "resolve-version",
-                    "--name",
-                    "browserclaw",
-                    "--source-sha",
-                    "abc123",
-                    "--release-records",
-                    str(records),
-                    "--manifest",
-                    str(manifest),
-                    "--github-output",
-                    str(output),
-                ],
-            )
-
-            self.assertEqual(result.exit_code, 0, result.output)
-            values = dict(
-                line.split("=", 1) for line in output.read_text().splitlines()
-            )
-            self.assertEqual(
-                values,
-                {
-                    "version": "0.1.7.0",
-                    "tag": "ext-browserclaw/v0.1.7.0",
-                    "release_sha": "abc123",
-                    "names": "browserclaw",
-                },
-            )
-
     def test_resolve_version_refuses_external_automatic_release(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             records = Path(temp_dir) / "records.json"

@@ -53,7 +53,6 @@ PASSKEY_TEAM_ID = "8YMKWU47S5"
 PASSKEY_BUNDLE_ID = "com.browseros.BrowserOS"
 PASSKEY_BUNDLE_IDS = {
     "browseros": PASSKEY_BUNDLE_ID,
-    "browserclaw": "com.browseros.BrowserClaw",
 }
 
 
@@ -106,30 +105,19 @@ class MacOSSignDiscoveryTest(unittest.TestCase):
             _write_exec(server_bin / "third_party" / "codex")
             _write_exec(server_bin / "third_party" / "claude")
             _write_exec(server_bin / "third_party" / "lima" / "bin" / "limactl")
-            claw_bin = (
-                app_path
-                / "Contents"
-                / "Resources"
-                / "BrowserClawServer"
-                / "default"
-                / "resources"
-                / "bin"
-            )
-            _write_exec(claw_bin / "browseros-claw-server")
-            _write_exec(claw_bin / "not-registered")
+            _write_exec(server_bin / "not-registered")
 
             executables = set(find_components_to_sign(app_path)["executables"])
 
             self.assertIn(server_bin / "browseros_server", executables)
             self.assertIn(server_bin / "third_party" / "rg", executables)
-            self.assertIn(claw_bin / "browseros-claw-server", executables)
             self.assertNotIn(server_bin / "third_party" / "codex", executables)
             self.assertNotIn(server_bin / "third_party" / "claude", executables)
             self.assertNotIn(
                 server_bin / "third_party" / "lima" / "bin" / "limactl",
                 executables,
             )
-            self.assertNotIn(claw_bin / "not-registered", executables)
+            self.assertNotIn(server_bin / "not-registered", executables)
 
 
 class VerifyServerResourcesBundleTest(unittest.TestCase):
@@ -185,56 +173,6 @@ class VerifyServerResourcesBundleTest(unittest.TestCase):
                 verify_server_resources_bundle(app_path, chromium_src), []
             )
 
-    def test_skips_claw_resource_verification_until_bundle_root_exists(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            chromium_src = Path(tmp) / "src"
-            app_path = Path(tmp) / "out" / "BrowserOS.app"
-            source_root = (
-                chromium_src
-                / "chrome"
-                / "browser"
-                / "browseros"
-                / "claw_server"
-                / "resources"
-            )
-            _write_exec(source_root / "bin" / "browseros-claw-server")
-
-            problems = verify_server_resources_bundle(app_path, chromium_src)
-
-            self.assertEqual(problems, [])
-
-    def test_reports_claw_bundle_root_for_missing_resource_once_packaged(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            chromium_src = Path(tmp) / "src"
-            app_path = Path(tmp) / "out" / "BrowserOS.app"
-            source_root = (
-                chromium_src
-                / "chrome"
-                / "browser"
-                / "browseros"
-                / "claw_server"
-                / "resources"
-            )
-            bundle_root = (
-                app_path
-                / "Contents"
-                / "Resources"
-                / "BrowserClawServer"
-                / "default"
-                / "resources"
-            )
-            _write_exec(source_root / "bin" / "browseros-claw-server")
-            bundle_root.mkdir(parents=True)
-
-            problems = verify_server_resources_bundle(app_path, chromium_src)
-
-            self.assertEqual(len(problems), 1)
-            self.assertIn(
-                "Contents/Resources/BrowserClawServer/default/resources",
-                problems[0],
-            )
-            self.assertIn("bin/browseros-claw-server", problems[0])
-
     def test_skips_when_source_dir_absent(self):
         with tempfile.TemporaryDirectory() as tmp:
             chromium_src, app_path, _, bundle_root = self._setup(tmp)
@@ -265,34 +203,6 @@ class VerifyServerResourcesBundleTest(unittest.TestCase):
             self.assertEqual(
                 verify_server_resources_bundle(app_path, chromium_src), []
             )
-
-    def test_source_rel_matches_copy_resources_destination(self):
-        # The guard reads the staging dir that copy_resources.yaml writes; if
-        # that destination moves, the guard must not silently degrade to the
-        # skip branch.
-        config_path = (
-            Path(__file__).resolve().parents[2] / "config" / "copy_resources.yaml"
-        )
-        config = yaml.safe_load(config_path.read_text())
-        destinations = {
-            op["destination"]
-            for op in config["copy_operations"]
-            if op["name"].startswith("BrowserOS Server Resources")
-        }
-
-        self.assertEqual(destinations, {SERVER_RESOURCES_SOURCE_REL.as_posix()})
-
-        claw_destinations = {
-            op["destination"]
-            for op in config["copy_operations"]
-            if op["name"].startswith("BrowserOS Claw Server Resources")
-            or op["name"].startswith("BrowserOS Claw Rust Server Resources")
-        }
-        self.assertEqual(
-            claw_destinations,
-            {"chrome/browser/browseros/claw_server/resources"},
-        )
-
 
 class SignModuleGuardWiringTest(unittest.TestCase):
     def test_module_guard_raises_on_stale_bundle(self):
@@ -729,7 +639,6 @@ class BrowserPasskeySigningTest(unittest.TestCase):
                 chromium_src=root / "chromium",
                 env=_env(
                     macos_browseros_passkey_profile_path=None,
-                    macos_browserclaw_passkey_profile_path=None,
                 ),
                 product=get_product_descriptor(product_id),
                 root_dir=root / "browseros",
@@ -937,20 +846,6 @@ class BrowserPasskeySigningTest(unittest.TestCase):
                         macos_module.verify_compiled_browser_passkey_identity(
                             app_path, ctx, "WRONGTEAM1"
                         )
-
-    def test_product_profile_path_selection_does_not_cross_app_ids(self):
-        env = _env(
-            macos_browseros_passkey_profile_path="/profiles/browseros.provisionprofile",
-            macos_browserclaw_passkey_profile_path="/profiles/browserclaw.provisionprofile",
-        )
-        self.assertEqual(
-            macos_module.get_browser_passkey_profile_path(env, "browseros"),
-            Path("/profiles/browseros.provisionprofile"),
-        )
-        self.assertEqual(
-            macos_module.get_browser_passkey_profile_path(env, "browserclaw"),
-            Path("/profiles/browserclaw.provisionprofile"),
-        )
 
     def test_post_sign_verification_checks_team_claims_and_embedded_profile(self):
         with tempfile.TemporaryDirectory() as tmp:

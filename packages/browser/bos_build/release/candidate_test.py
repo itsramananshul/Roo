@@ -34,11 +34,6 @@ def candidate_record(
             "agent": "0.0.101.0",
             "app-onboard": "0.0.0",
         },
-        "browserclaw": {
-            "claw-server-rust": "0.0.46",
-            "browserclaw": "0.0.83.0",
-            "claw-onboard": "0.0.15",
-        },
     }
     return CandidateRecord(
         product=product,
@@ -91,12 +86,6 @@ class FakeBackend:
                 "server": "0.0.127",
                 "agent": "0.0.100",
                 "app-onboard": "0.0.0",
-            }
-            if product == "browseros"
-            else {
-                "claw-server-rust": "0.0.45",
-                "browserclaw": "0.0.82.0",
-                "claw-onboard": "0.0.15",
             }
         )
 
@@ -171,21 +160,6 @@ class CandidateEnsureTest(unittest.TestCase):
         )
         self.assertEqual(browser_version, "0.31.0")
 
-    def test_creates_browserclaw_candidate_with_claw_onboarding(self) -> None:
-        request = replace(self.request, product="browserclaw")
-
-        record = ensure_candidate(request, self.backend)
-
-        self.assertEqual(record, candidate_record(product="browserclaw"))
-        self.assertEqual(
-            self.backend.created[0][2],
-            {
-                "claw-server-rust": "0.0.46",
-                "browserclaw": "0.0.83.0",
-                "claw-onboard": "0.0.15",
-            },
-        )
-
     def test_recovers_existing_candidate_without_allocating_or_mutating(self) -> None:
         self.backend.existing = candidate_record()
 
@@ -221,21 +195,6 @@ class CandidateEnsureTest(unittest.TestCase):
             },
         )
 
-    def test_rejects_recovered_candidate_with_other_products_onboarding(
-        self,
-    ) -> None:
-        self.backend.existing = replace(
-            candidate_record(),
-            component_versions={
-                "server": "0.0.128",
-                "agent": "0.0.101.0",
-                "claw-onboard": "0.0.15",
-            },
-        )
-
-        with self.assertRaisesRegex(ValueError, "component set"):
-            ensure_candidate(self.request, self.backend)
-
     def test_github_backend_reads_semantic_browser_version(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)
@@ -250,31 +209,6 @@ class CandidateEnsureTest(unittest.TestCase):
             backend = GitHubCandidateBackend(root, "owner/repo", "main")
 
             self.assertEqual(backend.read_browser_version(), "0.49.2")
-
-    def test_github_backend_reads_product_owned_onboarding_version(self) -> None:
-        versions = {
-            "server": "0.0.128",
-            "agent": "0.0.101.0",
-            "app-onboard": "0.0.0",
-            "claw-server-rust": "0.0.46",
-            "browserclaw": "0.0.83.0",
-            "claw-onboard": "0.0.15",
-        }
-        backend = GitHubCandidateBackend(Path("/repo"), "owner/repo", "main")
-
-        with patch(
-            "bos_build.release.candidate.read_component_version",
-            side_effect=lambda _root, component: versions[component],
-        ) as read_version:
-            browseros = backend.read_committed_versions("browseros")
-            browserclaw = backend.read_committed_versions("browserclaw")
-
-        self.assertEqual(browseros["app-onboard"], "0.0.0")
-        self.assertNotIn("claw-onboard", browseros)
-        self.assertEqual(browserclaw["claw-onboard"], "0.0.15")
-        self.assertNotIn("app-onboard", browserclaw)
-        self.assertIn(call(Path("/repo"), "app-onboard"), read_version.call_args_list)
-        self.assertIn(call(Path("/repo"), "claw-onboard"), read_version.call_args_list)
 
     def test_accepts_only_same_repository_canonical_candidate_pull_requests(
         self,
@@ -516,68 +450,6 @@ class CandidateBackendVersionGuardTest(unittest.TestCase):
         )
         self.assertTrue(all(item.candidate_id == suite.branch for item in allocations))
 
-    def test_closed_family_suite_without_branch_blocks_later_component_versions(
-        self,
-    ) -> None:
-        suite = suite_record(state="closed", state_sha=STATE_SHA)
-        pull_request = {
-            "body": suite.pull_request_body(),
-            "baseRefName": suite.default_branch,
-            "headRefName": suite.branch,
-            "headRefOid": suite.state_sha,
-            "headRepository": {"nameWithOwner": "owner/repo"},
-            "isCrossRepository": False,
-            "number": suite.pull_request_number,
-            "url": suite.pull_request_url,
-            "state": "CLOSED",
-            "mergedAt": None,
-            "mergeCommit": None,
-        }
-        expected = {
-            "browseros": {"server": "0.0.148", "agent": "0.0.122.0"},
-            "browserclaw": {
-                "claw-server-rust": "0.0.47",
-                "browserclaw": "0.0.84.0",
-            },
-        }
-        committed = {
-            "server": "0.0.146",
-            "agent": "0.0.120.0",
-            "claw-server-rust": "0.0.45",
-            "browserclaw": "0.0.82.0",
-            "claw-onboard": "0.0.15",
-        }
-        for product in ("browseros", "browserclaw"):
-            with (
-                self.subTest(product=product),
-                patch.object(self.backend, "_git", return_value=""),
-                patch(
-                    "bos_build.release.candidate.list_github_releases",
-                    return_value=[],
-                ),
-                patch(
-                    "bos_build.release.candidate.list_pull_requests",
-                    return_value=[pull_request],
-                ) as list_prs,
-                patch(
-                    "bos_build.release.suite.GitHubSuiteBackend.discover_branch_reservations",
-                    return_value=(),
-                ),
-            ):
-                allocations = self.backend.discover_allocations(product)
-            self.assertTrue(allocations)
-            self.assertTrue(all(not item.reusable for item in allocations))
-            list_prs.assert_called_once_with("owner/repo", state="all")
-            later = resolve_candidate_versions(
-                product_id=product,
-                committed_versions=committed,
-                allocations=allocations,
-                candidate_id=f"bot/release-{product}-later",
-            )
-            for component, version in expected[product].items():
-                self.assertEqual(later[component], version)
-
-
 class CandidateMergeTest(unittest.TestCase):
     def setUp(self) -> None:
         self.backend = FakeBackend()
@@ -631,16 +503,6 @@ class CandidateMergeTest(unittest.TestCase):
         )
         with self.assertRaisesRegex(ValueError, "head"):
             merge_candidate(self.record, self.gate, self.backend)
-
-    def test_rejects_gate_identity_skew(self) -> None:
-        for field, value in (
-            ("product", "browserclaw"),
-            ("parent_sha", "9" * 40),
-            ("browser_version", "0.32.0"),
-            ("component_versions", {"server": "0.0.999"}),
-        ):
-            with self.subTest(field=field), self.assertRaisesRegex(ValueError, field):
-                merge_candidate(self.record, {**self.gate, field: value}, self.backend)
 
     def test_rejects_unmergeable_or_superseded_candidate(self) -> None:
         self.backend.pr = PullRequestState(

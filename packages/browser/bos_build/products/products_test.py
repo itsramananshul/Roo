@@ -15,7 +15,6 @@ from bos_build.products import DEFAULT_PRODUCT_ID, PRODUCTS
 
 BROWSEROS_AGENT_EXTENSION_ID = "bflpfmnmnokmjhmgnolecpppdbdophmk"
 BROWSEROS_BUG_REPORTER_EXTENSION_ID = "adlpneommgkgeanpaekgoaolcpncohkf"
-BROWSERCLAW_EXTENSION_ID = "pjimfkbpehlcllblajnpfamdfjhhlgkc"
 
 EXPECTED_BROWSEROS = ProductDescriptor(
     id="browseros",
@@ -65,62 +64,9 @@ EXPECTED_BROWSEROS = ProductDescriptor(
     ),
 )
 
-EXPECTED_BROWSERCLAW = ProductDescriptor(
-    id="browserclaw",
-    gn_product="browserclaw",
-    display_name="BrowserOS neo",
-    dev_display_name="BrowserOS neo Dev",
-    company_full_name="BrowserOS",
-    company_short_name="BrowserOS",
-    installer_full_name="BrowserOS neo Installer",
-    dev_installer_full_name="BrowserOS neo Dev Installer",
-    app_base_name="BrowserOS neo",
-    artifact_prefix="BrowserOS_neo",
-    release_prefix="browserclaw",
-    homepage_url="https://www.browseros.com/",
-    support_url="https://docs.browseros.com/",
-    bugtracker_url="https://github.com/browseros-ai/BrowserOS/issues",
-    summary="The open source browser for web agents",
-    description="BrowserOS neo is a Chromium-based browser for agent workflows.",
-    string_replacements=_replacements("BrowserOS neo"),
-    required_extension_ids=(
-        (BROWSERCLAW_EXTENSION_ID, "BrowserOS neo app"),
-        (BROWSEROS_BUG_REPORTER_EXTENSION_ID, "BrowserOS bug reporter"),
-    ),
-    server_bundle_ids=("browserclaw-server",),
-    mac=MacProductIdentity(
-        bundle_id="com.browseros.BrowserClaw",
-        dev_bundle_id="com.browseros.dev.BrowserClaw",
-        signing_identifier="com.browseros.BrowserClaw",
-        dev_signing_identifier="com.browseros.dev.BrowserClaw",
-        framework_name="BrowserOS neo Framework.framework",
-        dev_framework_name="BrowserOS neo Dev Framework.framework",
-        dmg_volume_name="BrowserOS neo",
-    ),
-    linux=LinuxProductIdentity(
-        package_name="browserclaw",
-        launcher_name="browserclaw",
-        desktop_id="browserclaw.desktop",
-        icon_name="browserclaw",
-        lib_dir="/usr/lib/browserclaw",
-        appimage_dir="/opt/browserclaw",
-        apparmor_profile_name="browserclaw",
-        metainfo_id="browserclaw.desktop",
-    ),
-    windows=WindowsProductIdentity(
-        app_user_model_id="BrowserOS.BrowserClaw",
-        installer_app_id="{FA2AFFF8-647B-477C-A5D2-905BA8DB9B82}",
-    ),
-)
-
-
 class DefineGoldenTest(unittest.TestCase):
     def test_browseros_matches_expected_descriptor(self):
         self.assertEqual(get_product_descriptor("browseros"), EXPECTED_BROWSEROS)
-
-    def test_browserclaw_matches_expected_descriptor(self):
-        self.assertEqual(get_product_descriptor("browserclaw"), EXPECTED_BROWSERCLAW)
-
 
 class DefineBehaviorTest(unittest.TestCase):
     def _minimal(self, **overrides):
@@ -156,10 +102,6 @@ class DefineBehaviorTest(unittest.TestCase):
 
 
 class RegistryTest(unittest.TestCase):
-    def test_registry_has_both_products_and_default(self):
-        self.assertEqual(set(PRODUCTS), {"browseros", "browserclaw"})
-        self.assertEqual(DEFAULT_PRODUCT_ID, "browseros")
-
     def test_unknown_product_raises(self):
         with self.assertRaisesRegex(ValueError, "Unknown build.product"):
             get_product_descriptor("netscape")

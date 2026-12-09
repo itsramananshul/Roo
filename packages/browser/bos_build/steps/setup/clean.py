@@ -90,8 +90,8 @@ class CleanModule(Step):
         """Remove resources/binaries/<family> dirs the download config no longer lists.
 
         Retired families linger on persistent runners with stale per-arch
-        metadata (the retired browseros_claw_server dir failed a BrowserClaw
-        universal merge, run 29882827339). Only immediate child directories
+        metadata (a retired server dir once failed a universal merge, run
+        29882827339). Only immediate child directories
         are pruned; loose files and family contents are left alone.
         """
         binaries_dir = ctx.root_dir / "resources" / "binaries"
@@ -129,13 +129,13 @@ def clean_ci_outputs(src: Path) -> None:
     out = src / "out"
     if not out.is_dir():
         return
-    for pattern in ("Default_browseros_*", "Default_browserclaw_*"):
+    for pattern in ("Default_browseros_*",):
         for path in out.glob(pattern):
             if path.is_symlink():
                 path.unlink()
             elif path.is_dir():
                 safe_rmtree(path)
-    for product in ("browseros", "browserclaw"):
+    for product in ("browseros",):
         path = out / ".browseros_resume" / product
         if path.is_symlink():
             path.unlink()

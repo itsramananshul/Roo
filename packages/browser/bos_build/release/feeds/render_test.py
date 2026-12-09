@@ -96,33 +96,6 @@ GOLDEN_WIN_APPCAST = """\
 </rss>
 """
 
-GOLDEN_CLAW_SERVER_APPCAST = """\
-<?xml version="1.0" encoding="utf-8"?>
-<rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">
-  <channel>
-    <title>BrowserOS Claw Server</title>
-    <link>https://cdn.browseros.com/appcast-claw-server.xml</link>
-    <description>BrowserOS Claw Server binary updates</description>
-    <language>en</language>
-
-    <item>
-      <sparkle:version>0.0.5</sparkle:version>
-      <pubDate>Wed, 01 Jul 2026 01:18:52 +0000</pubDate>
-
-      <!-- macOS arm64 -->
-      <enclosure
-        url="https://cdn.browseros.com/server/browserclaw_server_0.0.5_darwin_arm64.zip"
-        sparkle:os="macos"
-        sparkle:arch="arm64"
-        sparkle:edSignature="CLAWSIG=="
-        length="123"
-        type="application/zip"/>
-    </item>
-
-  </channel>
-</rss>
-"""
-
 GOLDEN_UPDATE_MANIFEST = """\
 <?xml version='1.0' encoding='UTF-8'?>
 <gupdate xmlns="http://www.google.com/update2/response" protocol="2.0">
@@ -142,9 +115,6 @@ GOLDEN_EXTENSIONS_JSON = """\
       "external_update_url": "https://cdn.browseros.com/extensions/update-manifest.alpha.xml"
     },
     "bflpfmnmnokmjhmgnolecpppdbdophmk": {
-      "external_update_url": "https://cdn.browseros.com/extensions/update-manifest.alpha.xml"
-    },
-    "pjimfkbpehlcllblajnpfamdfjhhlgkc": {
       "external_update_url": "https://cdn.browseros.com/extensions/update-manifest.alpha.xml"
     }
   }
@@ -209,26 +179,6 @@ class BrowserAppcastRenderTest(unittest.TestCase):
 
 
 class ServerAppcastRenderTest(unittest.TestCase):
-    def test_golden_claw_server_appcast_uses_spec_metadata(self):
-        artifact = SignedArtifact(
-            platform="darwin_arm64",
-            zip_path=Path("browserclaw_server_0.0.5_darwin_arm64.zip"),
-            signature="CLAWSIG==",
-            length=123,
-            os="macos",
-            arch="arm64",
-        )
-        # Same-version existing pins the pubDate so the golden is deterministic.
-        existing = ExistingAppcast(
-            version="0.0.5",
-            pub_date="Wed, 01 Jul 2026 01:18:52 +0000",
-            artifacts={},
-        )
-        content = render_server_appcast(
-            server_feed("browserclaw-server", "prod"), "0.0.5", [artifact], existing
-        )
-        self.assertEqual(content, GOLDEN_CLAW_SERVER_APPCAST)
-
     def test_same_version_merge_keeps_pub_date_and_other_platforms(self):
         spec = server_feed("browseros-server", "alpha")
         existing_artifact = SignedArtifact(
@@ -260,26 +210,8 @@ class ServerAppcastRenderTest(unittest.TestCase):
         self.assertIn("NEWSIG==", content)
         self.assertIn("BrowserOS Server (Alpha)", content)
 
-    def test_parse_server_appcast_content_round_trips(self):
-        parsed = parse_server_appcast_content(GOLDEN_CLAW_SERVER_APPCAST)
-        self.assertIsNotNone(parsed)
-        self.assertEqual(parsed.version, "0.0.5")
-        self.assertEqual(parsed.pub_date, "Wed, 01 Jul 2026 01:18:52 +0000")
-        self.assertEqual(list(parsed.artifacts), ["darwin_arm64"])
-        self.assertEqual(parsed.artifacts["darwin_arm64"].signature, "CLAWSIG==")
-
     def test_parse_server_appcast_content_malformed_returns_none(self):
         self.assertIsNone(parse_server_appcast_content("<rss><channel>"))
-
-    def test_hand_edited_garbage_length_drops_enclosure_not_crash(self):
-        content = GOLDEN_CLAW_SERVER_APPCAST.replace('length="123"', 'length=""')
-
-        parsed = parse_server_appcast_content(content)
-
-        self.assertIsNotNone(parsed)
-        self.assertEqual(parsed.version, "0.0.5")
-        self.assertEqual(parsed.artifacts, {})
-
 
 class ExtensionsRenderTest(unittest.TestCase):
     def test_golden_update_manifest(self):
@@ -293,7 +225,7 @@ class ExtensionsRenderTest(unittest.TestCase):
 
     def test_extensions_json_prod_points_at_prod_manifest(self):
         content = render_extensions_json("prod")
-        self.assertIn("pjimfkbpehlcllblajnpfamdfjhhlgkc", content)
+        self.assertIn("bflpfmnmnokmjhmgnolecpppdbdophmk", content)
         self.assertIn(
             "https://cdn.browseros.com/extensions/update-manifest.xml", content
         )
@@ -335,72 +267,6 @@ class ExtensionsRenderTest(unittest.TestCase):
                     is_canonical_extensions_json(json.dumps(document), "alpha")
                 )
 
-    def test_strict_extension_manifest_binds_exact_ids_versions_and_crx_urls(self):
-        versions = {
-            "agent": "0.0.118.0",
-            "bugreporter": "54.0.0.0",
-            "browserclaw": "0.1.7.0",
-        }
-        canonical = render_update_manifest(versions)
-        self.assertEqual(
-            set(
-                strict_extension_manifest_versions(
-                    canonical,
-                    include_all_extensions=False,
-                )
-            ),
-            {
-                "adlpneommgkgeanpaekgoaolcpncohkf",
-                "bflpfmnmnokmjhmgnolecpppdbdophmk",
-                "pjimfkbpehlcllblajnpfamdfjhhlgkc",
-            },
-        )
-
-        missing = render_update_manifest(
-            {
-                name: version
-                for name, version in versions.items()
-                if name != "browserclaw"
-            }
-        )
-        unknown = canonical.replace(
-            "pjimfkbpehlcllblajnpfamdfjhhlgkc",
-            "a" * 32,
-        )
-        duplicate = canonical.replace(
-            "pjimfkbpehlcllblajnpfamdfjhhlgkc",
-            "bflpfmnmnokmjhmgnolecpppdbdophmk",
-        )
-        swapped = canonical.replace(
-            "agent-0.0.118.0.crx",
-            "browserclaw-0.1.7.0.crx",
-        )
-        mismatched = canonical.replace(
-            'version="0.0.118.0"',
-            'version="0.0.119.0"',
-        )
-        extra_attribute = canonical.replace(
-            'protocol="2.0"',
-            'protocol="2.0" extra="value"',
-        )
-
-        for content in (
-            missing,
-            unknown,
-            duplicate,
-            swapped,
-            mismatched,
-            extra_attribute,
-        ):
-            with self.subTest(content=content):
-                self.assertIsNone(
-                    strict_extension_manifest_versions(
-                        content,
-                        include_all_extensions=False,
-                    )
-                )
-
-
 class VersionHelpersTest(unittest.TestCase):
     def test_epoch_version_sorts_above_legacy_scheme(self):
         self.assertGreater(
@@ -414,13 +280,6 @@ class VersionHelpersTest(unittest.TestCase):
         self.assertEqual(
             parse_dotted_version("0.0.118"), parse_dotted_version("0.0.118.0")
         )
-
-    def test_extract_appcast_version(self):
-        self.assertEqual(
-            extract_appcast_version(GOLDEN_MAC_APPCAST), "10000.0.47.0.2"
-        )
-        self.assertEqual(extract_appcast_version(GOLDEN_CLAW_SERVER_APPCAST), "0.0.5")
-        self.assertIsNone(extract_appcast_version("<rss><channel/></rss>"))
 
     def test_extract_appcast_item_count(self):
         self.assertEqual(extract_appcast_item_count(GOLDEN_MAC_APPCAST), 1)

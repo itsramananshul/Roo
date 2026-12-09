@@ -18,7 +18,7 @@ SOURCE_DIR = SCRIPT_DIR / "source"
 STATIC_DIR = SCRIPT_DIR / "static"
 RESOURCE_DIR = SCRIPT_DIR.parent.parent.parent / "resources"
 DEFAULT_PRODUCT = "browseros"
-PRODUCTS = (DEFAULT_PRODUCT, "browserclaw")
+PRODUCTS = (DEFAULT_PRODUCT,)
 
 MIN_SOURCE_SIZE = 1024
 

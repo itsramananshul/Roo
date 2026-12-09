@@ -13,7 +13,6 @@ from typing import Tuple
 from ...core.products import (
     BROWSEROS_AGENT_EXTENSION_ID,
     BROWSEROS_BUG_REPORTER_EXTENSION_ID,
-    BROWSERCLAW_EXTENSION_ID,
     get_product_descriptor,
 )
 from ...products import SERVER_BUNDLES
@@ -40,7 +39,6 @@ class ExtensionSpec:
 EXTENSIONS: Tuple[ExtensionSpec, ...] = (
     ExtensionSpec("agent", BROWSEROS_AGENT_EXTENSION_ID, True),
     ExtensionSpec("bugreporter", BROWSEROS_BUG_REPORTER_EXTENSION_ID, True),
-    ExtensionSpec("browserclaw", BROWSERCLAW_EXTENSION_ID, True),
 )
 
 
@@ -74,19 +72,18 @@ class FeedSpec:
 
 
 # Browser feed key infix per product ("" keeps today's browseros keys).
-_BROWSER_FEED_SLUGS = {"browseros": "", "browserclaw": "claw"}
-_BROWSER_FEED_LEGACY_DISPLAY_NAMES = {"browserclaw": "BrowserClaw"}
+_BROWSER_FEED_SLUGS = {"browseros": ""}
+_BROWSER_FEED_LEGACY_DISPLAY_NAMES: dict[str, str] = {}
 
 # Products whose shipping updater selects this feed by browseros::GetProduct()
 # (sparkle_glue.mm / winsparkle_glue.cc). A product listed in
 # _BROWSER_FEED_SLUGS but missing here would ship an updater still pointing at
 # the browseros feed, so its feeds stay unpublishable until that client lands.
-_BROWSER_FEED_CLIENTS = frozenset({"browseros", "browserclaw"})
+_BROWSER_FEED_CLIENTS = frozenset({"browseros"})
 
 # Server feed key slug per bundle (appcast-<slug>[.alpha].xml).
 _SERVER_FEED_SLUGS = {
     "browseros-server": "server",
-    "browserclaw-server": "claw-server",
 }
 
 
@@ -202,7 +199,6 @@ def _extension_feeds() -> Tuple[FeedSpec, ...]:
 def _build_feeds() -> Tuple[FeedSpec, ...]:
     feeds = (
         *_browser_feeds("browseros"),
-        *_browser_feeds("browserclaw"),
         *(feed for bundle in SERVER_BUNDLES for feed in _server_feeds(bundle)),
         *_extension_feeds(),
     )

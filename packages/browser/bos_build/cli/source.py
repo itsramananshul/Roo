@@ -141,8 +141,8 @@ def clean_outputs_cmd(
 
 def _products(value: str) -> tuple[str, ...]:
     if value == "all":
-        return ("browseros", "browserclaw")
-    if value in ("browseros", "browserclaw"):
+        return ("browseros",)
+    if value == "browseros":
         return (value,)
     raise ValueError(f"Unknown product set: {value}")
 

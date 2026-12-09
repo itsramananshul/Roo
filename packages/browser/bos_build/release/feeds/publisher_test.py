@@ -37,7 +37,6 @@ FIXED_NOW = datetime(2026, 7, 1, 12, 0, 0, tzinfo=timezone.utc)
 EXTENSION_VERSIONS = {
     "agent": "0.0.118.0",
     "bugreporter": "54.0.0.0",
-    "browserclaw": "0.1.7.0",
 }
 
 
@@ -95,23 +94,6 @@ def _mac_appcast(sparkle_version="10000.0.47.0.2"):
     )
 
 
-def _browserclaw_appcast(sparkle_version="10000.0.47.0.2"):
-    return render_browser_appcast(
-        feed_by_key("appcast-claw.xml"),
-        _artifact(
-            "https://cdn.browseros.com/releases/browserclaw/0.47.0.2/"
-            "macos/BrowserOS_neo_v0.47.0.2_universal.dmg"
-        ),
-        "0.47.0.2",
-        sparkle_version,
-        "2026-06-19T06:41:33Z",
-    )
-
-
-def _legacy_browserclaw_appcast(sparkle_version="10000.0.47.0.2"):
-    return _browserclaw_appcast(sparkle_version).replace("BrowserOS neo", "BrowserClaw")
-
-
 def _empty_mac_appcast():
     spec = feed_by_key("appcast.xml")
     return f"""\
@@ -130,21 +112,6 @@ def _empty_item_mac_appcast():
         "  </channel>",
         "    <item>\n    </item>\n  </channel>",
     )
-
-
-def _empty_browserclaw_win_arm_appcast():
-    spec = feed_by_key("appcast-claw-win-arm64.xml")
-    return f"""\
-<?xml version="1.0" encoding="utf-8"?>
-<rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
-  <channel>
-    <title>{spec.title}</title>
-    <link>{spec.link}</link>
-    <item>
-    </item>
-  </channel>
-</rss>
-"""
 
 
 def _server_appcast(bundle_id, channel, version):
@@ -325,22 +292,6 @@ class PublisherTestCase(unittest.TestCase):
             ],
         )
 
-    def test_wrong_channel_empty_live_shell_fails_closed(self):
-        live = _empty_item_mac_appcast().replace(
-            "https://cdn.browseros.com/appcast.xml",
-            "https://cdn.browseros.com/appcast-claw.xml",
-        )
-        publisher = self._publisher({"appcast.xml": live.encode()})
-
-        ok = publisher.publish(
-            feed_by_key("appcast.xml"),
-            _mac_appcast(),
-            publish=True,
-        )
-
-        self.assertFalse(ok)
-        self.assertEqual(self.client.calls, [])
-
     def test_populated_versionless_live_appcast_fails_closed(self):
         live = _mac_appcast().replace(
             "<sparkle:version>10000.0.47.0.2</sparkle:version>",
@@ -452,126 +403,6 @@ class PublisherTestCase(unittest.TestCase):
         self.assertFalse(ok)
         self.assertEqual(self.client.calls, [])
 
-    def test_populated_wrong_channel_live_appcast_fails_closed(self):
-        live = _mac_appcast("10000.0.46.0.0").replace(
-            "<title>BrowserOS</title>",
-            "<title>BrowserClaw</title>",
-        )
-        publisher = self._publisher({"appcast.xml": live.encode()})
-
-        ok = publisher.publish(
-            feed_by_key("appcast.xml"),
-            _mac_appcast(),
-            publish=True,
-        )
-
-        self.assertFalse(ok)
-        self.assertEqual(self.client.calls, [])
-
-    def test_browserclaw_legacy_title_migrates_with_backup(self):
-        spec = feed_by_key("appcast-claw.xml")
-        publisher = self._publisher(
-            {spec.key: _legacy_browserclaw_appcast("10000.0.46.0.0").encode()}
-        )
-
-        ok = publisher.publish(spec, _browserclaw_appcast(), publish=True)
-
-        self.assertTrue(ok)
-        self.assertEqual(
-            self.client.calls,
-            [
-                (
-                    "copy",
-                    spec.key,
-                    f"feeds-history/{spec.key}.20260701T120000Z",
-                ),
-                ("put", spec.key, "application/xml"),
-            ],
-        )
-
-    def test_browserclaw_legacy_title_migrates_on_empty_placeholder(self):
-        spec = feed_by_key("appcast-claw-win-arm64.xml")
-        canonical = _empty_browserclaw_win_arm_appcast()
-        legacy = canonical.replace(spec.title, spec.legacy_titles[0])
-        publisher = self._publisher({spec.key: legacy.encode()})
-
-        ok = publisher.publish(spec, canonical, publish=True)
-
-        self.assertTrue(ok)
-        self.assertEqual(
-            self.client.calls,
-            [
-                (
-                    "copy",
-                    spec.key,
-                    f"feeds-history/{spec.key}.20260701T120000Z",
-                ),
-                ("put", spec.key, "application/xml"),
-            ],
-        )
-
-    def test_empty_placeholder_migration_rejects_release_markers(self):
-        spec = feed_by_key("appcast-claw-win-arm64.xml")
-        canonical = _empty_browserclaw_win_arm_appcast()
-        legacy = canonical.replace(spec.title, spec.legacy_titles[0])
-        malformed_live = {
-            "channel release children": legacy.replace(
-                "    <item>\n    </item>",
-                "    <sparkle:version>10000.0.99.0</sparkle:version>\n"
-                '    <enclosure url="https://cdn.browseros.com/release.dmg"/>',
-            ),
-            "root release child": legacy.replace(
-                "</rss>",
-                "  <sparkle:version>10000.0.99.0</sparkle:version>\n</rss>",
-            ),
-            "root release attribute": legacy.replace(
-                '<rss version="2.0"',
-                '<rss version="2.0" release-version="10000.0.99.0"',
-            ),
-            "channel release attribute": legacy.replace(
-                "  <channel>", '  <channel release-version="10000.0.99.0">'
-            ),
-            "channel mixed content": legacy.replace(
-                "  <channel>\n", "  <channel>release-version=10000.0.99.0\n"
-            ),
-            "metadata tail content": legacy.replace(
-                f"<title>{spec.legacy_titles[0]}</title>",
-                f"<title>{spec.legacy_titles[0]}</title>release-version=10000.0.99.0",
-            ),
-        }
-
-        for label, live in malformed_live.items():
-            with self.subTest(shape=label):
-                publisher = self._publisher({spec.key: live.encode()})
-
-                ok = publisher.publish(spec, canonical, publish=True)
-
-                self.assertFalse(ok)
-                self.assertEqual(self.client.calls, [])
-
-    def test_browserclaw_legacy_title_migration_refuses_downgrade(self):
-        spec = feed_by_key("appcast-claw.xml")
-        publisher = self._publisher(
-            {spec.key: _legacy_browserclaw_appcast("10000.0.48.0.0").encode()}
-        )
-
-        ok = publisher.publish(spec, _browserclaw_appcast(), publish=True)
-
-        self.assertFalse(ok)
-        self.assertEqual(self.client.calls, [])
-
-    def test_browserclaw_legacy_title_requires_canonical_link(self):
-        spec = feed_by_key("appcast-claw.xml")
-        live = _legacy_browserclaw_appcast().replace(
-            spec.link, "https://cdn.browseros.com/appcast.xml"
-        )
-        publisher = self._publisher({spec.key: live.encode()})
-
-        ok = publisher.publish(spec, _browserclaw_appcast(), publish=True)
-
-        self.assertFalse(ok)
-        self.assertEqual(self.client.calls, [])
-
     def test_downgrade_refused_without_flag(self):
         publisher = self._publisher(
             {"appcast.xml": _mac_appcast("10000.0.48.0.0").encode()}
@@ -660,32 +491,6 @@ class PublisherTestCase(unittest.TestCase):
         self.assertFalse(ok)
         self.assertEqual(self.client.calls, [])
 
-    def test_manifest_entry_removal_refused_even_with_override(self):
-        spec = update_manifest_feed("alpha")
-        live = render_update_manifest(EXTENSION_VERSIONS)
-        publisher = self._publisher({spec.key: live.encode()})
-
-        missing_browserclaw = render_update_manifest(
-            {
-                name: version
-                for name, version in EXTENSION_VERSIONS.items()
-                if name != "browserclaw"
-            }
-        )
-        self.assertFalse(publisher.publish(spec, missing_browserclaw, publish=True))
-        self.assertEqual(self.client.calls, [])
-
-        self.assertFalse(
-            publisher.publish(
-                spec,
-                missing_browserclaw,
-                publish=True,
-                allow_downgrade=True,
-                repair_invalid_live=True,
-            )
-        )
-        self.assertEqual(self.client.calls, [])
-
     def test_update_manifest_guards_per_extension(self):
         spec = update_manifest_feed("alpha")
         live = render_update_manifest(EXTENSION_VERSIONS)
@@ -699,105 +504,6 @@ class PublisherTestCase(unittest.TestCase):
 
         upgraded = render_update_manifest({**EXTENSION_VERSIONS, "agent": "0.0.119.0"})
         self.assertTrue(publisher.publish(spec, upgraded, publish=True))
-
-    def test_default_rejects_all_invalid_live_repair_pairs(self):
-        extension_versions = {
-            "agent": "0.0.123.0",
-            "bugreporter": "54.0.0.0",
-            "browserclaw": "0.1.7.0",
-        }
-        cases = (
-            (
-                server_feed("browseros-server", "prod"),
-                _server_appcast("browseros-server", "prod", "0.0.127"),
-                _wrong_channel_server_appcast("browseros-server", "0.0.127"),
-            ),
-            (
-                server_feed("browserclaw-server", "prod"),
-                _server_appcast("browserclaw-server", "prod", "0.0.15"),
-                _wrong_channel_server_appcast("browserclaw-server", "0.0.15"),
-            ),
-            (
-                update_manifest_feed("alpha"),
-                render_update_manifest(extension_versions),
-                _malformed_manifest(extension_versions),
-            ),
-        )
-
-        for spec, corrected, invalid_live in cases:
-            with self.subTest(spec=spec.key):
-                publisher = self._publisher({spec.key: invalid_live.encode()})
-
-                self.assertFalse(publisher.publish(spec, corrected, publish=True))
-                self.assertEqual(self.client.calls, [])
-
-    def test_allow_downgrade_does_not_repair_wrong_channel_live(self):
-        for bundle_id, version in (
-            ("browseros-server", "0.0.127"),
-            ("browserclaw-server", "0.0.15"),
-        ):
-            spec = server_feed(bundle_id, "prod")
-            publisher = self._publisher(
-                {spec.key: _wrong_channel_server_appcast(bundle_id, version).encode()}
-            )
-
-            self.assertFalse(
-                publisher.publish(
-                    spec,
-                    _server_appcast(bundle_id, "prod", version),
-                    publish=True,
-                    allow_downgrade=True,
-                )
-            )
-            self.assertEqual(self.client.calls, [])
-
-    def test_repair_accepts_same_version_wrong_channel_appcasts(self):
-        for bundle_id, version in (
-            ("browseros-server", "0.0.127"),
-            ("browserclaw-server", "0.0.15"),
-        ):
-            spec = server_feed(bundle_id, "prod")
-            publisher = self._publisher(
-                {spec.key: _wrong_channel_server_appcast(bundle_id, version).encode()}
-            )
-
-            self.assertTrue(
-                publisher.publish(
-                    spec,
-                    _server_appcast(bundle_id, "prod", version),
-                    publish=True,
-                    repair_invalid_live=True,
-                )
-            )
-            self.assertEqual(
-                self.client.calls,
-                [
-                    (
-                        "copy",
-                        spec.key,
-                        f"feeds-history/{spec.key}.20260701T120000Z",
-                    ),
-                    ("put", spec.key, "application/xml"),
-                ],
-            )
-
-    def test_repair_accepts_nonempty_manifest_when_live_is_malformed(self):
-        versions = {
-            "agent": "0.0.123.0",
-            "bugreporter": "54.0.0.0",
-            "browserclaw": "0.1.7.0",
-        }
-        spec = update_manifest_feed("alpha")
-        publisher = self._publisher({spec.key: _malformed_manifest(versions).encode()})
-
-        self.assertTrue(
-            publisher.publish(
-                spec,
-                render_update_manifest(versions),
-                repair_invalid_live=True,
-            )
-        )
-        self.assertEqual(self.client.calls, [])
 
     def test_repair_refuses_recoverable_appcast_downgrade(self):
         spec = server_feed("browseros-server", "prod")
@@ -1077,130 +783,6 @@ class PublisherTestCase(unittest.TestCase):
         )
         self.assertEqual(self.client.calls, [])
 
-    def test_repair_batch_invalid_new_file_performs_zero_live_calls(self):
-        browseros_spec = server_feed("browseros-server", "prod")
-        browserclaw_spec = server_feed("browserclaw-server", "prod")
-        extension_spec = update_manifest_feed("alpha")
-        publisher = self._publisher(
-            {
-                browseros_spec.key: _wrong_channel_server_appcast(
-                    "browseros-server", "0.0.127"
-                ).encode(),
-                browserclaw_spec.key: _wrong_channel_server_appcast(
-                    "browserclaw-server", "0.0.15"
-                ).encode(),
-                extension_spec.key: _malformed_manifest(
-                    {"agent": "0.0.123.0"}
-                ).encode(),
-            }
-        )
-        self._write_staged(
-            publisher,
-            browseros_spec.key,
-            _server_appcast("browseros-server", "prod", "0.0.127"),
-        )
-        self._write_staged(
-            publisher,
-            browserclaw_spec.key,
-            _server_appcast("browserclaw-server", "prod", "0.0.15"),
-        )
-        self._write_staged(publisher, extension_spec.key, "<gupdate>")
-
-        self.assertFalse(
-            publisher.publish_staged(
-                [browseros_spec.key, browserclaw_spec.key, extension_spec.key],
-                publish=True,
-                repair_invalid_live=True,
-            )
-        )
-        self.assertEqual(self.client.calls, [])
-
-    def test_mixed_repair_batch_is_retry_safe(self):
-        browseros_spec = server_feed("browseros-server", "prod")
-        browserclaw_spec = server_feed("browserclaw-server", "prod")
-        browseros = _server_appcast("browseros-server", "prod", "0.0.127")
-        browserclaw = _server_appcast("browserclaw-server", "prod", "0.0.15")
-        publisher = self._publisher(
-            {
-                browseros_spec.key: browseros.encode(),
-                browserclaw_spec.key: _wrong_channel_server_appcast(
-                    "browserclaw-server", "0.0.15"
-                ).encode(),
-            }
-        )
-        self._write_staged(publisher, browseros_spec.key, browseros)
-        self._write_staged(publisher, browserclaw_spec.key, browserclaw)
-        keys = [browseros_spec.key, browserclaw_spec.key]
-
-        self.assertTrue(
-            publisher.publish_staged(
-                keys,
-                publish=True,
-                repair_invalid_live=True,
-            )
-        )
-        self.assertEqual(len(self.client.calls), 2)
-
-        self.client.calls.clear()
-        self.assertTrue(
-            publisher.publish_staged(
-                keys,
-                publish=True,
-                repair_invalid_live=True,
-            )
-        )
-        self.assertEqual(self.client.calls, [])
-
-    def test_tracked_snapshots_have_canonical_metadata(self):
-        updates = Path(__file__).resolve().parents[5] / "updates"
-
-        # These files are release outputs, so pin stable schema and ownership
-        # invariants instead of versions or whole-file hashes. Otherwise every
-        # valid snapshot promotion makes the default branch's test suite stale.
-        for bundle_id in ("browseros-server", "browserclaw-server"):
-            spec = server_feed(bundle_id, "prod")
-            with self.subTest(key=spec.key):
-                content = (updates / "server" / spec.key).read_text()
-                self.assertEqual((spec.kind, spec.channel), ("server", "prod"))
-                self.assertEqual(
-                    extract_channel_metadata(content),
-                    (spec.title, spec.link),
-                )
-                self.assertIn(
-                    f"<description>{spec.title} binary updates</description>",
-                    content,
-                )
-                self.assertIsNotNone(extract_appcast_version(content))
-
-        expected_extension_ids = {
-            extension.extension_id
-            for extension in EXTENSIONS
-            if extension.in_update_feed
-        }
-        for channel in ("alpha", "prod"):
-            spec = update_manifest_feed(channel)
-            with self.subTest(key=spec.key):
-                manifest = (updates / spec.key).read_text()
-                self.assertEqual(
-                    (spec.kind, spec.channel), ("extensions", channel)
-                )
-                self.assertEqual(
-                    set(extract_manifest_versions(manifest)),
-                    expected_extension_ids,
-                )
-
-    def test_browserclaw_snapshots_use_current_product_title(self):
-        updates = Path(__file__).resolve().parents[5] / "updates" / "browser"
-
-        for spec in browser_feeds_for_product("browserclaw"):
-            with self.subTest(key=spec.key):
-                content = (updates / spec.key).read_text()
-                self.assertEqual(
-                    extract_channel_metadata(content),
-                    (spec.title, spec.link),
-                )
-                self.assertNotIn("<title>BrowserClaw", content)
-
     def test_extensions_json_skips_head_and_publishes(self):
         spec = feed_by_key("extensions/extensions.alpha.json")
         publisher = self._publisher()
@@ -1258,50 +840,6 @@ class PublisherTestCase(unittest.TestCase):
                 )
                 self.assertEqual(self.client.calls, [])
 
-    def test_extension_manifests_require_exact_ids_and_canonical_crx_binding(self):
-        canonical = render_update_manifest(EXTENSION_VERSIONS)
-        invalid = (
-            render_update_manifest(
-                {
-                    name: version
-                    for name, version in EXTENSION_VERSIONS.items()
-                    if name != "browserclaw"
-                }
-            ),
-            canonical.replace("pjimfkbpehlcllblajnpfamdfjhhlgkc", "a" * 32),
-            canonical.replace(
-                "pjimfkbpehlcllblajnpfamdfjhhlgkc",
-                "bflpfmnmnokmjhmgnolecpppdbdophmk",
-            ),
-            canonical.replace(
-                "agent-0.0.118.0.crx",
-                "browserclaw-0.1.7.0.crx",
-            ),
-            canonical.replace(
-                'version="0.0.118.0"',
-                'version="0.0.119.0"',
-            ),
-        )
-
-        for key in (
-            "extensions/update-manifest.alpha.xml",
-            "extensions/bundled-manifest.xml",
-        ):
-            for content in invalid:
-                with self.subTest(key=key, content=content):
-                    publisher = self._publisher()
-                    self.assertFalse(
-                        publisher.publish(
-                            feed_by_key(key),
-                            content,
-                            publish=True,
-                            allow_downgrade=True,
-                            repair_invalid_live=True,
-                        )
-                    )
-                    self.assertEqual(self.client.calls, [])
-                    self.assertEqual(self.head_calls, [])
-
     def test_publish_staged_extension_pair_writes_manifest_before_json(self):
         publisher = self._publisher()
         json_key = "extensions/extensions.alpha.json"
@@ -1341,30 +879,6 @@ class PublisherTestCase(unittest.TestCase):
                 repair_invalid_live=True,
             )
         )
-        self.assertEqual(self.client.calls, [])
-
-    def test_publish_staged_json_requires_selected_or_valid_live_manifest(self):
-        json_key = "extensions/extensions.alpha.json"
-        manifest_key = "extensions/update-manifest.alpha.xml"
-
-        publisher = self._publisher()
-        self._write_staged(publisher, json_key, render_extensions_json("alpha"))
-        self.assertFalse(publisher.publish_staged([json_key], publish=True))
-        self.assertEqual(self.client.calls, [])
-
-        publisher = self._publisher(
-            {
-                manifest_key: render_update_manifest(
-                    {
-                        name: version
-                        for name, version in EXTENSION_VERSIONS.items()
-                        if name != "browserclaw"
-                    }
-                ).encode()
-            }
-        )
-        self._write_staged(publisher, json_key, render_extensions_json("alpha"))
-        self.assertFalse(publisher.publish_staged([json_key], publish=True))
         self.assertEqual(self.client.calls, [])
 
     def test_publish_staged_keeps_manifest_repair_and_bundled_independent(self):
@@ -1609,18 +1123,6 @@ class PublisherTestCase(unittest.TestCase):
         absent = statuses["appcast-win-arm64.xml"]
         self.assertIsNone(absent.live_version)
         self.assertIsNone(absent.last_published)
-
-    def test_unpublishable_spec_refuses_publish_allows_dry_run(self):
-        spec = replace(feed_by_key("appcast-claw.xml"), publishable=False)
-        content = render_browser_appcast(
-            spec, _artifact(), "0.47.0.2", "10000.0.47.0.2", "2026-06-19T06:41:33Z"
-        )
-        publisher = self._publisher()
-
-        self.assertTrue(publisher.publish(spec, content))
-        self.assertFalse(publisher.publish(spec, content, publish=True))
-        self.assertEqual(self.client.calls, [])
-
 
 if __name__ == "__main__":
     unittest.main()

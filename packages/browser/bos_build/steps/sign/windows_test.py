@@ -47,82 +47,6 @@ WidevineCdm\\_platform_specific\\win_x64\\widevinecdm.dll: %(VersionDir)s\\Widev
 
 
 class WindowsSignPathsTest(unittest.TestCase):
-    def test_browseros_and_claw_server_binaries_are_expected_for_signing(self):
-        build_output_dir = Path("/tmp/out/Default")
-
-        self.assertEqual(
-            get_browseros_server_binary_paths(build_output_dir),
-            [
-                build_output_dir
-                / "BrowserOSServer"
-                / "default"
-                / "resources"
-                / "bin"
-                / "browseros_server.exe",
-                build_output_dir
-                / "BrowserClawServer"
-                / "default"
-                / "resources"
-                / "bin"
-                / "browseros-claw-server.exe",
-            ],
-        )
-
-    def test_missing_optional_claw_binary_is_not_required_before_packaging(self):
-        with TemporaryDirectory() as tmp:
-            build_output_dir = Path(tmp)
-            self._write_binary(
-                build_output_dir
-                / "BrowserOSServer"
-                / "default"
-                / "resources"
-                / "bin"
-                / "browseros_server.exe"
-            )
-
-            self.assertEqual(
-                get_existing_browseros_server_binary_paths(build_output_dir),
-                [
-                    build_output_dir
-                    / "BrowserOSServer"
-                    / "default"
-                    / "resources"
-                    / "bin"
-                    / "browseros_server.exe"
-                ],
-            )
-            self.assertEqual(
-                get_missing_required_browseros_server_binary_paths(build_output_dir),
-                [],
-            )
-
-    def test_missing_claw_binary_is_required_once_root_is_packaged(self):
-        with TemporaryDirectory() as tmp:
-            build_output_dir = Path(tmp)
-            self._write_binary(
-                build_output_dir
-                / "BrowserOSServer"
-                / "default"
-                / "resources"
-                / "bin"
-                / "browseros_server.exe"
-            )
-            (
-                build_output_dir / "BrowserClawServer" / "default" / "resources" / "bin"
-            ).mkdir(parents=True)
-
-            self.assertEqual(
-                get_missing_required_browseros_server_binary_paths(build_output_dir),
-                [
-                    build_output_dir
-                    / "BrowserClawServer"
-                    / "default"
-                    / "resources"
-                    / "bin"
-                    / "browseros-claw-server.exe"
-                ],
-            )
-
     def test_sign_executables_fails_when_required_server_binary_missing(self):
         with TemporaryDirectory() as tmp:
             build_output_dir = Path(tmp)
@@ -131,37 +55,6 @@ class WindowsSignPathsTest(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "browseros_server.exe"):
                 WindowsSignModule()._sign_executables(
                     build_output_dir, self._ctx("browseros")
-                )
-
-    def test_missing_chrome_is_fatal_for_each_product(self):
-        for product_id in ("browseros", "browserclaw"):
-            with self.subTest(product=product_id), TemporaryDirectory() as tmp:
-                build_output_dir = Path(tmp)
-                for binary in get_browseros_server_binary_paths(
-                    build_output_dir, product_id
-                ):
-                    self._write_binary(binary)
-
-                with mock.patch(
-                    "bos_build.steps.sign.windows.sign_with_codesigntool"
-                ) as sign:
-                    with self.assertRaisesRegex(
-                        RuntimeError, "Missing primary browser executable:.*chrome.exe"
-                    ):
-                        WindowsSignModule()._sign_executables(
-                            build_output_dir, self._ctx(product_id)
-                        )
-
-                sign.assert_not_called()
-
-    def test_browserclaw_requires_claw_binary(self):
-        with TemporaryDirectory() as tmp:
-            build_output_dir = Path(tmp)
-            self._write_binary(build_output_dir / "chrome.exe")
-
-            with self.assertRaisesRegex(RuntimeError, "browseros-claw-server.exe"):
-                WindowsSignModule()._sign_executables(
-                    build_output_dir, self._ctx("browserclaw")
                 )
 
     def test_packaged_browser_binaries_follow_the_release_manifest(self):

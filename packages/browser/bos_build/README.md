@@ -1,8 +1,15 @@
 # bos_build
 
-The build and release system for BrowserOS and BrowserClaw. One Python CLI
+The build and release system inherited from BrowserOS. One Python CLI
 (`browseros`) turns a Chromium checkout into signed, packaged browsers, then
 ships them.
+
+> Roo builds only the `browseros` product. The BrowserClaw ("BrowserOS neo")
+> product, its Rust server, extension and Docker image were removed. The
+> release workflows and R2/CDN buckets this README names belong to upstream
+> BrowserOS and are not part of this repository; see
+> [`docs/project/CHROMIUM_REBUILD.md`](../../../docs/project/CHROMIUM_REBUILD.md)
+> for what a Roo rebuild needs.
 
 Run everything from `packages/browser`:
 
@@ -29,13 +36,12 @@ live.
 | --- | --- |
 | Build on my machine | `browseros build --preset debug` |
 | See exactly what a build will run | `browseros build --preset release --show-plan` |
-| Release BrowserOS or BrowserClaw | `gh workflow run release-browseros.yml` |
+| Release BrowserOS | `gh workflow run release-browseros.yml` |
 | Make a staged release live | `browseros release publish`, then `browseros release appcast --publish` |
 | Release an extension CRX to alpha | `gh workflow run release-extensions.yml` |
 | Preview or promote extension feeds | `gh workflow run release-extension-feeds.yml` |
 | Repair a tracked browser/server appcast | `gh workflow run repair-update-feed.yml` |
-| Publish the Neo Docker image | `gh workflow run release-docker.yml -f version=<version>` |
-| Grab today's signed mac build | Download the `nightly-browseros` / `nightly-browserclaw` prerelease |
+| Grab today's signed mac build | Download the `nightly-browseros` prerelease |
 | Check the patch stack | `browseros dev doctor` |
 
 ## Mental model
@@ -47,8 +53,7 @@ preset + product + platform + arch + switches  ->  ordered list of steps
 ```
 
 - **preset** — `release` or `debug`. Owns the shape of the pipeline.
-- **product** — `browseros` or `browserclaw`. One file each,
-  `products/<id>/product.py`.
+- **product** — `browseros`, defined in `products/browseros/product.py`.
 - **platform** — taken from the host: macOS, Windows, Linux.
 - **arch** — `arm64`, `x64`, or `universal` (macOS only; expands into three
   sequential runs).
@@ -109,7 +114,7 @@ missing.
 browseros build --preset debug --chromium-src ~/chromium/src
 
 # Signed local release build, macOS arm64.
-browseros build --preset release --product browserclaw --arch arm64
+browseros build --preset release --product browseros --arch arm64
 
 # Source-built integration lane without signing or upload.
 browseros build --preset release --product browseros --arch arm64 \
@@ -118,7 +123,7 @@ browseros build --preset release --product browseros --arch arm64 \
 
 # Release-shaped Windows build against a checkout you already have (one line —
 # a Windows path and a shell line-continuation both want the backslash).
-browseros build --preset release --provision none --no-clean --product browserclaw --arch x64 --sign --upload --chromium-src C:\src\chromium-3\src
+browseros build --preset release --provision none --no-clean --product browseros --arch x64 --sign --upload --chromium-src C:\src\chromium-3\src
 
 # Resume after a failure, without recompiling.
 browseros build --preset release --from sign_macos
@@ -146,22 +151,16 @@ ephemeral runners — live in [`docs/build-cli.md`](docs/build-cli.md).
 
 ## Release a browser
 
-Full releases are dispatch-only. By default Neo builds Linux x64 and arm64;
-BrowserOS builds Linux x64. Both build signed Windows x64 and signed macOS
-arm64, x64, and universal. Dispatch from the default branch:
+Full releases are dispatch-only. BrowserOS builds Linux x64, signed Windows
+x64, and signed macOS arm64, x64, and universal. Dispatch from the default
+branch:
 
 ```bash
 gh workflow run release-browseros.yml --ref main
-gh workflow run release-browserclaw.yml --ref main
 ```
 
 BrowserOS has no platform, component, extension-channel, or signing inputs.
-BrowserOS neo accepts `platforms`, `macos_arch`, `linux_arch`, and `publication`, whose
-defaults are the full release; `publication=draft-only` keeps both components
-private for test builds (see [`docs/release-ci.md`](docs/release-ci.md#dispatch)).
-Neo defaults to `linux_arch=all`; select `linux_arch=x64` or `arm64` to narrow
-the published-resource Linux build. Standalone/reusable Linux workflows retain
-their x64 default. See [the Linux arm64 design and build instructions](docs/linux-arm64.md).
+Standalone/reusable Linux workflows default to x64. See [the Linux arm64 design and build instructions](docs/linux-arm64.md).
 The workflow freezes the dispatch SHA, publishes the product server and
 extension to alpha in strict order, and passes their exact output versions into
 every native browser lane. The committed onboarding version is pinned too, so queued
@@ -202,7 +201,7 @@ browseros release appcast --version <version> --product browseros
 browseros release appcast --version <version> --product browseros --publish
 ```
 
-Swap in `--product browserclaw` for the other product. If you need to recreate
+If you need to recreate
 the draft GitHub release by hand, that is
 `browseros release github create --version <version> --draft --product <id>`.
 Server OTA publication stays separate from a full browser release. A bare
@@ -214,12 +213,12 @@ Lane-by-lane detail, required secrets, runner cost, and troubleshooting:
 
 ## Release extensions
 
-Four extensions ship as signed CRXs: `agent`, `controller`, `bugreporter`,
-`browserclaw`. `agent` and `browserclaw` build from this repo; the other two are
-cloned from external repos. All four version independently of the browser.
+Three extensions ship as signed CRXs: `agent`, `controller` and `bugreporter`.
+`agent` builds from this repo; the other two are cloned from external repos.
+All three version independently of the browser.
 
 The standalone workflow owns the default alpha lifecycle: for the in-repo
-`agent` and `browserclaw` extensions it allocates the next version when
+`agent` extension it allocates the next version when
 `version` is omitted, builds and verifies the immutable CRX, publishes the
 GitHub release, merges the coherent tracked alpha snapshots through a
 short-lived pull request, and uploads those exact feed files to R2. External
@@ -228,17 +227,17 @@ their source commit is not the monorepo release SHA.
 
 ```bash
 gh workflow run release-extensions.yml \
-  -f extension=browserclaw
+  -f extension=agent
 
 gh workflow run release-extensions.yml \
-  -f version=0.1.10.0 \
-  -f extension=browserclaw
+  -f version=0.0.118.0 \
+  -f extension=agent
 ```
 
 The tracked commit updates `update-manifest.alpha.xml`,
 `extensions.alpha.json`, and `bundled-manifest.xml` together. `controller` still
 releases a CRX but has no alpha entry because it is not registered in the client
-update feed. Selecting `all` requires one explicit version shared by all four
+update feed. Selecting `all` requires one explicit version shared by all three
 extensions. A deferred build leaves its draft private; its later `finalize`
 dispatch performs the alpha update.
 
@@ -247,11 +246,11 @@ Use the feed workflow for previews, repairs, or explicit production promotion:
 ```bash
 gh workflow run release-extension-feeds.yml \
   -f channel=prod \
-  -f pins=browserclaw=0.1.10.0
+  -f pins=agent=0.0.118.0
 
 gh workflow run release-extension-feeds.yml \
   -f channel=prod \
-  -f pins=browserclaw=0.1.10.0 \
+  -f pins=agent=0.0.118.0 \
   -f publish=true
 ```
 
@@ -288,7 +287,7 @@ browseros ext release --version 0.0.118 --name agent
 
 # Feeds only, no CRX build. Pin versions; anything unset carries over from live.
 browseros release extensions --channel alpha --set agent=0.0.118
-browseros release extensions --channel alpha --set browserclaw=0.1.4 --publish
+browseros release extensions --channel alpha --set agent=0.0.118 --publish
 ```
 
 `release extensions` regenerates the update manifest, `extensions.json`, and the
@@ -304,19 +303,13 @@ its own package file:
 | Bundle | Version source | Workflow | Tag |
 | --- | --- | --- | --- |
 | BrowserOS agent server | `packages/roo-agent/apps/server/package.json` | `release-server.yml` | `agent-server/v*` |
-| BrowserClaw server | `.../apps/claw-server/Cargo.toml` | `release-claw-server.yml` | `claw-server/v*` |
 | BrowserOS onboarding | `.../apps/app-onboard/package.json` | `release-app-onboard.yml` | `app-onboard/v*` |
-| BrowserClaw onboarding | `.../apps/claw-onboard/package.json` | `release-claw-onboard.yml` | `claw-onboard/v*` |
 
-BrowserClaw browser builds and server OTA both consume the server bundles
-published under the historical `claw-server-rust/prod-resources` key. The source
-package is `claw-server`; release records still use the `claw-server-rust` ID.
-Packaging
-normalizes the binary name to `browseros-claw-server` for browser compatibility.
+The server build names its binary `roo-server`; `config/copy_resources.yaml`
+renames it to `bin/browseros_server`, the path the browser starts.
 
-One dispatch-only family workflow builds both signed macOS nightlies on the
-self-hosted Mac and publishes the `nightly-browseros` and
-`nightly-browserclaw` rolling prereleases. It freezes one source SHA, reserves
+One dispatch-only family workflow builds the signed macOS nightly on the
+self-hosted Mac and publishes the `nightly-browseros` rolling prerelease. It freezes one source SHA, reserves
 one shared browser version in a draft transaction PR, prepares exact private
 component resources, and builds both products before public component
 finalization. Five tracked server/extension snapshots then reach `main` in one
@@ -371,14 +364,13 @@ non-interactive Python surface the build steps depend on.
 | [`docs/warpbuild-ci.md`](docs/warpbuild-ci.md) | A Linux or Windows cloud build is slow, stuck, or expensive |
 | [`docs/nightly-macos-ci.md`](docs/nightly-macos-ci.md) | You are debugging a signed nightly or setting up the Mac builder |
 | [`docs/windows-install-verification.md`](docs/windows-install-verification.md) | You are hand-verifying a Windows installer before shipping |
-| [`docs/docker-image.md`](docs/docker-image.md) | You are building, testing, or publishing the Neo Docker image |
 
 Team-only context lives in the `.internal-docs/` submodule (private; nothing
 there is needed to build BrowserOS):
 
 - `setup/release-browser.md` — the operator runbook for one browser release,
   including rollback
-- `setup/release-server.md` — publishing server, claw-server, and onboard bundles
+- `setup/release-server.md` — publishing server and onboard bundles
 - `setup/nightlies.md` — the two mac nightlies and the machine behind them
 - `architecture/release-workflows.md` — how the workflows fit together. Older
   than `docs/release-ci.md`; when they disagree, the workflow files win.

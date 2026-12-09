@@ -134,26 +134,8 @@ def server_build_command(
             ),
             agent_root / "dist/prod/server" / target.id,
         )
-    suffix = ".exe" if target.os == "windows" else ""
-    binary = cargo_target_dir / target.cargo_triple / "release" / (
-        f"browseros-claw-server-rs{suffix}"
-    )
-    return (
-        (
-            "cargo",
-            "build",
-            "--release",
-            "--locked",
-            "-p",
-            "claw-server",
-            "--bin",
-            "browseros-claw-server-rs",
-            "--target",
-            target.cargo_triple,
-            "--manifest-path",
-            str(agent_root / "Cargo.toml"),
-        ),
-        binary,
+    raise ValueError(
+        f"Unsupported server builder {bundle.source_builder!r} for {product}"
     )
 
 
@@ -246,11 +228,6 @@ def validate_server_resources(
         runtime = destination.joinpath(*PurePosixPath(runtime_path).parts)
         if not runtime.stat().st_mode & 0o100:
             raise ValueError(f"Server runtime is not executable: {runtime_path}")
-    if product == "browserclaw":
-        if "resources/skills/browserclaw/SKILL.md" not in declared:
-            raise ValueError("BrowserOS neo server artifact is missing its skill")
-        if any("browseros-claw-server-rs" in path for path in declared):
-            raise ValueError("BrowserOS neo staged the legacy -rs runtime name")
     return ServerResourceResult(
         product=product,
         target=target,
@@ -287,27 +264,12 @@ class ServerResourceBuilder:
 
     def _preflight(self, product: str, target: ServerTarget) -> ServerBundle:
         bundle = _server_bundle(product)
-        tool = "bun" if bundle.source_builder == "bun" else "cargo"
-        if bundle.source_builder == "cargo" and self.host_platform != target.os:
+        if bundle.source_builder != "bun":
             raise RuntimeError(
-                f"BrowserOS neo target {target.id} requires host {target.os}; "
-                f"current host is {self.host_platform}"
+                f"Unsupported server builder {bundle.source_builder!r} for {product}"
             )
-        if self.which(tool) is None:
-            action = "install Bun" if tool == "bun" else "install Rust and Cargo"
-            raise RuntimeError(f"Cannot build {target.id}: {action}")
-        if bundle.source_builder == "cargo":
-            if self.which("rustup") is None:
-                raise RuntimeError(f"Cannot build {target.id}: install Rust with rustup")
-            try:
-                installed_targets = self.rust_targets()
-            except (OSError, subprocess.CalledProcessError) as exc:
-                raise RuntimeError("Could not query installed Rust targets") from exc
-            if target.cargo_triple not in installed_targets:
-                raise RuntimeError(
-                    f"Cannot build {target.id}: run rustup target add "
-                    f"{target.cargo_triple}"
-                )
+        if self.which("bun") is None:
+            raise RuntimeError(f"Cannot build {target.id}: install Bun")
         return bundle
 
     def preflight(self, *, product: str, target: str) -> None:
@@ -356,24 +318,14 @@ class ServerResourceBuilder:
         )
         environment = {**os.environ, "CARGO_TARGET_DIR": str(self.cargo_target_dir)}
         self.run(command, self.agent_root, environment)
-        if bundle.source_builder == "bun":
-            self._stage_bun(
-                artifact,
-                destination,
-                bundle,
-                target_spec,
-                normalized_version,
-                source_sha,
-            )
-        else:
-            self._stage_rust(
-                artifact,
-                destination,
-                bundle,
-                target_spec,
-                normalized_version,
-                source_sha,
-            )
+        self._stage_bun(
+            artifact,
+            destination,
+            bundle,
+            target_spec,
+            normalized_version,
+            source_sha,
+        )
         return validate_server_resources(
             destination,
             product=product,
@@ -404,48 +356,6 @@ class ServerResourceBuilder:
         if target.os != "windows":
             runtime.chmod(runtime.stat().st_mode | 0o755)
         document["sourceSha"] = source_sha
-        (destination / "artifact-metadata.json").write_text(
-            json.dumps(document, indent=2, sort_keys=True) + "\n",
-            encoding="utf-8",
-        )
-
-    def _stage_rust(
-        self,
-        artifact: Path,
-        destination: Path,
-        bundle: ServerBundle,
-        target: ServerTarget,
-        version: str,
-        source_sha: str,
-    ) -> None:
-        if not artifact.is_file():
-            raise FileNotFoundError(f"Cargo build did not produce {artifact}")
-        suffix = ".exe" if target.os == "windows" else ""
-        runtime = destination / "resources/bin" / f"{bundle.runtime_binary_name}{suffix}"
-        runtime.parent.mkdir(parents=True)
-        shutil.copy2(artifact, runtime)
-        if target.os != "windows":
-            runtime.chmod(0o755)
-        skill_source = self.agent_root / "resources/skills/browserclaw/SKILL.md"
-        if not skill_source.is_file():
-            raise FileNotFoundError(f"BrowserOS neo skill is missing: {skill_source}")
-        skill = destination / "resources/skills/browserclaw/SKILL.md"
-        skill.parent.mkdir(parents=True)
-        shutil.copy2(skill_source, skill)
-        files = [runtime, skill]
-        document = {
-            "version": version,
-            "target": target.id,
-            "sourceSha": source_sha,
-            "files": [
-                {
-                    "path": path.relative_to(destination).as_posix(),
-                    "size": path.stat().st_size,
-                    "sha256": _sha256(path),
-                }
-                for path in files
-            ],
-        }
         (destination / "artifact-metadata.json").write_text(
             json.dumps(document, indent=2, sort_keys=True) + "\n",
             encoding="utf-8",

@@ -126,19 +126,6 @@ class ComponentReleaseCliTest(unittest.TestCase):
             r2_bucket="browseros",
         )
 
-    def test_manifest_versions_become_public_extension_allocations(self) -> None:
-        content = render_update_manifest({"browserclaw": "0.1.9.0"})
-        with mock.patch(
-            "bos_build.cli.release_component._read_manifest", return_value=content
-        ):
-            allocations = _manifest_allocations(
-                "browserclaw", ["https://cdn.browseros.com/extensions/update.xml"]
-            )
-
-        self.assertEqual(len(allocations), 1)
-        self.assertEqual(allocations[0].version, "0.1.9.0")
-        self.assertTrue(allocations[0].public)
-
     def test_stamp_updates_only_selected_component_files(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

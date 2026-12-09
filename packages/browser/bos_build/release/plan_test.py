@@ -66,13 +66,12 @@ def bundled_manifest(versions: dict[str, str] | None = None) -> str:
     selected = versions or {
         "agent": "0.0.123.0",
         "bugreporter": "54.0.0.0",
-        "browserclaw": "0.1.7.0",
     }
     lines = [
         "<?xml version='1.0' encoding='UTF-8'?>",
         '<gupdate xmlns="http://www.google.com/update2/response" protocol="2.0">',
     ]
-    for name in ("bugreporter", "agent", "browserclaw"):
+    for name in ("bugreporter", "agent"):
         spec = extension_by_name(name)
         version = selected[name]
         lines.extend(
@@ -90,12 +89,9 @@ def resource_pins(components: list[Component]) -> dict[str, ResourcePin]:
     selected = {
         {
             "browseros-server": "browseros_server",
-            "browserclaw-server": "browserclaw_server",
-            "browserclaw-onboard": "browserclaw_onboard",
         }[component.name]: component
         for component in components
-        if component.name
-        in {"browseros-server", "browserclaw-server", "browserclaw-onboard"}
+        if component.name in {"browseros-server"}
     }
     pins = {}
     for index, family in enumerate(RESOURCE_FAMILIES, start=1):
@@ -163,43 +159,6 @@ class ReleasePlanTest(unittest.TestCase):
             http_head=self.probe,
             resource_pins=resource_pins(selected_components),
         )
-
-    def test_selected_extension_preserves_other_pins_and_overrides_one(self) -> None:
-        with tempfile.TemporaryDirectory() as temp_dir:
-            result = self.create(
-                Path(temp_dir),
-                components=[
-                    Component(
-                        "browseros-server", "0.0.22", "agent-server/v0.0.22", SOURCE_SHA
-                    ),
-                    Component(
-                        "agent-extension",
-                        "0.0.124.0",
-                        "ext-agent/v0.0.124.0",
-                        SOURCE_SHA,
-                    ),
-                ],
-                manifest=bundled_manifest(),
-            )
-
-            manifest_bytes = result.manifest_path.read_bytes()
-            versions = extract_manifest_versions(manifest_bytes.decode())
-            self.assertEqual(
-                versions,
-                {
-                    extension_by_name("agent").extension_id: "0.0.124.0",
-                    extension_by_name("bugreporter").extension_id: "54.0.0.0",
-                    extension_by_name("browserclaw").extension_id: "0.1.7.0",
-                },
-            )
-            urls = extract_enclosure_urls(manifest_bytes.decode())
-            self.assertIn(
-                "https://cdn.browseros.com/extensions/agent-0.0.124.0.crx",
-                urls,
-            )
-            self.assertNotIn("latest", result.manifest_url)
-            self.assertEqual(self.client.objects[result.manifest_key], manifest_bytes)
-            self.assertIn(result.manifest_url, self.probed)
 
     def test_skipped_extension_emits_an_immutable_manifest_snapshot(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -269,29 +228,6 @@ class ReleasePlanTest(unittest.TestCase):
                 )
             )
 
-    def test_plan_records_every_resource_pin(self) -> None:
-        with tempfile.TemporaryDirectory() as temp_dir:
-            result = self.create(Path(temp_dir))
-            plan = json.loads(result.plan_path.read_text())
-
-            self.assertEqual(plan["schema_version"], 2)
-            self.assertEqual(
-                result.resource_versions,
-                {
-                    "browserclaw_onboard": "0.0.3",
-                    "browserclaw_server": "0.0.2",
-                    "browseros_onboard": "0.0.4",
-                    "browseros_server": "0.0.1",
-                },
-            )
-            self.assertEqual(
-                {
-                    name: value["version"]
-                    for name, value in plan["resource_pins"].items()
-                },
-                result.resource_versions,
-            )
-
     def test_retry_rejects_same_bytes_with_conflicting_binding(self) -> None:
         with (
             tempfile.TemporaryDirectory() as first,
@@ -335,48 +271,6 @@ class ReleasePlanTest(unittest.TestCase):
             self.assertNotEqual(first_result.plan_key, second_result.plan_key)
             self.assertIn("run-30418029456-attempt-2", first_result.plan_key)
             self.assertIn("run-30418029456-attempt-3", second_result.plan_key)
-
-    def test_plan_records_exact_source_and_sorted_components(self) -> None:
-        with tempfile.TemporaryDirectory() as temp_dir:
-            result = self.create(
-                Path(temp_dir),
-                product="browserclaw",
-                extension_name="browserclaw",
-                components=[
-                    Component(
-                        "browserclaw-extension",
-                        "0.1.8.0",
-                        "ext-browserclaw/v0.1.8.0",
-                        SOURCE_SHA,
-                    ),
-                    Component(
-                        "browserclaw-server",
-                        "0.0.22",
-                        "claw-server/v0.0.22",
-                        SOURCE_SHA,
-                    ),
-                    Component(
-                        "browserclaw-onboard",
-                        "0.0.4",
-                        "claw-onboard/v0.0.4",
-                        SOURCE_SHA,
-                    ),
-                ],
-                manifest=bundled_manifest(),
-            )
-            plan = json.loads(result.plan_path.read_text(encoding="utf-8"))
-
-            self.assertEqual(plan["source_sha"], SOURCE_SHA)
-            self.assertEqual(plan["workflow_run_id"], "30418029456")
-            self.assertEqual(plan["workflow_run_attempt"], 2)
-            self.assertEqual(
-                [component["name"] for component in plan["components"]],
-                [
-                    "browserclaw-extension",
-                    "browserclaw-onboard",
-                    "browserclaw-server",
-                ],
-            )
 
     def test_source_mismatch_duplicate_and_unknown_components_fail(self) -> None:
         cases = (
@@ -626,13 +520,6 @@ class ReleasePlanTest(unittest.TestCase):
             )
             with self.assertRaisesRegex(ValueError, "unsafe output"):
                 _write_github_output(root / "github-output", result)
-
-    def test_complete_manifest_has_exactly_the_known_extensions(self) -> None:
-        self.assertEqual(
-            {extension.name for extension in EXTENSIONS},
-            {"agent", "browserclaw", "bugreporter"},
-        )
-
 
 if __name__ == "__main__":
     unittest.main()

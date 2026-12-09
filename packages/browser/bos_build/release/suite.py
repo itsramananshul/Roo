@@ -50,29 +50,26 @@ _GATE_SCHEMA = "browseros-release-suite-gate-v1"
 _MARKER_RE = re.compile(r"<!-- browseros-release-suite-v1\n(.*?)\n-->", re.DOTALL)
 _SHA_RE = re.compile(r"[0-9a-fA-F]{40}")
 _TRANSACTION_BRANCH_RE = re.compile(
-    r"^bot/release-(nightly|full)-(?:(browseros|browserclaw)-)?([0-9a-f]{12})$"
+    r"^bot/release-(nightly|full)-(?:(browseros)-)?([0-9a-f]{12})$"
 )
 _BROWSER_VERSION_RE = re.compile(
     r"(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:\.(0|[1-9]\d*))?"
 )
 
-SUITE_PRODUCTS = ("browseros", "browserclaw")
+SUITE_PRODUCTS = ("browseros",)
 SUITE_RELEASE_COMPONENTS = (
     "server",
     "agent",
-    "claw-server-rust",
-    "browserclaw",
 )
 # Onboarding SPAs release independently from the family transaction. The suite
 # still freezes both committed versions so each product build receives the
 # matching immutable resource pin from the same source snapshot.
-SUITE_ONBOARDING_COMPONENTS = ("app-onboard", "claw-onboard")
+SUITE_ONBOARDING_COMPONENTS = ("app-onboard",)
 SUITE_COMPONENTS = (*SUITE_RELEASE_COMPONENTS, *SUITE_ONBOARDING_COMPONENTS)
 SUITE_STATE_PATHS = (
     "updates/extensions/bundled-manifest.xml",
     "updates/extensions/extensions.alpha.json",
     "updates/extensions/update-manifest.alpha.xml",
-    "updates/server/appcast-claw-server.alpha.xml",
     "updates/server/appcast-server.alpha.xml",
 )
 
@@ -104,8 +101,7 @@ def suite_state_paths(product: str = "") -> tuple[str, ...]:
     if not product:
         return SUITE_STATE_PATHS
     suite_products(product)
-    server = "appcast-server" if product == "browseros" else "appcast-claw-server"
-    return (*SUITE_STATE_PATHS[:3], f"updates/server/{server}.alpha.xml")
+    return (*SUITE_STATE_PATHS[:3], "updates/server/appcast-server.alpha.xml")
 
 
 @dataclass(frozen=True)

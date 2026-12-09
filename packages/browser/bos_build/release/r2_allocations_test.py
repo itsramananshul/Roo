@@ -28,35 +28,6 @@ class FakeR2Client:
 
 
 class R2AllocationDiscoveryTest(unittest.TestCase):
-    def test_each_supported_component_probes_only_the_requested_version(self) -> None:
-        cases = {
-            "server": ("0.0.130", "artifacts/server/0.0.130/"),
-            "claw-server-rust": (
-                "0.0.30",
-                "claw-server-rust/prod-resources/0.0.30/",
-            ),
-            "claw-onboard": (
-                "0.0.20",
-                "claw-onboard/prod-resources/0.0.20/",
-            ),
-            "agent": ("0.0.42.0", "extensions/agent-0.0.42.0.crx"),
-            "browserclaw": (
-                "0.0.9.0",
-                "extensions/browserclaw-0.0.9.0.crx",
-            ),
-        }
-        for component, (version, prefix) in cases.items():
-            client = FakeR2Client({None: {"Contents": [], "IsTruncated": False}}, {})
-            with self.subTest(component=component):
-                allocation = discover_r2_component_allocation(
-                    client, "browseros", component, version, SOURCE_SHA
-                )
-                self.assertIsNone(allocation)
-                self.assertEqual(
-                    client.list_calls,
-                    [{"Bucket": "browseros", "Prefix": prefix}],
-                )
-
     def test_server_probe_ignores_out_of_band_versions_and_blocks_mismatch(
         self,
     ) -> None:

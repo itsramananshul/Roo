@@ -285,15 +285,5 @@ class SlackRunSubscriberTest(unittest.TestCase):
             self.assertFalse(notifier.enabled)
             notifier.notify("title", "body", wait=True)
 
-    def test_browserclaw_identity_and_footer_use_context_product(self):
-        fake = _FakeNotifier()
-        sub = SlackRunSubscriber(_ctx(product="browserclaw"), notifier=fake)
-
-        sub(RunStarted(run="build", steps=("compile",)))
-
-        self.assertIn("BrowserOS neo", fake.messages[0]["title"])
-        self.assertIn("BrowserOS neo Build", fake.messages[0]["footer"])
-
-
 if __name__ == "__main__":
     unittest.main()

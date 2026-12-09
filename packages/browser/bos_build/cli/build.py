@@ -78,7 +78,7 @@ def main(
         None,
         "--product",
         "-p",
-        help="Product to build (browseros, browserclaw)",
+        help="Product to build (browseros)",
     ),
     modules: Optional[str] = typer.Option(
         None,
@@ -231,7 +231,7 @@ def main(
     \b
     Presets (Recommended - one pipeline definition, switches select):
       browseros build --preset release --product browseros --arch arm64
-      browseros build --preset release --product browserclaw --no-upload
+      browseros build --preset release --product browseros --no-upload
       browseros build --profile nightly-ci --arch x64
       browseros build --preset debug
 
@@ -286,7 +286,7 @@ def main(
     if options_provided > 1:
         log_error("Specify only ONE of: --preset/--profile, --modules, or phase flags")
         log_error("Examples:")
-        log_error("  browseros build --preset release --product browserclaw")
+        log_error("  browseros build --preset release --product browseros")
         log_error("  browseros build --setup --build --sign")
         log_error("  browseros build --modules clean,compile")
         raise typer.Exit(1)

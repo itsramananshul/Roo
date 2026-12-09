@@ -33,13 +33,6 @@ class CheckProductTest(unittest.TestCase):
         root = _mock_root(["browseros"])
         self.assertEqual(check_product(PRODUCTS["browseros"], root), [])
 
-    def test_missing_overlay_dir_reported_with_product_id(self):
-        root = _mock_root([])
-        findings = check_product(PRODUCTS["browserclaw"], root)
-        self.assertEqual(len(findings), 1)
-        self.assertIn("browserclaw", findings[0])
-        self.assertIn("overlay dir missing", findings[0])
-
     def test_each_missing_branding_file_reported(self):
         root = _mock_root(["browseros"])
         (

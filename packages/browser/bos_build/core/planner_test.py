@@ -613,18 +613,6 @@ class ProfileTest(unittest.TestCase):
     def test_flat_profile_has_no_modules(self):
         self.assertIsNone(self._load("preset: release\n").modules)
 
-    def test_modules_profile_parses(self):
-        prof = self._load(
-            "modules: [clean, compile]\n"
-            "product: browserclaw\n"
-            "arch: arm64\n"
-            "build_type: release\n"
-        )
-        self.assertEqual(prof.modules, ("clean", "compile"))
-        self.assertEqual(prof.build_type, "release")
-        self.assertEqual(prof.switches.product, "browserclaw")
-        self.assertEqual(prof.switches.architectures, ("arm64",))
-
     def test_modules_profile_defaults(self):
         prof = self._load("modules: [compile]\n")
         self.assertEqual(prof.modules, ("compile",))

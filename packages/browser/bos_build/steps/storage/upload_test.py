@@ -35,7 +35,6 @@ def _upload_ctx(
     return SimpleNamespace(
         env=SimpleNamespace(
             onboarding_resource_version=None,
-            browserclaw_server_resource_version=None,
             browseros_server_resource_version=None,
             bundled_product_extension_version=None,
             r2_bucket="browseros",
@@ -225,33 +224,6 @@ class UploadMetadataTest(unittest.TestCase):
             },
         )
 
-    def test_browserclaw_release_json_records_its_exact_components(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            ctx = _upload_ctx(
-                Path(tmp),
-                product_id="browserclaw",
-                display_name="BrowserOS neo",
-                artifact_prefix="BrowserOS_neo",
-            )
-            ctx.env.browserclaw_server_resource_version = "0.0.29"
-            ctx.env.bundled_product_extension_version = "0.2.2.0"
-            ctx.env.onboarding_resource_version = "0.0.15"
-
-            release = generate_release_json(
-                ctx,
-                [{"filename": "BrowserOS_neo_v1.2.3_x64.AppImage", "size": 12}],
-                "linux",
-            )
-
-        self.assertEqual(
-            release["component_versions"],
-            {
-                "claw-server-rust": "0.0.29",
-                "browserclaw": "0.2.2.0",
-                "claw-onboard": "0.0.15",
-            },
-        )
-
     def test_source_release_json_uses_candidate_provenance_not_github_sha(self) -> None:
         with (
             tempfile.TemporaryDirectory() as tmp,
@@ -365,127 +337,6 @@ class UploadMetadataTest(unittest.TestCase):
         self.assertEqual(artifact["sparkle_length"], 3)
         self.assertEqual(artifact["sha256"], hashlib.sha256(b"dmg").hexdigest())
         self.assertEqual(ctx.artifact_registry.get("release_metadata"), release)
-
-    def test_upload_filters_macos_artifacts_to_context_product(self) -> None:
-        cases = [
-            (
-                "browserclaw",
-                "BrowserOS neo",
-                "BrowserOS_neo",
-                "BrowserOS_neo_v1.2.3_arm64.dmg",
-                "BrowserOS_v1.2.3_arm64.dmg",
-            ),
-            (
-                "browseros",
-                "BrowserOS",
-                "BrowserOS",
-                "BrowserOS_v1.2.3_arm64.dmg",
-                "BrowserOS_neo_v1.2.3_arm64.dmg",
-            ),
-        ]
-
-        for product_id, display_name, prefix, selected_name, stale_name in cases:
-            with (
-                self.subTest(product_id=product_id),
-                tempfile.TemporaryDirectory() as tmp,
-                mock.patch("bos_build.steps.storage.upload.BOTO3_AVAILABLE", True),
-                mock.patch("bos_build.steps.storage.upload.IS_MACOS", lambda: True),
-                mock.patch("bos_build.steps.storage.upload.IS_WINDOWS", lambda: False),
-                mock.patch(
-                    "bos_build.steps.storage.upload.get_r2_client",
-                    return_value=object(),
-                ),
-                mock.patch(
-                    "bos_build.steps.storage.upload.get_release_json",
-                    return_value=None,
-                ),
-                mock.patch(
-                    "bos_build.steps.storage.upload.update_json_in_r2",
-                    side_effect=_first_receipt_write,
-                ) as update_receipt,
-                mock.patch(
-                    "bos_build.steps.storage.upload.upload_file_to_r2",
-                    return_value=True,
-                ) as upload_file,
-            ):
-                dist_dir = Path(tmp)
-                (dist_dir / selected_name).write_bytes(b"selected")
-                (dist_dir / stale_name).write_bytes(b"stale")
-                ctx = _upload_ctx(
-                    dist_dir,
-                    product_id=product_id,
-                    display_name=display_name,
-                    artifact_prefix=prefix,
-                )
-
-                success, release = upload_release_artifacts(ctx)
-
-                self.assertTrue(success)
-                self.assertEqual(
-                    release["artifacts"]["arm64"]["filename"], selected_name
-                )
-                uploaded_names = [
-                    Path(call.args[1]).name for call in upload_file.call_args_list
-                ]
-                self.assertEqual(uploaded_names, [selected_name])
-                self.assertEqual(
-                    update_receipt.call_args.args[1],
-                    f"releases/{product_id}/1.2.3/macos/release.json",
-                )
-
-    def test_upload_keeps_same_product_macos_arch_artifacts(self) -> None:
-        with (
-            tempfile.TemporaryDirectory() as tmp,
-            mock.patch("bos_build.steps.storage.upload.BOTO3_AVAILABLE", True),
-            mock.patch("bos_build.steps.storage.upload.IS_MACOS", lambda: True),
-            mock.patch("bos_build.steps.storage.upload.IS_WINDOWS", lambda: False),
-            mock.patch(
-                "bos_build.steps.storage.upload.get_r2_client", return_value=object()
-            ),
-            mock.patch(
-                "bos_build.steps.storage.upload.get_release_json", return_value=None
-            ),
-            mock.patch(
-                "bos_build.steps.storage.upload.update_json_in_r2",
-                side_effect=_first_receipt_write,
-            ) as update_receipt,
-            mock.patch(
-                "bos_build.steps.storage.upload.upload_file_to_r2",
-                return_value=True,
-            ) as upload_file,
-        ):
-            dist_dir = Path(tmp)
-            product_names = [
-                "BrowserOS_neo_v1.2.3_arm64.dmg",
-                "BrowserOS_neo_v1.2.3_x64.dmg",
-                "BrowserOS_neo_v1.2.3_universal.dmg",
-            ]
-            for name in product_names:
-                (dist_dir / name).write_bytes(name.encode())
-            (dist_dir / "BrowserOS_v1.2.3_arm64.dmg").write_bytes(b"stale")
-            ctx = _upload_ctx(
-                dist_dir,
-                product_id="browserclaw",
-                display_name="BrowserOS neo",
-                artifact_prefix="BrowserOS_neo",
-            )
-
-            success, release = upload_release_artifacts(ctx)
-
-        self.assertTrue(success)
-        self.assertEqual(set(release["artifacts"]), {"arm64", "x64", "universal"})
-        self.assertEqual(
-            {artifact["filename"] for artifact in release["artifacts"].values()},
-            set(product_names),
-        )
-        uploaded_names = [
-            Path(call.args[1]).name for call in upload_file.call_args_list
-        ]
-        self.assertEqual(uploaded_names, sorted(product_names))
-        self.assertEqual(
-            update_receipt.call_args.args[1],
-            "releases/browserclaw/1.2.3/macos/release.json",
-        )
 
     def test_merge_release_metadata_preserves_existing_artifacts(self) -> None:
         existing = {
@@ -601,109 +452,6 @@ class UploadMetadataTest(unittest.TestCase):
         merged = merge_release_metadata(existing, new)
 
         self.assertEqual(merged, new)
-
-    def test_linux_architecture_retry_preserves_successful_sibling_provenance(
-        self,
-    ) -> None:
-        identity = {
-            "product": "browserclaw",
-            "platform": "linux",
-            "version": "1.2.3",
-            "source_sha": "a" * 40,
-            "workflow_run_id": "123",
-            "component_versions": {
-                "claw-server-rust": "0.0.68",
-                "browserclaw": "0.2.30",
-                "claw-onboard": "0.1.0",
-            },
-        }
-        x64 = {
-            **identity,
-            "workflow_run_attempt": "1",
-            "artifacts": {
-                "x64_appimage": {"filename": "neo_x64.AppImage"},
-                "x64_deb": {"filename": "neo_amd64.deb"},
-            },
-        }
-        arm64 = {
-            **identity,
-            "workflow_run_attempt": "2",
-            "artifacts": {
-                "arm64_appimage": {"filename": "neo_arm64.AppImage"},
-                "arm64_deb": {"filename": "neo_arm64.deb"},
-            },
-        }
-
-        mixed = merge_release_metadata(x64, arm64)
-        self.assertEqual(
-            set(mixed["artifacts"]),
-            {
-                "x64_appimage",
-                "x64_deb",
-                "arm64_appimage",
-                "arm64_deb",
-            },
-        )
-        self.assertNotIn("workflow_run_attempt", mixed)
-        self.assertEqual(mixed["artifacts"]["x64_deb"]["workflow_run_attempt"], "1")
-        self.assertEqual(mixed["artifacts"]["arm64_deb"]["workflow_run_attempt"], "2")
-
-        # Rebuilding both architectures in one new attempt restores a truthful
-        # platform-level attempt; a mixed receipt must not invent one.
-        arm64["workflow_run_attempt"] = "3"
-        x64["workflow_run_attempt"] = "3"
-        mixed = merge_release_metadata(mixed, arm64)
-        self.assertNotIn("workflow_run_attempt", mixed)
-        current = merge_release_metadata(mixed, x64)
-        self.assertEqual(current["workflow_run_attempt"], "3")
-        self.assertEqual(
-            {
-                artifact["workflow_run_attempt"]
-                for artifact in current["artifacts"].values()
-            },
-            {"3"},
-        )
-
-        # Architecture retries may cross attempts, never release identities.
-        for field, changed in (
-            ("source_sha", "b" * 40),
-            ("workflow_run_id", "456"),
-            ("component_versions", {"claw-server-rust": "0.0.69"}),
-        ):
-            with self.subTest(field=field):
-                foreign = {**arm64, field: changed}
-                self.assertEqual(merge_release_metadata(x64, foreign), foreign)
-
-        for versions in (None, {}, {"claw-server-rust": "0.0.68"}):
-            with self.subTest(unpinned_versions=versions):
-                before = {
-                    **x64,
-                    "workflow_run_attempt": "1",
-                    "component_versions": versions,
-                }
-                after = {
-                    **arm64,
-                    "workflow_run_attempt": "2",
-                    "component_versions": versions,
-                }
-                self.assertEqual(merge_release_metadata(before, after), after)
-
-        for name in identity["component_versions"]:
-            for alias in ("latest", "alpha", "../latest"):
-                with self.subTest(name=name, alias=alias):
-                    versions = {**identity["component_versions"], name: alias}
-                    before = {
-                        **x64,
-                        "workflow_run_attempt": "1",
-                        "component_versions": versions,
-                    }
-                    after = {
-                        **arm64,
-                        "workflow_run_attempt": "2",
-                        "component_versions": versions,
-                    }
-                    self.assertEqual(merge_release_metadata(before, after), after)
-
 
 if __name__ == "__main__":
     unittest.main()
