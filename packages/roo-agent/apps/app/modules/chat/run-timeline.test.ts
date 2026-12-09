@@ -5,6 +5,7 @@ import type { ExecutionStepRecord } from '@/lib/execution-history/types'
 import { buildForkHint } from './conversation-branch'
 import {
   buildRunTimeline,
+  extractCacheSteps,
   extractToolImages,
   formatDuration,
   summarizeToolArgs,
@@ -168,5 +169,44 @@ describe('buildForkHint', () => {
       'stopped',
       'error',
     ])
+  })
+})
+
+describe('extractCacheSteps', () => {
+  it('reads playbook_replay steps from structured content', () => {
+    expect(
+      extractCacheSteps({
+        content: [{ type: 'text', text: 'Replayed' }],
+        structuredContent: {
+          replay: {
+            steps: [
+              { index: 0, label: 'Click button "Save"', status: 'hit' },
+              { index: 1, label: 'Press Enter', status: 'healed' },
+              { index: 2, label: 'junk', status: 'other' },
+            ],
+          },
+        },
+      }),
+    ).toEqual([
+      { status: 'hit', label: 'Click button "Save"' },
+      { status: 'healed', label: 'Press Enter' },
+    ])
+  })
+
+  it('falls back to [cache …] lines when structured content was dropped', () => {
+    expect(
+      extractCacheSteps({
+        content: [
+          {
+            type: 'text',
+            text: 'ok (click)\n[cache model] recorded as cached step 3',
+          },
+        ],
+      }),
+    ).toEqual([{ status: 'model', label: 'recorded as cached step 3' }])
+    expect(
+      extractCacheSteps({ content: [{ type: 'text', text: 'ok' }] }),
+    ).toEqual([])
+    expect(extractCacheSteps(undefined)).toEqual([])
   })
 })
