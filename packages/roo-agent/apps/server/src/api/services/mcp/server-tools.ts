@@ -27,6 +27,7 @@ import {
 } from '../../../lib/ask-user/ask-user-tool'
 import { createRecallToolFactory } from '../../../lib/browsing-memory/recall-tool'
 import { PLAYBOOK_TOOL_FACTORIES } from '../../../lib/playbooks/playbook-tools'
+import { createSiteApiToolsFactory } from '../../../lib/site-api/site-api-tool'
 import { createStorageStateToolFactory } from '../../../lib/vault/storage-state-tool'
 import { createTotpToolFactory } from '../../../lib/vault/totp-tool'
 import { createWatchPageToolFactory } from '../../../lib/watches/watch-page-tool'
@@ -81,13 +82,22 @@ export const SERVER_TOOL_FACTORIES: ServerToolFactory[] = [
   createTotpToolFactory(),
 ]
 
+/** Factories that contribute several tools, e.g. one per saved site API adapter. */
+export const SERVER_TOOL_SET_FACTORIES: ((
+  scope: ServerToolScope,
+) => ToolDefinition[])[] = [
+  // site_api plus one api_<site>_<name> tool per saved adapter
+  createSiteApiToolsFactory(),
+]
+
 export function buildServerTools(
   scope: ServerToolScope,
   readOnly: boolean,
 ): ToolDefinition[] {
-  const tools = SERVER_TOOL_FACTORIES.map((factory) => factory(scope)).filter(
-    (tool): tool is ToolDefinition => tool !== undefined,
-  )
+  const tools = [
+    ...SERVER_TOOL_FACTORIES.map((factory) => factory(scope)),
+    ...SERVER_TOOL_SET_FACTORIES.flatMap((factory) => factory(scope)),
+  ].filter((tool): tool is ToolDefinition => tool !== undefined)
   return readOnly
     ? tools.filter((tool) => tool.annotations?.readOnlyHint === true)
     : tools
