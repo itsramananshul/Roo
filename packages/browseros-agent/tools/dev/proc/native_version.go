@@ -12,9 +12,8 @@ import (
 const releaseBundleVersionPrefix = "10000."
 
 // NativeBrowserOSVersion reports the BrowserOS release of the app bundle that contains
-// binary, for the sidecar's instance.browseros_version. claw-server gates native features
-// (such as profile targeting) on that version, so only the release stamp counts: anything
-// else returns "", which the server treats as unknown and offers no gated feature. The code
+// binary, for the sidecar's instance.browseros_version. Only the release stamp counts:
+// anything else returns "", which the server treats as unknown. The code
 // signature itself is not verified; like the rest of this launcher, it trusts the local
 // install, and a wrong stamp can only over-advertise gated features to that developer.
 func NativeBrowserOSVersion(binary string) string {

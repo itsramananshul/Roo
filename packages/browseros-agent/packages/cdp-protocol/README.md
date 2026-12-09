@@ -92,10 +92,6 @@ Types are auto-generated from the CDP protocol specification. The generated outp
 
    You can also set `CDP_PROTOCOL_JSON` in the monorepo root `.env.development`; `bun run gen:cdp` loads it with `--env-file`.
 
-   The Rust companion at `crates/browseros-cdp` must import this same full JSON
-   with `sync-protocol.sh`. Preserve its bytes and pinned SHA-256; surface
-   selection belongs to the Rust generator, not to the shared native input.
-
 3. Review and commit all regenerated files:
 
    ```sh

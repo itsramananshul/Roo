@@ -24,7 +24,7 @@ const TEST_ENV_KEYS = [
   'NODE_ENV',
   'R2_DOWNLOAD_PREFIX',
   'R2_UPLOAD_PREFIX',
-  'VITE_BROWSEROS_CLAW_API_URL',
+  'VITE_EXAMPLE_API_URL',
 ] as const
 
 describe('build config', () => {
@@ -71,50 +71,6 @@ describe('build config', () => {
     })
     expect(config.r2?.uploadPrefix).toBe('test-server/prod-resources')
     expect(config.r2?.downloadPrefix).toBe('artifacts/vendor')
-  })
-
-  it('reads a product version from Cargo TOML', async () => {
-    const rootDir = await writeProdRoot(REQUIRED_INLINE_ENV)
-    const packageDir = join(rootDir, 'apps/test-server')
-    await rm(join(packageDir, 'package.json'))
-    await writeFile(
-      join(packageDir, 'Cargo.toml'),
-      '[package]\nname = "test-server"\nversion = "1.2.3"\n',
-    )
-
-    const config = loadBuildConfig(
-      rootDir,
-      testProduct({
-        versionSource: {
-          type: 'cargo-toml',
-          path: 'apps/test-server/Cargo.toml',
-        },
-      }),
-    )
-
-    expect(config.version).toBe('1.2.3')
-  })
-
-  it('reports an invalid Cargo version with its manifest path', async () => {
-    const rootDir = await writeProdRoot(REQUIRED_INLINE_ENV)
-    const packageDir = join(rootDir, 'apps/test-server')
-    await rm(join(packageDir, 'package.json'))
-    await writeFile(
-      join(packageDir, 'Cargo.toml'),
-      '[package]\nname = "test"\n',
-    )
-
-    expect(() =>
-      loadBuildConfig(
-        rootDir,
-        testProduct({
-          versionSource: {
-            type: 'cargo-toml',
-            path: 'apps/test-server/Cargo.toml',
-          },
-        }),
-      ),
-    ).toThrow('apps/test-server/Cargo.toml')
   })
 
   it('lets process env override inline env and R2 prefixes', async () => {
@@ -268,13 +224,13 @@ describe('build config', () => {
     )
     await writeFile(
       join(tempRoot, '.env.development'),
-      formatEnv({ VITE_BROWSEROS_CLAW_API_URL: 'http://127.0.0.1:9200' }),
+      formatEnv({ VITE_EXAMPLE_API_URL: 'http://127.0.0.1:9200' }),
     )
     await writeFile(
       join(tempRoot, '.env.production'),
       formatEnv(REQUIRED_INLINE_ENV),
     )
-    process.env.VITE_BROWSEROS_CLAW_API_URL = 'http://127.0.0.1:9200'
+    process.env.VITE_EXAMPLE_API_URL = 'http://127.0.0.1:9200'
     const warnings: string[] = []
     const originalWarn = console.warn
     console.warn = (message?: unknown) => {
@@ -283,9 +239,9 @@ describe('build config', () => {
     try {
       const config = loadBuildConfig(tempRoot, testProduct())
 
-      expect(config.processEnv.VITE_BROWSEROS_CLAW_API_URL).toBeUndefined()
+      expect(config.processEnv.VITE_EXAMPLE_API_URL).toBeUndefined()
       expect(warnings).toEqual([
-        'env: ignoring 1 process values that match root .env.development (Bun auto-load): VITE_BROWSEROS_CLAW_API_URL',
+        'env: ignoring 1 process values that match root .env.development (Bun auto-load): VITE_EXAMPLE_API_URL',
       ])
     } finally {
       console.warn = originalWarn
@@ -294,13 +250,11 @@ describe('build config', () => {
 
   it('passes process env through in CI when there are no root files to demote', async () => {
     const rootDir = await writeProdRoot({}, { envFile: false })
-    process.env.VITE_BROWSEROS_CLAW_API_URL = 'http://127.0.0.1:9200'
+    process.env.VITE_EXAMPLE_API_URL = 'http://127.0.0.1:9200'
 
     const config = loadBuildConfig(rootDir, testProduct(), { ci: true })
 
-    expect(config.processEnv.VITE_BROWSEROS_CLAW_API_URL).toBe(
-      'http://127.0.0.1:9200',
-    )
+    expect(config.processEnv.VITE_EXAMPLE_API_URL).toBe('http://127.0.0.1:9200')
   })
 
   async function writeProdRoot(

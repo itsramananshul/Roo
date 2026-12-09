@@ -1,9 +1,7 @@
 # Roo agent platform
 
 This workspace is Roo: the side-panel extension, the local server that runs the agent, and
-the browser tool catalogue. Roo's product is the native side panel plus server. The older
-`claw-*` projects are still in the tree for history, but they are not built into or loaded
-by Roo. Some directory, package and file names (this folder, `@browseros/*` packages, build
+the browser tool catalogue. Some directory, package and file names (this folder, `@browseros/*` packages, build
 artifact names) are legacy identifiers awaiting a rename; use them as they are.
 
 User documentation lives in [`docs/`](../../docs) (a Mintlify site). Engineering notes,
@@ -22,8 +20,7 @@ packages/browseros-agent/
 │  │                  native agent loop (AI SDK), the ACP runtime for CLI agents and CLI
 │  │                  discovery, memory, schedules, page watches, playbooks, sandbox,
 │  │                  updates, transcription, phone access, SQLite via Drizzle
-│  ├─ app-onboard/    first-run flow
-│  └─ claw-app/, claw-onboard/, claw-server/   legacy projects, kept for history, not shipped
+│  └─ app-onboard/    first-run flow
 ├─ packages/
 │  ├─ browser-mcp/    the browser tool registry (src/tools) and the document engine
 │  │                  (src/documents: PDF, Office, OCR, invoices)
@@ -32,7 +29,7 @@ packages/browseros-agent/
 │  ├─ shared/         schemas, constants and env registry shared by app and server
 │  └─ …               build tooling, CDP protocol types, diagnostics
 ├─ scripts/           build scripts (scripts/build/*.ts), test-suite runner, codegen
-└─ tools/             dev launcher (tools/dev), test-browser launcher
+└─ tools/             dev launcher (tools/dev)
 ```
 
 Where to add things:

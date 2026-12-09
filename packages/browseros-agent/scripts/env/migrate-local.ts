@@ -54,11 +54,7 @@ export interface LocalEnvMigrationResult extends LocalEnvMigrationPlan {
 const MODE_ORDER: readonly EnvMode[] = ['development', 'production']
 const RETIRED_KEYS = new Set(['R2_UPLOAD_PREFIX', 'R2_DOWNLOAD_PREFIX'])
 const RETIRED_PREFIX_DEFAULTS: Record<string, readonly string[]> = {
-  R2_UPLOAD_PREFIX: [
-    'artifacts/server',
-    'claw-server/prod-resources',
-    'claw-onboard/prod-resources',
-  ],
+  R2_UPLOAD_PREFIX: ['artifacts/server', 'app-onboard/prod-resources'],
   R2_DOWNLOAD_PREFIX: ['artifacts/vendor'],
 }
 const PRIMARY_OLD_FILES: Record<EnvMode, string[]> = {

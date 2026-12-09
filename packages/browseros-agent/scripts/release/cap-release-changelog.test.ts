@@ -6,8 +6,8 @@ import {
 } from './cap-release-changelog.mjs'
 
 const repositoryUrl = 'https://github.test/browseros-ai/BrowserOS'
-const previousTag = 'claw-server/v0.0.5'
-const releaseTag = 'claw-server/v0.0.6'
+const previousTag = 'server/v0.0.5'
+const releaseTag = 'server/v0.0.6'
 
 function changelogEntries(count: number): string {
   return Array.from({ length: count }, (_, index) => `- change ${index + 1}`)
@@ -52,7 +52,7 @@ describe('renderCappedChangelog', () => {
     expect(result).not.toContain('- change 16')
     expect(result).not.toContain('- change 17')
     expect(result).toContain(
-      '_Showing the latest 15 of 17 changes. [View the full changelog](https://github.test/browseros-ai/BrowserOS/compare/claw-server%2Fv0.0.5...claw-server%2Fv0.0.6)._',
+      '_Showing the latest 15 of 17 changes. [View the full changelog](https://github.test/browseros-ai/BrowserOS/compare/server%2Fv0.0.5...server%2Fv0.0.6)._',
     )
   })
 
@@ -68,7 +68,7 @@ describe('renderCappedChangelog', () => {
   })
 
   it('preserves initial release text when no previous tag exists', () => {
-    const content = 'Initial BrowserClaw Server release.\n'
+    const content = 'Initial server release.\n'
 
     expect(
       renderCappedChangelog(content, {
@@ -96,12 +96,12 @@ describe('buildCompareUrl', () => {
   it('encodes slash-containing release tags', () => {
     expect(
       buildCompareUrl({
-        previousTag: 'claw-server/v0.4.0',
-        releaseTag: 'claw-server/v0.4.1',
+        previousTag: 'server/v0.4.0',
+        releaseTag: 'server/v0.4.1',
         repositoryUrl: 'https://github.com/browseros-ai/BrowserOS.git',
       }),
     ).toBe(
-      'https://github.com/browseros-ai/BrowserOS/compare/claw-server%2Fv0.4.0...claw-server%2Fv0.4.1',
+      'https://github.com/browseros-ai/BrowserOS/compare/server%2Fv0.4.0...server%2Fv0.4.1',
     )
   })
 
@@ -114,7 +114,7 @@ describe('buildCompareUrl', () => {
         githubRepository: '/browseros-ai/BrowserOS/',
       }),
     ).toBe(
-      'https://github.enterprise.test/browseros-ai/BrowserOS/compare/claw-server%2Fv0.0.5...claw-server%2Fv0.0.6',
+      'https://github.enterprise.test/browseros-ai/BrowserOS/compare/server%2Fv0.0.5...server%2Fv0.0.6',
     )
   })
 })

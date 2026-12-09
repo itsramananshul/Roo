@@ -111,7 +111,7 @@ describe('resolveEnv', () => {
     expect(loadRootEnvFile(tempRoot, 'production')).toEqual({})
     expect(
       resolveEnv({ rootDir: tempRoot, mode: 'production' }).values,
-    ).not.toHaveProperty('POSTHOG_API_KEY')
+    ).not.toHaveProperty('BROWSEROS_TRUSTED_ORIGINS')
   })
 
   test('uses overrides before process env before the root env file', async () => {
@@ -149,16 +149,16 @@ describe('resolveEnv', () => {
   test('demotes wrong-source values when the target file lacks the key', async () => {
     tempRoot = await mkdtemp(join(tmpdir(), 'root-env-load-'))
     await writeEnvFile(tempRoot, '.env.development', {
-      POSTHOG_API_KEY: 'phc_dev',
+      BROWSEROS_TRUSTED_ORIGINS: 'http://localhost:5173',
     })
     await writeEnvFile(tempRoot, '.env.production', { NODE_ENV: 'production' })
-    process.env.POSTHOG_API_KEY = 'phc_dev'
+    process.env.BROWSEROS_TRUSTED_ORIGINS = 'http://localhost:5173'
 
     const resolved = resolveEnv({ rootDir: tempRoot, mode: 'production' })
 
-    expect(resolved.values).not.toHaveProperty('POSTHOG_API_KEY')
-    expect(resolved.sources).not.toHaveProperty('POSTHOG_API_KEY')
-    expect(resolved.demotedKeys).toEqual(['POSTHOG_API_KEY'])
+    expect(resolved.values).not.toHaveProperty('BROWSEROS_TRUSTED_ORIGINS')
+    expect(resolved.sources).not.toHaveProperty('BROWSEROS_TRUSTED_ORIGINS')
+    expect(resolved.demotedKeys).toEqual(['BROWSEROS_TRUSTED_ORIGINS'])
   })
 
   test('keeps explicit process env when it does not match a wrong-source file', async () => {
@@ -174,12 +174,12 @@ describe('resolveEnv', () => {
 
   test('throws one missing-key error with section and file guidance', async () => {
     tempRoot = await writeRootEnv('production', {
-      POSTHOG_API_KEY: '   ',
+      BROWSEROS_TRUSTED_ORIGINS: '   ',
     })
     const resolved = resolveEnv({ rootDir: tempRoot, mode: 'production' })
 
-    expect(() => requireEnv(resolved, ['POSTHOG_API_KEY'])).toThrow(
-      /POSTHOG_API_KEY \(section: server\).*\.env\.production/,
+    expect(() => requireEnv(resolved, ['BROWSEROS_TRUSTED_ORIGINS'])).toThrow(
+      /BROWSEROS_TRUSTED_ORIGINS \(section: server\).*\.env\.production/,
     )
   })
 

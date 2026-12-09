@@ -141,10 +141,10 @@
   /* Added shine animation for card hover highlight effect */
   --animate-shine: shine 0.8s ease-in-out;
 
-  /* app-onboard compatibility layer: the onboarding UI is ported from
-     claw-onboard, which uses its own token vocabulary. These map that
-     vocabulary onto the app's orange/neutral palette so the shared
-     onboarding components wear the app theme without per-class edits. */
+  /* app-onboard compatibility layer: the onboarding components use their
+     own token vocabulary. These map that vocabulary onto the app's
+     orange/neutral palette so they wear the app theme without per-class
+     edits. */
   --color-accent: var(--accent-orange);
   --color-accent-foreground: var(--primary-foreground);
   --color-accent-2: var(--accent-orange-bright);

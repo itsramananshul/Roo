@@ -201,7 +201,7 @@ func stopOtherWatchRunOwners(baseDir string, identity WatchRunIdentity, currentS
 		}
 		if time.Now().After(deadline) {
 			// Legacy owners must also finish their own child cleanup before a
-			// new lock identity can safely reuse their profile or Claw database.
+			// new lock identity can safely reuse their profile.
 			return false, fmt.Errorf("previous dev watch processes %v are still shutting down after %s; retry when they have stopped", remaining, timeout)
 		}
 		time.Sleep(100 * time.Millisecond)
@@ -414,8 +414,7 @@ func isBrowserProcessForUserDataDir(command string, userDataDirs []string, inclu
 }
 
 func isBrowserAppCommand(command string) bool {
-	return strings.Contains(command, "BrowserOS.app/Contents/MacOS/BrowserOS") ||
-		strings.Contains(command, "BrowserOS neo.app/Contents/MacOS/BrowserOS neo")
+	return strings.Contains(command, "BrowserOS.app/Contents/MacOS/BrowserOS")
 }
 
 func watchRunPaths(baseDir string, identity WatchRunIdentity) watchRunPathsResult {

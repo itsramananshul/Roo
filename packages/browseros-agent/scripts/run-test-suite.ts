@@ -13,63 +13,14 @@ const bun = process.execPath
 const testSuites = {
   all: [
     {
-      label: 'agent cursor tests',
-      cwd: resolve(projectRoot, 'packages/agent-cursor'),
-      argv: [bun, 'run', 'test'],
-    },
-    {
-      label: 'neo-playwright engine tests',
-      cwd: resolve(projectRoot, 'crates/neo-sdk/neo-playwright-js'),
-      argv: [bun, 'run', 'test'],
-    },
-    {
-      label: 'Neo conformance harness tests',
-      cwd: resolve(projectRoot, 'crates/neo-sdk/neo-server'),
-      argv: [bun, 'run', 'test:conformance'],
-    },
-    {
       label: 'diagnostics tests',
       cwd: resolve(projectRoot, 'packages/diagnostics'),
-      argv: [bun, 'run', 'test'],
-    },
-    {
-      label: 'neo-evals tests',
-      cwd: resolve(projectRoot, 'tools/neo-evals'),
       argv: [bun, 'run', 'test'],
     },
     {
       label: 'server tests',
       cwd: resolve(projectRoot, 'apps/server'),
       argv: [bun, 'run', 'test'],
-    },
-    {
-      label: 'claw-app tests',
-      cwd: resolve(projectRoot, 'apps/claw-app'),
-      argv: [bun, 'run', 'test'],
-    },
-    {
-      label: 'claw-onboard tests',
-      cwd: resolve(projectRoot, 'apps/claw-onboard'),
-      argv: [bun, 'run', 'test'],
-    },
-    {
-      label: 'claw MCP suite unit tests',
-      argv: [
-        bun,
-        'test',
-        'contracts/claw-mcp/tests/fixture-server.test.ts',
-        'contracts/claw-mcp/tests/mcp-client.test.ts',
-      ],
-    },
-    {
-      label: 'captcha test bed unit tests',
-      argv: [bun, 'test', 'crates/neo-sdk/neo-captcha/testbed'],
-    },
-    {
-      // Skips cleanly (exit 0) unless BROWSEROS_BINARY is set, so it keeps
-      // the real-browser suite from bit-rotting without gating the tree.
-      label: 'claw MCP contract smoke (gated on BROWSEROS_BINARY)',
-      argv: [bun, 'run', 'test:claw-mcp-smoke'],
     },
     {
       label: 'agent tests',

@@ -95,7 +95,7 @@ async function createArchive(
     archiveFilesOnly: true,
     expectedArtifactFiles: () => [
       'resources/bin/test_server',
-      'resources/skills/browserclaw/SKILL.md',
+      'resources/skills/example/SKILL.md',
     ],
   })
   await writeFile(binaryPath, 'server')
@@ -104,9 +104,9 @@ async function createArchive(
   if (options.includeSkill) {
     await writeFile(join(sourceRoot, 'SKILL.md'), 'skill')
     rules.push({
-      name: 'BrowserClaw skill',
+      name: 'Example skill',
       source: { type: 'local', path: 'SKILL.md' },
-      destination: 'resources/skills/browserclaw/SKILL.md',
+      destination: 'resources/skills/example/SKILL.md',
       executable: false,
       recursive: false,
     })

@@ -23,7 +23,7 @@ describe('migrateLocalEnv', () => {
   test('merges known non-empty values and reports dropped keys', async () => {
     const rootDir = requireTempRoot(tempRoot)
     await writeFixture(rootDir, 'apps/server/.env.development', {
-      POSTHOG_API_KEY: 'server-key',
+      BROWSEROS_TRUSTED_ORIGINS: 'http://localhost:5173',
       R2_UPLOAD_PREFIX: 'retired-prefix',
     })
     await writeFixture(rootDir, 'apps/app/.env.development', {
@@ -37,7 +37,9 @@ describe('migrateLocalEnv', () => {
     expect(result.wrote.map((path) => path.replace(`${rootDir}/`, ''))).toEqual(
       ['.env.development', '.env.production'],
     )
-    expect(development).toContain('POSTHOG_API_KEY=server-key')
+    expect(development).toContain(
+      'BROWSEROS_TRUSTED_ORIGINS=http://localhost:5173',
+    )
     expect(development).toContain('VITE_ALPHA_FEATURES=false')
     expect(result.dropped).toEqual(
       expect.arrayContaining([
@@ -112,8 +114,8 @@ describe('migrateLocalEnv', () => {
       R2_UPLOAD_PREFIX: 'custom/server',
       R2_DOWNLOAD_PREFIX: 'custom/vendor',
     })
-    await writeFixture(rootDir, 'apps/claw-onboard/.env.production', {
-      R2_UPLOAD_PREFIX: 'claw-onboard/prod-resources',
+    await writeFixture(rootDir, 'apps/app-onboard/.env.production', {
+      R2_UPLOAD_PREFIX: 'app-onboard/prod-resources',
     })
 
     const plan = buildLocalEnvMigration(rootDir)
@@ -134,7 +136,7 @@ describe('migrateLocalEnv', () => {
         }),
         expect.objectContaining({
           key: 'R2_UPLOAD_PREFIX',
-          sourceFile: join(rootDir, 'apps/claw-onboard/.env.production'),
+          sourceFile: join(rootDir, 'apps/app-onboard/.env.production'),
           warning: undefined,
         }),
       ]),
@@ -144,7 +146,7 @@ describe('migrateLocalEnv', () => {
   test('refuses to overwrite root env files without force', async () => {
     const rootDir = requireTempRoot(tempRoot)
     await writeFixture(rootDir, 'apps/server/.env.development', {
-      POSTHOG_API_KEY: 'server-key',
+      BROWSEROS_TRUSTED_ORIGINS: 'http://localhost:5173',
     })
     await writeFile(join(rootDir, '.env.development'), 'EXISTING=1\n')
 
@@ -159,7 +161,7 @@ describe('migrateLocalEnv', () => {
 
     expect(forced.refused).toEqual([])
     expect(readFileSync(join(rootDir, '.env.development'), 'utf8')).toContain(
-      'POSTHOG_API_KEY=server-key',
+      'BROWSEROS_TRUSTED_ORIGINS=http://localhost:5173',
     )
   })
 

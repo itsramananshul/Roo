@@ -57,9 +57,9 @@ func TestWatchRunPathsStableAndSharedAcrossPortChanges(t *testing.T) {
 func TestBrowserProfilePIDsFromPSSelectsOnlyDevAndTestProfiles(t *testing.T) {
 	output := `
   111  111 /Applications/BrowserOS.app/Contents/MacOS/BrowserOS --user-data-dir=/tmp/browseros-dev
-  222  222 /Applications/BrowserOS neo.app/Contents/MacOS/BrowserOS neo --user-data-dir=/tmp/browseros-dev-abcd
-  333  333 /Applications/BrowserOS neo.app/Contents/MacOS/BrowserOS neo --user-data-dir=/var/folders/x/browseros-test-abcd
-  444  444 /Applications/BrowserOS neo.app/Contents/MacOS/BrowserOS neo --user-data-dir=/Users/me/Library/Application Support/BrowserOS
+  222  222 /Applications/BrowserOS.app/Contents/MacOS/BrowserOS --user-data-dir=/tmp/browseros-dev-abcd
+  333  333 /Applications/BrowserOS.app/Contents/MacOS/BrowserOS --user-data-dir=/var/folders/x/browseros-test-abcd
+  444  444 /Applications/BrowserOS.app/Contents/MacOS/BrowserOS --user-data-dir=/Users/me/Library/Application Support/BrowserOS
   555  555 rg browseros-test-
 `
 
@@ -333,8 +333,8 @@ func TestAcquireWatchRunLockWaitsForSlowSupervisorCleanup(t *testing.T) {
 			readyPath := filepath.Join(baseDir, "ready")
 			releasePath := filepath.Join(baseDir, "cleanup-complete")
 			identity := WatchRunIdentity{
-				Mode:    "watch-claw-state",
-				Profile: "/tmp/claw-shared-state",
+				Mode:    "watch-shared-state",
+				Profile: "/tmp/shared-state",
 				Ports:   Ports{CDP: 9005, Server: 9105, Extension: 9305},
 			}
 			identityJSON, err := json.Marshal(identity)

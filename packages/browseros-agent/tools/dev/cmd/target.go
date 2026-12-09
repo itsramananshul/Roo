@@ -9,14 +9,11 @@ import (
 	"strings"
 
 	"browseros-dev/proc"
-
-	"gopkg.in/yaml.v3"
 )
 
 const (
-	targetDev     = "dev"
-	targetDogfood = "dogfood"
-	targetProd    = "prod"
+	targetDev  = "dev"
+	targetProd = "prod"
 
 	devDirName  = ".browseros-dev"
 	prodDirName = ".browseros"
@@ -40,24 +37,6 @@ type resetTarget struct {
 	WatchRunStateDir    string
 	DeleteRootLabel     string
 	DeleteRootBody      string
-	Dogfood             *dogfoodRuntimeTarget
-}
-
-type dogfoodRuntimeTarget struct {
-	ConfigDir  string
-	LockPath   string
-	StatePath  string
-	SocketPath string
-}
-
-type dogfoodConfigFile struct {
-	BrowserOSDir   string `yaml:"browseros_dir"`
-	DevUserDataDir string `yaml:"dev_user_data_dir"`
-	Ports          struct {
-		CDP       int `yaml:"cdp"`
-		Server    int `yaml:"server"`
-		Extension int `yaml:"extension"`
-	} `yaml:"ports"`
 }
 
 func resolveResetTarget(root string, opts resetTargetOptions) (resetTarget, error) {
@@ -68,8 +47,6 @@ func resolveResetTarget(root string, opts resetTargetOptions) (resetTarget, erro
 	switch target {
 	case targetDev:
 		return resolveDevTarget(root, opts)
-	case targetDogfood:
-		return resolveDogfoodTarget(opts)
 	case targetProd:
 		return resolveProdTarget(opts)
 	default:
@@ -103,83 +80,11 @@ func resolveDevTarget(root string, opts resetTargetOptions) (resetTarget, error)
 		LimaHome:            filepath.Join(browserosDir, "lima"),
 		Ports:               &ports,
 		BrowserUserDataDirs: []string{"/tmp/browseros-dev", devProfile},
-		TempPrefixes:        []string{"browseros-test-", "browseros-dev-", clawWatchTempStatePrefix},
+		TempPrefixes:        []string{"browseros-test-", "browseros-dev-"},
 		WatchRunStateDir:    watchRunStateDir,
 		DeleteRootLabel:     "Delete dev profile?",
 		DeleteRootBody:      "It removes BrowserOS dev data plus VM state.",
 	}, nil
-}
-
-func resolveDogfoodTarget(opts resetTargetOptions) (resetTarget, error) {
-	cfgDir, err := dogfoodConfigDir()
-	if err != nil {
-		return resetTarget{}, err
-	}
-	cfg, err := loadDogfoodConfig(filepath.Join(cfgDir, "config.yaml"))
-	if err != nil {
-		return resetTarget{}, err
-	}
-	applyDogfoodDefaults(&cfg, cfgDir)
-	browserosDir := firstNonEmpty(opts.BrowserOSDir, cfg.BrowserOSDir)
-	if browserosDir == "" {
-		return resetTarget{}, fmt.Errorf("dogfood browseros_dir is empty")
-	}
-	browserosDir, err = filepath.Abs(expandTilde(browserosDir))
-	if err != nil {
-		return resetTarget{}, err
-	}
-	ports, err := parsePorts(firstNonEmpty(opts.Ports, formatPorts(proc.Ports{
-		CDP:       cfg.Ports.CDP,
-		Server:    cfg.Ports.Server,
-		Extension: cfg.Ports.Extension,
-	})))
-	if err != nil {
-		return resetTarget{}, err
-	}
-	browserUserDataDir := firstNonEmpty(opts.BrowserUserDataDir, cfg.DevUserDataDir)
-	if browserUserDataDir == "" {
-		return resetTarget{}, fmt.Errorf("dogfood dev_user_data_dir is empty")
-	}
-	browserUserDataDir, err = filepath.Abs(expandTilde(browserUserDataDir))
-	if err != nil {
-		return resetTarget{}, err
-	}
-	return resetTarget{
-		Name:                targetDogfood,
-		Title:               "BrowserOS dogfood reset",
-		BrowserOSDir:        browserosDir,
-		LimaHome:            filepath.Join(browserosDir, "lima"),
-		Ports:               &ports,
-		BrowserUserDataDirs: []string{browserUserDataDir},
-		DeleteRootLabel:     "Delete dogfood BrowserOS state?",
-		DeleteRootBody:      "It removes dogfood-local BrowserOS server data plus VM state. It does not touch your source BrowserOS browser profile.",
-		Dogfood: &dogfoodRuntimeTarget{
-			ConfigDir:  cfgDir,
-			LockPath:   filepath.Join(cfgDir, "run.lock"),
-			StatePath:  filepath.Join(cfgDir, "state.json"),
-			SocketPath: filepath.Join(cfgDir, "daemon.sock"),
-		},
-	}, nil
-}
-
-func applyDogfoodDefaults(cfg *dogfoodConfigFile, cfgDir string) {
-	if cfg.BrowserOSDir == "" {
-		if home, err := os.UserHomeDir(); err == nil {
-			cfg.BrowserOSDir = filepath.Join(home, ".browseros-dogfood")
-		}
-	}
-	if cfg.DevUserDataDir == "" {
-		cfg.DevUserDataDir = filepath.Join(cfgDir, "profile")
-	}
-	if cfg.Ports.CDP == 0 {
-		cfg.Ports.CDP = 9015
-	}
-	if cfg.Ports.Server == 0 {
-		cfg.Ports.Server = 9115
-	}
-	if cfg.Ports.Extension == 0 {
-		cfg.Ports.Extension = 9315
-	}
 }
 
 func resolveProdTarget(opts resetTargetOptions) (resetTarget, error) {
@@ -326,29 +231,6 @@ func parsePorts(value string) (proc.Ports, error) {
 
 func formatPorts(ports proc.Ports) string {
 	return fmt.Sprintf("%d,%d,%d", ports.CDP, ports.Server, ports.Extension)
-}
-
-func dogfoodConfigDir() (string, error) {
-	if xdg := strings.TrimSpace(os.Getenv("XDG_CONFIG_HOME")); xdg != "" {
-		return filepath.Join(expandTilde(xdg), "browseros-dogfood"), nil
-	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(home, ".config", "browseros-dogfood"), nil
-}
-
-func loadDogfoodConfig(path string) (dogfoodConfigFile, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return dogfoodConfigFile{}, fmt.Errorf("read dogfood config at %s: %w", path, err)
-	}
-	var cfg dogfoodConfigFile
-	if err := yaml.Unmarshal(data, &cfg); err != nil {
-		return dogfoodConfigFile{}, fmt.Errorf("parse dogfood config: %w", err)
-	}
-	return cfg, nil
 }
 
 func expandTilde(path string) string {

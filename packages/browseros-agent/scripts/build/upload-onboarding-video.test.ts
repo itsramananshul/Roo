@@ -37,8 +37,8 @@ describe('onboarding video upload', () => {
             'packages/onboarding-video/out/first-run-demo.mp4',
           ),
           contentType: 'video/mp4',
-          key: 'artifacts/claw/onboarding-video/v0.1.0/first-run-demo.mp4',
-          url: 'https://cdn.browseros.com/artifacts/claw/onboarding-video/v0.1.0/first-run-demo.mp4',
+          key: 'artifacts/onboarding-video/v0.1.0/first-run-demo.mp4',
+          url: 'https://cdn.browseros.com/artifacts/onboarding-video/v0.1.0/first-run-demo.mp4',
           renderCommand: 'bun run --cwd packages/onboarding-video render',
         },
         {
@@ -50,8 +50,8 @@ describe('onboarding video upload', () => {
             'packages/onboarding-video/out/first-run-demo-poster.png',
           ),
           contentType: 'image/png',
-          key: 'artifacts/claw/onboarding-video/v0.1.0/first-run-demo-poster.png',
-          url: 'https://cdn.browseros.com/artifacts/claw/onboarding-video/v0.1.0/first-run-demo-poster.png',
+          key: 'artifacts/onboarding-video/v0.1.0/first-run-demo-poster.png',
+          url: 'https://cdn.browseros.com/artifacts/onboarding-video/v0.1.0/first-run-demo-poster.png',
           renderCommand:
             'bun run --cwd packages/onboarding-video render:poster',
         },
