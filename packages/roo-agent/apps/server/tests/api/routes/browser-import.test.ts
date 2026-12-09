@@ -117,11 +117,20 @@ describe('/browser-import', () => {
         ['/passwords/files', { ...get(origin), method: 'DELETE' }],
         ['/open-full-disk-access', { ...get(origin), method: 'POST' }],
       ] as const) {
+        // Chrome sends no Origin on an extension page's GET; see below.
+        if (origin === null && path === '/sources') continue
         const res = await routes.request(path, init)
         expect(res.status, `${origin} ${path}`).toBe(403)
       }
     }
     expect(opened).toEqual([])
+  })
+
+  it('lists sources for a GET without an Origin, as Chrome sends it from the extension', async () => {
+    const { routes } = app()
+    const res = await routes.request('/sources', get(null))
+    expect(res.status).toBe(200)
+    expect(res.headers.get('cache-control')).toBe('no-store')
   })
 
   it('only lets the extension export passwords, and never returns them', async () => {

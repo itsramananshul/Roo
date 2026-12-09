@@ -9,6 +9,8 @@
  * extension may call it: the prefix guard in routes/index.ts checks for a
  * loopback request, and every route here also requires one of Roo's exact
  * extension origins, so another extension or a localhost page is refused.
+ * The one exception is a GET with no Origin, which is how Chrome sends an
+ * extension page's GET; that only lists profiles.
  * Lists browser profiles on this Mac, returns
  * bookmarks and recent history for the extension to write, and prepares
  * password CSV files for the password manager. Passwords are never in a
@@ -90,7 +92,16 @@ export function createBrowserImportRoutes(deps: BrowserImportRouteDeps = {}) {
   return new Hono<Env>()
     .use(async (c, next) => {
       // Bookmarks, history and saved passwords: Roo's extension only.
-      if (!isRooExtensionOrigin(c.req.header('origin'))) {
+      // Chrome sends no Origin on an extension page's GET, so a GET without
+      // one is let through (it only lists profiles, and a web page's
+      // cross-origin fetch always carries its Origin). Every other method
+      // must carry Roo's exact extension origin.
+      const origin = c.req.header('origin')
+      const allowed =
+        origin === undefined
+          ? c.req.method === 'GET'
+          : isRooExtensionOrigin(origin)
+      if (!allowed) {
         return c.json({ error: 'Forbidden' }, 403)
       }
       await next()
