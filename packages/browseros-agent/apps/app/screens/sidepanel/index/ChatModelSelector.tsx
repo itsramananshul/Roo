@@ -33,13 +33,24 @@ export const ChatModelSelector: FC<ChatModelSelectorProps> = ({
   onModelChange,
 }) => {
   const [open, setOpen] = useState(false)
-  const { data, isLoading, error } = useAcpAgentModels(agentId, open)
+  // The agent's saved default is a model id, not a display name. Fetch the
+  // list whenever one is set so the trigger shows the model's name; the menu
+  // alone is enough when there is nothing to resolve.
+  const defaultModelId =
+    defaultLabel && defaultLabel !== 'Agent default' ? defaultLabel : undefined
+  const { data, isLoading, error } = useAcpAgentModels(
+    agentId,
+    open || modelId !== undefined || defaultModelId !== undefined,
+  )
 
   const models = data?.models ?? []
-  const currentLabel =
-    modelId === undefined
-      ? (defaultLabel ?? 'Agent default')
-      : (models.find((model) => model.id === modelId)?.name ?? modelId)
+  const activeModelId = modelId ?? defaultModelId
+  const activeModelName = activeModelId
+    ? models.find((model) => model.id === activeModelId)?.name
+    : undefined
+  const currentLabel = activeModelId
+    ? (activeModelName ?? activeModelId)
+    : 'Agent default'
 
   return (
     <DropdownMenu open={open} onOpenChange={setOpen}>

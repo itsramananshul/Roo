@@ -357,6 +357,7 @@ export class AcpAgentRuntime {
       await applyFullAccess(acquired.session.provider, policy)
     }
     await applyReasoningEffort(acquired.session.provider, input.agent)
+    await applyRequestedModel(acquired.session.provider, input.agent.modelId)
     return acquired
   }
 
@@ -642,6 +643,38 @@ async function applyReasoningEffort(
       agentId: agent.id,
       adapter: agent.type,
       reasoningEffort: agent.reasoningEffort,
+      error: error instanceof Error ? error.message : String(error),
+    })
+  }
+}
+
+/**
+ * Applies the conversation's chosen model to a session that already exists.
+ *
+ * A persistent ACP session is reused across turns, and the runtime only reads
+ * `sessionOptions.model` when it creates the session. A model chosen after the
+ * session was warmed therefore never reached the CLI, which quietly stayed on
+ * its own default (for OpenCode, a free model whose quota runs out). This
+ * switches the live session explicitly, and does nothing when the agent has no
+ * model control or already runs the requested model.
+ */
+async function applyRequestedModel(
+  provider: AcpxProvider,
+  requestedModelId: string | undefined,
+): Promise<void> {
+  const modelId = requestedModelId?.trim()
+  if (!modelId) return
+  try {
+    const models = await provider.getModels()
+    if (!models) return
+    if (models.currentModelId === modelId) return
+    // The agent advertised a fixed set; a stale id should surface as a normal
+    // turn error rather than a silent fallback to its default model.
+    await provider.setModel(modelId)
+    logger.info('ACP model switched for the live session', { modelId })
+  } catch (error) {
+    logger.warn('ACP model switch was rejected', {
+      modelId,
       error: error instanceof Error ? error.message : String(error),
     })
   }

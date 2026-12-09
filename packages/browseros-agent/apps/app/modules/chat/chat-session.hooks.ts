@@ -33,6 +33,7 @@ import { selectedTextStorage } from '@/lib/selected-text/selectedTextStorage'
 import { sentry } from '@/lib/sentry/sentry'
 import { stopAgentStorage } from '@/lib/stop-agent/stop-agent-storage'
 import { selectedWorkspaceStorage } from '@/lib/workspace/workspace-storage'
+import { useUpdateAcpAgent } from '@/modules/agents/agents.hooks'
 import { resolveAgentServerUrl } from '@/modules/browseros/agent-server-url.helpers'
 import { useAgentServerUrl } from '@/modules/browseros/agent-server-url.hooks'
 import {
@@ -218,6 +219,9 @@ export const useChatSession = (options?: ChatSessionOptions) => {
     isSettled,
   } = useChatRefs()
   const queryClient = useQueryClient()
+  // Selecting a model also becomes the agent's saved default, so a new
+  // conversation keeps the model the user chose instead of falling back.
+  const updateAcpAgent = useUpdateAcpAgent()
 
   // Incognito chats are never written to history or the cloud (#1189). Resolved
   // from the hosting window on mount (chrome.extension.inIncognitoContext is
@@ -1212,8 +1216,12 @@ export const useChatSession = (options?: ChatSessionOptions) => {
   }
 
   /**
-   * Runs this conversation on the chosen model and remembers the choice on its
-   * server row. Undefined returns it to the agent's saved default.
+   * Runs this conversation on the chosen model and remembers the choice.
+   *
+   * It is written to the conversation row *and* to the agent's saved default,
+   * so a new chat, another tab, or an app restart keeps running the model the
+   * user picked instead of quietly falling back to the CLI's own default.
+   * Choosing "Agent default" clears the saved default explicitly.
    */
   const handleAcpModelChange = (modelId: string | undefined) => {
     setAcpModelId(modelId)
@@ -1229,6 +1237,19 @@ export const useChatSession = (options?: ChatSessionOptions) => {
         extra: { conversationId: conversationIdRef.current },
       })
     })
+    void updateAcpAgent
+      .mutateAsync({
+        agentId: target.agentId,
+        patch: { modelId: modelId ?? null },
+      })
+      .catch((error) => {
+        sentry.captureException(error, {
+          extra: {
+            operation: 'persist-agent-model',
+            agentId: target.agentId,
+          },
+        })
+      })
   }
 
   const getActionForMessage = (message: UIMessage) => {
