@@ -3,7 +3,7 @@
   "product": "browseros",
   "collectedAt": "2026-09-08T17:18:00.000Z",
   "versions": {
-    "browseros": "0.50.4",
+    "roo": "0.50.4",
     "chromium": "145.0.7632.0",
     "server": "0.54.0",
     "appExtension": "0.54.0",
