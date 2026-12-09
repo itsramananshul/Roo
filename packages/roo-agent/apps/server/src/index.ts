@@ -19,6 +19,7 @@ import './lib/polyfill'
 import { EXIT_CODES } from '@roo/shared/constants/exit-codes'
 import { CommanderError } from 'commander'
 import { loadServerConfig } from './config'
+import { installAiSdkWarningLogger } from './lib/ai-sdk-warnings'
 import { logger } from './lib/logger'
 import { isPortInUseError } from './lib/port-binding'
 import { Application } from './main'
@@ -32,6 +33,8 @@ process.on('unhandledRejection', (reason) => {
     stack: reason instanceof Error ? reason.stack : undefined,
   })
 })
+
+installAiSdkWarningLogger()
 
 const configResult = loadServerConfig()
 
