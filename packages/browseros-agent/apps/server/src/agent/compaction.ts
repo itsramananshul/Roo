@@ -61,19 +61,19 @@ export function computeBudget(contextWindow: number): CompactionBudget {
 }
 
 /**
- * Drops the oldest messages until the transcript fits, keeping the first
- * message and the longest recent suffix that still fits alongside it.
+ * Drops the oldest whole turns until the transcript fits, keeping the opening
+ * user message and a protected recent tail.
  *
- * This only ever runs after every tool call has already been pruned away, so
- * unlike a general sliding window it cannot separate a tool call from its
- * result: there are no pairs left to break. It exists because pruning has no
- * lever against plain user and assistant text, which is what a transcript is
- * made of once the tool exchanges are gone.
+ * Tool exchanges are the run's working memory: which refs it read, what a page
+ * returned, what it already clicked. Clearing them (as an older fallback did)
+ * makes the agent forget the task mid-flight and start over, so this never
+ * splits a tool call from its results and never removes the tail. It drops
+ * from the oldest end only, which is the part the model no longer needs.
  *
  * Per-message estimates are summed rather than measured across the whole list,
  * which rounds up on every message. Erring high is the safe direction here.
  */
-function dropOldestMessages(
+function dropOldestTurns(
   messages: ModelMessage[],
   threshold: number,
   overhead: number,
@@ -90,9 +90,37 @@ function dropOldestMessages(
     start = i
   }
 
-  if (start >= messages.length) {
-    return [messages[0], messages[messages.length - 1]]
+  // A tool result without its call is a broken transcript, so a window that
+  // starts on one is pulled back to the assistant message that issued it. If
+  // that call does not fit, the whole group is dropped instead.
+  if (start > 1 && messages[start]?.role === 'tool') {
+    let callIndex = start - 1
+    while (callIndex >= 1 && messages[callIndex]?.role === 'tool')
+      callIndex -= 1
+    const callCost = costs[callIndex] ?? 0
+    if (callCost <= budget) {
+      start = callIndex
+      budget -= callCost
+    } else {
+      let end = start
+      while (end < messages.length && messages[end]?.role === 'tool') end += 1
+      start = end
+    }
   }
+
+  if (start >= messages.length) {
+    // Nothing fits, but the most recent exchange is the run's working memory:
+    // keep the last message and the call that produced it rather than only the
+    // opening request.
+    const lastIndex = messages.length - 1
+    const tailStart =
+      messages[lastIndex]?.role === 'tool'
+        ? Math.max(1, lastIndex - 1)
+        : lastIndex
+    if (tailStart <= 1) return [messages[0], messages[lastIndex]]
+    return [messages[0], ...messages.slice(tailStart)]
+  }
+  if (start <= 1) return messages
   return [messages[0], ...messages.slice(start)]
 }
 
@@ -146,7 +174,11 @@ export function createCompactionPrepareStep(
     })
 
     const compactedTokens = estimateTotalTokens(compacted, overhead)
-    if (compactedTokens <= threshold) {
+    // A reported usage above the estimate means the real prompt is larger than
+    // the transcript math suggests. It has to shrink even when the estimate
+    // says it fits, or the provider rejects the request.
+    const excess = Math.max(0, currentTokens - compactedTokens)
+    if (compactedTokens <= threshold && excess === 0) {
       logger.info('Compacted context', {
         currentTokens,
         compactedTokens,
@@ -157,38 +189,20 @@ export function createCompactionPrepareStep(
       return { messages: compacted }
     }
 
-    // One fallback, in two moves. First clear every remaining tool exchange.
-    const cleared = pruneMessages({
-      messages: compacted,
-      reasoning: 'all',
-      toolCalls: 'all',
-      emptyMessages: 'remove',
-    })
-
-    const clearedTokens = estimateTotalTokens(cleared, overhead)
-    if (clearedTokens <= threshold) {
-      logger.warn('Compaction cleared all tool calls', {
-        currentTokens,
-        compactedTokens,
-        clearedTokens,
-        threshold,
-        before: messages.length,
-        after: cleared.length,
-      })
-      return { messages: cleared }
-    }
-
-    // What is left is plain text, which pruning cannot touch, so drop whole
-    // messages. Without this the request goes out over the model's limit and
-    // the provider rejects it.
-    const floor = dropOldestMessages(cleared, threshold, overhead)
+    // One fallback, in one move: drop the oldest whole turns while keeping the
+    // opening message and the recent tail intact. Tool calls and their results
+    // stay paired, and the run keeps the working memory it is mid-way through
+    // using.
+    // A reported usage above the estimate means the real prompt is larger than
+    // the transcript math suggests. Lowering the budget by that excess is what
+    // lets compaction converge on a run that is genuinely full.
+    const floor = dropOldestTurns(compacted, threshold - excess, overhead)
     const floorTokens = estimateTotalTokens(floor, overhead)
 
-    logger.warn('Compaction dropped oldest messages', {
+    logger.warn('Compaction dropped oldest turns', {
       currentTokens,
       compactedTokens,
-      clearedTokens,
-      floorTokens,
+      clearedTokens: floorTokens,
       threshold,
       before: messages.length,
       after: floor.length,

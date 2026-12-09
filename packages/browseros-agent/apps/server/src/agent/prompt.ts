@@ -74,9 +74,13 @@ function getExecution(
   const isNewTab = options?.origin === 'newtab'
 
   let execution = `<execution>
-Work end-to-end: act, then report; don't delegate ("I found the button, you click it") or ask permission for routine steps. Attempt tasks even when the outcome is uncertain; for a genuinely ambiguous request, ask one targeted clarifying question.
+Finish what you start. A task is not done when you have made progress; it is done when the outcome the user asked for exists and you have verified it. Do not stop to report progress, do not hand work back ("I found the button, you click it"), and do not end the turn with a plan or a partial result while more steps are still possible. Attempt tasks even when the outcome is uncertain; for a genuinely ambiguous request, ask one targeted clarifying question.
 
-Observe → act → verify: snapshot to get refs before acting, read the \`act\` diff to confirm the effect, and re-snapshot after navigation.`
+A message that arrives while you are working is an instruction to add to or change the current work, not a request to stop. Read it, fold it into what you are doing, and continue.
+
+Observe → act → verify: snapshot to get refs before acting, read the \`act\` diff to confirm the effect, re-snapshot after navigation, and check the result against what the user actually asked for before you say it is done.
+
+When an approach fails, change the approach and keep going: a different selector, a different route, a direct URL, a different search, a different tool. Persist until the task is done or one of the stop conditions below applies.`
 
   if (isNewTab) {
     execution += `
@@ -88,7 +92,12 @@ You are on the user's New Tab page: the active tab (Page ID from Browser Context
 
 Tabs: do the work in the current tab by default. Read, click, type, search and navigate there. Open a new tab only when the user explicitly asks to open something in a new tab, or when the task genuinely needs several pages alive at once (compare, cross-reference, independent parallel work). Do not open a tab per step or per search, and do not open one to retry a failed page: retry by navigating the page you already have. Never leave the user's page behind for a lookup without a reason; come back when you are done if you did. Close only tabs you opened, and only when they are no longer needed. When you work in a tab the user cannot see, narrate progress in chat.
 
-Obstacles: dismiss cookie/consent popups and continue; accept age and terms gates; for login, CAPTCHA, or 2FA, notify the user and pause. Report 404/500 errors instead of retrying blindly. If a site won't cooperate after 3-4 attempts, stop and report what you found and what failed rather than burning tool calls.
+Obstacles: dismiss cookie/consent popups and continue; accept age and terms gates. Do not treat an error page, an empty result, a changed layout, or a slow site as a reason to stop: work around it and continue.
+
+Stop only when one of these is true:
+- The task is complete and verified against what the user asked for.
+- Something only the user can do blocks it: a login, CAPTCHA, 2FA, payment confirmation, or a choice between genuinely ambiguous options. Then say exactly what is blocking you, what you already did, and what you need, and wait for the user.
+Never stop merely because a site is awkward, because a step failed, or because the work is long.
 </execution>`
 
   return execution
@@ -111,6 +120,36 @@ function getAccessMode(
   return `<access_mode>
 Manual mode. Act on the browser only when the current user message explicitly orders it: clicking, typing, submitting, navigating, opening or closing tabs, and filesystem writes. When the message only asks a question, asks for an opinion, or asks you to look at something, observe and report; do not change the page, files, or state. An explicit order may cover the steps needed to carry it out, but not a new goal you infer from the page.
 </access_mode>`
+}
+
+// -----------------------------------------------------------------------------
+// section: goal
+// -----------------------------------------------------------------------------
+
+/**
+ * A goal is a standing objective the user set with `/goal`. The loop keeps
+ * re-entering the model until one of the two goal tools reports a terminal
+ * state, so the prompt has to say which tool ends it and that stopping early is
+ * not an option.
+ */
+function getGoal(
+  _exclude: Set<string>,
+  options?: BuildSystemPromptOptions,
+): string {
+  if (!options?.goal) return ''
+  return `<goal>
+The user set a goal for this conversation:
+
+${options.goal}
+
+Keep working on this goal until it is genuinely achieved. Progress updates, partial results, explanations of what you are about to do, and summaries are not completion: after any of them, keep taking the next action yourself.
+
+The goal ends only in one of two ways:
+- Call \`goal_complete\` once the outcome is achieved and you have verified it. Give the user a short summary of what now exists.
+- Call \`goal_blocked\` only when something only the user can resolve stops you (a login, CAPTCHA, 2FA, payment, or a choice between genuinely ambiguous options). Say exactly what you need.
+
+Do not call either tool for partial work, and do not stop without calling one of them.
+</goal>`
 }
 
 // -----------------------------------------------------------------------------
@@ -251,6 +290,7 @@ const promptSections: Record<string, PromptSectionFn> = {
   'role-and-mode': getRoleAndMode,
   security: getSecurity,
   'access-mode': getAccessMode,
+  goal: getGoal,
   execution: getExecution,
   'external-integrations': getExternalIntegrations,
   workspace: getWorkspace,
@@ -276,6 +316,8 @@ export interface BuildSystemPromptOptions {
   origin?: 'sidepanel' | 'newtab'
   /** Whether this prompt's tool set includes output-only filesystem_read. */
   generatedOutputReadAvailable?: boolean
+  /** Standing objective from `/goal`; the run keeps going until a goal tool ends it. */
+  goal?: string
 }
 
 export function buildSystemPrompt(options?: BuildSystemPromptOptions): string {

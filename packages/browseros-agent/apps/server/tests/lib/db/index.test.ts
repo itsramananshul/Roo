@@ -59,6 +59,7 @@ describe('database initialization', () => {
         .run(migrationCreatedAt('0012_add_provider_headers'))
       restoreProfileIdColumns(old.sqlite)
       rewindConversationPinColumns(old.sqlite)
+      rewindTablesCreatedAfter0012(old.sqlite)
       old.sqlite.exec(
         "INSERT INTO providers (id, kind, type, name, model_id, context_window, api_key, is_default, created_at, updated_at) VALUES ('existing', 'llm', 'openai', 'Existing', 'model', 128000, 'local-key', 1, 1, 1)",
       )
@@ -270,6 +271,7 @@ describe('database initialization', () => {
       .run(migrationCreatedAt('0013_drop_browseros_provider'))
     restoreProfileIdColumns(old.sqlite)
     rewindConversationPinColumns(old.sqlite)
+    rewindTablesCreatedAfter0012(old.sqlite)
     old.sqlite.exec(
       "INSERT INTO providers (id, kind, type, name, model_id, context_window, base_url, is_default, created_at, updated_at) VALUES ('browseros', 'llm', 'browseros', 'BrowserOS', 'browseros-auto', 200000, 'https://api.browseros.com/v1', 1, 1, 1)",
     )
@@ -362,6 +364,32 @@ function rewindConversationPinColumns(sqlite: BunDatabase): void {
   sqlite.exec('ALTER TABLE conversations DROP COLUMN pinned_at')
   sqlite.exec('ALTER TABLE conversations DROP COLUMN model_id')
   sqlite.exec('ALTER TABLE conversations DROP COLUMN provider_id')
+}
+
+/**
+ * Removes the tables that migrations after 0012 create.
+ *
+ * Rewinding the applied markers makes Drizzle replay every migration from
+ * there on, and `CREATE TABLE` is not idempotent. Without this the replay dies
+ * on the first already-created table and the test reports a migration-history
+ * mismatch rather than the reuse that actually happened.
+ */
+function rewindTablesCreatedAfter0012(sqlite: BunDatabase): void {
+  // 0018
+  sqlite.exec('DROP TABLE IF EXISTS conversation_goals')
+  // 0017
+  sqlite.exec('DROP TABLE IF EXISTS remote_settings')
+  sqlite.exec('DROP TABLE IF EXISTS remote_devices')
+  // 0016 (FTS virtual tables first, then their content tables)
+  for (const table of [
+    'memory_notes_fts',
+    'conversation_summaries_fts',
+    'memory_settings',
+    'memory_notes',
+    'conversation_summaries',
+  ]) {
+    sqlite.exec(`DROP TABLE IF EXISTS ${table}`)
+  }
 }
 
 /**

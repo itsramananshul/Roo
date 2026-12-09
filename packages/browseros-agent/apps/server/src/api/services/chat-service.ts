@@ -20,11 +20,22 @@ import { AiSdkAgent } from '../../agent/ai-sdk-agent'
 import { toChatErrorText } from '../../agent/chat-error'
 import { formatUserMessage } from '../../agent/format-message'
 import {
+  activeGoal,
+  clearGoal,
+  finishGoal,
+  GOAL_CONTINUE_MESSAGE,
+  getGoal,
+  goalOutcomeFromText,
+  hydrateGoal,
+  setGoal,
+} from '../../agent/goals'
+import {
   filterValidMessages,
   sanitizeMessagesForToolset,
   stripReasoningParts,
 } from '../../agent/message-validation'
 import type { AgentSession, SessionStore } from '../../agent/session-store'
+import { insertSteerMessages } from '../../agent/steering'
 import type { ResolvedAgentConfig } from '../../agent/types'
 import {
   AcpAgentPreparationError,
@@ -81,7 +92,7 @@ export interface ChatServiceDeps {
   resourcesDir?: string | null
   activity?: ServerActivity
   acpAgentStore?: Pick<AcpAgentStore, 'get'>
-  acpRuntime?: Pick<AcpAgentRuntime, 'stream' | 'close' | 'warm'>
+  acpRuntime?: Pick<AcpAgentRuntime, 'stream' | 'close' | 'warm' | 'steer'>
   conversationStore?: Pick<ConversationStore, 'get' | 'save'>
   conversationRuns?: ConversationRuns
   /** Injectable so chat tests do not need a database or a model. */
@@ -91,7 +102,7 @@ export interface ChatServiceDeps {
 export class ChatService {
   private acpAgentStore: Pick<AcpAgentStore, 'get'> | undefined
   private acpRuntime:
-    | Pick<AcpAgentRuntime, 'stream' | 'close' | 'warm'>
+    | Pick<AcpAgentRuntime, 'stream' | 'close' | 'warm' | 'steer'>
     | undefined
   private readonly acpMessages = new Map<string, UIMessage[]>()
   private readonly acpConversationAgents = new Map<string, string>()
@@ -120,35 +131,17 @@ export class ChatService {
     request: HydratedChatRequest,
     _requestAbortSignal: AbortSignal,
   ): Promise<Response> {
-    try {
-      await this.conversationRuns.start({
-        conversationId: request.conversationId,
-        messages: [],
-        panelTabIds: browserContextTabIds(request.browserContext),
-        panelsVisible: !request.isScheduledTask,
-        tabGroup: request.isScheduledTask
-          ? undefined
-          : conversationTabGroup(request),
-        createStream: async (abortSignal, _runId, updateMessages) => {
-          if (
-            request.target.type === 'claude' ||
-            request.target.type === 'codex' ||
-            request.target.type === 'custom'
-          ) {
-            return await this.processAcpMessage(
-              request as AcpChatRequest,
-              abortSignal,
-              updateMessages,
-            )
-          }
+    // A goal is per conversation and outlives the process, so it is loaded
+    // before the turn decides whether to run a goal loop.
+    await hydrateGoal(request.conversationId)
+    if (request.goal === null) {
+      clearGoal(request.conversationId)
+    } else if (typeof request.goal === 'string' && request.goal.length > 0) {
+      setGoal(request.conversationId, request.goal)
+    }
 
-          return await this.processBrowserOsMessage(
-            request as HydratedBrowserOsChatRequest,
-            abortSignal,
-            updateMessages,
-          )
-        },
-      })
+    try {
+      await this.startRun(request)
     } catch (error) {
       if (error instanceof ConversationRunAlreadyActiveError) {
         return Response.json(
@@ -163,6 +156,239 @@ export class ChatService {
     return createUIMessageStreamResponse({
       stream: this.conversationRuns.subscribe(request.conversationId),
     })
+  }
+
+  /**
+   * Adds a message to the turn that is already running.
+   *
+   * Returns false when nothing is live, so the caller can fall back to an
+   * ordinary send. A delivered message never stops the run: the model path
+   * folds it into the next model step, and the ACP path injects a steering
+   * prompt, downgrading to the next turn if the CLI refuses.
+   */
+  async steer(conversationId: string, message: string): Promise<boolean> {
+    // Delivery is owned by whoever is running: the model path drains the queue
+    // at its next step, and an ACP run has a handler that injects the message
+    // into the live CLI turn. Neither stops the run.
+    return this.conversationRuns.steer(conversationId, message)
+  }
+
+  /**
+   * Best-effort injection into the live CLI turn. A refusal is not an error:
+   * the run manager keeps the message and delivers it as the next turn.
+   */
+  private async injectAcpSteer(
+    request: AcpChatRequest,
+    message: string,
+  ): Promise<boolean> {
+    const delivered = await this.getAcpRuntime()
+      .steer({
+        agentId: request.target.agentId,
+        conversationId: request.conversationId,
+        text: message,
+      })
+      .catch(() => false)
+    if (delivered) this.appendAcpSteerToHistory(request, message)
+    return delivered
+  }
+
+  private appendAcpSteerToHistory(
+    request: AcpChatRequest,
+    message: string,
+  ): void {
+    const historyKey = `${request.target.agentId}:${request.conversationId}`
+    const history = this.acpMessages.get(historyKey)
+    if (!history) return
+    history.push({
+      id: crypto.randomUUID(),
+      role: 'user',
+      parts: [{ type: 'text', text: message }],
+    })
+  }
+
+  private async startRun(
+    request: HydratedChatRequest,
+    steers: readonly string[] = [],
+  ): Promise<void> {
+    const isAcp =
+      request.target.type === 'claude' ||
+      request.target.type === 'codex' ||
+      request.target.type === 'custom'
+
+    await this.conversationRuns.start({
+      conversationId: request.conversationId,
+      messages: [],
+      panelTabIds: browserContextTabIds(request.browserContext),
+      panelsVisible: !request.isScheduledTask,
+      steers,
+      tabGroup: request.isScheduledTask
+        ? undefined
+        : conversationTabGroup(request),
+      createStream: async (abortSignal, _runId, updateMessages, steer) => {
+        steer.register((message) => {
+          if (!isAcp) return false
+          return this.injectAcpSteer(request as AcpChatRequest, message)
+        })
+        return await this.createTurnStream(
+          request,
+          isAcp,
+          abortSignal,
+          updateMessages,
+        )
+      },
+      // Undelivered instructions become the next turn instead of being lost.
+      // Only a turn that ended on its own chains: a stop or a failure must not
+      // immediately restart the agent.
+      onSettled: (status, leftovers) => {
+        if (status !== 'completed' || leftovers.length === 0) return
+        void this.startFollowUp(request, leftovers).catch((error) => {
+          logger.warn('Follow-up turn failed to start', {
+            conversationId: request.conversationId,
+            error: error instanceof Error ? error.message : String(error),
+          })
+        })
+      },
+    })
+  }
+
+  private async startFollowUp(
+    request: HydratedChatRequest,
+    messages: readonly string[],
+  ): Promise<void> {
+    if (
+      this.conversationRuns.getSnapshot(request.conversationId)?.status ===
+      'running'
+    ) {
+      return
+    }
+    // The undelivered instruction becomes the next turn's user message, so the
+    // agent continues from what the user actually asked, not from the prompt
+    // that started the previous turn.
+    const followUp = {
+      ...request,
+      message: messages.join('\n\n'),
+    } as HydratedChatRequest
+    await this.startRun(followUp)
+  }
+
+  /**
+   * One user turn plus the goal loop around it.
+   *
+   * Without a goal this is exactly one turn. With one, the loop re-enters the
+   * model every time the turn ends while the goal is still active, so a
+   * progress update or a summary cannot end the work. Only `goal_complete`,
+   * `goal_blocked`, a stop, or an empty turn (which would otherwise spin
+   * forever at zero cost) ends it.
+   */
+  private async createTurnStream(
+    request: HydratedChatRequest,
+    isAcp: boolean,
+    abortSignal: AbortSignal,
+    updateMessages: (messages: UIMessage[]) => boolean,
+  ): Promise<ReadableStream<UIMessageChunk>> {
+    if (!activeGoal(request.conversationId)) {
+      return this.runTurn(request, isAcp, abortSignal, updateMessages)
+    }
+
+    return createUIMessageStream({
+      execute: async ({ writer }) => {
+        await this.runGoalLoop(
+          request,
+          isAcp,
+          abortSignal,
+          updateMessages,
+          writer,
+        )
+      },
+    })
+  }
+
+  private async runGoalLoop(
+    request: HydratedChatRequest,
+    isAcp: boolean,
+    abortSignal: AbortSignal,
+    updateMessages: (messages: UIMessage[]) => boolean,
+    writer: { write(chunk: UIMessageChunk): void },
+  ): Promise<void> {
+    let message = request.message
+    let iterations = 0
+    while (!abortSignal.aborted) {
+      const turnRequest = { ...request, message } as HydratedChatRequest
+      const turn = await this.runTurn(
+        turnRequest,
+        isAcp,
+        abortSignal,
+        updateMessages,
+      )
+      const producedOutput = await forwardTurn(turn, writer)
+      if (abortSignal.aborted) return
+      if (isAcp) this.settleAcpGoalFromText(request)
+      if (!activeGoal(request.conversationId)) return
+      iterations += 1
+      // Nothing was produced and no tools ran: re-entering would repeat an
+      // empty message forever. Stop and say so rather than spin.
+      if (!producedOutput) {
+        logger.warn('Goal loop stopped after an empty turn', {
+          conversationId: request.conversationId,
+          iterations,
+        })
+        return
+      }
+      message = GOAL_CONTINUE_MESSAGE
+    }
+  }
+
+  /**
+   * ACP agents have no goal tools, so they report the terminal state in their
+   * final message instead.
+   */
+  private settleAcpGoalFromText(request: HydratedChatRequest): void {
+    if (getGoal(request.conversationId)?.status !== 'active') return
+    const lastText = this.lastAcpAssistantText(request as AcpChatRequest)
+    const outcome = lastText ? goalOutcomeFromText(lastText) : undefined
+    if (outcome) {
+      finishGoal(request.conversationId, outcome.status, outcome.message)
+    }
+  }
+
+  private lastAcpAssistantText(request: AcpChatRequest): string | undefined {
+    const history = this.acpMessages.get(
+      `${request.target.agentId}:${request.conversationId}`,
+    )
+    if (!history) return undefined
+    for (let index = history.length - 1; index >= 0; index--) {
+      const message = history[index]
+      if (message?.role !== 'assistant') continue
+      const text = message.parts
+        .filter(
+          (part): part is { type: 'text'; text: string } =>
+            part.type === 'text',
+        )
+        .map((part) => part.text)
+        .join('\n')
+      if (text.trim()) return text
+    }
+    return undefined
+  }
+
+  private async runTurn(
+    request: HydratedChatRequest,
+    isAcp: boolean,
+    abortSignal: AbortSignal,
+    updateMessages: (messages: UIMessage[]) => boolean,
+  ): Promise<ReadableStream<UIMessageChunk>> {
+    if (isAcp) {
+      return await this.processAcpMessage(
+        request as AcpChatRequest,
+        abortSignal,
+        updateMessages,
+      )
+    }
+    return await this.processBrowserOsMessage(
+      request as HydratedBrowserOsChatRequest,
+      abortSignal,
+      updateMessages,
+    )
   }
 
   async getRunSnapshot(
@@ -486,6 +712,9 @@ export class ChatService {
     // copy below — the LLM sees it, the user-visible state never
     // does.
     const messagesBeforeTurn = [...session.agent.messages]
+    // A turn owns its steers. Clearing here means a steer delivered in an
+    // earlier turn is never replayed into this one on a reused session.
+    session.steered = []
     session.agent.appendUserMessage(request.message)
     const promptUserText = contextPrefix + userContent
     const wrappedUserMessageId =
@@ -535,7 +764,17 @@ export class ChatService {
                 }
               : message,
           )
-          session.agent.messages = filterValidMessages(restored)
+          // Mid-run instructions were folded into the model prompt, not into the
+          // SDK's message list, so they are merged back here. Without this the
+          // next turn reloads a transcript that has lost them.
+          const steered = session.steered?.splice(0) ?? []
+          session.agent.messages = filterValidMessages(
+            insertSteerMessages(restored, steered, (text) => ({
+              id: crypto.randomUUID(),
+              role: 'user' as const,
+              parts: [{ type: 'text' as const, text }],
+            })),
+          )
           updateMessages(session.agent.messages)
 
           // Only persist a turn that produced an assistant reply. A stream that
@@ -665,9 +904,15 @@ export class ChatService {
       request.selectedTextSource,
       memory,
     )
-    const promptText = request.userSystemPrompt?.trim()
+    const promptBase = request.userSystemPrompt?.trim()
       ? `${request.userSystemPrompt.trim()}\n\n${userContent}`
       : userContent
+    // ACP agents have no goal tools, so the standing goal travels in the prompt
+    // and the agent reports the terminal state in its final text.
+    const activeGoalText = activeGoal(request.conversationId)?.text
+    const promptText = activeGoalText
+      ? `${promptBase}\n\n<goal>\n${activeGoalText}\n\nKeep working on this goal until it is achieved and verified. Do not end the turn with a plan, a progress update, or a partial result. When the outcome exists and you have checked it, end your final message with "GOAL_COMPLETE: <one line summary>". If something only the user can resolve stops you, end with "GOAL_BLOCKED: <exactly what you need>".\n</goal>`
+      : promptBase
     const historyKey = `${agent.id}:${request.conversationId}`
     const history: UIMessage[] =
       this.acpMessages.get(historyKey) ??
@@ -786,7 +1031,10 @@ export class ChatService {
     return this.acpAgentStore
   }
 
-  private getAcpRuntime(): Pick<AcpAgentRuntime, 'stream' | 'close' | 'warm'> {
+  private getAcpRuntime(): Pick<
+    AcpAgentRuntime,
+    'stream' | 'close' | 'warm' | 'steer'
+  > {
     this.acpRuntime ??= new AcpAgentRuntime({
       serverPort: this.deps.serverPort,
       resourcesDir: this.deps.resourcesDir,
@@ -980,6 +1228,22 @@ export class ChatService {
         browserosId: this.deps.browserosId,
         aiSdkDevtoolsEnabled: this.deps.aiSdkDevtoolsEnabled,
         outputFileAccess,
+        // Steering queue for this conversation. The agent drains it at each
+        // model step, so a message typed mid-run reaches the model immediately.
+        // The drained text is also recorded on the session so it can be merged
+        // into durable history when the turn ends.
+        drainSteers: () => {
+          const texts = this.conversationRuns.takeSteers(
+            agentConfig.conversationId,
+          )
+          const live = this.deps.sessionStore.get(agentConfig.conversationId)
+          if (!live) return texts
+          live.steered ??= []
+          if (texts.length > 0) live.steered.push(...texts)
+          // The whole turn's set, so every later step keeps seeing it and no
+          // earlier turn's steer leaks into this one.
+          return [...live.steered]
+        },
       })
       return { agent, browserToolLease }
     } catch (error) {
@@ -1038,4 +1302,27 @@ function conversationTabGroup(
       ? 'browseros'
       : `${request.target.type}:${request.target.agentId}`
   return { title: `${prefix}/${task}`, colorKey }
+}
+
+/**
+ * Forwards one turn's UI chunks and reports whether it produced anything the
+ * user can see. An empty turn is the one case the goal loop must not repeat.
+ */
+async function forwardTurn(
+  stream: ReadableStream<UIMessageChunk>,
+  writer: { write(chunk: UIMessageChunk): void },
+): Promise<boolean> {
+  let produced = false
+  for await (const chunk of stream) {
+    if (
+      chunk.type === 'text-delta' ||
+      chunk.type === 'tool-input-start' ||
+      chunk.type === 'tool-input-available' ||
+      chunk.type === 'tool-output-available'
+    ) {
+      produced = true
+    }
+    writer.write(chunk)
+  }
+  return produced
 }

@@ -1,0 +1,84 @@
+/**
+ * @license
+ * Copyright 2025 BrowserOS
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+
+import { describe, expect, it } from 'bun:test'
+import {
+  activeGoal,
+  clearGoal,
+  finishGoal,
+  getGoal,
+  goalOutcomeFromText,
+  setGoal,
+} from '../../src/agent/goals'
+
+describe('conversation goals', () => {
+  it('becomes active when set and is no longer active once finished', () => {
+    const id = 'goal-conversation-1'
+    setGoal(id, 'export every invoice as PDF')
+
+    expect(activeGoal(id)?.text).toBe('export every invoice as PDF')
+
+    finishGoal(id, 'complete', '12 PDFs written to Downloads')
+
+    expect(activeGoal(id)).toBeUndefined()
+    expect(getGoal(id)).toMatchObject({
+      status: 'complete',
+      message: '12 PDFs written to Downloads',
+    })
+  })
+
+  it('remembers a blocked outcome', () => {
+    const id = 'goal-conversation-2'
+    setGoal(id, 'book the flight')
+    finishGoal(id, 'blocked', 'the card needs a 3-D Secure code')
+
+    expect(getGoal(id)).toMatchObject({
+      status: 'blocked',
+      message: 'the card needs a 3-D Secure code',
+    })
+  })
+
+  it('clears completely', () => {
+    const id = 'goal-conversation-3'
+    setGoal(id, 'x')
+    clearGoal(id)
+    expect(getGoal(id)).toBeUndefined()
+  })
+
+  it('reads another conversation independently', () => {
+    setGoal('goal-a', 'task a')
+    setGoal('goal-b', 'task b')
+    expect(activeGoal('goal-a')?.text).toBe('task a')
+    expect(activeGoal('goal-b')?.text).toBe('task b')
+    clearGoal('goal-a')
+    clearGoal('goal-b')
+  })
+
+  it('reports a finished goal only when it was already active', () => {
+    expect(finishGoal('goal-never-set', 'complete')).toBeUndefined()
+  })
+})
+
+describe('goalOutcomeFromText', () => {
+  it('reads the ACP completion marker', () => {
+    expect(
+      goalOutcomeFromText('done\nGOAL_COMPLETE: all 12 invoices downloaded'),
+    ).toEqual({
+      status: 'complete',
+      message: 'all 12 invoices downloaded',
+    })
+  })
+
+  it('reads the ACP blocked marker', () => {
+    expect(
+      goalOutcomeFromText('stuck\nGOAL_BLOCKED: needs the SMS code'),
+    ).toEqual({ status: 'blocked', message: 'needs the SMS code' })
+  })
+
+  it('ignores ordinary text', () => {
+    expect(goalOutcomeFromText('I have started the export')).toBeUndefined()
+  })
+})

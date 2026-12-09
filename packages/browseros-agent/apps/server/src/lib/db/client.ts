@@ -283,6 +283,21 @@ const currentMigrationHistory = [
     hash: '3bd47898b13d6554422a5605618d19be56f693d6ba318dddad1912daaf8f54b2',
     createdAt: 1796689148341,
   },
+  {
+    tag: '0016_ambiguous_colleen_wing',
+    hash: 'b84dbd84e089291429c8944d833ce5317920a511c28aa47472ab6ef2abd933f4',
+    createdAt: 1796690837540,
+  },
+  {
+    tag: '0017_careless_surge',
+    hash: 'a998b2e87ed6ca653a44dbbbd6cbe25e8a124a2ddb188565cb12f31a1e189ebb',
+    createdAt: 1796691815219,
+  },
+  {
+    tag: '0018_certain_blink',
+    hash: 'ab06aa0e8419bb0128c2c97a9f921b06067f936adc552b4508ada5d5cef78738',
+    createdAt: 1796796945610,
+  },
 ]
 
 // TODO(nikhil): Remove this fallback once Windows/Linux packaging always includes Drizzle migrations.
@@ -404,6 +419,16 @@ const currentSchemaStatements = [
   `
     CREATE INDEX IF NOT EXISTS conversations_last_messaged_at_idx
     ON conversations (last_messaged_at)
+  `,
+  `
+    CREATE TABLE IF NOT EXISTS conversation_goals (
+      conversation_id text PRIMARY KEY NOT NULL,
+      goal_text text NOT NULL,
+      status text DEFAULT 'active' NOT NULL,
+      message text,
+      created_at integer NOT NULL,
+      updated_at integer NOT NULL
+    )
   `,
   `
     CREATE TABLE IF NOT EXISTS __drizzle_migrations (

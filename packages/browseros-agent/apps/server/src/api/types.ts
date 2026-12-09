@@ -73,6 +73,11 @@ const ChatInputSchema = z.object({
    */
   memoryEnabled: z.boolean().optional(),
   declinedApps: z.array(z.string()).optional(),
+  /**
+   * A standing objective from `/goal`. A string sets it, `null` clears it, and
+   * absence leaves the conversation's current goal untouched.
+   */
+  goal: z.union([z.string().trim().max(4000), z.null()]).optional(),
   selectedText: z.string().optional(),
   selectedTextSource: z
     .object({
@@ -166,6 +171,21 @@ export const WarmChatRequestSchema = ChatInputSchema.pick({
 export type AcpChatRequest = z.infer<typeof AcpChatRequestSchema>
 export type WarmChatRequest = z.infer<typeof WarmChatRequestSchema>
 export type BrowserOsChatRequest = z.infer<typeof BrowserOsChatRequestSchema>
+
+/**
+ * A message typed while a turn is already running. It joins the live run
+ * instead of stopping it, so the agent treats it as an added instruction.
+ */
+export const SteerRequestSchema = z.object({
+  message: z.string().trim().min(1).max(32_000),
+})
+export type SteerRequest = z.infer<typeof SteerRequestSchema>
+
+/** Sets or clears the conversation's standing goal without sending a turn. */
+export const GoalRequestSchema = z.object({
+  goal: z.union([z.string().trim().min(1).max(4000), z.null()]),
+})
+export type GoalRequest = z.infer<typeof GoalRequestSchema>
 
 /**
  * A browseros request after its provider has been filled from the stored row.

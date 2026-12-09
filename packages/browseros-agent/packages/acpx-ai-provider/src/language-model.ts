@@ -15,8 +15,6 @@ import { createJsonCleanupTransform } from './json-output'
 import type { AcpxProvider } from './provider'
 import type { AcpxLanguageModelOptions } from './types'
 
-const DEFAULT_TURN_TIMEOUT_MS = 5 * 60_000
-
 const EMPTY_USAGE: LanguageModelV2Usage = {
   inputTokens: undefined,
   outputTokens: undefined,
@@ -77,8 +75,9 @@ export class AcpxLanguageModel implements LanguageModelV2 {
       attachments: attachments.length > 0 ? attachments : undefined,
       mode: this.opts.mode === 'steer' ? 'steer' : 'prompt',
       requestId: this.providerInstance.generateId(),
-      timeoutMs:
-        this.providerInstance.settings.turnTimeoutMs ?? DEFAULT_TURN_TIMEOUT_MS,
+      // No turn deadline by default: a browser task can legitimately run for
+      // hours. Only an explicit `turnTimeoutMs` setting arms one.
+      timeoutMs: this.providerInstance.settings.turnTimeoutMs,
       signal: callOptions.abortSignal,
     })
 

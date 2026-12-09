@@ -1,0 +1,198 @@
+/**
+ * @license
+ * Copyright 2025 BrowserOS
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+
+import { beforeEach, describe, expect, it } from 'bun:test'
+import type { UIMessage, UIMessageChunk } from 'ai'
+import { clearGoal, finishGoal, setGoal } from '../../../src/agent/goals'
+import { ChatService } from '../../../src/api/services/chat-service'
+import type { HydratedChatRequest } from '../../../src/api/types'
+
+const CONVERSATION = 'goal-loop-conversation'
+
+function request(message: string): HydratedChatRequest {
+  return {
+    conversationId: CONVERSATION,
+    message,
+    target: { type: 'browseros', providerId: 'openai' },
+    provider: 'openai',
+    model: 'gpt-5',
+  } as unknown as HydratedChatRequest
+}
+
+function turnStream(text: string): ReadableStream<UIMessageChunk> {
+  const id = crypto.randomUUID()
+  return new ReadableStream<UIMessageChunk>({
+    start(controller) {
+      controller.enqueue({ type: 'start', messageId: id })
+      controller.enqueue({ type: 'text-start', id })
+      controller.enqueue({ type: 'text-delta', id, delta: text })
+      controller.enqueue({ type: 'text-end', id })
+      controller.enqueue({ type: 'finish' })
+      controller.close()
+    },
+  })
+}
+
+async function collect(stream: ReadableStream<UIMessageChunk>) {
+  const chunks: UIMessageChunk[] = []
+  for await (const chunk of stream) chunks.push(chunk)
+  return chunks
+}
+
+function textOf(chunks: UIMessageChunk[]): string {
+  return chunks
+    .filter(
+      (chunk): chunk is { type: 'text-delta'; id: string; delta: string } =>
+        chunk.type === 'text-delta',
+    )
+    .map((chunk) => chunk.delta)
+    .join('')
+}
+
+/** Builds a service whose turns are stubbed; only the loop logic is under test. */
+function serviceWithTurns(turns: string[], onTurn?: (index: number) => void) {
+  const service = new ChatService({} as never)
+  const seen: string[] = []
+  let index = 0
+  ;(service as unknown as { runTurn: unknown }).runTurn = async (
+    turnRequest: HydratedChatRequest,
+  ) => {
+    seen.push(turnRequest.message)
+    onTurn?.(index)
+    const text = turns[index] ?? 'still working'
+    index += 1
+    return turnStream(text)
+  }
+  return { service, seen }
+}
+
+const noUpdate = (_messages: UIMessage[]) => true
+
+describe('goal run loop', () => {
+  beforeEach(() => {
+    clearGoal(CONVERSATION)
+  })
+
+  it('runs exactly one turn when no goal is set', async () => {
+    const { service, seen } = serviceWithTurns(['done'])
+    const stream = await (
+      service as unknown as {
+        createTurnStream: (
+          request: HydratedChatRequest,
+          isAcp: boolean,
+          signal: AbortSignal,
+          update: (messages: UIMessage[]) => boolean,
+        ) => Promise<ReadableStream<UIMessageChunk>>
+      }
+    ).createTurnStream(
+      request('do the thing'),
+      false,
+      new AbortController().signal,
+      noUpdate,
+    )
+
+    await collect(stream)
+    expect(seen).toEqual(['do the thing'])
+  })
+
+  it('re-enters the model while a goal is active, then stops when it completes', async () => {
+    setGoal(CONVERSATION, 'export every invoice')
+    const { service, seen } = serviceWithTurns(
+      ['progress update', 'more progress'],
+      (index) => {
+        // The second turn reports the verified outcome.
+        if (index === 1) finishGoal(CONVERSATION, 'complete', '12 PDFs')
+      },
+    )
+
+    const stream = await (
+      service as unknown as {
+        createTurnStream: (
+          request: HydratedChatRequest,
+          isAcp: boolean,
+          signal: AbortSignal,
+          update: (messages: UIMessage[]) => boolean,
+        ) => Promise<ReadableStream<UIMessageChunk>>
+      }
+    ).createTurnStream(
+      request('start the export'),
+      false,
+      new AbortController().signal,
+      noUpdate,
+    )
+
+    const chunks = await collect(stream)
+    expect(seen).toHaveLength(2)
+    expect(seen[0]).toBe('start the export')
+    // The continuation is an instruction to keep going, not a summary request.
+    expect(seen[1]).toContain('not complete')
+    expect(textOf(chunks)).toContain('progress update')
+    expect(textOf(chunks)).toContain('more progress')
+  })
+
+  it('keeps looping for as long as the goal is active', async () => {
+    setGoal(CONVERSATION, 'collect all 40 listings')
+    const { service, seen } = serviceWithTurns([], (index) => {
+      if (index === 4) finishGoal(CONVERSATION, 'complete')
+    })
+
+    await collect(
+      await (
+        service as unknown as {
+          createTurnStream: (
+            request: HydratedChatRequest,
+            isAcp: boolean,
+            signal: AbortSignal,
+            update: (messages: UIMessage[]) => boolean,
+          ) => Promise<ReadableStream<UIMessageChunk>>
+        }
+      ).createTurnStream(
+        request('start'),
+        false,
+        new AbortController().signal,
+        noUpdate,
+      ),
+    )
+
+    expect(seen).toHaveLength(5)
+  })
+
+  it('stops instead of spinning when a turn produces nothing', async () => {
+    setGoal(CONVERSATION, 'impossible')
+    const service = new ChatService({} as never)
+    const seen: string[] = []
+    ;(service as unknown as { runTurn: unknown }).runTurn = async (
+      turnRequest: HydratedChatRequest,
+    ) => {
+      seen.push(turnRequest.message)
+      return new ReadableStream<UIMessageChunk>({
+        start(controller) {
+          controller.close()
+        },
+      })
+    }
+
+    await collect(
+      await (
+        service as unknown as {
+          createTurnStream: (
+            request: HydratedChatRequest,
+            isAcp: boolean,
+            signal: AbortSignal,
+            update: (messages: UIMessage[]) => boolean,
+          ) => Promise<ReadableStream<UIMessageChunk>>
+        }
+      ).createTurnStream(
+        request('start'),
+        false,
+        new AbortController().signal,
+        noUpdate,
+      ),
+    )
+
+    expect(seen).toHaveLength(1)
+  })
+})

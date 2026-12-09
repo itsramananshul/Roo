@@ -1,4 +1,4 @@
-import { Loader2 } from 'lucide-react'
+import { Loader2, Target, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { NoProviderNotice } from '@/components/chat/NoProviderNotice'
 import { createBrowserOSAction } from '@/lib/chat-actions/types'
@@ -13,6 +13,7 @@ import {
 import { track } from '@/lib/metrics/track'
 import { useChatSessionContext } from '@/modules/chat/chat-session-context'
 import type { ChatAccessMode } from '@/modules/chat/chat-types'
+import { parseGoalCommand } from '@/modules/chat/goal-command'
 import { useJtbdPopup } from '@/modules/jtbd-popup/jtbd-popup.hooks'
 import { buildChatErrorProps } from './Chat.helpers'
 import { ChatEmptyState } from './ChatEmptyState'
@@ -50,6 +51,9 @@ export const Chat = () => {
     hasAnyTarget,
     isSettled,
     sendBlocked,
+    steerMessage,
+    goal,
+    setConversationGoal,
   } = useChatSessionContext()
 
   const {
@@ -124,22 +128,55 @@ export const Chat = () => {
     setAttachedTabs((prev) => prev.filter((t) => t.id !== tabId))
   }
 
-  const executeMessage = (customMessageText?: string) => {
-    const messageText = customMessageText ? customMessageText : input.trim()
+  const executeMessage = async (customMessageText?: string) => {
+    const raw = customMessageText ?? input
+    const messageText = raw.trim()
     if (!messageText) return
 
+    const goalCommand = parseGoalCommand(messageText)
+    if (goalCommand?.kind === 'status') {
+      // The banner above the composer already shows the goal.
+      setInput('')
+      return
+    }
+    if (goalCommand?.kind === 'clear') {
+      await setConversationGoal(null)
+      setInput('')
+      return
+    }
+
+    const sendText =
+      goalCommand?.kind === 'set' ? goalCommand.goal : messageText
+    if (!sendText) return
     recordMessageSent()
+
+    // A message typed while the agent is working joins that run. It is not a
+    // stop: the server folds it into the agent's next step.
+    if (status === 'streaming' || status === 'submitted') {
+      if (goalCommand?.kind === 'set') {
+        await setConversationGoal(goalCommand.goal)
+      }
+      if (!steerMessage({ text: sendText })) return
+      setInput('')
+      setAttachedTabs([])
+      return
+    }
+
+    // The goal must exist on the server before the turn that starts it.
+    if (goalCommand?.kind === 'set') {
+      await setConversationGoal(goalCommand.goal)
+    }
 
     const sent = attachedTabs.length
       ? sendMessage({
-          text: messageText,
+          text: sendText,
           action: createBrowserOSAction({
             mode,
-            message: messageText,
+            message: sendText,
             tabs: attachedTabs,
           }),
         })
-      : sendMessage({ text: messageText })
+      : sendMessage({ text: sendText })
 
     // Keep the draft when the send did not happen. Clearing unconditionally
     // threw away what the user typed whenever sendMessage refused, which is
@@ -157,12 +194,12 @@ export const Chat = () => {
         tabs_count: attachedTabs.length,
       })
     }
-    executeMessage()
+    void executeMessage()
   }
 
   const handleSuggestionClick = (suggestion: string) => {
     track(SIDEPANEL_SUGGESTION_CLICKED_EVENT, { mode })
-    executeMessage(suggestion)
+    void executeMessage(suggestion)
   }
 
   const chatErrorProps = buildChatErrorProps({
@@ -212,6 +249,27 @@ export const Chat = () => {
       </main>
 
       {isIncognito && <IncognitoNotice />}
+
+      {goal && (
+        <div className="mx-3 mb-1 flex items-center gap-2 rounded-lg border border-[var(--accent-orange)]/30 bg-[var(--accent-orange)]/5 px-2.5 py-1.5 text-xs">
+          <Target className="h-3.5 w-3.5 shrink-0 text-[var(--accent-orange)]" />
+          <span className="min-w-0 flex-1 truncate" title={goal.text}>
+            <span className="font-medium">Goal:</span> {goal.text}
+          </span>
+          <span className="shrink-0 text-muted-foreground">
+            {goal.status === 'active' ? 'working' : goal.status}
+          </span>
+          <button
+            type="button"
+            title="Clear goal"
+            onClick={() => void setConversationGoal(null)}
+            className="shrink-0 cursor-pointer rounded p-0.5 text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground"
+          >
+            <X className="h-3.5 w-3.5" />
+            <span className="sr-only">Clear goal</span>
+          </button>
+        </div>
+      )}
 
       <ChatFooter
         mode={mode}

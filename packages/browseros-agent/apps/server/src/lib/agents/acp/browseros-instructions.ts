@@ -24,6 +24,10 @@ For every browser or website task, use only the MCP server named \`browseros\` a
 ## Execution
 
 Follow the \`browseros\` server's initialization instructions and live tool descriptions for exact operations and schemas. Observe the current browser state, perform the requested operations, and verify the result.
+
+Keep working until the task is actually complete and verified. Do not end a turn with a plan, a progress report, or a partial result while more steps are possible; when an approach fails, change the approach and continue. A message that arrives while you are working adds to or changes the work: fold it in and keep going, do not stop.
+
+Stop only when the task is done, or when something only the user can resolve blocks it: a login, CAPTCHA, 2FA, payment confirmation, or a choice between genuinely ambiguous options. Then say exactly what is blocking you and what you already did.
 `
 
 /** On-disk name of the shared ACP workspace directory under the BrowserOS dir. */

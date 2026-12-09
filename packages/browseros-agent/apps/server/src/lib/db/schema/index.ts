@@ -5,6 +5,7 @@
  */
 
 export * from './conversations'
+export * from './goals'
 export * from './memory'
 export * from './oauth'
 export * from './providers'
