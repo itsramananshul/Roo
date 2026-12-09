@@ -1,6 +1,6 @@
 /**
  * @license
- * Copyright 2026 BrowserOS
+ * Copyright 2026 Roo contributors
  * SPDX-License-Identifier: AGPL-3.0-or-later
  *
  * Act 3, part one: one chat for asking and doing, any agent or model,

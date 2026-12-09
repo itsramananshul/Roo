@@ -1,6 +1,6 @@
 /**
  * @license
- * Copyright 2025 BrowserOS
+ * Copyright 2026 Roo contributors
  * SPDX-License-Identifier: AGPL-3.0-or-later
  *
  * "Record a demonstration" for the playbooks page:

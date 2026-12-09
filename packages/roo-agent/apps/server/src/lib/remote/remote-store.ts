@@ -1,6 +1,6 @@
 /**
  * @license
- * Copyright 2025 BrowserOS
+ * Copyright 2026 Roo contributors
  * SPDX-License-Identifier: AGPL-3.0-or-later
  *
  * Persistence for the LAN remote gateway: whether it is enabled and which

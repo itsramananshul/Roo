@@ -1,6 +1,6 @@
 /**
  * @license
- * Copyright 2025 BrowserOS
+ * Copyright 2026 Roo contributors
  * SPDX-License-Identifier: AGPL-3.0-or-later
  *
  * Personal memory for the assistant: what a turn is shown, and what a finished

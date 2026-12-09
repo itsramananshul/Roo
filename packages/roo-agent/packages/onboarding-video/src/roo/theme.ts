@@ -1,10 +1,10 @@
 /**
  * @license
- * Copyright 2026 BrowserOS
+ * Copyright 2026 Roo contributors
  * SPDX-License-Identifier: AGPL-3.0-or-later
  *
  * Look of the RooLaunch video. The dark/light stage colours and the serif
- * headline treatment follow the BrowserOS launch video this one remakes;
+ * headline treatment follow the upstream launch video this one remakes;
  * the accent and the UI tokens are Roo's own (apps/app/styles/global.css,
  * converted from oklch), so the mock screens read like the real product.
  */
