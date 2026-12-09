@@ -1,0 +1,477 @@
+import { afterEach, describe, expect, it } from 'bun:test'
+import type { BrowserSession } from '@roo/browser-core/core/session'
+import { executeTool } from './framework'
+import { video } from './video'
+import {
+  encodeWav,
+  pcmTimeline,
+  segmentPcm,
+  setVideoSpeechTranscriber,
+} from './video/audio'
+import {
+  clipLines,
+  clock,
+  formatTranscript,
+  looksLikeCaptionFile,
+  mergeLines,
+  normalizeCues,
+  parseCaptionFile,
+} from './video/captions'
+import {
+  isBlackSignature,
+  planFrameTimes,
+  sceneCandidateTimes,
+  signatureDistance,
+} from './video/frames'
+import {
+  defaultMediaIndex,
+  type MediaItem,
+  type PageMedia,
+  resolveTarget,
+} from './video/media'
+import { PCM_SAMPLE_RATE } from './video/page-scripts'
+import { youtubeWatchUrlForEmbed } from './video/transcript'
+
+function mediaItem(overrides: Partial<MediaItem> = {}): MediaItem {
+  return {
+    index: 0,
+    tag: 'video',
+    title: '',
+    src: 'https://example.com/clip.mp4',
+    source: 'url',
+    drm: false,
+    duration: 120,
+    currentTime: 0,
+    paused: true,
+    ended: false,
+    muted: false,
+    playbackRate: 1,
+    readyState: 4,
+    networkState: 1,
+    videoWidth: 1280,
+    videoHeight: 720,
+    rect: { x: 0, y: 0, width: 640, height: 360 },
+    tracks: [],
+    ...overrides,
+  }
+}
+
+function pageMedia(overrides: Partial<PageMedia> = {}): PageMedia {
+  return {
+    url: 'https://example.com/watch',
+    title: 'A talk',
+    lang: 'en',
+    visibility: 'visible',
+    viewport: { width: 1280, height: 800, scrollX: 0, scrollY: 0, dpr: 1 },
+    media: [mediaItem()],
+    embeds: [],
+    ...overrides,
+  }
+}
+
+describe('captions', () => {
+  it('formats clock times', () => {
+    expect(clock(0)).toBe('00:00')
+    expect(clock(75.9)).toBe('01:15')
+    expect(clock(3725)).toBe('1:02:05')
+  })
+
+  it('parses WebVTT with headers, notes, settings and markup', () => {
+    const vtt = [
+      'WEBVTT',
+      '',
+      'NOTE a comment --> not a cue',
+      '',
+      'intro',
+      '00:00:01.000 --> 00:00:03.500 align:start',
+      '<v Ann>Hello &amp; <i>welcome</i></v>',
+      '',
+      '00:04.000 --> 00:06.000',
+      'Second <00:00:04.500>line',
+      'continues',
+    ].join('\n')
+    expect(looksLikeCaptionFile(vtt)).toBe(true)
+    expect(parseCaptionFile(vtt)).toEqual([
+      { start: 1, end: 3.5, text: 'Hello & welcome' },
+      { start: 4, end: 6, text: 'Second line continues' },
+    ])
+  })
+
+  it('parses SRT with comma decimals and CRLF', () => {
+    const srt =
+      '1\r\n00:00:01,250 --> 00:00:02,000\r\nOne\r\n\r\n2\r\n01:00:00,000 --> 01:00:01,000\r\nTwo'
+    expect(parseCaptionFile(srt)).toEqual([
+      { start: 1.25, end: 2, text: 'One' },
+      { start: 3600, end: 3601, text: 'Two' },
+    ])
+    expect(looksLikeCaptionFile('<html><body>nope</body></html>')).toBe(false)
+  })
+
+  it('drops roll-up repeats and merges cues into timed lines', () => {
+    const cues = normalizeCues([
+      { start: 2, end: 3, text: 'hello there' },
+      { start: 0, end: 2, text: 'hello' },
+      { start: 3, end: 4, text: 'hello there' },
+      { start: 20, end: 22, text: 'later' },
+    ])
+    expect(cues.map((cue) => cue.text)).toEqual(['hello', 'there', 'later'])
+    const merged = mergeLines(cues, 15)
+    expect(formatTranscript(merged)).toBe('[00:00] hello there\n[00:20] later')
+    expect(clipLines(cues, 10, null).map((cue) => cue.text)).toEqual(['later'])
+  })
+})
+
+describe('audio', () => {
+  it('writes a 16-bit mono WAV header', () => {
+    const wav = encodeWav(new Int16Array([1, -1, 300]), 16_000)
+    const view = new DataView(wav.buffer)
+    expect(new TextDecoder().decode(wav.subarray(0, 4))).toBe('RIFF')
+    expect(new TextDecoder().decode(wav.subarray(8, 12))).toBe('WAVE')
+    expect(view.getUint16(22, true)).toBe(1)
+    expect(view.getUint32(24, true)).toBe(16_000)
+    expect(view.getUint32(40, true)).toBe(6)
+    expect(view.getInt16(48, true)).toBe(300)
+  })
+
+  it('cuts segments at the quietest moment near the target length', () => {
+    const rate = 1_000
+    const pcm = new Int16Array(rate * 25).fill(8_000)
+    // Silence around 11.5 s: the first cut should land there, not at 10 s.
+    pcm.fill(0, Math.round(rate * 11.3), Math.round(rate * 11.7))
+    const segments = segmentPcm(pcm, rate, rate * 10)
+    expect(segments.length).toBeGreaterThanOrEqual(2)
+    const firstCut = (segments[0]?.end ?? 0) / rate
+    expect(firstCut).toBeGreaterThan(11.2)
+    expect(firstCut).toBeLessThan(11.8)
+    expect(segments.at(-1)?.end).toBe(pcm.length)
+    expect(segments[0]?.rms).toBeGreaterThan(0)
+  })
+
+  it('maps decoded samples linearly and recorded samples by element time', () => {
+    const linear = pcmTimeline({ from: 30, sampleRate: 16_000, speed: 1 })
+    expect(linear(16_000 * 5)).toBe(35)
+    // Recorded at 2x: each 4096-sample buffer covers 0.512 s of video.
+    const marks: [number, number][] = [
+      [0, 10.512],
+      [4096, 11.024],
+      [8192, 40.512],
+    ]
+    const recorded = pcmTimeline({
+      from: 10,
+      sampleRate: 16_000,
+      speed: 2,
+      marks,
+    })
+    expect(recorded(0)).toBeCloseTo(10, 3)
+    expect(recorded(4096 + 2048)).toBeCloseTo(10.768, 3)
+    // After a jump (a stall or seek), times follow the element, not the clock.
+    expect(recorded(8192)).toBeCloseTo(40, 1)
+  })
+})
+
+describe('frames planning', () => {
+  it('spreads a count over the range', () => {
+    expect(planFrameTimes({ duration: 100, count: 4 })).toEqual([
+      12.5, 37.5, 62.5, 87.5,
+    ])
+    expect(planFrameTimes({ duration: 100, from: 50, count: 2 })).toEqual([
+      62.5, 87.5,
+    ])
+  })
+
+  it('steps by interval, clamps explicit times and dedupes', () => {
+    expect(planFrameTimes({ duration: 10, interval: 4 })).toEqual([0.05, 4, 8])
+    expect(planFrameTimes({ duration: 10, at: [3, 3, 12, 10] })).toEqual([
+      3, 9.95,
+    ])
+  })
+
+  it('caps scene-detection candidates', () => {
+    const times = sceneCandidateTimes({ duration: 3_600 })
+    expect(times.length).toBeLessThanOrEqual(241)
+    expect(sceneCandidateTimes({ duration: 10, interval: 2 })).toHaveLength(6)
+  })
+
+  it('measures picture change and black frames', () => {
+    const black = new Array(144).fill(3)
+    const grey = new Array(144).fill(128)
+    expect(isBlackSignature(black)).toBe(true)
+    expect(isBlackSignature(grey)).toBe(false)
+    expect(signatureDistance(black, grey)).toBe(125)
+    expect(signatureDistance(grey, grey)).toBe(0)
+  })
+})
+
+describe('target choice', () => {
+  it('picks the largest video with a source by default', () => {
+    const media = [
+      mediaItem({ index: 0, rect: { x: 0, y: 0, width: 100, height: 50 } }),
+      mediaItem({ index: 1, source: 'none' }),
+      mediaItem({ index: 2, rect: { x: 0, y: 0, width: 900, height: 500 } }),
+      mediaItem({ index: 3, tag: 'audio' }),
+    ]
+    expect(defaultMediaIndex(media)).toBe(2)
+  })
+
+  it('numbers embeds after media and explains bad indexes', () => {
+    const page = pageMedia({
+      embeds: [
+        {
+          url: 'https://www.youtube.com/embed/abcdefghijk',
+          host: 'www.youtube.com',
+          title: '',
+          width: 560,
+          height: 315,
+        },
+      ],
+    })
+    const embed = resolveTarget(page, 1)
+    expect(typeof embed !== 'string' && embed.kind).toBe('embed')
+    expect(resolveTarget(page, 5)).toContain('there is no video 5')
+    const onlyEmbed = resolveTarget({ ...page, media: [] }, undefined)
+    expect(typeof onlyEmbed !== 'string' && onlyEmbed.kind).toBe('embed')
+    expect(
+      resolveTarget({ ...page, media: [], embeds: [] }, undefined),
+    ).toContain('no video or audio')
+  })
+
+  it('turns YouTube embeds into watch URLs', () => {
+    expect(
+      youtubeWatchUrlForEmbed(
+        'https://www.youtube-nocookie.com/embed/abcdefghijk?rel=0',
+      ),
+    ).toBe('https://www.youtube.com/watch?v=abcdefghijk')
+    expect(youtubeWatchUrlForEmbed('https://player.vimeo.com/video/1')).toBe(
+      undefined,
+    )
+  })
+})
+
+/**
+ * A page that answers the video tool's in-page scripts by recognizing each
+ * one. `decoded` is the PCM a decode would leave on the page.
+ */
+function fakePage(input: {
+  media: PageMedia
+  textTrack?: { cues: { start: number; end: number; text: string }[] }
+  decoded?: Int16Array
+}) {
+  const evaluated: string[] = []
+  const value = (expression: string): unknown => {
+    if (expression.includes('items.push({')) return input.media
+    if (expression.includes('const usable =')) {
+      const cues = input.textTrack?.cues ?? []
+      return {
+        tracks: cues.length
+          ? [
+              {
+                kind: 'captions',
+                label: 'English',
+                language: 'en',
+                src: '',
+                cues: cues.length,
+              },
+            ]
+          : [],
+        chosen: cues.length ? 0 : null,
+        cues,
+      }
+    }
+    if (expression.includes('captionUrl')) return []
+    if (expression.includes('OfflineAudioContext')) {
+      return input.decoded
+        ? {
+            ok: true,
+            samples: input.decoded.length,
+            duration: input.decoded.length / PCM_SAMPLE_RATE,
+            bytes: 1000,
+          }
+        : { ok: false, error: 'undecodable: test' }
+    }
+    if (expression.includes('subarray(')) {
+      const match = /subarray\((\d+), (\d+)\)/.exec(expression)
+      const slice = (input.decoded ?? new Int16Array()).subarray(
+        Number(match?.[1]),
+        Number(match?.[2]),
+      )
+      return Buffer.from(
+        slice.buffer,
+        slice.byteOffset,
+        slice.byteLength,
+      ).toString('base64')
+    }
+    return true
+  }
+  const pageSession = {
+    Runtime: {
+      evaluate: async ({ expression }: { expression: string }) => {
+        evaluated.push(expression)
+        return { result: { value: value(expression) } }
+      },
+    },
+    Emulation: { setFocusEmulationEnabled: async () => ({}) },
+    Page: { setWebLifecycleState: async () => ({}) },
+  }
+  const session = {
+    pages: {
+      getSession: async () => ({ session: pageSession, sessionId: 's1' }),
+      getInfo: () => undefined,
+      getTabId: () => undefined,
+    },
+  } as unknown as BrowserSession
+  return { session, evaluated }
+}
+
+function textOf(result: {
+  content: { type: string; text?: string }[]
+}): string {
+  return result.content.map((item) => item.text ?? '').join('\n')
+}
+
+describe('video tool', () => {
+  afterEach(() => setVideoSpeechTranscriber(undefined))
+
+  it('lists players, sources, DRM, captions and embeds', async () => {
+    const { session } = fakePage({
+      media: pageMedia({
+        media: [
+          mediaItem({
+            tracks: [
+              {
+                kind: 'captions',
+                label: 'English',
+                language: 'en',
+                mode: 'disabled',
+                cues: null,
+                src: 'https://example.com/en.vtt',
+                isDefault: true,
+              },
+            ],
+          }),
+          mediaItem({
+            index: 1,
+            source: 'mse',
+            drm: true,
+            frameUrl: 'https://example.com/frame',
+          }),
+        ],
+        embeds: [
+          {
+            url: 'https://player.vimeo.com/video/1',
+            host: 'player.vimeo.com',
+            title: 'Demo',
+            width: 640,
+            height: 360,
+          },
+        ],
+      }),
+    })
+    const result = await executeTool(video, { page: 1 }, { session })
+    const text = textOf(result)
+    expect(result.isError).toBeUndefined()
+    expect(text).toContain('[0] video')
+    expect(text).toContain('02:00 · paused at 00:00')
+    expect(text).toContain('caption tracks: English / en / captions')
+    expect(text).toContain('in frame https://example.com/frame')
+    expect(text).toContain('stream (MediaSource) · DRM-protected')
+    expect(text).toContain(
+      '[2] player.vimeo.com "Demo": https://player.vimeo.com/video/1',
+    )
+  })
+
+  it('returns a caption track as a timestamped, fenced transcript', async () => {
+    const { session } = fakePage({
+      media: pageMedia(),
+      textTrack: {
+        cues: [
+          { start: 1, end: 3, text: 'First words.' },
+          { start: 40, end: 42, text: 'Later <b>words</b>.' },
+        ],
+      },
+    })
+    const result = await executeTool(
+      video,
+      { action: 'transcript', page: 1 },
+      { session },
+    )
+    const text = textOf(result)
+    expect(text).toContain("Source: the video's caption track (English, en)")
+    expect(text).toContain('[00:01] First words.')
+    expect(text).toContain('[00:40] Later words.')
+    expect(text).toContain('UNTRUSTED_PAGE_CONTENT')
+    expect(result.structuredContent).toMatchObject({
+      source: 'text-track',
+      lines: 2,
+    })
+  })
+
+  it('says so when there are no captions and no speech engine', async () => {
+    const { session } = fakePage({ media: pageMedia() })
+    const result = await executeTool(
+      video,
+      { action: 'transcript', page: 1 },
+      { session },
+    )
+    expect(result.isError).toBe(true)
+    expect(textOf(result)).toContain(
+      'on-device speech recognition is not available',
+    )
+  })
+
+  it('refuses audio transcription of DRM video', async () => {
+    setVideoSpeechTranscriber(async () => ({ text: 'x' }))
+    const { session } = fakePage({
+      media: pageMedia({ media: [mediaItem({ drm: true, source: 'mse' })] }),
+    })
+    const result = await executeTool(
+      video,
+      { action: 'transcript', page: 1, source: 'audio' },
+      { session },
+    )
+    expect(result.isError).toBe(true)
+    expect(textOf(result)).toContain('DRM-protected')
+  })
+
+  it('decodes a direct file and transcribes it in timed segments', async () => {
+    // 70 s of tone with a quiet gap near 30 s, then silence at the end.
+    const pcm = new Int16Array(PCM_SAMPLE_RATE * 70)
+    for (let i = 0; i < PCM_SAMPLE_RATE * 60; i++) {
+      pcm[i] = Math.round(Math.sin(i / 5) * 6_000)
+    }
+    pcm.fill(0, PCM_SAMPLE_RATE * 29.5, PCM_SAMPLE_RATE * 30.5)
+    const calls: number[] = []
+    setVideoSpeechTranscriber(async ({ audio, mediaType }) => {
+      expect(mediaType).toBe('audio/wav')
+      calls.push(audio.length)
+      return { text: `part ${calls.length}`, engine: 'test-engine' }
+    })
+    const { session } = fakePage({
+      media: pageMedia({ media: [mediaItem({ duration: 70 })] }),
+      decoded: pcm,
+    })
+    const result = await executeTool(
+      video,
+      { action: 'transcript', page: 1, source: 'audio' },
+      { session },
+    )
+    const text = textOf(result)
+    expect(result.isError).toBeUndefined()
+    expect(text).toContain('on-device speech recognition (test-engine)')
+    expect(text).toContain('decoded from the media file')
+    expect(text).toContain('[00:00] part 1')
+    expect(text).toMatch(/\[00:30\] part 2/)
+    // The silent tail is never sent to the engine.
+    expect(calls).toHaveLength(2)
+    expect(text).not.toContain('Continue with')
+  })
+
+  it('rejects an empty range', async () => {
+    const { session } = fakePage({ media: pageMedia() })
+    const result = await executeTool(
+      video,
+      { action: 'frames', page: 1, from: 10, to: 5 },
+      { session },
+    )
+    expect(result.isError).toBe(true)
+  })
+})

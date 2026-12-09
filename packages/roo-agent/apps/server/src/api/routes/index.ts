@@ -8,6 +8,8 @@ import { Hono } from 'hono'
 import { cors } from 'hono/cors'
 import { AcpAgentRuntime } from '../../lib/agents/acp/acp-agent-runtime'
 import type { OAuthTokenManager } from '../../lib/clients/oauth/token-manager'
+import { LocalTranscriptionService } from '../../lib/transcription/local-transcription'
+import { installVideoSpeechTranscriber } from '../../lib/transcription/video-speech'
 import { UpdateService } from '../../lib/updates/update-service'
 import { requireTrustedOrigin } from '../middleware/require-trusted-origin'
 import { ConversationRuns } from '../services/conversation-runs'
@@ -228,7 +230,13 @@ export function createApiRoutes(deps: CreateApiRoutesDeps): Hono<Env> {
   app.route('/providers', createProvidersRoutes())
   app.route('/test-provider', createProviderRoutes({ rooId }))
   app.route('/refine-prompt', createRefinePromptRoutes({ rooId }))
-  app.route('/transcribe', createTranscribeRoutes({ resourcesDir }))
+  // One on-device speech service for voice input and the `video` tool.
+  const localTranscription = new LocalTranscriptionService({ resourcesDir })
+  installVideoSpeechTranscriber(localTranscription)
+  app.route(
+    '/transcribe',
+    createTranscribeRoutes({ resourcesDir, local: localTranscription }),
+  )
   app.route('/survey', createSurveyRoutes({ rooId }))
   app.route('/scheduled-jobs', createScheduledJobRoutes())
   app.route('/scheduled-job-runs', createScheduledJobRunRoutes())
