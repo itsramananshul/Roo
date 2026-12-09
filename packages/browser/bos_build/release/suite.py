@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Product release transactions, with recovery for saved family reservations.
 
-The suite is the persistence owner above the BrowserOS and BrowserOS neo
-products. New nightlies own one product; legacy records own both. Async jobs
+The suite is the persistence owner above the product release. New nightlies
+own one product; legacy family records may name a product that was removed. Async jobs
 add only approved snapshots, and the suite derives the live state head
 from GitHub so an interrupted push never requires an atomic PR-body update.
 """

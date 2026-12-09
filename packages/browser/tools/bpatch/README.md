@@ -2,7 +2,7 @@
 
 ## What It Is
 
-`bpatch` manages the BrowserOS Chromium patch store with one model: a checkout's patched state is `base + store`. `apply` converges a checkout to that state with minimal file writes, preserving unchanged file mtimes so incremental Chromium builds survive ordinary patch updates. `extract` folds checkout commits back into net per-file diffs against the store base, so create/delete and modify/revert history noise does not become store state. Checkout state lives in git commit trailers; there is no long-lived `.bpatch` state file.
+`bpatch` manages the Chromium patch store with one model: a checkout's patched state is `base + store`. `apply` converges a checkout to that state with minimal file writes, preserving unchanged file mtimes so incremental Chromium builds survive ordinary patch updates. `extract` folds checkout commits back into net per-file diffs against the store base, so create/delete and modify/revert history noise does not become store state. Checkout state lives in git commit trailers; there is no long-lived `.bpatch` state file.
 
 The tool is built for three operators: a human doing the daily loop, cron applying unattended store updates, and an agent walking a Chromium base upgrade through conflicts and repin.
 
@@ -11,8 +11,8 @@ The tool is built for three operators: a human doing the daily loop, cron applyi
 Configure the store once:
 
 ```console
-$ bpatch init /Users/shadowfax/code/browseros-project/packages/browser/chromium_patches
-initialized store /Users/shadowfax/code/browseros-project/packages/browser/chromium_patches
+$ bpatch init /Users/you/code/roo/packages/browser/chromium_patches
+initialized store /Users/you/code/roo/packages/browser/chromium_patches
 config      /Users/shadowfax/.config/bpatch/config.toml
 ```
 
@@ -22,7 +22,7 @@ Checkout aliases are optional and live in the same config file:
 
 ```toml
 # ~/.config/bpatch/config.toml
-store = "/Users/shadowfax/code/browseros-project/packages/browser/chromium_patches"
+store = "/Users/you/code/roo/packages/browser/chromium_patches"
 
 [checkouts]
 ch1 = "/Users/shadowfax/ch1-src"
@@ -36,7 +36,7 @@ List the machine-level paths from anywhere:
 ```console
 $ bpatch ls
 config     /Users/shadowfax/.config/bpatch/config.toml
-store      /Users/shadowfax/code/browseros-project/packages/browser/chromium_patches
+store      /Users/you/code/roo/packages/browser/chromium_patches
 checkouts
   ch1              /Users/shadowfax/ch1-src
   ch2              /Users/shadowfax/ch2-src
@@ -57,7 +57,7 @@ Daily loop:
 ```console
 $ bpatch status
 base     148.0.7204.1 (9f8e7d6)
-store    ~/code/browseros-project/.../chromium_patches @ 8c1f2ab   (2 revs ahead)
+store    ~/code/roo/.../chromium_patches @ 8c1f2ab   (2 revs ahead)
 applied  store @ 55e0d3c  ·  41 feature commits  ·  last: feat: llmchat
 tree     clean — no drift
 
@@ -167,7 +167,7 @@ next: --commit to commit the store repo
 
 ## Troubleshooting
 
-If `status`, `diff`, or `apply` says the current path does not look like a Chromium checkout, you are probably running `bpatch` from the BrowserOS repo that contains `chromium_patches`, or from another git repo that is not the Chromium checkout. `cd` into the Chromium checkout that has the store base commit and re-run with the same `--store` path.
+If `status`, `diff`, or `apply` says the current path does not look like a Chromium checkout, you are probably running `bpatch` from the Roo repo that contains `chromium_patches`, or from another git repo that is not the Chromium checkout. `cd` into the Chromium checkout that has the store base commit and re-run with the same `--store` path.
 
 ## Cron Recipe
 

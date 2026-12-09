@@ -5,13 +5,11 @@ The two manual entry workflows complete and publish one product each:
 | Workflow | Display name | Rolling prerelease |
 | --- | --- | --- |
 | `.github/workflows/nightly-macos-browseros.yml` | Nightly: BrowserOS (macOS arm64) | `nightly-browseros` |
-| `.github/workflows/nightly-macos-browserclaw.yml` | Nightly: BrowserOS neo (macOS arm64) | `nightly-browserclaw` |
 
-Dispatch either entry from `main`; neither has a schedule or release-shape inputs.
+Dispatch it from `main`; it has no schedule or release-shape inputs.
 
 ```bash
 gh workflow run nightly-macos-browseros.yml --ref main
-gh workflow run nightly-macos-browserclaw.yml --ref main
 ```
 
 `.github/workflows/reusable-build-macos-nightly.yml` is named
@@ -21,10 +19,9 @@ R2 upload, and unconditional Chromium-workspace and signing-keychain cleanup.
 
 ## Product transaction
 
-Each entry freezes one source SHA, reserves a browser version and its own server
+The entry freezes one source SHA, reserves a browser version and its own server
 and extension versions, then prepares those two exact components. BrowserOS pins
-`server`, `agent`, and the existing `app-onboard` version. BrowserOS neo pins
-`claw-server-rust`, `browserclaw`, and the existing `claw-onboard` version.
+`server`, `agent`, and the existing `app-onboard` version.
 Onboarding bundles continue to release independently.
 
 ```text
@@ -126,7 +123,7 @@ shares `macos-build` with full releases. Component allocation retains
 The profile keeps `resource_mode: published` and executes:
 
 ```bash
-uv run browseros build --profile nightly-macos --product <browseros-or-browserclaw> \
+uv run browseros build --profile nightly-macos --product browseros \
   --arch arm64 --resource-mode published --chromium-src "$CHROMIUM_SRC"
 ```
 
@@ -138,7 +135,6 @@ The Chromium helper fetches the exact pin and syncs the CI base before copying i
 under the same checkout lock into a product-qualified APFS workspace;
 both workspace and signing-keychain cleanup run under `if: always()`.
 
-The optional `PROD_MACOS_BROWSEROS_PASSKEY_PROFILE_B64` and
-`PROD_MACOS_BROWSERCLAW_PASSKEY_PROFILE_B64` secrets remain product-specific.
-Missing profiles leave normal signing available without platform passkeys;
-configured invalid profiles fail before the long build.
+The optional `PROD_MACOS_BROWSEROS_PASSKEY_PROFILE_B64` secret is
+product-specific. A missing profile leaves normal signing available without
+platform passkeys; a configured invalid profile fails before the long build.

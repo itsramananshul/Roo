@@ -1,135 +1,60 @@
-# BrowserOS Browser (Chromium Fork)
+# Roo browser (Chromium fork)
 
-Custom Chromium build with AI agent integration, enhanced privacy patches, and native MCP support.
+The Chromium patch series and build system behind the browser Roo runs in.
+Both are inherited from BrowserOS, and the product they build is still called
+`browseros`.
 
-> Based on **Chromium 151.0.7922.137** · Built with Python 3.12+ · Licensed under [AGPL-3.0](../../LICENSE)
+> Roo ships a prebuilt browser today; nothing here is built for a Roo release
+> yet. `docs/project/CHROMIUM_REBUILD.md` covers what a rebuild has to change,
+> including the telemetry and the BrowserOS-hosted URLs compiled into the
+> patches.
 
-## What This Is
+Pinned to the Chromium version in `CHROMIUM_VERSION` (`BASE_COMMIT` holds the
+matching commit). Python 3.12+. Licensed under [AGPL-3.0](../../LICENSE).
 
-This package contains the BrowserOS browser build system — everything needed to fetch Chromium source, apply BrowserOS patches, and produce signed binaries for macOS, Windows, and Linux. The build system is a Python CLI that orchestrates the entire pipeline from source to distributable.
-
-BrowserOS patches add:
-- Native AI agent sidebar and new tab integration
-- MCP server endpoints baked into the browser
-- Enhanced privacy via [ungoogled-chromium](https://github.com/ungoogled-software/ungoogled-chromium) patches
-- Custom branding, icons, and entitlements
-- Keychain access group management (macOS)
-- Sparkle auto-update framework (macOS)
-
-## Prerequisites
-
-| Requirement | Details |
-|-------------|---------|
-| **Disk space** | ~100 GB for Chromium source + build artifacts |
-| **Python** | 3.12+ |
-| **macOS** | Xcode + Command Line Tools |
-| **Linux** | `build-essential`, `clang`, `lld`, and Chromium's [Linux deps](https://chromium.googlesource.com/chromium/src/+/main/docs/linux/build_instructions.md) |
-| **Windows** | Visual Studio 2022, Windows SDK |
-
-## Directory Structure
+## Layout
 
 ```
 packages/browser/
-├── build/                   # Build system (Python CLI)
-│   ├── __main__.py          # CLI entry point
-│   ├── browseros.py         # Main app definition
-│   ├── modules/
-│   │   ├── setup/           # Chromium source fetch and setup
-│   │   ├── patches/         # Patch application logic
-│   │   ├── apply/           # Apply patches to source tree
-│   │   ├── extract/         # Extract patches from modified source
-│   │   ├── feature/         # Feature flag management
-│   │   ├── package/         # Binary packaging
-│   │   ├── sign/            # Code signing (macOS, Windows)
-│   │   ├── ota/             # Over-the-air update support
-│   │   └── resources/       # Resource management
-│   ├── config/              # Build configuration
-│
-├── chromium_patches/        # BrowserOS patches applied to Chromium source
-│   ├── .features.yaml       # Canonical patch feature registry
-│   ├── chrome/browser/      # Browser UI and feature patches
-│   ├── components/          # Component patches (e.g., os_crypt)
-│   └── ...                  # Organized to mirror Chromium source tree
-│
-├── chromium_files/          # New files added to Chromium (not patches)
-├── series_patches/          # Ordered patch series
-├── resources/               # Icons, entitlements, signing resources
-│   └── entitlements/        # macOS entitlements (app, helper, GPU, etc.)
-│
+├── bos_build/          # Build and release CLI (`browseros`), see bos_build/README.md
+├── chromium_patches/   # Per-file patches mirroring the Chromium tree
+│   └── .features.yaml  # Feature registry that groups the patches
+├── chromium_files/     # New files added to Chromium (product resources)
+├── series_patches/     # Ordered patch series, per platform
+├── resources/          # Icons, entitlements, version file
 ├── tools/
-│   └── patch                # BrowserOS patch CLI
-│
-├── CHROMIUM_VERSION          # Pinned Chromium version (MAJOR.MINOR.BUILD.PATCH)
-├── BASE_COMMIT              # Base Chromium commit hash
-├── pyproject.toml           # Python project config
-└── requirements.txt         # Python dependencies
+│   ├── bpatch/         # Patch store CLI (Rust), see tools/bpatch/README.md
+│   └── vendor_uploads/ # Uploads third-party binaries (lima, bun, agent CLIs) to R2
+├── CHROMIUM_VERSION
+├── BASE_COMMIT
+└── pyproject.toml
 ```
 
-## Build System
-
-The `browseros` CLI manages the full build lifecycle:
+## Building
 
 ```bash
-# Install the build system
-pip install -e .
-
-# Or use uv
-uv pip install -e .
+cd packages/browser
+uv sync
+uv run browseros --help
+uv run browseros build --preset debug
 ```
 
-Key commands:
+`bos_build/README.md` explains presets, resources, signing and packaging.
+A Chromium build needs about 100 GB of disk and the platform toolchain
+(Xcode on macOS, Visual Studio 2022 and the Windows SDK on Windows, Chromium's
+Linux build deps on Linux).
 
-```bash
-browseros setup          # Fetch and prepare Chromium source
-browseros apply          # Apply all patches to Chromium source
-browseros build          # Build BrowserOS binary
-browseros package        # Package into distributable (DMG, installer, AppImage)
-browseros sign           # Code sign the binary (macOS/Windows)
-```
+## Patches
 
-## Patch System
+`chromium_patches/` changes or adds files in the Chromium tree; the
+`series_patches/` series apply in order on top. The registry in
+`chromium_patches/.features.yaml` groups patches into features, and both
+bos_build and `tools/bpatch` read it. To change a patch, edit the Chromium
+checkout and extract the change with `bpatch` (see its README), then run a full
+apply and build.
 
-BrowserOS applies patches on top of vanilla Chromium. Patches are organized in two directories:
+## Related
 
-- **`chromium_patches/`** — Individual file patches, organized to mirror the Chromium source tree. Each file here replaces or modifies the corresponding file in Chromium.
-- **`series_patches/`** — Ordered patch series applied sequentially.
-
-### Adding a New Patch
-
-1. Make your changes in the Chromium source tree
-2. Use `browseros extract` to pull changes back into patch format
-3. Place the patch in the appropriate directory mirroring Chromium's structure
-4. Test with a full `browseros apply && browseros build` cycle
-
-### Chromium Version Pinning
-
-The exact Chromium version is pinned in `CHROMIUM_VERSION`:
-
-```
-MAJOR=151
-MINOR=0
-BUILD=7922
-PATCH=137
-```
-
-To update the base Chromium version, update this file and `BASE_COMMIT`, then resolve any patch conflicts.
-
-## Signing (macOS)
-
-macOS builds require code signing for Keychain access, Gatekeeper, and notarization:
-
-- Entitlements are in `resources/entitlements/` (app, helper, GPU, renderer, etc.)
-- Designated requirements pin to Team ID for Keychain persistence across updates
-- The signing module is at `build/modules/sign/macos.py`
-
-## Feature Flags
-
-Patch features are defined in `chromium_patches/.features.yaml`; bos_build and
-`tools/bpatch` both read that registry when grouping and validating Chromium
-patches.
-
-## Related Resources
-
-- [Chromium Build Instructions](https://chromium.googlesource.com/chromium/src/+/main/docs/linux/build_instructions.md)
-- [ungoogled-chromium](https://github.com/ungoogled-software/ungoogled-chromium) — upstream privacy patches
-- [BrowserOS Agent Platform](../roo-agent/) — the TypeScript/Go agent system that runs inside the browser
+- [Chromium build instructions](https://chromium.googlesource.com/chromium/src/+/main/docs/linux/build_instructions.md)
+- [ungoogled-chromium](https://github.com/ungoogled-software/ungoogled-chromium), the source of the privacy patches
+- [Roo agent](../roo-agent/), the TypeScript and Go code that runs inside the browser

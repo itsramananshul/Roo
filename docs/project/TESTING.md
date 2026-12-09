@@ -32,9 +32,9 @@ time (`bun test <file>`) rather than a whole suite.
 ## Browser-backed tests
 
 The `browser` and `integration` server groups, and `bun run test:main`, start a
-real browser. They read the executable from `BROWSEROS_BINARY`; set it to the
-Roo browser binary, because the fallback in
-`apps/server/tests/__helpers__/test-runtime.ts` is a pre-rename macOS path.
+real browser. They read the executable from `ROO_BINARY` (`BROWSEROS_BINARY`
+still works for one release) and otherwise use the browser inside
+`/Applications/Roo.app` (`PATHS.DEFAULT_BROWSER_BINARY`).
 
 ## Builds
 
@@ -55,7 +55,7 @@ Run these in a Roo build with the agent server running:
    `/remote?code=...`, pair, list conversations, send from the page, view the
    active tab, revoke the device, and confirm the token is rejected.
 3. Glow: open a contextual panel for a real tab, send, and poll the tab for
-   `#browseros-glow-overlay` until the run ends.
+   `#roo-glow-overlay` until the run ends.
 4. Page context: submit from a page and confirm the server prompt carries the
    visible text and headings block (unit tests cover the renderer).
 5. Coding agents: send one short `persist: false` turn per installed CLI.

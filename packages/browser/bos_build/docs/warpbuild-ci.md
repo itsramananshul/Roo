@@ -7,9 +7,6 @@ Azure BYOC runners:
 - `.github/workflows/release-windows.yml`
 - `.github/workflows/build-browseros.yml`
 
-`.github/workflows/release-docker.yml` also builds its claw-server binaries on the
-Linux x64 runner, with its own queue watchdog.
-
 The full product workflows call the Linux and Windows wrappers, which delegate
 one native lane to the reusable `build-browseros.yml` workflow. That workflow
 owns the WarpBuild checkout, cache, sync, one `bos_build` invocation, browser
@@ -110,7 +107,7 @@ Smoke test the platform whose runner configuration changed:
 ```bash
 gh workflow run release-linux.yml -f products=browseros -f upload_to_r2=false
 gh workflow run release-windows.yml \
-  -f products=browserclaw \
+  -f products=browseros \
   -f sign=false \
   -f upload_to_r2=false
 ```
@@ -120,8 +117,7 @@ Only dispatch one when you intentionally want to spend Azure compute time.
 
 ## Release lane flow
 
-`release-linux.yml` and `release-windows.yml` select products (`browseros`,
-`browserclaw`, or `all`) and call
+`release-linux.yml` and `release-windows.yml` select the product (`browseros`) and call
 `.github/workflows/build-browseros.yml` with `profile=release-ci`. Full product
 releases set `resource-mode=published`, pass the frozen dispatch SHA, and build
 one product after its server and extension workflows publish their `latest`
@@ -138,7 +134,7 @@ lanes cannot drop each other's keys. Two parallel lanes need 64 vCPUs of
 Dalsv7-family quota in East US. Published resources support both targets;
 source mode is limited to x64. A dual-architecture standalone build requires one
 product and exact `server_version`, `extension_version`, and `onboarding_version`
-inputs; full product releases supply those pins. See [Linux arm64](linux-arm64.md).
+inputs; full product releases supply those pins.
 
 The reusable workflow performs the per-platform recipe:
 
@@ -162,8 +158,7 @@ The reusable workflow performs the per-platform recipe:
 6. Preparation failure stops before cache publication or product patching.
 7. Save the cache (only when the restore missed, i.e. first run per pin).
 8. In source mode, download and validate the prepared common-resource artifact.
-   Set up Bun for the BrowserOS server or the native Rust target for the
-   BrowserOS neo server.
+   Set up Bun for the BrowserOS server.
 9. Invoke `uv run browseros build` once with the selected profile, product,
    architecture, resource mode, Chromium path, signing/upload switches, and
    prepared directory. `bos_build` builds the native server, stages validated
@@ -244,15 +239,14 @@ gh workflow run release-linux.yml \
   -f products=browseros \
   -f upload_to_r2=false
 
-# BrowserClaw unsigned Windows verification without R2 upload.
+# Unsigned Windows verification without R2 upload.
 gh workflow run release-windows.yml \
-  -f products=browserclaw \
+  -f products=browseros \
   -f sign=false \
   -f upload_to_r2=false
 
 # Full releases publish components before building the native matrices.
 gh workflow run release-browseros.yml --ref main
-gh workflow run release-browserclaw.yml --ref main
 ```
 
 Manual wrapper dispatches and signed nightlies use published mode. Source mode
