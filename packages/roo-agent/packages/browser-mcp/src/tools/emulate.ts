@@ -139,13 +139,19 @@ interface PageEmulationState {
   overrides: EmulationOverrides
 }
 
-const STATE = new WeakMap<BrowserSession, Map<number, PageEmulationState>>()
+const STATE = new WeakMap<object, Map<number, PageEmulationState>>()
 
+/**
+ * Per browser connection (`session.protocol`), not per session object: each
+ * tool call gets its own proxy of the session, so state keyed by that proxy
+ * was forgotten between calls and `status`/`reset` missed earlier overrides.
+ */
 function pageStates(browser: BrowserSession): Map<number, PageEmulationState> {
-  let states = STATE.get(browser)
+  const key = (browser as { protocol?: object }).protocol ?? browser
+  let states = STATE.get(key)
   if (!states) {
     states = new Map()
-    STATE.set(browser, states)
+    STATE.set(key, states)
   }
   return states
 }
