@@ -1,0 +1,687 @@
+import { describe, expect, it } from 'bun:test'
+import type { CdpConnection } from '@roo/browser-core/core/connection'
+import { PageUiTracker } from '@roo/browser-core/core/page-ui'
+import type { BrowserSession } from '@roo/browser-core/core/session'
+import { act } from './act'
+import { dialog } from './dialog'
+import { downloads } from './downloads'
+import { file_chooser } from './file-chooser'
+import { executeTool, type ToolResult } from './framework'
+import { decideAuth, http_auth } from './http-auth'
+import { popups } from './popups'
+import { read } from './read'
+import { site_permissions } from './site-permissions'
+import { snapshot } from './snapshot'
+
+/**
+ * A fake browser built around the real PageUiTracker: CDP events are emitted
+ * by the test, commands are recorded, and `input().click` runs a per-test
+ * scenario (open a dialog, a chooser, a popup...).
+ */
+type Handler = (params: unknown, sessionId?: string) => void
+
+function fakeBrowser() {
+  const sessionHandlers = new Map<string, Handler[]>()
+  const rootHandlers = new Map<string, Handler[]>()
+  const calls: Array<{ method: string; params?: unknown; page?: number }> = []
+  const add = (map: Map<string, Handler[]>, event: string, h: Handler) => {
+    map.set(event, [...(map.get(event) ?? []), h])
+    return () => {
+      map.set(
+        event,
+        (map.get(event) ?? []).filter((x) => x !== h),
+      )
+    }
+  }
+  const connection = {
+    connectionEpoch: () => 0,
+    onSessionEvent: (event: string, h: Handler) =>
+      add(sessionHandlers, event, h),
+    Target: {
+      on: (event: string, h: Handler) =>
+        add(rootHandlers, `Target.${event}`, h),
+      setDiscoverTargets: async () => {},
+    },
+  } as unknown as CdpConnection
+  const tracker = new PageUiTracker(connection)
+  tracker.bindPage(1, 'S1', 'T1')
+
+  const emitSession = (event: string, params: unknown, sid = 'S1') => {
+    for (const h of sessionHandlers.get(event) ?? []) h(params, sid)
+  }
+  const emitRoot = (event: string, params: unknown) => {
+    for (const h of rootHandlers.get(event) ?? []) h(params)
+  }
+  const record =
+    (method: string, page?: number, result: unknown = {}) =>
+    async (params?: unknown) => {
+      calls.push({ method, params, ...(page !== undefined && { page }) })
+      return result
+    }
+
+  let onClick: (ref: string) => Promise<void> = async () => {}
+  let evaluateValue: unknown = 'page text'
+  const pageSession = {
+    Page: {
+      setInterceptFileChooserDialog: record(
+        'Page.setInterceptFileChooserDialog',
+      ),
+    },
+    DOM: {
+      setFileInputFiles: record('DOM.setFileInputFiles'),
+      resolveNode: async () => ({ object: { objectId: 'obj-1' } }),
+    },
+    Runtime: {
+      evaluate: async (params: { expression: string }) => {
+        calls.push({ method: 'Runtime.evaluate' })
+        if (params.expression.includes("querySelectorAll('iframe')")) {
+          return { result: { value: evaluateValue } }
+        }
+        return { result: { value: 'page text' } }
+      },
+      callFunctionOn: record('Runtime.callFunctionOn'),
+    },
+    Fetch: {
+      enable: record('Fetch.enable'),
+      disable: record('Fetch.disable'),
+      continueRequest: record('Fetch.continueRequest'),
+      continueWithAuth: record('Fetch.continueWithAuth'),
+    },
+  }
+  const pages = [
+    { pageId: 1, targetId: 'T1', url: 'https://shop.test/', title: 'Shop' },
+  ]
+  const downloadHandlers: Record<string, (params: unknown) => void> = {}
+  const session = {
+    pageUi: tracker,
+    protocol: {
+      Browser: {
+        setDownloadBehavior: record('Browser.setDownloadBehavior'),
+        cancelDownload: record('Browser.cancelDownload'),
+        setPermission: record('Browser.setPermission'),
+        resetPermissions: record('Browser.resetPermissions'),
+        on: (event: string, h: (params: unknown) => void) => {
+          downloadHandlers[event] = h
+          return () => {}
+        },
+      },
+    },
+    connectionEpoch: () => 0,
+    pages: {
+      getSession: async () => ({ session: pageSession, sessionId: 'S1' }),
+      getInfo: (id: number) => pages.find((p) => p.pageId === id),
+      list: async () => pages,
+      close: record('pages.close'),
+    },
+    input: (page: number) => ({
+      click: (ref: string) => onClick(ref),
+      handleDialog: async (accept: boolean, promptText?: string) => {
+        calls.push({
+          method: 'handleDialog',
+          params: { accept, promptText },
+          page,
+        })
+        tracker.clearDialog(page)
+      },
+    }),
+    observe: () => ({
+      snapshot: async () => ({ text: 'button "Buy" [ref=e1]' }),
+      diff: async () => ({ changed: false, text: '', added: 0, removed: 0 }),
+    }),
+    nav: () => ({
+      reload: async () => {
+        await onClick('reload')
+      },
+      goto: async () => {
+        await onClick('goto')
+      },
+    }),
+  } as unknown as BrowserSession
+
+  return {
+    session,
+    tracker,
+    calls,
+    pages,
+    emitSession,
+    emitRoot,
+    emitDownload: (event: string, params: unknown) =>
+      downloadHandlers[event]?.(params),
+    setClick: (fn: (ref: string) => Promise<void>) => {
+      onClick = fn
+    },
+    setProbe: (value: unknown) => {
+      evaluateValue = value
+    },
+    openDialog: (type: string, message: string, defaultPrompt?: string) =>
+      emitSession('Page.javascriptDialogOpening', {
+        url: 'https://shop.test/',
+        frameId: 'F1',
+        message,
+        type,
+        hasBrowserHandler: false,
+        ...(defaultPrompt !== undefined && { defaultPrompt }),
+      }),
+  }
+}
+
+function text(result: ToolResult): string {
+  return result.content
+    .map((item) => (item.type === 'text' ? item.text : ''))
+    .join('\n')
+}
+
+const run = (
+  tool: Parameters<typeof executeTool>[0],
+  args: unknown,
+  session: BrowserSession,
+  signal?: AbortSignal,
+) => executeTool(tool, args, { session, signal })
+
+describe('dialog', () => {
+  it('act returns with the dialog noted instead of hanging on a blocked page', async () => {
+    const b = fakeBrowser()
+    // The click never resolves: a real input ack never arrives while a
+    // dialog is up.
+    b.setClick(() => {
+      b.openDialog('confirm', 'Delete "Q3 report"?')
+      return new Promise<void>(() => {})
+    })
+    const result = await run(
+      act,
+      { page: 1, kind: 'click', ref: 'e1' },
+      b.session,
+    )
+    expect(result.isError).toBeFalsy()
+    expect(text(result)).toContain(
+      'A confirm dialog is open on page 1: "Delete \\"Q3 report\\"?"',
+    )
+    expect(text(result)).toContain('use `dialog`')
+    // No diff readback against a frozen page.
+    expect(text(result)).not.toContain('Additional context')
+  })
+
+  it('act refuses to run while a dialog already blocks the page', async () => {
+    const b = fakeBrowser()
+    let clicked = false
+    b.setClick(async () => {
+      clicked = true
+    })
+    b.openDialog('alert', 'Session expired')
+    const result = await run(
+      act,
+      { page: 1, kind: 'click', ref: 'e1', diff: 'none' },
+      b.session,
+    )
+    expect(result.isError).toBe(true)
+    expect(text(result)).toContain('was not run')
+    expect(text(result)).toContain('An alert dialog is open')
+    expect(clicked).toBe(false)
+  })
+
+  it('snapshot and read report a pending dialog instead of reading', async () => {
+    const b = fakeBrowser()
+    b.openDialog('prompt', 'Your name?', 'guest')
+    const snap = await run(snapshot, { page: 1 }, b.session)
+    expect(text(snap)).toContain('A prompt dialog is open on page 1')
+    expect(text(snap)).toContain('default answer "guest"')
+    expect(text(snap)).not.toContain('ref=e1')
+    const readResult = await run(read, { page: 1 }, b.session)
+    expect(readResult.isError).toBe(true)
+    expect(text(readResult)).toContain('A prompt dialog is open')
+  })
+
+  it('lists, then accepts a prompt with text', async () => {
+    const b = fakeBrowser()
+    b.openDialog('prompt', 'Coupon code?')
+    const listed = await run(dialog, { action: 'list' }, b.session)
+    expect(listed.structuredContent).toEqual({
+      dialogs: [
+        {
+          page: 1,
+          type: 'prompt',
+          message: 'Coupon code?',
+          url: 'https://shop.test/',
+        },
+      ],
+    })
+    const accepted = await run(
+      dialog,
+      { action: 'accept', page: 1, promptText: 'SAVE10' },
+      b.session,
+    )
+    expect(text(accepted)).toContain('Accepted the prompt dialog on page 1')
+    expect(b.calls).toContainEqual({
+      method: 'handleDialog',
+      params: { accept: true, promptText: 'SAVE10' },
+      page: 1,
+    })
+    expect(b.tracker.pendingDialog(1)).toBeUndefined()
+  })
+
+  it('rejects answering when no dialog is open, and promptText on non-prompts', async () => {
+    const b = fakeBrowser()
+    const none = await run(dialog, { action: 'dismiss', page: 1 }, b.session)
+    expect(none.isError).toBe(true)
+    b.openDialog('confirm', 'Sure?')
+    const wrong = await run(
+      dialog,
+      { action: 'accept', page: 1, promptText: 'x' },
+      b.session,
+    )
+    expect(wrong.isError).toBe(true)
+    expect(b.calls.some((c) => c.method === 'handleDialog')).toBe(false)
+  })
+})
+
+describe('file_chooser', () => {
+  it('open clicks, catches the intercepted chooser and sets the files', async () => {
+    const b = fakeBrowser()
+    b.setClick(async () => {
+      b.emitSession('Page.fileChooserOpened', {
+        frameId: 'F1',
+        mode: 'selectMultiple',
+        backendNodeId: 42,
+      })
+    })
+    const result = await run(
+      file_chooser,
+      {
+        action: 'open',
+        page: 1,
+        ref: 'e3',
+        files: ['/tmp/a.pdf', '/tmp/b.pdf'],
+      },
+      b.session,
+    )
+    expect(result.isError).toBeFalsy()
+    const methods = b.calls.map((c) => [c.method, c.params])
+    expect(methods).toEqual([
+      ['Page.setInterceptFileChooserDialog', { enabled: true }],
+      [
+        'DOM.setFileInputFiles',
+        { files: ['/tmp/a.pdf', '/tmp/b.pdf'], backendNodeId: 42 },
+      ],
+      ['Page.setInterceptFileChooserDialog', { enabled: false }],
+    ])
+    expect(b.tracker.pendingFileChooser(1)).toBeUndefined()
+  })
+
+  it('act intercepts a chooser from a custom button and choose answers it', async () => {
+    const b = fakeBrowser()
+    b.setClick(async () => {
+      b.emitSession('Page.fileChooserOpened', {
+        frameId: 'F1',
+        mode: 'selectSingle',
+        backendNodeId: 7,
+      })
+    })
+    const acted = await run(
+      act,
+      { page: 1, kind: 'click', ref: 'e5', diff: 'none' },
+      b.session,
+    )
+    expect(text(acted)).toContain('A file chooser is waiting on page 1')
+    // Interception is never left on after the action.
+    const intercepts = b.calls.filter(
+      (c) => c.method === 'Page.setInterceptFileChooserDialog',
+    )
+    expect(intercepts.map((c) => c.params)).toEqual([
+      { enabled: true },
+      { enabled: false },
+    ])
+
+    const tooMany = await run(
+      file_chooser,
+      { action: 'choose', page: 1, files: ['/tmp/a', '/tmp/b'] },
+      b.session,
+    )
+    expect(tooMany.isError).toBe(true)
+    const chosen = await run(
+      file_chooser,
+      { action: 'choose', page: 1, file: '/tmp/cv.pdf' },
+      b.session,
+    )
+    expect(text(chosen)).toContain('Chose 1 file(s)')
+    expect(b.calls).toContainEqual({
+      method: 'DOM.setFileInputFiles',
+      params: { files: ['/tmp/cv.pdf'], backendNodeId: 7 },
+    })
+  })
+
+  it('cannot answer a picker that no file input opened', async () => {
+    const b = fakeBrowser()
+    b.emitSession('Page.fileChooserOpened', {
+      frameId: 'F1',
+      mode: 'selectSingle',
+    })
+    const result = await run(
+      file_chooser,
+      { action: 'choose', page: 1, file: '/tmp/x' },
+      b.session,
+    )
+    expect(result.isError).toBe(true)
+    expect(text(result)).toContain('Ask the user to pick the file')
+  })
+
+  it('cancel fires the input cancel event and disarms', async () => {
+    const b = fakeBrowser()
+    b.emitSession('Page.fileChooserOpened', {
+      frameId: 'F1',
+      mode: 'selectSingle',
+      backendNodeId: 3,
+    })
+    const result = await run(
+      file_chooser,
+      { action: 'cancel', page: 1 },
+      b.session,
+    )
+    expect(text(result)).toContain('Canceled')
+    expect(b.calls.map((c) => c.method)).toEqual([
+      'Runtime.callFunctionOn',
+      'Page.setInterceptFileChooserDialog',
+    ])
+  })
+})
+
+describe('popups', () => {
+  it('act says which tab a click opened', async () => {
+    const b = fakeBrowser()
+    b.setClick(async () => {
+      b.emitSession('Page.windowOpen', {
+        url: 'https://pay.test/',
+        windowName: '',
+        windowFeatures: [],
+        userGesture: true,
+      })
+      b.emitRoot('Target.targetCreated', {
+        targetInfo: {
+          targetId: 'T2',
+          type: 'page',
+          url: 'https://pay.test/',
+          openerId: 'T1',
+        },
+      })
+      b.pages.push({
+        pageId: 2,
+        targetId: 'T2',
+        url: 'https://pay.test/',
+        title: 'Pay',
+      })
+    })
+    const acted = await run(
+      act,
+      { page: 1, kind: 'click', ref: 'e9', diff: 'none' },
+      b.session,
+    )
+    expect(text(acted)).toContain('Opened tab 2: "https://pay.test/"')
+    expect(acted.structuredContent).toMatchObject({
+      opened: [{ page: 2, url: 'https://pay.test/' }],
+    })
+
+    const listed = await run(popups, { action: 'list' }, b.session)
+    expect(listed.structuredContent).toEqual({
+      popups: [{ page: 2, url: 'https://pay.test/', opener: 1 }],
+    })
+    const refused = await run(popups, { action: 'close', page: 1 }, b.session)
+    expect(refused.isError).toBe(true)
+    const closed = await run(popups, { action: 'close', page: 2 }, b.session)
+    expect(text(closed)).toContain('Closed popup page 2')
+  })
+})
+
+describe('downloads', () => {
+  it('lists, waits without a time limit and cancels by guid', async () => {
+    const b = fakeBrowser()
+    await run(downloads, { action: 'list' }, b.session)
+    b.emitDownload('downloadWillBegin', {
+      frameId: 'F1',
+      guid: 'g1',
+      url: 'https://shop.test/invoice.pdf',
+      suggestedFilename: 'invoice.pdf',
+    })
+    const waiting = run(downloads, { action: 'wait' }, b.session)
+    b.emitDownload('downloadProgress', {
+      guid: 'g1',
+      state: 'inProgress',
+      receivedBytes: 512,
+      totalBytes: 1024,
+    })
+    b.emitDownload('downloadProgress', {
+      guid: 'g1',
+      state: 'completed',
+      receivedBytes: 1024,
+      totalBytes: 1024,
+      filePath: '/Users/u/Downloads/invoice.pdf',
+    })
+    const done = await waiting
+    expect(done.structuredContent).toMatchObject({
+      download: {
+        guid: 'g1',
+        state: 'completed',
+        path: '/Users/u/Downloads/invoice.pdf',
+      },
+    })
+    expect(b.calls[0]).toEqual({
+      method: 'Browser.setDownloadBehavior',
+      params: { behavior: 'default', eventsEnabled: true },
+    })
+
+    b.emitDownload('downloadWillBegin', {
+      frameId: 'F1',
+      guid: 'g2',
+      url: 'https://shop.test/big.iso',
+      suggestedFilename: 'big.iso',
+    })
+    const canceled = await run(
+      downloads,
+      { action: 'cancel', guid: 'g2' },
+      b.session,
+    )
+    expect(text(canceled)).toContain('Canceled download g2')
+    expect(b.calls).toContainEqual({
+      method: 'Browser.cancelDownload',
+      params: { guid: 'g2' },
+    })
+  })
+
+  it('a wait ends when the user stops the agent', async () => {
+    const b = fakeBrowser()
+    await run(downloads, { action: 'list' }, b.session)
+    b.emitDownload('downloadWillBegin', {
+      frameId: 'F1',
+      guid: 'g3',
+      url: 'https://x.test/a',
+      suggestedFilename: 'a',
+    })
+    const controller = new AbortController()
+    const waiting = run(
+      downloads,
+      { action: 'wait' },
+      b.session,
+      controller.signal,
+    )
+    controller.abort()
+    await expect(waiting).rejects.toThrow()
+  })
+
+  it('act notes downloads the action started', async () => {
+    const b = fakeBrowser()
+    b.setClick(async () => {
+      b.emitDownload('downloadWillBegin', {
+        frameId: 'F1',
+        guid: 'g4',
+        url: 'https://shop.test/r.csv',
+        suggestedFilename: 'r.csv',
+      })
+    })
+    const acted = await run(
+      act,
+      { page: 1, kind: 'click', ref: 'e2', diff: 'none' },
+      b.session,
+    )
+    expect(text(acted)).toContain('Download started: "r.csv" (guid g4')
+  })
+})
+
+describe('challenge notes in snapshot', () => {
+  it('tells the agent to hand a visible Turnstile to the user', async () => {
+    const b = fakeBrowser()
+    b.setProbe({
+      title: 'Login',
+      text: 'Sign in',
+      frames: [
+        {
+          src: 'https://challenges.cloudflare.com/cdn-cgi/challenge-platform/turnstile',
+          visible: true,
+        },
+      ],
+      markers: [],
+    })
+    const snap = await run(snapshot, { page: 1 }, b.session)
+    expect(text(snap)).toContain(
+      'Human verification detected (Cloudflare Turnstile',
+    )
+    expect(text(snap)).toContain('Do not try to solve')
+    expect(text(snap)).toContain('ref=e1')
+  })
+})
+
+describe('site_permissions', () => {
+  it('sets an origin-scoped override and refuses non-web origins', async () => {
+    const b = fakeBrowser()
+    const ok = await run(
+      site_permissions,
+      {
+        action: 'set',
+        origin: 'https://meet.test/room/1',
+        permission: 'midi-sysex',
+        setting: 'deny',
+      },
+      b.session,
+    )
+    expect(ok.isError).toBeFalsy()
+    expect(b.calls).toContainEqual({
+      method: 'Browser.setPermission',
+      params: {
+        permission: { name: 'midi', sysex: true },
+        setting: 'denied',
+        origin: 'https://meet.test',
+      },
+    })
+    const bad = await run(
+      site_permissions,
+      {
+        action: 'set',
+        origin: 'file:///etc/passwd',
+        permission: 'camera',
+        setting: 'grant',
+      },
+      b.session,
+    )
+    expect(bad.isError).toBe(true)
+    const unknown = await run(
+      site_permissions,
+      {
+        action: 'set',
+        origin: 'https://a.test',
+        permission: 'usb',
+        setting: 'grant',
+      },
+      b.session,
+    )
+    expect(unknown.isError).toBe(true)
+  })
+})
+
+describe('http_auth', () => {
+  const challenge = {
+    origin: 'https://intranet.test',
+    realm: 'Staff',
+    scheme: 'basic',
+    source: 'Server' as const,
+  }
+  const creds = {
+    origin: 'https://intranet.test',
+    username: 'ana',
+    password: 'pw',
+  }
+
+  it('decides: proxy never, other origin never, once per origin', () => {
+    expect(decideAuth({ ...challenge, source: 'Proxy' }, creds, 0)).toEqual({
+      response: 'CancelAuth',
+      reason: 'proxy',
+    })
+    expect(
+      decideAuth({ ...challenge, origin: 'https://evil.test' }, creds, 0),
+    ).toEqual({ response: 'CancelAuth', reason: 'other-origin' })
+    expect(decideAuth(challenge, null, 0)).toEqual({
+      response: 'CancelAuth',
+      reason: 'no-credentials',
+    })
+    expect(decideAuth(challenge, creds, 0).response).toBe('ProvideCredentials')
+    expect(decideAuth(challenge, creds, 1)).toEqual({
+      response: 'CancelAuth',
+      reason: 'rejected',
+    })
+  })
+
+  it('reports the challenge, continues paused requests and disarms', async () => {
+    const b = fakeBrowser()
+    b.pages[0] = {
+      ...b.pages[0],
+      url: 'https://intranet.test/',
+    } as (typeof b.pages)[0]
+    b.setClick(async () => {
+      b.emitSession('Fetch.requestPaused', { requestId: 'r1' })
+      b.emitSession('Fetch.authRequired', {
+        requestId: 'r2',
+        authChallenge: challenge,
+      })
+    })
+    const result = await run(http_auth, { page: 1 }, b.session)
+    expect(text(result)).toContain('basic sign-in for https://intranet.test')
+    expect(text(result)).toContain('Ask the user for the username and password')
+    expect(b.calls.map((c) => c.method)).toEqual([
+      'Fetch.enable',
+      'Fetch.continueRequest',
+      'Fetch.continueWithAuth',
+      'Fetch.disable',
+    ])
+    expect(b.calls[2]?.params).toEqual({
+      requestId: 'r2',
+      authChallengeResponse: { response: 'CancelAuth' },
+    })
+  })
+
+  it('signs in with credentials and never echoes the password', async () => {
+    const b = fakeBrowser()
+    b.setClick(async () => {
+      b.emitSession('Fetch.authRequired', {
+        requestId: 'r1',
+        authChallenge: challenge,
+      })
+    })
+    const result = await run(
+      http_auth,
+      {
+        page: 1,
+        url: 'https://intranet.test/wiki',
+        username: 'ana',
+        password: 's3cret-pw',
+      },
+      b.session,
+    )
+    expect(text(result)).toContain('Signed in')
+    expect(JSON.stringify(result)).not.toContain('s3cret-pw')
+    expect(b.calls[1]?.params).toEqual({
+      requestId: 'r1',
+      authChallengeResponse: {
+        response: 'ProvideCredentials',
+        username: 'ana',
+        password: 's3cret-pw',
+      },
+    })
+    expect(b.calls.at(-1)?.method).toBe('Fetch.disable')
+  })
+})

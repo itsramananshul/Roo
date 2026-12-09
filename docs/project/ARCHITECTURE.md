@@ -6,7 +6,7 @@ panel, new tab and settings, and the agent drives the user's own tabs through
 the Chrome DevTools Protocol (CDP).
 
 ```
-Roo browser (Chromium build, packages/browseros)
+Roo browser (Chromium build, packages/browser)
   ├─ starts and supervises the agent server, hands it the CDP port
   └─ bundled extension apps/app (side panel, new tab, settings, background,
      page-context and glow content scripts)
@@ -22,9 +22,9 @@ Roo browser (Chromium build, packages/browseros)
 
 ## Repository layout
 
-- `packages/browseros` holds the Chromium patches and the Python build and
+- `packages/browser` holds the Chromium patches and the Python build and
   release tooling (`bos_build`).
-- `packages/browseros-agent` is the Bun workspace for everything above the
+- `packages/roo-agent` is the Bun workspace for everything above the
   browser:
   - `apps/app`: the WXT/React extension (MV3).
   - `apps/server`: the agent server.

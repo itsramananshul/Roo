@@ -33,8 +33,8 @@ gclient.json
 AGENTS.md
 **/resources/binaries/
 
-packages/browseros/build/tools/
-packages/browseros/build/extensions/
+packages/browser/build/tools/
+packages/browser/build/extensions/
 
 # AI SDK DevTools traces
 .devtools/

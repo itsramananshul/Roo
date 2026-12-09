@@ -1,7 +1,7 @@
 ﻿# Testing
 
 How Roo's agent workspace is checked. Commands run from
-`packages/browseros-agent` unless a step says otherwise.
+`packages/roo-agent` unless a step says otherwise.
 
 ## Static checks
 

@@ -1,0 +1,340 @@
+import { describe, expect, it } from 'bun:test'
+import type { BrowserSession } from '@roo/browser-core/core/session'
+import { boxFromQuad, find, pickAttributes } from './find'
+import {
+  type FindCandidate,
+  parseQuery,
+  parseSnapshotRefs,
+  rankCandidates,
+  suggestAction,
+} from './find-score'
+import { executeTool } from './framework'
+
+const SNAPSHOT = [
+  '- banner',
+  '  - link "Home" [ref=e1]',
+  '  - button "" [ref=e2]',
+  '  - link "Basket (2)" [ref=e3]',
+  '- main',
+  '  - heading "Account" [level=2]',
+  '  - textbox "Email" [required] [ref=e4]: "a@b.c"',
+  '  - textbox "" [ref=e5]',
+  '  - checkbox "Remember me" [checked] [ref=e6]',
+  '  - button "Sign in" [ref=e7]',
+  '  - button "Log in with Google" [disabled] [ref=e8]',
+  '  - list "Results"',
+  '    - listitem "Blue mug"',
+  '      - button "Remove" [ref=e9]',
+].join('\n')
+
+function candidates(): FindCandidate[] {
+  const parsed = parseSnapshotRefs(SNAPSHOT)
+  return [...parsed.values()].map((line) => ({
+    ref: line.ref,
+    role: line.role,
+    name: line.name,
+    states: line.states,
+    context: line.context,
+    order: line.order,
+    ...(line.value !== undefined && { value: line.value }),
+    ...(line.ref === 'e5' && { attributes: { placeholder: 'Password' } }),
+    ...(line.ref === 'e2' && {
+      attributes: { ariaLabel: 'Open search', testId: 'search-toggle' },
+    }),
+  }))
+}
+
+describe('parseSnapshotRefs', () => {
+  it('extracts states, values and context per ref', () => {
+    const parsed = parseSnapshotRefs(SNAPSHOT)
+    expect(parsed.get('e4')).toMatchObject({
+      role: 'textbox',
+      name: 'Email',
+      states: ['required'],
+      value: 'a@b.c',
+    })
+    expect(parsed.get('e4')?.context).toContain('Account')
+    expect(parsed.get('e9')?.context.slice(0, 2)).toEqual([
+      'Blue mug',
+      'Results',
+    ])
+    expect(parsed.get('e6')?.states).toEqual(['checked'])
+  })
+})
+
+describe('rankCandidates', () => {
+  it('maps login synonyms and prefers the enabled button', () => {
+    const ranked = rankCandidates('click the login button', candidates(), 3)
+    expect(ranked[0]?.ref).toBe('e7')
+    expect(ranked.map((c) => c.ref)).toContain('e8')
+  })
+
+  it('matches basket to cart and search to an aria-labelled icon', () => {
+    expect(rankCandidates('cart', candidates(), 1)[0]?.ref).toBe('e3')
+    expect(rankCandidates('search', candidates(), 1)[0]?.ref).toBe('e2')
+  })
+
+  it('matches placeholder text and role words', () => {
+    expect(rankCandidates('password field', candidates(), 1)[0]?.ref).toBe('e5')
+    expect(rankCandidates('checkbox', candidates(), 1)[0]?.ref).toBe('e6')
+  })
+
+  it('uses row context for duplicate controls', () => {
+    expect(rankCandidates('remove blue mug', candidates(), 1)[0]?.ref).toBe(
+      'e9',
+    )
+  })
+
+  it('returns nothing for unrelated queries and is deterministic', () => {
+    expect(rankCandidates('quarterly revenue chart', candidates(), 5)).toEqual(
+      [],
+    )
+    const a = rankCandidates('email', candidates(), 5)
+    const b = rankCandidates('email', candidates(), 5)
+    expect(a).toEqual(b)
+  })
+
+  it('separates role words from content', () => {
+    const parsed = parseQuery('Find the search box')
+    expect(parsed.tokens).toEqual(['search'])
+    expect(parsed.roles?.has('searchbox')).toBe(true)
+  })
+})
+
+describe('suggestAction', () => {
+  it('picks fill, select, check and click by role', () => {
+    expect(suggestAction({ ref: 'e4', role: 'textbox' }, 2).args).toEqual({
+      page: 2,
+      kind: 'fill',
+      ref: 'e4',
+      value: '<text>',
+    })
+    expect(suggestAction({ ref: 'e1', role: 'combobox' }, 2).args.kind).toBe(
+      'select',
+    )
+    expect(
+      suggestAction({ ref: 'e6', role: 'checkbox', states: ['checked'] }, 2)
+        .args.kind,
+    ).toBe('uncheck')
+    expect(suggestAction({ ref: 'e7', role: 'button' }, 2).args.kind).toBe(
+      'click',
+    )
+  })
+})
+
+describe('find helpers', () => {
+  it('reads CDP flat attributes', () => {
+    expect(
+      pickAttributes([
+        'class',
+        'x',
+        'placeholder',
+        'Search products',
+        'data-testid',
+        'q',
+      ]),
+    ).toEqual({ placeholder: 'Search products', testId: 'q' })
+    expect(pickAttributes(['class', 'x'])).toBeUndefined()
+  })
+
+  it('builds boxes from quads', () => {
+    expect(
+      boxFromQuad([10, 20, 110, 20, 110, 60, 10, 60], {
+        width: 100,
+        height: 100,
+      }),
+    ).toEqual({ x: 10, y: 20, width: 100, height: 40, inViewport: true })
+    expect(
+      boxFromQuad([10, 220, 50, 220, 50, 260, 10, 260], {
+        width: 100,
+        height: 100,
+      }).inViewport,
+    ).toBe(false)
+  })
+})
+
+describe('find tool', () => {
+  function fakeSession(options: { icons?: boolean } = {}): BrowserSession {
+    const byRef = new Map(
+      [...parseSnapshotRefs(SNAPSHOT).values()].map((line, index) => [
+        line.ref,
+        {
+          ref: line.ref,
+          backendNodeId: 100 + index,
+          role: line.role,
+          name: line.name,
+          nth: 0,
+          frameId: undefined,
+        },
+      ]),
+    )
+    const pageSession = {
+      DOM: {
+        getDocument: async () => ({
+          root: {
+            backendNodeId: 1,
+            children: [
+              {
+                backendNodeId: 104,
+                attributes: ['placeholder', 'Password', 'type', 'password'],
+              },
+              {
+                backendNodeId: 200,
+                nodeName: 'LI',
+                children: [
+                  { backendNodeId: 201, nodeType: 3, nodeValue: 'Red kettle ' },
+                  {
+                    backendNodeId: 108,
+                    nodeName: 'BUTTON',
+                    children: [
+                      { backendNodeId: 202, nodeType: 3, nodeValue: 'Remove' },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+        }),
+        getContentQuads: async () => ({
+          quads: [[5, 5, 65, 5, 65, 25, 5, 25]],
+        }),
+      },
+      Page: {
+        getLayoutMetrics: async () => ({
+          layoutViewport: { clientWidth: 800, clientHeight: 600 },
+        }),
+      },
+    }
+    // Control-hint pass: backend node 101 (ref e2, `button ""`) is an svg
+    // sprite magnifier; everything else reads as a plain element.
+    const hintSession = {
+      DOM: {
+        resolveNode: async ({ backendNodeId }: { backendNodeId: number }) => ({
+          object: { objectId: `node-${backendNodeId}` },
+        }),
+      },
+      Runtime: {
+        callFunctionOn: async ({
+          arguments: args,
+        }: {
+          arguments: Array<{ objectId: string }>
+        }) => ({
+          result: {
+            value: args.map(({ objectId }) =>
+              objectId === 'node-101'
+                ? { svgUseHref: '/icons.svg#icon-search', attributes: {} }
+                : { attributes: {} },
+            ),
+          },
+        }),
+        releaseObjectGroup: async () => ({}),
+      },
+    }
+    return {
+      observe: () => ({
+        snapshot: async () => ({
+          text: SNAPSHOT,
+          refs: { byRef },
+          url: 'https://shop.test/login',
+        }),
+        resolveRef: async (ref: string) => ({
+          session: pageSession,
+          backendNodeId: byRef.get(ref)?.backendNodeId,
+        }),
+        ...(options.icons && { frameSession: async () => hintSession }),
+      }),
+      pages: {
+        getSession: async () => ({ session: pageSession }),
+        getInfo: () => ({ url: 'https://shop.test/login' }),
+      },
+    } as unknown as BrowserSession
+  }
+
+  it('returns ranked candidates with boxes and suggested act calls', async () => {
+    const result = await executeTool(
+      find,
+      { page: 3, query: 'password', limit: 2 },
+      { session: fakeSession() },
+    )
+    expect(result.isError).toBeFalsy()
+    const data = result.structuredContent as {
+      count: number
+      candidates: Array<{
+        ref: string
+        box?: unknown
+        suggested: { args: Record<string, unknown> }
+      }>
+    }
+    expect(data.candidates[0]?.ref).toBe('e5')
+    expect(data.candidates[0]?.box).toEqual({
+      x: 5,
+      y: 5,
+      width: 60,
+      height: 20,
+      inViewport: true,
+    })
+    expect(data.candidates[0]?.suggested.args).toEqual({
+      page: 3,
+      kind: 'fill',
+      ref: 'e5',
+      value: '<text>',
+    })
+    const text = (result.content[0] as { text: string }).text
+    expect(text).toContain('UNTRUSTED_PAGE_CONTENT')
+  })
+
+  it('uses DOM row text the snapshot leaves out', async () => {
+    const result = await executeTool(
+      find,
+      { page: 3, query: 'remove red kettle', limit: 1 },
+      { session: fakeSession() },
+    )
+    const data = result.structuredContent as {
+      candidates: Array<{ ref: string }>
+    }
+    expect(data.candidates[0]?.ref).toBe('e9')
+  })
+
+  it('finds an icon-only button by the icon it shows', async () => {
+    const result = await executeTool(
+      find,
+      { page: 3, query: 'search button', limit: 1 },
+      { session: fakeSession({ icons: true }) },
+    )
+    const data = result.structuredContent as {
+      candidates: Array<{ ref: string; hint?: string }>
+    }
+    expect(data.candidates[0]).toMatchObject({ ref: 'e2', hint: 'icon:search' })
+    const text = (result.content[0] as { text: string }).text
+    expect(text).toContain('e2 button "" [hint="icon:search"]')
+
+    const without = await executeTool(
+      find,
+      { page: 3, query: 'search button', limit: 1 },
+      { session: fakeSession() },
+    )
+    expect(
+      (without.structuredContent as { candidates: Array<{ ref: string }> })
+        .candidates[0]?.ref,
+    ).not.toBe('e2')
+  })
+
+  it('reports no match without failing', async () => {
+    const result = await executeTool(
+      find,
+      { page: 3, query: 'quarterly revenue chart' },
+      { session: fakeSession() },
+    )
+    expect(result.isError).toBeFalsy()
+    expect(result.structuredContent).toMatchObject({ count: 0 })
+  })
+
+  it('rejects unknown arguments', async () => {
+    const result = await executeTool(
+      find,
+      { page: 3, query: 'x', fuzzy: true },
+      { session: fakeSession() },
+    )
+    expect(result.isError).toBe(true)
+  })
+})

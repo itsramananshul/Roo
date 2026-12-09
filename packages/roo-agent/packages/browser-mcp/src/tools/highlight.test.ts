@@ -1,0 +1,164 @@
+import { describe, expect, it } from 'bun:test'
+import type { BrowserSession } from '@roo/browser-core/core/session'
+import { executeTool } from './framework'
+import { highlight, OVERLAY_FN } from './highlight'
+
+function fakeBrowser(options: { crossFrameRef?: string } = {}) {
+  const calls: Array<[string, unknown]> = []
+  const frameSession = { DOM: { scrollIntoViewIfNeeded: async () => ({}) } }
+  const pageSession = {
+    Page: {
+      getFrameTree: async () => ({ frameTree: { frame: { id: 'main' } } }),
+      createIsolatedWorld: async (params: unknown) => {
+        calls.push(['Page.createIsolatedWorld', params])
+        return { executionContextId: 42 }
+      },
+    },
+    DOM: {
+      scrollIntoViewIfNeeded: async (params: unknown) => {
+        calls.push(['DOM.scrollIntoViewIfNeeded', params])
+      },
+      resolveNode: async (params: {
+        backendNodeId: number
+        executionContextId: number
+      }) => {
+        calls.push(['DOM.resolveNode', params])
+        return { object: { objectId: `iso-${params.backendNodeId}` } }
+      },
+      getContentQuads: async () => ({ quads: [] }),
+    },
+    Runtime: {
+      callFunctionOn: async (params: { arguments: unknown[] }) => {
+        calls.push(['Runtime.callFunctionOn', params])
+        return {
+          result: {
+            value: (params.arguments[0] as { value: unknown[] }).value.length,
+          },
+        }
+      },
+      evaluate: async (params: { expression: string }) => {
+        calls.push(['Runtime.evaluate', params.expression])
+        return { result: { value: undefined } }
+      },
+    },
+  }
+  const refs = new Map([
+    ['e1', { ref: 'e1', role: 'button', name: 'Checkout', backendNodeId: 11 }],
+    ['e2', { ref: 'e2', role: 'link', name: 'Help', backendNodeId: 12 }],
+  ])
+  const browser = {
+    pages: {
+      getSession: async () => ({ session: pageSession }),
+      getInfo: () => undefined,
+    },
+    observe: () => ({
+      lastRefs: { get: (ref: string) => refs.get(ref) },
+      resolveRef: async (ref: string) => ({
+        session: ref === options.crossFrameRef ? frameSession : pageSession,
+        backendNodeId: refs.get(ref)?.backendNodeId ?? 0,
+      }),
+    }),
+  } as unknown as BrowserSession
+  return { browser, calls }
+}
+
+describe('highlight tool', () => {
+  it('draws refs and boxes in an isolated world', async () => {
+    const { browser, calls } = fakeBrowser()
+    const result = await executeTool(
+      highlight,
+      {
+        page: 1,
+        targets: [
+          { ref: 'e1' },
+          { ref: 'e2', label: 'Get help here' },
+          { x: 10, y: 20, width: 30, height: 40, label: 'Chart' },
+        ],
+        color: '#2563eb',
+      },
+      { session: browser },
+    )
+    expect(result.isError).toBeFalsy()
+    expect(result.structuredContent).toEqual({ page: 1, shown: 3 })
+    expect(calls[0]).toEqual([
+      'Page.createIsolatedWorld',
+      { frameId: 'main', worldName: 'roo-highlight' },
+    ])
+    expect(calls).toContainEqual([
+      'DOM.scrollIntoViewIfNeeded',
+      { backendNodeId: 11 },
+    ])
+    const scrolls = calls.filter(
+      ([name]) => name === 'DOM.scrollIntoViewIfNeeded',
+    )
+    expect(scrolls).toHaveLength(1)
+    const draw = calls.find(
+      ([name]) => name === 'Runtime.callFunctionOn',
+    )?.[1] as {
+      executionContextId: number
+      functionDeclaration: string
+      arguments: Array<{ value?: unknown; objectId?: string }>
+    }
+    expect(draw.executionContextId).toBe(42)
+    expect(draw.functionDeclaration).toBe(OVERLAY_FN)
+    expect(draw.arguments[0]?.value).toEqual([
+      { arg: 0, label: 'Checkout' },
+      { arg: 1, label: 'Get help here' },
+      { arg: null, x: 10, y: 20, width: 30, height: 40, label: 'Chart' },
+    ])
+    expect(draw.arguments[1]?.value).toBe('#2563eb')
+    expect(draw.arguments.slice(4)).toEqual([
+      { objectId: 'iso-11' },
+      { objectId: 'iso-12' },
+    ])
+  })
+
+  it('skips refs inside cross-site frames', async () => {
+    const { browser } = fakeBrowser({ crossFrameRef: 'e2' })
+    const result = await executeTool(
+      highlight,
+      { page: 1, targets: [{ ref: 'e1' }, { ref: 'e2' }] },
+      { session: browser },
+    )
+    expect(result.structuredContent).toMatchObject({
+      shown: 1,
+      skipped: ['e2 (inside a cross-site frame)'],
+    })
+  })
+
+  it('clears overlays', async () => {
+    const { browser, calls } = fakeBrowser()
+    const result = await executeTool(
+      highlight,
+      { page: 1, action: 'clear' },
+      { session: browser },
+    )
+    expect(result.structuredContent).toEqual({ page: 1, cleared: true })
+    expect(String(calls[0]?.[1])).toContain('data-roo-highlight')
+  })
+
+  it('validates targets', async () => {
+    const { browser } = fakeBrowser()
+    expect(
+      (await executeTool(highlight, { page: 1 }, { session: browser })).isError,
+    ).toBe(true)
+    expect(
+      (
+        await executeTool(
+          highlight,
+          { page: 1, targets: [{ x: 1, y: 2 }] },
+          { session: browser },
+        )
+      ).isError,
+    ).toBe(true)
+    expect(
+      (
+        await executeTool(
+          highlight,
+          { page: 1, targets: [{ ref: 'e1' }], color: 'red' },
+          { session: browser },
+        )
+      ).isError,
+    ).toBe(true)
+  })
+})
