@@ -392,8 +392,10 @@ set -u
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 BROWSER_APP="$HERE/Browser.app"
-# Read the executable and framework names from the bundle: they are "Roo Navigator"
-# after the rebrand and keep their upstream names in an identity-preserving build.
+# Read the executable and framework names from the bundle. CFBundleExecutable is
+# Roo's launcher, which runs the real browser executable when given
+# --user-data-dir; the framework is "Roo Navigator" after the rebrand and keeps
+# its upstream name in an identity-preserving build.
 BROWSER_EXE="$(/usr/bin/plutil -extract CFBundleExecutable raw "$BROWSER_APP/Contents/Info.plist")"
 BROWSER_BIN="$BROWSER_APP/Contents/MacOS/$BROWSER_EXE"
 FRAMEWORK_DIR="$(/bin/ls -d "$BROWSER_APP/Contents/Frameworks/"*.framework | /usr/bin/head -n 1)"
@@ -650,19 +652,47 @@ for plist in "$OUTER_PLIST" "$BROWSER_APP/Contents/Info.plist"; do
   set_usage NSMicrophoneUsageDescription "Roo listens only while you hold the push-to-talk key." "$plist"
 done
 
-step "Signing (ad hoc)"
+step "Adding the browser launcher"
+# Opening the inner Browser.app directly (a Dock item kept from a running Roo,
+# Finder, Spotlight) started the browser with no arguments: a blank default
+# profile with the upstream welcome screen and no Roo extension. The launcher
+# becomes the bundle's executable; without --user-data-dir it opens Roo.app
+# instead, otherwise it execs the real browser executable unchanged.
+BROWSER_PLIST="$BROWSER_APP/Contents/Info.plist"
+REAL_BROWSER_EXE="$(plutil -extract CFBundleExecutable raw "$BROWSER_PLIST")"
+LAUNCHER_EXE="Roo"
+if [ "$REAL_BROWSER_EXE" = "$LAUNCHER_EXE" ]; then
+  echo "The browser executable is already the launcher; start from a fresh build." >&2
+  exit 1
+fi
+cc -O2 -Wall -Werror -mmacosx-version-min=13.0 \
+  -DREAL_EXECUTABLE="\"$REAL_BROWSER_EXE\"" \
+  -o "$BROWSER_APP/Contents/MacOS/$LAUNCHER_EXE" "$SCRIPT_DIR/tools/browser-launcher.c"
+plutil -replace CFBundleExecutable -string "$LAUNCHER_EXE" "$BROWSER_PLIST"
+
+step "Signing"
+# A certificate kept on this Mac (tools/signing-identity.sh) gives every build
+# the same designated requirement, so macOS keeps the permissions it granted
+# (microphone, speech, other apps' data, Full Disk Access) across updates.
+# ROO_SIGN_IDENTITY=- signs ad hoc instead.
+if [ "${ROO_SIGN_IDENTITY:-}" != "-" ]; then
+  eval "$("$SCRIPT_DIR/tools/signing-identity.sh")"
+fi
+export ROO_SIGN_IDENTITY="${ROO_SIGN_IDENTITY:--}" ROO_SIGN_KEYCHAIN="${ROO_SIGN_KEYCHAIN:-}"
+SIGN_ARGS=(--sign "$ROO_SIGN_IDENTITY")
+[ -n "$ROO_SIGN_KEYCHAIN" ] && SIGN_ARGS+=(--keychain "$ROO_SIGN_KEYCHAIN")
 xattr -cr "$OUTER_APP" 2>/dev/null || true
-codesign --force --sign - "$SERVER_BIN"
+codesign --force "${SIGN_ARGS[@]}" --identifier com.roo.server "$SERVER_BIN"
 if [ -f "$TRANSCRIBE_BIN" ]; then
-  codesign --force --sign - --identifier com.roo.transcribe "$TRANSCRIBE_BIN"
+  codesign --force "${SIGN_ARGS[@]}" --identifier com.roo.transcribe "$TRANSCRIBE_BIN"
 fi
 # Inside-out: libraries and tools, Sparkle, helper apps, framework, browser.
 # The outer applet is then signed without --deep so it seals the browser's
 # signatures instead of re-signing them with generic identifiers.
 "$SCRIPT_DIR/tools/sign-browser.sh" "$BROWSER_APP"
-codesign --force --sign - "$OUTER_APP"
+codesign --force "${SIGN_ARGS[@]}" "$OUTER_APP"
 codesign --verify --deep --strict "$OUTER_APP"
-echo "Signature valid."
+echo "Signature valid ($([ "$ROO_SIGN_IDENTITY" = "-" ] && echo "ad hoc" || echo "Roo Code Signing"))."
 
 step "Building the DMG"
 DMG_ROOT="$WORK/dmg"
