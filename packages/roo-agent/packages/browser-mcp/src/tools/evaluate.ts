@@ -2,6 +2,7 @@ import { TOOL_LIMITS } from '@roo/shared/constants/limits'
 import { z } from 'zod/v4'
 import { defineTool, errorResult, textResult } from './framework'
 import { writeTempToolOutputFile } from './output-file'
+import { formatDialogNote, pageUiOf, raceDialog } from './page-ui-notes'
 import { wrapUntrusted } from './trust-boundary'
 
 // No fixed limit on how long a script may run (owner policy: agent work is
@@ -68,13 +69,26 @@ export const evaluate = defineTool({
     ctx.signal?.addEventListener('abort', onStop, { once: true })
     let result: Awaited<ReturnType<typeof session.Runtime.evaluate>>
     try {
-      result = await session.Runtime.evaluate({
-        expression: wrapAsAsyncIife(args.code),
-        returnByValue: true,
-        awaitPromise: true,
-        ...(timeout !== undefined && { timeout }),
-        userGesture: true,
-      })
+      // A script that opens an alert/confirm (often a click on Submit or
+      // Delete) freezes until the dialog is answered. Return as soon as one
+      // opens so the agent can answer it, instead of waiting on a page that
+      // cannot move until it does.
+      const race = await raceDialog(pageUiOf(ctx.session), args.page, () =>
+        session.Runtime.evaluate({
+          expression: wrapAsAsyncIife(args.code),
+          returnByValue: true,
+          awaitPromise: true,
+          ...(timeout !== undefined && { timeout }),
+          userGesture: true,
+        }),
+      )
+      if (race.kind === 'dialog') {
+        return textResult(
+          `evaluate: the page opened a dialog while the script ran, and the page is paused until it is answered. ${formatDialogNote(race.dialog)} Answer it with the dialog tool; the script's result is not returned, so check the page afterwards.`,
+          { page: args.page, dialogOpen: true },
+        )
+      }
+      result = race.value
     } catch (error) {
       const elapsed = performance.now() - startedAt
       if (

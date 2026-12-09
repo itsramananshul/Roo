@@ -1,7 +1,8 @@
 import { isAbsolute, relative } from 'node:path'
 import { z } from 'zod/v4'
 import { getToolOutputDir } from '../tool-output-dir'
-import { startCallBudget } from './call-budget'
+import { boundedByBudget, startCallBudget } from './call-budget'
+import { DOWNLOAD_START_CHECK_IN_MS } from './download'
 import {
   claimerOf,
   type DownloadRecord,
@@ -34,7 +35,7 @@ function toStructured(record: DownloadRecord) {
 export const downloads = defineTool({
   name: 'downloads',
   description:
-    'Track browser downloads, including ones a page started on its own or the user started. `list` shows recent downloads (newest first) with state and saved path. `wait` blocks until a download finishes and returns its path: without guid it returns the oldest download no wait has collected yet (even one that already finished before you called wait), or waits for the next one to start; with since, the first one that starts after that point and returns its path; there is no time limit, the user can stop it. If wait says it is still downloading, call it again with the guid it gives. `cancel` stops an in-progress download; cancel only downloads the agent started or the user asked to stop. Downloads started before the agent first used a page tool are not listed. To click something and save the file in one step, use `download`.',
+    'Track browser downloads, including ones a page started on its own or the user started. `list` shows recent downloads (newest first) with state and saved path. `wait` blocks until a download finishes and returns its path: without guid it returns the oldest download no wait has collected yet (even one that already finished before you called wait), or waits for the next one to start; with since, the first one that starts after that point and returns its path. A download in progress is waited for with no time limit; if none starts within a minute it says so, so check the page before waiting again. If wait says it is still downloading, call it again with the guid it gives. `cancel` stops an in-progress download; cancel only downloads the agent started or the user asked to stop. Downloads started before the agent first used a page tool are not listed. To click something and save the file in one step, use `download`.',
   input: z
     .object({
       action: z.enum(['list', 'wait', 'cancel']).default('list'),
@@ -88,12 +89,14 @@ export const downloads = defineTool({
     const budget = startCallBudget(ctx)
     // `since` continues a `download` call that handed back before its click
     // started anything: the first download at or after that cursor, waiting
-    // for it to begin if need be (no time limit; Stop ends it).
+    // for it to begin if need be. A wait for a start checks in with the agent
+    // (DOWNLOAD_START_CHECK_IN_MS) so a click that started nothing can't hold
+    // the task; a download that is running is waited for without a limit.
     let sinceTarget: DownloadRecord | undefined
     if (args.action === 'wait' && !args.guid && args.since !== undefined) {
       const started = await tracker.waitForStart(
         args.since,
-        budget.remainingMs(),
+        boundedByBudget(DOWNLOAD_START_CHECK_IN_MS, budget),
         ctx.signal,
         visible,
       )
@@ -118,7 +121,7 @@ export const downloads = defineTool({
       const cursor = tracker.cursor()
       const started = await tracker.waitForStart(
         cursor,
-        budget.remainingMs(),
+        boundedByBudget(DOWNLOAD_START_CHECK_IN_MS, budget),
         ctx.signal,
         visible,
       )
