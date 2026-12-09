@@ -162,6 +162,8 @@ export class BrowserMcpModule {
       version: this.deps.version,
       browserSession: this.deps.browserSession,
       defaultWindowId: lease?.browserContext?.windowId,
+      // Long browser tools (crawl, wait, downloads) hand back before it.
+      callBudgetMs: input.toolCallBudgetMs,
       instructions: MCP_INSTRUCTIONS,
       registration: {
         tools,

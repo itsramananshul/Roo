@@ -87,6 +87,8 @@ type RegisterFn = (
 export interface BrowserToolDefaults {
   defaultWindowId?: number
   defaultTabGroupId?: string
+  /** Copied into every ToolContext; see ToolContext.callBudgetMs. */
+  callBudgetMs?: number
 }
 
 interface BrowserToolLogger {
