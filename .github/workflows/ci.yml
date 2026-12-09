@@ -15,14 +15,14 @@ jobs:
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: packages/browseros-agent
+        working-directory: packages/roo-agent
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version-file: packages/browseros-agent/package.json
+          bun-version-file: packages/roo-agent/package.json
       - run: bun ci
       - run: bun run lint
 
@@ -31,19 +31,19 @@ jobs:
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: packages/browseros-agent
+        working-directory: packages/roo-agent
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version-file: packages/browseros-agent/package.json
+          bun-version-file: packages/roo-agent/package.json
       - run: bun ci
       - run: cp .env.development.example .env.development
       - name: Server
-        run: bun run --filter @browseros/server typecheck
+        run: bun run --filter @roo/server typecheck
       - name: Extension
-        run: bun run --filter @browseros/app typecheck
+        run: bun run --filter @roo/app typecheck
       - name: Browser tools
-        run: bun run --filter @browseros/browser-mcp typecheck
+        run: bun run --filter @roo/browser-mcp typecheck

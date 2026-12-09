@@ -16,12 +16,12 @@ welcome.
 
 | Path | What it is |
 |---|---|
-| `packages/browseros-agent/apps/app` | The extension: side panel, settings, new tab (WXT + React, Manifest V3) |
-| `packages/browseros-agent/apps/server` | The local server: chat, the native agent loop, CLI agents over ACP, memory, schedules, storage (Bun + Hono + Drizzle) |
-| `packages/browseros-agent/packages/browser-mcp` | The browser tool catalogue and document engine |
-| `packages/browseros-agent/packages/browser-core` | The Chrome DevTools Protocol layer the tools use |
-| `packages/browseros-agent/packages/shared` | Schemas and constants shared by the app and server |
-| `packages/browseros` | The Chromium build |
+| `packages/roo-agent/apps/app` | The extension: side panel, settings, new tab (WXT + React, Manifest V3) |
+| `packages/roo-agent/apps/server` | The local server: chat, the native agent loop, CLI agents over ACP, memory, schedules, storage (Bun + Hono + Drizzle) |
+| `packages/roo-agent/packages/browser-mcp` | The browser tool catalogue and document engine |
+| `packages/roo-agent/packages/browser-core` | The Chrome DevTools Protocol layer the tools use |
+| `packages/roo-agent/packages/shared` | Schemas and constants shared by the app and server |
+| `packages/browser` | The Chromium build |
 | `docs/` | User documentation (Mintlify) |
 
 ## Development setup
@@ -29,7 +29,7 @@ welcome.
 You need [Bun](https://bun.sh) and macOS, Windows or Linux.
 
 ```bash
-cd packages/browseros-agent
+cd packages/roo-agent
 bun install
 cp .env.development.example .env.development
 bun run typecheck

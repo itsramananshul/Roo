@@ -1,0 +1,172 @@
+import { describe, expect, it } from 'bun:test'
+import { STOPPED_TOOL_ERROR_TEXT } from '@roo/shared/constants/tool-results'
+import type { UIMessage } from 'ai'
+import type { ExecutionStepRecord } from '@/lib/execution-history/types'
+import { buildForkHint } from './conversation-branch'
+import {
+  buildRunTimeline,
+  extractToolImages,
+  formatDuration,
+  summarizeToolArgs,
+} from './run-timeline'
+
+const PNG = 'iVBORw0KGgo='
+
+function toolPart(
+  toolCallId: string,
+  name: string,
+  state: string,
+  extra: Record<string, unknown> = {},
+) {
+  return {
+    type: `tool-${name}`,
+    toolCallId,
+    state,
+    input: { url: 'https://example.com', waitMs: 100 },
+    ...extra,
+  } as unknown as UIMessage['parts'][number]
+}
+
+describe('buildRunTimeline', () => {
+  it('groups tool calls by turn with status, timing and images', () => {
+    const messages: UIMessage[] = [
+      { id: 'u1', role: 'user', parts: [{ type: 'text', text: 'open it' }] },
+      {
+        id: 'a1',
+        role: 'assistant',
+        parts: [
+          toolPart('t1', 'navigate_page', 'output-available'),
+          toolPart('t2', 'take_screenshot', 'output-available', {
+            output: { content: [{ type: 'text', text: '[image omitted]' }] },
+          }),
+          toolPart('n1', 'suggest_schedule', 'output-available'),
+          { type: 'text', text: 'done' },
+        ],
+      },
+      { id: 'u2', role: 'user', parts: [{ type: 'text', text: 'click' }] },
+      {
+        id: 'a2',
+        role: 'assistant',
+        parts: [
+          toolPart('t3', 'click', 'output-error', { errorText: 'no element' }),
+          toolPart('t4', 'type_text', 'input-available'),
+        ],
+      },
+    ]
+    const stored: UIMessage[] = [
+      {
+        id: 'server-a1',
+        role: 'assistant',
+        parts: [
+          toolPart('t2', 'take_screenshot', 'output-available', {
+            output: {
+              content: [{ type: 'image', data: PNG, mimeType: 'image/png' }],
+            },
+          }),
+        ],
+      },
+    ]
+    const steps = [
+      {
+        id: 't1',
+        startedAt: '2026-01-01T00:00:00.000Z',
+        completedAt: '2026-01-01T00:00:01.500Z',
+      },
+    ] as ExecutionStepRecord[]
+
+    const turns = buildRunTimeline(messages, stored, steps)
+    expect(turns.map((turn) => turn.promptText)).toEqual(['open it', 'click'])
+    expect(turns[0]?.entries.map((entry) => entry.toolName)).toEqual([
+      'navigate_page',
+      'take_screenshot',
+    ])
+    expect(turns[0]?.entries[0]).toMatchObject({
+      status: 'done',
+      durationMs: 1500,
+      startedAt: '2026-01-01T00:00:00.000Z',
+      argsSummary: 'url: https://example.com, waitMs: 100',
+    })
+    // The live copy was stripped; the stored copy still has the screenshot.
+    expect(turns[0]?.entries[1]?.images).toEqual([
+      { mediaType: 'image/png', src: `data:image/png;base64,${PNG}` },
+    ])
+    expect(turns[1]?.entries.map((entry) => entry.status)).toEqual([
+      'error',
+      'running',
+    ])
+    expect(turns[1]?.entries[0]?.errorText).toBe('no element')
+    expect(turns[1]?.userMessage?.id).toBe('u2')
+  })
+})
+
+describe('timeline helpers', () => {
+  it('summarizes arguments with well-known keys first and truncation', () => {
+    expect(
+      summarizeToolArgs({ extra: 'x'.repeat(200), selector: '#go', tabId: 3 }),
+    ).toMatch(/^selector: #go, tabId: 3, extra: x+…/)
+    expect(summarizeToolArgs(undefined)).toBe('')
+    expect(summarizeToolArgs('plain')).toBe('plain')
+  })
+
+  it('accepts MCP image blocks and AI SDK media parts', () => {
+    expect(
+      extractToolImages({
+        type: 'content',
+        value: [{ type: 'media', data: PNG, mediaType: 'image/jpeg' }],
+      }),
+    ).toEqual([
+      { mediaType: 'image/jpeg', src: `data:image/jpeg;base64,${PNG}` },
+    ])
+    expect(extractToolImages('nope')).toEqual([])
+  })
+
+  it('formats durations', () => {
+    expect(formatDuration(undefined)).toBe('')
+    expect(formatDuration(420)).toBe('420 ms')
+    expect(formatDuration(2_340)).toBe('2.3 s')
+    expect(formatDuration(125_000)).toBe('2m 5s')
+  })
+})
+
+describe('buildForkHint', () => {
+  it('locates a message by role, text and same-role position', () => {
+    const messages: UIMessage[] = [
+      { id: 'u1', role: 'user', parts: [{ type: 'text', text: 'again' }] },
+      { id: 'a1', role: 'assistant', parts: [{ type: 'text', text: 'ok' }] },
+      {
+        id: 'u2',
+        role: 'user',
+        parts: [{ type: 'text', text: '  again\n\n' }],
+      },
+    ]
+    expect(buildForkHint(messages, messages[2] as UIMessage)).toEqual({
+      role: 'user',
+      text: 'again',
+      occurrence: 1,
+    })
+    expect(
+      buildForkHint(messages, { id: 'x', role: 'user', parts: [] }),
+    ).toBeUndefined()
+  })
+
+  it('shows a tool cut short by Stop as stopped, not failed', () => {
+    const messages = [
+      { id: 'u', role: 'user', parts: [{ type: 'text', text: 'go' }] },
+      {
+        id: 'a',
+        role: 'assistant',
+        parts: [
+          toolPart('t1', 'navigate', 'output-error', {
+            errorText: STOPPED_TOOL_ERROR_TEXT,
+          }),
+          toolPart('t2', 'navigate', 'output-error', { errorText: 'boom' }),
+        ],
+      },
+    ] as unknown as UIMessage[]
+    const [turn] = buildRunTimeline(messages)
+    expect(turn.entries.map((entry) => entry.status)).toEqual([
+      'stopped',
+      'error',
+    ])
+  })
+})

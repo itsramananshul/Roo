@@ -1,0 +1,39 @@
+{
+  "name": "@roo/onboarding-video",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "description": "Remotion compositions for BrowserClaw cockpit first-run motion demo. Shared by claw-app (runtime via @remotion/player) and a future offline render pipeline (webm output).",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "bun test",
+    "render": "remotion render src/index-render.ts FirstRunDemo out/first-run-demo.mp4",
+    "render:poster": "remotion still src/index-render.ts FirstRunDemo out/first-run-demo-poster.png --frame 0",
+    "studio": "remotion studio src/index-render.ts",
+    "voice:roo": "bun scripts/voice-roo-narration.ts",
+    "soundtrack:roo": "bun scripts/synth-roo-soundtrack.ts",
+    "render:roo": "bun scripts/voice-roo-narration.ts && bun scripts/synth-roo-soundtrack.ts && remotion render src/index-render.ts RooLaunch out/roo-launch.raw.mp4 --concurrency=1 --crf=20 --x264-preset=slow --audio-bitrate=160k && remotion ffmpeg -v error -y -i out/roo-launch.raw.mp4 -itsoffset -0.042667 -i out/roo-launch.raw.mp4 -map 0:v -map 1:a -c copy -movflags +faststart out/roo-launch.mp4 && rm out/roo-launch.raw.mp4",
+    "render:roo-720p": "bun scripts/voice-roo-narration.ts && bun scripts/synth-roo-soundtrack.ts && remotion render src/index-render.ts RooLaunch out/roo-launch-720p.raw.mp4 --scale=0.6666667 --concurrency=1 --crf=21 --x264-preset=slow --audio-bitrate=160k && remotion ffmpeg -v error -y -i out/roo-launch-720p.raw.mp4 -itsoffset -0.042667 -i out/roo-launch-720p.raw.mp4 -map 0:v -map 1:a -c copy -movflags +faststart out/roo-launch-720p.mp4 && rm out/roo-launch-720p.raw.mp4",
+    "render:roo-4k": "bun scripts/voice-roo-narration.ts && bun scripts/synth-roo-soundtrack.ts && remotion render src/index-render.ts RooLaunch out/roo-launch-4k.raw.mp4 --scale=2 --concurrency=1 --crf=20 --x264-preset=slow --audio-bitrate=160k && remotion ffmpeg -v error -y -i out/roo-launch-4k.raw.mp4 -itsoffset -0.042667 -i out/roo-launch-4k.raw.mp4 -map 0:v -map 1:a -c copy -movflags +faststart out/roo-launch-4k.mp4 && rm out/roo-launch-4k.raw.mp4",
+    "render:roo-poster": "remotion still src/index-render.ts RooLaunch out/roo-launch-poster.png --frame=700"
+  },
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./src/index.ts"
+    }
+  },
+  "dependencies": {
+    "@remotion/google-fonts": "^4.0.529",
+    "react": "^19.3.0",
+    "react-dom": "^19.3.0",
+    "remotion": "^4.0.400"
+  },
+  "devDependencies": {
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "@remotion/cli": "^4.0.529",
+    "@remotion/bundler": "^4.0.400",
+    "@remotion/renderer": "^4.0.400"
+  }
+}

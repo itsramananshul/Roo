@@ -1,0 +1,332 @@
+/**
+ * Test support for `crawl` and `fill_from_document`: a small fake of the
+ * BrowserSession surface those tools use, backed by linkedom documents.
+ *
+ * Expressions and function declarations are executed from their source text,
+ * as CDP would, with DOM globals bound to the page's document, so the
+ * serialized in-page functions are exercised exactly as shipped. Timers run
+ * immediately so DOM-idle waits do not slow the tests down.
+ */
+
+import type { BrowserSession } from '@roo/browser-core/core/session'
+import { parseHTML } from 'linkedom'
+
+export interface FakeResponse {
+  status?: number
+  body: string
+  contentType?: string
+  /** Serve this URL's content under another URL (a redirect). */
+  redirect?: string
+}
+
+export type FakeSite = Record<string, string | FakeResponse>
+
+export interface FakePage {
+  id: number
+  url: string
+  status: number
+  document: Document
+  window: Window & typeof globalThis
+}
+
+export interface FakeBrowser {
+  session: BrowserSession
+  pages: Map<number, FakePage>
+  /** Every URL loaded by navigation, in order. */
+  visits: string[]
+  closed: number[]
+  cdpCalls: Array<{ method: string; params?: Record<string, unknown> }>
+  /** Opens a page directly (for tools that act on an existing page). */
+  open(url: string): number
+}
+
+type Hook = (page: FakePage) => void
+
+/** Builds a fake browser serving `site`; `hooks` attach page behaviour (click handlers) after load. */
+export function createFakeBrowser(
+  site: FakeSite,
+  hooks: Record<string, Hook> = {},
+): FakeBrowser {
+  const pages = new Map<number, FakePage>()
+  const visits: string[] = []
+  const closed: number[] = []
+  const cdpCalls: FakeBrowser['cdpCalls'] = []
+  let nextPage = 1
+  let nextObject = 1
+  let nextNode = 1
+  const objects = new Map<string, unknown>()
+  const nodeIds = new Map<unknown, number>()
+  const nodes = new Map<number, unknown>()
+
+  const load = (page: FakePage, url: string) => {
+    let entry = site[url]
+    let finalUrl = url
+    if (entry && typeof entry !== 'string' && entry.redirect) {
+      finalUrl = new URL(entry.redirect, url).href
+      entry = site[finalUrl]
+    }
+    const response: FakeResponse =
+      entry === undefined
+        ? { status: 404, body: '<html><body><h1>Not found</h1></body></html>' }
+        : typeof entry === 'string'
+          ? { body: entry }
+          : entry
+    const html =
+      response.contentType && !response.contentType.includes('html')
+        ? `<html><body><pre>${response.body.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</pre></body></html>`
+        : /<html/i.test(response.body)
+          ? response.body
+          : `<html><body>${response.body}</body></html>`
+    // linkedom needs an <html> root; browsers add one to any document.
+    const { document, window } = parseHTML(html)
+    page.document = document as unknown as Document
+    page.window = window as unknown as Window & typeof globalThis
+    page.url = finalUrl
+    page.status = response.status ?? 200
+    visits.push(url)
+    const hook = hooks[finalUrl]
+    if (hook) hook(page)
+  }
+
+  const blank = (): FakePage => {
+    const { document, window } = parseHTML('<html><body></body></html>')
+    return {
+      id: nextPage++,
+      url: 'about:blank',
+      status: 200,
+      document: document as unknown as Document,
+      window: window as unknown as Window & typeof globalThis,
+    }
+  }
+
+  const globalsFor = (page: FakePage) => {
+    const immediate = (fn: () => void) => {
+      queueMicrotask(fn)
+      return 0 as unknown as ReturnType<typeof setTimeout>
+    }
+    return {
+      document: page.document,
+      window: page.window,
+      location: { href: page.url },
+      performance: {
+        getEntriesByType: (type: string) =>
+          type === 'navigation' ? [{ responseStatus: page.status }] : [],
+      },
+      fetch: async (input: string) => {
+        const url = new URL(input, page.url).href
+        const entry = site[url]
+        const response =
+          entry === undefined
+            ? { status: 404, body: '' }
+            : typeof entry === 'string'
+              ? { status: 200, body: entry }
+              : { status: entry.status ?? 200, body: entry.body }
+        return {
+          status: response.status,
+          text: async () => response.body,
+          headers: { get: () => '' },
+        }
+      },
+      setTimeout: immediate,
+      clearTimeout: () => undefined,
+      MutationObserver: undefined,
+      Event: (page.window as unknown as { Event: typeof Event }).Event,
+      getComputedStyle: () => ({
+        display: 'block',
+        visibility: 'visible',
+        opacity: '1',
+      }),
+      CSS: undefined,
+    }
+  }
+
+  const run = (
+    page: FakePage,
+    source: string,
+    self?: unknown,
+    args: unknown[] = [],
+  ) => {
+    const globals = globalsFor(page)
+    const names = Object.keys(globals)
+    const factory = new Function(...names, `return (${source})`) as (
+      ...values: unknown[]
+    ) => unknown
+    const value = factory(...Object.values(globals))
+    if (self === undefined) return value
+    return (value as (...a: unknown[]) => unknown).apply(self, args)
+  }
+
+  const remote = (value: unknown, byValue: boolean | undefined) => {
+    if (byValue) return { result: { value } }
+    if (value === null || value === undefined)
+      return { result: { type: 'undefined' } }
+    const objectId = `obj-${nextObject++}`
+    objects.set(objectId, value)
+    return { result: { objectId } }
+  }
+
+  const protocolFor = (page: FakePage) => ({
+    Runtime: {
+      evaluate: async (params: {
+        expression: string
+        returnByValue?: boolean
+        awaitPromise?: boolean
+      }) => {
+        try {
+          let value = run(page, params.expression)
+          if (params.awaitPromise) value = await value
+          return remote(value, params.returnByValue)
+        } catch (error) {
+          return {
+            result: {},
+            exceptionDetails: {
+              text: String(error),
+              exception: { description: String(error) },
+            },
+          }
+        }
+      },
+      callFunctionOn: async (params: {
+        objectId: string
+        functionDeclaration: string
+        arguments?: Array<{ value: unknown }>
+        returnByValue?: boolean
+      }) => {
+        const self = objects.get(params.objectId)
+        const value = run(
+          page,
+          params.functionDeclaration,
+          self,
+          (params.arguments ?? []).map((arg) => arg.value),
+        )
+        return remote(value, params.returnByValue)
+      },
+      getProperties: async (params: { objectId: string }) => {
+        const value = objects.get(params.objectId) as unknown[]
+        return {
+          result: Array.from(value ?? []).map((item, index) => ({
+            name: String(index),
+            value: remote(item, false).result,
+          })),
+        }
+      },
+      releaseObjectGroup: async () => ({}),
+    },
+    DOM: {
+      describeNode: async (params: { objectId: string }) => {
+        const node = objects.get(params.objectId)
+        let id = nodeIds.get(node)
+        if (id === undefined) {
+          id = nextNode++
+          nodeIds.set(node, id)
+          nodes.set(id, node)
+        }
+        return { node: { backendNodeId: id } }
+      },
+    },
+  })
+
+  const element = (id: number) => nodes.get(id) as HTMLInputElement
+  const fire = (target: Element, type: string, page: FakePage) => {
+    const EventClass = (page.window as unknown as { Event: typeof Event }).Event
+    target.dispatchEvent(new EventClass(type, { bubbles: true }))
+  }
+  const pageOf = (id: number) => pages.get(id) as FakePage
+
+  const pagesApi = {
+    list: async () =>
+      [...pages.values()].map((page) => ({ pageId: page.id, url: page.url })),
+    getInfo: (id: number) => {
+      const page = pages.get(id)
+      return page ? { pageId: id, url: page.url, tabId: 100 + id } : undefined
+    },
+    getTabId: (id: number) => (pages.has(id) ? 100 + id : undefined),
+    refresh: async (id: number) => pagesApi.getInfo(id),
+    getSession: async (id: number) => {
+      const page = pages.get(id)
+      if (!page) throw new Error(`Unknown page ${id}`)
+      return {
+        session: protocolFor(page),
+        sessionId: `s${id}`,
+        targetId: `t${id}`,
+        url: page.url,
+      }
+    },
+    newPage: async (url: string) => {
+      const page = blank()
+      pages.set(page.id, page)
+      if (url !== 'about:blank') load(page, url)
+      return page.id
+    },
+    close: async (id: number) => {
+      pages.delete(id)
+      closed.push(id)
+    },
+  }
+
+  const session = {
+    pages: pagesApi,
+    nav: (id: number) => ({
+      goto: async (url: string) => {
+        const page = pages.get(id)
+        if (!page) throw new Error(`Unknown page ${id}`)
+        load(page, url)
+      },
+    }),
+    cdp: async (method: string, params?: Record<string, unknown>) => {
+      cdpCalls.push({ method, params })
+      if (method === 'Browser.createTabGroup')
+        return { group: { groupId: 'group-1' } }
+      return {}
+    },
+    input: (id: number) => ({
+      fillBackendNode: async (node: number, value: string) => {
+        const target = element(node)
+        target.value = value
+        fire(target, 'input', pageOf(id))
+        fire(target, 'change', pageOf(id))
+      },
+      // linkedom has no default actions, so emulate what a real click does.
+      checkBackendNode: async (node: number) => {
+        const target = element(node)
+        if (target.type === 'radio' && target.name) {
+          for (const other of Array.from(
+            target.ownerDocument.querySelectorAll(
+              `input[type="radio"][name="${target.name}"]`,
+            ),
+          )) {
+            ;(other as HTMLInputElement).checked = false
+          }
+        }
+        target.checked = true
+        fire(target, 'change', pageOf(id))
+        return true
+      },
+      uncheckBackendNode: async (node: number) => {
+        const target = element(node)
+        target.checked = false
+        fire(target, 'change', pageOf(id))
+        return false
+      },
+      clickBackendNode: async (node: number) => {
+        element(node).click()
+        return undefined
+      },
+      press: async () => undefined,
+    }),
+  }
+
+  return {
+    session: session as unknown as BrowserSession,
+    pages,
+    visits,
+    closed,
+    cdpCalls,
+    open(url: string) {
+      const page = blank()
+      pages.set(page.id, page)
+      load(page, url)
+      return page.id
+    },
+  }
+}
