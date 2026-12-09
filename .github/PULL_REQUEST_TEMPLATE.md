@@ -4,15 +4,14 @@
 
 ## Why
 
-<!-- The problem, the bug, or the issue number. Link it if there is one. -->
+<!-- The problem, the bug, or the issue number. -->
 
 ## How to check it
 
-<!-- The steps a reviewer takes to see this working. Include the path you
-     worked in: BrowserOS neo, BrowserOS, or the browser itself. -->
+<!-- The steps a reviewer takes to see this working. -->
 
-## Before you request review
+## Checklist
 
-- [ ] Ran the checks for the path you touched (see [CONTRIBUTING.md](https://github.com/browseros-ai/BrowserOS/blob/main/CONTRIBUTING.md))
-- [ ] Added or updated tests where the behaviour changed
-- [ ] Checked this on the platforms it affects
+- [ ] `bun run lint` and the typecheck pass for the packages I touched
+- [ ] Added or updated tests where behaviour changed
+- [ ] Updated the docs if users will notice the change

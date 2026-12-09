@@ -10,9 +10,6 @@ Ollama, LM Studio and more), a ChatGPT or Copilot subscription, or a coding-agen
 already use (Claude Code, Codex, OpenCode, Gemini CLI and others). Conversations, memory,
 schedules, playbooks and files stay in a local database and folder on your computer.
 
-Roo is an independent project, designed, built and maintained by Anshul Raman
-([@itsramananshul](https://github.com/itsramananshul)).
-
 ![Roo home screen: "What should your agent work on next?" with the provider picker and a running agent](docs/images/roo/home.png)
 
 **[Download](https://github.com/itsramananshul/Roo/releases/latest)** ·
@@ -215,7 +212,6 @@ User documentation lives in [`docs/`](docs) (a Mintlify site). Engineering notes
 
 ## License
 
-AGPL-3.0, see [LICENSE](LICENSE). Contributions follow [CONTRIBUTING.md](CONTRIBUTING.md) and
-the [CLA](CLA.md).
+AGPL-3.0, see [LICENSE](LICENSE). See [CONTRIBUTING.md](CONTRIBUTING.md) to get involved.
 
 Built on [BrowserOS](https://github.com/browseros-ai/BrowserOS).
