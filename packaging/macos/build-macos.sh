@@ -398,17 +398,20 @@ echo "uv $UV_VERSION added."
 # --- end uv ------------------------------------------------------------------
 
 step "Building the on-device speech helper"
-# Push-to-talk runs roo-transcribe from resources/bin. The server artifact is
-# cross-platform and does not carry it, so compile it here (needs swiftc from
-# the Xcode command line tools).
+# Push-to-talk and the video/audio tools run roo-transcribe (speech, word
+# timings, WAV/M4A conversion, translation) and roo-ocr (screen text) from
+# resources/bin. The server artifact is cross-platform and does not carry them,
+# so compile them here (needs swiftc from the Xcode command line tools).
 TRANSCRIBE_BUILD="$REPO_ROOT/packages/roo-agent/apps/server/native/macos/build.sh"
 TRANSCRIBE_BIN="$OUTER_APP/Contents/Resources/server/resources/bin/roo-transcribe"
+OCR_BIN="$OUTER_APP/Contents/Resources/server/resources/bin/roo-ocr"
 if xcrun --find swiftc >/dev/null 2>&1; then
   bash "$TRANSCRIBE_BUILD" "$OUTER_APP/Contents/Resources/server/resources" >/dev/null
   [ -x "$TRANSCRIBE_BIN" ] || fail "roo-transcribe did not build."
-  echo "roo-transcribe built."
+  [ -x "$OCR_BIN" ] || fail "roo-ocr did not build."
+  echo "roo-transcribe and roo-ocr built."
 else
-  echo "swiftc not found: this build has no voice input (install the Xcode command line tools)." >&2
+  echo "swiftc not found: this build has no voice input or screen text (install the Xcode command line tools)." >&2
 fi
 
 step "Writing the launcher"
@@ -747,6 +750,9 @@ if [ -f "$TRANSCRIBE_BIN" ]; then
 fi
 # uv for the Python tools (re-signed so the whole bundle carries one identity).
 codesign --force "${SIGN_ARGS[@]}" --identifier com.roo.uv "$UV_BIN"
+if [ -f "$OCR_BIN" ]; then
+  codesign --force "${SIGN_ARGS[@]}" --identifier com.roo.ocr "$OCR_BIN"
+fi
 # Inside-out: libraries and tools, Sparkle, helper apps, framework, browser.
 # The outer applet is then signed without --deep so it seals the browser's
 # signatures instead of re-signing them with generic identifiers.
