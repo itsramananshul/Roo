@@ -1,95 +1,59 @@
-# Contributing to BrowserOS neo
+# Contributing to Roo
 
-Thanks for being here. Whether you are fixing a bug, building a feature, improving docs, or just poking around, we are glad to have you.
+Thanks for helping make Roo better. Bug reports, ideas, documentation fixes and code are all
+welcome.
 
-BrowserOS neo ships from this one repo, and there are two places you can work. Pick the one that matches what you want to change.
+## Ways to help
 
-## Pick your path
+- **Report a bug.** Open an [issue](https://github.com/itsramananshul/Roo/issues/new/choose) with
+  the steps to reproduce it, what you expected, and your Roo version (Settings → About).
+- **Suggest a feature.** Open a feature request and describe the problem it solves.
+- **Fix something.** Small fixes can go straight to a pull request. For larger changes, open an
+  issue first so we can agree on the approach.
+- **Security issues** go through [SECURITY.md](.github/SECURITY.md), never public issues.
 
-| Path | You would work on | Stack | Cost to set up |
-|---|---|---|---|
-| **[BrowserOS neo](packages/browseros-agent/CONTRIBUTING.md)** | The cockpit new tab, the MCP surface agents connect to, session replay | TypeScript, React, Rust | ~15 minutes |
-| **Browser** | Chromium patches, the build system, platform features | C++, Python | ~100GB disk, hours |
+## Where the code lives
 
-Most contributors start with BrowserOS neo, which lives in `packages/browseros-agent`.
+| Path | What it is |
+|---|---|
+| `packages/browseros-agent/apps/app` | The extension: side panel, settings, new tab (WXT + React, Manifest V3) |
+| `packages/browseros-agent/apps/server` | The local server: chat, the native agent loop, CLI agents over ACP, memory, schedules, storage (Bun + Hono + Drizzle) |
+| `packages/browseros-agent/packages/browser-mcp` | The browser tool catalogue and document engine |
+| `packages/browseros-agent/packages/browser-core` | The Chrome DevTools Protocol layer the tools use |
+| `packages/browseros-agent/packages/shared` | Schemas and constants shared by the app and server |
+| `packages/browseros` | The Chromium build |
+| `docs/` | User documentation (Mintlify) |
 
-## Before you start
+## Development setup
 
-**Use Bun.** It is the only supported package manager and runtime for the agent monorepo. `packages/browseros-agent/package.json` pins the version and sets every alternative to `please-use-bun`, so npm, yarn and pnpm are rejected outright.
-
-Install it by following [the Bun installation guide](https://bun.sh/docs/installation). CI installs the exact pinned version by reading that same `package.json`, so matching it locally keeps you on the same dependency resolution. Check yours with `bun --version`.
-
-The BrowserOS neo guide lists what else it needs.
-
-## Browser development
-
-Building the Chromium fork is a different kind of work from the agent platform. Only go here if you are changing the browser itself rather than what runs inside it.
-
-**You will need** roughly 100GB of free disk for the Chromium source, 16GB or more of RAM, Python 3.12+ with [uv](https://docs.astral.sh/uv/), and your platform's toolchain: Xcode command line tools on macOS, `build-essential` on Linux, or Visual Studio Build Tools on Windows.
-
-**Get the Chromium source first.** Follow [Chromium: Get the Code](https://www.chromium.org/developers/how-tos/get-the-code/) for your platform. It sets up `depot_tools` and fetches the tree, which usually takes a few hours.
-
-**Then build:**
-
-```bash
-cd packages/browseros
-uv sync                                   # once
-cp .env.example .env                      # once, then fill in what you need
-
-# a debug build of BrowserOS neo
-uv run browseros build --preset debug --product browserclaw --chromium-src /path/to/chromium/src
-
-# see exactly what a build would run, without running it
-uv run browseros build --preset release --show-plan
-```
-
-Builds take one to three hours on modern hardware. `browseros build` produces one binary for one product on one platform; releasing is a separate workflow. For the full picture, read [`packages/browseros/bos_build/README.md`](packages/browseros/bos_build/README.md).
-
-## Opening a pull request
-
-- **Title in [Conventional Commits](https://www.conventionalcommits.org/) format.** A CI check enforces this.
-- **Say what changed and why.** The why is the part reviewers cannot get from the diff.
-- **Screenshots or a short video for anything visual.**
-- **Link the issue** it closes, for example `Fixes #123`.
-
-Run the checks before you push:
+You need [Bun](https://bun.sh) and macOS, Windows or Linux.
 
 ```bash
 cd packages/browseros-agent
-bun run check     # lint, typecheck and fallow in one pass
-bun test          # the TypeScript suites
+bun install
+cp .env.development.example .env.development
+bun run typecheck
+bun run lint
 ```
 
-### Sign the CLA
+The agent platform's `README.md` covers the dev loop: running the server and extension against a
+local browser, the test suites, and the production builds. `RELEASING.md` beside it describes
+how a release is cut.
 
-On your first pull request a bot will ask you to sign the Contributor License Agreement. Read [CLA.md](CLA.md), then comment on your PR with exactly:
+## Pull requests
 
-```
-I have read the CLA Document and I hereby sign the CLA
-```
-
-The bot records it once and will not ask again.
-
-## Other ways to help
-
-You do not need to write code to be useful here.
-
-- **Report a bug.** [Open an issue](https://github.com/browseros-ai/BrowserOS/issues/new/choose) with what you did, what you expected, what happened instead, and your OS and version. Screenshots or a recording help a lot.
-- **Suggest a feature.** Start with the [issue chooser](https://github.com/browseros-ai/BrowserOS/issues/new/choose) or talk it through on [Discord](https://discord.gg/YKwjt5vuKr) first.
-- **Improve the docs.** The site lives in [`docs/`](docs/) and is written in MDX. Fixing a wrong step you just hit is one of the most valuable contributions there is.
-- **Test on your setup.** Different OS, different agent, unusual hardware. Edge cases are found by people who have them.
-
-## Getting help
-
-- **[Discord](https://discord.gg/YKwjt5vuKr)** and **[Slack](https://dub.sh/browserOS-slack)** for real-time questions
-- **[GitHub Discussions](https://github.com/browseros-ai/BrowserOS/discussions)** for longer ones
-- **[GitHub Issues](https://github.com/browseros-ai/BrowserOS/issues)** for bugs
-- **Security issues:** do not open an issue. Follow [SECURITY.md](.github/SECURITY.md) and open a private advisory.
+1. Branch from `main`.
+2. Keep each pull request to one change, with tests where behaviour changes.
+3. Run `bun run lint` and the typecheck for the packages you touched, plus the tests next to your
+   change (run one test file at a time with `bun test <path>`).
+4. Use a [Conventional Commits](https://www.conventionalcommits.org) title, for example
+   `fix(server): keep the session when a tool is stopped`.
+5. If you add or change an agent tool, update the [tools reference](docs/tools.mdx) in the same
+   pull request.
 
 ## License
 
-By contributing, you agree that your contributions are licensed under AGPL-3.0.
+Roo is licensed under [AGPL-3.0](LICENSE). By submitting a contribution you agree that it is
+licensed under the same terms.
 
----
-
-Built with ❤️ from San Francisco
+Please follow the [Code of Conduct](.github/CODE_OF_CONDUCT.md) in all project spaces.
