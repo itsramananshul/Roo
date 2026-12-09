@@ -1,6 +1,6 @@
 /**
  * @license
- * Copyright 2026 BrowserOS
+ * Copyright 2026 Roo contributors
  * SPDX-License-Identifier: AGPL-3.0-or-later
  *
  * Mock product UI, drawn after the real components in apps/app at about

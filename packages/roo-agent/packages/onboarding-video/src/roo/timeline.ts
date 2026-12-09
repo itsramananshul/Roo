@@ -1,6 +1,6 @@
 /**
  * @license
- * Copyright 2026 BrowserOS
+ * Copyright 2026 Roo contributors
  * SPDX-License-Identifier: AGPL-3.0-or-later
  *
  * Scene order and timing for the RooLaunch composition. Plain data with no

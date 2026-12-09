@@ -1,6 +1,6 @@
 /**
  * @license
- * Copyright 2026 BrowserOS
+ * Copyright 2026 Roo contributors
  * SPDX-License-Identifier: AGPL-3.0-or-later
  *
  * Act 4, the promise and the close, on the opening's charcoal night stage:
