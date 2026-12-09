@@ -2,8 +2,6 @@ import { REPORTER_EXTENSION_ID } from '@roo/diagnostics/contract'
 import tailwindcss from '@tailwindcss/vite'
 import { defineConfig } from 'wxt'
 import { archiveSourceMaps } from './lib/build/archive-source-maps'
-import { LEGACY_AGENT_EXTENSION_ID } from './lib/constants/legacyAgentExtensionId'
-import { PRODUCT_WEB_HOST } from './lib/constants/productWebHost'
 
 // See https://wxt.dev/api/config.html
 // Extension ID will be ljjkjdepjbhlhpenddldhcilghgpbjhl
@@ -19,22 +17,12 @@ export default defineConfig({
     name: 'Roo Assistant',
     key: 'MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAt7SLip6G+Lzb8ond+pkiQeBDAGImD7p7ox/nrpaDRj12UuLuVdZ54LggWKBh0PF5+o4WzawLn2yay+zl4Zg1uLaBi9upDwhYWU6ZNEGfnEVDpdd10iDD5jUbMrcD4W9abI/xg42+w7d3wUiYdZ4eIUo+zXfZNKweVOotnWdJpVtnhHcA3wUyyT1fkJ650WrnulptzuYgHC+xEMUo4fDFkUzizf+7s76JKFg2l7vWvQOETTCoL6qf8kwScUWvA7VuPmZtv2cTq6X4A4UFA1IwC3vZcB1G9/eieUgm62M+GpOW+iEb8A5P+FfTcdRTjl6rpd7yeHHnr876NCJE0/1HeQIDAQAB',
     // No update_url: Roo ships with the app as a bundled extension, and an
-    // update URL would let Chromium replace it from the BrowserOS CDN.
+    // update URL would let Chromium replace it from an upstream catalog.
     // The bug reporter is the only thing that connects in. The account site
     // used to as well, to hand its sign-in result back to the extension.
     externally_connectable: {
       ids: [REPORTER_EXTENSION_ID],
     },
-    web_accessible_resources: [
-      {
-        resources: ['app.html'],
-        matches: [
-          `https://${PRODUCT_WEB_HOST}/*`,
-          `https://*.${PRODUCT_WEB_HOST}/*`,
-        ],
-        extension_ids: [LEGACY_AGENT_EXTENSION_ID],
-      },
-    ],
     chrome_url_overrides: {
       newtab: 'app.html',
     },

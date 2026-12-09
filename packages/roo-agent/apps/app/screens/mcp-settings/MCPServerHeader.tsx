@@ -19,7 +19,8 @@ export interface MCPServerHeaderProps {
   onServerRestart?: () => void
 }
 
-const DOCS_URL = 'https://docs.browseros.com/features/use-with-claude-code'
+const DOCS_URL =
+  'https://github.com/itsramananshul/Roo/blob/main/docs/roo-as-mcp.mdx'
 
 export const MCPServerHeader: FC<MCPServerHeaderProps> = ({
   serverUrl,

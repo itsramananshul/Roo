@@ -81,7 +81,7 @@ function fromMessage(message: string): ChatErrorView {
     return {
       title: 'Connection failed',
       text: 'Unable to connect to Roo agent. Follow below instructions.',
-      url: 'https://docs.browseros.com/troubleshooting/connection-issues',
+      url: 'https://github.com/itsramananshul/Roo/blob/main/docs/troubleshooting.mdx',
       linkLabel: 'View troubleshooting guide',
       canRetry: true,
     }

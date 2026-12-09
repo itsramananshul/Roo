@@ -16,12 +16,14 @@ interface KlavisIntegrationObject {
 
 type KlavisIntegrationItem = string | KlavisIntegrationObject
 
-/** Handles Klavis proxy HTTP calls and response normalization. */
+/** Calls the Klavis API with the user's own key and normalizes responses. */
 export class KlavisClient {
-  private baseUrl: string
+  private readonly baseUrl: string
+  private readonly apiKey: string
 
-  constructor(baseUrl?: string) {
-    this.baseUrl = baseUrl || EXTERNAL_URLS.KLAVIS_PROXY
+  constructor(options: { apiKey: string; baseUrl?: string }) {
+    this.apiKey = options.apiKey
+    this.baseUrl = options.baseUrl || EXTERNAL_URLS.KLAVIS_API
   }
 
   private async request<T>(
@@ -40,6 +42,7 @@ export class KlavisClient {
         method,
         headers: {
           'Content-Type': 'application/json',
+          Authorization: `Bearer ${this.apiKey}`,
         },
         body: body ? JSON.stringify(body) : undefined,
         signal: controller.signal,

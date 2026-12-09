@@ -4,7 +4,7 @@
 
 The built-in browser extension that powers BrowserOS's AI interface — new tab with unified search, side panel chat, onboarding, and settings. Built with [WXT](https://wxt.dev) and React.
 
-> For user-facing feature documentation, see [docs.browseros.com](https://docs.browseros.com).
+> For user-facing feature documentation, see the [docs](../../../../docs) folder.
 
 ## Features
 

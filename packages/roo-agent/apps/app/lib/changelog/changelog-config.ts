@@ -1,4 +1,5 @@
-const CHANGELOG_BASE_URL = 'https://docs.browseros.com/changelog'
+const CHANGELOG_BASE_URL =
+  'https://github.com/itsramananshul/Roo/blob/main/docs/changelog.mdx'
 
 type ChangelogVersionConfig = {
   showChangelog: true

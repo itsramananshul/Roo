@@ -53,7 +53,8 @@ export const providerTemplates: ProviderTemplate[] = [
     defaultModelId: 'gpt-5.5',
     supportsImages: true,
     contextWindow: 1050000,
-    setupGuideUrl: 'https://docs.browseros.com/features/chatgpt-pro-oauth',
+    setupGuideUrl:
+      'https://github.com/itsramananshul/Roo/blob/main/docs/model-providers.mdx#sign-in-with-a-subscription',
   },
   {
     id: 'github-copilot',
@@ -62,7 +63,8 @@ export const providerTemplates: ProviderTemplate[] = [
     defaultModelId: 'gpt-5-mini',
     supportsImages: true,
     contextWindow: 128000,
-    setupGuideUrl: 'https://docs.browseros.com/features/github-copilot-oauth',
+    setupGuideUrl:
+      'https://github.com/itsramananshul/Roo/blob/main/docs/model-providers.mdx#sign-in-with-a-subscription',
   },
   {
     id: 'qwen-code',
@@ -71,7 +73,8 @@ export const providerTemplates: ProviderTemplate[] = [
     defaultModelId: 'coder-model',
     supportsImages: true,
     contextWindow: 1000000,
-    setupGuideUrl: 'https://docs.browseros.com/features/qwen-code-oauth',
+    setupGuideUrl:
+      'https://github.com/itsramananshul/Roo/blob/main/docs/model-providers.mdx#sign-in-with-a-subscription',
   },
   {
     id: 'moonshot',
@@ -87,7 +90,7 @@ export const providerTemplates: ProviderTemplate[] = [
     defaultModelId: 'gpt-5',
     apiKeyUrl: 'https://platform.openai.com/api-keys',
     setupGuideUrl:
-      'https://docs.browseros.com/features/bring-your-own-llm#openai',
+      'https://github.com/itsramananshul/Roo/blob/main/docs/model-providers.mdx#cloud-providers-with-an-api-key',
   }),
   {
     id: 'openai-compatible',
@@ -101,13 +104,13 @@ export const providerTemplates: ProviderTemplate[] = [
     defaultModelId: 'claude-sonnet-4-6',
     apiKeyUrl: 'https://console.anthropic.com/settings/keys',
     setupGuideUrl:
-      'https://docs.browseros.com/features/bring-your-own-llm#claude',
+      'https://github.com/itsramananshul/Roo/blob/main/docs/model-providers.mdx#cloud-providers-with-an-api-key',
   }),
   enrichTemplate('google', {
     defaultModelId: 'gemini-2.5-flash',
     apiKeyUrl: 'https://aistudio.google.com/app/apikey',
     setupGuideUrl:
-      'https://docs.browseros.com/features/bring-your-own-llm#gemini',
+      'https://github.com/itsramananshul/Roo/blob/main/docs/model-providers.mdx#cloud-providers-with-an-api-key',
   }),
   {
     id: 'ollama',
@@ -117,19 +120,19 @@ export const providerTemplates: ProviderTemplate[] = [
     supportsImages: false,
     contextWindow: 128000,
     setupGuideUrl:
-      'https://docs.browseros.com/features/bring-your-own-llm#ollama',
+      'https://github.com/itsramananshul/Roo/blob/main/docs/model-providers.mdx#local-models',
   },
   enrichTemplate('openrouter', {
     defaultModelId: 'anthropic/claude-sonnet-4.5',
     apiKeyUrl: 'https://openrouter.ai/keys',
     setupGuideUrl:
-      'https://docs.browseros.com/features/bring-your-own-llm#openrouter',
+      'https://github.com/itsramananshul/Roo/blob/main/docs/model-providers.mdx#cloud-providers-with-an-api-key',
   }),
   enrichTemplate('lmstudio', {
     defaultModelId: 'openai/gpt-oss-20b',
     defaultBaseUrl: 'http://localhost:1234/v1',
     setupGuideUrl:
-      'https://docs.browseros.com/features/bring-your-own-llm#lmstudio',
+      'https://github.com/itsramananshul/Roo/blob/main/docs/model-providers.mdx#local-models',
   }),
   enrichTemplate('azure', {
     defaultModelId: '',

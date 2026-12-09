@@ -118,7 +118,7 @@ describe('compiled resource orchestration', () => {
         '-c',
         'user.name=BrowserOS Test',
         '-c',
-        'user.email=test@browseros.com',
+        'user.email=test@example.com',
         'commit',
         '--quiet',
         '-m',

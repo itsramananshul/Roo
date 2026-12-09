@@ -9,12 +9,13 @@ import type { ContentfulStatusCode } from 'hono/utils/http-status'
 import { toChatError } from '../agent/chat-error'
 import { HttpAgentError } from '../agent/errors'
 import { initializeOAuth, shutdownOAuth } from '../lib/clients/oauth'
+import { getDataDir } from '../lib/data-dir'
 import { getDb } from '../lib/db'
 import { logger } from '../lib/logger'
 import { reserveWatchLoopbackPort } from '../lib/watches/watch-input'
 import { PageWatchRunner } from '../lib/watches/watch-runner'
 import { createApiRoutes } from './routes'
-import { KlavisService } from './services/klavis'
+import { KlavisApiKeyStore, KlavisService } from './services/klavis'
 import { ServerActivity } from './services/server-activity'
 import type { HttpServerConfig } from './types'
 
@@ -52,8 +53,11 @@ export async function createHttpServer(config: HttpServerConfig) {
     : null
   if (!browserosId) shutdownOAuth()
 
-  const klavis = new KlavisService({ browserosId })
-  klavis.start()
+  const klavis = new KlavisService({
+    browserosId,
+    apiKeyStore: new KlavisApiKeyStore({ dataDir: getDataDir }),
+  })
+  await klavis.reloadApiKey()
 
   const activity = new ServerActivity()
 

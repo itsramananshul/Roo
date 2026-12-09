@@ -35,7 +35,7 @@ export interface ChatErrorContext {
 const DETAILS_MAX_LENGTH = 20000
 
 const CONNECTION_DOCS_URL =
-  'https://docs.browseros.com/troubleshooting/connection-issues'
+  'https://github.com/itsramananshul/Roo/blob/main/docs/troubleshooting.mdx'
 
 const REDACTED = '[REDACTED]'
 

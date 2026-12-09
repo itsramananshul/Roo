@@ -5,8 +5,20 @@
 
 import { afterEach, describe, it } from 'bun:test'
 import assert from 'node:assert'
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+} from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { createKlavisRoutes } from '../../../src/api/routes/klavis'
-import { KlavisService } from '../../../src/api/services/klavis'
+import {
+  KlavisApiKeyStore,
+  KlavisService,
+} from '../../../src/api/services/klavis'
 
 const originalFetch = globalThis.fetch
 
@@ -14,9 +26,9 @@ afterEach(() => {
   globalThis.fetch = originalFetch
 })
 
-function createRoute(browserosId = 'user-123') {
+function createRoute(browserosId = 'user-123', apiKey: string | null = 'key') {
   return createKlavisRoutes({
-    klavis: new KlavisService({ browserosId }),
+    klavis: new KlavisService({ browserosId, apiKey }),
   })
 }
 
@@ -121,5 +133,102 @@ describe('createKlavisRoutes', () => {
     assert.strictEqual(response.status, 400)
     assert.deepStrictEqual(body, { error: 'Invalid server: Unknown App' })
     assert.strictEqual(called, false)
+  })
+
+  it('calls the Klavis API directly with the user key', async () => {
+    const calls: Array<{ url: string; auth: string | null }> = []
+    globalThis.fetch = (async (
+      input: RequestInfo | URL,
+      init?: RequestInit,
+    ) => {
+      calls.push({
+        url: String(input),
+        auth: new Headers(init?.headers).get('Authorization'),
+      })
+      return Response.json({ integrations: [] })
+    }) as typeof fetch
+
+    const route = createRoute('user-123', 'klavis-secret')
+    const response = await route.request('/user-integrations')
+
+    assert.strictEqual(response.status, 200)
+    assert.deepStrictEqual(calls, [
+      {
+        url: 'https://api.klavis.ai/user/user-123/integrations',
+        auth: 'Bearer klavis-secret',
+      },
+    ])
+  })
+
+  it('asks for a Klavis key instead of calling anyone when none is set', async () => {
+    let called = false
+    globalThis.fetch = (async () => {
+      called = true
+      return Response.json({})
+    }) as typeof fetch
+
+    const route = createRoute('user-123', null)
+    const response = await route.request('/user-integrations')
+    const body = (await response.json()) as { error: string; code: string }
+
+    assert.strictEqual(response.status, 409)
+    assert.strictEqual(body.code, 'missing_api_key')
+    assert.match(body.error, /Klavis API key/)
+    assert.strictEqual(called, false)
+  })
+
+  it('saves, reports and clears the key without ever returning it', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'roo-klavis-key-test-'))
+    globalThis.fetch = (async () => {
+      throw new Error('offline')
+    }) as typeof fetch
+    const klavis = new KlavisService({
+      browserosId: 'user-123',
+      apiKeyStore: new KlavisApiKeyStore({ dataDir: () => dir, env: {} }),
+      retryDelaysMs: [],
+    })
+    const route = createKlavisRoutes({ klavis })
+
+    try {
+      let body = await (await route.request('/api-key')).json()
+      assert.strictEqual(body.configured, false)
+      assert.strictEqual(body.status.reason, 'missing_api_key')
+
+      const rejected = await route.request('/api-key', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ apiKey: 'has space' }),
+      })
+      assert.strictEqual(rejected.status, 400)
+
+      const saved = await route.request('/api-key', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ apiKey: '  sk-klavis-1  ' }),
+      })
+      const savedText = await saved.text()
+      assert.strictEqual(saved.status, 200)
+      assert.ok(!savedText.includes('sk-klavis-1'))
+      assert.strictEqual(JSON.parse(savedText).source, 'settings')
+      assert.strictEqual(
+        readFileSync(join(dir, 'klavis-api-key'), 'utf8'),
+        'sk-klavis-1\n',
+      )
+      assert.strictEqual(
+        statSync(join(dir, 'klavis-api-key')).mode & 0o777,
+        0o600,
+      )
+      assert.strictEqual(klavis.isConfigured(), true)
+
+      body = await (
+        await route.request('/api-key', { method: 'DELETE' })
+      ).json()
+      assert.strictEqual(body.configured, false)
+      assert.strictEqual(existsSync(join(dir, 'klavis-api-key')), false)
+      assert.strictEqual(klavis.isConfigured(), false)
+    } finally {
+      await klavis.stop()
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 })

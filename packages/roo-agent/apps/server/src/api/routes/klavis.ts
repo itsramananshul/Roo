@@ -8,7 +8,11 @@ import { zValidator } from '@hono/zod-validator'
 import { Hono } from 'hono'
 import { z } from 'zod'
 import { logger } from '../../lib/logger'
-import { isSupportedConnector, type KlavisService } from '../services/klavis'
+import {
+  isSupportedConnector,
+  KlavisNotConfiguredError,
+  type KlavisService,
+} from '../services/klavis'
 
 const ServerNameSchema = z.object({
   serverName: z.string().min(1),
@@ -22,6 +26,22 @@ export function createKlavisRoutes(deps: KlavisRouteDeps) {
   const { klavis } = deps
 
   return new Hono()
+    .get('/api-key', async (c) => c.json(await klavis.getApiKeyStatus()))
+    .put(
+      '/api-key',
+      zValidator('json', z.object({ apiKey: z.string() })),
+      async (c) => {
+        try {
+          return c.json(await klavis.saveApiKey(c.req.valid('json').apiKey))
+        } catch (error) {
+          const message =
+            error instanceof Error ? error.message : 'Could not save the key.'
+          logger.warn('Rejected Klavis API key', { error: message })
+          return c.json({ error: message }, 400)
+        }
+      },
+    )
+    .delete('/api-key', async (c) => c.json(await klavis.clearApiKey()))
     .get('/servers', (c) => {
       const servers = klavis.listAvailableConnectors()
       return c.json({
@@ -47,11 +67,8 @@ export function createKlavisRoutes(deps: KlavisRouteDeps) {
           servers: serverNames,
         })
       } catch (error) {
-        if (
-          error instanceof Error &&
-          error.message === 'browserosId not configured'
-        ) {
-          return c.json({ error: 'browserosId not configured' }, 500)
+        if (error instanceof KlavisNotConfiguredError) {
+          return c.json({ error: error.message, code: error.reason }, 409)
         }
         logger.error('Error getting OAuth URLs', {
           error: error instanceof Error ? error.message : String(error),
@@ -74,11 +91,8 @@ export function createKlavisRoutes(deps: KlavisRouteDeps) {
           count: normalizedIntegrations.length,
         })
       } catch (error) {
-        if (
-          error instanceof Error &&
-          error.message === 'browserosId not configured'
-        ) {
-          return c.json({ error: 'browserosId not configured' }, 500)
+        if (error instanceof KlavisNotConfiguredError) {
+          return c.json({ error: error.message, code: error.reason }, 409)
         }
         logger.error('Error fetching user integrations', {
           error: error instanceof Error ? error.message : String(error),
@@ -107,11 +121,8 @@ export function createKlavisRoutes(deps: KlavisRouteDeps) {
           apiKeyUrl: result.apiKeyUrl,
         })
       } catch (error) {
-        if (
-          error instanceof Error &&
-          error.message === 'browserosId not configured'
-        ) {
-          return c.json({ error: 'browserosId not configured' }, 500)
+        if (error instanceof KlavisNotConfiguredError) {
+          return c.json({ error: error.message, code: error.reason }, 409)
         }
         logger.error('Error adding server to strata', {
           serverName,
@@ -144,11 +155,8 @@ export function createKlavisRoutes(deps: KlavisRouteDeps) {
 
           return c.json({ success: true, serverName })
         } catch (error) {
-          if (
-            error instanceof Error &&
-            error.message === 'browserosId not configured'
-          ) {
-            return c.json({ error: 'browserosId not configured' }, 500)
+          if (error instanceof KlavisNotConfiguredError) {
+            return c.json({ error: error.message, code: error.reason }, 409)
           }
           logger.error('Error submitting API key', {
             serverName,
@@ -178,11 +186,8 @@ export function createKlavisRoutes(deps: KlavisRouteDeps) {
             serverName,
           })
         } catch (error) {
-          if (
-            error instanceof Error &&
-            error.message === 'browserosId not configured'
-          ) {
-            return c.json({ error: 'browserosId not configured' }, 500)
+          if (error instanceof KlavisNotConfiguredError) {
+            return c.json({ error: error.message, code: error.reason }, 409)
           }
           logger.error('Error removing server from strata', {
             serverName,
