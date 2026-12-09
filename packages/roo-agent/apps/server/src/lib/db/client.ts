@@ -307,6 +307,11 @@ const currentMigrationHistory = [
     hash: '74fd4b4ced0cfd30f79b6f7ec561c9974cbb6310bb78d9b431a8a996357e32ca',
     createdAt: 1796814929968,
   },
+  {
+    tag: '0022_site_recipes',
+    hash: '2d0fb6a310137118c3d7a5cea5747d33f3fbadc98818c5484b6c0fba279e1f1f',
+    createdAt: 1796844990459,
+  },
 ]
 
 // TODO(nikhil): Remove this fallback once Windows/Linux packaging always includes Drizzle migrations.
@@ -642,6 +647,30 @@ const currentSchemaStatements = [
   `
     CREATE INDEX IF NOT EXISTS action_cache_key_idx
     ON action_cache_entries (cache_key)
+  `,
+  // 0022: site recipes learned from ordinary chats (lib/action-cache/site-recipes).
+  `
+    CREATE TABLE IF NOT EXISTS site_recipes (
+      id text PRIMARY KEY NOT NULL,
+      origin text NOT NULL,
+      request_key text NOT NULL,
+      summary text NOT NULL,
+      step_count integer NOT NULL,
+      success_count integer DEFAULT 0 NOT NULL,
+      failure_count integer DEFAULT 0 NOT NULL,
+      failure_streak integer DEFAULT 0 NOT NULL,
+      created_at integer NOT NULL,
+      updated_at integer NOT NULL,
+      last_used_at integer
+    )
+  `,
+  `
+    CREATE UNIQUE INDEX IF NOT EXISTS site_recipes_origin_key_idx
+    ON site_recipes (origin, request_key)
+  `,
+  `
+    CREATE INDEX IF NOT EXISTS site_recipes_origin_idx
+    ON site_recipes (origin)
   `,
   `
     CREATE TABLE IF NOT EXISTS __drizzle_migrations (

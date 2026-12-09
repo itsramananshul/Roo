@@ -28,6 +28,7 @@ import {
 import {
   defineTool,
   errorResult,
+  type ToolContext,
   type ToolDefinition,
   type ToolResult,
   textResult,
@@ -44,6 +45,13 @@ import {
   type RecordingScope,
 } from './action-cache-recorder'
 import { type ActionCacheStore, dbActionCacheStore } from './action-cache-store'
+import {
+  dbSiteRecipeStore,
+  recipeScope,
+  type SiteRecipe,
+  type SiteRecipeStore,
+} from './site-recipe-store'
+import { originOf } from './site-recipes'
 
 export interface ReplayToolScope {
   conversationId?: string
@@ -53,6 +61,7 @@ export interface ReplayToolDeps {
   playbooks?: Pick<PlaybookStore, 'findByName'>
   cache?: ActionCacheStore
   recorder?: ActionCacheRecorder
+  recipes?: Pick<SiteRecipeStore, 'get' | 'recordOutcome'>
 }
 
 /** Text tag per status; the run timeline reads these. */
@@ -75,11 +84,12 @@ export function createPlaybookReplayTool(
   const playbooks = deps.playbooks ?? dbPlaybookStore
   const cache = deps.cache ?? dbActionCacheStore
   const recorder = deps.recorder ?? actionCacheRecorder
+  const recipes = deps.recipes ?? dbSiteRecipeStore
 
   return defineTool({
     name: 'playbook_replay',
     description:
-      "Replay the cached actions of a playbook (by name) or, with no name in a scheduled run, of this scheduled task, on a page in one call without re-planning. Each step reports [cache hit], [cache healed] or [cache model]. If a step's target cannot be found it stops and tells you which; snapshot the page, then call again with resumeFrom=<step> and healRef=<ref> to locate it (once) and continue. Steps that need a never-stored secret stop so you or the user can do them.",
+      "Replay the cached actions of a playbook (by name), of a site recipe offered in an earlier tool result (by recipe id, in any conversation), or, with neither in a scheduled run, of this scheduled task, on a page in one call without re-planning. Each step reports [cache hit], [cache healed] or [cache model]. If a step's target cannot be found it stops and tells you which; for a playbook or scheduled task, snapshot the page, then call again with resumeFrom=<step> and healRef=<ref> to locate it (once) and continue; for a recipe, carry on with the normal tools. Steps that need a never-stored secret stop so you or the user can do them.",
     input: z
       .object({
         page: z.number().int().describe('Page id to replay on.'),
@@ -89,6 +99,14 @@ export function createPlaybookReplayTool(
           .max(200)
           .optional()
           .describe('Playbook name; omit in a scheduled run for its task.'),
+        recipe: z
+          .string()
+          .min(1)
+          .max(64)
+          .optional()
+          .describe(
+            'Site recipe id from a [site recipes] hint; replays steps from an earlier visit to this site.',
+          ),
         resumeFrom: z
           .number()
           .int()
@@ -106,6 +124,14 @@ export function createPlaybookReplayTool(
       .strict(),
     annotations: { title: 'Replay cached playbook', destructiveHint: true },
     handler: async (args, ctx) => {
+      if (args.recipe) {
+        return replayRecipeById(args.recipe, args, ctx, {
+          cache,
+          recipes,
+          recorder,
+          conversationId: scope.conversationId,
+        })
+      }
       let target: (RecordingScope & { label: string }) | undefined
       if (args.name) {
         const found = await playbooks.findByName(args.name, 'skill')
@@ -193,6 +219,147 @@ export function createPlaybookReplayTool(
       })
     },
   })
+}
+
+type ReplayArgs = { page: number; resumeFrom?: number }
+
+/** Checks a recipe replay request, then replays it. */
+async function replayRecipeById(
+  id: string,
+  args: ReplayArgs & { name?: string },
+  ctx: ToolContext,
+  deps: {
+    cache: ActionCacheStore
+    recipes: Pick<SiteRecipeStore, 'get' | 'recordOutcome'>
+    recorder: ActionCacheRecorder
+    conversationId?: string
+  },
+): Promise<ToolResult> {
+  if (args.name) {
+    return errorResult(
+      'playbook_replay: pass either a playbook name or a recipe id, not both.',
+    )
+  }
+  // A playbook or scheduled run being recorded would miss the replayed
+  // steps and later replay into the wrong state.
+  if (deps.recorder.isRecording(deps.conversationId)) {
+    return errorResult(
+      'playbook_replay: site recipes are not replayed while a playbook or scheduled run is being recorded. Do the steps with the normal browser tools.',
+    )
+  }
+  const recipe = await deps.recipes.get(id)
+  if (!recipe) {
+    return errorResult(
+      `No site recipe "${id}". Do the task with the normal browser tools.`,
+    )
+  }
+  return replayRecipe(recipe, args, ctx, deps)
+}
+
+/**
+ * Replays a site recipe. Unlike a playbook there is nothing to heal into
+ * and nothing to record: each step's target is verified (page shape, role
+ * and name) before it runs, and the first mismatch stops the replay with a
+ * plain result so the model continues the task itself. The outcome is
+ * counted so a recipe that keeps failing is no longer offered.
+ */
+async function replayRecipe(
+  recipe: SiteRecipe,
+  args: ReplayArgs,
+  ctx: ToolContext,
+  deps: {
+    cache: ActionCacheStore
+    recipes: Pick<SiteRecipeStore, 'recordOutcome'>
+  },
+): Promise<ToolResult> {
+  const scope = recipeScope(recipe.id)
+  const entries = await deps.cache.entries(scope, '')
+  if (entries.length === 0) {
+    return errorResult(
+      `Site recipe "${recipe.id}" has no saved steps any more. Do the task with the normal browser tools.`,
+    )
+  }
+  const startAt = (args.resumeFrom ?? 1) - 1
+  if (startAt >= entries.length) {
+    return errorResult(
+      `resumeFrom ${args.resumeFrom} is past the last step of recipe "${recipe.id}" (${entries.length}).`,
+    )
+  }
+  const driver = createCdpReplayDriver(ctx.session, args.page, ctx.signal)
+  const first = entries[startAt]?.action
+  if (first && first.kind !== 'navigate') {
+    const here = originOf(await driver.currentUrl())
+    if (here !== recipe.origin) {
+      return errorResult(
+        `Recipe "${recipe.id}" is for ${recipe.origin}, but page ${args.page} is on ${here ?? 'another page'}. Navigate there first, or do the task with the normal tools.`,
+      )
+    }
+  }
+  const outcome = await replayActions(
+    entries.map((entry) => entry.action),
+    driver,
+    {
+      startAt,
+      onUpdate: (index, action, status) =>
+        deps.cache.putStep(scope, '', index, action, status),
+    },
+  )
+  for (const step of outcome.steps) {
+    if (step.status === 'hit' && step.via === 'css') {
+      await deps.cache.markStatus(scope, step.index, 'hit')
+    }
+  }
+  const stopped = outcome.stoppedAt
+  await deps.recipes
+    .recordOutcome(
+      recipe.id,
+      outcome.completed
+        ? 'success'
+        : stopped?.reason === 'needs_value'
+          ? 'used'
+          : 'failure',
+    )
+    .catch(() => undefined)
+
+  const lines = [
+    `Reused steps from a previous visit to ${recipe.origin} (recipe "${recipe.id}"):`,
+    ...stepLines(outcome.steps),
+  ]
+  const structured = {
+    replay: {
+      scope,
+      recipe: recipe.id,
+      source: 'site_recipe',
+      total: entries.length,
+      completed: outcome.completed,
+      steps: outcome.steps.map((step) => ({
+        index: step.index,
+        label: step.label,
+        status: step.status,
+      })),
+      ...(stopped && {
+        stoppedAt: {
+          step: stopped.index + 1,
+          reason: stopped.reason,
+          detail: stopped.detail,
+        },
+      }),
+    },
+  }
+  if (outcome.completed) {
+    lines.push(
+      `All ${entries.length} steps done. Snapshot the page to check it shows what this request needs, then continue.`,
+    )
+  } else if (stopped) {
+    const step = stopped.index + 1
+    const what = describeStopped(stopped)
+    lines.push(
+      stopped.reason === 'needs_value'
+        ? `Stopped at step ${step} (${what}): ${stopped.detail}. Do this step yourself (ask the user for the value, or let them type it); you may then call playbook_replay with recipe="${recipe.id}" and resumeFrom=${step + 1}.`
+        : `Stopped at step ${step} (${what}): ${stopped.detail}. The page differs from the earlier visit from here, so nothing more was done. Take a snapshot and continue the task with the normal browser tools.`,
+    )
+  }
+  return textResult(lines.join('\n'), structured)
 }
 
 function replayResult(

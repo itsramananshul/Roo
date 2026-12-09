@@ -54,6 +54,7 @@ import {
 } from '../../agent/steering'
 import type { ResolvedAgentConfig } from '../../agent/types'
 import { beginScheduledActionCache } from '../../lib/action-cache/action-cache-recorder'
+import { siteRecipeRecorder } from '../../lib/action-cache/site-recipes'
 import {
   AcpAgentPreparationError,
   AcpAgentRuntime,
@@ -225,6 +226,12 @@ export class ChatService {
       createStream: async (abortSignal, _runId, updateMessages) => {
         publish = updateMessages
         onAdmitted?.()
+        // An ordinary chat run learns site recipes, native and ACP alike
+        // (lib/action-cache/site-recipes.ts); a scheduled run has its own
+        // cache, and an incognito or memory-off run keeps nothing.
+        if (!request.isScheduledTask && this.shouldUseMemory(request)) {
+          siteRecipeRecorder.begin(request.conversationId, request.message)
+        }
         return await this.createTurnStream(
           request,
           isAcp,
@@ -237,6 +244,10 @@ export class ChatService {
       // restart the agent, so those messages are kept in the history, marked
       // as never delivered, instead of being dropped.
       onSettled: (status, leftovers, entries) => {
+        // Only a run that completed saves what it learned about a site.
+        void siteRecipeRecorder
+          .finish(request.conversationId, status === 'completed')
+          .catch(() => undefined)
         if (leftovers.length === 0) return
         if (status !== 'completed') {
           this.keepUndeliveredSteers(request, isAcp, entries, publish)
