@@ -113,3 +113,64 @@ describe('wait for="text"', () => {
     expect(textOf(result)).toContain('timeout you set')
   })
 })
+
+describe('wait under a client call budget', () => {
+  it('hands back a long pause with the remaining time to continue', async () => {
+    const result = await executeTool(
+      wait,
+      { page: 0, for: 'time', value: 60_000 },
+      { ...timeCtx, callBudgetMs: 20 },
+    )
+    expect(result.isError).toBeFalsy()
+    const structured = result.structuredContent as {
+      stillWaiting: boolean
+      waitedMs: number
+      next: { for: string; value: number }
+    }
+    expect(structured.stillWaiting).toBe(true)
+    // The budget clock starts with the call, so a millisecond may pass first.
+    expect(structured.waitedMs).toBeGreaterThanOrEqual(15)
+    expect(structured.waitedMs).toBeLessThanOrEqual(20)
+    expect(structured.next).toEqual({
+      page: 0,
+      for: 'time',
+      value: 60_000 - structured.waitedMs,
+    } as never)
+    expect(textOf(result)).toContain('Call wait again')
+  })
+
+  it('finishes a pause that fits in the budget as usual', async () => {
+    const result = await executeTool(
+      wait,
+      { page: 0, for: 'time', value: 5 },
+      { ...timeCtx, callBudgetMs: 10_000 },
+    )
+    expect(result.structuredContent).toMatchObject({
+      matched: true,
+      waitedMs: 5,
+    })
+  })
+
+  it('hands back an unmatched text wait with arguments to keep waiting', async () => {
+    const session = {
+      Runtime: { evaluate: async () => ({ result: { value: false } }) },
+    }
+    const result = await executeTool(
+      wait,
+      { page: 1, for: 'text', value: 'Order placed' },
+      {
+        session: {
+          pages: { getSession: async () => ({ session }) },
+        } as unknown as BrowserSession,
+        callBudgetMs: 30,
+      },
+    )
+    expect(result.isError).toBeFalsy()
+    expect(result.structuredContent).toMatchObject({
+      matched: false,
+      stillWaiting: true,
+      next: { page: 1, for: 'text', value: 'Order placed' },
+    })
+    expect(textOf(result)).toContain('still waiting')
+  })
+})
