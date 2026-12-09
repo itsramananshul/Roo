@@ -26,7 +26,8 @@
 import { realpath, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { isAbsolute, relative, resolve, win32 } from 'node:path'
-import { getBrowserosDir, getToolOutputDir } from '../tool-output-dir'
+import { stateDirs } from '@roo/shared/data-dir'
+import { getToolOutputDir } from '../tool-output-dir'
 import {
   type BrowserOutputFileAccess,
   currentBrowserOutputFileAccess,
@@ -140,8 +141,10 @@ export async function resolveReadableDocumentPath(
       'This output file was not produced in this conversation. Only files returned to you by a tool in this session can be read.',
     )
   }
-  if (isPathInside(await canonical(getBrowserosDir()), path)) {
-    throw new Error('BrowserOS application state cannot be read.')
+  for (const stateDir of stateDirs()) {
+    if (isPathInside(await canonical(stateDir), path)) {
+      throw new Error('Roo application state cannot be read.')
+    }
   }
 
   if (!fullAccess) {

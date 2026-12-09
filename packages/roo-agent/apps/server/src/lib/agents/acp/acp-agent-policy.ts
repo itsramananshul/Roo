@@ -10,7 +10,7 @@ import type {
 } from '@roo/acpx-ai-provider'
 import type { ChatAccessMode } from '@roo/shared/schemas/agent'
 import type { BrowserContext } from '@roo/shared/schemas/browser-context'
-import { getBrowserosDir } from '../../browseros-dir'
+import { getDataDir } from '../../data-dir'
 import type { AcpAgentDefinition } from '../agent-types'
 import { DANGEROUS_ALLOW_MODE_CANDIDATES } from '../host-acp/config'
 import { resolveAcpSpawnCommand } from '../host-acp/launcher'
@@ -66,9 +66,7 @@ export async function buildAcpAgentPolicy(
   // One shared workspace for every conversation; holds the CLAUDE.md / AGENTS.md
   // copy of the instructions and is the default working directory. The runtime
   // materializes it once; here we only need its path.
-  const workspace = acpWorkspaceDir(
-    input.browserosDir?.trim() || getBrowserosDir(),
-  )
+  const workspace = acpWorkspaceDir(input.browserosDir?.trim() || getDataDir())
   // Custom agents get a per-agent registry id so two concurrent custom agents
   // with different commands never collide on a shared 'custom' key.
   const adapter =

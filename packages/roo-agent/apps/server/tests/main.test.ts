@@ -62,7 +62,7 @@ describe('Application.start', () => {
       await app.start()
 
       expect(initializeDb).toHaveBeenCalledWith({
-        dbPath: '/tmp/browseros-test-state/db/browseros.sqlite',
+        dbPath: '/tmp/browseros-test-state/db/roo.sqlite',
         resourcesDir: config.resourcesDir,
       })
     } finally {
@@ -91,7 +91,7 @@ async function setupApplicationTest() {
   const apiServer = await import('../src/api/server')
   const browserModule = await import('@roo/browser-core/browser')
   const cdpModule = await import('@roo/browser-core/backends/cdp')
-  const browserosDir = await import('../src/lib/browseros-dir')
+  const browserosDir = await import('../src/lib/data-dir')
   const dbModule = await import('../src/lib/db')
   const identityModule = await import('../src/lib/identity')
   const installationIdModule = await import('../src/lib/installation-id')
@@ -106,7 +106,8 @@ async function setupApplicationTest() {
   )
 
   spyOn(browserosDir, 'cleanOldSessions').mockImplementation(async () => {})
-  spyOn(browserosDir, 'ensureBrowserosDir').mockImplementation(async () => {})
+  spyOn(browserosDir, 'migrateLegacyDataDir').mockImplementation(() => {})
+  spyOn(browserosDir, 'ensureDataDir').mockImplementation(async () => {})
   spyOn(browserosDir, 'writeServerConfig').mockImplementation(async () => {})
   spyOn(browserosDir, 'removeServerConfigSync').mockImplementation(() => {})
 

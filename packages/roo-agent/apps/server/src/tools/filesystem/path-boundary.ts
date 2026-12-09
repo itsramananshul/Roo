@@ -1,6 +1,7 @@
 import { lstat, realpath } from 'node:fs/promises'
 import { dirname, isAbsolute, relative, resolve, win32 } from 'node:path'
-import { getBrowserosDir, getToolOutputDir } from '../../lib/browseros-dir'
+import { stateDirs } from '@roo/shared/data-dir'
+import { getToolOutputDir } from '../../lib/data-dir'
 
 function isAbsoluteInput(inputPath: string): boolean {
   return isAbsolute(inputPath) || win32.isAbsolute(inputPath)
@@ -18,17 +19,21 @@ export async function isBrowserosStatePath(
 ): Promise<boolean> {
   if (!isAbsoluteInput(inputPath)) return false
 
-  const stateRoot = resolve(getBrowserosDir())
   const candidate = resolve(inputPath)
-  if (isPathInside(stateRoot, candidate)) return true
-
-  const realStateRoot = await realpath(stateRoot).catch(() => null)
   const realCandidate = await realpath(candidate).catch(() => null)
-  return Boolean(
-    realStateRoot &&
+  for (const dir of stateDirs()) {
+    const stateRoot = resolve(dir)
+    if (isPathInside(stateRoot, candidate)) return true
+    const realStateRoot = await realpath(stateRoot).catch(() => null)
+    if (
+      realStateRoot &&
       realCandidate &&
-      isPathInside(realStateRoot, realCandidate),
-  )
+      isPathInside(realStateRoot, realCandidate)
+    ) {
+      return true
+    }
+  }
+  return false
 }
 
 function assertRelativeWorkspaceInput(inputPath: string): void {

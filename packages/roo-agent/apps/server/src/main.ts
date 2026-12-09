@@ -13,12 +13,13 @@ import { createHttpServer } from './api/server'
 import type { ServerConfig } from './config'
 import {
   cleanOldSessions,
-  ensureBrowserosDir,
-  getBrowserosDir,
+  ensureDataDir,
+  getDataDir,
   getDbPath,
+  migrateLegacyDataDir,
   removeServerConfigSync,
   writeServerConfig,
-} from './lib/browseros-dir'
+} from './lib/data-dir'
 import { initializeDb } from './lib/db'
 import { identity } from './lib/identity'
 import { loadOrCreateInstallationId } from './lib/installation-id'
@@ -140,7 +141,8 @@ export class Application {
 
   private async initCoreServices(): Promise<void> {
     this.configureLogDirectory()
-    await ensureBrowserosDir()
+    migrateLegacyDataDir()
+    await ensureDataDir()
     await cleanOldSessions()
 
     initializeDb({
@@ -150,7 +152,7 @@ export class Application {
 
     let installationId: string | undefined
     try {
-      installationId = await loadOrCreateInstallationId(getBrowserosDir())
+      installationId = await loadOrCreateInstallationId(getDataDir())
     } catch (error) {
       // Preserve malformed state instead of silently rotating identity. The
       // server remains usable with an ephemeral functional ID until the file

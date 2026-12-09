@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  *
  * Singleton accessor for the `@roo/agent-mcp-manager` bound API.
- * The workspaceDir is pinned to `<getBrowserosDir()>/mcp-manager` so
+ * The workspaceDir is pinned to `<getDataDir()>/mcp-manager` so
  * the manifest of which agents BrowserOS has installed itself into
  * lives next to the rest of the BrowserOS state and travels with the
  * install.
@@ -18,7 +18,7 @@
 
 import { join } from 'node:path'
 import { type BoundApi, bind } from '@roo/agent-mcp-manager'
-import { getBrowserosDir } from '../browseros-dir'
+import { getDataDir } from '../data-dir'
 
 /**
  * Server-name BrowserOS registers itself under for agents that speak
@@ -42,7 +42,7 @@ export const BROWSEROS_MCP_STDIO_SERVER_NAME = 'browseros-stdio'
 let cached: BoundApi | null = null
 
 export function getMcpManagerWorkspaceDir(): string {
-  return join(getBrowserosDir(), 'mcp-manager')
+  return join(getDataDir(), 'mcp-manager')
 }
 
 /** Singleton accessor, lazily constructs on first call. */
