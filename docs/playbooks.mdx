@@ -27,6 +27,39 @@ incognito windows aren't stored, so they can't be recorded.
 You can also just ask: *"Remember how to do this as a playbook called invoice download."* The
 agent saves it with `playbook_save`, as a skill or (with a domain) a site playbook.
 
+## Record a task by doing it
+
+**Settings → Playbooks → Record** lets you show Roo a task instead of describing it. Pick a web
+tab, do the task there as usual, then come back and press **Stop** (or **Discard**). Roo
+captures your real clicks, typing, choices in drop-downs, checkboxes and the Enter, Escape and
+Tab keys. It ignores clicks a page script fakes, and it records each field once, with its
+final value.
+
+You then review the steps before anything is saved: rename the playbook, add a description,
+reword or remove steps, and change the values that will be typed. Press **Save playbook** to
+save it as a skill, along with its replay cache.
+
+Nothing typed into a password, one-time code or card-number field leaves the page. Those steps
+show as `[ask the user]` with a lock, and the save runs the credential guard again.
+
+## Replay without the model
+
+Playbook runs and scheduled tasks keep an **action cache**. While a playbook runs for the first
+time, Roo stores a locator for each step: role and name, CSS selector, XPath, text, position
+and the page's URL pattern. The next run (`playbook_replay`) does the steps straight from the
+cache, with no model call:
+
+- Before acting, each target's role and name are checked against the page's accessibility
+  tree. If the selector drifted but the XPath or text still finds the same element, the step
+  runs and the selectors are refreshed (**cache hit**).
+- If no candidate matches, replay stops at that step. The agent looks at the page, does that
+  one step, and replay picks up from there. The cache entry is rewritten (**healed**).
+- Steps that type a secret, or a value that was never stored, stop for the agent or for you
+  (**model**).
+
+The run timeline shows the status of each step. Editing a playbook's steps clears its cache,
+and the next run records a fresh one.
+
 ## Secrets are never stored
 
 When a run is recorded:
@@ -65,6 +98,7 @@ Description (500), Site, and Steps (20,000).
 |---|---|
 | `playbook_list` | List skills and site playbooks |
 | `playbook_run` | Fetch a playbook by name. Matching is case-insensitive, and close names also match |
+| `playbook_replay` | Replay a playbook's cached steps without the model, stopping at any step it can't find so it can be done and resumed |
 | `playbook_save` | Save a skill or site playbook; `replace` overwrites one with the same name |
 | `site_notes` | Site playbooks and site rules for the active tab's site, or a given domain |
 
