@@ -34,6 +34,7 @@ import { network } from './network'
 import { network_route } from './network-route'
 import { pdf } from './pdf'
 import { pdf_form } from './pdf-form'
+import { pdf_read } from './pdf-read'
 import { performance } from './performance'
 import { point } from './point'
 import { popups } from './popups'
@@ -45,6 +46,7 @@ import { site_permissions } from './site-permissions'
 import { snapshot } from './snapshot'
 import { tab_groups } from './tab-groups'
 import { tabs } from './tabs'
+import { tabs_read } from './tabs-read'
 import { upload } from './upload'
 import { verify } from './verify'
 import { wait } from './wait'
@@ -72,6 +74,7 @@ export const BROWSER_TOOLS: readonly ToolDefinition[] = [
   clipboard,
   read,
   web_read,
+  tabs_read,
   consent_dismiss,
   grep,
   extract,
@@ -84,6 +87,7 @@ export const BROWSER_TOOLS: readonly ToolDefinition[] = [
   point,
   image_annotate,
   pdf,
+  pdf_read,
   pdf_form,
   document_pdf,
   document_pptx,

@@ -388,7 +388,7 @@ export async function runWebRead(
         openedTab,
         keptOpen: keep,
         ...pageRef(),
-        note: 'This is a PDF. Use the pdf/document tools to read it.',
+        note: `This is a PDF. Read it with pdf_read${pageId === undefined || (openedTab && !keep) ? ` url="${signals.url}"` : ` page=${pageId}`}.`,
       }
     }
 
