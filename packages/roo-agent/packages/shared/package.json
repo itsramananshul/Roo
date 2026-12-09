@@ -38,6 +38,18 @@
       "types": "./src/constants/tool-results.ts",
       "default": "./src/constants/tool-results.ts"
     },
+    "./constants/browser-interface": {
+      "types": "./src/constants/browser-interface.ts",
+      "default": "./src/constants/browser-interface.ts"
+    },
+    "./data-dir": {
+      "types": "./src/data-dir.ts",
+      "default": "./src/data-dir.ts"
+    },
+    "./env/roo-env": {
+      "types": "./src/env/roo-env.ts",
+      "default": "./src/env/roo-env.ts"
+    },
     "./env/registry": {
       "types": "./src/env/registry.ts",
       "default": "./src/env/registry.ts"
