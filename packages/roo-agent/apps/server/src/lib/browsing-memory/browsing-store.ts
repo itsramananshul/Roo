@@ -106,7 +106,8 @@ export interface BrowsingMemoryStore {
 }
 
 export const DEFAULT_BROWSING_MEMORY_SETTINGS: BrowsingMemorySettings = {
-  enabled: false,
+  // On until the user turns it off; a saved settings row always wins.
+  enabled: true,
   retentionDays: DEFAULT_RETENTION_DAYS,
   excludedDomains: [...DEFAULT_EXCLUDED_DOMAINS],
   pausedHosts: [],

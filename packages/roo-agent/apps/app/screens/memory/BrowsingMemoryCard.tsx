@@ -86,8 +86,8 @@ export const BrowsingMemoryCard: FC = () => {
         </CardTitle>
         <CardDescription>
           Remember the text of pages you visit in Roo so you and the assistant
-          can find them again ("that article about X I read last week"). Off
-          until you turn it on. Everything stays on this device; incognito
+          can find them again ("that article about X I read last week"). On
+          unless you turn it off. Everything stays on this device; incognito
           windows, browser pages, and pages with password or payment fields are
           never saved.
         </CardDescription>
