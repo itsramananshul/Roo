@@ -13,7 +13,7 @@ export type ConversationPanelViews = Record<
  */
 export const conversationPanelViewsStorage =
   storage.defineItem<ConversationPanelViews>(
-    'session:browseros.side_panel.conversation_views',
+    'session:roo.side_panel.conversation_views',
     { fallback: {} },
   )
 
