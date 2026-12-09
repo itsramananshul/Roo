@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createBrowserImportRoutes } from '../../../src/api/routes/browser-import'
+import { NATIVE_EXTENSION_ORIGIN } from '../../../src/api/utils/cors'
 import { BrowserImportService } from '../../../src/lib/browser-import/browser-import-service'
 import { PasswordExportFiles } from '../../../src/lib/browser-import/password-csv'
 import {
@@ -59,7 +60,11 @@ function app(platform: NodeJS.Platform = 'darwin') {
   return { routes, opened }
 }
 
-const post = (body: unknown, origin?: string) => ({
+const ROO = NATIVE_EXTENSION_ORIGIN
+const FOREIGN_EXTENSION = 'chrome-extension://abcdefghijklmnopabcdefghijklmnop'
+const LOCAL_PAGE = 'http://127.0.0.1:5173'
+
+const post = (body: unknown, origin: string | null = ROO) => ({
   method: 'POST',
   headers: {
     'content-type': 'application/json',
@@ -67,11 +72,14 @@ const post = (body: unknown, origin?: string) => ({
   },
   body: JSON.stringify(body),
 })
+const get = (origin: string | null = ROO) => ({
+  headers: origin ? { origin } : undefined,
+})
 
 describe('/browser-import', () => {
   it('lists sources and returns bookmarks', async () => {
     const { routes } = app()
-    const res = await routes.request('/sources')
+    const res = await routes.request('/sources', get())
     expect(res.headers.get('cache-control')).toBe('no-store')
     const body = (await res.json()) as {
       supported: boolean
@@ -91,26 +99,42 @@ describe('/browser-import', () => {
 
   it('reports no sources off macOS', async () => {
     const { routes } = app('linux')
-    expect(await (await routes.request('/sources')).json()).toEqual({
+    expect(await (await routes.request('/sources', get())).json()).toEqual({
       supported: false,
       sources: [],
     })
+  })
+
+  it("refuses every route to anything but Roo's own extension", async () => {
+    const { routes, opened } = app()
+    const body = { sourceId: 'brave:Default' }
+    for (const origin of [FOREIGN_EXTENSION, LOCAL_PAGE, null]) {
+      for (const [path, init] of [
+        ['/sources', get(origin)],
+        ['/bookmarks', post(body, origin)],
+        ['/history', post(body, origin)],
+        ['/passwords', post(body, origin)],
+        ['/passwords/files', { ...get(origin), method: 'DELETE' }],
+        ['/open-full-disk-access', { ...get(origin), method: 'POST' }],
+      ] as const) {
+        const res = await routes.request(path, init)
+        expect(res.status, `${origin} ${path}`).toBe(403)
+      }
+    }
+    expect(opened).toEqual([])
   })
 
   it('only lets the extension export passwords, and never returns them', async () => {
     const { routes } = app()
     const page = await routes.request(
       '/passwords',
-      post({ sourceId: 'brave:Default' }, 'http://127.0.0.1:5173'),
+      post({ sourceId: 'brave:Default' }, LOCAL_PAGE),
     )
     expect(page.status).toBe(403)
 
     const res = await routes.request(
       '/passwords',
-      post(
-        { sourceId: 'brave:Default' },
-        'chrome-extension://abcdefghijklmnop',
-      ),
+      post({ sourceId: 'brave:Default' }),
     )
     expect(res.status).toBe(200)
     const text = await res.text()
@@ -118,6 +142,7 @@ describe('/browser-import', () => {
     expect(JSON.parse(text)).toMatchObject({ count: 1, skipped: 0 })
 
     const cleared = await routes.request('/passwords/files', {
+      ...get(),
       method: 'DELETE',
     })
     expect(await cleared.json()).toEqual({ removed: 1 })
@@ -135,6 +160,7 @@ describe('/browser-import', () => {
   it('opens the Full Disk Access pane', async () => {
     const { routes, opened } = app()
     const res = await routes.request('/open-full-disk-access', {
+      ...get(),
       method: 'POST',
     })
     expect(res.status).toBe(200)

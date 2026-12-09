@@ -91,6 +91,20 @@ export function isAllowedOrigin(origin: string): boolean {
   return getAllowedOrigins().has(origin)
 }
 
+/**
+ * True only for Roo's own extension: an exact allowed origin (built in or
+ * from ROO_TRUSTED_ORIGINS) that is an extension origin. Other extensions
+ * and loopback web pages are refused.
+ */
+export function isRooExtensionOrigin(origin: string | undefined): boolean {
+  if (!origin || !isAllowedOrigin(origin)) return false
+  try {
+    return EXTENSION_PROTOCOLS.has(new URL(origin).protocol)
+  } catch {
+    return false
+  }
+}
+
 export const defaultCorsConfig: CorsOptions = {
   origin: (origin: string | undefined) => {
     if (origin && isAllowedOrigin(origin)) return origin
