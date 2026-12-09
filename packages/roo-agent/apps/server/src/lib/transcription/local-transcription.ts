@@ -193,13 +193,16 @@ export function resolveAppleHelper(input: {
   resourcesDir?: string | null
   isExecutable?: (path: string) => boolean
   devPath?: string
+  /** Helper binary name; roo-transcribe by default (roo-ocr sits beside it). */
+  name?: string
 }): string | null {
   const isExecutable = input.isExecutable ?? isExecutableFile
+  const name = input.name ?? LOCAL_HELPER_NAME
   const candidates = [
     input.resourcesDir?.trim()
-      ? join(input.resourcesDir.trim(), 'bin', LOCAL_HELPER_NAME)
+      ? join(input.resourcesDir.trim(), 'bin', name)
       : null,
-    input.devPath ?? DEV_HELPER_PATH,
+    input.devPath ?? resolve(DEV_HELPER_PATH, '..', name),
   ]
   return candidates.find((path) => path && isExecutable(path)) ?? null
 }
@@ -373,6 +376,101 @@ const HELPER_CODES: Record<string, LocalTranscriptionErrorCode> = {
   permission_denied: 'permission_denied',
   bad_audio: 'unsupported_format',
   unavailable: 'unsupported_os',
+}
+
+/** When a word was said, in seconds from the start of the audio. */
+export interface WordTiming {
+  text: string
+  start: number
+  end: number
+  confidence?: number
+}
+
+function finiteNumber(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) ? value : undefined
+}
+
+/** The helper's `words` array, keeping only well-formed entries. */
+export function parseWordTimings(value: unknown): WordTiming[] {
+  if (!Array.isArray(value)) return []
+  const words: WordTiming[] = []
+  for (const entry of value) {
+    if (!entry || typeof entry !== 'object') continue
+    const record = entry as Record<string, unknown>
+    const start = finiteNumber(record.start)
+    const end = finiteNumber(record.end)
+    if (typeof record.text !== 'string' || start === undefined) continue
+    const confidence = finiteNumber(record.confidence)
+    words.push({
+      text: record.text,
+      start,
+      end: Math.max(start, end ?? start),
+      ...(confidence !== undefined && { confidence }),
+    })
+  }
+  return words
+}
+
+export interface AudioConversion {
+  path: string
+  format: 'wav' | 'm4a'
+  /** Seconds written. */
+  duration: number
+  sampleRate: number
+  channels: number
+  bytes: number
+  /** Length of the whole input, when the helper could tell. */
+  sourceDuration?: number
+}
+
+export interface TranslationResult {
+  texts: string[]
+  source: string
+  target: string
+  engine: string
+}
+
+export type HelperErrorCode =
+  | 'unsupported_os'
+  | 'helper_missing'
+  | 'not_installed'
+  | 'unsupported'
+  | 'unknown_language'
+  | 'bad_audio'
+  | 'no_audio'
+  | 'bad_range'
+  | 'failed'
+
+/** A failed convert/translate run, with the helper's own code. */
+export class LocalHelperError extends Error {
+  constructor(
+    readonly code: HelperErrorCode,
+    message: string,
+  ) {
+    super(message)
+    this.name = 'LocalHelperError'
+  }
+}
+
+const KNOWN_HELPER_ERRORS = new Set<HelperErrorCode>([
+  'not_installed',
+  'unsupported',
+  'unknown_language',
+  'bad_audio',
+  'no_audio',
+  'bad_range',
+])
+
+function helperFailure(run: HelperRun, what: string): LocalHelperError {
+  const code = run.result?.code
+  const known =
+    typeof code === 'string' && KNOWN_HELPER_ERRORS.has(code as HelperErrorCode)
+  return new LocalHelperError(
+    known ? (code as HelperErrorCode) : 'failed',
+    typeof run.result?.error === 'string'
+      ? run.result.error
+      : `${what} failed (exit ${run.exitCode}).`,
+  )
 }
 
 interface LocalTranscriptionDeps {
@@ -571,8 +669,15 @@ export class LocalTranscriptionService {
     audio: Uint8Array
     mediaType: string
     language?: string
+    /** Ask for per-word timings (Apple's engines only). */
+    words?: boolean
     signal?: AbortSignal
-  }): Promise<{ text: string; engine: string; locale: string | null }> {
+  }): Promise<{
+    text: string
+    engine: string
+    locale: string | null
+    words?: WordTiming[]
+  }> {
     const extension = localAudioExtension(input.mediaType)
     if (!extension) {
       throw new LocalTranscriptionError(
@@ -583,7 +688,7 @@ export class LocalTranscriptionService {
     const language = safeLanguageTag(input.language)
     const command =
       input.engine === 'apple'
-        ? this.appleCommand(language)
+        ? this.appleCommand(language, input.words === true)
         : this.whisperCommand(language)
 
     const dir = await mkdtemp(join(tmpdir(), 'roo-voice-'))
@@ -604,7 +709,7 @@ export class LocalTranscriptionService {
     }
   }
 
-  private appleCommand(language?: string) {
+  private requireHelper(): string {
     if (this.platform !== 'darwin') {
       throw new LocalTranscriptionError(
         'unsupported_os',
@@ -618,9 +723,123 @@ export class LocalTranscriptionService {
         'Roo’s on-device speech helper (roo-transcribe) is missing from this build.',
       )
     }
+    return binary
+  }
+
+  /**
+   * Decodes any audio AVFoundation reads (WAV, AIFF, CAF, M4A, MP3, AAC, the
+   * audio of MP4/MOV) into 16-bit WAV, or encodes it as AAC in M4A, with the
+   * roo-transcribe helper. Nothing leaves the machine.
+   */
+  async convertAudio(input: {
+    input: string
+    output: string
+    format: 'wav' | 'm4a'
+    from?: number
+    to?: number
+    sampleRate?: number
+    channels?: number
+    signal?: AbortSignal
+  }): Promise<AudioConversion> {
+    const binary = this.requireHelper()
+    const seconds = (value: number) => String(Math.max(0, value))
+    const run = await this.runHelper(
+      binary,
+      [
+        'convert',
+        '--format',
+        input.format,
+        ...(input.from !== undefined ? ['--from', seconds(input.from)] : []),
+        ...(input.to !== undefined ? ['--to', seconds(input.to)] : []),
+        ...(input.sampleRate ? ['--rate', String(input.sampleRate)] : []),
+        ...(input.channels ? ['--channels', String(input.channels)] : []),
+        input.input,
+        input.output,
+      ],
+      { signal: input.signal },
+    )
+    const out = run.result
+    if (run.exitCode !== 0 || !out || typeof out.path !== 'string') {
+      throw helperFailure(run, 'Audio conversion')
+    }
+    const sourceDuration = finiteNumber(out.sourceDuration)
+    return {
+      path: out.path,
+      format: out.format === 'm4a' ? 'm4a' : 'wav',
+      duration: finiteNumber(out.duration) ?? 0,
+      sampleRate: finiteNumber(out.sampleRate) ?? 0,
+      channels: finiteNumber(out.channels) ?? 1,
+      bytes: finiteNumber(out.bytes) ?? 0,
+      ...(sourceDuration !== undefined && { sourceDuration }),
+    }
+  }
+
+  /**
+   * Translates texts with Apple's on-device Translation framework, using only
+   * language pairs already downloaded on this Mac (code `not_installed`
+   * otherwise; nothing is downloaded and nothing leaves the machine).
+   */
+  async translate(input: {
+    texts: string[]
+    to: string
+    from?: string
+    signal?: AbortSignal
+  }): Promise<TranslationResult> {
+    const target = safeLanguageTag(input.to)
+    if (!target) {
+      throw new LocalHelperError(
+        'unsupported',
+        `Unknown language "${input.to}".`,
+      )
+    }
+    const source = safeLanguageTag(input.from)
+    const binary = this.requireHelper()
+    const dir = await mkdtemp(join(tmpdir(), 'roo-translate-'))
+    const file = join(dir, 'texts.json')
+    try {
+      await writeFile(file, JSON.stringify({ texts: input.texts }), {
+        mode: 0o600,
+      })
+      const run = await this.runHelper(
+        binary,
+        [
+          'translate',
+          '--to',
+          target,
+          ...(source ? ['--from', source] : []),
+          file,
+        ],
+        { signal: input.signal },
+      )
+      const out = run.result
+      const texts = Array.isArray(out?.texts)
+        ? out.texts.filter((text): text is string => typeof text === 'string')
+        : undefined
+      if (run.exitCode !== 0 || !texts || texts.length !== input.texts.length) {
+        throw helperFailure(run, 'Translation')
+      }
+      return {
+        texts,
+        source: typeof out?.source === 'string' ? out.source : (source ?? ''),
+        target: typeof out?.target === 'string' ? out.target : target,
+        engine:
+          typeof out?.engine === 'string' ? out.engine : 'apple-translation',
+      }
+    } finally {
+      // The texts are what someone said: never leave them on disk.
+      await rm(dir, { recursive: true, force: true })
+    }
+  }
+
+  private appleCommand(language?: string, words = false) {
+    const binary = this.requireHelper()
     return {
       binary,
-      args: ['transcribe', ...(language ? ['--locale', language] : [])],
+      args: [
+        'transcribe',
+        ...(language ? ['--locale', language] : []),
+        ...(words ? ['--words'] : []),
+      ],
       parse: ({ exitCode, result }: HelperRun) => {
         if (exitCode === 0 && typeof result?.text === 'string') {
           return {
@@ -630,6 +849,7 @@ export class LocalTranscriptionService {
                 ? result.engine
                 : 'speech-analyzer',
             locale: typeof result.locale === 'string' ? result.locale : null,
+            ...(words && { words: parseWordTimings(result.words) }),
           }
         }
         const helperCode =

@@ -89,6 +89,7 @@ describe('BrowserMcpModule', () => {
     expect(Object.keys(server._registeredTools).sort()).toEqual([
       'ask_user',
       'ask_user_wait',
+      'audio',
       'console',
       'diff',
       'document_csv',
