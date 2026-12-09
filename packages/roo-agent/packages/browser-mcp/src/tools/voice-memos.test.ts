@@ -26,9 +26,13 @@ import { encodeWav, setVideoSpeechTranscriber } from './video/audio'
 import { translateTarget } from './video/call'
 import { setAudioConverter } from './video/native'
 import {
+  FULL_DISK_ACCESS_URL,
   listVoiceMemos,
   mp4Duration,
+  setSettingsOpener,
   setVoiceMemosDirs,
+  VOICE_MEMOS_ACCESS_HELP,
+  voiceMemosAccessHelp,
   voiceMemosDirs,
 } from './voice-memos'
 
@@ -117,6 +121,9 @@ afterEach(() => {
   setVideoSpeechTranscriber(undefined)
   setAudioConverter(undefined)
 })
+
+// Never open the real System Settings from tests.
+setSettingsOpener(async () => false)
 
 describe('voice memos', () => {
   it('lists memos newest first from the app store, read only', async () => {
@@ -260,5 +267,29 @@ describe('translation target', () => {
     expect(() => translateTarget('in klingon please')).toThrow(
       'translate must be true (English)',
     )
+  })
+})
+
+describe('voiceMemosAccessHelp', () => {
+  it('opens Full Disk Access once and tells the agent it did', async () => {
+    const opened: string[] = []
+    setSettingsOpener(async (url) => {
+      opened.push(url)
+      return true
+    })
+    try {
+      const first = await voiceMemosAccessHelp(1_000_000)
+      const again = await voiceMemosAccessHelp(1_010_000)
+      expect(opened).toEqual([FULL_DISK_ACCESS_URL])
+      expect(first).toContain('Roo opened System Settings')
+      expect(again).toContain('already open')
+    } finally {
+      setSettingsOpener(async () => false)
+    }
+  })
+
+  it('falls back to instructions when Settings cannot be opened', async () => {
+    setSettingsOpener(async () => false)
+    expect(await voiceMemosAccessHelp(5_000_000)).toBe(VOICE_MEMOS_ACCESS_HELP)
   })
 })
