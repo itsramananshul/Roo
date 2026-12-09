@@ -831,6 +831,30 @@ describe('runMacApps refusals', () => {
     const stopped = await waiting
     expect(stopped.text).toContain('Stopped waiting')
   })
+  it('hands back "still waiting" before the MCP call budget runs out', async () => {
+    let clock = 0
+    let polls = 0
+    const never = fakeRunner((req) => {
+      if (req.mode === 'apps') return APPS
+      polls++
+      return { matches: [] }
+    })
+    const result = await runMacApps(
+      input({ action: 'wait_for', app: 'TextEdit', title: 'Done' }),
+      ctxWith(never.run, {
+        pollMs: 1,
+        callBudgetMs: 5,
+        now: () => {
+          clock += 1
+          return clock
+        },
+      }),
+    )
+    expect(result.isError).toBeUndefined()
+    expect(result.text).toContain('Still waiting for "Done" in TextEdit')
+    expect(result.text).toContain('wait_for again')
+    expect(polls).toBeGreaterThan(0)
+  })
 })
 
 describe('helpers', () => {
