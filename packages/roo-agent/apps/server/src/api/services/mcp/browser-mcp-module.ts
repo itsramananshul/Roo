@@ -14,6 +14,7 @@ import type {
   ToolDefinition,
 } from '@roo/browser-mcp/tools/framework'
 import { tabs } from '@roo/browser-mcp/tools/tabs'
+import type { ChatAccessMode } from '@roo/shared/schemas/agent'
 import type { BrowserContext } from '@roo/shared/schemas/browser-context'
 import { z } from 'zod/v4'
 import { logger } from '../../../lib/logger'
@@ -44,6 +45,16 @@ export interface BrowserToolLeaseInput {
   outputFileAccess: BrowserOutputFileAccess
   browserContext?: BrowserContext
   source?: string
+  /** ACP leases only: gates mode-dependent server tools such as mac_apps. */
+  accessMode?: ChatAccessMode
+  /** ACP leases only: the user's latest message, for destructive consent. */
+  userRequest?: string
+}
+
+/** Per-turn facts an ACP lease carries for the server tools. */
+export interface BrowserToolLeaseTurn {
+  accessMode?: ChatAccessMode
+  userRequest?: string
 }
 
 /**
@@ -53,6 +64,11 @@ export interface BrowserToolLeaseInput {
 export interface BrowserToolLease {
   readonly token: string
   updateBrowserContext(browserContext: BrowserContext | undefined): void
+  /**
+   * Refreshes the access mode and, when given, the user's latest request.
+   * Optional so lightweight lease doubles in tests need not implement it.
+   */
+  updateTurn?(turn: BrowserToolLeaseTurn): void
   revoke(): void
 }
 
@@ -128,6 +144,13 @@ export class BrowserMcpModule {
           record.browserContext = browserContext
         }
       },
+      updateTurn: (turn) => {
+        if (this.leases.get(record.token) !== record) return
+        record.accessMode = turn.accessMode
+        if (turn.userRequest !== undefined) {
+          record.userRequest = turn.userRequest
+        }
+      },
       // Revocation prevents new transports from recovering this capability.
       // Existing request-scoped servers keep their captured scope; the active
       // conversation guard remains their execution authority.
@@ -160,6 +183,8 @@ export class BrowserMcpModule {
           conversationId: lease?.conversationId,
           getBrowserContext: () => lease?.browserContext,
           toolCallBudgetMs: input.toolCallBudgetMs,
+          getAccessMode: () => lease?.accessMode,
+          getUserRequest: () => lease?.userRequest,
         },
         readOnly,
       ),

@@ -9,6 +9,7 @@ import {
   type BrowserOutputFileAccess,
   createBrowserOutputFileAccess,
 } from '@roo/browser-mcp/output-file'
+import type { ChatAccessMode } from '@roo/shared/schemas/agent'
 import {
   createAgentUIStream,
   createUIMessageStream,
@@ -1320,17 +1321,29 @@ export class ChatService {
 
   private getOrCreateAcpToolLease(
     agentId: string,
-    request: { conversationId: string },
+    request: {
+      conversationId: string
+      accessMode?: ChatAccessMode
+      message?: string
+    },
     browserContext: BrowserContext | undefined,
   ): BrowserToolLease {
     // Only the agent identity requires a new capability; chat turns are never
     // read-only. The browser context is refreshed in place instead: re-minting
     // the token on every context change restarts the ACP agent process, and a
     // custom agent re-opens its workspace window on each fresh connection.
+    // The access mode and the user's request ride along the same way; they
+    // gate mode-dependent server tools such as mac_apps (server-tools.ts).
+    // Unset means Full access, as in the ACP session policy (acp-agent-policy).
+    const turn = {
+      accessMode: request.accessMode ?? 'full',
+      userRequest: request.message,
+    }
     const fingerprint = JSON.stringify({ agentId })
     const existing = this.acpToolLeases.get(request.conversationId)
     if (existing?.fingerprint === fingerprint) {
       existing.lease.updateBrowserContext(browserContext)
+      existing.lease.updateTurn?.(turn)
       return existing.lease
     }
 
@@ -1343,6 +1356,8 @@ export class ChatService {
       outputFileAccess,
       browserContext,
       source: 'acp',
+      accessMode: turn.accessMode,
+      userRequest: turn.userRequest,
     })
     this.acpToolLeases.set(request.conversationId, {
       agentId,

@@ -2,9 +2,8 @@
  * `mac_apps`: operate native macOS apps (Finder, Mail, Notes, Calendar,
  * System Settings, Preview, any app) through the Accessibility API.
  *
- * Offered only to the native agent in Full access on macOS (ai-sdk-tools.ts).
- * Not served over /mcp: the /mcp scope does not know the conversation's
- * access mode (see ai-sdk-tools.ts).
+ * Offered in Full access on macOS: to the native agent through the AI SDK
+ * (ai-sdk-tools.ts) and to ACP agents over /mcp (mcp-tool.ts).
  *
  * Every action returns text saying what it did. Refusals (off-limits apps,
  * password fields, destructive controls without the user's request) say that
