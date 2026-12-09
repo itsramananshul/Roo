@@ -533,6 +533,67 @@ describe('crawl tool', () => {
     expect(browser.pages.size).toBe(0)
   })
 
+  it('hands back before the client call budget runs out and resumes from the saved state', async () => {
+    const browser = createFakeBrowser(SHOP)
+    // Each page load takes a while, as on a real site.
+    const slowSession = new Proxy(browser.session, {
+      get(target, key, receiver) {
+        const value = Reflect.get(target, key, receiver)
+        if (key !== 'nav') return value
+        return (page: number) => {
+          const nav = (target as typeof browser.session).nav(page)
+          return new Proxy(nav, {
+            get(navTarget, navKey, navReceiver) {
+              const fn = Reflect.get(navTarget, navKey, navReceiver)
+              if (navKey !== 'goto') return fn
+              return async (...goto: unknown[]) => {
+                await new Promise((resolve) => setTimeout(resolve, 150))
+                return (fn as (...a: unknown[]) => unknown).apply(
+                  navTarget,
+                  goto,
+                )
+              }
+            },
+          })
+        }
+      },
+    })
+    const args = {
+      url: 'https://shop.test/products?page=1',
+      fields: ['name', 'price'],
+      concurrency: 1,
+    }
+    const first = await executeTool(crawl, args, {
+      session: slowSession,
+      callBudgetMs: 500,
+    })
+    const one = first.structuredContent as Structured
+    expect(one.stopReason).toBe('budget')
+    expect(one.pagesVisited).toBeGreaterThanOrEqual(1)
+    expect(one.items).toBeLessThan(8)
+    expect(textOf(first)).toContain('resume=true')
+    expect(browser.pages.size).toBe(0)
+
+    const second = await executeTool(
+      crawl,
+      { ...args, resume: true },
+      { session: browser.session },
+    )
+    const two = second.structuredContent as Structured
+    expect(two.stopReason).toBe('complete')
+    expect(two.items).toBe(8)
+  })
+
+  it('without a call budget, a slow crawl runs to the end in one call', async () => {
+    const browser = createFakeBrowser(SHOP)
+    const result = await executeTool(
+      crawl,
+      { url: 'https://shop.test/products?page=1', fields: ['name', 'price'] },
+      { session: browser.session },
+    )
+    expect((result.structuredContent as Structured).stopReason).toBe('complete')
+  })
+
   it('clicks "Load more" until the list stops growing', async () => {
     const browser = createFakeBrowser(FEED, FEED_HOOKS)
     const result = await executeTool(
