@@ -110,6 +110,7 @@ import {
   type ConversationTabGroupPresentation,
   type SteerChannel,
 } from './conversation-runs'
+import { deliverLeftoverMessages } from './follow-up-delivery'
 import { conversationOwnerId } from './mcp/tab-caller'
 import {
   type AbandonReason,
@@ -353,15 +354,24 @@ export class ChatService {
           .finish(request.conversationId, status === 'completed')
           .catch(() => undefined)
         if (leftovers.length === 0) return
-        if (status !== 'completed') {
-          this.keepUndeliveredSteers(request, isAcp, entries, publish)
-          return
-        }
-        void this.startFollowUp(request, leftovers).catch((error) => {
-          logger.warn('Follow-up turn failed to start', {
-            conversationId: request.conversationId,
-            error: error instanceof Error ? error.message : String(error),
-          })
+        void deliverLeftoverMessages({
+          completed: status === 'completed',
+          startFollowUp: () => this.startFollowUp(request, leftovers),
+          queueOnLiveRun: () =>
+            leftovers.every(
+              (message) =>
+                this.conversationRuns.enqueueSteer(
+                  request.conversationId,
+                  message,
+                ) !== undefined,
+            ),
+          keepUndelivered: () =>
+            this.keepUndeliveredSteers(request, isAcp, entries, publish),
+          warn: (error) =>
+            logger.warn('Follow-up turn failed to start', {
+              conversationId: request.conversationId,
+              error: error instanceof Error ? error.message : String(error),
+            }),
         })
       },
     })
