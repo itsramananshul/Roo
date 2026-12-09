@@ -8,7 +8,7 @@ import { homedir } from 'node:os'
 import type { AcpAgentType } from '@roo/shared/schemas/agent'
 import { type AgentProbeResult, probeAgent as runProbe } from 'acp-probe'
 import { resolveAcpSpawnCommand } from '../../../lib/agents/host-acp/launcher'
-import { getBrowserosDir } from '../../../lib/browseros-dir'
+import { getDataDir } from '../../../lib/data-dir'
 import { logger } from '../../../lib/logger'
 
 export interface ServerAcpxProbeInput {
@@ -76,7 +76,7 @@ export async function probeAcpAgent(
     agentType: input.type,
     customCommand: input.command,
     spawnEnv: input.env,
-    browserosDir: input.browserosDir ?? getBrowserosDir(),
+    browserosDir: input.browserosDir ?? getDataDir(),
     resourcesDir: input.resourcesDir,
     platform: input.platform,
   })

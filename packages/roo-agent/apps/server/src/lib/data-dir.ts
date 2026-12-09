@@ -9,43 +9,61 @@ import {
   stat,
   writeFile,
 } from 'node:fs/promises'
-import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { PATHS } from '@roo/shared/constants/paths'
+import {
+  getDataDirOverride,
+  migrateLegacyData,
+  resolveDataDir,
+  resolveDbPath,
+} from '@roo/shared/data-dir'
 import type { ServerDiscoveryConfig } from '@roo/shared/types/server-config'
 import { logger } from './logger'
 
 export const TOOL_OUTPUT_DIR_MODE = 0o700
 export const TOOL_OUTPUT_FILE_MODE = 0o600
 
-export function getBrowserosDir(): string {
-  const override = process.env.BROWSEROS_DIR?.trim()
-  if (override) {
-    return override
-  }
-  const dirName =
-    process.env.NODE_ENV === 'development'
-      ? PATHS.DEV_BROWSEROS_DIR_NAME
-      : PATHS.BROWSEROS_DIR_NAME
-  return join(homedir(), dirName)
+/**
+ * The server's state directory: ROO_DIR (or the legacy BROWSEROS_DIR) when
+ * set, otherwise ~/.roo (~/.roo-dev in development), or ~/.browseros while
+ * that still holds the data the startup migration has not moved.
+ */
+export function getDataDir(): string {
+  return resolveDataDir()
 }
 
-export function logDevelopmentBrowserosDir(): void {
+export function logDevelopmentDataDir(): void {
   if (process.env.NODE_ENV !== 'development') return
-  logger.info(`Using development BrowserOS directory: ${getBrowserosDir()}`)
+  logger.info(`Using development Roo data directory: ${getDataDir()}`)
+}
+
+/**
+ * Moves ~/.browseros to ~/.roo and browseros.sqlite to roo.sqlite, once, before
+ * the database opens. Tests never run it against the real home directory:
+ * without an explicit ROO_DIR it does nothing under NODE_ENV=test.
+ */
+export function migrateLegacyDataDir(): void {
+  if (process.env.NODE_ENV === 'test' && !getDataDirOverride()) return
+  const report = migrateLegacyData()
+  for (const { from, to } of report.moved) {
+    logger.info('Moved pre-rename data to its Roo name', { from, to })
+  }
+  for (const warning of report.warnings) {
+    logger.warn(`Data migration: ${warning}`)
+  }
 }
 
 export function getSessionsDir(): string {
-  return join(getBrowserosDir(), PATHS.SESSIONS_DIR_NAME)
+  return join(getDataDir(), PATHS.SESSIONS_DIR_NAME)
 }
 
 export function getCacheDir(): string {
-  return join(getBrowserosDir(), PATHS.CACHE_DIR_NAME)
+  return join(getDataDir(), PATHS.CACHE_DIR_NAME)
 }
 
 /** Returns the ready-to-use directory for large generated tool outputs. */
 export async function getToolOutputDir(): Promise<string> {
-  const outputDirPath = join(getBrowserosDir(), 'tool-output')
+  const outputDirPath = join(getDataDir(), 'tool-output')
   await mkdir(outputDirPath, {
     recursive: true,
     mode: TOOL_OUTPUT_DIR_MODE,
@@ -84,13 +102,13 @@ export async function writeToolOutputBinaryFile(
   await chmod(filePath, TOOL_OUTPUT_FILE_MODE)
 }
 
-/** Returns the durable SQLite database path for local BrowserOS server state. */
+/** Returns the durable SQLite database path for local Roo server state. */
 export function getDbPath(): string {
-  return join(getBrowserosDir(), PATHS.DB_DIR_NAME, PATHS.DB_FILE_NAME)
+  return resolveDbPath(getDataDir())
 }
 
 function getServerConfigPath(): string {
-  return join(getBrowserosDir(), PATHS.SERVER_CONFIG_FILE_NAME)
+  return join(getDataDir(), PATHS.SERVER_CONFIG_FILE_NAME)
 }
 
 export async function writeServerConfig(
@@ -107,8 +125,8 @@ export function removeServerConfigSync(): void {
   }
 }
 
-export async function ensureBrowserosDir(): Promise<void> {
-  logDevelopmentBrowserosDir()
+export async function ensureDataDir(): Promise<void> {
+  logDevelopmentDataDir()
   await mkdir(getSessionsDir(), { recursive: true })
   await getToolOutputDir()
 }

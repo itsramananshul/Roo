@@ -23,7 +23,7 @@ import {
   type UIMessage,
   type UIMessageChunk,
 } from 'ai'
-import { getBrowserosDir } from '../../browseros-dir'
+import { getDataDir } from '../../data-dir'
 import { logger } from '../../logger'
 import type { AcpAgentDefinition } from '../agent-types'
 import { deriveAcpSessionKey } from '../storage/acp-agent-store'
@@ -158,7 +158,7 @@ export class AcpAgentRuntime {
   constructor(options: AcpAgentRuntimeOptions) {
     this.serverPort = options.serverPort
     this.resourcesDir = options.resourcesDir ?? null
-    this.browserosDir = options.browserosDir ?? getBrowserosDir()
+    this.browserosDir = options.browserosDir ?? getDataDir()
     this.stateDir =
       options.stateDir ?? join(this.browserosDir, 'agents', 'acp-sessions')
     this.idleTimeoutMs = options.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS

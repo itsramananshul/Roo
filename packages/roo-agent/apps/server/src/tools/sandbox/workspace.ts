@@ -21,7 +21,7 @@ import {
   writeFile,
 } from 'node:fs/promises'
 import { dirname, join, relative } from 'node:path'
-import { getBrowserosDir } from '../../lib/browseros-dir'
+import { getDataDir } from '../../lib/data-dir'
 import {
   resolveWorkspacePathFromRoot,
   resolveWorkspaceWritePath,
@@ -40,11 +40,7 @@ export function sandboxDirName(conversationId: string): string {
 }
 
 export function sandboxWorkspacePath(conversationId: string): string {
-  return join(
-    getBrowserosDir(),
-    SANDBOX_DIR_NAME,
-    sandboxDirName(conversationId),
-  )
+  return join(getDataDir(), SANDBOX_DIR_NAME, sandboxDirName(conversationId))
 }
 
 /** Creates (if needed) and returns the canonical, private workspace root. */

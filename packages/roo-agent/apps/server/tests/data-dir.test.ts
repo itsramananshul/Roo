@@ -7,74 +7,78 @@ import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test'
 import {
   chmodSync,
   existsSync,
+  mkdirSync,
   mkdtempSync,
   realpathSync,
   rmSync,
   statSync,
   writeFileSync,
 } from 'node:fs'
-import { homedir, tmpdir } from 'node:os'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PATHS } from '@roo/shared/constants/paths'
 import {
-  ensureBrowserosDir,
-  getBrowserosDir,
+  ensureDataDir,
   getCacheDir,
+  getDataDir,
   getDbPath,
   getSessionsDir,
   getToolOutputDir,
-  logDevelopmentBrowserosDir,
+  logDevelopmentDataDir,
+  migrateLegacyDataDir,
   TOOL_OUTPUT_DIR_MODE,
   writeToolOutputFile,
-} from '../src/lib/browseros-dir'
+} from '../src/lib/data-dir'
 import { logger } from '../src/lib/logger'
 
-describe('getBrowserosDir', () => {
+// These tests only ever point the server at temp directories through ROO_DIR.
+// The default-location logic (~/.roo, ~/.browseros fallback) is covered with
+// an explicit temp home in packages/shared/src/data-dir.test.ts.
+describe('server data directory', () => {
   const originalNodeEnv = process.env.NODE_ENV
-  const originalBrowserosDir = process.env.BROWSEROS_DIR
+  const originalRooDir = process.env.ROO_DIR
+  const originalLegacyDir = process.env.BROWSEROS_DIR
 
   beforeEach(() => {
-    delete process.env.NODE_ENV
+    process.env.NODE_ENV = 'test'
+    delete process.env.ROO_DIR
     delete process.env.BROWSEROS_DIR
   })
 
   afterEach(() => {
-    if (originalNodeEnv === undefined) {
-      delete process.env.NODE_ENV
-    } else {
-      process.env.NODE_ENV = originalNodeEnv
-    }
-
-    if (originalBrowserosDir === undefined) {
-      delete process.env.BROWSEROS_DIR
-    } else {
-      process.env.BROWSEROS_DIR = originalBrowserosDir
+    for (const [key, value] of [
+      ['NODE_ENV', originalNodeEnv],
+      ['ROO_DIR', originalRooDir],
+      ['BROWSEROS_DIR', originalLegacyDir],
+    ] as const) {
+      if (value === undefined) delete process.env[key]
+      else process.env[key] = value
     }
   })
 
-  it('uses a separate home directory in development', () => {
-    process.env.NODE_ENV = 'development'
-
-    expect(getBrowserosDir()).toBe(join(homedir(), '.browseros-dev'))
-  })
-
-  it('uses the standard home directory outside development', () => {
-    process.env.NODE_ENV = 'test'
-
-    expect(getBrowserosDir()).toBe(join(homedir(), PATHS.BROWSEROS_DIR_NAME))
+  it('uses ROO_DIR, or the legacy BROWSEROS_DIR, as the data directory', () => {
+    process.env.BROWSEROS_DIR = '/tmp/roo-legacy-dir'
+    expect(getDataDir()).toBe('/tmp/roo-legacy-dir')
+    process.env.ROO_DIR = '/tmp/roo-dir'
+    expect(getDataDir()).toBe('/tmp/roo-dir')
+    expect(getCacheDir()).toBe(join('/tmp/roo-dir', 'cache'))
+    expect(getDbPath()).toBe(
+      join('/tmp/roo-dir', PATHS.DB_DIR_NAME, PATHS.DB_FILE_NAME),
+    )
   })
 
   it('logs the resolved development directory path', () => {
     process.env.NODE_ENV = 'development'
+    process.env.ROO_DIR = '/tmp/roo-dev-dir'
     const originalInfo = logger.info
     const info = mock(() => {})
     logger.info = info
 
     try {
-      logDevelopmentBrowserosDir()
+      logDevelopmentDataDir()
 
       expect(info).toHaveBeenCalledWith(
-        `Using development BrowserOS directory: ${join(homedir(), '.browseros-dev')}`,
+        'Using development Roo data directory: /tmp/roo-dev-dir',
       )
     } finally {
       logger.info = originalInfo
@@ -82,13 +86,12 @@ describe('getBrowserosDir', () => {
   })
 
   it('does not log a development directory outside development', () => {
-    process.env.NODE_ENV = 'test'
     const originalInfo = logger.info
     const info = mock(() => {})
     logger.info = info
 
     try {
-      logDevelopmentBrowserosDir()
+      logDevelopmentDataDir()
 
       expect(info).not.toHaveBeenCalled()
     } finally {
@@ -96,71 +99,48 @@ describe('getBrowserosDir', () => {
     }
   })
 
-  it('uses the development cache directory in development', () => {
-    process.env.NODE_ENV = 'development'
-
-    expect(getCacheDir()).toBe(join(homedir(), '.browseros-dev', 'cache'))
-  })
-
-  it('uses the BrowserOS directory for the sqlite database', () => {
-    process.env.NODE_ENV = 'development'
-
-    expect(getDbPath()).toBe(
-      join(
-        homedir(),
-        PATHS.DEV_BROWSEROS_DIR_NAME,
-        PATHS.DB_DIR_NAME,
-        PATHS.DB_FILE_NAME,
-      ),
-    )
-  })
-
-  it('uses the standard BrowserOS directory for the sqlite database outside development', () => {
-    process.env.NODE_ENV = 'test'
-
-    expect(getDbPath()).toBe(
-      join(
-        homedir(),
-        PATHS.BROWSEROS_DIR_NAME,
-        PATHS.DB_DIR_NAME,
-        PATHS.DB_FILE_NAME,
-      ),
-    )
-  })
-
-  it('uses the standard cache directory outside development', () => {
-    process.env.NODE_ENV = 'test'
-
-    expect(getCacheDir()).toBe(
-      join(homedir(), PATHS.BROWSEROS_DIR_NAME, 'cache'),
-    )
-  })
-  it('creates only the startup-owned directories during startup setup', async () => {
-    const browserosDir = mkdtempSync(join(tmpdir(), 'browseros-dir-test-'))
-    process.env.BROWSEROS_DIR = browserosDir
+  it('renames browseros.sqlite to roo.sqlite inside ROO_DIR at startup', () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'roo-data-dir-test-'))
+    process.env.ROO_DIR = dataDir
 
     try {
-      await ensureBrowserosDir()
+      mkdirSync(join(dataDir, 'db'))
+      writeFileSync(join(dataDir, 'db', 'browseros.sqlite'), 'main')
+      expect(getDbPath()).toBe(join(dataDir, 'db', 'browseros.sqlite'))
+
+      migrateLegacyDataDir()
+
+      expect(getDbPath()).toBe(join(dataDir, 'db', 'roo.sqlite'))
+      expect(existsSync(join(dataDir, 'db', 'browseros.sqlite'))).toBe(false)
+    } finally {
+      rmSync(dataDir, { recursive: true, force: true })
+    }
+  })
+
+  it('creates only the startup-owned directories during startup setup', async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'roo-data-dir-test-'))
+    process.env.ROO_DIR = dataDir
+
+    try {
+      await ensureDataDir()
 
       expect(existsSync(getSessionsDir())).toBe(true)
-      expect(existsSync(join(browserosDir, 'tool-output'))).toBe(true)
-      expect(existsSync(join(browserosDir, 'cache', 'vm'))).toBe(false)
-      expect(existsSync(join(browserosDir, 'vm'))).toBe(false)
-      expect(existsSync(join(browserosDir, 'lazy-monitoring'))).toBe(false)
-      expect(existsSync(join(browserosDir, 'lazy-monitoring', 'runs'))).toBe(
-        false,
-      )
+      expect(existsSync(join(dataDir, 'tool-output'))).toBe(true)
+      expect(existsSync(join(dataDir, 'cache', 'vm'))).toBe(false)
+      expect(existsSync(join(dataDir, 'vm'))).toBe(false)
+      expect(existsSync(join(dataDir, 'lazy-monitoring'))).toBe(false)
+      expect(existsSync(join(dataDir, 'lazy-monitoring', 'runs'))).toBe(false)
     } finally {
-      rmSync(browserosDir, { recursive: true, force: true })
+      rmSync(dataDir, { recursive: true, force: true })
     }
   })
 
   it('locks down the tool output directory permissions', async () => {
-    const browserosDir = mkdtempSync(join(tmpdir(), 'browseros-dir-test-'))
-    process.env.BROWSEROS_DIR = browserosDir
+    const dataDir = mkdtempSync(join(tmpdir(), 'roo-data-dir-test-'))
+    process.env.ROO_DIR = dataDir
 
     try {
-      const rawOutputDir = join(browserosDir, 'tool-output')
+      const rawOutputDir = join(dataDir, 'tool-output')
       const createdOutputDir = await getToolOutputDir()
       expect(createdOutputDir).toBe(realpathSync(rawOutputDir))
       if (process.platform !== 'win32') {
@@ -174,13 +154,13 @@ describe('getBrowserosDir', () => {
         expect(statSync(outputDir).mode & 0o777).toBe(TOOL_OUTPUT_DIR_MODE)
       }
     } finally {
-      rmSync(browserosDir, { recursive: true, force: true })
+      rmSync(dataDir, { recursive: true, force: true })
     }
   })
 
   it('does not overwrite existing generated tool output files', async () => {
-    const browserosDir = mkdtempSync(join(tmpdir(), 'browseros-dir-test-'))
-    process.env.BROWSEROS_DIR = browserosDir
+    const dataDir = mkdtempSync(join(tmpdir(), 'roo-data-dir-test-'))
+    process.env.ROO_DIR = dataDir
 
     try {
       const outputDir = await getToolOutputDir()
@@ -191,7 +171,7 @@ describe('getBrowserosDir', () => {
         writeToolOutputFile(outputPath, 'replacement'),
       ).rejects.toThrow('EEXIST')
     } finally {
-      rmSync(browserosDir, { recursive: true, force: true })
+      rmSync(dataDir, { recursive: true, force: true })
     }
   })
 })

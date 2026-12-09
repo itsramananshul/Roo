@@ -28,7 +28,7 @@ import { zValidator } from '@hono/zod-validator'
 import { mediaTypeForName } from '@roo/browser-mcp/documents/formats'
 import { Hono } from 'hono'
 import { z } from 'zod'
-import { getToolOutputDir } from '../../lib/browseros-dir'
+import { getToolOutputDir } from '../../lib/data-dir'
 import { logger } from '../../lib/logger'
 import type { Env } from '../types'
 

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import { mkdir, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
-import { getToolOutputDir } from '../../../src/lib/browseros-dir'
+import { getToolOutputDir } from '../../../src/lib/data-dir'
 import {
   detectLineEnding,
   isBinaryPath,

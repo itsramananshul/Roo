@@ -8,11 +8,16 @@
 
 export const PATHS = {
   DEFAULT_EXECUTION_DIR: process.cwd(),
-  BROWSEROS_DIR_NAME: '.browseros',
-  DEV_BROWSEROS_DIR_NAME: '.browseros-dev',
+  DATA_DIR_NAME: '.roo',
+  DEV_DATA_DIR_NAME: '.roo-dev',
+  /** Pre-rename data directory names; migrated to the names above on startup. */
+  LEGACY_DATA_DIR_NAME: '.browseros',
+  LEGACY_DEV_DATA_DIR_NAME: '.browseros-dev',
   CACHE_DIR_NAME: 'cache',
   DB_DIR_NAME: 'db',
-  DB_FILE_NAME: 'browseros.sqlite',
+  DB_FILE_NAME: 'roo.sqlite',
+  /** Pre-rename database file name; migrated to DB_FILE_NAME on startup. */
+  LEGACY_DB_FILE_NAME: 'browseros.sqlite',
   SESSIONS_DIR_NAME: 'sessions',
   TOOL_OUTPUT_DIR_NAME: 'tool-output',
   SOUL_FILE_NAME: 'SOUL.md',
