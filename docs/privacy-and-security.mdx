@@ -15,10 +15,17 @@ folder** in your user account:
 | Each conversation's scratch files | One sandbox folder per conversation (readable only by your account) |
 | Instructions Roo gives CLI agents (`CLAUDE.md`, `AGENTS.md`) | A shared working folder for CLI agents |
 | Downloaded update installers and the last install log | An `updates` folder |
+| Two-factor setup keys and saved site sessions (`storage_state`), encrypted | A `vault` folder (readable only by your account) |
+| Saved site API adapters (URL templates and response shapes, no tokens) | A `site-apis` folder |
 
 Provider keys are kept in the database, and the server's read endpoints never return them.
 They only report whether a key is set. Custom-agent environment variables are stored in
 plaintext, so prefer a CLI's own login for its secrets.
+
+Two-factor keys and saved site sessions are encrypted with AES-256-GCM. On macOS the key is
+kept in your login Keychain ("Roo Secret Vault"); elsewhere it is a file in the vault folder
+that only your account can read. Neither is ever shown to the model: two-factor codes are
+typed straight into the page, and saved sessions are referred to by id.
 
 Chats in an **incognito window** are not saved, not searchable, and never read or write
 memory.
@@ -50,6 +57,10 @@ carries an inherited usage-metrics service that posts events to PostHog
   navigated to by itself, only into pages you opened or pointed it to. Memory and playbooks
   refuse or redact passwords, keys, tokens, one-time codes, card numbers and SSNs (see
   [the credential guard](/memory#the-credential-guard)).
+- **Tab ownership.** Each agent owns the tabs it opens and the tabs you hand it. It cannot
+  drive your other tabs or another conversation's tabs, and it can give a tab back to you.
+- **Two-factor codes are opt-in.** Off until you turn them on in **Settings → Memory**; a code
+  is only typed into the site you saved the key for, over HTTPS.
 - **Access modes** decide whether the agent may write files or run a shell. Full access is
   the default and is deliberately powerful; see [Access modes](/access-modes) for the exact
   rules, including what the sandbox does and doesn't contain.
