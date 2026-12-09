@@ -21,7 +21,7 @@ Roo serves **47 browser tools** and **10 server tools** on one MCP catalogue. Na
 | `popups` | List and close tabs or windows that pages opened by themselves (`window.open`, `target=_blank`). | Changes state |
 | `navigate` | Load a URL, or go back, forward or reload. Returns a fresh snapshot. | Changes state |
 | `history` | Recent browsing history: URLs, titles, visit times and counts. | Read-only |
-| `wait` | Pause for a time, or until text or a CSS selector appears (reports whether it matched). | Read-only |
+| `wait` | Pause for a time, or until text or a CSS selector appears (reports whether it matched). Over MCP, a long wait hands back before the client's per-call limit with how to continue. | Read-only |
 
 ### Seeing the page
 
@@ -47,7 +47,7 @@ Roo serves **47 browser tools** and **10 server tools** on one MCP catalogue. Na
 | `drop` | Drop local files, text, HTML or a URL onto an element, like dragging from the desktop. For drag-and-drop upload zones and editors without a file input. | Changes state |
 | `clipboard` | Read or write the clipboard through a page, or paste into an element with a real paste command (for canvas and rich editors where typing does not work). | Changes state |
 | `download` | Click an element that triggers a download and save the file to the tool-output folder. | Changes state |
-| `downloads` | List recent downloads, wait for one to finish and get its path, or cancel one. | Changes state |
+| `downloads` | List recent downloads, wait for one to start or finish and get its path, or cancel one. A long wait reports "still downloading" instead of failing. | Changes state |
 | `consent_dismiss` | Dismiss a cookie-consent banner, always choosing reject or only-necessary, never accept. | Changes state |
 
 ### Checking and showing results
@@ -105,7 +105,7 @@ Roo serves **47 browser tools** and **10 server tools** on one MCP catalogue. Na
 
 | Tool | What it does | Access |
 |---|---|---|
-| `evaluate` | Run JavaScript in the page and return the value (30 s cap per call). | Changes state |
+| `evaluate` | Run JavaScript in the page and return the value. No fixed time limit: a script runs until it returns or you press Stop, which terminates it. | Changes state |
 | `run` | Run a script against the browser SDK in the server for multi-step flows and extraction. | Changes state |
 
 ## Server tools
@@ -123,7 +123,8 @@ These need Roo's database or the calling conversation, so the server adds them t
 | `sandbox_read` | Read a text file from the sandbox folder. | Read-only |
 | `sandbox_list` | List files in the sandbox folder. | Read-only |
 | `recall` | Search pages you have visited in Roo (browsing memory, off unless you turn it on): title, URL, visit time and a matching snippet. Not a web search. | Read-only |
-| `ask_user` | Pause and ask you something: a question (optionally with choices), an approval before a risky step such as paying, sending or deleting, or a takeover where you finish something in a tab (a CAPTCHA, a sign-in) and press Done. The run waits until you answer or press Stop. | Read-only |
+| `ask_user` | Pause and ask you something: a question (optionally with choices), an approval before a risky step such as paying, sending or deleting, or a takeover where you finish something in a tab (a CAPTCHA, a sign-in) and press Done. The run waits until you answer or press Stop; a question left open when the run ends is withdrawn. | Read-only |
+| `mac_apps` | Operate native macOS apps through the Accessibility API: open apps and files, read the window, click, type, use menus, take screenshots. Never types passwords; asks before deleting anything you didn't ask to delete. Offered to CLI agents over MCP only on macOS in Full access. | Changes state |
 
 ## Native agent only
 
