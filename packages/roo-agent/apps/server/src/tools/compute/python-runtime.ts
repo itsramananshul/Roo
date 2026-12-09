@@ -1,0 +1,489 @@
+/**
+ * The managed Python runtime behind the compute tools.
+ *
+ * Nothing is assumed to be installed on the user's Mac. Roo bundles `uv`
+ * (packaging/macos/build-macos.sh puts it next to the server binary), and on
+ * first use uv downloads a standalone CPython and a pinned scientific stack
+ * into Roo's data directory:
+ *
+ *   <data dir>/python/
+ *     cpython/            CPython builds uv manages (shared by every env)
+ *     envs/<spec id>/     the venv; roo-runtime.json marks it complete
+ *     mplconfig/          matplotlib's font cache, built once at setup
+ *     tmp/                scratch for uv
+ *
+ * The spec id hashes the Python version and the lock below, so a Roo update
+ * that changes either builds a fresh env and deletes the old one. Setup is
+ * single-flight per server; a half-built env (no marker) is rebuilt.
+ *
+ * uv runs confined too: it may use the network but only write inside the
+ * runtime directory and cannot read the user's home. Wheels only
+ * (`--only-binary :all:`): installing never runs a package's build script,
+ * which would otherwise execute downloaded code with network access.
+ */
+
+import { createHash } from 'node:crypto'
+import { accessSync, constants, existsSync } from 'node:fs'
+import {
+  cp,
+  mkdir,
+  readdir,
+  readFile,
+  rm,
+  stat,
+  writeFile,
+} from 'node:fs/promises'
+import { homedir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { getDataDir } from '../../lib/data-dir'
+import {
+  buildComputeProfile,
+  confinedArgv,
+  readDenyRoots,
+  realDir,
+  runLimited,
+  sandboxConfinementSupported,
+} from './confine'
+
+export const PYTHON_VERSION = '3.12.16'
+
+/** What agents are told is preinstalled. */
+export const PREINSTALLED_PACKAGES = [
+  'numpy',
+  'scipy',
+  'sympy',
+  'pandas',
+  'matplotlib',
+  'pint',
+]
+
+/**
+ * The full resolved set for CPython 3.12, macOS arm64, with the sha256 of
+ * each wheel that platform can use (PyPI's published digests). uv installs
+ * with --require-hashes there, so a changed file on the index fails setup.
+ * Other platforms install the same exact versions without hash checking.
+ */
+export const PYTHON_LOCK = [
+  'contourpy==1.4.0 --hash=sha256:c76f3a5318164db7d9401132fc1b5364b784c613c93fa506e3b5e6d1bf353ec8',
+  'cycler==0.12.1 --hash=sha256:85cef7cff222d8644161529808465972e51340599459b8ac3ccbac5a854e0d30',
+  'flexcache==0.3 --hash=sha256:d43c9fea82336af6e0115e308d9d33a185390b8346a017564611f1466dcd2e32',
+  'flexparser==0.4 --hash=sha256:3738b456192dcb3e15620f324c447721023c0293f6af9955b481e91d00179846',
+  'fonttools==4.69.1 --hash=sha256:42d8b7c35023553e4adeaab89266fbcf47871675bea53111c93c030e733c3160 --hash=sha256:20e9dfac71694d9eeae48bb53c877bdf43b914794d69a769940728a1929cc835',
+  'kiwisolver==1.5.1 --hash=sha256:63fb7294b768f444eb4b068965f2662f28c2fd4161e23bd60fcf3ff27b74c046 --hash=sha256:1798e83840c3f627246104c4d8a9639c60fa068adf9ce92b61791781fa8a68c1',
+  'matplotlib==3.11.2 --hash=sha256:ef31985c4dedb5f1424e1aec6849a47dd37689cb7fa3c20b1b82187f26806261',
+  'mpmath==1.3.0 --hash=sha256:a0b2b9fe80bbcd81a6647ff13108738cfb482d481d826cc0e02f5b35e5c88d2c',
+  'numpy==2.5.5 --hash=sha256:b96e9ee49ccbdb5676359f852a4497f7a9c5df6c377d8877f5330d6fd3ff42e4 --hash=sha256:a3856a97e48ed8371c680fb04120b99fbcc29f2076ebe6dc3deb34f77947c5ca',
+  'packaging==26.4 --hash=sha256:81383611a09c1bc0b08b76e0fd5829d7c6824c65b27a6aee339da133f4233ea2',
+  'pandas==3.1.2 --hash=sha256:88f565b046befa51b6729a4c1e919302209cf4026ef0414264f01514842b0984',
+  'pillow==13.0.0 --hash=sha256:fc481f742ccda20e9ed760b8f978dff50f2a4e9bc253ac167fb0a05b0783ef52',
+  'pint==0.26.2 --hash=sha256:c94124cdb19baa1a84bb65c8bb9a620a9636b9b9cd80f32f30ad7ff795ea2eb8',
+  'platformdirs==4.14.10 --hash=sha256:07e98f10d92bf06a67da3ed7c0ddaf972b44d2325294e42e63bf7ac56eb98207',
+  'pyparsing==3.3.3 --hash=sha256:ece8c00a69cf01b45d0b1dedabb469c90d8caf996d4fda40f147627a122849a4',
+  'python-dateutil==4.0.0 --hash=sha256:a5e246f79eb80475e691bf93862cead98decd8a498cf53ba0516fcdc0f50dc1c',
+  'scipy==1.18.1 --hash=sha256:e708533e8b2ae2497d65346538a7dcc92814410b25b81432eac66de0f2af8265 --hash=sha256:7bbf207c4453ce1ad2e00b17313852b33310b83090c2311bdaf97f93c0380d12',
+  'sympy==1.14.0 --hash=sha256:e091cc3e99d2141a0ba2847328f5479b05d94a6635cb96148ccb3f34671bd8f5',
+  'typing-extensions==4.16.0 --hash=sha256:481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8',
+  'tzdata==2026.6 --hash=sha256:0a10eec6e13ef16b627fabed9a5f2ba61a62b1c67f327305f4e7e412a70b4aec',
+]
+
+export const PYTHON_SPEC_ID = createHash('sha256')
+  .update(`${PYTHON_VERSION}\n${PYTHON_LOCK.join('\n')}`)
+  .digest('hex')
+  .slice(0, 12)
+
+const MARKER_FILE = 'roo-runtime.json'
+
+/** Override for tests and development: reuse one prepared runtime. */
+export const PYTHON_DIR_ENV = 'ROO_PYTHON_DIR'
+/** Override for the uv binary (development builds have no bundled copy). */
+export const UV_PATH_ENV = 'ROO_UV_PATH'
+
+export function pythonRuntimeDir(env: NodeJS.ProcessEnv = process.env): string {
+  const override = env[PYTHON_DIR_ENV]?.trim()
+  return override || join(getDataDir(), 'python')
+}
+
+function isExecutable(path: string): boolean {
+  try {
+    accessSync(path, constants.X_OK)
+    return true
+  } catch {
+    return false
+  }
+}
+
+/**
+ * The uv binary: ROO_UV_PATH, else the copy bundled next to the packaged
+ * server (resources/bin/uv), else one the user installed.
+ */
+export function resolveUv(
+  env: NodeJS.ProcessEnv = process.env,
+  execPath: string = process.execPath,
+  exists: (path: string) => boolean = isExecutable,
+): string | undefined {
+  const home = env.HOME || homedir()
+  const candidates = [
+    env[UV_PATH_ENV]?.trim(),
+    join(dirname(execPath), 'uv'),
+    '/opt/homebrew/bin/uv',
+    '/usr/local/bin/uv',
+    join(home, '.local', 'bin', 'uv'),
+    join(home, '.cargo', 'bin', 'uv'),
+  ]
+  return candidates.find((path): path is string => !!path && exists(path))
+}
+
+export interface PythonRuntime {
+  runtimeDir: string
+  envDir: string
+  python: string
+  /** Prebuilt matplotlib cache, copied into each workspace. */
+  mplConfigDir: string
+  /** Set when this call performed the first-use setup. */
+  setupNote?: string
+}
+
+/** Thrown when the runtime cannot be set up; the message is user-facing. */
+export class PythonRuntimeError extends Error {}
+
+function envPaths(runtimeDir: string) {
+  const envDir = join(runtimeDir, 'envs', PYTHON_SPEC_ID)
+  return {
+    envDir,
+    python: join(envDir, 'bin', 'python'),
+    marker: join(envDir, MARKER_FILE),
+    mplConfigDir: join(runtimeDir, 'mplconfig'),
+    cpythonDir: join(runtimeDir, 'cpython'),
+    cacheDir: join(runtimeDir, 'cache'),
+    tmpDir: join(runtimeDir, 'tmp'),
+  }
+}
+
+async function markerOk(marker: string): Promise<boolean> {
+  try {
+    const data = JSON.parse(await readFile(marker, 'utf-8')) as {
+      spec?: string
+    }
+    return data.spec === PYTHON_SPEC_ID
+  } catch {
+    return false
+  }
+}
+
+function uvEnv(runtimeDir: string): Record<string, string> {
+  const paths = envPaths(runtimeDir)
+  return {
+    PATH: '/usr/bin:/bin:/usr/sbin:/sbin',
+    HOME: process.env.HOME || homedir(),
+    LANG: 'en_US.UTF-8',
+    TMPDIR: paths.tmpDir,
+    UV_NO_CONFIG: '1',
+    UV_NO_PROGRESS: '1',
+    UV_CACHE_DIR: paths.cacheDir,
+    UV_PYTHON_INSTALL_DIR: paths.cpythonDir,
+    UV_PYTHON_PREFERENCE: 'only-managed',
+    UV_PYTHON_DOWNLOADS: 'automatic',
+    // Never install python3.12 shims into ~/.local/bin.
+    UV_PYTHON_INSTALL_BIN: '0',
+  }
+}
+
+/**
+ * uv's profile: network allowed (it downloads), writes only to the runtime
+ * directory, reads under the home directory limited to the runtime and uv.
+ */
+function uvProfile(runtimeDir: string, uv: string): string | undefined {
+  if (!sandboxConfinementSupported()) return undefined
+  return buildComputeProfile({
+    writable: [realDir(runtimeDir)],
+    readable: [realDir(dirname(uv))],
+    denyReadUnder: readDenyRoots(false),
+    network: true,
+  })
+}
+
+async function runUv(
+  uv: string,
+  runtimeDir: string,
+  args: string[],
+  signal?: AbortSignal,
+): Promise<string> {
+  const result = await runLimited({
+    argv: confinedArgv([uv, ...args], uvProfile(runtimeDir, uv)),
+    cwd: runtimeDir,
+    env: uvEnv(runtimeDir),
+    signal,
+    maxOutputBytes: 256 * 1024,
+  })
+  if (result.aborted) throw new PythonRuntimeError('Stopped by the user.')
+  if (result.exitCode !== 0) {
+    const detail = (result.stderr || result.stdout).trim().split('\n')
+    throw new PythonRuntimeError(
+      `uv ${args[0]} ${args[1] ?? ''} failed (exit ${result.exitCode ?? result.signal}):\n${detail.slice(-15).join('\n')}`,
+    )
+  }
+  return `${result.stdout}\n${result.stderr}`
+}
+
+/** The lock as a requirements file: hashes only where they match the platform. */
+export function lockRequirements(
+  platform: NodeJS.Platform = process.platform,
+  arch: string = process.arch,
+): { text: string; hashed: boolean } {
+  const hashed = platform === 'darwin' && arch === 'arm64'
+  const lines = hashed
+    ? PYTHON_LOCK
+    : PYTHON_LOCK.map((line) => line.split(' ')[0])
+  return { text: `${lines.join('\n')}\n`, hashed }
+}
+
+async function buildRuntime(
+  runtimeDir: string,
+  signal?: AbortSignal,
+): Promise<string> {
+  const uv = resolveUv()
+  if (!uv) {
+    throw new PythonRuntimeError(
+      'Python is unavailable: this Roo build has no bundled uv (the runtime installer) and none is installed. Set ROO_UV_PATH to a uv binary or install uv.',
+    )
+  }
+  const started = performance.now()
+  const paths = envPaths(runtimeDir)
+  await mkdir(paths.tmpDir, { recursive: true, mode: 0o700 })
+  await rm(paths.envDir, { recursive: true, force: true })
+  try {
+    await runUv(
+      uv,
+      runtimeDir,
+      ['python', 'install', PYTHON_VERSION, '--no-bin'],
+      signal,
+    )
+    await runUv(
+      uv,
+      runtimeDir,
+      ['venv', '--relocatable', '--python', PYTHON_VERSION, paths.envDir],
+      signal,
+    )
+    const lock = lockRequirements()
+    const requirements = join(
+      paths.tmpDir,
+      `requirements-${PYTHON_SPEC_ID}.txt`,
+    )
+    await writeFile(requirements, lock.text, 'utf-8')
+    await runUv(
+      uv,
+      runtimeDir,
+      [
+        'pip',
+        'install',
+        '--python',
+        paths.python,
+        '--only-binary',
+        ':all:',
+        '--compile-bytecode',
+        ...(lock.hashed ? ['--require-hashes'] : []),
+        '-r',
+        requirements,
+      ],
+      signal,
+    )
+    await buildFontCache(runtimeDir, paths.python, signal)
+    await writeFile(
+      paths.marker,
+      JSON.stringify({
+        spec: PYTHON_SPEC_ID,
+        python: PYTHON_VERSION,
+        createdAt: new Date().toISOString(),
+      }),
+      'utf-8',
+    )
+  } catch (error) {
+    await rm(paths.envDir, { recursive: true, force: true })
+    throw error
+  } finally {
+    // uv clones files out of its cache on APFS, so the env does not need it.
+    await rm(paths.cacheDir, { recursive: true, force: true })
+  }
+  await removeStaleEnvs(runtimeDir)
+  const seconds = ((performance.now() - started) / 1000).toFixed(1)
+  return `Set up Python (first use): installed CPython ${PYTHON_VERSION} with ${PREINSTALLED_PACKAGES.join(', ')} in ${seconds}s; later calls reuse it.`
+}
+
+/**
+ * matplotlib scans the system fonts the first time it is imported (several
+ * seconds). Doing it once here, with the same read limits kernels get, lets
+ * every workspace start from a copy of the cache.
+ */
+async function buildFontCache(
+  runtimeDir: string,
+  python: string,
+  signal?: AbortSignal,
+): Promise<void> {
+  const paths = envPaths(runtimeDir)
+  await mkdir(paths.mplConfigDir, { recursive: true })
+  const profile = sandboxConfinementSupported()
+    ? buildComputeProfile({
+        writable: [realDir(runtimeDir)],
+        denyReadUnder: readDenyRoots(false),
+      })
+    : undefined
+  const result = await runLimited({
+    argv: confinedArgv(
+      [python, '-I', '-c', 'import matplotlib.font_manager'],
+      profile,
+    ),
+    cwd: runtimeDir,
+    env: {
+      PATH: '/usr/bin:/bin',
+      HOME: process.env.HOME || homedir(),
+      TMPDIR: paths.tmpDir,
+      MPLCONFIGDIR: paths.mplConfigDir,
+      MPLBACKEND: 'Agg',
+    },
+    signal,
+  })
+  if (result.exitCode !== 0) {
+    throw new PythonRuntimeError(
+      `The new Python environment failed its import check:\n${result.stderr.trim().split('\n').slice(-10).join('\n')}`,
+    )
+  }
+}
+
+async function removeStaleEnvs(runtimeDir: string): Promise<void> {
+  const envsDir = join(runtimeDir, 'envs')
+  const entries = await readdir(envsDir).catch(() => [] as string[])
+  await Promise.all(
+    entries
+      .filter((name) => name !== PYTHON_SPEC_ID)
+      .map((name) => rm(join(envsDir, name), { recursive: true, force: true })),
+  )
+}
+
+let pending: Promise<string> | undefined
+
+/**
+ * Returns the ready runtime, setting it up on first use. Concurrent callers
+ * share one setup; an aborted or failed setup leaves nothing half-installed.
+ */
+export async function ensurePythonRuntime(
+  signal?: AbortSignal,
+): Promise<PythonRuntime> {
+  const runtimeDir = pythonRuntimeDir()
+  const paths = envPaths(runtimeDir)
+  const ready = () => ({
+    runtimeDir,
+    envDir: paths.envDir,
+    python: paths.python,
+    mplConfigDir: paths.mplConfigDir,
+  })
+  if (existsSync(paths.python) && (await markerOk(paths.marker))) {
+    return ready()
+  }
+  if (!pending) {
+    pending = (async () => {
+      await mkdir(runtimeDir, { recursive: true, mode: 0o700 })
+      return buildRuntime(runtimeDir, signal)
+    })().finally(() => {
+      pending = undefined
+    })
+  }
+  const setupNote = await pending
+  return { ...ready(), setupNote }
+}
+
+/** Whether the runtime is already set up (no download needed). */
+export async function pythonRuntimeReady(): Promise<boolean> {
+  const paths = envPaths(pythonRuntimeDir())
+  return existsSync(paths.python) && (await markerOk(paths.marker))
+}
+
+/**
+ * A requirement the agent may install: a PyPI name with optional extras and
+ * one version clause. No URLs, paths or options, so nothing can redirect uv
+ * to another index or a local file.
+ */
+const REQUIREMENT_RE =
+  /^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,99})(?:\[[A-Za-z0-9._,-]{1,100}\])?(?:(?:==|>=|<=|~=|!=|<|>)[A-Za-z0-9.*+!_-]{1,50})?$/
+
+export function validRequirement(spec: string): boolean {
+  return REQUIREMENT_RE.test(spec)
+}
+
+/**
+ * Installs extra packages into the managed env, from wheels only and
+ * constrained to the locked versions so a new package can never swap out
+ * numpy or sympy under the other tools. Packages are shared by every
+ * conversation and kept until a Roo update changes the base environment.
+ */
+export async function installPythonPackages(
+  specs: string[],
+  signal?: AbortSignal,
+): Promise<string> {
+  const bad = specs.filter((spec) => !validRequirement(spec))
+  if (bad.length > 0) {
+    throw new PythonRuntimeError(
+      `Not a plain package requirement: ${bad.join(', ')}. Use names like "networkx" or "networkx==3.4".`,
+    )
+  }
+  const runtime = await ensurePythonRuntime(signal)
+  const uv = resolveUv()
+  if (!uv) throw new PythonRuntimeError('uv is unavailable.')
+  const paths = envPaths(runtime.runtimeDir)
+  await mkdir(paths.tmpDir, { recursive: true, mode: 0o700 })
+  const constraints = join(paths.tmpDir, `constraints-${PYTHON_SPEC_ID}.txt`)
+  await writeFile(constraints, lockRequirements('linux').text, 'utf-8')
+  try {
+    const output = await runUv(
+      uv,
+      runtime.runtimeDir,
+      [
+        'pip',
+        'install',
+        '--python',
+        runtime.python,
+        '--only-binary',
+        ':all:',
+        '--compile-bytecode',
+        '-c',
+        constraints,
+        ...specs,
+      ],
+      signal,
+    )
+    const installed = output
+      .split('\n')
+      .filter((line) => /^\s*[+-] /.test(line))
+      .map((line) => line.trim())
+    const note = runtime.setupNote ? `${runtime.setupNote}\n` : ''
+    return `${note}${
+      installed.length > 0
+        ? `Installed:\n${installed.join('\n')}`
+        : `Already installed: ${specs.join(', ')}`
+    }`
+  } finally {
+    await rm(paths.cacheDir, { recursive: true, force: true })
+  }
+}
+
+/**
+ * Gives a workspace its own matplotlib config dir seeded with the runtime's
+ * font cache (kernels cannot write the shared one).
+ */
+export async function seedWorkspaceCaches(
+  workspace: string,
+  runtime: PythonRuntime,
+): Promise<string> {
+  const target = join(workspace, '.cache', 'matplotlib')
+  await mkdir(target, { recursive: true })
+  await mkdir(join(workspace, '.tmp'), { recursive: true })
+  const files = await readdir(runtime.mplConfigDir).catch(() => [] as string[])
+  for (const name of files.filter((file) => file.startsWith('fontlist'))) {
+    const dest = join(target, name)
+    const exists = await stat(dest).then(
+      () => true,
+      () => false,
+    )
+    if (!exists) await cp(join(runtime.mplConfigDir, name), dest)
+  }
+  return target
+}

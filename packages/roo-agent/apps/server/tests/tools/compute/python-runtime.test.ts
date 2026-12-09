@@ -1,0 +1,362 @@
+/**
+ * Integration tests against the real managed Python runtime.
+ *
+ * They run when ROO_PYTHON_DIR points at a runtime directory (set up on the
+ * first run if empty, which downloads about 90 MB with uv), or when
+ * ROO_COMPUTE_INTEGRATION=1 and uv is found (ROO_UV_PATH or the usual
+ * paths), in which case each run sets up a fresh runtime in the test's
+ * temp ROO_DIR. Otherwise they are skipped, so a plain test run never
+ * downloads anything.
+ */
+
+import { afterAll, beforeAll, describe, expect, it } from 'bun:test'
+import { randomUUID } from 'node:crypto'
+import { runCodeCheck } from '../../../src/tools/compute/checker'
+import { sandboxConfinementSupported } from '../../../src/tools/compute/confine'
+import { stopAllKernels } from '../../../src/tools/compute/kernel'
+import { runMath } from '../../../src/tools/compute/math-tool'
+import { runPlot } from '../../../src/tools/compute/plot-tool'
+import {
+  ensurePythonRuntime,
+  PYTHON_DIR_ENV,
+  resolveUv,
+} from '../../../src/tools/compute/python-runtime'
+import { runPython } from '../../../src/tools/compute/python-tool'
+import {
+  findBun,
+  findClang,
+  findJdk,
+} from '../../../src/tools/compute/toolchains'
+
+const available =
+  !!process.env[PYTHON_DIR_ENV] ||
+  (process.env.ROO_COMPUTE_INTEGRATION === '1' && !!resolveUv())
+const isMac = sandboxConfinementSupported()
+const SETUP_TIMEOUT_MS = 10 * 60 * 1000
+
+describe.skipIf(!available)('python tool (real runtime)', () => {
+  const ctx = { conversationId: `py-${randomUUID()}` }
+
+  beforeAll(async () => {
+    await ensurePythonRuntime()
+  }, SETUP_TIMEOUT_MS)
+  afterAll(() => stopAllKernels())
+
+  it('keeps state between calls and returns the last expression', async () => {
+    expect(
+      (await runPython({ code: 'x = 20\nprint("hi")' }, ctx)).text,
+    ).toContain('Output:\nhi')
+    const result = await runPython({ code: 'x + 22' }, ctx)
+    expect(result.isError).toBeUndefined()
+    expect(result.text).toContain('Result:\n42')
+  })
+
+  it('returns tracebacks, sympy LaTeX and figures', async () => {
+    const error = await runPython({ code: '1/0' }, ctx)
+    expect(error.isError).toBe(true)
+    expect(error.text).toContain('ZeroDivisionError')
+    const symbolic = await runPython(
+      { code: 'import sympy as sp\nsp.Rational(1, 3) + sp.sqrt(2)' },
+      ctx,
+    )
+    expect(symbolic.text).toContain('LaTeX: \\frac{1}{3} + \\sqrt{2}')
+    const figure = await runPython(
+      {
+        code: 'import matplotlib.pyplot as plt\nplt.plot([1, 4, 9])\nplt.title("t")',
+      },
+      ctx,
+    )
+    expect(figure.text).toMatch(
+      /Figures \(saved in the workspace\): figures\/figure-\d+\.png/,
+    )
+    expect(figure.images?.[0]?.mimeType).toBe('image/png')
+  })
+
+  it('does not let code read the request pipe', async () => {
+    const result = await runPython({ code: 'input()' }, ctx)
+    expect(result.text).toContain('EOFError')
+  })
+
+  it.skipIf(!isMac)('confines writes, network and home reads', async () => {
+    const write = await runPython(
+      { code: 'open("/private/tmp/roo-compute-escape.txt", "w")' },
+      ctx,
+    )
+    expect(write.text).toContain('PermissionError')
+    const home = await runPython(
+      { code: 'import os\nos.listdir(os.path.expanduser("~"))' },
+      ctx,
+    )
+    expect(home.text).toContain('PermissionError')
+    const net = await runPython(
+      {
+        code: 'import socket\nsocket.create_connection(("1.1.1.1", 443), timeout=3)',
+      },
+      ctx,
+    )
+    expect(net.isError).toBe(true)
+    const inWorkspace = await runPython(
+      { code: 'open("ok.txt", "w").write("ok")' },
+      ctx,
+    )
+    expect(inWorkspace.text).toContain('Result:\n2')
+  })
+
+  it.skipIf(!isMac)('lifts only the read limit in Full access', async () => {
+    const full = { ...ctx, fullAccess: true }
+    const home = await runPython(
+      { code: 'import os\nlen(os.listdir(os.path.expanduser("~"))) >= 0' },
+      full,
+    )
+    expect(home.text).toContain('access mode changed')
+    expect(home.text).toContain('Result:\nTrue')
+    const write = await runPython(
+      { code: 'open("/private/tmp/roo-compute-escape.txt", "w")' },
+      full,
+    )
+    expect(write.text).toContain('PermissionError')
+  })
+
+  it('hands back before the call budget and collects the result with wait', async () => {
+    const conversation = { conversationId: `py-${randomUUID()}` }
+    const started = await runPython(
+      { code: 'import time\ntime.sleep(1.5)\n6 * 7' },
+      { ...conversation, callBudgetMs: 300 },
+    )
+    expect(started.text).toContain('Still running')
+    const busy = await runPython({ code: '1' }, conversation)
+    expect(busy.isError).toBe(true)
+    const waited = await runPython({ action: 'wait' }, conversation)
+    expect(waited.text).toContain('Result:\n42')
+  })
+
+  it('kills the session on Stop', async () => {
+    const conversation = { conversationId: `py-${randomUUID()}` }
+    await runPython({ code: 'kept = 1' }, conversation)
+    const controller = new AbortController()
+    setTimeout(() => controller.abort(), 300)
+    const stopped = await runPython(
+      { code: 'while True:\n    pass' },
+      { ...conversation, signal: controller.signal },
+    )
+    expect(stopped.isError).toBe(true)
+    expect(stopped.text).toContain('Stopped by the user')
+    const after = await runPython({ code: "'kept' in globals()" }, conversation)
+    expect(after.text).toContain('Result:\nFalse')
+  })
+
+  it('restarts on request', async () => {
+    const conversation = { conversationId: `py-${randomUUID()}` }
+    await runPython({ code: 'y = 1' }, conversation)
+    expect(
+      (await runPython({ action: 'restart' }, conversation)).text,
+    ).toContain('Ended')
+    const after = await runPython({ code: 'y' }, conversation)
+    expect(after.text).toContain('NameError')
+  })
+
+  it('refuses install requests that are not plain package names', async () => {
+    const result = await runPython(
+      { action: 'install', packages: ['--index-url=http://x'] },
+      ctx,
+    )
+    expect(result.isError).toBe(true)
+  })
+})
+
+describe.skipIf(!available)('code_check (real toolchains)', () => {
+  const ctx = { conversationId: `check-${randomUUID()}` }
+
+  beforeAll(async () => {
+    await ensurePythonRuntime()
+  }, SETUP_TIMEOUT_MS)
+
+  it('reports pass, fail and runtime errors for stdin tests', async () => {
+    const result = await runCodeCheck(
+      {
+        language: 'python',
+        code: 'a, b = map(int, input().split())\nprint(a + b)',
+        tests: [
+          { stdin: '1 2\n', expected_stdout: '3\n' },
+          { name: 'wrong', stdin: '2 2', expected_stdout: '5' },
+          { stdin: 'x', expected_stdout: '1' },
+        ],
+      },
+      ctx,
+    )
+    expect(result.text).toContain('python: 1/3 tests passed')
+    expect(result.text).toMatch(/PASS test 1/)
+    expect(result.text).toMatch(
+      /FAIL test 2 "wrong"[\s\S]*expected: "5"[\s\S]*actual: {3}"4\\n"/,
+    )
+    expect(result.text).toMatch(/RE {3}test 3[\s\S]*ValueError/)
+  })
+
+  it('calls functions and methods and compares JSON results', async () => {
+    const result = await runCodeCheck(
+      {
+        language: 'python',
+        function: 'Solution.twoSum',
+        code: 'class Solution:\n    def twoSum(self, nums, target):\n        seen = {}\n        for i, n in enumerate(nums):\n            if target - n in seen:\n                return [seen[target - n], i]\n            seen[n] = i',
+        tests: [
+          { args: [[2, 7, 11, 15], 9], expected: [0, 1] },
+          { args: [[3, 2, 4], 6], expected: [2, 1] },
+        ],
+        unordered: true,
+      },
+      ctx,
+    )
+    expect(result.text).toContain('2/2 tests passed')
+  })
+
+  it('stops infinite loops and memory hogs at their limits', async () => {
+    const result = await runCodeCheck(
+      {
+        language: 'python',
+        code: 'import sys\nif sys.stdin.read() == "loop":\n    while True: pass\nx = bytearray(700 * 1024 * 1024)\nprint(len(x))',
+        tests: [
+          { stdin: 'loop', expected_stdout: '' },
+          { stdin: 'mem', expected_stdout: '' },
+        ],
+        time_limit_ms: 1000,
+        memory_limit_mb: 200,
+      },
+      ctx,
+    )
+    expect(result.text).toMatch(/TLE {2}test 1/)
+    expect(result.text).toMatch(/MLE {2}test 2/)
+  }, 20_000)
+
+  it.skipIf(!findBun())('runs JavaScript and TypeScript', async () => {
+    const js = await runCodeCheck(
+      {
+        language: 'javascript',
+        function: 'add',
+        code: 'function add(a, b) { return a + b }',
+        tests: [{ args: [0.1, 0.2], expected: 0.3 }],
+      },
+      ctx,
+    )
+    expect(js.text).toContain('1/1 tests passed')
+    const ts = await runCodeCheck(
+      {
+        language: 'typescript',
+        code: 'const n: number = Number((await Bun.stdin.text()).trim())\nconsole.log(n * 2)',
+        tests: [{ stdin: '21', expected_stdout: '42' }],
+      },
+      ctx,
+    )
+    expect(ts.text).toContain('1/1 tests passed')
+  })
+
+  it.skipIf(!findClang())('compiles and runs C and C++', async () => {
+    const c = await runCodeCheck(
+      {
+        language: 'c',
+        code: '#include <stdio.h>\nint main(void){int a,b;scanf("%d %d",&a,&b);printf("%d\\n",a*b);return 0;}',
+        tests: [{ stdin: '6 7', expected_stdout: '42' }],
+      },
+      ctx,
+    )
+    expect(c.text).toContain('1/1 tests passed')
+    const broken = await runCodeCheck(
+      {
+        language: 'cpp',
+        code: 'int main( {',
+        tests: [{ stdin: '', expected_stdout: '' }],
+      },
+      ctx,
+    )
+    expect(broken.isError).toBe(true)
+    expect(broken.text).toContain('Compilation failed')
+  })
+
+  it.skipIf(!!findJdk())(
+    'says plainly when Java is not installed',
+    async () => {
+      const result = await runCodeCheck(
+        {
+          language: 'java',
+          code: 'public class Main { public static void main(String[] a) {} }',
+          tests: [{ stdin: '', expected_stdout: '' }],
+        },
+        ctx,
+      )
+      expect(result.isError).toBe(true)
+      expect(result.text).toContain('no JDK is installed')
+    },
+  )
+})
+
+describe.skipIf(!available)('math and plot (real runtime)', () => {
+  const ctx = { conversationId: `sci-${randomUUID()}` }
+
+  beforeAll(async () => {
+    await ensurePythonRuntime()
+  }, SETUP_TIMEOUT_MS)
+
+  it('solves exactly and returns LaTeX', async () => {
+    const solved = await runMath(
+      { action: 'solve', expr: 'x^2 - 5x + 6 = 0' },
+      ctx,
+    )
+    expect(solved.text).toContain('x = 2\nx = 3')
+    const integral = await runMath(
+      {
+        action: 'integrate',
+        expr: 'exp(-x^2)',
+        var: 'x',
+        lower: '-oo',
+        upper: 'oo',
+      },
+      ctx,
+    )
+    expect(integral.text).toContain('sqrt(pi)')
+    expect(integral.text).toContain('LaTeX: \\sqrt{\\pi}')
+  })
+
+  it('converts units and refuses mismatched dimensions', async () => {
+    expect(
+      (await runMath({ action: 'units', expr: '60 mph', to: 'm/s' }, ctx)).text,
+    ).toContain('26.8224 m/s')
+    expect(
+      (await runMath({ action: 'units', expr: '100 degC', to: 'degF' }, ctx))
+        .text,
+    ).toContain('= 212 °F')
+    const bad = await runMath({ action: 'units', expr: '5 kg', to: 'm' }, ctx)
+    expect(bad.isError).toBe(true)
+    expect(bad.text).toContain('dimensions differ')
+  })
+
+  it('looks up CODATA constants', async () => {
+    const result = await runMath({ action: 'constant', expr: 'N_A' }, ctx)
+    expect(result.text).toContain(
+      'Avogadro constant = 6.02214076e+23 mol^-1 (exact)',
+    )
+  })
+
+  it('fits a calibration line and inverts it', async () => {
+    const result = await runPlot(
+      {
+        action: 'fit',
+        x: [0, 0.1, 0.2, 0.3, 0.4, 0.5],
+        y: [0.002, 0.151, 0.298, 0.452, 0.603, 0.749],
+        inverse: [0.375],
+      },
+      ctx,
+    )
+    expect(result.text).toMatch(/slope = 1\.498\d+ ± /)
+    expect(result.text).toMatch(/R² = 0\.9999/)
+    expect(result.text).toMatch(/y = 0\.375 → x = 0\.249\d+/)
+    expect(result.images).toHaveLength(1)
+  })
+
+  it('renders an equation with mathtext', async () => {
+    const result = await runPlot(
+      { action: 'equation', latex: '\\frac{a}{b}' },
+      ctx,
+    )
+    expect(result.text).toMatch(/plots\/equation-\d+\.png/)
+    expect(result.images).toHaveLength(1)
+  })
+})

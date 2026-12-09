@@ -1,0 +1,298 @@
+/**
+ * Confinement and process control for the compute tools (python, code_check,
+ * math, plot).
+ *
+ * Every piece of user or model code these tools run goes through here. On
+ * macOS it runs under /usr/bin/sandbox-exec with a Seatbelt profile that is
+ * stricter than sandbox_exec's (exec.ts), because these tools are offered in
+ * every access mode, not only Full access:
+ *
+ *   - file writes only below the conversation's workspace (plus /dev);
+ *   - no network at all, so code that can read files cannot send them anywhere;
+ *   - reads below the user's home directory are denied except for the
+ *     workspace and the managed runtime (and toolchains that live there),
+ *     unless the conversation is in Full access.
+ *
+ * Package installs need the network, so they run uv under a separate profile
+ * (python-runtime.ts) that may only write to the runtime directory.
+ *
+ * Other platforms have no Seatbelt; the tools still run there, unconfined, and
+ * say so in their results.
+ */
+
+import { realpathSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { SANDBOX_EXEC_PATH, sandboxConfinementSupported } from '../sandbox/exec'
+
+export { sandboxConfinementSupported }
+
+export interface ComputeProfileOptions {
+  /** Directories (and everything below) the process may write. */
+  writable: string[]
+  /**
+   * Directories below a denied read root that stay readable: the workspace,
+   * the managed runtime, toolchains installed under the home directory.
+   */
+  readable?: string[]
+  /** Directories whose contents may not be read; usually the home directory. */
+  denyReadUnder?: string[]
+  /** Allow network access. Only the uv installer gets it. */
+  network?: boolean
+}
+
+function sbplString(value: string): string {
+  return `"${value.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`
+}
+
+function subpaths(dirs: string[]): string {
+  return dirs.map((dir) => `  (subpath ${sbplString(dir)})`).join('\n')
+}
+
+/**
+ * Seatbelt profile for compute processes. SBPL applies the last matching
+ * rule, so each allow list after a deny carves exceptions out of it.
+ */
+export function buildComputeProfile(options: ComputeProfileOptions): string {
+  const lines = ['(version 1)', '(allow default)']
+  if (!options.network) lines.push('(deny network*)')
+  lines.push(
+    '(deny file-write*)',
+    `(allow file-write*\n${subpaths([...options.writable, '/dev'])})`,
+  )
+  const denied = options.denyReadUnder ?? []
+  if (denied.length > 0) {
+    lines.push(`(deny file-read*\n${subpaths(denied)})`)
+    const readable = [...options.writable, ...(options.readable ?? [])]
+    if (readable.length > 0) {
+      lines.push(`(allow file-read*\n${subpaths(readable)})`)
+    }
+  }
+  return `${lines.join('\n')}\n`
+}
+
+/** Seatbelt matches resolved paths (/private/tmp, not /tmp). */
+export function realDir(path: string): string {
+  try {
+    return realpathSync(path)
+  } catch {
+    return path
+  }
+}
+
+/**
+ * Where reads are limited: the home directory, unless the user chose Full
+ * access, which lets compute code read the user's files (never write them).
+ */
+export function readDenyRoots(fullAccess: boolean): string[] {
+  return fullAccess ? [] : [realDir(homedir())]
+}
+
+/**
+ * The environment compute processes start with. Like sandbox_exec, it carries
+ * none of the server's own variables (provider keys, tokens); TMPDIR and the
+ * cache variables point into the workspace, the only writable place.
+ */
+export function computeEnv(input: {
+  workspace: string
+  extra?: Record<string, string>
+  source?: NodeJS.ProcessEnv
+}): Record<string, string> {
+  const source = input.source ?? process.env
+  const env: Record<string, string> = {
+    PATH: '/usr/bin:/bin:/usr/sbin:/sbin',
+    LANG: source.LANG || 'en_US.UTF-8',
+    TMPDIR: `${input.workspace}/.tmp`,
+    XDG_CACHE_HOME: `${input.workspace}/.cache`,
+    PYTHONIOENCODING: 'utf-8',
+  }
+  for (const key of ['HOME', 'USER', 'LOGNAME']) {
+    const value = source[key]
+    if (value !== undefined) env[key] = value
+  }
+  return { ...env, ...input.extra }
+}
+
+/** The argv that runs `command` under the profile, or unchanged when not confining. */
+export function confinedArgv(
+  command: string[],
+  profile: string | undefined,
+): string[] {
+  return profile ? [SANDBOX_EXEC_PATH, '-p', profile, ...command] : command
+}
+
+/** Kills a process group started with `detached: true`, falling back to the pid. */
+export function killGroup(pid: number | undefined, signal: NodeJS.Signals) {
+  if (pid === undefined) return
+  try {
+    process.kill(-pid, signal)
+  } catch {
+    try {
+      process.kill(pid, signal)
+    } catch {
+      // Already gone.
+    }
+  }
+}
+
+/** Resident set size of one process in bytes, from ps; undefined once it exits. */
+async function residentBytes(pid: number): Promise<number | undefined> {
+  const proc = Bun.spawn(['/bin/ps', '-o', 'rss=', '-p', String(pid)], {
+    stdout: 'pipe',
+    stderr: 'ignore',
+  })
+  const text = await new Response(proc.stdout).text()
+  await proc.exited
+  const kb = Number.parseInt(text.trim(), 10)
+  return Number.isFinite(kb) ? kb * 1024 : undefined
+}
+
+export interface RunLimitedOptions {
+  argv: string[]
+  cwd: string
+  env: Record<string, string>
+  stdin?: string
+  /** Wall-clock limit; undefined runs until exit or abort. */
+  timeLimitMs?: number
+  /**
+   * Resident-memory limit. macOS does not enforce RLIMIT_AS, so a watchdog
+   * samples the process with ps and kills it past the limit; a spike shorter
+   * than one sample is still caught afterwards from the exit rusage.
+   */
+  memoryLimitBytes?: number
+  /** Per-stream capture cap; the rest is dropped and counted. */
+  maxOutputBytes?: number
+  signal?: AbortSignal
+}
+
+export interface RunLimitedResult {
+  exitCode: number | null
+  signal: string | null
+  stdout: string
+  stderr: string
+  stdoutTruncated: boolean
+  stderrTruncated: boolean
+  wallMs: number
+  maxRssBytes?: number
+  timedOut: boolean
+  memoryExceeded: boolean
+  aborted: boolean
+}
+
+const MEMORY_POLL_MS = 50
+const DEFAULT_MAX_OUTPUT_BYTES = 1024 * 1024
+
+async function readCapped(
+  stream: ReadableStream<Uint8Array> | null | undefined,
+  limit: number,
+): Promise<{ text: string; truncated: boolean }> {
+  if (!stream) return { text: '', truncated: false }
+  const chunks: Uint8Array[] = []
+  let size = 0
+  let truncated = false
+  for await (const chunk of stream) {
+    if (size >= limit) {
+      truncated = true
+      continue
+    }
+    const room = limit - size
+    const kept = chunk.length > room ? chunk.subarray(0, room) : chunk
+    if (kept.length < chunk.length) truncated = true
+    chunks.push(kept)
+    size += kept.length
+  }
+  return { text: Buffer.concat(chunks).toString('utf-8'), truncated }
+}
+
+/**
+ * Runs one process to completion with optional time and memory limits, in
+ * its own process group so a kill reaches anything it started.
+ */
+export async function runLimited(
+  options: RunLimitedOptions,
+): Promise<RunLimitedResult> {
+  if (options.signal?.aborted) {
+    throw options.signal.reason ?? new Error('Aborted')
+  }
+  const started = performance.now()
+  const proc = Bun.spawn(options.argv, {
+    cwd: options.cwd,
+    env: options.env,
+    stdin:
+      options.stdin === undefined
+        ? 'ignore'
+        : new TextEncoder().encode(options.stdin),
+    stdout: 'pipe',
+    stderr: 'pipe',
+    detached: true,
+  })
+  let timedOut = false
+  let memoryExceeded = false
+  let aborted = false
+  let peakSampled = 0
+  const kill = () => killGroup(proc.pid, 'SIGKILL')
+  const timer =
+    options.timeLimitMs !== undefined
+      ? setTimeout(() => {
+          timedOut = true
+          kill()
+        }, options.timeLimitMs)
+      : undefined
+  const onAbort = () => {
+    aborted = true
+    kill()
+  }
+  options.signal?.addEventListener('abort', onAbort, { once: true })
+
+  let running = true
+  const watchdog = (async () => {
+    if (options.memoryLimitBytes === undefined) return
+    while (running) {
+      const rss = await residentBytes(proc.pid)
+      if (rss === undefined) return
+      peakSampled = Math.max(peakSampled, rss)
+      if (rss > options.memoryLimitBytes) {
+        memoryExceeded = true
+        kill()
+        return
+      }
+      await Bun.sleep(MEMORY_POLL_MS)
+    }
+  })()
+
+  const limit = options.maxOutputBytes ?? DEFAULT_MAX_OUTPUT_BYTES
+  const [stdout, stderr] = await Promise.all([
+    readCapped(proc.stdout as ReadableStream<Uint8Array>, limit),
+    readCapped(proc.stderr as ReadableStream<Uint8Array>, limit),
+  ])
+  await proc.exited
+  running = false
+  if (timer) clearTimeout(timer)
+  options.signal?.removeEventListener('abort', onAbort)
+  // The program may have left children in its group (a C program that
+  // forks); they must not outlive the test.
+  kill()
+  await watchdog
+  const wallMs = performance.now() - started
+  const usage = proc.resourceUsage()
+  const maxRssBytes = Math.max(usage?.maxRSS ?? 0, peakSampled) || undefined
+  if (
+    options.memoryLimitBytes !== undefined &&
+    maxRssBytes !== undefined &&
+    maxRssBytes > options.memoryLimitBytes
+  ) {
+    memoryExceeded = true
+  }
+  return {
+    exitCode: proc.exitCode,
+    signal: proc.signalCode ?? null,
+    stdout: stdout.text,
+    stderr: stderr.text,
+    stdoutTruncated: stdout.truncated,
+    stderrTruncated: stderr.truncated,
+    wallMs,
+    maxRssBytes,
+    timedOut,
+    memoryExceeded,
+    aborted,
+  }
+}

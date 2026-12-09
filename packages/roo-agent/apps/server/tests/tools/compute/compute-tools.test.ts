@@ -1,0 +1,188 @@
+import { describe, expect, it } from 'bun:test'
+import { buildServerTools } from '../../../src/api/services/mcp/server-tools'
+import { buildComputeToolSet } from '../../../src/tools/compute/ai-sdk-tools'
+import {
+  outputsMatch,
+  valuesMatch,
+} from '../../../src/tools/compute/check-compare'
+import { buildComputeProfile } from '../../../src/tools/compute/confine'
+import { parseHelperOutput } from '../../../src/tools/compute/helper'
+import { REPLY_MARKER } from '../../../src/tools/compute/helper-source'
+import { guessNamespace, pubchemUrl } from '../../../src/tools/compute/pubchem'
+import {
+  lockRequirements,
+  PYTHON_LOCK,
+  resolveUv,
+  validRequirement,
+} from '../../../src/tools/compute/python-runtime'
+import { COMPUTE_TOOL_NAMES } from '../../../src/tools/compute/tools'
+
+describe('compute confinement profile', () => {
+  it('denies network and writes, then re-allows the workspace', () => {
+    const profile = buildComputeProfile({
+      writable: ['/w'],
+      readable: ['/rt'],
+      denyReadUnder: ['/Users/me'],
+    })
+    const lines = profile.split('\n')
+    const index = (needle: string) => lines.findIndex((l) => l.includes(needle))
+    expect(profile).toContain('(deny network*)')
+    expect(index('(deny file-write*)')).toBeLessThan(
+      index('(allow file-write*'),
+    )
+    expect(index('(deny file-read*')).toBeLessThan(index('(allow file-read*'))
+    // Readable after the deny: the workspace and the runtime.
+    const allowRead = profile.slice(profile.indexOf('(allow file-read*'))
+    expect(allowRead).toContain('(subpath "/w")')
+    expect(allowRead).toContain('(subpath "/rt")')
+  })
+
+  it('lets only the installer use the network and skips read limits in Full access', () => {
+    const profile = buildComputeProfile({ writable: ['/rt'], network: true })
+    expect(profile).not.toContain('network')
+    expect(profile).not.toContain('file-read')
+  })
+
+  it('escapes quotes in paths', () => {
+    expect(buildComputeProfile({ writable: ['/a "b"'] })).toContain(
+      '(subpath "/a \\"b\\"")',
+    )
+  })
+})
+
+describe('code_check comparisons', () => {
+  it('ignores trailing whitespace by default', () => {
+    expect(outputsMatch('3\n', '3', 'lines', 0)).toBe(true)
+    expect(outputsMatch('a b', 'a  b', 'lines', 0)).toBe(false)
+    expect(outputsMatch('a b', 'a  b\n', 'tokens', 0)).toBe(true)
+    expect(outputsMatch('3\n', '3', 'exact', 0)).toBe(false)
+  })
+
+  it('compares numbers with a tolerance in float mode', () => {
+    expect(outputsMatch('0.333333', '0.3333331', 'float', 1e-6)).toBe(true)
+    expect(outputsMatch('0.33', '0.34', 'float', 1e-6)).toBe(false)
+    expect(outputsMatch('x 1.0', 'x 1', 'float', 1e-9)).toBe(true)
+  })
+
+  it('compares return values deeply', () => {
+    expect(valuesMatch([0, 1], [0, 1], 1e-6)).toBe(true)
+    expect(valuesMatch([0, 1], [1, 0], 1e-6)).toBe(false)
+    expect(valuesMatch([0, 1], [1, 0], 1e-6, true)).toBe(true)
+    expect(valuesMatch(0.3, 0.1 + 0.2, 1e-9)).toBe(true)
+    expect(valuesMatch(3, 3.0000001, 1e-6)).toBe(true)
+    expect(valuesMatch({ a: [1, { b: 2 }] }, { a: [1, { b: 2 }] }, 0)).toBe(
+      true,
+    )
+    expect(valuesMatch({ a: 1 }, { a: 1, b: 2 }, 0)).toBe(false)
+    expect(valuesMatch(null, null, 0)).toBe(true)
+    expect(valuesMatch([[1.0, 2.5]], [[2.5000001, 1]], 1e-6, true)).toBe(false)
+  })
+})
+
+describe('python runtime', () => {
+  it('accepts plain requirements and rejects anything that redirects uv', () => {
+    for (const ok of [
+      'networkx',
+      'statsmodels==0.14.4',
+      'scikit-learn>=1.5',
+      'requests[socks]',
+    ]) {
+      expect(validRequirement(ok)).toBe(true)
+    }
+    for (const bad of [
+      '--index-url=http://evil',
+      'git+https://x/y',
+      './local',
+      'pkg @ https://x',
+      '-r req.txt',
+      'a; rm',
+    ]) {
+      expect(validRequirement(bad)).toBe(false)
+    }
+  })
+
+  it('pins every package and hashes only on macOS arm64', () => {
+    expect(
+      PYTHON_LOCK.every((line) =>
+        /^[\w.-]+==[\w.]+ --hash=sha256:[0-9a-f]{64}/.test(line),
+      ),
+    ).toBe(true)
+    expect(lockRequirements('darwin', 'arm64')).toMatchObject({ hashed: true })
+    const linux = lockRequirements('linux', 'x64')
+    expect(linux.hashed).toBe(false)
+    expect(linux.text).not.toContain('--hash')
+    expect(linux.text).toContain('numpy==')
+  })
+
+  it('finds uv from the override, then next to the server binary', () => {
+    const exists = (path: string) =>
+      ['/opt/uv', '/app/resources/bin/uv'].includes(path)
+    expect(
+      resolveUv(
+        { ROO_UV_PATH: '/opt/uv', HOME: '/h' },
+        '/app/resources/bin/roo-server',
+        exists,
+      ),
+    ).toBe('/opt/uv')
+    expect(
+      resolveUv({ HOME: '/h' }, '/app/resources/bin/roo-server', exists),
+    ).toBe('/app/resources/bin/uv')
+    expect(resolveUv({ HOME: '/h' }, '/elsewhere/bun', exists)).toBeUndefined()
+  })
+
+  it('reads the helper reply after its marker only', () => {
+    expect(parseHelperOutput(`noise\n${REPLY_MARKER}{"text":"1"}\n`)).toEqual({
+      text: '1',
+    })
+    expect(parseHelperOutput('no reply')).toBeUndefined()
+  })
+})
+
+describe('pubchem queries', () => {
+  it('guesses how to read a query', () => {
+    expect(guessNamespace('2519')).toBe('cid')
+    expect(guessNamespace('C8H10N4O2')).toBe('formula')
+    expect(guessNamespace('caffeine')).toBe('name')
+    expect(guessNamespace('acetic acid')).toBe('name')
+    expect(guessNamespace('CC(=O)O')).toBe('smiles')
+  })
+
+  it('puts SMILES in the query string', () => {
+    expect(pubchemUrl('smiles', 'C1=CC=CC=C1/C')).toContain(
+      '?smiles=C1%3DCC%3DCC%3DC1%2FC',
+    )
+    expect(pubchemUrl('name', 'acetic acid')).toContain(
+      '/compound/name/acetic%20acid/property/',
+    )
+  })
+})
+
+describe('compute tool registration', () => {
+  const scope = (conversationId?: string) => ({
+    conversationId,
+    getBrowserContext: () => undefined,
+  })
+
+  it('serves every compute tool over /mcp to a conversation', () => {
+    const names = buildServerTools(scope('conv-1'), false).map((t) => t.name)
+    for (const name of COMPUTE_TOOL_NAMES) expect(names).toContain(name)
+  })
+
+  it('leaves workspace tools out for unleased clients and keeps read-only ones', () => {
+    const names = buildServerTools(scope(), false).map((t) => t.name)
+    expect(names).toContain('math')
+    expect(names).toContain('cite')
+    expect(names).not.toContain('python')
+    expect(names).not.toContain('code_check')
+    const readOnly = buildServerTools(scope('conv-1'), true).map((t) => t.name)
+    expect(readOnly).toContain('math')
+    expect(readOnly).not.toContain('python')
+  })
+
+  it('gives the native agent the same tools in every access mode', () => {
+    for (const accessMode of ['full', undefined] as const) {
+      const tools = buildComputeToolSet({ conversationId: 'c', accessMode })
+      expect(Object.keys(tools).sort()).toEqual([...COMPUTE_TOOL_NAMES].sort())
+    }
+  })
+})
