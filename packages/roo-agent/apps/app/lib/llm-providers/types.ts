@@ -74,7 +74,7 @@ export interface LlmProviderConfig {
 }
 
 /**
- * Schema for LLM provider config stored in Roo prefs (browseros.providers)
+ * Schema for an exported LLM provider config backup
  * @public
  */
 export interface LlmProvidersBackup {

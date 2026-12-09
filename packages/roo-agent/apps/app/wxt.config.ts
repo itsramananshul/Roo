@@ -1,4 +1,5 @@
 import { REPORTER_EXTENSION_ID } from '@roo/diagnostics/contract'
+import { BROWSER_EXTENSION_API } from '@roo/shared/constants/browser-interface'
 import tailwindcss from '@tailwindcss/vite'
 import { defineConfig } from 'wxt'
 import { archiveSourceMaps } from './lib/build/archive-source-maps'
@@ -51,7 +52,8 @@ export default defineConfig({
       'sidePanel',
       'bookmarks',
       'history',
-      'browserOS',
+      // The browser's own extension API (chrome.browserOS).
+      BROWSER_EXTENSION_API.NAMESPACE,
       'alarms',
       'webNavigation',
       'downloads',

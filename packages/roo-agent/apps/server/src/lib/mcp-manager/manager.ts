@@ -5,8 +5,8 @@
  *
  * Singleton accessor for the `@roo/agent-mcp-manager` bound API.
  * The workspaceDir is pinned to `<getDataDir()>/mcp-manager` so
- * the manifest of which agents BrowserOS has installed itself into
- * lives next to the rest of the BrowserOS state and travels with the
+ * the manifest of which agents Roo has installed itself into
+ * lives next to the rest of the Roo state and travels with the
  * install.
  *
  * Since 0.0.4 the library exposes a functional surface. `bind()`
