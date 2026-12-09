@@ -88,6 +88,8 @@ export const download = defineTool({
         },
       )
     }
+    // This call collected it: a later plain `downloads wait` moves on.
+    tracker.claim(finished.guid)
     if (finished.state === 'canceled') {
       return errorResult('download: the download was canceled.')
     }
