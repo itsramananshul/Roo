@@ -1,0 +1,123 @@
+import { describe, expect, it } from 'bun:test'
+import {
+  type FetchLike,
+  findLlmsLink,
+  llmsTxtCandidates,
+  markdownSiblingUrl,
+  tryMarkdownFirst,
+} from './markdown-first'
+
+type Site = Record<string, { type: string; body: string; byAccept?: boolean }>
+
+function fakeFetch(site: Site, seen: string[] = []): FetchLike {
+  return async (url, init) => {
+    seen.push(url)
+    const entry = site[url]
+    const markdownAsked = /text\/markdown/.test(init.headers.Accept ?? '')
+    if (!entry || (entry.byAccept && !markdownAsked)) {
+      return {
+        ok: false,
+        status: 404,
+        headers: { get: () => 'text/html' },
+        text: async () => '<html>404</html>',
+      }
+    }
+    return {
+      ok: true,
+      status: 200,
+      headers: { get: () => entry.type },
+      text: async () => entry.body,
+    }
+  }
+}
+
+const PAGE = 'https://docs.test/guide/install'
+const BODY = '# Install\n\nRun the installer, then sign in with your account.\n'
+
+describe('markdown-first web_read', () => {
+  it('derives sibling and llms.txt candidates', () => {
+    expect(markdownSiblingUrl(new URL(PAGE))).toBe(
+      'https://docs.test/guide/install.md',
+    )
+    expect(markdownSiblingUrl(new URL('https://docs.test/guide/'))).toBe(
+      'https://docs.test/guide/index.md',
+    )
+    expect(markdownSiblingUrl(new URL('https://docs.test/a.md'))).toBeNull()
+    expect(llmsTxtCandidates(new URL('https://docs.test/a/b/page'), 4)).toEqual(
+      [
+        'https://docs.test/a/b/llms.txt',
+        'https://docs.test/a/llms.txt',
+        'https://docs.test/llms.txt',
+      ],
+    )
+  })
+
+  it('uses content negotiation first', async () => {
+    const result = await tryMarkdownFirst(PAGE, {
+      fetchImpl: fakeFetch({
+        [PAGE]: { type: 'text/markdown; charset=utf-8', body: BODY },
+      }),
+    })
+    expect(result.extracted?.extractor).toBe('markdown:accept')
+    expect(result.extracted?.title).toBe('Install')
+    expect(result.sourceUrl).toBe(PAGE)
+  })
+
+  it('falls back to <url>.md and ignores HTML served as markdown', async () => {
+    const result = await tryMarkdownFirst(PAGE, {
+      fetchImpl: fakeFetch({
+        [PAGE]: { type: 'text/markdown', body: '<!doctype html><html></html>' },
+        [`${PAGE}.md`]: { type: 'text/plain', body: BODY },
+      }),
+    })
+    expect(result.extracted?.extractor).toBe('markdown:sibling')
+    expect(result.sourceUrl).toBe(`${PAGE}.md`)
+  })
+
+  it('follows the nearest llms.txt link to this page', async () => {
+    const llms =
+      '# Docs\n\n- [Install](/guide/install.md): how to install\n- [Other](/x.md)\n'
+    const linked = { ...fakeFetch({}) }
+    void linked
+    const result = await tryMarkdownFirst('https://docs.test/guide/install/', {
+      fetchImpl: fakeFetch({
+        'https://docs.test/llms.txt': { type: 'text/plain', body: llms },
+        'https://docs.test/guide/install.md': {
+          type: 'text/markdown',
+          body: BODY,
+        },
+      }),
+    })
+    expect(result.extracted?.extractor).toBe('markdown:llms.txt')
+    expect(result.llmsTxt).toBe('https://docs.test/llms.txt')
+  })
+
+  it('reports an llms.txt that does not list the page, and nothing otherwise', async () => {
+    const result = await tryMarkdownFirst(PAGE, {
+      fetchImpl: fakeFetch({
+        'https://docs.test/llms.txt': {
+          type: 'text/plain',
+          body: '# Site\n\n- [Home](/index.md): the home page of this site\n',
+        },
+      }),
+    })
+    expect(result.extracted).toBeUndefined()
+    expect(result.llmsTxt).toBe('https://docs.test/llms.txt')
+    const none = await tryMarkdownFirst(PAGE, { fetchImpl: fakeFetch({}) })
+    expect(none.extracted).toBeUndefined()
+    expect(none.llmsTxt).toBeUndefined()
+  })
+
+  it('matches llms.txt links regardless of .md, index and trailing slash', () => {
+    expect(
+      findLlmsLink(
+        '[a](https://docs.test/guide/install.md)',
+        'https://docs.test/llms.txt',
+        'https://docs.test/guide/install/',
+      ),
+    ).toBe('https://docs.test/guide/install.md')
+    expect(
+      findLlmsLink('[a](/other.md)', 'https://docs.test/llms.txt', PAGE),
+    ).toBeNull()
+  })
+})
