@@ -1353,7 +1353,9 @@ export const useChatSession = (options?: ChatSessionOptions) => {
       const tabId = await owningTab()
       if (tabId === undefined) return
       const serverUrl = agentUrlRef.current ?? (await resolveAgentServerUrl())
-      await fetch(`${serverUrl}/chat/panels/${tabId}`, {
+      // Routing only: the old conversation's run may still be working in
+      // this tab, and its glow and favicon dot must stay.
+      await fetch(`${serverUrl}/chat/panels/${tabId}?scope=panel`, {
         method: 'DELETE',
       }).catch(() => undefined)
       const views = await conversationPanelViewsStorage.getValue()
