@@ -23,9 +23,12 @@
  * - Codex (`@agentclientprotocol/codex-acp`): Codex applies
  *   `mcp_servers.<name>.tool_timeout_sec` (default 300 s), but the adapter
  *   writes ACP servers as `{ url, http_headers }` over the whole
- *   `mcp_servers` table (1.x) or over the same-named entry (2.x), and 2.x skips
- *   an ACP server whose name CODEX_CONFIG already defines. No supported
- *   channel reaches the ACP-provided server, so the 300 s default stays.
+ *   `mcp_servers` table (1.x) or over the same-named entry (2.x, checked
+ *   through 2.13.0), and 2.x skips an ACP server whose name a Codex config
+ *   layer already defines unless `DISABLE_MCP_CONFIG_FILTERING=true` (which
+ *   Roo sets). No supported channel reaches the ACP-provided server, so the
+ *   300 s default stays, whether the adapter runs its own Codex or the
+ *   user's (host-acp/installed-cli.ts).
  * - OpenCode (`opencode acp`, a custom agent): 1.x has no per-call default of
  *   its own, so the MCP SDK's 60 s applies unless `experimental.mcp_timeout`
  *   is set; Roo sets it through `OPENCODE_CONFIG_CONTENT`, which OpenCode

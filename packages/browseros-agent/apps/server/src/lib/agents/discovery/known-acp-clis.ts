@@ -11,7 +11,9 @@
  *
  * - `builtin` CLIs (Claude Code, Codex) map to the server's own adapter types,
  *   which launch the pinned `@agentclientprotocol/*` adapter package rather
- *   than the CLI itself (see host-acp/config.ts).
+ *   than the CLI itself (see host-acp/config.ts). The adapter then drives the
+ *   installed CLI when it is at least as new as the one the adapter ships
+ *   (host-acp/installed-cli.ts).
  * - Everything else becomes a `custom` agent whose command is the CLI plus its
  *   ACP mode. The flag or subcommand that starts ACP has changed between
  *   releases of several CLIs, so each lists candidates and the scan keeps the

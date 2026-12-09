@@ -164,6 +164,11 @@ function buildSpawnEnvironment(
   // uppercase process variables must stay at the process-launch boundary.
   return {
     CODEX_CONFIG: JSON.stringify(buildCodexConfig(agent, instructions)),
+    // codex-acp 2.x skips an ACP MCP server whose name any Codex config layer
+    // already defines. Roo's MCP integration writes `mcp_servers.browseros`
+    // into ~/.codex/config.toml, so without this the session would run Roo's
+    // tools without the turn's lease, read-only flag and call budget.
+    DISABLE_MCP_CONFIG_FILTERING: 'true',
     // Only full access starts the CLI unattended; the narrower modes leave
     // Codex in its own default mode.
     ...(accessMode === 'full'

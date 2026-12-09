@@ -124,7 +124,7 @@ export interface ScanResult {
  * shell profile (or only an interactive `.zshrc`, which `-lc` does not read)
  * puts them on PATH.
  */
-function installerDirs(home: string): string[] {
+export function installerDirs(home: string): string[] {
   return [
     join(home, '.local', 'bin'),
     join(home, '.bun', 'bin'),

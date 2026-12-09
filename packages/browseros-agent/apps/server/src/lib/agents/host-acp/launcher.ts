@@ -10,6 +10,7 @@ import type { AcpAgentType } from '@browseros/shared/schemas/agent'
 import { resolveBundledBun, withBundledBunAcpAdapterEnv } from './bundled-bun'
 import { withBundledNativeBinaryPath } from './bundled-native-binary'
 import { HOST_ACP_ADAPTER_CONFIG, type HostAcpAdapter } from './config'
+import { resolveInstalledCli } from './installed-cli'
 import { splitCommandLine } from './parse-command'
 import { mergePath, resolveLoginShellPath } from './resolve-login-path'
 
@@ -39,6 +40,11 @@ export interface ResolveAcpSpawnCommandInput {
   resolveBundledBun?: typeof resolveBundledBun
   resolveHostBun?: typeof findHostBun
   resolveLoginShellPath?: typeof resolveLoginShellPath
+  /**
+   * Finds the user's own agent CLI for a built-in adapter (installed-cli.ts).
+   * Injected in tests; null keeps the CLI the adapter ships.
+   */
+  resolveInstalledCli?: (adapter: HostAcpAdapter) => string | null
 }
 
 export function resolveAcpSpawnCommand(
@@ -50,7 +56,23 @@ export function resolveAcpSpawnCommand(
     return resolveCustomSpawnCommand(input, platform)
   }
 
-  const config = HOST_ACP_ADAPTER_CONFIG[input.agentType as HostAcpAdapter]
+  const adapter = input.agentType as HostAcpAdapter
+  const config = HOST_ACP_ADAPTER_CONFIG[adapter]
+  // The adapter runs the user's own CLI when it is at least as new as the one
+  // it ships; the caller's environment still wins.
+  const installedCli = (
+    input.resolveInstalledCli ??
+    ((target: HostAcpAdapter) =>
+      resolveInstalledCli({
+        spec: HOST_ACP_ADAPTER_CONFIG[target].installedCli,
+        env: input.env,
+        platform,
+      }))
+  )(adapter)
+  const spawnEnv: Record<string, string> = {
+    ...(installedCli ? { [config.installedCli.pathEnv]: installedCli } : {}),
+    ...input.spawnEnv,
+  }
 
   const resolve = input.resolveBundledBun ?? resolveBundledBun
   const bunPath = resolve({
@@ -80,7 +102,7 @@ export function resolveAcpSpawnCommand(
             }),
             platform,
           }),
-          ...input.spawnEnv,
+          ...spawnEnv,
         },
         platform,
         bunPath,
@@ -108,7 +130,7 @@ export function resolveAcpSpawnCommand(
           config.acpPackageSpec,
           config.acpBin,
         ],
-        { ...input.spawnEnv },
+        { ...spawnEnv },
         platform,
         hostBun,
       ),
@@ -124,9 +146,9 @@ export function resolveAcpSpawnCommand(
   })
   const bundledNativePathAdded =
     pathValue(hostEnv, platform) !== pathValue(hostPath, platform)
-  const spawnEnv = {
+  const npxSpawnEnv = {
     ...(bundledNativePathAdded ? hostEnv : {}),
-    ...input.spawnEnv,
+    ...spawnEnv,
   }
   const hostArgv =
     platform === 'win32'
@@ -136,7 +158,7 @@ export function resolveAcpSpawnCommand(
   return {
     argv: withSpawnEnvironment(
       hostArgv,
-      spawnEnv,
+      npxSpawnEnv,
       platform,
       'node',
       platform === 'win32',

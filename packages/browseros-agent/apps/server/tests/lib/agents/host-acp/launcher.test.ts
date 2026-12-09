@@ -18,6 +18,13 @@ const stubBunPresent: typeof import('../../../../src/lib/agents/host-acp/bundled
 const stubBunMissing: typeof import('../../../../src/lib/agents/host-acp/bundled-bun').resolveBundledBun =
   () => null
 
+const noInstalledCli = () => null
+
+/** `spec` as cmd.exe receives it: every `^` doubled by the caret escape. */
+function cmdEscaped(spec: string): string {
+  return spec.replaceAll('^', '^^')
+}
+
 const stubHostBunMissing: typeof import('../../../../src/lib/agents/host-acp/launcher').findHostBun =
   () => null
 
@@ -35,6 +42,7 @@ describe('resolveAcpSpawnCommand', () => {
       env: { PATH: '/usr/bin' },
       resourcesDir: '/fake/resources',
       resolveBundledBun: stubBunPresent,
+      resolveInstalledCli: noInstalledCli,
     })
     expect(out).not.toBeNull()
     expect(out?.source).toBe('bundled-bun')
@@ -57,6 +65,7 @@ describe('resolveAcpSpawnCommand', () => {
       env: { PATH: '/usr/bin' },
       resourcesDir: '/fake/resources',
       resolveBundledBun: stubBunPresent,
+      resolveInstalledCli: noInstalledCli,
     })
     expect(out?.source).toBe('bundled-bun')
     expect(out?.argv).toEqual([
@@ -85,6 +94,7 @@ describe('resolveAcpSpawnCommand', () => {
         INITIAL_AGENT_MODE: 'agent-full-access',
       },
       resolveBundledBun: stubBunPresent,
+      resolveInstalledCli: noInstalledCli,
     })
     expect(out.argv).toContain(`CODEX_CONFIG=${codexConfig}`)
     expect(out.argv).toContain('INITIAL_AGENT_MODE=agent-full-access')
@@ -96,6 +106,7 @@ describe('resolveAcpSpawnCommand', () => {
       agentType: 'claude',
       resourcesDir: '/fake/resources',
       resolveBundledBun: stubBunMissing,
+      resolveInstalledCli: noInstalledCli,
       resolveHostBun: stubHostBunMissing,
     })
     expect(out?.source).toBe('host-npx-fallback')
@@ -110,6 +121,7 @@ describe('resolveAcpSpawnCommand', () => {
       resourcesDir: '/fake/resources',
       spawnEnv: { INITIAL_AGENT_MODE: 'agent-full-access' },
       resolveBundledBun: stubBunMissing,
+      resolveInstalledCli: noInstalledCli,
       resolveHostBun: () => '/usr/local/bin/bun',
     })
     expect(out?.source).toBe('host-bun')
@@ -134,6 +146,7 @@ describe('resolveAcpSpawnCommand', () => {
       resourcesDir: '/fake/resources',
       spawnEnv: { INITIAL_AGENT_MODE: 'agent-full-access' },
       resolveBundledBun: stubBunMissing,
+      resolveInstalledCli: noInstalledCli,
       resolveHostBun: stubHostBunMissing,
     })
     expect(out.argv[0]).toBe('env')
@@ -149,6 +162,7 @@ describe('resolveAcpSpawnCommand', () => {
       agentType: 'claude',
       resourcesDir: '/Applications/BrowserOS.app/Contents/Resources',
       resolveBundledBun: () => bunWithSpaces,
+      resolveInstalledCli: noInstalledCli,
     })
     const bunIndex = out.argv.indexOf(bunWithSpaces)
     expect(out.argv[0]).toBe('env')
@@ -172,6 +186,7 @@ describe('resolveAcpSpawnCommand', () => {
       platform: 'win32',
       spawnEnv: { INITIAL_AGENT_MODE: 'agent-full-access' },
       resolveBundledBun: () => WINDOWS_BUN_PATH,
+      resolveInstalledCli: noInstalledCli,
     })
 
     expect(out?.source).toBe('bundled-bun')
@@ -205,6 +220,7 @@ describe('resolveAcpSpawnCommand', () => {
       resourcesDir: 'C:\\missing',
       spawnEnv: { INITIAL_AGENT_MODE: 'agent-full-access' },
       resolveBundledBun: stubBunMissing,
+      resolveInstalledCli: noInstalledCli,
       resolveHostBun: stubHostBunMissing,
     })
 
@@ -217,7 +233,9 @@ describe('resolveAcpSpawnCommand', () => {
       '/c',
     ])
     expect(payload.argv[4]).toContain('npx')
-    expect(payload.argv[4]).toContain('@agentclientprotocol/codex-acp@^^1.10.0')
+    expect(payload.argv[4]).toContain(
+      cmdEscaped(HOST_ACP_ADAPTER_CONFIG.codex.acpPackageSpec),
+    )
     expect(payload.env.INITIAL_AGENT_MODE).toBe('agent-full-access')
   })
 
@@ -230,6 +248,7 @@ describe('resolveAcpSpawnCommand', () => {
       },
       platform: 'win32',
       resolveBundledBun: stubBunMissing,
+      resolveInstalledCli: noInstalledCli,
       resolveHostBun: stubHostBunMissing,
     })
 
@@ -237,7 +256,7 @@ describe('resolveAcpSpawnCommand', () => {
     const payload = decodeEnvironmentPayload(out.argv[3])
     expect(payload.argv[0]).toBe('C:\\Windows\\System32\\cmd.exe')
     expect(payload.argv[4]).toContain(
-      '@agentclientprotocol/claude-agent-acp@^^0.75.1',
+      cmdEscaped(HOST_ACP_ADAPTER_CONFIG.claude.acpPackageSpec),
     )
   })
 
@@ -246,8 +265,82 @@ describe('resolveAcpSpawnCommand', () => {
       agentType: 'codex',
       resourcesDir: '/fake/resources',
       resolveBundledBun: stubBunPresent,
+      resolveInstalledCli: noInstalledCli,
     })
     expect(out?.argv.join('\n')).not.toContain('CODEX_HOME')
+  })
+
+  it('names the installed Codex CLI for the adapter when one qualifies', () => {
+    const out = resolveAcpSpawnCommand({
+      agentType: 'codex',
+      env: { PATH: '/usr/bin' },
+      platform: 'darwin',
+      resourcesDir: '/fake/resources',
+      spawnEnv: { INITIAL_AGENT_MODE: 'agent-full-access' },
+      resolveBundledBun: stubBunMissing,
+      resolveHostBun: () => '/usr/local/bin/bun',
+      resolveInstalledCli: (adapter) =>
+        adapter === 'codex' ? '/Users/me/.local/bin/codex' : null,
+    })
+    expect(out.argv.slice(0, 3)).toEqual([
+      'env',
+      'CODEX_PATH=/Users/me/.local/bin/codex',
+      'INITIAL_AGENT_MODE=agent-full-access',
+    ])
+    expect(out.argv).toContain(HOST_ACP_ADAPTER_CONFIG.codex.acpPackageSpec)
+  })
+
+  it('names the installed Claude Code CLI on every launcher tier', () => {
+    const tiers = [
+      { resolveBundledBun: stubBunPresent },
+      {
+        resolveBundledBun: stubBunMissing,
+        resolveHostBun: () => '/usr/local/bin/bun',
+      },
+      { resolveBundledBun: stubBunMissing, resolveHostBun: stubHostBunMissing },
+    ]
+    for (const tier of tiers) {
+      const out = resolveAcpSpawnCommand({
+        agentType: 'claude',
+        env: { PATH: '/usr/bin' },
+        platform: 'darwin',
+        resourcesDir: '/fake/resources',
+        ...tier,
+        resolveInstalledCli: () => '/opt/claude/bin/claude',
+      })
+      expect(out.argv).toContain(
+        'CLAUDE_CODE_EXECUTABLE=/opt/claude/bin/claude',
+      )
+    }
+  })
+
+  it('lets the caller environment override the installed CLI path', () => {
+    const out = resolveAcpSpawnCommand({
+      agentType: 'codex',
+      env: { PATH: '/usr/bin' },
+      platform: 'darwin',
+      spawnEnv: { CODEX_PATH: '/custom/codex' },
+      resolveBundledBun: stubBunMissing,
+      resolveHostBun: () => '/usr/local/bin/bun',
+      resolveInstalledCli: () => '/Users/me/.local/bin/codex',
+    })
+    expect(out.argv).toContain('CODEX_PATH=/custom/codex')
+    expect(out.argv.join('\n')).not.toContain('.local/bin/codex')
+  })
+
+  it('never looks for an installed CLI for a custom agent', () => {
+    let asked = false
+    resolveAcpSpawnCommand({
+      agentType: 'custom',
+      customCommand: 'my-agent',
+      platform: 'darwin',
+      resolveLoginShellPath: () => undefined,
+      resolveInstalledCli: () => {
+        asked = true
+        return '/x/codex'
+      },
+    })
+    expect(asked).toBe(false)
   })
 })
 
@@ -283,6 +376,7 @@ describe('resolveAcpSpawnCommand (custom)', () => {
       customCommand: 'my-agent --stdio',
       resourcesDir: '/fake/resources',
       resolveBundledBun: stubBunPresent,
+      resolveInstalledCli: noInstalledCli,
       platform: 'darwin',
       resolveLoginShellPath: noLoginPath,
     })
