@@ -319,3 +319,41 @@ describe('resolveInlineLimit', () => {
     expect(resolveInlineLimit(10_000_000)).toBe(200_000)
   })
 })
+
+describe('evaluate returns when the script opens a dialog', () => {
+  it('reports the dialog instead of waiting on a paused page', async () => {
+    const listeners: Array<(d: unknown) => void> = []
+    const session = {
+      Runtime: {
+        evaluate: () => {
+          for (const l of listeners)
+            l({ pageId: 3, type: 'confirm', message: 'Submit?', url: 'x' })
+          return new Promise(() => {})
+        },
+        terminateExecution: async () => {},
+      },
+    }
+    const result = await executeTool(
+      evaluate,
+      { page: 3, code: 'document.querySelector("button").click()' },
+      {
+        session: {
+          pages: {
+            getSession: async () => ({ session }),
+            getInfo: () => ({ url: 'https://example.com/evaluate' }),
+          },
+          pageUi: {
+            supported: true,
+            pendingDialog: () => undefined,
+            onDialog: (_page: number, l: (d: unknown) => void) => {
+              listeners.push(l)
+              return () => {}
+            },
+          },
+        } as unknown as BrowserSession,
+      },
+    )
+    expect(result.isError).toBeFalsy()
+    expect(result.structuredContent).toMatchObject({ dialogOpen: true })
+  })
+})

@@ -7,6 +7,7 @@ import {
   textResult,
   throwIfAborted,
 } from './framework'
+import { formatDialogNote, pageUiOf, raceDialog } from './page-ui-notes'
 
 // Default pause for for="time"; kept separate from the timeout so a large
 // timeout can't balloon a no-value pause (a model that crams the duration
@@ -14,19 +15,29 @@ import {
 export const DEFAULT_PAUSE_MS = 2_000
 // Waiting is this tool's explicit purpose, so nothing here imposes a time
 // limit (the owner forbids cutting off agent work): a pause lasts as long as
-// asked (#2701: never silently shortened), and a text/selector wait polls
-// until it matches or the user presses Stop. Only a caller-supplied `timeout`
-// ends a wait early, and then the result says matched: false.
+// asked (#2701: never silently shortened). A text/selector wait never gives
+// up either, but it checks in with the agent every CHECK_IN_MS so a wait for
+// something that will not appear can't hold the task silently. Only a
+// caller-supplied `timeout` ends a wait for good (matched: false).
 //
 // A client that abandons calls after a fixed ceiling (ToolContext.callBudgetMs,
 // see call-budget.ts) gets a "still waiting" hand-back just before it, with
 // the arguments that continue the same wait; the wait itself never gives up.
 const POLL_MS = 300
+// A text/selector wait reports back to the agent at least this often, even
+// for clients with no call ceiling. This is a check-in, not a give-up: the
+// result carries the arguments that continue the same wait. Without it a
+// wait for text that lives where document.body can't see it (a PDF viewer,
+// a cross-origin frame, a page that navigated elsewhere) held the agent
+// silently until the user steered it.
+export const CHECK_IN_MS = 30_000
+/** Overridable in tests only. */
+export const waitTiming = { checkInMs: CHECK_IN_MS }
 
 export const wait = defineTool({
   name: 'wait',
   description:
-    'Pause before continuing. Prefer acting directly and reading the diff; use wait only when there is no reliable UI signal yet. for="time" (default) pauses for value ms, never shortened (an explicit timeout caps it lower); "text" waits for a substring to appear; "selector" waits for a CSS selector to match. "text"/"selector" keep polling until they match or the user stops the task, unless you pass timeout; they return { matched: true }, or { matched: false } when your timeout ran out - they do not throw, so check matched before trusting the page is ready. If the result says still waiting (stillWaiting: true), call wait again with the arguments it gives to continue the same wait. value is optional; for "time" it defaults to 2000ms, so calling wait with just a page pauses ~2s.',
+    'Pause before continuing. Prefer acting directly and reading the diff; use wait only when there is no reliable UI signal yet. for="time" (default) pauses for value ms, never shortened (an explicit timeout caps it lower); "text" waits for a substring to appear; "selector" waits for a CSS selector to match. "text"/"selector" poll the page and same-origin frames (not PDF viewers or cross-origin frames); they return { matched: true }, or { matched: false } when your timeout ran out - they do not throw, so check matched before trusting the page is ready. They check back every 30s with stillWaiting: true; then look at the page before deciding, and call wait again with the arguments given only if the thing is still coming. value is optional; for "time" it defaults to 2000ms, so calling wait with just a page pauses ~2s.',
   input: z
     .object({
       page: z.number().int(),
@@ -85,25 +96,34 @@ export const wait = defineTool({
       )
     }
 
+    const checkIn = startCallBudget({
+      callBudgetMs: Math.min(
+        ctx.callBudgetMs ?? waitTiming.checkInMs,
+        waitTiming.checkInMs,
+      ),
+    })
     const { session } = await ctx.session.pages.getSession(args.page)
-    const expression =
-      args.for === 'text'
-        ? `(document.body?.innerText ?? '').includes(${JSON.stringify(value)})`
-        : `!!document.querySelector(${JSON.stringify(value)})`
+    const expression = waitExpression(args.for, value)
 
     const startedAt = Date.now()
     const deadline =
       timeout === undefined ? Number.POSITIVE_INFINITY : startedAt + timeout
     while (Date.now() < deadline) {
       throwIfAborted(ctx.signal)
-      const result = await session.Runtime.evaluate({
-        expression,
-        returnByValue: true,
-      })
+      const race = await raceDialog(pageUiOf(ctx.session), args.page, () =>
+        session.Runtime.evaluate({ expression, returnByValue: true }),
+      )
+      if (race.kind === 'dialog') {
+        return textResult(
+          `stopped waiting for ${args.for} ${JSON.stringify(value)}: the page opened a dialog and is paused until it is answered. ${formatDialogNote(race.dialog)} Answer it with the dialog tool, then wait again if needed.`,
+          { matched: false, dialogOpen: true },
+        )
+      }
+      const result = race.value
       if (result.result?.value === true) {
         return textResult(`matched (${args.for})`, { matched: true })
       }
-      if (budget.expired()) {
+      if (budget.expired() || checkIn.expired()) {
         const next = {
           page: args.page,
           for: args.for,
@@ -113,14 +133,17 @@ export const wait = defineTool({
           }),
         }
         return textResult(
-          `still waiting for ${args.for} ${JSON.stringify(value)}: not matched yet after ${Date.now() - startedAt}ms, and this client ends a tool call soon. Call wait again with ${JSON.stringify(next)} to keep waiting.`,
+          `still waiting for ${args.for} ${JSON.stringify(value)}: not matched yet after ${Date.now() - startedAt}ms. It may never appear here: check the page (snapshot or screenshot), since the text can sit in a PDF viewer or cross-origin frame this wait can't read, or the page may have gone elsewhere. To keep waiting, call wait again with ${JSON.stringify(next)}.`,
           { matched: false, stillWaiting: true, next },
         )
       }
       await abortableDelay(
         boundedByBudget(
-          Math.min(POLL_MS, Math.max(0, deadline - Date.now())),
-          budget,
+          boundedByBudget(
+            Math.min(POLL_MS, Math.max(0, deadline - Date.now())),
+            budget,
+          ),
+          checkIn,
         ) ?? 0,
         ctx.signal,
       )
@@ -131,6 +154,33 @@ export const wait = defineTool({
     )
   },
 })
+
+/**
+ * The page check for a text/selector wait. It also looks inside same-origin
+ * frames, where many course and form pages render their content.
+ */
+export function waitExpression(kind: 'text' | 'selector', value: string) {
+  const check =
+    kind === 'text'
+      ? `(d) => (d.body?.innerText ?? '').includes(${JSON.stringify(value)})`
+      : `(d) => !!d.querySelector(${JSON.stringify(value)})`
+  return `(() => {
+  const check = ${check};
+  const seen = new Set();
+  const visit = (d, depth) => {
+    if (!d || seen.has(d) || depth > 4) return false;
+    seen.add(d);
+    try { if (check(d)) return true; } catch { return false; }
+    for (const f of d.querySelectorAll('iframe,frame')) {
+      let inner = null;
+      try { inner = f.contentDocument; } catch {}
+      if (visit(inner, depth + 1)) return true;
+    }
+    return false;
+  };
+  return visit(document, 0);
+})()`
+}
 
 /**
  * Resolves a for="time" pause: the requested ms, optionally capped by an

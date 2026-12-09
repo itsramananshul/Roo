@@ -21,7 +21,7 @@ import { recordBrowserOutputFile } from './output-file'
  * returned `since` handle waits for it. Without it, a click on something that
  * never downloads would leave the agent waiting with nothing to tell it why.
  */
-const DOWNLOAD_START_CHECK_IN_MS = 60_000
+export const DOWNLOAD_START_CHECK_IN_MS = 60_000
 
 /**
  * Longest wait for another task's `download` to finish with the download

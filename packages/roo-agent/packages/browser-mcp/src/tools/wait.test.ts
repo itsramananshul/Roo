@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'bun:test'
 import type { BrowserSession } from '@roo/browser-core/core/session'
 import { executeTool } from './framework'
-import { resolveTimeWaitMs, wait } from './wait'
+import { resolveTimeWaitMs, wait, waitExpression, waitTiming } from './wait'
 
 // A for="time" pause touches no session; only executeTool's tail reads pages.
 const timeCtx = {
@@ -172,5 +172,94 @@ describe('wait under a client call budget', () => {
       next: { page: 1, for: 'text', value: 'Order placed' },
     })
     expect(textOf(result)).toContain('still waiting')
+  })
+})
+
+describe('wait checks in with the agent (no client budget)', () => {
+  it('hands an unmatched text wait back instead of holding the task', async () => {
+    const session = {
+      Runtime: { evaluate: async () => ({ result: { value: false } }) },
+    }
+    const saved = waitTiming.checkInMs
+    waitTiming.checkInMs = 40
+    try {
+      const result = await executeTool(
+        wait,
+        { page: 1, for: 'text', value: 'Behavior of Gases' },
+        {
+          session: {
+            pages: { getSession: async () => ({ session }) },
+          } as unknown as BrowserSession,
+        },
+      )
+      expect(result.isError).toBeFalsy()
+      expect(result.structuredContent).toMatchObject({
+        matched: false,
+        stillWaiting: true,
+        next: { page: 1, for: 'text', value: 'Behavior of Gases' },
+      })
+      expect(textOf(result)).toContain('check the page')
+    } finally {
+      waitTiming.checkInMs = saved
+    }
+  })
+
+  it('returns when the page opens a dialog instead of polling a frozen page', async () => {
+    const listeners: Array<(d: unknown) => void> = []
+    const tracker = {
+      supported: true,
+      pendingDialog: () => undefined,
+      onDialog: (_page: number, listener: (d: unknown) => void) => {
+        listeners.push(listener)
+        return () => {}
+      },
+    }
+    const session = {
+      Runtime: {
+        evaluate: () => {
+          for (const l of listeners)
+            l({ pageId: 1, type: 'confirm', message: 'Submit?', url: 'x' })
+          return new Promise(() => {})
+        },
+      },
+    }
+    const result = await executeTool(
+      wait,
+      { page: 1, for: 'text', value: 'Saved' },
+      {
+        session: {
+          pages: { getSession: async () => ({ session }) },
+          pageUi: tracker,
+        } as unknown as BrowserSession,
+      },
+    )
+    expect(result.structuredContent).toMatchObject({
+      matched: false,
+      dialogOpen: true,
+    })
+  })
+})
+
+describe('waitExpression', () => {
+  it('looks inside same-origin frames', () => {
+    const inner = {
+      body: { innerText: 'Exp 9: Behavior of Gases' },
+      querySelectorAll: () => [],
+    }
+    const outer = {
+      body: { innerText: 'Course page' },
+      querySelectorAll: () => [{ contentDocument: inner }],
+      querySelector: () => null,
+    }
+    const run = new Function(
+      'document',
+      `return ${waitExpression('text', 'Behavior of Gases')}`,
+    )
+    expect(run(outer)).toBe(true)
+    expect(
+      new Function('document', `return ${waitExpression('text', 'Nope')}`)(
+        outer,
+      ),
+    ).toBe(false)
   })
 })
