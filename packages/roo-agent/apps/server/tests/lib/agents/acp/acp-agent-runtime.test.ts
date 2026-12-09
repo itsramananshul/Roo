@@ -24,6 +24,7 @@ import type {
 } from 'acpx/runtime'
 import { createFileSessionStore } from 'acpx/runtime'
 import type { UIMessage, UIMessageChunk } from 'ai'
+import { accessModeSection } from '../../../../src/agent/access-mode-rules'
 import { ChatService } from '../../../../src/api/services/chat-service'
 import {
   AcpAgentPreparationError,
@@ -162,7 +163,9 @@ describe('AcpAgentRuntime', () => {
       nonInteractivePermissions: 'deny',
       sessionOptions: {
         model: 'claude-opus-4-1',
-        systemPrompt: { append: ROO_ACP_INSTRUCTIONS },
+        systemPrompt: {
+          append: `${ROO_ACP_INSTRUCTIONS}\n${accessModeSection('full')}\n`,
+        },
       },
       mcpServers: [
         {

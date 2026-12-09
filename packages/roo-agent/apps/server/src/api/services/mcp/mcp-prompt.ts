@@ -36,7 +36,7 @@ Error recovery — a failed step is not a reason to stop:
 - Ref not found or element gone → the failed act result includes a fresh snapshot; retry with its refs. After navigation all refs are stale.
 - Element not visible → act kind="scroll", snapshot, retry.
 - A call that keeps failing → do not repeat it; change approach: fresh snapshot or find, a different element, the keyboard (act kind="press"), a direct URL, or another tool.
-- Ask the user only when blocked by something only they can provide: login or 2FA, CAPTCHA, payment details, missing information, or a decision.
+- A failed step is never a reason to stop or ask the user; the access mode rules say when you may ask.
 
 ## External Integrations (Klavis Strata)
 

@@ -9,6 +9,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { type AcpSessionRecord, createFileSessionStore } from 'acpx/runtime'
+import { accessModeSection } from '../../../../src/agent/access-mode-rules'
 import { buildAcpAgentPolicy } from '../../../../src/lib/agents/acp/acp-agent-policy'
 import { ROO_ACP_INSTRUCTIONS } from '../../../../src/lib/agents/acp/roo-instructions'
 import type { AcpAgentDefinition } from '../../../../src/lib/agents/agent-types'
@@ -131,7 +132,10 @@ describe('buildAcpAgentPolicy', () => {
     })
     expect(policy.sessionOptions).toEqual({
       model: 'claude-opus-4-1',
-      systemPrompt: { append: ROO_ACP_INSTRUCTIONS },
+      // Every mode carries its rules on when to stop or ask; full by default.
+      systemPrompt: {
+        append: `${ROO_ACP_INSTRUCTIONS}\n${accessModeSection('full')}\n`,
+      },
     })
     expect(policy.fullAccessModeCandidates).toEqual(['bypassPermissions'])
   })
@@ -245,7 +249,9 @@ describe('buildAcpAgentPolicy', () => {
     expect(rendered).toContain('secret')
     expect(policy.sessionOptions).toEqual({
       model: 'gpt-x',
-      systemPrompt: { append: 'Extra instructions.' },
+      systemPrompt: {
+        append: `Extra instructions.\n\n${accessModeSection('full')}`,
+      },
     })
     expect(policy.fullAccessModeCandidates).toEqual(['bypass'])
     // Roo MCP is injected regardless of agent type.
@@ -269,7 +275,9 @@ describe('buildAcpAgentPolicy', () => {
     })
 
     expect(policy.fullAccessModeCandidates).toEqual([])
-    expect(policy.sessionOptions).toEqual({})
+    expect(policy.sessionOptions).toEqual({
+      systemPrompt: { append: accessModeSection('full') },
+    })
   })
 
   it('appends manual rules and does not grant the unattended mode', async () => {

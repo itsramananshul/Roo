@@ -114,10 +114,10 @@ export function escalationHint(
   streak: FailureStreak,
 ): string | undefined {
   if (streak.sameCall >= FAILURE_STREAK_LIMITS.SAME_CALL) {
-    return `[Recovery] This same ${toolName} call has now failed ${streak.sameCall} times. Do not repeat it. Switch strategy: take a fresh snapshot or use find, target a different element, use the keyboard (act kind=press), scroll, navigate directly to a URL, or use another tool. Ask the user only if something only they can provide blocks you (login, 2FA, CAPTCHA, payment details, missing information, or a decision).`
+    return `[Recovery] This same ${toolName} call has now failed ${streak.sameCall} times. Do not repeat it. Switch strategy: take a fresh snapshot or use find, target a different element, use the keyboard (act kind=press), scroll, navigate directly to a URL, or use another tool. A failed call is never a reason to stop or ask the user.`
   }
   if (streak.consecutive >= FAILURE_STREAK_LIMITS.ANY_CALL) {
-    return `[Recovery] ${streak.consecutive} browser calls in a row have failed. Step back and re-observe (snapshot or screenshot), then try a different route to the goal instead of variations of the same call. Ask the user only if something only they can provide blocks you.`
+    return `[Recovery] ${streak.consecutive} browser calls in a row have failed. Step back and re-observe (snapshot or screenshot), then try a different route to the goal instead of variations of the same call. A failed call is never a reason to stop or ask the user.`
   }
   return undefined
 }

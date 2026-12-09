@@ -79,9 +79,10 @@ describe('structure and size', () => {
     }
   })
 
-  it('is materially smaller than the v6 prompt (well under 8000 chars)', () => {
-    // v6 assembled ~16,900 chars. The reduction target is a ~65% cut.
-    expect(buildRegular().length).toBeLessThan(8000)
+  it('is materially smaller than the v6 prompt (well under 8500 chars)', () => {
+    // v6 assembled ~16,900 chars. The reduction target is a ~50% cut; the
+    // access mode rules (when to stop or ask) are part of every prompt.
+    expect(buildRegular().length).toBeLessThan(8500)
   })
 
   it('security appears before execution (primacy for the trust boundary)', () => {
@@ -179,7 +180,9 @@ describe('unified answer-and-act mode', () => {
     const prompt = buildRegular()
     expect(prompt).toContain('A task: do it end to end with your tools')
     expect(prompt).toContain('Finish what you start')
-    expect(prompt).toContain('Stop only when one of these is true')
+    expect(prompt).toContain(
+      'Stop when the task is complete and verified, or when the access mode rules let you',
+    )
     expect(prompt.indexOf('<requests>')).toBeLessThan(
       prompt.indexOf('<execution>'),
     )
@@ -198,17 +201,36 @@ describe('unified answer-and-act mode', () => {
 // ---------------------------------------------------------------------------
 
 describe('access mode', () => {
-  it('full and auto carry no behavioural restriction', () => {
-    expect(buildRegular({ accessMode: 'full' })).not.toContain('<access_mode>')
-    expect(buildRegular({ accessMode: 'auto' })).not.toContain('<access_mode>')
+  it('full access keeps going and asks only for what it cannot do itself', () => {
+    const prompt = buildRegular({ accessMode: 'full' })
+    expect(prompt).toContain('<access_mode>')
+    expect(prompt).toContain('Full access: finish the task without asking')
+    expect(prompt).toContain('never a reason to stop, report or ask')
+    expect(prompt).toContain(
+      'override any other stop rule and any remembered note',
+    )
+    // The old general stop list (ambiguity → ask) no longer applies in Full access.
+    expect(prompt).not.toContain('ask one targeted clarifying question')
   })
 
-  it('manual restricts acting to explicit orders without removing tools', () => {
-    const prompt = buildRegular({ accessMode: 'manual' })
-    expect(prompt).toContain('<access_mode>')
-    expect(prompt).toContain(
-      'Act on the browser only when the current user message explicitly orders it',
+  it('defaults to full access', () => {
+    expect(buildRegular()).toContain(
+      'Full access: finish the task without asking',
     )
+  })
+
+  it('auto asks only for what the user alone can resolve', () => {
+    const prompt = buildRegular({ accessMode: 'auto' })
+    expect(prompt).toContain('Auto mode: work on your own')
+    expect(prompt).toContain(
+      'Ask only when something the user alone can resolve',
+    )
+  })
+
+  it('manual asks before acting without removing tools', () => {
+    const prompt = buildRegular({ accessMode: 'manual' })
+    expect(prompt).toContain('Manual mode: ask before you do anything')
+    expect(prompt).toContain('wait for the user’s go-ahead')
     expect(prompt).toContain('observe and report')
   })
 })
@@ -280,7 +302,9 @@ describe('execution', () => {
     // "it stops halfway" behaviour this product must not have.
     expect(prompt).not.toContain('3-4 attempts')
     expect(prompt).toContain('Finish what you start')
-    expect(prompt).toContain('Stop only when one of these is true')
+    expect(prompt).toContain(
+      'Stop when the task is complete and verified, or when the access mode rules let you',
+    )
     expect(prompt).toContain('change the approach')
   })
 
