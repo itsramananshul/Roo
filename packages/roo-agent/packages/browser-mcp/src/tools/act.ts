@@ -9,15 +9,22 @@ import {
   textResult,
 } from './framework'
 import { latestMarks, type PageMark, pageMarksKey } from './marks-store'
+import { type SelectOutcome, selectInControl } from './select-widget'
 
 type InputApi = ReturnType<BrowserSession['input']>
+
+/** What a kind may need beyond the input layer (select reads the page). */
+interface ActEnv {
+  session: BrowserSession
+  page: number
+}
 
 // Flat (not discriminated-union) schema: some providers reject nested anyOf JSON Schema. The kind
 // is validated at runtime in the handler. All page mutation goes through this one tool.
 export const act = defineTool({
   name: 'act',
   description:
-    'Act on the page using refs from the last snapshot. kinds: click, type (into focused element), fill (one field via ref+value, or many via fields[]), press (a key/combo), hover, focus, check, uncheck, select (an option value), scroll, drag. Prefer the ref-based kinds; use the coordinate kinds (click_at/type_at/hover_at/drag_at) only when the target is not in the snapshot. Reads back a diff of what changed (control its size with the diff param) - re-snapshot if you need fresh refs. If a click or fill fails, scroll the target into view and retry once. To act on a numbered box from the latest screenshot_marks of this page, pass mark=N instead of ref (or instead of x/y for the *_at kinds; targetMark for the drag target). Never type credentials into a page you navigated to yourself; only into pages the user already opened or explicitly directed you to.',
+    'Act on the page using refs from the last snapshot. kinds: click, type (into focused element), fill (one field via ref+value, or many via fields[]), press (a key/combo), hover, focus, check, uncheck, select (an option label or value; works on native selects and custom comboboxes/listboxes, and refuses with a code: option_not_found lists the options, ambiguous, not_editable, malformed_value), scroll, drag. Prefer the ref-based kinds; use the coordinate kinds (click_at/type_at/hover_at/drag_at) only when the target is not in the snapshot. Reads back a diff of what changed (control its size with the diff param) - re-snapshot if you need fresh refs. If a click or fill fails, scroll the target into view and retry once. To act on a numbered box from the latest screenshot_marks of this page, pass mark=N instead of ref (or instead of x/y for the *_at kinds; targetMark for the drag target). Never type credentials into a page you navigated to yourself; only into pages the user already opened or explicitly directed you to.',
   input: z
     .object({
       page: z.number().int(),
@@ -115,7 +122,7 @@ export const act = defineTool({
       ctx.session,
       args.page,
       args.kind,
-      () => runKind(resolved, input),
+      () => runKind(resolved, input, { session: ctx.session, page: args.page }),
     )
     if (outcome.status === 'blocked') {
       return errorResult(`act ${args.kind} was not run. ${outcome.note}`)
@@ -278,6 +285,7 @@ function applyTargetMark(
 type ActHandler = (
   args: ActArgs,
   input: InputApi,
+  env: ActEnv,
 ) => Promise<ToolResult | undefined>
 
 const ACT_HANDLERS: Record<string, ActHandler> = {
@@ -301,10 +309,11 @@ const ACT_HANDLERS: Record<string, ActHandler> = {
 async function runKind(
   args: ActArgs,
   input: InputApi,
+  env: ActEnv,
 ): Promise<ToolResult | undefined> {
   const handler = ACT_HANDLERS[args.kind]
   return handler
-    ? handler(args, input)
+    ? handler(args, input, env)
     : errorResult(`act: unknown kind "${args.kind}".`)
 }
 
@@ -422,12 +431,45 @@ async function uncheck(
 async function select(
   args: ActArgs,
   input: InputApi,
+  env: ActEnv,
 ): Promise<ToolResult | undefined> {
   if (!args.ref || args.value === undefined) {
     return errorResult('act select: ref and value are required.')
   }
-  await input.selectOption(args.ref, args.value)
-  return undefined
+  const { session, backendNodeId } = await env.session
+    .observe(env.page)
+    .resolveRef(args.ref)
+  const outcome = await selectInControl(
+    session,
+    { press: (key) => input.press(key) },
+    backendNodeId,
+    args.value,
+  )
+  return outcome.ok ? undefined : selectRefusal(outcome)
+}
+
+/** A typed select refusal: the code leads the text and is in structuredContent. */
+export function selectRefusal(
+  outcome: Extract<SelectOutcome, { ok: false }>,
+): ToolResult {
+  const lines = [`${outcome.code}: ${outcome.message}`]
+  if (outcome.matches?.length) {
+    lines.push(`Matches: ${outcome.matches.map((m) => `"${m}"`).join(', ')}`)
+  }
+  if (outcome.options?.length) {
+    lines.push(
+      `Available options: ${outcome.options.map((o) => `"${o}"`).join(', ')}`,
+    )
+  }
+  return {
+    content: [{ type: 'text', text: lines.join('\n') }],
+    isError: true,
+    structuredContent: {
+      code: outcome.code,
+      ...(outcome.options && { options: outcome.options }),
+      ...(outcome.matches && { matches: outcome.matches }),
+    },
+  }
 }
 
 async function scroll(
