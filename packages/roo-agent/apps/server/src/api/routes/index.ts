@@ -30,6 +30,7 @@ import { createMcpManagerRoutes } from './mcp-manager'
 import { createMemoryRoutes } from './memory'
 import { createOAuthRoutes } from './oauth'
 import { createPlaybookRoutes } from './playbooks'
+import { createPointRoutes } from './point'
 import { createProviderRoutes } from './provider'
 import { createProviderModelRoutes } from './provider-models'
 import { createProvidersRoutes } from './providers'
@@ -163,6 +164,8 @@ export function createApiRoutes(deps: CreateApiRoutesDeps): Hono<Env> {
   app.use('/playbooks/*', requireTrustedAppOrigin())
   // Demonstration recording reads what the user clicks and types in a tab.
   app.use('/demo-recording/*', requireTrustedAppOrigin())
+  // Point at it: puts a tab into the element picker and returns a crop of it.
+  app.use('/point/*', requireTrustedAppOrigin())
   // Search returns snippets of conversations and memory notes.
   app.use('/search/*', requireTrustedAppOrigin())
   // These carry provider credentials in the clear, so they need the
@@ -198,6 +201,7 @@ export function createApiRoutes(deps: CreateApiRoutesDeps): Hono<Env> {
   app.route('/memory', createMemoryRoutes())
   app.route('/playbooks', createPlaybookRoutes())
   app.route('/demo-recording', createDemoRecordingRoutes({ browserSession }))
+  app.route('/point', createPointRoutes({ browserSession }))
   app.route('/search', createSearchRoutes())
   app.route('/providers/models', createProviderModelRoutes())
   app.route('/providers', createProvidersRoutes())

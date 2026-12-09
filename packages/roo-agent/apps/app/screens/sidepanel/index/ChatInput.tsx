@@ -10,6 +10,7 @@ import {
 } from 'react'
 import { TabPickerPopover } from '@/components/elements/tab-picker-popover'
 import { cn } from '@/lib/utils'
+import { PointAtButton } from './PointAtButton'
 import { VoiceInputButton } from './VoiceInputButton'
 
 interface MentionState {
@@ -429,6 +430,14 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
                 <span className="sr-only">Attach files</span>
               </button>
             </>
+          )}
+          {onAddFiles && (
+            <PointAtButton
+              input={input}
+              onInputChange={onInputChange}
+              onAddFiles={onAddFiles}
+              disabled={!canAttach}
+            />
           )}
           <VoiceInputButton
             input={input}
