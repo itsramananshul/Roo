@@ -1,114 +1,139 @@
-# BrowserOS Agent
+# Roo agent platform
 
-The agent platform behind [BrowserOS neo](../../README.md): `claw-app` plus `claw-server`.
+This workspace is Roo: the side-panel extension, the local server that runs the agent, and
+the browser tool catalogue. Roo's product is the native side panel plus server. The older
+`claw-*` projects are still in the tree for history, but they are not built into or loaded
+by Roo. Some directory, package and file names (this folder, `@browseros/*` packages, build
+artifact names) are legacy identifiers awaiting a rename; use them as they are.
 
-## Start here instead
+User documentation lives in [`docs/`](../../docs) (a Mintlify site). Engineering notes,
+including architecture, security, remote access and test evidence, live in
+[`docs/project/`](../../docs/project).
 
-Setup, the dev loop, what each project is built with, and where the code lives are all in the contributing guides. This file does not repeat them.
+## Workspace layout
 
-- **[Contributing to BrowserOS neo](CONTRIBUTING.md)**
-- **[Root contributing guide](../../CONTRIBUTING.md)** for the browser build, the CLA and PR conventions
+```
+packages/browseros-agent/
+├─ apps/
+│  ├─ app/            the extension (WXT + React, MV3): side panel, settings, new tab,
+│  │                  Files shelf, playbooks, schedules and watches, updates, voice,
+│  │                  content scripts (page context, selection, voice hotkey, glow)
+│  ├─ server/         the local server (Bun + Hono): /chat and the run registry, the
+│  │                  native agent loop (AI SDK), the ACP runtime for CLI agents and CLI
+│  │                  discovery, memory, schedules, page watches, playbooks, sandbox,
+│  │                  updates, transcription, phone access, SQLite via Drizzle
+│  ├─ app-onboard/    first-run flow
+│  └─ claw-app/, claw-onboard/, claw-server/   legacy projects, kept for history, not shipped
+├─ packages/
+│  ├─ browser-mcp/    the browser tool registry (src/tools) and the document engine
+│  │                  (src/documents: PDF, Office, OCR, invoices)
+│  ├─ browser-core/   CDP session, snapshots, input
+│  ├─ acpx-ai-provider/  ACP provider used to drive CLI agents
+│  ├─ shared/         schemas, constants and env registry shared by app and server
+│  └─ …               build tooling, CDP protocol types, diagnostics
+├─ scripts/           build scripts (scripts/build/*.ts), test-suite runner, codegen
+└─ tools/             dev launcher (tools/dev), test-browser launcher
+```
 
-What follows is reference material for people already set up: how environment configuration works, how the server is configured at startup, and how production artifacts are built.
+Where to add things:
 
-## Environment configuration
+- **Browser tools**: `packages/browser-mcp/src/tools/`, registered in `registry.ts`.
+- **Tools that need server state** (playbooks, watches, sandbox): factories in
+  `apps/server/src/api/services/mcp/server-tools.ts`. Both lists are served on one `/mcp`
+  catalogue to native agents, CLI agents and external MCP clients. Mark a tool
+  `readOnlyHint: true` only if it changes nothing, and update
+  [`docs/tools.mdx`](../../docs/tools.mdx).
+- **Database changes**: schema in `apps/server/src/lib/db/schema/`, migrations in
+  `apps/server/src/lib/db/migrations/`.
 
-Two root env files, both gitignored:
+## Setup
 
-| File | Used by |
+Bun is the only package manager (`packageManager: bun@1.4.2`; npm, yarn and pnpm are
+blocked).
+
+```sh
+cd packages/browseros-agent
+bun install
+```
+
+### Environment files
+
+Two root env files, both gitignored: `.env.development` (dev, tests, codegen) and
+`.env.production` (release builds). Their tracked templates, `.env.development.example` and
+`.env.production.example`, are generated from
+[`packages/shared/src/env/registry.ts`](packages/shared/src/env/registry.ts). Run
+`bun run env:examples` after changing the registry; CI checks for drift.
+
+### Server config
+
+The server reads a sidecar JSON passed with `--config <path>` (see `config.sample.json`):
+
+| Field | Meaning |
 |---|---|
-| `.env.development` | Local development, tests, app and server runs, codegen inputs |
-| `.env.production` | Release builds and upload scripts |
+| `ports.server` | HTTP port for the extension API, `/mcp` and the phone page |
+| `ports.cdp` | Chromium's CDP port; the server connects as a client |
+| `ports.proxy` | Browser proxy port |
+| `directories.resources` | Packaged resources (bundled Bun, etc.) |
+| `directories.execution` | Logs and scratch output |
+| `flags.allow_remote_in_mcp` | Allow non-loopback MCP clients (default false) |
+| `instance.*` | Optional install and version metadata |
 
-Their tracked templates, `.env.development.example` and `.env.production.example`, are **generated** from [`@browseros/shared/env/registry`](packages/shared/src/env/registry.ts). Run `bun run env:examples` after changing the registry. CI drift-checks the generated output, so a registry change without a regenerated example fails the build.
+## Everyday commands
 
-Existing checkouts that still have old per-app env files can run `bun run env:migrate` to merge those values into the root files.
+Run from `packages/browseros-agent` unless noted.
 
-### Sections
-
-| Section | File | Purpose |
-|---|---|---|
-| `dev-tools` | `.env.development` | Codegen and local tooling inputs such as `CDP_PROTOCOL_JSON` and `BROWSEROS_BINARY` |
-| `app` | `.env.development` | Extension and local BrowserOS launch settings: dev ports, public Vite values, source-map upload, optional GraphQL schema path |
-| `claw` | `.env.development` | BrowserOS neo overrides: API URL, user-data dir, CDP port, `BROWSERCLAW_DIR` |
-| `server` | `.env.development`, `.env.production` | Server config URL, telemetry, Sentry, `NODE_ENV`, log level, local server test settings |
-| `upload` | `.env.production` | Cloudflare R2 credentials and bucket for artifact uploads |
-
-Production build and upload scripts read `.env.production` plus exported process env through `@browseros/shared/env/*`, and **exported process env wins**. A missing required value fails with an error naming the key, the section, and the file.
-
-## Server sidecar config
-
-`claw-server` reads its startup configuration from a sidecar JSON file passed as `--config <path>`, rather than from flags or env. `tools/dev`, dogfood, and Chromium-managed launches all generate this file.
-
-| Field | Description |
+| Task | Command |
 |---|---|
-| `ports.server` | HTTP server port: the MCP endpoint and the cockpit API |
-| `ports.cdp` | Chromium CDP port, which the server connects to as a client |
-| `ports.proxy` | Browser proxy port emitted by Chromium |
-| `directories.resources` | Packaged resources root |
-| `flags.devMode` | Run as a dev server beside the installed app: its own state dir, and no automatic agent config provisioning. Defaults to on for debug builds |
-| `replay.retentionDays` | Days to keep session replays |
-| `instance.*` | Optional browser and client metadata |
+| Typecheck every package | `bun run typecheck` |
+| Lint (Biome) | `bun run lint` (`bun run lint:fix` to apply fixes) |
+| Lint + typecheck + Fallow | `bun run check` |
+| All test suites | `bun run test` |
+| Server test groups | `cd apps/server && bun run test:api` (also `test:agent`, `test:tools`, `test:lib`, `test:browser`, `test:integration`) |
+| Browser tool tests | `cd packages/browser-mcp && bun test` |
+| Extension tests / typecheck | `cd apps/app && bun run test` / `bun run typecheck` |
+| Run the server against a dev browser | `bun run start:server` (uses `config.dev.json` and `.env.development`) |
+| Extension dev loop | `bun run dev:watch` (or `dev:watch:new`, which passes `--new`) |
 
-Default local ports are `9100` for the server, `9000` for CDP, and `9300` for the extension. The dev supervisor may pick others; see the contributing guide.
+Typecheck uses the native TypeScript 7 compiler, which does **not** pick up `@types/*`
+packages implicitly. Each tsconfig lists its ambient types in `compilerOptions.types`. A
+package that omits them looks fine in an editor and fails with `Cannot find name 'Bun'`.
 
-## Typecheck: a gotcha worth knowing
+Repo-wide `bun run lint` can report CRLF formatting noise on Windows checkouts; judge a
+change by `bunx biome check <changed files>`.
 
-`bun run typecheck` uses the native TypeScript 7 compiler, the Go-native build. Unlike an editor's bundled classic TypeScript, it does **not** implicitly include every `@types/*` package it finds. Each tsconfig has to list its ambient type packages in `compilerOptions.types`; the root defaults to `["node", "bun"]`.
+## Builds
 
-A new package that omits this looks green in your editor and then fails CI with `Cannot find name 'Bun'` or `Cannot find name 'process'`. Add the names to that package's `types` array. For editor parity, install your editor's native TypeScript 7 support.
+### Extension
 
-## Production artifacts
-
-```bash
-bun run build:claw-server               # five-platform BrowserOS neo Rust resources, uploads zips to R2
-bun run build:claw-onboard:resources    # the onboarding flow's resources, uploads to R2
+```sh
+bun run build:agent        # wxt build → apps/app/dist/chrome-mv3
 ```
 
-### BrowserOS neo Rust artifacts
+### Server
 
-The Rust builder runs on macOS and produces the same five resource zips as `release-claw-server.yml`: macOS ARM64 and x64, Linux ARM64 and x64, and Windows x64. Darwin targets use Cargo and Xcode, Linux targets use Zig with a glibc 2.17 floor, and Windows uses the MSVC ABI through `cargo-xwin`.
-
-One-time host toolchain:
-
-```bash
-xcrun --find clang || xcode-select --install
-brew install rustup zig llvm cmake nasm
-rustup-init
-export PATH="$(brew --prefix llvm)/bin:$PATH"
-
-cargo install --locked cargo-zigbuild --version 0.23.0
-cargo install --locked cargo-xwin --version 0.23.0
-rustup target add \
-  aarch64-apple-darwin \
-  x86_64-apple-darwin \
-  aarch64-unknown-linux-gnu \
-  x86_64-unknown-linux-gnu \
-  x86_64-pc-windows-msvc
+```sh
+bun scripts/build/server.ts --target=darwin-arm64 --ci
+bun scripts/build/server.ts --target=windows-x64 --ci
 ```
 
-The build preflights every selected target before compiling and repeats the install command for anything missing. `cargo-xwin` downloads and caches the Microsoft CRT and Windows SDK on its first run.
+The output is `dist/prod/server/browseros-server-resources-<target>.zip`, and its
+`artifact-metadata.json` carries the version from `apps/server/package.json`.
 
-**Uploads are the default.** Without `--ci` or `--no-upload`, a build pushes its zips to R2. Pass one of them for a local build.
+- `--ci` builds locally without R2 upload credentials and inlines placeholder values for the
+  production-only variables (`POSTHOG_API_KEY`, `SENTRY_DSN`). Without `--ci` or `--no-upload`,
+  a build tries to upload to R2.
+- Prefer one `--target` at a time for local builds; `--target=all` also stages remote
+  resources and needs network access to R2.
 
-```bash
-bun scripts/build/claw-server.ts --target=all --ci        # all five, no R2 credentials needed
-bun scripts/build/claw-server.ts --target=darwin-arm64 --no-upload    # one target, local only
-```
+## Releasing
 
-## Focused test groups
-
-The full suites are `bun run test` and `bun run test:rust`. When you want a narrower loop:
-
-```bash
-cargo test -p claw-server          # the Rust backend only
-bun run test:claw-api-contract     # the API contract fixtures and schema
-bun run test:claw-mcp-contract     # the MCP tool surface against a real browser
-bun run test:claw-mcp-smoke        # a quick pass of the same
-```
-
-Both MCP suites skip unless `BROWSEROS_BINARY` points at a browser executable.
+[`RELEASING.md`](RELEASING.md) is the checklist: version bumps (they must agree, or the
+updater keeps offering the release you just installed), the server build, the macOS DMG
+(packaged by a script outside this repository) and Windows installer, asset names the
+updater matches, and publishing on GitHub Releases. The updater itself lives in
+`apps/server/src/lib/updates/` and `apps/app/screens/updates/`.
 
 ## License
 
-AGPL-3.0, same as the rest of the repo. See [LICENSE](../../LICENSE).
+AGPL-3.0-or-later, as the rest of the repository; see [LICENSE](../../LICENSE) and the
+[root README](../../README.md).

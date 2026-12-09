@@ -15,6 +15,8 @@
       "!packages/agent-cursor/src",
       "!packages/agent-cursor/tests/fixtures/golden.json",
       "!contracts/claw-mcp/fixtures/pages",
+      // Captured-style page markup for web_read extractor tests.
+      "!packages/browser-mcp/src/tools/web-read/fixtures",
       "!crates/neo-sdk/neo-captcha/testbed/fixtures/pages",
       "!crates/neo-sdk/neo-captcha/testbed/nov19/pages",
       "!crates/browseros-core/tests/data/captured",
