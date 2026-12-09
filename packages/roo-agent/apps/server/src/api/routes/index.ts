@@ -20,6 +20,7 @@ import { createAcpxProbeRoutes } from './acpx-probe'
 import { createAgentRoutes } from './agents'
 import { createChatRoutes } from './chat'
 import { createConversationRoutes } from './conversations'
+import { createDemoRecordingRoutes } from './demo-recording'
 import { createDiagnosticsRoute } from './diagnostics'
 import { createFilesRoutes } from './files'
 import { createHealthRoute } from './health'
@@ -159,6 +160,8 @@ export function createApiRoutes(deps: CreateApiRoutesDeps): Hono<Env> {
   app.use('/memory/*', requireTrustedAppOrigin())
   // Playbooks are recorded from the user's conversations.
   app.use('/playbooks/*', requireTrustedAppOrigin())
+  // Demonstration recording reads what the user clicks and types in a tab.
+  app.use('/demo-recording/*', requireTrustedAppOrigin())
   // Search returns snippets of conversations and memory notes.
   app.use('/search/*', requireTrustedAppOrigin())
   // These carry provider credentials in the clear, so they need the
@@ -191,6 +194,7 @@ export function createApiRoutes(deps: CreateApiRoutesDeps): Hono<Env> {
   app.route('/files', createFilesRoutes())
   app.route('/memory', createMemoryRoutes())
   app.route('/playbooks', createPlaybookRoutes())
+  app.route('/demo-recording', createDemoRecordingRoutes({ browserSession }))
   app.route('/search', createSearchRoutes())
   app.route('/providers/models', createProviderModelRoutes())
   app.route('/providers', createProvidersRoutes())

@@ -24,6 +24,7 @@ import {
 } from '@/components/ui/card'
 import { usePlaybooks } from '@/modules/playbooks/playbooks.hooks'
 import { EditPlaybookDialog } from './EditPlaybookDialog'
+import { RecordDemonstration } from './RecordDemonstration'
 
 /** The prompt a "Run" hands to a new chat; the agent resolves it with playbook_run. */
 function runPlaybookPrompt(name: string): string {
@@ -134,10 +135,12 @@ export const PlaybooksPage: FC = () => {
         <h1 className="font-semibold text-2xl">Playbooks</h1>
         <p className="mt-1 text-muted-foreground text-sm">
           Procedures the assistant can repeat. Save one from any chat with "Save
-          as playbook", or ask the assistant to remember how to do something.
-          Everything stays on this device.
+          as playbook", ask the assistant to remember how to do something, or
+          record yourself doing it once. Everything stays on this device.
         </p>
       </div>
+
+      <RecordDemonstration />
 
       {error && (
         <p className="text-destructive text-sm">
