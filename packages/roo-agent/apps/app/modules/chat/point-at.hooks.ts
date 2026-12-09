@@ -1,0 +1,103 @@
+import type { PointRoutes } from '@roo/server'
+import { hc } from 'hono/client'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { useAgentServerUrl } from '@/modules/browser/agent-server-url.hooks'
+import type { PointedElement } from './point-at'
+
+/** How often the panel asks whether the user has picked yet. */
+const POLL_MS = 400
+
+type PickState =
+  | { status: 'picked'; element: PointedElement }
+  | { status: 'cancelled' }
+  | { status: 'error'; error: string }
+
+function client(baseUrl: string) {
+  return hc<PointRoutes>(`${baseUrl}/point`)
+}
+
+async function errorOf(response: {
+  status: number
+  json: () => Promise<unknown>
+}): Promise<string> {
+  const body = (await response.json().catch(() => ({}))) as { error?: string }
+  return body.error ?? `Request failed with status ${response.status}`
+}
+
+/**
+ * Runs one "Point at it" pick in the tab the panel belongs to: starts the
+ * picker, polls until the user clicks an element or presses Esc, and can be
+ * cancelled from the panel. No time limit; unmounting cancels.
+ */
+export function usePointAt() {
+  const { baseUrl } = useAgentServerUrl()
+  const [pointing, setPointing] = useState(false)
+  const current = useRef<{ pickId: string; stopped: boolean } | null>(null)
+
+  const cancel = useCallback(async () => {
+    const pick = current.current
+    if (!pick || !baseUrl) return
+    pick.stopped = true
+    current.current = null
+    setPointing(false)
+    await client(baseUrl)
+      [':pickId'].cancel.$post({ param: { pickId: pick.pickId } })
+      .catch(() => undefined)
+  }, [baseUrl])
+
+  useEffect(
+    () => () => {
+      void cancel()
+    },
+    [cancel],
+  )
+
+  const point = useCallback(
+    async (tabId: number, prompt?: string): Promise<PickState> => {
+      if (!baseUrl) {
+        return {
+          status: 'error',
+          error: 'The agent server is not available yet.',
+        }
+      }
+      await cancel()
+      const api = client(baseUrl)
+      const started = await api.start.$post({ json: { tabId, prompt } })
+      if (!started.ok) {
+        return { status: 'error', error: await errorOf(started) }
+      }
+      const { pickId } = (await started.json()) as { pickId: string }
+      const pick = { pickId, stopped: false }
+      current.current = pick
+      setPointing(true)
+      try {
+        for (;;) {
+          await new Promise((resolve) => setTimeout(resolve, POLL_MS))
+          if (pick.stopped) return { status: 'cancelled' }
+          const polled = await api[':pickId'].$get({ param: { pickId } })
+          if (!polled.ok) {
+            return { status: 'error', error: await errorOf(polled) }
+          }
+          const body = (await polled.json()) as
+            | { status: 'waiting' }
+            | { status: 'cancelled' }
+            | { status: 'error'; error: string }
+            | PointedElement
+          if (body.status === 'waiting') continue
+          if (body.status === 'picked') {
+            return { status: 'picked', element: body }
+          }
+          return body
+        }
+      } finally {
+        if (current.current === pick) {
+          current.current = null
+          setPointing(false)
+        }
+      }
+    },
+    [baseUrl, cancel],
+  )
+
+  return { point, cancel, pointing }
+}
