@@ -41,8 +41,11 @@ export interface BuildPlaybookDeps {
   conversations?: Pick<ConversationStore, 'get'>
 }
 
-/** Safety bounds: a long run still yields a readable, storable playbook. */
-const MAX_STEPS = 150
+/**
+ * Size bounds on individual fields, so one huge typed value or request does
+ * not bloat a step. Every step of the run is kept (no step cap); repeated
+ * look-only calls already collapse into one step.
+ */
 const MAX_VALUE_CHARS = 160
 const MAX_REQUEST_CHARS = 1500
 const MAX_OUTCOME_CHARS = 600
@@ -456,7 +459,7 @@ function pushStep(steps: Step[], next: Step): void {
   steps.push(next)
 }
 
-/** Request, numbered steps (bounded) and outcome, all redacted. */
+/** Request, every numbered step and outcome, all redacted. */
 function renderMarkdown(request: string, steps: Step[], outcome: string) {
   const lines: string[] = ['## Request', '']
   lines.push(
@@ -468,13 +471,10 @@ function renderMarkdown(request: string, steps: Step[], outcome: string) {
   if (!steps.length) {
     lines.push('1. No browser actions were recorded; follow the request.')
   }
-  steps.slice(0, MAX_STEPS).forEach((step, index) => {
+  steps.forEach((step, index) => {
     const times = step.count > 1 ? ` (×${step.count})` : ''
     lines.push(`${index + 1}. ${step.text}${times}`)
   })
-  if (steps.length > MAX_STEPS) {
-    lines.push(`\n_…${steps.length - MAX_STEPS} more steps omitted._`)
-  }
   if (outcome) {
     lines.push(
       '',

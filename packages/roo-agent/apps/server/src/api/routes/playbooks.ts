@@ -12,6 +12,7 @@
  */
 
 import { zValidator } from '@hono/zod-validator'
+import { PLAYBOOK_LIMITS } from '@roo/shared/constants/limits'
 import { Hono } from 'hono'
 import { z } from 'zod'
 import { describeSecret, detectSecret } from '../../lib/memory/credential-guard'
@@ -31,7 +32,11 @@ import { ForkAnchorHintSchema } from './conversations'
 
 const KindSchema = z.enum(PLAYBOOK_KINDS)
 const NameSchema = z.string().trim().min(1).max(120)
-const StepsSchema = z.string().trim().min(1).max(20_000)
+const StepsSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(PLAYBOOK_LIMITS.STEPS_MAX_CHARS)
 const DescriptionSchema = z.string().trim().max(500)
 const DomainSchema = z.string().trim().max(253).nullable()
 

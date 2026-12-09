@@ -48,6 +48,16 @@ export const CONTENT_LIMITS = {
   CONSOLE_META_CHAR: 1_000,
 } as const
 
+/**
+ * Size bound on a playbook's Markdown steps, shared by the editor, the HTTP
+ * routes and the playbook_save tool. A payload bound, not a step cap: the
+ * recorder keeps every step of a long run, and this leaves room for well
+ * over a thousand of them.
+ */
+export const PLAYBOOK_LIMITS = {
+  STEPS_MAX_CHARS: 200_000,
+} as const
+
 export const AGENT_HARNESS_LIMITS = {
   AGENT_NAME_MAX_CHARS: 80,
   /** Maximum number of messages allowed in an agent's pending queue. */
