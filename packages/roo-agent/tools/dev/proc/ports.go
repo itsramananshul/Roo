@@ -163,9 +163,9 @@ func KillPortsAndWait(p Ports, timeout time.Duration) error {
 func BuildEnv(p Ports, nodeEnv string) []string {
 	env := os.Environ()
 	env = append(env,
-		fmt.Sprintf("BROWSEROS_CDP_PORT=%d", p.CDP),
-		fmt.Sprintf("BROWSEROS_SERVER_PORT=%d", p.Server),
-		fmt.Sprintf("BROWSEROS_EXTENSION_PORT=%d", p.Extension),
+		fmt.Sprintf("%sCDP_PORT=%d", EnvPrefix, p.CDP),
+		fmt.Sprintf("%sSERVER_PORT=%d", EnvPrefix, p.Server),
+		fmt.Sprintf("%sEXTENSION_PORT=%d", EnvPrefix, p.Extension),
 		fmt.Sprintf("NODE_ENV=%s", nodeEnv),
 	)
 	return env

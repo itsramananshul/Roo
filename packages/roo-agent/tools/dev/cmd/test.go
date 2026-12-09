@@ -10,9 +10,9 @@ import (
 	"sync"
 	"syscall"
 
-	"browseros-dev/browser"
-	"browseros-dev/proc"
-	"browseros-dev/server"
+	"roo-dev/browser"
+	"roo-dev/proc"
+	"roo-dev/server"
 
 	"github.com/spf13/cobra"
 )
@@ -31,7 +31,7 @@ var (
 
 func init() {
 	testCobraCmd.Flags().BoolVar(&testKeep, "keep", false, "Don't clean up after tests (for debugging)")
-	testCobraCmd.Flags().BoolVar(&testHeadless, "headless", false, "Run BrowserOS headless")
+	testCobraCmd.Flags().BoolVar(&testHeadless, "headless", false, "Run Roo headless")
 	rootCmd.AddCommand(testCobraCmd)
 }
 
@@ -50,7 +50,7 @@ func runTest(cmd *cobra.Command, args []string) error {
 	proc.KillPorts(p)
 	proc.LogMsg(proc.TagInfo, "Ports cleared")
 
-	if n := proc.CleanupTempDirs("browseros-test-"); n > 0 {
+	if n := proc.CleanupTempDirs(proc.TestTempPrefix, proc.LegacyTestTempPrefix); n > 0 {
 		proc.LogMsgf(proc.TagInfo, "Removed %d orphaned temp directories", n)
 	}
 
@@ -106,7 +106,7 @@ func runTest(cmd *cobra.Command, args []string) error {
 	env := proc.BuildEnv(p, "test")
 	serverDir := filepath.Join(root, "apps/server")
 
-	tempDir, err = os.MkdirTemp("", "browseros-test-")
+	tempDir, err = os.MkdirTemp("", proc.TestTempPrefix)
 	if err != nil {
 		cleanup()
 		return fmt.Errorf("creating temp dir: %w", err)
@@ -138,7 +138,7 @@ func runTest(cmd *cobra.Command, args []string) error {
 	}
 	proc.LogMsg(proc.TagServer, "Server ready")
 
-	proc.LogMsg(proc.TagBrowser, "Starting BrowserOS...")
+	proc.LogMsg(proc.TagBrowser, "Starting Roo...")
 	procs = append(procs, proc.StartManaged(ctx, &wg, proc.ProcConfig{
 		Tag:     proc.TagBrowser,
 		Dir:     root,
@@ -149,7 +149,7 @@ func runTest(cmd *cobra.Command, args []string) error {
 			UserDataDir:       tempDir,
 			Headless:          testHeadless,
 			LoadDevExtensions: false,
-			Product:           browser.ProductBrowserOS,
+			Product:           browser.ProductID,
 		}),
 	}))
 

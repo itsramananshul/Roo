@@ -24,7 +24,7 @@ func writeBundle(t *testing.T, bundleVersion string) string {
 	return filepath.Join(contents, "MacOS", "Browser")
 }
 
-func TestNativeBrowserOSVersionTrustsOnlyReleaseStamps(t *testing.T) {
+func TestNativeRooVersionTrustsOnlyReleaseStamps(t *testing.T) {
 	if _, err := exec.LookPath("plutil"); err != nil {
 		t.Skip("plutil is only available on macOS")
 	}
@@ -35,14 +35,14 @@ func TestNativeBrowserOSVersionTrustsOnlyReleaseStamps(t *testing.T) {
 		"":               "",
 	}
 	for bundleVersion, want := range cases {
-		if got := NativeBrowserOSVersion(writeBundle(t, bundleVersion)); got != want {
+		if got := NativeRooVersion(writeBundle(t, bundleVersion)); got != want {
 			t.Fatalf("CFBundleVersion %q: got %q, want %q", bundleVersion, got, want)
 		}
 	}
-	if got := NativeBrowserOSVersion(filepath.Join(t.TempDir(), "not-a-bundle", "chrome")); got != "" {
+	if got := NativeRooVersion(filepath.Join(t.TempDir(), "not-a-bundle", "chrome")); got != "" {
 		t.Fatalf("binary outside a bundle reported %q", got)
 	}
-	if got := NativeBrowserOSVersion(""); got != "" {
+	if got := NativeRooVersion(""); got != "" {
 		t.Fatalf("empty binary reported %q", got)
 	}
 }

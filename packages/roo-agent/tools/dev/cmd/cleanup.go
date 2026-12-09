@@ -7,7 +7,7 @@ import (
 	"os"
 	"time"
 
-	"browseros-dev/proc"
+	"roo-dev/proc"
 
 	"github.com/spf13/cobra"
 )
@@ -15,7 +15,7 @@ import (
 var cleanupCmd = &cobra.Command{
 	Use:   "cleanup",
 	Short: "Kill target processes and remove orphaned temp directories",
-	Long:  "Stops target BrowserOS processes, clears target ports, and removes target temp directories.",
+	Long:  "Stops target Roo processes, clears target ports, and removes target temp directories.",
 	RunE:  runCleanup,
 }
 
@@ -25,7 +25,7 @@ var (
 	cleanupQuick              bool
 	cleanupYes                bool
 	cleanupTarget             string
-	cleanupBrowserOSDir       string
+	cleanupRooDir             string
 	cleanupPortsValue         string
 	cleanupBrowserUserDataDir string
 )
@@ -37,9 +37,9 @@ type safeCleanupOptions struct {
 
 func init() {
 	cleanupCmd.Flags().StringVar(&cleanupTarget, "target", targetDev, "Cleanup target: dev or prod")
-	cleanupCmd.Flags().StringVar(&cleanupBrowserOSDir, "browseros-dir", "", "Override target BrowserOS state directory")
+	cleanupCmd.Flags().StringVar(&cleanupRooDir, "roo-dir", "", "Override target Roo state directory")
 	cleanupCmd.Flags().StringVar(&cleanupPortsValue, "ports", "", "Override ports as cdp,server,extension")
-	cleanupCmd.Flags().StringVar(&cleanupBrowserUserDataDir, "browser-user-data-dir", "", "Override BrowserOS user-data dir to stop")
+	cleanupCmd.Flags().StringVar(&cleanupBrowserUserDataDir, "browser-user-data-dir", "", "Override Roo user-data dir to stop")
 	cleanupCmd.Flags().BoolVar(&cleanupOnlyPorts, "only-ports", false, "Only kill port processes")
 	cleanupCmd.Flags().BoolVar(&cleanupOnlyTemps, "only-temps", false, "Only remove temp directories (stop watch owners first)")
 	cleanupCmd.Flags().BoolVar(&cleanupQuick, "quick", false, "Run safe cleanup only")
@@ -56,7 +56,7 @@ func runCleanup(cmd *cobra.Command, args []string) error {
 	}
 	target, err := resolveResetTarget(root, resetTargetOptions{
 		Target:             cleanupTarget,
-		BrowserOSDir:       cleanupBrowserOSDir,
+		RooDir:             cleanupRooDir,
 		Ports:              cleanupPortsValue,
 		BrowserUserDataDir: cleanupBrowserUserDataDir,
 	})
@@ -66,7 +66,7 @@ func runCleanup(cmd *cobra.Command, args []string) error {
 	if !cleanupYes && !cleanupQuick {
 		ok, err := confirmYesNo(out, bufio.NewReader(os.Stdin), resetPrompt{
 			Title:  "Run safe cleanup?",
-			Body:   fmt.Sprintf("Stops %s processes, clears target ports, and removes target temp profiles. This does not touch saved BrowserOS data, Lima, containers, or images.", target.Name),
+			Body:   fmt.Sprintf("Stops %s processes, clears target ports, and removes target temp profiles. This does not touch saved Roo data, Lima, containers, or images.", target.Name),
 			Action: "Run safe cleanup for " + target.Name,
 		})
 		if err != nil {
@@ -104,7 +104,7 @@ func runSafeCleanup(out io.Writer, target resetTarget, opts safeCleanupOptions) 
 				return err
 			}
 			if killedBrowsers > 0 {
-				fmt.Fprintf(out, "%s stopped %d BrowserOS %s profile process(es)\n", successStyle.Sprint("Stopped:"), killedBrowsers, target.Name)
+				fmt.Fprintf(out, "%s stopped %d Roo %s profile process(es)\n", successStyle.Sprint("Stopped:"), killedBrowsers, target.Name)
 			}
 		}
 		if target.Ports != nil {

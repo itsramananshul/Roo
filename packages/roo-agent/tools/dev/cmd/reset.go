@@ -10,19 +10,21 @@ import (
 	"path/filepath"
 	"strings"
 
-	"browseros-dev/proc"
+	"roo-dev/proc"
 
 	"github.com/spf13/cobra"
 )
 
 const (
+	// limaVMName is the VM older BrowserOS-era dev setups created. Reset keeps
+	// the old name so it can still stop and delete that existing VM.
 	limaVMName = "browseros-vm"
 )
 
 var resetCmd = &cobra.Command{
 	Use:   "reset",
-	Short: "Guide destructive BrowserOS profile and VM resets",
-	Long:  "Walks through safe cleanup, VM shutdown/deletion, and target BrowserOS state reset.",
+	Short: "Guide destructive Roo profile and VM resets",
+	Long:  "Walks through safe cleanup, VM shutdown/deletion, and target Roo state reset.",
 	RunE:  runReset,
 }
 
@@ -44,16 +46,16 @@ type podmanMachineEntry struct {
 
 var (
 	resetTargetName         string
-	resetBrowserOSDir       string
+	resetRooDir             string
 	resetPortsValue         string
 	resetBrowserUserDataDir string
 )
 
 func init() {
 	resetCmd.Flags().StringVar(&resetTargetName, "target", targetDev, "Reset target: dev or prod")
-	resetCmd.Flags().StringVar(&resetBrowserOSDir, "browseros-dir", "", "Override target BrowserOS state directory")
+	resetCmd.Flags().StringVar(&resetRooDir, "roo-dir", "", "Override target Roo state directory")
 	resetCmd.Flags().StringVar(&resetPortsValue, "ports", "", "Override ports as cdp,server,extension")
-	resetCmd.Flags().StringVar(&resetBrowserUserDataDir, "browser-user-data-dir", "", "Override BrowserOS user-data dir to stop")
+	resetCmd.Flags().StringVar(&resetBrowserUserDataDir, "browser-user-data-dir", "", "Override Roo user-data dir to stop")
 	rootCmd.AddCommand(resetCmd)
 }
 
@@ -67,7 +69,7 @@ func runReset(cmd *cobra.Command, args []string) error {
 	}
 	target, err := resolveResetTarget(root, resetTargetOptions{
 		Target:             resetTargetName,
-		BrowserOSDir:       resetBrowserOSDir,
+		RooDir:             resetRooDir,
 		Ports:              resetPortsValue,
 		BrowserUserDataDir: resetBrowserUserDataDir,
 	})
@@ -79,7 +81,7 @@ func runReset(cmd *cobra.Command, args []string) error {
 
 	if ok, err := confirmYesNo(out, reader, resetPrompt{
 		Title:  "Run safe cleanup first?",
-		Body:   fmt.Sprintf("This stops %s processes, clears target ports, and removes target temp profiles. It does not touch saved BrowserOS data.", target.Name),
+		Body:   fmt.Sprintf("This stops %s processes, clears target ports, and removes target temp profiles. It does not touch saved Roo data.", target.Name),
 		Action: "Run safe cleanup for " + target.Name,
 	}); err != nil {
 		return err
@@ -133,7 +135,7 @@ func runReset(cmd *cobra.Command, args []string) error {
 
 	if ok, err := confirmYesNo(out, reader, resetPrompt{
 		Title:  "Delete VM?",
-		Body:   fmt.Sprintf("This deletes the Lima VM and its container store. %s remains.", target.BrowserOSDir),
+		Body:   fmt.Sprintf("This deletes the Lima VM and its container store. %s remains.", target.RooDir),
 		Action: "Delete browseros-vm",
 	}); err != nil {
 		return err
@@ -154,11 +156,11 @@ func runReset(cmd *cobra.Command, args []string) error {
 func printResetOverview(out io.Writer, target resetTarget) {
 	fmt.Fprintln(out, headerStyle.Sprint(target.Title))
 	fmt.Fprintln(out)
-	fmt.Fprintf(out, "This can reset parts of %s. Pick the smallest reset that matches the problem.\n", pathStyle.Sprint(target.BrowserOSDir))
+	fmt.Fprintf(out, "This can reset parts of %s. Pick the smallest reset that matches the problem.\n", pathStyle.Sprint(target.RooDir))
 	fmt.Fprintln(out)
 	fmt.Fprintf(out, "  %s %s\n", labelStyle.Sprint("Stop VM:"), dimStyle.Sprint("Shuts down browseros-vm. Keeps data."))
 	fmt.Fprintf(out, "  %s %s\n", labelStyle.Sprint("Delete VM:"), dimStyle.Sprint("Removes Lima/container state. Keeps the target state root."))
-	fmt.Fprintf(out, "  %s %s\n", warnStyle.Sprint(target.DeleteRootLabel), dimStyle.Sprint("Deletes the target BrowserOS state root."))
+	fmt.Fprintf(out, "  %s %s\n", warnStyle.Sprint(target.DeleteRootLabel), dimStyle.Sprint("Deletes the target Roo state root."))
 	fmt.Fprintln(out)
 }
 
@@ -204,19 +206,19 @@ func maybeDeleteTargetRoot(out io.Writer, reader *bufio.Reader, target resetTarg
 		out,
 		reader,
 		target.DeleteRootLabel,
-		fmt.Sprintf("This deletes %s. %s", pathStyle.Sprint(target.BrowserOSDir), target.DeleteRootBody),
+		fmt.Sprintf("This deletes %s. %s", pathStyle.Sprint(target.RooDir), target.DeleteRootBody),
 		"DELETE",
 	)
 	if err != nil || !ok {
 		return err
 	}
-	if err := validateDevProfileRootForDeletion(target.BrowserOSDir); err != nil {
+	if err := validateDevProfileRootForDeletion(target.RooDir); err != nil {
 		return err
 	}
-	if err := os.RemoveAll(target.BrowserOSDir); err != nil {
+	if err := os.RemoveAll(target.RooDir); err != nil {
 		return err
 	}
-	fmt.Fprintf(out, "%s %s\n", successStyle.Sprint("Deleted:"), pathStyle.Sprint(target.BrowserOSDir))
+	fmt.Fprintf(out, "%s %s\n", successStyle.Sprint("Deleted:"), pathStyle.Sprint(target.RooDir))
 	return nil
 }
 
@@ -235,7 +237,7 @@ func maybeResetLegacyPodman(out io.Writer, reader *bufio.Reader) error {
 	}
 
 	fmt.Fprintln(out, headerStyle.Sprint("Legacy Podman VM cleanup"))
-	fmt.Fprintln(out, "BrowserOS used Podman before the Lima VM runtime. These machines are legacy for this dev flow.")
+	fmt.Fprintln(out, "Roo used Podman before the Lima VM runtime. These machines are legacy for this dev flow.")
 	for _, machine := range machines {
 		state := "Stopped"
 		if machine.Running {

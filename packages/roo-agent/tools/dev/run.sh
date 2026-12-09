@@ -5,7 +5,7 @@ DIR="$(cd "$(dirname "$0")" && pwd)"
 
 if ! command -v go &>/dev/null; then
   echo ""
-  echo "  Go is required to build browseros-dev but is not installed."
+  echo "  Go is required to build roo-dev but is not installed."
   echo "  Install it with:  brew install go"
   echo "  Or download from: https://go.dev/dl/"
   echo ""
@@ -13,4 +13,4 @@ if ! command -v go &>/dev/null; then
 fi
 
 make -sC "$DIR"
-exec "$DIR/browseros-dev" "$@"
+exec "$DIR/roo-dev" "$@"

@@ -117,7 +117,7 @@ func DefaultWatchRunBaseDir() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(home, ".browseros-dev", "runs"), nil
+	return filepath.Join(ResolveStateDir(home, DevStateDirName), "runs"), nil
 }
 
 // StopAllWatchProcesses terminates every recorded dev watch run.
@@ -208,12 +208,12 @@ func stopOtherWatchRunOwners(baseDir string, identity WatchRunIdentity, currentS
 	}
 }
 
-// KillBrowserProcessesForDevProfiles kills BrowserOS instances using temporary dev/test profiles.
+// KillBrowserProcessesForDevProfiles kills Roo instances using temporary dev/test profiles.
 func KillBrowserProcessesForDevProfiles(timeout time.Duration) (int, error) {
-	return killBrowserProcesses([]string{"/tmp/browseros-dev"}, true, timeout)
+	return killBrowserProcesses([]string{LegacySharedDevUserDataDir}, true, timeout)
 }
 
-// KillBrowserProcessesForUserDataDirs kills BrowserOS instances using the given user-data dirs.
+// KillBrowserProcessesForUserDataDirs kills Roo instances using the given user-data dirs.
 func KillBrowserProcessesForUserDataDirs(userDataDirs []string, timeout time.Duration) (int, error) {
 	return killBrowserProcesses(userDataDirs, false, timeout)
 }
@@ -369,7 +369,7 @@ func currentBrowserProfilePIDs(userDataDirs []string, includeDevTempProfiles boo
 }
 
 func browserProfilePIDsFromPS(output string) []int {
-	return browserProfilePIDsFromPSForUserDataDirs(output, []string{"/tmp/browseros-dev"}, true)
+	return browserProfilePIDsFromPSForUserDataDirs(output, []string{LegacySharedDevUserDataDir}, true)
 }
 
 func browserProfilePIDsFromPSForUserDataDirs(output string, userDataDirs []string, includeDevTempProfiles bool) []int {
@@ -393,7 +393,7 @@ func browserProfilePIDsFromPSForUserDataDirs(output string, userDataDirs []strin
 }
 
 func isDevBrowserProcess(command string) bool {
-	return isBrowserProcessForUserDataDir(command, []string{"/tmp/browseros-dev"}, true)
+	return isBrowserProcessForUserDataDir(command, []string{LegacySharedDevUserDataDir}, true)
 }
 
 func isBrowserProcessForUserDataDir(command string, userDataDirs []string, includeDevTempProfiles bool) bool {
@@ -408,13 +408,24 @@ func isBrowserProcessForUserDataDir(command string, userDataDirs []string, inclu
 			return true
 		}
 	}
-	return includeDevTempProfiles &&
-		(strings.Contains(command, "browseros-dev-") ||
-			strings.Contains(command, "browseros-test-"))
+	if !includeDevTempProfiles {
+		return false
+	}
+	for _, prefix := range DevTempPrefixes() {
+		if strings.Contains(command, prefix) {
+			return true
+		}
+	}
+	return false
 }
 
 func isBrowserAppCommand(command string) bool {
-	return strings.Contains(command, "BrowserOS.app/Contents/MacOS/BrowserOS")
+	for _, app := range browserAppCommands {
+		if strings.Contains(command, app) {
+			return true
+		}
+	}
+	return false
 }
 
 func watchRunPaths(baseDir string, identity WatchRunIdentity) watchRunPathsResult {

@@ -65,14 +65,14 @@ func TestConfirmTypedRequiresExactToken(t *testing.T) {
 func TestResetOverviewTellsUserToUseSmallestReset(t *testing.T) {
 	var out bytes.Buffer
 	printResetOverview(&out, resetTarget{
-		Title:           "BrowserOS dev reset",
-		BrowserOSDir:    "/Users/me/.browseros-dev",
+		Title:           "Roo dev reset",
+		RooDir:          "/Users/me/.browseros-dev",
 		DeleteRootLabel: "Delete dev profile:",
 	})
 
 	text := out.String()
 	for _, want := range []string{
-		"BrowserOS dev reset",
+		"Roo dev reset",
 		"Pick the smallest reset",
 		"/Users/me/.browseros-dev",
 		"Stop VM",

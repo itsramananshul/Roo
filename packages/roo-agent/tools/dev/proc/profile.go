@@ -17,7 +17,7 @@ func DefaultDevUserDataDir(root string) (string, error) {
 	}
 	sum := sha256.Sum256([]byte(absRoot))
 	key := hex.EncodeToString(sum[:])[:8]
-	return filepath.Join(os.TempDir(), fmt.Sprintf("browseros-dev-%s-%s", worktreeLabel(absRoot), key)), nil
+	return filepath.Join(os.TempDir(), fmt.Sprintf("%s%s-%s", DevTempPrefix, worktreeLabel(absRoot), key)), nil
 }
 
 func worktreeLabel(root string) string {

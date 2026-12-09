@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"browseros-dev/proc"
+	"roo-dev/proc"
 )
 
 func TestBuildArgsUsesDevDockIcon(t *testing.T) {
@@ -33,5 +33,28 @@ func TestBuildArgsUsesProductFlag(t *testing.T) {
 	}
 	if !strings.Contains(joined, "--browseros-product=browseros") {
 		t.Fatalf("missing product arg in\n%s", joined)
+	}
+}
+
+func TestBinaryPathDefaultsToRooBundle(t *testing.T) {
+	t.Setenv("ROO_BINARY", "")
+	t.Setenv("BROWSEROS_BINARY", "")
+	if got := BinaryPath(); got != DefaultBrowserBinaryPath {
+		t.Fatalf("expected default %s, got %s", DefaultBrowserBinaryPath, got)
+	}
+	if !strings.HasPrefix(DefaultBrowserBinaryPath, "/Applications/Roo.app/") {
+		t.Fatalf("default should point inside Roo.app: %s", DefaultBrowserBinaryPath)
+	}
+}
+
+func TestBinaryPathHonorsOverrides(t *testing.T) {
+	t.Setenv("ROO_BINARY", "/opt/custom/chrome")
+	if got := BinaryPath(); got != "/opt/custom/chrome" {
+		t.Fatalf("expected ROO_BINARY, got %s", got)
+	}
+	t.Setenv("ROO_BINARY", "")
+	t.Setenv("BROWSEROS_BINARY", "/opt/legacy/chrome")
+	if got := BinaryPath(); got != DefaultBrowserBinaryPath {
+		t.Fatalf("an empty ROO_BINARY wins over the legacy name, got %s", got)
 	}
 }

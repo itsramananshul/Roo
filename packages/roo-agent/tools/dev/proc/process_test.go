@@ -15,7 +15,7 @@ import (
 	"time"
 )
 
-const watchLockHelperEnv = "BROWSEROS_DEV_WATCH_LOCK_HELPER"
+const watchLockHelperEnv = "ROO_DEV_WATCH_LOCK_HELPER"
 
 func TestMain(m *testing.M) {
 	if os.Getenv(watchLockHelperEnv) == "1" {
@@ -86,7 +86,7 @@ func TestDefaultDevUserDataDirIsWorktreeScoped(t *testing.T) {
 	if firstProfile == secondProfile {
 		t.Fatalf("expected distinct profiles, got %s", firstProfile)
 	}
-	if !strings.Contains(firstProfile, "browseros-dev-main-2-") {
+	if !strings.Contains(firstProfile, "roo-dev-main-2-") {
 		t.Fatalf("expected worktree label in %s", firstProfile)
 	}
 }
@@ -171,9 +171,9 @@ func TestAcquireWatchRunLockStopsExistingOwnerByStatePGID(t *testing.T) {
 	cmd := exec.Command(os.Args[0], "-test.run=TestMain")
 	cmd.Env = append(os.Environ(),
 		watchLockHelperEnv+"=1",
-		"BROWSEROS_DEV_WATCH_LOCK_BASE="+baseDir,
-		"BROWSEROS_DEV_WATCH_LOCK_READY="+readyPath,
-		"BROWSEROS_DEV_WATCH_LOCK_IDENTITY="+string(identityJSON),
+		"ROO_DEV_WATCH_LOCK_BASE="+baseDir,
+		"ROO_DEV_WATCH_LOCK_READY="+readyPath,
+		"ROO_DEV_WATCH_LOCK_IDENTITY="+string(identityJSON),
 	)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if err := cmd.Start(); err != nil {
@@ -221,9 +221,9 @@ func TestAcquireWatchRunLockStopsExistingOwnerWithDifferentPorts(t *testing.T) {
 	cmd := exec.Command(os.Args[0], "-test.run=TestMain")
 	cmd.Env = append(os.Environ(),
 		watchLockHelperEnv+"=1",
-		"BROWSEROS_DEV_WATCH_LOCK_BASE="+baseDir,
-		"BROWSEROS_DEV_WATCH_LOCK_READY="+readyPath,
-		"BROWSEROS_DEV_WATCH_LOCK_IDENTITY="+string(identityJSON),
+		"ROO_DEV_WATCH_LOCK_BASE="+baseDir,
+		"ROO_DEV_WATCH_LOCK_READY="+readyPath,
+		"ROO_DEV_WATCH_LOCK_IDENTITY="+string(identityJSON),
 	)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if err := cmd.Start(); err != nil {
@@ -274,9 +274,9 @@ func TestAcquireWatchRunLockStopsLegacyPortKeyedOwner(t *testing.T) {
 	cmd := exec.Command(os.Args[0], "-test.run=TestMain")
 	cmd.Env = append(os.Environ(),
 		watchLockHelperEnv+"=1",
-		"BROWSEROS_DEV_WATCH_LOCK_BASE="+helperBaseDir,
-		"BROWSEROS_DEV_WATCH_LOCK_READY="+readyPath,
-		"BROWSEROS_DEV_WATCH_LOCK_IDENTITY="+string(identityJSON),
+		"ROO_DEV_WATCH_LOCK_BASE="+helperBaseDir,
+		"ROO_DEV_WATCH_LOCK_READY="+readyPath,
+		"ROO_DEV_WATCH_LOCK_IDENTITY="+string(identityJSON),
 	)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if err := cmd.Start(); err != nil {
@@ -344,10 +344,10 @@ func TestAcquireWatchRunLockWaitsForSlowSupervisorCleanup(t *testing.T) {
 			cmd := exec.Command(os.Args[0], "-test.run=TestMain")
 			cmd.Env = append(os.Environ(),
 				watchLockHelperEnv+"=1",
-				"BROWSEROS_DEV_WATCH_LOCK_BASE="+helperBaseDir,
-				"BROWSEROS_DEV_WATCH_LOCK_READY="+readyPath,
-				"BROWSEROS_DEV_WATCH_LOCK_IDENTITY="+string(identityJSON),
-				"BROWSEROS_DEV_WATCH_LOCK_RELEASE="+releasePath,
+				"ROO_DEV_WATCH_LOCK_BASE="+helperBaseDir,
+				"ROO_DEV_WATCH_LOCK_READY="+readyPath,
+				"ROO_DEV_WATCH_LOCK_IDENTITY="+string(identityJSON),
+				"ROO_DEV_WATCH_LOCK_RELEASE="+releasePath,
 			)
 			cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 			if err := cmd.Start(); err != nil {
@@ -398,10 +398,10 @@ func TestAcquireWatchRunLockWaitsForSlowSupervisorCleanup(t *testing.T) {
 }
 
 func runWatchLockHelper() {
-	baseDir := os.Getenv("BROWSEROS_DEV_WATCH_LOCK_BASE")
-	readyPath := os.Getenv("BROWSEROS_DEV_WATCH_LOCK_READY")
+	baseDir := os.Getenv("ROO_DEV_WATCH_LOCK_BASE")
+	readyPath := os.Getenv("ROO_DEV_WATCH_LOCK_READY")
 	var identity WatchRunIdentity
-	if err := json.Unmarshal([]byte(os.Getenv("BROWSEROS_DEV_WATCH_LOCK_IDENTITY")), &identity); err != nil {
+	if err := json.Unmarshal([]byte(os.Getenv("ROO_DEV_WATCH_LOCK_IDENTITY")), &identity); err != nil {
 		os.Exit(2)
 	}
 
@@ -410,7 +410,7 @@ func runWatchLockHelper() {
 		os.Exit(3)
 	}
 	defer lock.Close()
-	releasePath := os.Getenv("BROWSEROS_DEV_WATCH_LOCK_RELEASE")
+	releasePath := os.Getenv("ROO_DEV_WATCH_LOCK_RELEASE")
 	var stop chan os.Signal
 	if releasePath != "" {
 		stop = make(chan os.Signal, 1)

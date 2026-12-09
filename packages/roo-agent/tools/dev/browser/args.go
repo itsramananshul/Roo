@@ -3,8 +3,9 @@ package browser
 import (
 	"fmt"
 	"path/filepath"
+	"strings"
 
-	"browseros-dev/proc"
+	"roo-dev/proc"
 )
 
 type ArgsConfig struct {
@@ -17,20 +18,35 @@ type ArgsConfig struct {
 }
 
 const (
-	ProductBrowserOS = "browseros"
+	// ProductID is the value the prebuilt browser expects for
+	// --browseros-product (BROWSER_PRODUCT_ID in
+	// packages/shared/src/constants/browser-interface.ts).
+	ProductID = "browseros"
 
-	BrowserOSBinaryPath = "/Applications/BrowserOS.app/Contents/MacOS/BrowserOS"
+	// DefaultBrowserBinaryPath is the browser bundled inside Roo.app
+	// (PATHS.DEFAULT_BROWSER_BINARY in packages/shared/src/constants/paths.ts).
+	// Set ROO_BINARY to launch a different build.
+	DefaultBrowserBinaryPath = "/Applications/Roo.app/Contents/Resources/Browser.app/Contents/MacOS/Roo Navigator"
 )
+
+// BinaryPath returns ROO_BINARY (or the BrowserOS-era BROWSEROS_BINARY) when
+// set, otherwise the browser bundled inside Roo.app.
+func BinaryPath() string {
+	if override := strings.TrimSpace(proc.Getenv("BINARY")); override != "" {
+		return override
+	}
+	return DefaultBrowserBinaryPath
+}
 
 // BuildArgs returns the Chromium command for non-WXT dev/test launches.
 func BuildArgs(cfg ArgsConfig) []string {
-	return buildArgs(cfg, BrowserOSBinaryPath)
+	return buildArgs(cfg, BinaryPath())
 }
 
 func buildArgs(cfg ArgsConfig, binaryPath string) []string {
 	product := cfg.Product
 	if product == "" {
-		product = ProductBrowserOS
+		product = ProductID
 	}
 
 	args := []string{binaryPath}

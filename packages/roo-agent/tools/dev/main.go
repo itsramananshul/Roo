@@ -1,6 +1,6 @@
 package main
 
-import "browseros-dev/cmd"
+import "roo-dev/cmd"
 
 func main() {
 	cmd.Execute()

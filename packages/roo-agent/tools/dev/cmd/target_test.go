@@ -9,13 +9,13 @@ import (
 func TestResolveDevTargetReadsDevelopmentEnvPorts(t *testing.T) {
 	root := t.TempDir()
 	if err := os.WriteFile(filepath.Join(root, ".env.development"), []byte(
-		"BROWSEROS_CDP_PORT=9101\nBROWSEROS_SERVER_PORT=9201\nBROWSEROS_EXTENSION_PORT=9301\n",
+		"ROO_CDP_PORT=9101\nROO_SERVER_PORT=9201\nROO_EXTENSION_PORT=9301\n",
 	), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	home := t.TempDir()
 	t.Setenv("HOME", home)
-	t.Setenv("BROWSEROS_DIR", "")
+	t.Setenv("ROO_DIR", "")
 
 	target, err := resolveResetTarget(root, resetTargetOptions{Target: "dev"})
 	if err != nil {
@@ -25,15 +25,15 @@ func TestResolveDevTargetReadsDevelopmentEnvPorts(t *testing.T) {
 	if target.Ports == nil || target.Ports.CDP != 9101 || target.Ports.Server != 9201 || target.Ports.Extension != 9301 {
 		t.Fatalf("unexpected ports: %#v", target.Ports)
 	}
-	if target.BrowserOSDir != filepath.Join(home, ".browseros-dev") {
-		t.Fatalf("unexpected browseros dir: %s", target.BrowserOSDir)
+	if target.RooDir != filepath.Join(home, ".roo-dev") {
+		t.Fatalf("unexpected state dir: %s", target.RooDir)
 	}
 	if len(target.BrowserUserDataDirs) != 2 {
 		t.Fatalf("unexpected browser user data dirs: %#v", target.BrowserUserDataDirs)
 	}
 }
 
-func TestResolveDevTargetFallsBackToExampleEnvPorts(t *testing.T) {
+func TestResolveDevTargetFallsBackToExampleEnvPortsWithLegacyKeys(t *testing.T) {
 	root := t.TempDir()
 	if err := os.WriteFile(filepath.Join(root, ".env.development.example"), []byte(
 		"BROWSEROS_CDP_PORT=9000\nBROWSEROS_SERVER_PORT=9100\nBROWSEROS_EXTENSION_PORT=9300\n",
@@ -41,7 +41,7 @@ func TestResolveDevTargetFallsBackToExampleEnvPorts(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("HOME", t.TempDir())
-	t.Setenv("BROWSEROS_DIR", "")
+	t.Setenv("ROO_DIR", "")
 
 	target, err := resolveResetTarget(root, resetTargetOptions{Target: "dev"})
 	if err != nil {
@@ -57,13 +57,13 @@ func TestResolveDevTargetKeepsWatchOwnershipWithStateOverrides(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	state := filepath.Join(t.TempDir(), "redirected-state")
-	t.Setenv("BROWSEROS_DIR", state)
+	t.Setenv("ROO_DIR", state)
 	for _, override := range []string{"", filepath.Join(t.TempDir(), "flag-state")} {
-		target, err := resolveResetTarget(t.TempDir(), resetTargetOptions{Target: "dev", BrowserOSDir: override})
+		target, err := resolveResetTarget(t.TempDir(), resetTargetOptions{Target: "dev", RooDir: override})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if target.WatchRunStateDir != filepath.Join(home, ".browseros-dev", "runs") {
+		if target.WatchRunStateDir != filepath.Join(home, ".roo-dev", "runs") {
 			t.Fatalf("state override redirected watch ownership metadata: %s", target.WatchRunStateDir)
 		}
 	}
@@ -72,7 +72,7 @@ func TestResolveDevTargetKeepsWatchOwnershipWithStateOverrides(t *testing.T) {
 func TestReadPortsFromEnvFileStripsHashComments(t *testing.T) {
 	path := filepath.Join(t.TempDir(), ".env")
 	if err := os.WriteFile(path, []byte(
-		"BROWSEROS_CDP_PORT=9005#comment\nBROWSEROS_SERVER_PORT=9105 # comment\nBROWSEROS_EXTENSION_PORT=9305\n",
+		"ROO_CDP_PORT=9005#comment\nROO_SERVER_PORT=9105 # comment\nROO_EXTENSION_PORT=9305\n",
 	), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -89,21 +89,72 @@ func TestReadPortsFromEnvFileStripsHashComments(t *testing.T) {
 	}
 }
 
-func TestResolveProdTargetUsesBrowserosStateRoot(t *testing.T) {
+func TestResolveProdTargetUsesRooStateRoot(t *testing.T) {
 	root := t.TempDir()
 	home := t.TempDir()
 	t.Setenv("HOME", home)
-	t.Setenv("BROWSEROS_DIR", "")
+	t.Setenv("ROO_DIR", "")
 
 	target, err := resolveResetTarget(root, resetTargetOptions{Target: "prod"})
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	if target.BrowserOSDir != filepath.Join(home, ".browseros") {
-		t.Fatalf("unexpected browseros dir: %s", target.BrowserOSDir)
+	if target.RooDir != filepath.Join(home, ".roo") {
+		t.Fatalf("unexpected state dir: %s", target.RooDir)
 	}
 	if target.Ports != nil {
 		t.Fatalf("prod target should not clear ports by default: %#v", target.Ports)
+	}
+}
+
+func TestReadPortsFromEnvFilePrefersRooKeys(t *testing.T) {
+	path := filepath.Join(t.TempDir(), ".env")
+	if err := os.WriteFile(path, []byte(
+		"BROWSEROS_CDP_PORT=1\nROO_CDP_PORT=9006\nROO_SERVER_PORT=9106\nBROWSEROS_SERVER_PORT=2\nROO_EXTENSION_PORT=9306\n",
+	), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ports, ok, err := readPortsFromEnvFile(path)
+	if err != nil || !ok {
+		t.Fatalf("expected ports, got ok=%v err=%v", ok, err)
+	}
+	if ports.CDP != 9006 || ports.Server != 9106 || ports.Extension != 9306 {
+		t.Fatalf("ROO_ keys should win: %#v", ports)
+	}
+}
+
+func TestResolveTargetsFallBackToLegacyStateDirs(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("ROO_DIR", "")
+	for _, dir := range []string{".browseros", ".browseros-dev"} {
+		if err := os.MkdirAll(filepath.Join(home, dir), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for target, want := range map[string]string{"dev": ".browseros-dev", "prod": ".browseros"} {
+		resolved, err := resolveResetTarget(t.TempDir(), resetTargetOptions{Target: target, Ports: "9000,9100,9300"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if resolved.RooDir != filepath.Join(home, want) {
+			t.Fatalf("%s target: expected legacy dir %s, got %s", target, want, resolved.RooDir)
+		}
+	}
+}
+
+func TestResolveDevTargetHonorsLegacyStateEnv(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	state := filepath.Join(t.TempDir(), "legacy-env-state")
+	t.Setenv("ROO_DIR", "")
+	os.Unsetenv("ROO_DIR")
+	t.Setenv("BROWSEROS_DIR", state)
+	target, err := resolveResetTarget(t.TempDir(), resetTargetOptions{Target: "dev", Ports: "9000,9100,9300"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if target.RooDir != state {
+		t.Fatalf("expected BROWSEROS_DIR fallback %s, got %s", state, target.RooDir)
 	}
 }

@@ -4,15 +4,15 @@ import (
 	"fmt"
 	"os"
 
-	"browseros-dev/proc"
+	"roo-dev/proc"
 
 	"github.com/spf13/cobra"
 )
 
 var rootCmd = &cobra.Command{
-	Use:   "browseros-dev",
-	Short: "BrowserOS development & testing CLI",
-	Long: proc.BoldColor.Sprint("browseros-dev") + proc.DimColor.Sprint(" — development & testing CLI for BrowserOS") + `
+	Use:   "roo-dev",
+	Short: "Roo development & testing CLI",
+	Long: proc.BoldColor.Sprint("roo-dev") + proc.DimColor.Sprint(" — development & testing CLI for Roo") + `
 
 Manages browser, server, and extension processes for local development and testing.`,
 	CompletionOptions: cobra.CompletionOptions{DisableDefaultCmd: true},

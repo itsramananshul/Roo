@@ -11,8 +11,8 @@ import (
 	"syscall"
 	"time"
 
-	"browseros-dev/browser"
-	"browseros-dev/proc"
+	"roo-dev/browser"
+	"roo-dev/proc"
 
 	"github.com/spf13/cobra"
 )
@@ -96,7 +96,7 @@ func runWatch(cmd *cobra.Command, args []string) error {
 			return err
 		}
 
-		dir, err := os.MkdirTemp("", "browseros-dev-")
+		dir, err := os.MkdirTemp("", proc.DevTempPrefix)
 		if err != nil {
 			return fmt.Errorf("creating temp dir: %w", err)
 		}
@@ -155,7 +155,7 @@ func runWatch(cmd *cobra.Command, args []string) error {
 	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM, syscall.SIGQUIT)
 
 	var wg sync.WaitGroup
-	procs, err := startBrowserOSWatch(ctx, &wg, root, env, p, reservations, userDataDir, watchManual)
+	procs, err := startRooWatch(ctx, &wg, root, env, p, reservations, userDataDir, watchManual)
 	if err != nil {
 		return err
 	}
@@ -210,14 +210,16 @@ func buildWatchEnv(p proc.Ports, userDataDir string) ([]string, error) {
 func buildWatchEnvWithResolvedState(p proc.Ports, userDataDir string, stateKey string, stateDir string) []string {
 	env := proc.BuildEnv(p, "development")
 	env = replaceEnvValue(env, stateKey, stateDir)
-	return append(env, fmt.Sprintf("BROWSEROS_USER_DATA_DIR=%s", userDataDir))
+	return append(env, fmt.Sprintf("%sUSER_DATA_DIR=%s", proc.EnvPrefix, userDataDir))
 }
 
-// resolveWatchStateDir selects the server state root: an explicit BROWSEROS_DIR
-// override wins, otherwise the shared dev directory under the home folder.
+// resolveWatchStateDir selects the server state root: an explicit ROO_DIR (or
+// BrowserOS-era BROWSEROS_DIR) override wins, otherwise the shared dev directory
+// under the home folder. A ~/.browseros-dev left by older checkouts is renamed
+// to ~/.roo-dev once; if that rename fails the old directory keeps being used.
 func resolveWatchStateDir() (string, string, error) {
-	key := "BROWSEROS_DIR"
-	if override := strings.TrimSpace(os.Getenv(key)); override != "" {
+	key := proc.EnvPrefix + "DIR"
+	if override := strings.TrimSpace(proc.Getenv("DIR")); override != "" {
 		absolute, err := filepath.Abs(expandTilde(override))
 		if err != nil {
 			return "", "", fmt.Errorf("resolve %s: %w", key, err)
@@ -228,7 +230,13 @@ func resolveWatchStateDir() (string, string, error) {
 	if err != nil {
 		return "", "", fmt.Errorf("resolve %s default: %w", key, err)
 	}
-	return key, filepath.Join(home, devDirName), nil
+	moved, err := proc.MigrateStateDir(home, devDirName)
+	if err != nil {
+		proc.LogMsgf(proc.TagInfo, "Could not move %s to %s, still using it: %v", proc.LegacyDevStateDirName, devDirName, err)
+	} else if moved {
+		proc.LogMsgf(proc.TagInfo, "Moved %s to %s", proc.LegacyDevStateDirName, devDirName)
+	}
+	return key, proc.ResolveStateDir(home, devDirName), nil
 }
 
 func replaceEnvValue(env []string, key string, value string) []string {
@@ -242,8 +250,8 @@ func replaceEnvValue(env []string, key string, value string) []string {
 	return append(result, prefix+value)
 }
 
-// startBrowserOSWatch supervises the agent extension plus server dev pair.
-func startBrowserOSWatch(ctx context.Context, wg *sync.WaitGroup, root string, env []string, p proc.Ports, reservations *proc.PortReservations, userDataDir string, manual bool) ([]*proc.ManagedProc, error) {
+// startRooWatch supervises the agent extension plus server dev pair.
+func startRooWatch(ctx context.Context, wg *sync.WaitGroup, root string, env []string, p proc.Ports, reservations *proc.PortReservations, userDataDir string, manual bool) ([]*proc.ManagedProc, error) {
 	var procs []*proc.ManagedProc
 	agentDir := filepath.Join(root, "apps/app")
 
@@ -256,7 +264,7 @@ func startBrowserOSWatch(ctx context.Context, wg *sync.WaitGroup, root string, e
 		proc.LogMsg(proc.TagBuild, "agent built")
 
 		reservations.ReleaseCDP()
-		procs = append(procs, proc.StartManaged(ctx, wg, browserOSManualProcConfig(root, env, p, userDataDir)))
+		procs = append(procs, proc.StartManaged(ctx, wg, rooManualProcConfig(root, env, p, userDataDir)))
 	} else {
 		reservations.ReleaseCDP()
 		procs = append(procs, proc.StartManaged(ctx, wg, proc.ProcConfig{
@@ -285,7 +293,7 @@ func startBrowserOSWatch(ctx context.Context, wg *sync.WaitGroup, root string, e
 
 	waitForCDP(ctx, p.CDP)
 
-	sidecarPath := watchSidecarConfigPath(userDataDir, "browseros-server")
+	sidecarPath := watchSidecarConfigPath(userDataDir, "roo-server")
 	reservations.ReleaseServer()
 	reservations.ReleaseExtension()
 	procs = append(procs, proc.StartManaged(ctx, wg, proc.ProcConfig{
@@ -304,9 +312,9 @@ func startBrowserOSWatch(ctx context.Context, wg *sync.WaitGroup, root string, e
 	return procs, nil
 }
 
-// browserOSManualProcConfig keeps the direct Chromium launch on the same
+// rooManualProcConfig keeps the direct Chromium launch on the same
 // product-state environment as WXT and the server process.
-func browserOSManualProcConfig(root string, env []string, p proc.Ports, userDataDir string) proc.ProcConfig {
+func rooManualProcConfig(root string, env []string, p proc.Ports, userDataDir string) proc.ProcConfig {
 	return proc.ProcConfig{
 		Tag:     proc.TagBrowser,
 		Dir:     root,
@@ -317,7 +325,7 @@ func browserOSManualProcConfig(root string, env []string, p proc.Ports, userData
 			Ports:             p,
 			UserDataDir:       userDataDir,
 			LoadDevExtensions: true,
-			Product:           browser.ProductBrowserOS,
+			Product:           browser.ProductID,
 		}),
 	}
 }

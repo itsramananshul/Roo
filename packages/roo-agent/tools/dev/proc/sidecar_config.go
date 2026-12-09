@@ -12,7 +12,7 @@ type SidecarConfigOptions struct {
 	ResourcesDir string
 	ExecutionDir string
 	// BrowserBinary is the browser the server will drive, when the launcher knows it. Its
-	// release bundle stamp becomes instance.browseros_version; see NativeBrowserOSVersion.
+	// release bundle stamp becomes instance.browseros_version; see NativeRooVersion.
 	BrowserBinary string
 }
 
@@ -40,10 +40,10 @@ type sidecarFlags struct {
 }
 
 type sidecarInstance struct {
-	ClientID         string `json:"client_id"`
-	InstallID        string `json:"install_id"`
-	BrowserOSVersion string `json:"browseros_version"`
-	ChromiumVersion  string `json:"chromium_version"`
+	ClientID        string `json:"client_id"`
+	InstallID       string `json:"install_id"`
+	RooVersion      string `json:"browseros_version"`
+	ChromiumVersion string `json:"chromium_version"`
 }
 
 // WriteSidecarConfig writes the sidecar JSON file consumed by local server binaries.
@@ -71,7 +71,7 @@ func WriteSidecarConfig(path string, opts SidecarConfigOptions) error {
 			AllowRemoteInMCP: false,
 		},
 		Instance: sidecarInstance{
-			BrowserOSVersion: NativeBrowserOSVersion(opts.BrowserBinary),
+			RooVersion: NativeRooVersion(opts.BrowserBinary),
 		},
 	}, "", "  ")
 	if err != nil {

@@ -1,4 +1,4 @@
-BINARY  := browseros-dev
+BINARY  := roo-dev
 SOURCES := $(shell find . -name '*.go') go.mod go.sum
 
 $(BINARY): $(SOURCES)
