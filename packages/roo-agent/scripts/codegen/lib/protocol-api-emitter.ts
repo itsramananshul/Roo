@@ -52,11 +52,32 @@ export function emitCreateApiFile(domains: ProtocolDomain[]): string {
   lines.push('  handler: (params: unknown) => void,')
   lines.push(') => () => void')
   lines.push('')
+  // A domain proxy turns any property into a command, so code that merely
+  // inspects one (JSON.stringify calls `toJSON`, `await` reads `then`) would
+  // send `Domain.toJSON` and get an unhandled timeout that crashed the server.
+  lines.push(
+    '// Properties that inspect a value rather than name a CDP command.',
+  )
+  lines.push('const NOT_COMMANDS = new Set([')
+  lines.push("  'toJSON',")
+  lines.push("  'then',")
+  lines.push("  'catch',")
+  lines.push("  'finally',")
+  lines.push("  'toString',")
+  lines.push("  'valueOf',")
+  lines.push("  'constructor',")
+  lines.push("  'inspect',")
+  lines.push('])')
+  lines.push('')
   lines.push(
     'function createDomainProxy(domain: string, send: RawSend, on: RawOn): unknown {',
   )
   lines.push('  return new Proxy(Object.create(null), {')
-  lines.push('    get(_, method: string) {')
+  lines.push('    get(_, method: string | symbol) {')
+  lines.push(
+    "      if (typeof method !== 'string' || NOT_COMMANDS.has(method))",
+  )
+  lines.push('        return undefined')
   lines.push("      if (method === 'on') {")
   lines.push(
     '        return (event: string, handler: (params: unknown) => void) =>',

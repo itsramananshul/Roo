@@ -12,9 +12,23 @@ export type RawOn = (
   handler: (params: unknown) => void,
 ) => () => void
 
+// Properties that inspect a value rather than name a CDP command.
+const NOT_COMMANDS = new Set([
+  'toJSON',
+  'then',
+  'catch',
+  'finally',
+  'toString',
+  'valueOf',
+  'constructor',
+  'inspect',
+])
+
 function createDomainProxy(domain: string, send: RawSend, on: RawOn): unknown {
   return new Proxy(Object.create(null), {
-    get(_, method: string) {
+    get(_, method: string | symbol) {
+      if (typeof method !== 'string' || NOT_COMMANDS.has(method))
+        return undefined
       if (method === 'on') {
         return (event: string, handler: (params: unknown) => void) =>
           on(`${domain}.${event}`, handler)
