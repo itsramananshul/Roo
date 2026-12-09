@@ -76,6 +76,7 @@ describe('createBrowserMcpServer', () => {
       'action',
       'background',
       'page',
+      'reason',
       'url',
     ])
   })

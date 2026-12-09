@@ -81,6 +81,7 @@ describe('registerBrowserTools', () => {
       'action',
       'background',
       'page',
+      'reason',
       'url',
     ])
     const windowsSchema = fake.configs.get('windows')?.inputSchema as
