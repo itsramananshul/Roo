@@ -375,6 +375,8 @@ function rewindConversationPinColumns(sqlite: BunDatabase): void {
  * mismatch rather than the reuse that actually happened.
  */
 function rewindTablesCreatedAfter0012(sqlite: BunDatabase): void {
+  // 0021 (dropping the table drops its indexes)
+  sqlite.exec('DROP TABLE IF EXISTS action_cache_entries')
   // 0020 (the FTS virtual table first; dropping it drops nothing else, and
   // the content table's triggers go with the content table)
   sqlite.exec('DROP TABLE IF EXISTS browsing_pages_fts')
