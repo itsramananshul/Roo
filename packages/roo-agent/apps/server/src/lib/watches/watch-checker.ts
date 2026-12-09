@@ -26,6 +26,8 @@ export interface CheckWatchDeps {
   /** Injectable for tests; defaults to readPageText. */
   readText?: (watch: PageWatchRow) => Promise<string>
   now?: () => number
+  /** Ends a fallback fetch still loading (the runner stopping). */
+  signal?: AbortSignal
 }
 
 export interface CheckWatchResult {
@@ -105,6 +107,7 @@ async function runCheck(
           url: target.url,
           selector: target.selector,
           browserSession: deps.browserSession,
+          signal: deps.signal,
         })
       ).text)
 
@@ -118,6 +121,9 @@ async function runCheck(
       checkedAt: now(),
       error: error instanceof Error ? error.message : String(error),
     }
+    // The runner stopped (server shutdown): the page did not fail, so leave
+    // the watch as it was for the next start to check again.
+    if (deps.signal?.aborted) return { outcome, check: null }
   }
   const check = await deps.store.recordCheck(watch.id, outcome)
   return { outcome, check }
