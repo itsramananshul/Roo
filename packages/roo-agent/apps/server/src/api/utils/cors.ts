@@ -18,7 +18,17 @@ export type CorsOptions = Parameters<typeof cors>[0]
 export const NATIVE_EXTENSION_ORIGIN =
   'chrome-extension://ljjkjdepjbhlhpenddldhcilghgpbjhl'
 
-const STATIC_ALLOWED_ORIGINS = new Set<string>([NATIVE_EXTENSION_ORIGIN])
+/**
+ * The macOS app loads the extension unpacked with a different manifest key
+ * (packaging/macos/build-macos.sh, ROO_EXTENSION_KEY), so it runs under this id.
+ */
+export const MAC_EXTENSION_ORIGIN =
+  'chrome-extension://iabchgbhjfnkjmbmhcncfjmjbdiomica'
+
+const STATIC_ALLOWED_ORIGINS = new Set<string>([
+  NATIVE_EXTENSION_ORIGIN,
+  MAC_EXTENSION_ORIGIN,
+])
 const EXTENSION_PROTOCOLS = new Set(['chrome-extension:', 'moz-extension:'])
 
 let cachedAllowedOrigins: Set<string> | null = null

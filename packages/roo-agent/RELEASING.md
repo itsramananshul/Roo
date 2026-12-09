@@ -52,61 +52,63 @@ updater will keep offering the release you just installed.
 
 1. `apps/server/package.json` → `"version"`. This is what the server reports
    as `current` (via `__ROO_VERSION__`).
-2. **External packaging** `build-macos.sh` → `ROO_VERSION="…"` (names the DMG).
-3. **External packaging** `build-macos.sh` → the `"browseros_version": "…"`
-   literal inside the `launch.sh` heredoc (written to `server.config.json`;
-   informational, but keep it equal).
-4. Optional but recommended: stamp `CFBundleShortVersionString` on the outer
-   `Roo.app` (see section 7). Once present it becomes the source of `current`.
+2. `apps/app/package.json` → `"version"` (the extension's manifest version).
+3. `packaging/macos/build-macos.sh` → `ROO_VERSION` and `EXTENSION_VERSION`.
+   The script stamps `ROO_VERSION` into the DMG name, `server.config.json` and
+   the outer `Roo.app`'s `CFBundleShortVersionString`/`CFBundleVersion`, and it
+   refuses to build when the server artifact or the extension build reports a
+   different version.
 
 The extension's own version (`apps/app/package.json`, manifest) is separate and
 is not used by the updater.
 
 ## 4. Build the macOS DMG
 
-The macOS packaging script is **not in this repository**. It lives in the
-owner's kit at:
+The script is `packaging/macos/build-macos.sh` at the repository root; its
+README has the details. On an Apple Silicon Mac:
 
-```
-/Users/onshi/Roo-kit3/packaging/macos/build-macos.sh   (README.md, INSTALL-ON-MAC.md beside it)
-```
-
-Steps, on an Apple Silicon Mac:
-
-1. Build the server for macOS from this package:
+1. Build the server and the extension:
 
    ```sh
    cd packages/roo-agent
    bun scripts/build/server.ts --target=darwin-arm64 --ci
+   (cd apps/app && bun run build)
    ```
 
-   The artifact is `dist/prod/server/roo-server-resources-darwin-arm64.zip`.
-   Check that its `artifact-metadata.json` says the new version:
-   `unzip -p dist/prod/server/roo-server-resources-darwin-arm64.zip artifact-metadata.json | head -3`.
-2. Copy it to `…/packaging/macos/assets/roo-server-resources-darwin-arm64.zip`
-   and update `SERVER_ZIP_SHA256` in `build-macos.sh`
-   (`shasum -a 256 <zip>`).
-3. Bump `ROO_VERSION` and the `browseros_version` literal (section 3).
-4. Run `./build-macos.sh`. Output: `dist/Roo-<ver>-arm64.dmg`, which is already
-   the canonical asset name.
+2. Copy `dist/prod/server/roo-server-resources-darwin-arm64.zip` to
+   `packaging/macos/assets/` and set `SERVER_ZIP_SHA256` in `build-macos.sh`
+   to its `shasum -a 256` (the script prints it and stops when it differs).
+3. Build the release DMG with the browser's current identity kept:
 
-Caveat: the installed 0.0.169 `Roo.app` does not match what `build-macos.sh`
-writes today. Its `launch.sh` loads an unpacked extension from
-`Contents/Resources/extension` (`--load-extension`) and trusts origin
-`chrome-extension://iabchgbhjfnkjmbmhcncfjmjbdiomica`, while the script's
-heredoc installs `roo.crx` into the framework, has no `--load-extension`, and
-trusts `…ljjkjdepjbhlhpenddldhcilghgpbjhl`. Bring the script in line with the
-layout you actually ship before building a release, or the update will swap the
-extension the user is running.
+   ```sh
+   cd packaging/macos
+   ROO_KEEP_BROWSER_IDENTITY=1 ./build-macos.sh
+   ```
 
-Smoke-test the DMG on a machine (or a copy of `Roo.app` in another folder)
-before publishing.
+   Output: `dist/Roo-<ver>-arm64.dmg`, already the canonical asset name.
+
+Why the identity is kept: the in-app updater installs the release DMG over
+existing installs. The full rebrand (a plain `./build-macos.sh`) renames the
+browser's keychain entry, and an existing install cannot decrypt its saved
+logins and cookies until `tools/rebrand-migrate.sh` has run once with the user
+there to approve the keychain prompt. Ship the rebranded browser only once that
+migration is part of the update.
+
+The extension is loaded unpacked under the fixed id
+`iabchgbhjfnkjmbmhcncfjmjbdiomica`, which every macOS Roo has used, so its
+storage survives updates.
+
+Smoke-test the DMG before publishing: start the browser from a copy of
+`Roo.app` with a throwaway `--user-data-dir` and `--use-mock-keychain`, and the
+server with a throwaway `ROO_DIR`; check `/health`, that
+`chrome-extension://iabchgbhjfnkjmbmhcncfjmjbdiomica/app.html` renders, and
+that it can fetch from the server.
 
 ## 5. Build the Windows installer
 
-There is no Windows packaging in this repository, and the external kit has only
-`packaging/macos` (no `packaging/windows`). The existing `RooSetup-0.0.169.exe`
-was produced outside both. Whatever builds it must:
+There is no Windows packaging in this repository (`packaging/` has only
+`macos`). The existing `RooSetup-0.0.169.exe` was produced elsewhere.
+Whatever builds it must:
 
 1. Use a server built with `bun scripts/build/server.ts --target=windows-x64 --ci`
    from the bumped `apps/server/package.json`.
@@ -166,19 +168,3 @@ the old version. The outcome is in `updates/last-install.json` and
 
 To roll back by hand: quit Roo, delete `Roo.app`, rename `Roo.app.previous` to
 `Roo.app`.
-
-## 8. Recommended changes to the external packaging
-
-Not applied (the script lives outside this repo); listed so `current` stays
-right after every update:
-
-- Derive the `browseros_version` literal in the `launch.sh` heredoc from
-  `ROO_VERSION` instead of a second hard-coded value (the heredoc is quoted, so
-  substitute it after writing, e.g. with `sed`).
-- Stamp the outer app:
-  `plutil -replace CFBundleShortVersionString -string "$ROO_VERSION" "$OUTER_PLIST"`
-  (and `CFBundleVersion`). The updater then reads the version of the bundle it
-  replaces, independent of the server artifact.
-- Fail the build when the pinned server zip's `artifact-metadata.json`
-  `version` differs from `ROO_VERSION`. A DMG shipped with the previous server
-  would report the old version and be offered again forever.
