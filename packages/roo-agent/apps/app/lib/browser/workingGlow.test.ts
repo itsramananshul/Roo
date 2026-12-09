@@ -58,6 +58,17 @@ describe('WorkingGlow', () => {
     expect(page.glow.conversationId).toBeNull()
   })
 
+  it('switches off a lit page whose "off" push was lost', async () => {
+    const page = setup({ working: undefined })
+    page.glow.receive({ conversationId: 'chat', isActive: true })
+    page.events.length = 0
+
+    await page.glow.sync()
+
+    expect(page.events).toEqual(['hide', 'unmark'])
+    expect(page.glow.conversationId).toBeNull()
+  })
+
   it('ignores a failed pull', async () => {
     const page = setup({ working: 'chat', fail: true })
 

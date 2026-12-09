@@ -327,6 +327,22 @@ describe('ConversationPanelBroker', () => {
     ])
   })
 
+  it('repeats "off" to a recently switched-off tab when it loads again', async () => {
+    const fixture = createFixture()
+    const routing = assignments([assignment(10, 'chat', 'run', 'running')])
+    await fixture.broker.reconcile(working(routing, [12]))
+    await fixture.broker.reconcile(routing)
+    fixture.glow.length = 0
+
+    await fixture.broker.refreshGlow(12)
+    await fixture.broker.refreshGlow(13)
+
+    expect(fixture.glow).toEqual([
+      { tabId: 12, conversationId: 'chat', isActive: false },
+    ])
+    expect(await fixture.broker.workingConversation(12)).toBeUndefined()
+  })
+
   it('tells a page that loads after the push which conversation works in its tab', async () => {
     // A tab the agent opens is working before its first page commits, so
     // the push reaches no content script; the page must be able to ask.
