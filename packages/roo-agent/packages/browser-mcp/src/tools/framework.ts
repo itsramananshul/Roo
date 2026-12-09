@@ -173,6 +173,9 @@ function abortError(reason?: unknown): Error {
   return error
 }
 
+/** Tools whose results carry the WebMCP catalog announcement (webmcp.ts). */
+const ANNOUNCES_WEBMCP = new Set(['navigate', 'snapshot'])
+
 /** Validate args, run the handler, and convert any failure into an instructive error result. */
 export async function executeTool(
   def: ToolDefinition,
@@ -201,6 +204,21 @@ export async function executeTool(
   try {
     const result = await abortable(def.handler(args, ctx, response), ctx.signal)
     if (result) response.appendResult(result)
+    if (
+      result &&
+      !result.isError &&
+      ANNOUNCES_WEBMCP.has(def.name) &&
+      typeof args.page === 'number'
+    ) {
+      // Loaded lazily: webmcp.ts itself depends on this module.
+      const { webMcpCatalogNotice } = await import('./webmcp')
+      const notice = await webMcpCatalogNotice(
+        ctx.session,
+        args.page,
+        ctx.signal,
+      )
+      if (notice) response.appendResult(textResult(notice))
+    }
     throwIfAborted(ctx.signal)
   } catch (err) {
     if (ctx.signal?.aborted || isAbortError(err)) throw err
