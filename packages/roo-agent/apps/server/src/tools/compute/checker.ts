@@ -259,7 +259,7 @@ function missingToolchain(language: CheckLanguage): string {
     case 'cpp':
       return `${language === 'c' ? 'C' : 'C++'} is unavailable on this Mac: no clang found (Apple's command line tools are not installed; the user can install them with "xcode-select --install"). Nothing was run.`
     case 'java':
-      return 'Java is unavailable on this Mac: no JDK is installed (macOS only has the java launcher stub). Nothing was run; the user would need to install a JDK such as Temurin.'
+      return 'Java is unavailable on this Mac: no JDK is installed (macOS only has the java launcher stub). Nothing was run; the user would need to install a JDK (for example Temurin, or "brew install openjdk").'
     default:
       return `${language} is unavailable: Bun was not found. Nothing was run.`
   }
