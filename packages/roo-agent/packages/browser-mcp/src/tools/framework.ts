@@ -6,6 +6,7 @@ import {
   type ToolResult as ResponseToolResult,
   ToolResponse,
 } from '../response'
+import { handoffBlocksCall } from './challenge-handoff'
 import { checkTabDrive, claimingSession, drivesPage } from './tab-guard'
 
 export type ToolInputSchema = ZodObject<ZodRawShape>
@@ -199,6 +200,8 @@ export async function executeTool(
     }
     ctx = { ...ctx, session: claimingSession(ctx.session, ctx.caller) }
   }
+  const midSolve = handoffBlocksCall(ctx.session, def.name, args)
+  if (midSolve) return errorResult(`${def.name}: ${midSolve}`)
 
   const response = new ToolResponse()
   try {

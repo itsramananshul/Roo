@@ -35,7 +35,9 @@ export const snapshot = defineTool({
     const text = await withControlHints(ctx.session, args.page, taken.value)
     const origin = ctx.session.pages.getInfo(args.page)?.url ?? 'unknown'
     const formatted = await formatSnapshotResult(text, origin)
-    const attention = await pageAttentionNotes(ctx.session, args.page, origin)
+    const attention = await pageAttentionNotes(ctx.session, args.page, origin, {
+      attended: ctx.attended,
+    })
     return textResult(
       attention.notes.length
         ? `${attention.notes.join('\n')}\n\n${formatted.text}`

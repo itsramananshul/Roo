@@ -22,6 +22,14 @@
 
 import type { BrowserSession } from '@roo/browser-core/core/session'
 import { BROWSER_TOOLS } from '@roo/browser-mcp/registry'
+import { probeChallenge } from '@roo/browser-mcp/tools/challenge'
+import {
+  abandonChallengeHandoff,
+  beginChallengeHandoff,
+  challengeHandoffOf,
+  describeSolverState,
+  settleChallengeHandoff,
+} from '@roo/browser-mcp/tools/challenge-handoff'
 import {
   defineTool,
   errorResult,
@@ -44,6 +52,15 @@ import {
   MAX_ASK_CHOICES,
   MAX_ASK_QUESTION_CHARS,
 } from './ask-user-broker'
+
+async function probePageChallenge(ctx: ToolContext, pageId: number) {
+  try {
+    const { session, url } = await ctx.session.pages.getSession(pageId)
+    return await probeChallenge(session, url)
+  } catch {
+    return null
+  }
+}
 
 /** The tool's reply text for each kind of answer. */
 export function formatAskUserResponse(response: AskUserResponse): string {
@@ -182,6 +199,11 @@ export function createAskUserToolFactory(
               // Best effort: a tab that cannot be raised is still the tab
               // the card points at.
               await ctx.session.pages.activate(pageId).catch(() => undefined)
+              // A human-verification check on the tab makes the user its
+              // solver: record it so the agent cannot navigate away mid-solve.
+              const challenge = await probePageChallenge(ctx, pageId)
+              if (challenge)
+                beginChallengeHandoff(ctx.session, pageId, challenge)
             }
             page = await describePage(ctx.session, pageId).catch(() => ({
               pageId: pageId as number,
@@ -264,10 +286,20 @@ async function awaitAnswer(
   budgetMs: number | undefined,
   snapshotPage: (ctx: ToolContext, pageId: number) => Promise<string>,
 ) {
-  const result = await broker.wait(request.id, {
-    signal: ctx.signal,
-    budgetMs,
-  })
+  let result: Awaited<ReturnType<AskUserBroker['wait']>>
+  try {
+    result = await broker.wait(request.id, {
+      signal: ctx.signal,
+      budgetMs,
+    })
+  } catch (error) {
+    // Stopped or withdrawn: nobody is solving on that tab any more, so it
+    // must not stay locked against navigation.
+    if (request.page?.pageId !== undefined) {
+      abandonChallengeHandoff(ctx.session, request.page.pageId)
+    }
+    throw error
+  }
   if (result.status === 'waiting') {
     return textResult(formatStillWaiting(request), {
       requestId: request.id,
@@ -282,7 +314,19 @@ async function awaitAnswer(
     'done' in response &&
     pageId !== undefined
   ) {
+    const handoff = challengeHandoffOf(ctx.session, pageId)
+    if (handoff) {
+      const settled = settleChallengeHandoff(
+        ctx.session,
+        pageId,
+        await probePageChallenge(ctx, pageId),
+      )
+      const solver = describeSolverState(settled, ctx.attended)
+      if (solver) text += `\n${solver}`
+    }
     text += await snapshotPage(ctx, pageId)
+  } else if (pageId !== undefined) {
+    abandonChallengeHandoff(ctx.session, pageId)
   }
   return textResult(text, {
     requestId: request.id,
