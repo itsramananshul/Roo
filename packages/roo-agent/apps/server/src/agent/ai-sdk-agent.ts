@@ -27,6 +27,11 @@ import { createReadTool } from '../tools/filesystem/read'
 import { buildMacAppsToolSet } from '../tools/mac-apps/ai-sdk-tools'
 import { buildSandboxToolSet } from '../tools/sandbox/ai-sdk-tools'
 import { createCompactionPrepareStep, type StepWithUsage } from './compaction'
+import {
+  buildComputerUseToolSet,
+  CurrentPage,
+  mcpComputerRunner,
+} from './computer-use'
 import { activeGoal, buildGoalToolSet } from './goals'
 import {
   buildInternalBrowserMcpSpec,
@@ -255,6 +260,10 @@ export class AiSdkAgent {
       const internalMcp = await createMcpClients([internalSpec])
       connectedMcpClients.push(...internalMcp.clients)
       const reservedInternalToolNames = new Set(Object.keys(internalMcp.tools))
+      // The page the agent last worked on, for a provider computer tool.
+      const currentPage = new CurrentPage(
+        config.browserContext?.activeTab?.pageId,
+      )
 
       const customSpecs = await buildMcpServerSpecs({
         browserContext: config.browserContext,
@@ -333,7 +342,7 @@ export class AiSdkAgent {
           ? config.resolvedConfig.workingDir
           : undefined
       const tools = {
-        ...internalMcp.tools,
+        ...currentPage.track(internalMcp.tools),
         ...externalMcpTools,
         ...filesystemTools,
         // Overrides the /mcp sandbox_* tools: this set knows the access mode.
@@ -342,6 +351,14 @@ export class AiSdkAgent {
         ...buildMacAppsToolSet(config.resolvedConfig),
         ...buildNudgeToolSet(),
         ...buildGoalToolSet(config.resolvedConfig.conversationId),
+        // Models trained on computer use get their provider's tool in place
+        // of the generic `computer`; it still runs through /mcp.
+        ...buildComputerUseToolSet({
+          provider: config.resolvedConfig.provider,
+          model: config.resolvedConfig.model,
+          run: mcpComputerRunner(internalMcp.tools.computer),
+          currentPage,
+        }),
       }
 
       if (config.resolvedConfig.isScheduledTask) {

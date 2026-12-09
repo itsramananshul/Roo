@@ -1,0 +1,495 @@
+import {
+  getKeyInfo,
+  normalizeKey,
+  pressCombo,
+  typeText,
+} from '@roo/browser-core/core/input/keyboard'
+import {
+  dispatchClick,
+  dispatchDrag,
+  dispatchHover,
+  dispatchScroll,
+  type MouseButton,
+} from '@roo/browser-core/core/input/mouse'
+import type { BrowserSession } from '@roo/browser-core/core/session'
+import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
+import { z } from 'zod/v4'
+import {
+  defineTool,
+  errorResult,
+  type ToolResult,
+  textResult,
+} from './framework'
+
+/**
+ * `computer`: screenshot-and-coordinates control of one page, the action set
+ * computer-use models are trained on (Anthropic's computer tool, OpenAI's
+ * computer tool). The provider adapters (apps/server/src/agent/computer-use.ts)
+ * translate their actions into calls of this tool, so the page-ownership and
+ * challenge guards of every browser tool apply here too.
+ *
+ * Coordinates are always in the pixel space of the latest `computer`
+ * screenshot of that page. Screenshots are scaled down so the long edge is at
+ * most SCREENSHOT_LIMITS.MAX_EDGE and the area at most MAX_PIXELS (what these
+ * models are trained on); a coordinate is divided by that scale to get the
+ * CSS pixel Input.dispatchMouseEvent expects.
+ */
+
+export const SCREENSHOT_LIMITS = {
+  MAX_EDGE: 1280,
+  MAX_PIXELS: 1_150_000,
+  /** A zoomed region is enlarged at most this much. */
+  MAX_ZOOM: 4,
+  /** hold_key and wait: at most this many seconds per call. */
+  MAX_WAIT_S: 30,
+} as const
+
+export interface ViewportSize {
+  width: number
+  height: number
+}
+
+/** Uniform scale from CSS pixels to screenshot pixels for a viewport. */
+export function screenshotScale(viewport: ViewportSize): number {
+  const { width, height } = viewport
+  if (width <= 0 || height <= 0) return 1
+  return Math.min(
+    1,
+    SCREENSHOT_LIMITS.MAX_EDGE / Math.max(width, height),
+    Math.sqrt(SCREENSHOT_LIMITS.MAX_PIXELS / (width * height)),
+  )
+}
+
+/** Screenshot pixel -> viewport CSS pixel. */
+export function toViewport(
+  point: readonly [number, number],
+  scale: number,
+): { x: number; y: number } {
+  return { x: point[0] / scale, y: point[1] / scale }
+}
+
+const KEY_TOKENS: Record<string, string> = {
+  ctrl: 'Control',
+  control: 'Control',
+  cmd: 'Meta',
+  command: 'Meta',
+  meta: 'Meta',
+  super: 'Meta',
+  win: 'Meta',
+  alt: 'Alt',
+  option: 'Alt',
+  shift: 'Shift',
+  return: 'Enter',
+  enter: 'Enter',
+  esc: 'Escape',
+  escape: 'Escape',
+  backspace: 'Backspace',
+  back_space: 'Backspace',
+  delete: 'Delete',
+  del: 'Delete',
+  tab: 'Tab',
+  space: 'Space',
+  page_up: 'PageUp',
+  pageup: 'PageUp',
+  prior: 'PageUp',
+  page_down: 'PageDown',
+  pagedown: 'PageDown',
+  next: 'PageDown',
+  home: 'Home',
+  end: 'End',
+  up: 'ArrowUp',
+  down: 'ArrowDown',
+  left: 'ArrowLeft',
+  right: 'ArrowRight',
+  arrowup: 'ArrowUp',
+  arrowdown: 'ArrowDown',
+  arrowleft: 'ArrowLeft',
+  arrowright: 'ArrowRight',
+  insert: 'Insert',
+}
+
+/**
+ * xdotool-style ("ctrl+shift+t", "Return", "Page_Down") or OpenAI-style
+ * (["CTRL", "A"]) keys -> the "Control+Shift+t" combo pressCombo takes.
+ */
+export function toKeyCombo(keys: string | readonly string[]): string {
+  const tokens = (typeof keys === 'string' ? keys.split('+') : keys)
+    .map((token) => token.trim())
+    .filter(Boolean)
+  return tokens
+    .map((token) => {
+      const mapped = KEY_TOKENS[token.toLowerCase()]
+      if (mapped) return mapped
+      if (/^f\d{1,2}$/i.test(token)) return token.toUpperCase()
+      return token.length === 1 ? token.toLowerCase() : normalizeKey(token)
+    })
+    .join('+')
+}
+
+interface PageState {
+  scale: number
+  cursor: { x: number; y: number }
+}
+
+const pageStates = new WeakMap<object, Map<number, PageState>>()
+
+function stateFor(browser: BrowserSession, page: number): PageState {
+  const key = (browser as { protocol?: object }).protocol ?? browser
+  let pages = pageStates.get(key)
+  if (!pages) {
+    pages = new Map()
+    pageStates.set(key, pages)
+  }
+  let state = pages.get(page)
+  if (!state) {
+    state = { scale: 1, cursor: { x: 0, y: 0 } }
+    pages.set(page, state)
+  }
+  return state
+}
+
+async function viewportOf(session: ProtocolApi) {
+  const metrics = await session.Page.getLayoutMetrics()
+  const view = metrics.cssVisualViewport
+  return {
+    width: view.clientWidth,
+    height: view.clientHeight,
+    pageX: view.pageX,
+    pageY: view.pageY,
+  }
+}
+
+async function capture(
+  session: ProtocolApi,
+  clip: { x: number; y: number; width: number; height: number },
+  scale: number,
+): Promise<string> {
+  const { data } = await session.Page.captureScreenshot({
+    format: 'png',
+    clip: { ...clip, scale },
+    captureBeyondViewport: false,
+  })
+  return data
+}
+
+function imageResult(
+  data: string,
+  text: string,
+  structured: unknown,
+): ToolResult {
+  return {
+    content: [
+      { type: 'text', text },
+      { type: 'image', data, mimeType: 'image/png' },
+    ],
+    structuredContent: structured,
+  }
+}
+
+const point = z.tuple([z.number(), z.number()])
+
+export const computerInput = z
+  .object({
+    page: z.number().int().describe('Page id from `tabs`.'),
+    action: z.enum([
+      'screenshot',
+      'zoom',
+      'click',
+      'mouse_move',
+      'mouse_down',
+      'mouse_up',
+      'drag',
+      'scroll',
+      'type',
+      'key',
+      'hold_key',
+      'wait',
+      'cursor_position',
+    ]),
+    coordinate: point.optional().describe('[x, y] in screenshot pixels.'),
+    button: z.enum(['left', 'right', 'middle']).optional(),
+    clicks: z
+      .number()
+      .int()
+      .min(1)
+      .max(3)
+      .optional()
+      .describe('click: 2 = double, 3 = triple.'),
+    path: z
+      .array(point)
+      .min(2)
+      .max(50)
+      .optional()
+      .describe('drag: points from start to end.'),
+    deltaX: z
+      .number()
+      .optional()
+      .describe('scroll: screenshot pixels right (negative: left).'),
+    deltaY: z
+      .number()
+      .optional()
+      .describe('scroll: screenshot pixels down (negative: up).'),
+    text: z.string().max(10_000).optional(),
+    keys: z
+      .union([z.string().max(100), z.array(z.string().max(30)).max(8)])
+      .optional()
+      .describe(
+        'key/hold_key: "ctrl+a", "Return" or ["CTRL", "A"]; also modifiers held during click/scroll/drag.',
+      ),
+    region: z
+      .tuple([z.number(), z.number(), z.number(), z.number()])
+      .optional()
+      .describe('zoom: [x0, y0, x1, y1] in screenshot pixels.'),
+    duration: z
+      .number()
+      .min(0)
+      .max(SCREENSHOT_LIMITS.MAX_WAIT_S)
+      .optional()
+      .describe('wait/hold_key: seconds.'),
+  })
+  .strict()
+
+export type ComputerArgs = z.infer<typeof computerInput>
+
+const MODIFIER_BITS: Record<string, number> = {
+  Alt: 1,
+  Control: 2,
+  Meta: 4,
+  Shift: 8,
+}
+
+function modifierMask(keys: ComputerArgs['keys']): number {
+  if (!keys) return 0
+  return toKeyCombo(keys)
+    .split('+')
+    .reduce((mask, key) => mask | (MODIFIER_BITS[key] ?? 0), 0)
+}
+
+async function withModifiers<T>(
+  session: ProtocolApi,
+  keys: ComputerArgs['keys'],
+  run: () => Promise<T>,
+): Promise<T> {
+  const mods = keys
+    ? toKeyCombo(keys)
+        .split('+')
+        .filter((key) => key in MODIFIER_BITS)
+    : []
+  for (const key of mods) {
+    const info = getKeyInfo(key)
+    await session.Input.dispatchKeyEvent({
+      type: 'keyDown',
+      key,
+      code: info.code,
+      windowsVirtualKeyCode: info.keyCode,
+    })
+  }
+  try {
+    return await run()
+  } finally {
+    for (const key of mods.reverse()) {
+      const info = getKeyInfo(key)
+      await session.Input.dispatchKeyEvent({
+        type: 'keyUp',
+        key,
+        code: info.code,
+        windowsVirtualKeyCode: info.keyCode,
+      }).catch(() => {})
+    }
+  }
+}
+
+async function screenshot(
+  session: ProtocolApi,
+  state: PageState,
+  page: number,
+): Promise<ToolResult> {
+  const view = await viewportOf(session)
+  state.scale = screenshotScale(view)
+  const data = await capture(
+    session,
+    { x: view.pageX, y: view.pageY, width: view.width, height: view.height },
+    state.scale,
+  )
+  const width = Math.round(view.width * state.scale)
+  const height = Math.round(view.height * state.scale)
+  return imageResult(
+    data,
+    `Screenshot of page ${page}, ${width}x${height}. Coordinates are in this image's pixels.`,
+    { page, width, height, scale: state.scale },
+  )
+}
+
+async function zoom(
+  session: ProtocolApi,
+  state: PageState,
+  args: ComputerArgs,
+): Promise<ToolResult> {
+  if (!args.region)
+    return errorResult('computer zoom: region [x0, y0, x1, y1] is required.')
+  const [x0, y0, x1, y1] = args.region
+  const from = toViewport([Math.min(x0, x1), Math.min(y0, y1)], state.scale)
+  const to = toViewport([Math.max(x0, x1), Math.max(y0, y1)], state.scale)
+  const width = to.x - from.x
+  const height = to.y - from.y
+  if (width < 1 || height < 1)
+    return errorResult('computer zoom: the region is empty.')
+  const view = await viewportOf(session)
+  const scale = Math.min(
+    SCREENSHOT_LIMITS.MAX_ZOOM,
+    SCREENSHOT_LIMITS.MAX_EDGE / Math.max(width, height),
+  )
+  const data = await capture(
+    session,
+    { x: view.pageX + from.x, y: view.pageY + from.y, width, height },
+    scale,
+  )
+  // Zooming does not change the coordinate space: keep using the full screenshot's pixels.
+  return imageResult(
+    data,
+    `Zoomed view of [${args.region.join(', ')}]. Keep using full-screenshot coordinates for actions.`,
+    { page: args.page, region: args.region },
+  )
+}
+
+async function mouseAction(
+  session: ProtocolApi,
+  state: PageState,
+  args: ComputerArgs,
+): Promise<string> {
+  const target = args.coordinate
+    ? toViewport(args.coordinate, state.scale)
+    : state.cursor
+  const modifiers = modifierMask(args.keys)
+  switch (args.action) {
+    case 'click':
+      await withModifiers(session, args.keys, () =>
+        dispatchClick(
+          session,
+          target.x,
+          target.y,
+          (args.button ?? 'left') as MouseButton,
+          args.clicks ?? 1,
+          modifiers,
+        ),
+      )
+      break
+    case 'mouse_move':
+      await dispatchHover(session, target.x, target.y)
+      break
+    case 'mouse_down':
+    case 'mouse_up':
+      await session.Input.dispatchMouseEvent({
+        type: args.action === 'mouse_down' ? 'mousePressed' : 'mouseReleased',
+        x: target.x,
+        y: target.y,
+        button: args.button ?? 'left',
+        buttons: args.action === 'mouse_down' ? 1 : 0,
+        clickCount: 1,
+        modifiers,
+      })
+      break
+    case 'scroll':
+      await withModifiers(session, args.keys, () =>
+        dispatchScroll(
+          session,
+          target.x,
+          target.y,
+          (args.deltaX ?? 0) / state.scale,
+          (args.deltaY ?? 0) / state.scale,
+        ),
+      )
+      break
+  }
+  state.cursor = target
+  return `${args.action} at [${Math.round(target.x * state.scale)}, ${Math.round(target.y * state.scale)}]`
+}
+
+async function runAction(
+  browser: BrowserSession,
+  args: ComputerArgs,
+  signal?: AbortSignal,
+): Promise<ToolResult> {
+  const { session } = await browser.pages.getSession(args.page)
+  const state = stateFor(browser, args.page)
+  switch (args.action) {
+    case 'screenshot':
+      return await screenshot(session, state, args.page)
+    case 'zoom':
+      return await zoom(session, state, args)
+    case 'cursor_position': {
+      const [x, y] = [
+        Math.round(state.cursor.x * state.scale),
+        Math.round(state.cursor.y * state.scale),
+      ]
+      return textResult(`Cursor at [${x}, ${y}].`, {
+        page: args.page,
+        coordinate: [x, y],
+      })
+    }
+    case 'drag': {
+      const path = args.path ?? (args.coordinate ? [args.coordinate] : [])
+      if (path.length < 2)
+        return errorResult(
+          'computer drag: path needs a start and an end point.',
+        )
+      const points = path.map((p) => toViewport(p, state.scale))
+      const first = points[0]
+      const last = points.at(-1)
+      if (!first || !last) return errorResult('computer drag: empty path.')
+      await withModifiers(session, args.keys, () =>
+        dispatchDrag(session, first, last),
+      )
+      state.cursor = last
+      return textResult(
+        `Dragged from [${path[0]?.join(', ')}] to [${path.at(-1)?.join(', ')}].`,
+      )
+    }
+    case 'type':
+      if (args.text === undefined)
+        return errorResult('computer type: text is required.')
+      await typeText(session, args.text)
+      return textResult(`Typed ${args.text.length} characters.`)
+    case 'key':
+      if (!args.keys) return errorResult('computer key: keys is required.')
+      await pressCombo(session, toKeyCombo(args.keys))
+      return textResult(`Pressed ${toKeyCombo(args.keys)}.`)
+    case 'hold_key': {
+      if (!args.keys) return errorResult('computer hold_key: keys is required.')
+      await withModifiers(session, args.keys, () =>
+        sleep((args.duration ?? 1) * 1000, signal),
+      )
+      return textResult(
+        `Held ${toKeyCombo(args.keys)} for ${args.duration ?? 1} s.`,
+      )
+    }
+    case 'wait':
+      await sleep((args.duration ?? 1) * 1000, signal)
+      return textResult(`Waited ${args.duration ?? 1} s.`)
+    default:
+      return textResult(`${await mouseAction(session, state, args)}.`)
+  }
+}
+
+function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(resolve, ms)
+    signal?.addEventListener(
+      'abort',
+      () => {
+        clearTimeout(timer)
+        resolve()
+      },
+      { once: true },
+    )
+  })
+}
+
+export const computer = defineTool({
+  name: 'computer',
+  description:
+    'Control a page by screenshot coordinates, for canvas apps, maps, games and widgets the snapshot cannot reach. `screenshot` first: later coordinates are in that image\'s pixels. Actions: click (button, clicks 1-3), mouse_move, mouse_down/up, drag (path), scroll (deltaX/deltaY), type (text), key ("ctrl+a", "Return"), hold_key, wait, zoom (region), cursor_position. Prefer snapshot refs with `act` when the element is in the snapshot.',
+  input: computerInput,
+  annotations: { title: 'Computer use (coordinates)', destructiveHint: true },
+  handler: async (args, ctx) => await runAction(ctx.session, args, ctx.signal),
+})
