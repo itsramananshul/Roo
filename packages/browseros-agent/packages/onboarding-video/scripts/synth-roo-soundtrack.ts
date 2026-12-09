@@ -6,7 +6,7 @@
  * Synthesises the RooLaunch soundtrack: an original, royalty-free music
  * bed plus UI sound effects, mixed under the narration clips from
  * scripts/voice-roo-narration.ts, written as public/roo-launch/soundtrack.wav
- * (48 kHz stereo). The BrowserOS launch video's music is not reused: its
+ * (48 kHz stereo); music only while no narration voice is chosen. The BrowserOS launch video's music is not reused: its
  * licence is unknown. The music is generated here, not sampled, and the
  * output is deterministic.
  *
@@ -28,7 +28,8 @@
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { NARRATION_CLIPS } from '../src/roo/narrationTiming'
+import { NARRATION_VOICE } from '../src/roo/narration'
+import { CLIPS_VOICE, NARRATION_CLIPS } from '../src/roo/narrationTiming'
 import {
   BEAT,
   BPM,
@@ -301,7 +302,7 @@ function chime(t0: number, gain: number) {
 const totalBeats = Math.floor(ROO_TOTAL_FRAMES / BEAT)
 const logoFrom = sceneFrom('logo') ?? 0
 const revealBeat = Math.round(logoFrom / BEAT) + 2
-const privateFrom = sceneFrom('private')
+const privateFrom = sceneFrom('onDevice')
 const outroFrom = sceneFrom('outro') ?? ROO_TOTAL_FRAMES
 const breathStart =
   privateFrom === null ? totalBeats : Math.round(privateFrom / BEAT)
@@ -572,11 +573,18 @@ function readMonoWav(path: string): Float32Array {
 const voice = new Float32Array(TOTAL)
 const voiceMask = new Uint8Array(TOTAL)
 const placed: { from: number; to: number; text: string }[] = []
-for (const scene of PLACED_SCENES) {
+// Until a voice is chosen (NARRATION_VOICE) the soundtrack is music only.
+const narrated = NARRATION_VOICE !== null
+for (const scene of narrated ? PLACED_SCENES : []) {
   if (!scene.voice) continue
   const path = join(PUBLIC, 'voice', `${scene.id}.wav`)
   const clip = NARRATION_CLIPS[scene.id]
-  if (!existsSync(path) || !clip || clip.text !== scene.voice.text)
+  if (
+    !existsSync(path) ||
+    !clip ||
+    clip.text !== scene.voice.text ||
+    CLIPS_VOICE !== NARRATION_VOICE
+  )
     throw new Error(
       `narration for "${scene.id}" is missing or stale: run bun scripts/voice-roo-narration.ts`,
     )
@@ -621,13 +629,13 @@ for (let i = 0; i < TOTAL; i++) {
 
 const musicMono = new Float32Array(TOTAL)
 for (let i = 0; i < TOTAL; i++) musicMono[i] = (L[i] + R[i]) / 2
-const voiceLoud = regionLoudness(voice, voiceMask)
-const musicLoud = regionLoudness(musicMono, voiceMask)
+const voiceLoud = narrated ? regionLoudness(voice, voiceMask) : 0
+const musicLoud = narrated ? regionLoudness(musicMono, voiceMask) : 0
 // The bed sits MUSIC_BED_DB under the voice between lines and ducks the
 // rest of the way (to MUSIC_UNDER_VOICE_DB under) while a line plays, so
 // the music never jumps up much between lines.
-const bedDb = voiceLoud - MUSIC_BED_DB - musicLoud
-const duckDb = MUSIC_BED_DB - MUSIC_UNDER_VOICE_DB
+const bedDb = narrated ? voiceLoud - MUSIC_BED_DB - musicLoud : 0
+const duckDb = narrated ? MUSIC_BED_DB - MUSIC_UNDER_VOICE_DB : 0
 const bed = 10 ** (bedDb / 20)
 const duck = 10 ** (duckDb / 20)
 
@@ -737,17 +745,21 @@ const stamp = (t: number) => {
   const sec = Math.floor((ms % 60000) / 1000)
   return `00:${String(m).padStart(2, '0')}:${String(sec).padStart(2, '0')}.${String(ms % 1000).padStart(3, '0')}`
 }
-writeFileSync(
-  CAPTIONS,
-  `WEBVTT\n\n${placed
-    .map(
-      (cue, i) =>
-        `${i + 1}\n${stamp(cue.from)} --> ${stamp(Math.min(cue.to + 0.3, ROO_TOTAL_FRAMES / FPS))}\n${cue.text}\n`,
-    )
-    .join('\n')}`,
-)
+if (narrated)
+  writeFileSync(
+    CAPTIONS,
+    `WEBVTT\n\n${placed
+      .map(
+        (cue, i) =>
+          `${i + 1}\n${stamp(cue.from)} --> ${stamp(Math.min(cue.to + 0.3, ROO_TOTAL_FRAMES / FPS))}\n${cue.text}\n`,
+      )
+      .join('\n')}`,
+  )
 
+const voiceReport = narrated
+  ? `voice ${voiceLoud.toFixed(1)} LUFS, music under it ${(musicLoud + bedDb + duckDb).toFixed(1)} LUFS (bed ${bedDb.toFixed(1)} dB, ducked ${duckDb.toFixed(1)} dB); ${placed.length} lines`
+  : 'music only (no narration voice chosen)'
 console.log(
-  `wrote ${OUT}: ${(TOTAL / SR).toFixed(2)} s, ${finalLufs.toFixed(1)} LUFS integrated, peak ${(20 * Math.log10(peak)).toFixed(1)} dBFS; voice ${voiceLoud.toFixed(1)} LUFS, music under it ${(musicLoud + bedDb + duckDb).toFixed(1)} LUFS (bed ${bedDb.toFixed(1)} dB, ducked ${duckDb.toFixed(1)} dB); ${placed.length} lines; reveal at beat ${revealBeat}`,
+  `wrote ${OUT}: ${(TOTAL / SR).toFixed(2)} s, ${finalLufs.toFixed(1)} LUFS integrated, peak ${(20 * Math.log10(peak)).toFixed(1)} dBFS; ${voiceReport}; reveal at beat ${revealBeat}`,
 )
-console.log(`wrote ${CAPTIONS}`)
+if (narrated) console.log(`wrote ${CAPTIONS}`)

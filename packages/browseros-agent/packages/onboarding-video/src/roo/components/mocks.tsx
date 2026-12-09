@@ -165,7 +165,7 @@ export const BrowserWindow: FC<{
 )
 
 /* ------------------------------------------------------------------ */
-/* Dark skeleton window (the window wall in Act 4)                     */
+/* Dark skeleton window (Act 1's tab and window clutter, Act 4's wall) */
 /* ------------------------------------------------------------------ */
 
 export const DarkWindow: FC<{
@@ -175,6 +175,10 @@ export const DarkWindow: FC<{
   variant?: 'board' | 'list' | 'chart' | 'doc'
   style?: CSSProperties
   outline?: number
+  /** `warm` for the charcoal night stage; `slate` is the original look. */
+  tone?: 'slate' | 'warm'
+  /** `roo`: Roo's orange title bar with white dots instead of a tab strip. */
+  titleBar?: 'tabs' | 'roo'
 }> = ({
   width,
   height,
@@ -182,7 +186,10 @@ export const DarkWindow: FC<{
   variant = 'board',
   style,
   outline = 0,
+  tone = 'slate',
+  titleBar = 'tabs',
 }) => {
+  const roo = titleBar === 'roo'
   const bar = (w: number | string, o = 0.12, h = 10): CSSProperties => ({
     width: w,
     height: h,
@@ -195,7 +202,7 @@ export const DarkWindow: FC<{
         width,
         height,
         borderRadius: 18,
-        background: '#2b3442',
+        background: tone === 'warm' ? '#27231f' : '#2b3442',
         border: `1.5px solid ${outline > 0 ? `rgba(233,111,55,${0.7 * outline})` : 'rgba(255,255,255,0.10)'}`,
         boxShadow: `0 30px 70px rgba(0,0,0,0.45)${outline > 0 ? `, 0 0 40px rgba(233,111,55,${0.25 * outline})` : ''}`,
         overflow: 'hidden',
@@ -206,8 +213,12 @@ export const DarkWindow: FC<{
     >
       <div
         style={{
-          height: 52,
-          background: '#323c4b',
+          height: roo ? 46 : 52,
+          background: roo
+            ? color.accent
+            : tone === 'warm'
+              ? '#322d28'
+              : '#323c4b',
           display: 'flex',
           alignItems: 'center',
           gap: 14,
@@ -216,7 +227,7 @@ export const DarkWindow: FC<{
           overflow: 'hidden',
         }}
       >
-        {favicons.map((fav, i) => (
+        {(roo ? [] : favicons).map((fav, i) => (
           <div
             // biome-ignore lint/suspicious/noArrayIndexKey: static favicons
             key={i}
@@ -231,7 +242,7 @@ export const DarkWindow: FC<{
             <Icon name="x" size={14} color="rgba(255,255,255,0.35)" />
           </div>
         ))}
-        <div style={{ flex: 1 }} />
+        {roo ? null : <div style={{ flex: 1 }} />}
         {[0, 1, 2].map((i) => (
           <div
             key={i}
@@ -239,7 +250,9 @@ export const DarkWindow: FC<{
               width: 12,
               height: 12,
               borderRadius: 6,
-              background: 'rgba(255,255,255,0.2)',
+              background: roo
+                ? 'rgba(255,255,255,0.75)'
+                : 'rgba(255,255,255,0.2)',
               flexShrink: 0,
             }}
           />

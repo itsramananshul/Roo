@@ -21,20 +21,23 @@
  * whole beats.
  */
 
-import { NARRATION, VOICE_LEAD, VOICE_TAIL } from './narration'
-import { NARRATION_CLIPS } from './narrationTiming'
+import { NARRATION, NARRATION_VOICE, VOICE_LEAD, VOICE_TAIL } from './narration'
+import { CLIPS_VOICE, NARRATION_CLIPS } from './narrationTiming'
 
 export const FPS = 30
 export const BPM = 112.5
 export const BEAT = 16
 export const OVERLAP = 10
 
-export type Backdrop = 'night' | 'dark' | 'light' | 'grid'
+export type Backdrop = 'night' | 'light'
 
 export type SceneId =
+  | 'question'
+  | 'apps'
+  | 'dayRuns'
   | 'tabs'
-  | 'repeat'
-  | 'todo'
+  | 'chaos'
+  | 'hours'
   | 'logo'
   | 'pillars'
   | 'prompt'
@@ -50,7 +53,8 @@ export type SceneId =
   | 'voice'
   | 'popups'
   | 'recall'
-  | 'private'
+  | 'onDevice'
+  | 'updates'
   | 'agents'
   | 'outro'
 
@@ -70,13 +74,11 @@ export type FeatureGate =
   | 'siteCrawl'
   | 'formFromCv'
   | 'onDeviceVoice'
-  | 'signedUpdates'
   | 'phoneTakeover'
 
 /**
  * Whether each still-landing feature exists in the code, checked against the
- * tree at the last render (see README, "Feature check"). signedUpdates stays
- * false because updates are SHA-256 verified, not signed; phoneTakeover stays
+ * tree at the last render (see README, "Feature check"). phoneTakeover stays
  * false because the paired phone can watch and chat but not click. Flip one
  * only after the feature has shipped; its scene or line then appears.
  */
@@ -85,7 +87,6 @@ export const FEATURE_GATES: Record<FeatureGate, boolean> = {
   siteCrawl: true,
   formFromCv: true,
   onDeviceVoice: true,
-  signedUpdates: false,
   phoneTakeover: false,
 }
 
@@ -95,34 +96,19 @@ export interface SceneSpec {
   backdrop: Backdrop
   cues?: SoundCues
   gate?: FeatureGate
-  /** Frames into the scene before its backdrop starts to fade in. */
-  backdropAt?: number
 }
 
 const ALL_SCENES: readonly SceneSpec[] = [
-  // Act 1: the problem. Tabs pile up, the same copy and paste all day, a
-  // to-do list that outgrows the day.
-  {
-    id: 'tabs',
-    beats: 7,
-    backdrop: 'night',
-    cues: { click: [14, 24, 32, 39, 45, 50, 54, 58, 61, 64, 67, 70] },
-  },
-  {
-    id: 'repeat',
-    beats: 8,
-    backdrop: 'night',
-    cues: { click: [20, 36, 58, 72, 92, 104] },
-  },
-  { id: 'todo', beats: 6, backdrop: 'night' },
-  // Act 2: the reveal (the dark splits open on the beat).
-  {
-    id: 'logo',
-    beats: 6,
-    backdrop: 'light',
-    backdropAt: 14,
-    cues: { impact: [32] },
-  },
+  // Act 1: the problem. The launch video's opening shots and beats,
+  // restyled (see scenes/Act1.tsx).
+  { id: 'question', beats: 6, backdrop: 'night', cues: { click: [78] } },
+  { id: 'apps', beats: 6, backdrop: 'night' },
+  { id: 'dayRuns', beats: 5, backdrop: 'night' },
+  { id: 'tabs', beats: 7, backdrop: 'night' },
+  { id: 'chaos', beats: 8, backdrop: 'night', cues: { click: [22, 50, 76] } },
+  { id: 'hours', beats: 6, backdrop: 'night' },
+  // Act 2: the reveal.
+  { id: 'logo', beats: 6, backdrop: 'light', cues: { impact: [32] } },
   { id: 'pillars', beats: 10, backdrop: 'light', cues: { click: [118] } },
   {
     id: 'prompt',
@@ -165,9 +151,10 @@ const ALL_SCENES: readonly SceneSpec[] = [
     cues: { click: [18] },
   },
   // Act 4: the promise and the close.
-  { id: 'private', beats: 10, backdrop: 'dark' },
-  { id: 'agents', beats: 6, backdrop: 'dark' },
-  { id: 'outro', beats: 12, backdrop: 'grid', cues: { impact: [0] } },
+  { id: 'onDevice', beats: 9, backdrop: 'night' },
+  { id: 'updates', beats: 11, backdrop: 'night', cues: { click: [150] } },
+  { id: 'agents', beats: 6, backdrop: 'night' },
+  { id: 'outro', beats: 12, backdrop: 'night', cues: { impact: [0] } },
 ]
 
 export const SCENES: readonly SceneSpec[] = ALL_SCENES.filter(
@@ -192,12 +179,17 @@ export interface PlacedScene extends SceneSpec {
   voice?: PlacedVoice
 }
 
-/** Spoken length of a scene's line; estimated if the clips are stale. */
+/**
+ * Spoken length of a scene's line. Measured from the generated clip when it
+ * matches the chosen voice and the current text, otherwise estimated (no
+ * voice chosen yet, or the clips are stale).
+ */
 function voiceFrames(id: SceneId): number {
   const line = NARRATION[id]
   if (!line) return 0
   const clip = NARRATION_CLIPS[id]
-  if (clip && clip.text === line.text) return clip.frames
+  if (clip && clip.text === line.text && CLIPS_VOICE === NARRATION_VOICE)
+    return clip.frames
   return Math.ceil(line.text.split(/\s+/).length * 0.36 * FPS)
 }
 

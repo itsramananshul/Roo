@@ -44,16 +44,13 @@ export const color = {
   // The bamboo leaf in Roo's panda mark.
   bamboo: '#6aa431',
 
-  // Dark stage (launch-video slate with a warm glow from below).
-  stageTop: '#283543',
-  stageBottom: '#2b2e37',
-  stageGlow: 'rgba(214, 92, 38, 0.42)',
+  // Text and glass on the night stage.
   glass: 'rgba(36, 46, 60, 0.82)',
   glassBorder: 'rgba(255, 255, 255, 0.22)',
   onDark: '#f4f1ec',
   onDarkMuted: 'rgba(244, 241, 236, 0.62)',
 
-  // Act 1 night stage and its cards.
+  // The night stage (Act 1 and Act 4) and its cards.
   night: '#141312',
   nightCard: '#1f1d1b',
   nightLine: 'rgba(255, 245, 235, 0.10)',

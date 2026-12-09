@@ -9,7 +9,7 @@
  * `document_xlsx`).
  */
 
-import type { CSSProperties, FC } from 'react'
+import type { FC } from 'react'
 import { AbsoluteFill, useCurrentFrame } from 'remotion'
 import {
   AgentPill,
@@ -24,16 +24,7 @@ import {
   UserBubble,
 } from '../components/mocks'
 import { Cursor, popIn } from '../components/stage'
-import {
-  along,
-  blurIn,
-  easeInOut,
-  easeOut,
-  pop,
-  ramp,
-  seeded,
-  typed,
-} from '../motion'
+import { along, blurIn, easeInOut, pop, ramp, seeded, typed } from '../motion'
 import { color, font } from '../theme'
 import { sceneById } from '../timeline'
 import { Icon, RooMark } from '../ui/marks'
@@ -41,132 +32,116 @@ import { Icon, RooMark } from '../ui/marks'
 /* ------------------------------------------------------------------ */
 
 /**
- * The reveal: two night shutters close over Act 1's clutter, an orange seam
- * draws across where they meet, and on the beat they split open onto the
- * light stage with Roo's logo and wordmark landing in the gap.
+ * The reveal, as in the launch video: a loading tile turns into Roo's logo
+ * on the beat and the wordmark slides out beside it. Restyled: a charcoal
+ * tile with an orange spinner arc, a double ring on the hit.
  */
 export const SceneLogo: FC = () => {
   const frame = useCurrentFrame()
-  const close = ramp(frame, 0, 14, 0, 1, easeInOut)
-  const open = ramp(frame, 32, 52, 0, 1, easeOut)
-  const seam = ramp(frame, 8, 30, 0, 1, easeInOut)
-  const seamFade = 1 - ramp(frame, 34, 52)
-  const half = 540
-  const topY = -half + close * half - open * (half + 40)
-  const bottomY = 1080 - close * half + open * (half + 40)
-  const land = pop(frame, 32, 150)
-  const burst = ramp(frame, 32, 64)
+  const reveal = pop(frame, 32, 150)
+  const revealed = frame >= 32
+  const slide = ramp(frame, 46, 66, 0, 1, easeInOut)
   const letters = 'Roo'.split('')
-  const shutter: CSSProperties = {
-    position: 'absolute',
-    left: 0,
-    width: 1920,
-    height: half,
-    background: color.night,
-  }
+  const TILE = 240
   return (
-    <AbsoluteFill>
-      <div
-        style={{
-          position: 'absolute',
-          left: 960 - 520,
-          top: 430 - 520,
-          width: 1040,
-          height: 1040,
-          borderRadius: '50%',
-          background: `radial-gradient(circle, ${color.peach} 0%, rgba(251,225,211,0.5) 35%, transparent 70%)`,
-          opacity: frame >= 32 ? 1 - burst * 0.55 : 0,
-          scale: String(0.6 + burst * 0.6),
-        }}
-      />
-      <div
-        style={{
-          position: 'absolute',
-          left: 960 - 105,
-          top: 300,
-          opacity: frame >= 32 ? 1 : 0,
-          scale: String(0.55 + 0.45 * land),
-          rotate: `${(1 - land) * -10}deg`,
-        }}
-      >
-        <RooMark
-          size={210}
-          radius={52}
-          shadow="0 36px 80px rgba(233,111,55,0.32), 0 0 0 2px rgba(233,111,55,0.12)"
-        />
-      </div>
-      <div
-        style={{
-          position: 'absolute',
-          left: 0,
-          right: 0,
-          top: 548,
-          display: 'flex',
-          justifyContent: 'center',
-        }}
-      >
-        {letters.map((letter, i) => {
-          const t = ramp(frame, 44 + i * 4, 58 + i * 4)
-          return (
+    <AbsoluteFill style={{ alignItems: 'center', justifyContent: 'center' }}>
+      {[0, 1].map((ring) => {
+        const t = ramp(frame, 32 + ring * 6, 62 + ring * 6)
+        return (
+          <div
+            key={ring}
+            style={{
+              position: 'absolute',
+              width: TILE,
+              height: TILE,
+              borderRadius: '50%',
+              border: `${ring === 0 ? 4 : 2}px solid ${color.accent}`,
+              scale: String(1 + t * (2 + ring * 0.6)),
+              opacity: revealed ? (1 - t) * (ring === 0 ? 0.6 : 0.35) : 0,
+            }}
+          />
+        )
+      })}
+      <div style={{ display: 'flex', alignItems: 'center' }}>
+        <div style={{ width: TILE, height: TILE, ...popIn(frame, 0, 0.7) }}>
+          {revealed ? (
+            <div style={{ scale: String(0.75 + 0.25 * reveal) }}>
+              <RooMark
+                size={TILE}
+                radius={60}
+                shadow="0 40px 90px rgba(233,111,55,0.35), 0 0 0 2px rgba(233,111,55,0.15)"
+              />
+            </div>
+          ) : (
+            <div
+              style={{
+                width: TILE,
+                height: TILE,
+                borderRadius: 60,
+                background: color.nightCard,
+                boxShadow: '0 40px 90px rgba(24,24,27,0.28)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                scale: String(1 - ramp(frame, 24, 32) * 0.12),
+              }}
+            >
+              <svg
+                aria-hidden="true"
+                width={96}
+                height={96}
+                viewBox="0 0 96 96"
+                style={{ rotate: `${frame * 14}deg` }}
+              >
+                <circle
+                  cx={48}
+                  cy={48}
+                  r={36}
+                  fill="none"
+                  stroke="rgba(255,240,225,0.14)"
+                  strokeWidth={9}
+                />
+                <circle
+                  cx={48}
+                  cy={48}
+                  r={36}
+                  fill="none"
+                  stroke={color.accentBright}
+                  strokeWidth={9}
+                  strokeLinecap="round"
+                  strokeDasharray={`${Math.PI * 72 * 0.28} ${Math.PI * 72}`}
+                />
+              </svg>
+            </div>
+          )}
+        </div>
+        <div
+          style={{
+            width: slide * 470,
+            overflow: 'hidden',
+            display: 'flex',
+            paddingLeft: slide * 48,
+          }}
+        >
+          {letters.map((letter, i) => (
             <span
               // biome-ignore lint/suspicious/noArrayIndexKey: wordmark letters
               key={i}
               style={{
-                display: 'inline-block',
-                overflow: 'hidden',
-                paddingBottom: 20,
+                fontFamily: font.sans,
+                fontWeight: 700,
+                fontSize: 200,
+                letterSpacing: '-0.045em',
+                color: color.accent,
+                lineHeight: 1,
+                ...blurIn(frame, 54 + i * 5, 10, 30),
               }}
             >
-              <span
-                style={{
-                  display: 'inline-block',
-                  fontFamily: font.sans,
-                  fontWeight: 700,
-                  fontSize: 200,
-                  lineHeight: 1,
-                  letterSpacing: '-0.045em',
-                  color: color.accent,
-                  translate: `0 ${(1 - t) * 105}%`,
-                }}
-              >
-                {letter}
-              </span>
+              {letter}
             </span>
-          )
-        })}
+          ))}
+        </div>
       </div>
-      <div style={{ ...shutter, top: topY }} />
-      <div style={{ ...shutter, top: bottomY }} />
-      {[topY + half, bottomY].map((y, i) => (
-        <div
-          // biome-ignore lint/suspicious/noArrayIndexKey: two seam edges
-          key={i}
-          style={{
-            position: 'absolute',
-            left: 960 - (seam * 1920) / 2,
-            width: seam * 1920,
-            top: y - 2,
-            height: 4,
-            borderRadius: 2,
-            background: `linear-gradient(90deg, transparent, ${color.accentBright} 18%, ${color.accentBright} 82%, transparent)`,
-            boxShadow: `0 0 28px ${color.accentBright}, 0 0 8px ${color.accent}`,
-            opacity: seamFade * (frame < 32 && i === 1 ? 0 : 1),
-          }}
-        />
-      ))}
-      <div
-        style={{
-          position: 'absolute',
-          left: 960 - 9,
-          top: 540 - 9,
-          width: 18,
-          height: 18,
-          borderRadius: 9,
-          background: color.accentBright,
-          boxShadow: `0 0 30px ${color.accentBright}`,
-          opacity: ramp(frame, 4, 8) * (1 - ramp(frame, 26, 32)),
-        }}
-      />
     </AbsoluteFill>
   )
 }

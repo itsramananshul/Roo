@@ -20,9 +20,7 @@ import { type Backdrop, OVERLAP, PLACED_SCENES } from '../timeline'
 function backdropWeights(frame: number): Record<Backdrop, number> {
   const weights: Record<Backdrop, number> = {
     night: 0,
-    dark: 0,
     light: 0,
-    grid: 0,
   }
   const index = Math.max(
     0,
@@ -32,51 +30,15 @@ function backdropWeights(frame: number): Record<Backdrop, number> {
   )
   const current = PLACED_SCENES[index] ?? PLACED_SCENES[0]
   const previous = PLACED_SCENES[index - 1]
-  const at = current.backdropAt ?? 0
-  const t = previous ? ramp(frame - current.from, at, at + OVERLAP + 6) : 1
+  const t = previous ? ramp(frame - current.from, 0, OVERLAP + 6) : 1
   weights[current.backdrop] += t
   if (previous) weights[previous.backdrop] += 1 - t
   return weights
 }
 
-const DarkStage: FC<{ grid?: boolean }> = ({ grid }) => {
-  const frame = useCurrentFrame()
-  const breathe = 0.85 + Math.sin(frame / 45) * 0.15
-  return (
-    <AbsoluteFill
-      style={{
-        background: `linear-gradient(180deg, ${color.stageTop} 0%, ${color.stageBottom} 100%)`,
-      }}
-    >
-      <AbsoluteFill
-        style={{
-          opacity: breathe,
-          background: `radial-gradient(ellipse 70% 55% at 50% 108%, ${color.stageGlow} 0%, rgba(120,52,28,0.18) 45%, transparent 75%)`,
-        }}
-      />
-      {grid ? (
-        <AbsoluteFill
-          style={{
-            backgroundImage:
-              'linear-gradient(rgba(255,255,255,0.035) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,0.035) 1px, transparent 1px)',
-            backgroundSize: '96px 96px',
-            backgroundPosition: '-1px -1px',
-          }}
-        />
-      ) : null}
-      <AbsoluteFill
-        style={{
-          background:
-            'radial-gradient(ellipse 90% 80% at 50% 40%, transparent 55%, rgba(10,14,20,0.35) 100%)',
-        }}
-      />
-    </AbsoluteFill>
-  )
-}
-
 /**
- * Act 1's stage: warm charcoal with a fine dot field and a slow sweep of
- * light, quieter than the slate stage so the clutter on it reads as noise.
+ * The night stage (Act 1 and Act 4): warm charcoal with a fine dot field and a slow sweep of
+ * light (Roo's restyle of the launch video's slate opening).
  */
 const NightStage: FC = () => {
   const frame = useCurrentFrame()
@@ -134,16 +96,6 @@ export const Backdrops: FC = () => {
       {w.night > 0 ? (
         <AbsoluteFill style={{ opacity: w.night }}>
           <NightStage />
-        </AbsoluteFill>
-      ) : null}
-      {w.dark > 0 ? (
-        <AbsoluteFill style={{ opacity: w.dark }}>
-          <DarkStage />
-        </AbsoluteFill>
-      ) : null}
-      {w.grid > 0 ? (
-        <AbsoluteFill style={{ opacity: w.grid }}>
-          <DarkStage grid />
         </AbsoluteFill>
       ) : null}
       {w.light > 0 ? (
