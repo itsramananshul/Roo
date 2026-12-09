@@ -11,7 +11,8 @@ import {
 import { Checkbox } from '@/components/ui/checkbox'
 import { importHintDismissedAtStorage } from '@/lib/onboarding/onboardingStorage'
 
-const importSettingsURL = 'chrome://settings/importData'
+// Roo's import page: Chrome via the built-in importer, other browsers via Roo.
+const importSettingsPath = '/app.html#/settings/import'
 
 export const ImportDataHint = () => {
   const [dismissed, setDismissed] = useState(false)
@@ -29,7 +30,7 @@ export const ImportDataHint = () => {
   }
 
   const handleImport = () => {
-    chrome.tabs.create({ url: importSettingsURL })
+    chrome.tabs.create({ url: chrome.runtime.getURL(importSettingsPath) })
     handleDismiss()
   }
 
@@ -60,7 +61,8 @@ export const ImportDataHint = () => {
                 </Button>
               </div>
               <CardDescription>
-                Bring bookmarks, history, and passwords from Chrome.
+                Bring bookmarks, history, and passwords from Chrome, Safari,
+                Edge, Brave, Comet or Opera.
               </CardDescription>
               <label
                 htmlFor="import-dont-ask-again"
@@ -77,7 +79,7 @@ export const ImportDataHint = () => {
               </label>
               <Button className="w-full" onClick={handleImport}>
                 <Upload className="size-4" />
-                Open Import Settings
+                Choose a browser
               </Button>
             </CardHeader>
           </Card>

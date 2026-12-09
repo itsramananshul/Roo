@@ -1,0 +1,126 @@
+import { describe, expect, it } from 'bun:test'
+import type { ImportedBookmark } from './browser-import.api'
+import {
+  type BookmarkNode,
+  type BookmarksWriterApi,
+  writeBookmarks,
+  writeHistory,
+} from './browser-import.writers'
+
+/** In-memory bookmarks tree: root '0' with the bar '1' and other '2'. */
+function fakeBookmarks() {
+  const nodes = new Map<string, BookmarkNode & { parentId: string }>([
+    [
+      '1',
+      {
+        id: '1',
+        parentId: '0',
+        title: 'Bookmarks bar',
+        folderType: 'bookmarks-bar',
+      },
+    ],
+    [
+      '2',
+      { id: '2', parentId: '0', title: 'Other bookmarks', folderType: 'other' },
+    ],
+  ])
+  let next = 3
+  const api: BookmarksWriterApi = {
+    getChildren: async (id) =>
+      [...nodes.values()].filter((n) => n.parentId === id),
+    create: async ({ parentId, title, url }) => {
+      if (url === 'bad:') throw new Error('Invalid URL')
+      const node = {
+        id: String(next++),
+        parentId,
+        title,
+        // Like Chrome, store the normalized URL.
+        ...(url !== undefined ? { url: new URL(url).href } : {}),
+      }
+      nodes.set(node.id, node)
+      return node
+    },
+  }
+  const tree = (parentId: string): unknown[] =>
+    [...nodes.values()]
+      .filter((n) => n.parentId === parentId)
+      .map((n) => (n.url ? `${n.title} ${n.url}` : { [n.title]: tree(n.id) }))
+  return { api, tree }
+}
+
+const IMPORT: ImportedBookmark[] = [
+  { title: 'Example', url: 'https://example.com' },
+  {
+    title: 'Work',
+    children: [{ title: 'Docs', url: 'https://docs.example/' }],
+  },
+  { title: 'Broken', url: 'bad:' },
+]
+
+describe('writeBookmarks', () => {
+  it('imports into one folder on the bar and skips exact duplicates on re-import', async () => {
+    const { api, tree } = fakeBookmarks()
+    expect(await writeBookmarks(api, 'Imported from Brave', IMPORT)).toEqual({
+      added: 2,
+      skipped: 0,
+      failed: 1,
+    })
+
+    const again = await writeBookmarks(api, 'Imported from Brave', [
+      ...IMPORT,
+      {
+        title: 'Work',
+        children: [{ title: 'New', url: 'https://new.example/' }],
+      },
+      { title: 'Example renamed', url: 'https://example.com/' },
+    ])
+    expect(again).toEqual({ added: 2, skipped: 2, failed: 1 })
+    expect(tree('1')).toEqual([
+      {
+        'Imported from Brave': [
+          'Example https://example.com/',
+          { Work: ['Docs https://docs.example/', 'New https://new.example/'] },
+          'Example renamed https://example.com/',
+        ],
+      },
+    ])
+  })
+})
+
+describe('writeHistory', () => {
+  it('adds new URLs and skips ones already in history', async () => {
+    const known = new Set(['https://seen.example/'])
+    const added: string[] = []
+    const counts = await writeHistory(
+      {
+        hasVisits: async (url) => known.has(url),
+        addUrl: async (url) => {
+          if (url.includes('fail')) throw new Error('nope')
+          added.push(url)
+        },
+      },
+      [
+        {
+          url: 'https://seen.example/',
+          title: '',
+          visitCount: 3,
+          lastVisitMs: 1,
+        },
+        {
+          url: 'https://new.example/',
+          title: '',
+          visitCount: 2,
+          lastVisitMs: 1,
+        },
+        {
+          url: 'https://fail.example/',
+          title: '',
+          visitCount: 1,
+          lastVisitMs: 1,
+        },
+      ],
+    )
+    expect(counts).toEqual({ added: 1, skipped: 1, failed: 1 })
+    expect(added).toEqual(['https://new.example/'])
+  })
+})

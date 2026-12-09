@@ -1,0 +1,166 @@
+import type {
+  ImportedBookmark,
+  ImportedHistoryEntry,
+} from './browser-import.api'
+
+/**
+ * Writes what the server read from another browser into this profile.
+ * The chrome.* calls are behind small interfaces so the merge rules can be
+ * tested without a browser.
+ *
+ * Bookmarks go into one "Imported from <Browser>" folder on the bookmarks
+ * bar. Re-importing reuses that folder, merges subfolders by title and skips
+ * a bookmark when the same folder already has one with the same title and
+ * URL, so running it twice adds only what is new.
+ */
+
+export interface BookmarkNode {
+  id: string
+  title: string
+  url?: string
+  folderType?: string
+}
+
+export interface BookmarksWriterApi {
+  getChildren(id: string): Promise<BookmarkNode[]>
+  create(input: {
+    parentId: string
+    title: string
+    url?: string
+  }): Promise<BookmarkNode>
+}
+
+export interface HistoryWriterApi {
+  hasVisits(url: string): Promise<boolean>
+  addUrl(url: string): Promise<void>
+}
+
+export interface WriteCounts {
+  added: number
+  skipped: number
+  failed: number
+}
+
+/** chrome.bookmarks stores normalized URLs, so compare normalized forms. */
+function normalizeUrl(url: string): string {
+  try {
+    return new URL(url).href
+  } catch {
+    return url
+  }
+}
+
+const bookmarkKey = (title: string, url: string) =>
+  `${title}\n${normalizeUrl(url)}`
+
+/** The bookmarks bar: the root child marked as such, else the first one. */
+async function bookmarksBarId(api: BookmarksWriterApi): Promise<string> {
+  const roots = await api.getChildren('0')
+  const bar =
+    roots.find((node) => node.folderType === 'bookmarks-bar') ?? roots[0]
+  if (!bar) throw new Error('No bookmarks bar to import into')
+  return bar.id
+}
+
+async function ensureFolder(
+  api: BookmarksWriterApi,
+  parentId: string,
+  title: string,
+): Promise<string> {
+  const existing = (await api.getChildren(parentId)).find(
+    (node) => node.url === undefined && node.title === title,
+  )
+  if (existing) return existing.id
+  return (await api.create({ parentId, title })).id
+}
+
+export async function writeBookmarks(
+  api: BookmarksWriterApi,
+  folderTitle: string,
+  bookmarks: ImportedBookmark[],
+  onProgress?: (done: number) => void,
+): Promise<WriteCounts> {
+  const counts: WriteCounts = { added: 0, skipped: 0, failed: 0 }
+  const rootId = await ensureFolder(api, await bookmarksBarId(api), folderTitle)
+
+  const merge = async (parentId: string, nodes: ImportedBookmark[]) => {
+    const children = await api.getChildren(parentId)
+    const folders = new Map<string, string>()
+    const links = new Set<string>()
+    for (const child of children) {
+      if (child.url === undefined) folders.set(child.title, child.id)
+      else links.add(bookmarkKey(child.title, child.url))
+    }
+
+    for (const node of nodes) {
+      if (node.url !== undefined) {
+        const key = bookmarkKey(node.title, node.url)
+        if (links.has(key)) {
+          counts.skipped++
+        } else {
+          try {
+            await api.create({ parentId, title: node.title, url: node.url })
+            links.add(key)
+            counts.added++
+          } catch {
+            counts.failed++
+          }
+        }
+        onProgress?.(counts.added + counts.skipped + counts.failed)
+        continue
+      }
+      let folderId = folders.get(node.title)
+      if (!folderId) {
+        try {
+          folderId = (await api.create({ parentId, title: node.title })).id
+          folders.set(node.title, folderId)
+        } catch {
+          counts.failed++
+          continue
+        }
+      }
+      await merge(folderId, node.children ?? [])
+    }
+  }
+
+  await merge(rootId, bookmarks)
+  return counts
+}
+
+/**
+ * Adds history entries. chrome.history.addUrl records a visit "now" and
+ * can't take the original date or title, so URLs already in history are
+ * skipped to keep a re-import from piling up visits.
+ */
+export async function writeHistory(
+  api: HistoryWriterApi,
+  entries: ImportedHistoryEntry[],
+  onProgress?: (done: number) => void,
+): Promise<WriteCounts> {
+  const counts: WriteCounts = { added: 0, skipped: 0, failed: 0 }
+  for (const entry of entries) {
+    try {
+      if (await api.hasVisits(entry.url)) {
+        counts.skipped++
+      } else {
+        await api.addUrl(entry.url)
+        counts.added++
+      }
+    } catch {
+      counts.failed++
+    }
+    onProgress?.(counts.added + counts.skipped + counts.failed)
+  }
+  return counts
+}
+
+export const chromeBookmarksApi: BookmarksWriterApi = {
+  getChildren: (id) => chrome.bookmarks.getChildren(id),
+  create: (input) => chrome.bookmarks.create(input),
+}
+
+export const chromeHistoryApi: HistoryWriterApi = {
+  hasVisits: async (url) =>
+    (await chrome.history.getVisits({ url })).length > 0,
+  addUrl: (url) => chrome.history.addUrl({ url }),
+}

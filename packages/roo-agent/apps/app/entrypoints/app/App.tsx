@@ -5,6 +5,7 @@ import { SettingsSidebarLayout } from '@/components/layout/SettingsSidebarLayout
 import { SidebarLayout } from '@/components/layout/SidebarLayout'
 import { AgentCommandHome } from '@/screens/agent-command/AgentCommandHome'
 import { AISettingsPage } from '@/screens/ai-settings/AISettingsPage'
+import { BrowserImportPage } from '@/screens/browser-import/BrowserImportPage'
 import { ConnectMCP } from '@/screens/connect-mcp/ConnectMCP'
 import { CustomizationPage } from '@/screens/customization/CustomizationPage'
 import { FeaturesPage } from '@/screens/features/Features'
@@ -76,6 +77,7 @@ export const App: FC = () => {
             <Route path="playbooks" element={<PlaybooksPage />} />
             <Route path="remote" element={<RemotePage />} />
             <Route path="customization" element={<CustomizationPage />} />
+            <Route path="import" element={<BrowserImportPage />} />
             <Route path="voice" element={<VoiceSettingsPage />} />
             <Route path="diagnostics" element={<DiagnosticsPage />} />
             <Route path="updates" element={<UpdatesPage />} />
