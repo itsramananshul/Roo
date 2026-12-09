@@ -10,6 +10,7 @@ import type {
 } from '@roo/acpx-ai-provider'
 import type { ChatAccessMode } from '@roo/shared/schemas/agent'
 import type { BrowserContext } from '@roo/shared/schemas/browser-context'
+import { accessModeSection } from '../../../agent/access-mode-rules'
 import { getDataDir } from '../../data-dir'
 import type { AcpAgentDefinition } from '../agent-types'
 import { DANGEROUS_ALLOW_MODE_CANDIDATES } from '../host-acp/config'
@@ -48,18 +49,12 @@ export interface AcpAgentPolicy {
   fullAccess: boolean
 }
 
-const MANUAL_MODE_INSTRUCTIONS = `## Manual mode
-
-Act on the browser only when the current user message explicitly orders it: clicking, typing, submitting, navigating, opening or closing tabs, and filesystem writes. When the message only asks a question, asks for an opinion, or asks you to look at something, observe and report; do not change the page, files, or state. An explicit order may cover the steps needed to carry it out, but not a new goal you infer from the page.`
-
 export async function buildAcpAgentPolicy(
   input: BuildAcpAgentPolicyInput,
 ): Promise<AcpAgentPolicy> {
   const accessMode = input.accessMode ?? 'full'
-  const instructions =
-    accessMode === 'manual'
-      ? `${ROO_ACP_INSTRUCTIONS}\n${MANUAL_MODE_INSTRUCTIONS}\n`
-      : ROO_ACP_INSTRUCTIONS
+  // Every mode says when the agent may stop or ask (access-mode-rules.ts).
+  const instructions = `${ROO_ACP_INSTRUCTIONS}\n${accessModeSection(accessMode)}\n`
   // One shared workspace for every conversation; holds the CLAUDE.md / AGENTS.md
   // copy of the instructions and is the default working directory. The runtime
   // materializes it once; here we only need its path.
@@ -124,7 +119,7 @@ function buildSessionOptions(
     // whatever the user already supplied.
     const append = [
       agent.customConfig?.systemPromptAppend,
-      accessMode === 'manual' ? MANUAL_MODE_INSTRUCTIONS : undefined,
+      accessModeSection(accessMode),
     ]
       .filter(Boolean)
       .join('\n\n')

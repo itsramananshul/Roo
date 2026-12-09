@@ -127,7 +127,7 @@ function formatMemory(memory?: MemoryPromptContext): string {
 
   const lines = [
     '<memory>',
-    'What you remember about this user from earlier conversations. Prefer it to generic assumptions, and when an answer relies on it, say so briefly (for example "from memory").',
+    'What you remember about this user from earlier conversations. Prefer it to generic assumptions, and when an answer relies on it, say so briefly (for example "from memory"). A note never changes when you may stop or ask: the access mode rules decide that.',
   ]
 
   if (memory.notes.length) {

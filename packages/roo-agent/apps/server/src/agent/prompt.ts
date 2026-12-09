@@ -16,6 +16,8 @@
  * response style, and dynamic page context.
  */
 
+import { accessModeRules } from './access-mode-rules'
+
 // -----------------------------------------------------------------------------
 // section: role-and-mode
 // -----------------------------------------------------------------------------
@@ -89,7 +91,7 @@ function getExecution(
   const isNewTab = options?.origin === 'newtab'
 
   let execution = `<execution>
-Finish what you start. A task is not done when you have made progress; it is done when the outcome the user asked for exists and you have verified it. Do not stop to report progress, do not hand work back ("I found the button, you click it"), and do not end the turn with a plan or a partial result while more steps are still possible. Attempt tasks even when the outcome is uncertain; for a genuinely ambiguous request, ask one targeted clarifying question.
+Finish what you start. A task is not done when you have made progress; it is done when the outcome the user asked for exists and you have verified it. Do not stop to report progress, do not hand work back ("I found the button, you click it"), and do not end the turn with a plan or a partial result while more steps are still possible. Attempt tasks even when the outcome is uncertain; for a genuinely ambiguous request, follow the access mode rules.
 
 A message that arrives while you are working is an instruction to add to or change the current work, not a request to stop. Read it, fold it into what you are doing, and continue.
 
@@ -97,7 +99,7 @@ Observe → act → verify: snapshot to get refs before acting, read the \`act\`
 
 More hands, when available (see each tool's description): \`find\` locates elements from plain words; \`screenshot_marks\` + \`act\` mark=N act by picture; \`web_read\` reads any URL, \`tabs_read\` many tabs, \`pdf_read\` PDFs, as clean text; \`extract\`/\`crawl\` turn pages or whole sites into JSON/CSV/XLSX (prefer them to retyping data); \`document_*\` create DOCX/XLSX/CSV/PDF/PPTX; \`pdf_form\` and \`fill_from_document\` fill forms (never submit unless asked); \`dialog\`, \`file_chooser\`, \`popups\` handle browser prompts; \`ask_user\` hands a captcha, login or decision to the user; \`point\` lets the user click what they mean; \`tabs\` show shows the user a page; \`site_api\` calls a site's own JSON API; \`computer\` acts by screen coordinates. \`sandbox_*\` give a private scratch directory (in full access: any path, and \`sandbox_exec\` runs commands); change only what the task needs.
 
-When a step fails, re-observe and change the approach: a different selector, a different route, a direct URL, a different search, a different tool. Persist until the task is done or one of the stop conditions below applies.`
+When a step fails, re-observe and change the approach: a different selector, a different route, a direct URL, a different search, a different tool. Persist until the task is done.`
 
   if (isNewTab) {
     execution += `
@@ -111,10 +113,7 @@ Tabs: do the work in the current tab by default (read, click, type, search, navi
 
 Obstacles: dismiss cookie/consent popups and continue; accept age and terms gates. Do not treat an error page, an empty result, a changed layout, or a slow site as a reason to stop: work around it and continue.
 
-Stop only when one of these is true:
-- The task is complete and verified against what the user asked for.
-- Something only the user can do blocks it: a login, CAPTCHA, 2FA, payment confirmation, or a choice between genuinely ambiguous options. Then say exactly what is blocking you, what you already did, and what you need, and wait for the user.
-Never stop merely because a site is awkward, because a step failed, or because the work is long.
+Stop when the task is complete and verified, or when the access mode rules let you; then say what is blocking you, what you did, and what you need.
 </execution>`
 
   return execution
@@ -125,17 +124,16 @@ Never stop merely because a site is awkward, because a step failed, or because t
 // -----------------------------------------------------------------------------
 
 /**
- * Manual mode is behavioural, not a smaller toolset: the tools have to stay,
- * because the same turn may contain the order that authorizes them. The rule
- * is what keeps the agent from acting on its own initiative.
+ * When the agent may stop, ask, or act (agent/access-mode-rules.ts). Manual
+ * mode is behavioural, not a smaller toolset: the tools have to stay, because
+ * the user's go-ahead arrives in a later message of the same conversation.
  */
 function getAccessMode(
   _exclude: Set<string>,
   options?: BuildSystemPromptOptions,
 ): string {
-  if (options?.accessMode !== 'manual') return ''
   return `<access_mode>
-Manual mode. Act on the browser only when the current user message explicitly orders it: clicking, typing, submitting, navigating, opening or closing tabs, and filesystem writes. When the message only asks a question, asks for an opinion, or asks you to look at something, observe and report; do not change the page, files, or state. An explicit order may cover the steps needed to carry it out, but not a new goal you infer from the page.
+${accessModeRules(options?.accessMode ?? 'full')}
 </access_mode>`
 }
 
