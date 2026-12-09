@@ -1,0 +1,220 @@
+/**
+ * @license
+ * Copyright 2025 BrowserOS
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ *
+ * "Record a demonstration" for the playbooks page:
+ *
+ *   POST /start {tabId}        start capturing the user's clicks and typing
+ *   GET  /:id                  steps so far (the page polls while recording)
+ *   POST /:id/stop             stop; returns the steps for review
+ *   POST /save {name, steps}   save the reviewed steps as a playbook + cache
+ *
+ * One recording at a time: starting a new one stops the previous. Recordings
+ * live in memory only; the saved playbook is what persists. Capture itself is
+ * @roo/browser-mcp's DemoRecording; values typed into secret fields never
+ * leave the page, and saving runs the credential guard again.
+ */
+
+import { zValidator } from '@hono/zod-validator'
+import type { BrowserSession } from '@roo/browser-core/core/session'
+import { CACHED_ACTION_KINDS } from '@roo/browser-mcp/action-cache/cached-action'
+import {
+  DemoRecording,
+  type DemoStep,
+} from '@roo/browser-mcp/action-cache/demo-recorder'
+import { Hono } from 'hono'
+import { z } from 'zod'
+import { redactCachedAction } from '../../lib/action-cache/action-cache-recorder'
+import {
+  type ActionCacheStore,
+  dbActionCacheStore,
+} from '../../lib/action-cache/action-cache-store'
+import {
+  DemonstrationSecretError,
+  saveDemonstration,
+} from '../../lib/action-cache/demonstration'
+import { logger } from '../../lib/logger'
+import {
+  dbPlaybookStore,
+  PlaybookConflictError,
+  type PlaybookStore,
+} from '../../lib/playbooks/playbook-store'
+import type { Env } from '../types'
+
+const StartSchema = z.object({ tabId: z.number().int() })
+const IdParamSchema = z.object({ recordingId: z.string().uuid() })
+
+const BBoxSchema = z.object({
+  x: z.number(),
+  y: z.number(),
+  width: z.number(),
+  height: z.number(),
+})
+
+const LocatorSchema = z.object({
+  role: z.string().max(64),
+  name: z.string().max(200),
+  css: z.string().max(1000).optional(),
+  xpath: z.string().max(1000).optional(),
+  text: z.string().max(200).optional(),
+  tag: z.string().max(64).optional(),
+  bbox: BBoxSchema.optional(),
+  urlPattern: z.string().max(2000),
+  sensitive: z.boolean().optional(),
+})
+
+const ActionSchema = z.object({
+  kind: z.enum(CACHED_ACTION_KINDS as [string, ...string[]]),
+  locator: LocatorSchema.optional(),
+  value: z.string().max(2000).nullable().optional(),
+  secret: z.boolean().optional(),
+  url: z.string().max(2000).optional(),
+  key: z.string().max(32).optional(),
+})
+
+const SaveSchema = z.object({
+  name: z.string().trim().min(1).max(120),
+  description: z.string().trim().max(500).optional(),
+  steps: z
+    .array(
+      z.object({
+        label: z.string().max(300).optional(),
+        action: ActionSchema,
+      }),
+    )
+    .min(1)
+    .max(300),
+})
+
+interface ActiveRecording {
+  id: string
+  tabId: number
+  recording: DemoRecording
+  startedAt: number
+}
+
+/** Steps as the review screen sees them, redacted the same way the save is. */
+function publicSteps(steps: readonly DemoStep[]) {
+  return steps.map((step) => ({
+    label: step.label,
+    action: redactCachedAction(step.action),
+  }))
+}
+
+export function createDemoRecordingRoutes(options: {
+  browserSession: BrowserSession
+  playbooks?: PlaybookStore
+  cache?: ActionCacheStore
+}) {
+  const playbooks = options.playbooks ?? dbPlaybookStore
+  const cache = options.cache ?? dbActionCacheStore
+  let active: ActiveRecording | null = null
+
+  const stopActive = async () => {
+    const current = active
+    active = null
+    if (!current) return null
+    const steps = await current.recording.stop().catch((error) => {
+      logger.warn('Demonstration recording did not stop cleanly', {
+        error: error instanceof Error ? error.message : String(error),
+      })
+      return current.recording.steps
+    })
+    return { ...current, steps }
+  }
+
+  return new Hono<Env>()
+    .post('/start', zValidator('json', StartSchema), async (c) => {
+      const { tabId } = c.req.valid('json')
+      await stopActive()
+      const pageId = (
+        await options.browserSession.pages.resolveTabIds([tabId])
+      ).get(tabId)
+      if (pageId === undefined) {
+        return c.json({ error: 'That tab is not available to record.' }, 404)
+      }
+      try {
+        const recording = await DemoRecording.start(
+          options.browserSession,
+          pageId,
+        )
+        active = {
+          id: crypto.randomUUID(),
+          tabId,
+          recording,
+          startedAt: Date.now(),
+        }
+        return c.json(
+          {
+            recordingId: active.id,
+            startUrl: recording.startUrl,
+            steps: publicSteps(recording.steps),
+          },
+          201,
+        )
+      } catch (error) {
+        return c.json(
+          {
+            error: `Could not start recording: ${error instanceof Error ? error.message : String(error)}`,
+          },
+          500,
+        )
+      }
+    })
+    .get('/:recordingId', zValidator('param', IdParamSchema), (c) => {
+      const { recordingId } = c.req.valid('param')
+      if (!active || active.id !== recordingId) {
+        return c.json({ error: 'That recording is not running.' }, 404)
+      }
+      return c.json({
+        recordingId,
+        tabId: active.tabId,
+        startedAt: active.startedAt,
+        steps: publicSteps(active.recording.steps),
+      })
+    })
+    .post(
+      '/:recordingId/stop',
+      zValidator('param', IdParamSchema),
+      async (c) => {
+        const { recordingId } = c.req.valid('param')
+        if (!active || active.id !== recordingId) {
+          return c.json({ error: 'That recording is not running.' }, 404)
+        }
+        const stopped = await stopActive()
+        return c.json({
+          recordingId,
+          startUrl: stopped?.recording.startUrl ?? '',
+          steps: publicSteps(stopped?.steps ?? []),
+        })
+      },
+    )
+    .post('/save', zValidator('json', SaveSchema), async (c) => {
+      const body = c.req.valid('json')
+      try {
+        const playbook = await saveDemonstration(
+          {
+            name: body.name,
+            description: body.description,
+            steps: body.steps.map((step) => ({
+              label: step.label,
+              action: step.action as DemoStep['action'],
+            })),
+          },
+          { playbooks, cache },
+        )
+        return c.json(playbook, 201)
+      } catch (error) {
+        if (error instanceof DemonstrationSecretError) {
+          return c.json({ error: error.message }, 422)
+        }
+        if (error instanceof PlaybookConflictError) {
+          return c.json({ error: error.message }, 409)
+        }
+        throw error
+      }
+    })
+}
+
+export type DemoRecordingRoutes = ReturnType<typeof createDemoRecordingRoutes>
