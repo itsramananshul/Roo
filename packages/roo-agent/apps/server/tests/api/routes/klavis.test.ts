@@ -160,21 +160,27 @@ describe('createKlavisRoutes', () => {
     ])
   })
 
-  it('asks for a Klavis key instead of calling anyone when none is set', async () => {
-    let called = false
-    globalThis.fetch = (async () => {
-      called = true
-      return Response.json({})
+  it('uses the built-in relay without a key and sends no credentials', async () => {
+    const calls: Array<{ url: string; auth: string | null }> = []
+    globalThis.fetch = (async (
+      input: RequestInfo | URL,
+      init?: RequestInit,
+    ) => {
+      const headers = new Headers(init?.headers)
+      calls.push({ url: String(input), auth: headers.get('Authorization') })
+      return Response.json({ integrations: [] })
     }) as typeof fetch
 
     const route = createRoute('user-123', null)
     const response = await route.request('/user-integrations')
-    const body = (await response.json()) as { error: string; code: string }
 
-    assert.strictEqual(response.status, 409)
-    assert.strictEqual(body.code, 'missing_api_key')
-    assert.match(body.error, /Klavis API key/)
-    assert.strictEqual(called, false)
+    assert.strictEqual(response.status, 200)
+    assert.deepStrictEqual(calls, [
+      {
+        url: 'https://llm.browseros.com/klavis/user/user-123/integrations',
+        auth: null,
+      },
+    ])
   })
 
   it('saves, reports and clears the key without ever returning it', async () => {
@@ -192,7 +198,7 @@ describe('createKlavisRoutes', () => {
     try {
       let body = await (await route.request('/api-key')).json()
       assert.strictEqual(body.configured, false)
-      assert.strictEqual(body.status.reason, 'missing_api_key')
+      assert.strictEqual(body.connection, 'built-in')
 
       const rejected = await route.request('/api-key', {
         method: 'PUT',
@@ -210,6 +216,7 @@ describe('createKlavisRoutes', () => {
       assert.strictEqual(saved.status, 200)
       assert.ok(!savedText.includes('sk-klavis-1'))
       assert.strictEqual(JSON.parse(savedText).source, 'settings')
+      assert.strictEqual(JSON.parse(savedText).connection, 'own-key')
       assert.strictEqual(
         readFileSync(join(dir, 'klavis-api-key'), 'utf8'),
         'sk-klavis-1\n',
@@ -224,8 +231,9 @@ describe('createKlavisRoutes', () => {
         await route.request('/api-key', { method: 'DELETE' })
       ).json()
       assert.strictEqual(body.configured, false)
+      assert.strictEqual(body.connection, 'built-in')
       assert.strictEqual(existsSync(join(dir, 'klavis-api-key')), false)
-      assert.strictEqual(klavis.isConfigured(), false)
+      assert.strictEqual(klavis.isConfigured(), true)
     } finally {
       await klavis.stop()
       rmSync(dir, { recursive: true, force: true })

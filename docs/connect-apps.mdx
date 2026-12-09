@@ -22,9 +22,13 @@ composer.
 | Business | Salesforce, HubSpot, Stripe, Shopify, Zendesk, Intercom, Cal.com, Resend |
 | Files and more | Dropbox, Box, Figma, WordPress, LinkedIn, Brave Search, Mem0 |
 
-Connecting one opens the service's own sign-in page. Built-in apps are served through the
-Klavis Strata service via a hosted proxy, so using them sends those requests over the
-internet (see [Privacy & security](/privacy-and-security#what-leaves-your-computer)).
+Connecting one opens the service's own sign-in page. Built-in apps are served by the Klavis
+Strata service. They work without any setup through a hosted relay (the upstream BrowserOS
+project's Klavis relay, which holds its own Klavis key). To use your own Klavis account
+instead, add your Klavis API key under **Klavis API key (optional)** on the same page; Roo
+then calls Klavis directly and the relay is not used. Either way, using built-in apps sends
+those requests over the internet (see
+[Privacy & security](/privacy-and-security#what-leaves-your-computer)).
 
 ## Custom apps
 

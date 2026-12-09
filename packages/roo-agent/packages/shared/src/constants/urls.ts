@@ -7,6 +7,11 @@
 export const EXTERNAL_URLS = {
   /** Klavis's own API; called with the user's Klavis API key. */
   KLAVIS_API: 'https://api.klavis.ai',
+  /**
+   * The upstream BrowserOS relay to Klavis. It holds its own Klavis key, so app
+   * connectors work without one; used only when the user has not saved a key.
+   */
+  KLAVIS_PROXY: 'https://llm.browseros.com/klavis',
   OPENAI_AUTH: 'https://auth.openai.com/oauth/authorize',
   OPENAI_TOKEN: 'https://auth.openai.com/oauth/token',
   GITHUB_DEVICE_CODE: 'https://github.com/login/device/code',

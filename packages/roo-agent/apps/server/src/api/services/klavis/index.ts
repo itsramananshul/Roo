@@ -10,7 +10,6 @@ export {
   isSupportedConnector,
 } from './catalog'
 export {
-  KLAVIS_MISSING_API_KEY_MESSAGE,
   KlavisNotConfiguredError,
   KlavisService,
 } from './service'

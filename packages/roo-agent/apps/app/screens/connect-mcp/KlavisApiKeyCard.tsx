@@ -9,9 +9,8 @@ import { useKlavisApiKey } from '@/modules/mcp/klavis-api-key.hooks'
 const KLAVIS_SIGNUP_URL = 'https://www.klavis.ai'
 
 /**
- * Built-in apps run through the user's own Klavis account. Without a key the
- * server keeps them off and says so here; Roo never falls back to a shared
- * account.
+ * Built-in apps work out of the box through the built-in connection. A user
+ * who saves their own Klavis key connects through their own account instead.
  */
 export const KlavisApiKeyCard: FC = () => {
   const { status, save, clear } = useKlavisApiKey()
@@ -42,9 +41,7 @@ export const KlavisApiKeyCard: FC = () => {
 
   const data = status.data
   const connectionError =
-    data?.configured && data.status.state === 'unavailable'
-      ? data.status.error
-      : undefined
+    data?.status.state === 'unavailable' ? data.status.error : undefined
 
   return (
     <div className="rounded-xl border border-border bg-card p-6 shadow-sm">
@@ -54,10 +51,10 @@ export const KlavisApiKeyCard: FC = () => {
         </div>
         <div className="flex-1 space-y-3">
           <div>
-            <h3 className="font-semibold text-lg">Klavis API key</h3>
+            <h3 className="font-semibold text-lg">Klavis API key (optional)</h3>
             <p className="text-muted-foreground text-sm">
-              Built-in apps connect through your own Klavis account. Create a
-              key at{' '}
+              Built-in apps work without a key through the built-in connection.
+              To use your own Klavis account instead, create a key at{' '}
               <a
                 href={KLAVIS_SIGNUP_URL}
                 target="_blank"
@@ -101,6 +98,11 @@ export const KlavisApiKeyCard: FC = () => {
             </div>
           ) : (
             <form onSubmit={onSubmit} className="flex flex-wrap gap-2">
+              {connectionError && (
+                <p className="w-full text-destructive text-sm">
+                  The built-in connection is not responding: {connectionError}
+                </p>
+              )}
               <Input
                 type="password"
                 autoComplete="off"
