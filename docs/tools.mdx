@@ -5,7 +5,7 @@ description: "Every tool Roo's agent can call: what it does, whether it changes 
 
 {/* Built from packages/browser-mcp/src/tools/registry.ts and apps/server/src/api/services/mcp/server-tools.ts (names, titles and readOnlyHint). Keep in sync when either list changes. */}
 
-Roo serves **47 browser tools** and **10 server tools** on one MCP catalogue. Native model agents and CLI agents (Claude Code, Codex, OpenCode and the rest) get the same catalogue, and so does any external MCP client you connect to **Settings → Roo as MCP**. Native model agents also get a few tools that only make sense inside Roo's own agent loop (listed at the end).
+Roo serves **53 browser tools** and **15 server tools** on one MCP catalogue, plus `totp_fill` once you turn two-factor codes on and one `api_<site>_<name>` tool per saved site API adapter. Native model agents and CLI agents (Claude Code, Codex, OpenCode and the rest) get the same catalogue, and so does any external MCP client you connect to **Settings → Roo as MCP**. Native model agents also get a few tools that only make sense inside Roo's own agent loop (listed at the end).
 
 **Read-only** means the tool carries the MCP `readOnlyHint`: it changes nothing in the browser or in existing files. When an external client asks for a read-only catalogue, it gets only these. Tools that create a *new* file in the tool-output folder (the document creators, `pdf`, `image_annotate`) are marked read-only because nothing existing is modified.
 
@@ -15,7 +15,7 @@ Roo serves **47 browser tools** and **10 server tools** on one MCP catalogue. Na
 
 | Tool | What it does | Access |
 |---|---|---|
-| `tabs` | List, open, close and find the active tab, or bring a page to the front to show it to you. Prefers cloning a tab you are using over taking it over. | Changes state |
+| `tabs` | List, open, close and find the active tab, or bring a page to the front to show it to you. Prefers cloning a tab you are using over taking it over. Each agent owns the tabs it opens (and tabs you hand it): another agent's tab or yours is refused, `list` shows the owner, and `release`/`handoff` give a tab back. An agent's tabs keep rendering in the background. | Changes state |
 | `tab_groups` | List groups, group pages, update a group (title, color, collapsed), ungroup pages or close a group. | Changes state |
 | `windows` | List, create, close or focus browser windows. | Changes state |
 | `popups` | List and close tabs or windows that pages opened by themselves (`window.open`, `target=_blank`). | Changes state |
@@ -30,24 +30,25 @@ Roo serves **47 browser tools** and **10 server tools** on one MCP catalogue. Na
 | `snapshot` | The page as an accessibility tree. Every actionable element gets a stable `[ref=eN]`, and iframes are stitched in. | Read-only |
 | `diff` | What changed on the page since the last snapshot or diff. | Read-only |
 | `read` | Page content as Markdown, plain text or a list of links, optionally limited to a selector or the viewport. | Read-only |
-| `web_read` | Read a URL or open page as clean Markdown, in a background tab of your signed-in browser. Uses site APIs and feeds when they exist (GitHub, Reddit threads, YouTube transcripts, RSS/Atom), rejects cookie banners first, and reports login walls and CAPTCHAs instead of guessing. | Read-only |
+| `web_read` | Read a URL or open page as clean Markdown, in a background tab of your signed-in browser. Asks the site for its own Markdown first (`Accept: text/markdown`, `.md` siblings, `llms.txt`), then uses site APIs and feeds when they exist (GitHub, Reddit threads, YouTube transcripts, RSS/Atom), rejects cookie banners first, and reports login walls and CAPTCHAs instead of guessing. | Read-only |
 | `grep` | Search the snapshot lines (keeping refs) or the visible text without dumping the page. | Read-only |
 | `find` | Find elements from a plain-language description ("the login button", "basket") and get ranked candidates with refs and a suggested `act` call. Deterministic, no model call. | Read-only |
 | `screenshot` | A screenshot of the viewport or full page, returned inline. | Read-only |
 | `screenshot_marks` | A viewport screenshot with a numbered box on every interactive element, plus a table of mark → role, name, ref and x/y. | Read-only |
+| `computer` | Control a page by screenshot coordinates (click, drag, scroll, type, keys, zoom) for canvas apps, maps and widgets the snapshot cannot reach. Screenshots are scaled to at most 1280 px; coordinates map back to the page. Models trained on computer use (Claude 5, Opus 4.5 and 4.8, OpenAI computer-use models) get their provider's own computer tool, which runs through this one. | Changes state |
 
 ### Acting on the page
 
 | Tool | What it does | Access |
 |---|---|---|
-| `act` | Click, type, fill one or many fields, press keys, hover, focus, check, select, scroll, drag. Targets can be refs, coordinates, or `mark=N` from the latest `screenshot_marks`. Reads back a diff. `select` also works on custom comboboxes and listboxes (Radix, Headless UI, MUI style) and refuses with a code: `option_not_found` (with the available options), `ambiguous`, `not_editable` or `malformed_value`. | Changes state |
+| `act` | Click, type, fill one or many fields, press keys, hover, focus, check, select, scroll, drag. Targets can be refs, coordinates, or `mark=N` from the latest `screenshot_marks`. Reads back a diff. A click on an element covered by a banner or overlay is refused and names the cover instead of clicking it. `select` also works on custom comboboxes and listboxes (Radix, Headless UI, MUI style) and refuses with a code: `option_not_found` (with the available options), `ambiguous`, `not_editable` or `malformed_value`. | Changes state |
 | `dialog` | List, accept or dismiss JavaScript dialogs (alert, confirm, prompt, "Leave site?"), which otherwise freeze the page. | Changes state |
 | `file_chooser` | Answer a file picker that a custom upload button opens, or cancel it. | Changes state |
 | `upload` | Set local file paths on a file input. | Changes state |
 | `drop` | Drop local files, text, HTML or a URL onto an element, like dragging from the desktop. For drag-and-drop upload zones and editors without a file input. | Changes state |
 | `clipboard` | Read or write the clipboard through a page, or paste into an element with a real paste command (for canvas and rich editors where typing does not work). | Changes state |
 | `download` | Click an element that triggers a download and save the file to the tool-output folder. | Changes state |
-| `downloads` | List recent downloads, wait for one to start or finish and get its path, or cancel one. A long wait reports "still downloading" instead of failing. | Changes state |
+| `downloads` | List recent downloads, wait for one to start or finish and get its path, or cancel one. A plain wait returns the oldest download not yet collected, so two downloads are never mixed up. A long wait reports "still downloading" instead of failing. | Changes state |
 | `consent_dismiss` | Dismiss a cookie-consent banner, always choosing reject or only-necessary, never accept. | Changes state |
 
 ### Checking and showing results
@@ -96,11 +97,13 @@ Roo serves **47 browser tools** and **10 server tools** on one MCP catalogue. Na
 
 | Tool | What it does | Access |
 |---|---|---|
-| `console` | Read a page's console messages, uncaught exceptions and browser log entries. | Read-only |
+| `console` | Read a page's console messages, uncaught exceptions and browser log entries. Add logpoints (log an expression at a source line, source maps honoured) without pausing the page. | Read-only |
 | `network` | Capture a page's network requests, read response bodies, or export a HAR file. Authorization and cookie headers are always redacted. | Read-only |
+| `network_route` | Block, stub (fulfil) or rewrite the headers of matching requests in one page, take the page offline and back, or replay a captured same-origin request from the page with your cookies. | Changes state |
+| `performance` | Record a performance trace (reload or around actions) and get FCP, LCP, CLS, long tasks with total blocking time and render-blocking requests; the full trace opens in DevTools. `audit` runs Lighthouse-style accessibility and SEO checks (alt text, names, labels, contrast, headings, zoom, title, description, robots, canonical, structured data). | Changes state |
 | `cookies` | List a page's cookies and storage keys (values hidden unless asked), delete cookies, or clear an origin's site data. | Changes state |
 | `emulate` | Emulate a device or environment in one tab: device preset or viewport, touch, geolocation, timezone, locale, color scheme, reduced motion, print media, network and CPU throttling, user agent, extra headers. Never changes your own settings. | Changes state |
-| `webmcp` | List and call tools a website declares through WebMCP (`navigator.modelContext`). | Changes state |
+| `webmcp` | List and call tools a website declares through WebMCP (`navigator.modelContext`). `navigate` and `snapshot` mention a page's WebMCP tools when it has any. | Changes state |
 
 ### Scripting
 
@@ -126,6 +129,9 @@ These need Roo's database or the calling conversation, so the server adds them t
 | `sandbox_list` | List files in the sandbox folder. | Read-only |
 | `recall` | Search pages you have visited in Roo (browsing memory, off unless you turn it on): title, URL, visit time and a matching snippet. Not a web search. | Read-only |
 | `ask_user` | Pause and ask you something: a question (optionally with choices), an approval before a risky step such as paying, sending or deleting, or a takeover where you finish something in a tab (a CAPTCHA, a sign-in) and press Done. The run waits until you answer or press Stop; a question left open when the run ends is withdrawn. | Read-only |
+| `storage_state` | Save a site session (the page's cookies plus its local and session storage), encrypted, and restore it later. The agent only sees an id and counts. Saved sessions are listed in **Settings → Memory**. | Changes state |
+| `totp_fill` | Off until you turn on **Settings → Memory → Two-factor codes** and save a site's setup key. Types the current authenticator code into a field on that site over HTTPS; the agent never sees the key or the code. | Changes state |
+| `site_api` | Turn a site's own JSON endpoints into typed adapters: discover them from captured traffic, save one per site (URL template, parameters, response shape; no tokens), list, call from the page with your cookies, delete. Saved adapters also appear as `api_<site>_<name>` tools. | Changes state |
 | `mac_apps` | Operate native macOS apps through the Accessibility API: open apps and files, read the window, click, type, use menus, take screenshots. Never types passwords; asks before deleting anything you didn't ask to delete. Offered to CLI agents over MCP only on macOS in Full access. | Changes state |
 
 ## Native agent only
