@@ -29,6 +29,19 @@ export interface ConversationTabGroupPresentation {
   colorKey: string
 }
 
+export interface SteerChannel {
+  /**
+   * Registers a consumer for mid-run messages. Only a path that must talk to an
+   * external process (ACP) needs one: the model path drains the queue itself at
+   * each step. Returning false keeps the message queued for the next turn.
+   */
+  register(
+    handler: (
+      message: string,
+    ) => boolean | undefined | Promise<boolean | undefined>,
+  ): void
+}
+
 export interface StartConversationRunInput {
   conversationId: string
   messages: UIMessage[]
@@ -37,11 +50,23 @@ export interface StartConversationRunInput {
   /** Scheduled work executes normally but must not open or group visible tabs. */
   panelsVisible?: boolean
   tabGroup?: ConversationTabGroupPresentation
+  /** Messages queued before this run started, e.g. a chained follow-up turn. */
+  steers?: readonly string[]
   createStream: (
     signal: AbortSignal,
     runId: string,
     updateMessages: (messages: UIMessage[]) => boolean,
+    steer: SteerChannel,
   ) => ReadableStream<UIMessageChunk> | Promise<ReadableStream<UIMessageChunk>>
+  /**
+   * Called once the run is over, with any instructions that were never folded
+   * into it. The service uses this to chain a follow-up turn instead of
+   * dropping the user's message.
+   */
+  onSettled?: (
+    status: Exclude<ConversationRunStatus, 'running'>,
+    leftovers: string[],
+  ) => void
 }
 
 export interface StartedConversationRun {
@@ -88,6 +113,15 @@ interface ConversationRunRecord {
   resolvePrepared: () => void
   finished: Promise<void>
   resolveFinished: () => void
+  /** Instructions typed while this run was live and not yet delivered. */
+  steers: string[]
+  steerHandler?: (
+    message: string,
+  ) => boolean | undefined | Promise<boolean | undefined>
+  onSettled?: (
+    status: Exclude<ConversationRunStatus, 'running'>,
+    leftovers: string[],
+  ) => void
 }
 
 interface PanelAssignmentsSubscriber {
@@ -165,6 +199,8 @@ export class ConversationRuns {
       resolvePrepared,
       finished,
       resolveFinished,
+      steers: [...(input.steers ?? [])],
+      onSettled: input.onSettled,
     }
 
     // Install before any provider/MCP preparation awaits. This both rejects a
@@ -180,6 +216,11 @@ export class ConversationRuns {
         record.runId,
         (messages) =>
           this.updateMessages(record.conversationId, record.runId, messages),
+        {
+          register: (handler) => {
+            record.steerHandler = handler
+          },
+        },
       )
       record.reader = stream.getReader()
       // Stream factories publish canonical display messages before returning.
@@ -266,6 +307,54 @@ export class ConversationRuns {
       signal: record.abortController.signal,
       associateTabs: (tabIds) => this.associateTabs(record, tabIds),
     }
+  }
+
+  /**
+   * Adds an instruction to the run that is already live.
+   *
+   * Returns false when nothing is running, which lets the caller fall back to
+   * an ordinary send. A true result means the message is owned by the live run:
+   * it is folded into the next model step or delivered as the next CLI turn,
+   * and the run is never stopped to accept it.
+   */
+  steer(conversationId: string, message: string): boolean {
+    const record = this.runs.get(conversationId)
+    if (
+      record?.status !== 'running' ||
+      record.deleting ||
+      record.abortController.signal.aborted
+    ) {
+      return false
+    }
+    const text = message.trim()
+    if (!text) return false
+    record.steers.push(text)
+    const handler = record.steerHandler
+    if (handler) {
+      // A consumer that delivers the message elsewhere (ACP steering) owns it
+      // once it reports success. Anything else stays queued for the next turn.
+      void Promise.resolve(handler(text))
+        .then((consumed) => {
+          if (consumed === true) this.removeSteer(record, text)
+        })
+        .catch(() => undefined)
+    }
+    return true
+  }
+
+  /**
+   * Removes and returns every instruction queued for the live run. The model
+   * path calls this from `prepareStep`, which is what makes a mid-run message
+   * reach the very next model step.
+   */
+  takeSteers(conversationId: string): string[] {
+    const record = this.runs.get(conversationId)
+    return record ? record.steers.splice(0) : []
+  }
+
+  private removeSteer(record: ConversationRunRecord, text: string): void {
+    const index = record.steers.indexOf(text)
+    if (index >= 0) record.steers.splice(index, 1)
   }
 
   async stop(conversationId: string): Promise<boolean> {
@@ -506,6 +595,20 @@ export class ConversationRuns {
       if (record.activityStarted) this.deps.activity?.endChatStream()
     } finally {
       record.resolveFinished()
+    }
+    // Chained work belongs to a new run, so it is started after this record is
+    // fully settled and can no longer be mistaken for the live one.
+    const leftovers = record.steers.splice(0)
+    record.steerHandler = undefined
+    const onSettled = record.onSettled
+    record.onSettled = undefined
+    if (onSettled) {
+      try {
+        onSettled(status, leftovers)
+      } catch {
+        // A failed follow-up must not turn into an unhandled rejection inside
+        // stream teardown.
+      }
     }
   }
 

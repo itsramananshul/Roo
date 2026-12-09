@@ -149,7 +149,10 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
     )
 
     const isBusy = status !== 'ready' && status !== 'error'
-    const isSubmitDisabled = isBusy || sendDisabled
+    // While a turn is running the composer stays live: text is sent to the run
+    // as a steering instruction, not held back until the user stops it.
+    const canSteer = isBusy && input.trim().length > 0
+    const isSubmitDisabled = sendDisabled || (isBusy && !canSteer)
 
     const handleSubmit = (e: FormEvent) => {
       if (mentionStateRef.current.isOpen) {
@@ -264,14 +267,25 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
     const renderSendButton = () => {
       if (isBusy) {
         return (
-          <button
-            type="button"
-            onClick={onStop}
-            className="cursor-pointer rounded-full bg-red-600 p-2 text-white shadow-sm transition-all duration-200 hover:bg-red-900"
-          >
-            <SquareStop className="h-3.5 w-3.5" />
-            <span className="sr-only">Stop</span>
-          </button>
+          <div className="flex items-center gap-1">
+            <button
+              type="submit"
+              disabled={!canSteer || sendDisabled}
+              title="Send without stopping the run"
+              className="cursor-pointer rounded-full bg-[var(--accent-orange)] p-2 text-white shadow-sm transition-all duration-200 hover:bg-[var(--accent-orange-bright)] disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              <Send className="h-3.5 w-3.5" />
+              <span className="sr-only">Send to the running agent</span>
+            </button>
+            <button
+              type="button"
+              onClick={onStop}
+              className="cursor-pointer rounded-full bg-red-600 p-2 text-white shadow-sm transition-all duration-200 hover:bg-red-900"
+            >
+              <SquareStop className="h-3.5 w-3.5" />
+              <span className="sr-only">Stop</span>
+            </button>
+          </div>
         )
       }
 

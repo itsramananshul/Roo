@@ -46,7 +46,6 @@ export const ChatHeader: FC<ChatHeaderProps> = ({
   providers,
   onSelectProvider,
   onNewConversation,
-  hasMessages,
   hideHistory,
   className,
   acpModel,
@@ -103,12 +102,12 @@ export const ChatHeader: FC<ChatHeaderProps> = ({
       </div>
 
       <div className="flex shrink-0 items-center gap-0.5">
-        {!isHistoryPage && hasMessages && (
+        {!isHistoryPage && (
           <button
             type="button"
             onClick={onNewConversation}
             className="cursor-pointer rounded-lg p-1.5 text-muted-foreground transition-colors hover:bg-muted/50 hover:text-foreground"
-            title="New conversation"
+            title="New conversation in this tab"
           >
             <Plus className="h-4 w-4" />
           </button>

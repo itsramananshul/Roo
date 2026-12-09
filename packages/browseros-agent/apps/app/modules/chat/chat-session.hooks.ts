@@ -119,6 +119,12 @@ const getResponseAndQueryFromMessageId = (
 
 export type ChatOrigin = 'sidepanel' | 'newtab'
 
+export interface ConversationGoalView {
+  text: string
+  status: 'active' | 'complete' | 'blocked'
+  message?: string
+}
+
 export interface ChatSessionOptions {
   origin?: ChatOrigin
   /** When false, messages are queued until integrations finish syncing. */
@@ -305,6 +311,7 @@ export const useChatSession = (options?: ChatSessionOptions) => {
   const [liked, setLiked] = useState<Record<string, boolean>>({})
   const [disliked, setDisliked] = useState<Record<string, boolean>>({})
   const [conversationId, setConversationId] = useState(crypto.randomUUID())
+  const [goal, setGoalView] = useState<ConversationGoalView | null>(null)
   const conversationIdRef = useRef(conversationId)
   const optionsRef = useRef(options)
   const panelTabRef = useRef<Promise<number | undefined> | undefined>(undefined)
@@ -1233,12 +1240,117 @@ export const useChatSession = (options?: ChatSessionOptions) => {
     return textToAction.get(text)
   }
 
+  /**
+   * Sends an instruction to the run that is already live, without stopping it.
+   *
+   * The user message appears immediately; if the turn ended between the click
+   * and the request, the server answers 409 and the message is sent as a normal
+   * new turn instead, so nothing is lost either way.
+   */
+  const steerMessage = (params: { text: string }): boolean => {
+    const text = params.text.trim()
+    if (!text) return false
+    const id = crypto.randomUUID()
+    setMessages((previous) => [
+      ...previous,
+      {
+        id,
+        role: 'user' as const,
+        parts: [{ type: 'text' as const, text }],
+      },
+    ])
+    void (async () => {
+      try {
+        const serverUrl = agentUrlRef.current ?? (await resolveAgentServerUrl())
+        const response = await fetch(
+          `${serverUrl}/chat/${encodeURIComponent(conversationIdRef.current)}/steer`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ message: text }),
+          },
+        )
+        if (response.ok) return
+        setMessages((previous) => previous.filter((m) => m.id !== id))
+        dispatchMessage(text)
+      } catch (error) {
+        sentry.captureException(error, {
+          extra: { operation: 'steer-conversation' },
+        })
+      }
+    })()
+    return true
+  }
+
+  const refreshGoal = useCallback(async () => {
+    const id = conversationIdRef.current
+    try {
+      const serverUrl = agentUrlRef.current ?? (await resolveAgentServerUrl())
+      const response = await fetch(
+        `${serverUrl}/chat/${encodeURIComponent(id)}/goal`,
+      )
+      if (!response.ok) return
+      const data = (await response.json()) as {
+        goal: ConversationGoalView | null
+      }
+      if (conversationIdRef.current === id) setGoalView(data.goal)
+    } catch {
+      // A goal read is best effort; the composer still works without it.
+    }
+  }, [])
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: refetch only when the conversation or server changes
+  useEffect(() => {
+    void refreshGoal()
+  }, [conversationId, agentServerUrl, refreshGoal])
+
+  const setConversationGoal = async (text: string | null): Promise<boolean> => {
+    try {
+      const serverUrl = agentUrlRef.current ?? (await resolveAgentServerUrl())
+      const response = await fetch(
+        `${serverUrl}/chat/${encodeURIComponent(conversationIdRef.current)}/goal`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ goal: text }),
+        },
+      )
+      if (!response.ok) return false
+      const data = (await response.json()) as {
+        goal: ConversationGoalView | null
+      }
+      setGoalView(data.goal ?? null)
+      return true
+    } catch {
+      return false
+    }
+  }
+
   const resetConversation = () => {
+    const previousConversationId = conversationIdRef.current
     track(CONVERSATION_RESET_EVENT, { message_count: messages.length })
     resetConversationState()
     // A new chat starts from the saved default, not from the agent the last
     // conversation happened to be pinned to.
     clearConversationTarget()
+    setGoalView(null)
+    // This tab now owns a different conversation. Detaching it on the server
+    // stops a heartbeat from routing the tab back to the old one; other tabs
+    // keep their own conversations.
+    attachmentRef.current?.retire(previousConversationId)
+    void (async () => {
+      const tabId = await owningTab()
+      if (tabId === undefined) return
+      const serverUrl = agentUrlRef.current ?? (await resolveAgentServerUrl())
+      await fetch(`${serverUrl}/chat/panels/${tabId}`, {
+        method: 'DELETE',
+      }).catch(() => undefined)
+      const views = await conversationPanelViewsStorage.getValue()
+      if (views[String(tabId)]) {
+        delete views[String(tabId)]
+        await conversationPanelViewsStorage.setValue(views)
+      }
+    })().catch(() => undefined)
   }
 
   return {
@@ -1275,6 +1387,10 @@ export const useChatSession = (options?: ChatSessionOptions) => {
     handleSelectProvider,
     getActionForMessage,
     resetConversation,
+    steerMessage,
+    goal,
+    refreshGoal,
+    setConversationGoal,
     liked,
     onClickLike,
     disliked,

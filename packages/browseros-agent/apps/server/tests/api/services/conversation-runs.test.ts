@@ -451,6 +451,88 @@ describe('ConversationRuns', () => {
     )
     await runs.stop('conversation-messages')
   })
+
+  it('delivers a mid-run message to the live run instead of rejecting it', async () => {
+    const source = controlledSource()
+    const runs = new ConversationRuns()
+    const delivered: string[] = []
+
+    await runs.start({
+      conversationId: 'conversation-steer',
+      messages: [],
+      createStream: (_signal, _runId, _update, steer) => {
+        steer.register((message) => {
+          delivered.push(message)
+          return true
+        })
+        return source.stream
+      },
+    })
+
+    expect(runs.steer('conversation-steer', 'also open the second tab')).toBe(
+      true,
+    )
+    await eventually(() => {
+      expect(delivered).toEqual(['also open the second tab'])
+      expect(runs.takeSteers('conversation-steer')).toEqual([])
+    })
+
+    source.close()
+    await runs.getPreparedSnapshot('conversation-steer')
+  })
+
+  it('queues mid-run messages for the model path to take at its next step', async () => {
+    const source = controlledSource()
+    const runs = new ConversationRuns()
+
+    await runs.start({
+      conversationId: 'conversation-queue',
+      messages: [],
+      createStream: () => source.stream,
+    })
+
+    runs.steer('conversation-queue', 'and rename it')
+    runs.steer('conversation-queue', 'then save')
+    expect(runs.takeSteers('conversation-queue')).toEqual([
+      'and rename it',
+      'then save',
+    ])
+    expect(runs.takeSteers('conversation-queue')).toEqual([])
+    expect(runs.steer('conversation-queue', '   ')).toBe(false)
+
+    source.close()
+    await runs.getPreparedSnapshot('conversation-queue')
+  })
+
+  it('refuses to steer when nothing is running', () => {
+    const runs = new ConversationRuns()
+    expect(runs.steer('conversation-idle', 'hello')).toBe(false)
+    expect(runs.takeSteers('conversation-idle')).toEqual([])
+  })
+
+  it('hands undelivered instructions to the next turn when a run settles', async () => {
+    const source = controlledSource()
+    const runs = new ConversationRuns()
+    const settled: { status: string; leftovers: string[] }[] = []
+
+    await runs.start({
+      conversationId: 'conversation-chain',
+      messages: [],
+      createStream: () => source.stream,
+      onSettled: (status, leftovers) => {
+        settled.push({ status, leftovers })
+      },
+    })
+
+    runs.steer('conversation-chain', 'keep going with the footer')
+    source.close()
+
+    await eventually(() => {
+      expect(settled).toEqual([
+        { status: 'completed', leftovers: ['keep going with the footer'] },
+      ])
+    })
+  })
 })
 
 function controlledSource() {

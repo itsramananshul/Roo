@@ -11,7 +11,6 @@ export const RECORDING_INGEST_MAX_BYTES = 16 * 1024 * 1024
 export const RECORDING_INGEST_FALLBACK_MAX_BYTES = 2 * 1024 * 1024
 
 export const AGENT_LIMITS = {
-  MAX_TURNS: 100,
   DEFAULT_CONTEXT_WINDOW: 200_000,
 
   // Compaction trigger. Reserve is headroom for the model's own response and is
@@ -25,7 +24,9 @@ export const AGENT_LIMITS = {
   COMPACTION_IMAGE_TOKEN_ESTIMATE: 1_000,
 
   // Compaction pruning. Tool calls older than this many messages are cleared.
-  COMPACTION_PRUNE_KEEP_RECENT_MESSAGES: 6,
+  // Kept large on purpose: tool exchanges are a run's working memory, and
+  // clearing them mid-task makes the agent lose what it already did.
+  COMPACTION_PRUNE_KEEP_RECENT_MESSAGES: 40,
 } as const
 
 export const TOOL_LIMITS = {

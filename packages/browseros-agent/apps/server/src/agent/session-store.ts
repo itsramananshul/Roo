@@ -32,6 +32,12 @@ export interface AgentSession {
   accessMode: 'auto' | 'manual' | 'full'
   /** Browser-generated output paths returned during this conversation. */
   outputFileAccess?: BrowserOutputFileAccess
+  /**
+   * Instructions the user typed during the live turn, in arrival order. They
+   * reach the model at its next step and are merged back into durable history
+   * when the turn finishes, so a steer survives the run it interrupted.
+   */
+  steered?: string[]
 }
 
 export class SessionStore {

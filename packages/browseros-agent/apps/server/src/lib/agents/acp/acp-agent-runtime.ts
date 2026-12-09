@@ -71,7 +71,11 @@ interface ActiveAcpSession {
   idleTimer: ReturnType<typeof setTimeout> | null
 }
 
-const DEFAULT_IDLE_TIMEOUT_MS = 30 * 60_000
+// ACP processes stay warm for as long as the app runs. There is no idle
+// deadline: resuming a conversation must never pay a cold start, and a closed
+// session loses the CLI's own context. `idleTimeoutMs` remains overridable for
+// tests that need deterministic teardown.
+const DEFAULT_IDLE_TIMEOUT_MS = 0
 
 export class AcpAgentSessionBusyError extends Error {
   constructor() {
@@ -246,6 +250,48 @@ export class AcpAgentRuntime {
       throw new AcpAgentPreparationError()
     } finally {
       if (!streamStarted) this.activeTurns.delete(sessionKey)
+    }
+  }
+
+  /**
+   * Injects a user message into a live CLI turn instead of waiting for it to
+   * end. The CLI receives it as a steering prompt, so the agent folds the new
+   * instruction into the work it is already doing and the run keeps going.
+   *
+   * Returns false when the session is not prepared or the CLI refuses; the
+   * caller then delivers the message as the next turn, so it is never lost.
+   */
+  async steer(input: {
+    agentId: string
+    conversationId: string
+    text: string
+  }): Promise<boolean> {
+    const sessionKey = deriveAcpSessionKey(input.agentId, input.conversationId)
+    const session = this.sessions.get(sessionKey)
+    if (!session) return false
+    try {
+      const result = streamText({
+        model: session.provider.languageModel(undefined, { mode: 'steer' }),
+        messages: [
+          {
+            role: 'user',
+            content: [{ type: 'text', text: input.text }],
+          },
+        ],
+      })
+      // Drain the turn so it fully dispatches; its output belongs to the CLI's
+      // own transcript, not to this panel.
+      for await (const _chunk of result.textStream) {
+        // no display
+      }
+      return true
+    } catch (error) {
+      logger.warn('ACP steer was refused', {
+        agentId: input.agentId,
+        conversationId: input.conversationId,
+        error: error instanceof Error ? error.message : String(error),
+      })
+      return false
     }
   }
 

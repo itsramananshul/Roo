@@ -225,7 +225,7 @@ describe('security substance', () => {
 describe('execution', () => {
   it('keeps the core workflow guardrails', () => {
     const prompt = buildRegular()
-    expect(prompt).toContain("don't delegate")
+    expect(prompt).toContain('do not hand work back')
     expect(prompt).toContain('Observe → act → verify')
     expect(prompt).toContain('re-snapshot after navigation')
   })
@@ -237,13 +237,17 @@ describe('execution', () => {
     expect(prompt).toContain('narrate progress in chat')
   })
 
-  it('keeps obstacle handling and the retry budget', () => {
+  it('keeps obstacle handling and forbids stopping early', () => {
     const prompt = buildRegular()
     expect(prompt).toContain('cookie')
     expect(prompt).toContain('CAPTCHA')
     expect(prompt).toContain('2FA')
-    expect(prompt).toContain('404/500')
-    expect(prompt).toContain('3-4 attempts')
+    // The old prompt licensed quitting after 3-4 attempts, which is exactly the
+    // "it stops halfway" behaviour this product must not have.
+    expect(prompt).not.toContain('3-4 attempts')
+    expect(prompt).toContain('Finish what you start')
+    expect(prompt).toContain('Stop only when one of these is true')
+    expect(prompt).toContain('change the approach')
   })
 
   it('does not narrate a per-tool recovery catalog', () => {

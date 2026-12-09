@@ -10,9 +10,9 @@ import {
 import { AGENT_LIMITS } from '@browseros/shared/constants/limits'
 import type { BrowserContext } from '@browseros/shared/schemas/browser-context'
 import {
+  isLoopFinished,
   type LanguageModel,
   type ModelMessage,
-  stepCountIs,
   ToolLoopAgent,
   type ToolSet,
   type UIMessage,
@@ -26,6 +26,7 @@ import { createGrepTool } from '../tools/filesystem/grep'
 import { createLsTool } from '../tools/filesystem/ls'
 import { createReadTool } from '../tools/filesystem/read'
 import { createCompactionPrepareStep, type StepWithUsage } from './compaction'
+import { activeGoal, buildGoalToolSet } from './goals'
 import {
   buildInternalBrowserMcpSpec,
   buildMcpServerSpecs,
@@ -53,6 +54,12 @@ export interface AiSdkAgentConfig {
   browserosId?: string
   aiSdkDevtoolsEnabled?: boolean
   outputFileAccess?: BrowserOutputFileAccess
+  /**
+   * Mid-run instructions the user typed while this turn was already running.
+   * Drained once per model step and kept for the rest of the run, so the model
+   * sees them immediately and never loses them on a later step.
+   */
+  drainSteers?: () => string[]
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -289,6 +296,7 @@ export class AiSdkAgent {
         ...externalMcpTools,
         ...filesystemTools,
         ...buildNudgeToolSet(),
+        ...buildGoalToolSet(config.resolvedConfig.conversationId),
       }
 
       if (
@@ -318,6 +326,7 @@ export class AiSdkAgent {
         connectedApps: config.browserContext?.enabledMcpServers,
         declinedApps: config.resolvedConfig.declinedApps,
         origin: config.resolvedConfig.origin,
+        goal: activeGoal(config.resolvedConfig.conversationId)?.text,
         generatedOutputReadAvailable: 'filesystem_read' in filesystemTools,
       })
 
@@ -328,6 +337,7 @@ export class AiSdkAgent {
       const normalizationOptions = getMessageNormalizationOptions(
         config.resolvedConfig,
       )
+      let steeringHistory: string[] = []
       const stripReplayedReasoning = serializesReasoningContent(
         config.resolvedConfig.provider,
       )
@@ -344,6 +354,30 @@ export class AiSdkAgent {
         if (stripReplayedReasoning) {
           messages = stripReasoningFromModelMessages(messages)
         }
+        // A message typed during a run is folded into the very next model
+        // step, pinned after the opening user turn so every later step in the
+        // loop still sees it. This is the steering path: the run is not
+        // stopped and restarted, and the instruction is not lost. The list is
+        // replaced, not appended, because it is the whole turn's set and must
+        // not leak into the next turn on a reused session.
+        if (config.drainSteers) {
+          steeringHistory = config.drainSteers()
+        }
+        if (steeringHistory.length > 0) {
+          const anchor = messages.findIndex(
+            (message) => message.role === 'user',
+          )
+          const insertAt = anchor >= 0 ? anchor + 1 : messages.length
+          const steerMessages: ModelMessage[] = steeringHistory.map((text) => ({
+            role: 'user',
+            content: [{ type: 'text', text }],
+          }))
+          messages = [
+            ...messages.slice(0, insertAt),
+            ...steerMessages,
+            ...messages.slice(insertAt),
+          ]
+        }
         return compactionPrepareStep({ ...options, messages })
       }
 
@@ -351,7 +385,9 @@ export class AiSdkAgent {
         model,
         instructions,
         tools,
-        stopWhen: [stepCountIs(AGENT_LIMITS.MAX_TURNS)],
+        // No step cap. The loop ends when the model stops calling tools, or
+        // when a goal tool ends it; never because a counter ran out.
+        stopWhen: [isLoopFinished()],
         prepareStep,
         ...buildAgentReasoningConfig(config.resolvedConfig),
       })

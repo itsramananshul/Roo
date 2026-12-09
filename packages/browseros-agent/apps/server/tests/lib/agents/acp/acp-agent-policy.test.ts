@@ -29,7 +29,9 @@ function renderArgv(argv: string[]): string {
   return [
     ...joined.split('\n'),
     ...(decoded.argv ?? []),
-    ...Object.entries(decoded.env ?? {}).map(([key, value]) => `${key}=${value}`),
+    ...Object.entries(decoded.env ?? {}).map(
+      ([key, value]) => `${key}=${value}`,
+    ),
   ].join('\n')
 }
 
@@ -187,7 +189,9 @@ describe('buildAcpAgentPolicy', () => {
     await store.save(record)
     expect(await store.load(record.acpxRecordId)).toBeDefined()
     // No workingDirectory set, so cwd defaults to the shared ACP workspace.
-    expect(policy.cwd).toBe(join('/state', 'browseros', 'agents', 'acp-workspace'))
+    expect(policy.cwd).toBe(
+      join('/state', 'browseros', 'agents', 'acp-workspace'),
+    )
     expect(policy.sessionOptions).toEqual({})
     const renderedArgv = renderArgv(codexArgv)
     expect(renderedArgv).not.toContain('CODEX_HOME')

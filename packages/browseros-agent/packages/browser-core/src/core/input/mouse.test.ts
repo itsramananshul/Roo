@@ -1,0 +1,95 @@
+import { describe, expect, it } from 'bun:test'
+import type { ProtocolApi } from '@browseros/cdp-protocol/protocol-api'
+import { dispatchDrag } from './mouse'
+
+interface MouseEvent {
+  type: string
+  x?: number
+  y?: number
+  button?: string
+  buttons?: number
+  clickCount?: number
+}
+
+function fakeSession(
+  events: MouseEvent[],
+  options: { failMovesAfterPress?: boolean } = {},
+) {
+  let pressed = false
+  return {
+    Input: {
+      dispatchMouseEvent: async (event: MouseEvent) => {
+        if (event.type === 'mousePressed') pressed = true
+        if (
+          options.failMovesAfterPress &&
+          pressed &&
+          event.type === 'mouseMoved'
+        ) {
+          throw new Error('move failed')
+        }
+        events.push(event)
+      },
+      cancelDragging: async () => {
+        events.push({ type: 'cancelDragging' })
+      },
+    },
+  } as unknown as ProtocolApi
+}
+
+describe('dispatchDrag', () => {
+  it('holds the left button on every move so Blink starts a drag', async () => {
+    const events: MouseEvent[] = []
+    await dispatchDrag(
+      fakeSession(events),
+      { x: 10, y: 20 },
+      { x: 210, y: 120 },
+    )
+
+    const moves = events.filter((event) => event.type === 'mouseMoved')
+    expect(moves.length).toBeGreaterThan(1)
+    // A move without `buttons: 1` is a hover, not part of a drag.
+    for (const move of moves.slice(1)) expect(move.buttons).toBe(1)
+
+    const press = events.find((event) => event.type === 'mousePressed')
+    expect(press?.buttons).toBe(1)
+
+    const release = events.find((event) => event.type === 'mouseReleased')
+    expect(release).toMatchObject({
+      x: 210,
+      y: 120,
+      button: 'left',
+      buttons: 0,
+    })
+  })
+
+  it('moves through intermediate points instead of jumping', async () => {
+    const events: MouseEvent[] = []
+    await dispatchDrag(fakeSession(events), { x: 0, y: 0 }, { x: 100, y: 50 })
+
+    const moves = events.filter((event) => event.type === 'mouseMoved')
+    const xs = moves.map((event) => event.x)
+    expect(xs[0]).toBe(0)
+    expect(xs[xs.length - 1]).toBe(100)
+    // Every step moves, and the last move lands on the target.
+    expect(new Set(xs).size).toBe(moves.length)
+  })
+
+  it('cancels the drag and releases the button when a move fails', async () => {
+    const events: MouseEvent[] = []
+    await expect(
+      dispatchDrag(
+        fakeSession(events, { failMovesAfterPress: true }),
+        { x: 1, y: 1 },
+        {
+          x: 2,
+          y: 2,
+        },
+      ),
+    ).rejects.toThrow('move failed')
+
+    expect(events.some((event) => event.type === 'cancelDragging')).toBe(true)
+    expect(
+      events.filter((event) => event.type === 'mouseReleased'),
+    ).toHaveLength(1)
+  })
+})

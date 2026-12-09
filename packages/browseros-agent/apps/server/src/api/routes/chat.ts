@@ -3,6 +3,7 @@ import type { ConversationPanelAssignments } from '@browseros/shared/schemas/con
 import { zValidator } from '@hono/zod-validator'
 import { createUIMessageStreamResponse } from 'ai'
 import { Hono } from 'hono'
+import { clearGoal, hydrateGoal, setGoal } from '../../agent/goals'
 import { SessionStore } from '../../agent/session-store'
 import type { AcpAgentRuntime } from '../../lib/agents/acp/acp-agent-runtime'
 import { SERVER_CREDENTIALED_PROVIDERS } from '../../lib/clients/llm/config'
@@ -28,7 +29,9 @@ import {
   type ChatRequest,
   ChatRequestSchema,
   type Env,
+  GoalRequestSchema,
   type HydratedChatRequest,
+  SteerRequestSchema,
   WarmChatRequestSchema,
 } from '../types'
 import { isTrustedAppRequest } from '../utils/request-auth'
@@ -245,6 +248,53 @@ export function createChatRoutes(deps: ChatRouteDeps): Hono<Env> {
     async (c) => {
       const { conversationId } = c.req.valid('param')
       return c.json({ stopped: await service.stop(conversationId) })
+    },
+  )
+  /**
+   * Adds a message to the run that is already live. This is the path the
+   * composer uses when the user sends while the agent is working: the run is
+   * never stopped, and the instruction is delivered to the model or the CLI.
+   */
+  app.post(
+    '/:conversationId/steer',
+    zValidator('param', ConversationIdParamSchema),
+    zValidator('json', SteerRequestSchema),
+    async (c) => {
+      const { conversationId } = c.req.valid('param')
+      if (!isTrustedAppRequest(c)) return c.json({ error: 'Forbidden' }, 403)
+      const { message } = c.req.valid('json')
+      const accepted = await service.steer(conversationId, message)
+      return c.json({ accepted, conversationId }, accepted ? 202 : 409)
+    },
+  )
+  /** Sets, replaces, or clears the conversation's standing goal. */
+  app.get(
+    '/:conversationId/goal',
+    zValidator('param', ConversationIdParamSchema),
+    async (c) => {
+      const { conversationId } = c.req.valid('param')
+      if (!isTrustedAppRequest(c)) return c.json({ error: 'Forbidden' }, 403)
+      const state = await hydrateGoal(conversationId)
+      return c.json({
+        goal: state ?? null,
+      })
+    },
+  )
+  app.post(
+    '/:conversationId/goal',
+    zValidator('param', ConversationIdParamSchema),
+    zValidator('json', GoalRequestSchema),
+    async (c) => {
+      const { conversationId } = c.req.valid('param')
+      if (!isTrustedAppRequest(c)) return c.json({ error: 'Forbidden' }, 403)
+      const { goal } = c.req.valid('json')
+      await hydrateGoal(conversationId)
+      if (goal === null) {
+        clearGoal(conversationId)
+        return c.json({ goal: null })
+      }
+      const state = setGoal(conversationId, goal)
+      return c.json({ goal: state })
     },
   )
   app.delete(
