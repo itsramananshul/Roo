@@ -91,6 +91,9 @@ function createContractSession(): BrowserSession {
   }
 
   return {
+    // Download behavior and events live on the root Browser domain; the same
+    // stub (setDownloadBehavior + on) serves it.
+    protocol: { Browser: pageSession.Page },
     pages: {
       list: async () => [page],
       getActive: async () => page,

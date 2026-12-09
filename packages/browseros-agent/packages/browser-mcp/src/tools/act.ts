@@ -1,5 +1,6 @@
 import type { BrowserSession } from '@browseros/browser-core/core/session'
 import { z } from 'zod/v4'
+import { runWithBrowserUi } from './act-browser-ui'
 import type { DiffDetail } from './diff-format'
 import {
   defineTool,
@@ -7,6 +8,7 @@ import {
   type ToolResult,
   textResult,
 } from './framework'
+import { latestMarks, type PageMark, pageMarksKey } from './marks-store'
 
 type InputApi = ReturnType<BrowserSession['input']>
 
@@ -15,7 +17,7 @@ type InputApi = ReturnType<BrowserSession['input']>
 export const act = defineTool({
   name: 'act',
   description:
-    'Act on the page using refs from the last snapshot. kinds: click, type (into focused element), fill (one field via ref+value, or many via fields[]), press (a key/combo), hover, focus, check, uncheck, select (an option value), scroll, drag. Prefer the ref-based kinds; use the coordinate kinds (click_at/type_at/hover_at/drag_at) only when the target is not in the snapshot. Reads back a diff of what changed (control its size with the diff param) - re-snapshot if you need fresh refs. If a click or fill fails, scroll the target into view and retry once. Never type credentials into a page you navigated to yourself; only into pages the user already opened or explicitly directed you to.',
+    'Act on the page using refs from the last snapshot. kinds: click, type (into focused element), fill (one field via ref+value, or many via fields[]), press (a key/combo), hover, focus, check, uncheck, select (an option value), scroll, drag. Prefer the ref-based kinds; use the coordinate kinds (click_at/type_at/hover_at/drag_at) only when the target is not in the snapshot. Reads back a diff of what changed (control its size with the diff param) - re-snapshot if you need fresh refs. If a click or fill fails, scroll the target into view and retry once. To act on a numbered box from the latest screenshot_marks of this page, pass mark=N instead of ref (or instead of x/y for the *_at kinds; targetMark for the drag target). Never type credentials into a page you navigated to yourself; only into pages the user already opened or explicitly directed you to.',
   input: z
     .object({
       page: z.number().int(),
@@ -37,6 +39,20 @@ export const act = defineTool({
         'drag_at',
       ]),
       ref: z.string().optional().describe('Target element ref, e.g. "e12".'),
+      mark: z
+        .number()
+        .int()
+        .optional()
+        .describe(
+          'Mark number from the latest screenshot_marks of this page; replaces ref (or x/y for *_at kinds, startX/startY for drag_at).',
+        ),
+      targetMark: z
+        .number()
+        .int()
+        .optional()
+        .describe(
+          'Drag target mark for kind=drag (replaces targetRef) or drag_at (replaces endX/endY).',
+        ),
       text: z.string().optional().describe('Text for kind=type.'),
       value: z.string().optional().describe('Value for kind=fill/select.'),
       fields: z
@@ -81,17 +97,39 @@ export const act = defineTool({
     destructiveHint: true,
   },
   handler: async (args, ctx, response) => {
+    const resolved = resolveMarks(
+      args,
+      args.mark === undefined && args.targetMark === undefined
+        ? undefined
+        : {
+            marks: latestMarks(pageMarksKey(ctx.session, args.page)),
+            currentUrl: ctx.session.pages.getInfo(args.page)?.url,
+          },
+    )
+    if ('content' in resolved) return resolved
     const input = ctx.session.input(args.page)
 
-    const err = await runKind(args, input)
-    if (err) return err
+    // Dialogs, file choosers, popups and downloads the action opens are
+    // browser UI the diff cannot show; see act-browser-ui.ts.
+    const outcome = await runWithBrowserUi(
+      ctx.session,
+      args.page,
+      args.kind,
+      () => runKind(resolved, input),
+    )
+    if (outcome.status === 'blocked') {
+      return errorResult(`act ${args.kind} was not run. ${outcome.note}`)
+    }
+    if (outcome.status === 'done' && outcome.value) return outcome.value
 
-    response.data({ kind: args.kind })
+    response.data({ kind: args.kind, ...outcome.data })
+    const notes = outcome.notes.length ? `\n${outcome.notes.join('\n')}` : ''
+    // A pending dialog freezes the page, so a diff readback would only hang.
     const detail = resolveDiffDetail(args.diff)
-    if (detail !== 'none') {
+    if (detail !== 'none' && outcome.status === 'done') {
       response.includeDiff(args.page, { includeStructured: true, detail })
     }
-    return textResult(`ok (${args.kind})`)
+    return textResult(`ok (${args.kind})${notes}`)
   },
 })
 
@@ -106,7 +144,10 @@ function resolveDiffDetail(
 
 type ActArgs = {
   kind: string
+  page?: number
   ref?: string
+  mark?: number
+  targetMark?: number
   text?: string
   value?: string
   fields?: { ref: string; value: string }[]
@@ -123,6 +164,115 @@ type ActArgs = {
   button?: 'left' | 'middle' | 'right'
   clickCount?: number
   clear?: boolean
+}
+
+const REF_KINDS = new Set([
+  'click',
+  'hover',
+  'focus',
+  'check',
+  'uncheck',
+  'select',
+  'fill',
+  'scroll',
+  'drag',
+])
+const POINT_KINDS = new Set(['click_at', 'hover_at', 'type_at'])
+
+/**
+ * Rewrites `mark`/`targetMark` into the ref or coordinates the kind already
+ * understands, so every existing act shape keeps one code path. Marks come
+ * from the latest screenshot_marks of the page; a navigation since then makes
+ * them stale, and a stale mark must fail loudly rather than click whatever now
+ * sits at the old coordinates.
+ */
+export function resolveMarks(
+  args: ActArgs,
+  lookup:
+    | {
+        marks: { url?: string; marks: PageMark[] } | undefined
+        currentUrl?: string
+      }
+    | undefined,
+): ActArgs | ToolResult {
+  if (!lookup) return args
+  const marks = lookup.marks
+  if (!marks) {
+    return errorResult(
+      `act: no screenshot_marks for page ${args.page ?? ''} yet. Call screenshot_marks first, then pass mark=N.`,
+    )
+  }
+  if (marks.url && lookup.currentUrl && marks.url !== lookup.currentUrl) {
+    return errorResult(
+      'act: the page navigated since the last screenshot_marks, so its marks are stale. Call screenshot_marks again.',
+    )
+  }
+  const find = (number: number): PageMark | ToolResult =>
+    marks.marks.find((mark) => mark.mark === number) ??
+    missingMark(number, marks.marks)
+
+  let next: ActArgs | ToolResult = args
+  if (args.mark !== undefined) {
+    const mark = find(args.mark)
+    if ('content' in mark) return mark
+    next = applySourceMark(args, mark)
+    if ('content' in next) return next
+  }
+  if (args.targetMark !== undefined) {
+    const target = find(args.targetMark)
+    if ('content' in target) return target
+    next = applyTargetMark(next, target)
+  }
+  return next
+}
+
+function missingMark(number: number, marks: PageMark[]): ToolResult {
+  const available = marks.map((mark) => mark.mark)
+  const listed = available.length
+    ? ` (available: ${available.slice(0, 40).join(', ')}${available.length > 40 ? ', …' : ''})`
+    : ' (it had no marks)'
+  return errorResult(
+    `act: mark ${number} is not in the latest screenshot_marks${listed}.`,
+  )
+}
+
+/** `mark` stands in for the kind's primary target: a ref, a point, or a drag start. */
+function applySourceMark(args: ActArgs, mark: PageMark): ActArgs | ToolResult {
+  const { kind } = args
+  if (REF_KINDS.has(kind)) {
+    if (args.ref || args.fields) {
+      return errorResult(
+        `act ${kind}: pass either mark or ref/fields, not both.`,
+      )
+    }
+    return { ...args, ref: mark.ref }
+  }
+  if (POINT_KINDS.has(kind)) {
+    if (args.x !== undefined || args.y !== undefined) {
+      return errorResult(`act ${kind}: pass either mark or x/y, not both.`)
+    }
+    return { ...args, x: mark.centerX, y: mark.centerY }
+  }
+  if (kind === 'drag_at') {
+    return { ...args, startX: mark.centerX, startY: mark.centerY }
+  }
+  return errorResult(
+    `act ${kind}: mark does not apply. Use type_at with mark to type into a marked field, or click the mark first.`,
+  )
+}
+
+/** `targetMark` stands in for the drag destination. */
+function applyTargetMark(
+  args: ActArgs,
+  target: PageMark,
+): ActArgs | ToolResult {
+  if (args.kind === 'drag') return { ...args, targetRef: target.ref }
+  if (args.kind === 'drag_at') {
+    return { ...args, endX: target.centerX, endY: target.centerY }
+  }
+  return errorResult(
+    `act ${args.kind}: targetMark only applies to drag and drag_at.`,
+  )
 }
 
 type ActHandler = (

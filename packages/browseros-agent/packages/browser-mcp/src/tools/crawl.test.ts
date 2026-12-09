@@ -1,0 +1,737 @@
+import { afterAll, beforeAll, describe, expect, it } from 'bun:test'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { parseHTML } from 'linkedom'
+import { crawl } from './crawl'
+import {
+  detailPairsInPage,
+  type FieldCandidate,
+  inferSchemaInPage,
+  type PaginationInfo,
+  paginationInPage,
+  type SchemaInference,
+} from './crawl-page'
+import {
+  dedupeRows,
+  detectLoginWall,
+  mapDetailFields,
+  mapFields,
+  parseRobots,
+  parseSitemap,
+  parseTarget,
+  robotsAllows,
+  robotsFromResponse,
+} from './crawl-plan'
+import { extractInPage } from './extract-page'
+import {
+  createFakeBrowser,
+  type FakePage,
+  type FakeSite,
+} from './fake-browser.test-support'
+import { executeTool } from './framework'
+
+// ---------------------------------------------------------------------------
+// Fixtures
+
+const NAV = `<nav><ul>
+  <li class="nav-item"><a href="/">Home</a></li>
+  <li class="nav-item"><a href="/products">Shop</a></li>
+  <li class="nav-item"><a href="/help">Help</a></li>
+  <li class="nav-item"><a href="/cart">Cart</a></li>
+</ul></nav>`
+
+function product(
+  id: number,
+  name: string,
+  price: string,
+  rating: string,
+): string {
+  return `<div class="card product">
+    <h3 class="title"><a href="/p/${id}">${name}</a></h3>
+    <span class="price">${price}</span>
+    <span class="rating" aria-label="Rated ${rating} out of 5">${rating}</span>
+  </div>`
+}
+
+function productPage(items: string[], next?: string): string {
+  return `<!doctype html><html><head><title>Products</title></head><body>${NAV}
+  <main id="results">${items.join('\n')}</main>
+  <div class="pagination">${next ? `<a class="next" href="${next}">Next</a>` : '<span class="next disabled">Next</span>'}</div>
+  </body></html>`
+}
+
+const SHOP: FakeSite = {
+  'https://shop.test/robots.txt': {
+    body: 'User-agent: *\nDisallow: /admin\n',
+    contentType: 'text/plain',
+  },
+  'https://shop.test/products?page=1': productPage(
+    [
+      product(1, 'Blue Kettle', '$24.99', '4.5'),
+      product(2, 'Red Toaster', '$39.00', '3.9'),
+      product(3, 'Green Mixer', '$89.50', '4.8'),
+    ],
+    '/products?page=2',
+  ),
+  'https://shop.test/products?page=2': productPage(
+    [
+      product(3, 'Green Mixer', '$89.50', '4.8'),
+      product(4, 'Steel Pan', '$19.00', '4.1'),
+      product(5, 'Oak Board', '$12.00', '4.0'),
+    ],
+    '/products?page=3&utm_source=nav',
+  ),
+  'https://shop.test/products?page=3': productPage([
+    product(6, 'Glass Jar', '$5.50', '3.2'),
+    product(7, 'Tea Towel', '$7.00', '4.4'),
+    product(8, 'Copper Pot', '$120.00', '4.9'),
+  ]),
+}
+
+function story(index: number): string {
+  return `<article class="story"><h2 class="headline"><a href="/news/${index}">Story ${index}</a></h2><time class="date" datetime="2026-11-0${(index % 9) + 1}">Nov ${(index % 9) + 1}, 2026</time><p class="summary">Summary of story number ${index} with some words.</p></article>`
+}
+
+const FEED: FakeSite = {
+  'https://feed.test/robots.txt': { status: 404, body: 'not found' },
+  'https://feed.test/news': `<html><body><section id="feed">${[1, 2, 3].map(story).join('')}</section><button id="more">Load more</button></body></html>`,
+}
+
+/** The feed's "Load more" appends three stories per click and disappears at nine. */
+const FEED_HOOKS = {
+  'https://feed.test/news': (page: FakePage) => {
+    const doc = page.document
+    const button = doc.querySelector('#more') as Element
+    button.addEventListener('click', () => {
+      const feed = doc.querySelector('#feed') as Element
+      const count = feed.querySelectorAll('article').length
+      for (let index = count + 1; index <= count + 3; index++) {
+        feed.insertAdjacentHTML('beforeend', story(index))
+      }
+      if (feed.querySelectorAll('article').length >= 9) button.remove()
+    })
+  },
+}
+
+function bookDetail(
+  id: number,
+  title: string,
+  price: string,
+  isbn: string,
+): string {
+  return `<html><head><title>${title} | Books</title>
+  <script type="application/ld+json">${JSON.stringify({
+    '@context': 'https://schema.org',
+    '@type': 'Product',
+    name: title,
+    description: `The book ${title}, described.`,
+    offers: {
+      '@type': 'Offer',
+      price: price.replace('£', ''),
+      priceCurrency: 'GBP',
+    },
+  })}</script></head>
+  <body><h1>${title}</h1><dl><dt>ISBN</dt><dd>${isbn}</dd><dt>Pages</dt><dd>${100 + id}</dd></dl></body></html>`
+}
+
+const BOOKS: FakeSite = {
+  'https://books.test/robots.txt': {
+    body: 'User-agent: *\nAllow: /\n',
+    contentType: 'text/plain',
+  },
+  'https://books.test/catalogue/': `<html><body><ol class="row">
+    ${[1, 2, 3]
+      .map(
+        (id) =>
+          `<li class="col"><article class="product_pod"><h3><a href="/catalogue/book-${id}.html" title="Book ${id}">Book ${id}</a></h3><p class="price_color">£1${id}.00</p></article></li>`,
+      )
+      .join('')}
+  </ol></body></html>`,
+  'https://books.test/catalogue/book-1.html': bookDetail(
+    1,
+    'Book 1',
+    '£11.00',
+    '978-0-00-000001-1',
+  ),
+  'https://books.test/catalogue/book-2.html': bookDetail(
+    2,
+    'Book 2',
+    '£12.00',
+    '978-0-00-000002-2',
+  ),
+  'https://books.test/catalogue/book-3.html': bookDetail(
+    3,
+    'Book 3',
+    '£13.00',
+    '978-0-00-000003-3',
+  ),
+}
+
+const ROBOTS_SITE: FakeSite = {
+  'https://blocked.test/robots.txt': {
+    body: 'User-agent: *\nDisallow: /private/\nDisallow: /catalog?page=2\nCrawl-delay: 0\n',
+    contentType: 'text/plain',
+  },
+  'https://blocked.test/private/list': productPage([
+    product(1, 'Secret', '$1', '1'),
+  ]),
+  'https://blocked.test/catalog?page=1': productPage(
+    [
+      product(1, 'A', '$1.00', '4.0'),
+      product(2, 'B', '$2.00', '4.1'),
+      product(3, 'C', '$3.00', '4.2'),
+    ],
+    '/catalog?page=2',
+  ),
+  'https://blocked.test/catalog?page=2': productPage([
+    product(4, 'D', '$4.00', '4.3'),
+  ]),
+}
+
+const CAPTCHA_PAGE = `<html><head><title>Just a moment...</title></head><body><div id="challenge-form"><p>Verify you are human by completing the action below.</p></div></body></html>`
+
+function wallSite(page2: string): FakeSite {
+  return {
+    'https://wall.test/robots.txt': { status: 404, body: '' },
+    'https://wall.test/list?page=1': productPage(
+      [
+        product(1, 'One', '$1.00', '4.0'),
+        product(2, 'Two', '$2.00', '4.0'),
+        product(3, 'Three', '$3.00', '4.0'),
+      ],
+      '/list?page=2',
+    ),
+    'https://wall.test/list?page=2': page2,
+    'https://wall.test/login': `<html><head><title>Sign in</title></head><body><form><input name="user"><input type="password" name="pw"></form></body></html>`,
+  }
+}
+
+const DOCS: FakeSite = {
+  'https://docs.test/robots.txt': {
+    body: 'User-agent: *\nDisallow:\nSitemap: https://docs.test/sitemap.xml\n',
+    contentType: 'text/plain',
+  },
+  'https://docs.test/sitemap.xml': `<?xml version="1.0"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+    <url><loc>https://docs.test/guide/install</loc></url>
+    <url><loc>https://docs.test/guide/config?a=1&amp;b=2</loc></url>
+    <url><loc>https://docs.test/blog/news</loc></url>
+  </urlset>`,
+  'https://docs.test/guide/': '<html><body><h1>Guide</h1></body></html>',
+  'https://docs.test/guide/install':
+    '<html><head><meta name="description" content="How to install."></head><body><h1>Install</h1></body></html>',
+  'https://docs.test/guide/config?a=1&b=2':
+    '<html><head><meta name="description" content="How to configure."></head><body><h1>Configure</h1></body></html>',
+}
+
+// ---------------------------------------------------------------------------
+// Pure helpers
+
+function inPage<T>(html: string, url: string, expression: string): T {
+  const { document, window } = parseHTML(html)
+  const run = new Function(
+    'document',
+    'window',
+    'location',
+    `return ${expression}`,
+  ) as (...args: unknown[]) => T
+  return run(document, window, { href: url })
+}
+
+describe('crawl planning helpers', () => {
+  it('reads field names from a target description', () => {
+    expect(parseTarget('every product: name, price, rating, url')).toEqual([
+      'name',
+      'price',
+      'rating',
+      'url',
+    ])
+    expect(parseTarget('title, author and date')).toEqual([
+      'title',
+      'author',
+      'date',
+    ])
+    expect(parseTarget('all the products')).toEqual([])
+  })
+
+  it('follows RFC 9309: longest match wins, Allow wins ties, wildcards and $ anchors', () => {
+    const policy = parseRobots(
+      'User-agent: googlebot\nDisallow: /\n\nUser-agent: *\nDisallow: /shop/\nAllow: /shop/public\nDisallow: /*.pdf$\nCrawl-delay: 2\nSitemap: https://x.test/sm.xml\n',
+    )
+    expect(robotsAllows(policy, 'https://x.test/')).toBe(true)
+    expect(robotsAllows(policy, 'https://x.test/shop/cart')).toBe(false)
+    expect(robotsAllows(policy, 'https://x.test/shop/public/1')).toBe(true)
+    expect(robotsAllows(policy, 'https://x.test/a/file.pdf')).toBe(false)
+    expect(robotsAllows(policy, 'https://x.test/a/file.pdf?x=1')).toBe(true)
+    expect(policy.crawlDelaySeconds).toBe(2)
+    expect(policy.sitemaps).toEqual(['https://x.test/sm.xml'])
+    expect(robotsFromResponse(404, '').rules).toEqual([])
+    expect(robotsFromResponse(503, '').disallowAll).toBe(true)
+  })
+
+  it('parses sitemaps and sitemap indexes', () => {
+    expect(
+      parseSitemap(
+        '<sitemapindex><sitemap><loc>https://a/s1.xml</loc></sitemap></sitemapindex>',
+      ),
+    ).toEqual({
+      urls: [],
+      sitemaps: ['https://a/s1.xml'],
+    })
+    expect(
+      parseSitemap(
+        '<urlset><url><loc> https://a/x?a=1&amp;b=2 </loc></url></urlset>',
+      ).urls,
+    ).toEqual(['https://a/x?a=1&b=2'])
+  })
+
+  it('detects sign-in walls conservatively', () => {
+    const base = {
+      startUrl: 'https://a.test/list',
+      title: 'List',
+      password: false,
+      itemCount: 0,
+    }
+    expect(
+      detectLoginWall({ ...base, url: 'https://a.test/login?next=/list' }),
+    ).toContain('sign-in page')
+    expect(
+      detectLoginWall({ ...base, url: 'https://a.test/list', password: true }),
+    ).toContain('sign-in form')
+    expect(
+      detectLoginWall({
+        ...base,
+        url: 'https://a.test/list',
+        password: true,
+        itemCount: 5,
+      }),
+    ).toBeUndefined()
+    expect(
+      detectLoginWall({ ...base, url: 'https://a.test/list' }),
+    ).toBeUndefined()
+  })
+
+  it('dedupes by item URL ignoring tracking parameters, then by values', () => {
+    const rows = dedupeRows([
+      {
+        values: { name: 'A' },
+        source: 's',
+        url: 'https://a.test/p/1?utm_source=x',
+      },
+      { values: { name: 'A again' }, source: 's', url: 'https://a.test/p/1' },
+      { values: { name: 'B' }, source: 's' },
+      { values: { name: 'B' }, source: 's2' },
+    ])
+    expect(rows.map((row) => row.values.name)).toEqual(['A', 'B'])
+  })
+
+  it('maps detail fields from JSON-LD, meta and label pairs', () => {
+    const pairs = inPage<Parameters<typeof mapDetailFields>[1]>(
+      String(BOOKS['https://books.test/catalogue/book-2.html']),
+      'https://books.test/catalogue/book-2.html',
+      `(${detailPairsInPage.toString()})({ maxCellChars: 500 })`,
+    )
+    expect(
+      mapDetailFields(
+        ['title', 'price', 'description', 'isbn', 'pages', 'url'],
+        pairs,
+      ),
+    ).toEqual({
+      title: 'Book 2',
+      price: '12.00',
+      description: 'The book Book 2, described.',
+      isbn: '978-0-00-000002-2',
+      pages: '102',
+      url: 'https://books.test/catalogue/book-2.html',
+    })
+  })
+})
+
+describe('schema inference and pagination (in-page, serialized)', () => {
+  const html = String(SHOP['https://shop.test/products?page=1'])
+  const url = 'https://shop.test/products?page=1'
+
+  it('reuses extract auto-detection and maps requested names to columns', () => {
+    const inference = inPage<SchemaInference>(
+      html,
+      url,
+      `(${inferSchemaInPage.toString()})((${extractInPage.toString()}), { sampleSize: 20, maxCellChars: 500 })`,
+    )
+    expect(inference.itemSelector).toBe('#results > div.card.product')
+    expect(inference.itemCount).toBe(3)
+    const mapping = mapFields(
+      ['name', 'price', 'rating', 'url'],
+      inference.candidates as FieldCandidate[],
+    )
+    const byField = Object.fromEntries(
+      mapping.map((entry) => [entry.field, entry]),
+    )
+    expect(byField.name).toMatchObject({
+      selector: ':scope > h3.title > a',
+      sample: 'Blue Kettle',
+    })
+    expect(byField.price).toMatchObject({
+      selector: ':scope > span.price',
+      sample: '$24.99',
+    })
+    expect(byField.rating?.selector).toBe(':scope > span.rating')
+    expect(byField.url).toMatchObject({
+      selector: ':scope > h3.title > a',
+      attr: 'href',
+    })
+    for (const entry of mapping) expect(entry.confidence).toBeGreaterThan(0.25)
+  })
+
+  it('finds next links, numbered pages and load-more buttons', () => {
+    expect(
+      inPage<PaginationInfo>(
+        html,
+        url,
+        `(${paginationInPage.toString()})({ collectLinks: false })`,
+      ),
+    ).toEqual({
+      next: 'https://shop.test/products?page=2',
+      numbered: [],
+    })
+    const numbered = `<html><body><nav class="pagination"><a href="?page=1">1</a><a href="?page=2">2</a><a href="?page=3">3</a></nav><button>Show more</button></body></html>`
+    expect(
+      inPage<PaginationInfo>(
+        numbered,
+        'https://n.test/list',
+        `(${paginationInPage.toString()})({ collectLinks: false })`,
+      ),
+    ).toEqual({
+      numbered: [
+        'https://n.test/list?page=1',
+        'https://n.test/list?page=2',
+        'https://n.test/list?page=3',
+      ],
+      loadMore: 'Show more',
+    })
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Tool runs against the fake browser
+
+describe('crawl tool', () => {
+  let dir: string
+  const previous = process.env.BROWSEROS_DIR
+  beforeAll(() => {
+    dir = mkdtempSync(join(tmpdir(), 'crawl-test-'))
+    process.env.BROWSEROS_DIR = dir
+  })
+  afterAll(() => {
+    if (previous === undefined) delete process.env.BROWSEROS_DIR
+    else process.env.BROWSEROS_DIR = previous
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  type Structured = {
+    stopReason: string
+    items: number
+    columns: string[]
+    fillRate: Record<string, number>
+    mapping: Array<{ field: string; selector?: string }>
+    pagination: string[]
+    paths: string[]
+    statePath: string
+    robotsBlocked: number
+    failures: unknown[]
+    pagesVisited: number
+  }
+  const textOf = (result: Awaited<ReturnType<typeof executeTool>>) =>
+    result.content[0]?.type === 'text' ? result.content[0].text : ''
+
+  it('paginates next links, dedupes, writes JSON/CSV/XLSX and closes its grouped tabs', async () => {
+    const browser = createFakeBrowser(SHOP)
+    const result = await executeTool(
+      crawl,
+      {
+        url: 'https://shop.test/products?page=1',
+        target: 'every product: name, price, rating, url',
+      },
+      { session: browser.session },
+    )
+    expect(result.isError).toBeFalsy()
+    const data = result.structuredContent as Structured
+    expect(data.stopReason).toBe('complete')
+    expect(data.items).toBe(8)
+    expect(data.columns).toEqual(['name', 'price', 'rating', 'url'])
+    expect(data.fillRate).toEqual({ name: 1, price: 1, rating: 1, url: 1 })
+    expect(data.pagination).toContain('next link')
+    expect(browser.visits).toEqual([
+      'https://shop.test/robots.txt',
+      'https://shop.test/products?page=1',
+      'https://shop.test/products?page=2',
+      'https://shop.test/products?page=3',
+    ])
+    expect(browser.pages.size).toBe(0)
+    expect(
+      browser.cdpCalls.some((call) => call.method === 'Browser.createTabGroup'),
+    ).toBe(true)
+    const json = JSON.parse(
+      readFileSync(
+        data.paths.find((path) => path.endsWith('.json')) as string,
+        'utf-8',
+      ),
+    )
+    expect(json[0]).toEqual({
+      name: 'Blue Kettle',
+      price: '$24.99',
+      rating: '4.5',
+      url: 'https://shop.test/p/1',
+      source_page: 'https://shop.test/products?page=1',
+    })
+    expect(json.map((row: { name: string }) => row.name)).toEqual([
+      'Blue Kettle',
+      'Red Toaster',
+      'Green Mixer',
+      'Steel Pan',
+      'Oak Board',
+      'Glass Jar',
+      'Tea Towel',
+      'Copper Pot',
+    ])
+    const csv = readFileSync(
+      data.paths.find((path) => path.endsWith('.csv')) as string,
+      'utf-8',
+    )
+    expect(csv.split('\r\n')[0]).toBe('name,price,rating,url,source_page')
+    expect(data.paths.some((path) => path.endsWith('.xlsx'))).toBe(true)
+    expect(existsSync(data.statePath)).toBe(true)
+    const text = textOf(result)
+    expect(text).toContain(
+      'Inferred schema: itemSelector #results > div.card.product',
+    )
+    expect(text).toContain(
+      'Fill rate: name 100%, price 100%, rating 100%, url 100%',
+    )
+    expect(text).toContain('Sample (5 of 8 rows)')
+  })
+
+  it('stops at maxPages and resumes from the saved state', async () => {
+    const browser = createFakeBrowser(SHOP)
+    const args = {
+      url: 'https://shop.test/products?page=1',
+      fields: ['name', 'price'],
+      maxPages: 1,
+    }
+    const first = await executeTool(crawl, args, { session: browser.session })
+    const one = first.structuredContent as Structured
+    expect(one.stopReason).toBe('maxPages')
+    expect(one.items).toBe(3)
+    const second = await executeTool(
+      crawl,
+      { ...args, maxPages: 5, resume: true },
+      { session: browser.session },
+    )
+    const two = second.structuredContent as Structured
+    expect(two.stopReason).toBe('complete')
+    expect(two.items).toBe(8)
+    expect(two.pagesVisited).toBe(2)
+    expect(browser.pages.size).toBe(0)
+  })
+
+  it('clicks "Load more" until the list stops growing', async () => {
+    const browser = createFakeBrowser(FEED, FEED_HOOKS)
+    const result = await executeTool(
+      crawl,
+      { url: 'https://feed.test/news', target: 'stories: title, date, url' },
+      { session: browser.session },
+    )
+    const data = result.structuredContent as Structured
+    expect(data.stopReason).toBe('complete')
+    expect(data.items).toBe(9)
+    expect(data.pagination).toContain('load more ("Load more")')
+    expect(data.fillRate.title).toBe(1)
+    expect(data.fillRate.url).toBe(1)
+    expect(data.fillRate.date).toBe(1)
+  })
+
+  it('list+detail reads each item page and merges detail fields', async () => {
+    const browser = createFakeBrowser(BOOKS)
+    const result = await executeTool(
+      crawl,
+      {
+        url: 'https://books.test/catalogue/',
+        mode: 'list+detail',
+        target: 'books: title, price, url, description',
+        detailFields: ['isbn'],
+      },
+      { session: browser.session },
+    )
+    const data = result.structuredContent as Structured
+    expect(data.stopReason).toBe('complete')
+    const json = JSON.parse(
+      readFileSync(
+        data.paths.find((path) => path.endsWith('.json')) as string,
+        'utf-8',
+      ),
+    )
+    expect(json).toHaveLength(3)
+    expect(json[1]).toMatchObject({
+      title: 'Book 2',
+      price: '£12.00',
+      url: 'https://books.test/catalogue/book-2.html',
+      description: 'The book Book 2, described.',
+      isbn: '978-0-00-000002-2',
+    })
+    expect(
+      data.mapping.find((entry) => entry.field === 'description')?.selector,
+    ).toBeUndefined()
+    expect(browser.visits.filter((url) => url.includes('book-'))).toHaveLength(
+      3,
+    )
+    expect(browser.pages.size).toBe(0)
+  })
+
+  it('obeys robots.txt: refuses a disallowed start and skips disallowed pages', async () => {
+    const blocked = await executeTool(
+      crawl,
+      { url: 'https://blocked.test/private/list' },
+      { session: createFakeBrowser(ROBOTS_SITE).session },
+    )
+    expect((blocked.structuredContent as Structured).stopReason).toBe('robots')
+    expect(textOf(blocked)).toContain('robots.txt disallows the start URL')
+
+    const browser = createFakeBrowser(ROBOTS_SITE)
+    const partial = await executeTool(
+      crawl,
+      { url: 'https://blocked.test/catalog?page=1' },
+      { session: browser.session },
+    )
+    const data = partial.structuredContent as Structured
+    expect(data.items).toBe(3)
+    expect(data.robotsBlocked).toBe(1)
+    expect(browser.visits).not.toContain('https://blocked.test/catalog?page=2')
+
+    const ignoring = createFakeBrowser(ROBOTS_SITE)
+    const all = await executeTool(
+      crawl,
+      { url: 'https://blocked.test/catalog?page=1', respectRobots: false },
+      { session: ignoring.session },
+    )
+    expect((all.structuredContent as Structured).items).toBe(4)
+    expect(ignoring.visits).not.toContain('https://blocked.test/robots.txt')
+  })
+
+  it('stops at a captcha page, reports it, and resumes once it is gone', async () => {
+    const browser = createFakeBrowser(wallSite(CAPTCHA_PAGE))
+    const args = {
+      url: 'https://wall.test/list?page=1',
+      fields: ['name', 'price'],
+    }
+    const result = await executeTool(crawl, args, { session: browser.session })
+    const data = result.structuredContent as Structured
+    expect(data.stopReason).toBe('captcha')
+    expect(data.items).toBe(3)
+    expect(textOf(result)).toContain('Do not try to solve it')
+    expect(browser.pages.size).toBe(0)
+
+    const fixed = createFakeBrowser(
+      wallSite(productPage([product(4, 'Four', '$4.00', '4.0')])),
+    )
+    const resumed = await executeTool(
+      crawl,
+      { ...args, resume: true },
+      { session: fixed.session },
+    )
+    const after = resumed.structuredContent as Structured
+    expect(after.stopReason).toBe('complete')
+    expect(after.items).toBe(4)
+    expect(fixed.visits).not.toContain('https://wall.test/list?page=1')
+  })
+
+  it('treats an HTTP 403 challenge page as a captcha wall, not a failed page', async () => {
+    const site = wallSite('')
+    site['https://wall.test/list?page=2'] = { status: 403, body: CAPTCHA_PAGE }
+    const result = await executeTool(
+      crawl,
+      { url: 'https://wall.test/list?page=1', fields: ['name'] },
+      { session: createFakeBrowser(site).session },
+    )
+    const data = result.structuredContent as Structured
+    expect(data.stopReason).toBe('captcha')
+    expect(data.items).toBe(3)
+  })
+
+  it('records a plain HTTP error page as a failure and carries on', async () => {
+    const site = wallSite('')
+    site['https://wall.test/list?page=2'] = {
+      status: 500,
+      body: '<html><body><h1>Server error</h1></body></html>',
+    }
+    const result = await executeTool(
+      crawl,
+      { url: 'https://wall.test/list?page=1', fields: ['name'] },
+      { session: createFakeBrowser(site).session },
+    )
+    const data = result.structuredContent as Structured
+    expect(data.stopReason).toBe('complete')
+    expect(data.items).toBe(3)
+    expect(JSON.stringify(data.failures)).toContain('HTTP 500')
+  })
+
+  it('stops at a sign-in wall', async () => {
+    const site = wallSite('')
+    site['https://wall.test/list?page=2'] = { body: '', redirect: '/login' }
+    const result = await executeTool(
+      crawl,
+      { url: 'https://wall.test/list?page=1', fields: ['name'], key: 'name' },
+      { session: createFakeBrowser(site).session },
+    )
+    const data = result.structuredContent as Structured
+    expect(data.stopReason).toBe('login')
+    expect(textOf(result)).toContain('sign-in page (/login)')
+  })
+
+  it('sitemap mode visits the section from sitemap.xml, one record per page', async () => {
+    const browser = createFakeBrowser(DOCS)
+    const result = await executeTool(
+      crawl,
+      {
+        url: 'https://docs.test/guide/',
+        mode: 'sitemap',
+        fields: ['title', 'description'],
+      },
+      { session: browser.session },
+    )
+    const data = result.structuredContent as Structured
+    expect(data.items).toBe(2)
+    const json = JSON.parse(
+      readFileSync(
+        data.paths.find((path) => path.endsWith('.json')) as string,
+        'utf-8',
+      ),
+    )
+    expect(
+      json.map((row: { title: string; description: string }) => [
+        row.title,
+        row.description,
+      ]),
+    ).toEqual([
+      ['Install', 'How to install.'],
+      ['Configure', 'How to configure.'],
+    ])
+    expect(browser.visits).not.toContain('https://docs.test/blog/news')
+  })
+
+  it('validates input strictly', async () => {
+    const browser = createFakeBrowser(SHOP)
+    const unknown = await executeTool(
+      crawl,
+      { url: 'https://shop.test/', depth: 3 },
+      { session: browser.session },
+    )
+    expect(unknown.isError).toBe(true)
+    const tooMany = await executeTool(
+      crawl,
+      { url: 'https://shop.test/', concurrency: 8 },
+      { session: browser.session },
+    )
+    expect(tooMany.isError).toBe(true)
+    const noStart = await executeTool(crawl, {}, { session: browser.session })
+    expect(noStart.isError).toBe(true)
+  })
+})

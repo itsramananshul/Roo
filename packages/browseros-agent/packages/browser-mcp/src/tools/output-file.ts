@@ -36,6 +36,17 @@ export function withBrowserOutputFileAccess<T>(
   return outputFileAccessStorage.run(access, run)
 }
 
+/**
+ * The output-file grants of the agent whose tool call is running, or
+ * undefined for an unleased MCP client. Readers use it to enforce the same
+ * "only files returned in this session" rule as filesystem_read.
+ */
+export function currentBrowserOutputFileAccess():
+  | BrowserOutputFileAccess
+  | undefined {
+  return outputFileAccessStorage.getStore()
+}
+
 /** Allows the current agent to read a browser-generated output path later. */
 export function recordBrowserOutputFile(path: string): void {
   outputFileAccessStorage.getStore()?.record(path)

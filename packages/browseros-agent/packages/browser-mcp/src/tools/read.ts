@@ -1,8 +1,10 @@
 import { buildContentMarkdownExpression } from '@browseros/browser-core/content-markdown'
 import { TOOL_LIMITS } from '@browseros/shared/constants/limits'
 import { z } from 'zod/v4'
+import { pageAttentionNotes } from './challenge'
 import { defineTool, errorResult, textResult } from './framework'
 import { writeTempToolOutputFile } from './output-file'
+import { formatDialogNote, pageUiOf, raceDialog } from './page-ui-notes'
 import { wrapUntrusted } from './trust-boundary'
 
 function expressionFor(
@@ -52,10 +54,14 @@ export const read = defineTool({
             includeImages: args.includeImages,
           })
         : expressionFor(args.format, args.selector)
-    const result = await session.Runtime.evaluate({
-      expression: code,
-      returnByValue: true,
-    })
+    // A JavaScript dialog freezes the page; report it instead of hanging.
+    const evaluated = await raceDialog(pageUiOf(ctx.session), args.page, () =>
+      session.Runtime.evaluate({ expression: code, returnByValue: true }),
+    )
+    if (evaluated.kind === 'dialog') {
+      return errorResult(`read: ${formatDialogNote(evaluated.dialog)}`)
+    }
+    const result = evaluated.value
     if (result.exceptionDetails) {
       return errorResult(
         `read: ${
@@ -67,9 +73,14 @@ export const read = defineTool({
 
     const text = (result.result?.value as string) ?? ''
     const origin = ctx.session.pages.getInfo(args.page)?.url ?? 'unknown'
+    const attention = await pageAttentionNotes(ctx.session, args.page, origin)
+    const lead = attention.notes.length
+      ? `${attention.notes.join('\n')}\n\n`
+      : ''
 
     if (text.length <= TOOL_LIMITS.INLINE_PAGE_CONTENT_MAX_CHARS) {
-      return textResult(wrapUntrusted(text || '(empty)', origin), {
+      return textResult(`${lead}${wrapUntrusted(text || '(empty)', origin)}`, {
+        ...(attention.challenge && { challenge: attention.challenge }),
         page: args.page,
         format: args.format,
         contentLength: text.length,
@@ -85,6 +96,7 @@ export const read = defineTool({
     const truncated = text.slice(0, TOOL_LIMITS.INLINE_PAGE_CONTENT_MAX_CHARS)
     return textResult(
       [
+        ...(lead ? [lead.trim()] : []),
         wrapUntrusted(truncated, origin),
         `Content truncated at ${TOOL_LIMITS.INLINE_PAGE_CONTENT_MAX_CHARS} chars. Full content (${text.length} chars) saved to: ${path}`,
       ].join('\n\n'),

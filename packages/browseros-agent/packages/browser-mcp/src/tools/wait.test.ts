@@ -40,13 +40,8 @@ describe('resolveTimeWaitMs (#2701)', () => {
     expect(resolveTimeWaitMs('75000', 500000)).toEqual({ waitMs: 75000 })
   })
 
-  it('rejects a value above the cap and names the cap', () => {
-    const resolved = resolveTimeWaitMs('120001')
-    expect(resolved).toHaveProperty('error')
-    if ('error' in resolved) {
-      expect(resolved.error).toContain('90000')
-      expect(resolved.error).toContain('120001')
-    }
+  it('honors a pause past the old 90s ceiling (no time limit on waits)', () => {
+    expect(resolveTimeWaitMs('600000')).toEqual({ waitMs: 600000 })
   })
 
   it('defaults a missing value to the default pause', () => {
@@ -69,13 +64,52 @@ describe('wait for="time"', () => {
     expect(textOf(result)).toContain('waited 5ms')
   })
 
-  it('rejects an over-cap value instead of silently clamping', async () => {
+  it('ends a long pause on Stop instead of a time limit', async () => {
+    const controller = new AbortController()
+    const pending = executeTool(
+      wait,
+      { page: 0, for: 'time', value: 600000 },
+      { ...timeCtx, signal: controller.signal },
+    )
+    controller.abort()
+    await expect(pending).rejects.toThrow()
+  })
+})
+
+describe('wait for="text"', () => {
+  function pageCtx(matchOnCall: number) {
+    let calls = 0
+    const session = {
+      Runtime: {
+        evaluate: async () => {
+          calls++
+          return { result: { value: calls >= matchOnCall } }
+        },
+      },
+    }
+    return {
+      session: {
+        pages: { getSession: async () => ({ session }) },
+      } as unknown as BrowserSession,
+    }
+  }
+
+  it('keeps polling with no timeout until the text appears', async () => {
     const result = await executeTool(
       wait,
-      { page: 0, for: 'time', value: 120001 },
-      timeCtx,
+      { page: 1, for: 'text', value: 'Order placed' },
+      pageCtx(3),
     )
-    expect(result.isError).toBe(true)
-    expect(textOf(result)).toContain('90000')
+    expect(result.structuredContent).toMatchObject({ matched: true })
+  })
+
+  it('ends only at a timeout the caller set', async () => {
+    const result = await executeTool(
+      wait,
+      { page: 1, for: 'text', value: 'never', timeout: 1 },
+      pageCtx(Number.POSITIVE_INFINITY),
+    )
+    expect(result.structuredContent).toMatchObject({ matched: false })
+    expect(textOf(result)).toContain('timeout you set')
   })
 })

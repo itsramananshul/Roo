@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+<title>Engine Notes</title>
+<subtitle>Updates from the workshop</subtitle>
+<link href="https://engine.example/" rel="alternate"/>
+<link href="https://engine.example/feed.atom" rel="self"/>
+<entry>
+<title>Punched cards arrive</title>
+<link href="https://engine.example/cards" rel="alternate"/>
+<updated>2026-11-02T08:00:00Z</updated>
+<author><name>Ada Lovelace</name></author>
+<summary type="html">&lt;p&gt;The first batch of cards is here.&lt;/p&gt;</summary>
+</entry>
+</feed>

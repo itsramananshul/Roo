@@ -1,0 +1,947 @@
+/**
+ * The deterministic core of `fill_from_document`: facts in, fill plan out.
+ *
+ *   document / text / JSON / table row
+ *        │  factsFrom*()            (labelled key → value, with confidence)
+ *        ▼
+ *   facts ──deriveFacts()──► facts + derived (full name ⇄ parts, address parts, DOB parts)
+ *        │
+ *   form fields (fill-form-page.ts reads them in the page)
+ *        │  fieldConcept()          (autocomplete > input type > label > name/id > placeholder)
+ *        ▼
+ *   buildFillPlan()  → one entry per field: action, value, confidence, reason
+ *
+ * No browser, no clock, no randomness: the same facts and the same form give
+ * the same plan, so a dry run and the later `apply` agree.
+ */
+
+import { parseInvoiceText } from '../documents/invoice'
+import {
+  type Concept,
+  conceptFromAutocomplete,
+  conceptFromText,
+  isSensitiveAutocomplete,
+  isSensitiveLabel,
+  normalizeLabel,
+  parseBoolean,
+} from './fill-concepts'
+import {
+  adaptTextValue,
+  type ChoiceOption,
+  type DateOrder,
+  type FieldShape,
+  matchOption,
+  parseAddress,
+  parseDate,
+} from './fill-values'
+
+export interface Fact {
+  /** The label as the source wrote it ("Postcode", "address.city"). */
+  key: string
+  value: string
+  /** 0..1: how sure we are the value belongs to the key. */
+  confidence: number
+  /** Where it came from: "data", "text", "row", "derived from name", ... */
+  origin: string
+}
+
+export interface FormOption extends ChoiceOption {
+  selected?: boolean
+}
+
+/** One logical form field as read from the page (radios are grouped). */
+export interface FormField extends FieldShape {
+  /** Stable within one read: "f1", "f2", ... in document order. */
+  id: string
+  name: string
+  htmlId: string
+  autocomplete: string
+  required: boolean
+  visible: boolean
+  disabled: boolean
+  readOnly: boolean
+  /** Current value; checkboxes report "true"/"false", radios the checked option value. */
+  value: string
+  options?: FormOption[]
+  /** "password" | "card" | "file" | "captcha": a field that must never be filled. */
+  sensitive?: string
+  /** Fieldset legend or group label around the field. */
+  section: string
+  /** "main" or the iframe it lives in. */
+  frame: string
+  /** Checkbox groups: shared `name` label when several boxes form a set. */
+  group?: string
+}
+
+export type PlanAction = 'fill' | 'select' | 'check' | 'uncheck' | 'skip'
+
+export interface PlanEntry {
+  field: string
+  label: string
+  kind: FormField['kind']
+  required: boolean
+  action: PlanAction
+  /** Value to write (the option value for select/radio). */
+  value?: string
+  /** Human-readable value (the option label for select/radio). */
+  display?: string
+  concept?: Concept
+  /** Fact key the value came from. */
+  source?: string
+  confidence: number
+  reason?: string
+  current: string
+}
+
+const round = (value: number) => Math.round(value * 100) / 100
+const DERIVED = 'derived from '
+
+// ---------------------------------------------------------------------------
+// Facts
+
+/** Flattens agent/JSON data into labelled facts ("address.city" -> "address city"). */
+export function factsFromData(
+  data: unknown,
+  origin = 'data',
+  prefix = '',
+): Fact[] {
+  const facts: Fact[] = []
+  if (data === null || data === undefined) return facts
+  if (Array.isArray(data)) {
+    if (data.every((item) => typeof item !== 'object' || item === null)) {
+      if (prefix) {
+        facts.push({
+          key: prefix,
+          value: data.map(String).join(', '),
+          confidence: 1,
+          origin,
+        })
+      }
+      return facts
+    }
+    data.forEach((item, index) => {
+      facts.push(
+        ...factsFromData(item, origin, `${prefix} ${index + 1}`.trim()),
+      )
+    })
+    return facts
+  }
+  if (typeof data === 'object') {
+    for (const [key, value] of Object.entries(
+      data as Record<string, unknown>,
+    )) {
+      facts.push(
+        ...factsFromData(value, origin, prefix ? `${prefix}.${key}` : key),
+      )
+    }
+    return facts
+  }
+  const value = String(data).trim()
+  if (prefix && value) facts.push({ key: prefix, value, confidence: 1, origin })
+  return facts
+}
+
+/** RFC 4180 CSV rows (quoted fields, doubled quotes, CRLF or LF). */
+export function parseCsv(text: string): string[][] {
+  const rows: string[][] = []
+  let row: string[] = []
+  let cell = ''
+  let quoted = false
+  for (let index = 0; index < text.length; index++) {
+    const char = text[index]
+    if (quoted) {
+      if (char === '"' && text[index + 1] === '"') {
+        cell += '"'
+        index += 1
+      } else if (char === '"') {
+        quoted = false
+      } else {
+        cell += char
+      }
+      continue
+    }
+    if (char === '"' && cell === '') quoted = true
+    else if (char === ',') {
+      row.push(cell)
+      cell = ''
+    } else if (char === '\n' || char === '\r') {
+      if (char === '\r' && text[index + 1] === '\n') index += 1
+      row.push(cell)
+      rows.push(row)
+      row = []
+      cell = ''
+    } else cell += char
+  }
+  if (cell !== '' || row.length > 0) {
+    row.push(cell)
+    rows.push(row)
+  }
+  return rows.filter((cells) => cells.some((value) => value.trim() !== ''))
+}
+
+/** One data row (1-based, after the header) of a CSV table as facts. */
+export function factsFromCsvRow(text: string, row: number): Fact[] {
+  const rows = parseCsv(text)
+  const header = rows[0]
+  const values = rows[row]
+  if (!header || !values) {
+    throw new Error(
+      `row ${row} does not exist (the table has ${Math.max(0, rows.length - 1)} data row(s)).`,
+    )
+  }
+  return header.flatMap((key, index) => {
+    const value = (values[index] ?? '').trim()
+    return key.trim() && value
+      ? [{ key: key.trim(), value, confidence: 1, origin: `row ${row}` }]
+      : []
+  })
+}
+
+const KEY_VALUE_LINE =
+  /^\s*([A-Za-z][A-Za-z0-9 .'&/()#_-]{0,48}?)\s*[:：|\t]\s*(.+?)\s*$/
+const EMAIL = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i
+const PHONE = /(?:\+|\b)\d[\d\s().-]{6,}\d\b/
+const URL_PATTERN = /\bhttps?:\/\/[^\s<>()]+|\b(?:www\.)[^\s<>()]+/gi
+const NAME_LINE = /^[A-Z][a-zA-Z'’-]+(?:\s+[A-Z][a-zA-Z'’.-]*){1,3}$/
+const BLOCK_HEADING =
+  /^\s*(bill(?:ed)?\s+to|ship(?:ped)?\s+to|sold\s+to|address|mailing address|home address|customer)\s*:?\s*$/i
+
+type AddFact = (
+  key: string,
+  value: string,
+  confidence: number,
+  origin?: string,
+) => void
+
+/** Unlabelled lines after `from`, up to the next blank or labelled line. */
+function followingLines(
+  lines: readonly string[],
+  from: number,
+  max: number,
+): string[] {
+  const block: string[] = []
+  for (let next = from + 1; next < lines.length && block.length < max; next++) {
+    const candidate = lines[next]
+    if (!candidate || KEY_VALUE_LINE.test(candidate)) break
+    block.push(candidate)
+  }
+  return block
+}
+
+/** "Bill to:" / "Address:" headings followed by an unlabelled block. */
+function blockFacts(
+  heading: string,
+  block: readonly string[],
+  add: AddFact,
+): void {
+  if (block.length === 0) return
+  const origin = `"${heading}" block`
+  if (/bill|sold|customer/i.test(heading)) {
+    add('name', block[0], 0.75, origin)
+    if (block.length > 1)
+      add('address', block.slice(1).join(', '), 0.75, origin)
+  } else {
+    add('address', block.join(', '), 0.8, origin)
+  }
+}
+
+/** Labelled lines ("Postcode: NW1 6XE") and heading blocks. */
+function labelledFacts(lines: readonly string[], add: AddFact): void {
+  for (let index = 0; index < lines.length; index++) {
+    const line = lines[index]
+    const heading = BLOCK_HEADING.exec(line)
+    if (heading) {
+      blockFacts(heading[1], followingLines(lines, index, 5), add)
+      continue
+    }
+    const match = KEY_VALUE_LINE.exec(line)
+    if (!match || /^https?$/i.test(match[1])) continue
+    const key = match[1].trim()
+    // "Address:" followed by more unlabelled lines is one address.
+    const more =
+      conceptFromText(key)?.concept === 'street-address'
+        ? followingLines(lines, index, 4)
+        : []
+    add(key, [match[2], ...more].join(', '), 0.9)
+  }
+}
+
+/** Contact details recognised by shape, and a CV's leading name line. */
+function patternFacts(lines: readonly string[], add: AddFact): void {
+  const all = lines.join('\n')
+  const email = EMAIL.exec(all)?.[0]
+  if (email) add('email', email, 0.85, 'text (email pattern)')
+  const phoneLine = lines.find(
+    (line) => /\b(?:phone|tel|mobile|cell)\b/i.test(line) && PHONE.test(line),
+  )
+  const phone = PHONE.exec(phoneLine ?? '')?.[0]
+  if (phone) add('phone', phone, 0.85, 'text (phone pattern)')
+  for (const url of all.match(URL_PATTERN) ?? []) {
+    const clean = url.replace(/[.,;]+$/, '')
+    const kind = /linkedin\.com/i.test(clean)
+      ? 'linkedin'
+      : /github\.com/i.test(clean)
+        ? 'github'
+        : 'website'
+    add(kind, clean, kind === 'website' ? 0.6 : 0.85, 'text (URL)')
+  }
+  const firstLine = lines.find(Boolean)
+  if (
+    firstLine &&
+    NAME_LINE.test(firstLine) &&
+    !KEY_VALUE_LINE.test(firstLine) &&
+    !/\b(invoice|resume|curriculum|cv|receipt|statement|quote)\b/i.test(
+      firstLine,
+    )
+  ) {
+    add('name', firstLine, 0.8, 'text (first line)')
+  }
+}
+
+/** Invoice fields through the same parser as document_parse_invoice. */
+function invoiceFacts(text: string, add: AddFact): void {
+  if (!/\binvoice\b/i.test(text)) return
+  const invoice = parseInvoiceText(text)
+  const origin = 'invoice parser'
+  const date = (value: { iso?: string; raw: string } | undefined) =>
+    value ? (value.iso ?? value.raw) : ''
+  add('invoice number', invoice.invoiceNumber ?? '', 0.85, origin)
+  add('invoice date', date(invoice.issueDate), 0.85, origin)
+  add('due date', date(invoice.dueDate), 0.85, origin)
+  add(
+    'total',
+    invoice.total === undefined ? '' : String(invoice.total),
+    0.85,
+    origin,
+  )
+  add('currency', invoice.currency?.code ?? '', 0.85, origin)
+  add('vendor', invoice.vendor ?? '', 0.7, origin)
+}
+
+/**
+ * Facts from free text (a CV, an invoice, an email, OCR output). Labelled
+ * lines ("Postcode: NW1 6XE") are the strongest signal; contact details are
+ * recognised by shape; a CV's leading name line and an invoice's
+ * "Bill to" block are read with lower confidence. The first fact for a label
+ * wins, so explicit labels beat the pattern guesses that follow.
+ */
+export function factsFromText(text: string): Fact[] {
+  const facts: Fact[] = []
+  const lines = text
+    .replace(/\r\n?/g, '\n')
+    .split('\n')
+    .map((line) => line.replace(/\u00a0/g, ' ').trim())
+  const add: AddFact = (key, value, confidence, origin = 'text') => {
+    const clean = value.trim()
+    if (!clean) return
+    const label = normalizeLabel(key)
+    if (facts.some((fact) => normalizeLabel(fact.key) === label)) return
+    facts.push({ key, value: clean, confidence, origin })
+  }
+  labelledFacts(lines, add)
+  patternFacts(lines, add)
+  invoiceFacts(text, add)
+  return facts
+}
+
+/** Concept of a fact: its leaf key first ("address.city" -> city), then the whole path. */
+export function factConcept(key: string): Concept | undefined {
+  const auto = conceptFromAutocomplete(key)
+  if (auto && /^[a-z0-9-]+$/.test(key.trim())) return auto
+  const leaf = key.split('.').pop() ?? key
+  return (
+    conceptFromText(leaf)?.concept ??
+    conceptFromText(key.replace(/\./g, ' '))?.concept
+  )
+}
+
+interface ConceptFact extends Fact {
+  concept: Concept
+}
+
+/**
+ * Adds facts implied by others without overriding any stated fact: full name
+ * from parts and parts from a full name, address parts from one address
+ * string, and date-of-birth day/month/year.
+ */
+/** Surname particles that belong to the family name ("van Gogh", "de la Cruz"). */
+const NAME_PARTICLES = new Set([
+  'van',
+  'von',
+  'der',
+  'den',
+  'de',
+  'del',
+  'della',
+  'di',
+  'da',
+  'du',
+  'la',
+  'le',
+  'dos',
+  'das',
+  'ter',
+  'ten',
+  'bin',
+  'ibn',
+  'al',
+])
+
+/**
+ * Splits a full name into given and family parts. "Doe, Jane" is family-first;
+ * otherwise the last word (with any particles before it) is the family name.
+ * Middle initials ("Q.") are dropped; middle names stay with the given name.
+ */
+export function splitPersonName(
+  full: string,
+): { given: string; family: string } | undefined {
+  const comma = full.indexOf(',')
+  if (comma > 0) {
+    const family = full.slice(0, comma).trim()
+    const given = full.slice(comma + 1).trim()
+    return family && given ? { given, family } : undefined
+  }
+  const words = full.trim().split(/\s+/).filter(Boolean)
+  if (words.length < 2) return undefined
+  let start = words.length - 1
+  while (start > 1 && NAME_PARTICLES.has(words[start - 1].toLowerCase()))
+    start -= 1
+  const given = words
+    .slice(0, start)
+    .filter((word, index) => index === 0 || !/^[A-Za-z]\.?$/.test(word))
+  return { given: given.join(' '), family: words.slice(start).join(' ') }
+}
+
+export function deriveFacts(facts: readonly Fact[]): ConceptFact[] {
+  const byConcept = new Map<Concept, ConceptFact>()
+  for (const fact of facts) {
+    const concept = factConcept(fact.key)
+    if (!concept) continue
+    const existing = byConcept.get(concept)
+    if (!existing || fact.confidence > existing.confidence) {
+      byConcept.set(concept, { ...fact, concept })
+    }
+  }
+  const derive = (
+    concept: Concept,
+    value: string | undefined,
+    from: ConceptFact,
+    factor: number,
+  ) => {
+    if (!value || byConcept.has(concept)) return
+    byConcept.set(concept, {
+      key: concept,
+      value,
+      confidence: round(from.confidence * factor),
+      origin: `${DERIVED}${from.key}`,
+      concept,
+    })
+  }
+
+  const name = byConcept.get('name')
+  const given = byConcept.get('given-name')
+  const family = byConcept.get('family-name')
+  if (name && (!given || !family)) {
+    const split = splitPersonName(name.value)
+    if (split) {
+      derive('given-name', split.given, name, 0.85)
+      derive('family-name', split.family, name, 0.85)
+    }
+  }
+  if (!name && given && family) {
+    const middle = byConcept.get('additional-name')
+    derive(
+      'name',
+      [given.value, middle?.value, family.value].filter(Boolean).join(' '),
+      given,
+      0.95,
+    )
+  }
+
+  const street =
+    byConcept.get('street-address') ?? byConcept.get('address-line1')
+  if (street && /[,\n;]/.test(street.value)) {
+    const parsed = parseAddress(street.value)
+    derive('address-line1', parsed.line1, street, 0.8)
+    derive('address-line2', parsed.line2, street, 0.7)
+    derive('address-level2', parsed.city, street, 0.75)
+    derive('address-level1', parsed.region, street, 0.75)
+    derive('postal-code', parsed.postalCode, street, 0.8)
+    derive('country', parsed.country, street, 0.8)
+  }
+
+  const bday = byConcept.get('bday')
+  if (bday) {
+    const parsed = parseDate(bday.value)
+    if (parsed && !parsed.ambiguous) {
+      derive('bday-day', String(parsed.day), bday, 1)
+      derive('bday-month', String(parsed.month), bday, 1)
+      derive('bday-year', String(parsed.year), bday, 1)
+    }
+  }
+  return [...byConcept.values()]
+}
+
+// ---------------------------------------------------------------------------
+// Fields
+
+export interface FieldConcept {
+  concept: Concept
+  confidence: number
+  via: string
+}
+
+/** Which concept a form field asks for, strongest evidence first. */
+export function fieldConcept(field: FormField): FieldConcept | undefined {
+  const auto = field.autocomplete
+    ? conceptFromAutocomplete(field.autocomplete)
+    : undefined
+  if (auto)
+    return {
+      concept: auto,
+      confidence: 0.97,
+      via: `autocomplete="${field.autocomplete}"`,
+    }
+  if (field.inputType === 'email')
+    return { concept: 'email', confidence: 0.95, via: 'type=email' }
+  if (field.inputType === 'tel')
+    return { concept: 'tel', confidence: 0.9, via: 'type=tel' }
+  if (field.inputType === 'url') {
+    const named = conceptFromText(`${field.label} ${field.name}`)?.concept
+    const concept = named === 'linkedin' || named === 'github' ? named : 'url'
+    return { concept, confidence: 0.85, via: 'type=url' }
+  }
+
+  // A select labelled "Title" with Mr/Ms options is a salutation, not a job title.
+  if (
+    normalizeLabel(field.label) === 'title' &&
+    field.options?.some((option) =>
+      /^(mr|mrs|ms|miss|dr|mx)\.?$/i.test(option.label.trim()),
+    )
+  ) {
+    return {
+      concept: 'honorific-prefix',
+      confidence: 0.9,
+      via: 'title options',
+    }
+  }
+
+  const sources: Array<[string, number, string]> = [
+    [field.label, 0.92, 'label'],
+    [field.name, 0.85, 'name'],
+    [field.htmlId, 0.8, 'id'],
+    [field.placeholder, 0.75, 'placeholder'],
+  ]
+  for (const [text, weight, via] of sources) {
+    if (!text) continue
+    const hit = conceptFromText(text)
+    if (hit) {
+      return {
+        concept: hit.concept,
+        confidence: round(hit.exact ? weight : weight - 0.07),
+        via: `${via} "${text}"`,
+      }
+    }
+  }
+  return undefined
+}
+
+function sensitiveReason(field: FormField): string | undefined {
+  if (field.sensitive) return `${field.sensitive} field: never filled`
+  if (field.inputType === 'password') return 'password field: never filled'
+  if (isSensitiveAutocomplete(field.autocomplete)) {
+    return 'credential/payment field: never filled'
+  }
+  if (isSensitiveLabel(`${field.label} ${field.name} ${field.htmlId}`)) {
+    return 'credential/payment field: never filled'
+  }
+  return undefined
+}
+
+export interface FillPlanOptions {
+  dateOrder?: DateOrder
+  /** Explicit values by field id, label or name; they beat any mapping. */
+  overrides?: ReadonlyArray<{ field: string; value: string }>
+  /** Fields the plan includes even when hidden (default: visible only). */
+  includeHidden?: boolean
+  /** Internal: set by buildFillPlan when the form has separate city/postcode fields. */
+  splitAddress?: boolean
+}
+
+export interface FillPlan {
+  entries: PlanEntry[]
+  /** Facts no field used, so the agent can see what was left over. */
+  unusedFacts: Fact[]
+  /** Required visible fields the plan leaves empty. */
+  missingRequired: string[]
+  hiddenFields: number
+}
+
+function sameField(field: FormField, reference: string): boolean {
+  const ref = reference.trim()
+  if (ref === field.id) return true
+  const key = normalizeLabel(ref)
+  return (
+    key.length > 0 &&
+    (normalizeLabel(field.label) === key ||
+      normalizeLabel(field.name) === key ||
+      normalizeLabel(field.htmlId) === key)
+  )
+}
+
+/** Finds the fact a field should take: a same-label fact first, then by concept. */
+function findFact(
+  field: FormField,
+  concept: FieldConcept | undefined,
+  facts: readonly Fact[],
+  derived: readonly ConceptFact[],
+): { fact: Fact; confidence: number; concept?: Concept } | undefined {
+  const labels = [field.label, field.name, field.htmlId]
+    .map(normalizeLabel)
+    .filter(Boolean)
+  const direct = facts.find((fact) => {
+    const key = normalizeLabel(fact.key.split('.').pop() ?? fact.key)
+    return labels.includes(key) || labels.includes(normalizeLabel(fact.key))
+  })
+  if (direct) {
+    return { fact: direct, confidence: 0.95, concept: concept?.concept }
+  }
+  if (concept) {
+    const fact = derived.find((item) => item.concept === concept.concept)
+    if (fact)
+      return { fact, confidence: concept.confidence, concept: concept.concept }
+  }
+  // Loose: every word of a short fact key appears in the field label.
+  if (!concept) {
+    const label = ` ${labels[0] ?? ''} `
+    const loose = facts.find((fact) => {
+      const words = normalizeLabel(fact.key)
+        .split(' ')
+        .filter((word) => word.length > 2)
+      return (
+        words.length > 0 &&
+        words.length <= 3 &&
+        words.every((word) => label.includes(` ${word} `))
+      )
+    })
+    if (loose) return { fact: loose, confidence: 0.6 }
+  }
+  return undefined
+}
+
+type EntryBase = Pick<
+  PlanEntry,
+  'field' | 'label' | 'kind' | 'required' | 'current'
+>
+type EntryCommon = Pick<PlanEntry, 'concept' | 'source'>
+
+function skipEntry(
+  base: EntryBase,
+  reason: string,
+  extra: Partial<PlanEntry> = {},
+): PlanEntry {
+  return { ...base, action: 'skip', confidence: 0, reason, ...extra }
+}
+
+/** Where a value came from, as shown in the plan. */
+function sourceLabel(fact: Fact): string {
+  if (fact.origin === 'override') return 'override'
+  if (fact.origin.startsWith(DERIVED)) {
+    return `${fact.origin.slice(DERIVED.length)} (derived)`
+  }
+  return fact.key
+}
+
+function checkboxEntry(
+  field: FormField,
+  value: string,
+  base: EntryBase,
+  common: EntryCommon,
+  confidence: number,
+): PlanEntry {
+  let wanted = parseBoolean(value)
+  if (wanted === undefined && field.group) {
+    // A set of boxes ("Skills": JS / Go): check the ones the fact lists.
+    const listed = value.split(/[,;/]|\band\b/).map(normalizeLabel)
+    wanted = listed.includes(normalizeLabel(field.label))
+  }
+  if (wanted === undefined)
+    return skipEntry(base, `"${value}" is not yes/no`, common)
+  return {
+    ...base,
+    ...common,
+    action: wanted ? 'check' : 'uncheck',
+    value: String(wanted),
+    display: wanted ? 'checked' : 'unchecked',
+    confidence: round(confidence),
+    ...((field.value === 'true') === wanted && {
+      reason: 'already in that state',
+    }),
+  }
+}
+
+function choiceEntry(
+  field: FormField,
+  value: string,
+  base: EntryBase,
+  common: EntryCommon,
+  confidence: number,
+  dateOrder: DateOrder | undefined,
+): PlanEntry {
+  const choices = field.options ?? []
+  if (choices.length === 0) {
+    // Custom dropdowns often render options only once opened.
+    return {
+      ...base,
+      ...common,
+      action: 'select',
+      value,
+      display: value,
+      confidence: round(confidence * 0.7),
+      reason: 'options load when the dropdown opens; matched by text on apply',
+    }
+  }
+  const match = matchOption(value, choices, common.concept, dateOrder)
+  if (!match) {
+    const listed = choices
+      .slice(0, 12)
+      .map((option) => option.label || option.value)
+      .join(', ')
+    const more = choices.length > 12 ? ', …' : ''
+    return skipEntry(
+      base,
+      `no option matches "${value}" (options: ${listed}${more})`,
+      common,
+    )
+  }
+  return {
+    ...base,
+    ...common,
+    action: 'select',
+    value: match.option.value,
+    display: match.option.label || match.option.value,
+    confidence: round(confidence * match.confidence),
+    ...(match.via !== 'exact option' && { reason: `option by ${match.via}` }),
+  }
+}
+
+function entryFor(
+  field: FormField,
+  facts: readonly Fact[],
+  derived: readonly ConceptFact[],
+  options: FillPlanOptions,
+): PlanEntry {
+  const base: EntryBase = {
+    field: field.id,
+    label:
+      field.label ||
+      field.name ||
+      field.htmlId ||
+      field.placeholder ||
+      field.id,
+    kind: field.kind,
+    required: field.required,
+    current: field.value,
+  }
+  const blocked =
+    sensitiveReason(field) ??
+    (field.disabled ? 'disabled' : field.readOnly ? 'read-only' : undefined)
+  if (blocked) return skipEntry(base, blocked)
+
+  const concept = fieldConcept(field)
+  const override = options.overrides?.find((item) =>
+    sameField(field, item.field),
+  )
+  const found = override
+    ? {
+        fact: {
+          key: 'override',
+          value: override.value,
+          confidence: 1,
+          origin: 'override',
+        },
+        confidence: 1,
+        concept: concept?.concept,
+      }
+    : findFact(field, concept, facts, derived)
+  if (!found) {
+    return skipEntry(
+      base,
+      'no matching fact',
+      concept ? { concept: concept.concept } : {},
+    )
+  }
+  const { fact } = found
+  const confidence = found.confidence * fact.confidence
+  const common: EntryCommon = {
+    ...(found.concept && { concept: found.concept }),
+    source: sourceLabel(fact),
+  }
+
+  // Street fields next to separate city/postcode fields take only line 1.
+  let value = fact.value
+  const street =
+    found.concept === 'street-address' || found.concept === 'address-line1'
+  if (street && options.splitAddress && /[,\n;]/.test(value)) {
+    const line1 = derived.find((item) => item.concept === 'address-line1')
+    if (line1 && line1.value !== value) value = line1.value
+  }
+
+  if (field.kind === 'checkbox') {
+    return checkboxEntry(field, value, base, common, confidence)
+  }
+  if (
+    field.kind === 'select' ||
+    field.kind === 'radio' ||
+    field.kind === 'custom-select'
+  ) {
+    return choiceEntry(
+      field,
+      value,
+      base,
+      common,
+      confidence,
+      options.dateOrder,
+    )
+  }
+  const adapted = adaptTextValue(value, found.concept, field, options.dateOrder)
+  if (adapted.error) return skipEntry(base, adapted.error, common)
+  return {
+    ...base,
+    ...common,
+    action: 'fill',
+    value: adapted.value,
+    display: adapted.value,
+    confidence: round(confidence * adapted.confidence),
+    ...(adapted.note && { reason: adapted.note }),
+  }
+}
+
+/** Builds the fill plan for every field, in document order. */
+export function buildFillPlan(
+  fields: readonly FormField[],
+  facts: readonly Fact[],
+  options: FillPlanOptions = {},
+): FillPlan {
+  const derived = deriveFacts(facts)
+  const considered = fields.filter(
+    (field) => options.includeHidden || field.visible,
+  )
+  const concepts = new Set(
+    considered.map((field) => fieldConcept(field)?.concept).filter(Boolean),
+  )
+  const splitAddress =
+    concepts.has('address-level2') || concepts.has('postal-code')
+  const entries = considered.map((field) =>
+    entryFor(field, facts, derived, { ...options, splitAddress }),
+  )
+
+  const used = new Set(
+    entries
+      .map((entry) => entry.source?.replace(/ \(derived\)$/, ''))
+      .filter(Boolean),
+  )
+  const usedConcepts = new Set(
+    entries.map((entry) => entry.concept).filter(Boolean),
+  )
+  const unusedFacts = facts.filter((fact) => {
+    if (used.has(fact.key)) return false
+    const concept = factConcept(fact.key)
+    return !(
+      concept &&
+      usedConcepts.has(concept) &&
+      entries.some(
+        (entry) => entry.concept === concept && entry.action !== 'skip',
+      )
+    )
+  })
+  const empty = (entry: PlanEntry) =>
+    entry.current === '' ||
+    (entry.kind === 'checkbox' && entry.current === 'false')
+  const missingRequired = entries
+    .filter(
+      (entry) => entry.required && entry.action === 'skip' && empty(entry),
+    )
+    .map((entry) => `${entry.field} ${entry.label}`)
+  return {
+    entries,
+    unusedFacts,
+    missingRequired,
+    hiddenFields: fields.length - considered.length,
+  }
+}
+
+export interface ReadBack {
+  field: string
+  label: string
+  expected: string
+  actual: string
+  status: 'ok' | 'reformatted' | 'mismatch' | 'missing'
+}
+
+function readBackStatus(
+  entry: PlanEntry,
+  field: FormField,
+): { status: ReadBack['status']; actual: string } {
+  const expected = entry.value ?? ''
+  const actual = field.value
+  if (entry.action === 'check' || entry.action === 'uncheck') {
+    return { status: actual === expected ? 'ok' : 'mismatch', actual }
+  }
+  if (entry.action === 'select') {
+    const label =
+      field.options?.find((item) => item.value === actual)?.label ?? actual
+    const wanted = normalizeLabel(entry.display ?? expected)
+    const ok =
+      actual === expected ||
+      normalizeLabel(label) === wanted ||
+      (field.kind === 'custom-select' &&
+        normalizeLabel(actual).includes(wanted))
+    return { status: ok ? 'ok' : 'mismatch', actual: label }
+  }
+  const squash = (text: string) => text.replace(/\s+/g, ' ').trim()
+  if (squash(actual) === squash(expected)) return { status: 'ok', actual }
+  const digits = expected.replace(/\D/g, '')
+  const reformatted =
+    squash(actual).toLowerCase() === squash(expected).toLowerCase() ||
+    (digits.length >= 5 && digits === actual.replace(/\D/g, '')) ||
+    normalizeLabel(actual) === normalizeLabel(expected)
+  return { status: reformatted ? 'reformatted' : 'mismatch', actual }
+}
+
+/**
+ * Compares what was written with what the page now holds. Input masks that
+ * only re-punctuate ("5551234567" -> "(555) 123-4567") count as reformatted,
+ * not as a mismatch.
+ */
+export function compareReadBack(
+  entries: readonly PlanEntry[],
+  after: readonly FormField[],
+): ReadBack[] {
+  const byId = new Map(after.map((field) => [field.id, field]))
+  const results: ReadBack[] = []
+  for (const entry of entries) {
+    if (entry.action === 'skip' || entry.value === undefined) continue
+    const field = byId.get(entry.field)
+    const expected = entry.display ?? entry.value
+    if (!field) {
+      results.push({
+        field: entry.field,
+        label: entry.label,
+        expected,
+        actual: '',
+        status: 'missing',
+      })
+      continue
+    }
+    const { status, actual } = readBackStatus(entry, field)
+    results.push({
+      field: entry.field,
+      label: entry.label,
+      expected,
+      actual,
+      status,
+    })
+  }
+  return results
+}

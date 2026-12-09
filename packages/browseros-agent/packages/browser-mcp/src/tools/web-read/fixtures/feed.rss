@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:content="http://purl.org/rss/1.0/modules/content/">
+<channel>
+<title>Coastal Notes</title>
+<link>https://coastal.example/</link>
+<description>Field notes from the shoreline.</description>
+<item>
+<title>How Tide Pools Survive the Winter</title>
+<link>https://coastal.example/tide-pools-winter</link>
+<pubDate>Sun, 12 Oct 2026 09:00:00 GMT</pubDate>
+<dc:creator>Mira Okafor</dc:creator>
+<description><![CDATA[<p>Deep pools keep a <strong>salty refuge</strong> when rain freshens the surface.</p>]]></description>
+</item>
+<item>
+<title>Kelp forests at night</title>
+<link>https://coastal.example/kelp-night</link>
+<pubDate>Sat, 04 Oct 2026 09:00:00 GMT</pubDate>
+<description>Urchins move under cover of darkness.</description>
+</item>
+</channel>
+</rss>

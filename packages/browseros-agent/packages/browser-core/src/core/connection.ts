@@ -22,6 +22,15 @@ export interface CdpConnection extends ProtocolApi {
   ): Promise<unknown>
   isConnected(): boolean
   connectionEpoch(): number
+  /**
+   * Event fan-out tagged with the emitting session id. `session(id).X.on()`
+   * handlers are connection-global, so per-page state (dialogs, file choosers)
+   * needs this to tell pages apart. Optional so lightweight fakes still fit.
+   */
+  onSessionEvent?(
+    event: string,
+    handler: (params: unknown, sessionId: SessionId) => void,
+  ): () => void
 }
 
 /** Internal/agent surfaces we never expose as pages. */

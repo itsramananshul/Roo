@@ -1,0 +1,475 @@
+import { describe, expect, it } from 'bun:test'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { planRead } from './extractor-registry'
+import { feedToMarkdown, looksLikeFeed, parseFeed } from './feeds'
+import { type JsonFetcher, parseGithubUrl, readGithub } from './github'
+import { extractWithDefuddle, extractWithReadability } from './html-extract'
+import { redditJsonUrl, redditThreadToMarkdown } from './reddit'
+import { classifyWalls, type PageSignals } from './walls'
+import {
+  isYoutubeWatchUrl,
+  parseTranscript,
+  type YoutubeProbe,
+  youtubeProbeExpression,
+  youtubeToMarkdown,
+} from './youtube'
+
+const fixture = (name: string) =>
+  readFileSync(join(import.meta.dir, 'fixtures', name), 'utf8')
+
+describe('main-content extraction', () => {
+  it('reads an X post and its replies with the Defuddle site extractor', async () => {
+    const result = await extractWithDefuddle(
+      fixture('x-post.html'),
+      'https://x.com/ada/status/1234567890123456789',
+    )
+    expect(result?.extractor).toBe('defuddle:twitter')
+    expect(result?.markdown).toContain(
+      'The Analytical Engine weaves algebraic patterns',
+    )
+    expect(result?.markdown).toContain('Charles Babbage')
+    expect(result?.markdown).not.toContain('Explore')
+  })
+
+  it('keeps the article and drops the consent banner and chrome', async () => {
+    const result = await extractWithDefuddle(
+      fixture('article-consent.html'),
+      'https://coastal.example/tide-pools-winter',
+    )
+    expect(result?.title).toBe('How Tide Pools Survive the Winter')
+    expect(result?.author).toBe('Mira Okafor')
+    expect(result?.markdown).toContain('## Slow metabolisms')
+    expect(result?.markdown).not.toContain('812 partners')
+    expect(result?.markdown).not.toContain('Kelp forests at night')
+  })
+
+  it('falls back to Readability with the same guarantees', () => {
+    const result = extractWithReadability(
+      fixture('article-consent.html'),
+      'https://coastal.example/tide-pools-winter',
+    )
+    expect(result?.extractor).toBe('readability')
+    expect(result?.markdown).toContain('Periwinkles seal themselves')
+    expect(result?.markdown).not.toContain('812 partners')
+  })
+
+  it('drops inline data: URIs but keeps alt text', async () => {
+    const pixel = `data:image/png;base64,${'A'.repeat(5_000)}`
+    const html = `<!doctype html><html><head><title>Pixels</title></head><body><article><h1>Pixels</h1>${'<p>Tide pools hold anemones, periwinkles and sculpins through the winter months.</p>'.repeat(6)}<p><img src="${pixel}" alt="Anemone at low tide"><img src="${pixel}" alt=""></p></article></body></html>`
+    for (const result of [
+      await extractWithDefuddle(html, 'https://coastal.example/pixels'),
+      extractWithReadability(html, 'https://coastal.example/pixels'),
+    ]) {
+      expect(result?.markdown).toContain('periwinkles')
+      expect(result?.markdown).not.toContain('data:')
+    }
+  })
+})
+
+describe('feeds', () => {
+  it('parses RSS items with CDATA HTML summaries', () => {
+    const feed = parseFeed(fixture('feed.rss'))
+    expect(feed?.kind).toBe('rss')
+    expect(feed?.items).toHaveLength(2)
+    expect(feed?.items[0]).toMatchObject({
+      title: 'How Tide Pools Survive the Winter',
+      link: 'https://coastal.example/tide-pools-winter',
+      author: 'Mira Okafor',
+    })
+    expect(feed?.items[0]?.summary).toContain('**salty refuge**')
+    expect(feedToMarkdown(feed as NonNullable<typeof feed>)).toContain(
+      '2. [Kelp forests at night](https://coastal.example/kelp-night)',
+    )
+  })
+
+  it('parses Atom entries and prefers the alternate link', () => {
+    const feed = parseFeed(fixture('feed.atom'))
+    expect(feed?.kind).toBe('atom')
+    expect(feed?.link).toBe('https://engine.example/')
+    expect(feed?.items[0]).toMatchObject({
+      title: 'Punched cards arrive',
+      link: 'https://engine.example/cards',
+      author: 'Ada Lovelace',
+      summary: 'The first batch of cards is here.',
+    })
+  })
+
+  it('recognizes feeds by content type or root element only', () => {
+    expect(looksLikeFeed(fixture('feed.rss'))).toBe(true)
+    expect(looksLikeFeed('{}', 'application/feed+json')).toBe(true)
+    expect(looksLikeFeed(fixture('article-consent.html'), 'text/html')).toBe(
+      false,
+    )
+  })
+})
+
+describe('reddit threads', () => {
+  it('maps a thread URL to its same-origin .json view', () => {
+    expect(
+      redditJsonUrl(
+        'https://www.reddit.com/r/marinebiology/comments/1abcde/what_is/',
+      ),
+    ).toBe(
+      'https://www.reddit.com/r/marinebiology/comments/1abcde/what_is.json?raw_json=1&limit=500',
+    )
+    expect(redditJsonUrl('https://www.reddit.com/r/marinebiology/')).toBeNull()
+    expect(redditJsonUrl('https://example.com/comments/1abc')).toBeNull()
+  })
+
+  it('renders the post and a nested comment tree', () => {
+    const result = redditThreadToMarkdown(fixture('reddit-thread.json'))
+    expect(result?.extractor).toBe('reddit-json')
+    expect(result?.markdown).toContain('# What is the best book on tide pools?')
+    expect(result?.markdown).toContain(
+      '- **u/kelpfan** (64):\n  Between Pacific Tides is the classic.',
+    )
+    expect(result?.markdown).toContain(
+      '  - **u/shorewalker** (12):\n    Thanks, ordering it now.',
+    )
+    expect(result?.markdown).toContain('… 7 more comments not loaded.')
+  })
+
+  it('rejects bodies that are not a thread listing', () => {
+    expect(redditThreadToMarkdown('{"kind":"Listing"}')).toBeNull()
+    expect(redditThreadToMarkdown('<html>')).toBeNull()
+  })
+})
+
+/** Runs the in-page YouTube probe against a stubbed page environment. */
+async function runProbe(options: {
+  withInitialResponse: boolean
+  timedtext: string
+}): Promise<{ probe: YoutubeProbe; fetched: string[] }> {
+  const html = fixture('youtube-watch.html')
+  const fetched: string[] = []
+  const playerJson = /ytInitialPlayerResponse = (\{.*?\});<\/script>/s.exec(
+    html,
+  )?.[1]
+  const window: Record<string, unknown> = options.withInitialResponse
+    ? { ytInitialPlayerResponse: JSON.parse(playerJson ?? '{}') }
+    : {}
+  const document = {
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    documentElement: { lang: 'en' },
+  }
+  const location = new URL('https://www.youtube.com/watch?v=abcDEF12345')
+  const fetchStub = async (input: string) => {
+    fetched.push(String(input))
+    const body = String(input).includes('/api/timedtext')
+      ? options.timedtext
+      : String(input).startsWith('https://www.youtube.com/watch')
+        ? html
+        : ''
+    return {
+      ok: true,
+      status: 200,
+      text: async () => body,
+    }
+  }
+  const performance = { getEntriesByType: () => [] }
+  const navigator = { language: 'en-US' }
+  const run = new Function(
+    'window',
+    'document',
+    'location',
+    'fetch',
+    'performance',
+    'navigator',
+    `return ${youtubeProbeExpression()}`,
+  )
+  const probe = (await run(
+    window,
+    document,
+    location,
+    fetchStub,
+    performance,
+    navigator,
+  )) as YoutubeProbe
+  return { probe, fetched }
+}
+
+describe('youtube transcripts', () => {
+  it('recognizes watch, shorts and youtu.be URLs', () => {
+    expect(isYoutubeWatchUrl('https://www.youtube.com/watch?v=abc')).toBe(true)
+    expect(isYoutubeWatchUrl('https://youtu.be/abcDEF12345')).toBe(true)
+    expect(
+      isYoutubeWatchUrl('https://www.youtube.com/shorts/abcDEF12345'),
+    ).toBe(true)
+    expect(isYoutubeWatchUrl('https://www.youtube.com/@channel')).toBe(false)
+  })
+
+  it('reads captionTracks from the player response and fetches json3 in-page', async () => {
+    const { probe, fetched } = await runProbe({
+      withInitialResponse: true,
+      timedtext: fixture('youtube-timedtext.json3'),
+    })
+    expect(probe.videoId).toBe('abcDEF12345')
+    expect(probe.tracks.map((track) => track.lang)).toEqual(['en', 'de'])
+    expect(probe.chosen).toEqual({
+      lang: 'en',
+      name: 'English (auto-generated)',
+      kind: 'asr',
+    })
+    expect(fetched[0]).toContain('fmt=json3')
+    const markdown = youtubeToMarkdown(probe)?.markdown ?? ''
+    expect(markdown).toContain('# Building a Difference Engine')
+    expect(markdown).toContain('Channel: Workshop Channel · Length: 12:34')
+    expect(markdown).toContain(
+      '## Transcript (English (auto-generated), auto-generated)',
+    )
+    expect(markdown).toContain(
+      '[00:00] welcome back to the workshop today we assemble the first column each wheel holds one digit',
+    )
+  })
+
+  it('recovers the player response from the watch page HTML', async () => {
+    const { probe, fetched } = await runProbe({
+      withInitialResponse: false,
+      timedtext: fixture('youtube-timedtext.json3'),
+    })
+    expect(fetched[0]).toBe('https://www.youtube.com/watch?v=abcDEF12345')
+    expect(probe.title).toBe('Building a Difference Engine')
+    expect(youtubeToMarkdown(probe)).not.toBeNull()
+  })
+
+  it('reports no transcript when every caption request comes back empty', async () => {
+    const { probe } = await runProbe({
+      withInitialResponse: true,
+      timedtext: '',
+    })
+    expect(probe.body).toBeUndefined()
+    expect(probe.attempts.map((attempt) => attempt.label)).toContain(
+      'caption-track',
+    )
+    expect(youtubeToMarkdown(probe)).toBeNull()
+  })
+
+  it('parses segments read from the transcript panel', () => {
+    expect(
+      parseTranscript(
+        JSON.stringify({
+          panel: [
+            { t: '0:01', text: ' All right, so here we are ' },
+            { t: '1:02:03', text: 'later' },
+            { t: '', text: '' },
+          ],
+        }),
+      ),
+    ).toEqual([
+      { startMs: 1000, text: 'All right, so here we are' },
+      { startMs: 3_723_000, text: 'later' },
+    ])
+  })
+
+  it('parses timedtext XML and get_transcript responses', () => {
+    expect(
+      parseTranscript(
+        '<transcript><text start="1.5" dur="2">it&#39;s &amp; done</text></transcript>',
+      ),
+    ).toEqual([{ startMs: 1500, text: "it's & done" }])
+    expect(
+      parseTranscript(
+        JSON.stringify({
+          actions: [
+            {
+              x: {
+                initialSegments: [
+                  {
+                    transcriptSegmentRenderer: {
+                      startMs: '61000',
+                      snippet: {
+                        runs: [{ text: 'hello ' }, { text: 'there' }],
+                      },
+                    },
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+      ),
+    ).toEqual([{ startMs: 61000, text: 'hello there' }])
+  })
+})
+
+describe('github', () => {
+  it('parses repo, issue and pull URLs and ignores site pages', () => {
+    expect(parseGithubUrl('https://github.com/kepano/defuddle')).toEqual({
+      kind: 'repo',
+      owner: 'kepano',
+      repo: 'defuddle',
+    })
+    expect(
+      parseGithubUrl('https://github.com/kepano/defuddle/issues/12'),
+    ).toMatchObject({ kind: 'issue', number: 12 })
+    expect(
+      parseGithubUrl('https://github.com/kepano/defuddle/pull/7/files'),
+    ).toMatchObject({ kind: 'pull', number: 7 })
+    expect(parseGithubUrl('https://github.com/settings/profile')).toBeNull()
+    expect(
+      parseGithubUrl('https://github.com/kepano/defuddle/blob/main/a.ts'),
+    ).toBeNull()
+  })
+
+  it('formats a repository with its README and sends no credentials', async () => {
+    const calls: string[] = []
+    const fetcher: JsonFetcher = async (url) => {
+      calls.push(url)
+      if (url.endsWith('/readme'))
+        return { status: 200, body: '# Defuddle\nGet the main content.' }
+      return {
+        status: 200,
+        body: JSON.stringify({
+          full_name: 'kepano/defuddle',
+          description: 'Extract the main content',
+          html_url: 'https://github.com/kepano/defuddle',
+          homepage: null,
+          stargazers_count: 5000,
+          forks_count: 100,
+          open_issues_count: 3,
+          language: 'TypeScript',
+          topics: ['markdown'],
+          license: { spdx_id: 'MIT' },
+          default_branch: 'main',
+          pushed_at: '2026-11-20T00:00:00Z',
+          archived: false,
+          fork: false,
+        }),
+      }
+    }
+    const { extracted } = await readGithub(
+      { kind: 'repo', owner: 'kepano', repo: 'defuddle' },
+      fetcher,
+    )
+    expect(calls).toEqual([
+      'https://api.github.com/repos/kepano/defuddle',
+      'https://api.github.com/repos/kepano/defuddle/readme',
+    ])
+    expect(extracted?.markdown).toContain('Stars: 5000')
+    expect(extracted?.markdown).toContain('License: MIT')
+    expect(extracted?.markdown).toContain('## README')
+  })
+
+  it('returns null with the status when the API refuses (private or rate limited)', async () => {
+    const result = await readGithub(
+      { kind: 'issue', owner: 'a', repo: 'b', number: 1 },
+      async () => ({ status: 404, body: '{}' }),
+    )
+    expect(result).toEqual({ extracted: null, status: 404 })
+  })
+})
+
+function signals(overrides: Partial<PageSignals> = {}): PageSignals {
+  return {
+    url: 'https://example.com/post',
+    title: 'Post',
+    contentType: 'text/html',
+    rootName: 'HTML',
+    textLength: 20_000,
+    textSample: 'A long article',
+    matchedSelectors: [],
+    signInVisible: false,
+    notFreeJsonLd: false,
+    feedLinks: [],
+    ...overrides,
+  }
+}
+
+describe('wall detection', () => {
+  it('flags a Cloudflare challenge as a captcha', () => {
+    expect(
+      classifyWalls(signals({ title: 'Just a moment...', textLength: 200 }))
+        .blocked,
+    ).toBe('captcha')
+  })
+
+  it('flags a login redirect, but not a content page with a hidden login form', () => {
+    expect(
+      classifyWalls(signals({ url: 'https://x.com/i/flow/login' })).blocked,
+    ).toBe('login')
+    expect(
+      classifyWalls(signals({ matchedSelectors: ['login-form'] })).blocked,
+    ).toBeNull()
+    expect(
+      classifyWalls(
+        signals({ matchedSelectors: ['login-form'], textLength: 900 }),
+      ).blocked,
+    ).toBe('login')
+  })
+
+  it('flags bot-protection block pages and JS challenge redirects', () => {
+    expect(
+      classifyWalls(
+        signals({
+          textSample:
+            'reddit.com You\u2019ve been blocked by network security. If you think you\u2019ve been blocked by mistake, file a ticket below.',
+          textLength: 180,
+        }),
+      ).blocked,
+    ).toBe('captcha')
+    expect(
+      classifyWalls(
+        signals({
+          url: 'https://www.reddit.com/r/x/comments/abc/?solution=1&js_challenge=1&jsc_token=2',
+        }),
+      ).blocked,
+    ).toBe('captcha')
+    expect(
+      classifyWalls(
+        signals({
+          textSample:
+            'An essay on how you have been blocked by network security.',
+          textLength: 40_000,
+        }),
+      ).blocked,
+    ).toBeNull()
+  })
+
+  it('reports paywalls, consent banners and logged-out pages without blocking', () => {
+    const report = classifyWalls(
+      signals({
+        notFreeJsonLd: true,
+        matchedSelectors: ['consent-cmp'],
+        signInVisible: true,
+      }),
+    )
+    expect(report).toMatchObject({
+      blocked: null,
+      paywalled: true,
+      consent: true,
+      loggedOut: true,
+    })
+  })
+})
+
+describe('extractor registry', () => {
+  it('routes GitHub to the server-side API before the page extractors', () => {
+    expect(planRead('https://github.com/kepano/defuddle', 'auto')).toEqual({
+      serverSide: ['github-api'],
+      inPage: ['defuddle', 'readability', 'dom'],
+    })
+  })
+
+  it('routes Reddit threads and YouTube watch pages to structured sources', () => {
+    expect(
+      planRead('https://old.reddit.com/r/x/comments/abc/t/', 'thread').inPage,
+    ).toEqual(['reddit-json', 'defuddle', 'dom'])
+    expect(
+      planRead('https://www.youtube.com/watch?v=abc', 'transcript').inPage,
+    ).toEqual(['youtube-transcript'])
+    expect(
+      planRead('https://www.youtube.com/watch?v=abc', 'article').inPage,
+    ).toEqual(['defuddle', 'readability', 'dom'])
+  })
+
+  it('reads feeds first and honours raw mode', () => {
+    expect(planRead('https://example.com/rss', 'auto', true).inPage[0]).toBe(
+      'feed',
+    )
+    expect(planRead('https://example.com/rss', 'raw', true).inPage).toEqual([
+      'dom',
+    ])
+  })
+})

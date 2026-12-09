@@ -1,0 +1,627 @@
+import { afterAll, beforeAll, describe, expect, it } from 'bun:test'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { parseHTML } from 'linkedom'
+import { createFakeBrowser } from './fake-browser.test-support'
+import {
+  conceptFromText,
+  normalizeLabel,
+  resolveCountry,
+  resolveRegion,
+} from './fill-concepts'
+import { type FormReadResult, readFormInPage } from './fill-form-page'
+import { fill_from_document } from './fill-from-document'
+import {
+  buildFillPlan,
+  type FormField,
+  factsFromCsvRow,
+  factsFromData,
+  factsFromText,
+  type PlanEntry,
+  splitPersonName,
+} from './fill-plan'
+import {
+  adaptTextValue,
+  dateFormatHint,
+  matchOption,
+  parseAddress,
+  parseDate,
+} from './fill-values'
+import { executeTool } from './framework'
+
+const FORM = `<!doctype html><html><body>
+<form id="apply">
+  <h2>Application</h2>
+  <label for="fn">First name *</label><input id="fn" name="firstName" required>
+  <label for="ln">Last name</label><input id="ln" name="lastName" autocomplete="family-name">
+  <label>Email <input type="email" name="email"></label>
+  <label for="tel">Phone</label><input id="tel" type="tel" name="phone" pattern="[0-9]{10,15}">
+  <label for="street">Street address</label><input id="street" name="street">
+  <label for="city">City</label><input id="city" name="city">
+  <label for="zip">ZIP / Postal code</label><input id="zip" name="zip">
+  <label for="country">Country</label>
+  <select id="country" name="country">
+    <option value="">Select a country</option>
+    <option value="US">United States</option>
+    <option value="GB">United Kingdom</option>
+    <option value="DE">Germany</option>
+  </select>
+  <label for="dob">Date of birth</label><input id="dob" type="date" name="dob">
+  <fieldset><legend>Gender</legend>
+    <label><input type="radio" name="gender" value="f"> Female</label>
+    <label><input type="radio" name="gender" value="m"> Male</label>
+    <label><input type="radio" name="gender" value="x"> Prefer not to say</label>
+  </fieldset>
+  <label><input type="checkbox" name="newsletter"> Subscribe to newsletter</label>
+  <label><input type="checkbox" name="terms" required> I agree to the terms</label>
+  <label for="pw">Password</label><input id="pw" type="password" name="password">
+  <label for="cc">Card number</label><input id="cc" name="cardnumber" autocomplete="cc-number">
+  <label id="sizeLabel">T-shirt size</label>
+  <button type="button" role="combobox" aria-labelledby="sizeLabel" aria-controls="sizes" aria-haspopup="listbox">Choose…</button>
+  <ul id="sizes" role="listbox"><li role="option" data-value="s">Small</li><li role="option" data-value="m">Medium</li></ul>
+  <div style="display:none"><label for="ref">Referral code</label><input id="ref" name="referral"></div>
+  <button type="submit">Submit</button>
+</form>
+</body></html>`
+
+const CV = `Ada Lovelace
+Email: ada@example.com
+Phone: +44 20 7946 0958
+Address: 12 St James's Square, London SW1Y 4JH, United Kingdom
+Date of birth: 10 December 1815
+Gender: Female
+Newsletter: yes
+T-shirt size: Medium
+Password: hunter2
+Card number: 4111 1111 1111 1111
+`
+
+const INVOICE_FORM = `<html><body><form>
+  <label for="no">Invoice number</label><input id="no" name="invoice_no">
+  <label for="date">Invoice date</label><input id="date" name="invoice_date" placeholder="DD/MM/YYYY">
+  <label for="amount">Amount</label><input id="amount" type="number" name="amount">
+  <label for="currency">Currency</label>
+  <select id="currency"><option value="EUR">Euro</option><option value="USD">US Dollar</option></select>
+  <label for="vendor">Vendor name</label><input id="vendor" name="vendor">
+</form></body></html>`
+
+const INVOICE = `ACME Supplies Ltd
+INVOICE
+Invoice No: INV-2041
+Invoice Date: 03/04/2026
+Due Date: 2026-05-03
+Currency: EUR
+Bill To:
+Globex Corporation
+742 Evergreen Terrace, Springfield
+Subtotal: €1,000.00
+VAT (20%): €200.00
+Total: €1,200.00
+`
+
+function readFixture(html: string): FormReadResult & { elements: Element[] } {
+  const { document, window } = parseHTML(html)
+  const run = new Function(
+    'document',
+    'window',
+    `return (${readFormInPage.toString()})({ maxFields: 300 })`,
+  ) as (
+    document: unknown,
+    window: unknown,
+  ) => FormReadResult & { elements: Element[] }
+  return run(document, window)
+}
+
+function fieldsOf(html: string): FormField[] {
+  return readFixture(html).fields.map(
+    ({ element: _e, optionElements: _o, ...field }, index) => ({
+      ...field,
+      id: `f${index + 1}`,
+    }),
+  )
+}
+
+function entry(entries: PlanEntry[], label: string): PlanEntry {
+  const found = entries.find((item) => item.label === label)
+  if (!found)
+    throw new Error(
+      `no plan entry "${label}" in ${entries.map((item) => item.label).join(', ')}`,
+    )
+  return found
+}
+
+describe('fill vocabulary', () => {
+  it('normalizes labels across case styles', () => {
+    expect(normalizeLabel('billing-zipCode*')).toBe('billing zip code')
+    expect(normalizeLabel('Invoice #')).toBe('invoice number')
+    expect(normalizeLabel('Prénom')).toBe('prenom')
+  })
+
+  it('prefers the most specific concept and ignores generic words inside long labels', () => {
+    expect(conceptFromText('Last name')?.concept).toBe('family-name')
+    expect(conceptFromText('Email address')?.concept).toBe('email')
+    expect(conceptFromText('Company name')?.concept).toBe('organization')
+    expect(conceptFromText('postal_code')?.concept).toBe('postal-code')
+    expect(conceptFromText('Postcode')?.concept).toBe('postal-code')
+    expect(conceptFromText('givenName')?.concept).toBe('given-name')
+    expect(conceptFromText('How did you hear about us?')).toBeUndefined()
+  })
+
+  it('resolves countries and regions in several spellings', () => {
+    expect(resolveCountry('United Kingdom')).toBe('GB')
+    expect(resolveCountry('UK')).toBe('GB')
+    expect(resolveCountry('Deutschland')).toBe('DE')
+    expect(resolveCountry('usa')).toBe('US')
+    expect(resolveRegion('California')).toBe('CA')
+    expect(resolveRegion('on')).toBe('ON')
+  })
+})
+
+describe('value normalization', () => {
+  it('parses written dates and flags ambiguous numeric ones', () => {
+    expect(parseDate('10 December 1815')).toMatchObject({
+      year: 1815,
+      month: 12,
+      day: 10,
+      ambiguous: false,
+    })
+    expect(parseDate('March 12, 1990')).toMatchObject({
+      year: 1990,
+      month: 3,
+      day: 12,
+    })
+    expect(parseDate('1990-03-12')).toMatchObject({
+      year: 1990,
+      month: 3,
+      day: 12,
+    })
+    expect(parseDate('25/12/1990')).toMatchObject({
+      month: 12,
+      day: 25,
+      ambiguous: false,
+    })
+    expect(parseDate('03/04/2026')?.ambiguous).toBe(true)
+    expect(parseDate('03/04/2026', 'mdy')).toMatchObject({
+      month: 3,
+      day: 4,
+      ambiguous: false,
+    })
+    expect(parseDate('03.04.2026')).toMatchObject({
+      month: 4,
+      day: 3,
+      ambiguous: false,
+    })
+    expect(parseDate('31/02/2020')).toBeUndefined()
+  })
+
+  it('formats dates for the control', () => {
+    const shape = {
+      kind: 'text' as const,
+      label: 'Date',
+      placeholder: '',
+      inputType: 'date',
+    }
+    expect(adaptTextValue('10 December 1815', 'bday', shape)).toEqual({
+      value: '1815-12-10',
+      confidence: 1,
+    })
+    expect(dateFormatHint('DD/MM/YYYY')).toBe('dd/mm/yyyy')
+    expect(dateFormatHint('mm-dd-yy')).toBe('mm-dd-yy')
+    expect(
+      adaptTextValue('1990-03-12', 'bday', {
+        ...shape,
+        inputType: 'text',
+        placeholder: 'MM/DD/YYYY',
+      }).value,
+    ).toBe('03/12/1990')
+  })
+
+  it('reformats phones to satisfy a pattern instead of truncating', () => {
+    const shape = {
+      kind: 'text' as const,
+      label: 'Phone',
+      placeholder: '',
+      inputType: 'tel',
+      pattern: '[0-9]{10,15}',
+    }
+    expect(adaptTextValue('+44 20 7946 0958', 'tel', shape)).toMatchObject({
+      value: '442079460958',
+      confidence: 0.9,
+    })
+  })
+
+  it('matches options by value, label, country/state alias and yes/no, never a placeholder', () => {
+    const countries = [
+      { value: '', label: 'Select a country' },
+      { value: 'US', label: 'United States' },
+      { value: 'GB', label: 'United Kingdom' },
+    ]
+    expect(matchOption('UK', countries, 'country')?.option.value).toBe('GB')
+    expect(
+      matchOption('united kingdom', countries, 'country')?.confidence,
+    ).toBe(1)
+    expect(
+      matchOption('Select a country', countries, 'country'),
+    ).toBeUndefined()
+    const states = [
+      { value: 'CA', label: 'California' },
+      { value: 'NY', label: 'New York' },
+    ]
+    expect(
+      matchOption('New York', states, 'address-level1')?.option.value,
+    ).toBe('NY')
+    expect(matchOption('ca', states, 'address-level1')?.option.value).toBe('CA')
+    const yesNo = [
+      { value: '1', label: 'Yes' },
+      { value: '0', label: 'No' },
+    ]
+    expect(matchOption('true', yesNo, undefined)?.option.value).toBe('1')
+  })
+
+  it('splits one-line addresses', () => {
+    expect(
+      parseAddress("12 St James's Square, London SW1Y 4JH, United Kingdom"),
+    ).toEqual({
+      line1: "12 St James's Square",
+      city: 'London',
+      postalCode: 'SW1Y 4JH',
+      country: 'United Kingdom',
+    })
+    expect(
+      parseAddress('1600 Amphitheatre Pkwy, Mountain View, CA 94043, USA'),
+    ).toMatchObject({
+      line1: '1600 Amphitheatre Pkwy',
+      city: 'Mountain View',
+      region: 'CA',
+      postalCode: '94043',
+      country: 'USA',
+    })
+  })
+})
+
+describe('facts', () => {
+  it('reads a CV: name line, labelled lines and contact patterns', () => {
+    const facts = factsFromText(CV)
+    const byKey = Object.fromEntries(
+      facts.map((fact) => [fact.key, fact.value]),
+    )
+    expect(byKey.name).toBe('Ada Lovelace')
+    expect(byKey.Email).toBe('ada@example.com')
+    expect(byKey.Address).toBe(
+      "12 St James's Square, London SW1Y 4JH, United Kingdom",
+    )
+  })
+
+  it('splits full names: initials dropped, particles kept, comma form', () => {
+    expect(splitPersonName('Jane Q. Doe')).toEqual({
+      given: 'Jane',
+      family: 'Doe',
+    })
+    expect(splitPersonName('Mary Ann Smith')).toEqual({
+      given: 'Mary Ann',
+      family: 'Smith',
+    })
+    expect(splitPersonName('Ludwig van Beethoven')).toEqual({
+      given: 'Ludwig',
+      family: 'van Beethoven',
+    })
+    expect(splitPersonName('de la Cruz, Maria')).toEqual({
+      given: 'Maria',
+      family: 'de la Cruz',
+    })
+    expect(splitPersonName('Cher')).toBeUndefined()
+  })
+
+  it('flattens JSON and reads one CSV row', () => {
+    expect(
+      factsFromData({
+        name: 'Ada',
+        address: { city: 'London' },
+        tags: ['a', 'b'],
+      }),
+    ).toEqual([
+      { key: 'name', value: 'Ada', confidence: 1, origin: 'data' },
+      { key: 'address.city', value: 'London', confidence: 1, origin: 'data' },
+      { key: 'tags', value: 'a, b', confidence: 1, origin: 'data' },
+    ])
+    const facts = factsFromCsvRow(
+      'first name,zip\r\nAda,"NW1, 6XE"\r\nGrace,10001\r\n',
+      2,
+    )
+    expect(facts.map((fact) => [fact.key, fact.value])).toEqual([
+      ['first name', 'Grace'],
+      ['zip', '10001'],
+    ])
+    expect(() => factsFromCsvRow('a\n1\n', 3)).toThrow('row 3 does not exist')
+  })
+})
+
+describe('form reader (in-page, serialized)', () => {
+  it('reads labels, types, options, groups, required flags and visibility', () => {
+    const read = readFixture(FORM)
+    const fields = read.fields
+    const labels = fields.map((field) => field.label)
+    expect(labels).toEqual([
+      'First name',
+      'Last name',
+      'Email',
+      'Phone',
+      'Street address',
+      'City',
+      'ZIP / Postal code',
+      'Country',
+      'Date of birth',
+      'Gender',
+      'Subscribe to newsletter',
+      'I agree to the terms',
+      'Password',
+      'Card number',
+      'T-shirt size',
+      'Referral code',
+    ])
+    const gender = fields[9]
+    expect(gender.kind).toBe('radio')
+    expect(gender.options?.map((option) => option.label)).toEqual([
+      'Female',
+      'Male',
+      'Prefer not to say',
+    ])
+    expect(gender.optionElements).toHaveLength(3)
+    expect(fields[0].required).toBe(true)
+    expect(fields[11].required).toBe(true)
+    expect(fields[12].sensitive).toBe('password')
+    expect(fields[13].sensitive).toBe('card')
+    expect(fields[14]).toMatchObject({
+      kind: 'custom-select',
+      value: 'Choose…',
+    })
+    expect(fields[14].options?.map((option) => option.label)).toEqual([
+      'Small',
+      'Medium',
+    ])
+    expect(fields[15].visible).toBe(false)
+    expect(read.elements.length).toBeGreaterThanOrEqual(fields.length)
+  })
+})
+
+describe('fill plan', () => {
+  it('maps a CV onto the form, skipping password and card fields', () => {
+    const plan = buildFillPlan(fieldsOf(FORM), factsFromText(CV))
+    const e = plan.entries
+    expect(entry(e, 'First name')).toMatchObject({
+      action: 'fill',
+      value: 'Ada',
+    })
+    expect(entry(e, 'First name').confidence).toBeGreaterThanOrEqual(0.6)
+    expect(entry(e, 'Last name')).toMatchObject({
+      action: 'fill',
+      value: 'Lovelace',
+      concept: 'family-name',
+    })
+    expect(entry(e, 'Email')).toMatchObject({
+      action: 'fill',
+      value: 'ada@example.com',
+    })
+    expect(entry(e, 'Phone')).toMatchObject({
+      action: 'fill',
+      value: '442079460958',
+    })
+    expect(entry(e, 'Street address')).toMatchObject({
+      action: 'fill',
+      value: "12 St James's Square",
+    })
+    expect(entry(e, 'City')).toMatchObject({ action: 'fill', value: 'London' })
+    expect(entry(e, 'ZIP / Postal code')).toMatchObject({
+      action: 'fill',
+      value: 'SW1Y 4JH',
+    })
+    expect(entry(e, 'Country')).toMatchObject({
+      action: 'select',
+      value: 'GB',
+      display: 'United Kingdom',
+    })
+    expect(entry(e, 'Date of birth')).toMatchObject({
+      action: 'fill',
+      value: '1815-12-10',
+    })
+    expect(entry(e, 'Gender')).toMatchObject({
+      action: 'select',
+      value: 'f',
+      display: 'Female',
+    })
+    expect(entry(e, 'Subscribe to newsletter')).toMatchObject({
+      action: 'check',
+    })
+    expect(entry(e, 'I agree to the terms')).toMatchObject({
+      action: 'skip',
+      reason: 'no matching fact',
+    })
+    expect(entry(e, 'Password')).toMatchObject({
+      action: 'skip',
+      reason: 'password field: never filled',
+    })
+    expect(entry(e, 'Card number').action).toBe('skip')
+    expect(entry(e, 'T-shirt size')).toMatchObject({
+      action: 'select',
+      value: 'm',
+      display: 'Medium',
+    })
+    expect(e.some((item) => item.label === 'Referral code')).toBe(false)
+    expect(plan.hiddenFields).toBe(1)
+    expect(plan.missingRequired).toEqual(['f12 I agree to the terms'])
+  })
+
+  it('is deterministic: the same inputs give the same plan', () => {
+    const one = buildFillPlan(fieldsOf(FORM), factsFromText(CV))
+    const two = buildFillPlan(fieldsOf(FORM), factsFromText(CV))
+    expect(one).toEqual(two)
+  })
+
+  it('maps an invoice, holding ambiguous dates below the default threshold until dateOrder is given', () => {
+    const facts = factsFromText(INVOICE)
+    const fields = fieldsOf(INVOICE_FORM)
+    const plan = buildFillPlan(fields, facts)
+    expect(entry(plan.entries, 'Invoice number')).toMatchObject({
+      action: 'fill',
+      value: 'INV-2041',
+    })
+    expect(entry(plan.entries, 'Invoice date').confidence).toBeLessThan(0.6)
+    expect(entry(plan.entries, 'Amount')).toMatchObject({
+      action: 'fill',
+      value: '1200',
+    })
+    expect(entry(plan.entries, 'Currency')).toMatchObject({
+      action: 'select',
+      value: 'EUR',
+    })
+    expect(entry(plan.entries, 'Vendor name')).toMatchObject({
+      action: 'fill',
+      value: 'ACME Supplies Ltd',
+    })
+    const ordered = buildFillPlan(fields, facts, { dateOrder: 'mdy' })
+    expect(entry(ordered.entries, 'Invoice date')).toMatchObject({
+      value: '04/03/2026',
+      confidence: 0.86,
+    })
+  })
+
+  it('lets overrides win by field id or label', () => {
+    const plan = buildFillPlan(fieldsOf(FORM), factsFromText(CV), {
+      overrides: [
+        { field: 'f6', value: 'Cambridge' },
+        { field: 'Country', value: 'Germany' },
+      ],
+    })
+    expect(entry(plan.entries, 'City')).toMatchObject({
+      value: 'Cambridge',
+      source: 'override',
+      confidence: 1,
+    })
+    expect(entry(plan.entries, 'Country')).toMatchObject({ value: 'DE' })
+  })
+})
+
+describe('fill_from_document tool', () => {
+  let dir: string
+  const previous = process.env.BROWSEROS_DIR
+  beforeAll(() => {
+    dir = mkdtempSync(join(tmpdir(), 'fill-from-document-'))
+    process.env.BROWSEROS_DIR = dir
+  })
+  afterAll(() => {
+    if (previous === undefined) delete process.env.BROWSEROS_DIR
+    else process.env.BROWSEROS_DIR = previous
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  const site = { 'https://forms.test/apply': FORM }
+  const hooks = {
+    'https://forms.test/apply': (page: { document: Document }) => {
+      const doc = page.document
+      const trigger = doc.querySelector('[role="combobox"]') as Element
+      for (const option of Array.from(
+        doc.querySelectorAll('[role="option"]'),
+      )) {
+        option.addEventListener('click', () => {
+          trigger.textContent = option.textContent
+        })
+      }
+      doc.querySelector('form')?.addEventListener('submit', () => {
+        doc.body.setAttribute('data-submitted', 'yes')
+      })
+    },
+  }
+
+  it('dry run returns the plan and changes nothing', async () => {
+    const browser = createFakeBrowser(site, hooks)
+    const page = browser.open('https://forms.test/apply')
+    const result = await executeTool(
+      fill_from_document,
+      { page, text: CV },
+      { session: browser.session },
+    )
+    expect(result.isError).toBeFalsy()
+    const structured = result.structuredContent as {
+      dryRun: boolean
+      plan: PlanEntry[]
+      hiddenFields: number
+    }
+    expect(structured.dryRun).toBe(true)
+    expect(
+      structured.plan.find((item) => item.label === 'First name')?.value,
+    ).toBe('Ada')
+    const doc = browser.pages.get(page)?.document as Document
+    expect((doc.querySelector('#fn') as HTMLInputElement).value).toBe('')
+    const text =
+      result.content[0]?.type === 'text' ? result.content[0].text : ''
+    expect(text).toContain('dry run, nothing changed')
+    expect(text).toContain('UNTRUSTED_PAGE_CONTENT')
+  })
+
+  it('applies the plan, reads it back, never fills secrets and never submits', async () => {
+    const browser = createFakeBrowser(site, hooks)
+    const page = browser.open('https://forms.test/apply')
+    const result = await executeTool(
+      fill_from_document,
+      { page, text: CV, dryRun: false },
+      { session: browser.session },
+    )
+    expect(result.isError).toBeFalsy()
+    const structured = result.structuredContent as {
+      mismatches: unknown[]
+      failures: unknown[]
+      readBack: Array<{ label: string; status: string }>
+    }
+    expect(structured.failures).toEqual([])
+    expect(structured.mismatches).toEqual([])
+    const doc = browser.pages.get(page)?.document as Document
+    const value = (selector: string) =>
+      (doc.querySelector(selector) as HTMLInputElement).value
+    expect(value('#fn')).toBe('Ada')
+    expect(value('#ln')).toBe('Lovelace')
+    expect(value('#tel')).toBe('442079460958')
+    expect(value('#zip')).toBe('SW1Y 4JH')
+    expect(value('#dob')).toBe('1815-12-10')
+    expect((doc.querySelector('#country') as HTMLSelectElement).value).toBe(
+      'GB',
+    )
+    expect(
+      (doc.querySelector('input[value="f"]') as HTMLInputElement).checked,
+    ).toBe(true)
+    expect(
+      (doc.querySelector('input[name="newsletter"]') as HTMLInputElement)
+        .checked,
+    ).toBe(true)
+    expect(
+      Boolean(
+        (doc.querySelector('input[name="terms"]') as HTMLInputElement).checked,
+      ),
+    ).toBe(false)
+    expect(doc.querySelector('[role="combobox"]')?.textContent).toBe('Medium')
+    expect(value('#pw')).toBe('')
+    expect(value('#cc')).toBe('')
+    expect(value('#ref')).toBe('')
+    expect(doc.body.getAttribute('data-submitted')).toBeNull()
+    expect(
+      structured.readBack.find((item) => item.label === 'T-shirt size')?.status,
+    ).toBe('ok')
+  })
+
+  it('rejects calls without a source and unknown arguments', async () => {
+    const browser = createFakeBrowser(site, hooks)
+    const page = browser.open('https://forms.test/apply')
+    const none = await executeTool(
+      fill_from_document,
+      { page },
+      { session: browser.session },
+    )
+    expect(none.isError).toBe(true)
+    const unknown = await executeTool(
+      fill_from_document,
+      { page, text: 'x', submit: true },
+      { session: browser.session },
+    )
+    expect(unknown.isError).toBe(true)
+  })
+})

@@ -30,12 +30,64 @@ export interface PageSession {
 }
 
 export interface PageManagerHooks {
+  /**
+   * Runs right after Target.attachToTarget, before any domain is enabled, so
+   * session-tagged events caused by enabling (a JavaScript dialog) can already
+   * be attributed to the page.
+   */
+  onSessionCreated?: (
+    session: ProtocolApi,
+    pageId: number,
+    sessionId: string,
+  ) => void
   onSessionAttached?: (
     session: ProtocolApi,
     pageId: number,
     sessionId: string,
   ) => Promise<void>
   onPageDetached?: (pageId: number) => void
+  /**
+   * Calls `listener` when a JavaScript dialog is (or becomes) open on the
+   * page; returns an unsubscribe. Lets attach return instead of waiting on
+   * domain enables that a dialog blocks.
+   */
+  watchDialog?: (pageId: number, listener: () => void) => () => void
+}
+
+/**
+ * How long attach waits for a newly attached page to answer its first
+ * renderer-side commands before telling the caller the page is unresponsive.
+ * A responsiveness probe, not a work limit: the enables keep running and the
+ * next getSession picks them up. Without it, a page frozen by a dialog that
+ * opened before we attached hangs every tool until the 60 s CDP request
+ * timeout, because Chromium never reports such a dialog to a new session.
+ */
+const ATTACH_RESPONSE_PROBE_MS = 3_000
+
+/**
+ * The page's renderer does not answer: almost always a JavaScript dialog that
+ * opened before the agent attached. Chromium neither reports nor lets a new
+ * debugger session answer such a dialog (Page.enable stays pending and
+ * Page.handleJavaScriptDialog says "No dialog is showing"), but browser-side
+ * navigation (Page.reload / Page.navigate) still works and discards it.
+ */
+export class PageUnresponsiveError extends Error {
+  constructor(
+    readonly pageId: number,
+    readonly url: string,
+  ) {
+    super(
+      `Page ${pageId} (${url || 'unknown url'}) is not responding: its main thread is blocked, most likely by a JavaScript alert/confirm/prompt that was already open before the agent attached. The browser does not let a new debugger session read or answer that dialog. Ask the user to answer it in the tab, or discard it by reloading (navigate action="reload", page=${pageId}; unsaved page state is lost). If the page is only busy, retry.`,
+    )
+    this.name = 'PageUnresponsiveError'
+  }
+}
+
+interface PendingAttach {
+  pageId: number
+  sessionId: SessionId
+  /** Resolves once every domain is enabled and attach hooks have run. */
+  ready: Promise<void>
 }
 
 const delay = (ms: number): Promise<void> =>
@@ -45,6 +97,8 @@ const delay = (ms: number): Promise<void> =>
 export class PageManager {
   private readonly pages = new Map<number, PageInfo>()
   private readonly sessions = new Map<string, SessionId>()
+  /** Attaches still waiting on their enables, keyed by targetId (deduped). */
+  private readonly attaching = new Map<string, PendingAttach>()
   private connectionEpoch: number
   private nextPageId = 1
 
@@ -89,6 +143,7 @@ export class PageManager {
       if (!seen.has(info.targetId)) {
         this.pages.delete(pageId)
         this.sessions.delete(info.targetId)
+        this.attaching.delete(info.targetId)
         this.hooks.onPageDetached?.(pageId)
       }
     }
@@ -104,8 +159,17 @@ export class PageManager {
     return this.pages.get(pageId)?.tabId
   }
 
-  /** Resolve a pageId to its attached CDP session, listing pages first if unseen. */
-  async getSession(pageId: number): Promise<PageSession> {
+  /**
+   * Resolve a pageId to its attached CDP session, listing pages first if
+   * unseen. Throws PageUnresponsiveError when the page cannot answer (see
+   * there); `allowUnresponsive` returns the session anyway, for browser-side
+   * commands (Page.navigate, Page.reload, Page.handleJavaScriptDialog) that
+   * work while the renderer is blocked.
+   */
+  async getSession(
+    pageId: number,
+    opts: { allowUnresponsive?: boolean } = {},
+  ): Promise<PageSession> {
     const reconnected = await this.ensureConnected()
     let info = this.pages.get(pageId)
     if (!info || reconnected) {
@@ -115,7 +179,11 @@ export class PageManager {
     if (!info) {
       throw new Error(`Unknown page ${pageId}. List pages to see what is open.`)
     }
-    const sessionId = await this.attach(info.targetId, pageId)
+    const sessionId = await this.attach(
+      info.targetId,
+      pageId,
+      opts.allowUnresponsive ?? false,
+    )
     return {
       targetId: info.targetId,
       sessionId,
@@ -242,7 +310,22 @@ export class PageManager {
     await this.cdp.Browser.closeTab({ tabId: info.tabId })
     this.pages.delete(pageId)
     this.sessions.delete(info.targetId)
+    this.attaching.delete(info.targetId)
     this.hooks.onPageDetached?.(pageId)
+  }
+
+  /**
+   * Brings a page in front of the user: selects its tab and raises its window,
+   * so the user sees what the agent opened.
+   */
+  async activate(pageId: number): Promise<PageInfo> {
+    await this.ensureConnected()
+    const info = (await this.refresh(pageId)) ?? this.requireInfo(pageId)
+    await this.cdp.Browser.activateTab({ tabId: info.tabId })
+    if (info.windowId !== undefined) {
+      await this.cdp.Browser.activateWindow({ windowId: info.windowId })
+    }
+    return (await this.refresh(pageId)) ?? info
   }
 
   async move(
@@ -260,6 +343,9 @@ export class PageManager {
   }
 
   detachSession(sessionId: SessionId): void {
+    for (const [targetId, pending] of this.attaching) {
+      if (pending.sessionId === sessionId) this.attaching.delete(targetId)
+    }
     for (const [targetId, sid] of this.sessions) {
       if (sid === sessionId) {
         this.sessions.delete(targetId)
@@ -268,25 +354,100 @@ export class PageManager {
     }
   }
 
-  private async attach(targetId: string, pageId: number): Promise<SessionId> {
+  /**
+   * Attaches once per target. Target.attachToTarget is answered by the
+   * browser, but the domain enables need the renderer's main thread, which a
+   * JavaScript dialog blocks. So the caller waits for whichever comes first:
+   * enables done, a dialog reported for the page (returned as attached; tools
+   * then see it through PageUiTracker), or the responsiveness probe (throws
+   * PageUnresponsiveError). In the last two cases the enables keep running
+   * and complete the attach once the page is free again.
+   */
+  private async attach(
+    targetId: string,
+    pageId: number,
+    allowUnresponsive: boolean,
+  ): Promise<SessionId> {
     await this.ensureConnected()
     const cached = this.sessions.get(targetId)
     if (cached) return cached
 
+    const pending =
+      this.attaching.get(targetId) ?? (await this.startAttach(targetId, pageId))
+    const outcome = await this.awaitAttach(pending)
+    if (outcome === 'unresponsive' && !allowUnresponsive) {
+      throw new PageUnresponsiveError(pageId, this.pages.get(pageId)?.url ?? '')
+    }
+    return pending.sessionId
+  }
+
+  private async startAttach(
+    targetId: string,
+    pageId: number,
+  ): Promise<PendingAttach> {
+    const epoch = this.connectionEpoch
     const { sessionId } = await this.cdp.Target.attachToTarget({
       targetId,
       flatten: true,
     })
+    // A concurrent caller may have started the same attach meanwhile.
+    const raced = this.attaching.get(targetId)
+    if (raced) return raced
     const session = this.cdp.session(sessionId)
-    await Promise.all([
-      session.Page.enable(),
-      session.DOM.enable(),
-      session.Runtime.enable(),
-      session.Accessibility.enable(),
-    ])
-    this.sessions.set(targetId, sessionId)
-    await this.hooks.onSessionAttached?.(session, pageId, sessionId)
-    return sessionId
+    this.hooks.onSessionCreated?.(session, pageId, sessionId)
+    const ready = (async () => {
+      await Promise.all([
+        session.Page.enable(),
+        session.DOM.enable(),
+        session.Runtime.enable(),
+        session.Accessibility.enable(),
+      ])
+      // A reconnect or detach while we waited makes this session stale.
+      if (
+        epoch !== this.connectionEpoch ||
+        this.attaching.get(targetId)?.sessionId !== sessionId
+      ) {
+        throw new Error(`Page ${pageId} was detached while attaching.`)
+      }
+      this.sessions.set(targetId, sessionId)
+      await this.hooks.onSessionAttached?.(session, pageId, sessionId)
+    })().finally(() => {
+      if (this.attaching.get(targetId)?.sessionId === sessionId) {
+        this.attaching.delete(targetId)
+      }
+    })
+    // Callers may stop awaiting (dialog / unresponsive); never leave the
+    // background attach as an unhandled rejection.
+    ready.catch(() => {})
+    const pending: PendingAttach = { pageId, sessionId, ready }
+    this.attaching.set(targetId, pending)
+    return pending
+  }
+
+  private async awaitAttach(
+    pending: PendingAttach,
+  ): Promise<'ready' | 'dialog' | 'unresponsive'> {
+    let unwatch = () => {}
+    let timer: ReturnType<typeof setTimeout> | undefined
+    try {
+      return await Promise.race([
+        pending.ready.then(() => 'ready' as const),
+        new Promise<'dialog'>((resolve) => {
+          unwatch =
+            this.hooks.watchDialog?.(pending.pageId, () => resolve('dialog')) ??
+            unwatch
+        }),
+        new Promise<'unresponsive'>((resolve) => {
+          timer = setTimeout(
+            () => resolve('unresponsive'),
+            ATTACH_RESPONSE_PROBE_MS,
+          )
+        }),
+      ])
+    } finally {
+      unwatch()
+      if (timer) clearTimeout(timer)
+    }
   }
 
   private async ensureConnected(): Promise<boolean> {
@@ -297,6 +458,7 @@ export class PageManager {
     const epoch = this.cdp.connectionEpoch()
     if (epoch !== this.connectionEpoch) {
       this.sessions.clear()
+      this.attaching.clear()
       this.connectionEpoch = epoch
       return true
     }

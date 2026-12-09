@@ -1,0 +1,1 @@
+{"wireMagic":"pb3","events":[{"tStartMs":0,"dDurationMs":2000,"segs":[{"utf8":"welcome back to the workshop"}]},{"tStartMs":2000,"dDurationMs":1000,"aAppend":1,"segs":[{"utf8":"\n"}]},{"tStartMs":4000,"segs":[{"utf8":"today we "},{"utf8":"assemble the first column"}]},{"tStartMs":35000,"segs":[{"utf8":"each wheel holds one digit"}]}]}
