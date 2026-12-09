@@ -1,4 +1,5 @@
 import { z } from 'zod/v4'
+import { boundedByBudget, startCallBudget } from './call-budget'
 import {
   abortableDelay,
   defineTool,
@@ -16,12 +17,16 @@ export const DEFAULT_PAUSE_MS = 2_000
 // asked (#2701: never silently shortened), and a text/selector wait polls
 // until it matches or the user presses Stop. Only a caller-supplied `timeout`
 // ends a wait early, and then the result says matched: false.
+//
+// A client that abandons calls after a fixed ceiling (ToolContext.callBudgetMs,
+// see call-budget.ts) gets a "still waiting" hand-back just before it, with
+// the arguments that continue the same wait; the wait itself never gives up.
 const POLL_MS = 300
 
 export const wait = defineTool({
   name: 'wait',
   description:
-    'Pause before continuing. Prefer acting directly and reading the diff; use wait only when there is no reliable UI signal yet. for="time" (default) pauses for value ms, never shortened (an explicit timeout caps it lower); "text" waits for a substring to appear; "selector" waits for a CSS selector to match. "text"/"selector" keep polling until they match or the user stops the task, unless you pass timeout; they return { matched: true }, or { matched: false } when your timeout ran out - they do not throw, so check matched before trusting the page is ready. value is optional; for "time" it defaults to 2000ms, so calling wait with just a page pauses ~2s.',
+    'Pause before continuing. Prefer acting directly and reading the diff; use wait only when there is no reliable UI signal yet. for="time" (default) pauses for value ms, never shortened (an explicit timeout caps it lower); "text" waits for a substring to appear; "selector" waits for a CSS selector to match. "text"/"selector" keep polling until they match or the user stops the task, unless you pass timeout; they return { matched: true }, or { matched: false } when your timeout ran out - they do not throw, so check matched before trusting the page is ready. If the result says still waiting (stillWaiting: true), call wait again with the arguments it gives to continue the same wait. value is optional; for "time" it defaults to 2000ms, so calling wait with just a page pauses ~2s.',
   input: z
     .object({
       page: z.number().int(),
@@ -47,10 +52,21 @@ export const wait = defineTool({
   handler: async (args, ctx) => {
     const value = args.value === undefined ? undefined : String(args.value)
 
+    const budget = startCallBudget(ctx)
+
     if (args.for === 'time') {
       const resolved = resolveTimeWaitMs(value, args.timeout)
       if ('error' in resolved) return errorResult(resolved.error)
-      await abortableDelay(resolved.waitMs, ctx.signal)
+      const pauseMs = boundedByBudget(resolved.waitMs, budget) ?? 0
+      await abortableDelay(pauseMs, ctx.signal)
+      const remainingMs = resolved.waitMs - pauseMs
+      if (remainingMs > 0) {
+        const next = { page: args.page, for: 'time', value: remainingMs }
+        return textResult(
+          `still waiting: paused ${pauseMs}ms of ${resolved.waitMs}ms so far, before this client's per-call time limit. Call wait again with ${JSON.stringify(next)} to pause the remaining ${remainingMs}ms.`,
+          { matched: false, stillWaiting: true, waitedMs: pauseMs, next },
+        )
+      }
       return textResult(`waited ${resolved.waitMs}ms`, {
         matched: true,
         waitedMs: resolved.waitMs,
@@ -75,8 +91,9 @@ export const wait = defineTool({
         ? `(document.body?.innerText ?? '').includes(${JSON.stringify(value)})`
         : `!!document.querySelector(${JSON.stringify(value)})`
 
+    const startedAt = Date.now()
     const deadline =
-      timeout === undefined ? Number.POSITIVE_INFINITY : Date.now() + timeout
+      timeout === undefined ? Number.POSITIVE_INFINITY : startedAt + timeout
     while (Date.now() < deadline) {
       throwIfAborted(ctx.signal)
       const result = await session.Runtime.evaluate({
@@ -86,8 +103,25 @@ export const wait = defineTool({
       if (result.result?.value === true) {
         return textResult(`matched (${args.for})`, { matched: true })
       }
+      if (budget.expired()) {
+        const next = {
+          page: args.page,
+          for: args.for,
+          value,
+          ...(timeout !== undefined && {
+            timeout: Math.max(1, deadline - Date.now()),
+          }),
+        }
+        return textResult(
+          `still waiting for ${args.for} ${JSON.stringify(value)}: not matched yet after ${Date.now() - startedAt}ms, and this client ends a tool call soon. Call wait again with ${JSON.stringify(next)} to keep waiting.`,
+          { matched: false, stillWaiting: true, next },
+        )
+      }
       await abortableDelay(
-        Math.min(POLL_MS, Math.max(0, deadline - Date.now())),
+        boundedByBudget(
+          Math.min(POLL_MS, Math.max(0, deadline - Date.now())),
+          budget,
+        ) ?? 0,
         ctx.signal,
       )
     }
