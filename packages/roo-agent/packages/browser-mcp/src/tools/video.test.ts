@@ -552,6 +552,54 @@ describe('video tool', () => {
     }
   })
 
+  it('translates into English when translate is just true', async () => {
+    const targets: string[] = []
+    setTranscriptTranslator(async ({ texts, to }) => {
+      targets.push(to)
+      return to === 'en' && texts[0]?.startsWith('Good')
+        ? { texts, source: 'en', target: 'en', engine: 'test', unchanged: true }
+        : {
+            texts: texts.map((text) => `en:${text}`),
+            source: 'es',
+            target: to,
+            engine: 'test',
+          }
+    })
+    try {
+      const { session } = fakePage({
+        media: pageMedia(),
+        textTrack: { cues: [{ start: 1, end: 3, text: 'Buenos días.' }] },
+      })
+      const result = await executeTool(
+        video,
+        { action: 'transcript', page: 1, translate: true },
+        { session },
+      )
+      expect(targets).toEqual(['en'])
+      expect(textOf(result)).toContain('[00:01] en:Buenos días.')
+      clearVideoCaches()
+      const english = fakePage({
+        media: pageMedia(),
+        textTrack: { cues: [{ start: 1, end: 3, text: 'Good morning.' }] },
+      })
+      const same = await executeTool(
+        video,
+        { action: 'transcript', page: 1, translate: 'English' },
+        { session: english.session },
+      )
+      expect(textOf(same)).toContain('already in en; nothing to translate')
+      expect(textOf(same)).toContain('[00:01] Good morning.')
+      const bad = await executeTool(
+        video,
+        { action: 'transcript', page: 1, translate: 'into klingon' },
+        { session: english.session },
+      )
+      expect(bad.isError).toBe(true)
+    } finally {
+      setTranscriptTranslator(undefined)
+    }
+  })
+
   it('leaves translation to the agent without the on-device engine', async () => {
     const { session } = fakePage({
       media: pageMedia(),

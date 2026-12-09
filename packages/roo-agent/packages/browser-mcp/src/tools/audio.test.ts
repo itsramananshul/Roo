@@ -112,7 +112,7 @@ describe('audio tool', () => {
   it('needs exactly one of url and path', async () => {
     const none = await executeTool(audio, {}, { session: {} as BrowserSession })
     expect(none.isError).toBe(true)
-    expect(textOf(none)).toContain('either `url` or `path`')
+    expect(textOf(none)).toContain('one of `url`, `path` or `memo`')
   })
 
   it('transcribes a local file with word timings and removes its copy', async () => {

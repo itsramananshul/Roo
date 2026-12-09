@@ -27,6 +27,8 @@ import {
   targetLabel,
   transcriptFor,
   translateLines,
+  translateSchema,
+  translateTarget,
   VIDEO_ACTIONS,
   type VideoArgs,
   type VideoCall,
@@ -448,7 +450,7 @@ export const video = defineTool({
   description: [
     'Watch, read and cut a video or audio player in a tab, including background tabs. Seeking and playing never happen in front of the user: when the tab is the one shown, or is not your own, the work runs in a hidden, muted copy of the page that is closed afterwards (if the page cannot be reopened, e.g. after a form POST, it falls back to the tab itself and says so).',
     '`info` lists players with length, state, source kind, DRM and caption tracks.',
-    '`transcript` returns timestamped text: captions first, else on-device speech recognition (direct files decode quickly; streams play muted at `speed`, in real time / speed). `words`=true adds per-word timings; `translate`="es" translates on this device when Apple Translation has the languages, otherwise it says to translate yourself.',
+    '`transcript` returns timestamped text: captions first, else on-device speech recognition (direct files decode quickly; streams play muted at `speed`, in real time / speed). `words`=true adds per-word timings; `translate`=true translates into English (or give a language, e.g. "es"). Translation runs on this device with Apple Translation, only for language pairs already downloaded on this Mac (System Settings → General → Language & Region → Translation Languages); Roo cannot download a missing pair itself (macOS only offers that through an on-screen prompt), so then the original text comes back and you translate it yourself.',
     '`frames` saves JPEG stills (count, interval, at, or changesOnly); `watch` puts transcript and frames on one timeline.',
     '`text` reads the text on screen (slides, code, equations, whiteboards) with on-device OCR, with confidences and boxes: once per distinct screen by default (a screen shown again or built up step by step is read once, with every time it was shown); `at` or changesOnly=false reads frames at those times instead.',
     '`slides` finds each slide of a lecture or talk (one picture per slide, build-ups and repeats merged), reads its text and exports a PDF (`format` pdf|pptx|both|none) with pictures, text and times.',
@@ -532,13 +534,9 @@ export const video = defineTool({
         .describe(
           'transcript/watch: include per-word timings (on-device speech only).',
         ),
-      translate: z
-        .string()
-        .regex(/^[A-Za-z]{2,3}([-_][A-Za-z0-9]{2,8})*$/)
-        .optional()
-        .describe(
-          'transcript/watch/moment: BCP 47 language to translate the transcript into, on this device.',
-        ),
+      translate: translateSchema.describe(
+        'transcript/watch/moment: translate the transcript on this device: true for English (the default target), or a language such as "es".',
+      ),
       time: z
         .union([z.number().min(0), z.string().min(1).max(20)])
         .optional()
@@ -600,7 +598,12 @@ export const video = defineTool({
     openWorldHint: true,
   },
   handler: async (rawArgs, ctx) => {
-    const args = rawArgs as VideoArgs
+    const args = {
+      ...(rawArgs as VideoArgs),
+      translate: translateTarget(
+        (rawArgs as { translate?: unknown }).translate,
+      ),
+    }
     if (
       args.from !== undefined &&
       args.to !== undefined &&

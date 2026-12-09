@@ -1,4 +1,5 @@
 import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
+import { z } from 'zod/v4'
 import type { CallBudget } from '../call-budget'
 import type { ToolContext } from '../framework'
 import { writeTempToolOutputFile } from '../output-file'
@@ -237,6 +238,52 @@ export function displayLines(
   return outcome.kind === 'speech' ? outcome.lines : merge(outcome.lines)
 }
 
+const LANGUAGE_TAG = /^[A-Za-z]{2,3}([-_][A-Za-z0-9]{2,8})*$/
+
+/** Language names an agent may write instead of a tag. */
+const LANGUAGE_NAMES: Record<string, string> = {
+  english: 'en',
+  spanish: 'es',
+  french: 'fr',
+  german: 'de',
+  italian: 'it',
+  portuguese: 'pt',
+  japanese: 'ja',
+  korean: 'ko',
+  chinese: 'zh-Hans',
+  russian: 'ru',
+  arabic: 'ar',
+  hindi: 'hi',
+  dutch: 'nl',
+  polish: 'pl',
+  turkish: 'tr',
+}
+
+/** Shared schema for `translate`: true (English), a tag or a language name. */
+export const translateSchema = z
+  .union([z.boolean(), z.string().trim().max(40)])
+  .optional()
+
+/**
+ * The language `translate` asks for: English for true or an empty value,
+ * else the tag (or a common language name). Undefined: no translation.
+ */
+export function translateTarget(value: unknown): string | undefined {
+  if (value === undefined || value === false) return undefined
+  if (value === true) return 'en'
+  if (typeof value !== 'string') return undefined
+  const text = value.trim()
+  if (!text || /^(true|yes)$/i.test(text)) return 'en'
+  const named = LANGUAGE_NAMES[text.toLowerCase()]
+  if (named) return named
+  if (!LANGUAGE_TAG.test(text)) {
+    throw new Error(
+      `translate must be true (English) or a language such as "en" or "es", not "${text.slice(0, 40)}".`,
+    )
+  }
+  return text
+}
+
 /**
  * Translates lines on this device when Apple's Translation has the language
  * pair installed. Otherwise the lines stay as they are and the note tells the
@@ -267,6 +314,13 @@ export async function translateLines(
       ...(from && { from }),
       signal,
     })
+    if (result.unchanged) {
+      return {
+        lines,
+        translated: false,
+        note: `The transcript is already in ${result.target}; nothing to translate.`,
+      }
+    }
     return {
       translated: true,
       lines: lines.map((line, i) => ({
