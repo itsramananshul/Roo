@@ -22,6 +22,12 @@
  * question stays open, the tool returns "still waiting", and the agent picks
  * the same question up again with `ask_user_wait`. An answer given between
  * those calls is held until the next one collects it.
+ *
+ * A question must not outlive the run that asked it, or its card would sit
+ * on every surface with nobody left to read the answer. ConversationRuns
+ * calls `withdrawConversation` whenever a run ends (completed, stopped,
+ * failed, or its client went away), which closes every open question of
+ * that conversation and rejects any wait still pending on one.
  */
 
 export const ASK_USER_KINDS = ['question', 'approval', 'takeover'] as const
@@ -86,10 +92,16 @@ export class AskUserAbortedError extends Error {
   }
 }
 
+interface Waiter {
+  answer(response: AskUserResponse): void
+  /** The question was withdrawn while this call waited. */
+  withdraw(): void
+}
+
 interface PendingEntry {
   request: AskUserRequest
   /** The calls currently waiting on this question. */
-  waiters: Set<(response: AskUserResponse) => void>
+  waiters: Set<Waiter>
   /**
    * An answer that arrived while no call was waiting (a client with a
    * per-call limit is between `ask_user_wait` calls). Kept until collected.
@@ -256,9 +268,15 @@ export class AskUserBroker {
         signal?.removeEventListener('abort', onAbort)
         if (timer !== undefined) clearTimeout(timer)
       }
-      const waiter = (response: AskUserResponse) => {
-        cleanup()
-        resolve({ status: 'answered', response })
+      const waiter: Waiter = {
+        answer: (response) => {
+          cleanup()
+          resolve({ status: 'answered', response })
+        },
+        withdraw: () => {
+          cleanup()
+          reject(new AskUserAbortedError())
+        },
       }
       const onAbort = () => {
         cleanup()
@@ -288,7 +306,7 @@ export class AskUserBroker {
     }
     if (entry.waiters.size > 0) {
       this.pending.delete(id)
-      for (const waiter of [...entry.waiters]) waiter(response)
+      for (const waiter of [...entry.waiters]) waiter.answer(response)
     } else {
       // No call is waiting right now: hold the answer for the next one.
       entry.response = response
@@ -317,10 +335,34 @@ export class AskUserBroker {
     }
   }
 
+  /**
+   * Closes every question a conversation still has open, including answers
+   * no call collected, and rejects waits pending on them. Called when the
+   * conversation's run ends, so no card is left without an asker. Returns
+   * how many questions were closed.
+   */
+  withdrawConversation(conversationId: string): number {
+    const ids = [...this.pending.values()]
+      .filter((entry) => entry.request.conversationId === conversationId)
+      .map((entry) => entry.request.id)
+    let visible = false
+    for (const id of ids) {
+      const entry = this.pending.get(id)
+      if (!entry) continue
+      this.pending.delete(id)
+      if (!entry.response) visible = true
+      for (const waiter of [...entry.waiters]) waiter.withdraw()
+    }
+    if (visible) this.emit()
+    return ids.length
+  }
+
   private withdraw(id: string): void {
     const entry = this.pending.get(id)
     if (!entry) return
     this.pending.delete(id)
+    // Any other call waiting on the same question ends too.
+    for (const waiter of [...entry.waiters]) waiter.withdraw()
     if (!entry.response) this.emit()
   }
 
