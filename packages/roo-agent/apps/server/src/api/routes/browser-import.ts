@@ -5,8 +5,11 @@
  */
 
 /**
- * "Import from another browser" for the settings page. Extension origin
- * only (see routes/index.ts). Lists browser profiles on this Mac, returns
+ * "Import from another browser" for the settings page. Only Roo's own
+ * extension may call it: the prefix guard in routes/index.ts checks for a
+ * loopback request, and every route here also requires one of Roo's exact
+ * extension origins, so another extension or a localhost page is refused.
+ * Lists browser profiles on this Mac, returns
  * bookmarks and recent history for the extension to write, and prepares
  * password CSV files for the password manager. Passwords are never in a
  * response: only the private file's path is.
@@ -23,6 +26,7 @@ import { IMPORT_LIMITS } from '../../lib/browser-import/browsers'
 import { ImportAccessError } from '../../lib/browser-import/files'
 import { logger } from '../../lib/logger'
 import type { Env } from '../types'
+import { isRooExtensionOrigin } from '../utils/cors'
 
 /** macOS System Settings → Privacy & Security → Full Disk Access. */
 const FULL_DISK_ACCESS_URL =
@@ -85,8 +89,13 @@ export function createBrowserImportRoutes(deps: BrowserImportRouteDeps = {}) {
 
   return new Hono<Env>()
     .use(async (c, next) => {
+      // Bookmarks, history and saved passwords: Roo's extension only.
+      if (!isRooExtensionOrigin(c.req.header('origin'))) {
+        return c.json({ error: 'Forbidden' }, 403)
+      }
       await next()
       c.header('Cache-Control', 'no-store')
+      return undefined
     })
     .get('/sources', async (c) => {
       if (!supported) return c.json({ supported, sources: [] })
@@ -125,13 +134,6 @@ export function createBrowserImportRoutes(deps: BrowserImportRouteDeps = {}) {
       }
     })
     .post('/passwords', zValidator('json', SourceSchema), async (c) => {
-      // Stricter than the prefix guard: a loopback web page may call the
-      // other routes, but only the extension may set off a Keychain prompt
-      // and get a password file written.
-      const origin = c.req.header('origin') ?? ''
-      if (!origin.startsWith('chrome-extension://')) {
-        return c.json({ error: 'Forbidden' }, 403)
-      }
       try {
         const result = await service.exportPasswords(
           c.req.valid('json').sourceId,
