@@ -26,7 +26,11 @@ export interface SidecarConfig {
   instance: {
     client_id?: string
     install_id?: string
-    /** Named by the browser binary; see SIDECAR_BROWSER_VERSION_KEY. */
+    /**
+     * The browser's version. The prebuilt browser writes it as
+     * SIDECAR_BROWSER_VERSION_KEY, Roo's own build as
+     * ROO_SIDECAR_BROWSER_VERSION_KEY; parsing keeps whichever is present here.
+     */
     browseros_version?: string
     chromium_version?: string
   }
@@ -79,6 +83,7 @@ const SidecarConfigFileSchema = z
         client_id: z.string().optional(),
         install_id: z.string().optional(),
         browseros_version: z.string().optional(),
+        roo_version: z.string().optional(),
         chromium_version: z.string().optional(),
       })
       .passthrough()
@@ -151,7 +156,8 @@ function projectSidecarConfig(
     instance: omitUndefined({
       client_id: parsed.instance?.client_id,
       install_id: parsed.instance?.install_id,
-      browseros_version: parsed.instance?.browseros_version,
+      browseros_version:
+        parsed.instance?.roo_version ?? parsed.instance?.browseros_version,
       chromium_version: parsed.instance?.chromium_version,
     }),
     ...(Object.keys(replay).length > 0 && { replay }),
