@@ -117,13 +117,13 @@ export function isRunAlreadyActiveError(error: unknown): boolean {
 
 /**
  * After a turn settles with queued messages, whether this view must attach
- * to the run itself: a follow-up run is going, and no panel attachment (the
- * tab routing that follows new runs) will show it, as for a conversation
- * restored from history or the new-tab chat.
+ * to the run itself: a follow-up run is going and this view is not already
+ * following it. Panel routing is no substitute: a conversation opened from
+ * history, or shown in the new-tab chat, has none for its tab.
  */
 export function mustFollowRun(
   status: ConversationRunState['status'],
-  followedByAttachment: boolean,
+  alreadyFollowing: boolean,
 ): boolean {
-  return status === 'running' && !followedByAttachment
+  return status === 'running' && !alreadyFollowing
 }

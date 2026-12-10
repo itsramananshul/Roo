@@ -129,7 +129,9 @@ describe('conversation run client', () => {
     expect(isRunAlreadyActiveError(new Error('Failed to fetch'))).toBe(false)
   })
 
-  it('follows a follow-up run only where no panel attachment shows it', () => {
+  it('follows a follow-up run unless this view already follows it', () => {
+    // A side panel showing a conversation from history has a panel
+    // attachment but no routing for it: it must still follow the run.
     expect(mustFollowRun('running', false)).toBe(true)
     expect(mustFollowRun('running', true)).toBe(false)
     expect(mustFollowRun('completed', false)).toBe(false)
