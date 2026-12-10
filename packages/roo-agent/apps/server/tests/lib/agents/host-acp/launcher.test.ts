@@ -20,6 +20,9 @@ const stubBunMissing: typeof import('../../../../src/lib/agents/host-acp/bundled
 
 const noInstalledCli = () => null
 
+/** No login-shell PATH, so a test never runs the real shell. */
+const noLoginPath = () => undefined
+
 /** `spec` as cmd.exe receives it: every `^` doubled by the caret escape. */
 function cmdEscaped(spec: string): string {
   return spec.replaceAll('^', '^^')
@@ -106,6 +109,7 @@ describe('resolveAcpSpawnCommand', () => {
       agentType: 'claude',
       resourcesDir: '/fake/resources',
       resolveBundledBun: stubBunMissing,
+      resolveLoginShellPath: noLoginPath,
       resolveInstalledCli: noInstalledCli,
       resolveHostBun: stubHostBunMissing,
     })
@@ -121,6 +125,7 @@ describe('resolveAcpSpawnCommand', () => {
       resourcesDir: '/fake/resources',
       spawnEnv: { INITIAL_AGENT_MODE: 'agent-full-access' },
       resolveBundledBun: stubBunMissing,
+      resolveLoginShellPath: noLoginPath,
       resolveInstalledCli: noInstalledCli,
       resolveHostBun: () => '/usr/local/bin/bun',
     })
@@ -146,6 +151,7 @@ describe('resolveAcpSpawnCommand', () => {
       resourcesDir: '/fake/resources',
       spawnEnv: { INITIAL_AGENT_MODE: 'agent-full-access' },
       resolveBundledBun: stubBunMissing,
+      resolveLoginShellPath: noLoginPath,
       resolveInstalledCli: noInstalledCli,
       resolveHostBun: stubHostBunMissing,
     })
@@ -219,6 +225,7 @@ describe('resolveAcpSpawnCommand', () => {
       resourcesDir: 'C:\\missing',
       spawnEnv: { INITIAL_AGENT_MODE: 'agent-full-access' },
       resolveBundledBun: stubBunMissing,
+      resolveLoginShellPath: noLoginPath,
       resolveInstalledCli: noInstalledCli,
       resolveHostBun: stubHostBunMissing,
     })
@@ -247,6 +254,7 @@ describe('resolveAcpSpawnCommand', () => {
       },
       platform: 'win32',
       resolveBundledBun: stubBunMissing,
+      resolveLoginShellPath: noLoginPath,
       resolveInstalledCli: noInstalledCli,
       resolveHostBun: stubHostBunMissing,
     })
@@ -277,6 +285,7 @@ describe('resolveAcpSpawnCommand', () => {
       resourcesDir: '/fake/resources',
       spawnEnv: { INITIAL_AGENT_MODE: 'agent-full-access' },
       resolveBundledBun: stubBunMissing,
+      resolveLoginShellPath: noLoginPath,
       resolveHostBun: () => '/usr/local/bin/bun',
       resolveInstalledCli: (adapter) =>
         adapter === 'codex' ? '/Users/me/.local/bin/codex' : null,
@@ -294,9 +303,14 @@ describe('resolveAcpSpawnCommand', () => {
       { resolveBundledBun: stubBunPresent },
       {
         resolveBundledBun: stubBunMissing,
+        resolveLoginShellPath: noLoginPath,
         resolveHostBun: () => '/usr/local/bin/bun',
       },
-      { resolveBundledBun: stubBunMissing, resolveHostBun: stubHostBunMissing },
+      {
+        resolveBundledBun: stubBunMissing,
+        resolveHostBun: stubHostBunMissing,
+        resolveLoginShellPath: noLoginPath,
+      },
     ]
     for (const tier of tiers) {
       const out = resolveAcpSpawnCommand({
@@ -320,11 +334,70 @@ describe('resolveAcpSpawnCommand', () => {
       platform: 'darwin',
       spawnEnv: { CODEX_PATH: '/custom/codex' },
       resolveBundledBun: stubBunMissing,
+      resolveLoginShellPath: noLoginPath,
       resolveHostBun: () => '/usr/local/bin/bun',
       resolveInstalledCli: () => '/Users/me/.local/bin/codex',
     })
     expect(out.argv).toContain('CODEX_PATH=/custom/codex')
     expect(out.argv.join('\n')).not.toContain('.local/bin/codex')
+  })
+
+  it('finds a host Bun on the login-shell PATH for a built-in agent', () => {
+    let lookedUp = ''
+    const out = resolveAcpSpawnCommand({
+      agentType: 'claude',
+      env: { PATH: '/usr/bin:/bin' },
+      platform: 'darwin',
+      resourcesDir: '/fake/resources',
+      resolveBundledBun: stubBunMissing,
+      resolveInstalledCli: noInstalledCli,
+      resolveLoginShellPath: () => '/Users/me/.bun/bin:/usr/bin',
+      resolveHostBun: (env) => {
+        lookedUp = env.PATH ?? ''
+        return '/Users/me/.bun/bin/bun'
+      },
+    })
+    expect(lookedUp).toBe('/Users/me/.bun/bin:/usr/bin:/bin')
+    expect(out.source).toBe('host-bun')
+    expect(out.argv).toContain('PATH=/Users/me/.bun/bin:/usr/bin:/bin')
+    expect(out.argv).toContain('/Users/me/.bun/bin/bun')
+  })
+
+  it('gives the npx fallback the login-shell PATH so a GUI-launched server finds npx', () => {
+    const out = resolveAcpSpawnCommand({
+      agentType: 'codex',
+      env: { PATH: '/usr/bin:/bin:/usr/sbin:/sbin' },
+      platform: 'darwin',
+      resourcesDir: '/fake/resources',
+      resolveBundledBun: stubBunMissing,
+      resolveInstalledCli: noInstalledCli,
+      resolveHostBun: stubHostBunMissing,
+      resolveLoginShellPath: () => '/opt/homebrew/bin:/usr/local/bin:/usr/bin',
+    })
+    expect(out.source).toBe('host-npx-fallback')
+    expect(out.argv[0]).toBe('env')
+    expect(out.argv).toContain(
+      'PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin',
+    )
+    expect(out.argv).toContain('npx')
+  })
+
+  it('does not ask the login shell when Roo ships its own Bun', () => {
+    let asked = false
+    const out = resolveAcpSpawnCommand({
+      agentType: 'claude',
+      env: { PATH: '/usr/bin' },
+      platform: 'darwin',
+      resourcesDir: '/fake/resources',
+      resolveBundledBun: stubBunPresent,
+      resolveInstalledCli: noInstalledCli,
+      resolveLoginShellPath: () => {
+        asked = true
+        return '/opt/homebrew/bin'
+      },
+    })
+    expect(out.source).toBe('bundled-bun')
+    expect(asked).toBe(false)
   })
 
   it('never looks for an installed CLI for a custom agent', () => {
@@ -344,8 +417,6 @@ describe('resolveAcpSpawnCommand', () => {
 })
 
 describe('resolveAcpSpawnCommand (custom)', () => {
-  const noLoginPath = () => undefined
-
   it('runs a custom command as given, split into argv', () => {
     const out = resolveAcpSpawnCommand({
       agentType: 'custom',
