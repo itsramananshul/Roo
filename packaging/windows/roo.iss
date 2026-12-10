@@ -102,6 +102,15 @@ Name: "{autoprograms}\Roo"; Filename: "{app}\Roo.exe"; WorkingDir: "{app}"; Icon
 Name: "{autodesktop}\Roo"; Filename: "{app}\Roo.exe"; WorkingDir: "{app}"; IconFilename: "{app}\roo.ico"; Tasks: desktopicon
 
 [Run]
+; The browser runs its network service (and other utilities) in an app
+; container sandbox, which can only start programs the app-container SIDs may
+; read. Chrome's own installer grants them; without it every start logs
+; "Sandbox cannot access executable" and the network service is restarted.
+Filename: "{sys}\icacls.exe"; Parameters: """{app}"" /grant *S-1-15-2-1:(OI)(CI)(RX) *S-1-15-2-2:(OI)(CI)(RX) /Q"; Flags: runhidden waituntilterminated; StatusMsg: "Setting folder permissions..."
+; Windows caches the icons of shortcuts and taskbar buttons, so after an upgrade
+; from a build with another icon it could keep showing the old one. This makes
+; Explorer reload them (silent installs and updates included).
+Filename: "{sys}\ie4uinit.exe"; Parameters: "-show"; Flags: runhidden waituntilterminated skipifdoesntexist; StatusMsg: "Refreshing icons..."
 Filename: "{app}\Roo.exe"; Description: "{cm:LaunchProgram,Roo}"; Flags: nowait postinstall skipifsilent
 
 [UninstallRun]
@@ -127,16 +136,26 @@ begin
     Result := -1;
 end;
 
+procedure AddMemo(var Memo: String; const Part, NewLine: String);
+begin
+  if Part = '' then Exit;
+  if Memo <> '' then Memo := Memo + NewLine + NewLine;
+  Memo := Memo + Part;
+end;
+
 // The Ready page says Roo will be closed, so it is no surprise.
 function UpdateReadyMemo(Space, NewLine, MemoUserInfoInfo, MemoDirInfo, MemoTypeInfo,
   MemoComponentsInfo, MemoGroupInfo, MemoTasksInfo: String): String;
 begin
-  Result := MemoDirInfo;
-  if MemoGroupInfo <> '' then Result := Result + NewLine + NewLine + MemoGroupInfo;
-  if MemoTasksInfo <> '' then Result := Result + NewLine + NewLine + MemoTasksInfo;
+  // On an upgrade the folder page is skipped and MemoDirInfo is empty, so
+  // sections are joined only when there is something before them.
+  Result := '';
+  AddMemo(Result, MemoDirInfo, NewLine);
+  AddMemo(Result, MemoGroupInfo, NewLine);
+  AddMemo(Result, MemoTasksInfo, NewLine);
   if RunStopRoo(' -Check') = 2 then
-    Result := Result + NewLine + NewLine + 'Roo is open:' + NewLine + Space +
-      'Setup will close it before installing. Your tabs are restored the next time it starts.';
+    AddMemo(Result, 'Roo is open:' + NewLine + Space +
+      'Setup will close it before installing. Your tabs are restored the next time it starts.', NewLine);
 end;
 
 // Close a running Roo before any file is replaced, so the user never has to.
