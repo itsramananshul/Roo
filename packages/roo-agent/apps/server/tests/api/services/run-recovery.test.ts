@@ -19,6 +19,7 @@ import {
   planRunRecovery,
   RUN_RECOVERY_LIMITS,
   resumeAfterRestartMessage,
+  resumesInARow,
   sanitizeRunRequest,
   storedCustomMcpServerNames,
 } from '../../../src/api/services/run-recovery'
@@ -444,5 +445,34 @@ describe('DbRunStateStore', () => {
     expect(
       (await store.listRunning()).map((row) => row.conversationId),
     ).toEqual(['live'])
+  })
+})
+
+describe('planRunRecovery across many restarts', () => {
+  it('keeps resuming a run that got work done since its last resume', () => {
+    const busy = record({
+      resumeCount: RUN_RECOVERY_LIMITS.MAX_AUTO_RESUMES + 5,
+      progress: { saved: true, tabs: [], stepsSinceResume: 3 },
+    })
+    expect(planRunRecovery([busy], NOW).resume).toHaveLength(1)
+    expect(resumesInARow(busy)).toBe(1)
+  })
+
+  it('abandons a run that keeps dying before saving a step', () => {
+    const looping = record({
+      resumeCount: RUN_RECOVERY_LIMITS.MAX_AUTO_RESUMES,
+      progress: { saved: true, tabs: [], stepsSinceResume: 0 },
+    })
+    expect(planRunRecovery([looping], NOW).abandon[0]?.reason).toBe(
+      'resume_limit',
+    )
+  })
+
+  it('judges age by the last saved step, not the start', () => {
+    const longTask = record({
+      startedAt: NOW - 3 * RUN_RECOVERY_LIMITS.MAX_AGE_MS,
+      progress: { saved: true, tabs: [], lastStepAt: NOW - 60_000 },
+    })
+    expect(planRunRecovery([longTask], NOW).resume).toHaveLength(1)
   })
 })
