@@ -39,9 +39,9 @@ class MacosServerBinariesTest(unittest.TestCase):
             self.assertTrue(plist.exists(), f"{stem}: entitlements {plist} missing")
 
     def test_macos_sign_spec_for_resolves_by_stem(self):
-        spec = macos_sign_spec_for(Path("/x/browseros_server"))
+        spec = macos_sign_spec_for(Path("/x/roo-server"))
         assert spec is not None
-        self.assertEqual(spec.identifier_suffix, "browseros_server")
+        self.assertEqual(spec.identifier_suffix, "roo-server")
         self.assertIsNone(macos_sign_spec_for(Path("/x/not_a_known_binary")))
 
     def test_third_party_tool_entries_use_plain_hardened_runtime(self):
@@ -78,7 +78,7 @@ class WindowsServerBinariesTest(unittest.TestCase):
     def test_paths_within_expected_layout(self):
         for rel in WINDOWS_SERVER_BINARIES:
             self.assertTrue(
-                rel == "browseros_server.exe" or rel.startswith("third_party/"),
+                rel == "roo-server.exe" or rel.startswith("third_party/"),
                 f"{rel} outside expected layout",
             )
 
@@ -86,7 +86,7 @@ class WindowsServerBinariesTest(unittest.TestCase):
         root = Path("/tmp/fake/resources/bin")
         self.assertEqual(
             expected_windows_binary_paths(root, BROWSEROS_SERVER_BUNDLE),
-            [root / "browseros_server.exe"],
+            [root / "roo-server.exe"],
         )
 
     def test_windows_has_no_stale_third_party(self):

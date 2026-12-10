@@ -89,10 +89,7 @@ class ConfigureExecuteTest(unittest.TestCase):
         self.assertTrue(args_gn.exists())
         self.assertEqual(
             args_gn.read_text(),
-            'is_official_build = true\n\ntarget_cpu = "arm64"\n'
-            'browseros_product = "browseros"\n'
-            "browseros_allow_runtime_product_override = false\n"
-            "browseros_package_all_server_resources = false\n",
+            'is_official_build = true\n\ntarget_cpu = "arm64"\n\n',
         )
 
     def test_debug_args_append_product_args_verbatim(self):
@@ -133,10 +130,7 @@ class ConfigureExecuteTest(unittest.TestCase):
         args_gn = (chromium.src / ctx.out_dir / "args.gn").read_text()
         self.assertEqual(
             args_gn,
-            'is_official_build = true\n\ntarget_cpu = "arm64"\n'
-            'browseros_product = "browseros"\n'
-            "browseros_allow_runtime_product_override = false\n"
-            "browseros_package_all_server_resources = false\n"
+            'is_official_build = true\n\ntarget_cpu = "arm64"\n\n'
             "\n# --gn-arg overrides\n"
             "symbol_level=2\n"
             "dcheck_always_on=true\n",

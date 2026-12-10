@@ -8,45 +8,39 @@ from bos_build.core.products import (
     MacProductIdentity,
     ProductDescriptor,
     WindowsProductIdentity,
-    _replacements,
     get_product_descriptor,
 )
 from bos_build.products import DEFAULT_PRODUCT_ID, PRODUCTS
-
-BROWSEROS_AGENT_EXTENSION_ID = "bflpfmnmnokmjhmgnolecpppdbdophmk"
-BROWSEROS_BUG_REPORTER_EXTENSION_ID = "adlpneommgkgeanpaekgoaolcpncohkf"
+from bos_build.products.browseros.product import ROO_STRING_REPLACEMENTS
 
 EXPECTED_BROWSEROS = ProductDescriptor(
     id="browseros",
     gn_product="browseros",
-    display_name="BrowserOS",
-    dev_display_name="BrowserOS Dev",
-    company_full_name="BrowserOS",
-    company_short_name="BrowserOS",
-    installer_full_name="BrowserOS Installer",
-    dev_installer_full_name="BrowserOS Dev Installer",
-    app_base_name="BrowserOS",
-    artifact_prefix="BrowserOS",
+    display_name="Roo",
+    dev_display_name="Roo Dev",
+    company_full_name="Roo",
+    company_short_name="Roo",
+    installer_full_name="Roo Installer",
+    dev_installer_full_name="Roo Dev Installer",
+    app_base_name="Roo",
+    artifact_prefix="Roo",
     release_prefix="browseros",
-    homepage_url="https://www.browseros.com/",
-    support_url="https://docs.browseros.com/",
-    bugtracker_url="https://github.com/browseros-ai/BrowserOS/issues",
-    summary="The open source agentic browser",
-    description="BrowserOS is a privacy-focused web browser built on Chromium.",
-    string_replacements=_replacements("BrowserOS"),
-    required_extension_ids=(
-        (BROWSEROS_AGENT_EXTENSION_ID, "BrowserOS agent"),
-        (BROWSEROS_BUG_REPORTER_EXTENSION_ID, "BrowserOS bug reporter"),
-    ),
+    homepage_url="https://github.com/itsramananshul/Roo",
+    support_url="https://github.com/itsramananshul/Roo",
+    bugtracker_url="https://github.com/itsramananshul/Roo/issues",
+    summary="Roo browser",
+    description="Roo is a web browser built on Chromium.",
+    string_replacements=ROO_STRING_REPLACEMENTS,
+    required_extension_ids=(),
     server_bundle_ids=("browseros-server",),
     mac=MacProductIdentity(
-        bundle_id="com.browseros.BrowserOS",
-        dev_bundle_id="com.browseros.dev.BrowserOS",
-        signing_identifier="com.browseros.BrowserOS",
-        dev_signing_identifier="com.browseros.dev.BrowserOS",
-        framework_name="BrowserOS Framework.framework",
-        dev_framework_name="BrowserOS Dev Framework.framework",
-        dmg_volume_name="BrowserOS",
+        bundle_id="com.roo.Roo",
+        dev_bundle_id="com.roo.dev.Roo",
+        signing_identifier="com.roo.Roo",
+        dev_signing_identifier="com.roo.dev.Roo",
+        framework_name="Roo Framework.framework",
+        dev_framework_name="Roo Dev Framework.framework",
+        dmg_volume_name="Roo",
     ),
     linux=LinuxProductIdentity(
         package_name="browseros",
@@ -59,7 +53,7 @@ EXPECTED_BROWSEROS = ProductDescriptor(
         metainfo_id="browseros.desktop",
     ),
     windows=WindowsProductIdentity(
-        app_user_model_id="BrowserOS.BrowserOS",
+        app_user_model_id="Roo.Roo",
         installer_app_id="{5d8d08af-2df9-4da2-86c1-eac353a0ca32}",
     ),
 )

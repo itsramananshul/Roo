@@ -50,7 +50,7 @@ def _env(**values):
 
 
 PASSKEY_TEAM_ID = "8YMKWU47S5"
-PASSKEY_BUNDLE_ID = "com.browseros.BrowserOS"
+PASSKEY_BUNDLE_ID = "com.roo.Roo"
 PASSKEY_BUNDLE_IDS = {
     "browseros": PASSKEY_BUNDLE_ID,
 }
@@ -95,12 +95,12 @@ class MacOSSignDiscoveryTest(unittest.TestCase):
                 app_path
                 / "Contents"
                 / "Resources"
-                / "BrowserOSServer"
+                / "RooServer"
                 / "default"
                 / "resources"
                 / "bin"
             )
-            _write_exec(server_bin / "browseros_server")
+            _write_exec(server_bin / "roo-server")
             _write_exec(server_bin / "third_party" / "rg")
             _write_exec(server_bin / "third_party" / "codex")
             _write_exec(server_bin / "third_party" / "claude")
@@ -109,7 +109,7 @@ class MacOSSignDiscoveryTest(unittest.TestCase):
 
             executables = set(find_components_to_sign(app_path)["executables"])
 
-            self.assertIn(server_bin / "browseros_server", executables)
+            self.assertIn(server_bin / "roo-server", executables)
             self.assertIn(server_bin / "third_party" / "rg", executables)
             self.assertNotIn(server_bin / "third_party" / "codex", executables)
             self.assertNotIn(server_bin / "third_party" / "claude", executables)
@@ -124,12 +124,12 @@ class VerifyServerResourcesBundleTest(unittest.TestCase):
     def _setup(self, tmp: str) -> tuple[Path, Path, Path, Path]:
         chromium_src = Path(tmp) / "src"
         app_path = Path(tmp) / "out" / "BrowserOS.app"
-        source_root = chromium_src / "chrome" / "browser" / "browseros" / "server" / "resources"
+        source_root = chromium_src / "chrome" / "browser" / "roo" / "server" / "resources"
         bundle_root = (
             app_path
             / "Contents"
             / "Resources"
-            / "BrowserOSServer"
+            / "RooServer"
             / "default"
             / "resources"
         )
@@ -138,9 +138,9 @@ class VerifyServerResourcesBundleTest(unittest.TestCase):
     def test_reports_files_missing_from_bundle(self):
         with tempfile.TemporaryDirectory() as tmp:
             chromium_src, app_path, source_root, bundle_root = self._setup(tmp)
-            _write_exec(source_root / "bin" / "browseros_server")
+            _write_exec(source_root / "bin" / "roo-server")
             _write_exec(source_root / "bin" / "third_party" / "rg")
-            _write_exec(bundle_root / "bin" / "browseros_server")
+            _write_exec(bundle_root / "bin" / "roo-server")
 
             problems = verify_server_resources_bundle(app_path, chromium_src)
 
@@ -162,10 +162,10 @@ class VerifyServerResourcesBundleTest(unittest.TestCase):
     def test_passes_when_bundle_matches_source(self):
         with tempfile.TemporaryDirectory() as tmp:
             chromium_src, app_path, source_root, bundle_root = self._setup(tmp)
-            _write_exec(source_root / "bin" / "browseros_server")
+            _write_exec(source_root / "bin" / "roo-server")
             _write_exec(source_root / "bin" / "third_party" / "rg")
             _write_file(source_root / "db" / "migrations" / "0000_init.sql")
-            _write_exec(bundle_root / "bin" / "browseros_server")
+            _write_exec(bundle_root / "bin" / "roo-server")
             _write_exec(bundle_root / "bin" / "third_party" / "rg")
             _write_file(bundle_root / "db" / "migrations" / "0000_init.sql")
 
@@ -176,7 +176,7 @@ class VerifyServerResourcesBundleTest(unittest.TestCase):
     def test_skips_when_source_dir_absent(self):
         with tempfile.TemporaryDirectory() as tmp:
             chromium_src, app_path, _, bundle_root = self._setup(tmp)
-            _write_exec(bundle_root / "bin" / "browseros_server")
+            _write_exec(bundle_root / "bin" / "roo-server")
 
             self.assertEqual(
                 verify_server_resources_bundle(app_path, chromium_src), []
@@ -185,8 +185,8 @@ class VerifyServerResourcesBundleTest(unittest.TestCase):
     def test_bundle_only_extras_are_not_failures(self):
         with tempfile.TemporaryDirectory() as tmp:
             chromium_src, app_path, source_root, bundle_root = self._setup(tmp)
-            _write_exec(source_root / "bin" / "browseros_server")
-            _write_exec(bundle_root / "bin" / "browseros_server")
+            _write_exec(source_root / "bin" / "roo-server")
+            _write_exec(bundle_root / "bin" / "roo-server")
             _write_exec(bundle_root / "bin" / "third_party" / "lima" / "limactl")
 
             self.assertEqual(
@@ -196,9 +196,9 @@ class VerifyServerResourcesBundleTest(unittest.TestCase):
     def test_junk_files_in_source_are_ignored(self):
         with tempfile.TemporaryDirectory() as tmp:
             chromium_src, app_path, source_root, bundle_root = self._setup(tmp)
-            _write_exec(source_root / "bin" / "browseros_server")
+            _write_exec(source_root / "bin" / "roo-server")
             _write_file(source_root / "bin" / ".DS_Store", "junk")
-            _write_exec(bundle_root / "bin" / "browseros_server")
+            _write_exec(bundle_root / "bin" / "roo-server")
 
             self.assertEqual(
                 verify_server_resources_bundle(app_path, chromium_src), []
@@ -213,7 +213,7 @@ class SignModuleGuardWiringTest(unittest.TestCase):
                 chromium_src
                 / "chrome"
                 / "browser"
-                / "browseros"
+                / "roo"
                 / "server"
                 / "resources"
             )
@@ -242,7 +242,7 @@ class SignModuleGuardWiringTest(unittest.TestCase):
                 chromium_src
                 / "chrome"
                 / "browser"
-                / "browseros"
+                / "roo"
                 / "server"
                 / "resources"
             )
@@ -250,7 +250,7 @@ class SignModuleGuardWiringTest(unittest.TestCase):
                 app_path
                 / "Contents"
                 / "Resources"
-                / "BrowserOSServer"
+                / "RooServer"
                 / "default"
                 / "resources"
             )
@@ -894,7 +894,7 @@ class VerifySignatureComponentTest(unittest.TestCase):
             app_path
             / "Contents"
             / "Resources"
-            / "BrowserOSServer"
+            / "RooServer"
             / "default"
             / "resources"
             / "bin"
@@ -941,11 +941,11 @@ class VerifySignatureComponentTest(unittest.TestCase):
 
 class HelperEntitlementsSigningTest(unittest.TestCase):
     HELPER_ENTITLEMENTS = {
-        "BrowserOS Dev Helper.app": "helper-entitlements.plist",
-        "BrowserOS Dev Helper (Renderer).app": "helper-renderer-entitlements.plist",
-        "BrowserOS Dev Helper (GPU).app": "helper-gpu-entitlements.plist",
-        "BrowserOS Dev Helper (Plugin).app": "helper-plugin-entitlements.plist",
-        "BrowserOS Dev Helper (Alerts).app": None,
+        "Roo Dev Helper.app": "helper-entitlements.plist",
+        "Roo Dev Helper (Renderer).app": "helper-renderer-entitlements.plist",
+        "Roo Dev Helper (GPU).app": "helper-gpu-entitlements.plist",
+        "Roo Dev Helper (Plugin).app": "helper-plugin-entitlements.plist",
+        "Roo Dev Helper (Alerts).app": None,
     }
 
     def test_each_helper_is_signed_with_its_entitlements(self):
@@ -955,7 +955,7 @@ class HelperEntitlementsSigningTest(unittest.TestCase):
                 architecture="arm64",
                 build_type="debug",
             )
-            app_path = Path(tmp) / "out" / "BrowserOS Dev.app"
+            app_path = Path(tmp) / "out" / "Roo Dev.app"
             helpers_dir = (
                 app_path
                 / "Contents"
@@ -965,7 +965,7 @@ class HelperEntitlementsSigningTest(unittest.TestCase):
             )
             for helper_name in self.HELPER_ENTITLEMENTS:
                 (helpers_dir / helper_name).mkdir(parents=True)
-            _write_exec(app_path / "Contents" / "MacOS" / "BrowserOS Dev")
+            _write_exec(app_path / "Contents" / "MacOS" / "Roo Dev")
             calls = []
 
             with mock.patch.object(

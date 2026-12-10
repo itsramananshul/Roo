@@ -1,5 +1,5 @@
 diff --git a/chrome/install_static/chromium_install_modes.h b/chrome/install_static/chromium_install_modes.h
-index a6d969df56d13d94eaa968934f909d6fd23b5f2f..79a333fdbcf6338b28e9232fc2856314c0bab8a8 100644
+index a6d969df56d13d94eaa968934f909d6fd23b5f2f..d73a92997e79816544b8ea8e7a3af78d0cf9f48a 100644
 --- a/chrome/install_static/chromium_install_modes.h
 +++ b/chrome/install_static/chromium_install_modes.h
 @@ -19,9 +19,53 @@ namespace install_static {
@@ -31,11 +31,11 @@ index a6d969df56d13d94eaa968934f909d6fd23b5f2f..79a333fdbcf6338b28e9232fc2856314
 +inline constexpr wchar_t kProductPathName[] = L"Roo";
 +inline constexpr ProductInstallIdentity kProductInstallIdentity = {
 +    .base_app_name = L"Roo",
-+    .base_app_id = L"Roo",
-+    .browser_prog_id_prefix = L"RooHTML",
++    .base_app_id = L"Roo-Browser",
++    .browser_prog_id_prefix = L"RooBrHTML",
 +    .browser_prog_id_description = L"Roo HTML Document",
 +    .direct_launch_url_scheme = "roo-browser",
-+    .pdf_prog_id_prefix = L"RooPDF",
++    .pdf_prog_id_prefix = L"RooBrPDF",
 +    .pdf_prog_id_description = L"Roo PDF Document",
 +    .active_setup_guid = L"{E9E65674-914E-4A29-83A9-A98D407446EC}",
 +    .toast_activator_clsid = {0xD0A19C03,

@@ -50,7 +50,7 @@ class SignServerBundleWindowsTest(unittest.TestCase):
 
     def test_signs_browseros_descriptor_binary(self):
         self._assert_signs_bundle_binary(
-            BROWSEROS_SERVER_BUNDLE, "browseros_server.exe"
+            BROWSEROS_SERVER_BUNDLE, "roo-server.exe"
         )
 
 class SignWindowsBinaryTest(unittest.TestCase):
@@ -64,7 +64,7 @@ class SignWindowsBinaryTest(unittest.TestCase):
         self.java = self.tool_dir / "jdk-11.0.2" / "bin" / "java.exe"
         self.jar = self.tool_dir / "jar" / "code_sign_tool-1.3.2.jar"
         self.resources = root / "staged resources"
-        self.binary = self.resources / "bin" / "browseros_server.exe"
+        self.binary = self.resources / "bin" / "roo-server.exe"
         for path in (
             self.java, self.jar, self.tool_dir / "CodeSignTool.bat", self.binary
         ):

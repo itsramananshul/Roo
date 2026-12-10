@@ -58,17 +58,17 @@ def _patched_install_modes() -> str:
         return destination.read_text()
 
 
-def _product_identity_branches(source: str) -> tuple[str, str]:
-    """Return the BrowserClaw and BrowserOS compile-time identity branches."""
+def _product_identity(source: str) -> str:
+    """Return the Roo install identity initializer."""
     match = re.search(
-        r"#if BUILDFLAG\(BROWSEROS_PRODUCT_BROWSERCLAW\)\n"
-        r"(?P<browserclaw>.*?)\n#else\n(?P<browseros>.*?)\n#endif",
+        r"inline constexpr ProductInstallIdentity kProductInstallIdentity = \{\n"
+        r"(?P<identity>.*?)\n\};",
         source,
         re.DOTALL,
     )
     if match is None:
-        raise AssertionError("missing BrowserClaw install identity buildflag branch")
-    return match.group("browserclaw"), match.group("browseros")
+        raise AssertionError("missing Roo install identity")
+    return match.group("identity")
 
 
 def _field_initializer(source: str, field: str) -> str:
@@ -102,11 +102,12 @@ def _guid(initializer: str) -> str:
 
 
 class ProductUserDataDirPatchTest(unittest.TestCase):
-    def test_mac_profile_root_comes_from_browseros_product_gn_arg(self) -> None:
+    def test_mac_profile_root_comes_from_roo_buildflags(self) -> None:
         build = _patch("chrome/BUILD.gn")
         plist = _patch("chrome/app/app-Info.plist")
-        buildflags = _patch("chrome/browser/browseros/buildflags.gni")
+        buildflags = _patch("chrome/browser/roo/buildflags.gni")
 
+        self.assertIn('import("//chrome/browser/roo/buildflags.gni")', build)
         self.assertIn(
             '"BROWSEROS_PRODUCT_DIR_NAME=$browseros_product_dir_name"', build
         )
@@ -117,52 +118,35 @@ class ProductUserDataDirPatchTest(unittest.TestCase):
                 r"\+\t<string>\$\{BROWSEROS_PRODUCT_DIR_NAME\}</string>"
             ),
         )
-        self.assertRegex(
-            buildflags,
-            re.compile(
-                r'\+if \(browseros_product_browserclaw\) \{\n'
-                r'\+  browseros_product_dir_name = "BrowserClaw"\n'
-                r'\+\} else \{\n'
-                r'\+  browseros_product_dir_name = "BrowserOS"\n'
-                r'\+\}'
-            ),
-        )
+        self.assertIn('+browseros_product_dir_name = "Roo Browser"\n', buildflags)
+        self.assertNotIn("browserclaw", buildflags.lower())
 
-    def test_linux_profile_roots_are_product_specific(self) -> None:
+    def test_linux_profile_root_is_roo(self) -> None:
         linux_paths = _patch("chrome/common/chrome_paths_linux.cc")
 
         self.assertRegex(
             linux_paths,
             re.compile(
-                r"\+#elif BUILDFLAG\(BROWSEROS_PRODUCT_BROWSERCLAW\)\n"
-                r'\+  std::string data_dir_basename = "browser-claw";\n'
                 r" #else\n"
                 r'-  std::string data_dir_basename = "chromium";\n'
-                r'\+  std::string data_dir_basename = "browser-os";'
+                r'\+  std::string data_dir_basename = "roo-browser";'
             ),
         )
+        self.assertNotIn("BROWSEROS_PRODUCT_BROWSERCLAW", linux_paths)
 
-    def test_windows_profile_roots_are_product_specific(self) -> None:
+    def test_windows_profile_root_is_roo(self) -> None:
         install_modes = _patched_install_modes()
-        browserclaw, browseros = _product_identity_branches(install_modes)
 
-        self.assertEqual(
-            install_modes.count("#if BUILDFLAG(BROWSEROS_PRODUCT_BROWSERCLAW)"),
-            1,
-        )
         self.assertIn(
-            'inline constexpr wchar_t kProductPathName[] = L"BrowserClaw";',
-            browserclaw,
+            'inline constexpr wchar_t kProductPathName[] = L"Roo";', install_modes
         )
-        self.assertIn(
-            'inline constexpr wchar_t kProductPathName[] = L"BrowserOS";', browseros
-        )
+        self.assertNotIn("BROWSEROS_PRODUCT_BROWSERCLAW", install_modes)
         self.assertNotIn("GetProduct", install_modes)
         self.assertNotIn("browseros_product.h", install_modes)
 
-    def test_windows_install_identity_branches_are_complete(self) -> None:
+    def test_windows_install_identity_is_complete(self) -> None:
         install_modes = _patched_install_modes()
-        browserclaw, browseros = _product_identity_branches(install_modes)
+        identity = _product_identity(install_modes)
         identity_struct = re.search(
             r"struct ProductInstallIdentity \{(?P<body>.*?)\n\};",
             install_modes,
@@ -178,47 +162,27 @@ class ProductUserDataDirPatchTest(unittest.TestCase):
             "legacy_command_execute_clsid", identity_struct.group("body")
         )
         self.assertEqual(
-            browserclaw.count(
-                "inline constexpr ProductInstallIdentity kProductInstallIdentity"
-            ),
-            1,
-        )
-        self.assertEqual(
-            browseros.count(
+            install_modes.count(
                 "inline constexpr ProductInstallIdentity kProductInstallIdentity"
             ),
             1,
         )
 
         expected_fields = {
-            "base_app_name": ('L"BrowserOS neo"', 'L"BrowserOS"'),
-            "base_app_id": ('L"BrowserClaw"', 'L"BrowserOS"'),
-            "browser_prog_id_prefix": ('L"BClawHTML"', 'L"BOSHTML"'),
-            "browser_prog_id_description": (
-                'L"BrowserOS neo HTML Document"',
-                'L"BrowserOS HTML Document"',
-            ),
-            "direct_launch_url_scheme": ('"browserclaw"', '"browseros"'),
-            "pdf_prog_id_prefix": ('L"BClawPDF"', 'L"BOSPDF"'),
-            "pdf_prog_id_description": (
-                'L"BrowserOS neo PDF Document"',
-                'L"BrowserOS PDF Document"',
-            ),
-            "active_setup_guid": (
-                'L"{E9E65674-914E-4A29-83A9-A98D407446EC}"',
-                'L"{0EF5669B-7FD7-4138-A91F-E466631ADE97}"',
-            ),
+            "base_app_name": 'L"Roo"',
+            "base_app_id": 'L"Roo-Browser"',
+            "browser_prog_id_prefix": 'L"RooBrHTML"',
+            "browser_prog_id_description": 'L"Roo HTML Document"',
+            "direct_launch_url_scheme": '"roo-browser"',
+            "pdf_prog_id_prefix": 'L"RooBrPDF"',
+            "pdf_prog_id_description": 'L"Roo PDF Document"',
+            "active_setup_guid": 'L"{E9E65674-914E-4A29-83A9-A98D407446EC}"',
         }
-        for field, (browserclaw_value, browseros_value) in expected_fields.items():
-            with self.subTest(field=field, product="browserclaw"):
-                self.assertEqual(
-                    _field_initializer(browserclaw, field), browserclaw_value
-                )
-            with self.subTest(field=field, product="browseros"):
-                self.assertEqual(_field_initializer(browseros, field), browseros_value)
+        for field, value in expected_fields.items():
+            with self.subTest(field=field):
+                self.assertEqual(_field_initializer(identity, field), value)
 
-        self.assertIn('L"924012147-"', browserclaw)
-        self.assertIn('L"924012148-"', browseros)
+        self.assertIn('L"924012147-"', identity)
 
         for field in (
             "base_app_name",
@@ -236,63 +200,31 @@ class ProductUserDataDirPatchTest(unittest.TestCase):
         ):
             self.assertIn(f"kProductInstallIdentity.{field}", install_modes)
 
-    def test_windows_install_clsids_are_product_specific(self) -> None:
+    def test_windows_install_clsids_are_roo_specific(self) -> None:
         install_modes = _patched_install_modes()
-        browserclaw, browseros = _product_identity_branches(install_modes)
-        guid_fields = (
-            "active_setup_guid",
-            "toast_activator_clsid",
-            "elevator_clsid",
-            "tracing_service_clsid",
-        )
-        browserclaw_guids = {
-            _guid(_field_initializer(browserclaw, field)) for field in guid_fields
-        }
-        browseros_guids = {
-            _guid(_field_initializer(browseros, field)) for field in guid_fields
-        }
+        identity = _product_identity(install_modes)
 
-        self.assertTrue(browserclaw_guids.isdisjoint(browseros_guids))
         expected_clsids = {
-            "toast_activator_clsid": (
-                "D0A19C03-EE25-463B-B38F-08516D2B1A79",
-                "E76CCE76-27A7-46D3-9EED-CC8C5ED7BE72",
-            ),
-            "elevator_clsid": (
-                "0AC4EA74-A61A-4807-AFE5-03701D2B97DD",
-                "29ED629C-1F0E-47D1-A684-9397ACDB71AB",
-            ),
-            "tracing_service_clsid": (
-                "9F3CA910-142B-4C2C-A61E-B2335E2E67FD",
-                "C39C8575-9F42-4599-96F1-19DB7AEB51AF",
-            ),
+            "toast_activator_clsid": "D0A19C03-EE25-463B-B38F-08516D2B1A79",
+            "elevator_clsid": "0AC4EA74-A61A-4807-AFE5-03701D2B97DD",
+            "tracing_service_clsid": "9F3CA910-142B-4C2C-A61E-B2335E2E67FD",
         }
-        for field, (
-            browserclaw_clsid,
-            browseros_clsid,
-        ) in expected_clsids.items():
-            with self.subTest(field=field, product="browserclaw"):
+        for field, expected_clsid in expected_clsids.items():
+            with self.subTest(field=field):
                 self.assertEqual(
-                    _guid(_field_initializer(browserclaw, field)),
-                    browserclaw_clsid,
-                )
-            with self.subTest(field=field, product="browseros"):
-                self.assertEqual(
-                    _guid(_field_initializer(browseros, field)), browseros_clsid
+                    _guid(_field_initializer(identity, field)), expected_clsid
                 )
 
     def test_windows_install_shared_identity_matches_implemented_interfaces(
         self,
     ) -> None:
         install_modes = _patched_install_modes()
-        browserclaw, browseros = _product_identity_branches(install_modes)
+        identity = _product_identity(install_modes)
 
         self.assertEqual(install_modes.count('.app_guid = L"",'), 1)
         self.assertNotRegex(install_modes, r'\.app_guid\s*=\s*L"\{')
-        self.assertNotIn("elevator_iid", browserclaw)
-        self.assertNotIn("elevator_iid", browseros)
-        self.assertNotIn("tracing_service_iid", browserclaw)
-        self.assertNotIn("tracing_service_iid", browseros)
+        self.assertNotIn("elevator_iid", identity)
+        self.assertNotIn("tracing_service_iid", identity)
 
         expected_iids = {
             "elevator_iid": "BB19A0E5-00C6-4966-94B2-5AFEC6FED93A",
