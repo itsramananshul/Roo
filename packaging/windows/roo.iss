@@ -51,12 +51,28 @@ VersionInfoCopyright=Copyright 2026 Roo contributors
 Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
+WizardImageFile={#SourcePath}installer\wizard-large-100.bmp,{#SourcePath}installer\wizard-large-150.bmp,{#SourcePath}installer\wizard-large-200.bmp
+WizardSmallImageFile={#SourcePath}installer\wizard-small-100.bmp,{#SourcePath}installer\wizard-small-150.bmp,{#SourcePath}installer\wizard-small-200.bmp
+DisableWelcomePage=no
+LicenseFile={#SourcePath}..\..\LICENSE
+InfoBeforeFile={#SourcePath}installer\privacy.txt
+; [Code] closes a running Roo first (stop-roo.ps1); Restart Manager stays as
+; a fallback for any other program holding a file.
 CloseApplications=yes
 RestartApplications=no
 SetupLogging=yes
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
+
+[Messages]
+WelcomeLabel2=This will install [name/ver] on your computer.%n%nRoo is a browser with an AI agent that can read pages, click, type and fill forms for you. It runs on your computer: there is no Roo account and no Roo cloud.%n%nIf Roo is open, Setup closes it for you before installing.
+WizardLicense=License Agreement
+LicenseLabel=Roo is free software under the GNU Affero General Public License, version 3. Please read it before continuing.
+LicenseLabel3=Please read the license below. You must accept its terms before continuing with the installation.
+WizardInfoBefore=Privacy
+InfoBeforeLabel=How Roo handles your data. Please read it before continuing.
+InfoBeforeClickLabel=When you are ready to continue, click Next.
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
@@ -74,6 +90,8 @@ Type: filesandordirs; Name: "{app}\extension"
 Type: dirifempty; Name: "{app}\data"
 
 [Files]
+; Used only while Setup runs (see [Code]); never installed.
+Source: "{#SourcePath}installer\stop-roo.ps1"; Flags: dontcopy
 Source: "{#StageDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
@@ -89,3 +107,42 @@ Filename: "{app}\Roo.exe"; Description: "{cm:LaunchProgram,Roo}"; Flags: nowait 
 [UninstallRun]
 ; Stop Roo (launcher, browser, server) before its files are removed.
 Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -Command ""$d = '{app}\'; Get-Process | Where-Object {{ $_.Path -and $_.Path.StartsWith($d, [StringComparison]::OrdinalIgnoreCase) } | Stop-Process -Force -ErrorAction SilentlyContinue"""; Flags: runhidden waituntilterminated; RunOnceId: "StopRoo"
+
+[Code]
+// Runs stop-roo.ps1 against the install folder; returns its exit code, or -1
+// when PowerShell could not be started.
+function RunStopRoo(const Extra: String): Integer;
+var
+  Script: String;
+  Code: Integer;
+begin
+  ExtractTemporaryFile('stop-roo.ps1');
+  Script := ExpandConstant('{tmp}\stop-roo.ps1');
+  if Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
+      '-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File "' +
+      Script + '" -Dir "' + ExpandConstant('{app}') + '"' + Extra,
+      '', SW_HIDE, ewWaitUntilTerminated, Code) then
+    Result := Code
+  else
+    Result := -1;
+end;
+
+// The Ready page says Roo will be closed, so it is no surprise.
+function UpdateReadyMemo(Space, NewLine, MemoUserInfoInfo, MemoDirInfo, MemoTypeInfo,
+  MemoComponentsInfo, MemoGroupInfo, MemoTasksInfo: String): String;
+begin
+  Result := MemoDirInfo;
+  if MemoGroupInfo <> '' then Result := Result + NewLine + NewLine + MemoGroupInfo;
+  if MemoTasksInfo <> '' then Result := Result + NewLine + NewLine + MemoTasksInfo;
+  if RunStopRoo(' -Check') = 2 then
+    Result := Result + NewLine + NewLine + 'Roo is open:' + NewLine + Space +
+      'Setup will close it before installing. Your tabs are restored the next time it starts.';
+end;
+
+// Close a running Roo before any file is replaced, so the user never has to.
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+begin
+  Result := '';
+  if RunStopRoo('') = 1 then
+    Result := 'Roo is still running and could not be closed. Close Roo, then click Back and Next to try again.';
+end;
