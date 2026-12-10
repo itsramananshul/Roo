@@ -106,10 +106,9 @@ export const REMOTE_MOBILE_PAGE = String.raw`<!doctype html>
   .title-main{max-width:100%;font-size:17px;font-weight:600;line-height:1.25;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .title-sub{max-width:100%;display:flex;align-items:center;gap:4px;font-size:13px;line-height:1.3;color:var(--muted);white-space:nowrap;overflow:hidden}
   .title-sub span{overflow:hidden;text-overflow:ellipsis}
-  .title-sub .chev{display:none}
+  .title-sub .chev{flex:none;color:var(--muted)}
   .title-btn.pick .title-sub{color:var(--ink);font-weight:500}
-  .title-btn.pick .title-sub .chev{display:block}
-  .title-btn.pick:active{background:var(--surface)}
+  .title-btn:active{background:var(--surface)}
   .live-dot{width:8px;height:8px;border-radius:50%;background:var(--brand);flex:none;animation:pulse 1.6s ease-in-out infinite}
   @keyframes pulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.35;transform:scale(.8)}}
 
@@ -242,9 +241,18 @@ export const REMOTE_MOBILE_PAGE = String.raw`<!doctype html>
   .queue-now{flex:none;min-height:36px;padding:0 12px;border-radius:12px;font-size:13.5px;font-weight:600;color:var(--brand-ink)}
   .queue-now:active{background:var(--surface-2)}
 
-  .composer-box{display:flex;align-items:flex-end;gap:6px;background:var(--surface);border:1px solid var(--line);border-radius:28px;padding:5px 5px 5px 18px;transition:border-color .15s,box-shadow .15s}
+  .composer-box{display:flex;flex-direction:column;background:var(--surface);border:1px solid var(--line);border-radius:26px;padding:4px 5px 5px;transition:border-color .15s,box-shadow .15s}
   .composer-box:focus-within{border-color:var(--faint)}
-  .composer-box textarea{flex:1;min-width:0;border:0;background:transparent;resize:none;font-size:16px;line-height:24px;padding:10px 0;margin:0;height:44px;max-height:176px;overflow-y:auto;display:block}
+  .composer-box textarea{width:100%;min-width:0;border:0;background:transparent;resize:none;font-size:16px;line-height:24px;padding:10px 12px 6px;margin:0;height:40px;max-height:176px;overflow-y:auto;display:block}
+  .composer-row{display:flex;align-items:center;gap:6px;min-width:0}
+  .composer-row .grow{flex:1;min-width:0}
+  .pill{height:40px;min-width:0;display:inline-flex;align-items:center;gap:6px;padding:0 10px 0 9px;border-radius:999px;border:1px solid var(--line);background:var(--bg);font-size:14px;font-weight:500;color:var(--ink);flex:none;max-width:100%}
+  .pill span{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .pill svg{color:var(--muted)}
+  .pill:active{background:var(--surface-2)}
+  #targetPill{flex:0 1 auto}
+  .pill.full{color:var(--brand-ink);border-color:var(--ring);background:var(--brand-soft)}
+  .pill.full svg{color:var(--brand-ink)}
   .composer-box textarea::placeholder{color:var(--faint)}
   .round{width:44px;height:44px;border-radius:50%;display:grid;place-items:center;flex:none;transition:background .15s,opacity .15s}
   .round.send{background:var(--brand);color:var(--on-brand)}
@@ -285,14 +293,27 @@ export const REMOTE_MOBILE_PAGE = String.raw`<!doctype html>
     transform:translateY(100%);visibility:hidden;transition:transform .3s cubic-bezier(.2,.8,.2,1),visibility 0s linear .3s;padding-bottom:calc(var(--safe-bottom) + 10px)}
   .sheet.open{transform:none;visibility:visible;box-shadow:var(--shadow);transition:transform .3s cubic-bezier(.2,.8,.2,1)}
   .grabber{width:36px;height:5px;border-radius:3px;background:var(--surface-2);margin:8px auto 4px}
-  .sheet h3{margin:6px 20px 4px;font-size:18px}
-  .sheet p{margin:0 20px 8px;color:var(--muted);font-size:14.5px}
-  .sheet-list{overflow-y:auto;overflow-x:hidden;padding:0 8px}
+  .sheet-head{display:flex;align-items:center;gap:8px;padding:2px 10px 4px 20px}
+  .sheet-head h3{flex:1;margin:0;font-size:18px}
+  .sheet-done{min-height:44px;padding:0 14px;border-radius:12px;font-weight:600;color:var(--brand-ink)}
+  .sheet-done:active{background:var(--surface)}
+  .sheet-list{overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;padding:0 8px 6px}
+  .sec{font-size:13px;font-weight:600;color:var(--muted);padding:14px 12px 4px;display:flex;align-items:center;gap:8px}
+  .sub-opts{margin:0 0 6px 24px;padding-left:10px;border-left:2px solid var(--line)}
+  .sub-opt{width:100%;min-height:44px;display:flex;align-items:center;gap:10px;padding:6px 10px;border-radius:12px;text-align:left;font-size:15px}
+  .sub-opt:active{background:var(--surface)}
+  .sub-opt .opt-text span{font-size:13px}
+  .sub-opt .check{color:var(--brand);visibility:hidden}
+  .sub-opt.sel .check{visibility:visible}
+  .sub-note{font-size:14px;color:var(--muted);padding:10px;display:flex;align-items:center;gap:10px}
+  .sub-note button{color:var(--brand-ink);font-weight:600;min-height:36px}
+  .opt-icon{width:36px;height:36px;border-radius:10px;background:var(--surface);display:grid;place-items:center;flex:none;color:var(--muted)}
+  .opt.sel .opt-icon{background:var(--brand-soft);color:var(--brand-ink)}
   .opt{width:100%;min-height:56px;display:flex;align-items:center;gap:12px;padding:8px 12px;border-radius:14px;text-align:left}
   .opt:active{background:var(--surface)}
   .opt-text{flex:1;min-width:0}
   .opt-text b{display:block;font-size:16px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  .opt-text span{display:block;font-size:13.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .opt-text span{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;font-size:13.5px;line-height:1.35;color:var(--muted);overflow:hidden;overflow-wrap:anywhere}
   .opt .check{color:var(--brand);visibility:hidden}
   .opt.sel .check{visibility:visible}
 
@@ -387,12 +408,24 @@ export const REMOTE_MOBILE_PAGE = String.raw`<!doctype html>
       <div class="steer-hint hidden" id="steerHint"><i class="live-dot"></i><span>Roo is working. Anything you send now steers it.</span></div>
       <form class="composer-box" id="composer">
         <textarea id="input" rows="1" placeholder="Message Roo" enterkeyhint="send" aria-label="Message"></textarea>
+        <div class="composer-row">
+        <button type="button" class="pill" id="targetPill" aria-label="Choose model or agent">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="5" width="14" height="14" rx="3"/><path d="M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3"/></svg>
+          <span id="targetPillText">Choose agent</span>
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
+        </button>
+        <button type="button" class="pill" id="accessPill" aria-label="Access mode">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 5 6v5c0 4.5 3 8.3 7 10 4-1.7 7-5.5 7-10V6z"/></svg>
+          <span id="accessPillText">Full access</span>
+        </button>
+        <span class="grow"></span>
         <button type="button" class="round stop hidden" id="stopBtn" aria-label="Stop">
           <svg width="14" height="14" viewBox="0 0 14 14"><rect width="14" height="14" rx="3" fill="currentColor"/></svg>
         </button>
         <button type="submit" class="round send" id="sendBtn" aria-label="Send" disabled>
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5.5 11.5 12 5l6.5 6.5"/></svg>
         </button>
+        </div>
       </form>
     </div>
   </div>
@@ -426,8 +459,7 @@ export const REMOTE_MOBILE_PAGE = String.raw`<!doctype html>
 
 <div class="sheet" id="sheet" role="dialog" aria-modal="true" aria-labelledby="sheetTitle" aria-hidden="true">
   <div class="grabber"></div>
-  <h3 id="sheetTitle">Who runs this chat?</h3>
-  <p>A chat stays with the agent you pick.</p>
+  <div class="sheet-head"><h3 id="sheetTitle">Model and access</h3><button type="button" class="sheet-done" id="sheetDone">Done</button></div>
   <div class="sheet-list" id="targetList"></div>
 </div>
 
@@ -465,6 +497,9 @@ ${REMOTE_STREAM_SCRIPT}
   var esc = md.escapeHtml;
   var TOKEN_KEY = 'bos.remote.token';
   var TARGET_KEY = 'roo.remote.target';
+  var ACCESS_KEY = 'roo.remote.access';
+  var MODEL_PREFS_KEY = 'roo.remote.agentModels';
+  var CHOICES_KEY = 'roo.remote.choices';
   var MAX_INPUT_HEIGHT = 176;
 
   function storeGet(key){ try { return localStorage.getItem(key); } catch (e) { return null; } }
@@ -486,6 +521,11 @@ ${REMOTE_STREAM_SCRIPT}
     stick: true,
     targets: [],
     names: { agents: {}, providers: {} },
+    access: 'full',       // access mode the next message is sent with
+    modelId: undefined,   // a coding agent's model override; undefined = agent default
+    agentModels: {},      // agentId -> {status, models}
+    agentDefaults: {},    // agentId -> model the agent is saved with
+    providerModels: {},   // providerId -> its model
     conversations: [],
     runningIds: {},
     openGroups: {},
@@ -496,6 +536,12 @@ ${REMOTE_STREAM_SCRIPT}
   };
 
   var ICON = {
+    stop: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="9"/><rect x="9" y="9" width="6" height="6" rx="1" fill="currentColor" stroke="none"/></svg>',
+    term: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="m7 9 3 3-3 3M13 15h4"/></svg>',
+    spark: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5 18 18M6 18l2.5-2.5M15.5 8.5 18 6"/></svg>',
+    shieldFull: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 5 6v5c0 4.5 3 8.3 7 10 4-1.7 7-5.5 7-10V6z"/><path d="m9 12 2 2 4-4"/></svg>',
+    shieldHalf: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 5 6v5c0 4.5 3 8.3 7 10 4-1.7 7-5.5 7-10V6z"/><path d="M12 3v18"/></svg>',
+    shield: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 5 6v5c0 4.5 3 8.3 7 10 4-1.7 7-5.5 7-10V6z"/></svg>',
     check: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>',
     x: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg>',
     dot: '<svg width="8" height="8" viewBox="0 0 8 8"><circle cx="4" cy="4" r="3" fill="currentColor"/></svg>',
@@ -900,10 +946,11 @@ ${REMOTE_STREAM_SCRIPT}
       for (var i = 0; i < list.length; i++) {
         var agent = list[i];
         S.names.agents[agent.id] = agent.name;
+        if (agent.modelId) S.agentDefaults[agent.id] = agent.modelId;
         targets.push({
           target: { type: agent.type, agentId: agent.id },
           name: agent.name,
-          detail: [typeLabel(agent.type) === agent.name ? 'Coding agent' : typeLabel(agent.type), agent.modelId].filter(Boolean).join(' · ')
+          detail: typeLabel(agent.type) === agent.name ? 'Coding agent' : typeLabel(agent.type)
         });
       }
     } catch (error) { if (error.status === 401) return; }
@@ -914,15 +961,21 @@ ${REMOTE_STREAM_SCRIPT}
         var provider = rows[j];
         if (provider.kind !== 'llm') continue;
         S.names.providers[provider.id] = provider.name;
+        if (provider.modelId) S.providerModels[provider.id] = provider.modelId;
         targets.push({
           target: { type: 'browseros', providerId: provider.id },
           name: provider.name,
-          detail: 'Roo agent' + (provider.modelId ? ' · ' + provider.modelId : '')
+          detail: provider.modelId || 'Roo agent'
         });
       }
     } catch (error) { if (error.status === 401) return; }
     S.targets = targets;
-    if (S.isNew && !S.target) S.target = defaultTarget();
+    if (S.isNew && !S.target) {
+      S.target = defaultTarget();
+      S.modelId = S.target && S.target.agentId ? modelPreference(S.target.agentId) : undefined;
+    }
+    // The header names the model, so read the agent's list the way the side panel does.
+    if (S.target && S.target.agentId) loadAgentModels(S.target.agentId);
     renderTargets();
     updateHeader();
     renderDrawerList();
@@ -937,50 +990,243 @@ ${REMOTE_STREAM_SCRIPT}
     return S.targets[0].target;
   }
 
+  /* ---------- picker: model, agent and access ---------- */
+
+  var ACCESS = [
+    { value: 'full', label: 'Full access', detail: 'Acts on pages and files without asking' },
+    { value: 'auto', label: 'Auto', detail: 'Browses freely; leaves your files and shell alone' },
+    { value: 'manual', label: 'Manual', detail: 'Acts only when you explicitly order it' }
+  ];
+  function accessLabel(value){
+    for (var i = 0; i < ACCESS.length; i++) if (ACCESS[i].value === value) return ACCESS[i].label;
+    return ACCESS[0].label;
+  }
+  function validAccess(value){
+    for (var i = 0; i < ACCESS.length; i++) if (ACCESS[i].value === value) return value;
+    return null;
+  }
+
+  function readJson(key){
+    try {
+      var value = JSON.parse(storeGet(key) || 'null');
+      return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+    } catch (e) { return {}; }
+  }
+  function writeJson(key, value){ storeSet(key, JSON.stringify(value)); }
+
+  /* The model last picked for each coding agent, so a new chat keeps it the way
+     the side panel does. Picking "Agent default" removes the entry. */
+  function modelPreference(agentId){
+    var prefs = readJson(MODEL_PREFS_KEY);
+    var value = agentId ? prefs[agentId] : null;
+    return typeof value === 'string' && value ? value : undefined;
+  }
+  function setModelPreference(agentId, modelId){
+    var prefs = readJson(MODEL_PREFS_KEY);
+    if (modelId) prefs[agentId] = modelId; else delete prefs[agentId];
+    writeJson(MODEL_PREFS_KEY, prefs);
+  }
+
+  /* What this phone chose for each conversation; the server keeps the model
+     pin, but access mode lives with whoever sends the next message. */
+  function savedChoice(id){
+    var all = readJson(CHOICES_KEY);
+    var entry = id && all[id];
+    return entry && typeof entry === 'object' ? entry : {};
+  }
+  function rememberChoice(){
+    if (!S.current) return;
+    var all = readJson(CHOICES_KEY);
+    all[S.current] = { access: S.access, modelId: S.modelId || null, at: Date.now() };
+    var ids = Object.keys(all);
+    if (ids.length > 200) {
+      ids.sort(function(a, b){ return (all[a].at || 0) - (all[b].at || 0); });
+      for (var i = 0; i < ids.length - 200; i++) delete all[ids[i]];
+    }
+    writeJson(CHOICES_KEY, all);
+  }
+
+  function defaultAccess(){ return validAccess(storeGet(ACCESS_KEY)) || 'full'; }
+
+  function agentModelState(agentId){ return S.agentModels[agentId] || null; }
+
+  async function loadAgentModels(agentId, force){
+    var known = S.agentModels[agentId];
+    if (!agentId || (known && known.status === 'loading') || (known && known.status === 'ok' && !force)) return;
+    S.agentModels[agentId] = { status: 'loading', models: (known && known.models) || [] };
+    if (S.overlay === 'sheet') renderTargets();
+    try {
+      var data = await api('/remote/api/agents/' + encodeURIComponent(agentId) + '/models');
+      var models = ((data && data.models) || []).filter(function(m){ return m && typeof m.id === 'string' && m.id; });
+      S.agentModels[agentId] = { status: models.length || !(data && data.error) ? 'ok' : 'error', models: models };
+    } catch (error) {
+      if (error.status === 401) return;
+      S.agentModels[agentId] = { status: 'error', models: [] };
+    }
+    if (S.overlay === 'sheet') renderTargets();
+    updateHeader();
+  }
+
+  function modelName(agentId, modelId){
+    var state = agentModelState(agentId);
+    var models = (state && state.models) || [];
+    for (var i = 0; i < models.length; i++) if (models[i].id === modelId) return models[i].name || models[i].id;
+    return modelId;
+  }
+
+  /* What runs the next message: agent or provider, and its model. */
+  function currentModelLabel(){
+    var target = S.target;
+    if (!target) return '';
+    if (target.agentId) {
+      var chosen = S.modelId || S.agentDefaults[target.agentId];
+      return chosen ? modelName(target.agentId, chosen) : '';
+    }
+    return S.providerModels[target.providerId] || '';
+  }
+
+  function optHtml(attr, value, selected, name, detail, icon){
+    return '<button type="button" class="opt' + (selected ? ' sel' : '') + '" ' + attr + '="' + esc(value) + '"' + (selected ? ' aria-current="true"' : '') + '>' +
+      '<span class="opt-icon">' + icon + '</span>' +
+      '<div class="opt-text"><b>' + esc(name) + '</b>' + (detail ? '<span>' + esc(detail) + '</span>' : '') + '</div>' +
+      '<span class="check">' + ICON.check + '</span></button>';
+  }
+
+  function modelOptions(agentId){
+    var state = agentModelState(agentId);
+    var configured = S.agentDefaults[agentId];
+    var html = '<div class="sub-opts" role="group" aria-label="Model">';
+    html += subOpt('', !S.modelId, 'Agent default', configured ? modelName(agentId, configured) : 'Whatever the agent is saved with');
+    var models = (state && state.models) || [];
+    var listed = false;
+    for (var i = 0; i < models.length; i++) {
+      if (models[i].id === S.modelId) listed = true;
+      html += subOpt(models[i].id, models[i].id === S.modelId, models[i].name || models[i].id, models[i].description || '');
+    }
+    if (S.modelId && !listed && state && state.status !== 'loading') html += subOpt(S.modelId, true, S.modelId, 'Not in the latest list');
+    if (!state || state.status === 'loading') html += '<div class="sub-note"><span class="spin"></span>Loading models…</div>';
+    else if (state.status === 'error') html += '<div class="sub-note">Couldn’t load models<button type="button" data-retry-models="' + esc(agentId) + '">Retry</button></div>';
+    return html + '</div>';
+  }
+  function subOpt(value, selected, name, detail){
+    return '<button type="button" class="sub-opt' + (selected ? ' sel' : '') + '" data-model="' + esc(value) + '"' + (selected ? ' aria-current="true"' : '') + '>' +
+      '<span class="check">' + ICON.check + '</span>' +
+      '<div class="opt-text"><b>' + esc(name) + '</b>' + (detail ? '<span>' + esc(detail) + '</span>' : '') + '</div></button>';
+  }
+
   function renderTargets(){
-    var html = '';
     var selected = targetKey(S.target);
+    var providers = '';
+    var agents = '';
     for (var i = 0; i < S.targets.length; i++) {
       var t = S.targets[i];
       var key = targetKey(t.target);
-      html += '<button class="opt' + (key === selected ? ' sel' : '') + '" data-target="' + esc(key) + '">' +
-        '<div class="opt-text"><b>' + esc(t.name) + '</b><span>' + esc(t.detail) + '</span></div>' +
-        '<span class="check">' + ICON.check + '</span></button>';
+      var row = optHtml('data-target', key, key === selected, t.name, t.detail, t.target.agentId ? ICON.term : ICON.spark);
+      if (t.target.agentId) {
+        agents += row;
+        if (key === selected) agents += modelOptions(t.target.agentId);
+      } else providers += row;
     }
-    $('targetList').innerHTML = html || '<div class="drawer-empty">No agents or models are connected on the computer yet. Add one in Roo, then come back.</div>';
+    var html = '';
+    if (providers) html += '<div class="sec">Roo models</div>' + providers;
+    if (agents) html += '<div class="sec">Coding agents</div>' + agents;
+    if (!html) html = '<div class="drawer-empty">No agents or models are connected on the computer yet. Add one in Roo, then come back.</div>';
+    html += '<div class="sec" id="accessSec">Access</div>';
+    for (var j = 0; j < ACCESS.length; j++) {
+      html += optHtml('data-access', ACCESS[j].value, ACCESS[j].value === S.access, ACCESS[j].label, ACCESS[j].detail, j === 0 ? ICON.shieldFull : j === 1 ? ICON.shieldHalf : ICON.shield);
+    }
+    $('targetList').innerHTML = html;
   }
+
+  function chooseTarget(key){
+    for (var i = 0; i < S.targets.length; i++) {
+      if (targetKey(S.targets[i].target) !== key) continue;
+      var changed = targetKey(S.target) !== key;
+      S.target = S.targets[i].target;
+      storeSet(TARGET_KEY, key);
+      if (changed) S.modelId = S.target.agentId ? modelPreference(S.target.agentId) : undefined;
+      if (S.target.agentId) loadAgentModels(S.target.agentId);
+      return true;
+    }
+    return false;
+  }
+
   $('targetList').addEventListener('click', function(event){
+    var retry = event.target.closest('[data-retry-models]');
+    if (retry) { loadAgentModels(retry.getAttribute('data-retry-models'), true); return; }
+    var model = event.target.closest('[data-model]');
+    if (model && S.target && S.target.agentId) {
+      S.modelId = model.getAttribute('data-model') || undefined;
+      setModelPreference(S.target.agentId, S.modelId);
+      rememberChoice();
+      renderTargets();
+      updateHeader();
+      return;
+    }
+    var access = event.target.closest('[data-access]');
+    if (access) {
+      S.access = validAccess(access.getAttribute('data-access')) || 'full';
+      storeSet(ACCESS_KEY, S.access);
+      rememberChoice();
+      renderTargets();
+      updateHeader();
+      return;
+    }
     var button = event.target.closest('[data-target]');
     if (!button) return;
     var key = button.getAttribute('data-target');
-    for (var i = 0; i < S.targets.length; i++) {
-      if (targetKey(S.targets[i].target) === key) {
-        S.target = S.targets[i].target;
-        storeSet(TARGET_KEY, key);
-      }
-    }
+    var agent = key.indexOf('a:') === 0;
+    chooseTarget(key);
+    rememberChoice();
     renderTargets();
     updateHeader();
-    closeOverlay();
+    // A provider has one model, so the choice is complete; an agent shows its models.
+    if (!agent) closeOverlay();
   });
-  function openTargetSheet(){
+  $('sheetDone').onclick = function(){ closeOverlay(); };
+
+  function openTargetSheet(section){
+    if (S.target && S.target.agentId) loadAgentModels(S.target.agentId);
     renderTargets();
     openOverlay('sheet');
     $('sheet').classList.add('open');
     $('sheet').setAttribute('aria-hidden', 'false');
     $('scrim').classList.add('open');
+    var list = $('targetList');
+    if (section === 'access') {
+      var sec = $('accessSec');
+      list.scrollTop = sec ? sec.offsetTop - list.offsetTop : 0;
+    } else {
+      // Scroll only when the current choice would start out of sight, and
+      // then to its section heading rather than into the middle of a row.
+      list.scrollTop = 0;
+      var sel = list.querySelector('.opt.sel[data-target]');
+      if (sel && sel.offsetTop - list.offsetTop + sel.offsetHeight > list.clientHeight) {
+        var head = sel;
+        while (head && !head.classList.contains('sec')) head = head.previousElementSibling;
+        list.scrollTop = (head || sel).offsetTop - list.offsetTop;
+      }
+    }
   }
-  $('titleBtn').onclick = function(){ if (S.isNew && !S.messages.length) openTargetSheet(); };
+  $('titleBtn').onclick = function(){ openTargetSheet(); };
+  $('targetPill').onclick = function(){ openTargetSheet(); };
+  $('accessPill').onclick = function(){ openTargetSheet('access'); };
 
   function updateHeader(){
-    var picking = S.isNew && !S.messages.length;
-    $('chatTitle').textContent = picking ? 'New chat' : (S.title || 'Conversation');
-    var sub = targetName(S.target);
-    if (picking && !sub) sub = S.targets.length ? 'Choose an agent' : 'No agents connected';
+    var fresh = S.isNew && !S.messages.length;
+    $('chatTitle').textContent = fresh ? 'New chat' : (S.title || 'Conversation');
+    var who = targetName(S.target);
+    var model = currentModelLabel();
+    var sub = who ? (model && model !== who ? who + ' · ' + model : who) : (S.targets.length ? 'Choose an agent' : 'No agents connected');
     $('chatSub').textContent = sub;
-    $('titleBtn').classList.toggle('pick', picking);
-    $('titleBtn').setAttribute('aria-label', picking ? 'New chat, runs with ' + (sub || 'no agent') + '. Change' : 'Conversation: ' + (S.title || ''));
+    $('titleBtn').classList.toggle('pick', true);
+    $('titleBtn').setAttribute('aria-label', (fresh ? 'New chat' : (S.title || 'Conversation')) + '. Runs with ' + sub + ', ' + accessLabel(S.access) + '. Change');
     $('titleDot').classList.toggle('hidden', !S.running);
+    $('targetPillText').textContent = model || who || 'Choose agent';
+    $('targetPill').setAttribute('aria-label', 'Model: ' + (model || who || 'none') + '. Change');
+    $('accessPillText').textContent = accessLabel(S.access);
+    $('accessPill').setAttribute('aria-label', 'Access: ' + accessLabel(S.access) + '. Change');
+    $('accessPill').classList.toggle('full', S.access === 'full');
   }
 
   /* ---------- conversation list (drawer) ---------- */
@@ -1086,15 +1332,33 @@ ${REMOTE_STREAM_SCRIPT}
     return part && part.type === 'file' && /^image\//.test(String(part.mediaType || '')) && md.safeUrl(part.url, 'image');
   }
 
+  function rawToolName(part){
+    return String(part.toolName || String(part.type || 'tool').replace(/^tool-/, '')).trim();
+  }
+  /* A coding agent names a step in words ("Read src/app.ts", "bun test");
+     only identifiers like mcp__roo__browser_navigate are turned into words. */
   function toolTitle(part){
-    var name = String(part.toolName || String(part.type || 'tool').replace(/^tool-/, ''));
+    var name = rawToolName(part);
+    if (/[\s\/]/.test(name)) return name;
     name = name.split('__').pop().replace(/^(browser|roo)_/, '');
     name = name.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[_-]+/g, ' ').trim().toLowerCase();
     return name ? name.charAt(0).toUpperCase() + name.slice(1) : 'Tool';
   }
 
   var DETAIL_KEYS = ['url', 'query', 'q', 'question', 'text', 'selector', 'element', 'command', 'path', 'file', 'filePath', 'title', 'name', 'prompt', 'message', 'key'];
+  /* The acpx text of a coding agent's step, split up; null for other tools. */
+  function acpStep(part){
+    var input = part.input;
+    var text = input && typeof input === 'object' && typeof input.input === 'string' && Object.keys(input).length === 1 ? input.input
+      : typeof part.output === 'string' ? part.output
+      : typeof part.errorText === 'string' ? part.errorText
+      : part.inputText;
+    return RooStream.acpText(text, rawToolName(part));
+  }
+
   function toolDetail(part){
+    var acp = acpStep(part);
+    if (acp) return acp.input && acp.input !== rawToolName(part) ? truncate(acp.input.replace(/\s+/g, ' '), 140) : '';
     var input = part.input;
     if (input == null) return '';
     if (typeof input === 'string') return truncate(input.replace(/\s+/g, ' '), 140);
@@ -1127,7 +1391,7 @@ ${REMOTE_STREAM_SCRIPT}
     return text.length > max ? text.slice(0, max) + '\n… (' + (text.length - max) + ' more characters)' : text;
   }
 
-  function stepHtml(part, key){
+  function stepHtml(part, key, running){
     var open = !!S.openSteps[key];
     var body = '';
     var icon;
@@ -1135,23 +1399,36 @@ ${REMOTE_STREAM_SCRIPT}
     var detail;
     if (part.type === 'reasoning') {
       icon = '<span class="step-icon">' + ICON.dot + '</span>';
-      name = 'Thinking';
-      detail = truncate(String(part.text || '').replace(/\s+/g, ' '), 140);
+      var thought = String(part.text || '');
+      // acpx reports an agent's plan as a reasoning part.
+      var plan = /^\[Plan\]\s*(?:plan:\s*)?/.exec(thought);
+      name = plan ? 'Plan' : 'Thinking';
+      detail = truncate(thought.slice(plan ? plan[0].length : 0).replace(/\s+/g, ' '), 140);
       if (open) body = '<div class="step-body"><pre>' + esc(stringify(part.text, 6000)) + '</pre></div>';
     } else {
       var state = part.state || '';
-      var failed = state === 'output-error';
-      if (failed) icon = '<span class="step-icon bad">' + ICON.x + '</span>';
+      var stopped = RooStream.isStopped(part, running);
+      var failed = RooStream.isFailed(part);
+      if (stopped) icon = '<span class="step-icon">' + ICON.stop + '</span>';
+      else if (failed) icon = '<span class="step-icon bad">' + ICON.x + '</span>';
       else if (state === 'output-available') icon = '<span class="step-icon ok">' + ICON.check + '</span>';
       else if (state === 'output-denied') icon = '<span class="step-icon bad">' + ICON.x + '</span>';
       else icon = '<span class="step-icon"><span class="spin"></span></span>';
       name = toolTitle(part);
-      detail = failed && part.errorText ? truncate(part.errorText, 140) : toolDetail(part);
+      var acp = acpStep(part);
+      var errorText = failed && part.errorText ? String(part.errorText) : '';
+      if (errorText && acp && acp.output) errorText = acp.output;
+      if (stopped) errorText = '';
+      detail = stopped ? 'Stopped' : errorText ? truncate(errorText.replace(/\s+/g, ' '), 140) : toolDetail(part);
       if (open) {
         body = '<div class="step-body">';
-        if (part.input != null) body += '<div class="k">Input</div><pre>' + esc(stringify(part.input, 4000)) + '</pre>';
-        if (failed && part.errorText) body += '<div class="k">Error</div><pre>' + esc(stringify(part.errorText, 4000)) + '</pre>';
-        else if (part.output != null) body += '<div class="k">Result</div><pre>' + esc(stringify(part.output, 4000)) + '</pre>';
+        var given = acp ? acp.input : part.input;
+        if (given != null && given !== '') body += '<div class="k">Input</div><pre>' + esc(stringify(given, 4000)) + '</pre>';
+        var result = acp ? acp.output : part.output;
+        if (errorText) body += '<div class="k">Error</div><pre>' + esc(stringify(errorText, 4000)) + '</pre>';
+        else if (state === 'output-available') body += '<div class="k">Result</div><pre>' + esc(result == null || result === '' ? 'Done' : stringify(result, 4000)) + '</pre>';
+        else if (state === 'output-denied') body += '<div class="k">Result</div><pre>Not allowed</pre>';
+        else if (stopped) body += '<div class="k">Result</div><pre>Stopped before it finished</pre>';
         else body += '<div class="k">Result</div><pre>Still running…</pre>';
         body += '</div>';
       }
@@ -1172,7 +1449,7 @@ ${REMOTE_STREAM_SCRIPT}
       '<span class="steps-label">' + esc(label) + '</span><span class="steps-current">' + esc(current) + '</span>' + ICON.chev + '</button>';
     if (open) {
       html += '<div class="steps-list">';
-      for (var i = 0; i < group.items.length; i++) html += stepHtml(group.items[i], group.key + ':' + i);
+      for (var i = 0; i < group.items.length; i++) html += stepHtml(group.items[i], group.key + ':' + i, group.running);
       html += '</div>';
     }
     return html + '</div>';
@@ -1183,7 +1460,7 @@ ${REMOTE_STREAM_SCRIPT}
   function assistantBlocks(message, live){
     var out = [];
     var group = null;
-    var parts = message.parts || [];
+    var parts = RooStream.mergeToolParts(message.parts || []);
     var flush = function(isLast){
       if (!group) return;
       group.running = !!(live && isLast);
@@ -1460,6 +1737,19 @@ ${REMOTE_STREAM_SCRIPT}
     return { type: conv.targetType, agentId: conv.agentId };
   }
 
+  /* A conversation reopens with what this phone last chose for it, then the
+     model it is pinned to, then the agent's sticky model. */
+  function applyChoices(conv){
+    var choice = savedChoice(S.current);
+    S.access = validAccess(choice.access) || defaultAccess();
+    var agentId = S.target && S.target.agentId;
+    if (!agentId) { S.modelId = undefined; return; }
+    if (typeof choice.modelId === 'string' && choice.modelId) S.modelId = choice.modelId;
+    else if (choice.modelId === null) S.modelId = undefined;
+    else S.modelId = (conv && conv.agentId === agentId && conv.modelId) || modelPreference(agentId);
+    loadAgentModels(agentId);
+  }
+
   function newChat(){
     detach();
     S.loadSeq++;
@@ -1468,6 +1758,9 @@ ${REMOTE_STREAM_SCRIPT}
     S.title = '';
     S.messages = [];
     S.target = defaultTarget();
+    S.modelId = S.target && S.target.agentId ? modelPreference(S.target.agentId) : undefined;
+    S.access = defaultAccess();
+    if (S.target && S.target.agentId) loadAgentModels(S.target.agentId);
     S.stick = true;
     clearErr();
     setLoading(false);
@@ -1492,6 +1785,7 @@ ${REMOTE_STREAM_SCRIPT}
       var listed = S.conversations.filter(function(c){ return c.id === id; })[0];
       S.title = listed ? convTitle(listed) : 'Conversation';
       if (listed) S.target = targetFromConversation(listed);
+      applyChoices(listed);
       clearErr();
       renderThread();
       setLoading(true);
@@ -1508,7 +1802,10 @@ ${REMOTE_STREAM_SCRIPT}
     }
     if (seq !== S.loadSeq) return;
     if (conv) {
-      S.target = targetFromConversation(conv) || S.target;
+      if (!opts.quiet) {
+        S.target = targetFromConversation(conv) || S.target;
+        applyChoices(conv);
+      }
       S.title = convTitle(conv);
     }
     try { snapshot = await api('/remote/api/chat/' + id + '/state'); } catch (error) { if (error.status === 401) return; }
@@ -1571,6 +1868,7 @@ ${REMOTE_STREAM_SCRIPT}
     autosize();
     clearErr();
     if (S.isNew) { S.title = text.replace(/\s+/g, ' '); S.isNew = false; }
+    rememberChoice();
     var userMessage = { id: 'local-' + Date.now(), role: 'user', parts: [{ type: 'text', text: text }] };
     S.messages.push(userMessage);
     var userEl = messageEl(userMessage, false);
@@ -1591,6 +1889,8 @@ ${REMOTE_STREAM_SCRIPT}
           target: S.target,
           conversationId: id,
           message: text,
+          accessMode: S.access,
+          modelId: S.target.agentId ? S.modelId : undefined,
           memoryEnabled: true
         })
       });
