@@ -123,18 +123,44 @@ export interface HelperRun {
 export type HelperRunner = (
   binary: string,
   args: string[],
-  options?: { onLine?: (line: HelperLine) => void; signal?: AbortSignal },
+  options?: {
+    onLine?: (line: HelperLine) => void
+    signal?: AbortSignal
+    /** Test seam for HELPER_KILL_GRACE_MS. */
+    killGraceMs?: number
+  },
 ) => Promise<HelperRun>
 
-/** Spawns a helper and parses its JSON-lines stdout. stderr is system noise. */
+/** How long a stopped helper gets to exit on SIGTERM before SIGKILL. */
+const HELPER_KILL_GRACE_MS = 2_000
+
+/**
+ * Spawns a helper and parses its JSON-lines stdout. stderr is system noise.
+ *
+ * Stop (the signal) always ends the run: the helper gets SIGTERM, then
+ * SIGKILL if it is still alive after a grace period, and reading stops once it
+ * has exited even if something it started still holds stdout open. A signal
+ * that is already aborted stops the helper at once.
+ */
 export const spawnHelper: HelperRunner = async (binary, args, options) => {
+  const signal = options?.signal
   const child = Bun.spawn([binary, ...args], {
     stdout: 'pipe',
     stderr: 'ignore',
     stdin: 'ignore',
   })
-  const onAbort = () => child.kill()
-  options?.signal?.addEventListener('abort', onAbort, { once: true })
+  const reader = child.stdout.getReader()
+  let forceKill: ReturnType<typeof setTimeout> | undefined
+  const onAbort = () => {
+    child.kill('SIGTERM')
+    forceKill = setTimeout(
+      () => child.kill('SIGKILL'),
+      options?.killGraceMs ?? HELPER_KILL_GRACE_MS,
+    )
+    void child.exited.then(() => reader.cancel().catch(() => {}))
+  }
+  if (signal?.aborted) onAbort()
+  else signal?.addEventListener('abort', onAbort, { once: true })
   let result: HelperLine | null = null
   let buffer = ''
   let stdout = ''
@@ -151,8 +177,10 @@ export const spawnHelper: HelperRunner = async (binary, args, options) => {
     }
   }
   try {
-    for await (const chunk of child.stdout) {
-      const text = decoder.decode(chunk, { stream: true })
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      const text = decoder.decode(value, { stream: true })
       stdout += text
       buffer += text
       let newline = buffer.indexOf('\n')
@@ -166,7 +194,8 @@ export const spawnHelper: HelperRunner = async (binary, args, options) => {
     const exitCode = await child.exited
     return { exitCode, result, stdout }
   } finally {
-    options?.signal?.removeEventListener('abort', onAbort)
+    signal?.removeEventListener('abort', onAbort)
+    if (forceKill) clearTimeout(forceKill)
   }
 }
 
