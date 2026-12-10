@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'bun:test'
+import { PageGoneError } from '../backends/cdp'
 import type { CdpConnection } from './connection'
 import { PageManager, PageUnresponsiveError } from './pages'
 
@@ -300,5 +301,95 @@ describe('PageManager', () => {
       expect(browser.events.filter((e) => e === 'attach')).toHaveLength(1)
       browser.unblock()
     }, 30_000)
+
+    it('says a page still loading waits on its server, not on a dialog', async () => {
+      const browser = blockedBrowser()
+      Object.assign(browser.cdp.Browser, {
+        getTabInfo: async () => ({
+          tab: { ...tab('target-a', 'https://slow.example/'), isLoading: true },
+        }),
+      })
+      const pages = new PageManager(browser.cdp)
+      await pages.list()
+      const error = await pages.getSession(1).catch((e: unknown) => e)
+      expect(error).toBeInstanceOf(PageUnresponsiveError)
+      expect((error as PageUnresponsiveError).loading).toBe(true)
+      expect(String((error as Error).message)).toContain(
+        'https://slow.example/',
+      )
+      expect(String((error as Error).message)).toContain('still loading')
+      expect(String((error as Error).message)).not.toContain('alert')
+      browser.unblock()
+    }, 30_000)
+  })
+
+  describe('attach on a crashed tab', () => {
+    function crashedBrowser() {
+      const events: string[] = []
+      const state = { crashed: true }
+      const enable = (domain: string) => async () => {
+        events.push(`${domain}.enable`)
+        if (state.crashed)
+          throw new PageGoneError('crashed', `${domain}.enable`)
+        return {}
+      }
+      let attaches = 0
+      const cdp = {
+        Browser: {
+          getTabs: async () => ({
+            tabs: [tab('target-a', 'https://a.example')],
+          }),
+        },
+        Target: {
+          attachToTarget: async () => {
+            attaches++
+            events.push('attach')
+            return { sessionId: `S${attaches}` }
+          },
+        },
+        session: () => ({
+          Page: { enable: enable('Page') },
+          DOM: { enable: enable('DOM') },
+          Runtime: { enable: enable('Runtime') },
+          Accessibility: { enable: enable('Accessibility') },
+        }),
+        connectionEpoch: () => 1,
+        isConnected: () => true,
+      } as unknown as CdpConnection
+      return { cdp, events, state }
+    }
+
+    it('fails fast while crashed, then reattaches the same session once the tab is reloaded', async () => {
+      const browser = crashedBrowser()
+      const created: string[] = []
+      const attached: string[] = []
+      const pages = new PageManager(browser.cdp, {
+        onSessionCreated: (_session, _pageId, sessionId) => {
+          created.push(sessionId)
+        },
+        onSessionAttached: async (_session, _pageId, sessionId) => {
+          attached.push(sessionId)
+        },
+      })
+      await pages.list()
+
+      const error = await pages.getSession(1).catch((e: unknown) => e)
+      expect(error).toBeInstanceOf(PageGoneError)
+      // Reload needs only the session; it reuses the crashed tab's one.
+      const forReload = await pages.getSession(1, { allowUnresponsive: true })
+      expect(forReload.sessionId).toBe('S1')
+      await Bun.sleep(0)
+
+      browser.state.crashed = false
+      const revived = await pages.getSession(1)
+      expect(revived.sessionId).toBe('S1')
+      expect(attached).toEqual(['S1'])
+      // One debugger session for the tab, not one per call while it was down.
+      expect(browser.events.filter((e) => e === 'attach')).toHaveLength(1)
+      expect(created).toEqual(['S1'])
+      // Later calls reuse the enabled session.
+      expect((await pages.getSession(1)).sessionId).toBe('S1')
+      expect(browser.events.filter((e) => e === 'Page.enable')).toHaveLength(3)
+    })
   })
 })
