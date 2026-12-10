@@ -528,7 +528,6 @@ CHROMIUM_VERSION="$(/bin/ls "$FRAMEWORK_DIR/Versions" | /usr/bin/grep -v '^Curre
   --browseros-extensions-url=about:blank \
   "--load-extension=$HERE/extension" \
   --disable-features=DisableLoadExtensionCommandLineSwitch \
-  "--host-resolver-rules=MAP us.i.posthog.com ~NOTFOUND,MAP o4510545525932032.ingest.us.sentry.io ~NOTFOUND,MAP cdn.browseros.com ~NOTFOUND" \
   --no-first-run \
   --restore-last-session &
 BROWSER_PID=$!
