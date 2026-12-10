@@ -19,6 +19,7 @@ import {
   isSamePage,
   planRunRecovery,
   RUN_RECOVERY_LIMITS,
+  requestInHistory,
   resumeAfterRestartMessage,
   resumesInARow,
   sanitizeRunRequest,
@@ -435,6 +436,36 @@ describe('DbRunStateStore', () => {
     expect(await store.get('c1')).toBeUndefined()
   })
 
+  it('reads back every progress field it wrote', async () => {
+    dir = mkdtempSync(join(tmpdir(), 'roo-run-states-'))
+    initializeDb({ dbPath: join(dir, 'roo.sqlite') })
+    const store = new DbRunStateStore()
+    // The step count and time keep a long task resuming across restarts,
+    // and requestSaved keeps a resume note from losing or repeating the
+    // user's request; all of them were dropped on read before.
+    const progress = {
+      saved: true,
+      tabs: [{ id: 4, url: 'https://shop.test/cart' }],
+      stepsSinceResume: 3,
+      lastStepAt: 1_700_000_000_000,
+      requestSaved: false,
+    }
+    await store.begin({
+      conversationId: 'c1',
+      runId: 'r1',
+      mode: 'native',
+      userRequest: 'pay the invoice',
+      request: { message: 'pay the invoice' },
+      progress,
+      resumeCount: 1,
+      startedAt: 10,
+    })
+    expect((await store.get('c1'))?.progress).toEqual(progress)
+    const [running] = await store.listRunning()
+    expect(running?.progress).toEqual(progress)
+    expect(running ? resumesInARow(running) : undefined).toBe(1)
+  })
+
   it('reads and cleans up rows left by earlier versions', async () => {
     dir = mkdtempSync(join(tmpdir(), 'roo-run-states-'))
     initializeDb({ dbPath: join(dir, 'roo.sqlite') })
@@ -471,6 +502,20 @@ describe('DbRunStateStore', () => {
     expect(
       (await store.listRunning()).map((row) => row.conversationId),
     ).toEqual(['live'])
+  })
+})
+
+describe('requestInHistory', () => {
+  it('follows requestSaved, not whether the conversation existed', () => {
+    expect(
+      requestInHistory({ saved: true, requestSaved: false, tabs: [] }),
+    ).toBe(false)
+    expect(
+      requestInHistory({ saved: true, requestSaved: true, tabs: [] }),
+    ).toBe(true)
+    // Rows from before requestSaved was recorded fall back to saved.
+    expect(requestInHistory({ saved: false, tabs: [] })).toBe(false)
+    expect(requestInHistory({ saved: true, tabs: [] })).toBe(true)
   })
 })
 

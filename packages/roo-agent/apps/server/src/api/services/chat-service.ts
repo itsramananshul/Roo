@@ -121,6 +121,7 @@ import {
   matchSavedTab,
   planRunRecovery,
   type RunResumedMetadata,
+  requestInHistory,
   resumeAfterRestartMessage,
   resumesInARow,
   runAbandonedMessage,
@@ -1717,6 +1718,7 @@ export class ChatService {
     recorded.steps = (recorded.steps ?? 0) + 1
     const progress: RunProgress = {
       saved: true,
+      requestSaved: true,
       tabs: await this.ownedRunTabs(conversationId, pages),
       ...(panelTabs.length > 0 && { panelTabs }),
       stepsSinceResume: recorded.steps,
@@ -1934,9 +1936,10 @@ export class ChatService {
         browserContextForResume(hydrated.request.browserContext, pages),
       )
       this.internalNotes.set(request, {
-        // A run cut off before its first saved step left no message with
-        // the user's request; the note carries it so it is still shown.
-        metadata: record.progress.saved
+        // A run cut off before its first saved step, however many times it
+        // was resumed since, left no message with the user's request; the
+        // note carries it so it is still shown, once.
+        metadata: requestInHistory(record.progress)
           ? RUN_RESUMED_METADATA
           : { ...RUN_RESUMED_METADATA, request: record.userRequest },
         userText: record.userRequest,
@@ -1951,6 +1954,9 @@ export class ChatService {
             saved:
               record.progress.saved ||
               existing.get(record.conversationId) === true,
+            // Only a saved step puts the request in the history; an
+            // existing conversation holds earlier turns, not this one.
+            requestSaved: requestInHistory(record.progress),
             tabs,
             ...(panelTabs.length > 0 && { panelTabs }),
             // Resuming counts as activity, so a long task resumed now is
@@ -2304,6 +2310,7 @@ function initialRunProgress(request: HydratedChatRequest): RunProgress {
   const tab = request.browserContext?.activeTab
   return {
     ...EMPTY_RUN_PROGRESS,
+    requestSaved: false,
     ...(tab?.url && { panelTabs: [{ id: tab.id, url: tab.url }] }),
   }
 }

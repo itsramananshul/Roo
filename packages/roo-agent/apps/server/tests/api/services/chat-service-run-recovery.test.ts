@@ -666,6 +666,107 @@ describe('ChatService resume after restart', () => {
     )
   })
 
+  it('carries a follow-up request through any number of resumes until a step is saved', async () => {
+    const conversationId = crypto.randomUUID()
+    // An earlier turn is saved; the follow-up was cut off before its first
+    // step, so the conversation exists but does not hold its request.
+    const earlier = () =>
+      createConversationStore(
+        new Map([
+          [
+            conversationId,
+            {
+              targetType: 'browseros',
+              messages: [
+                {
+                  id: 'u0',
+                  role: 'user',
+                  parts: [{ type: 'text', text: 'open my invoices' }],
+                },
+                {
+                  id: 'a0',
+                  role: 'assistant',
+                  parts: [{ type: 'text', text: 'Opened them.' }],
+                },
+              ],
+            },
+          ],
+        ]),
+      )
+    const hydrate = async (stored: Record<string, unknown>) => ({
+      ok: true as const,
+      request: stored as never,
+    })
+    const resumeOnce = async (record: RunStateRecord) => {
+      agentStreamCalls.length = 0
+      const agent = createFakeAgent()
+      agentToReturn = agent
+      const runStates = createRunStates([record])
+      const service = createService({
+        runStates: runStates.store,
+        conversationStore: earlier(),
+      })
+      expect((await service.resumeInterruptedRuns(hydrate)).resumed).toEqual([
+        conversationId,
+      ])
+      const note = userMessages(agent.messages).at(-1)
+      const begun = runStates.begins.at(-1)
+      if (!begun) throw new Error('the resume did not begin a run')
+      // Killed again: the next start reads back what this one recorded.
+      const next: RunStateRecord = {
+        ...begun,
+        progress: begun.progress ?? { saved: false, tabs: [] },
+        status: 'running',
+        updatedAt: Date.now(),
+      }
+      const call = agentStreamCalls[0]
+      if (call) await finishTurn(call, 'Paid.')
+      await waitFor(
+        () => !runStates.rows.has(conversationId),
+        'the resumed run to finish',
+      )
+      return { metadata: note?.metadata, next }
+    }
+
+    const first = await resumeOnce(
+      interruptedRecord(conversationId, {
+        userRequest: 'pay the invoice',
+        request: nativeRequest(conversationId, 'pay the invoice'),
+        progress: { saved: false, requestSaved: false, tabs: [] },
+      }),
+    )
+    expect(first.metadata).toEqual({
+      runResumed: true,
+      request: 'pay the invoice',
+    })
+    // The existing conversation counts as saved, but not as holding the
+    // request.
+    expect(first.next.progress).toMatchObject({
+      saved: true,
+      requestSaved: false,
+    })
+
+    // Interrupted again before the resumed turn saved a step.
+    const second = await resumeOnce(first.next)
+    expect(second.metadata).toEqual({
+      runResumed: true,
+      request: 'pay the invoice',
+    })
+    expect(second.next.userRequest).toBe('pay the invoice')
+
+    // Once a resumed turn saved a step, its note holds the request, so the
+    // next resume does not show it again.
+    const third = await resumeOnce({
+      ...second.next,
+      progress: {
+        ...second.next.progress,
+        requestSaved: true,
+        stepsSinceResume: 1,
+      },
+    })
+    expect(third.metadata).toEqual({ runResumed: true })
+  })
+
   it('abandons runs past the bounds and says so in the conversation', async () => {
     const tooOld = crypto.randomUUID()
     const resumedTwice = crypto.randomUUID()
@@ -892,6 +993,8 @@ describe('ChatService tabs across a restart', () => {
       // Counted so a resumed run that gets work done starts its resume
       // budget over (planRunRecovery).
       stepsSinceResume: 1,
+      // The saved step holds the request, so no resume note repeats it.
+      requestSaved: true,
     })
     expect(typeof written?.lastStepAt).toBe('number')
 
