@@ -362,6 +362,33 @@ describe('ConversationPanelBroker', () => {
     expect(await fixture.broker.workingConversation(12)).toBeUndefined()
   })
 
+  it('reconnects a panel stream that went silent', async () => {
+    let fetches = 0
+    const broker = new ConversationPanelBroker({
+      ...createFixture().deps,
+      streamStallMs: 40,
+      wait: async () => {},
+      fetch: async (_url, init) => {
+        fetches += 1
+        // Connected, then nothing ever arrives (a half-open socket).
+        const body = new ReadableStream<Uint8Array>({
+          start(controller) {
+            init.signal?.addEventListener('abort', () =>
+              controller.error(init.signal?.reason),
+            )
+          },
+        })
+        return new Response(body)
+      },
+    })
+    void broker.start()
+    for (let i = 0; i < 100 && fetches < 3; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    }
+    broker.stop()
+    expect(fetches).toBeGreaterThanOrEqual(3)
+  })
+
   it('does not replay an ambiguous open failure over later user actions', async () => {
     const fixture = createFixture({
       openPanel: async (_target, call) => {
@@ -442,6 +469,7 @@ function createFixture(options: FixtureOptions = {}) {
     reportError: (error, context) => errors.push({ error, context }),
   }
   return {
+    deps,
     broker: new ConversationPanelBroker(deps),
     restart: () => new ConversationPanelBroker(deps),
     errors,

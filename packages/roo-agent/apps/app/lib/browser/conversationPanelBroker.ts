@@ -9,6 +9,7 @@ import type {
   ConversationGlowTabs,
   ConversationPanelViews,
 } from './conversationPanelStorage'
+import { stallGuard, watchActivity } from './streamKeepalive'
 
 export interface ConversationPanelBrokerErrorContext {
   phase: 'stream' | 'open-panel' | 'completion-effect' | 'glow'
@@ -33,6 +34,12 @@ export interface ConversationPanelBrokerDeps {
     context: ConversationPanelBrokerErrorContext,
   ): void
   wait?(milliseconds: number, signal: AbortSignal): Promise<void>
+  /**
+   * How long the panel stream may deliver nothing before it is treated as
+   * dead and reconnected. The server heartbeats every 5 s; a half-open socket
+   * (sleep, network change) never ends the read on its own.
+   */
+  streamStallMs?: number
 }
 
 /**
@@ -41,6 +48,7 @@ export interface ConversationPanelBrokerDeps {
  * React panels merely render the mapping it publishes.
  */
 const MAX_RECENTLY_UNLIT = 100
+const DEFAULT_STREAM_STALL_MS = 20_000
 
 export class ConversationPanelBroker {
   private views: ConversationPanelViews = {}
@@ -291,28 +299,44 @@ export class ConversationPanelBroker {
 
   private async consumeAssignments(signal: AbortSignal): Promise<void> {
     const serverUrl = await this.deps.resolveServerUrl()
-    const response = await this.deps.fetch(`${serverUrl}/chat/panels`, {
-      headers: { Accept: 'text/event-stream' },
-      signal,
-    })
-    if (!response.ok || !response.body) {
-      throw new Error(`Conversation panels unavailable (${response.status})`)
-    }
-
-    // The parser buffers arbitrary fetch chunk boundaries. Each full assignment
-    // set is reconciled in stream order, including periodic healing heartbeats.
-    const events = response.body
-      .pipeThrough(new TextDecoderStream())
-      .pipeThrough(new EventSourceParserStream())
-    for await (const message of events) {
-      let decoded: unknown
-      try {
-        decoded = JSON.parse(message.data)
-      } catch {
-        continue
+    const connection = new AbortController()
+    const forward = () => connection.abort(signal.reason)
+    if (signal.aborted) forward()
+    signal.addEventListener('abort', forward, { once: true })
+    const guard = stallGuard(
+      connection,
+      this.deps.streamStallMs ?? DEFAULT_STREAM_STALL_MS,
+    )
+    try {
+      const response = await this.deps.fetch(`${serverUrl}/chat/panels`, {
+        headers: { Accept: 'text/event-stream' },
+        signal: connection.signal,
+      })
+      if (!response.ok || !response.body) {
+        throw new Error(`Conversation panels unavailable (${response.status})`)
       }
-      const assignments = ConversationPanelAssignmentsSchema.safeParse(decoded)
-      if (assignments.success) await this.reconcile(assignments.data)
+
+      // The parser buffers arbitrary fetch chunk boundaries. Each full
+      // assignment set is reconciled in stream order, including periodic
+      // healing heartbeats.
+      const events = response.body
+        .pipeThrough(new TextDecoderStream())
+        .pipeThrough(watchActivity<string>(() => guard.touch()))
+        .pipeThrough(new EventSourceParserStream())
+      for await (const message of events) {
+        let decoded: unknown
+        try {
+          decoded = JSON.parse(message.data)
+        } catch {
+          continue
+        }
+        const assignments =
+          ConversationPanelAssignmentsSchema.safeParse(decoded)
+        if (assignments.success) await this.reconcile(assignments.data)
+      }
+    } finally {
+      guard.stop()
+      signal.removeEventListener('abort', forward)
     }
   }
 

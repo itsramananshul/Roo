@@ -46,11 +46,14 @@ export function stallGuard(
   },
 ): StallGuard {
   let last = clock.now()
-  const cancel = clock.every(Math.max(1_000, Math.floor(stallMs / 4)), () => {
-    if (clock.now() - last < stallMs) return
-    cancel()
-    controller.abort(new Error(`No data for ${stallMs} ms`))
-  })
+  const cancel = clock.every(
+    Math.min(5_000, Math.max(10, Math.floor(stallMs / 4))),
+    () => {
+      if (clock.now() - last < stallMs) return
+      cancel()
+      controller.abort(new Error(`No data for ${stallMs} ms`))
+    },
+  )
   return {
     touch: () => {
       last = clock.now()
