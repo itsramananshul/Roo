@@ -173,6 +173,92 @@ describe('executeTool returns when the page waits on a silent server', () => {
   })
 })
 
+describe('executeTool returns when the page main thread stays busy', () => {
+  const saved = { ...pageHoldGuard }
+  afterEach(() => {
+    Object.assign(pageHoldGuard, saved)
+  })
+
+  /** A page whose Runtime.evaluate probes answer only while `free` is true. */
+  function busyPage(browser: ReturnType<typeof sessionWithDialogs>) {
+    const state = { free: false, probes: 0 }
+    const waiting: Array<() => void> = []
+    const page = {
+      Runtime: {
+        evaluate: () => {
+          state.probes++
+          return new Promise<void>((resolve) => {
+            if (state.free) resolve()
+            else waiting.push(resolve)
+          })
+        },
+      },
+    }
+    Object.assign(browser.session.pages, { getAttachedSession: () => page })
+    return {
+      state,
+      release() {
+        state.free = true
+        for (const resolve of waiting.splice(0)) resolve()
+      },
+    }
+  }
+
+  it('hands the call back once the page stops answering, instead of waiting out CDP timeouts', async () => {
+    pageHoldGuard.busyProbeAfterMs = 20
+    pageHoldGuard.busyGraceMs = 100
+    const browser = sessionWithDialogs()
+    const page = busyPage(browser)
+    const seen: { signal?: AbortSignal } = {}
+    const result = await Promise.race([
+      executeTool(
+        pageWorkTool(seen),
+        { page: 4 },
+        { session: browser.session },
+      ),
+      Bun.sleep(2_000).then(() => undefined),
+    ])
+    if (!result) throw new Error('the call is still waiting')
+    expect(text(result)).toContain('page 4 has not responded')
+    expect(result.structuredContent).toMatchObject({ unresponsive: true })
+    expect(page.state.probes).toBe(1)
+    expect(seen.signal?.aborted).toBe(true)
+  })
+
+  it('lets slow work finish on a page that keeps answering, and never probes for evaluate', async () => {
+    pageHoldGuard.busyProbeAfterMs = 20
+    pageHoldGuard.busyGraceMs = 60
+    const browser = sessionWithDialogs()
+    const page = busyPage(browser)
+    page.release()
+    const slow = await executeTool(
+      pageWorkTool({}, 300),
+      { page: 4 },
+      { session: browser.session },
+    )
+    expect(text(slow)).toContain('finished')
+    expect(page.state.probes).toBeGreaterThan(1)
+
+    const stuck = busyPage(browser)
+    const evaluate = defineTool({
+      name: 'evaluate',
+      description: 'test',
+      input: z.object({ page: z.number().int() }).strict(),
+      handler: async () => {
+        await Bun.sleep(300)
+        return textResult('script done')
+      },
+    })
+    const result = await executeTool(
+      evaluate,
+      { page: 4 },
+      { session: browser.session },
+    )
+    expect(text(result)).toContain('script done')
+    expect(stuck.state.probes).toBe(0)
+  })
+})
+
 describe('answerDialogsOnOwnTab', () => {
   it('answers dialogs on a tab nobody watches, already open or new', async () => {
     const browser = sessionWithDialogs()
