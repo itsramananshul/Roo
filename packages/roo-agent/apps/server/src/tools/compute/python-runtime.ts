@@ -359,11 +359,72 @@ async function removeStaleEnvs(runtimeDir: string): Promise<void> {
   )
 }
 
-let pending: Promise<string> | undefined
+/**
+ * The first-use setup all callers share. It runs on its own abort signal:
+ * one caller's Stop only ends that caller's wait, and the setup is stopped
+ * only when every caller waiting for it has gone.
+ */
+interface SharedSetup {
+  promise: Promise<string>
+  stop: AbortController
+  waiters: number
+}
+
+let shared: SharedSetup | undefined
+/** The latest setup, settled or not: a new one starts after it has cleaned up. */
+let lastSetup: Promise<unknown> = Promise.resolve()
+
+function startSetup(runtimeDir: string): SharedSetup {
+  const stop = new AbortController()
+  const prior = lastSetup
+  const setup: SharedSetup = {
+    stop,
+    waiters: 0,
+    promise: (async () => {
+      // A stopped setup removes its half-built env as it unwinds.
+      await prior.catch(() => {})
+      stop.signal.throwIfAborted()
+      await mkdir(runtimeDir, { recursive: true, mode: 0o700 })
+      return buildRuntime(runtimeDir, stop.signal)
+    })(),
+  }
+  setup.promise
+    .catch(() => {})
+    .finally(() => {
+      if (shared === setup) shared = undefined
+    })
+  lastSetup = setup.promise
+  return setup
+}
+
+/** `promise`, unless `signal` stops this caller's wait first. */
+function waitUnlessStopped<T>(
+  promise: Promise<T>,
+  signal?: AbortSignal,
+): Promise<T> {
+  if (!signal) return promise
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(new PythonRuntimeError('Stopped by the user.'))
+    if (signal.aborted) return onAbort()
+    signal.addEventListener('abort', onAbort, { once: true })
+    promise.then(
+      (value) => {
+        signal.removeEventListener('abort', onAbort)
+        resolve(value)
+      },
+      (error: unknown) => {
+        signal.removeEventListener('abort', onAbort)
+        reject(error)
+      },
+    )
+  })
+}
 
 /**
  * Returns the ready runtime, setting it up on first use. Concurrent callers
- * share one setup; an aborted or failed setup leaves nothing half-installed.
+ * share one setup; each caller's `signal` stops only its own wait, and the
+ * setup itself stops when no caller is left. An aborted or failed setup
+ * leaves nothing half-installed.
  */
 export async function ensurePythonRuntime(
   signal?: AbortSignal,
@@ -379,16 +440,32 @@ export async function ensurePythonRuntime(
   if (existsSync(paths.python) && (await markerOk(paths.marker))) {
     return ready()
   }
-  if (!pending) {
-    pending = (async () => {
-      await mkdir(runtimeDir, { recursive: true, mode: 0o700 })
-      return buildRuntime(runtimeDir, signal)
-    })().finally(() => {
-      pending = undefined
-    })
+  if (signal?.aborted) throw new PythonRuntimeError('Stopped by the user.')
+  shared ??= startSetup(runtimeDir)
+  const setup = shared
+  setup.waiters++
+  try {
+    const setupNote = await waitUnlessStopped(setup.promise, signal)
+    return { ...ready(), setupNote }
+  } catch (error) {
+    if (setup.stop.signal.aborted) {
+      throw new PythonRuntimeError('Stopped by the user.')
+    }
+    throw error
+  } finally {
+    setup.waiters--
+    if (setup.waiters === 0 && signal?.aborted) {
+      // Nobody is waiting any more: stop the download, and let the next
+      // caller start a fresh setup once this one has cleaned up.
+      setup.stop.abort()
+      if (shared === setup) shared = undefined
+    }
   }
-  const setupNote = await pending
-  return { ...ready(), setupNote }
+}
+
+/** Test hook: whether a first-use setup is in progress. */
+export function pythonSetupInProgress(): boolean {
+  return shared !== undefined
 }
 
 /** Whether the runtime is already set up (no download needed). */
