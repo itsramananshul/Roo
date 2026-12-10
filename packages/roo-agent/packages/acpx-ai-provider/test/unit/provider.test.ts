@@ -45,6 +45,17 @@ afterEach(() => {
   createAgentRegistryMock.mockClear()
 })
 
+describe('AcpxProvider — processLifecycle', () => {
+  test('forwards the process hooks into AcpRuntimeOptions', () => {
+    const processLifecycle = { onSpawned: () => {}, onExit: () => {} }
+    const provider = createAcpxProvider({ agent: 'codex', processLifecycle })
+    void provider.runtime
+
+    const opts = createAcpRuntimeMock.mock.calls.at(-1)?.[0]
+    expect(opts?.processLifecycle).toBe(processLifecycle)
+  })
+})
+
 describe('AcpxProvider — onPermissionRequest', () => {
   test('forwards structured agent argv to the ACPX registry', () => {
     const argv = ['env', 'INITIAL_AGENT_MODE=agent-full-access', 'codex-acp']

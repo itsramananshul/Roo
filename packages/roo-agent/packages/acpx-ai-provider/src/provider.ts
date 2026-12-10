@@ -367,6 +367,7 @@ export class AcpxProvider {
       timeoutMs: this.settings.turnTimeoutMs,
       mcpServers: toRuntimeMcpServers(this.settings.mcpServers),
       onPermissionRequest: this.settings.onPermissionRequest,
+      processLifecycle: this.settings.processLifecycle,
     }
   }
 }
