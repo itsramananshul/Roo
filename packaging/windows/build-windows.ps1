@@ -9,15 +9,20 @@ Repackages the prebuilt upstream browser 0.52.1.1 for Windows x64 (Chromium
 packaging/macos/build-macos.sh does on a Mac. Nothing is compiled from Chromium
 source. See README.md for what each step does and why.
 
-Run it from Windows PowerShell 5.1 or PowerShell 7 on Windows 10/11 x64, after
-building the server and the extension (README.md, "Build"). Needs python (3.8+)
-and node on PATH, the .NET Framework 4 compiler that ships with Windows, and
-Inno Setup 6 for the installer. The first run downloads the upstream installer
-(135 MB), 7-Zip, rcedit and uv; every download is checked against a pinned
-SHA-256.
+Run it from Windows PowerShell 5.1 or PowerShell 7 on Windows 10/11 x64 (or a
+GitHub Actions windows-latest runner). Needs python (3.8+) and node on PATH and
+the .NET Framework 4 compiler that ships with Windows; with -BuildServer or
+-BuildExtension, also bun and an installed workspace (bun install in
+packages\roo-agent). Every other tool is downloaded on first use and checked
+against a pinned SHA-256: the upstream installer (135 MB), 7-Zip, rcedit, uv,
+and Inno Setup when no Inno Setup 6 is installed. Nothing prompts; any failure
+exits with code 1.
 
-  .\build-windows.ps1              stage the app and build the installer
-  .\build-windows.ps1 -StageOnly   stage the app only (build\stage\Roo)
+  .\build-windows.ps1                stage the app and build the installer
+  .\build-windows.ps1 -StageOnly     stage the app only (build\stage\Roo)
+  .\build-windows.ps1 -BuildServer -BuildExtension
+                                     build the server and the extension from
+                                     this checkout first (what CI runs)
 
 Output: dist\Roo-<ROO_VERSION>-x64-setup.exe
 
@@ -25,12 +30,52 @@ Output: dist\Roo-<ROO_VERSION>-x64-setup.exe
 Use this copy of the upstream installer instead of downloading it. It must
 still match the pinned SHA-256.
 
+.PARAMETER ServerZip
+The windows-x64 server artifact (roo-server-resources-windows-x64.zip). Default:
+assets\roo-server-resources-windows-x64.zip. It must match the pinned SHA-256,
+except on a GitHub Actions runner when it was created after the checkout (so
+in this job, from this commit); see README.md, "Building in CI".
+
+.PARAMETER BuildServer
+Build the server from this checkout (bun scripts/build/server.ts
+--target=windows-x64 --ci) and use that artifact. No pin applies: it was built
+in this run.
+
+.PARAMETER ExtensionBuild
+The extension's production build folder. Default: $env:ROO_EXTENSION_BUILD, else
+packages\roo-agent\apps\app\dist\chrome-mv3.
+
+.PARAMETER BuildExtension
+Build the extension from this checkout (bun run build in apps\app) first.
+
+.PARAMETER WorkDir
+Work folder for extraction and staging (default: build, or $env:ROO_WIN_WORK_DIR).
+
+.PARAMETER CacheDir
+Download cache (default: <WorkDir>\cache, or $env:ROO_WIN_CACHE_DIR). Safe to keep
+between runs, e.g. with actions/cache.
+
+.PARAMETER OutDir
+Where the installer goes (default: dist, or $env:ROO_WIN_OUT_DIR).
+
+.PARAMETER ReleaseTag
+The release tag being built, such as v0.0.177. The build fails unless it is
+v<ROO_VERSION>. Default on a GitHub Actions tag build: $env:GITHUB_REF_NAME.
+
 .PARAMETER StageOnly
 Stop after staging the app folder; do not build the installer.
 #>
 [CmdletBinding()]
 param(
     [string]$UpstreamInstaller,
+    [string]$ServerZip,
+    [switch]$BuildServer,
+    [string]$ExtensionBuild,
+    [switch]$BuildExtension,
+    [string]$WorkDir = $env:ROO_WIN_WORK_DIR,
+    [string]$CacheDir = $env:ROO_WIN_CACHE_DIR,
+    [string]$OutDir = $env:ROO_WIN_OUT_DIR,
+    [string]$ReleaseTag,
     [switch]$StageOnly
 )
 
@@ -38,15 +83,31 @@ $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 Set-StrictMode -Version 2
 
+$InCi = $env:GITHUB_ACTIONS -eq 'true'
+
+# Any failure ends the script with exit code 1 (a bare throw from
+# `powershell -File` is not reliably non-zero on every host), and shows up as
+# an error annotation in GitHub Actions.
+trap {
+    $msg = "$($_.Exception.Message)"
+    if ($InCi) { Write-Host "::error title=build-windows::$($msg -replace '\r?\n', ' ')" }
+    Write-Host $msg -ForegroundColor Red
+    exit 1
+}
+
+# Resolves a path against the current directory without requiring it to exist.
+function Get-FullPath([string]$Path) { $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path) }
+
 $ScriptDir = $PSScriptRoot
 $RepoRoot = (Resolve-Path (Join-Path $ScriptDir '..\..')).Path
+$AgentRoot = Join-Path $RepoRoot 'packages\roo-agent'
 $Assets = Join-Path $ScriptDir 'assets'
 $Tools = Join-Path $ScriptDir 'tools'
-$Work = Join-Path $ScriptDir 'build'
-$Cache = Join-Path $Work 'cache'
+$Work = if ($WorkDir) { Get-FullPath $WorkDir } else { Join-Path $ScriptDir 'build' }
+$Cache = if ($CacheDir) { Get-FullPath $CacheDir } else { Join-Path $Work 'cache' }
 $StageRoot = Join-Path $Work 'stage'
 $Stage = Join-Path $StageRoot 'Roo'
-$Dist = Join-Path $ScriptDir 'dist'
+$Dist = if ($OutDir) { Get-FullPath $OutDir } else { Join-Path $ScriptDir 'dist' }
 $MacScript = Join-Path $RepoRoot 'packaging\macos\build-macos.sh'
 $MacIcon = Join-Path $RepoRoot 'packaging\macos\assets\roo.ico'
 
@@ -103,6 +164,12 @@ $UvVersion = '0.13.10'
 $UvUrl = "https://github.com/astral-sh/uv/releases/download/$UvVersion/uv-x86_64-pc-windows-msvc.zip"
 $UvSha256 = '297b3881fe1adfb922becc2c1613202abb41dc83ea5ff43d472aa087ca1f8683'
 
+# Used only when no Inno Setup 6 is installed: Inno Setup's own installer, run
+# with /PORTABLE=1 into the cache (no uninstaller, no Apps entry, no shortcuts).
+$InnoVersion = '6.7.3'
+$InnoUrl = "https://github.com/jrsoftware/issrc/releases/download/is-$($InnoVersion -replace '\.', '_')/innosetup-$InnoVersion.exe"
+$InnoSha256 = '9c73c3bae7ed48d44112a0f48e66742c00090bdb5bef71d9d3c056c66e97b732'
+
 # Source hashes of every pak in the upstream version folder.
 $UpstreamPaksSha256 = 'a1ba076d8ecc2b9b9f7a49608532733e08db6ed28352ea9639e5de39a333fcdb'
 # The four rebranded paks in assets\paks (built by tools\make-windows-paks.py
@@ -122,51 +189,91 @@ $Paks = @(
        Out = 'dc3b84a6eab21292989cab9190a4f957606a84f77e21c2445543790aebf29fc7' }
 )
 
-# The native agent server, built from this checkout and copied to assets\
-# (README.md, "Build"). Pinned so a stale copy cannot ship: the updater would
-# then offer this release forever. Paste the hash the check prints after a
-# fresh build.
-$ServerZip = Join-Path $Assets 'roo-server-resources-windows-x64.zip'
+# The native agent server. For a local build it is built from this checkout and
+# copied to assets\ (README.md, "Build"), and pinned so a stale copy cannot
+# ship: the updater would then offer this release forever. Paste the hash the
+# check prints after a fresh build. A build in this run (-BuildServer, or a
+# -ServerZip a CI job just built) is checked by version instead.
+$DefaultServerZip = Join-Path $Assets 'roo-server-resources-windows-x64.zip'
 $ServerZipSha256 = '38980d0e75829b0f035fc7be95108688764d958ffa37f5174f5aa4e7b9216fc2'
-
-# Roo's extension: the production build of apps/app. Override with
-# $env:ROO_EXTENSION_BUILD.
-$ExtensionBuild = $env:ROO_EXTENSION_BUILD
-if (-not $ExtensionBuild) { $ExtensionBuild = Join-Path $RepoRoot 'packages\roo-agent\apps\app\dist\chrome-mv3' }
 
 $Csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 
 # --- Preflight -----------------------------------------------------------------
 Step "Roo $RooVersion for Windows x64 (browser $BrowserVersion, Chromium $ChromiumVersion)"
-foreach ($tool in 'python', 'node') {
+Write-Host "Work folder: $Work"
+Write-Host "Cache:       $Cache"
+Write-Host "Output:      $Dist"
+$needed = @('python', 'node')
+if ($BuildServer -or $BuildExtension) { $needed += 'bun' }
+foreach ($tool in $needed) {
     if (-not (Get-Command $tool -ErrorAction SilentlyContinue)) { Fail "$tool is not on PATH" }
 }
 if (-not (Test-Path -LiteralPath $Csc)) { Fail "the .NET Framework 4 compiler is missing: $Csc" }
-$Iscc = $null
-if (-not $StageOnly) {
-    $candidates = @(
-        (Join-Path $env:LOCALAPPDATA 'Programs\Inno Setup 6\ISCC.exe'),
-        (Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'),
-        (Join-Path $env:ProgramFiles 'Inno Setup 6\ISCC.exe')
-    )
-    $cmd = Get-Command 'ISCC.exe' -ErrorAction SilentlyContinue
-    if ($cmd) { $candidates = @($cmd.Source) + $candidates }
-    foreach ($c in $candidates) { if ($c -and (Test-Path -LiteralPath $c)) { $Iscc = $c; break } }
-    if (-not $Iscc) { Fail 'Inno Setup 6 is not installed (winget install JRSoftware.InnoSetup), or use -StageOnly' }
-}
 if ($ExtensionVersion -ne $RooVersion) { Fail "EXTENSION_VERSION $ExtensionVersion differs from ROO_VERSION $RooVersion" }
-if (-not (Test-Path -LiteralPath (Join-Path $ExtensionBuild 'manifest.json'))) {
-    Fail "no extension build at $ExtensionBuild. Run 'bun run build' in packages\roo-agent\apps\app first."
+if ($BuildServer -and $ServerZip) { Fail 'use -BuildServer or -ServerZip, not both' }
+if ($BuildExtension -and $ExtensionBuild) { Fail 'use -BuildExtension or -ExtensionBuild, not both' }
+
+# The tag being released must be this version, so CI can never attach an
+# installer of another version to a release.
+if (-not $ReleaseTag -and $env:GITHUB_REF_TYPE -eq 'tag') { $ReleaseTag = $env:GITHUB_REF_NAME }
+if ($ReleaseTag) {
+    if ($ReleaseTag -ne "v$RooVersion") { Fail "release tag $ReleaseTag does not match ROO_VERSION $RooVersion (expected v$RooVersion)" }
+    Write-Host "Release tag: $ReleaseTag"
 }
+
+New-Item -ItemType Directory -Force $Work, $Cache, $Dist | Out-Null
+
+# --- Optional: build the server and the extension from this checkout ---------------
+# Runs the same commands README.md, "Build" lists. The old output is deleted
+# first, so a failed build can never fall back to a stale artifact.
+$serverBuiltHere = $false
+if ($BuildServer) {
+    Step 'Building the server (windows-x64)'
+    $ServerZip = Join-Path $AgentRoot 'dist\prod\server\roo-server-resources-windows-x64.zip'
+    if (Test-Path -LiteralPath $ServerZip) { Remove-Item -LiteralPath $ServerZip -Force }
+    Push-Location $AgentRoot
+    try { Invoke-Tool 'bun' @('scripts/build/server.ts', '--target=windows-x64', '--ci') } finally { Pop-Location }
+    if (-not (Test-Path -LiteralPath $ServerZip)) { Fail "the server build did not produce $ServerZip" }
+    $serverBuiltHere = $true
+}
+if ($BuildExtension) {
+    Step 'Building the extension'
+    $AppRoot = Join-Path $AgentRoot 'apps\app'
+    $ExtensionBuild = Join-Path $AppRoot 'dist\chrome-mv3'
+    if (Test-Path -LiteralPath $ExtensionBuild) { Remove-Item -LiteralPath $ExtensionBuild -Recurse -Force }
+    Push-Location $AppRoot
+    try { Invoke-Tool 'bun' @('run', 'build') } finally { Pop-Location }
+}
+
+# --- Check the extension ---------------------------------------------------------------
+# Roo's extension: the production build of apps/app.
+if (-not $ExtensionBuild) { $ExtensionBuild = $env:ROO_EXTENSION_BUILD }
+if (-not $ExtensionBuild) { $ExtensionBuild = Join-Path $AgentRoot 'apps\app\dist\chrome-mv3' }
+$ExtensionBuild = Get-FullPath $ExtensionBuild
+if (-not (Test-Path -LiteralPath (Join-Path $ExtensionBuild 'manifest.json'))) {
+    Fail "no extension build at $ExtensionBuild. Run 'bun run build' in packages\roo-agent\apps\app first, or pass -BuildExtension."
+}
+# (stage-extension.py checks its version against ROO_VERSION when staging it.)
+
+# --- Check the server artifact -------------------------------------------------------------
+if (-not $ServerZip) { $ServerZip = $DefaultServerZip }
+$ServerZip = Get-FullPath $ServerZip
 if (-not (Test-Path -LiteralPath $ServerZip)) {
-    Fail "missing $ServerZip. Build it with 'bun scripts/build/server.ts --target=windows-x64 --ci' in packages\roo-agent and copy dist\prod\server\roo-server-resources-windows-x64.zip there."
+    Fail "missing $ServerZip. Build it with 'bun scripts/build/server.ts --target=windows-x64 --ci' in packages\roo-agent and copy dist\prod\server\roo-server-resources-windows-x64.zip there, or pass -BuildServer."
 }
 $serverZipHash = Get-Sha256 $ServerZip
-if ($ServerZipSha256 -notmatch '^[0-9a-f]{64}$') {
-    Fail "the server artifact is not pinned yet. Found $serverZipHash; check it is a fresh build of this checkout, then set `$ServerZipSha256 to it."
-}
-if ($serverZipHash -ne $ServerZipSha256) {
-    Fail "server artifact mismatch: expected $ServerZipSha256, found $serverZipHash. Rebuild it with 'bun scripts/build/server.ts --target=windows-x64 --ci'."
+if ($serverBuiltHere) {
+    Write-Host 'Server artifact built in this run; checking its version instead of the pin.'
+} elseif ($ServerZipSha256 -eq $serverZipHash) {
+    Write-Host 'Server artifact matches the pin.'
+} elseif ($InCi -and (Get-Item -LiteralPath $ServerZip).LastWriteTimeUtc -gt (Get-Item -LiteralPath $PSCommandPath).LastWriteTimeUtc) {
+    # A GitHub-hosted runner starts empty, and the checkout writes this script,
+    # so a zip written after it was built in this job, from this commit.
+    Write-Host 'Server artifact was built in this CI job; checking its version instead of the pin.'
+} else {
+    Fail ("server artifact mismatch: expected $ServerZipSha256, found $serverZipHash. Rebuild it with " +
+          "'bun scripts/build/server.ts --target=windows-x64 --ci' and update the pin, or pass -BuildServer.")
 }
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $zip = [IO.Compression.ZipFile]::OpenRead($ServerZip)
@@ -176,12 +283,23 @@ try {
     $reader = New-Object IO.StreamReader($entry.Open())
     $serverMeta = $reader.ReadToEnd() | ConvertFrom-Json
     $reader.Dispose()
+    # The metadata lists every file with its hash; check the zip against it.
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try {
+        foreach ($f in $serverMeta.files) {
+            $e = $zip.GetEntry($f.path)
+            if (-not $e) { Fail "the server artifact lacks $($f.path)" }
+            $s = $e.Open()
+            try { $h = -join ($sha.ComputeHash($s) | ForEach-Object { $_.ToString('x2') }) } finally { $s.Dispose() }
+            if ($h -ne $f.sha256) { Fail "the server artifact's $($f.path) does not match its metadata" }
+        }
+    } finally { $sha.Dispose() }
 } finally { $zip.Dispose() }
+if ($serverMeta.target -ne 'windows-x64') { Fail "the server artifact is for '$($serverMeta.target)', not windows-x64" }
 if ($serverMeta.version -ne $RooVersion) {
     Fail "the server artifact is version '$($serverMeta.version)', not $RooVersion. Bump apps/server/package.json and rebuild it."
 }
-
-New-Item -ItemType Directory -Force $Cache, $Dist | Out-Null
+Write-Host "Server artifact: $ServerZip (version $($serverMeta.version), sha256 $serverZipHash)"
 
 # --- 1. Downloads ----------------------------------------------------------------
 function Get-Pinned([string]$Url, [string]$Path, [string]$Sha256) {
@@ -208,6 +326,36 @@ Get-Pinned $SevenZrUrl $SevenZr $SevenZrSha256
 Get-Pinned $SevenZipUrl $SevenZipSetup $SevenZipSha256
 Get-Pinned $RceditUrl $Rcedit $RceditSha256
 Get-Pinned $UvUrl $UvZip $UvSha256
+
+# Inno Setup 6: an installed copy if there is one, else a portable copy in the
+# cache, set up from the pinned installer.
+$Iscc = $null
+if (-not $StageOnly) {
+    $InnoPortable = Join-Path $Cache "innosetup-$InnoVersion"
+    $candidates = @(
+        (Join-Path $env:LOCALAPPDATA 'Programs\Inno Setup 6\ISCC.exe'),
+        (Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'),
+        (Join-Path $env:ProgramFiles 'Inno Setup 6\ISCC.exe'),
+        (Join-Path $InnoPortable 'ISCC.exe')
+    )
+    $cmd = Get-Command 'ISCC.exe' -ErrorAction SilentlyContinue
+    if ($cmd) { $candidates = @($cmd.Source) + $candidates }
+    foreach ($c in $candidates) { if ($c -and (Test-Path -LiteralPath $c)) { $Iscc = $c; break } }
+    if (-not $Iscc) {
+        $InnoSetup = Join-Path $Cache "innosetup\innosetup-$InnoVersion.exe"
+        Get-Pinned $InnoUrl $InnoSetup $InnoSha256
+        Write-Host "Setting up a portable Inno Setup $InnoVersion in $InnoPortable"
+        $innoLog = Join-Path $Cache 'innosetup\portable-setup.log'
+        $innoArgs = "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /CURRENTUSER /PORTABLE=1 /NOICONS " +
+                    "/DIR=`"$InnoPortable`" /LOG=`"$innoLog`""
+        $p = Start-Process -FilePath $InnoSetup -ArgumentList $innoArgs -Wait -PassThru -WindowStyle Hidden
+        $Iscc = Join-Path $InnoPortable 'ISCC.exe'
+        if ($p.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $Iscc)) {
+            Fail "setting up Inno Setup failed (exit code $($p.ExitCode)); see $innoLog"
+        }
+    }
+    Write-Host "Inno Setup: $Iscc"
+}
 Write-Host 'All downloads match their pinned hashes.'
 
 # --- 2. Extract the browser --------------------------------------------------------
@@ -434,7 +582,7 @@ Copy-Item -LiteralPath (Join-Path $RepoRoot 'LICENSE.ungoogled_chromium') -Desti
 
 $stageSize = (Get-ChildItem -LiteralPath $Stage -Recurse -File | Measure-Object -Sum Length).Sum
 Write-Host ("Staged {0} ({1:N0} MB)" -f $Stage, ($stageSize / 1MB))
-if ($StageOnly) { return }
+if ($StageOnly) { exit 0 }
 
 # --- 13. The installer ----------------------------------------------------------------------------------
 Step 'Building the installer'
@@ -445,7 +593,13 @@ Invoke-Tool $Iscc @('/Q', "/DRooVersion=$RooVersion", "/DRooVersionQuad=$RooVers
 if (-not (Test-Path -LiteralPath $Setup)) { Fail "Inno Setup did not produce $Setup" }
 
 $item = Get-Item -LiteralPath $Setup
+$setupSha256 = Get-Sha256 $Setup
 Write-Host ''
 Write-Host "Installer: $($item.FullName)"
 Write-Host ("Size:      {0:N0} bytes" -f $item.Length)
-Write-Host "SHA-256:   $(Get-Sha256 $Setup)"
+Write-Host "SHA-256:   $setupSha256"
+# For a following workflow step: steps.<id>.outputs.setup / .sha256
+if ($env:GITHUB_OUTPUT) {
+    [IO.File]::AppendAllText($env:GITHUB_OUTPUT, "setup=$($item.FullName)`nsha256=$setupSha256`n", (New-Object Text.UTF8Encoding $false))
+}
+exit 0
