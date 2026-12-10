@@ -138,9 +138,15 @@ function startGlow(): void {
 
   const overlay = document.createElement('div')
   overlay.id = GLOW_OVERLAY_ID
+  // Roo's own controls are not part of the page. Without this the agent's
+  // page snapshot listed the stop button as an unnamed page button, and a
+  // model looking for "Submit" clicked it and stopped its own run.
+  overlay.setAttribute('aria-hidden', 'true')
 
   const button = document.createElement('button')
   button.id = GLOW_STOP_BTN_ID
+  button.title = 'Stop Roo'
+  button.tabIndex = -1
   button.innerHTML =
     '<svg width="16" height="16" viewBox="0 0 16 16" fill="white" xmlns="http://www.w3.org/2000/svg"><rect x="1" y="1" width="14" height="14" rx="2"/></svg>'
   button.addEventListener('click', () => {
