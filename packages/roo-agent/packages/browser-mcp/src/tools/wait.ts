@@ -96,18 +96,18 @@ export const wait = defineTool({
       )
     }
 
-    const checkIn = startCallBudget({
-      callBudgetMs: Math.min(
-        ctx.callBudgetMs ?? waitTiming.checkInMs,
-        waitTiming.checkInMs,
-      ),
-    })
     const { session } = await ctx.session.pages.getSession(args.page)
     const expression = waitExpression(args.for, value)
 
     const startedAt = Date.now()
     const deadline =
       timeout === undefined ? Number.POSITIVE_INFINITY : startedAt + timeout
+    const checkIn = startCallBudget({
+      callBudgetMs: Math.min(
+        ctx.callBudgetMs ?? waitTiming.checkInMs,
+        waitTiming.checkInMs,
+      ),
+    })
     while (Date.now() < deadline) {
       throwIfAborted(ctx.signal)
       const race = await raceDialog(pageUiOf(ctx.session), args.page, () =>
@@ -123,6 +123,8 @@ export const wait = defineTool({
       if (result.result?.value === true) {
         return textResult(`matched (${args.for})`, { matched: true })
       }
+      // A timeout the caller set that has run out wins over a check-in.
+      if (Date.now() >= deadline) break
       if (budget.expired() || checkIn.expired()) {
         const next = {
           page: args.page,
