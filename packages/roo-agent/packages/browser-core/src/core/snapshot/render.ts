@@ -152,7 +152,8 @@ function formatStates(node: AXNode): string[] {
     const v = prop.value.value
     switch (prop.name) {
       case 'checked':
-        if (v === true) states.push('checked')
+        // CDP reports checked as a tristate string ("true"/"false"/"mixed").
+        if (v === true || v === 'true') states.push('checked')
         else if (v === 'mixed') states.push('indeterminate')
         break
       case 'disabled':

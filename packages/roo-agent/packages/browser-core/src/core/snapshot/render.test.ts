@@ -140,6 +140,41 @@ describe('renderSnapshot', () => {
     expect(out.text).toBe('- generic "Fake button" [ref=e1] [cursor=pointer]')
   })
 
+  test('shows checked radios and checkboxes (CDP sends a tristate string)', () => {
+    const nodes: AXNode[] = [
+      ax('1', 'RootWebArea', { children: ['2', '3', '4'] }),
+      ax('2', 'radio', {
+        name: name('Blue'),
+        backendDOMNodeId: 201,
+        properties: [
+          { name: 'checked', value: { type: 'tristate', value: 'true' } },
+        ],
+      }),
+      ax('3', 'radio', {
+        name: name('Green'),
+        backendDOMNodeId: 202,
+        properties: [
+          { name: 'checked', value: { type: 'tristate', value: 'false' } },
+        ],
+      }),
+      ax('4', 'checkbox', {
+        name: name('Some'),
+        backendDOMNodeId: 203,
+        properties: [
+          { name: 'checked', value: { type: 'tristate', value: 'mixed' } },
+        ],
+      }),
+    ]
+    const out = renderSnapshot(nodes, { refs: new RefMap() })
+    expect(out.text).toBe(
+      [
+        '- radio "Blue" [checked] [ref=e1]',
+        '- radio "Green" [ref=e2]',
+        '- checkbox "Some" [indeterminate] [ref=e3]',
+      ].join('\n'),
+    )
+  })
+
   test('escapes quotes in names', () => {
     const nodes: AXNode[] = [
       ax('1', 'RootWebArea', { children: ['2'] }),
