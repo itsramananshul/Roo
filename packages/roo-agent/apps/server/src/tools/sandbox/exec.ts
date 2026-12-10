@@ -10,6 +10,15 @@
  * There is deliberately no timeout (owner policy): a command runs until it
  * exits or the caller's AbortSignal fires (the user pressing Stop), which
  * kills the whole process group, not just the shell.
+ *
+ * "Exits" means the command itself. A process it started in the background
+ * (`server &`) inherits the output pipes and keeps them open after the shell
+ * is gone, which used to hold the call until that process ended, often never.
+ * Once the shell has exited, its background processes get a moment to finish
+ * writing and then the call returns with the output so far and the process
+ * group, which keeps running (see `backgroundGroup`). stdin is /dev/null and
+ * the command has no controlling terminal, so a prompt for input reads EOF or
+ * fails at once instead of waiting.
  */
 
 import { type ChildProcess, spawn } from 'node:child_process'
@@ -21,6 +30,11 @@ export const MACOS_TEMP_WRITE_DIRS = ['/private/tmp', '/private/var/folders']
 /** Per-stream capture cap; older output is dropped and counted. */
 export const MAX_CAPTURED_BYTES = 1024 * 1024
 const KILL_GRACE_MS = 2000
+/**
+ * How long the output pipes may stay open after the shell exited before the
+ * call returns without them (a background process holds them).
+ */
+export const BACKGROUND_DRAIN_MS = 1000
 
 /** Kernel write confinement is only implemented with macOS Seatbelt. */
 export function sandboxConfinementSupported(
@@ -157,6 +171,8 @@ export interface SandboxExecOptions {
   signal?: AbortSignal
   maxCapturedBytes?: number
   env?: NodeJS.ProcessEnv
+  /** Test seam for BACKGROUND_DRAIN_MS. */
+  backgroundDrainMs?: number
 }
 
 export interface SandboxExecResult {
@@ -168,6 +184,12 @@ export interface SandboxExecResult {
   droppedBytes: number
   confined: boolean
   aborted: boolean
+  /**
+   * Set when the shell exited but processes it started in the background
+   * still held its output open: their process group (pid on Windows). They
+   * keep running; output they write later is not captured.
+   */
+  backgroundGroup?: number
 }
 
 function shellArgv(command: string): string[] {
@@ -176,10 +198,15 @@ function shellArgv(command: string): string[] {
   return ['/bin/sh', '-c', command]
 }
 
-/** Kills the command's whole process tree. */
+/**
+ * Kills the command's whole process tree. On POSIX this still works after the
+ * shell itself exited: the process group lives on while a background process
+ * it started is still in it, and that is exactly what Stop must reach.
+ */
 function killTree(child: ChildProcess, signal: NodeJS.Signals): void {
-  if (child.pid === undefined || child.exitCode !== null) return
+  if (child.pid === undefined) return
   if (process.platform === 'win32') {
+    if (child.exitCode !== null) return
     spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], {
       stdio: 'ignore',
     })
@@ -233,7 +260,9 @@ export function runSandboxCommand(
     child.stderr?.on('data', (chunk: Buffer) => stderr.push(chunk))
 
     let aborted = false
+    let settled = false
     let forceKill: ReturnType<typeof setTimeout> | undefined
+    let drain: ReturnType<typeof setTimeout> | undefined
     const onAbort = () => {
       aborted = true
       killTree(child, 'SIGTERM')
@@ -241,15 +270,19 @@ export function runSandboxCommand(
       forceKill = setTimeout(() => killTree(child, 'SIGKILL'), KILL_GRACE_MS)
     }
     options.signal?.addEventListener('abort', onAbort, { once: true })
-
-    child.once('error', (error) => {
+    const cleanup = () => {
       options.signal?.removeEventListener('abort', onAbort)
       if (forceKill) clearTimeout(forceKill)
-      reject(error)
-    })
-    child.once('close', (exitCode, signal) => {
-      options.signal?.removeEventListener('abort', onAbort)
-      if (forceKill) clearTimeout(forceKill)
+      if (drain) clearTimeout(drain)
+    }
+    const finish = (
+      exitCode: number | null,
+      signal: NodeJS.Signals | null,
+      backgroundGroup?: number,
+    ) => {
+      if (settled) return
+      settled = true
+      cleanup()
       resolve({
         exitCode,
         signal,
@@ -258,7 +291,28 @@ export function runSandboxCommand(
         droppedBytes: stdout.dropped + stderr.dropped,
         confined: confine,
         aborted,
+        ...(backgroundGroup !== undefined && { backgroundGroup }),
       })
+    }
+
+    child.once('error', (error) => {
+      if (settled) return
+      settled = true
+      cleanup()
+      reject(error)
     })
+    child.once('exit', (exitCode, signal) => {
+      if (aborted) return
+      drain = setTimeout(() => {
+        // Keep reading so a background writer never blocks on a full pipe,
+        // but stop keeping its output and stop waiting for it.
+        for (const stream of [child.stdout, child.stderr]) {
+          stream?.removeAllListeners('data')
+          stream?.on('data', () => {})
+        }
+        finish(exitCode, signal, child.pid)
+      }, options.backgroundDrainMs ?? BACKGROUND_DRAIN_MS)
+    })
+    child.once('close', (exitCode, signal) => finish(exitCode, signal))
   })
 }
