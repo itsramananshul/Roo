@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'bun:test'
 import type { BrowserSession } from '@roo/browser-core/core/session'
 import { executeTool } from './framework'
-import { pickElement, point } from './point'
+import { pickElement, point, pointTiming } from './point'
 
 /**
  * A fake tab: CDP calls answer from `answers` (default `{}`), page events are
@@ -261,5 +261,30 @@ describe('point tool', () => {
     expect(cancelled.structuredContent).toMatchObject({ status: 'cancelled' })
     await tab.until(() => !tab.listening('Overlay.inspectNodeRequested'))
     expect(tab.listening('Overlay.inspectNodeRequested')).toBe(false)
+  })
+
+  it('checks back in even when the client has no call budget', async () => {
+    const tab = fakeTab()
+    const saved = pointTiming.checkInMs
+    pointTiming.checkInMs = 0
+    try {
+      const asked = await Promise.race([
+        executeTool(
+          point,
+          { page: 5, action: 'ask' },
+          { session: tab.session },
+        ),
+        Bun.sleep(3_000).then(() => undefined),
+      ])
+      if (!asked) throw new Error('point is still waiting for the user')
+      expect(asked.structuredContent).toMatchObject({ status: 'waiting' })
+      await executeTool(
+        point,
+        { page: 5, action: 'cancel' },
+        { session: tab.session },
+      )
+    } finally {
+      pointTiming.checkInMs = saved
+    }
   })
 })

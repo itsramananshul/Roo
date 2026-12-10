@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'bun:test'
 import type { BrowserSession } from '@roo/browser-core/core/session'
-import { webMcpCatalogNotice } from './webmcp'
+import { executeTool } from './framework'
+import { webMcpCatalogNotice, webmcp } from './webmcp'
 
 /** A browser whose monitor session reports WebMCP tools on enable. */
 function fakeBrowser(tools: () => { name: string; frameId: string }[]) {
@@ -28,7 +29,11 @@ function fakeBrowser(tools: () => { name: string; frameId: string }[]) {
         enable: async () => {
           fire('WebMCP.toolsAdded', { tools: tools() })
         },
+        // The page never answers on its own.
+        invokeTool: async () => ({ invocationId: 'inv-1' }),
+        cancelInvocation: async () => ({}),
       },
+      Page: { enable: async () => ({}) },
     }),
   }
   const session = {
@@ -75,5 +80,35 @@ describe('WebMCP catalog announcement', () => {
       },
     } as unknown as BrowserSession
     expect(await webMcpCatalogNotice(broken, 1)).toBeNull()
+  })
+})
+
+describe('WebMCP call on a page that goes away', () => {
+  it('ends the call when the page navigates before the tool answers', async () => {
+    const { session, fire } = fakeBrowser(() => [
+      { name: 'search_items', frameId: 'f' },
+    ])
+    Object.assign(session.pages, {
+      getInfo: () => ({ url: 'https://shop.test/' }),
+    })
+    const call = executeTool(
+      webmcp,
+      { page: 1, action: 'call', tool: 'search_items', input: {} },
+      { session },
+    )
+    setTimeout(
+      () => fire('Page.frameNavigated', { frame: { id: 'f', url: 'x' } }),
+      // After the catalog settle wait, while the call waits for the answer.
+      600,
+    )
+    const result = await Promise.race([
+      call,
+      Bun.sleep(2_000).then(() => undefined),
+    ])
+    if (!result) throw new Error('the call is still waiting')
+    expect(result.isError).toBe(true)
+    expect(
+      (result.content as Array<{ text?: string }>)[0]?.text ?? '',
+    ).toContain('the page navigated before the tool answered')
   })
 })
