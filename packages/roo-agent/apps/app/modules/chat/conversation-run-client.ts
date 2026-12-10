@@ -94,3 +94,13 @@ export async function requestConversationStop(
     return false
   }
 }
+
+/**
+ * What a steer's response means: queued on the live run; the run ended
+ * between the click and the request (409), so it becomes a new turn; or a
+ * failure, where the text must stay with the user rather than be resent.
+ */
+export function steerOutcome(status: number): 'queued' | 'new-turn' | 'failed' {
+  if (status >= 200 && status < 300) return 'queued'
+  return status === 409 ? 'new-turn' : 'failed'
+}

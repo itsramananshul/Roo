@@ -4,6 +4,7 @@ import {
   fetchConversationRunState,
   fetchRunningConversationIds,
   requestConversationStop,
+  steerOutcome,
 } from './conversation-run-client'
 
 describe('conversation run client', () => {
@@ -107,5 +108,13 @@ describe('conversation run client', () => {
         offline as unknown as typeof fetch,
       ),
     ).toBe(false)
+  })
+
+  it('resends a steer as a new turn only when the run already ended', () => {
+    expect(steerOutcome(200)).toBe('queued')
+    expect(steerOutcome(409)).toBe('new-turn')
+    expect(steerOutcome(400)).toBe('failed')
+    expect(steerOutcome(403)).toBe('failed')
+    expect(steerOutcome(503)).toBe('failed')
   })
 })
