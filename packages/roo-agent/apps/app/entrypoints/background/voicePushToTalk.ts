@@ -1,4 +1,4 @@
-import { openSidePanel } from '@/lib/browser/toggleSidePanel'
+import { isSidePanelOpen, openSidePanel } from '@/lib/browser/toggleSidePanel'
 import {
   onVoiceMessage,
   type PushToTalkPanelState,
@@ -40,7 +40,7 @@ async function ensurePanelOpen(target: {
   windowId: number
 }): Promise<PushToTalkPanelState> {
   try {
-    if (await chrome.sidePanel.browserosIsOpen({ tabId: target.tabId })) {
+    if (await isSidePanelOpen(target.tabId)) {
       return 'open'
     }
     const { opened } = await openSidePanel(target)

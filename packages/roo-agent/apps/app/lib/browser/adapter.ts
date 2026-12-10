@@ -1,9 +1,34 @@
 // biome-ignore-all lint/suspicious/noExplicitAny: Low-level browser API adapter requires flexible types
 /// <reference path="./chrome-browser-os.d.ts" />
 
+import {
+  ROO_BROWSER_EXTENSION_API,
+  rooBrowserPrefName,
+} from '@roo/shared/constants/browser-interface'
+
 export type PrefObject = chrome.browserOS.PrefObject
 export type ChoosePathOptions = chrome.browserOS.ChoosePathOptions
 export type SelectedPath = chrome.browserOS.SelectedPath
+
+type BrowserApi = typeof chrome.browserOS & {
+  getRooVersionNumber?: (callback: (version: string) => void) => void
+}
+
+/**
+ * The browser's own extension API: `chrome.roo` in Roo's own browser build,
+ * `chrome.browserOS` in the prebuilt browser. Same functions under both.
+ */
+function browserApi(): BrowserApi | undefined {
+  const api = (chrome as any)[ROO_BROWSER_EXTENSION_API.NAMESPACE]
+  return (api ?? chrome.browserOS) as BrowserApi | undefined
+}
+
+/** Roo's own build registers the BROWSER_PREFS names as roo.* (see browser-interface). */
+function prefName(name: string): string {
+  return (chrome as any)[ROO_BROWSER_EXTENSION_API.NAMESPACE]
+    ? rooBrowserPrefName(name)
+    : name
+}
 
 export class RooAdapter {
   private static instance: RooAdapter | null = null
@@ -19,12 +44,13 @@ export class RooAdapter {
 
   async getVersion(): Promise<string | null> {
     return new Promise<string | null>((resolve, reject) => {
-      if (typeof chrome.browserOS.getVersionNumber !== 'function') {
+      const api = browserApi()
+      if (typeof api?.getVersionNumber !== 'function') {
         resolve(null)
         return
       }
 
-      chrome.browserOS.getVersionNumber((version: string) => {
+      api.getVersionNumber((version: string) => {
         if (chrome.runtime.lastError) {
           reject(new Error(chrome.runtime.lastError.message || 'Unknown error'))
         } else {
@@ -36,12 +62,15 @@ export class RooAdapter {
 
   async getRooVersion(): Promise<string | null> {
     return new Promise<string | null>((resolve, reject) => {
-      if (typeof chrome.browserOS.getBrowserosVersionNumber !== 'function') {
+      const api = browserApi()
+      const getRooVersionNumber =
+        api?.getRooVersionNumber ?? api?.getBrowserosVersionNumber
+      if (typeof getRooVersionNumber !== 'function') {
         resolve(null)
         return
       }
 
-      chrome.browserOS.getBrowserosVersionNumber((version: string) => {
+      getRooVersionNumber.call(api, (version: string) => {
         if (chrome.runtime.lastError) {
           reject(new Error(chrome.runtime.lastError.message || 'Unknown error'))
         } else {
@@ -52,12 +81,13 @@ export class RooAdapter {
   }
 
   async getPref(name: string): Promise<PrefObject> {
-    if (typeof chrome.browserOS?.getPref !== 'function') {
+    const api = browserApi()
+    if (typeof api?.getPref !== 'function') {
       throw new Error('getPref API not available')
     }
 
     return new Promise<PrefObject>((resolve, reject) => {
-      chrome.browserOS.getPref(name, (pref: PrefObject) => {
+      api.getPref(prefName(name), (pref: PrefObject) => {
         if (chrome.runtime.lastError) {
           reject(new Error(chrome.runtime.lastError.message || 'Unknown error'))
         } else {
@@ -68,7 +98,8 @@ export class RooAdapter {
   }
 
   async setPref(name: string, value: any, pageId?: string): Promise<boolean> {
-    if (typeof chrome.browserOS?.setPref !== 'function') {
+    const api = browserApi()
+    if (typeof api?.setPref !== 'function') {
       throw new Error('setPref API not available')
     }
 
@@ -82,15 +113,16 @@ export class RooAdapter {
       }
 
       if (pageId !== undefined) {
-        chrome.browserOS.setPref(name, value, pageId, callback)
+        api.setPref(prefName(name), value, pageId, callback)
       } else {
-        chrome.browserOS.setPref(name, value, callback)
+        api.setPref(prefName(name), value, callback)
       }
     })
   }
 
   async choosePath(options?: ChoosePathOptions): Promise<SelectedPath | null> {
-    if (typeof chrome.browserOS?.choosePath !== 'function') {
+    const api = browserApi()
+    if (typeof api?.choosePath !== 'function') {
       throw new Error('choosePath API not available')
     }
 
@@ -104,20 +136,23 @@ export class RooAdapter {
       }
 
       if (options) {
-        chrome.browserOS.choosePath(options, callback)
+        api.choosePath(options, callback)
       } else {
-        chrome.browserOS.choosePath(callback)
+        api.choosePath(callback)
       }
     })
   }
 
   isAPIAvailable(method: string): boolean {
-    return method in chrome.browserOS
+    const api = browserApi()
+    return api !== undefined && method in api
   }
 
   getAvailableAPIs(): string[] {
-    return Object.keys(chrome.browserOS).filter(
-      (key) => typeof (chrome.browserOS as any)[key] === 'function',
+    const api = browserApi()
+    if (!api) return []
+    return Object.keys(api).filter(
+      (key) => typeof (api as any)[key] === 'function',
     )
   }
 }
