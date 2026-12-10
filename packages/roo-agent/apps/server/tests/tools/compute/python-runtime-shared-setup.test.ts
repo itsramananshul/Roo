@@ -81,8 +81,18 @@ esac
       return []
     }
   }
-  // The stand-in download ends when its sleep is killed.
-  const finishDownload = () => Bun.spawnSync(['pkill', '-f', `sleep ${marker}`])
+  const downloadRunning = () =>
+    Bun.spawnSync(['pgrep', '-f', `sleep ${marker}`])
+      .stdout.toString()
+      .trim() !== ''
+  // The stand-in download ends when its sleep is killed. On a busy machine the
+  // sleep may not have started yet; killing nothing would leave the setup
+  // waiting out the whole sleep, so wait until it is running first.
+  const finishDownload = async () => {
+    const deadline = Date.now() + 10_000
+    while (!downloadRunning() && Date.now() < deadline) await Bun.sleep(25)
+    Bun.spawnSync(['pkill', '-f', `sleep ${marker}`])
+  }
 
   it("a later caller's Stop ends only its own wait", async () => {
     const first = settled(ensurePythonRuntime(new AbortController().signal))
@@ -98,7 +108,7 @@ esac
     )
     expect(pythonSetupInProgress()).toBe(true)
 
-    finishDownload()
+    await finishDownload()
     const firstResult = await raceHang(first, 10_000)
     expect(firstResult).toMatchObject({ ok: true })
     expect(uvCalls().filter((call) => call === 'python')).toHaveLength(1)
@@ -112,7 +122,7 @@ esac
     stop.abort()
     expect(await raceHang(first, 2_000)).toMatchObject({ ok: false })
 
-    finishDownload()
+    await finishDownload()
     const secondResult = await raceHang(second, 10_000)
     expect(secondResult).toMatchObject({ ok: true })
     expect(
@@ -140,8 +150,51 @@ esac
 
     const again = settled(ensurePythonRuntime())
     await Bun.sleep(300)
-    finishDownload()
+    await finishDownload()
     expect(await raceHang(again, 10_000)).toMatchObject({ ok: true })
     expect(uvCalls().filter((call) => call === 'python')).toHaveLength(2)
   }, 20_000)
+
+  it('a setup stuck in another runtime folder neither blocks nor absorbs this one', async () => {
+    // Folder A's download never finishes during this test.
+    const stuckStop = new AbortController()
+    const stuck = settled(ensurePythonRuntime(stuckStop.signal))
+    await Bun.sleep(100)
+
+    const otherMarker = `66.${Math.floor(Math.random() * 1e6)}`
+    const otherUv = join(dir, 'bin', 'uv-b')
+    writeFileSync(
+      otherUv,
+      readFileSync(process.env[UV_PATH_ENV] as string, 'utf8').replace(
+        `sleep ${marker}`,
+        `sleep ${otherMarker}`,
+      ),
+    )
+    chmodSync(otherUv, 0o755)
+    const otherDir = join(dir, 'python-b')
+    process.env[PYTHON_DIR_ENV] = otherDir
+    process.env[UV_PATH_ENV] = otherUv
+    try {
+      const other = settled(ensurePythonRuntime())
+      const deadline = Date.now() + 10_000
+      while (
+        Bun.spawnSync(['pgrep', '-f', `sleep ${otherMarker}`])
+          .stdout.toString()
+          .trim() === '' &&
+        Date.now() < deadline
+      )
+        await Bun.sleep(25)
+      Bun.spawnSync(['pkill', '-f', `sleep ${otherMarker}`])
+      const result = await raceHang(other, 10_000)
+      expect(result).toMatchObject({ ok: true })
+      expect(
+        (result as { value: { runtimeDir: string } }).value.runtimeDir,
+      ).toBe(otherDir)
+    } finally {
+      Bun.spawnSync(['pkill', '-f', `sleep ${otherMarker}`])
+      process.env[PYTHON_DIR_ENV] = runtimeDir
+      stuckStop.abort()
+      await raceHang(stuck, 2_000)
+    }
+  }, 30_000)
 })

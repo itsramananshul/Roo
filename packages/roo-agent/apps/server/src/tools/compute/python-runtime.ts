@@ -370,13 +370,17 @@ interface SharedSetup {
   waiters: number
 }
 
-let shared: SharedSetup | undefined
-/** The latest setup, settled or not: a new one starts after it has cleaned up. */
-let lastSetup: Promise<unknown> = Promise.resolve()
+/**
+ * Per runtime directory: the setup in progress, and the latest setup (settled
+ * or not), so a new one starts only after the last one in that directory has
+ * cleaned up. Another directory's setup never blocks or absorbs this one.
+ */
+const sharedByDir = new Map<string, SharedSetup>()
+const lastSetupByDir = new Map<string, Promise<unknown>>()
 
 function startSetup(runtimeDir: string): SharedSetup {
   const stop = new AbortController()
-  const prior = lastSetup
+  const prior = lastSetupByDir.get(runtimeDir) ?? Promise.resolve()
   const setup: SharedSetup = {
     stop,
     waiters: 0,
@@ -388,12 +392,13 @@ function startSetup(runtimeDir: string): SharedSetup {
       return buildRuntime(runtimeDir, stop.signal)
     })(),
   }
-  setup.promise
-    .catch(() => {})
-    .finally(() => {
-      if (shared === setup) shared = undefined
-    })
-  lastSetup = setup.promise
+  const settled = setup.promise.catch(() => {})
+  settled.finally(() => {
+    if (sharedByDir.get(runtimeDir) === setup) sharedByDir.delete(runtimeDir)
+    if (lastSetupByDir.get(runtimeDir) === settled)
+      lastSetupByDir.delete(runtimeDir)
+  })
+  lastSetupByDir.set(runtimeDir, settled)
   return setup
 }
 
@@ -441,8 +446,11 @@ export async function ensurePythonRuntime(
     return ready()
   }
   if (signal?.aborted) throw new PythonRuntimeError('Stopped by the user.')
-  shared ??= startSetup(runtimeDir)
-  const setup = shared
+  let setup = sharedByDir.get(runtimeDir)
+  if (!setup) {
+    setup = startSetup(runtimeDir)
+    sharedByDir.set(runtimeDir, setup)
+  }
   setup.waiters++
   try {
     const setupNote = await waitUnlessStopped(setup.promise, signal)
@@ -458,14 +466,14 @@ export async function ensurePythonRuntime(
       // Nobody is waiting any more: stop the download, and let the next
       // caller start a fresh setup once this one has cleaned up.
       setup.stop.abort()
-      if (shared === setup) shared = undefined
+      if (sharedByDir.get(runtimeDir) === setup) sharedByDir.delete(runtimeDir)
     }
   }
 }
 
 /** Test hook: whether a first-use setup is in progress. */
 export function pythonSetupInProgress(): boolean {
-  return shared !== undefined
+  return sharedByDir.has(pythonRuntimeDir())
 }
 
 /** Whether the runtime is already set up (no download needed). */
