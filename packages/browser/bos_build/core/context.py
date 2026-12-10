@@ -355,14 +355,8 @@ class Context:
         return tuple(required.items())
 
     def get_product_gn_args(self) -> list[str]:
-        """Product GN args: release bakes identity; debug keeps the runtime
-        product switch working (it needs both server resource sets)."""
-        dev_build = "true" if self.build_type == "debug" else "false"
-        return [
-            f'browseros_product = "{self.product.gn_product}"',
-            f"browseros_allow_runtime_product_override = {dev_build}",
-            f"browseros_package_all_server_resources = {dev_build}",
-        ]
+        """Product GN args. Roo builds a single product, so there are none."""
+        return []
 
     def get_features_yaml_path(self) -> Path:
         """Get the canonical feature registry path."""

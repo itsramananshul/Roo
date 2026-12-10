@@ -1,13 +1,13 @@
 diff --git a/chrome/test/BUILD.gn b/chrome/test/BUILD.gn
-index 167b043f9a1f7ec59d8e10705b4956b5647f6886..c8868501943955756fb59eb97403a2e08157eaf4 100644
+index 167b043f9a1f7ec59d8e10705b4956b5647f6886..35e2d9adf83652bcc9938c9b4e69856750b7c848 100644
 --- a/chrome/test/BUILD.gn
 +++ b/chrome/test/BUILD.gn
 @@ -4872,6 +4872,8 @@ test("unit_tests") {
      "//chrome/browser/breadcrumbs:unit_tests",
      "//chrome/browser/browser_actuator:unit_tests",
      "//chrome/browser/browser_actuator/internals:unit_tests",
-+    "//chrome/browser/browseros/core:unit_tests",
-+    "//chrome/browser/browseros/server:unit_tests",
++    "//chrome/browser/roo/core:unit_tests",
++    "//chrome/browser/roo/server:unit_tests",
      "//chrome/browser/browsing_data:constants",
      "//chrome/browser/browsing_data:unit_tests",
      "//chrome/browser/btm:unit_tests",

@@ -1,9 +1,9 @@
 diff --git a/chrome/browser/ui/views/side_panel/third_party_llm/third_party_llm_panel_coordinator.cc b/chrome/browser/ui/views/side_panel/third_party_llm/third_party_llm_panel_coordinator.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..cf3c654ac43ad44eafa600b6fbe6d30be682a19a
+index 0000000000000000000000000000000000000000..5c8847eb3068807a2e91d1ad84171b76e8695c69
 --- /dev/null
 +++ b/chrome/browser/ui/views/side_panel/third_party_llm/third_party_llm_panel_coordinator.cc
-@@ -0,0 +1,1177 @@
+@@ -0,0 +1,1171 @@
 +// Copyright 2024 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -79,13 +79,12 @@ index 0000000000000000000000000000000000000000..cf3c654ac43ad44eafa600b6fbe6d30b
 +#include "content/public/browser/file_select_listener.h"
 +#include "third_party/blink/public/common/mediastream/media_stream_request.h"
 +#include "content/public/browser/render_frame_host.h"
-+#include "chrome/browser/browseros/metrics/browseros_metrics.h"
 +
 +namespace {
 +
 +// Preference names
-+const char kThirdPartyLlmProvidersPref[] = "browseros.third_party_llm.providers";
-+const char kThirdPartyLlmSelectedProviderPref[] = "browseros.third_party_llm.selected_provider";
++const char kThirdPartyLlmProvidersPref[] = "roo.third_party_llm.providers";
++const char kThirdPartyLlmSelectedProviderPref[] = "roo.third_party_llm.selected_provider";
 +
 +bool IsRestorableProviderUrl(const GURL& url) {
 +  return url.is_valid() && url.SchemeIsHTTPOrHTTPS();
@@ -168,7 +167,7 @@ index 0000000000000000000000000000000000000000..cf3c654ac43ad44eafa600b6fbe6d30b
 +  // If provider list size changed, reset to first provider for safety
 +  // This handles providers being added/removed while panel was closed
 +  if (providers_.size() != previous_size) {
-+    LOG(INFO) << "[browseros] Provider list size changed from " << previous_size
++    LOG(INFO) << "[roo] Provider list size changed from " << previous_size
 +              << " to " << providers_.size() << ", resetting to first provider";
 +    current_provider_index_ = 0;
 +    if (PrefService* prefs = GetProfile()->GetPrefs()) {
@@ -397,7 +396,6 @@ index 0000000000000000000000000000000000000000..cf3c654ac43ad44eafa600b6fbe6d30b
 +  shortcuts_label->SetFontList(
 +      shortcuts_label->font_list().DeriveWithSizeDelta(-1));
 +  
-+  browseros_metrics::BrowserOSMetrics::Log("llmchat.created");
 +  
 +  return container;
 +}
@@ -426,7 +424,7 @@ index 0000000000000000000000000000000000000000..cf3c654ac43ad44eafa600b6fbe6d30b
 +void ThirdPartyLlmPanelCoordinator::LoadProvidersFromPrefs() {
 +  PrefService* prefs = GetProfile()->GetPrefs();
 +  if (!prefs) {
-+    LOG(ERROR) << "[browseros] Failed to get PrefService";
++    LOG(ERROR) << "[roo] Failed to get PrefService";
 +    providers_ = GetDefaultProviders();
 +    return;
 +  }
@@ -438,7 +436,7 @@ index 0000000000000000000000000000000000000000..cf3c654ac43ad44eafa600b6fbe6d30b
 +  if (!providers_list.empty()) {
 +    for (const base::Value& item : providers_list) {
 +      if (!item.is_dict()) {
-+        LOG(WARNING) << "[browseros] Invalid provider entry (not a dict), skipping";
++        LOG(WARNING) << "[roo] Invalid provider entry (not a dict), skipping";
 +        continue;
 +      }
 +
@@ -446,18 +444,18 @@ index 0000000000000000000000000000000000000000..cf3c654ac43ad44eafa600b6fbe6d30b
 +      const std::string* url = item.GetDict().FindString("url");
 +
 +      if (!name || name->empty()) {
-+        LOG(WARNING) << "[browseros] Provider missing name, skipping";
++        LOG(WARNING) << "[roo] Provider missing name, skipping";
 +        continue;
 +      }
 +
 +      if (!url || url->empty()) {
-+        LOG(WARNING) << "[browseros] Provider missing URL, skipping";
++        LOG(WARNING) << "[roo] Provider missing URL, skipping";
 +        continue;
 +      }
 +
 +      GURL provider_url(*url);
 +      if (!provider_url.is_valid()) {
-+        LOG(WARNING) << "[browseros] Invalid provider URL: " << *url;
++        LOG(WARNING) << "[roo] Invalid provider URL: " << *url;
 +        continue;
 +      }
 +
@@ -467,7 +465,7 @@ index 0000000000000000000000000000000000000000..cf3c654ac43ad44eafa600b6fbe6d30b
 +
 +  // If no valid providers loaded, use defaults
 +  if (providers_.empty()) {
-+    LOG(INFO) << "[browseros] No providers in prefs, using defaults";
++    LOG(INFO) << "[roo] No providers in prefs, using defaults";
 +    providers_ = GetDefaultProviders();
 +    SaveProvidersToPrefs();
 +  }
@@ -475,7 +473,7 @@ index 0000000000000000000000000000000000000000..cf3c654ac43ad44eafa600b6fbe6d30b
 +  // Load selected provider index
 +  int selected_index = prefs->GetInteger(kThirdPartyLlmSelectedProviderPref);
 +  if (selected_index < 0 || static_cast<size_t>(selected_index) >= providers_.size()) {
-+    LOG(WARNING) << "[browseros] Invalid selected provider index: " << selected_index
++    LOG(WARNING) << "[roo] Invalid selected provider index: " << selected_index
 +                 << ", resetting to 0";
 +    current_provider_index_ = 0;
 +    prefs->SetInteger(kThirdPartyLlmSelectedProviderPref, 0);
@@ -487,7 +485,7 @@ index 0000000000000000000000000000000000000000..cf3c654ac43ad44eafa600b6fbe6d30b
 +void ThirdPartyLlmPanelCoordinator::SaveProvidersToPrefs() {
 +  PrefService* prefs = GetProfile()->GetPrefs();
 +  if (!prefs) {
-+    LOG(ERROR) << "[browseros] Failed to get PrefService for saving";
++    LOG(ERROR) << "[roo] Failed to get PrefService for saving";
 +    return;
 +  }
 +
@@ -509,13 +507,12 @@ index 0000000000000000000000000000000000000000..cf3c654ac43ad44eafa600b6fbe6d30b
 +    return;
 +
 +  if (new_provider_index >= providers_.size()) {
-+    LOG(ERROR) << "[browseros] Invalid provider index: " << new_provider_index;
++    LOG(ERROR) << "[roo] Invalid provider index: " << new_provider_index;
 +    return;
 +  }
 +
 +  provider_change_in_progress_ = true;
 +
-+  browseros_metrics::BrowserOSMetrics::Log("llmchat.provider.changed");
 +
 +  if (owned_web_contents_) {
 +    GURL current_url = owned_web_contents_->GetURL();
@@ -681,7 +678,6 @@ index 0000000000000000000000000000000000000000..cf3c654ac43ad44eafa600b6fbe6d30b
 +  ui::ScopedClipboardWriter clipboard_writer(ui::ClipboardBuffer::kCopyPaste);
 +  clipboard_writer.WriteImage(image.AsBitmap());
 +  
-+  browseros_metrics::BrowserOSMetrics::Log("llmchat.screenshot.captured");
 +
 +  // Show success feedback
 +  if (copy_feedback_label_) {
@@ -737,7 +733,6 @@ index 0000000000000000000000000000000000000000..cf3c654ac43ad44eafa600b6fbe6d30b
 +    ui::ScopedClipboardWriter clipboard_writer(ui::ClipboardBuffer::kCopyPaste);
 +    clipboard_writer.WriteText(formatted_output);
 +    
-+    browseros_metrics::BrowserOSMetrics::Log("llmchat.content.copied");
 +    
 +    // Show feedback message
 +    if (copy_feedback_label_) {
@@ -939,7 +934,7 @@ index 0000000000000000000000000000000000000000..cf3c654ac43ad44eafa600b6fbe6d30b
 +    content::WebContents* web_contents,
 +    const content::MediaStreamRequest& request,
 +    content::MediaResponseCallback callback) {
-+  LOG(INFO) << "[browseros] Media access requested for origin: "
++  LOG(INFO) << "[roo] Media access requested for origin: "
 +            << request.url_origin.Serialize()
 +            << " audio: " << (request.audio_type !=
 +                blink::mojom::MediaStreamType::NO_SERVICE)
@@ -965,7 +960,7 @@ index 0000000000000000000000000000000000000000..cf3c654ac43ad44eafa600b6fbe6d30b
 +    // 2. User explicitly opened them in the LLM panel
 +    // 3. Voice input is expected functionality
 +
-+    LOG(INFO) << "[browseros] Auto-granting media permission for trusted LLM: "
++    LOG(INFO) << "[roo] Auto-granting media permission for trusted LLM: "
 +              << origin_url.host();
 +
 +    // Get available audio devices
@@ -1007,7 +1002,7 @@ index 0000000000000000000000000000000000000000..cf3c654ac43ad44eafa600b6fbe6d30b
 +  for (const auto& provider : providers_) {
 +    if (origin_url.host() == provider.url.host()) {
 +      // Auto-grant permission check for trusted LLM sites
-+      VLOG(2) << "[browseros] Media permission check for trusted LLM origin: "
++      VLOG(2) << "[roo] Media permission check for trusted LLM origin: "
 +              << security_origin.Serialize()
 +              << " type: " << static_cast<int>(type)
 +              << " result: true (auto-granted)";
@@ -1020,7 +1015,7 @@ index 0000000000000000000000000000000000000000..cf3c654ac43ad44eafa600b6fbe6d30b
 +      ->CheckMediaAccessPermission(render_frame_host, security_origin,
 +                                   type, /*extension=*/nullptr);
 +
-+  VLOG(2) << "[browseros] Media permission check for origin: "
++  VLOG(2) << "[roo] Media permission check for origin: "
 +          << security_origin.Serialize()
 +          << " type: " << static_cast<int>(type)
 +          << " result: " << has_permission;
@@ -1156,7 +1151,6 @@ index 0000000000000000000000000000000000000000..cf3c654ac43ad44eafa600b6fbe6d30b
 +      break;
 +  }
 +  if (!event_name.empty()) {
-+    browseros_metrics::BrowserOSMetrics::Log(event_name);
 +  }
 +  
 +  switch (command_id) {

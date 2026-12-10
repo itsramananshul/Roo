@@ -1,5 +1,5 @@
 diff --git a/chrome/browser/importer/profile_writer.cc b/chrome/browser/importer/profile_writer.cc
-index 35842f390f52847f831c29b11c4a3bfad78c0e8a..15d16e897247878bd912e61f5f5725244e4f4f31 100644
+index 35842f390f52847f831c29b11c4a3bfad78c0e8a..98fe8344f84dfb5693faa8220c42e30c5996ca06 100644
 --- a/chrome/browser/importer/profile_writer.cc
 +++ b/chrome/browser/importer/profile_writer.cc
 @@ -11,6 +11,7 @@
@@ -14,7 +14,7 @@ index 35842f390f52847f831c29b11c4a3bfad78c0e8a..15d16e897247878bd912e61f5f572524
  #include "components/prefs/pref_service.h"
  #include "components/search_engines/template_url.h"
  #include "components/search_engines/template_url_service.h"
-+#include "chrome/utility/importer/browseros/chrome_cookie_importer.h"
++#include "chrome/utility/importer/roo/chrome_cookie_importer.h"
  #include "components/user_data_importer/common/imported_bookmark_entry.h"
 +#include "content/public/browser/storage_partition.h"
 +#include "net/cookies/canonical_cookie.h"

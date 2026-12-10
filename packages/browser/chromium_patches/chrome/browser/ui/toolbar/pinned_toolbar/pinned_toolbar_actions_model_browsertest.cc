@@ -1,12 +1,12 @@
 diff --git a/chrome/browser/ui/toolbar/pinned_toolbar/pinned_toolbar_actions_model_browsertest.cc b/chrome/browser/ui/toolbar/pinned_toolbar/pinned_toolbar_actions_model_browsertest.cc
-index bedf19f6dc172877221249e53ecd736563c7fe99..5a72cce2a4724a9df8eb2d8233a2665fa53257a1 100644
+index bedf19f6dc172877221249e53ecd736563c7fe99..5fb1963cd8d79d243ff20221a643933c1bcdb52a 100644
 --- a/chrome/browser/ui/toolbar/pinned_toolbar/pinned_toolbar_actions_model_browsertest.cc
 +++ b/chrome/browser/ui/toolbar/pinned_toolbar/pinned_toolbar_actions_model_browsertest.cc
 @@ -7,6 +7,7 @@
  #include <memory>
  
  #include "base/test/scoped_feature_list.h"
-+#include "chrome/browser/browseros/core/browseros_prefs.h"
++#include "chrome/browser/roo/core/roo_prefs.h"
  #include "chrome/browser/ui/actions/chrome_action_id.h"
  #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
  #include "chrome/browser/ui/toolbar/pinned_toolbar/pinned_toolbar_actions_model_factory.h"
@@ -28,13 +28,13 @@ index bedf19f6dc172877221249e53ecd736563c7fe99..5a72cce2a4724a9df8eb2d8233a2665f
 +  EXPECT_TRUE(prefs->GetBoolean(browseros::prefs::kShowAssistant));
 +
 +  model()->EnsureAlwaysPinnedActions();
-+  EXPECT_TRUE(model()->Contains(kActionBrowserOSAgent));
++  EXPECT_TRUE(model()->Contains(kActionRooAgent));
 +
 +  prefs->SetBoolean(browseros::prefs::kShowAssistant, false);
-+  EXPECT_FALSE(model()->Contains(kActionBrowserOSAgent));
++  EXPECT_FALSE(model()->Contains(kActionRooAgent));
 +
 +  prefs->SetBoolean(browseros::prefs::kShowAssistant, true);
-+  EXPECT_TRUE(model()->Contains(kActionBrowserOSAgent));
++  EXPECT_TRUE(model()->Contains(kActionRooAgent));
 +}
 +
  // TODO(dljames): Write tests for guest and incognito mode profile that check

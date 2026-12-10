@@ -1,5 +1,5 @@
 diff --git a/chrome/browser/extensions/external_provider_manager.cc b/chrome/browser/extensions/external_provider_manager.cc
-index 80ac525552c03f173ae13812bce4dc57222dec53..32c79687cabc0bb685a99128549a29a6355d1d10 100644
+index 80ac525552c03f173ae13812bce4dc57222dec53..36358d036c6580f64ba6ba5f8e874853e8c33dcc 100644
 --- a/chrome/browser/extensions/external_provider_manager.cc
 +++ b/chrome/browser/extensions/external_provider_manager.cc
 @@ -4,6 +4,7 @@
@@ -14,7 +14,7 @@ index 80ac525552c03f173ae13812bce4dc57222dec53..32c79687cabc0bb685a99128549a29a6
  #include "base/trace_event/trace_event.h"
  #include "base/version.h"
  #include "build/build_config.h"
-+#include "chrome/browser/browseros/core/browseros_constants.h"
++#include "chrome/browser/roo/core/roo_constants.h"
  #include "chrome/browser/extensions/corrupted_extension_reinstaller.h"
  #include "chrome/browser/extensions/extension_error_controller.h"
  #include "chrome/browser/extensions/external_install_manager.h"

@@ -1,13 +1,13 @@
 diff --git a/chrome/installer/setup/BUILD.gn b/chrome/installer/setup/BUILD.gn
-index 8967d1094ffe3d0e6bc5eb4bfe38e302e4ac26a6..f98810deb6a12fa4a44a8bf034bf5c7af4e79769 100644
+index 8967d1094ffe3d0e6bc5eb4bfe38e302e4ac26a6..a8cd7dc9214bd3e33d37fce243a28d1accd12234 100644
 --- a/chrome/installer/setup/BUILD.gn
 +++ b/chrome/installer/setup/BUILD.gn
 @@ -11,6 +11,8 @@ import("//testing/test.gni")
  if (is_win) {
    executable("setup") {
      sources = [
-+      "browseros_install_ui.cc",
-+      "browseros_install_ui.h",
++      "roo_install_ui.cc",
++      "roo_install_ui.h",
        "setup.rc",
        "setup_main.cc",
        "setup_main.h",

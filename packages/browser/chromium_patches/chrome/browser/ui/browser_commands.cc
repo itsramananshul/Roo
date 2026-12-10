@@ -1,12 +1,12 @@
 diff --git a/chrome/browser/ui/browser_commands.cc b/chrome/browser/ui/browser_commands.cc
-index 19b58e11263f194a50736c6b6fe8a681eab93f5b..4c7669e5ca46f993953c4e912b5495ddd73008a0 100644
+index 19b58e11263f194a50736c6b6fe8a681eab93f5b..aef93e0cf8db1aaea2846b6b2fecfb46d3f9782b 100644
 --- a/chrome/browser/ui/browser_commands.cc
 +++ b/chrome/browser/ui/browser_commands.cc
 @@ -132,6 +132,7 @@
  #include "chrome/browser/web_applications/web_app_helpers.h"
  #include "chrome/browser/web_applications/web_app_provider.h"
  #include "chrome/browser/web_applications/web_app_registrar.h"
-+#include "chrome/browser/browseros/core/browseros_constants.h"
++#include "chrome/browser/roo/core/roo_constants.h"
  #include "chrome/common/chrome_features.h"
  #include "chrome/common/content_restriction.h"
  #include "chrome/common/pref_names.h"

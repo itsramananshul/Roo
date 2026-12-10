@@ -1,12 +1,12 @@
 diff --git a/chrome/browser/themes/theme_service.cc b/chrome/browser/themes/theme_service.cc
-index cb1dd91e6d83b83cf1391f2d6215b10a9770731e..6d64c0c9d745fa2ab218c199f11552e8542804bc 100644
+index cb1dd91e6d83b83cf1391f2d6215b10a9770731e..c21873796adbbcae36f9dbe488d48577e123deb7 100644
 --- a/chrome/browser/themes/theme_service.cc
 +++ b/chrome/browser/themes/theme_service.cc
 @@ -34,6 +34,7 @@
  #include "base/trace_event/trace_event.h"
  #include "build/build_config.h"
  #include "chrome/browser/browser_process.h"
-+#include "chrome/browser/browseros/core/browseros_prefs.h"
++#include "chrome/browser/roo/core/roo_prefs.h"
  #include "chrome/browser/extensions/extension_service.h"
  #include "chrome/browser/extensions/theme_installed_infobar_delegate.h"
  #include "chrome/browser/infobars/browser_infobar_manager.h"

@@ -1,5 +1,5 @@
 diff --git a/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc b/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
-index 774e32188161b70bd96fddd794c652cd7c1067e9..7a832c3b792038586038afb03f5aabea7f896c84 100644
+index 774e32188161b70bd96fddd794c652cd7c1067e9..ea767dc9a4eb93105b5e20c2b0fb14da461e3428 100644
 --- a/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
 +++ b/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
 @@ -14,6 +14,7 @@
@@ -15,7 +15,7 @@ index 774e32188161b70bd96fddd794c652cd7c1067e9..7a832c3b792038586038afb03f5aabea
  
    html_source->AddString("aboutBrowserVersion", browser_version);
 +  html_source->AddString(
-+      "aboutBrowserOSVersion",
++      "aboutRooVersion",
 +      base::UTF8ToUTF16(
 +          std::string(version_info::GetBrowserOSVersionNumber())));
    html_source->AddString(

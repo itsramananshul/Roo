@@ -1,5 +1,5 @@
 diff --git a/chrome/browser/ui/browser_command_controller.cc b/chrome/browser/ui/browser_command_controller.cc
-index 3741ba7671d225e307800a48c23c4c4bd1fd121c..59946bd501fd49e768c055fc062ba77bb7257d69 100644
+index 3741ba7671d225e307800a48c23c4c4bd1fd121c..acb3191ccf7ead78c175238f88103701453ed26c 100644
 --- a/chrome/browser/ui/browser_command_controller.cc
 +++ b/chrome/browser/ui/browser_command_controller.cc
 @@ -7,7 +7,9 @@
@@ -16,7 +16,7 @@ index 3741ba7671d225e307800a48c23c4c4bd1fd121c..59946bd501fd49e768c055fc062ba77b
  #include "chrome/browser/actor/ui/actor_overlay_web_view.h"
  #include "chrome/browser/bookmarks/bookmark_model_factory.h"
  #include "chrome/browser/browser_process.h"
-+#include "chrome/browser/browseros/core/browseros_constants.h"
++#include "chrome/browser/roo/core/roo_constants.h"
  #include "chrome/browser/browsing_data/browsing_data_important_sites_util.h"
  #include "chrome/browser/defaults.h"
  #include "chrome/browser/devtools/devtools_window.h"
@@ -111,7 +111,7 @@ index 3741ba7671d225e307800a48c23c4c4bd1fd121c..59946bd501fd49e768c055fc062ba77b
 +              infobars::InfoBarDelegate::
 +                  BROWSEROS_AGENT_INSTALLING_INFOBAR_DELEGATE,
 +              nullptr,
-+              u"BrowserOS Agent is installing/updating. Please try again "
++              u"Roo Agent is installing/updating. Please try again "
 +              u"shortly.",
 +              /*auto_expire=*/true,
 +              /*should_animate=*/true,
@@ -122,7 +122,7 @@ index 3741ba7671d225e307800a48c23c4c4bd1fd121c..59946bd501fd49e768c055fc062ba77b
 +      extensions::SidePanelService* service =
 +          extensions::SidePanelService::Get(profile);
 +      if (service) {
-+        std::ignore = service->BrowserosToggleSidePanelForTab(
++        std::ignore = service->RooToggleSidePanelForTab(
 +            *extension, profile, tab_id,
 +            /*include_incognito_information=*/true,
 +            /*desired_state=*/std::nullopt);

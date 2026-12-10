@@ -1,12 +1,12 @@
 diff --git a/chrome/browser/extensions/chrome_extension_registrar_delegate.cc b/chrome/browser/extensions/chrome_extension_registrar_delegate.cc
-index 7ff5fb309529d5a776f0fdb29e07ef1e001f06f4..276eb347ba2d61fca627ad34b68b28a454b1f0b9 100644
+index 7ff5fb309529d5a776f0fdb29e07ef1e001f06f4..0a816077c8c35c6b79c887a10bfbcece30768f6e 100644
 --- a/chrome/browser/extensions/chrome_extension_registrar_delegate.cc
 +++ b/chrome/browser/extensions/chrome_extension_registrar_delegate.cc
 @@ -13,6 +13,7 @@
  #include "base/metrics/histogram_functions.h"
  #include "base/metrics/histogram_macros.h"
  #include "base/notimplemented.h"
-+#include "chrome/browser/browseros/core/browseros_constants.h"
++#include "chrome/browser/roo/core/roo_constants.h"
  #include "chrome/browser/extensions/component_loader.h"
  #include "chrome/browser/extensions/corrupted_extension_reinstaller.h"
  #include "chrome/browser/extensions/data_deleter.h"
@@ -19,7 +19,7 @@ index 7ff5fb309529d5a776f0fdb29e07ef1e001f06f4..276eb347ba2d61fca627ad34b68b28a4
 +  // transiently uninstalled during update cycles (e.g., when both bundled CRX
 +  // and remote config fail on startup). User configuration must survive.
 +  if (browseros::IsKnownBrowserOSExtension(extension->id())) {
-+    LOG(INFO) << "browseros: Preserving storage for extension "
++    LOG(INFO) << "roo: Preserving storage for extension "
 +              << extension->id();
 +    subtask_done_callback.Run();
 +  } else {
@@ -35,8 +35,8 @@ index 7ff5fb309529d5a776f0fdb29e07ef1e001f06f4..276eb347ba2d61fca627ad34b68b28a4
  
 +  // - BrowserOS extensions cannot be disabled by users
 +  if (browseros::IsActiveBrowserOSExtension(extension->id())) {
-+    LOG(INFO) << "browseros: Extension " << extension->id()
-+              << " cannot be disabled (BrowserOS extension)";
++    LOG(INFO) << "roo: Extension " << extension->id()
++              << " cannot be disabled (Roo extension)";
 +    return false;
 +  }
 +

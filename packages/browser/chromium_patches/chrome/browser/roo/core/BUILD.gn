@@ -1,0 +1,97 @@
+diff --git a/chrome/browser/roo/core/BUILD.gn b/chrome/browser/roo/core/BUILD.gn
+new file mode 100644
+index 0000000000000000000000000000000000000000..7175361888f78da3c84fc07b5d7b4e1babe285c9
+--- /dev/null
++++ b/chrome/browser/roo/core/BUILD.gn
+@@ -0,0 +1,91 @@
++# Copyright 2024 The Chromium Authors
++# Use of this source code is governed by a BSD-style license that can be
++# found in the LICENSE file.
++
++# BrowserOS core constants and utilities.
++
++source_set("core") {
++  sources = [
++    "roo_constants.h",
++    "roo_switches.h",
++  ]
++
++  deps = [
++    "//base",
++  ]
++}
++
++source_set("product") {
++  sources = [
++    "roo_product.cc",
++    "roo_product.h",
++    "roo_product_state.cc",
++    "roo_product_state.h",
++  ]
++
++  deps = [
++    ":core",
++    "//base",
++  ]
++}
++
++source_set("prefs") {
++  sources = [
++    "roo_prefs.cc",
++    "roo_prefs.h",
++  ]
++
++  deps = [
++    ":core",
++    ":product",
++    "//base",
++    "//chrome/browser/ui/actions:actions_headers",
++    "//chrome/common:constants",
++    "//components/bookmarks/common",
++    "//components/pref_registry",
++    "//components/prefs",
++    "//ui/actions:actions_headers",
++  ]
++
++  if (is_linux) {
++    deps += [ "//ui/color:color_provider_key" ]
++  }
++}
++
++source_set("unit_tests") {
++  testonly = true
++  sources = [ "roo_prefs_unittest.cc" ]
++
++  deps = [
++    ":prefs",
++    ":product",
++    "//base/test:test_support",
++    "//chrome/common:constants",
++    "//components/bookmarks/browser",
++    "//components/bookmarks/common",
++    "//components/pref_registry",
++    "//components/prefs:test_support",
++    "//components/sync_preferences:test_support",
++    "//testing/gtest",
++  ]
++
++  if (is_linux) {
++    deps += [ "//ui/color:color_provider_key" ]
++  }
++}
++
++source_set("action_utils") {
++  sources = [
++    "roo_action_utils.h",
++  ]
++
++  deps = [
++    ":core",
++    "//base",
++    "//chrome/browser/ui:ui_features",
++    "//chrome/browser/ui/actions:actions_headers",
++    "//chrome/browser/ui/views/side_panel",
++    "//chrome/common:chrome_features",
++    "//ui/actions",
++  ]
++}

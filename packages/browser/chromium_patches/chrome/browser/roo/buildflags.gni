@@ -1,0 +1,14 @@
+diff --git a/chrome/browser/roo/buildflags.gni b/chrome/browser/roo/buildflags.gni
+new file mode 100644
+index 0000000000000000000000000000000000000000..d5a40c444543f8409c7c55549dc34aabee2e54cf
+--- /dev/null
++++ b/chrome/browser/roo/buildflags.gni
+@@ -0,0 +1,8 @@
++# Copyright 2024 The Chromium Authors
++# Use of this source code is governed by a BSD-style license that can be
++# found in the LICENSE file.
++
++# macOS profile root: substituted into app-Info.plist's CrProductDirName by
++# //chrome:chrome_app. It matches the shipped Roo app; changing it orphans
++# every existing install's profile.
++browseros_product_dir_name = "Roo Browser"

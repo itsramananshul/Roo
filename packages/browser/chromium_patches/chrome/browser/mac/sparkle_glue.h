@@ -1,6 +1,6 @@
 diff --git a/chrome/browser/mac/sparkle_glue.h b/chrome/browser/mac/sparkle_glue.h
 new file mode 100644
-index 0000000000000..ad8ef816c7cd4
+index 0000000000000000000000000000000000000000..b17ef7bdddd351f42f730de9c425c7ca009b7401
 --- /dev/null
 +++ b/chrome/browser/mac/sparkle_glue.h
 @@ -0,0 +1,90 @@
@@ -55,7 +55,7 @@ index 0000000000000..ad8ef816c7cd4
 +//
 +// Version comparison is entirely plist-driven: Sparkle compares the
 +// appcast's sparkle:version against the outer bundle's CFBundleVersion,
-+// which the release pipeline stamps with "10000.<BrowserOS version>"
++// which the release pipeline stamps with "10000.<Roo version>"
 +// before signing (Context.get_sparkle_version in the BrowserOS repo).
 +// Windows mirrors the same string via winsparkle_glue.cc.
 +@interface SparkleGlue : NSObject

@@ -1,5 +1,5 @@
 diff --git a/chrome/browser/extensions/api/side_panel/side_panel_api.cc b/chrome/browser/extensions/api/side_panel/side_panel_api.cc
-index 99e9cc39ad41e..90545097937ce 100644
+index 99e9cc39ad41e6cd7e85d8dc5340500628f7df86..4c38bb1f7bff5f1e9928a7736f2f87210b66649e 100644
 --- a/chrome/browser/extensions/api/side_panel/side_panel_api.cc
 +++ b/chrome/browser/extensions/api/side_panel/side_panel_api.cc
 @@ -73,11 +73,11 @@ ExtensionFunction::ResponseAction SidePanelOpenFunction::RunFunction() {
@@ -27,8 +27,8 @@ index 99e9cc39ad41e..90545097937ce 100644
 +SidePanelBrowserosToggleFunction::RunFunction() {
 +  EXTENSION_FUNCTION_VALIDATE(extension());
 +
-+  std::optional<api::side_panel::BrowserosToggle::Params> params =
-+      api::side_panel::BrowserosToggle::Params::Create(args());
++  std::optional<api::side_panel::RooToggle::Params> params =
++      api::side_panel::RooToggle::Params::Create(args());
 +  EXTENSION_FUNCTION_VALIDATE(params);
 +
 +  // Convert optional open parameter.
@@ -39,7 +39,7 @@ index 99e9cc39ad41e..90545097937ce 100644
 +
 +  SidePanelService* service = GetService();
 +  base::expected<bool, std::string> toggle_result =
-+      service->BrowserosToggleSidePanelForTab(
++      service->RooToggleSidePanelForTab(
 +          *extension(), browser_context(), params->options.tab_id,
 +          include_incognito_information(), desired_state);
 +
@@ -47,7 +47,7 @@ index 99e9cc39ad41e..90545097937ce 100644
 +    return RespondNow(Error(std::move(toggle_result.error())));
 +  }
 +
-+  api::side_panel::BrowserosToggleResult result;
++  api::side_panel::RooToggleResult result;
 +  result.opened = toggle_result.value();
 +  return RespondNow(WithArguments(result.ToValue()));
 +}
@@ -56,8 +56,8 @@ index 99e9cc39ad41e..90545097937ce 100644
 +SidePanelBrowserosIsOpenFunction::RunFunction() {
 +  EXTENSION_FUNCTION_VALIDATE(extension());
 +
-+  std::optional<api::side_panel::BrowserosIsOpen::Params> params =
-+      api::side_panel::BrowserosIsOpen::Params::Create(args());
++  std::optional<api::side_panel::RooIsOpen::Params> params =
++      api::side_panel::RooIsOpen::Params::Create(args());
 +  EXTENSION_FUNCTION_VALIDATE(params);
 +
 +  SidePanelService* service = GetService();

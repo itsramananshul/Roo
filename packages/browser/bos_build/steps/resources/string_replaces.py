@@ -27,6 +27,8 @@ class StringReplacesModule(Step):
 target_files = [
     "chrome/app/chromium_strings.grd",
     "chrome/app/settings_chromium_strings.grdp",
+    "components/components_chromium_strings.grd",
+    "extensions/strings/extensions_chromium_strings.grdp",
 ]
 
 

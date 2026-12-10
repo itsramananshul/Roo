@@ -1,5 +1,5 @@
 diff --git a/chrome/browser/devtools/protocol/autofill_handler.cc b/chrome/browser/devtools/protocol/autofill_handler.cc
-index bd7972bc4a5a4d52782724e1b9794e31deca0525..c8832d087c05c5e1267ff0c05de52d5ae991c7ab 100644
+index bd7972bc4a5a4d52782724e1b9794e31deca0525..e0714f0f8bed20fde3460fa5928c6080dab41d7c 100644
 --- a/chrome/browser/devtools/protocol/autofill_handler.cc
 +++ b/chrome/browser/devtools/protocol/autofill_handler.cc
 @@ -4,14 +4,28 @@
@@ -60,7 +60,7 @@ index bd7972bc4a5a4d52782724e1b9794e31deca0525..c8832d087c05c5e1267ff0c05de52d5a
 +using Store = password_manager::PasswordStoreInterface;
 +using CredentialResult = protocol::Autofill::CredentialResult;
 +using CredentialInfo = protocol::Autofill::CredentialInfo;
-+constexpr char kCredentialRegistryKey[] = "browseros.cdp.credentials";
++constexpr char kCredentialRegistryKey[] = "roo.cdp.credentials";
 +
 +Response CredentialError(const char* code) {
 +  // Fixed codes only: neither native exceptions nor supplied secrets reach CDP.

@@ -1,12 +1,12 @@
 diff --git a/chrome/browser/ui/tabs/vertical_tab_strip_state_controller.cc b/chrome/browser/ui/tabs/vertical_tab_strip_state_controller.cc
-index 22ece00a8c729ef5ada1d20afa2e289b8fd95d16..6b57459d409edde59b652e8af8944e3b2c9a3e05 100644
+index 22ece00a8c729ef5ada1d20afa2e289b8fd95d16..3dea32c31e5b6909c24bbd0759d7c9eb8014d5b6 100644
 --- a/chrome/browser/ui/tabs/vertical_tab_strip_state_controller.cc
 +++ b/chrome/browser/ui/tabs/vertical_tab_strip_state_controller.cc
 @@ -12,6 +12,7 @@
  #include "base/strings/string_number_conversions.h"
  #include "base/strings/to_string.h"
  #include "base/timer/timer.h"
-+#include "chrome/browser/browseros/core/browseros_prefs.h"
++#include "chrome/browser/roo/core/roo_prefs.h"
  #include "chrome/app/vector_icons/vector_icons.h"
  #include "chrome/browser/profiles/profile.h"
  #include "chrome/browser/sessions/session_service.h"

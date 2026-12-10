@@ -1,13 +1,13 @@
 diff --git a/chrome/browser/ui/views/toolbar/pinned_action_toolbar_button.cc b/chrome/browser/ui/views/toolbar/pinned_action_toolbar_button.cc
-index 80dbf1e8b81ecba427928e58f012a67aafa988db..060bea7d1ecf655cc8a18900d6d6e916f019f4d7 100644
+index 80dbf1e8b81ecba427928e58f012a67aafa988db..4904411ab707aaf9895bc584da1d16583db63cb6 100644
 --- a/chrome/browser/ui/views/toolbar/pinned_action_toolbar_button.cc
 +++ b/chrome/browser/ui/views/toolbar/pinned_action_toolbar_button.cc
 @@ -13,13 +13,19 @@
  #include "base/metrics/user_metrics.h"
  #include "base/notreached.h"
  #include "base/strings/strcat.h"
-+#include "chrome/browser/browseros/core/browseros_action_utils.h"
-+#include "chrome/browser/browseros/core/browseros_prefs.h"
++#include "chrome/browser/roo/core/roo_action_utils.h"
++#include "chrome/browser/roo/core/roo_prefs.h"
  #include "chrome/browser/profiles/profile.h"
 +#include "chrome/browser/ui/actions/chrome_action_id.h"
  #include "chrome/browser/ui/browser_actions.h"

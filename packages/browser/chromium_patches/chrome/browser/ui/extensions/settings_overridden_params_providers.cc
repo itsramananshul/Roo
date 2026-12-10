@@ -1,5 +1,5 @@
 diff --git a/chrome/browser/ui/extensions/settings_overridden_params_providers.cc b/chrome/browser/ui/extensions/settings_overridden_params_providers.cc
-index 59a08a4e0ec57771c631408eebaec98aee6562bd..7b595864cf4ee9787d65a0ad5ce2213e408a1cfc 100644
+index 59a08a4e0ec57771c631408eebaec98aee6562bd..8e64cd1bae0d2f840615c8904280d7e9d27ce9d4 100644
 --- a/chrome/browser/ui/extensions/settings_overridden_params_providers.cc
 +++ b/chrome/browser/ui/extensions/settings_overridden_params_providers.cc
 @@ -11,6 +11,7 @@
@@ -14,7 +14,7 @@ index 59a08a4e0ec57771c631408eebaec98aee6562bd..7b595864cf4ee9787d65a0ad5ce2213e
  #include "base/task/cancelable_task_tracker.h"
  #include "base/task/single_thread_task_runner.h"
  #include "build/branding_buildflags.h"
-+#include "chrome/browser/browseros/core/browseros_constants.h"
++#include "chrome/browser/roo/core/roo_constants.h"
  #include "chrome/browser/extensions/extension_url_overrides.h"
  #include "chrome/browser/extensions/settings_api_helpers.h"
  #include "chrome/browser/image_fetcher/image_fetcher_service_factory.h"
@@ -23,7 +23,7 @@ index 59a08a4e0ec57771c631408eebaec98aee6562bd..7b595864cf4ee9787d65a0ad5ce2213e
    }
  
 +  if (browseros::IsActiveBrowserOSExtension(extension->id())) {
-+    LOG(INFO) << "browseros: Skipping settings override dialog for BrowserOS "
++    LOG(INFO) << "roo: Skipping settings override dialog for Roo "
 +                 "extension "
 +              << extension->id();
 +    return std::nullopt;

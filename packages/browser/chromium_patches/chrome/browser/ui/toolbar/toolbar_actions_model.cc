@@ -1,12 +1,12 @@
 diff --git a/chrome/browser/ui/toolbar/toolbar_actions_model.cc b/chrome/browser/ui/toolbar/toolbar_actions_model.cc
-index 0536936bb62fe838e03435925d24930425cd1c50..143cd8680138dd6098fbbf52513c9b68838e586e 100644
+index 0536936bb62fe838e03435925d24930425cd1c50..f32eb1e0b21dda0480fe0f80922168e2a7cf78f3 100644
 --- a/chrome/browser/ui/toolbar/toolbar_actions_model.cc
 +++ b/chrome/browser/ui/toolbar/toolbar_actions_model.cc
 @@ -19,6 +19,7 @@
  #include "base/one_shot_event.h"
  #include "base/strings/utf_string_conversions.h"
  #include "base/task/single_thread_task_runner.h"
-+#include "chrome/browser/browseros/core/browseros_constants.h"
++#include "chrome/browser/roo/core/roo_constants.h"
  #include "chrome/browser/extensions/extension_management.h"
  #include "chrome/browser/extensions/extension_tab_util.h"
  #include "chrome/browser/extensions/managed_toolbar_pin_mode.h"
