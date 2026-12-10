@@ -15,6 +15,10 @@
 
 import { zValidator } from '@hono/zod-validator'
 import type { BrowserSession } from '@roo/browser-core/core/session'
+import {
+  AcpAgentTypeSchema,
+  ChatAccessModeSchema,
+} from '@roo/shared/schemas/agent'
 import { Hono } from 'hono'
 import QRCode from 'qrcode'
 import { z } from 'zod'
@@ -52,6 +56,8 @@ const ALLOWED_API_CALLS: Array<{ method: string; pattern: RegExp }> = [
   { method: 'GET', pattern: /^\/conversations$/ },
   { method: 'GET', pattern: /^\/conversations\/[0-9a-f-]{36}$/ },
   { method: 'GET', pattern: /^\/agents$/ },
+  // The models a coding agent offers, read when the phone's picker opens.
+  { method: 'GET', pattern: /^\/agents\/[0-9a-f-]{36}\/models$/ },
   { method: 'GET', pattern: /^\/providers$/ },
   { method: 'GET', pattern: /^\/chat\/runs$/ },
   { method: 'GET', pattern: /^\/chat\/[0-9a-f-]{36}\/(state|stream)$/ },
@@ -70,6 +76,52 @@ const ALLOWED_API_CALLS: Array<{ method: string; pattern: RegExp }> = [
   { method: 'GET', pattern: /^\/ask-user\/pending$/ },
   { method: 'POST', pattern: /^\/ask-user\/[0-9a-f-]{36}\/answer$/ },
 ]
+
+/**
+ * What a phone may put in a chat request: who runs it, the message, and the
+ * per-turn choices the composer offers (access mode, memory, an agent's
+ * model). Everything else the local API accepts (working directory, system
+ * prompt, browser context with its MCP servers, attachments, goals) is the
+ * computer's to set, so the gateway drops it before forwarding.
+ */
+const PhoneChatRequestSchema = z.object({
+  conversationId: z.string().uuid(),
+  message: z.string().max(32_000),
+  target: z.union([
+    z
+      .object({
+        type: z.literal('browseros'),
+        providerId: z.string().min(1).max(128),
+      })
+      .strict(),
+    z
+      .object({
+        type: AcpAgentTypeSchema,
+        agentId: z.string().min(1).max(128),
+      })
+      .strict(),
+  ]),
+  accessMode: ChatAccessModeSchema.optional(),
+  memoryEnabled: z.boolean().optional(),
+  modelId: z.string().trim().min(1).max(200).optional(),
+})
+
+/** The phone's chat body reduced to the fields above, or null if invalid. */
+async function phoneChatBody(request: Request): Promise<string | null> {
+  let raw: unknown
+  try {
+    raw = await request.json()
+  } catch {
+    return null
+  }
+  const parsed = PhoneChatRequestSchema.safeParse(raw)
+  if (!parsed.success) return null
+  const { modelId, ...body } = parsed.data
+  // A model override only means something to a coding agent.
+  return JSON.stringify(
+    body.target.type === 'browseros' || !modelId ? body : { ...body, modelId },
+  )
+}
 
 function isAllowedApiCall(method: string, path: string): boolean {
   return ALLOWED_API_CALLS.some(
@@ -208,8 +260,19 @@ export function createRemoteRoutes(deps: RemoteRouteDeps) {
         if (!isAllowedApiCall(c.req.method, path)) {
           return c.json({ error: 'Not found' }, 404)
         }
+        let request = c.req.raw
+        if (c.req.method === 'POST' && path === '/chat') {
+          const body = await phoneChatBody(request.clone())
+          if (!body) return c.json({ error: 'Invalid chat request' }, 400)
+          request = new Request(request.url, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body,
+            signal: request.signal,
+          })
+        }
         try {
-          return await forwardToLocalApi(c.req.raw)
+          return await forwardToLocalApi(request)
         } catch {
           return c.json({ error: 'Local assistant unavailable' }, 502)
         }
