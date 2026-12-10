@@ -1,6 +1,7 @@
 import type {
   AcpPermissionDecision,
   AcpPermissionRequest,
+  AcpProcessLifecycle,
   AcpRuntime,
   AcpRuntimeAvailableCommand,
   AcpRuntimeDoctorReport,
@@ -69,6 +70,13 @@ export interface AcpxProviderSettings {
   stateDir?: string
   resumeSessionId?: string
   turnTimeoutMs?: number
+  /**
+   * Observer for the agent processes the provider's runtime spawns: the
+   * host learns each pid as soon as it exists (before any session record),
+   * so it can stop a CLI that hangs during start-up. Only honored when
+   * `runtime` is left undefined, like `onPermissionRequest`.
+   */
+  processLifecycle?: AcpProcessLifecycle
   runtime?: AcpRuntime
   /**
    * Per-session agent options forwarded to `AcpRuntime.ensureSession`.
