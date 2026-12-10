@@ -18,17 +18,20 @@ both platforms ship the same release number.
 - The .NET Framework 4 compiler that ships with Windows
   (`%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe`). It builds the
   launcher.
-- Inno Setup 6 for the installer (`winget install JRSoftware.InnoSetup`). Not
-  needed with `-StageOnly`.
+- Inno Setup 6 for the installer. An installed copy is used if there is one;
+  otherwise the script sets up its own (below). Not needed with `-StageOnly`.
 - Bun, to build the server and the extension.
 
 The first run downloads, and checks against pinned SHA-256 hashes:
 - the upstream installer (135 MB, from the project's GitHub release);
 - 7-Zip 26.06 (`7zr.exe`, then `7z.exe` from the official x64 package);
 - rcedit 2.0.0;
-- uv 0.13.10.
+- uv 0.13.10;
+- Inno Setup 6.7.3, only when no Inno Setup 6 is installed. Its own installer
+  then runs with `/PORTABLE=1` into the cache: no uninstaller, no Apps entry,
+  no shortcuts.
 
-All of these are cached in `build\cache`.
+All of these are cached in `build\cache` (see `-CacheDir`).
 
 ## Build
 
@@ -53,10 +56,86 @@ the script stops and prints the new hash. Check it is a fresh build of this
 checkout, then paste it in. The script also refuses an artifact or an
 extension whose version is not `ROO_VERSION`.
 
+Or let the script build both from this checkout (after `bun install` in
+`packages/roo-agent`):
+
+```powershell
+.\build-windows.ps1 -BuildServer -BuildExtension
+```
+
+A server built this way is checked by version, not by the pin.
+
+Options:
+
+| Option | Default | Use |
+| --- | --- | --- |
+| `-BuildServer` | off | Build the windows-x64 server first and use it. |
+| `-ServerZip <path>` | `assets\roo-server-resources-windows-x64.zip` | A server artifact built elsewhere (see the pin rules below). |
+| `-BuildExtension` | off | Run `bun run build` in `apps\app` first. |
+| `-ExtensionBuild <path>` | `$env:ROO_EXTENSION_BUILD`, else `apps\app\dist\chrome-mv3` | A built extension folder. |
+| `-WorkDir <path>` | `$env:ROO_WIN_WORK_DIR`, else `build` | Extraction and staging. |
+| `-CacheDir <path>` | `$env:ROO_WIN_CACHE_DIR`, else `<WorkDir>\cache` | Pinned downloads. |
+| `-OutDir <path>` | `$env:ROO_WIN_OUT_DIR`, else `dist` | The installer. |
+| `-ReleaseTag <tag>` | `$env:GITHUB_REF_NAME` on a tag build | Fails unless it is `v<ROO_VERSION>`. |
+| `-UpstreamInstaller <path>` | download | A local copy of the upstream installer (still hash-checked). |
+| `-StageOnly` | off | Stop after staging. |
+
+The script never prompts. Any failure exits with code 1; in GitHub Actions it
+also shows up as an error annotation. At the end it prints the installer's
+path, size and SHA-256.
+
+## Building in CI
+
+To build the Windows installer for every release, on a GitHub Actions
+`windows-latest` runner, triggered when a release is published:
+
+```yaml
+- uses: actions/checkout@v4
+  with: { ref: '${{ github.event.release.tag_name }}' }
+- uses: oven-sh/setup-bun@v2
+- run: bun install --frozen-lockfile
+  working-directory: packages/roo-agent
+- id: build
+  shell: pwsh
+  run: >
+    packaging/windows/build-windows.ps1 -BuildServer -BuildExtension
+    -ReleaseTag '${{ github.event.release.tag_name }}'
+- run: gh release upload '${{ github.event.release.tag_name }}' '${{ steps.build.outputs.setup }}'
+  env: { GH_TOKEN: '${{ github.token }}' }
+```
+
+This is only an outline; the real workflow file is not in this branch.
+
+- The runner already has Python, Node, curl and the .NET Framework compiler.
+  If Inno Setup 6 is not installed, the script sets up the pinned portable copy
+  itself.
+- With `-ReleaseTag` (or on a tag push, from `GITHUB_REF_NAME`), the build fails
+  unless the tag is `v<ROO_VERSION>`. The server artifact must report that same
+  version, and the extension too.
+- The step outputs `setup` (the installer's full path) and `sha256`, written to
+  `GITHUB_OUTPUT`.
+- Caching `packaging/windows/build/cache` (or `-CacheDir`) saves the 135 MB
+  upstream download; everything in it is hash-checked on each run.
+
+**Pin rules for the server.** The pinned hash protects local builds from a stale
+artifact. A server built in the same run cannot be stale, so it is checked
+another way:
+- With `-BuildServer`, the script builds it itself, after deleting the old zip.
+- With `-ServerZip`, an unpinned zip is accepted only on a GitHub Actions runner
+  (`GITHUB_ACTIONS=true`) and only if it was written after the checkout (newer
+  than `build-windows.ps1`). On a fresh runner that means an earlier step of the
+  same job built it from the same commit. Don't restore it from a cache.
+
+In every case, the script checks:
+- each file in the zip against the hashes in its `artifact-metadata.json`;
+- that the artifact's target is `windows-x64`;
+- that its version is `ROO_VERSION`.
+
 ## What the script does
 
 1. **Downloads.** Fetches and hash-checks the upstream installer, 7-Zip,
-   rcedit and uv.
+   rcedit, uv and, when none is installed, Inno Setup. With `-BuildServer` or
+   `-BuildExtension`, it first builds those from this checkout.
 2. **Extracts.** Unpacks the browser (`Chrome-bin`) from the installer with
    7-Zip into `build\stage\Roo\browser`.
 3. **Patches the extension catalog id.** In `chrome.dll`, the upstream bundled
