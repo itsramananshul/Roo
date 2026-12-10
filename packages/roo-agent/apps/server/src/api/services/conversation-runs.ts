@@ -840,6 +840,15 @@ export class ConversationRuns {
    * switched it to another one). Routing only: the run may still be working
    * in that tab, and its glow and favicon dot must stay until it is done.
    */
+  /** Tabs whose side panel is routed to this conversation now. */
+  panelTabsOf(conversationId: string): number[] {
+    const tabIds: number[] = []
+    for (const [tabId, record] of this.panelByTab) {
+      if (record.conversationId === conversationId) tabIds.push(tabId)
+    }
+    return tabIds.sort((a, b) => a - b)
+  }
+
   releasePanelTab(tabId: number): void {
     if (this.panelByTab.delete(tabId)) this.publishPanelAssignments()
   }

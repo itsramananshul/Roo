@@ -38,6 +38,11 @@ export interface RunProgress {
   saved: boolean
   /** Tabs the run owned at its last checkpoint. */
   tabs: RunTab[]
+  /**
+   * Tabs whose side panel showed this conversation, so a resumed run is
+   * routed back to them (routing only; no panel is opened).
+   */
+  panelTabs?: RunTab[]
 }
 
 export const EMPTY_RUN_PROGRESS: RunProgress = { saved: false, tabs: [] }
@@ -244,20 +249,30 @@ function parseRequestJson(json: string): {
   return { request: {}, progress: LEGACY_RUN_PROGRESS }
 }
 
+function toRunTabs(value: unknown): RunTab[] {
+  return Array.isArray(value)
+    ? value.filter(
+        (tab): tab is RunTab =>
+          typeof tab === 'object' &&
+          tab !== null &&
+          Number.isInteger((tab as RunTab).id) &&
+          typeof (tab as RunTab).url === 'string',
+      )
+    : []
+}
+
 function toProgress(value: unknown): RunProgress {
   if (!value || typeof value !== 'object') return EMPTY_RUN_PROGRESS
-  const { saved, tabs } = value as { saved?: unknown; tabs?: unknown }
+  const { saved, tabs, panelTabs } = value as {
+    saved?: unknown
+    tabs?: unknown
+    panelTabs?: unknown
+  }
+  const panels = toRunTabs(panelTabs)
   return {
     saved: saved === true,
-    tabs: Array.isArray(tabs)
-      ? tabs.filter(
-          (tab): tab is RunTab =>
-            typeof tab === 'object' &&
-            tab !== null &&
-            Number.isInteger((tab as RunTab).id) &&
-            typeof (tab as RunTab).url === 'string',
-        )
-      : [],
+    tabs: toRunTabs(tabs),
+    ...(panels.length > 0 && { panelTabs: panels }),
   }
 }
 
