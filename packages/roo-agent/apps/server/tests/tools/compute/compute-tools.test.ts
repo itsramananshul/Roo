@@ -1,4 +1,7 @@
 import { describe, expect, it } from 'bun:test'
+import { existsSync, mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { buildServerTools } from '../../../src/api/services/mcp/server-tools'
 import { buildComputeToolSet } from '../../../src/tools/compute/ai-sdk-tools'
 import {
@@ -8,6 +11,7 @@ import {
 import { buildComputeProfile } from '../../../src/tools/compute/confine'
 import { parseHelperOutput } from '../../../src/tools/compute/helper'
 import { REPLY_MARKER } from '../../../src/tools/compute/helper-source'
+import { MCP_CLIENT_WORKSPACE_ID } from '../../../src/tools/compute/mcp-tools'
 import { guessNamespace, pubchemUrl } from '../../../src/tools/compute/pubchem'
 import {
   lockRequirements,
@@ -253,15 +257,35 @@ describe('compute tool registration', () => {
     for (const name of COMPUTE_TOOL_NAMES) expect(names).toContain(name)
   })
 
-  it('leaves workspace tools out for unleased clients and keeps read-only ones', () => {
+  it('serves every compute tool to unleased clients, and keeps read-only ones', () => {
     const names = buildServerTools(scope(), false).map((t) => t.name)
-    expect(names).toContain('math')
-    expect(names).toContain('cite')
-    expect(names).not.toContain('python')
-    expect(names).not.toContain('code_check')
+    for (const name of COMPUTE_TOOL_NAMES) expect(names).toContain(name)
     const readOnly = buildServerTools(scope('conv-1'), true).map((t) => t.name)
     expect(readOnly).toContain('math')
     expect(readOnly).not.toContain('python')
+  })
+
+  it('runs unleased clients in a stable workspace of their own', async () => {
+    const previous = process.env.ROO_DIR
+    const stateDir = mkdtempSync(join(tmpdir(), 'compute-unleased-'))
+    process.env.ROO_DIR = stateDir
+    try {
+      const python = buildServerTools(scope(), false).find(
+        (t) => t.name === 'python',
+      )
+      expect(python).toBeDefined()
+      const result = await python?.handler({ action: 'wait' }, {
+        signal: new AbortController().signal,
+      } as never)
+      expect(result?.isError).toBeFalsy()
+      expect(
+        existsSync(join(stateDir, 'sandbox', MCP_CLIENT_WORKSPACE_ID)),
+      ).toBe(true)
+    } finally {
+      if (previous === undefined) delete process.env.ROO_DIR
+      else process.env.ROO_DIR = previous
+      rmSync(stateDir, { recursive: true, force: true })
+    }
   })
 
   it('gives the native agent the same tools in every access mode', () => {

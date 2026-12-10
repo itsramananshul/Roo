@@ -25,7 +25,7 @@ export interface ComputeToolSpec {
   readOnly: boolean
   /** Talks to outside services. */
   openWorld: boolean
-  /** Needs the conversation's workspace (not offered to unleased MCP clients). */
+  /** Needs a workspace: the conversation's, or for unleased MCP clients their own. */
   needsWorkspace: boolean
   // biome-ignore lint/suspicious/noExplicitAny: validated by `input` before the call.
   run: (args: any, ctx: ComputeContext) => Promise<ComputeToolResult>
