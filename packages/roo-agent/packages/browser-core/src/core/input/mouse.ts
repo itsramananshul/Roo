@@ -1,4 +1,5 @@
 import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
+import { ensureInputFocus } from './focus'
 
 export type MouseButton = 'left' | 'middle' | 'right'
 
@@ -10,6 +11,7 @@ export async function dispatchClick(
   clickCount: number,
   modifiers: number,
 ): Promise<void> {
+  await ensureInputFocus(session)
   await session.Input.dispatchMouseEvent({ type: 'mouseMoved', x, y })
   await session.Input.dispatchMouseEvent({
     type: 'mousePressed',
@@ -34,6 +36,7 @@ export async function dispatchHover(
   x: number,
   y: number,
 ): Promise<void> {
+  await ensureInputFocus(session)
   await session.Input.dispatchMouseEvent({ type: 'mouseMoved', x, y })
 }
 
@@ -44,6 +47,7 @@ export async function dispatchScroll(
   deltaX: number,
   deltaY: number,
 ): Promise<void> {
+  await ensureInputFocus(session)
   await session.Input.dispatchMouseEvent({
     type: 'mouseWheel',
     x,

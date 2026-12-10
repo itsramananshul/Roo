@@ -1,3 +1,4 @@
+import { forgetInputFocus } from '@roo/browser-core/core/input/focus'
 import type { BrowserSession } from '@roo/browser-core/core/session'
 import {
   type TabCaller,
@@ -240,6 +241,8 @@ export async function releaseTabLive(
     const key = (session as { protocol?: object }).protocol ?? session
     liveSessions.get(key)?.delete(sessionId)
     await page.Emulation.setFocusEmulationEnabled({ enabled: false })
+    // Input needs it back on in a hidden tab (see core/input/focus).
+    forgetInputFocus(page)
   } catch {
     // The tab may already be closed.
   }
