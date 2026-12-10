@@ -127,3 +127,24 @@ export function mustFollowRun(
 ): boolean {
   return status === 'running' && !alreadyFollowing
 }
+
+/**
+ * A send refused with "already running": hands the text to the live run as
+ * a steer and follows that run, but only once the server confirms a run is
+ * live. An ACP session can refuse while no run is going (it is still
+ * winding down); a steer then comes back as a new turn, that turn is refused
+ * again, and handing it off blindly would loop. Without a live run the
+ * refusal stays on screen for the user to retry.
+ */
+export async function handOffRefusedSend(input: {
+  isRunLive(): Promise<boolean>
+  isStillShown(): boolean
+  steer(): void
+  follow(): void
+}): Promise<boolean> {
+  const live = await input.isRunLive().catch(() => false)
+  if (!live || !input.isStillShown()) return false
+  input.steer()
+  input.follow()
+  return true
+}

@@ -3,6 +3,7 @@ import {
   conversationReconnectUrl,
   fetchConversationRunState,
   fetchRunningConversationIds,
+  handOffRefusedSend,
   isRunAlreadyActiveError,
   mustFollowRun,
   requestConversationStop,
@@ -135,5 +136,26 @@ describe('conversation run client', () => {
     expect(mustFollowRun('running', false)).toBe(true)
     expect(mustFollowRun('running', true)).toBe(false)
     expect(mustFollowRun('completed', false)).toBe(false)
+  })
+
+  it('hands a refused send to the run only while one is live', async () => {
+    const calls: string[] = []
+    const deps = (live: boolean | Error, shown = true) => ({
+      isRunLive: async () => {
+        if (live instanceof Error) throw live
+        return live
+      },
+      isStillShown: () => shown,
+      steer: () => calls.push('steer'),
+      follow: () => calls.push('follow'),
+    })
+    // An ACP session still winding down refuses while nothing runs: no
+    // steer, or the steer's new turn is refused again, round and round.
+    expect(await handOffRefusedSend(deps(false))).toBe(false)
+    expect(await handOffRefusedSend(deps(new Error('offline')))).toBe(false)
+    expect(await handOffRefusedSend(deps(true, false))).toBe(false)
+    expect(calls).toEqual([])
+    expect(await handOffRefusedSend(deps(true))).toBe(true)
+    expect(calls).toEqual(['steer', 'follow'])
   })
 })
