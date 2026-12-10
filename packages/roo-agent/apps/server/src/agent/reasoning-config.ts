@@ -197,6 +197,15 @@ export function buildAgentReasoningConfig(
         },
       }
 
+    case LLM_PROVIDERS.OLLAMA:
+    case LLM_PROVIDERS.LMSTUDIO:
+      // Local OpenAI-compatible servers take reasoning_effort ("none" turns a
+      // thinking model's reasoning off). Unset leaves the model's own default.
+      // The options key is the provider name given in provider-factory.ts.
+      return effort
+        ? { providerOptions: { [provider]: { reasoningEffort: effort } } }
+        : {}
+
     // OpenRouter enables reasoning at model-construction time (factory
     // extraBody). openai-compatible providers auto-surface reasoning_content.
     default:

@@ -15,6 +15,35 @@ function cfg(
 }
 
 describe('buildAgentReasoningConfig', () => {
+  test('OLLAMA and LMSTUDIO forward a configured effort, including none', () => {
+    expect(
+      buildAgentReasoningConfig(
+        cfg({
+          provider: LLM_PROVIDERS.OLLAMA,
+          model: 'qwen3.5:9b',
+          reasoningEffort: 'none',
+        }),
+      ),
+    ).toEqual({ providerOptions: { ollama: { reasoningEffort: 'none' } } })
+    expect(
+      buildAgentReasoningConfig(
+        cfg({
+          provider: LLM_PROVIDERS.LMSTUDIO,
+          model: 'x',
+          reasoningEffort: 'high',
+        }),
+      ),
+    ).toEqual({ providerOptions: { lmstudio: { reasoningEffort: 'high' } } })
+  })
+
+  test('OLLAMA without an effort leaves the model default', () => {
+    expect(
+      buildAgentReasoningConfig(
+        cfg({ provider: LLM_PROVIDERS.OLLAMA, model: 'x' }),
+      ),
+    ).toEqual({})
+  })
+
   test('OPENAI requests a summary without store/include', () => {
     const out = buildAgentReasoningConfig(
       cfg({ provider: LLM_PROVIDERS.OPENAI }),
