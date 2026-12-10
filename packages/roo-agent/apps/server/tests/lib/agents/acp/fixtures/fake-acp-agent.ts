@@ -17,7 +17,8 @@
  * - `tool`: opens a tool call and stays silent while it "runs"; a cancel
  *   ends it as `cancelled`.
  * `FAKE_ACP_INIT=hang` never answers `initialize` (a CLI stuck at start-up,
- * for example on a login prompt).
+ * for example on a login prompt); `hang:N` does so only in the first N
+ * launches (counted from the log), so a restarted agent starts normally.
  * Prompts are counted across restarts of the process when `FAKE_ACP_LOG` is
  * set (from the prompts already logged), so a restarted agent goes on to the
  * next scenario. Every message it receives is appended to `FAKE_ACP_LOG` as
@@ -34,6 +35,16 @@ let prompts =
         .split('\n')
         .filter((line) => line.includes('"session/prompt"')).length
     : 0
+const priorLaunches =
+  logPath && existsSync(logPath)
+    ? readFileSync(logPath, 'utf8')
+        .split('\n')
+        .filter((line) => line.includes('"initialize"')).length
+    : 0
+const [initMode, initCount] = (process.env.FAKE_ACP_INIT ?? '').split(':')
+const hangsAtInit =
+  initMode === 'hang' &&
+  (initCount === undefined || priorLaunches < Number(initCount))
 let sessions = 0
 const pending = new Map<string, number | string>()
 
@@ -155,8 +166,7 @@ process.stdin.on('data', (chunk: string) => {
       continue
     }
     if (message.id === undefined) continue
-    if (message.method === 'initialize' && process.env.FAKE_ACP_INIT === 'hang')
-      continue
+    if (message.method === 'initialize' && hangsAtInit) continue
     try {
       send({
         jsonrpc: '2.0',
