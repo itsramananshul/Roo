@@ -9,6 +9,9 @@ import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
  * what to dismiss.
  */
 
+/** Roo's agent glow (apps/app glow.content); its only clickable part is the Stop button. */
+export const ROO_GLOW_OVERLAY_ID = 'roo-glow-overlay'
+
 /**
  * Runs with `this` = target and `hit` = topmost node at the click point.
  * Returns null when the click would reach the target (the hit is the target,
@@ -35,6 +38,7 @@ const COVER_FN = `function (hit) {
     const label = (el.getAttribute('aria-label') || el.innerText || '').trim().replace(/\\s+/g, ' ').slice(0, 40);
     return '<' + out + '>' + (label ? ' "' + label + '"' : '');
   };
+  if (top.id === '${ROO_GLOW_OVERLAY_ID}') return "Roo's own Stop button (never click it; scroll the target away from the bottom of the window instead)";
   return top === hit ? describe(hit) : describe(top) + ' (topmost: ' + describe(hit) + ')';
 }`
 
@@ -49,7 +53,12 @@ export async function findCoveringElement(
       x: Math.round(point.x),
       y: Math.round(point.y),
       includeUserAgentShadowDOM: false,
-      ignorePointerEventsNone: true,
+      // Hit-test the way a real click lands: an element with
+      // pointer-events: none lets the click through, so it never covers
+      // anything. With this true, Roo's own full-page glow (pointer-events:
+      // none) was reported as covering every target and every click was
+      // refused.
+      ignorePointerEventsNone: false,
     })
     if (!hit.backendNodeId || hit.backendNodeId === backendNodeId) return null
     const [target, covering] = await Promise.all([

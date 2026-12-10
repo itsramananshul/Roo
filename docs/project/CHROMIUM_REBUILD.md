@@ -59,9 +59,9 @@ service:
 
 - `rebrand-browser.py` rewrites the PostHog, Sentry and `cdn.browseros.com`
   endpoints inside the binary to `*.invalid`.
-- The launcher in `build-macos.sh` passes `--host-resolver-rules` mapping
-  `us.i.posthog.com`, the Sentry ingest host and `cdn.browseros.com` to
-  `~NOTFOUND`.
+- The launchers no longer pass `--host-resolver-rules`: Chromium shows an
+  "unsupported command-line flag" warning bar for it, and the rewritten
+  binary has no such endpoint left to block.
 
 ## BrowserOS-hosted URLs compiled into the browser
 
