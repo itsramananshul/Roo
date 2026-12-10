@@ -22,9 +22,14 @@ import type { RunStateRecord } from '../../lib/conversations/run-state-store'
 import type { HydratedChatRequest } from '../types'
 
 export const RUN_RECOVERY_LIMITS = {
-  /** Automatic resumes of one run; a run interrupted again is abandoned. */
+  /**
+   * Automatic resumes in a row without a saved step in between; a run that
+   * keeps dying before it gets anything done is abandoned. A resumed run
+   * that saves a step starts over, so restarting the Mac during a long task
+   * any number of times never abandons it.
+   */
   MAX_AUTO_RESUMES: 2,
-  /** A run that started longer ago than this is not woken up. */
+  /** A run idle (no saved step) longer than this is not woken up. */
   MAX_AGE_MS: 24 * 60 * 60 * 1000,
   /**
    * Wait after the server is listening before resuming, so the extension has
@@ -135,6 +140,16 @@ export interface RecoveryPlan {
   abandon: { record: RunStateRecord; reason: AbandonReason }[]
 }
 
+/**
+ * The resume count a resume of this record would carry: one more than
+ * before, or 1 when the run saved a step since it last (re)started.
+ */
+export function resumesInARow(record: RunStateRecord): number {
+  return (record.progress.stepsSinceResume ?? 0) > 0
+    ? 1
+    : record.resumeCount + 1
+}
+
 /** Decides which interrupted runs to resume and which to abandon. */
 export function planRunRecovery(
   records: readonly RunStateRecord[],
@@ -145,9 +160,13 @@ export function planRunRecovery(
     // A settled or stopped run deletes its row; only rows from before that
     // carry another status.
     if (record.status !== 'running') continue
-    if (now - record.startedAt > RUN_RECOVERY_LIMITS.MAX_AGE_MS) {
+    const lastActive = Math.max(
+      record.startedAt,
+      record.progress.lastStepAt ?? 0,
+    )
+    if (now - lastActive > RUN_RECOVERY_LIMITS.MAX_AGE_MS) {
       plan.abandon.push({ record, reason: 'too_old' })
-    } else if (record.resumeCount >= RUN_RECOVERY_LIMITS.MAX_AUTO_RESUMES) {
+    } else if (resumesInARow(record) > RUN_RECOVERY_LIMITS.MAX_AUTO_RESUMES) {
       plan.abandon.push({ record, reason: 'resume_limit' })
     } else if (Object.keys(record.request).length === 0) {
       plan.abandon.push({ record, reason: 'invalid_request' })

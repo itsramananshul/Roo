@@ -43,6 +43,13 @@ export interface RunProgress {
    * routed back to them (routing only; no panel is opened).
    */
   panelTabs?: RunTab[]
+  /**
+   * Steps saved since the run last started or resumed. A resumed run that
+   * gets work done is no crash loop, so its resume budget starts over.
+   */
+  stepsSinceResume?: number
+  /** When the last step was saved (ms since epoch). */
+  lastStepAt?: number
 }
 
 export const EMPTY_RUN_PROGRESS: RunProgress = { saved: false, tabs: [] }

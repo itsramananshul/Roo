@@ -121,6 +121,7 @@ import {
   planRunRecovery,
   type RunResumedMetadata,
   resumeAfterRestartMessage,
+  resumesInARow,
   runAbandonedMessage,
   STORED_CUSTOM_MCP_NAMES_KEY,
   sanitizeRunRequest,
@@ -227,7 +228,7 @@ export class ChatService {
   /** Recorded runs by conversation, with the progress last written. */
   private readonly recordedRuns = new Map<
     string,
-    { runId: string; progress?: string }
+    { runId: string; progress?: string; steps?: number }
   >()
 
   constructor(private deps: ChatServiceDeps) {
@@ -1710,13 +1711,17 @@ export class ChatService {
         const url = pages.find((page) => page.tabId === id)?.url
         return url ? [{ id, url }] : []
       })
+    recorded.steps = (recorded.steps ?? 0) + 1
     const progress: RunProgress = {
       saved: true,
       tabs: await this.ownedRunTabs(conversationId, pages),
       ...(panelTabs.length > 0 && { panelTabs }),
+      stepsSinceResume: recorded.steps,
+      lastStepAt: Date.now(),
     }
+    // Written every step: the step count and time are what let a long task
+    // survive any number of restarts (see planRunRecovery).
     const serialized = JSON.stringify(progress)
-    if (serialized === recorded.progress) return
     recorded.progress = serialized
     await this.getRunStates()
       .updateProgress(conversationId, recorded.runId, progress)
@@ -1907,7 +1912,7 @@ export class ChatService {
       try {
         await hydrateGoal(record.conversationId)
         await this.startRun(request, undefined, {
-          resumeCount: record.resumeCount + 1,
+          resumeCount: resumesInARow(record),
           startedAt: record.startedAt,
           userRequest: record.userRequest,
           progress: {
@@ -1916,13 +1921,16 @@ export class ChatService {
               existing.get(record.conversationId) === true,
             tabs,
             ...(panelTabs.length > 0 && { panelTabs }),
+            // Resuming counts as activity, so a long task resumed now is
+            // not judged by when it first started.
+            lastStepAt: Date.now(),
           },
           customMcpServerNames,
         })
         result.resumed.push(record.conversationId)
         logger.info('Resumed a run interrupted by a restart', {
           conversationId: record.conversationId,
-          resumeCount: record.resumeCount + 1,
+          resumeCount: resumesInARow(record),
           reclaimedTabs: tabs.length,
         })
       } catch (error) {

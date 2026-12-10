@@ -850,7 +850,7 @@ describe('ChatService run records and deleted conversations', () => {
 })
 
 describe('ChatService tabs across a restart', () => {
-  it('records the tabs the run owns after a saved step, only when they change', async () => {
+  it('records the tabs the run owns and the step count after a saved step', async () => {
     agentStreamCalls.length = 0
     agentToReturn = createFakeAgent()
     const session = {}
@@ -878,17 +878,22 @@ describe('ChatService tabs across a restart', () => {
     if (!call) throw new Error('turn did not start')
     for (const chunk of STEP_ONE) call.stream.push(chunk)
     await waitFor(() => runStates.progress.length === 1, 'the progress write')
-    expect(runStates.rows.get(conversationId)?.progress).toEqual({
+    const written = runStates.rows.get(conversationId)?.progress
+    expect(written).toMatchObject({
       saved: true,
       tabs: [{ id: 21, url: 'https://shop.test/cart' }],
+      // Counted so a resumed run that gets work done starts its resume
+      // budget over (planRunRecovery).
+      stepsSinceResume: 1,
     })
+    expect(typeof written?.lastStepAt).toBe('number')
 
     await finishTurn(call, 'Checked out.')
     await waitFor(
       () => runStates.finished.includes(conversationId),
       'the run to settle',
     )
-    // The second step changed nothing, so nothing more was written.
+    // The final step is part of the turn's own save, not a checkpoint.
     expect(runStates.progress).toHaveLength(1)
   })
 
@@ -1044,10 +1049,11 @@ describe('ChatService tabs across a restart', () => {
       | undefined
     expect(resumedContext).toBeDefined()
     expect(resumedContext?.activeTab).toBeUndefined()
-    expect(begun?.progress).toEqual({
+    expect(begun?.progress).toMatchObject({
       saved: true,
       tabs: [{ id: 11, url: 'https://shop.test/checkout?step=3' }],
     })
+    expect(begun?.progress.stepsSinceResume).toBeUndefined()
     // Custom MCP servers are named in the note and stay unstored.
     expect(begun?.request.customMcpServerNames).toEqual(['Linear'])
     expect(agent.appended[0]).toContain('continue in them')
