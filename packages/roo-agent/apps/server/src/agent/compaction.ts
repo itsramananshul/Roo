@@ -5,21 +5,33 @@
  */
 
 import { AGENT_LIMITS } from '@roo/shared/constants/limits'
-import { type ModelMessage, pruneMessages } from 'ai'
+import {
+  type ModelMessage,
+  pruneMessages,
+  type ToolModelMessage,
+  type ToolResultPart,
+} from 'ai'
 import { logger } from '../lib/logger'
 import { stripBinaryContent } from './compaction/content'
 import {
+  CHARS_PER_TOKEN,
   estimateTokens,
   estimateTotalTokens,
   getCurrentTokenCount,
   type StepWithUsage,
 } from './compaction/tokens'
+import { isSmallContextWindow } from './small-context'
 
 export type { StepWithUsage }
 export { estimateTokens, estimateTotalTokens, getCurrentTokenCount }
 
 export interface CompactionConfig {
   contextWindow: number
+  /**
+   * Estimated tokens of the system prompt and tool schemas actually sent.
+   * Used for small windows, where the fixed allowance guessed far too low.
+   */
+  overheadTokens?: number
 }
 
 export interface CompactionBudget {
@@ -44,11 +56,30 @@ export interface CompactionBudget {
  * produce a threshold that every request exceeds. The bound is `>= 1` rather
  * than `> 0` because anything below one floors to zero.
  */
-export function computeBudget(contextWindow: number): CompactionBudget {
+export function computeBudget(
+  contextWindow: number,
+  measuredOverhead?: number,
+): CompactionBudget {
   const window =
     Number.isFinite(contextWindow) && contextWindow >= 1
       ? Math.floor(contextWindow)
       : AGENT_LIMITS.DEFAULT_CONTEXT_WINDOW
+  // A small local model (an 8K Ollama model, say). Its system prompt and tool
+  // schemas take most of the window, about 5,400 of 8,192 tokens measured,
+  // where the 40% allowance assumed 3,276; and holding half the window back
+  // for one step's reply left the page nothing. Budget from what is actually
+  // sent, and hold back an eighth for the reply.
+  if (
+    measuredOverhead !== undefined &&
+    Number.isFinite(measuredOverhead) &&
+    isSmallContextWindow(window)
+  ) {
+    return {
+      contextWindow: window,
+      threshold: window - Math.max(512, Math.floor(window / 8)),
+      overhead: Math.max(0, Math.ceil(measuredOverhead)),
+    }
+  }
   const reserve = Math.min(
     AGENT_LIMITS.COMPACTION_RESERVE_TOKENS,
     Math.floor(window * 0.5),
@@ -122,6 +153,95 @@ function dropOldestTurns(
   return [messages[0], ...messages.slice(start)]
 }
 
+/** Tool results never trimmed below this many characters. */
+const MIN_TRIMMED_RESULT_CHARS = 400
+
+/**
+ * Last resort once whole turns cannot be dropped any further: shortens the
+ * largest tool results, keeping their start, until the estimate fits. The
+ * alternative is sending a prompt the provider refuses outright ("the prompt
+ * is longer than the context length"), which ends the run.
+ */
+export function trimToolResultsToFit(
+  messages: ModelMessage[],
+  budget: number,
+  overhead: number,
+): ModelMessage[] {
+  let excessChars =
+    (estimateTotalTokens(messages, overhead) - budget) * CHARS_PER_TOKEN
+  if (excessChars <= 0) return messages
+
+  const texts: Array<{
+    message: number
+    part: number
+    item: number
+    length: number
+  }> = []
+  messages.forEach((message, m) => {
+    if (m === 0 || message.role !== 'tool') return
+    message.content.forEach((part, p) => {
+      if (part.type !== 'tool-result') return
+      const output = part.output
+      if (output.type === 'text' || output.type === 'error-text') {
+        texts.push({
+          message: m,
+          part: p,
+          item: -1,
+          length: output.value.length,
+        })
+      } else if (output.type === 'content') {
+        output.value.forEach((item, i) => {
+          if (item.type === 'text')
+            texts.push({
+              message: m,
+              part: p,
+              item: i,
+              length: item.text.length,
+            })
+        })
+      }
+    })
+  })
+  texts.sort((a, b) => b.length - a.length)
+
+  const result = messages.map((message) =>
+    message.role === 'tool'
+      ? { ...message, content: message.content.map((part) => ({ ...part })) }
+      : message,
+  ) as ModelMessage[]
+  for (const text of texts) {
+    if (excessChars <= 0) break
+    const cut = Math.min(
+      Math.ceil(excessChars) + TRIM_NOTE_CHARS,
+      text.length - MIN_TRIMMED_RESULT_CHARS,
+    )
+    if (cut <= TRIM_NOTE_CHARS) continue
+    const trim = (value: string) =>
+      `${value.slice(0, value.length - cut)}\n[${cut} characters cut to fit this model's context window. Use find or read on part of the page for the rest.]`
+    const part = (result[text.message] as ToolModelMessage).content[
+      text.part
+    ] as ToolResultPart
+    const output = part.output
+    if (output.type === 'text' || output.type === 'error-text') {
+      part.output = { ...output, value: trim(output.value) }
+    } else if (output.type === 'content') {
+      part.output = {
+        ...output,
+        value: output.value.map((item, i) =>
+          i === text.item && item.type === 'text'
+            ? { ...item, text: trim(item.text) }
+            : item,
+        ),
+      }
+    }
+    excessChars -= cut - TRIM_NOTE_CHARS
+  }
+  return result
+}
+
+/** Rough length of the note a trimmed result ends with. */
+const TRIM_NOTE_CHARS = 120
+
 /**
  * Builds the `prepareStep` callback that keeps a run inside its context window.
  *
@@ -139,6 +259,7 @@ export function createCompactionPrepareStep(
 ) {
   const { contextWindow, threshold, overhead } = computeBudget(
     userConfig?.contextWindow ?? AGENT_LIMITS.DEFAULT_CONTEXT_WINDOW,
+    userConfig?.overheadTokens,
   )
   const keepRecent = AGENT_LIMITS.COMPACTION_PRUNE_KEEP_RECENT_MESSAGES
 
@@ -209,7 +330,14 @@ export function createCompactionPrepareStep(
     // using.
     // Only reached when pruning alone does not fit, and it drops the fewest
     // oldest messages that make the rest fit.
-    const floor = dropOldestTurns(compacted, budget, overhead)
+    const dropped = dropOldestTurns(compacted, budget, overhead)
+    // A single result bigger than what is left (a long page snapshot on an
+    // 8K model) cannot be dropped without losing the step it belongs to, so
+    // it is shortened instead.
+    const floor =
+      estimateTotalTokens(dropped, overhead) > budget
+        ? trimToolResultsToFit(dropped, budget, overhead)
+        : dropped
     const floorTokens = estimateTotalTokens(floor, overhead)
 
     logger.warn('Compaction dropped oldest turns', {

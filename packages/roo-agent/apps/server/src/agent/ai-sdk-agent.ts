@@ -28,6 +28,7 @@ import { createReadTool } from '../tools/filesystem/read'
 import { buildMacAppsToolSet } from '../tools/mac-apps/ai-sdk-tools'
 import { buildSandboxToolSet } from '../tools/sandbox/ai-sdk-tools'
 import { createCompactionPrepareStep, type StepWithUsage } from './compaction'
+import { CHARS_PER_TOKEN } from './compaction/tokens'
 import {
   buildComputerUseToolSet,
   CurrentPage,
@@ -56,6 +57,7 @@ import {
   fitToolsToContextWindow,
   isSmallContextWindow,
   SMALL_CONTEXT_PROMPT_EXCLUDES,
+  toolSetSize,
 } from './small-context'
 import { appendSteerModelMessages } from './steering'
 import type { ResolvedAgentConfig } from './types'
@@ -132,6 +134,9 @@ function summarizeToolResultError(
     lineCount: text.length ? text.split('\n').length : 0,
   }
 }
+
+/** The `{"type":"function",...}` wrapper a chat template puts around each tool. */
+const TOOL_WRAPPER_CHARS = 60
 
 /** Builds filesystem tools for model-backed sessions, with scoped readback outside full workspace mode. */
 /**
@@ -424,8 +429,20 @@ export class AiSdkAgent {
       const instructions = buildSystemPrompt(promptOptions)
 
       // Configure compaction for context window management
+      // A small window is budgeted from what is really sent: the system
+      // prompt and the fitted tool schemas take most of an 8K window.
       const compactionPrepareStep = createCompactionPrepareStep({
         contextWindow,
+        ...(isSmallContextWindow(contextWindow)
+          ? {
+              overheadTokens: Math.ceil(
+                (instructions.length +
+                  (await toolSetSize(agentTools)) +
+                  Object.keys(agentTools).length * TOOL_WRAPPER_CHARS) /
+                  CHARS_PER_TOKEN,
+              ),
+            }
+          : {}),
       })
       const normalizationOptions = getMessageNormalizationOptions(
         config.resolvedConfig,
