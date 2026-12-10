@@ -79,6 +79,7 @@ import {
   requestConversationStop,
   steerOutcome,
 } from './conversation-run-client'
+import { useRunningConversations } from './conversation-runs.hooks'
 import { useExecutionHistoryTracker } from './execution-history-tracker.hooks'
 import { PanelConversationAttachment } from './panel-conversation-attachment'
 import {
@@ -346,6 +347,17 @@ export const useChatSession = (options?: ChatSessionOptions) => {
   const localStreamRunRef = useRef<string | undefined>(undefined)
   const streamRequestRef = useRef<Promise<void> | undefined>(undefined)
   const viewTransitionRef = useRef<Promise<void>>(Promise.resolve())
+  /**
+   * Bumped whenever this view switches to another conversation (a history
+   * pick, a new conversation, routing attaching a run to a blank panel). A
+   * live-run lookup started before a switch must not resume its stream into
+   * the conversation shown after it.
+   */
+  const viewGenerationRef = useRef(0)
+  /** The conversation the user is opening, until its history has loaded. */
+  const openingConversationRef = useRef<string | undefined>(undefined)
+  /** The run this view resumed and is following, as `conversation:run`. */
+  const followedRunRef = useRef<string | undefined>(undefined)
   const owningTab = () => {
     panelTabRef.current ??= resolvePanelTabId()
     return panelTabRef.current
@@ -684,7 +696,11 @@ export const useChatSession = (options?: ChatSessionOptions) => {
     },
   })
 
+  const statusRef = useRef(status)
+  statusRef.current = status
+
   const detachView = useCallback(async () => {
+    followedRunRef.current = undefined
     await detachStream()
     // SDK stop signals cancellation immediately; await the request's unwind
     // before installing another transcript so old onFinish work cannot mutate it.
@@ -751,9 +767,10 @@ export const useChatSession = (options?: ChatSessionOptions) => {
       // blank panel. It never takes a panel away from the conversation the
       // user has in it, whatever run (phone, follow-up, resume) is routed.
       mayShow: (id) =>
-        id === conversationIdRef.current ||
-        (messagesRef.current.length === 0 &&
-          localStreamConversationRef.current === undefined),
+        openingConversationRef.current === undefined &&
+        (id === conversationIdRef.current ||
+          (messagesRef.current.length === 0 &&
+            localStreamConversationRef.current === undefined)),
       ownsLocalStream: (id, runId) => {
         if (localStreamConversationRef.current !== id) return false
         localStreamRunRef.current ??= runId
@@ -763,6 +780,7 @@ export const useChatSession = (options?: ChatSessionOptions) => {
         await detachView()
         if (!isCurrent()) return
         const id = state.conversationId as ReturnType<typeof crypto.randomUUID>
+        if (id !== conversationIdRef.current) viewGenerationRef.current += 1
         conversationIdRef.current = id
         messagesRef.current = state.messages
         setConversationId(id)
@@ -775,6 +793,7 @@ export const useChatSession = (options?: ChatSessionOptions) => {
         setRestoredConversationId(null)
         setSearchParamsRef.current({}, { replace: true })
         if (state.status === 'running') {
+          followedRunRef.current = `${id}:${state.runId}`
           streamRequestRef.current = resumeStream({
             body: {
               conversationId: state.conversationId,
@@ -786,6 +805,7 @@ export const useChatSession = (options?: ChatSessionOptions) => {
       clear: (id) => {
         if (conversationIdRef.current !== id) return
         const nextId = crypto.randomUUID()
+        viewGenerationRef.current += 1
         conversationIdRef.current = nextId
         viewTransitionRef.current = detachView().then(() => {
           if (conversationIdRef.current !== nextId) return
@@ -859,6 +879,7 @@ export const useChatSession = (options?: ChatSessionOptions) => {
    * one. Best effort: without a live run the saved history is already shown.
    */
   const attachLiveRun = async (id: string, isCancelled: () => boolean) => {
+    const generation = viewGenerationRef.current
     let state: Awaited<ReturnType<typeof fetchConversationRunState>>
     try {
       const serverUrl = agentUrlRef.current ?? (await resolveAgentServerUrl())
@@ -870,10 +891,23 @@ export const useChatSession = (options?: ChatSessionOptions) => {
     if (
       state.status !== 'running' ||
       isCancelled() ||
-      conversationIdRef.current !== id
+      conversationIdRef.current !== id ||
+      viewGenerationRef.current !== generation ||
+      (openingConversationRef.current !== undefined &&
+        openingConversationRef.current !== id) ||
+      // This view's own POST is that run's stream already.
+      localStreamConversationRef.current === id
     ) {
       return
     }
+    const runKey = `${id}:${state.runId}`
+    if (
+      followedRunRef.current === runKey &&
+      (statusRef.current === 'streaming' || statusRef.current === 'submitted')
+    ) {
+      return
+    }
+    followedRunRef.current = runKey
     messagesRef.current = state.messages
     setMessages(state.messages)
     streamRequestRef.current = resumeStream({
@@ -881,6 +915,23 @@ export const useChatSession = (options?: ChatSessionOptions) => {
     })
   }
   attachLiveRunRef.current = attachLiveRun
+
+  // A run of the shown conversation can start where this view does not see
+  // it: from the phone, another tab, or a follow-up of a turn this view did
+  // not stream. An idle view picks it up and shows it live, so a send while
+  // it works becomes a steer instead of a refused turn.
+  const isIdle = status === 'ready' || status === 'error'
+  const { data: runningConversationIds } = useRunningConversations(
+    isIdle && !isRestoringConversation,
+  )
+  useEffect(() => {
+    if (!isIdle || isRestoringConversation) return
+    if (!runningConversationIds?.includes(conversationId)) return
+    void attachLiveRunRef.current(
+      conversationId,
+      () => conversationIdRef.current !== conversationId,
+    )
+  }, [runningConversationIds, conversationId, isIdle, isRestoringConversation])
 
   // The URL is retained in new tabs for refresh/back navigation. Its keyed
   // provider isolates each selection; sidepanel keeps its existing transient URL.
@@ -892,6 +943,8 @@ export const useChatSession = (options?: ChatSessionOptions) => {
     if (isLoadingProviders || isLoadingAgentUrl) return
     let cancelled = false
     setRestoreError(null)
+    viewGenerationRef.current += 1
+    openingConversationRef.current = conversationIdParam
     void restoreServerConversation({
       conversationId: conversationIdParam,
       fetchConversation: async (id) => {
@@ -933,14 +986,23 @@ export const useChatSession = (options?: ChatSessionOptions) => {
             : undefined,
         )
         const id = conversation.id as ReturnType<typeof crypto.randomUUID>
+        viewGenerationRef.current += 1
+        openingConversationRef.current = undefined
         conversationIdRef.current = id
         messagesRef.current = conversation.messages
         setConversationId(id)
         setMessages(conversation.messages)
+        // Its runs routed to this tab show here again, even if this panel
+        // left it earlier.
+        attachmentRef.current?.follow(id)
         // The conversation may have a run still going in the background (its
-        // panel was closed, or it was resumed after a restart). The saved
-        // history lags behind it, so show the live run and follow it.
-        void attachLiveRun(id, () => cancelled)
+        // panel was closed, it was started from the phone, or it was resumed
+        // after a restart). The saved history lags behind it, so show the
+        // live run and follow it. Not tied to this effect: the side panel
+        // clears the URL parameter as soon as the restore settles, which
+        // re-runs the effect, and that must not drop the live run. A later
+        // switch of conversation cancels it instead.
+        void attachLiveRun(id, () => conversationIdRef.current !== id)
         if (options?.origin === 'newtab' && !target)
           setRestoreError(
             'The agent used for this conversation is no longer available. Restore it in Settings to continue.',
@@ -958,12 +1020,16 @@ export const useChatSession = (options?: ChatSessionOptions) => {
         logError(error, { conversationId: conversationIdParam })
       },
       onSettled: () => {
+        if (openingConversationRef.current === conversationIdParam)
+          openingConversationRef.current = undefined
         setRestoredConversationId(conversationIdParam)
         if (options?.origin !== 'newtab') setSearchParams({}, { replace: true })
       },
     })
     return () => {
       cancelled = true
+      if (openingConversationRef.current === conversationIdParam)
+        openingConversationRef.current = undefined
     }
   }, [
     conversationIdParam,
@@ -1219,6 +1285,7 @@ export const useChatSession = (options?: ChatSessionOptions) => {
     localStreamConversationRef.current = undefined
     discardServerSession(previousConversationId)
     const nextId = crypto.randomUUID()
+    viewGenerationRef.current += 1
     conversationIdRef.current = nextId
     viewTransitionRef.current = detachView().then(() => {
       if (conversationIdRef.current !== nextId) return
@@ -1476,6 +1543,9 @@ export const useChatSession = (options?: ChatSessionOptions) => {
       setSearchParams({ conversationId: id })
       return
     }
+    // Until its history loads, neither routing nor a live-run lookup for the
+    // conversation being left may land in this view.
+    openingConversationRef.current = id
     releasePanelTab(conversationIdRef.current)
     navigate(`/?conversationId=${encodeURIComponent(id)}`)
   }
@@ -1570,7 +1640,12 @@ export const useChatSession = (options?: ChatSessionOptions) => {
       if (state.status !== 'running') {
         messagesRef.current = state.messages
         setMessages(state.messages)
-      } else if (mustFollowRun(state.status, Boolean(attachmentRef.current))) {
+      } else if (
+        mustFollowRun(
+          state.status,
+          followedRunRef.current === `${id}:${state.runId}`,
+        )
+      ) {
         void attachLiveRunRef.current(
           id,
           () => conversationIdRef.current !== id,
