@@ -2,6 +2,7 @@ import type { BrowserSession } from '@roo/browser-core/core/session'
 import { tabOwnershipOf } from '@roo/browser-core/core/tab-ownership'
 import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
 import { abortableDelay, type ToolContext, throwIfAborted } from '../framework'
+import { answerDialogsOnOwnTab } from '../page-ui-notes'
 import { checkTabDrive, keepTabLive } from '../tab-guard'
 import {
   defaultMediaIndex,
@@ -118,7 +119,7 @@ async function isShown(
 export async function openMutedTab(
   ctx: ToolContext,
   url: string,
-): Promise<{ pageId: number; session: ProtocolApi }> {
+): Promise<{ pageId: number; session: ProtocolApi; release: () => void }> {
   const pageId = await ctx.session.pages.newPage('about:blank', {
     background: true,
     ...(ctx.defaultWindowId !== undefined && { windowId: ctx.defaultWindowId }),
@@ -126,6 +127,9 @@ export async function openMutedTab(
       tabGroupId: ctx.defaultTabGroupId,
     }),
   })
+  // Nobody sees this tab: a dialog in it would freeze every read with nobody
+  // to answer it.
+  const release = answerDialogsOnOwnTab(ctx.session, pageId)
   try {
     const { session } = await ctx.session.pages.getSession(pageId)
     await keepTabLive(ctx.session, pageId)
@@ -146,8 +150,9 @@ export async function openMutedTab(
       if (state !== 'loading') break
       await abortableDelay(WORKSPACE_LIMITS.POLL_MS, ctx.signal)
     }
-    return { pageId, session }
+    return { pageId, session, release }
   } catch (error) {
+    release()
     await ctx.session.pages.close(pageId).catch(() => {})
     throw error
   }
@@ -180,6 +185,7 @@ export class VideoWorkspace {
   readonly notes: string[] = []
   private target: Promise<DriveTarget> | undefined
   private copyPageId: number | undefined
+  private releaseCopy: () => void = () => {}
 
   constructor(
     private readonly ctx: ToolContext,
@@ -213,6 +219,7 @@ export class VideoWorkspace {
       try {
         const copy = await openMutedTab(this.ctx, this.pageUrl)
         this.copyPageId = copy.pageId
+        this.releaseCopy = copy.release
         const found = await findInCopy(this.ctx, copy.session, this.item)
         if (found) {
           const loaded = await ensureMediaLoaded(copy.session, found)
@@ -269,6 +276,7 @@ export class VideoWorkspace {
   async close(): Promise<void> {
     const pageId = this.copyPageId
     this.copyPageId = undefined
+    this.releaseCopy()
     if (pageId !== undefined) {
       await this.ctx.session.pages.close(pageId).catch(() => {})
     }

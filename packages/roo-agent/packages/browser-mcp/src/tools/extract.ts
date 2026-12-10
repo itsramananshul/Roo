@@ -39,13 +39,17 @@ const MAX_TABLES = 50
 const MAX_SCROLL_PASSES = 30
 const DEFAULT_PREVIEW_ROWS = 10
 const MAX_PREVIEW_ROWS = 50
-// After each scroll, poll for new content this often. The wait has no fixed
-// end: it lasts while a data request the page started is in flight, and ends
-// only once the height grew or the page has been quiet (no growth, no data
-// request started, finished or pending) for SCROLL_QUIET_MS. A slow lazy load
-// is therefore waited for (Stop ends it), never cut off at a set time.
+// After each scroll, poll for new content this often. The wait lasts while a
+// data request the page started is in flight, and ends once the height grew or
+// the page has been quiet (no growth, no data request started, finished or
+// pending) for SCROLL_QUIET_MS. A slow lazy load is therefore waited for.
+// A page that never goes quiet (a long-poll or streaming request held open,
+// analytics pinging every second) but does not grow either ends the wait at
+// SCROLL_NO_GROWTH_MAX_MS: it used to scroll-wait forever, and the rows loaded
+// so far are extracted instead.
 const SCROLL_POLL_MS = 250
 const SCROLL_QUIET_MS = 2000
+export const SCROLL_NO_GROWTH_MAX_MS = 60_000
 /** Request types that can carry the next batch of lazy-loaded items. */
 const DATA_REQUEST_TYPES = new Set(['Fetch', 'XHR', 'Document', 'Script'])
 
@@ -321,10 +325,13 @@ export async function grewAfterScroll(
   requests: RequestActivity | undefined,
   ctx: Pick<ToolContext, 'signal'>,
   now: () => number = Date.now,
+  clock: () => number = Date.now,
 ): Promise<boolean> {
+  const giveUpAt = clock() + SCROLL_NO_GROWTH_MAX_MS
   for (;;) {
     await abortableDelay(SCROLL_POLL_MS, ctx.signal)
     if ((await pass(false)).height > height) return true
+    if (clock() >= giveUpAt) return false
     if (requests && requests.inFlight() > 0) continue
     const lastActivity = Math.max(scrolledAt, requests?.lastActivityAt() ?? 0)
     if (now() - lastActivity >= SCROLL_QUIET_MS) return false

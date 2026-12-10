@@ -58,6 +58,7 @@ import {
   recordBrowserOutputFile,
   writeNamedToolOutputFile,
 } from './output-file'
+import { answerDialogsOnOwnTab } from './page-ui-notes'
 import { buildXlsx, previewTable, toCsv } from './tabular'
 import { wrapUntrusted } from './trust-boundary'
 
@@ -104,6 +105,13 @@ const MAX_TEXT_BYTES = 5 * 1024 * 1024
 const MAX_CRAWL_DELAY_SECONDS = 30
 /** DOM idle window after a load or a "Load more" click: no new elements for this long. */
 const SETTLE_QUIET_MS = 800
+/** How long a page load is waited for before the crawl reads the page as it is. */
+const CRAWL_LOAD_WAIT_MS = 30_000
+/**
+ * Longest wait for a list to grow or go quiet: a page that never stops adding
+ * elements (a clock, a live feed, a carousel) would otherwise hold it forever.
+ */
+export const ITEMS_WAIT_MAX_MS = 15_000
 const GROWTH_QUIET_MS = 1500
 /** Fraction of the client's call budget after which no new page starts. */
 const BUDGET_WIND_DOWN = 0.75
@@ -476,6 +484,8 @@ async function saveState(state: CrawlState, path: string): Promise<void> {
 interface Worker {
   page: number
   busy: boolean
+  /** Stops answering dialogs on the worker tab (answerDialogsOnOwnTab). */
+  release: () => void
 }
 
 class StopCrawl extends Error {
@@ -612,9 +622,10 @@ class CrawlRunner {
     clearTimeout(this.pauseTimer)
     this.ctx.signal?.removeEventListener('abort', this.onAbort)
     await Promise.all(
-      this.workers.map((worker) =>
-        this.ctx.session.pages.close(worker.page).catch(() => undefined),
-      ),
+      this.workers.map((worker) => {
+        worker.release()
+        return this.ctx.session.pages.close(worker.page).catch(() => undefined)
+      }),
     )
   }
 
@@ -631,7 +642,13 @@ class CrawlRunner {
         windowId: this.ctx.defaultWindowId,
       }),
     })
-    const worker: Worker = { page, busy: false }
+    // A dialog on a crawl tab (an alert on load, a leave-page prompt) would
+    // freeze every read of it, with nobody watching the tab to answer.
+    const worker: Worker = {
+      page,
+      busy: false,
+      release: answerDialogsOnOwnTab(this.ctx.session, page),
+    }
     this.workers.push(worker)
     await this.groupTab(page)
     return worker
@@ -699,9 +716,17 @@ class CrawlRunner {
   private async visit(worker: Worker, url: string): Promise<PageStatus> {
     await this.politeGate()
     throwIfAborted(this.signal)
-    // Crawling is the explicit purpose here, so a slow page is waited for
-    // until it completes or the user presses Stop, never cut off.
-    await this.ctx.session.nav(worker.page).goto(url, { signal: this.signal })
+    // A slow page keeps loading, but the crawl reads it once the load wait
+    // returns: a page that never fires load (a stalled image, a streaming
+    // response) used to hold the crawl forever.
+    const load = { signal: this.signal, returnAfterMs: CRAWL_LOAD_WAIT_MS }
+    let state = await this.ctx.session.nav(worker.page).goto(url, load)
+    // A leave-page prompt on the previous page, answered by the worker's
+    // dialog handler: navigate again now that the old page lets go.
+    for (let retry = 0; state?.dialog && retry < 2; retry++) {
+      await abortableDelay(200, this.signal)
+      state = await this.ctx.session.nav(worker.page).goto(url, load)
+    }
     this.pagesThisCall += 1
     this.state.pagesVisited += 1
     return await this.evaluate<PageStatus>(
@@ -1133,7 +1158,7 @@ class CrawlRunner {
   ): Promise<{ count: number; grew: boolean }> {
     return await this.evaluate(
       worker.page,
-      `(${waitForItemsInPage.toString()})(${JSON.stringify({ selector, before, quietMs })})`,
+      `(${waitForItemsInPage.toString()})(${JSON.stringify({ selector, before, quietMs, maxMs: ITEMS_WAIT_MAX_MS })})`,
     )
   }
 

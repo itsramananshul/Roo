@@ -1,6 +1,7 @@
 import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
 import { type CallBudget, startCallBudget } from '../call-budget'
 import { abortableDelay, type ToolContext, throwIfAborted } from '../framework'
+import { guardedFetch, readText } from '../stall-guard'
 import { pageFetch, waitForSettle } from '../web-read/page-access'
 import {
   isYoutubeWatchUrl,
@@ -162,7 +163,7 @@ export async function inBackgroundTab<T>(
   wait: 'settle' | 'load',
   work: (session: ProtocolApi) => Promise<T>,
 ): Promise<T> {
-  const { pageId, session } = await openMutedTab(ctx, url)
+  const { pageId, session, release } = await openMutedTab(ctx, url)
   try {
     // A watch page renders its player data after load; a bare media file
     // has no text to settle, so its document load (awaited above) is enough.
@@ -170,6 +171,7 @@ export async function inBackgroundTab<T>(
     throwIfAborted(ctx.signal)
     return await work(session)
   } finally {
+    release()
     await ctx.session.pages.close(pageId).catch(() => {})
   }
 }
@@ -217,12 +219,16 @@ async function fetchCaptionFile(
   // A cross-origin file the page may not read: public caption files are
   // usually served to anyone, so fetch it without the browser session.
   try {
-    const response = await fetch(url, { signal })
-    if (!response.ok) return undefined
-    const declared = Number(response.headers.get('content-length') ?? 0)
-    if (declared > TRANSCRIPT_LIMITS.MAX_CAPTION_BYTES) return undefined
-    const text = await response.text()
-    return looksLikeCaptionFile(text) ? text : undefined
+    const { response, watch } = await guardedFetch(url, {}, signal)
+    try {
+      if (!response.ok) return undefined
+      const declared = Number(response.headers.get('content-length') ?? 0)
+      if (declared > TRANSCRIPT_LIMITS.MAX_CAPTION_BYTES) return undefined
+      const text = await readText(response, watch)
+      return looksLikeCaptionFile(text) ? text : undefined
+    } finally {
+      watch.dispose()
+    }
   } catch {
     return undefined
   }
