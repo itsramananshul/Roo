@@ -101,3 +101,29 @@ describe('tab-specific side panel controls', () => {
     ])
   })
 })
+
+describe("Roo's own browser build", () => {
+  it('uses rooToggle and rooIsOpen when the browser names them so', async () => {
+    const used: string[] = []
+    globalThis.chrome = {
+      sidePanel: {
+        getOptions: async () => ({}),
+        setOptions: async () => {},
+        rooIsOpen: async () => {
+          used.push('rooIsOpen')
+          return false
+        },
+        rooToggle: async ({ open }: { tabId: number; open: boolean }) => {
+          used.push(`rooToggle:${open}`)
+          return { opened: open }
+        },
+        close: async () => {},
+      },
+    } as unknown as typeof chrome
+
+    expect(await toggleSidePanel({ tabId: 3, windowId: 1 })).toEqual({
+      opened: true,
+    })
+    expect(used).toEqual(['rooIsOpen', 'rooToggle:true'])
+  })
+})
