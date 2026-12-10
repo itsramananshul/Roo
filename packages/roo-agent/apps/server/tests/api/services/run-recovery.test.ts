@@ -11,6 +11,7 @@ import { join } from 'node:path'
 import type { UIMessage, UIMessageChunk } from 'ai'
 import { eq } from 'drizzle-orm'
 import { storedRunHydrator } from '../../../src/api/routes/chat'
+import { hydrateChatProvider } from '../../../src/api/services/chat-provider-config'
 import {
   browserContextForResume,
   buildAssistantMessage,
@@ -23,6 +24,7 @@ import {
   sanitizeRunRequest,
   storedCustomMcpServerNames,
 } from '../../../src/api/services/run-recovery'
+import { ChatRequestSchema, type RooChatRequest } from '../../../src/api/types'
 import {
   DbRunStateStore,
   type RunStateRecord,
@@ -318,6 +320,30 @@ describe('storedRunHydrator', () => {
 
   it('reads a native run’s credentials from its stored provider again', async () => {
     const result = await storedRunHydrator(lookup(row))(stored)
+    expect(result.ok).toBe(true)
+    if (result.ok) expect(result.request).toMatchObject({ apiKey: 'sk-stored' })
+  })
+
+  it('reads back a run recorded on a provider without reasoning settings', async () => {
+    // A stored row has null for settings it was never given; the recorded
+    // request carried those nulls and failed the request schema on resume.
+    const bare = {
+      ...row,
+      reasoningEffort: null,
+      reasoningSummary: null,
+    } as unknown as ProviderRow
+    const sent = ChatRequestSchema.parse({
+      conversationId: crypto.randomUUID(),
+      message: 'hi',
+      target: { type: 'browseros', providerId: 'p1' },
+    }) as RooChatRequest
+    const hydrated = await hydrateChatProvider(sent, lookup(bare))
+    if (!hydrated.ok) throw new Error(hydrated.error)
+    const recorded = JSON.parse(
+      JSON.stringify(sanitizeRunRequest(hydrated.request)),
+    )
+
+    const result = await storedRunHydrator(lookup(bare))(recorded)
     expect(result.ok).toBe(true)
     if (result.ok) expect(result.request).toMatchObject({ apiKey: 'sk-stored' })
   })

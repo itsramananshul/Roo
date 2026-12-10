@@ -467,7 +467,14 @@ export function storedRunHydrator(
   providerStore: ChatProviderLookup,
 ): RunRequestHydrator {
   return async (stored) => {
-    const parsed = ChatRequestSchema.safeParse(stored)
+    // A provider setting the stored row never had (reasoning effort, say) was
+    // recorded as null, which the request schema rejects. The row supplies
+    // those settings again below, so a null is simply left out.
+    const parsed = ChatRequestSchema.safeParse(
+      Object.fromEntries(
+        Object.entries(stored).filter(([, value]) => value !== null),
+      ),
+    )
     if (!parsed.success) return { ok: false, reason: 'invalid_request' }
     if (!isRooChatRequest(parsed.data)) {
       return { ok: true, request: parsed.data as AcpChatRequest }
