@@ -104,3 +104,13 @@ export function steerOutcome(status: number): 'queued' | 'new-turn' | 'failed' {
   if (status >= 200 && status < 300) return 'queued'
   return status === 409 ? 'new-turn' : 'failed'
 }
+
+/**
+ * A send refused because the conversation's run is still going (the panel
+ * looked idle: reopened mid-run, a follow-up turn, a dropped stream). The
+ * message is not lost: it can go to that run as a steer.
+ */
+export function isRunAlreadyActiveError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error)
+  return message.includes('An agent turn is already running')
+}

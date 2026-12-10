@@ -3,6 +3,7 @@ import {
   conversationReconnectUrl,
   fetchConversationRunState,
   fetchRunningConversationIds,
+  isRunAlreadyActiveError,
   requestConversationStop,
   steerOutcome,
 } from './conversation-run-client'
@@ -116,5 +117,14 @@ describe('conversation run client', () => {
     expect(steerOutcome(400)).toBe('failed')
     expect(steerOutcome(403)).toBe('failed')
     expect(steerOutcome(503)).toBe('failed')
+  })
+
+  it('recognises a send refused because the run is still going', () => {
+    expect(
+      isRunAlreadyActiveError(
+        new Error('{"error":"An agent turn is already running"}'),
+      ),
+    ).toBe(true)
+    expect(isRunAlreadyActiveError(new Error('Failed to fetch'))).toBe(false)
   })
 })
