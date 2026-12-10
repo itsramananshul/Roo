@@ -195,7 +195,7 @@ $Paks = @(
 # check prints after a fresh build. A build in this run (-BuildServer, or a
 # -ServerZip a CI job just built) is checked by version instead.
 $DefaultServerZip = Join-Path $Assets 'roo-server-resources-windows-x64.zip'
-$ServerZipSha256 = '6572b77cff5ecb85359270b618a7f87db2011fcc6386807a0b7fb86f1d70cb12'
+$ServerZipSha256 = '7fbb0195824364d43c997e4c134bd879101abe64e18d55629889befd662c8136'
 
 $Csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 
