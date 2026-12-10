@@ -297,6 +297,7 @@ describe('tool_call — completed and failed', () => {
       toolName: 'greet',
       input: '{"name":"world"}',
       providerExecuted: true,
+      dynamic: true,
     })
 
     const result = parts.find((p) => p.type === 'tool-result')
@@ -662,5 +663,14 @@ describe('EventTranslator — errorPartIfFailed', () => {
     expect(error.code).toBe('rate_limit')
     expect(error.message).toBe('boom')
     expect(error.cause).toBe(acpError)
+  })
+})
+
+describe('asJsonInput', () => {
+  test('keeps JSON and wraps plain text', async () => {
+    const { asJsonInput } = await import('../../src/convert-events')
+    expect(asJsonInput('{"a":1}')).toBe('{"a":1}')
+    expect(asJsonInput('ls -la')).toBe('{"input":"ls -la"}')
+    expect(asJsonInput('')).toBe('')
   })
 })

@@ -277,9 +277,15 @@ export class EventTranslator {
       type: 'tool-call',
       toolCallId: callId,
       toolName: state.toolName,
-      input: state.emittedText,
+      input: asJsonInput(state.emittedText),
       providerExecuted: true,
-    })
+      // The agent ran this tool itself; the AI SDK has no definition for it.
+      // Without `dynamic` it reported every call as a failed, unknown tool
+      // (a tool-input-error) before the real result arrived, so the phone
+      // page counted each step as failed. The v2 type predates the field;
+      // the AI SDK's v2 adapter passes it through unchanged.
+      dynamic: true,
+    } as LanguageModelV2StreamPart)
     parts.push({
       type: 'tool-result',
       toolCallId: callId,
@@ -349,4 +355,19 @@ function mapFinishReason(
   if (result.status === 'failed') return 'error'
   if (!result.stopReason) return 'stop'
   return STOP_REASON_MAP[result.stopReason] ?? 'unknown'
+}
+
+/**
+ * The AI SDK parses a provider-executed tool call's input as JSON. ACP agents
+ * usually send JSON, but a plain-text input would make the call look broken,
+ * so it is wrapped instead.
+ */
+export function asJsonInput(text: string): string {
+  if (text.trim() === '') return text
+  try {
+    JSON.parse(text)
+    return text
+  } catch {
+    return JSON.stringify({ input: text })
+  }
 }
