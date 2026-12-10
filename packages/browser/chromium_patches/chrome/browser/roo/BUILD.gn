@@ -1,6 +1,6 @@
 diff --git a/chrome/browser/roo/BUILD.gn b/chrome/browser/roo/BUILD.gn
 new file mode 100644
-index 0000000000000000000000000000000000000000..9622692927cc82c1d412a3272a3e0e1907ec3191
+index 0000000000000000000000000000000000000000..caaf2af6ad2a799a514714b8e4d1e928b98f0ddd
 --- /dev/null
 +++ b/chrome/browser/roo/BUILD.gn
 @@ -0,0 +1,24 @@
@@ -9,11 +9,11 @@ index 0000000000000000000000000000000000000000..9622692927cc82c1d412a3272a3e0e19
 +# found in the LICENSE file.
 +
 +
-+# Master BUILD file for BrowserOS components.
-+# This groups together all BrowserOS-related code that lives under
++# Master BUILD file for Roo components.
++# This groups together all Roo-related code that lives under
 +# chrome/browser/roo/.
 +
-+group("browseros") {
++group("roo") {
 +  deps = [
 +    "//chrome/browser/roo/core",
 +    "//chrome/browser/roo/core:product",
@@ -25,6 +25,6 @@ index 0000000000000000000000000000000000000000..9622692927cc82c1d412a3272a3e0e19
 +
 +# Bundled extensions are copied separately to ensure they're available
 +# in the output directory at runtime.
-+group("browseros_bundled_extensions") {
++group("roo_bundled_extensions") {
 +  deps = [ "//chrome/browser/roo/bundled_extensions" ]
 +}
