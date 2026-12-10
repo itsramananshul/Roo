@@ -3,7 +3,7 @@ import {
   type ChatProviderLookup,
   hydrateChatProvider,
 } from '../../../src/api/services/chat-provider-config'
-import type { RooChatRequest } from '../../../src/api/types'
+import { ChatRequestSchema, type RooChatRequest } from '../../../src/api/types'
 import type { ProviderRow } from '../../../src/lib/db/schema'
 
 function row(overrides: Partial<ProviderRow> = {}): ProviderRow {
@@ -84,6 +84,21 @@ describe('hydrateChatProvider', () => {
 
   // The point of the change: a body carrying nothing but a message and a
   // conversation still resolves, because the server knows what is selected.
+  it('leaves out reasoning settings a row was never given', async () => {
+    // A run records its hydrated request and parses it again on resume, so
+    // a null here made every such run unreadable after a restart.
+    const result = await hydrateChatProvider(
+      request({ target: { type: 'browseros', providerId: 'anthropic-1' } }),
+      lookup([row({ reasoningEffort: null, reasoningSummary: null })]),
+    )
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.request.reasoningEffort).toBeUndefined()
+    expect(result.request.reasoningSummary).toBeUndefined()
+    const recorded = JSON.parse(JSON.stringify(result.request))
+    expect(ChatRequestSchema.safeParse(recorded).success).toBe(true)
+  })
+
   it('falls back to the selected provider when none is named', async () => {
     const result = await hydrateChatProvider(
       request(),
