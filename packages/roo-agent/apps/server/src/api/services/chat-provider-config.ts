@@ -43,8 +43,13 @@ export function providerRowToLlmConfig(
     accessKeyId: row.accessKeyId ?? undefined,
     secretAccessKey: row.secretAccessKey ?? undefined,
     sessionToken: row.sessionToken ?? undefined,
-    reasoningEffort: row.reasoningEffort as LLMConfig['reasoningEffort'],
-    reasoningSummary: row.reasoningSummary as LLMConfig['reasoningSummary'],
+    // A setting the row was never given is null there; the request schema
+    // takes it as absent, never null, or a run recorded with it cannot be
+    // read back after a restart.
+    reasoningEffort: (row.reasoningEffort ??
+      undefined) as LLMConfig['reasoningEffort'],
+    reasoningSummary: (row.reasoningSummary ??
+      undefined) as LLMConfig['reasoningSummary'],
   }
 }
 
