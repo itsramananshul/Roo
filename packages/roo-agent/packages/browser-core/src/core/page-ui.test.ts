@@ -255,4 +255,30 @@ describe('PageUiTracker pending navigations', () => {
     )
     expect(tracker.pendingNavigation(3)).toBeUndefined()
   })
+
+  it('reports a page leaving its document: navigation start, detach or close', () => {
+    const cdp = fakeConnection()
+    const tracker = new PageUiTracker(cdp.connection)
+    tracker.bindPage(3, 'S3', 'T3')
+    tracker.bindPage(4, 'S4', 'T4')
+    const changed: string[] = []
+    const stop3 = tracker.onPageChange(3, () => changed.push('3'))
+    tracker.onPageChange(4, () => changed.push('4'))
+    const navigate = (frameId: string, sid: string, type: string) =>
+      cdp.emitSession(
+        'Page.frameStartedNavigating',
+        { frameId, url: 'https://x.test/', navigationType: type },
+        sid,
+      )
+    navigate('T3', 'S3', 'sameDocument')
+    navigate('child', 'S3', 'differentDocument')
+    expect(changed).toEqual([])
+    navigate('T3', 'S3', 'differentDocument')
+    expect(changed).toEqual(['3'])
+    cdp.emitRoot('Target.detachedFromTarget', { sessionId: 'S4' })
+    expect(changed).toEqual(['3', '4'])
+    stop3()
+    tracker.forgetPage(3)
+    expect(changed).toEqual(['3', '4'])
+  })
 })

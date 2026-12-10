@@ -17,6 +17,7 @@ import {
   recoverySnapshotText,
 } from './failure-recovery'
 import { formatDialogNote, pageUiOf, quotePageText } from './page-ui-notes'
+import { parkedWorkOf, parkKey, type StartedWork } from './parked-work'
 import { checkTabDrive, claimingSession, drivesPage } from './tab-guard'
 
 export type ToolInputSchema = ZodObject<ZodRawShape>
@@ -354,7 +355,7 @@ function pageHoldResult(
   if (hold.kind === 'busy') {
     const silentS = Math.round(hold.silentMs / 1000)
     return textResult(
-      `${toolName}: page ${pageId} has not responded for ${silentS} s: its main thread is busy (a long-running script, a very heavy page, or a load that started before the agent attached), and the browser holds every read of the page until it frees up, so this call returned without finishing. Repeat the call to keep waiting, or reload the page (navigate action="reload") if it stays stuck.`,
+      `${toolName}: page ${pageId} has not responded for ${silentS} s: its main thread is busy (a long-running script, a very heavy page, or a load that started before the agent attached), and the browser holds every read of the page until it frees up. This call checked in while its work keeps running: repeat the same call to wait for its result (it picks up where this one left off), or reload the page (navigate action="reload") if it stays stuck.`,
       { page: pageId, unresponsive: true, silentMs: hold.silentMs },
     )
   }
@@ -388,22 +389,32 @@ function childSignal(parent: AbortSignal | undefined): {
   }
 }
 
+/** How raceHold may keep work that a busy page held (see parked-work.ts). */
+interface Parking<T> {
+  /** Parked work of an earlier identical call, to attach to instead. */
+  resumed?: StartedWork<T>
+  /** Keeps work the busy-page check-in handed back running for a repeat. */
+  park: (work: StartedWork<T>) => void
+}
+
 /**
  * Runs `work`, handing back `held` instead once the page is held by a dialog,
  * an unanswered navigation or a busy main thread for the grace period (see
- * pageHoldGuard).
+ * pageHoldGuard). With `parking`, work handed back for a busy page keeps
+ * running for the repeat call instead of being stopped.
  */
 async function raceHold<T>(
   def: ToolDefinition,
   args: Record<string, unknown>,
   ctx: ToolContext,
   work: (signal: AbortSignal) => Promise<T>,
+  parking?: Parking<T>,
 ): Promise<{ value: T } | { held: ToolResult }> {
   const page =
     typeof args.page === 'number' && !DIALOG_GUARD_EXEMPT.has(def.name)
       ? args.page
       : undefined
-  const signal = childSignal(ctx.signal)
+  const own = parking?.resumed ? undefined : childSignal(ctx.signal)
   const watchNavigation =
     !NAVIGATION_GUARD_EXEMPT.has(def.name) &&
     !(def.name === 'wait' && (args.for ?? 'time') === 'time')
@@ -414,8 +425,18 @@ async function raceHold<T>(
           navigation: watchNavigation,
           busy: watchNavigation && !BUSY_GUARD_EXEMPT.has(def.name),
         })
+  let started: StartedWork<T> | undefined = parking?.resumed
+  // Stop on a call attached to parked work ends that work too.
+  const stopResumed = () => started?.abort(abortReason(ctx.signal))
+  if (parking?.resumed) {
+    ctx.signal?.addEventListener('abort', stopResumed, { once: true })
+  }
   try {
-    const running = work(signal.signal)
+    started ??= {
+      running: work((own as { signal: AbortSignal }).signal),
+      abort: (own as { abort: (reason: Error) => void }).abort,
+    }
+    const { running } = started
     const done = running.then((value) => ({ value }))
     if (!hold || page === undefined) return await abortable(done, ctx.signal)
     const outcome = await abortable(
@@ -423,30 +444,68 @@ async function raceHold<T>(
       ctx.signal,
     )
     if ('value' in outcome) return outcome
-    // The work cannot move until the page is free; stop it so it does not
-    // carry on unseen later.
-    const stop = new Error('The page is held; the call returned.')
-    stop.name = 'AbortError'
-    signal.abort(stop)
-    running.catch(() => {})
+    if (outcome.hold.kind === 'busy' && parking) {
+      // A busy page may only be slow: keep the work for the repeat.
+      parking.park(started)
+    } else {
+      // The work cannot move until the page is free; stop it so it does not
+      // carry on unseen later.
+      const stop = new Error('The page is held; the call returned.')
+      stop.name = 'AbortError'
+      started.abort(stop)
+      running.catch(() => {})
+    }
     return {
       held: withTabId(ctx, page, pageHoldResult(def.name, page, outcome.hold)),
     }
   } finally {
     hold?.dispose()
-    signal.dispose()
+    own?.dispose()
+    ctx.signal?.removeEventListener('abort', stopResumed)
   }
 }
 
-/** Runs the handler under raceHold. */
+function abortReason(signal: AbortSignal | undefined): Error {
+  if (signal?.reason instanceof Error) return signal.reason
+  const error = new Error('The call was stopped.')
+  error.name = 'AbortError'
+  return error
+}
+
+/**
+ * Runs the handler under raceHold. A call the busy-page check-in handed back
+ * is parked with its response; repeating it (same page, tool, caller and
+ * args) attaches to that work and its response instead of starting over.
+ */
 async function runHandler(
   def: ToolDefinition,
   args: Record<string, unknown>,
   ctx: ToolContext,
-  response: ToolResponse,
+  responseRef: { current: ToolResponse },
 ): Promise<{ result: ToolResult | undefined } | { held: ToolResult }> {
-  const outcome = await raceHold(def, args, ctx, (signal) =>
-    def.handler(args, { ...ctx, signal }, response),
+  const pageId = typeof args.page === 'number' ? args.page : undefined
+  const key =
+    pageId === undefined
+      ? undefined
+      : parkKey(def.name, pageId, ctx.caller?.id, args)
+  const store = key === undefined ? undefined : parkedWorkOf(ctx.session)
+  const resumed =
+    key === undefined
+      ? undefined
+      : store?.take<ToolResult | undefined, ToolResponse>(key)
+  if (resumed) responseRef.current = resumed.extra
+  const response = responseRef.current
+  const outcome = await raceHold(
+    def,
+    args,
+    ctx,
+    (signal) => def.handler(args, { ...ctx, signal }, response),
+    key === undefined || pageId === undefined
+      ? undefined
+      : {
+          ...(resumed && { resumed: resumed.work }),
+          park: (work) => store?.put(key, pageId, work, response),
+        },
   )
   return 'held' in outcome ? outcome : { result: outcome.value }
 }
@@ -493,12 +552,15 @@ export async function executeTool(
   const midSolve = handoffBlocksCall(ctx.session, def.name, args)
   if (midSolve) return errorResult(`${def.name}: ${midSolve}`)
 
-  const response = new ToolResponse()
+  // A repeat of a parked call carries on with that call's response.
+  const responseRef = { current: new ToolResponse() }
+  let response = responseRef.current
   // Text of the failure, when the call failed, for the recovery step below.
   let failure: string | undefined
   try {
-    const outcome = await runHandler(def, args, ctx, response)
+    const outcome = await runHandler(def, args, ctx, responseRef)
     if ('held' in outcome) return outcome.held
+    response = responseRef.current
     const { result } = outcome
     if (result) response.appendResult(result)
     if (result?.isError) failure = resultText(result)
@@ -508,6 +570,7 @@ export async function executeTool(
     throwIfAborted(ctx.signal)
   } catch (err) {
     if (ctx.signal?.aborted || isAbortError(err)) throw err
+    response = responseRef.current
     failure = `${def.name} failed: ${err instanceof Error ? err.message : String(err)}`
     response.error(failure)
   }

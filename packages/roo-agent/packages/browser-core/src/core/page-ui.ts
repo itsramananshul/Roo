@@ -84,6 +84,7 @@ export class PageUiTracker {
   private readonly choosers = new Map<number, FileChooserRequest>()
   private readonly armedChoosers = new Set<number>()
   private readonly dialogListeners = new Set<(dialog: PendingDialog) => void>()
+  private readonly pageChangeListeners = new Set<(pageId: number) => void>()
   private readonly chooserListeners = new Set<
     (request: FileChooserRequest) => void
   >()
@@ -136,6 +137,7 @@ export class PageUiTracker {
         url: event.url ?? '',
         startedAt: Date.now(),
       })
+      this.notifyPageChange(pageId)
     })
     const settled = (pageId: number | undefined) => {
       if (pageId !== undefined) this.navigations.delete(pageId)
@@ -220,6 +222,24 @@ export class PageUiTracker {
     this.navigations.delete(pageId)
     this.choosers.delete(pageId)
     this.armedChoosers.delete(pageId)
+    this.notifyPageChange(pageId)
+  }
+
+  /**
+   * Subscribes to `pageId` leaving its current document: a main-frame
+   * navigation starting, or the page or its session going away. Lets work
+   * tied to one document be dropped before it could report stale results.
+   */
+  onPageChange(pageId: number, listener: () => void): () => void {
+    const wrapped = (changed: number) => {
+      if (changed === pageId) listener()
+    }
+    this.pageChangeListeners.add(wrapped)
+    return () => this.pageChangeListeners.delete(wrapped)
+  }
+
+  private notifyPageChange(pageId: number): void {
+    for (const listener of [...this.pageChangeListeners]) listener(pageId)
   }
 
   pendingDialog(pageId: number): PendingDialog | undefined {
@@ -397,6 +417,7 @@ export class PageUiTracker {
       this.navigations.delete(pageId)
       this.choosers.delete(pageId)
       this.armedChoosers.delete(pageId)
+      this.notifyPageChange(pageId)
     }
   }
 
