@@ -76,6 +76,7 @@ import {
 } from '../../lib/conversations/conversation-store'
 import {
   DbRunStateStore,
+  EMPTY_RUN_PROGRESS,
   type RunProgress,
   type RunStateRecord,
   type RunStateStore,
@@ -225,6 +226,8 @@ export class ChatService {
     HydratedChatRequest,
     InternalNote
   >()
+  /** Set once the startup resume has handled the interrupted runs. */
+  private recoveryDone = false
   /** Recorded runs by conversation, with the progress last written. */
   private readonly recordedRuns = new Map<
     string,
@@ -1654,10 +1657,10 @@ export class ChatService {
     // A resumed run continues the saved conversation, so only persisted,
     // non-scheduled runs are recorded. Scheduled runs keep their own history.
     if (!shouldPersist(request)) return
-    const progress = resumption?.progress
+    const progress = resumption?.progress ?? initialRunProgress(request)
     this.recordedRuns.set(request.conversationId, {
       runId,
-      progress: progress && JSON.stringify(progress),
+      progress: JSON.stringify(progress),
     })
     const names = resumption?.customMcpServerNames ?? []
     void this.getRunStates()
@@ -1815,6 +1818,31 @@ export class ChatService {
   async resumeInterruptedRuns(
     hydrate: RunRequestHydrator,
     now = Date.now(),
+  ): Promise<RunRecoveryResult> {
+    try {
+      return await this.recoverInterruptedRuns(hydrate, now)
+    } finally {
+      this.recoveryDone = true
+    }
+  }
+
+  /**
+   * Whether the last restart interrupted a run of this conversation that the
+   * startup resume has not picked up yet. The resume waits for the extension
+   * to reconnect, and a panel that asks in that window must not take the
+   * conversation for gone (a first turn is not saved before its first step).
+   */
+  async isAwaitingResume(conversationId: string): Promise<boolean> {
+    if (this.recoveryDone) return false
+    const record = await this.getRunStates()
+      .get(conversationId)
+      .catch(() => undefined)
+    return record?.status === 'running'
+  }
+
+  private async recoverInterruptedRuns(
+    hydrate: RunRequestHydrator,
+    now: number,
   ): Promise<RunRecoveryResult> {
     const result: RunRecoveryResult = {
       resumed: [],
@@ -2261,6 +2289,19 @@ function lastAssistantText(messages: UIMessage[]): string {
 function browserContextTabIds(browserContext?: BrowserContext): number[] {
   // Selected/context tabs provide input, not ownership of their panels.
   return browserContext?.activeTab ? [browserContext.activeTab.id] : []
+}
+
+/**
+ * What a new run records before its first step: the tab whose panel sent it,
+ * with its page, so a restart before any step was saved still routes the
+ * resumed run back to that panel.
+ */
+function initialRunProgress(request: HydratedChatRequest): RunProgress {
+  const tab = request.browserContext?.activeTab
+  return {
+    ...EMPTY_RUN_PROGRESS,
+    ...(tab?.url && { panelTabs: [{ id: tab.id, url: tab.url }] }),
+  }
 }
 
 function conversationTabGroup(
