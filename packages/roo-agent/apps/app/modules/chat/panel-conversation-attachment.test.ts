@@ -74,6 +74,47 @@ describe('panel attachment lifecycle', () => {
     f.controller.dispose()
   })
 
+  it('keeps a conversation that still exists when its binding disappears', async () => {
+    // A server restart forgets routing: the binding goes, the conversation
+    // (and possibly its resumed run) does not.
+    const stillExists = mock(async () => true)
+    const attach = mock(async () => {})
+    const clear = mock((_id: string) => {})
+    const controller = new PanelConversationAttachment({
+      load: async () => state(),
+      attach,
+      clear,
+      stillExists,
+      ownsLocalStream: () => false,
+      reportError: () => {},
+    })
+    controller.update(view())
+    await tick()
+    controller.update(undefined)
+    await tick()
+    expect(stillExists).toHaveBeenCalledWith('chat', expect.any(AbortSignal))
+    expect(clear).not.toHaveBeenCalled()
+
+    // When in doubt (server unreachable) the transcript stays too.
+    stillExists.mockImplementationOnce(async () => {
+      throw new Error('offline')
+    })
+    controller.update(view('r2'))
+    await tick()
+    controller.update(undefined)
+    await tick()
+    expect(clear).not.toHaveBeenCalled()
+
+    // A deleted conversation is cleared.
+    stillExists.mockImplementationOnce(async () => false)
+    controller.update(view('r3'))
+    await tick()
+    controller.update(undefined)
+    await tick()
+    expect(clear).toHaveBeenCalledWith('chat')
+    controller.dispose()
+  })
+
   it('keeps a completed conversation attached and does not hydrate on heartbeats', async () => {
     const f = fixture()
     f.controller.update(view())

@@ -8,6 +8,14 @@ export interface PanelConversationAttachmentDeps {
   ): Promise<ConversationRunState>
   attach(state: ConversationRunState, isCurrent: () => boolean): Promise<void>
   clear(conversationId: string): void
+  /**
+   * Whether a conversation whose tab binding disappeared still exists (a
+   * run is going or settled, or it is saved). A binding also disappears when
+   * the server restarts and forgets its routing; such a conversation must
+   * not be wiped from the panel. Rejecting counts as "exists": when in doubt
+   * the transcript stays.
+   */
+  stillExists?(conversationId: string, signal: AbortSignal): Promise<boolean>
   ownsLocalStream(conversationId: string, runId: string): boolean
   reportError(error: unknown): void
   retryMs?: number
@@ -43,7 +51,7 @@ export class PanelConversationAttachment {
     this.attached = ''
     this.retryDelay = 0
     if (!view) {
-      if (previous) this.deps.clear(previous.conversationId)
+      if (previous) void this.clearUnlessExists(previous.conversationId)
       return
     }
     if (this.deps.ownsLocalStream(view.conversationId, view.runId)) {
@@ -87,6 +95,23 @@ export class PanelConversationAttachment {
   dispose(): void {
     this.disposed = true
     this.invalidate()
+  }
+
+  private async clearUnlessExists(conversationId: string): Promise<void> {
+    if (!this.deps.stillExists) {
+      this.deps.clear(conversationId)
+      return
+    }
+    const epoch = ++this.epoch
+    this.abort = new AbortController()
+    let exists: boolean
+    try {
+      exists = await this.deps.stillExists(conversationId, this.abort.signal)
+    } catch {
+      exists = true
+    }
+    if (this.disposed || epoch !== this.epoch || this.view) return
+    if (!exists) this.deps.clear(conversationId)
   }
 
   private invalidate(): void {
