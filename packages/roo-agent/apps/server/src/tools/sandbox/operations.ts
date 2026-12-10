@@ -227,6 +227,15 @@ function section(label: string, output: string): string {
   return `${label}:\n${note}${kept.content}`
 }
 
+/** Hand-back for a command whose background processes outlived it. */
+export function backgroundNote(group: number): string {
+  const stop =
+    process.platform === 'win32'
+      ? `taskkill /pid ${group} /T /F`
+      : `kill -TERM -${group}`
+  return `The command finished, but processes it started in the background are still running and kept its output open (process group ${group}). Output they write from now on is not captured. To stop them: ${stop}. To keep a background process's output, redirect it to a file (for example: cmd > out.log 2>&1 &) and read the file.`
+}
+
 export async function runSandboxExec(
   conversationId: string | undefined,
   args: z.infer<typeof sandboxExecInput>,
@@ -275,6 +284,9 @@ export async function runSandboxExec(
     section('stderr', result.stderr),
     result.droppedBytes > 0
       ? `(${result.droppedBytes} earlier output bytes were dropped by the capture limit)`
+      : '',
+    result.backgroundGroup !== undefined
+      ? backgroundNote(result.backgroundGroup)
       : '',
     `Workspace: ${root}`,
   ].filter(Boolean)

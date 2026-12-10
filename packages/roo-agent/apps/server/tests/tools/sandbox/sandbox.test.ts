@@ -34,6 +34,7 @@ const previous = process.env.ROO_DIR
 let stateDir: string
 const conversationId = `conv-${randomUUID()}`
 const isMac = sandboxConfinementSupported()
+const isWindows = process.platform === 'win32'
 
 beforeAll(() => {
   stateDir = mkdtempSync(join(tmpdir(), 'sandbox-test-'))
@@ -246,6 +247,85 @@ describe('sandbox_exec', () => {
       .trim()
     expect(survivors).toBe('')
   })
+
+  const raceHang = <T>(work: Promise<T>, ms: number): Promise<T | 'hung'> =>
+    Promise.race([work, Bun.sleep(ms).then(() => 'hung' as const)])
+  const survivorsOf = (marker: string) =>
+    Bun.spawnSync(['pgrep', '-f', `sleep ${marker}`])
+      .stdout.toString()
+      .trim()
+
+  it.if(!isWindows)(
+    'hands back when a background process keeps the output open',
+    async () => {
+      const marker = `62.${Math.floor(Math.random() * 1e6)}`
+      let group: number | undefined
+      try {
+        const started = Date.now()
+        const result = await raceHang(
+          runSandboxCommand({
+            command: `echo start; sleep ${marker} &`,
+            cwd: await ensureSandboxWorkspace(conversationId),
+            confine: false,
+            backgroundDrainMs: 200,
+          }),
+          10_000,
+        )
+        expect(result).not.toBe('hung')
+        if (result === 'hung') return
+        group = result.backgroundGroup
+        expect(Date.now() - started).toBeLessThan(5_000)
+        expect(result.exitCode).toBe(0)
+        expect(result.stdout).toContain('start')
+        expect(group).toBeNumber()
+        // The background process is left running, reachable by its group.
+        expect(survivorsOf(marker)).not.toBe('')
+
+        const formatted = await raceHang(
+          runSandboxExec(conversationId, {
+            command: `sleep ${marker} &`,
+          }),
+          10_000,
+        )
+        expect(formatted).not.toBe('hung')
+        if (formatted !== 'hung') {
+          expect(formatted.isError).toBeFalsy()
+          expect(formatted.text).toContain('still running')
+          expect(formatted.text).toMatch(/kill -TERM -\d+/)
+        }
+      } finally {
+        if (group) process.kill(-group, 'SIGKILL')
+        Bun.spawnSync(['pkill', '-f', `sleep ${marker}`])
+      }
+    },
+    20_000,
+  )
+
+  it.if(!isWindows)(
+    'Stop reaches background processes after the shell exited',
+    async () => {
+      const marker = `63.${Math.floor(Math.random() * 1e6)}`
+      const controller = new AbortController()
+      try {
+        const running = runSandboxCommand({
+          command: `sleep ${marker} &`,
+          cwd: await ensureSandboxWorkspace(conversationId),
+          confine: false,
+          backgroundDrainMs: 60_000,
+          signal: controller.signal,
+        })
+        await Bun.sleep(300)
+        controller.abort()
+        const result = await raceHang(running, 10_000)
+        expect(result).not.toBe('hung')
+        await Bun.sleep(200)
+        expect(survivorsOf(marker)).toBe('')
+      } finally {
+        Bun.spawnSync(['pkill', '-f', `sleep ${marker}`])
+      }
+    },
+    20_000,
+  )
 
   it('caps captured output', async () => {
     const root = await ensureSandboxWorkspace(conversationId)
