@@ -24,6 +24,7 @@ import {
   isRunAbandonedMessage,
   isRunResumedMessage,
   isTurnContinuedMessage,
+  resumedRequestOf,
 } from '@/modules/chat/run-resume'
 import { isUndeliveredSteerMessage } from '@/modules/chat/steer-display'
 import { BranchedFromLink } from './BranchedFromLink'
@@ -71,18 +72,33 @@ export const ChatMessages: FC<ChatMessagesProps> = ({
           <BranchedFromLink />
           {messages.map((message, messageIndex) => {
             // The server's note that resumed this run after a restart is
-            // shown as a notice, not as a message the user typed.
+            // shown as a notice, not as a message the user typed. A run cut
+            // off before its first saved step lost the user's message, so the
+            // request the note carries is shown as that message.
             if (isRunResumedMessage(message)) {
+              const request = resumedRequestOf(message)
               return (
-                <div
-                  key={message.id}
-                  data-message-id={message.id}
-                  className="flex items-center justify-center gap-1.5 py-1 text-[11px] text-muted-foreground"
-                >
-                  <RotateCcw className="h-3 w-3" />
-                  Resumed after Roo restarted. The agent re-checks the page
-                  before it continues.
-                </div>
+                <Fragment key={message.id}>
+                  {request && (
+                    <Message from="user">
+                      <MessageContent>
+                        <MessageResponse
+                          components={LOCAL_FILE_MARKDOWN_COMPONENTS}
+                        >
+                          {request}
+                        </MessageResponse>
+                      </MessageContent>
+                    </Message>
+                  )}
+                  <div
+                    data-message-id={message.id}
+                    className="flex items-center justify-center gap-1.5 py-1 text-[11px] text-muted-foreground"
+                  >
+                    <RotateCcw className="h-3 w-3" />
+                    Resumed after Roo restarted. The agent re-checks the page
+                    before it continues.
+                  </div>
+                </Fragment>
               )
             }
             // Likewise the server's note that continued a turn after a

@@ -1934,7 +1934,11 @@ export class ChatService {
         browserContextForResume(hydrated.request.browserContext, pages),
       )
       this.internalNotes.set(request, {
-        metadata: RUN_RESUMED_METADATA,
+        // A run cut off before its first saved step left no message with
+        // the user's request; the note carries it so it is still shown.
+        metadata: record.progress.saved
+          ? RUN_RESUMED_METADATA
+          : { ...RUN_RESUMED_METADATA, request: record.userRequest },
         userText: record.userRequest,
       })
       try {

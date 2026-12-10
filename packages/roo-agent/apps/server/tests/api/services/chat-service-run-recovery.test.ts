@@ -581,7 +581,10 @@ describe('ChatService resume after restart', () => {
     const agent = createFakeAgent()
     agentToReturn = agent
     const conversationId = crypto.randomUUID()
-    const record = interruptedRecord(conversationId)
+    // Its first step was saved, so the request is in the history.
+    const record = interruptedRecord(conversationId, {
+      progress: { saved: true, tabs: [] },
+    })
     const runStates = createRunStates([record])
     const conversationStore = createConversationStore(
       new Map([
@@ -780,7 +783,11 @@ describe('ChatService ACP resume', () => {
     }))
     expect(result.resumed).toEqual([conversationId])
     const sent = inputs[0]?.messages.at(-1)
-    expect(sent?.metadata).toEqual({ runResumed: true })
+    // Nothing was saved, so the note carries the request for the panel.
+    expect(sent?.metadata).toEqual({
+      runResumed: true,
+      request: 'refactor the parser',
+    })
     expect(
       sent?.parts.some(
         (part) => part.type === 'text' && part.text.includes('Roo restarted'),
@@ -1155,7 +1162,10 @@ describe('ChatService internal notes', () => {
     // The note was taken off and added again, still marked as the resume.
     const notes = userMessages(agent.messages)
     expect(notes).toHaveLength(1)
-    expect(notes[0]?.metadata).toEqual({ runResumed: true })
+    expect(notes[0]?.metadata).toEqual({
+      runResumed: true,
+      request: 'check out my cart',
+    })
     // Memory is read with what the user asked, not with the note.
     expect(retrieve.mock.calls.map((args) => args[0])).toEqual([
       'check out my cart',

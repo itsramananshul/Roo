@@ -423,8 +423,15 @@ function extractLastUserText(messages: UIMessage[]): string | undefined {
     const message = messages[index]
     if (message.role !== 'user') continue
     // Notes the server wrote to resume a run after a restart or continue one
-    // after a provider error are not what the user said.
-    if (isInternalNote(message)) continue
+    // after a provider error are not what the user said; a resume note may
+    // carry the request that never reached the history.
+    if (isInternalNote(message)) {
+      const request = (message.metadata as { request?: unknown }).request
+      if (typeof request === 'string' && request.trim()) {
+        return request.trim().slice(0, MAX_SNIPPET_CHARS)
+      }
+      continue
+    }
     const text = message.parts
       .map((part) => (part.type === 'text' ? part.text : ''))
       .join(' ')
