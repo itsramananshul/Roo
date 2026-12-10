@@ -1,3 +1,4 @@
+import { ensureInputFocus } from '@roo/browser-core/core/input/focus'
 import {
   getKeyInfo,
   normalizeKey,
@@ -379,6 +380,7 @@ async function mouseAction(
       break
     case 'mouse_down':
     case 'mouse_up':
+      await ensureInputFocus(session)
       await session.Input.dispatchMouseEvent({
         type: args.action === 'mouse_down' ? 'mousePressed' : 'mouseReleased',
         x: target.x,
