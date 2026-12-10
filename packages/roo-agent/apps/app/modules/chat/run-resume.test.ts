@@ -3,6 +3,7 @@ import {
   isRunAbandonedMessage,
   isRunResumedMessage,
   isTurnContinuedMessage,
+  resumedRequestOf,
 } from './run-resume'
 
 describe('run restart notes', () => {
@@ -17,6 +18,25 @@ describe('run restart notes', () => {
         metadata: { runResumed: true },
       }),
     ).toBe(false)
+  })
+
+  it('reads the request a resume note carries for a turn never saved', () => {
+    expect(
+      resumedRequestOf({
+        role: 'user',
+        metadata: { runResumed: true, request: 'book a table' },
+      }),
+    ).toBe('book a table')
+    // Saved before the restart: the request is already in the history.
+    expect(
+      resumedRequestOf({ role: 'user', metadata: { runResumed: true } }),
+    ).toBeUndefined()
+    expect(
+      resumedRequestOf({
+        role: 'user',
+        metadata: { turnContinued: true, request: 'book a table' },
+      }),
+    ).toBeUndefined()
   })
 
   it('recognizes the note that continued a turn after a provider error', () => {

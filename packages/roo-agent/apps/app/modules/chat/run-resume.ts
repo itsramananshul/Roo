@@ -34,6 +34,19 @@ export function isTurnContinuedMessage(message: {
   )
 }
 
+/**
+ * The request a resume note carries when the run was cut off before its
+ * first saved step, so the user's message never reached the history.
+ */
+export function resumedRequestOf(message: {
+  role: string
+  metadata?: unknown
+}): string | undefined {
+  if (!isRunResumedMessage(message)) return undefined
+  const request = metadataFlag(message, 'request')
+  return typeof request === 'string' && request.trim() ? request : undefined
+}
+
 /** The note left when an interrupted run was not resumed. */
 export function isRunAbandonedMessage(message: {
   role: string

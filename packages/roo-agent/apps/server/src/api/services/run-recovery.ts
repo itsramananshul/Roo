@@ -49,6 +49,12 @@ export type AbandonReason =
 /** Message metadata on the internal note that opens a resumed turn. */
 export interface RunResumedMetadata {
   runResumed: true
+  /**
+   * What the user asked, when the run was cut off before its first saved
+   * step: that request never reached the saved history, so the panel shows
+   * it from here.
+   */
+  request?: string
 }
 
 /**

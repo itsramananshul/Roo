@@ -111,6 +111,26 @@ describe('DbConversationStore', () => {
     expect(summaries[0].lastUserMessage).toBe('book a table')
   })
 
+  test('lastUserMessage reads the request a resume note carries', async () => {
+    const store = createStore()
+    // A first turn cut off before its first saved step: only the note
+    // that resumed it holds what the user asked.
+    await store.save({
+      id: CONVERSATION_ID,
+      messages: [
+        {
+          ...userMessage('n1', 'Roo restarted while you were working'),
+          metadata: { runResumed: true, request: 'book a table' },
+        },
+        assistantMessage('a1', 'Booked.'),
+      ],
+      targetType: 'browseros',
+    })
+
+    const summaries = await store.list()
+    expect(summaries[0].lastUserMessage).toBe('book a table')
+  })
+
   test('save persists agent metadata for acp display copies', async () => {
     const store = createStore()
     await store.save({
