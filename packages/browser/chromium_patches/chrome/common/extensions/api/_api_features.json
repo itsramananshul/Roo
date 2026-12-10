@@ -1,5 +1,5 @@
 diff --git a/chrome/common/extensions/api/_api_features.json b/chrome/common/extensions/api/_api_features.json
-index 4255410af88106db0aa7cd9c1f55577e243595e2..131167f20208c1efb2c118ef8eb6743616c69d57 100644
+index 4255410af88106db0aa7cd9c1f55577e243595e2..f7c1522d0357e394cfd663bb5a6d53798fc4c69f 100644
 --- a/chrome/common/extensions/api/_api_features.json
 +++ b/chrome/common/extensions/api/_api_features.json
 @@ -212,6 +212,10 @@
@@ -7,7 +7,7 @@ index 4255410af88106db0aa7cd9c1f55577e243595e2..131167f20208c1efb2c118ef8eb67436
      "contexts": ["privileged_extension"]
    }],
 +  "roo": {
-+    "dependencies": ["permission:browserOS"],
++    "dependencies": ["permission:roo"],
 +    "contexts": ["privileged_extension"]
 +  },
    "browsingData": {
