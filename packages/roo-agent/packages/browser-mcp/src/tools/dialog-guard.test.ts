@@ -7,13 +7,22 @@ import type { BrowserSession } from '@roo/browser-core/core/session'
 import { z } from 'zod/v4'
 import { defineTool, executeTool, pageHoldGuard, textResult } from './framework'
 import { answerDialogsOnOwnTab } from './page-ui-notes'
+import { parkedWork, parkedWorkOf, parkKey } from './parked-work'
 
 /** A page tracker that opens and closes dialogs on demand. */
 function sessionWithDialogs() {
   const dialogs = new Map<number, PendingDialog>()
   const navigations = new Map<number, PendingNavigation>()
   const listeners = new Set<(dialog: PendingDialog) => void>()
+  const pageChanges = new Set<(pageId: number) => void>()
   const pageUi = {
+    onPageChange: (pageId: number, listener: () => void) => {
+      const wrapped = (changed: number) => {
+        if (changed === pageId) listener()
+      }
+      pageChanges.add(wrapped)
+      return () => pageChanges.delete(wrapped)
+    },
     supported: true,
     pendingDialog: (pageId: number) => dialogs.get(pageId),
     pendingNavigation: (pageId: number) => navigations.get(pageId),
@@ -51,6 +60,9 @@ function sessionWithDialogs() {
     },
     answered(pageId: number) {
       navigations.delete(pageId)
+    },
+    changePage(pageId: number) {
+      for (const listener of [...pageChanges]) listener(pageId)
     },
   }
 }
@@ -222,7 +234,11 @@ describe('executeTool returns when the page main thread stays busy', () => {
     expect(text(result)).toContain('page 4 has not responded')
     expect(result.structuredContent).toMatchObject({ unresponsive: true })
     expect(page.state.probes).toBe(1)
-    expect(seen.signal?.aborted).toBe(true)
+    // The page may only be slow: its work keeps running for a repeat.
+    expect(seen.signal?.aborted).toBe(false)
+    parkedWorkOf(browser.session).take(
+      parkKey('page_work', 4, undefined, { page: 4 }),
+    )
   })
 
   it('lets slow work finish on a page that keeps answering, and never probes for evaluate', async () => {
@@ -256,6 +272,123 @@ describe('executeTool returns when the page main thread stays busy', () => {
     )
     expect(text(result)).toContain('script done')
     expect(stuck.state.probes).toBe(0)
+  })
+})
+
+describe('a busy-page check-in keeps the work for the repeat call', () => {
+  const saved = { ...pageHoldGuard }
+  const savedParking = { ...parkedWork }
+  afterEach(() => {
+    Object.assign(pageHoldGuard, saved)
+    Object.assign(parkedWork, savedParking)
+  })
+
+  /** A page that answers no probe, and a tool whose work ends when told. */
+  function slowPage() {
+    const browser = sessionWithDialogs()
+    Object.assign(browser.session.pages, {
+      getAttachedSession: () => ({
+        Runtime: { evaluate: () => new Promise(() => {}) },
+      }),
+    })
+    pageHoldGuard.busyProbeAfterMs = 10
+    pageHoldGuard.busyGraceMs = 60
+    const runs: AbortSignal[] = []
+    let finish: (outcome: string | Error) => void = () => {}
+    const tool = defineTool({
+      name: 'slow_read',
+      description: 'test',
+      input: z.object({ page: z.number().int(), q: z.string() }).strict(),
+      handler: async (_args, ctx) => {
+        runs.push(ctx.signal as AbortSignal)
+        const outcome = await new Promise<string | Error>((resolve) => {
+          finish = resolve
+        })
+        if (outcome instanceof Error) throw outcome
+        return textResult(outcome)
+      },
+    })
+    const call = (q = 'kettle', signal?: AbortSignal) =>
+      executeTool(
+        tool,
+        { page: 4, q },
+        { session: browser.session, ...(signal && { signal }) },
+      )
+    return { browser, runs, call, finish: (o: string | Error) => finish(o) }
+  }
+
+  it('hands back, then the repeat returns the real result without redoing the work', async () => {
+    const page = slowPage()
+    const first = await page.call()
+    expect(first.structuredContent).toMatchObject({ unresponsive: true })
+    expect(text(first)).toContain('repeat the same call')
+    const repeat = page.call()
+    setTimeout(() => page.finish('found it'), 30)
+    expect(text(await repeat)).toContain('found it')
+    expect(page.runs).toHaveLength(1)
+    expect(page.runs[0]?.aborted).toBe(false)
+    // Done and handed out: a later identical call does the work afresh.
+    void page.call()
+    await Bun.sleep(5)
+    expect(page.runs).toHaveLength(2)
+  })
+
+  it('hands out a result that arrived while nobody waited', async () => {
+    const page = slowPage()
+    await page.call()
+    page.finish('arrived meanwhile')
+    await Bun.sleep(5)
+    expect(text(await page.call())).toContain('arrived meanwhile')
+    expect(page.runs).toHaveLength(1)
+  })
+
+  it('gives the repeat the error the work ended with', async () => {
+    const page = slowPage()
+    await page.call()
+    page.finish(new Error('CDP request timeout: Accessibility.getFullAXTree'))
+    const repeat = await page.call()
+    expect(repeat.isError).toBe(true)
+    expect(text(repeat)).toContain('Accessibility.getFullAXTree')
+    expect(page.runs).toHaveLength(1)
+  })
+
+  it('checks in again on every repeat while the page stays busy, and Stop ends the work', async () => {
+    const page = slowPage()
+    await page.call()
+    const again = await page.call()
+    expect(again.structuredContent).toMatchObject({ unresponsive: true })
+    expect(page.runs).toHaveLength(1)
+    const stop = new AbortController()
+    const stopped = page.call('kettle', stop.signal)
+    setTimeout(() => stop.abort(new Error('stopped by the user')), 20)
+    await expect(stopped).rejects.toThrow('stopped by the user')
+    expect(page.runs[0]?.aborted).toBe(true)
+    expect(parkedWorkOf(page.browser.session).size).toBe(0)
+  })
+
+  it('drops the parked work when the page navigates, so no stale result is handed out', async () => {
+    const page = slowPage()
+    await page.call()
+    page.browser.changePage(4)
+    expect(page.runs[0]?.aborted).toBe(true)
+    page.finish('from the old document')
+    void page.call()
+    await Bun.sleep(5)
+    expect(page.runs).toHaveLength(2)
+  })
+
+  it('does not attach a call with other arguments, and expires unclaimed work', async () => {
+    parkedWork.idleMs = 50
+    const page = slowPage()
+    await page.call('kettle')
+    void page.call('toaster')
+    await Bun.sleep(5)
+    expect(page.runs).toHaveLength(2)
+    // Both check in and park; nobody comes back for either.
+    await Bun.sleep(400)
+    expect(page.runs[0]?.aborted).toBe(true)
+    expect(page.runs[1]?.aborted).toBe(true)
+    expect(parkedWorkOf(page.browser.session).size).toBe(0)
   })
 })
 
