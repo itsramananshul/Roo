@@ -43,6 +43,19 @@ visible pak string from FORBIDDEN, except Lighthouse's third-party catalogue
 entries for sentry.io (PAK_ALLOWED), which are data about websites, not a
 telemetry endpoint.
 
+For the browser built from source (packages/browser), the names are already
+Roo, so only two modes apply:
+
+    rebrand-windows.py stage      <browser dir>   rename chrome.exe, drop unused folders
+    rebrand-windows.py verify-roo <browser dir>   strict check, listed exceptions only
+
+`stage` deletes the bundled server (Roo ships its own server folder) and the
+Start-tile images, renames chrome.exe to RooNav.exe and applies only the
+same-length "chrome.exe" -> "RooNav.exe" patch. `verify-roo` fails on any
+"BrowserOS", "browseros", "BrowserClaw", "browserclaw" (any case), BClaw,
+browseros.com, posthog.com or sentry.io in file names, PE files (ASCII and
+UTF-16) and pak text, except the strings in ROO_ALLOWED.
+
 Internal identifiers stay: the chrome.browserOS extension API, browseros.* pref
 keys, --browseros-* switches, BROWSEROS_DIR / BROWSERCLAW_* environment names,
 source paths and trace/enum names. Renaming them would break the profile or the
@@ -362,14 +375,157 @@ def verify(root):
     print('Rebrand verified: no upstream names left.')
 
 
-def main():
-    if len(sys.argv) != 3 or sys.argv[1] not in ('patch', 'verify'):
-        raise SystemExit(__doc__)
-    root = os.path.abspath(sys.argv[2])
-    if sys.argv[1] == 'patch':
-        patch(root)
+# --- The browser built from source -------------------------------------------
+
+def stage(root):
+    vdir = version_dir(root)
+    print('==> Removing unused parts')
+    for leftover in ('RooServer', 'VisualElements'):
+        p = os.path.join(vdir, leftover)
+        if os.path.isdir(p):
+            shutil.rmtree(p)
+            log(f'deleted {leftover}')
+    print('==> Renaming the browser executable')
+    old_exe, new_exe = os.path.join(root, OLD_EXE), os.path.join(root, NEW_EXE)
+    if os.path.isfile(old_exe):
+        os.replace(old_exe, new_exe)
+        log(f'{OLD_EXE} -> {NEW_EXE}')
+    if not os.path.isfile(new_exe):
+        raise SystemExit(f'browser executable not found: {new_exe}')
+    print('==> Pointing the browser at its renamed executable')
+    changed = 0
+    for dirpath, _, filenames in os.walk(root):
+        for name in filenames:
+            p = os.path.join(dirpath, name)
+            if not is_pe(p):
+                continue
+            with open(p, 'rb') as fh:
+                data = fh.read()
+            new = data.replace(u16(OLD_EXE), u16(NEW_EXE))
+            if new != data:
+                with open(p, 'wb') as fh:
+                    fh.write(new)
+                changed += 1
+    log(f'{changed} PE file(s) changed')
+
+
+# Anything matching this is a problem unless its whole string is in ROO_ALLOWED.
+ROO_FORBIDDEN = re.compile(rb'(?i)browser_?os|browserclaw|bclaw|posthog\.com|sentry\.io')
+# Strings that must stay, each with its reason. Every entry is reported.
+ROO_ALLOWED = {
+    'browseros': 'pref root read once to move old browseros.* settings to roo.*',
+    'BROWSEROS_DIR': 'old data-folder variable, read once as a fallback',
+    '.browseros': 'old data folder, read once as a fallback',
+}
+ROO_ALLOWED_PAK = PAK_ALLOWED
+# C++ names the owner kept (the browseros:: namespace, BrowserOS* classes and
+# functions) reach the binary only as MSVC RTTI type names and as the function
+# names base::Location records. Those are allowed and listed; the bare product
+# words never are.
+RTTI_NAME = re.compile(r'^\.\?A[VUW]')
+CPP_NAME = re.compile(r'^~?[A-Za-z_][A-Za-z0-9_]*(?:::~?[A-Za-z_][A-Za-z0-9_]*)*$')
+PRODUCT_WORDS = {'browseros', 'browserclaw', 'bclaw'}
+
+
+def cpp_name_kind(text):
+    if RTTI_NAME.match(text):
+        return 'RTTI type name'
+    # Chromium names classes and functions in CamelCase; lowercase snake_case
+    # strings are data keys and stay problems.
+    camel = '::' in text or any(c.isupper() for c in text)
+    if CPP_NAME.match(text) and camel and text.lower() not in PRODUCT_WORDS and not text.isupper():
+        return 'C++ function or class name'
+    return None
+
+NODE_PAK_HITS = r"""
+const fs=require('fs'),z=require('zlib');const d=fs.readFileSync(process.argv[1]);
+const rx=new RegExp(process.argv[2],'gi');const allowed=JSON.parse(process.argv[3]);const n=d.readUInt16LE(8);const hits=[];
+for(let i=0;i<n;i++){const id=d.readUInt16LE(12+6*i),o=d.readUInt32LE(14+6*i),e=d.readUInt32LE(14+6*(i+1));
+ let p=d.subarray(o,e);
+ try{ if(p[0]===0x1e&&p[1]===0x9b)p=z.brotliDecompressSync(p.subarray(8)); else if(p[0]===0x1f&&p[1]===0x8b)p=z.gunzipSync(p);}catch(x){}
+ for(let t of [p.toString('latin1'),p.toString('utf16le')]){
+  for(const a of allowed)t=t.split(a).join('');
+  let m;rx.lastIndex=0;while((m=rx.exec(t))!==null){hits.push(id+': '+t.slice(Math.max(0,m.index-40),m.index+60).replace(/\s+/g,' '));}}}
+process.stdout.write(JSON.stringify(hits));"""
+
+
+def _runs(data, step):
+    """Yields (offset, text) of each string run of printable ASCII (step 1) or
+    UTF-16LE (step 2) that contains a forbidden match."""
+    seen = set()
+    if step == 1:
+        for m in ROO_FORBIDDEN.finditer(data):
+            a = m.start()
+            while a > 0 and 0x20 <= data[a - 1] < 0x7f:
+                a -= 1
+            b = m.end()
+            while b < len(data) and 0x20 <= data[b] < 0x7f:
+                b += 1
+            if a not in seen:
+                seen.add(a)
+                yield a, data[a:b].decode('latin1')
     else:
-        verify(root)
+        for shift in (0, 1):
+            t = data[shift:]
+            t = t[:len(t) - len(t) % 2].decode('utf-16-le', errors='replace')
+            for m in re.finditer(ROO_FORBIDDEN.pattern.decode(), t, re.I):
+                a = m.start()
+                while a > 0 and 0x20 <= ord(t[a - 1]) < 0x7f:
+                    a -= 1
+                b = m.end()
+                while b < len(t) and 0x20 <= ord(t[b]) < 0x7f:
+                    b += 1
+                key = (shift, a)
+                if key not in seen:
+                    seen.add(key)
+                    yield a, t[a:b]
+
+
+def verify_roo(root):
+    problems, allowed_hits, cpp_hits = [], {}, {}
+    node = shutil.which('node')
+    if not node:
+        raise SystemExit('node is required to check brotli-compressed pak entries')
+    for dirpath, dirnames, filenames in os.walk(root):
+        for name in dirnames + filenames:
+            if ROO_FORBIDDEN.search(name.encode('utf-8')):
+                problems.append(f'name: {os.path.relpath(os.path.join(dirpath, name), root)}')
+        for name in filenames:
+            p = os.path.join(dirpath, name)
+            rel = os.path.relpath(p, root)
+            if name.endswith('.pak'):
+                res = subprocess.run([node, '-e', NODE_PAK_HITS, p, ROO_FORBIDDEN.pattern.decode()[4:],
+                                      json.dumps(ROO_ALLOWED_PAK)], capture_output=True, check=True)
+                for hit in json.loads(res.stdout):
+                    problems.append(f'{rel}: resource {hit}')
+                continue
+            with open(p, 'rb') as fh:
+                data = fh.read()
+            for step, enc in ((1, 'ascii'), (2, 'utf-16')):
+                for _, text in _runs(data, step):
+                    kind = cpp_name_kind(text) if step == 1 else None
+                    if text in ROO_ALLOWED:
+                        allowed_hits.setdefault(text, set()).add(rel)
+                    elif kind:
+                        cpp_hits.setdefault((kind, text), set()).add(rel)
+                    else:
+                        problems.append(f'{rel}: {enc} {text[:160]!r}')
+    if not os.path.isfile(os.path.join(root, NEW_EXE)):
+        problems.append(f'missing {NEW_EXE}')
+    for (kind, text), files in sorted(cpp_hits.items()):
+        print(f'allowed {kind} {text!r}: {", ".join(sorted(files))}')
+    for text, files in sorted(allowed_hits.items()):
+        print(f'allowed {text!r} ({ROO_ALLOWED[text]}): {", ".join(sorted(files))}')
+    if problems:
+        raise SystemExit(f'{len(problems)} upstream name(s) left:\n  ' + '\n  '.join(sorted(set(problems))))
+    print('Verified: no upstream names left outside the listed exceptions.')
+
+
+def main():
+    modes = {'patch': patch, 'verify': verify, 'stage': stage, 'verify-roo': verify_roo}
+    if len(sys.argv) != 3 or sys.argv[1] not in modes:
+        raise SystemExit(__doc__)
+    modes[sys.argv[1]](os.path.abspath(sys.argv[2]))
 
 
 if __name__ == '__main__':

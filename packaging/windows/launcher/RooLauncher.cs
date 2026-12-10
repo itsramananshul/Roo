@@ -154,7 +154,7 @@ static class RooLauncher
         if (!File.Exists(prefs))
         {
             Directory.CreateDirectory(Path.GetDirectoryName(prefs));
-            WriteUtf8(prefs, "{\"browseros\":{\"onboarding_completed\":true}}");
+            WriteUtf8(prefs, "{\"roo\":{\"onboarding_completed\":true}}");
         }
         MigrateLegacyExtensionStorage();
         RewriteLegacyIdsInSessions();
@@ -162,14 +162,14 @@ static class RooLauncher
         var args = new List<string> {
             "--user-data-dir=" + profileDir,
             "--remote-debugging-port=" + cdpPort,
-            "--browseros-cdp-port=" + cdpPort,
-            "--disable-browseros-server",
+            "--roo-cdp-port=" + cdpPort,
+            "--disable-roo-server",
             "--disable-updates",
-            "--disable-browseros-server-updater",
-            "--browseros-server-port=" + serverPort,
-            "--browseros-mcp-port=" + serverPort,
-            "--browseros-proxy-port=" + serverPort,
-            "--browseros-extensions-url=about:blank",
+            "--disable-roo-server-updater",
+            "--roo-server-port=" + serverPort,
+            "--roo-mcp-port=" + serverPort,
+            "--roo-proxy-port=" + serverPort,
+            "--roo-extensions-url=about:blank",
             "--load-extension=" + extensionDir,
             "--disable-features=DisableLoadExtensionCommandLineSwitch",
             "--no-first-run",
