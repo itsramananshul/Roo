@@ -74,9 +74,14 @@ export const clipboard = defineTool({
   },
   handler: async (args, ctx) => {
     try {
-      return await clipboardLane.run(() => clipboardOperation(args, ctx), {
-        signal: ctx.signal,
-      })
+      // Page calls have no deadline by design, so an operation whose page
+      // never answers (a blocking dialog) would hold the lane, and every
+      // other run's clipboard, forever. Stopping this run now lets it go;
+      // the orphaned page call is harmless.
+      return await clipboardLane.run(
+        () => untilAborted(clipboardOperation(args, ctx), ctx.signal),
+        { signal: ctx.signal },
+      )
     } catch (error) {
       if (error instanceof ExclusiveLaneBusyError) {
         return errorResult(
@@ -87,6 +92,23 @@ export const clipboard = defineTool({
     }
   },
 })
+
+function untilAborted<T>(work: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return work
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () =>
+      reject(
+        signal.reason instanceof Error
+          ? signal.reason
+          : new DOMException('The operation was aborted.', 'AbortError'),
+      )
+    if (signal.aborted) return onAbort()
+    signal.addEventListener('abort', onAbort, { once: true })
+    work.then(resolve, reject).finally(() => {
+      signal.removeEventListener('abort', onAbort)
+    })
+  })
+}
 
 /** One clipboard read, write or paste; runs inside clipboardLane. */
 async function clipboardOperation(
