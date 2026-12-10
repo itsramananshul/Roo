@@ -19,6 +19,7 @@ import { Hono } from 'hono'
 import QRCode from 'qrcode'
 import { z } from 'zod'
 import { RemoteService } from '../../lib/remote/remote-service'
+import { REMOTE_ICON_PNG_BASE64 } from '../remote/mobile-icon'
 import { REMOTE_MOBILE_PAGE } from '../remote/mobile-page'
 import { ScreenCapture } from '../remote/screen-capture'
 import type { Env } from '../types'
@@ -38,6 +39,11 @@ const DeviceIdParamSchema = z.object({ deviceId: z.string().uuid() })
 
 const QrQuerySchema = z.object({ code: z.string().trim().min(1).max(12) })
 
+/** Decoded once; the icon is static for the life of the process. */
+const REMOTE_ICON_PNG = Uint8Array.from(
+  Buffer.from(REMOTE_ICON_PNG_BASE64, 'base64'),
+)
+
 /**
  * Paths the phone may call. Methods are checked in the same rule: reading a
  * conversation is safe, starting or stopping one is the phone's whole point.
@@ -51,6 +57,15 @@ const ALLOWED_API_CALLS: Array<{ method: string; pattern: RegExp }> = [
   { method: 'GET', pattern: /^\/chat\/[0-9a-f-]{36}\/(state|stream)$/ },
   { method: 'POST', pattern: /^\/chat$/ },
   { method: 'POST', pattern: /^\/chat\/[0-9a-f-]{36}\/stop$/ },
+  // Steering a live run from the phone: add a message, list the queue, and
+  // send a queued message now. Editing or withdrawing queued ones stays on
+  // the computer.
+  { method: 'POST', pattern: /^\/chat\/[0-9a-f-]{36}\/steer$/ },
+  { method: 'GET', pattern: /^\/chat\/[0-9a-f-]{36}\/steers$/ },
+  {
+    method: 'POST',
+    pattern: /^\/chat\/[0-9a-f-]{36}\/steers\/[0-9a-f-]{36}\/now$/,
+  },
   // Questions an agent asked with ask_user, answerable from the phone.
   { method: 'GET', pattern: /^\/ask-user\/pending$/ },
   { method: 'POST', pattern: /^\/ask-user\/[0-9a-f-]{36}\/answer$/ },
@@ -140,12 +155,27 @@ export function createRemoteRoutes(deps: RemoteRouteDeps) {
             short_name: 'Roo',
             start_url: '/remote',
             display: 'standalone',
-            background_color: '#f7f8fb',
-            theme_color: '#0254ec',
+            background_color: '#ffffff',
+            theme_color: '#ffffff',
+            icons: [
+              { src: '/remote/icon.png', sizes: '128x128', type: 'image/png' },
+            ],
           },
           200,
           { 'Content-Type': 'application/manifest+json' },
         ),
+      )
+      // Public like the page itself: it is only Roo's logo.
+      .get(
+        '/icon.png',
+        () =>
+          new Response(REMOTE_ICON_PNG, {
+            headers: {
+              'Content-Type': 'image/png',
+              'Cache-Control': 'public, max-age=86400',
+              'X-Content-Type-Options': 'nosniff',
+            },
+          }),
       )
       // Public on purpose: the page needs to know whether to offer pairing at
       // all. It exposes one bit and no device information.

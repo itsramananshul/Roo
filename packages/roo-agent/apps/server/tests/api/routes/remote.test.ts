@@ -115,6 +115,12 @@ describe('remote routes', () => {
     const manifest = await phone('/manifest.webmanifest')
     expect(await manifest.json()).toMatchObject({ start_url: '/remote' })
 
+    const icon = await phone('/icon.png')
+    expect(icon.status).toBe(200)
+    expect(icon.headers.get('content-type')).toBe('image/png')
+    const bytes = new Uint8Array(await icon.arrayBuffer())
+    expect([...bytes.slice(0, 4)]).toEqual([0x89, 0x50, 0x4e, 0x47])
+
     const status = await phone('/status')
     expect(await status.json()).toEqual({ enabled: false })
   })
@@ -242,6 +248,78 @@ describe('remote routes', () => {
         })
       ).status,
     ).toBe(404)
+  })
+
+  it('lets a paired phone steer a live run, but not edit or withdraw steers', async () => {
+    const { phone, service, forwarded } = createApp(true)
+    const { code } = await service.createPairingCode()
+    const paired = await phone('/pair', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ code }),
+    })
+    const { token } = (await paired.json()) as { token: string }
+    const authorization = { authorization: `Bearer ${token}` }
+    const conversation = '00000000-0000-4000-8000-000000000000'
+    const steer = '11111111-1111-4111-8111-111111111111'
+    const json = { ...authorization, 'content-type': 'application/json' }
+
+    expect(
+      (
+        await phone(`/api/chat/${conversation}/steer`, {
+          method: 'POST',
+          headers: json,
+          body: JSON.stringify({ message: 'also check prices', id: steer }),
+        })
+      ).status,
+    ).toBe(200)
+    expect(
+      (
+        await phone(`/api/chat/${conversation}/steers`, {
+          headers: authorization,
+        })
+      ).status,
+    ).toBe(200)
+    expect(
+      (
+        await phone(`/api/chat/${conversation}/steers/${steer}/now`, {
+          method: 'POST',
+          headers: json,
+          body: '{}',
+        })
+      ).status,
+    ).toBe(200)
+    expect(forwarded.map((request) => new URL(request.url).pathname)).toEqual([
+      `/remote/api/chat/${conversation}/steer`,
+      `/remote/api/chat/${conversation}/steers`,
+      `/remote/api/chat/${conversation}/steers/${steer}/now`,
+    ])
+
+    for (const [method, path] of [
+      ['PATCH', `/api/chat/${conversation}/steers/${steer}`],
+      ['DELETE', `/api/chat/${conversation}/steers/${steer}`],
+      ['GET', `/api/chat/${conversation}/steer`],
+      ['POST', `/api/chat/${conversation}/goal`],
+    ] as const) {
+      expect(
+        (
+          await phone(path, {
+            method,
+            headers: json,
+            body: method === 'GET' ? undefined : '{}',
+          })
+        ).status,
+      ).toBe(404)
+    }
+    expect(
+      (
+        await phone(`/api/chat/${conversation}/steer`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ message: 'x' }),
+        })
+      ).status,
+    ).toBe(401)
   })
 
   it('keeps settings, pairing and devices restricted to the extension', async () => {
