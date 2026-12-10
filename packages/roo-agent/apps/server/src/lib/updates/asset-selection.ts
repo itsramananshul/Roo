@@ -8,10 +8,10 @@
  * Canonical names (what the packaging produces and RELEASING.md documents):
  *   macOS Apple Silicon  Roo-<ver>-arm64.dmg
  *   macOS Intel          Roo-<ver>-x64.dmg
- *   Windows              RooSetup-<ver>.exe
+ *   Windows x64          Roo-<ver>-x64-setup.exe
  * Accepted fallbacks, tried after the canonical name:
  *   macOS                Roo-<ver>-macOS-arm64.dmg / Roo-<ver>-macOS-x64.dmg
- *   Windows              Roo-<ver>-Windows-x64-Setup.exe
+ *   Windows              RooSetup-<ver>.exe / Roo-<ver>-Windows-x64-Setup.exe
  *
  * `<ver>` is the release version without a leading `v`. Matching is exact
  * (case-insensitive) on purpose: an asset for another version or architecture
@@ -40,7 +40,11 @@ export function expectedAssetNames(
   }
   // Only an x64 Windows installer is published; it also runs on Windows on
   // ARM through emulation, so arch does not narrow the choice there.
-  return [`RooSetup-${version}.exe`, `Roo-${version}-Windows-x64-Setup.exe`]
+  return [
+    `Roo-${version}-x64-setup.exe`,
+    `RooSetup-${version}.exe`,
+    `Roo-${version}-Windows-x64-Setup.exe`,
+  ]
 }
 
 /** Returns the installer asset for this platform and arch, or null if none fits. */

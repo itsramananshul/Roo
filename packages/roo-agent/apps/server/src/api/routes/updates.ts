@@ -16,13 +16,9 @@ import {
 import type { ServerActivity } from '../services/server-activity'
 import type { Env } from '../types'
 
-/** Gives the install response time to reach the client before shutdown. */
-const SHUTDOWN_DELAY_MS = 1000
-
 interface UpdatesRouteDeps {
   service: UpdateService
   activity?: ServerActivity
-  onShutdown?: () => void
 }
 
 function errorResponse(error: unknown) {
@@ -66,11 +62,9 @@ export function createUpdatesRoutes(deps: UpdatesRouteDeps): Hono<Env> {
         )
       }
       try {
-        const result = await service.install({
-          onExit: () => {
-            if (deps.onShutdown) setTimeout(deps.onShutdown, SHUTDOWN_DELAY_MS)
-          },
-        })
+        // The install helper quits Roo itself (this server included), so the
+        // route only reports that it started.
+        const result = await service.install()
         return c.json(result, 202)
       } catch (error) {
         const { body, status } = errorResponse(error)

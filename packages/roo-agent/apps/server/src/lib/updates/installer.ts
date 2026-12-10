@@ -6,18 +6,23 @@
  * Hands a verified installer to the OS. The server cannot replace the bundle
  * it runs from, so on macOS it writes the install helper and spawns it
  * detached (own session, no inherited stdio) so the helper outlives the
- * server it is about to quit. On Windows the downloaded setup program does
- * the replacing; the server launches it and then shuts itself down.
+ * server it is about to quit. On Windows the helper is a PowerShell script
+ * (windows-install-helper.ts) that closes Roo, runs the downloaded per-user
+ * setup program silently over the install folder and relaunches Roo.
  */
 
 import { spawn } from 'node:child_process'
-import { constants } from 'node:fs'
+import { constants, existsSync } from 'node:fs'
 import { access, chmod, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { MACOS_INSTALL_HELPER_SCRIPT } from './macos-install-helper'
+import { WINDOWS_INSTALL_HELPER_SCRIPT } from './windows-install-helper'
 
 export const ROO_BUNDLE_ID = 'com.roo.app'
 export const INSTALL_HELPER_NAME = 'roo-install-helper.sh'
+export const WINDOWS_INSTALL_HELPER_NAME = 'roo-install-helper.ps1'
+/** The launcher at the top of a Windows install (packaging/windows). */
+export const WINDOWS_LAUNCHER_NAME = 'Roo.exe'
 export const INSTALL_RESULT_NAME = 'last-install.json'
 
 export class InstallError extends Error {
@@ -100,16 +105,158 @@ export async function startMacInstall(options: {
   return { logPath, resultPath }
 }
 
-/** Launches the downloaded Windows setup program. */
-export function startWindowsInstall(options: {
+/** Like spawnDetached, but the child never shows a window (console or GUI). */
+export const spawnHiddenDetached: DetachedSpawner = (command, args, env) => {
+  const child = spawn(command, args, {
+    detached: true,
+    stdio: 'ignore',
+    env,
+    windowsHide: true,
+  })
+  child.unref()
+}
+
+/**
+ * The folder Roo is installed in on Windows (it holds Roo.exe, the launcher),
+ * or null when this server is not running from an installed Roo.
+ * ROO_APP_INSTALL_DIR overrides it; otherwise it is two levels above the
+ * server's resources folder (<install>\server\resources).
+ */
+export function detectWindowsInstallDir(options: {
+  resourcesDir?: string
+  env?: NodeJS.ProcessEnv
+}): string | null {
+  const override = options.env?.ROO_APP_INSTALL_DIR?.trim()
+  const candidate = override
+    ? resolve(override)
+    : options.resourcesDir
+      ? resolve(options.resourcesDir, '..', '..')
+      : null
+  if (!candidate) return null
+  return existsSync(join(candidate, WINDOWS_LAUNCHER_NAME)) ? candidate : null
+}
+
+/**
+ * Standard Windows variables the helper, the setup program and the relaunched
+ * Roo need. The rest of the server's environment (the launcher's ROO_* and
+ * NODE_ENV settings, any secrets) stays out; the relaunched launcher sets its
+ * own again. PATH is kept so the relaunched Roo still finds node/npx for the
+ * ACP agents.
+ */
+const WINDOWS_ENV_KEYS = [
+  'ALLUSERSPROFILE',
+  'APPDATA',
+  'COMPUTERNAME',
+  'ComSpec',
+  'CommonProgramFiles',
+  'HOMEDRIVE',
+  'HOMEPATH',
+  'LOCALAPPDATA',
+  'NUMBER_OF_PROCESSORS',
+  'OS',
+  'PATH',
+  'PATHEXT',
+  'PROCESSOR_ARCHITECTURE',
+  'ProgramData',
+  'ProgramFiles',
+  'ProgramFiles(x86)',
+  'ProgramW6432',
+  'PSModulePath',
+  'PUBLIC',
+  'SystemDrive',
+  'SystemRoot',
+  'TEMP',
+  'TMP',
+  'USERDOMAIN',
+  'USERNAME',
+  'USERPROFILE',
+  'windir',
+]
+
+/** Windows environment names are case-insensitive; a plain object is not. */
+function pickEnv(source: NodeJS.ProcessEnv, keys: string[]) {
+  const byLower = new Map<string, string>()
+  for (const [key, value] of Object.entries(source)) {
+    if (typeof value === 'string') byLower.set(key.toLowerCase(), value)
+  }
+  const picked: Record<string, string> = {}
+  for (const key of keys) {
+    const value = byLower.get(key.toLowerCase())
+    if (value !== undefined) picked[key] = value
+  }
+  return picked
+}
+
+/**
+ * Writes the Windows helper and starts it hidden; returns its log path.
+ *
+ * The launcher stops the server with a process-tree kill once the browser
+ * closes, and the helper is what closes the browser. So the helper must not be
+ * in the server's process tree: the server starts a short-lived PowerShell
+ * that starts the real helper with Start-Process and exits at once, leaving
+ * the helper parentless.
+ */
+export async function startWindowsInstall(options: {
   installerPath: string
+  installDir: string
+  updatesDir: string
+  version?: string
   spawner?: DetachedSpawner
   env?: NodeJS.ProcessEnv
-}): void {
-  const env = Object.fromEntries(
-    Object.entries(options.env ?? process.env).filter(
-      (entry): entry is [string, string] => typeof entry[1] === 'string',
-    ),
+}): Promise<{ logPath: string; resultPath: string }> {
+  const installDir = resolve(options.installDir)
+  try {
+    await access(join(installDir, WINDOWS_LAUNCHER_NAME), constants.F_OK)
+  } catch {
+    throw new InstallError(`Roo is not installed at ${installDir}`)
+  }
+  try {
+    await access(installDir, constants.W_OK)
+  } catch {
+    throw new InstallError(
+      `No permission to update ${installDir}; install the update manually.`,
+    )
+  }
+  const scriptPath = join(options.updatesDir, WINDOWS_INSTALL_HELPER_NAME)
+  const logPath = join(options.updatesDir, 'install.log')
+  const resultPath = join(options.updatesDir, INSTALL_RESULT_NAME)
+  await writeFile(scriptPath, WINDOWS_INSTALL_HELPER_SCRIPT)
+
+  const env: Record<string, string> = {
+    ...pickEnv(options.env ?? process.env, WINDOWS_ENV_KEYS),
+    ROO_UPDATE_HELPER: scriptPath,
+    ROO_UPDATE_INSTALLER: options.installerPath,
+    ROO_UPDATE_TARGET: installDir,
+    ROO_UPDATE_LOG: logPath,
+    ROO_UPDATE_RESULT: resultPath,
+    ROO_UPDATE_RELAUNCH: '1',
+  }
+  if (options.version) env.ROO_UPDATE_VERSION = options.version
+  const systemRoot = env.SystemRoot ?? 'C:\\Windows'
+  const powershell = join(
+    systemRoot,
+    'System32',
+    'WindowsPowerShell',
+    'v1.0',
+    'powershell.exe',
   )
-  ;(options.spawner ?? spawnDetached)(options.installerPath, [], env)
+  // Paths travel through the environment, so nothing here needs quoting.
+  const relay =
+    `Start-Process -FilePath '${powershell.replaceAll("'", "''")}' -WindowStyle Hidden ` +
+    `-ArgumentList '-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-WindowStyle','Hidden','-File',('"' + $env:ROO_UPDATE_HELPER + '"')`
+  ;(options.spawner ?? spawnHiddenDetached)(
+    powershell,
+    [
+      '-NoProfile',
+      '-NonInteractive',
+      '-ExecutionPolicy',
+      'Bypass',
+      '-WindowStyle',
+      'Hidden',
+      '-Command',
+      relay,
+    ],
+    env,
+  )
+  return { logPath, resultPath }
 }

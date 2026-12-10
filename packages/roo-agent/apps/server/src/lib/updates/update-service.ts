@@ -46,6 +46,7 @@ import {
 } from './github-releases'
 import {
   type DetachedSpawner,
+  detectWindowsInstallDir,
   INSTALL_RESULT_NAME,
   InstallError,
   startMacInstall,
@@ -122,6 +123,8 @@ export interface UpdateServiceOptions {
   arch?: string
   updatesDir?: string
   bundlePath?: string | null
+  /** Windows install folder (holds Roo.exe); detected from resourcesDir by default. */
+  installDir?: string | null
   /** Lets tests download from a loopback HTTP server; production needs https. */
   allowLoopbackHttp?: boolean
   spawner?: DetachedSpawner
@@ -168,6 +171,7 @@ export class UpdateService {
   private readonly target: { platform: UpdatePlatform; arch: UpdateArch } | null
   private readonly updatesDir: string
   private readonly bundlePath: string | null
+  private readonly installDir: string | null
   private readonly now: () => number
   private cache: CheckResult | null = null
   private inflight: Promise<CheckResult> | null = null
@@ -195,6 +199,12 @@ export class UpdateService {
               execPath: process.execPath,
               env,
             })
+          : null
+    this.installDir =
+      options.installDir !== undefined
+        ? options.installDir
+        : platform === 'win32'
+          ? detectWindowsInstallDir({ resourcesDir: options.resourcesDir, env })
           : null
     this.now = options.now ?? Date.now
   }
@@ -306,7 +316,20 @@ export class UpdateService {
         lastResult,
       }
     }
-    return { supported: true, bundlePath: this.bundlePath, lastResult }
+    if (this.target.platform === 'win32' && !this.installDir) {
+      return {
+        supported: false,
+        reason: 'This server is not running from an installed Roo.',
+        bundlePath: null,
+        lastResult,
+      }
+    }
+    return {
+      supported: true,
+      bundlePath:
+        this.target.platform === 'win32' ? this.installDir : this.bundlePath,
+      lastResult,
+    }
   }
 
   private buildStatus(check: CheckResult): UpdateStatus {
@@ -461,11 +484,12 @@ export class UpdateService {
   }
 
   /**
-   * Hands the verified installer to the OS. On macOS the detached helper
-   * quits Roo and swaps the bundle; on Windows the setup program is launched
-   * and `onExit` is called so this server releases its files.
+   * Hands the verified installer to the OS. On both platforms a detached
+   * helper quits Roo (browser first, which stops this server too), installs
+   * and relaunches it. The server must not exit by itself first: on Windows
+   * the launcher would restart a server that exits while the browser is open.
    */
-  async install(options: { onExit?: () => void } = {}): Promise<{
+  async install(): Promise<{
     started: true
     platform: UpdatePlatform
     logPath?: string
@@ -518,14 +542,16 @@ export class UpdateService {
         logger.info('Update install helper started', { version: status.latest })
         return { started: true, platform: 'darwin', logPath }
       }
-      startWindowsInstall({
+      const { logPath } = await startWindowsInstall({
         installerPath: this.downloadPath,
+        installDir: this.installDir as string,
+        updatesDir: this.updatesDir,
+        version: status.latest ?? undefined,
         spawner: this.options.spawner,
         env: this.options.env,
       })
-      logger.info('Update installer launched', { version: status.latest })
-      options.onExit?.()
-      return { started: true, platform: 'win32' }
+      logger.info('Update install helper started', { version: status.latest })
+      return { started: true, platform: 'win32', logPath }
     } catch (error) {
       if (error instanceof InstallError)
         throw new UpdateActionError(error.message, 409)

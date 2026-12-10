@@ -255,7 +255,6 @@ export function createApiRoutes(deps: CreateApiRoutesDeps): Hono<Env> {
     createUpdatesRoutes({
       service: new UpdateService({ serverVersion: version, resourcesDir }),
       activity,
-      onShutdown,
     }),
   )
   app.route('/watches', createWatchRoutes({ browserSession }))

@@ -55,6 +55,7 @@ const ASSETS = [
   { name: 'Roo-0.0.170-arm64.dmg' },
   { name: 'Roo-0.0.170-x64.dmg' },
   { name: 'RooSetup-0.0.170.exe' },
+  { name: 'Roo-0.0.170-x64-setup.exe' },
   { name: 'Roo-0.0.169-arm64.dmg' },
   { name: 'checksums.txt' },
 ]
@@ -71,11 +72,23 @@ describe('asset selection', () => {
 
   it('picks the Windows installer', () => {
     expect(selectReleaseAsset(ASSETS, '0.0.170', 'win32', 'x64')?.name).toBe(
-      'RooSetup-0.0.170.exe',
+      'Roo-0.0.170-x64-setup.exe',
+    )
+    // The x64 build also serves Windows on ARM (emulated).
+    expect(selectReleaseAsset(ASSETS, '0.0.170', 'win32', 'arm64')?.name).toBe(
+      'Roo-0.0.170-x64-setup.exe',
     )
   })
 
   it('accepts the macOS-/Windows- fallback names', () => {
+    expect(
+      selectReleaseAsset(
+        [{ name: 'RooSetup-0.0.171.exe' }],
+        '0.0.171',
+        'win32',
+        'x64',
+      )?.name,
+    ).toBe('RooSetup-0.0.171.exe')
     const fallback = [
       { name: 'Roo-0.0.171-macOS-arm64.dmg' },
       { name: 'Roo-0.0.171-Windows-x64-Setup.exe' },

@@ -6,6 +6,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -384,17 +385,94 @@ describe('install', () => {
     expect(existsSync(join(updatesDir, 'roo-install-helper.sh'))).toBe(true)
   })
 
-  it('launches the Windows installer and asks the server to exit', async () => {
+  function fakeWindowsInstall(): string {
+    const dir = mkdtempSync(join(tmpdir(), 'roo-win-install-'))
+    writeFileSync(join(dir, 'Roo.exe'), '')
+    mkdirSync(join(dir, 'server', 'resources'), { recursive: true })
+    return dir
+  }
+
+  function windowsRelease() {
     fake.release = release('v0.0.170', [
-      { ...dmgAsset('0.0.170'), name: 'RooSetup-0.0.170.exe' },
+      { ...dmgAsset('0.0.170'), name: 'Roo-0.0.170-x64-setup.exe' },
     ])
-    const { service, spawned } = makeService({ platform: 'win32', arch: 'x64' })
+  }
+
+  it('is unsupported on Windows outside an installed Roo', async () => {
+    windowsRelease()
+    const { service } = makeService({
+      platform: 'win32',
+      arch: 'x64',
+      resourcesDir: mkdtempSync(join(tmpdir(), 'roo-not-installed-')),
+    })
+    const status = await service.getStatus()
+    expect(status.install.supported).toBe(false)
+    expect(status.asset?.name).toBe('Roo-0.0.170-x64-setup.exe')
+  })
+
+  it('finds the Windows install folder from the server resources folder', async () => {
+    windowsRelease()
+    const dir = fakeWindowsInstall()
+    const { service } = makeService({
+      platform: 'win32',
+      arch: 'x64',
+      resourcesDir: join(dir, 'server', 'resources'),
+    })
+    const status = await service.getStatus()
+    expect(status.install.supported).toBe(true)
+    expect(status.install.bundlePath).toBe(dir)
+  })
+
+  it('starts the Windows helper outside the server and keeps the server up', async () => {
+    windowsRelease()
+    const dir = fakeWindowsInstall()
+    const updatesDir = mkdtempSync(join(tmpdir(), 'roo-updates-'))
+    const { service, spawned } = makeService({
+      platform: 'win32',
+      arch: 'x64',
+      installDir: dir,
+      updatesDir,
+      env: {
+        SystemRoot: 'C:\\Windows',
+        Path: 'C:\\node',
+        ROO_DIR: 'C:\\secret',
+        ROO_TRUSTED_ORIGINS: 'chrome-extension://x',
+      },
+    })
     await service.startDownload()
     await service.waitForDownload()
-    let exited = false
-    await service.install({ onExit: () => (exited = true) })
-    expect(spawned[0]?.command.endsWith('RooSetup-0.0.170.exe')).toBe(true)
-    expect(exited).toBe(true)
+    const result = await service.install()
+    expect(result.platform).toBe('win32')
+    expect(spawned).toHaveLength(1)
+    const [call] = spawned
+    if (!call) throw new Error('helper was not spawned')
+    expect(call.command).toBe(
+      join(
+        'C:\\Windows',
+        'System32',
+        'WindowsPowerShell',
+        'v1.0',
+        'powershell.exe',
+      ),
+    )
+    // A relay that starts the helper and exits, so the helper is not in the
+    // server's process tree when the launcher kills that tree.
+    expect(call.args.join(' ')).toContain('Start-Process')
+    expect(call.args.join(' ')).toContain('$env:ROO_UPDATE_HELPER')
+    expect(call.env.ROO_UPDATE_HELPER).toBe(
+      join(updatesDir, 'roo-install-helper.ps1'),
+    )
+    expect(call.env.ROO_UPDATE_INSTALLER).toBe(
+      join(updatesDir, 'Roo-0.0.170-x64-setup.exe'),
+    )
+    expect(call.env.ROO_UPDATE_TARGET).toBe(dir)
+    expect(call.env.ROO_UPDATE_VERSION).toBe('0.0.170')
+    // PATH survives (under its canonical name) for the relaunched Roo; the
+    // launcher's own settings do not.
+    expect(call.env.PATH).toBe('C:\\node')
+    expect(call.env.ROO_DIR).toBeUndefined()
+    expect(call.env.ROO_TRUSTED_ORIGINS).toBeUndefined()
+    expect(existsSync(join(updatesDir, 'roo-install-helper.ps1'))).toBe(true)
   })
 })
 
