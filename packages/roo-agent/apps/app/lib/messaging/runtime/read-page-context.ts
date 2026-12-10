@@ -18,17 +18,27 @@ export interface ReadableTab {
  */
 async function readPageContext(
   tabId: number,
+  waitMs: number,
 ): Promise<PageSnapshot | undefined> {
+  let timer: ReturnType<typeof setTimeout> | undefined
   try {
-    return await sendRuntimeMessage(
-      RuntimeMessageType.getPageContext,
-      undefined,
-      tabId,
-    )
+    // A page whose main thread is blocked (a modal dialog, a runaway script)
+    // never answers. The message must still be sent, without that page.
+    return await Promise.race([
+      sendRuntimeMessage(RuntimeMessageType.getPageContext, undefined, tabId),
+      new Promise<undefined>((resolve) => {
+        timer = setTimeout(() => resolve(undefined), waitMs)
+      }),
+    ])
   } catch {
     return undefined
+  } finally {
+    clearTimeout(timer)
   }
 }
+
+/** How long a send waits for one page's optional context. */
+export const PAGE_CONTEXT_WAIT_MS = 3_000
 
 /**
  * Reads every distinct readable tab in parallel, keyed by tab id. The caller
@@ -37,6 +47,7 @@ async function readPageContext(
  */
 export async function readPageContexts(
   tabs: ReadableTab[],
+  waitMs = PAGE_CONTEXT_WAIT_MS,
 ): Promise<Map<number, PageSnapshot>> {
   const tabIds = new Set<number>()
   for (const tab of tabs) {
@@ -47,7 +58,7 @@ export async function readPageContexts(
 
   const snapshots = await Promise.all(
     [...tabIds].map(
-      async (tabId) => [tabId, await readPageContext(tabId)] as const,
+      async (tabId) => [tabId, await readPageContext(tabId, waitMs)] as const,
     ),
   )
 

@@ -13,6 +13,8 @@ mock.module('./runtimeMessages', () => ({
   ) => {
     requestedTabIds.push(tabId)
     if (tabId === 2) throw new Error('Could not establish connection')
+    // Tab 4's page is blocked and never answers.
+    if (tabId === 4) return new Promise(() => {})
     return {
       url: `https://tab${tabId}.test`,
       title: `Tab ${tabId}`,
@@ -52,5 +54,17 @@ describe('readPageContexts', () => {
 
     expect([...pages.keys()]).toEqual([1])
     expect(requestedTabIds.sort()).toEqual([1, 2])
+  })
+
+  it('sends without a page that never answers', async () => {
+    const pages = await readPageContexts(
+      [
+        { id: 1, url: 'https://one.test' },
+        { id: 4, url: 'https://blocked.test' },
+      ],
+      30,
+    )
+
+    expect([...pages.keys()]).toEqual([1])
   })
 })
