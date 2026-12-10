@@ -416,6 +416,7 @@ export class AiSdkAgent {
         declinedApps: config.resolvedConfig.declinedApps,
         origin: config.resolvedConfig.origin,
         generatedOutputReadAvailable: 'filesystem_read' in filesystemTools,
+        smallModel: isSmallContextWindow(contextWindow),
       }
       // The goal is not part of these cached instructions: the session outlives
       // a goal being set, replaced, paused, or finished. prepareStep adds the
