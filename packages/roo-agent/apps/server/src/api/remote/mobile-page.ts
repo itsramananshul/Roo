@@ -7,142 +7,507 @@
  *
  * It is a single self-contained document on purpose: the gateway must work on
  * a plain LAN address with no build step, no bundler and no CDN, and the page
- * talks only to the allowlisted /remote/api/* proxy. The JavaScript is written
- * without template literals so the whole document stays one readable TS string.
+ * talks only to the allowlisted /remote/api/* proxy and /remote/screen/*.
+ *
+ * The document is a String.raw template so its JavaScript reads exactly as it
+ * runs. Inside it the script uses no backticks and no dollar-brace sequences;
+ * the only interpolation is the shared markdown renderer (mobile-markdown.ts),
+ * which the tests evaluate directly.
+ *
+ * Layout contract: the page never scrolls sideways. The app is one fixed
+ * column sized to the visual viewport (so the composer rides above the iOS
+ * keyboard), the thread scrolls vertically only, and anything wide (code,
+ * tables, tool output) scrolls inside its own box.
  */
-export const REMOTE_MOBILE_PAGE = `<!doctype html>
+import { REMOTE_MARKDOWN_SCRIPT } from './mobile-markdown'
+
+export const REMOTE_MOBILE_PAGE = String.raw`<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#f7f8fb">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#181716" media="(prefers-color-scheme: dark)">
 <meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="Roo">
+<meta name="format-detection" content="telephone=no">
 <link rel="manifest" href="/remote/manifest.webmanifest">
-<title>Roo Remote</title>
+<link rel="icon" type="image/png" href="/remote/icon.png">
+<link rel="apple-touch-icon" href="/remote/icon.png">
+<title>Roo</title>
 <style>
-  :root{color-scheme:light dark;--bg:#f7f8fb;--card:#fff;--ink:#16202f;--muted:#5b6676;--line:#e3e7ee;--brand:#0254ec;--danger:#c02626}
-  @media (prefers-color-scheme:dark){:root{--bg:#0e1116;--card:#161b23;--ink:#eef2f7;--muted:#9aa5b5;--line:#242c38;--brand:#5b8dff}}
-  *{box-sizing:border-box}
-  html,body{height:100%}
-  body{margin:0;font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--ink)}
-  header{position:sticky;top:0;display:flex;align-items:center;gap:8px;padding:12px 16px;background:var(--card);border-bottom:1px solid var(--line);z-index:5}
-  header b{font-size:17px}
-  header .spacer{flex:1}
-  button{font:inherit;border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:9px;padding:8px 12px;cursor:pointer}
-  button.primary{background:var(--brand);border-color:var(--brand);color:#fff}
-  button.danger{background:transparent;border-color:var(--danger);color:var(--danger)}
-  button:disabled{opacity:.45;cursor:default}
-  input,textarea,select{font:inherit;width:100%;padding:10px;border:1px solid var(--line);border-radius:9px;background:var(--card);color:var(--ink)}
-  main{max-width:760px;margin:0 auto;padding:14px;padding-bottom:96px}
-  .row{display:flex;gap:8px;align-items:center}
-  .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px;margin-bottom:10px}
-  .muted{color:var(--muted);font-size:12px}
-  .item{display:block;width:100%;text-align:left;background:var(--card);border:1px solid var(--line);border-radius:11px;padding:11px 12px;margin-bottom:8px}
-  .item b{display:block;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  .pill{display:inline-block;font-size:11px;padding:2px 8px;border-radius:999px;background:#0254ec1a;color:var(--brand)}
-  .pill.run{background:#0f7a4d1a;color:#0f7a4d}
-  .bubble{max-width:92%;padding:10px 12px;border-radius:12px;margin:8px 0;white-space:pre-wrap;overflow-wrap:anywhere}
-  .user{background:var(--brand);color:#fff;margin-left:auto}
-  .bot{background:var(--card);border:1px solid var(--line)}
-  .tools{font:12px/1.4 ui-monospace,Menlo,monospace;color:var(--muted);border:1px solid var(--line);border-radius:8px;padding:6px 8px;margin:6px 0}
-  footer{position:fixed;left:0;right:0;bottom:0;background:var(--bg);padding:10px 14px calc(10px + env(safe-area-inset-bottom));border-top:1px solid var(--line)}
-  footer .inner{max-width:760px;margin:0 auto;display:flex;gap:8px;align-items:flex-end}
-  footer textarea{resize:none;max-height:120px;min-height:44px}
+  :root{
+    color-scheme:light dark;
+    --bg:#ffffff;--surface:#f4f3f1;--surface-2:#e9e7e4;--ink:#1b1a19;--muted:#6b6661;--faint:#9b958f;--line:#e6e3df;
+    --bubble:#f1efec;--brand:#e96f37;--brand-ink:#b8521f;--brand-soft:#fbe9df;--on-brand:#ffffff;
+    --danger:#c3362b;--danger-bg:#fdeeec;--ok:#22895a;--code-bg:#f8f7f5;--code-bar:#efedea;
+    --scrim:rgba(20,18,16,.38);--shadow:0 10px 30px rgba(30,20,10,.14);--ring:rgba(233,111,55,.45);
+    --font:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+    --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,"Roboto Mono",monospace;
+    --safe-top:env(safe-area-inset-top,0px);--safe-bottom:env(safe-area-inset-bottom,0px);
+  }
+  @media (prefers-color-scheme:dark){
+    :root{
+      --bg:#181716;--surface:#252321;--surface-2:#312e2b;--ink:#efedea;--muted:#aaa49d;--faint:#7f7972;--line:#34312e;
+      --bubble:#2d2a28;--brand:#f07a41;--brand-ink:#ff9e6e;--brand-soft:#3a271d;--on-brand:#ffffff;
+      --danger:#ff7b70;--danger-bg:#3a201d;--ok:#4cc38a;--code-bg:#100f0e;--code-bar:#1f1d1b;
+      --scrim:rgba(0,0,0,.6);--shadow:0 12px 34px rgba(0,0,0,.55);--ring:rgba(240,122,65,.55);
+    }
+  }
+  *,*::before,*::after{box-sizing:border-box}
+  html,body{margin:0;height:100%;overflow:hidden;background:var(--bg);overscroll-behavior:none}
+  body{font:16px/1.5 var(--font);color:var(--ink);-webkit-text-size-adjust:100%;text-size-adjust:100%;-webkit-font-smoothing:antialiased}
+  button,input,textarea{font:inherit;color:inherit}
+  button{background:none;border:0;padding:0;margin:0;cursor:pointer;-webkit-tap-highlight-color:transparent;touch-action:manipulation}
+  button:disabled{cursor:default}
+  :focus{outline:none}
+  :focus-visible{outline:2px solid var(--ring);outline-offset:2px}
+  svg{display:block;flex:none}
   .hidden{display:none!important}
-  .err{color:var(--danger);font-size:13px;margin:6px 0}
-  .title{font-size:15px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  .center{text-align:center;margin:30vh auto 0;max-width:340px;padding:0 16px}
-  #asks{max-width:760px;margin:10px auto 0;padding:0 14px}
-  .ask{border-color:var(--brand);box-shadow:0 0 0 1px var(--brand) inset}
-  .ask .q{margin:6px 0 8px;white-space:pre-wrap;overflow-wrap:anywhere;font-weight:600}
-  .ask .actions{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+
+  #app{position:fixed;left:0;right:0;top:0;height:100%;display:flex;flex-direction:column;overflow:hidden;background:var(--bg)}
+
+  /* ---------- pairing ---------- */
+  .pair{flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;display:flex;align-items:center;justify-content:center;
+    padding:calc(var(--safe-top) + 24px) 20px calc(var(--safe-bottom) + 24px)}
+  .pair-card{width:100%;max-width:380px;text-align:center}
+  .pair-logo{width:76px;height:76px;border-radius:50%;margin:0 auto 18px;background:#fff;box-shadow:0 0 0 1px var(--line),var(--shadow);overflow:hidden}
+  .pair-logo img{width:100%;height:100%;display:block}
+  .pair h1{font-size:26px;line-height:1.2;margin:0 0 8px;letter-spacing:-.01em}
+  .pair .lead{color:var(--muted);margin:0 0 24px;font-size:16px}
+  .field{text-align:left;margin:0 0 14px}
+  .field label{display:block;font-size:14px;font-weight:600;margin:0 0 6px}
+  .field input{width:100%;height:52px;border:1px solid var(--line);border-radius:14px;background:var(--surface);padding:0 16px;font-size:17px}
+  .field input:focus{border-color:var(--brand);box-shadow:0 0 0 3px var(--ring)}
+  .code-input{text-align:center;font-size:26px!important;letter-spacing:.4em;font-variant-numeric:tabular-nums;font-weight:600;padding-left:calc(16px + .4em)!important}
+  .code-input::placeholder{color:var(--faint);font-weight:500}
+  .btn-primary{width:100%;height:52px;border-radius:14px;background:var(--brand);color:var(--on-brand);font-size:17px;font-weight:600;display:flex;align-items:center;justify-content:center;gap:8px}
+  .btn-primary:disabled{opacity:.6}
+  .btn-primary:active:not(:disabled){filter:brightness(.94)}
+  .fine{color:var(--muted);font-size:14px;margin:18px 0 0}
+  .alert{display:flex;gap:10px;align-items:flex-start;text-align:left;background:var(--danger-bg);color:var(--danger);border-radius:14px;padding:12px 14px;font-size:15px;line-height:1.4;margin:0 0 14px;overflow-wrap:anywhere}
+  .alert svg{margin-top:1px}
+  .alert .alert-text{flex:1;min-width:0}
+  .alert .alert-close{width:32px;height:32px;margin:-6px -8px -6px 0;display:grid;place-items:center;color:inherit;border-radius:8px}
+  .notice{background:var(--surface);color:var(--ink)}
+
+  /* ---------- chat shell ---------- */
+  .chat{flex:1;min-height:0;display:flex;flex-direction:column;position:relative}
+  .topbar{flex:none;display:flex;align-items:center;gap:2px;padding:calc(var(--safe-top) + 4px) 6px 4px;min-height:calc(var(--safe-top) + 56px);background:var(--bg);position:relative;z-index:4}
+  .topbar::after{content:"";position:absolute;left:0;right:0;bottom:-1px;height:1px;background:var(--line);opacity:0;transition:opacity .2s}
+  .topbar.scrolled::after{opacity:1}
+  .icon-btn{width:44px;height:44px;border-radius:12px;display:grid;place-items:center;color:var(--ink);flex:none}
+  .icon-btn:active{background:var(--surface)}
+  .title-btn{flex:1;min-width:0;min-height:44px;display:flex;flex-direction:column;justify-content:center;align-items:flex-start;text-align:left;padding:2px 8px;border-radius:12px}
+  .title-btn:disabled{opacity:1}
+  .title-main{max-width:100%;font-size:17px;font-weight:600;line-height:1.25;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .title-sub{max-width:100%;display:flex;align-items:center;gap:4px;font-size:13px;line-height:1.3;color:var(--muted);white-space:nowrap;overflow:hidden}
+  .title-sub span{overflow:hidden;text-overflow:ellipsis}
+  .title-sub .chev{display:none}
+  .title-btn.pick .title-sub{color:var(--ink);font-weight:500}
+  .title-btn.pick .title-sub .chev{display:block}
+  .title-btn.pick:active{background:var(--surface)}
+  .live-dot{width:8px;height:8px;border-radius:50%;background:var(--brand);flex:none;animation:pulse 1.6s ease-in-out infinite}
+  @keyframes pulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.35;transform:scale(.8)}}
+
+  .main{flex:1;min-height:0;position:relative}
+  .scroller{position:absolute;inset:0;overflow-y:auto;overflow-x:hidden;-webkit-overflow-scrolling:touch;overscroll-behavior:contain}
+  .thread{max-width:768px;min-height:100%;margin:0 auto;padding:8px 16px 20px;display:flex;flex-direction:column}
+  #messages{min-width:0}
+  .loading{display:flex;justify-content:center;padding:40px 0;color:var(--faint)}
+
+  .jump{position:absolute;left:50%;bottom:12px;width:40px;height:40px;margin-left:-20px;border-radius:50%;background:var(--bg);color:var(--ink);
+    border:1px solid var(--line);box-shadow:var(--shadow);display:grid;place-items:center;z-index:3;transition:opacity .18s,transform .18s}
+  .jump.off{opacity:0;transform:translateY(8px);pointer-events:none}
+
+  /* ---------- empty state ---------- */
+  .empty{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:24px 0 8px}
+  .empty-logo{width:60px;height:60px;border-radius:50%;background:#fff;box-shadow:0 0 0 1px var(--line);overflow:hidden;margin:0 0 16px}
+  .empty-logo img{width:100%;height:100%;display:block}
+  .empty h2{font-size:24px;line-height:1.25;margin:0 0 6px;letter-spacing:-.01em;font-weight:650}
+  .empty p{margin:0 0 22px;color:var(--muted);max-width:320px}
+  .running-banner{display:inline-flex;align-items:center;gap:8px;min-height:40px;padding:0 14px;border-radius:999px;background:var(--brand-soft);color:var(--brand-ink);font-size:14.5px;font-weight:600;margin:0 0 20px}
+  .chips{display:grid;grid-template-columns:1fr 1fr;gap:10px;width:100%;max-width:520px}
+  .chip{min-height:64px;text-align:left;border:1px solid var(--line);border-radius:16px;padding:11px 13px;display:flex;flex-direction:column;justify-content:center;gap:1px;min-width:0}
+  .chip:active{background:var(--surface)}
+  .chip b{font-size:15px;font-weight:600;line-height:1.3}
+  .chip span{font-size:13.5px;color:var(--muted);line-height:1.3}
+
+  /* ---------- messages ---------- */
+  .msg{margin:0 0 22px;min-width:0}
+  .msg.user{display:flex;flex-direction:column;align-items:flex-end}
+  .bubble{background:var(--bubble);padding:10px 16px;border-radius:22px;max-width:86%;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;line-height:1.5}
+  .bubble-imgs{display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end;margin:0 0 6px;max-width:86%}
+  .bubble-imgs img{max-width:160px;max-height:160px;border-radius:14px;object-fit:cover}
+  .parts{min-width:0;overflow-wrap:anywhere;word-break:break-word;line-height:1.62}
+  .parts > *{max-width:100%}
+  .parts p{margin:0 0 12px}
+  .parts > :last-child,.parts li > :last-child,.parts blockquote > :last-child{margin-bottom:0}
+  .parts h1,.parts h2,.parts h3,.parts h4,.parts h5,.parts h6{line-height:1.3;margin:22px 0 10px;font-weight:650;letter-spacing:-.01em}
+  .parts > :first-child{margin-top:0}
+  .parts h1{font-size:22px}.parts h2{font-size:20px}.parts h3{font-size:18px}.parts h4,.parts h5,.parts h6{font-size:16px}
+  .parts ul,.parts ol{margin:0 0 12px;padding-left:26px}
+  .parts li{margin:4px 0}
+  .parts li > ul,.parts li > ol{margin:4px 0 0}
+  .parts a{color:var(--brand-ink);text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:2px}
+  .parts strong{font-weight:650}
+  .parts code{font-family:var(--mono);font-size:.86em;background:var(--surface);padding:.12em .38em;border-radius:6px}
+  .parts blockquote{margin:0 0 12px;padding:2px 0 2px 14px;border-left:3px solid var(--line);color:var(--muted)}
+  .parts hr{border:0;border-top:1px solid var(--line);margin:20px 0}
+  .parts img{display:block;max-width:100%;height:auto;border-radius:14px;margin:6px 0;background:var(--surface)}
+  .md-img-blocked{color:var(--muted);font-style:italic}
+  .md-code{margin:0 0 14px;border:1px solid var(--line);border-radius:14px;overflow:hidden;background:var(--code-bg)}
+  .md-code-bar{display:flex;align-items:center;justify-content:space-between;height:40px;padding:0 2px 0 14px;background:var(--code-bar);font:12.5px/1 var(--font);color:var(--muted)}
+  .md-copy{min-width:64px;height:40px;padding:0 12px;border-radius:10px;font-size:13px;font-weight:500;color:var(--muted);display:inline-flex;align-items:center;justify-content:center;gap:6px}
+  .md-copy:active{background:var(--surface-2)}
+  .md-code pre{margin:0;padding:12px 14px 14px;overflow-x:auto;-webkit-overflow-scrolling:touch;font:13.5px/1.55 var(--mono);white-space:pre;word-break:normal;overflow-wrap:normal;tab-size:2}
+  .md-code pre code{background:none;padding:0;font-size:inherit;border-radius:0}
+  .md-table{overflow-x:auto;-webkit-overflow-scrolling:touch;margin:0 0 14px;border:1px solid var(--line);border-radius:14px}
+  .md-table table{border-collapse:collapse;width:max-content;min-width:100%;font-size:14.5px;line-height:1.45}
+  .md-table th,.md-table td{padding:9px 12px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top;overflow-wrap:break-word;word-break:normal;max-width:260px}
+  .md-table th{background:var(--surface);font-weight:600;white-space:nowrap}
+  .md-table tr:last-child td{border-bottom:0}
+  .md-table a{word-break:break-all}
+  .md-task-item{list-style:none;margin-left:-22px}
+  .md-task{display:inline-block;width:16px;height:16px;border:1.5px solid var(--faint);border-radius:5px;vertical-align:-2px;margin-right:8px;position:relative}
+  .md-task.done{background:var(--brand);border-color:var(--brand)}
+  .md-task.done::after{content:"";position:absolute;left:4px;top:1px;width:4px;height:8px;border:solid #fff;border-width:0 2px 2px 0;transform:rotate(45deg)}
+
+  .msg-actions{display:flex;gap:2px;margin:6px 0 0 -10px}
+  .act{height:36px;min-width:44px;padding:0 10px;border-radius:10px;color:var(--muted);display:inline-flex;align-items:center;gap:6px;font-size:13px}
+  .act:active{background:var(--surface)}
+  .msg-error{margin:8px 0 0}
+
+  .typing{display:flex;gap:5px;align-items:center;height:28px}
+  .typing i{width:8px;height:8px;border-radius:50%;background:var(--faint);animation:blink 1.2s infinite ease-in-out}
+  .typing i:nth-child(2){animation-delay:.15s}.typing i:nth-child(3){animation-delay:.3s}
+  @keyframes blink{0%,80%,100%{opacity:.25;transform:translateY(0)}40%{opacity:1;transform:translateY(-2px)}}
+
+  /* tool and step activity */
+  .steps{margin:0 0 10px;min-width:0}
+  .steps-head{width:100%;min-height:44px;display:flex;align-items:center;gap:8px;text-align:left;color:var(--muted);font-size:15px;border-radius:12px;padding:0 2px}
+  .steps-head:active{background:var(--surface)}
+  .steps-label{flex:none;font-weight:500;color:var(--muted)}
+  .steps.running .steps-label{color:var(--ink);background:linear-gradient(90deg,var(--muted) 0%,var(--ink) 40%,var(--muted) 80%);background-size:200% 100%;-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;animation:shimmer 1.8s linear infinite}
+  @keyframes shimmer{from{background-position:100% 0}to{background-position:-100% 0}}
+  .steps-current{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--faint);font-size:14px}
+  .steps .chev{transition:transform .2s;color:var(--faint)}
+  .steps.open > .steps-head .chev{transform:rotate(180deg)}
+  .steps-list{display:none;margin:0 0 6px 9px;padding:2px 0 2px 14px;border-left:2px solid var(--line)}
+  .steps.open .steps-list{display:block}
+  .step-head{width:100%;min-height:40px;display:flex;align-items:center;gap:10px;text-align:left;font-size:14.5px;border-radius:10px;padding:0 2px}
+  .step-head:active{background:var(--surface)}
+  .step-name{flex:none;max-width:60%;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .step-detail{flex:1;min-width:0;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:13.5px}
+  .step-icon{width:16px;height:16px;display:grid;place-items:center;color:var(--faint);flex:none}
+  .step-icon.ok{color:var(--ok)}.step-icon.bad{color:var(--danger)}
+  .step-body{margin:2px 0 10px}
+  .step-body .k{font-size:12px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;margin:8px 0 4px}
+  .step-body pre{margin:0;max-height:260px;overflow:auto;-webkit-overflow-scrolling:touch;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;
+    font:12.5px/1.5 var(--mono);background:var(--surface);border-radius:10px;padding:10px 12px}
+  .spin{width:14px;height:14px;border-radius:50%;border:2px solid var(--surface-2);border-top-color:var(--brand);animation:spin .8s linear infinite}
+  @keyframes spin{to{transform:rotate(360deg)}}
+
+  /* ---------- dock: questions, queue, composer ---------- */
+  .dock{flex:none;padding:0 10px calc(var(--safe-bottom) + 8px);background:var(--bg);position:relative;z-index:2}
+  #app.kb .dock{padding-bottom:8px}
+  .dock-inner{max-width:768px;margin:0 auto}
+  .asks{max-height:min(56vh,460px);overflow-y:auto;overflow-x:hidden;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;padding:4px 2px 2px;margin:0 -2px}
+  .ask{background:var(--bg);border:1px solid var(--line);border-radius:22px;padding:16px;margin:0 0 10px;box-shadow:0 1px 3px rgba(0,0,0,.06);min-width:0}
+  .ask-kind{display:flex;align-items:center;gap:8px;font-size:13.5px;font-weight:600;color:var(--brand-ink);margin:0 0 8px}
+  .ask-kind .other{margin-left:auto;font-weight:500;color:var(--muted);min-height:32px;padding:0 4px;display:inline-flex;align-items:center;gap:4px}
+  .ask-q{font-size:17px;font-weight:600;line-height:1.4;white-space:pre-wrap;overflow-wrap:anywhere;margin:0 0 6px}
+  .ask-page{font-size:13.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin:0 0 8px}
+  .ask-help{font-size:14.5px;color:var(--muted);margin:0 0 8px}
+  .ask-choices{display:flex;flex-direction:column;gap:8px;margin:10px 0}
+  .ask-choice{min-height:50px;width:100%;text-align:left;padding:12px 16px;border:1px solid var(--line);border-radius:14px;font-size:16px;line-height:1.35;overflow-wrap:anywhere;background:var(--surface)}
+  .ask-choice:active{border-color:var(--brand);background:var(--brand-soft)}
+  .ask textarea{width:100%;min-height:50px;max-height:140px;resize:none;border:1px solid var(--line);border-radius:14px;background:var(--surface);padding:12px 14px;font-size:16px;line-height:1.4;margin:4px 0 0;display:block}
+  .ask textarea:focus{border-color:var(--brand);box-shadow:0 0 0 3px var(--ring)}
+  .ask-actions{display:flex;gap:8px;margin-top:10px}
+  .ask-actions button{flex:1;min-height:50px;border-radius:14px;font-size:16px;font-weight:600;padding:0 12px}
+  .b-primary{background:var(--brand);color:var(--on-brand)}
+  .b-secondary{background:var(--surface);color:var(--ink);border:1px solid var(--line)}
+  .b-danger{background:var(--danger-bg);color:var(--danger)}
+  .ask-actions button:disabled{opacity:.55}
+  .ask .alert{margin:10px 0 0}
+
+  .queue{display:flex;flex-direction:column;gap:6px;margin:0 0 8px}
+  .queue-item{display:flex;align-items:center;gap:8px;background:var(--surface);border-radius:16px;padding:6px 6px 6px 12px;min-width:0}
+  .queue-tag{flex:none;font-size:12px;font-weight:600;color:var(--brand-ink);background:var(--brand-soft);padding:3px 8px;border-radius:999px}
+  .queue-text{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:14.5px}
+  .queue-now{flex:none;min-height:36px;padding:0 12px;border-radius:12px;font-size:13.5px;font-weight:600;color:var(--brand-ink)}
+  .queue-now:active{background:var(--surface-2)}
+
+  .composer-box{display:flex;align-items:flex-end;gap:6px;background:var(--surface);border:1px solid var(--line);border-radius:28px;padding:5px 5px 5px 18px;transition:border-color .15s,box-shadow .15s}
+  .composer-box:focus-within{border-color:var(--faint)}
+  .composer-box textarea{flex:1;min-width:0;border:0;background:transparent;resize:none;font-size:16px;line-height:24px;padding:10px 0;margin:0;height:44px;max-height:176px;overflow-y:auto;display:block}
+  .composer-box textarea::placeholder{color:var(--faint)}
+  .round{width:44px;height:44px;border-radius:50%;display:grid;place-items:center;flex:none;transition:background .15s,opacity .15s}
+  .round.send{background:var(--brand);color:var(--on-brand)}
+  .round.send:disabled{background:var(--surface-2);color:var(--faint)}
+  .round.stop{background:var(--ink);color:var(--bg)}
+  .round:active:not(:disabled){transform:scale(.95)}
+  .steer-hint{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--muted);padding:0 6px 6px}
+
+  /* ---------- drawer, sheet, screen ---------- */
+  .scrim{position:absolute;inset:0;background:var(--scrim);opacity:0;pointer-events:none;transition:opacity .25s;z-index:20}
+  .scrim.open{opacity:1;pointer-events:auto}
+  .drawer{position:absolute;top:0;bottom:0;left:0;width:min(86%,340px);background:var(--bg);z-index:21;transform:translateX(-100%);visibility:hidden;
+    transition:transform .3s cubic-bezier(.2,.8,.2,1),visibility 0s linear .3s;display:flex;flex-direction:column;padding-top:var(--safe-top)}
+  .drawer.open{transform:none;visibility:visible;box-shadow:var(--shadow);transition:transform .3s cubic-bezier(.2,.8,.2,1)}
+  .drawer-top{flex:none;display:flex;align-items:center;gap:6px;padding:8px 8px 6px 12px}
+  .search{flex:1;min-width:0;height:44px;display:flex;align-items:center;gap:8px;background:var(--surface);border-radius:14px;padding:0 12px;color:var(--faint)}
+  .search input{flex:1;min-width:0;border:0;background:transparent;font-size:16px;height:100%;color:var(--ink)}
+  .search input::placeholder{color:var(--faint)}
+  .drawer-actions{flex:none;padding:4px 8px}
+  .row-btn{width:100%;min-height:46px;display:flex;align-items:center;gap:12px;padding:0 12px;border-radius:12px;text-align:left;font-size:16px;font-weight:500}
+  .row-btn:active,.conv:active{background:var(--surface)}
+  .drawer-list{flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;padding:0 8px 12px}
+  .group-label{font-size:13px;font-weight:600;color:var(--muted);padding:16px 12px 6px}
+  .conv{width:100%;min-height:44px;display:flex;align-items:center;gap:10px;padding:9px 12px;border-radius:12px;text-align:left}
+  .conv.active{background:var(--surface)}
+  .conv-title{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:15.5px}
+  .conv-run{flex:none;display:flex;align-items:center;gap:6px;font-size:12.5px;color:var(--brand-ink);font-weight:600}
+  .drawer-empty{color:var(--muted);font-size:15px;padding:24px 12px;text-align:center}
+  .drawer-foot{flex:none;border-top:1px solid var(--line);padding:8px 8px calc(var(--safe-bottom) + 8px);display:flex;align-items:center;gap:10px}
+  .drawer-foot .who{flex:1;min-width:0;display:flex;align-items:center;gap:10px;padding-left:6px}
+  .drawer-foot .who img{width:32px;height:32px;border-radius:50%;background:#fff;box-shadow:0 0 0 1px var(--line)}
+  .drawer-foot .who b{display:block;font-size:15px;line-height:1.2}
+  .drawer-foot .who span{display:block;font-size:12.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .ghost{min-height:40px;padding:0 12px;border-radius:12px;font-size:14px;font-weight:500;color:var(--muted)}
+  .ghost:active{background:var(--surface)}
+
+  .sheet{position:absolute;left:0;right:0;bottom:0;max-height:78%;display:flex;flex-direction:column;background:var(--bg);border-radius:22px 22px 0 0;z-index:21;
+    transform:translateY(100%);visibility:hidden;transition:transform .3s cubic-bezier(.2,.8,.2,1),visibility 0s linear .3s;padding-bottom:calc(var(--safe-bottom) + 10px)}
+  .sheet.open{transform:none;visibility:visible;box-shadow:var(--shadow);transition:transform .3s cubic-bezier(.2,.8,.2,1)}
+  .grabber{width:36px;height:5px;border-radius:3px;background:var(--surface-2);margin:8px auto 4px}
+  .sheet h3{margin:6px 20px 4px;font-size:18px}
+  .sheet p{margin:0 20px 8px;color:var(--muted);font-size:14.5px}
+  .sheet-list{overflow-y:auto;overflow-x:hidden;padding:0 8px}
+  .opt{width:100%;min-height:56px;display:flex;align-items:center;gap:12px;padding:8px 12px;border-radius:14px;text-align:left}
+  .opt:active{background:var(--surface)}
+  .opt-text{flex:1;min-width:0}
+  .opt-text b{display:block;font-size:16px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .opt-text span{display:block;font-size:13.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .opt .check{color:var(--brand);visibility:hidden}
+  .opt.sel .check{visibility:visible}
+
+  .screen{position:absolute;inset:0;z-index:30;display:flex;flex-direction:column;background:var(--bg)}
+  .screen-stage{flex:1;min-height:0;margin:0 10px;border-radius:16px;overflow:hidden;background:#0b0b0b;position:relative;display:flex;align-items:center;justify-content:center}
+  .screen-stage img{width:100%;height:100%;object-fit:contain;display:block}
+  .screen-msg{position:absolute;left:16px;right:16px;bottom:16px;text-align:center;color:#fff;background:rgba(0,0,0,.6);border-radius:12px;padding:10px 12px;font-size:14.5px}
+  .screen-wait{position:absolute;color:#aaa;font-size:14.5px;display:flex;align-items:center;gap:10px}
+  .seg{display:flex;background:var(--surface);border-radius:12px;padding:3px;margin:0 6px 0 auto;flex:none}
+  .seg button{min-height:38px;padding:0 12px;border-radius:9px;font-size:14px;font-weight:500;color:var(--muted)}
+  .seg button.on{background:var(--bg);color:var(--ink);box-shadow:0 1px 3px rgba(0,0,0,.12)}
+  .screen-foot{flex:none;padding:10px 16px calc(var(--safe-bottom) + 10px);font-size:13px;color:var(--muted);display:flex;align-items:center;gap:8px}
+  .screen-foot .live-dot{background:var(--ok)}
+
+  .toast{position:absolute;left:50%;top:calc(var(--safe-top) + 64px);transform:translate(-50%,-8px);background:var(--ink);color:var(--bg);font-size:14px;font-weight:500;padding:8px 14px;border-radius:999px;opacity:0;transition:opacity .2s,transform .2s;pointer-events:none;z-index:50;white-space:nowrap}
+  .toast.show{opacity:1;transform:translate(-50%,0)}
+
+  @media (min-width:600px){.chips{grid-template-columns:1fr 1fr}.thread{padding-left:24px;padding-right:24px}}
+  @media (prefers-reduced-motion:reduce){*{animation-duration:.01ms!important;transition-duration:.01ms!important}}
 </style>
 </head>
 <body>
-<header>
-  <b>Roo</b><span class="spacer"></span>
-  <span class="muted" id="conn"></span>
-  <button id="screenBtn" class="hidden">Screen</button>
-  <button id="unpair" class="hidden">Unpair</button>
-</header>
+<div id="app">
 
-<section id="asks" class="hidden" aria-live="polite"></section>
+<section id="pairView" class="pair hidden" aria-labelledby="pairTitle">
+  <form class="pair-card" id="pairForm" novalidate>
+    <div class="pair-logo"><img src="/remote/icon.png" alt=""></div>
+    <h1 id="pairTitle">Pair this phone</h1>
+    <p class="lead">On your computer, open Roo, go to Settings &rarr; Phone control and scan the QR code. Or type the code shown there.</p>
+    <div id="pairNotice" class="alert notice hidden" role="status"></div>
+    <div class="field">
+      <label for="pairCode">Pairing code</label>
+      <input id="pairCode" class="code-input" inputmode="numeric" pattern="[0-9]*" maxlength="12" autocomplete="one-time-code" placeholder="000000" enterkeyhint="next">
+    </div>
+    <div class="field">
+      <label for="pairName">Device name</label>
+      <input id="pairName" maxlength="80" autocomplete="off" autocapitalize="words" placeholder="My phone" enterkeyhint="go">
+    </div>
+    <div id="pairErr" class="alert hidden" role="alert"></div>
+    <button type="submit" class="btn-primary" id="pairBtn">Pair</button>
+    <p class="fine">Your phone and computer need to be on the same network.</p>
+  </form>
+</section>
 
-<main id="pairView" class="hidden">
-  <div class="card">
-    <h3 style="margin:4px 0 8px">Pair this phone</h3>
-    <p class="muted">On the computer, open Settings &rarr; Phone control, show the QR code, then scan it or type the code here.</p>
-    <label class="muted">Pairing code</label>
-    <input id="pairCode" inputmode="numeric" placeholder="6-digit code" autocomplete="one-time-code">
-    <label class="muted" style="display:block;margin-top:8px">Device name</label>
-    <input id="pairName" placeholder="My phone">
-    <div style="margin-top:10px"><button class="primary" id="pairBtn">Pair</button></div>
-    <div class="err" id="pairErr"></div>
-  </div>
-</main>
+<section id="chatView" class="chat hidden">
+  <header class="topbar" id="topbar">
+    <button class="icon-btn" id="menuBtn" aria-label="Open conversations">
+      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 8h16M4 16h10"/></svg>
+    </button>
+    <button class="title-btn" id="titleBtn" aria-label="Conversation">
+      <span class="title-main" id="chatTitle">Roo</span>
+      <span class="title-sub"><i id="titleDot" class="live-dot hidden"></i><span id="chatSub"></span>
+        <svg class="chev" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg></span>
+    </button>
+    <button class="icon-btn" id="screenBtn" aria-label="View the computer screen">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2.5"/><path d="M8 20h8M12 16v4"/></svg>
+    </button>
+    <button class="icon-btn" id="newBtn" aria-label="New chat">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4H7a3 3 0 0 0-3 3v10a3 3 0 0 0 3 3h10a3 3 0 0 0 3-3v-5"/><path d="M17.6 3.6a1.9 1.9 0 0 1 2.8 2.8L13 13.8l-3.6.8.8-3.6z"/></svg>
+    </button>
+  </header>
 
-<main id="listView" class="hidden">
-  <div class="card">
-    <div class="row" style="margin-bottom:8px">
-      <div style="flex:1">
-        <div style="font-weight:600">New conversation</div>
-        <div class="muted">Pick the agent this chat stays pinned to.</div>
+  <div class="main">
+    <div class="scroller" id="scroller">
+      <div class="thread">
+        <div class="empty hidden" id="empty">
+          <div class="empty-logo"><img src="/remote/icon.png" alt=""></div>
+          <h2>What should Roo do?</h2>
+          <p>Roo works in the browser on your computer. Ask it anything, then watch it here.</p>
+          <button class="running-banner hidden" id="runningBanner"><i class="live-dot"></i><span id="runningText"></span></button>
+          <div class="chips">
+            <button class="chip" data-suggest="Summarize the page I have open, with the key points first."><b>Summarize</b><span>the page I have open</span></button>
+            <button class="chip" data-suggest="Check my inbox and tell me what needs a reply today."><b>Check my inbox</b><span>for anything urgent</span></button>
+            <button class="chip" data-suggest="Find the best-reviewed options for "><b>Research</b><span>and compare options</span></button>
+            <button class="chip" data-suggest="Fill in the form on the current page using my details, but ask before submitting."><b>Fill in a form</b><span>and ask before submitting</span></button>
+          </div>
+        </div>
+        <div class="loading hidden" id="loading"><div class="spin"></div></div>
+        <div id="messages" aria-live="polite"></div>
       </div>
     </div>
-    <select id="targetPick"></select>
-    <div style="margin-top:8px"><button class="primary" id="newChat">Start</button></div>
+    <button class="jump off" id="jumpBtn" aria-label="Jump to latest">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M6 13l6 6 6-6"/></svg>
+    </button>
   </div>
-  <div class="row" style="margin:0 0 8px">
-    <span class="muted" style="flex:1">Conversations</span>
-    <button id="refresh">Refresh</button>
-  </div>
-  <div id="sessions"></div>
-  <div class="err" id="listErr"></div>
-</main>
 
-<main id="chatView" class="hidden">
-  <div class="row" style="margin-bottom:8px">
-    <button id="back">&larr;</button>
-    <span class="title" id="chatTitle">Conversation</span>
-    <span class="spacer" style="flex:1"></span>
-    <span class="pill hidden" id="runPill">running</span>
+  <div class="dock" id="dock">
+    <div class="dock-inner">
+      <div class="asks hidden" id="asks" aria-live="polite"></div>
+      <div id="chatErr" class="alert hidden" role="alert"></div>
+      <div class="queue hidden" id="queue"></div>
+      <div class="steer-hint hidden" id="steerHint"><i class="live-dot"></i><span>Roo is working. Anything you send now steers it.</span></div>
+      <form class="composer-box" id="composer">
+        <textarea id="input" rows="1" placeholder="Message Roo" enterkeyhint="send" aria-label="Message"></textarea>
+        <button type="button" class="round stop hidden" id="stopBtn" aria-label="Stop">
+          <svg width="14" height="14" viewBox="0 0 14 14"><rect width="14" height="14" rx="3" fill="currentColor"/></svg>
+        </button>
+        <button type="submit" class="round send" id="sendBtn" aria-label="Send" disabled>
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5.5 11.5 12 5l6.5 6.5"/></svg>
+        </button>
+      </form>
+    </div>
   </div>
-  <div id="messages"></div>
-  <div id="tools"></div>
-  <div class="err" id="chatErr"></div>
-</main>
+</section>
 
-<footer id="composer" class="hidden">
-  <div class="inner">
-    <textarea id="input" rows="1" placeholder="Ask or tell the agent what to do&#8230;"></textarea>
-    <button class="primary" id="send">Send</button>
-    <button id="stop" class="hidden">Stop</button>
-  </div>
-</footer>
+<div class="scrim" id="scrim"></div>
 
-<div id="screenView" class="hidden" style="position:fixed;inset:0;z-index:20;display:flex;flex-direction:column;gap:10px;padding:12px;background:var(--bg)">
-  <div class="row">
-    <button id="screenClose">&larr;</button>
-    <span class="title" style="flex:1">Screen</span>
-    <select id="screenMode" style="width:auto">
-      <option value="tab">Tab</option>
-      <option value="desktop">Whole screen</option>
-    </select>
+<nav class="drawer" id="drawer" aria-label="Conversations" aria-hidden="true">
+  <div class="drawer-top">
+    <label class="search">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+      <input id="search" type="search" placeholder="Search" autocomplete="off" enterkeyhint="search" aria-label="Search conversations">
+    </label>
   </div>
-  <img id="screenImg" alt="Live screen" style="flex:1;width:100%;min-height:0;object-fit:contain;background:#000;border:1px solid var(--line);border-radius:10px">
-  <div class="err" id="screenErr"></div>
+  <div class="drawer-actions">
+    <button class="row-btn" id="drawerNew">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4H7a3 3 0 0 0-3 3v10a3 3 0 0 0 3 3h10a3 3 0 0 0 3-3v-5"/><path d="M17.6 3.6a1.9 1.9 0 0 1 2.8 2.8L13 13.8l-3.6.8.8-3.6z"/></svg>
+      New chat
+    </button>
+    <button class="row-btn" id="drawerScreen">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2.5"/><path d="M8 20h8M12 16v4"/></svg>
+      View screen
+    </button>
+  </div>
+  <div class="drawer-list" id="drawerList"></div>
+  <div class="drawer-foot">
+    <div class="who"><img src="/remote/icon.png" alt=""><div style="min-width:0"><b>Roo</b><span id="connText">Paired with this computer</span></div></div>
+    <button class="ghost" id="unpair">Unpair</button>
+  </div>
+</nav>
+
+<div class="sheet" id="sheet" role="dialog" aria-modal="true" aria-labelledby="sheetTitle" aria-hidden="true">
+  <div class="grabber"></div>
+  <h3 id="sheetTitle">Who runs this chat?</h3>
+  <p>A chat stays with the agent you pick.</p>
+  <div class="sheet-list" id="targetList"></div>
+</div>
+
+<div class="screen hidden" id="screenView" role="dialog" aria-label="Computer screen">
+  <header class="topbar">
+    <button class="icon-btn" id="screenClose" aria-label="Back">
+      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg>
+    </button>
+    <span class="title-main" style="padding-left:4px">Screen</span>
+    <div class="seg" role="tablist">
+      <button class="on" data-mode="tab" role="tab">Tab</button>
+      <button data-mode="desktop" role="tab">Whole screen</button>
+    </div>
+  </header>
+  <div class="screen-stage">
+    <div class="screen-wait" id="screenWait"><div class="spin"></div>Connecting</div>
+    <img id="screenImg" alt="Live view of the computer" class="hidden">
+    <div class="screen-msg hidden" id="screenErr"></div>
+  </div>
+  <div class="screen-foot"><i class="live-dot"></i><span id="screenNote">Live view, refreshed a few times a second</span></div>
+</div>
+
+<div class="toast" id="toast" role="status"></div>
 </div>
 
 <script>
+${REMOTE_MARKDOWN_SCRIPT}
+</script>
+<script>
 (function(){
-  var DEG = 576;
+  'use strict';
   var $ = function(id){ return document.getElementById(id); };
-  var token = localStorage.getItem('bos.remote.token');
-  var current = null;      // conversation id
-  var currentTarget = null; // {type, agentId|providerId}
-  var streaming = false;
-  var abortStream = null;
+  var md = RooMarkdown;
+  var esc = md.escapeHtml;
+  var TOKEN_KEY = 'bos.remote.token';
+  var TARGET_KEY = 'roo.remote.target';
+  var MAX_INPUT_HEIGHT = 176;
+
+  function storeGet(key){ try { return localStorage.getItem(key); } catch (e) { return null; } }
+  function storeSet(key, value){ try { localStorage.setItem(key, value); } catch (e) {} }
+  function storeDel(key){ try { localStorage.removeItem(key); } catch (e) {} }
+
+  var token = storeGet(TOKEN_KEY);
+  var S = {
+    current: null,        // conversation id
+    target: null,         // {type, agentId|providerId}
+    isNew: false,
+    title: '',
+    messages: [],
+    running: false,
+    abort: null,          // controller for the stream this view is reading
+    live: null,           // assistant message being streamed
+    liveEl: null,
+    loadSeq: 0,
+    stick: true,
+    targets: [],
+    names: { agents: {}, providers: {} },
+    conversations: [],
+    runningIds: {},
+    openGroups: {},
+    openSteps: {},
+    groups: {},
+    steers: [],
+    overlay: null
+  };
+
+  var ICON = {
+    check: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>',
+    x: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg>',
+    dot: '<svg width="8" height="8" viewBox="0 0 8 8"><circle cx="4" cy="4" r="3" fill="currentColor"/></svg>',
+    chev: '<svg class="chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>',
+    tools: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h10M4 12h16M4 17h7"/></svg>',
+    copy: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="8" width="12" height="12" rx="2.5"/><path d="M16 8V6.5A2.5 2.5 0 0 0 13.5 4h-7A2.5 2.5 0 0 0 4 6.5v7A2.5 2.5 0 0 0 6.5 16H8"/></svg>',
+    alert: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 7.5v5.5M12 16.5v.5"/></svg>',
+    info: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v5.5M12 7.5v.5"/></svg>',
+    ask: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a8.5 8.5 0 0 1-12.4 7.6L3 21l1.4-5.4A8.5 8.5 0 1 1 21 12z"/></svg>',
+    arrow: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg>',
+    close: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg>'
+  };
+
+  /* ---------- small helpers ---------- */
 
   function authHeaders(extra){
     var headers = extra || {};
@@ -151,14 +516,191 @@ export const REMOTE_MOBILE_PAGE = `<!doctype html>
     return headers;
   }
 
+  async function api(path, options){
+    options = options || {};
+    var response = await fetch(path, { method: options.method || 'GET', headers: authHeaders(options.headers), body: options.body, cache: 'no-store' });
+    if (response.status === 401) { logout('expired'); var gone = new Error('pairing required'); gone.status = 401; throw gone; }
+    if (!response.ok) {
+      var message = 'Request failed (' + response.status + ')';
+      try {
+        var body = await response.json();
+        var detail = body && (body.error && body.error.message ? body.error.message : body.error);
+        if (typeof detail === 'string' && detail) message = detail;
+      } catch (e) {}
+      var error = new Error(message);
+      error.status = response.status;
+      throw error;
+    }
+    if (response.status === 204) return null;
+    return response.json();
+  }
+
+  /* crypto.randomUUID needs a secure context, which a plain LAN address is
+     not; getRandomValues works there, so fall back to a v4 layout by hand. */
+  function newId(){
+    if (window.crypto && typeof crypto.randomUUID === 'function') {
+      try { return crypto.randomUUID(); } catch (e) {}
+    }
+    var bytes = new Uint8Array(16);
+    crypto.getRandomValues(bytes);
+    bytes[6] = (bytes[6] & 15) | 64;
+    bytes[8] = (bytes[8] & 63) | 128;
+    var hex = '0123456789abcdef';
+    var out = '';
+    for (var i = 0; i < 16; i++) {
+      if (i === 4 || i === 6 || i === 8 || i === 10) out += '-';
+      out += hex[bytes[i] >> 4] + hex[bytes[i] & 15];
+    }
+    return out;
+  }
+
+  function truncate(text, max){
+    text = String(text == null ? '' : text);
+    return text.length > max ? text.slice(0, max - 1) + '…' : text;
+  }
+
+  var toastTimer = null;
+  function toast(text){
+    var el = $('toast');
+    el.textContent = text;
+    el.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function(){ el.classList.remove('show'); }, 1600);
+  }
+
+  /* navigator.clipboard needs a secure context too; a LAN page falls back to
+     a selected off-screen textarea and execCommand. */
+  function copyText(text){
+    if (navigator.clipboard && window.isSecureContext) {
+      return navigator.clipboard.writeText(text).then(function(){ return true; }, function(){ return legacyCopy(text); });
+    }
+    return Promise.resolve(legacyCopy(text));
+  }
+  function legacyCopy(text){
+    var area = document.createElement('textarea');
+    area.value = text;
+    area.setAttribute('readonly', '');
+    area.style.cssText = 'position:fixed;top:-1000px;left:0;opacity:0;font-size:16px';
+    document.body.appendChild(area);
+    area.select();
+    try { area.setSelectionRange(0, text.length); } catch (e) {}
+    var ok = false;
+    try { ok = document.execCommand('copy'); } catch (e) {}
+    document.body.removeChild(area);
+    return ok;
+  }
+
+  function alertHtml(text, closable){
+    return ICON.alert + '<div class="alert-text">' + esc(text) + '</div>' +
+      (closable ? '<button type="button" class="alert-close" data-dismiss aria-label="Dismiss">' + ICON.close + '</button>' : '');
+  }
+  function showErr(text){
+    var box = $('chatErr');
+    box.innerHTML = alertHtml(text, true);
+    box.classList.remove('hidden');
+    keepBottom();
+  }
+  function clearErr(){ $('chatErr').classList.add('hidden'); $('chatErr').innerHTML = ''; }
+  $('chatErr').addEventListener('click', function(event){
+    if (event.target.closest('[data-dismiss]')) clearErr();
+  });
+
+  /* ---------- viewport: follow the visual viewport so the composer sits
+     above the iOS keyboard, and the page itself never scrolls ---------- */
+
+  var app = $('app');
+  var scroller = $('scroller');
+  function syncViewport(){
+    var vv = window.visualViewport;
+    if (!vv) return;
+    app.style.height = vv.height + 'px';
+    app.style.transform = vv.offsetTop ? 'translateY(' + vv.offsetTop + 'px)' : '';
+    app.classList.toggle('kb', window.innerHeight - vv.height > 120);
+    keepBottom();
+  }
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener('resize', syncViewport);
+    window.visualViewport.addEventListener('scroll', syncViewport);
+  }
+  window.addEventListener('resize', syncViewport);
+  syncViewport();
+  // iOS may still scroll the window when an input focuses; pin it back.
+  window.addEventListener('scroll', function(){ if (window.scrollY) window.scrollTo(0, 0); }, { passive: true });
+
+  /* ---------- views and overlays ---------- */
+
   function show(view){
-    var views = ['pairView','listView','chatView'];
-    for (var i=0;i<views.length;i++) $(views[i]).classList.add('hidden');
-    $(view).classList.remove('hidden');
-    $('composer').classList.toggle('hidden', view !== 'chatView');
-    $('unpair').classList.toggle('hidden', view === 'pairView');
-    $('screenBtn').classList.toggle('hidden', view === 'pairView');
-    $('conn').textContent = view === 'pairView' ? 'not paired' : 'paired';
+    $('pairView').classList.toggle('hidden', view !== 'pair');
+    $('chatView').classList.toggle('hidden', view !== 'chat');
+  }
+
+  var ignorePop = false;
+  function openOverlay(name){
+    if (S.overlay && S.overlay !== name) hideOverlay(S.overlay);
+    var replacing = !!S.overlay;
+    S.overlay = name;
+    try {
+      if (replacing) history.replaceState({ rooOverlay: name }, '');
+      else history.pushState({ rooOverlay: name }, '');
+    } catch (e) {}
+  }
+  function closeOverlay(){
+    if (!S.overlay) return;
+    hideOverlay(S.overlay);
+    S.overlay = null;
+    if (history.state && history.state.rooOverlay) { ignorePop = true; history.back(); }
+  }
+  function hideOverlay(name){
+    if (name === 'drawer') {
+      $('drawer').classList.remove('open');
+      $('drawer').setAttribute('aria-hidden', 'true');
+      $('search').blur();
+    }
+    if (name === 'sheet') {
+      $('sheet').classList.remove('open');
+      $('sheet').setAttribute('aria-hidden', 'true');
+    }
+    if (name === 'screen') screenStop();
+    $('scrim').classList.remove('open');
+  }
+  window.addEventListener('popstate', function(){
+    if (ignorePop) { ignorePop = false; return; }
+    if (S.overlay) { hideOverlay(S.overlay); S.overlay = null; }
+  });
+  $('scrim').onclick = closeOverlay;
+  document.addEventListener('keydown', function(event){ if (event.key === 'Escape') closeOverlay(); });
+
+  /* ---------- scrolling ---------- */
+
+  function distanceFromBottom(){ return scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight; }
+  function updateJump(){
+    var far = distanceFromBottom() > 160;
+    $('jumpBtn').classList.toggle('off', !far);
+    $('topbar').classList.toggle('scrolled', scroller.scrollTop > 4);
+  }
+  function toBottom(smooth){
+    if (smooth && scroller.scrollTo) scroller.scrollTo({ top: scroller.scrollHeight, behavior: 'smooth' });
+    else scroller.scrollTop = scroller.scrollHeight;
+  }
+  /* Content changed: stay pinned to the newest line only if the reader was
+     already there, so scrolling up to read is never yanked back. */
+  function keepBottom(){
+    if (S.stick) toBottom(false);
+    updateJump();
+  }
+  var lastTop = 0;
+  scroller.addEventListener('scroll', function(){
+    var top = scroller.scrollTop;
+    var near = distanceFromBottom() < 48;
+    if (near) S.stick = true;
+    else if (top < lastTop - 2) S.stick = false;
+    lastTop = top;
+    updateJump();
+  }, { passive: true });
+  scroller.addEventListener('touchmove', function(){ if (distanceFromBottom() > 48) S.stick = false; }, { passive: true });
+  $('jumpBtn').onclick = function(){ S.stick = true; toBottom(true); };
+  if (window.ResizeObserver) {
+    new ResizeObserver(function(){ keepBottom(); }).observe(scroller);
   }
 
   /* ---------- screen view ---------- */
@@ -166,6 +708,7 @@ export const REMOTE_MOBILE_PAGE = `<!doctype html>
   var screenTimer = null;
   var screenObjectUrl = null;
   var screenOpen = false;
+  var screenMode = 'tab';
 
   function screenStop(){
     screenOpen = false;
@@ -173,7 +716,9 @@ export const REMOTE_MOBILE_PAGE = `<!doctype html>
     if (screenObjectUrl) { URL.revokeObjectURL(screenObjectUrl); screenObjectUrl = null; }
     $('screenView').classList.add('hidden');
     $('screenImg').removeAttribute('src');
-    $('screenErr').textContent = '';
+    $('screenImg').classList.add('hidden');
+    $('screenWait').classList.remove('hidden');
+    $('screenErr').classList.add('hidden');
   }
 
   /* Pulls one still per tick. The token travels in the header, never the URL. */
@@ -181,273 +726,795 @@ export const REMOTE_MOBILE_PAGE = `<!doctype html>
     if (screenTimer) { clearTimeout(screenTimer); screenTimer = null; }
     var tick = async function(){
       if (!screenOpen) return;
-      var mode = $('screenMode').value;
+      var mode = screenMode;
       try {
         var response = await fetch('/remote/screen/' + (mode === 'desktop' ? 'desktop' : 'tab'), {
           headers: { authorization: 'Bearer ' + token },
           cache: 'no-store'
         });
-        if (response.status === 401) { logout(); screenStop(); return; }
+        if (response.status === 401) { screenStop(); logout('expired'); return; }
         if (!response.ok) {
           var body = {};
           try { body = await response.json(); } catch (e) {}
-          throw new Error(body.error || ('screen failed (' + response.status + ')'));
+          throw new Error(body.error || ('Screen unavailable (' + response.status + ')'));
         }
         var blob = await response.blob();
+        if (!screenOpen || mode !== screenMode) return;
         var next = URL.createObjectURL(blob);
         $('screenImg').src = next;
+        $('screenImg').classList.remove('hidden');
+        $('screenWait').classList.add('hidden');
         if (screenObjectUrl) URL.revokeObjectURL(screenObjectUrl);
         screenObjectUrl = next;
-        $('screenErr').textContent = '';
+        $('screenErr').classList.add('hidden');
       } catch (error) {
         $('screenErr').textContent = error.message;
+        $('screenErr').classList.remove('hidden');
+        $('screenWait').classList.add('hidden');
       }
-      if (screenOpen) screenTimer = setTimeout(tick, $('screenMode').value === 'desktop' ? 400 : 650);
+      if (screenOpen && mode === screenMode) screenTimer = setTimeout(tick, mode === 'desktop' ? 400 : 650);
     };
     tick();
   }
 
-  $('screenBtn').onclick = function(){
+  function openScreen(){
+    openOverlay('screen');
     screenOpen = true;
     $('screenView').classList.remove('hidden');
-    $('screenErr').textContent = '';
+    $('screenErr').classList.add('hidden');
     screenStart();
-  };
-  $('screenClose').onclick = screenStop;
-  $('screenMode').onchange = function(){ if (screenOpen) screenStart(); };
+  }
+  $('screenBtn').onclick = openScreen;
+  $('drawerScreen').onclick = openScreen;
+  $('screenClose').onclick = closeOverlay;
+  Array.prototype.forEach.call(document.querySelectorAll('.seg button'), function(button){
+    button.onclick = function(){
+      screenMode = button.getAttribute('data-mode');
+      Array.prototype.forEach.call(document.querySelectorAll('.seg button'), function(b){ b.classList.toggle('on', b === button); });
+      $('screenNote').textContent = screenMode === 'desktop' ? 'Whole screen, refreshed a few times a second' : 'Live view, refreshed a few times a second';
+      if (screenOpen) screenStart();
+    };
+  });
 
-  function logout(){
-    localStorage.removeItem('bos.remote.token');
+  /* ---------- pairing ---------- */
+
+  function defaultDeviceName(){
+    var ua = navigator.userAgent || '';
+    if (/iPhone/.test(ua)) return 'iPhone';
+    if (/iPad/.test(ua)) return 'iPad';
+    if (/Android/.test(ua)) return 'Android phone';
+    return 'Phone';
+  }
+
+  function pairError(text){
+    $('pairErr').innerHTML = alertHtml(text, false);
+    $('pairErr').classList.toggle('hidden', !text);
+  }
+
+  async function checkRemoteStatus(){
+    try {
+      var response = await fetch('/remote/status', { cache: 'no-store' });
+      var body = await response.json();
+      var off = body && body.enabled === false;
+      $('pairNotice').innerHTML = off ? ICON.info + '<div class="alert-text">Phone control is turned off on the computer. Turn it on in Roo under Settings &rarr; Phone control.</div>' : '';
+      $('pairNotice').classList.toggle('hidden', !off);
+    } catch (e) {
+      $('pairNotice').innerHTML = ICON.info + '<div class="alert-text">Can&#8217;t reach the computer. Check that this phone is on the same network.</div>';
+      $('pairNotice').classList.remove('hidden');
+    }
+  }
+
+  function showPair(reason){
+    show('pair');
+    $('pairName').placeholder = defaultDeviceName();
+    pairError(reason === 'expired' ? 'This phone is no longer paired. Get a new code from the computer to continue.' : '');
+    checkRemoteStatus();
+  }
+
+  async function pair(){
+    var code = $('pairCode').value.replace(/\s+/g, '');
+    if (!code) { pairError('Enter the code shown on your computer.'); $('pairCode').focus(); return; }
+    pairError('');
+    $('pairBtn').disabled = true;
+    $('pairBtn').innerHTML = '<span class="spin" style="border-color:rgba(255,255,255,.35);border-top-color:#fff"></span>Pairing';
+    try {
+      var response;
+      try {
+        response = await fetch('/remote/pair', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ code: code, name: $('pairName').value.trim() || defaultDeviceName() })
+        });
+      } catch (e) {
+        throw new Error('Can’t reach the computer. Check that this phone is on the same network, then try again.');
+      }
+      var body = await response.json().catch(function(){ return {}; });
+      if (!response.ok) {
+        if (body.enabled === false) throw new Error('Phone control is turned off on the computer. Turn it on in Roo under Settings → Phone control.');
+        if (response.status === 401) throw new Error('That code didn’t work. It may have expired, so show a new code on the computer and try again.');
+        if (response.status === 400) throw new Error('That doesn’t look like a pairing code. Check the code on the computer.');
+        throw new Error(typeof body.error === 'string' ? body.error : 'Pairing failed (' + response.status + ')');
+      }
+      token = body.token;
+      storeSet(TOKEN_KEY, token);
+      $('pairCode').value = '';
+      try { history.replaceState(null, '', location.pathname); } catch (e) {}
+      enterApp();
+    } catch (error) {
+      pairError(error.message);
+    } finally {
+      $('pairBtn').disabled = false;
+      $('pairBtn').textContent = 'Pair';
+    }
+  }
+  $('pairForm').addEventListener('submit', function(event){ event.preventDefault(); pair(); });
+  $('pairCode').addEventListener('keydown', function(event){
+    if (event.key === 'Enter') { event.preventDefault(); $('pairName').focus(); }
+  });
+
+  function logout(reason){
+    detach();
+    storeDel(TOKEN_KEY);
     token = null;
     asksKey = '';
     $('asks').innerHTML = '';
     $('asks').classList.add('hidden');
-    show('pairView');
+    if (S.overlay) closeOverlay();
+    screenStop();
+    S.current = null;
+    S.messages = [];
+    S.conversations = [];
+    showPair(reason);
   }
+  $('unpair').onclick = function(){
+    if (confirm('Unpair this phone? You will need a new code from the computer to pair it again.')) logout();
+  };
 
-  async function api(path, options){
-    options = options || {};
-    var response = await fetch(path, { method: options.method || 'GET', headers: authHeaders(options.headers), body: options.body });
-    if (response.status === 401) { logout(); throw new Error('pairing required'); }
-    if (!response.ok) {
-      var message = 'Request failed (' + response.status + ')';
-      try { var body = await response.json(); message = body.error || message; } catch (e) {}
-      throw new Error(message);
-    }
-    if (response.status === 204) return null;
-    return response.json();
+  /* ---------- targets (who runs a chat) ---------- */
+
+  function typeLabel(type){
+    if (type === 'claude') return 'Claude Code';
+    if (type === 'codex') return 'Codex';
+    if (type === 'custom') return 'Custom agent';
+    if (type === 'browseros') return 'Roo';
+    return String(type || 'Agent');
   }
-
-  function esc(text){
-    var div = document.createElement('div');
-    div.textContent = text == null ? '' : String(text);
-    return div.innerHTML;
+  function targetKey(target){
+    if (!target) return '';
+    return target.agentId ? 'a:' + target.agentId : 'p:' + (target.providerId || '');
   }
-
-  /* crypto.randomUUID needs a secure context, which a plain LAN address is
-     not; getRandomValues works there, so fall back to a v4 layout by hand. */
-  function newId(){
-    if (window.crypto && typeof crypto.randomUUID === 'function') return crypto.randomUUID();
-    var bytes = new Uint8Array(16);
-    crypto.getRandomValues(bytes);
-    bytes[6] = (bytes[6] & 15) | 64;
-    bytes[8] = (bytes[8] & 63) | 128;
-    var hex = '0123456789abcdef';
-    var out = '';
-    for (var i=0;i<16;i++) {
-      if (i===4 || i===6 || i===8 || i===10) out += '-';
-      out += hex[bytes[i] >> 4] + hex[bytes[i] & 15];
-    }
-    return out;
+  function targetName(target){
+    if (!target) return '';
+    if (target.agentId) return S.names.agents[target.agentId] || typeLabel(target.type);
+    if (target.providerId) return S.names.providers[target.providerId] || 'Roo';
+    return typeLabel(target.type);
   }
-
-  function scrollBottom(){ window.scrollTo(0, document.body.scrollHeight); }
-
-  /* ---------- pairing ---------- */
-
-  async function pair(){
-    $('pairErr').textContent = '';
-    try {
-      var response = await fetch('/remote/pair', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ code: $('pairCode').value, name: $('pairName').value || 'Phone' })
-      });
-      var body = await response.json().catch(function(){ return {}; });
-      if (!response.ok) {
-        throw new Error(body.error || (body.enabled === false ? 'Remote access is off on the computer' : 'pairing failed'));
-      }
-      token = body.token;
-      localStorage.setItem('bos.remote.token', token);
-      show('listView');
-      await loadTargets();
-      await loadSessions();
-    } catch (error) {
-      $('pairErr').textContent = error.message;
-    }
-  }
-  $('pairBtn').onclick = pair;
-  $('unpair').onclick = function(){ if (confirm('Unpair this phone?')) logout(); };
-
-  /* ---------- targets ---------- */
 
   async function loadTargets(){
-    var pick = $('targetPick');
-    var options = [];
+    var targets = [];
     try {
       var agents = await api('/remote/api/agents');
-      var list = agents.agents || [];
-      for (var i=0;i<list.length;i++) {
+      var list = (agents && agents.agents) || [];
+      for (var i = 0; i < list.length; i++) {
         var agent = list[i];
-        options.push({
-          value: JSON.stringify({ type: agent.type, agentId: agent.id }),
-          label: agent.name + ' (' + agent.type + ')' + (agent.modelId ? ' · ' + agent.modelId : '')
+        S.names.agents[agent.id] = agent.name;
+        targets.push({
+          target: { type: agent.type, agentId: agent.id },
+          name: agent.name,
+          detail: [typeLabel(agent.type) === agent.name ? 'Coding agent' : typeLabel(agent.type), agent.modelId].filter(Boolean).join(' · ')
         });
       }
-    } catch (error) { /* providers can still be listed */ }
+    } catch (error) { if (error.status === 401) return; }
     try {
       var providers = await api('/remote/api/providers');
-      var rows = providers.providers || [];
-      for (var j=0;j<rows.length;j++) {
+      var rows = (providers && providers.providers) || [];
+      for (var j = 0; j < rows.length; j++) {
         var provider = rows[j];
         if (provider.kind !== 'llm') continue;
-        options.push({
-          value: JSON.stringify({ type: 'browseros', providerId: provider.id }),
-          label: provider.name + (provider.modelId ? ' · ' + provider.modelId : '')
+        S.names.providers[provider.id] = provider.name;
+        targets.push({
+          target: { type: 'browseros', providerId: provider.id },
+          name: provider.name,
+          detail: 'Roo agent' + (provider.modelId ? ' · ' + provider.modelId : '')
         });
       }
-    } catch (error) { /* agents alone are enough */ }
-    if (!options.length) {
-      pick.innerHTML = '<option value="">No agents or providers connected</option>';
-      return;
+    } catch (error) { if (error.status === 401) return; }
+    S.targets = targets;
+    if (S.isNew && !S.target) S.target = defaultTarget();
+    renderTargets();
+    updateHeader();
+    renderDrawerList();
+  }
+
+  function defaultTarget(){
+    if (!S.targets.length) return null;
+    var saved = storeGet(TARGET_KEY);
+    for (var i = 0; i < S.targets.length; i++) {
+      if (targetKey(S.targets[i].target) === saved) return S.targets[i].target;
     }
+    return S.targets[0].target;
+  }
+
+  function renderTargets(){
     var html = '';
-    for (var k=0;k<options.length;k++) {
-      html += '<option value="' + esc(options[k].value) + '">' + esc(options[k].label) + '</option>';
+    var selected = targetKey(S.target);
+    for (var i = 0; i < S.targets.length; i++) {
+      var t = S.targets[i];
+      var key = targetKey(t.target);
+      html += '<button class="opt' + (key === selected ? ' sel' : '') + '" data-target="' + esc(key) + '">' +
+        '<div class="opt-text"><b>' + esc(t.name) + '</b><span>' + esc(t.detail) + '</span></div>' +
+        '<span class="check">' + ICON.check + '</span></button>';
     }
-    pick.innerHTML = html;
+    $('targetList').innerHTML = html || '<div class="drawer-empty">No agents or models are connected on the computer yet. Add one in Roo, then come back.</div>';
+  }
+  $('targetList').addEventListener('click', function(event){
+    var button = event.target.closest('[data-target]');
+    if (!button) return;
+    var key = button.getAttribute('data-target');
+    for (var i = 0; i < S.targets.length; i++) {
+      if (targetKey(S.targets[i].target) === key) {
+        S.target = S.targets[i].target;
+        storeSet(TARGET_KEY, key);
+      }
+    }
+    renderTargets();
+    updateHeader();
+    closeOverlay();
+  });
+  function openTargetSheet(){
+    renderTargets();
+    openOverlay('sheet');
+    $('sheet').classList.add('open');
+    $('sheet').setAttribute('aria-hidden', 'false');
+    $('scrim').classList.add('open');
+  }
+  $('titleBtn').onclick = function(){ if (S.isNew && !S.messages.length) openTargetSheet(); };
+
+  function updateHeader(){
+    var picking = S.isNew && !S.messages.length;
+    $('chatTitle').textContent = picking ? 'New chat' : (S.title || 'Conversation');
+    var sub = targetName(S.target);
+    if (picking && !sub) sub = S.targets.length ? 'Choose an agent' : 'No agents connected';
+    $('chatSub').textContent = sub;
+    $('titleBtn').classList.toggle('pick', picking);
+    $('titleBtn').setAttribute('aria-label', picking ? 'New chat, runs with ' + (sub || 'no agent') + '. Change' : 'Conversation: ' + (S.title || ''));
+    $('titleDot').classList.toggle('hidden', !S.running);
   }
 
-  /* ---------- conversation list ---------- */
+  /* ---------- conversation list (drawer) ---------- */
 
-  function targetLabel(conv){
-    var target = conv.targetType + (conv.agentId ? ' · ' + conv.agentId.slice(0,8) : '');
-    if (conv.providerId) target += ' · ' + conv.providerId;
-    if (conv.modelId) target += ' · ' + conv.modelId;
-    return target;
-  }
+  function convTitle(conv){ return (conv.lastUserMessage || '').replace(/\s+/g, ' ').trim() || 'New conversation'; }
+  function convTime(conv){ return conv.lastMessagedAt || conv.updatedAt || conv.createdAt || 0; }
 
   async function loadSessions(){
+    if (!token) return;
     try {
       var data = await api('/remote/api/conversations');
       var running = {};
       try {
         var runs = await api('/remote/api/chat/runs');
-        var ids = runs.conversationIds || [];
-        for (var r=0;r<ids.length;r++) running[ids[r]] = true;
+        var ids = (runs && runs.conversationIds) || [];
+        for (var r = 0; r < ids.length; r++) running[ids[r]] = true;
       } catch (error) {}
-      var conversations = data.conversations || [];
-      var html = '';
-      for (var i=0;i<conversations.length;i++) {
-        var conv = conversations[i];
-        var title = conv.lastUserMessage || 'New conversation';
-        html += '<button class="item" data-id="' + esc(conv.id) + '">' +
-          '<b>' + esc(title) + '</b>' +
-          '<span class="muted">' + esc(targetLabel(conv)) + '</span> ' +
-          (running[conv.id] ? '<span class="pill run">running</span>' : '') +
-          '</button>';
-      }
-      $('sessions').innerHTML = html || '<p class="muted">No conversations yet.</p>';
-      var buttons = document.querySelectorAll('#sessions .item');
-      for (var b=0;b<buttons.length;b++) {
-        buttons[b].onclick = function(){ openConversation(this.getAttribute('data-id')); };
-      }
-      $('listErr').textContent = '';
+      var list = ((data && data.conversations) || []).slice();
+      list.sort(function(a, b){ return convTime(b) - convTime(a); });
+      S.conversations = list;
+      S.runningIds = running;
+      renderDrawerList();
+      renderRunningBanner();
     } catch (error) {
-      if (String(error.message).indexOf('pairing') >= 0) return;
-      $('listErr').textContent = error.message;
+      if (error.status === 401) return;
+      if (S.overlay === 'drawer') $('drawerList').innerHTML = '<div class="alert" style="margin:12px 4px">' + alertHtml(error.message, false) + '</div>';
     }
   }
-  $('refresh').onclick = loadSessions;
 
-  /* ---------- rendering ---------- */
-
-  function renderToolLine(part){
-    var name = part.toolName || String(part.type || 'tool').replace(/^tool-/, '');
-    var state = part.state || '';
-    return '<div class="tools">' + esc(name) + (state ? ' · ' + esc(state) : '') + '</div>';
+  function dayGroup(time){
+    var now = new Date();
+    var today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    var day = 86400000;
+    if (time >= today) return 'Today';
+    if (time >= today - day) return 'Yesterday';
+    if (time >= today - 7 * day) return 'Previous 7 days';
+    if (time >= today - 30 * day) return 'Previous 30 days';
+    return 'Older';
   }
 
-  function renderMessages(messages){
-    var out = '';
-    for (var i=0;i<(messages || []).length;i++) {
-      var message = messages[i];
-      if (message.role !== 'user' && message.role !== 'assistant') continue;
-      var parts = message.parts || [];
-      var text = '';
-      var tools = '';
-      for (var j=0;j<parts.length;j++) {
-        var part = parts[j];
-        if (part.type === 'text' && part.text) text += part.text;
-        else if (String(part.type).indexOf('tool-') === 0 || part.type === 'dynamic-tool') tools += renderToolLine(part);
+  function convRow(conv){
+    var running = S.runningIds[conv.id];
+    return '<button class="conv' + (conv.id === S.current ? ' active' : '') + '" data-conv="' + esc(conv.id) + '">' +
+      '<span class="conv-title">' + esc(convTitle(conv)) + '</span>' +
+      (running ? '<span class="conv-run"><i class="live-dot"></i>Running</span>' : '') +
+      '</button>';
+  }
+
+  function renderDrawerList(){
+    var query = $('search').value.trim().toLowerCase();
+    var list = S.conversations.filter(function(conv){
+      return !query || convTitle(conv).toLowerCase().indexOf(query) >= 0;
+    });
+    var html = '';
+    var runningRows = list.filter(function(conv){ return S.runningIds[conv.id]; });
+    if (runningRows.length && !query) {
+      html += '<div class="group-label">Running now</div>';
+      for (var r = 0; r < runningRows.length; r++) html += convRow(runningRows[r]);
+    }
+    var lastGroup = '';
+    for (var i = 0; i < list.length; i++) {
+      var conv = list[i];
+      if (S.runningIds[conv.id] && !query) continue;
+      var group = dayGroup(convTime(conv));
+      if (group !== lastGroup) { html += '<div class="group-label">' + esc(group) + '</div>'; lastGroup = group; }
+      html += convRow(conv);
+    }
+    if (!html) html = '<div class="drawer-empty">' + (query ? 'No conversations match.' : 'No conversations yet.') + '</div>';
+    $('drawerList').innerHTML = html;
+  }
+  $('drawerList').addEventListener('click', function(event){
+    var button = event.target.closest('[data-conv]');
+    if (button) openConversation(button.getAttribute('data-conv'));
+  });
+  $('search').addEventListener('input', renderDrawerList);
+
+  function openDrawer(){
+    openOverlay('drawer');
+    $('drawer').classList.add('open');
+    $('drawer').setAttribute('aria-hidden', 'false');
+    $('scrim').classList.add('open');
+    renderDrawerList();
+    loadSessions();
+  }
+  $('menuBtn').onclick = openDrawer;
+
+  function renderRunningBanner(){
+    var ids = Object.keys(S.runningIds).filter(function(id){ return id !== S.current; });
+    var banner = $('runningBanner');
+    banner.classList.toggle('hidden', !ids.length);
+    $('runningText').textContent = ids.length === 1 ? '1 task running · Open' : ids.length + ' tasks running · Open';
+  }
+  $('runningBanner').onclick = function(){
+    var ids = Object.keys(S.runningIds).filter(function(id){ return id !== S.current; });
+    if (ids.length === 1) openConversation(ids[0]);
+    else openDrawer();
+  };
+
+  /* ---------- rendering messages ---------- */
+
+  function isToolPart(part){
+    var type = String(part && part.type || '');
+    return type.indexOf('tool-') === 0 || type === 'dynamic-tool';
+  }
+  function isImageFile(part){
+    return part && part.type === 'file' && /^image\//.test(String(part.mediaType || '')) && md.safeUrl(part.url, 'image');
+  }
+
+  function toolTitle(part){
+    var name = String(part.toolName || String(part.type || 'tool').replace(/^tool-/, ''));
+    name = name.split('__').pop().replace(/^(browser|roo)_/, '');
+    name = name.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[_-]+/g, ' ').trim().toLowerCase();
+    return name ? name.charAt(0).toUpperCase() + name.slice(1) : 'Tool';
+  }
+
+  var DETAIL_KEYS = ['url', 'query', 'q', 'question', 'text', 'selector', 'element', 'command', 'path', 'file', 'filePath', 'title', 'name', 'prompt', 'message', 'key'];
+  function toolDetail(part){
+    var input = part.input;
+    if (input == null) return '';
+    if (typeof input === 'string') return truncate(input.replace(/\s+/g, ' '), 140);
+    if (typeof input !== 'object') return String(input);
+    for (var i = 0; i < DETAIL_KEYS.length; i++) {
+      var value = input[DETAIL_KEYS[i]];
+      if (typeof value === 'string' && value.trim()) return truncate(value.replace(/\s+/g, ' '), 140);
+      if (typeof value === 'number') return String(value);
+    }
+    var keys = Object.keys(input);
+    for (var k = 0; k < keys.length; k++) {
+      if (typeof input[keys[k]] === 'string' && input[keys[k]].trim()) return truncate(input[keys[k]].replace(/\s+/g, ' '), 140);
+    }
+    return '';
+  }
+
+  function stringify(value, max){
+    var text;
+    if (value == null) return '';
+    if (typeof value === 'string') text = value;
+    else if (value && Array.isArray(value.content)) {
+      text = value.content.map(function(item){
+        if (item && item.type === 'text') return item.text;
+        if (item && item.type === 'image') return '[image]';
+        return JSON.stringify(item);
+      }).join('\n');
+    } else {
+      try { text = JSON.stringify(value, null, 2); } catch (e) { text = String(value); }
+    }
+    return text.length > max ? text.slice(0, max) + '\n… (' + (text.length - max) + ' more characters)' : text;
+  }
+
+  function stepHtml(part, key){
+    var open = !!S.openSteps[key];
+    var body = '';
+    var icon;
+    var name;
+    var detail;
+    if (part.type === 'reasoning') {
+      icon = '<span class="step-icon">' + ICON.dot + '</span>';
+      name = 'Thinking';
+      detail = truncate(String(part.text || '').replace(/\s+/g, ' '), 140);
+      if (open) body = '<div class="step-body"><pre>' + esc(stringify(part.text, 6000)) + '</pre></div>';
+    } else {
+      var state = part.state || '';
+      if (state === 'output-error' || part.errorText) icon = '<span class="step-icon bad">' + ICON.x + '</span>';
+      else if (state === 'output-available') icon = '<span class="step-icon ok">' + ICON.check + '</span>';
+      else if (state === 'output-denied') icon = '<span class="step-icon bad">' + ICON.x + '</span>';
+      else icon = '<span class="step-icon"><span class="spin"></span></span>';
+      name = toolTitle(part);
+      detail = part.errorText ? truncate(part.errorText, 140) : toolDetail(part);
+      if (open) {
+        body = '<div class="step-body">';
+        if (part.input != null) body += '<div class="k">Input</div><pre>' + esc(stringify(part.input, 4000)) + '</pre>';
+        if (part.errorText) body += '<div class="k">Error</div><pre>' + esc(stringify(part.errorText, 4000)) + '</pre>';
+        else if (part.output != null) body += '<div class="k">Result</div><pre>' + esc(stringify(part.output, 4000)) + '</pre>';
+        else body += '<div class="k">Result</div><pre>Still running…</pre>';
+        body += '</div>';
       }
-      if (!text && !tools) continue;
-      out += '<div class="bubble ' + (message.role === 'user' ? 'user' : 'bot') + '">' + tools + esc(text) + '</div>';
     }
-    $('messages').innerHTML = out || '<p class="muted">No messages yet.</p>';
-    scrollBottom();
+    return '<div class="step"><button type="button" class="step-head" data-step="' + esc(key) + '" aria-expanded="' + open + '">' +
+      icon + '<span class="step-name">' + esc(name) + '</span><span class="step-detail">' + esc(detail) + '</span></button>' + body + '</div>';
   }
 
-  function addLiveBubble(){
-    var live = document.createElement('div');
-    live.className = 'bubble bot';
-    live.textContent = '…';
-    $('messages').appendChild(live);
-    scrollBottom();
-    return live;
+  function groupHtml(group){
+    var tools = group.items.filter(isToolPart);
+    var failed = tools.filter(function(p){ return p.state === 'output-error' || p.errorText; }).length;
+    var count = tools.length;
+    var label = group.running ? 'Working…' : (count ? 'Worked' : 'Thought');
+    if (count) label += ' · ' + count + (count === 1 ? ' step' : ' steps');
+    if (failed) label += ' · ' + failed + ' failed';
+    var last = tools[tools.length - 1];
+    var current = group.running && last ? toolTitle(last) + (toolDetail(last) ? ': ' + toolDetail(last) : '') : '';
+    var open = !!S.openGroups[group.key];
+    var html = '<div class="steps' + (open ? ' open' : '') + (group.running ? ' running' : '') + '" data-group-box="' + esc(group.key) + '">' +
+      '<button type="button" class="steps-head" data-group="' + esc(group.key) + '" aria-expanded="' + open + '">' +
+      (group.running ? '<span class="spin"></span>' : '<span class="step-icon">' + ICON.tools + '</span>') +
+      '<span class="steps-label">' + esc(label) + '</span><span class="steps-current">' + esc(current) + '</span>' + ICON.chev + '</button>';
+    if (open) {
+      html += '<div class="steps-list">';
+      for (var i = 0; i < group.items.length; i++) html += stepHtml(group.items[i], group.key + ':' + i);
+      html += '</div>';
+    }
+    return html + '</div>';
   }
 
-  function setRunUi(running){
-    streaming = running;
-    $('send').disabled = running;
-    $('stop').classList.toggle('hidden', !running);
-    $('runPill').classList.toggle('hidden', !running);
+  /* An assistant message as a list of single-element HTML blocks: markdown
+     blocks for text, one collapsed activity row per run of tool steps. */
+  function assistantBlocks(message, live){
+    var out = [];
+    var group = null;
+    var parts = message.parts || [];
+    var flush = function(isLast){
+      if (!group) return;
+      group.running = !!(live && isLast);
+      S.groups[group.key] = group;
+      out.push(groupHtml(group));
+      group = null;
+    };
+    for (var i = 0; i < parts.length; i++) {
+      var part = parts[i];
+      if (!part) continue;
+      if (part.type === 'text') {
+        if (!part.text || !/\S/.test(part.text)) continue;
+        flush(false);
+        var blocks = md.blocks(part.text);
+        for (var b = 0; b < blocks.length; b++) out.push(blocks[b]);
+      } else if (isToolPart(part) || (part.type === 'reasoning' && part.text && /\S/.test(part.text))) {
+        if (!group) group = { key: (message.id || 'live') + ':' + i, items: [] };
+        group.items.push(part);
+      } else if (isImageFile(part)) {
+        flush(false);
+        out.push('<p><img src="' + esc(md.safeUrl(part.url, 'image')) + '" alt="" loading="lazy" decoding="async"></p>');
+      }
+    }
+    flush(true);
+    if (live && !out.length) out.push('<div class="typing" aria-label="Roo is thinking"><i></i><i></i><i></i></div>');
+    if (message.error) out.push('<div class="alert msg-error">' + alertHtml(message.error, false) + '</div>');
+    return out;
+  }
+
+  function messageText(message){
+    return (message.parts || []).filter(function(p){ return p && p.type === 'text' && p.text; })
+      .map(function(p){ return p.text; }).join('\n\n').trim();
+  }
+
+  /* Replaces only the blocks whose HTML changed, so a streaming reply does
+     not re-create (and re-load) images or reset scroll boxes above it. */
+  function patch(container, blocks){
+    var kids = container.children;
+    for (var i = 0; i < blocks.length; i++) {
+      var existing = kids[i];
+      if (existing && existing.__html === blocks[i]) continue;
+      var holder = document.createElement('div');
+      holder.innerHTML = blocks[i];
+      var node = holder.firstElementChild || document.createElement('div');
+      node.__html = blocks[i];
+      if (existing) container.replaceChild(node, existing);
+      else container.appendChild(node);
+    }
+    while (container.children.length > blocks.length) container.removeChild(container.lastElementChild);
+  }
+
+  function messageEl(message, live){
+    if (message.role === 'user') {
+      var text = messageText(message);
+      var images = (message.parts || []).filter(isImageFile);
+      if (!text && !images.length) return null;
+      var userEl = document.createElement('div');
+      userEl.className = 'msg user';
+      var html = '';
+      if (images.length) {
+        html += '<div class="bubble-imgs">';
+        for (var i = 0; i < images.length; i++) html += '<img src="' + esc(md.safeUrl(images[i].url, 'image')) + '" alt="">';
+        html += '</div>';
+      }
+      if (text) html += '<div class="bubble">' + esc(text) + '</div>';
+      userEl.innerHTML = html;
+      return userEl;
+    }
+    if (message.role !== 'assistant') return null;
+    var blocks = assistantBlocks(message, live);
+    if (!blocks.length) return null;
+    var el = document.createElement('div');
+    el.className = 'msg bot';
+    el.__message = message;
+    var parts = document.createElement('div');
+    parts.className = 'parts';
+    el.appendChild(parts);
+    patch(parts, blocks);
+    if (!live && messageText(message)) {
+      var actions = document.createElement('div');
+      actions.className = 'msg-actions';
+      actions.innerHTML = '<button type="button" class="act" data-copy-msg aria-label="Copy reply">' + ICON.copy + '<span>Copy</span></button>';
+      el.appendChild(actions);
+    }
+    return el;
+  }
+
+  function updateEmpty(){
+    var empty = !S.messages.length && !S.live && !S.loading;
+    $('empty').classList.toggle('hidden', !empty);
+    if (empty) renderRunningBanner();
+  }
+
+  function renderThread(){
+    var box = $('messages');
+    box.innerHTML = '';
+    S.groups = {};
+    for (var i = 0; i < S.messages.length; i++) {
+      var el = messageEl(S.messages[i], false);
+      if (el) box.appendChild(el);
+    }
+    if (S.live && S.liveEl) box.appendChild(S.liveEl);
+    updateEmpty();
+    keepBottom();
+  }
+
+  function setLoading(on){
+    S.loading = on;
+    $('loading').classList.toggle('hidden', !on);
+    updateEmpty();
+  }
+
+  $('messages').addEventListener('click', function(event){
+    var target = event.target;
+    var copyCode = target.closest('[data-copy-code]');
+    if (copyCode) {
+      var code = copyCode.closest('.md-code').querySelector('code');
+      copyText(code ? code.textContent : '').then(function(ok){
+        copyCode.textContent = ok ? 'Copied' : 'Copy failed';
+        setTimeout(function(){ copyCode.textContent = 'Copy'; }, 1500);
+      });
+      return;
+    }
+    var copyMsg = target.closest('[data-copy-msg]');
+    if (copyMsg) {
+      var host = copyMsg.closest('.msg');
+      copyText(host && host.__message ? messageText(host.__message) : '').then(function(ok){ toast(ok ? 'Copied' : 'Could not copy'); });
+      return;
+    }
+    var groupButton = target.closest('[data-group]');
+    if (groupButton) {
+      var key = groupButton.getAttribute('data-group');
+      S.openGroups[key] = !S.openGroups[key];
+      rerenderGroup(groupButton.closest('[data-group-box]'), key);
+      return;
+    }
+    var stepButton = target.closest('[data-step]');
+    if (stepButton) {
+      var stepKey = stepButton.getAttribute('data-step');
+      S.openSteps[stepKey] = !S.openSteps[stepKey];
+      var box = stepButton.closest('[data-group-box]');
+      rerenderGroup(box, box.getAttribute('data-group-box'));
+    }
+  });
+
+  function rerenderGroup(el, key){
+    var group = S.groups[key];
+    if (!el || !group) return;
+    var html = groupHtml(group);
+    var holder = document.createElement('div');
+    holder.innerHTML = html;
+    var node = holder.firstElementChild;
+    node.__html = html;
+    el.parentNode.replaceChild(node, el);
+    updateJump();
+  }
+
+  /* ---------- live replies ---------- */
+
+  function startLive(){
+    S.live = { id: null, role: 'assistant', parts: [], texts: {}, tools: {}, error: '' };
+    var el = document.createElement('div');
+    el.className = 'msg bot live';
+    var parts = document.createElement('div');
+    parts.className = 'parts';
+    el.appendChild(parts);
+    S.liveEl = el;
+    $('messages').appendChild(el);
+    renderLive();
+    updateEmpty();
+    return S.live;
+  }
+
+  /* Ends the live view. A finished reply stays in the thread as an ordinary
+     message until the stored copy replaces it, so nothing blinks away. */
+  function endLive(live, keep){
+    if (live && S.live !== live) return;
+    var current = S.live;
+    var el = S.liveEl;
+    S.live = null;
+    S.liveEl = null;
+    if (!keep || !current || !el || !el.parentNode) return;
+    var message = { id: current.id || 'live-' + Date.now(), role: 'assistant', parts: current.parts, error: current.error };
+    S.messages.push(message);
+    var final = messageEl(message, false);
+    if (final) el.parentNode.replaceChild(final, el);
+    else el.parentNode.removeChild(el);
+  }
+
+  var renderQueued = false;
+  function scheduleLive(){
+    if (renderQueued) return;
+    renderQueued = true;
+    requestAnimationFrame(function(){ renderQueued = false; renderLive(); });
+  }
+  function renderLive(){
+    if (!S.live || !S.liveEl) return;
+    patch(S.liveEl.firstChild, assistantBlocks(S.live, true));
+    keepBottom();
+  }
+
+  function livePart(live, map, id, type){
+    var key = id || '_';
+    var part = map[key];
+    if (!part) {
+      part = { type: type, text: '' };
+      map[key] = part;
+      live.parts.push(part);
+    }
+    return part;
+  }
+  function liveTool(live, event){
+    var part = live.tools[event.toolCallId];
+    if (!part) {
+      part = { type: 'dynamic-tool', toolCallId: event.toolCallId, toolName: event.toolName, state: 'input-streaming' };
+      live.tools[event.toolCallId] = part;
+      live.parts.push(part);
+    }
+    if (event.toolName) part.toolName = event.toolName;
+    return part;
+  }
+
+  /* Folds one AI SDK UI-message stream chunk into the live message. */
+  function applyChunk(live, event){
+    switch (event.type) {
+      case 'start':
+        if (event.messageId) {
+          live.id = event.messageId;
+          // A replayed run re-sends a message the snapshot already holds.
+          var last = S.messages[S.messages.length - 1];
+          if (last && last.role === 'assistant' && last.id === event.messageId) {
+            S.messages.pop();
+            var nodes = $('messages').children;
+            for (var n = nodes.length - 1; n >= 0; n--) {
+              if (nodes[n].__message === last) { nodes[n].parentNode.removeChild(nodes[n]); break; }
+            }
+          }
+        }
+        break;
+      case 'text-start': livePart(live, live.texts, event.id, 'text'); break;
+      case 'text-delta': livePart(live, live.texts, event.id, 'text').text += event.delta || event.textDelta || ''; break;
+      case 'reasoning-start': livePart(live, live.texts, 'r:' + event.id, 'reasoning'); break;
+      case 'reasoning-delta': livePart(live, live.texts, 'r:' + event.id, 'reasoning').text += event.delta || ''; break;
+      case 'tool-input-start': liveTool(live, event); break;
+      case 'tool-input-available':
+        var ready = liveTool(live, event);
+        ready.input = event.input;
+        ready.state = 'input-available';
+        break;
+      case 'tool-input-error':
+        var bad = liveTool(live, event);
+        bad.input = event.input;
+        bad.state = 'output-error';
+        bad.errorText = event.errorText || 'Invalid input';
+        break;
+      case 'tool-output-available':
+        var done = liveTool(live, event);
+        done.output = event.output;
+        done.state = 'output-available';
+        break;
+      case 'tool-output-error':
+        var failed = liveTool(live, event);
+        failed.errorText = event.errorText || 'The tool failed';
+        failed.state = 'output-error';
+        break;
+      case 'file':
+        live.parts.push({ type: 'file', url: event.url, mediaType: event.mediaType });
+        break;
+      case 'error':
+        live.error = event.errorText || 'The run failed';
+        break;
+      default:
+        return false;
+    }
+    return true;
+  }
+
+  /* Reads an SSE body of UI-message chunks into the live message. */
+  async function consume(response, live){
+    var reader = response.body.getReader();
+    var decoder = new TextDecoder();
+    var buffer = '';
+    for (;;) {
+      var read = await reader.read();
+      if (read.done) break;
+      if (S.live !== live) { try { reader.cancel(); } catch (e) {} return; }
+      buffer += decoder.decode(read.value, { stream: true });
+      var at;
+      var changed = false;
+      while ((at = buffer.indexOf('\n\n')) >= 0) {
+        var chunk = buffer.slice(0, at);
+        buffer = buffer.slice(at + 2);
+        var lines = chunk.split('\n');
+        for (var i = 0; i < lines.length; i++) {
+          if (lines[i].indexOf('data:') !== 0) continue;
+          var data = lines[i].slice(5).trim();
+          if (!data || data === '[DONE]') continue;
+          var event;
+          try { event = JSON.parse(data); } catch (e) { continue; }
+          if (event && applyChunk(live, event)) changed = true;
+        }
+      }
+      if (changed) scheduleLive();
+    }
+  }
+
+  function setRunning(on){
+    S.running = on;
+    if (!on) { S.steers = S.steers.filter(function(s){ return s.state === 'sending'; }); renderQueue(); }
+    updateComposer();
+    updateHeader();
+  }
+
+  /* Leaves the current view's stream without stopping the run: the server
+     ignores a dropped request, only Stop ends a run. */
+  function detach(){
+    var controller = S.abort;
+    S.abort = null;
+    if (controller) controller.abort();
+    endLive();
+    S.running = false;
+    S.steers = [];
+    renderQueue();
+    updateComposer();
   }
 
   /* ---------- chat ---------- */
-
-  async function openConversation(id){
-    current = id;
-    show('chatView');
-    $('chatTitle').textContent = 'Conversation';
-    $('messages').innerHTML = '';
-    $('tools').innerHTML = '';
-    setRunUi(false);
-
-    try {
-      var saved = await api('/remote/api/conversations/' + id);
-      var conv = saved.conversation;
-      if (conv) {
-        currentTarget = targetFromConversation(conv);
-        $('chatTitle').textContent = conv.lastUserMessage || 'Conversation';
-      }
-    } catch (error) { /* a brand-new conversation has no stored row yet */ }
-
-    try {
-      var snapshot = await api('/remote/api/chat/' + id + '/state');
-      if (snapshot && snapshot.messages && snapshot.messages.length) {
-        renderMessages(snapshot.messages);
-      } else if (!$('messages').innerHTML) {
-        $('messages').innerHTML = '<p class="muted">No messages yet.</p>';
-      }
-      if (snapshot && snapshot.status === 'running' && snapshot.runId) {
-        setRunUi(true);
-        followStream('/remote/api/chat/' + id + '/stream?runId=' + encodeURIComponent(snapshot.runId));
-      }
-    } catch (error) {
-      if (!$('messages').innerHTML) $('messages').innerHTML = '<p class="muted">No messages yet.</p>';
-    }
-  }
 
   function targetFromConversation(conv){
     if (conv.targetType === 'browseros') {
@@ -457,167 +1524,274 @@ export const REMOTE_MOBILE_PAGE = `<!doctype html>
     return { type: conv.targetType, agentId: conv.agentId };
   }
 
-  /* Parses the AI SDK UI-message stream and paints it into one live bubble. */
-  async function followStream(url, live){
-    abortStream = new AbortController();
+  function newChat(){
+    detach();
+    S.loadSeq++;
+    S.current = newId();
+    S.isNew = true;
+    S.title = '';
+    S.messages = [];
+    S.target = defaultTarget();
+    S.stick = true;
+    clearErr();
+    setLoading(false);
+    renderThread();
+    setRunning(false);
+    if (S.overlay) closeOverlay();
+  }
+  $('newBtn').onclick = function(){ newChat(); };
+  $('drawerNew').onclick = function(){ newChat(); };
+
+  async function openConversation(id, opts){
+    opts = opts || {};
+    var seq = ++S.loadSeq;
+    if (!opts.quiet) {
+      detach();
+      if (S.overlay) closeOverlay();
+      S.current = id;
+      S.isNew = false;
+      S.messages = [];
+      S.stick = true;
+      S.target = null;
+      var listed = S.conversations.filter(function(c){ return c.id === id; })[0];
+      S.title = listed ? convTitle(listed) : 'Conversation';
+      if (listed) S.target = targetFromConversation(listed);
+      clearErr();
+      renderThread();
+      setLoading(true);
+      setRunning(false);
+    }
+    var conv = null;
+    var snapshot = null;
     try {
-      var response = await fetch(url, { headers: { authorization: 'Bearer ' + token }, signal: abortStream.signal });
-      if (response.status === 401) { logout(); return; }
-      if (response.status === 204) return;
-      if (!response.ok) throw new Error('stream failed (' + response.status + ')');
-      var reader = response.body.getReader();
-      var decoder = new TextDecoder();
-      var buffer = '';
-      var text = '';
-      for (;;) {
-        var read = await reader.read();
-        if (read.done) break;
-        buffer += decoder.decode(read.value, { stream: true });
-        var at;
-        while ((at = buffer.indexOf('\\n\\n')) >= 0) {
-          var chunk = buffer.slice(0, at);
-          buffer = buffer.slice(at + 2);
-          var lines = chunk.split('\\n');
-          for (var i=0;i<lines.length;i++) {
-            if (lines[i].indexOf('data:') !== 0) continue;
-            var data = lines[i].slice(5).trim();
-            if (!data || data === '[DONE]') continue;
-            var event;
-            try { event = JSON.parse(data); } catch (e) { continue; }
-            if (event.type === 'text-delta') {
-              text += event.delta || '';
-              if (live) { live.textContent = text; scrollBottom(); }
-            } else if (event.type === 'tool-input-start' || event.type === 'tool-input-available') {
-              if (event.toolName) {
-                $('tools').insertAdjacentHTML('beforeend', '<div class="tools">' + esc(event.toolName) + '</div>');
-                scrollBottom();
-              }
-            } else if (event.type === 'error') {
-              $('chatErr').textContent = event.errorText || 'The run failed';
-            }
-          }
-        }
-      }
+      var saved = await api('/remote/api/conversations/' + id);
+      conv = saved && saved.conversation;
     } catch (error) {
-      if (String(error.name) !== 'AbortError') $('chatErr').textContent = error.message;
+      if (error.status === 401) return;
+      /* a brand-new conversation has no stored row yet */
+    }
+    if (seq !== S.loadSeq) return;
+    if (conv) {
+      S.target = targetFromConversation(conv) || S.target;
+      S.title = convTitle(conv);
+    }
+    try { snapshot = await api('/remote/api/chat/' + id + '/state'); } catch (error) { if (error.status === 401) return; }
+    if (seq !== S.loadSeq) return;
+    var messages = snapshot && snapshot.messages && snapshot.messages.length ? snapshot.messages : (conv && conv.messages) || [];
+    // A quiet refresh never trades what is on screen for an empty answer.
+    if (opts.quiet && !messages.length && S.messages.length) messages = S.messages;
+    S.messages = messages.slice();
+    setLoading(false);
+    renderThread();
+    updateHeader();
+    if (!opts.quiet) { S.stick = true; toBottom(false); updateJump(); }
+    if (snapshot && snapshot.status === 'running' && snapshot.runId) {
+      followStream(id, snapshot.runId);
+    }
+  }
+
+  async function followStream(id, runId){
+    var controller = new AbortController();
+    S.abort = controller;
+    var live = startLive();
+    setRunning(true);
+    pollSteers();
+    var ended = false;
+    try {
+      var response = await fetch('/remote/api/chat/' + id + '/stream?runId=' + encodeURIComponent(runId), {
+        headers: { authorization: 'Bearer ' + token },
+        signal: controller.signal,
+        cache: 'no-store'
+      });
+      if (response.status === 401) { logout('expired'); return; }
+      if (response.ok && response.status !== 204) await consume(response, live);
+      else if (response.status !== 204 && response.status !== 409) throw new Error('Could not follow the reply (' + response.status + ')');
+      ended = true;
+    } catch (error) {
+      if (String(error.name) !== 'AbortError') showErr(error.message);
     } finally {
-      abortStream = null;
-      setRunUi(false);
+      if (S.abort === controller) {
+        S.abort = null;
+        endLive(live, true);
+        setRunning(false);
+        if (S.current === id) openConversation(id, { quiet: true });
+        if (ended) loadSessions();
+      }
     }
   }
 
   async function send(){
     var text = $('input').value.trim();
-    if (!text || streaming || !current) return;
-    if (!currentTarget) {
-      $('chatErr').textContent = 'Pick an agent for this conversation first.';
+    if (!text) return;
+    if (S.running) return steer(text);
+    if (!S.current) newChat();
+    if (!S.target) {
+      if (S.targets.length) { showErr('Choose who should run this chat first.'); openTargetSheet(); }
+      else showErr('No agents or models are connected on the computer yet. Add one in Roo, then try again.');
       return;
     }
+    var id = S.current;
     $('input').value = '';
-    $('chatErr').textContent = '';
-    var messages = $('messages');
-    if (messages.querySelector('.muted')) messages.innerHTML = '';
-    messages.insertAdjacentHTML('beforeend', '<div class="bubble user">' + esc(text) + '</div>');
-    scrollBottom();
-    var live = addLiveBubble();
-    setRunUi(true);
+    autosize();
+    clearErr();
+    if (S.isNew) { S.title = text.replace(/\s+/g, ' '); S.isNew = false; }
+    var userMessage = { id: 'local-' + Date.now(), role: 'user', parts: [{ type: 'text', text: text }] };
+    S.messages.push(userMessage);
+    var userEl = messageEl(userMessage, false);
+    $('messages').appendChild(userEl);
+    S.stick = true;
+    var controller = new AbortController();
+    S.abort = controller;
+    var live = startLive();
+    setRunning(true);
+    keepBottom();
 
     try {
       var response = await fetch('/remote/api/chat', {
         method: 'POST',
         headers: authHeaders(),
+        signal: controller.signal,
         body: JSON.stringify({
-          target: currentTarget,
-          conversationId: current,
+          target: S.target,
+          conversationId: id,
           message: text,
           memoryEnabled: true
         })
       });
-      if (response.status === 401) { logout(); return; }
+      if (response.status === 401) { logout('expired'); return; }
       if (!response.ok) {
         var body = await response.json().catch(function(){ return {}; });
-        throw new Error((body.error && body.error.message) || body.error || ('request failed (' + response.status + ')'));
+        throw new Error((body.error && body.error.message) || (typeof body.error === 'string' ? body.error : '') || ('Roo could not start (' + response.status + ')'));
       }
       // The POST response is the live stream; feed it through the same parser.
-      abortStream = new AbortController();
-      var reader = response.body.getReader();
-      var decoder = new TextDecoder();
-      var buffer = '';
-      var accumulated = '';
-      for (;;) {
-        var read = await reader.read();
-        if (read.done) break;
-        buffer += decoder.decode(read.value, { stream: true });
-        var at;
-        while ((at = buffer.indexOf('\\n\\n')) >= 0) {
-          var chunk = buffer.slice(0, at);
-          buffer = buffer.slice(at + 2);
-          var lines = chunk.split('\\n');
-          for (var i=0;i<lines.length;i++) {
-            if (lines[i].indexOf('data:') !== 0) continue;
-            var data = lines[i].slice(5).trim();
-            if (!data || data === '[DONE]') continue;
-            var event;
-            try { event = JSON.parse(data); } catch (e) { continue; }
-            if (event.type === 'text-delta' || event.type === 'reasoning-delta') {
-              if (event.type === 'text-delta' && event.delta) {
-                accumulated += event.delta;
-                live.textContent = accumulated;
-                scrollBottom();
-              }
-            } else if (event.type === 'tool-input-start' || event.type === 'tool-input-available') {
-              if (event.toolName) $('tools').insertAdjacentHTML('beforeend', '<div class="tools">' + esc(event.toolName) + '</div>');
-            } else if (event.type === 'error') {
-              $('chatErr').textContent = event.errorText || 'The run failed';
-            }
-          }
-        }
-      }
+      await consume(response, live);
     } catch (error) {
-      $('chatErr').textContent = error.message;
+      if (String(error.name) !== 'AbortError') showErr(error.message);
     } finally {
-      abortStream = null;
-      setRunUi(false);
-      await openConversation(current);
+      if (S.abort === controller) {
+        S.abort = null;
+        endLive(live, true);
+        setRunning(false);
+        if (S.current === id) await openConversation(id, { quiet: true });
+        loadSessions();
+      }
     }
   }
-  $('send').onclick = send;
-  $('input').addEventListener('keydown', function(event){
-    if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); send(); }
-  });
-  $('stop').onclick = async function(){
-    if (!current) return;
-    try { await api('/remote/api/chat/' + current + '/stop', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' }); }
-    catch (error) { $('chatErr').textContent = error.message; }
-    if (abortStream) abortStream.abort();
-    setRunUi(false);
-  };
-  $('back').onclick = function(){
-    if (abortStream) abortStream.abort();
-    current = null;
-    currentTarget = null;
-    show('listView');
-    loadSessions();
-  };
-  $('newChat').onclick = async function(){
-    var pick = $('targetPick');
-    if (!pick.value) return;
+
+  /* ---------- steering ---------- */
+
+  async function steer(text){
+    var id = S.current;
+    var steerId = newId();
+    $('input').value = '';
+    autosize();
+    S.steers.push({ id: steerId, text: text, state: 'sending' });
+    renderQueue();
     try {
-      var target = JSON.parse(pick.value);
-      var id = newId();
-      current = id;
-      currentTarget = target;
-      show('chatView');
-      $('chatTitle').textContent = 'New conversation';
-      $('messages').innerHTML = '<p class="muted">No messages yet.</p>';
-      $('tools').innerHTML = '';
-      $('chatErr').textContent = '';
-      setRunUi(false);
-      $('input').focus();
+      await api('/remote/api/chat/' + id + '/steer', { method: 'POST', body: JSON.stringify({ message: text, id: steerId }) });
+      S.steers.forEach(function(s){ if (s.id === steerId) s.state = 'queued'; });
+      renderQueue();
+      pollSteers();
     } catch (error) {
-      $('listErr').textContent = error.message;
+      S.steers = S.steers.filter(function(s){ return s.id !== steerId; });
+      renderQueue();
+      if (error.status === 401) return;
+      if (error.status === 409) {
+        $('input').value = text;
+        autosize();
+        showErr('Roo had just finished, so your message wasn’t added. It’s back in the box to send as a new message.');
+      } else {
+        showErr(error.message);
+      }
     }
+  }
+
+  var steerTimer = null;
+  function pollSteers(){
+    clearTimeout(steerTimer);
+    steerTimer = setTimeout(async function(){
+      if (!S.running || !S.current || !token) return;
+      try {
+        var data = await api('/remote/api/chat/' + S.current + '/steers');
+        var listed = (data && data.steers) || [];
+        var sending = S.steers.filter(function(s){ return s.state === 'sending'; });
+        S.steers = listed.map(function(s){ return { id: s.id, text: s.text, state: s.state }; }).concat(sending);
+        renderQueue();
+      } catch (error) {}
+      if (S.running) pollSteers();
+    }, 2500);
+  }
+
+  function renderQueue(){
+    var box = $('queue');
+    var html = '';
+    for (var i = 0; i < S.steers.length; i++) {
+      var s = S.steers[i];
+      var canNow = s.state === 'queued' && /^[0-9a-f-]{36}$/.test(s.id);
+      html += '<div class="queue-item"><span class="queue-tag">' + (s.state === 'queued' ? 'Queued' : 'Sending') + '</span>' +
+        '<span class="queue-text">' + esc(s.text) + '</span>' +
+        (canNow ? '<button type="button" class="queue-now" data-steer-now="' + esc(s.id) + '">Send now</button>' : '') + '</div>';
+    }
+    box.innerHTML = html;
+    box.classList.toggle('hidden', !html);
+    keepBottom();
+  }
+  $('queue').addEventListener('click', async function(event){
+    var button = event.target.closest('[data-steer-now]');
+    if (!button || !S.current) return;
+    button.disabled = true;
+    try {
+      await api('/remote/api/chat/' + S.current + '/steers/' + button.getAttribute('data-steer-now') + '/now', { method: 'POST', body: '{}' });
+      toast('Sent to Roo now');
+    } catch (error) {
+      if (error.status !== 401) showErr(error.status === 409 ? 'Roo already has that message.' : error.message);
+    }
+    pollSteers();
+  });
+
+  /* ---------- composer ---------- */
+
+  var input = $('input');
+  function autosize(){
+    input.style.height = '44px';
+    var next = Math.min(Math.max(input.scrollHeight, 44), MAX_INPUT_HEIGHT);
+    input.style.height = next + 'px';
+    input.style.overflowY = input.scrollHeight > MAX_INPUT_HEIGHT ? 'auto' : 'hidden';
+    updateComposer();
+  }
+  function updateComposer(){
+    var has = /\S/.test(input.value);
+    var running = S.running;
+    $('sendBtn').disabled = !has;
+    $('sendBtn').classList.toggle('hidden', running && !has);
+    $('sendBtn').setAttribute('aria-label', running ? 'Send to steer Roo' : 'Send');
+    $('stopBtn').classList.toggle('hidden', !running);
+    $('steerHint').classList.toggle('hidden', !running);
+    input.placeholder = running ? 'Steer Roo while it works…' : 'Message Roo';
+    keepBottom();
+  }
+  input.addEventListener('input', autosize);
+  input.addEventListener('keydown', function(event){
+    // A hardware keyboard sends with Enter; on a touch keyboard Enter is a newline.
+    var touch = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
+    if (event.key === 'Enter' && !event.shiftKey && !event.isComposing && !touch) { event.preventDefault(); send(); }
+  });
+  $('composer').addEventListener('submit', function(event){ event.preventDefault(); send(); });
+  $('stopBtn').onclick = async function(){
+    if (!S.current) return;
+    $('stopBtn').disabled = true;
+    try { await api('/remote/api/chat/' + S.current + '/stop', { method: 'POST', body: '{}' }); }
+    catch (error) { if (error.status !== 401) showErr(error.message); }
+    $('stopBtn').disabled = false;
   };
+  Array.prototype.forEach.call(document.querySelectorAll('[data-suggest]'), function(chip){
+    chip.onclick = function(){
+      input.value = chip.getAttribute('data-suggest');
+      autosize();
+      input.focus();
+      try { input.setSelectionRange(input.value.length, input.value.length); } catch (e) {}
+    };
+  });
 
   /* ---------- questions from the agent (ask_user) ----------
      The agent's run is paused until one of these is answered, here or in
@@ -632,78 +1806,85 @@ export const REMOTE_MOBILE_PAGE = `<!doctype html>
     if (!token) return;
     try {
       var data = await api('/remote/api/ask-user/pending');
-      renderAsks(data.requests || []);
+      renderAsks((data && data.requests) || []);
     } catch (error) { /* the next tick retries */ }
   }
 
   function askLabel(kind){
-    if (kind === 'approval') return 'Approval needed';
-    if (kind === 'takeover') return 'Take over a tab';
-    return 'Question';
+    if (kind === 'approval') return 'Roo needs your approval';
+    if (kind === 'takeover') return 'Roo needs you to take over';
+    return 'Roo has a question';
   }
 
   function renderAsks(requests){
     var box = $('asks');
-    var key = requests.map(function(r){ return r.id; }).join(',');
+    var key = requests.map(function(r){ return r.id; }).join(',') + '|' + S.current;
     if (key === asksKey) return;
     asksKey = key;
     var fresh = false;
     var html = '';
-    for (var i=0;i<requests.length;i++) {
+    for (var i = 0; i < requests.length; i++) {
       var r = requests[i];
       if (!asksSeen[r.id]) { asksSeen[r.id] = true; fresh = true; }
-      html += '<div class="card ask" data-id="' + esc(r.id) + '" data-kind="' + esc(r.kind) + '">';
-      html += '<span class="pill">' + esc(askLabel(r.kind)) + '</span>';
-      html += '<div class="q">' + esc(r.question) + '</div>';
+      var elsewhere = r.conversationId && r.conversationId !== S.current;
+      html += '<div class="ask" data-id="' + esc(r.id) + '" data-kind="' + esc(r.kind) + '">';
+      html += '<div class="ask-kind">' + ICON.ask + '<span>' + esc(askLabel(r.kind)) + '</span>' +
+        (elsewhere ? '<button type="button" class="other" data-open-conv="' + esc(r.conversationId) + '">Open chat' + ICON.arrow + '</button>' : '') + '</div>';
+      html += '<div class="ask-q">' + esc(r.question) + '</div>';
       if (r.page && (r.page.title || r.page.url)) {
-        html += '<div class="muted">' + esc(r.page.title || r.page.url) + '</div>';
+        html += '<div class="ask-page">' + esc(r.page.title || r.page.url) + '</div>';
       }
       if (r.kind === 'question') {
         if (r.choices && r.choices.length) {
-          html += '<div class="actions">';
-          for (var c=0;c<r.choices.length;c++) {
-            html += '<button data-act="choice" data-choice="' + esc(r.choices[c]) + '">' + esc(r.choices[c]) + '</button>';
+          html += '<div class="ask-choices">';
+          for (var c = 0; c < r.choices.length; c++) {
+            html += '<button type="button" class="ask-choice" data-act="choice" data-choice="' + esc(r.choices[c]) + '">' + esc(r.choices[c]) + '</button>';
           }
           html += '</div>';
         }
-        html += '<textarea rows="2" placeholder="Type an answer" style="margin-top:8px"></textarea>';
-        html += '<div class="actions"><button class="primary" data-act="send">Send</button><button data-act="skip">Skip</button></div>';
+        html += '<textarea rows="1" placeholder="' + (r.choices && r.choices.length ? 'Or type an answer' : 'Type an answer') + '"></textarea>';
+        html += '<div class="ask-actions"><button type="button" class="b-secondary" data-act="skip">Skip</button><button type="button" class="b-primary" data-act="send">Send answer</button></div>';
       } else if (r.kind === 'approval') {
-        html += '<textarea rows="1" placeholder="Optional note"></textarea>';
-        html += '<div class="actions"><button class="primary" data-act="approve">Approve</button><button class="danger" data-act="deny">Deny</button></div>';
+        html += '<textarea rows="1" placeholder="Add a note (optional)"></textarea>';
+        html += '<div class="ask-actions"><button type="button" class="b-danger" data-act="deny">Deny</button><button type="button" class="b-primary" data-act="approve">Approve</button></div>';
       } else {
-        html += '<div class="muted">Finish it in the tab on the computer (Screen shows it here), then press Done.</div>';
-        html += '<textarea rows="1" placeholder="Optional note" style="margin-top:8px"></textarea>';
-        html += '<div class="actions"><button class="primary" data-act="done">Done</button><button data-act="cant">I can&#8217;t</button></div>';
+        html += '<div class="ask-help">Finish it in the tab on the computer (Screen shows it here), then tap Done.</div>';
+        html += '<textarea rows="1" placeholder="Add a note (optional)"></textarea>';
+        html += '<div class="ask-actions"><button type="button" class="b-secondary" data-act="cant">I can&#8217;t</button><button type="button" class="b-primary" data-act="done">Done</button></div>';
       }
-      html += '<div class="err"></div></div>';
+      html += '<div class="alert hidden" role="alert"></div></div>';
     }
     box.innerHTML = html;
     box.classList.toggle('hidden', !requests.length);
+    keepBottom();
     if (fresh && navigator.vibrate) { try { navigator.vibrate(200); } catch (e) {} }
   }
 
   async function answerAsk(card, body){
     var id = card.getAttribute('data-id');
-    var err = card.querySelector('.err');
-    err.textContent = '';
+    var err = card.querySelector('.alert');
+    err.classList.add('hidden');
     var buttons = card.querySelectorAll('button');
-    for (var b=0;b<buttons.length;b++) buttons[b].disabled = true;
+    for (var b = 0; b < buttons.length; b++) buttons[b].disabled = true;
     try {
       await api('/remote/api/ask-user/' + id + '/answer', { method: 'POST', body: JSON.stringify(body) });
       card.parentNode.removeChild(card);
       if (!$('asks').children.length) $('asks').classList.add('hidden');
       asksKey = '';
       loadAsks();
+      keepBottom();
     } catch (error) {
-      for (var k=0;k<buttons.length;k++) buttons[k].disabled = false;
-      err.textContent = error.message;
+      for (var k = 0; k < buttons.length; k++) buttons[k].disabled = false;
+      err.innerHTML = alertHtml(error.message, false);
+      err.classList.remove('hidden');
       if (String(error.message).indexOf('no longer open') >= 0) { asksKey = ''; loadAsks(); }
     }
   }
 
   $('asks').addEventListener('click', function(event){
-    var button = event.target.closest ? event.target.closest('button[data-act]') : null;
+    var open = event.target.closest('[data-open-conv]');
+    if (open) { openConversation(open.getAttribute('data-open-conv')); return; }
+    var button = event.target.closest('button[data-act]');
     if (!button) return;
     var card = button.closest('.ask');
     var note = card.querySelector('textarea');
@@ -711,7 +1892,13 @@ export const REMOTE_MOBILE_PAGE = `<!doctype html>
     var act = button.getAttribute('data-act');
     if (act === 'choice') return answerAsk(card, { choice: button.getAttribute('data-choice') });
     if (act === 'send') {
-      if (!text) { card.querySelector('.err').textContent = 'Type an answer or pick a choice.'; return; }
+      if (!text) {
+        var err = card.querySelector('.alert');
+        err.innerHTML = alertHtml('Type an answer or pick a choice.', false);
+        err.classList.remove('hidden');
+        if (note) note.focus();
+        return;
+      }
       return answerAsk(card, { text: text });
     }
     if (act === 'skip') return answerAsk(card, { declined: true });
@@ -720,28 +1907,52 @@ export const REMOTE_MOBILE_PAGE = `<!doctype html>
     if (act === 'done') return answerAsk(card, { done: true, text: text || undefined });
     if (act === 'cant') return answerAsk(card, { declined: true, text: text || undefined });
   });
+  $('asks').addEventListener('input', function(event){
+    var area = event.target;
+    if (area.tagName !== 'TEXTAREA') return;
+    area.style.height = 'auto';
+    area.style.height = Math.min(area.scrollHeight + 2, 140) + 'px';
+  });
 
-  /* ---------- boot ---------- */
+  /* ---------- background refresh ---------- */
 
-  (async function boot(){
+  /* A run started on the computer while this chat is open is picked up
+     without a reload. One cheap call; skipped while streaming. */
+  async function checkCurrentRun(){
+    if (!token || S.running || !S.current || S.isNew || S.loading) return;
+    try {
+      var runs = await api('/remote/api/chat/runs');
+      var ids = (runs && runs.conversationIds) || [];
+      if (ids.indexOf(S.current) >= 0 && !S.running) openConversation(S.current, { quiet: true });
+    } catch (error) {}
+  }
+
+  function enterApp(){
+    show('chat');
+    newChat();
+    loadTargets();
+    loadSessions();
+    loadAsks();
+  }
+
+  (function boot(){
     // Runs from the start (it no-ops while unpaired) so pairing later in
     // this page load still shows questions without a reload.
     setInterval(loadAsks, 3000);
-    loadAsks();
+    setInterval(function(){ if (token && !document.hidden) loadSessions(); }, 15000);
+    setInterval(function(){ if (!document.hidden) checkCurrentRun(); }, 5000);
+    document.addEventListener('visibilitychange', function(){
+      if (!document.hidden && token) { loadAsks(); loadSessions(); checkCurrentRun(); }
+    });
     var params = new URLSearchParams(location.search);
-    if (params.get('code')) {
-      show('pairView');
-      $('pairCode').value = params.get('code');
+    var code = params.get('code');
+    if (!token) {
+      showPair();
+      if (code) { $('pairCode').value = code; $('pairName').focus(); }
+      return;
     }
-    if (!token) { show('pairView'); return; }
-    show('listView');
-    try {
-      await loadTargets();
-      await loadSessions();
-    } catch (error) {
-      if (String(error.message).indexOf('pairing') < 0) $('listErr').textContent = error.message;
-    }
-    setInterval(function(){ if (!$('listView').classList.contains('hidden')) loadSessions(); }, 15000);
+    if (code) { try { history.replaceState(null, '', location.pathname); } catch (e) {} }
+    enterApp();
   })();
 })();
 </script>
