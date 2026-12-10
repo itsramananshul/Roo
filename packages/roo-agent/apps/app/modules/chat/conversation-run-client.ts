@@ -73,3 +73,24 @@ function isConversationRunState(value: unknown): value is ConversationRunState {
     Array.isArray(candidate.messages)
   )
 }
+
+/**
+ * Asks the server to stop a conversation's run. Resolves false when the stop
+ * was not confirmed (server unreachable or refused): the run may still be
+ * going, and the caller must not show it as stopped.
+ */
+export async function requestConversationStop(
+  serverUrl: string,
+  conversationId: string,
+  fetchImpl: typeof fetch = fetch,
+): Promise<boolean> {
+  try {
+    const response = await fetchImpl(
+      `${serverUrl}/chat/${encodeURIComponent(conversationId)}/stop`,
+      { method: 'POST' },
+    )
+    return response.ok
+  } catch {
+    return false
+  }
+}
