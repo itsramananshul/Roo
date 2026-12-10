@@ -21,7 +21,8 @@
  * - `watch`: a single turn, aborted after `PROBE_WATCH_MS`.
  * - `stop-setup`: a single turn, stopped after 500 ms (while a hanging agent
  *   is still starting).
- * `PROBE_INIT` is passed to the agent as `FAKE_ACP_INIT`. On exit the probe
+ * `PROBE_INIT` and `PROBE_CHILD` are passed to the agent as `FAKE_ACP_INIT`
+ * and `FAKE_ACP_CHILD`; `orphans` counts the agents' child processes left. On exit the probe
  * reports which agent processes were still alive (before it kills them).
  */
 
@@ -54,6 +55,7 @@ const runtime = new AcpAgentRuntime({
           `FAKE_ACP_SCENARIO=${scenario}`,
           `FAKE_ACP_LOG=${log}`,
           `FAKE_ACP_INIT=${process.env.PROBE_INIT ?? ''}`,
+          `FAKE_ACP_CHILD=${process.env.PROBE_CHILD ?? ''}`,
           process.execPath,
           join(import.meta.dir, 'fake-acp-agent.ts'),
         ],
@@ -172,6 +174,15 @@ const alive = pids.filter((pid) => {
     return false
   }
 })
+const childTag = process.env.PROBE_CHILD
+const orphans = childTag
+  ? Bun.spawnSync(['pgrep', '-f', `sleep ${childTag}`])
+      .stdout.toString()
+      .trim()
+      .split('\n')
+      .filter(Boolean).length
+  : 0
+if (childTag) Bun.spawnSync(['pkill', '-f', `sleep ${childTag}`])
 for (const pid of pids) {
   try {
     process.kill(pid, 'SIGKILL')
@@ -181,6 +192,6 @@ for (const pid of pids) {
 }
 rmSync(dir, { recursive: true, force: true })
 process.stdout.write(
-  `${JSON.stringify({ turns, requests: requests.map((r) => r.method), launches: pids.length, alive: alive.length, error })}\n`,
+  `${JSON.stringify({ turns, requests: requests.map((r) => r.method), launches: pids.length, alive: alive.length, orphans, error })}\n`,
 )
 process.exit(0)

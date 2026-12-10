@@ -19,12 +19,15 @@
  * `FAKE_ACP_INIT=hang` never answers `initialize` (a CLI stuck at start-up,
  * for example on a login prompt); `hang:N` does so only in the first N
  * launches (counted from the log), so a restarted agent starts normally.
+ * `FAKE_ACP_CHILD=<tag>` starts a long-lived child process (`sleep <tag>`)
+ * at launch, as CLIs that run a server beside themselves do.
  * Prompts are counted across restarts of the process when `FAKE_ACP_LOG` is
  * set (from the prompts already logged), so a restarted agent goes on to the
  * next scenario. Every message it receives is appended to `FAKE_ACP_LOG` as
  * one JSON line. It supports `session/load`, as the real CLIs do.
  */
 
+import { spawn } from 'node:child_process'
 import { appendFileSync, existsSync, readFileSync } from 'node:fs'
 
 const scenarios = (process.env.FAKE_ACP_SCENARIO ?? 'reply').split(',')
@@ -45,6 +48,9 @@ const [initMode, initCount] = (process.env.FAKE_ACP_INIT ?? '').split(':')
 const hangsAtInit =
   initMode === 'hang' &&
   (initCount === undefined || priorLaunches < Number(initCount))
+if (process.env.FAKE_ACP_CHILD) {
+  spawn('sleep', [process.env.FAKE_ACP_CHILD], { stdio: 'ignore' })
+}
 let sessions = 0
 const pending = new Map<string, number | string>()
 

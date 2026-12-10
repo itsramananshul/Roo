@@ -1227,26 +1227,64 @@ function boundedBy(promise: Promise<unknown>, ms: number): Promise<void> {
 }
 
 /**
- * Ends a process this server started, by pid. The parent check keeps a stale
- * pid from a saved record (reused by an unrelated process) from being hit.
+ * Ends a process this server started, by pid, with the processes it started
+ * in turn: an agent CLI may run its real work in a child (`opencode acp`
+ * starts `opencode serve`), which would otherwise outlive it. The parent
+ * check keeps a stale pid from a saved record (reused by an unrelated
+ * process) from being hit.
  */
 function killOwnChild(pid: number): boolean {
   if (!isOwnChild(pid)) return false
+  const tree = [pid, ...descendantsOf(pid)]
   try {
     process.kill(pid, 'SIGTERM')
   } catch {
     return false
   }
+  for (const child of tree.slice(1)) signalQuietly(child, 'SIGTERM')
   const force = setTimeout(() => {
-    if (!isOwnChild(pid)) return
-    try {
-      process.kill(pid, 'SIGKILL')
-    } catch {
-      // Already gone.
-    }
+    if (isOwnChild(pid)) signalQuietly(pid, 'SIGKILL')
+    for (const child of tree.slice(1)) signalQuietly(child, 'SIGKILL')
   }, KILL_GRACE_MS)
   force.unref?.()
   return true
+}
+
+function signalQuietly(pid: number, signal: NodeJS.Signals): void {
+  try {
+    process.kill(pid, signal)
+  } catch {
+    // Already gone.
+  }
+}
+
+/** Every process below `pid` in the process tree, from one `ps` snapshot. */
+function descendantsOf(pid: number): number[] {
+  let listing: string
+  try {
+    listing =
+      spawnSync('/bin/ps', ['-axo', 'pid=,ppid='], {
+        encoding: 'utf-8',
+        timeout: 2_000,
+      }).stdout ?? ''
+  } catch {
+    return []
+  }
+  const children = new Map<number, number[]>()
+  for (const line of listing.split('\n')) {
+    const [child, parent] = line.trim().split(/\s+/).map(Number)
+    if (!child || !parent) continue
+    children.set(parent, [...(children.get(parent) ?? []), child])
+  }
+  const found: number[] = []
+  const queue = [pid]
+  while (queue.length) {
+    for (const child of children.get(queue.shift() as number) ?? []) {
+      found.push(child)
+      queue.push(child)
+    }
+  }
+  return found
 }
 
 function isOwnChild(pid: number): boolean {
