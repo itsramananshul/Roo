@@ -195,7 +195,7 @@ $Paks = @(
 # check prints after a fresh build. A build in this run (-BuildServer, or a
 # -ServerZip a CI job just built) is checked by version instead.
 $DefaultServerZip = Join-Path $Assets 'roo-server-resources-windows-x64.zip'
-$ServerZipSha256 = '2f62b3b65a29e6a74912fa0e391d663588253920212ea5fdbd196189db776272'
+$ServerZipSha256 = '6572b77cff5ecb85359270b618a7f87db2011fcc6386807a0b7fb86f1d70cb12'
 
 $Csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 
@@ -492,8 +492,6 @@ $VersionStrings = [ordered]@{
     LegalCopyright = 'Copyright 2026 Roo contributors';
     CompanyShortName = 'Roo'; ProductShortName = 'Roo'
 }
-$IconExes = @($BrowserExe, (Join-Path $Browser 'chrome_proxy.exe'),
-              (Join-Path $VersionDir 'chrome_pwa_launcher.exe'), (Join-Path $VersionDir 'notification_helper.exe'))
 $stamped = 0
 foreach ($pe in Get-ChildItem -LiteralPath $Browser -Recurse -File | Where-Object { '.exe', '.dll' -contains $_.Extension.ToLowerInvariant() }) {
     $vi = [Diagnostics.FileVersionInfo]::GetVersionInfo($pe.FullName)
@@ -504,7 +502,6 @@ foreach ($pe in Get-ChildItem -LiteralPath $Browser -Recurse -File | Where-Objec
     if ($pe.Extension -ne '.exe' -and $text -notmatch 'BrowserOS|Claw|Roo') { continue }
     $rcArgs = @($pe.FullName)
     foreach ($k in $VersionStrings.Keys) { $rcArgs += @('--set-version-string', $k, $VersionStrings[$k]) }
-    if ($IconExes -contains $pe.FullName) { $rcArgs += @('--set-icon', $MacIcon) }
     Invoke-Tool $Rcedit $rcArgs
     $stamped++
 }
@@ -513,6 +510,19 @@ if ($vi.FileDescription -ne 'Roo' -or $vi.ProductName -ne 'Roo' -or $vi.ProductV
     Fail "RooNav.exe version resource is wrong ($($vi.ProductName) / $($vi.FileDescription) / $($vi.ProductVersion))"
 }
 Write-Host "$stamped file(s) stamped."
+
+# The browser's icons: every icon group of RooNav.exe (the app, its windows
+# and taskbar button, file types) and chrome_pwa_launcher.exe, and the
+# window/taskbar icon of chrome.dll (group 101; its other groups are spinner
+# frames), get the images of the Roo icon. Groups keep their names and no
+# group is added (chrome_proxy.exe and notification_helper.exe have none).
+# tools\set-icons.cs replaces them in place; the check then fails the build
+# if any image in those groups is not one of roo.ico's.
+$SetIcons = Join-Path $Work 'set-icons.exe'
+Invoke-Tool $Csc @('/nologo', '/target:exe', '/platform:x64', '/optimize+', "/out:$SetIcons", (Join-Path $Tools 'set-icons.cs'))
+$IconTargets = @($BrowserExe, (Join-Path $VersionDir 'chrome_pwa_launcher.exe'), ((Join-Path $VersionDir 'chrome.dll') + '::101'))
+Invoke-Tool $SetIcons (@('set', $MacIcon) + $IconTargets)
+Invoke-Tool $SetIcons (@('check', $MacIcon) + $IconTargets)
 
 Step 'Checking that no upstream name is left in the browser'
 Invoke-Tool 'python' @('-I', (Join-Path $Tools 'rebrand-windows.py'), 'verify', $Browser)
