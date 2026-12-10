@@ -111,13 +111,30 @@ export function resolveAcpSpawnCommand(
     }
   }
 
+  // Without a bundled Bun the adapter needs a Bun or npx from the host. A
+  // GUI-launched server inherits a minimal PATH (/usr/bin:/bin:...) that has
+  // neither, so look on the login-shell PATH as well, as custom agents do, and
+  // hand the merged PATH to the adapter so it finds node and the agent's CLI.
+  const callerEnv = input.env ?? process.env
+  const loginPath = (input.resolveLoginShellPath ?? resolveLoginShellPath)({
+    platform,
+    env: input.env,
+  })
+  const mergedPath = loginPath
+    ? mergePath(
+        loginPath,
+        pathValue(inheritedPath(callerEnv, platform), platform) ?? '',
+      )
+    : undefined
+  const lookupEnv = mergedPath ? { ...callerEnv, PATH: mergedPath } : callerEnv
+  const loginSpawnEnv: Record<string, string> = mergedPath
+    ? { PATH: mergedPath }
+    : {}
+
   // A Bun on the host PATH launches the adapter package from its own cache in
   // well under a second, where npx re-resolves the package every spawn. Same
   // invocation the bundled path uses, so behavior does not change with it.
-  const hostBun = (input.resolveHostBun ?? findHostBun)(
-    input.env ?? process.env,
-    platform,
-  )
+  const hostBun = (input.resolveHostBun ?? findHostBun)(lookupEnv, platform)
   if (hostBun) {
     return {
       argv: withSpawnEnvironment(
@@ -130,7 +147,7 @@ export function resolveAcpSpawnCommand(
           config.acpPackageSpec,
           config.acpBin,
         ],
-        { ...spawnEnv },
+        { ...loginSpawnEnv, ...spawnEnv },
         platform,
         hostBun,
       ),
@@ -138,7 +155,7 @@ export function resolveAcpSpawnCommand(
     }
   }
 
-  const hostPath = inheritedPath(input.env ?? process.env, platform)
+  const hostPath = inheritedPath(lookupEnv, platform)
   const hostEnv = withBundledNativeBinaryPath({
     resourcesDir: input.resourcesDir,
     env: hostPath,
@@ -147,6 +164,7 @@ export function resolveAcpSpawnCommand(
   const bundledNativePathAdded =
     pathValue(hostEnv, platform) !== pathValue(hostPath, platform)
   const npxSpawnEnv = {
+    ...loginSpawnEnv,
     ...(bundledNativePathAdded ? hostEnv : {}),
     ...spawnEnv,
   }
