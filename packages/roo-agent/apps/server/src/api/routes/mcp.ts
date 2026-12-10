@@ -140,14 +140,33 @@ export function createMcpRoutes(deps: McpRouteDeps) {
           sessionIdGenerator: undefined,
           enableJsonResponse: true,
         })
-        await mcpServer.connect(transport)
-        logger.debug('MCP request transport connected', logContext)
-        const response = await transport.handleRequest(raw)
-        logger.debug('MCP request handled', {
-          ...logContext,
-          status: response?.status,
-        })
-        return response
+        // A client that gives up on a call (ACP cancel, "steer now", its own
+        // per-call limit) closes the request. Closing this request's server
+        // aborts the tool's signal, so a wait, crawl or ask_user does not go
+        // on holding the tab and the question with nobody left to read the
+        // result. The modern leg's handler does the same. Each request owns
+        // its server, so it is closed once the response is ready, too.
+        let closed = false
+        const teardown = () => {
+          if (closed) return
+          closed = true
+          void Promise.resolve(transport.close?.()).catch(() => {})
+          void Promise.resolve(mcpServer.close?.()).catch(() => {})
+        }
+        raw.signal?.addEventListener('abort', teardown, { once: true })
+        try {
+          await mcpServer.connect(transport)
+          logger.debug('MCP request transport connected', logContext)
+          const response = await transport.handleRequest(raw)
+          logger.debug('MCP request handled', {
+            ...logContext,
+            status: response?.status,
+          })
+          return response
+        } finally {
+          raw.signal?.removeEventListener('abort', teardown)
+          teardown()
+        }
       }
 
       // Modern (2026-07-28) requests: server/discover + stateless dispatch.
