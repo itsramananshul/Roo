@@ -9,6 +9,8 @@ export interface ConversationListProps {
   groupedConversations: GroupedConversations
   activeConversationId: string
   onDelete?: (id: string) => void
+  /** Opens a conversation in this view; without it the link navigates. */
+  onOpen?: (id: string) => void
   hasNextPage?: boolean
   isFetchingNextPage?: boolean
   onLoadMore?: () => void
@@ -24,6 +26,7 @@ export const ConversationList: FC<ConversationListProps> = ({
   groupedConversations,
   activeConversationId,
   onDelete,
+  onOpen,
   hasNextPage,
   isFetchingNextPage,
   onLoadMore,
@@ -84,24 +87,28 @@ export const ConversationList: FC<ConversationListProps> = ({
             label={TIME_GROUP_LABELS.today}
             conversations={groupedConversations.today}
             onDelete={onDelete}
+            onOpen={onOpen}
             activeConversationId={activeConversationId}
           />
           <ConversationGroup
             label={TIME_GROUP_LABELS.thisWeek}
             conversations={groupedConversations.thisWeek}
             onDelete={onDelete}
+            onOpen={onOpen}
             activeConversationId={activeConversationId}
           />
           <ConversationGroup
             label={TIME_GROUP_LABELS.thisMonth}
             conversations={groupedConversations.thisMonth}
             onDelete={onDelete}
+            onOpen={onOpen}
             activeConversationId={activeConversationId}
           />
           <ConversationGroup
             label={TIME_GROUP_LABELS.older}
             conversations={groupedConversations.older}
             onDelete={onDelete}
+            onOpen={onOpen}
             activeConversationId={activeConversationId}
           />
 

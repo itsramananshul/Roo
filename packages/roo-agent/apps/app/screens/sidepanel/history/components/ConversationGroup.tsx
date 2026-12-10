@@ -6,6 +6,7 @@ export interface ConversationGroupProps {
   label: string
   conversations: HistoryConversation[]
   onDelete?: (id: string) => void
+  onOpen?: (id: string) => void
   activeConversationId: string
 }
 
@@ -13,6 +14,7 @@ export const ConversationGroup: FC<ConversationGroupProps> = ({
   label,
   conversations,
   onDelete,
+  onOpen,
   activeConversationId,
 }) => {
   if (conversations.length === 0) return null
@@ -28,6 +30,7 @@ export const ConversationGroup: FC<ConversationGroupProps> = ({
             key={conversation.id}
             conversation={conversation}
             onDelete={onDelete}
+            onOpen={onOpen}
             isActive={conversation.id === activeConversationId}
           />
         ))}

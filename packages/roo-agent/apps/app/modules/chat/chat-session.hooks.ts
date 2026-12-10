@@ -747,6 +747,13 @@ export const useChatSession = (options?: ChatSessionOptions) => {
           fetch,
           AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
         ),
+      // Routing only follows the conversation this panel shows, or fills a
+      // blank panel. It never takes a panel away from the conversation the
+      // user has in it, whatever run (phone, follow-up, resume) is routed.
+      mayShow: (id) =>
+        id === conversationIdRef.current ||
+        (messagesRef.current.length === 0 &&
+          localStreamConversationRef.current === undefined),
       ownsLocalStream: (id, runId) => {
         if (localStreamConversationRef.current !== id) return false
         localStreamRunRef.current ??= runId
@@ -763,6 +770,9 @@ export const useChatSession = (options?: ChatSessionOptions) => {
         // The server transcript already holds whatever this panel steered.
         pendingSteersRef.current = []
         setPendingSteersState([])
+        // Picking the restored conversation from history again must reload
+        // it, not be skipped as already restored.
+        setRestoredConversationId(null)
         setSearchParamsRef.current({}, { replace: true })
         if (state.status === 'running') {
           streamRequestRef.current = resumeStream({
@@ -1369,8 +1379,13 @@ export const useChatSession = (options?: ChatSessionOptions) => {
         // 409: the run ended between the click and the request, so the
         // message starts a new turn. Any other refusal is a failure.
         if (steerOutcome(response.status) === 'new-turn') {
-          dispatchMessage(text)
-          return
+          // Only into the conversation it was written for: if the view moved
+          // to another one meanwhile, the text goes back to the user.
+          if (conversationIdRef.current === conversation) {
+            dispatchMessage(text)
+            return
+          }
+          throw new Error('Steer target is no longer shown')
         }
         throw new Error(`Steer failed (${response.status})`)
       } catch (error) {
@@ -1447,7 +1462,11 @@ export const useChatSession = (options?: ChatSessionOptions) => {
     if (openOptions?.focusMessageId) {
       requestMessageFocus(id, openOptions.focusMessageId)
     }
-    if (id === conversationIdRef.current) return
+    if (id === conversationIdRef.current) {
+      // Already shown here: just go back to it from the history screen.
+      if (options?.origin !== 'newtab') navigate('/')
+      return
+    }
     pendingMessagesRef.current = []
     setRestoredConversationId(null)
     setRestoreError(null)

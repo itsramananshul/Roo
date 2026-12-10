@@ -17,6 +17,14 @@ export interface PanelConversationAttachmentDeps {
    */
   stillExists?(conversationId: string, signal: AbortSignal): Promise<boolean>
   ownsLocalStream(conversationId: string, runId: string): boolean
+  /**
+   * Whether routing may show this conversation in the panel: the panel shows
+   * it already, or shows nothing yet. Routing follows the panel's own
+   * conversation; it never takes a panel away from the one the user has.
+   * Checked again right before attaching, since the user may pick another
+   * conversation while a run state is loading.
+   */
+  mayShow?(conversationId: string): boolean
   reportError(error: unknown): void
   retryMs?: number
 }
@@ -54,6 +62,8 @@ export class PanelConversationAttachment {
       if (previous) void this.clearUnlessExists(previous.conversationId)
       return
     }
+    // Another conversation's routing for this tab is noted, never shown.
+    if (!this.mayShow(view.conversationId)) return
     if (this.deps.ownsLocalStream(view.conversationId, view.runId)) {
       this.attached = key(view)
       return
@@ -70,6 +80,11 @@ export class PanelConversationAttachment {
     }
   }
 
+  /** The user opened this conversation here: its routed runs show again. */
+  follow(conversationId: string): void {
+    this.retired.delete(conversationId)
+  }
+
   beginLocalTurn(conversationId: string): void {
     // An explicit history selection may resume a previously retired conversation.
     this.retired.delete(conversationId)
@@ -80,7 +95,8 @@ export class PanelConversationAttachment {
     if (
       this.disposed ||
       !this.view ||
-      this.retired.has(this.view.conversationId)
+      this.retired.has(this.view.conversationId) ||
+      !this.mayShow(this.view.conversationId)
     )
       return
     this.invalidate()
@@ -114,6 +130,10 @@ export class PanelConversationAttachment {
     if (!exists) this.deps.clear(conversationId)
   }
 
+  private mayShow(conversationId: string): boolean {
+    return this.deps.mayShow?.(conversationId) ?? true
+  }
+
   private invalidate(): void {
     this.epoch += 1
     this.abort?.abort()
@@ -125,7 +145,10 @@ export class PanelConversationAttachment {
     if (!view || this.disposed || this.attached === key(view)) return
     const epoch = ++this.epoch
     this.abort = new AbortController()
-    const isCurrent = () => !this.disposed && epoch === this.epoch
+    const isCurrent = () =>
+      !this.disposed &&
+      epoch === this.epoch &&
+      this.mayShow(view.conversationId)
     try {
       const state = await this.deps.load(view.conversationId, this.abort.signal)
       if (!isCurrent()) return
