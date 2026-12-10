@@ -1,0 +1,177 @@
+/**
+ * @license
+ * Copyright 2026 Roo contributors
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+
+/**
+ * A minimal ACP agent on stdio (newline-delimited JSON-RPC) for tests that run
+ * the real acpx runtime against a real process.
+ *
+ * `FAKE_ACP_SCENARIO` picks what each `session/prompt` does, by prompt number
+ * (comma-separated, the last entry repeats):
+ * - `reply`: one text chunk, then `end_turn`.
+ * - `silent`: nothing at all; a `session/cancel` ends it as `cancelled`.
+ * - `stuck`: one text chunk, then nothing, and `session/cancel` is ignored.
+ * - `exit`: one text chunk, then the process exits with code 3.
+ * - `tool`: opens a tool call and stays silent while it "runs"; a cancel
+ *   ends it as `cancelled`.
+ * `FAKE_ACP_INIT=hang` never answers `initialize` (a CLI stuck at start-up,
+ * for example on a login prompt).
+ * Prompts are counted across restarts of the process when `FAKE_ACP_LOG` is
+ * set (from the prompts already logged), so a restarted agent goes on to the
+ * next scenario. Every message it receives is appended to `FAKE_ACP_LOG` as
+ * one JSON line. It supports `session/load`, as the real CLIs do.
+ */
+
+import { appendFileSync, existsSync, readFileSync } from 'node:fs'
+
+const scenarios = (process.env.FAKE_ACP_SCENARIO ?? 'reply').split(',')
+const logPath = process.env.FAKE_ACP_LOG
+let prompts =
+  logPath && existsSync(logPath)
+    ? readFileSync(logPath, 'utf8')
+        .split('\n')
+        .filter((line) => line.includes('"session/prompt"')).length
+    : 0
+let sessions = 0
+const pending = new Map<string, number | string>()
+
+function send(message: unknown): void {
+  process.stdout.write(`${JSON.stringify(message)}\n`)
+}
+
+function update(sessionId: string, value: Record<string, unknown>): void {
+  send({
+    jsonrpc: '2.0',
+    method: 'session/update',
+    params: { sessionId, update: value },
+  })
+}
+
+function say(sessionId: string, text: string): void {
+  update(sessionId, {
+    sessionUpdate: 'agent_message_chunk',
+    content: { type: 'text', text },
+  })
+}
+
+function prompt(id: number | string, params: Record<string, unknown>): void {
+  const sessionId = String(params.sessionId)
+  // This prompt is already in the log, so it is number `prompts`.
+  const scenario =
+    scenarios[Math.min(prompts - 1, scenarios.length - 1)] ?? 'reply'
+  const turn = `turn ${prompts}`
+  switch (scenario) {
+    case 'reply':
+      say(sessionId, `${turn}: done`)
+      send({ jsonrpc: '2.0', id, result: { stopReason: 'end_turn' } })
+      return
+    case 'silent':
+      pending.set(sessionId, id)
+      return
+    case 'stuck':
+      say(sessionId, `${turn}: working`)
+      return
+    case 'exit':
+      say(sessionId, `${turn}: about to exit`)
+      setTimeout(() => process.exit(3), 50)
+      return
+    case 'tool':
+      update(sessionId, {
+        sessionUpdate: 'tool_call',
+        toolCallId: `tool-${prompts}`,
+        title: 'long build',
+        kind: 'execute',
+        status: 'in_progress',
+      })
+      pending.set(sessionId, id)
+      return
+  }
+}
+
+function handle(method: string): unknown {
+  switch (method) {
+    case 'initialize':
+      return {
+        protocolVersion: 1,
+        agentCapabilities: { loadSession: true },
+        authMethods: [],
+      }
+    case 'session/new':
+      sessions += 1
+      return { sessionId: `fake-session-${process.pid}-${sessions}` }
+    case 'session/load':
+    case 'session/set_mode':
+    case 'session/set_config_option':
+    case 'session/close':
+      return {}
+    default:
+      throw Object.assign(new Error(`Method not found: ${method}`), {
+        code: -32601,
+      })
+  }
+}
+
+let buffer = ''
+process.stdin.setEncoding('utf8')
+process.stdin.on('data', (chunk: string) => {
+  buffer += chunk
+  let newline = buffer.indexOf('\n')
+  while (newline !== -1) {
+    const line = buffer.slice(0, newline).trim()
+    buffer = buffer.slice(newline + 1)
+    newline = buffer.indexOf('\n')
+    if (!line) continue
+    const message = JSON.parse(line) as {
+      id?: number | string
+      method?: string
+      params?: Record<string, unknown>
+    }
+    if (!message.method) continue
+    if (logPath) {
+      appendFileSync(
+        logPath,
+        `${JSON.stringify({ method: message.method, pid: process.pid })}\n`,
+      )
+    }
+    const params = message.params ?? {}
+    if (message.method === 'session/prompt') prompts += 1
+    if (message.method === 'session/prompt' && message.id !== undefined) {
+      prompt(message.id, params)
+      continue
+    }
+    if (message.method === 'session/cancel') {
+      const sessionId = String(params.sessionId)
+      const promptId = pending.get(sessionId)
+      if (promptId !== undefined) {
+        pending.delete(sessionId)
+        send({
+          jsonrpc: '2.0',
+          id: promptId,
+          result: { stopReason: 'cancelled' },
+        })
+      }
+      continue
+    }
+    if (message.id === undefined) continue
+    if (message.method === 'initialize' && process.env.FAKE_ACP_INIT === 'hang')
+      continue
+    try {
+      send({
+        jsonrpc: '2.0',
+        id: message.id,
+        result: handle(message.method),
+      })
+    } catch (error) {
+      send({
+        jsonrpc: '2.0',
+        id: message.id,
+        error: {
+          code: (error as { code?: number }).code ?? -32603,
+          message: error instanceof Error ? error.message : String(error),
+        },
+      })
+    }
+  }
+})
