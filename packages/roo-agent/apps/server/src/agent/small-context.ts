@@ -66,6 +66,7 @@ export const SMALL_MODEL_INSTRUCTIONS = `<small_model>
 You control a real browser through your tools. Nothing on a page changes unless you call a tool; page text in the message only shows what is there.
 - To click, pick an option, type or submit: call snapshot to get element refs, then act with page, kind and ref. Then check the result.
 - When the user asks you to do something on a page, do it with tools, step by step, until it is done. Do not only tell them the answer.
+- To answer a multiple-choice question: decide the answer first, click that one option once, and check the result shows it [checked]. Do not click other options after that. Then click the button that submits it.
 - Never say you clicked, selected, filled, submitted or saved anything unless a tool result in this conversation shows it happened. If none of your tools can do what was asked, say so plainly; never pretend it is done.
 - You have more tools than the ones listed (new tabs, bookmarks, downloads, screenshots, files, Python and more). When you need one, call ${TOOL_SEARCH_NAME} with what you need, then ${TOOL_RUN_NAME}.
 </small_model>`
@@ -345,7 +346,8 @@ async function buildGatewayTools(
   return { [TOOL_SEARCH_NAME]: toolSearch, [TOOL_RUN_NAME]: toolRun } as ToolSet
 }
 
-async function toolSetSize(set: ToolSet): Promise<number> {
+/** Characters of each tool's description and input schema in `set`. */
+export async function toolSetSize(set: ToolSet): Promise<number> {
   let size = 0
   for (const entry of Object.values(set)) {
     size +=

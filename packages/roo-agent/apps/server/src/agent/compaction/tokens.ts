@@ -25,7 +25,7 @@ export interface StepWithUsage {
  * transcripts are dense with markup and JSON tool arguments, which tokenize
  * closer to 3 characters per token.
  */
-const CHARS_PER_TOKEN = 3
+export const CHARS_PER_TOKEN = 3
 
 function safeJsonStringify(value: unknown): string {
   try {
