@@ -197,13 +197,25 @@ function resultText(result: ToolResult): string {
  * - a JavaScript dialog, until it is answered;
  * - a main-frame navigation the server has not answered yet, until it does
  *   (a server that never answers holds them forever).
+ * A third state holds them too, and nothing reports it: a main thread kept
+ * busy by a long-running script (or a navigation that started before the
+ * agent attached). Calls without awaitPromise then wait out the 60 s CDP
+ * request timeout one after another; `find` ran 120 s into an error that way.
+ * The guard notices it with a cheap probe (Runtime.evaluate of `0`) once a
+ * call has run for busyProbeAfterMs, and treats a probe left unanswered for
+ * busyGraceMs as a held page.
  * Tools that know about these return on their own (wait, evaluate, act,
  * navigate...). For every other page tool, executeTool hands the call back to
  * the agent once the page has been held that way for the grace period, with
  * what is going on, so the agent can answer the dialog or decide what to do
- * about the slow server instead of the call hanging.
+ * about the slow server or the busy page instead of the call hanging.
  */
-export const pageHoldGuard = { dialogGraceMs: 2_000, navigationGraceMs: 15_000 }
+export const pageHoldGuard = {
+  dialogGraceMs: 2_000,
+  navigationGraceMs: 15_000,
+  busyProbeAfterMs: 5_000,
+  busyGraceMs: 20_000,
+}
 
 /** Tools a dialog never blocks: `dialog` answers it. */
 const DIALOG_GUARD_EXEMPT: ReadonlySet<string> = new Set(['dialog'])
@@ -218,9 +230,53 @@ const NAVIGATION_GUARD_EXEMPT: ReadonlySet<string> = new Set([
   'downloads',
 ])
 
+/**
+ * Tools whose own work may keep the page's main thread busy on purpose (the
+ * agent's script, a site's WebMCP tool, a performance trace).
+ */
+const BUSY_GUARD_EXEMPT: ReadonlySet<string> = new Set([
+  ...NAVIGATION_GUARD_EXEMPT,
+  'evaluate',
+  'webmcp',
+  'performance',
+])
+
 type PageHold =
   | { kind: 'dialog'; dialog: PendingDialog }
   | { kind: 'navigation'; navigation: PendingNavigation }
+  | { kind: 'busy'; silentMs: number }
+
+/**
+ * Probes `pageId`'s main thread with Runtime.evaluate("0"), one probe at a
+ * time, from `probeAfterMs` on. `silentFor()` is how long the probe in flight
+ * has gone unanswered (0 when none is). A probe that fails (tab closed or
+ * crashed) does not count: the call's own work reports that.
+ */
+function busyProbe(
+  session: BrowserSession,
+  pageId: number,
+  startedAt: number,
+): { silentFor: (now: number) => number } {
+  let sentAt: number | undefined
+  return {
+    silentFor: (now) => {
+      if (sentAt !== undefined) return now - sentAt
+      if (now - startedAt < pageHoldGuard.busyProbeAfterMs) return 0
+      const page = session.pages.getAttachedSession?.(pageId)
+      if (!page?.Runtime) return 0
+      const probeSentAt = now
+      sentAt = probeSentAt
+      const settle = () => {
+        if (sentAt === probeSentAt) sentAt = undefined
+      }
+      page.Runtime.evaluate({ expression: '0', returnByValue: true }).then(
+        settle,
+        settle,
+      )
+      return 0
+    },
+  }
+}
 
 /**
  * Resolves once `pageId` has had a dialog open for the dialog grace period,
@@ -231,12 +287,13 @@ type PageHold =
 function watchPageHold(
   session: BrowserSession,
   pageId: number,
-  watchNavigation: boolean,
+  watch: { navigation: boolean; busy: boolean },
 ): { held: Promise<PageHold>; dispose: () => void } {
   const tracker = pageUiOf(session)
   if (!tracker) return { held: new Promise(() => {}), dispose: () => {} }
-  const { dialogGraceMs, navigationGraceMs } = pageHoldGuard
+  const { dialogGraceMs, navigationGraceMs, busyGraceMs } = pageHoldGuard
   const startedAt = Date.now()
+  const busy = watch.busy ? busyProbe(session, pageId, startedAt) : undefined
   let dialogSeenAt: number | undefined
   let timer: ReturnType<typeof setInterval> | undefined
   const held = new Promise<PageHold>((resolve) => {
@@ -248,7 +305,7 @@ function watchPageHold(
         resolve({ kind: 'dialog', dialog })
         return
       }
-      const navigation = watchNavigation
+      const navigation = watch.navigation
         ? tracker.pendingNavigation?.(pageId)
         : undefined
       if (
@@ -256,12 +313,20 @@ function watchPageHold(
         now - Math.max(startedAt, navigation.startedAt) >= navigationGraceMs
       ) {
         resolve({ kind: 'navigation', navigation })
+        return
       }
+      // A dialog or a pending navigation explains the silence better.
+      if (dialog || navigation || !busy) return
+      const silentMs = busy.silentFor(now)
+      if (silentMs >= busyGraceMs) resolve({ kind: 'busy', silentMs })
     }
     check()
     timer = setInterval(
       check,
-      Math.max(10, Math.min(250, dialogGraceMs, navigationGraceMs)),
+      Math.max(
+        10,
+        Math.min(250, dialogGraceMs, navigationGraceMs, busyGraceMs),
+      ),
     )
   })
   return {
@@ -284,6 +349,13 @@ function pageHoldResult(
         dialogOpen: true,
         dialog: { type: dialog.type, message: dialog.message.slice(0, 300) },
       },
+    )
+  }
+  if (hold.kind === 'busy') {
+    const silentS = Math.round(hold.silentMs / 1000)
+    return textResult(
+      `${toolName}: page ${pageId} has not responded for ${silentS} s: its main thread is busy (a long-running script, a very heavy page, or a load that started before the agent attached), and the browser holds every read of the page until it frees up, so this call returned without finishing. Repeat the call to keep waiting, or reload the page (navigate action="reload") if it stays stuck.`,
+      { page: pageId, unresponsive: true, silentMs: hold.silentMs },
     )
   }
   const { navigation } = hold
@@ -317,8 +389,9 @@ function childSignal(parent: AbortSignal | undefined): {
 }
 
 /**
- * Runs `work`, handing back `held` instead once the page is held by a dialog
- * or an unanswered navigation for the grace period (see pageHoldGuard).
+ * Runs `work`, handing back `held` instead once the page is held by a dialog,
+ * an unanswered navigation or a busy main thread for the grace period (see
+ * pageHoldGuard).
  */
 async function raceHold<T>(
   def: ToolDefinition,
@@ -337,7 +410,10 @@ async function raceHold<T>(
   const hold =
     page === undefined
       ? undefined
-      : watchPageHold(ctx.session, page, watchNavigation)
+      : watchPageHold(ctx.session, page, {
+          navigation: watchNavigation,
+          busy: watchNavigation && !BUSY_GUARD_EXEMPT.has(def.name),
+        })
   try {
     const running = work(signal.signal)
     const done = running.then((value) => ({ value }))
