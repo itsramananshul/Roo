@@ -1,0 +1,6 @@
+# Build outputs
+build/
+dist/
+tools/__pycache__/
+# Built from this checkout (see README.md); its hash is pinned in build-windows.ps1.
+assets/roo-server-resources-windows-x64.zip
