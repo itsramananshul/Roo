@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { spawnSync } from 'node:child_process'
 import { join } from 'node:path'
 import {
   AcpxError,
@@ -22,6 +23,7 @@ import {
   streamText,
   type UIMessage,
   type UIMessageChunk,
+  type UIMessageStreamWriter,
 } from 'ai'
 import { getDataDir } from '../../data-dir'
 import { logger } from '../../logger'
@@ -38,6 +40,10 @@ export interface AcpAgentRuntimeOptions {
   idleTimeoutMs?: number
   /** Most idle agent processes kept alive; see MAX_IDLE_ACP_SESSIONS. */
   maxIdleSessions?: number
+  /** Silence before a stalled agent is nudged; see ACP_STALL_TIMEOUT_MS. */
+  stallTimeoutMs?: number
+  /** Time a cancelled agent gets to stop; see ACP_CANCEL_GRACE_MS. */
+  cancelGraceMs?: number
   createProvider?: (settings: AcpxProviderSettings) => AcpxProvider
 }
 
@@ -71,6 +77,30 @@ interface ActiveAcpSession {
   policyFingerprint: string
   hasHistory: boolean
   idleTimer: ReturnType<typeof setTimeout> | null
+  /**
+   * Set while a cancelled turn is still unwinding. The agent may never
+   * acknowledge the cancel; until this settles the session must not be
+   * reused, because acpx queues the next prompt behind the stuck one.
+   */
+  unwinding?: Promise<void>
+}
+
+/** A session being started for a turn or a warm-up. */
+interface PendingSetup {
+  /** Settles (never rejects) when the setup ends. */
+  done: Promise<void>
+  /** Stop gave up on it: whatever it starts is closed, not kept. */
+  abandoned: boolean
+}
+
+/** What one turn's attempts share: its input, session and recovery. */
+interface AcpTurnContext {
+  input: AcpAgentStreamInput
+  sessionKey: string
+  session: () => ActiveAcpSession
+  prepare: () => Promise<void>
+  recover: (error: unknown) => Promise<void>
+  canRecover: (error: unknown) => boolean
 }
 
 // ACP processes stay warm for as long as the app runs. There is no idle
@@ -91,6 +121,46 @@ const DEFAULT_IDLE_TIMEOUT_MS = 0
  * in flight, or one being warmed, is never evicted.
  */
 const MAX_IDLE_ACP_SESSIONS = 6
+
+/**
+ * How long an agent may go without any output while no tool call of its own
+ * is open before Roo nudges it.
+ *
+ * An agent process can stay alive but stop talking: its provider stream
+ * stalled, or it lost track of the prompt. The turn then shows as running
+ * forever. This is not a deadline on work: a tool call the agent reported
+ * as running (a build, a browser wait, `ask_user`) holds the watchdog off for
+ * as long as it takes, and every chunk of text or reasoning resets it. When
+ * it fires, the agent is asked to stop the stalled step (ACP session/cancel)
+ * and is sent a message to continue; one that ignores the cancel is
+ * restarted and resumed. Nothing the agent did is lost.
+ */
+export const ACP_STALL_TIMEOUT_MS = 5 * 60_000
+
+/**
+ * How long an agent gets to acknowledge a cancel (Stop, "steer now", or a
+ * stall nudge) before its process is restarted. acpx itself waits 2.5 s for
+ * an interrupted prompt; an agent that has not ended its prompt by now is
+ * not going to.
+ */
+export const ACP_CANCEL_GRACE_MS = 5_000
+
+/**
+ * Consecutive stall recoveries without any output in between before the
+ * turn ends with an error. Each one costs the user a stall window, so a
+ * CLI that never answers is reported instead of nudged forever.
+ */
+export const ACP_MAX_STALL_RECOVERIES = 3
+
+/** The message that resumes an agent after a stalled step was interrupted. */
+export const ACP_STALL_CONTINUE_MESSAGE =
+  'Roo interrupted your previous step because you produced no output for several minutes while no tool call was running. Continue the task from where you stopped. Do not repeat steps that already succeeded.'
+
+/** The error a turn ends with when restarts did not bring the agent back. */
+export const ACP_UNRESPONSIVE_MESSAGE =
+  'The agent stopped responding and did not recover after Roo interrupted it. Send a message to try again, or pick another agent.'
+
+const KILL_GRACE_MS = 2_000
 
 export class AcpAgentSessionBusyError extends Error {
   constructor() {
@@ -133,13 +203,15 @@ export class AcpAgentRuntime {
   private readonly stateDir: string
   private readonly idleTimeoutMs: number
   private readonly maxIdleSessions: number
+  private readonly stallTimeoutMs: number
+  private readonly cancelGraceMs: number
   private readonly createProvider: (
     settings: AcpxProviderSettings,
   ) => AcpxProvider
   private readonly sessions = new Map<string, ActiveAcpSession>()
   private readonly activeTurns = new Set<string>()
   /** Session keys currently being prepared by `warm`, so a turn can await them. */
-  private readonly warming = new Map<string, Promise<void>>()
+  private readonly warming = new Map<string, PendingSetup>()
   /**
    * Evicted sessions whose process is still shutting down. A new message to
    * the same conversation waits for the close before resuming the session, so
@@ -163,6 +235,8 @@ export class AcpAgentRuntime {
       options.stateDir ?? join(this.rooDir, 'agents', 'acp-sessions')
     this.idleTimeoutMs = options.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS
     this.maxIdleSessions = options.maxIdleSessions ?? MAX_IDLE_ACP_SESSIONS
+    this.stallTimeoutMs = options.stallTimeoutMs ?? ACP_STALL_TIMEOUT_MS
+    this.cancelGraceMs = options.cancelGraceMs ?? ACP_CANCEL_GRACE_MS
     this.createProvider = options.createProvider ?? createAcpxProvider
   }
 
@@ -180,15 +254,27 @@ export class AcpAgentRuntime {
 
     try {
       // A pre-warm may be starting this exact session. Wait for it instead of
-      // preparing a second process for the same conversation.
+      // preparing a second process for the same conversation, but not past
+      // Stop: a CLI can hang at start-up (a login prompt, an ACP handshake it
+      // never answers). A stopped wait abandons the warm-up, so the next
+      // message starts its own process instead of waiting on it again.
       const pendingWarm = this.warming.get(sessionKey)
-      if (pendingWarm) await pendingWarm.catch(() => {})
+      if (pendingWarm) {
+        await untilAborted(pendingWarm.done, input.abortSignal).catch(
+          (error: unknown) => {
+            if (!input.abortSignal?.aborted) return
+            this.abandonSetup(sessionKey, pendingWarm)
+            throw error
+          },
+        )
+      }
+      const setup: PendingSetup = { done: Promise.resolve(), abandoned: false }
 
       let session: ActiveAcpSession
       let recovered = false
       const prepare = async () => {
         input.abortSignal?.throwIfAborted()
-        const begun = await this.beginSession(input)
+        const begun = await this.beginSession(input, setup)
         session = begun.session
         createdSession ||= begun.created
         input.abortSignal?.throwIfAborted()
@@ -206,11 +292,22 @@ export class AcpAgentRuntime {
         await prepare()
         session.hasHistory = false
       }
-      try {
-        await prepare()
-      } catch (error) {
-        await recover(error)
-      }
+      // Stop ends the turn now even when the CLI never finishes starting; a
+      // setup that completes later is closed rather than kept (see
+      // acquireSession), and the busy mark is released below.
+      setup.done = (async () => {
+        try {
+          await prepare()
+        } catch (error) {
+          await recover(error)
+        }
+      })()
+      await untilAborted(setup.done, input.abortSignal).catch(
+        (error: unknown) => {
+          if (input.abortSignal?.aborted) setup.abandoned = true
+          throw error
+        },
+      )
 
       // One UI response spans a possible pre-prompt resume retry. The failed
       // attempt must not create an empty assistant reply or persist its error.
@@ -221,40 +318,17 @@ export class AcpAgentRuntime {
         generateId: () => responseId,
         execute: async ({ writer }) => {
           writer.write({ type: 'start', messageId: responseId })
-          while (true) {
-            input.abortSignal?.throwIfAborted()
-            const messages = session.hasHistory
-              ? latestUserTurn(input.messages)
-              : input.messages
-            const modelMessages = await convertHistory(messages)
-            let turnError: unknown
-            const result = streamText({
-              model: session.provider.languageModel(),
-              messages: modelMessages,
-              abortSignal: input.abortSignal,
-              stopWhen: stepCountIs(1),
-              onError: ({ error }) => {
-                turnError = error
-              },
-            })
-            const outcome = await forwardAttempt(
-              result.toUIMessageStream({
-                sendStart: false,
-                onError: (error) => {
-                  turnError = error
-                  return acpUiErrorMessage(error)
-                },
-              }),
-              (chunk) => writer.write(chunk),
-              () => canRecover(turnError),
-            )
-            if (outcome === 'retry') {
-              await recover(turnError)
-              continue
-            }
-            failed = outcome === 'failed'
-            return
-          }
+          failed = await this.runAttempts(
+            {
+              input,
+              sessionKey,
+              session: () => session,
+              prepare,
+              recover,
+              canRecover,
+            },
+            writer,
+          )
         },
         onFinish: async ({ messages, isAborted }) => {
           if (!failed && !isAborted) session.hasHistory = true
@@ -278,6 +352,10 @@ export class AcpAgentRuntime {
         this.evictIdleSessions()
       })
     } catch (error) {
+      if (input.abortSignal?.aborted) {
+        // Stopped while the agent was starting: not a failure to report.
+        throw error
+      }
       if (createdSession) {
         await this.close(input.agent.id, input.conversationId).catch(() => {})
       }
@@ -291,6 +369,111 @@ export class AcpAgentRuntime {
       )
     } finally {
       if (!streamStarted) this.activeTurns.delete(sessionKey)
+    }
+  }
+
+  /**
+   * Runs the turn's prompt, retrying a pre-output resume failure and resuming
+   * an agent that stalled (see ACP_STALL_TIMEOUT_MS). True when the turn
+   * failed.
+   */
+  private async runAttempts(
+    turn: AcpTurnContext,
+    writer: UIMessageStreamWriter<UIMessage>,
+  ): Promise<boolean> {
+    const { input } = turn
+    // Set after a stalled step: the next attempt resumes the agent.
+    let resume: UIMessage[] | undefined
+    let stalls = 0
+    while (true) {
+      input.abortSignal?.throwIfAborted()
+      const { attempt, turnError } = await this.runAttempt(turn, writer, resume)
+      if (attempt.outcome === 'retry') {
+        await turn.recover(turnError)
+        continue
+      }
+      if (attempt.outcome !== 'stalled') return attempt.outcome === 'failed'
+      stalls = attempt.produced ? 1 : stalls + 1
+      if (stalls > ACP_MAX_STALL_RECOVERIES) {
+        logger.error('ACP agent stopped responding', {
+          agentId: input.agent.id,
+          conversationId: input.conversationId,
+          stalls,
+        })
+        writer.write({ type: 'error', errorText: ACP_UNRESPONSIVE_MESSAGE })
+        return true
+      }
+      logger.warn('ACP agent stalled; resuming it', {
+        agentId: input.agent.id,
+        conversationId: input.conversationId,
+        restarted: attempt.restarted,
+        stalls,
+      })
+      if (this.sessions.get(turn.sessionKey) !== turn.session()) {
+        // Restarted: a fresh process resumes the saved session record.
+        await turn.prepare().catch(turn.recover)
+      }
+      resume = [
+        ...(turn.session().hasHistory ? [] : input.messages),
+        {
+          id: crypto.randomUUID(),
+          role: 'user',
+          parts: [{ type: 'text', text: ACP_STALL_CONTINUE_MESSAGE }],
+        },
+      ]
+    }
+  }
+
+  private async runAttempt(
+    turn: AcpTurnContext,
+    writer: UIMessageStreamWriter<UIMessage>,
+    resume: UIMessage[] | undefined,
+  ): Promise<{ attempt: AttemptResult; turnError: unknown }> {
+    const { input, sessionKey } = turn
+    const session = turn.session()
+    const messages =
+      resume ??
+      (session.hasHistory ? latestUserTurn(input.messages) : input.messages)
+    const modelMessages = await convertHistory(messages)
+    let turnError: unknown
+    // Aborted by the stall watchdog only; Stop arrives on the turn's signal.
+    const nudge = new AbortController()
+    const result = streamText({
+      model: session.provider.languageModel(),
+      messages: modelMessages,
+      abortSignal: input.abortSignal
+        ? AbortSignal.any([input.abortSignal, nudge.signal])
+        : nudge.signal,
+      stopWhen: stepCountIs(1),
+      onError: ({ error }) => {
+        turnError = error
+      },
+    })
+    const supervisor = new AttemptSupervisor({
+      write: (chunk) => writer.write(chunk),
+      canRecover: () => turn.canRecover(turnError),
+      stopSignal: input.abortSignal,
+      stallTimeoutMs: this.stallTimeoutMs,
+      graceMs: this.cancelGraceMs,
+      nudge: () => nudge.abort(new Error('ACP agent stalled')),
+      onCancelling: (settled) => {
+        session.unwinding ??= settled
+      },
+      restart: () => this.restartStuckSession(sessionKey, session),
+    })
+    try {
+      const attempt = await supervisor.run(
+        result.toUIMessageStream({
+          sendStart: false,
+          onError: (error) => {
+            turnError = error
+            return acpUiErrorMessage(error)
+          },
+        }),
+      )
+      return { attempt, turnError }
+    } finally {
+      session.unwinding = undefined
     }
   }
 
@@ -314,9 +497,10 @@ export class AcpAgentRuntime {
     if (this.activeTurns.has(sessionKey) || this.warming.has(sessionKey)) return
 
     let createdSession = false
+    const setup: PendingSetup = { done: Promise.resolve(), abandoned: false }
     const pending = (async () => {
       try {
-        const begun = await this.beginSession(input)
+        const begun = await this.beginSession(input, setup)
         createdSession = begun.created
         this.scheduleIdleClose(sessionKey, begun.session)
       } catch (error) {
@@ -326,13 +510,21 @@ export class AcpAgentRuntime {
         throw error
       }
     })()
-    this.warming.set(sessionKey, pending)
+    setup.done = pending.catch(() => {})
+    this.warming.set(sessionKey, setup)
     try {
       await pending
     } finally {
-      this.warming.delete(sessionKey)
+      if (this.warming.get(sessionKey) === setup)
+        this.warming.delete(sessionKey)
       this.evictIdleSessions()
     }
+  }
+
+  /** Stops waiting for a setup; whatever it starts later is closed. */
+  private abandonSetup(sessionKey: string, setup: PendingSetup): void {
+    setup.abandoned = true
+    if (this.warming.get(sessionKey) === setup) this.warming.delete(sessionKey)
   }
 
   /**
@@ -340,7 +532,10 @@ export class AcpAgentRuntime {
    * per-turn provider settings. Shared by a warmed session and a real turn so
    * both produce the same policy fingerprint.
    */
-  private async beginSession(input: AcpAgentWarmInput): Promise<{
+  private async beginSession(
+    input: AcpAgentWarmInput,
+    setup?: PendingSetup,
+  ): Promise<{
     session: ActiveAcpSession
     created: boolean
   }> {
@@ -356,7 +551,7 @@ export class AcpAgentRuntime {
       resourcesDir: this.resourcesDir,
       rooDir: this.rooDir,
     })
-    const acquired = await this.acquireSession(policy)
+    const acquired = await this.acquireSession(policy, setup)
     // Full access is the product default; the narrower modes deliberately
     // leave the CLI in its own guarded mode instead of granting it.
     if (policy.fullAccess) {
@@ -403,8 +598,12 @@ export class AcpAgentRuntime {
 
   private async acquireSession(
     policy: AcpAgentPolicy,
+    setup?: PendingSetup,
   ): Promise<{ session: ActiveAcpSession; created: boolean }> {
     const fingerprint = policyFingerprint(policy)
+    // A Stop that the agent has not acknowledged yet: wait until the turn
+    // unwinds (or its process is restarted) before deciding to reuse it.
+    await this.sessions.get(policy.sessionKey)?.unwinding
     const existing = this.sessions.get(policy.sessionKey)
     if (existing?.policyFingerprint === fingerprint) {
       clearIdleTimer(existing)
@@ -447,6 +646,12 @@ export class AcpAgentRuntime {
     } catch (error) {
       await provider.close('prepare-failed').catch(() => {})
       throw error
+    }
+    if (setup?.abandoned) {
+      // The turn that asked for it was stopped while the CLI started, and a
+      // newer message may already be starting its own process.
+      await provider.close('abandoned').catch(() => {})
+      throw new DOMException('ACP setup was stopped', 'AbortError')
     }
 
     const session = {
@@ -516,6 +721,48 @@ export class AcpAgentRuntime {
     }
   }
 
+  /**
+   * Ends an agent process that ignored a cancel. Its prompt is stuck inside
+   * acpx, which neither ends the turn nor runs the next one, and closing the
+   * provider does not stop the process while that prompt is open. Killing
+   * the process makes acpx end the prompt as disconnected. The session is
+   * dropped first, so the next turn starts a fresh process that resumes the
+   * saved session record.
+   */
+  private async restartStuckSession(
+    sessionKey: string,
+    session: ActiveAcpSession,
+  ): Promise<void> {
+    if (this.sessions.get(sessionKey) === session) {
+      this.sessions.delete(sessionKey)
+    }
+    clearIdleTimer(session)
+    let pid: number | undefined
+    try {
+      pid = (
+        await createFileSessionStore({ stateDir: this.stateDir }).load(
+          sessionKey,
+        )
+      )?.pid
+    } catch {
+      // No record: nothing to kill; the turn still ends on Roo's side.
+    }
+    const killed = pid !== undefined && killOwnChild(pid)
+    logger.warn('Restarting an ACP agent that ignored a cancel', {
+      sessionKey,
+      killed,
+    })
+    const closing = boundedBy(
+      session.provider.close('unresponsive').catch(() => {}),
+      this.cancelGraceMs,
+    ).finally(() => {
+      if (this.evicting.get(sessionKey) === closing) {
+        this.evicting.delete(sessionKey)
+      }
+    })
+    this.evicting.set(sessionKey, closing)
+  }
+
   private scheduleIdleClose(
     sessionKey: string,
     session: ActiveAcpSession,
@@ -567,38 +814,301 @@ function policyFingerprint(policy: AcpAgentPolicy): string {
   })
 }
 
+type AttemptOutcome = 'completed' | 'failed' | 'retry' | 'stalled'
+
+interface AttemptResult {
+  outcome: AttemptOutcome
+  /** Text, reasoning or tool activity reached the user. */
+  produced: boolean
+  /** The agent ignored a cancel and its process was killed. */
+  restarted: boolean
+}
+
+interface AttemptSupervisorOptions {
+  write: (chunk: UIMessageChunk) => void
+  canRecover: () => boolean
+  /** The turn's own signal: Stop or "steer now". */
+  stopSignal?: AbortSignal
+  stallTimeoutMs: number
+  graceMs: number
+  /** Cancels the attempt's prompt (ACP session/cancel) after a stall. */
+  nudge: () => void
+  /** Called once a cancel is under way, with a promise for its end. */
+  onCancelling: (settled: Promise<void>) => void
+  /** Kills an agent that ignored the cancel. */
+  restart: () => Promise<void>
+}
+
 /**
- * Forward one attempt, holding its step envelope until work starts. A resume
- * failure can be hidden and retried only before any text/reasoning/tool activity;
- * drain that failed attempt before replacing its agent process.
+ * Forwards one attempt, holding its step envelope until work starts. A resume
+ * failure can be hidden and retried only before any text/reasoning/tool
+ * activity; that failed attempt is drained before its process is replaced.
+ *
+ * It also keeps the attempt from hanging the turn:
+ * - Stop or "steer now" cancels the prompt. An agent that has not ended it
+ *   within `graceMs` is restarted, and the attempt ends as aborted.
+ * - No output for `stallTimeoutMs` while no tool call is open: the prompt is
+ *   cancelled and the attempt ends as `stalled`, so the caller can send a
+ *   continue message. An agent that ignores that cancel is restarted too.
+ * After a restart the attempt waits one more grace period for acpx to end it,
+ * then stops reading, so even an attempt acpx never ends cannot hold the turn.
  */
-async function forwardAttempt(
-  stream: ReadableStream<UIMessageChunk>,
-  write: (chunk: UIMessageChunk) => void,
-  canRecover: () => boolean,
-): Promise<'completed' | 'failed' | 'retry'> {
-  let outcome: 'completed' | 'failed' | 'retry' = 'completed'
-  let hasOutput = false
-  const pending: UIMessageChunk[] = []
-  for await (const chunk of stream) {
-    if (outcome === 'retry') continue
-    if (chunk.type === 'error' && !hasOutput && canRecover()) {
-      outcome = 'retry'
-      continue
+class AttemptSupervisor {
+  private outcome: AttemptOutcome = 'completed'
+  private hasOutput = false
+  private produced = false
+  private readonly pending: UIMessageChunk[] = []
+  private readonly openTools = new Set<string>()
+  private lastActivity = Date.now()
+  private phase: 'running' | 'stopping' | 'nudged' = 'running'
+  private cancelAt = 0
+  private restartedAt = 0
+  private sawAbort = false
+  private abandon: () => void = () => {}
+  private settle: () => void = () => {}
+  private readonly settled = new Promise<void>((resolve) => {
+    this.settle = resolve
+  })
+
+  constructor(private readonly options: AttemptSupervisorOptions) {}
+
+  async run(stream: ReadableStream<UIMessageChunk>): Promise<AttemptResult> {
+    const { stopSignal } = this.options
+    const onStop = () => this.stop()
+    if (stopSignal?.aborted) onStop()
+    else stopSignal?.addEventListener('abort', onStop, { once: true })
+    const timer = setInterval(() => this.check(), this.tickMs())
+    const reader = stream.getReader()
+    const abandoned = new Promise<'abandon'>((resolve) => {
+      this.abandon = () => resolve('abandon')
+    })
+    try {
+      let read = reader.read()
+      while (true) {
+        const next = await Promise.race([read, abandoned])
+        if (next === 'abandon') {
+          // acpx never ended the attempt even after its process was killed.
+          void reader.cancel().catch(() => {})
+          break
+        }
+        if (next.done) break
+        read = reader.read()
+        this.accept(next.value)
+      }
+    } finally {
+      clearInterval(timer)
+      stopSignal?.removeEventListener('abort', onStop)
+      this.settle()
     }
-    if (!hasOutput && chunk.type === 'start-step') {
-      pending.push(chunk)
-      continue
+    return this.finish()
+  }
+
+  private tickMs(): number {
+    const shortest = Math.min(this.options.stallTimeoutMs, this.options.graceMs)
+    return Math.max(5, Math.min(1_000, Math.floor(shortest / 4)))
+  }
+
+  private stop(): void {
+    if (this.phase === 'nudged') {
+      // Stop during a stall nudge: the cancel is already under way, and its
+      // ending now belongs to the user.
+      this.phase = 'stopping'
+      return
     }
-    hasOutput = true
-    for (const prefix of pending.splice(0)) write(prefix)
-    if (chunk.type === 'error') outcome = 'failed'
-    write(chunk)
+    this.beginCancel('stopping')
   }
-  if (outcome !== 'retry') {
-    for (const prefix of pending) write(prefix)
+
+  private beginCancel(next: 'stopping' | 'nudged'): void {
+    if (this.phase !== 'running') return
+    this.phase = next
+    this.cancelAt = Date.now()
+    this.options.onCancelling(this.settled)
+    if (next === 'nudged') this.options.nudge()
   }
-  return outcome
+
+  private check(): void {
+    const now = Date.now()
+    if (
+      this.phase === 'running' &&
+      this.openTools.size === 0 &&
+      now - this.lastActivity >= this.options.stallTimeoutMs
+    ) {
+      this.beginCancel('nudged')
+    }
+    if (this.phase === 'running') return
+    if (this.restartedAt === 0) {
+      if (now - this.cancelAt < this.options.graceMs) return
+      this.restartedAt = now
+      void this.options.restart().catch(() => {})
+    } else if (now - this.restartedAt >= this.options.graceMs) {
+      this.abandon()
+    }
+  }
+
+  private accept(chunk: UIMessageChunk): void {
+    this.lastActivity = Date.now()
+    trackToolChunk(chunk, this.openTools)
+    if (this.outcome === 'retry' || this.dropped(chunk)) return
+    if (
+      chunk.type === 'error' &&
+      !this.hasOutput &&
+      this.options.canRecover()
+    ) {
+      this.outcome = 'retry'
+      return
+    }
+    if (!this.hasOutput && chunk.type === 'start-step') {
+      this.pending.push(chunk)
+      return
+    }
+    if (isProgressChunk(chunk)) this.produced = true
+    if (chunk.type === 'abort') this.sawAbort = true
+    if (chunk.type === 'error') this.outcome = 'failed'
+    this.hasOutput = true
+    for (const prefix of this.pending.splice(0)) this.options.write(prefix)
+    this.options.write(chunk)
+  }
+
+  /** Endings that belong to a cancel Roo made, not to the turn. */
+  private dropped(chunk: UIMessageChunk): boolean {
+    if (this.phase === 'nudged') {
+      // The caller continues the interrupted step. Output that still arrives
+      // is kept.
+      return (
+        chunk.type === 'abort' ||
+        chunk.type === 'error' ||
+        chunk.type === 'finish'
+      )
+    }
+    // A killed agent reports a disconnect; the user stopped it.
+    return this.phase === 'stopping' && chunk.type === 'error'
+  }
+
+  private finish(): AttemptResult {
+    const restarted = this.restartedAt !== 0
+    if (this.outcome === 'retry') {
+      return { outcome: 'retry', produced: this.produced, restarted }
+    }
+    for (const prefix of this.pending) this.options.write(prefix)
+    if (this.phase === 'stopping' && !this.sawAbort) {
+      this.options.write({ type: 'abort' })
+    }
+    return {
+      outcome: this.phase === 'nudged' ? 'stalled' : this.outcome,
+      produced: this.produced,
+      restarted,
+    }
+  }
+}
+
+/** Keeps the set of tool calls the agent reported as started, not finished. */
+function trackToolChunk(chunk: UIMessageChunk, open: Set<string>): void {
+  switch (chunk.type) {
+    case 'tool-input-start':
+    case 'tool-input-available':
+      open.add(chunk.toolCallId)
+      return
+    case 'tool-output-available':
+    case 'tool-output-error':
+    case 'tool-output-denied':
+    case 'tool-input-error':
+      open.delete(chunk.toolCallId)
+      return
+  }
+}
+
+/** Text, reasoning or tool activity: proof the agent is working. */
+function isProgressChunk(chunk: UIMessageChunk): boolean {
+  return (
+    chunk.type === 'text-delta' ||
+    chunk.type === 'reasoning-delta' ||
+    chunk.type.startsWith('tool-')
+  )
+}
+
+/** `promise`, or a rejection with the abort reason as soon as `signal` aborts. */
+function untilAborted<T>(
+  promise: Promise<T>,
+  signal?: AbortSignal,
+): Promise<T> {
+  if (!signal) return promise
+  if (signal.aborted) {
+    promise.catch(() => {})
+    return Promise.reject(abortReason(signal))
+  }
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(abortReason(signal))
+    signal.addEventListener('abort', onAbort, { once: true })
+    promise.then(
+      (value) => {
+        signal.removeEventListener('abort', onAbort)
+        resolve(value)
+      },
+      (error: unknown) => {
+        signal.removeEventListener('abort', onAbort)
+        reject(error)
+      },
+    )
+  })
+}
+
+function abortReason(signal: AbortSignal): unknown {
+  return signal.reason ?? new DOMException('Aborted', 'AbortError')
+}
+
+/** Resolves when `promise` settles or after `ms`, whichever is first. */
+function boundedBy(promise: Promise<unknown>, ms: number): Promise<void> {
+  return new Promise<void>((resolve) => {
+    const timer = setTimeout(resolve, ms)
+    promise.then(
+      () => {
+        clearTimeout(timer)
+        resolve()
+      },
+      () => {
+        clearTimeout(timer)
+        resolve()
+      },
+    )
+  })
+}
+
+/**
+ * Ends a process this server started, by pid. The parent check keeps a stale
+ * pid from a saved record (reused by an unrelated process) from being hit.
+ */
+function killOwnChild(pid: number): boolean {
+  if (!isOwnChild(pid)) return false
+  try {
+    process.kill(pid, 'SIGTERM')
+  } catch {
+    return false
+  }
+  const force = setTimeout(() => {
+    if (!isOwnChild(pid)) return
+    try {
+      process.kill(pid, 'SIGKILL')
+    } catch {
+      // Already gone.
+    }
+  }, KILL_GRACE_MS)
+  force.unref?.()
+  return true
+}
+
+function isOwnChild(pid: number): boolean {
+  if (process.platform === 'win32' || !Number.isSafeInteger(pid) || pid <= 1) {
+    return false
+  }
+  try {
+    const result = spawnSync('/bin/ps', ['-o', 'ppid=', '-p', String(pid)], {
+      encoding: 'utf-8',
+      timeout: 2_000,
+    })
+    return Number(result.stdout?.trim()) === process.pid
+  } catch {
+    return false
+  }
 }
 
 function clearIdleTimer(session: ActiveAcpSession): void {

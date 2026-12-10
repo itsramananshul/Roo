@@ -1,0 +1,152 @@
+/**
+ * @license
+ * Copyright 2026 Roo contributors
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+
+/**
+ * An ACP agent that is alive but stuck must not hold a turn forever.
+ *
+ * These run the real AcpAgentRuntime and the real acpx runtime against a fake
+ * ACP agent process (fixtures/fake-acp-agent.ts), in a child process (see
+ * fixtures/acp-runtime-probe.ts). Before the fix:
+ * - an agent that ignored session/cancel kept a "steer now" turn running
+ *   forever, and after Stop the conversation's next message never reached
+ *   the agent (acpx queued it behind the stuck prompt);
+ * - an agent that went silent left the turn running until the user steered.
+ */
+
+import { describe, expect, it } from 'bun:test'
+import { join } from 'node:path'
+import {
+  ACP_STALL_CONTINUE_MESSAGE,
+  ACP_UNRESPONSIVE_MESSAGE,
+} from '../../../../src/lib/agents/acp/acp-agent-runtime'
+
+interface ProbeResult {
+  turns: Array<{ ended: boolean; ms: number; chunks: string[] }>
+  requests: string[]
+  error?: string
+}
+
+const probeScript = join(import.meta.dir, 'fixtures', 'acp-runtime-probe.ts')
+
+/** Runs the probe; a probe that itself hangs is killed and fails the test. */
+async function probe(
+  scenario: string,
+  plan: string,
+  env: Record<string, string> = {},
+): Promise<ProbeResult> {
+  const child = Bun.spawn([process.execPath, probeScript, scenario, plan], {
+    stdout: 'pipe',
+    stderr: 'pipe',
+    env: { ...process.env, ...env },
+  })
+  const killer = setTimeout(() => child.kill('SIGKILL'), 45_000)
+  const [stdout, stderr] = await Promise.all([
+    new Response(child.stdout).text(),
+    new Response(child.stderr).text(),
+  ])
+  clearTimeout(killer)
+  await child.exited
+  // The server logger also writes JSON lines to stdout.
+  const line = stdout
+    .trim()
+    .split('\n')
+    .findLast((entry) => entry.startsWith('{"turns"'))
+  if (!line) throw new Error(`probe printed nothing: ${stderr.slice(-2000)}`)
+  return JSON.parse(line) as ProbeResult
+}
+
+describe('AcpAgentRuntime with an agent that stops responding', () => {
+  it('ends a "steer now" turn whose agent ignores the cancel, and runs the next turn', async () => {
+    const result = await probe('stuck,reply', 'steer', {
+      PROBE_GRACE_MS: '500',
+    })
+    expect(result.error).toBeUndefined()
+    const [first, second] = result.turns
+    expect(first?.ended).toBe(true)
+    expect(first?.chunks).toContain('text:turn 1: working')
+    expect(first?.chunks.at(-1)).toBe('abort')
+    expect(first?.chunks.some((chunk) => chunk.startsWith('error:'))).toBe(
+      false,
+    )
+    expect(second?.ended).toBe(true)
+    expect(second?.chunks).toContain('text:turn 2: done')
+    // The restarted agent resumed the saved session instead of a blank one.
+    expect(result.requests).toContain('session/load')
+  }, 60_000)
+
+  it('delivers the next message after Stop on an agent that ignores the cancel', async () => {
+    const result = await probe('stuck,reply', 'stop', {
+      PROBE_GRACE_MS: '500',
+    })
+    expect(result.error).toBeUndefined()
+    const second = result.turns[1]
+    expect(second?.ended).toBe(true)
+    expect(second?.chunks).toContain('text:turn 2: done')
+  }, 60_000)
+
+  it('nudges a silent agent and continues the same turn', async () => {
+    // acpx drains session updates for a moment after a reply, so the stall
+    // window stays above that drain.
+    const result = await probe('silent,reply', 'one', {
+      PROBE_STALL_MS: '1500',
+      PROBE_GRACE_MS: '3000',
+    })
+    expect(result.error).toBeUndefined()
+    const [turn] = result.turns
+    expect(turn?.ended).toBe(true)
+    expect(turn?.chunks).toContain('text:turn 2: done')
+    expect(turn?.chunks.filter((chunk) => chunk === 'finish')).toHaveLength(1)
+    expect(turn?.chunks).not.toContain('abort')
+    expect(turn?.chunks.some((chunk) => chunk.startsWith('error:'))).toBe(false)
+    // Cancelled once, then prompted again on the same process.
+    expect(result.requests.filter((m) => m === 'session/cancel')).toHaveLength(
+      1,
+    )
+    expect(result.requests.filter((m) => m === 'initialize')).toHaveLength(1)
+    expect(ACP_STALL_CONTINUE_MESSAGE).toContain('Continue the task')
+  }, 60_000)
+
+  it('restarts a stalled agent that ignores the nudge and resumes it', async () => {
+    const result = await probe('stuck,reply', 'one', {
+      PROBE_STALL_MS: '1500',
+      PROBE_GRACE_MS: '500',
+    })
+    expect(result.error).toBeUndefined()
+    const [turn] = result.turns
+    expect(turn?.ended).toBe(true)
+    expect(turn?.chunks).toContain('text:turn 1: working')
+    expect(turn?.chunks).toContain('text:turn 2: done')
+    expect(turn?.chunks.some((chunk) => chunk.startsWith('error:'))).toBe(false)
+    expect(result.requests).toContain('session/load')
+  }, 60_000)
+
+  it('ends the turn with an error when the agent never recovers', async () => {
+    const result = await probe('silent', 'one', {
+      PROBE_STALL_MS: '300',
+      PROBE_GRACE_MS: '2000',
+    })
+    expect(result.error).toBeUndefined()
+    const [turn] = result.turns
+    expect(turn?.ended).toBe(true)
+    expect(turn?.chunks).toContain(`error:${ACP_UNRESPONSIVE_MESSAGE}`)
+  }, 60_000)
+
+  it('never nudges while a tool call the agent reported is still running', async () => {
+    const result = await probe('tool,reply', 'watch', {
+      PROBE_STALL_MS: '300',
+      PROBE_GRACE_MS: '2000',
+      PROBE_WATCH_MS: '2000',
+    })
+    expect(result.error).toBeUndefined()
+    const [turn] = result.turns
+    expect(turn?.ended).toBe(true)
+    // Only the user's own abort at 2 s cancelled it; no second prompt.
+    expect(result.requests.filter((m) => m === 'session/prompt')).toHaveLength(
+      1,
+    )
+    expect(turn?.ms).toBeGreaterThanOrEqual(2_000)
+  }, 60_000)
+})

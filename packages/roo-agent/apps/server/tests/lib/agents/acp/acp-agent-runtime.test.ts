@@ -183,7 +183,11 @@ describe('AcpAgentRuntime', () => {
     expect(acpRuntime.setConfigOptionCalls).toEqual([
       { key: 'effort', value: 'high' },
     ])
-    expect(acpRuntime.startTurnCalls[0]?.signal).toBe(abortController.signal)
+    // The turn's signal reaches the prompt, combined with the stall watchdog's.
+    const promptSignal = acpRuntime.startTurnCalls[0]?.signal
+    expect(promptSignal?.aborted).toBe(false)
+    abortController.abort()
+    expect(promptSignal?.aborted).toBe(true)
   })
 
   it('replaces the process when access narrows and does not grant unattended mode', async () => {
