@@ -60,10 +60,10 @@ export async function focusElement(
   session: ProtocolApi,
   backendNodeId: number,
 ): Promise<void> {
-  const pushed = await session.DOM.pushNodesByBackendIdsToFrontend({
-    backendNodeIds: [backendNodeId],
-  })
-  await session.DOM.focus({ nodeId: pushed.nodeIds[0] })
+  // DOM.focus takes the backend id directly. Pushing it to a frontend node id
+  // first needs DOM.getDocument on this session, which nothing guarantees:
+  // without it every focus failed with "Document needs to be requested first".
+  await session.DOM.focus({ backendNodeId })
 }
 
 export async function jsClick(
