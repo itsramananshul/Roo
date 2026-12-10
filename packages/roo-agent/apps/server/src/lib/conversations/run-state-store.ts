@@ -50,6 +50,13 @@ export interface RunProgress {
   stepsSinceResume?: number
   /** When the last step was saved (ms since epoch). */
   lastStepAt?: number
+  /**
+   * A step was saved since the run first started, across all its resumes,
+   * so the user's request (or a resume note carrying it) is in the saved
+   * history. Unlike `saved`, an existing conversation does not set it.
+   * Rows from before it was recorded fall back to `saved`.
+   */
+  requestSaved?: boolean
 }
 
 export const EMPTY_RUN_PROGRESS: RunProgress = { saved: false, tabs: [] }
@@ -270,16 +277,28 @@ function toRunTabs(value: unknown): RunTab[] {
 
 function toProgress(value: unknown): RunProgress {
   if (!value || typeof value !== 'object') return EMPTY_RUN_PROGRESS
-  const { saved, tabs, panelTabs } = value as {
-    saved?: unknown
-    tabs?: unknown
-    panelTabs?: unknown
-  }
+  const { saved, tabs, panelTabs, stepsSinceResume, lastStepAt, requestSaved } =
+    value as {
+      saved?: unknown
+      tabs?: unknown
+      panelTabs?: unknown
+      stepsSinceResume?: unknown
+      lastStepAt?: unknown
+      requestSaved?: unknown
+    }
   const panels = toRunTabs(panelTabs)
+  // Every field written is read back: the step count and time are what keep
+  // a long task resuming across restarts (see planRunRecovery).
   return {
     saved: saved === true,
     tabs: toRunTabs(tabs),
     ...(panels.length > 0 && { panelTabs: panels }),
+    ...(Number.isInteger(stepsSinceResume) &&
+      (stepsSinceResume as number) >= 0 && {
+        stepsSinceResume: stepsSinceResume as number,
+      }),
+    ...(Number.isFinite(lastStepAt) && { lastStepAt: lastStepAt as number }),
+    ...(typeof requestSaved === 'boolean' && { requestSaved }),
   }
 }
 

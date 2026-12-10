@@ -156,6 +156,16 @@ export function resumesInARow(record: RunStateRecord): number {
     : record.resumeCount + 1
 }
 
+/**
+ * Whether the user's request is already in the saved history: a step of the
+ * run, or of any resume of it, was saved. If not, the resume note carries it.
+ */
+export function requestInHistory(
+  progress: RunStateRecord['progress'],
+): boolean {
+  return progress.requestSaved ?? progress.saved
+}
+
 /** Decides which interrupted runs to resume and which to abandon. */
 export function planRunRecovery(
   records: readonly RunStateRecord[],
