@@ -5,7 +5,8 @@
  * every step show as failed on the phone page before its real result came.
  */
 import { describe, expect, it } from 'bun:test'
-import { streamText } from 'ai'
+import { EventTranslator } from '@roo/acpx-ai-provider'
+import { readUIMessageStream, streamText, type UIMessage } from 'ai'
 
 function v2ModelEmitting(parts: unknown[]) {
   return {
@@ -80,5 +81,60 @@ describe('ACP tool calls in the UI stream', () => {
     for await (const chunk of result.toUIMessageStream()) types.push(chunk.type)
     // The shape the provider used to send: this is the bug being guarded.
     expect(types).toContain('tool-input-error')
+  })
+
+  it('saves one finished step per agent tool call, as the real translator emits it', async () => {
+    const translator = new EventTranslator({ generateId: () => 'id' })
+    const events = [
+      {
+        type: 'tool_call',
+        toolCallId: 'c3',
+        title: 'bun test',
+        status: 'pending',
+        text: '',
+      },
+      {
+        type: 'tool_call',
+        toolCallId: 'c3',
+        title: 'bun test',
+        status: 'in_progress',
+        text: '{"cmd":"bun test"}',
+      },
+      {
+        type: 'tool_call',
+        toolCallId: 'c3',
+        title: 'bun test',
+        status: 'completed',
+        text: '{"cmd":"bun test"}',
+      },
+      { type: 'text_delta', text: 'done', stream: 'output' },
+    ]
+    const parts: unknown[] = [{ type: 'stream-start', warnings: [] }]
+    for (const event of events)
+      parts.push(...translator.translate(event as never))
+    parts.push(...translator.flush())
+    parts.push({
+      type: 'finish',
+      finishReason: 'stop',
+      usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 },
+    })
+    const result = streamText({
+      model: v2ModelEmitting(parts) as never,
+      prompt: 'go',
+    })
+    let last: UIMessage | undefined
+    for await (const message of readUIMessageStream({
+      stream: result.toUIMessageStream(),
+    }))
+      last = message
+    const toolParts = (last?.parts ?? []).filter(
+      (part) => part.type === 'dynamic-tool' || part.type.startsWith('tool-'),
+    ) as Array<{ type: string; toolCallId: string; state: string }>
+    // Before the fix the start was filed as a static `tool-bun test` part
+    // and the call as a separate dynamic one, so history held two steps
+    // per call and the unfinished one showed as interrupted.
+    expect(
+      toolParts.map((part) => [part.type, part.toolCallId, part.state]),
+    ).toEqual([['dynamic-tool', 'c3', 'output-available']])
   })
 })

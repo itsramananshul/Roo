@@ -157,8 +157,14 @@ describe('tool_call — pending and in_progress', () => {
         status: 'pending',
       }),
     ])
-    expect(parts).toEqual([
-      { type: 'tool-input-start', id: 't1', toolName: 'greet' },
+    expect(parts as unknown[]).toEqual([
+      {
+        type: 'tool-input-start',
+        id: 't1',
+        toolName: 'greet',
+        providerExecuted: true,
+        dynamic: true,
+      },
       { type: 'tool-input-delta', id: 't1', delta: '{"x":1}' },
     ])
   })
@@ -167,10 +173,12 @@ describe('tool_call — pending and in_progress', () => {
     const t = newTranslator()
     const parts = feed(t, [tool({ toolCallId: 't1' })])
     const start = parts.find((p) => p.type === 'tool-input-start')
-    expect(start).toEqual({
+    expect(start as unknown).toEqual({
       type: 'tool-input-start',
       id: 't1',
       toolName: 'tool',
+      providerExecuted: true,
+      dynamic: true,
     })
   })
 
