@@ -189,7 +189,11 @@ export function usePushToTalk({
         if (!session) return
         const text = await session.stop()
         if (text) onTranscriptRef.current(text, { hold: effect.hold })
-        else if (settingsRef.current.engine === 'browser') {
+        else if (settingsRef.current.engine !== 'browser') {
+          toast.info(
+            'Roo didn’t hear any words in that recording. Hold the key a little longer while you speak, or check the input device in System Settings → Sound.',
+          )
+        } else {
           toast.info(
             'The browser’s speech engine returned no text. If that keeps happening, switch to “This Mac” or your AI provider in Settings → Voice input.',
             {

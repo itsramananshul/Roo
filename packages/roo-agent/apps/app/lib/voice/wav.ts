@@ -7,6 +7,19 @@
 
 export const LOCAL_SAMPLE_RATE = 16_000
 
+/**
+ * Below this peak a clip holds no sound at all. macOS hands an app pure
+ * silence, not an error, when its microphone access is missing or stale.
+ */
+const SILENCE_PEAK = 1e-4
+
+export function isSilentRecording(samples: Float32Array): boolean {
+  for (const sample of samples) {
+    if (Math.abs(sample) >= SILENCE_PEAK) return false
+  }
+  return true
+}
+
 /** A RIFF/WAVE file of 16-bit little-endian PCM, one channel. */
 export function encodeWav(samples: Float32Array, sampleRate: number): Blob {
   const dataBytes = samples.length * 2
@@ -46,7 +59,9 @@ export function encodeWav(samples: Float32Array, sampleRate: number): Blob {
  * OfflineAudioContext with one output channel does the down-mix and the
  * resampling.
  */
-export async function recordingToWav(recording: Blob): Promise<Blob> {
+export async function recordingToWav(
+  recording: Blob,
+): Promise<{ wav: Blob; silent: boolean }> {
   const bytes = await recording.arrayBuffer()
   const decoder = new AudioContext()
   let decoded: AudioBuffer
@@ -61,6 +76,9 @@ export async function recordingToWav(recording: Blob): Promise<Blob> {
   source.buffer = decoded
   source.connect(offline.destination)
   source.start()
-  const rendered = await offline.startRendering()
-  return encodeWav(rendered.getChannelData(0), LOCAL_SAMPLE_RATE)
+  const samples = (await offline.startRendering()).getChannelData(0)
+  return {
+    wav: encodeWav(samples, LOCAL_SAMPLE_RATE),
+    silent: isSilentRecording(samples),
+  }
 }
