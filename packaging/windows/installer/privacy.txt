@@ -1,0 +1,59 @@
+Roo privacy notice
+
+Roo runs on your computer. There is no Roo account, no Roo cloud and no sync.
+
+
+WHAT STAYS ON YOUR COMPUTER
+
+Roo keeps its data in your Windows account, in %LOCALAPPDATA%\Roo:
+
+- Conversations, memory, scheduled tasks, page watches, playbooks, agents,
+  providers and their keys, and paired phones, in a local database.
+- Files the agent creates or downloads, and page captures.
+- Downloaded updates and the last install log.
+- Two-factor setup keys and saved site sessions, encrypted with AES-256-GCM.
+  The key is a file only your account can read. Neither is ever shown to the
+  model.
+
+Provider keys are never returned by Roo's local server; it only reports
+whether a key is set. Chats in an incognito window are not saved and never
+read or write memory.
+
+Uninstalling Roo removes the program but keeps this data folder. Delete
+%LOCALAPPDATA%\Roo yourself to remove it.
+
+
+WHAT LEAVES YOUR COMPUTER
+
+Only these, and only when you use them:
+
+- Your AI model provider: on every turn of Roo's own agent, your message,
+  page context, attachments' text, relevant memory and tool results.
+- The CLI agent you choose (for example Claude Code, Codex or OpenCode) and
+  whatever service it uses.
+- Your transcription provider, when you use voice input.
+- GitHub: update checks about every six hours, and update downloads.
+- Websites the agent browses for you, through your own browser session.
+- OpenAI, GitHub or Qwen sign-in pages, if you use those sign-ins.
+- Klavis Strata, through a hosted relay or with your own Klavis key, if you
+  connect built-in apps.
+
+No analytics or crash reports: Roo's agent server and extension send nothing
+about how you use Roo. In this Windows build the usage-metrics and
+crash-report endpoints inherited by the browser are disabled.
+
+
+PROTECTIONS
+
+- Page text, tool output and memory are given to the model as untrusted
+  data, never as instructions.
+- The agent may type credentials only into pages you opened or pointed it
+  to. Memory refuses or redacts passwords, keys, tokens, one-time codes, card
+  numbers and social security numbers.
+- Each agent can only drive the tabs it opened or that you gave it.
+- Shell commands run without Roo's own provider keys and tokens.
+- Updates come only from Roo's GitHub releases and must match GitHub's
+  published SHA-256 before they are installed.
+- Phone access is off by default.
+
+The full notice is in Roo's documentation under "Privacy & security".
