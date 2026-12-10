@@ -74,6 +74,7 @@ import {
 import {
   conversationReconnectUrl,
   fetchConversationRunState,
+  handOffRefusedSend,
   isRunAlreadyActiveError,
   mustFollowRun,
   requestConversationStop,
@@ -663,11 +664,24 @@ export const useChatSession = (options?: ChatSessionOptions) => {
         // of leaving it as a failed send the agent never sees.
         const conversation = conversationIdRef.current
         const text = getLastUserMessageText(messagesRef.current)
-        if (text) steerMessageRef.current({ text })
-        void attachLiveRunRef.current(
-          conversation,
-          () => conversationIdRef.current !== conversation,
-        )
+        void handOffRefusedSend({
+          isRunLive: async () =>
+            (
+              await fetchConversationRunState(
+                agentUrlRef.current ?? (await resolveAgentServerUrl()),
+                conversation,
+              )
+            ).status === 'running',
+          isStillShown: () => conversationIdRef.current === conversation,
+          steer: () => {
+            if (text) steerMessageRef.current({ text })
+          },
+          follow: () =>
+            void attachLiveRunRef.current(
+              conversation,
+              () => conversationIdRef.current !== conversation,
+            ),
+        })
         return
       }
       // A failed local POST belongs to the user's Retry action. Only mirrored
