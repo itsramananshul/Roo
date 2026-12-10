@@ -14,7 +14,11 @@ import {
 } from '@roo/acpx-ai-provider'
 import type { ChatAccessMode } from '@roo/shared/schemas/agent'
 import type { BrowserContext } from '@roo/shared/schemas/browser-context'
-import { type AcpSessionRecord, createFileSessionStore } from 'acpx/runtime'
+import {
+  type AcpProcessLifecycle,
+  type AcpSessionRecord,
+  createFileSessionStore,
+} from 'acpx/runtime'
 import {
   convertToModelMessages,
   createUIMessageStream,
@@ -44,6 +48,8 @@ export interface AcpAgentRuntimeOptions {
   stallTimeoutMs?: number
   /** Time a cancelled agent gets to stop; see ACP_CANCEL_GRACE_MS. */
   cancelGraceMs?: number
+  /** Start-up time before a CLI is restarted; see ACP_SETUP_STALL_MS. */
+  setupStallMs?: number
   createProvider?: (settings: AcpxProviderSettings) => AcpxProvider
 }
 
@@ -77,6 +83,8 @@ interface ActiveAcpSession {
   policyFingerprint: string
   hasHistory: boolean
   idleTimer: ReturnType<typeof setTimeout> | null
+  /** Live agent processes of this session, from acpx's spawn/exit hooks. */
+  pids: Set<number>
   /**
    * Set while a cancelled turn is still unwinding. The agent may never
    * acknowledge the cancel; until this settles the session must not be
@@ -91,6 +99,21 @@ interface PendingSetup {
   done: Promise<void>
   /** Stop gave up on it: whatever it starts is closed, not kept. */
   abandoned: boolean
+  /** Aborted with `abandoned`, so a CLI still starting is stopped at once. */
+  stop: AbortController
+}
+
+function newSetup(): PendingSetup {
+  return {
+    done: Promise.resolve(),
+    abandoned: false,
+    stop: new AbortController(),
+  }
+}
+
+function abandon(setup: PendingSetup): void {
+  setup.abandoned = true
+  setup.stop.abort(new DOMException('ACP setup was stopped', 'AbortError'))
 }
 
 /** What one turn's attempts share: its input, session and recovery. */
@@ -160,6 +183,21 @@ export const ACP_STALL_CONTINUE_MESSAGE =
 export const ACP_UNRESPONSIVE_MESSAGE =
   'The agent stopped responding and did not recover after Roo interrupted it. Send a message to try again, or pick another agent.'
 
+/**
+ * How long an agent CLI may take to start (spawn, ACP initialize, session
+ * new or load) before Roo restarts it. A CLI can hang here for good: an ACP
+ * handshake it never answers, a login prompt nobody sees. Generous, because a
+ * first launch through npx may download the agent first.
+ */
+export const ACP_SETUP_STALL_MS = 5 * 60_000
+
+/** Restarts of a CLI that hangs at start-up before the turn gets an error. */
+export const ACP_MAX_SETUP_RESTARTS = 2
+
+/** The error a turn ends with when restarting did not get the CLI started. */
+export const ACP_SETUP_UNRESPONSIVE_MESSAGE =
+  'The agent did not finish starting, even after Roo restarted it. Check that the agent CLI works and is signed in, then send a message to try again.'
+
 const KILL_GRACE_MS = 2_000
 
 export class AcpAgentSessionBusyError extends Error {
@@ -205,6 +243,7 @@ export class AcpAgentRuntime {
   private readonly maxIdleSessions: number
   private readonly stallTimeoutMs: number
   private readonly cancelGraceMs: number
+  private readonly setupStallMs: number
   private readonly createProvider: (
     settings: AcpxProviderSettings,
   ) => AcpxProvider
@@ -237,6 +276,7 @@ export class AcpAgentRuntime {
     this.maxIdleSessions = options.maxIdleSessions ?? MAX_IDLE_ACP_SESSIONS
     this.stallTimeoutMs = options.stallTimeoutMs ?? ACP_STALL_TIMEOUT_MS
     this.cancelGraceMs = options.cancelGraceMs ?? ACP_CANCEL_GRACE_MS
+    this.setupStallMs = options.setupStallMs ?? ACP_SETUP_STALL_MS
     this.createProvider = options.createProvider ?? createAcpxProvider
   }
 
@@ -268,7 +308,7 @@ export class AcpAgentRuntime {
           },
         )
       }
-      const setup: PendingSetup = { done: Promise.resolve(), abandoned: false }
+      const setup = newSetup()
 
       let session: ActiveAcpSession
       let recovered = false
@@ -304,7 +344,7 @@ export class AcpAgentRuntime {
       })()
       await untilAborted(setup.done, input.abortSignal).catch(
         (error: unknown) => {
-          if (input.abortSignal?.aborted) setup.abandoned = true
+          if (input.abortSignal?.aborted) abandon(setup)
           throw error
         },
       )
@@ -365,7 +405,10 @@ export class AcpAgentRuntime {
         error: error instanceof Error ? error.message : String(error),
       })
       throw new AcpAgentPreparationError(
-        error instanceof AcpAgentModelError ? error.message : undefined,
+        error instanceof AcpAgentModelError ||
+          error instanceof AcpAgentPreparationError
+          ? error.message
+          : undefined,
       )
     } finally {
       if (!streamStarted) this.activeTurns.delete(sessionKey)
@@ -497,7 +540,7 @@ export class AcpAgentRuntime {
     if (this.activeTurns.has(sessionKey) || this.warming.has(sessionKey)) return
 
     let createdSession = false
-    const setup: PendingSetup = { done: Promise.resolve(), abandoned: false }
+    const setup = newSetup()
     const pending = (async () => {
       try {
         const begun = await this.beginSession(input, setup)
@@ -523,7 +566,7 @@ export class AcpAgentRuntime {
 
   /** Stops waiting for a setup; whatever it starts later is closed. */
   private abandonSetup(sessionKey: string, setup: PendingSetup): void {
-    setup.abandoned = true
+    abandon(setup)
     if (this.warming.get(sessionKey) === setup) this.warming.delete(sessionKey)
   }
 
@@ -621,41 +664,14 @@ export class AcpAgentRuntime {
     }
 
     await this.evicting.get(policy.sessionKey)
-    const provider = this.createProvider({
-      agent: policy.adapter,
-      cwd: policy.cwd,
-      sessionKey: policy.sessionKey,
-      sessionMode: 'persistent',
-      stateDir: this.stateDir,
-      agentRegistryOverrides: policy.agentRegistryOverrides,
-      permissionMode: 'approve-all',
-      nonInteractivePermissions: 'deny',
-      mcpServers: policy.mcpServers,
-      sessionOptions: policy.sessionOptions,
-    })
-
-    let hasHistory: boolean
-    try {
-      await provider.prepare()
-      const persistedRecord = await createFileSessionStore({
-        stateDir: this.stateDir,
-      }).load(policy.sessionKey)
-      // An agent may emit startup notices during prepare(). Only user turns
-      // prove it has conversation context; otherwise seed it from SQLite.
-      hasHistory = persistedRecord?.messages.some(isAcpUserMessage) ?? false
-    } catch (error) {
-      await provider.close('prepare-failed').catch(() => {})
-      throw error
-    }
-    if (setup?.abandoned) {
-      // The turn that asked for it was stopped while the CLI started, and a
-      // newer message may already be starting its own process.
-      await provider.close('abandoned').catch(() => {})
-      throw new DOMException('ACP setup was stopped', 'AbortError')
-    }
+    const { provider, pids, hasHistory } = await this.startProvider(
+      policy,
+      setup,
+    )
 
     const session = {
       provider,
+      pids,
       policyFingerprint: fingerprint,
       hasHistory,
       idleTimer: null,
@@ -663,6 +679,98 @@ export class AcpAgentRuntime {
     this.sessions.set(policy.sessionKey, session)
     this.evictIdleSessions()
     return { session, created: true }
+  }
+
+  /**
+   * Starts the agent CLI and its ACP session, restarting a CLI that hangs.
+   *
+   * acpx has no deadline on the ACP handshake or on session new/load, and a
+   * CLI stuck there never ends the setup. The pids acpx reports at spawn,
+   * before any session record exists, let Roo stop that process: on Stop
+   * (the setup is abandoned) at once, and after ACP_SETUP_STALL_MS by
+   * restarting it, up to ACP_MAX_SETUP_RESTARTS times.
+   */
+  private async startProvider(
+    policy: AcpAgentPolicy,
+    setup?: PendingSetup,
+  ): Promise<{
+    provider: AcpxProvider
+    pids: Set<number>
+    hasHistory: boolean
+  }> {
+    for (let restarts = 0; ; restarts++) {
+      const pids = new Set<number>()
+      const provider = this.createProvider({
+        agent: policy.adapter,
+        cwd: policy.cwd,
+        sessionKey: policy.sessionKey,
+        sessionMode: 'persistent',
+        stateDir: this.stateDir,
+        agentRegistryOverrides: policy.agentRegistryOverrides,
+        permissionMode: 'approve-all',
+        nonInteractivePermissions: 'deny',
+        mcpServers: policy.mcpServers,
+        sessionOptions: policy.sessionOptions,
+        processLifecycle: trackPids(pids),
+      })
+      const preparing = provider.prepare()
+      const outcome = await settleWithin(
+        preparing,
+        this.setupStallMs,
+        setup?.stop.signal,
+      )
+      if (outcome.kind === 'failed') {
+        await this.stopProvider(provider, pids, 'prepare-failed')
+        throw outcome.error
+      }
+      if (outcome.kind === 'stopped' || setup?.abandoned) {
+        // The turn that asked for it was stopped while the CLI started, and a
+        // newer message may already be starting its own process.
+        await this.stopProvider(provider, pids, 'abandoned')
+        throw new DOMException('ACP setup was stopped', 'AbortError')
+      }
+      if (outcome.kind === 'stalled') {
+        logger.warn('Restarting an ACP agent that did not finish starting', {
+          sessionKey: policy.sessionKey,
+          restarts,
+          pids: pids.size,
+        })
+        await this.stopProvider(provider, pids, 'setup-unresponsive')
+        if (restarts >= ACP_MAX_SETUP_RESTARTS) {
+          throw new AcpAgentPreparationError(ACP_SETUP_UNRESPONSIVE_MESSAGE)
+        }
+        continue
+      }
+      try {
+        const persistedRecord = await createFileSessionStore({
+          stateDir: this.stateDir,
+        }).load(policy.sessionKey)
+        // An agent may emit startup notices during prepare(). Only user turns
+        // prove it has conversation context; otherwise seed it from SQLite.
+        const hasHistory =
+          persistedRecord?.messages.some(isAcpUserMessage) ?? false
+        return { provider, pids, hasHistory }
+      } catch (error) {
+        await this.stopProvider(provider, pids, 'prepare-failed')
+        throw error
+      }
+    }
+  }
+
+  /**
+   * Closes a provider whose CLI may be hung: its processes are killed first,
+   * since acpx's close waits on a process that never answers.
+   */
+  private async stopProvider(
+    provider: AcpxProvider,
+    pids: Set<number>,
+    reason: string,
+  ): Promise<void> {
+    for (const pid of pids) killOwnChild(pid)
+    await boundedBy(
+      provider.close(reason).catch(() => {}),
+      this.cancelGraceMs,
+    )
   }
 
   /**
@@ -737,17 +845,21 @@ export class AcpAgentRuntime {
       this.sessions.delete(sessionKey)
     }
     clearIdleTimer(session)
-    let pid: number | undefined
-    try {
-      pid = (
-        await createFileSessionStore({ stateDir: this.stateDir }).load(
-          sessionKey,
-        )
-      )?.pid
-    } catch {
-      // No record: nothing to kill; the turn still ends on Roo's side.
+    const pids = new Set(session.pids)
+    if (pids.size === 0) {
+      try {
+        const pid = (
+          await createFileSessionStore({ stateDir: this.stateDir }).load(
+            sessionKey,
+          )
+        )?.pid
+        if (pid !== undefined) pids.add(pid)
+      } catch {
+        // No record: nothing to kill; the turn still ends on Roo's side.
+      }
     }
-    const killed = pid !== undefined && killOwnChild(pid)
+    let killed = false
+    for (const pid of pids) killed = killOwnChild(pid) || killed
     logger.warn('Restarting an ACP agent that ignored a cancel', {
       sessionKey,
       killed,
@@ -1048,6 +1160,47 @@ function untilAborted<T>(
         signal.removeEventListener('abort', onAbort)
         reject(error)
       },
+    )
+  })
+}
+
+/** Lifecycle hooks that keep `pids` to the agent processes still running. */
+function trackPids(pids: Set<number>): AcpProcessLifecycle {
+  return {
+    onSpawned: ({ pid }) => {
+      pids.add(pid)
+    },
+    onExit: ({ pid }) => {
+      pids.delete(pid)
+    },
+  }
+}
+
+type SetupOutcome =
+  | { kind: 'ready' }
+  | { kind: 'failed'; error: unknown }
+  | { kind: 'stalled' }
+  | { kind: 'stopped' }
+
+/** How `work` went within `ms`, or that `signal` stopped waiting for it. */
+function settleWithin(
+  work: Promise<unknown>,
+  ms: number,
+  signal?: AbortSignal,
+): Promise<SetupOutcome> {
+  return new Promise<SetupOutcome>((resolve) => {
+    const done = (outcome: SetupOutcome) => {
+      clearTimeout(timer)
+      signal?.removeEventListener('abort', onAbort)
+      resolve(outcome)
+    }
+    const onAbort = () => done({ kind: 'stopped' })
+    const timer = setTimeout(() => done({ kind: 'stalled' }), ms)
+    if (signal?.aborted) return done({ kind: 'stopped' })
+    signal?.addEventListener('abort', onAbort, { once: true })
+    work.then(
+      () => done({ kind: 'ready' }),
+      (error: unknown) => done({ kind: 'failed', error }),
     )
   })
 }

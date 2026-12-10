@@ -14,11 +14,14 @@
  *   forever, and after Stop the conversation's next message never reached
  *   the agent (acpx queued it behind the stuck prompt);
  * - an agent that went silent left the turn running until the user steered.
+ * - a CLI that never answered ACP initialize held the turn forever, and one
+ *   abandoned by Stop while starting stayed alive.
  */
 
 import { describe, expect, it } from 'bun:test'
 import { join } from 'node:path'
 import {
+  ACP_SETUP_UNRESPONSIVE_MESSAGE,
   ACP_STALL_CONTINUE_MESSAGE,
   ACP_UNRESPONSIVE_MESSAGE,
 } from '../../../../src/lib/agents/acp/acp-agent-runtime'
@@ -26,6 +29,9 @@ import {
 interface ProbeResult {
   turns: Array<{ ended: boolean; ms: number; chunks: string[] }>
   requests: string[]
+  /** Agent processes started, and how many were still alive at the end. */
+  launches: number
+  alive: number
   error?: string
 }
 
@@ -148,5 +154,46 @@ describe('AcpAgentRuntime with an agent that stops responding', () => {
       1,
     )
     expect(turn?.ms).toBeGreaterThanOrEqual(2_000)
+  }, 60_000)
+})
+
+describe('AcpAgentRuntime with an agent CLI that hangs while starting', () => {
+  it('kills a CLI stopped while it hangs in initialize', async () => {
+    const result = await probe('reply', 'stop-setup', { PROBE_INIT: 'hang' })
+    expect(result.error).toBeUndefined()
+    const [turn] = result.turns
+    expect(turn?.ended).toBe(true)
+    expect(turn?.ms).toBeLessThan(5_000)
+    expect(result.launches).toBe(1)
+    expect(result.alive).toBe(0)
+  }, 60_000)
+
+  it('restarts a CLI that hangs in initialize and runs the turn', async () => {
+    const result = await probe('reply', 'one', {
+      PROBE_INIT: 'hang:1',
+      PROBE_SETUP_MS: '1000',
+    })
+    expect(result.error).toBeUndefined()
+    const [turn] = result.turns
+    expect(turn?.ended).toBe(true)
+    expect(turn?.chunks).toContain('text:turn 1: done')
+    expect(result.launches).toBe(2)
+    // Only the restarted, working process is left (kept warm for reuse).
+    expect(result.alive).toBe(1)
+  }, 60_000)
+
+  it('reports a CLI that never starts after the restarts, leaving none behind', async () => {
+    const result = await probe('reply', 'one', {
+      PROBE_INIT: 'hang',
+      PROBE_SETUP_MS: '700',
+    })
+    expect(result.error).toBeUndefined()
+    const [turn] = result.turns
+    expect(turn?.ended).toBe(true)
+    expect(turn?.chunks).toEqual([
+      `setup-error:${ACP_SETUP_UNRESPONSIVE_MESSAGE}`,
+    ])
+    expect(result.launches).toBe(3)
+    expect(result.alive).toBe(0)
   }, 60_000)
 })

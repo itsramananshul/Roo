@@ -19,9 +19,13 @@
  *   second turn starts right away.
  * - `one`: a single turn, read to its end.
  * - `watch`: a single turn, aborted after `PROBE_WATCH_MS`.
+ * - `stop-setup`: a single turn, stopped after 500 ms (while a hanging agent
+ *   is still starting).
+ * `PROBE_INIT` is passed to the agent as `FAKE_ACP_INIT`. On exit the probe
+ * reports which agent processes were still alive (before it kills them).
  */
 
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createAcpxProvider } from '@roo/acpx-ai-provider'
@@ -40,6 +44,7 @@ const runtime = new AcpAgentRuntime({
   stateDir: join(dir, 'state'),
   stallTimeoutMs: env('PROBE_STALL_MS', 60_000),
   cancelGraceMs: env('PROBE_GRACE_MS', 1_000),
+  setupStallMs: env('PROBE_SETUP_MS', 60_000),
   createProvider: (settings) =>
     createAcpxProvider({
       ...settings,
@@ -48,6 +53,7 @@ const runtime = new AcpAgentRuntime({
           'env',
           `FAKE_ACP_SCENARIO=${scenario}`,
           `FAKE_ACP_LOG=${log}`,
+          `FAKE_ACP_INIT=${process.env.PROBE_INIT ?? ''}`,
           process.execPath,
           join(import.meta.dir, 'fake-acp-agent.ts'),
         ],
@@ -87,26 +93,37 @@ async function turn(
     role: 'user',
     parts: [{ type: 'text', text }],
   }
-  const stream = await runtime.stream({
-    agent,
-    conversationId: 'c1',
-    browserToolLeaseToken: 'lease',
-    readOnly: false,
-    messages: [message],
-    abortSignal: controller.signal,
-  })
-  const reader = stream.getReader()
+  let reader: ReadableStreamDefaultReader<UIMessageChunk> | undefined
   let stopped: Promise<unknown> | undefined
   if (options.abortAfterMs !== undefined) {
     setTimeout(() => {
       controller.abort()
-      if (options.stop) stopped = reader.cancel('stop')
+      if (options.stop) stopped = reader?.cancel('stop')
     }, options.abortAfterMs)
   }
+  // Stop can land while the agent is still starting: stream() then rejects.
+  const stream = await runtime
+    .stream({
+      agent,
+      conversationId: 'c1',
+      browserToolLeaseToken: 'lease',
+      readOnly: false,
+      messages: [message],
+      abortSignal: controller.signal,
+    })
+    .catch((cause: unknown) => {
+      chunks.push(
+        `setup-error:${cause instanceof Error ? cause.message : String(cause)}`,
+      )
+      return undefined
+    })
+  if (!stream) return { ended: true, ms: Date.now() - started, chunks }
+  reader = stream.getReader()
+  const read = reader
   const ended = await Promise.race([
     (async () => {
       for (;;) {
-        const next = await reader.read()
+        const next = await read.read()
         if (next.done) return true
         chunks.push(describe(next.value))
       }
@@ -128,6 +145,8 @@ try {
   } else if (plan === 'stop') {
     turns.push(await turn('one', { abortAfterMs: 300, stop: true }))
     turns.push(await turn('two'))
+  } else if (plan === 'stop-setup') {
+    turns.push(await turn('one', { abortAfterMs: 500, stop: true }))
   } else if (plan === 'watch') {
     const watchMs = env('PROBE_WATCH_MS', 2_000)
     turns.push(await turn('one', { abortAfterMs: watchMs }))
@@ -137,12 +156,23 @@ try {
 } catch (cause) {
   error = cause instanceof Error ? cause.message : String(cause)
 }
-const requests = readFileSync(log, 'utf8')
+// Give killed processes a moment to be reaped before checking for survivors.
+await Bun.sleep(env('PROBE_SETTLE_MS', 300))
+const requests = (existsSync(log) ? readFileSync(log, 'utf8') : '')
   .trim()
   .split('\n')
   .filter(Boolean)
   .map((line) => JSON.parse(line) as { method: string; pid: number })
-for (const pid of new Set(requests.map((request) => request.pid))) {
+const pids = [...new Set(requests.map((request) => request.pid))]
+const alive = pids.filter((pid) => {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch {
+    return false
+  }
+})
+for (const pid of pids) {
   try {
     process.kill(pid, 'SIGKILL')
   } catch {
@@ -151,6 +181,6 @@ for (const pid of new Set(requests.map((request) => request.pid))) {
 }
 rmSync(dir, { recursive: true, force: true })
 process.stdout.write(
-  `${JSON.stringify({ turns, requests: requests.map((r) => r.method), error })}\n`,
+  `${JSON.stringify({ turns, requests: requests.map((r) => r.method), launches: pids.length, alive: alive.length, error })}\n`,
 )
 process.exit(0)
