@@ -145,6 +145,40 @@ describe('clipboard tool', () => {
     ])
   })
 
+  it('frees the clipboard for other runs when a stuck call is stopped', async () => {
+    const stuck = fakeBrowser({ focused: true, permission: 'granted' })
+    const session = (
+      (await stuck.browser.pages.getSession(1)) as unknown as {
+        session: {
+          Runtime: { evaluate: (p: { expression: string }) => Promise<unknown> }
+        }
+      }
+    ).session
+    const evaluate = session.Runtime.evaluate
+    session.Runtime.evaluate = (params) =>
+      params.expression === 'navigator.clipboard.readText()'
+        ? new Promise(() => {})
+        : evaluate(params)
+    const stop = new AbortController()
+    const hung = executeTool(
+      clipboard,
+      { page: 1, action: 'read' },
+      { session: stuck.browser, signal: stop.signal },
+    ).catch((error: Error) => error)
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    stop.abort()
+    expect(await hung).toBeInstanceOf(Error)
+
+    const other = fakeBrowser({ focused: true, permission: 'granted' })
+    const result = await executeTool(
+      clipboard,
+      { page: 1, action: 'read' },
+      { session: other.browser },
+    )
+    expect(result.isError).toBeFalsy()
+    expect(textOf(result)).toContain('user copied this')
+  })
+
   it('does not touch permissions that are already granted', async () => {
     const { browser, calls } = fakeBrowser({
       permission: 'granted',
