@@ -16,6 +16,11 @@ export interface LoadState {
    * the load resumes once the dialog is answered (see PageUiTracker).
    */
   dialog?: boolean
+  /**
+   * True when the server had not answered the navigation yet. Until it does
+   * the browser holds every read of the page, so callers should not try one.
+   */
+  awaitingResponse?: boolean
 }
 
 /** Calls `listener` when a JavaScript dialog is (or becomes) open on the page; returns an unsubscribe. */
@@ -124,9 +129,72 @@ async function readLoadState(
 
 function isSessionGone(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error)
-  return /session with given id not found|no target with given id|target closed|cdp not connected/i.test(
+  return /session with given id not found|no target with given id|target closed|page crashed|cdp not connected/i.test(
     message,
   )
+}
+
+/**
+ * Waits for the browser to answer a navigation command. Page.navigate only
+ * answers once the server sends a response, and not at all while a
+ * leave-page (beforeunload) dialog is up, so this returns at a dialog or at
+ * the return-control point instead (the navigation itself carries on).
+ */
+async function untilNavigationAnswered(
+  request: Promise<unknown>,
+  url: string,
+  opts: LoadWaitOptions,
+  watchDialog: DialogWatch | undefined,
+): Promise<LoadState | undefined> {
+  const returnAfterMs =
+    opts.returnAfterMs ??
+    (opts.signal ? Number.POSITIVE_INFINITY : TIMEOUTS.PAGE_LOAD_WAIT)
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let unwatch = () => {}
+  let onAbort = () => {}
+  try {
+    return await Promise.race([
+      request.then(() => undefined),
+      new Promise<LoadState>((resolve) => {
+        // A dialog already open when the command went out is discarded by
+        // the navigation itself; only one opening now (beforeunload) blocks.
+        let subscribing = true
+        unwatch =
+          watchDialog?.(() => {
+            if (!subscribing)
+              resolve({
+                complete: false,
+                readyState: 'unknown',
+                url,
+                dialog: true,
+              })
+          }) ?? unwatch
+        subscribing = false
+      }),
+      new Promise<LoadState>((resolve, reject) => {
+        if (Number.isFinite(returnAfterMs)) {
+          timer = setTimeout(
+            () =>
+              resolve({
+                complete: false,
+                readyState: 'waiting for the server to respond',
+                url,
+                awaitingResponse: true,
+              }),
+            Math.max(0, returnAfterMs),
+          )
+        }
+        onAbort = () => reject(abortError(opts.signal))
+        if (opts.signal?.aborted) onAbort()
+        else opts.signal?.addEventListener('abort', onAbort, { once: true })
+      }),
+    ])
+  } finally {
+    if (timer) clearTimeout(timer)
+    unwatch()
+    opts.signal?.removeEventListener('abort', onAbort)
+    request.catch(() => {})
+  }
 }
 
 /** Navigation for a single page: url / reload / back / forward, each awaiting load. */
@@ -146,35 +214,64 @@ export class Navigation {
     const { session } = await this.pages.getSession(this.pageId, {
       allowUnresponsive: true,
     })
-    await session.Page.navigate({ url })
-    return waitForLoad(session, opts, this.watchDialog)
+    return this.navigateAndWait(
+      session,
+      session.Page.navigate({ url }),
+      url,
+      opts,
+    )
   }
 
   async reload(opts: LoadWaitOptions = {}): Promise<LoadState> {
     const { session } = await this.pages.getSession(this.pageId, {
       allowUnresponsive: true,
     })
-    await session.Page.reload()
-    return waitForLoad(session, opts, this.watchDialog)
+    return this.navigateAndWait(session, session.Page.reload(), '', opts)
   }
 
   async back(opts: LoadWaitOptions = {}): Promise<LoadState> {
-    return this.history('back', opts)
+    return this.history(-1, opts)
   }
 
   async forward(opts: LoadWaitOptions = {}): Promise<LoadState> {
-    return this.history('forward', opts)
+    return this.history(1, opts)
   }
 
+  /**
+   * Moves through the session history from the browser side. Running
+   * history.back() in the page instead hung on a page frozen by a dialog
+   * (renderer calls get no answer, and awaitPromise has no request timeout).
+   */
   private async history(
-    direction: 'back' | 'forward',
+    step: 1 | -1,
     opts: LoadWaitOptions,
   ): Promise<LoadState> {
-    const { session } = await this.pages.getSession(this.pageId)
-    await session.Runtime.evaluate({
-      expression: `history.${direction}()`,
-      awaitPromise: true,
+    const { session } = await this.pages.getSession(this.pageId, {
+      allowUnresponsive: true,
     })
-    return waitForLoad(session, opts, this.watchDialog)
+    const { currentIndex, entries } = await session.Page.getNavigationHistory()
+    const entry = entries[currentIndex + step]
+    if (!entry) return waitForLoad(session, opts, this.watchDialog)
+    return this.navigateAndWait(
+      session,
+      session.Page.navigateToHistoryEntry({ entryId: entry.id }),
+      entry.url,
+      opts,
+    )
+  }
+
+  private async navigateAndWait(
+    session: ProtocolApi,
+    request: Promise<unknown>,
+    url: string,
+    opts: LoadWaitOptions,
+  ): Promise<LoadState> {
+    const early = await untilNavigationAnswered(
+      request,
+      url,
+      opts,
+      this.watchDialog,
+    )
+    return early ?? waitForLoad(session, opts, this.watchDialog)
   }
 }

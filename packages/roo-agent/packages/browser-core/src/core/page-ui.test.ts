@@ -204,3 +204,55 @@ describe('PageUiTracker', () => {
     expect(tracker.supported).toBe(false)
   })
 })
+
+describe('PageUiTracker pending navigations', () => {
+  it('tracks a main-frame navigation until it commits or stops', () => {
+    const cdp = fakeConnection()
+    const tracker = new PageUiTracker(cdp.connection)
+    tracker.bindPage(3, 'S3', 'T3')
+    cdp.emitSession(
+      'Page.frameStartedNavigating',
+      {
+        frameId: 'T3',
+        url: 'https://slow.test/',
+        navigationType: 'differentDocument',
+      },
+      'S3',
+    )
+    expect(tracker.pendingNavigation(3)).toMatchObject({
+      url: 'https://slow.test/',
+    })
+    // A subframe and a same-document navigation do not hold the page.
+    cdp.emitSession(
+      'Page.frameNavigated',
+      { frame: { id: 'child', parentId: 'T3' } },
+      'S3',
+    )
+    expect(tracker.pendingNavigation(3)).toBeDefined()
+    cdp.emitSession('Page.frameNavigated', { frame: { id: 'T3' } }, 'S3')
+    expect(tracker.pendingNavigation(3)).toBeUndefined()
+
+    cdp.emitSession(
+      'Page.frameStartedNavigating',
+      {
+        frameId: 'T3',
+        url: 'https://file.test/x',
+        navigationType: 'differentDocument',
+      },
+      'S3',
+    )
+    cdp.emitSession('Page.frameStoppedLoading', { frameId: 'T3' }, 'S3')
+    expect(tracker.pendingNavigation(3)).toBeUndefined()
+
+    cdp.emitSession(
+      'Page.frameStartedNavigating',
+      {
+        frameId: 'T3',
+        url: 'https://a.test/#b',
+        navigationType: 'sameDocument',
+      },
+      'S3',
+    )
+    expect(tracker.pendingNavigation(3)).toBeUndefined()
+  })
+})

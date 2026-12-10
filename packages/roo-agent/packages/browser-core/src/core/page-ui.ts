@@ -60,6 +60,17 @@ export interface PopupRecord {
   userGesture?: boolean
 }
 
+/**
+ * A main-frame navigation the page's server has not answered yet. Until it
+ * does, Chromium holds every renderer-bound command on the tab (Runtime, DOM,
+ * Accessibility, input): a server that never answers holds them forever.
+ */
+export interface PendingNavigation {
+  pageId: number
+  url: string
+  startedAt: number
+}
+
 type SessionEventSource = Required<Pick<CdpConnection, 'onSessionEvent'>>
 
 const MAX_POPUPS = 50
@@ -69,6 +80,7 @@ export class PageUiTracker {
   private readonly sessionByPage = new Map<number, SessionId>()
   private readonly targetByPage = new Map<number, string>()
   private readonly dialogs = new Map<number, PendingDialog>()
+  private readonly navigations = new Map<number, PendingNavigation>()
   private readonly choosers = new Map<number, FileChooserRequest>()
   private readonly armedChoosers = new Set<number>()
   private readonly dialogListeners = new Set<(dialog: PendingDialog) => void>()
@@ -110,6 +122,35 @@ export class PageUiTracker {
       const pageId = this.pageFor(sid)
       if (pageId !== undefined) this.dialogs.delete(pageId)
     })
+    this.events.onSessionEvent('Page.frameStartedNavigating', (raw, sid) => {
+      const pageId = this.mainFrameOf(
+        sid,
+        (raw as { frameId?: string }).frameId,
+      )
+      if (pageId === undefined) return
+      const event = raw as { url?: string; navigationType?: string }
+      // Same-document navigations never wait on the server.
+      if (event.navigationType?.startsWith('same')) return
+      this.navigations.set(pageId, {
+        pageId,
+        url: event.url ?? '',
+        startedAt: Date.now(),
+      })
+    })
+    const settled = (pageId: number | undefined) => {
+      if (pageId !== undefined) this.navigations.delete(pageId)
+    }
+    this.events.onSessionEvent('Page.frameNavigated', (raw, sid) => {
+      const frame = (raw as { frame?: { id?: string; parentId?: string } })
+        .frame
+      if (!frame?.parentId) settled(this.mainFrameOf(sid, frame?.id))
+    })
+    this.events.onSessionEvent('Page.frameStoppedLoading', (raw, sid) =>
+      settled(this.mainFrameOf(sid, (raw as { frameId?: string }).frameId)),
+    )
+    this.events.onSessionEvent('Page.navigatedWithinDocument', (raw, sid) =>
+      settled(this.mainFrameOf(sid, (raw as { frameId?: string }).frameId)),
+    )
     this.events.onSessionEvent('Page.fileChooserOpened', (raw, sid) => {
       const pageId = this.pageFor(sid)
       if (pageId === undefined) return
@@ -176,6 +217,7 @@ export class PageUiTracker {
     this.sessionByPage.delete(pageId)
     this.targetByPage.delete(pageId)
     this.dialogs.delete(pageId)
+    this.navigations.delete(pageId)
     this.choosers.delete(pageId)
     this.armedChoosers.delete(pageId)
   }
@@ -183,6 +225,12 @@ export class PageUiTracker {
   pendingDialog(pageId: number): PendingDialog | undefined {
     this.syncEpoch()
     return this.dialogs.get(pageId)
+  }
+
+  /** The main-frame navigation still waiting for its server, if any. */
+  pendingNavigation(pageId: number): PendingNavigation | undefined {
+    this.syncEpoch()
+    return this.navigations.get(pageId)
   }
 
   pendingDialogs(): PendingDialog[] {
@@ -322,6 +370,16 @@ export class PageUiTracker {
     return this.pageBySession.get(sessionId)
   }
 
+  /** The page whose main frame `frameId` is (a tab's main frame id is its target id). */
+  private mainFrameOf(
+    sessionId: SessionId,
+    frameId: string | undefined,
+  ): number | undefined {
+    const pageId = this.pageFor(sessionId)
+    if (pageId === undefined || !frameId) return undefined
+    return this.targetByPage.get(pageId) === frameId ? pageId : undefined
+  }
+
   private pageForTarget(targetId: string): number | undefined {
     for (const [pageId, target] of this.targetByPage) {
       if (target === targetId) return pageId
@@ -336,6 +394,7 @@ export class PageUiTracker {
     if (this.sessionByPage.get(pageId) === sessionId) {
       this.sessionByPage.delete(pageId)
       this.dialogs.delete(pageId)
+      this.navigations.delete(pageId)
       this.choosers.delete(pageId)
       this.armedChoosers.delete(pageId)
     }
@@ -350,6 +409,7 @@ export class PageUiTracker {
     this.sessionByPage.clear()
     this.targetByPage.clear()
     this.dialogs.clear()
+    this.navigations.clear()
     this.choosers.clear()
     this.armedChoosers.clear()
   }

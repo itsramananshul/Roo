@@ -91,3 +91,34 @@ export async function raceDialog<T>(
     running.catch(() => {})
   }
 }
+
+/**
+ * Answers JavaScript dialogs on a tab a tool opened for itself (a crawl
+ * worker, a hidden player copy, a background read). Nobody sees those tabs, so
+ * a dialog there froze the tool's page work with nobody to answer it. Alerts
+ * and leave-page prompts are accepted; confirm and prompt are dismissed, so
+ * the page takes no action on the agent's behalf. Returns an unsubscribe.
+ */
+export function answerDialogsOnOwnTab(
+  browser: BrowserSession,
+  pageId: number,
+  onAnswered?: (dialog: PendingDialog) => void,
+): () => void {
+  const tracker = pageUiOf(browser)
+  if (!tracker) return () => {}
+  const answer = (dialog: PendingDialog) => {
+    void (async () => {
+      const { session } = await browser.pages.getSession(pageId, {
+        allowUnresponsive: true,
+      })
+      await session.Page.handleJavaScriptDialog({
+        accept: dialog.type === 'alert' || dialog.type === 'beforeunload',
+      })
+      tracker.clearDialog(pageId)
+      onAnswered?.(dialog)
+    })().catch(() => {})
+  }
+  const pending = tracker.pendingDialog(pageId)
+  if (pending) answer(pending)
+  return tracker.onDialog(pageId, answer)
+}
