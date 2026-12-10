@@ -18,6 +18,7 @@ import {
   pickApp,
   pngSize,
   runMacApps,
+  WAIT_CHECK_IN_MS,
 } from '../../../src/tools/mac-apps/operations'
 import {
   blockedApp,
@@ -855,6 +856,37 @@ describe('runMacApps refusals', () => {
     expect(result.text).toContain('Still waiting for "Done" in TextEdit')
     expect(result.text).toContain('wait_for again')
     expect(polls).toBeGreaterThan(0)
+  })
+
+  it('checks in after WAIT_CHECK_IN_MS even without a call budget', async () => {
+    // Native agent tools have no MCP call budget; an element that never
+    // appears used to keep the step polling forever.
+    let clock = 0
+    let polls = 0
+    const never = fakeRunner((req) => {
+      if (req.mode === 'apps') return APPS
+      polls++
+      return { matches: [] }
+    })
+    const result = await Promise.race([
+      runMacApps(
+        input({ action: 'wait_for', app: 'TextEdit', title: 'Done' }),
+        ctxWith(never.run, {
+          pollMs: 1,
+          now: () => {
+            clock += 1000
+            return clock
+          },
+        }),
+      ),
+      Bun.sleep(3_000).then(() => 'hung' as const),
+    ])
+    expect(result).not.toBe('hung')
+    if (result === 'hung') return
+    expect(result.isError).toBeUndefined()
+    expect(result.text).toContain('Still waiting for "Done" in TextEdit')
+    expect(polls).toBeGreaterThan(1)
+    expect(polls).toBeLessThanOrEqual(WAIT_CHECK_IN_MS / 1000)
   })
 })
 
