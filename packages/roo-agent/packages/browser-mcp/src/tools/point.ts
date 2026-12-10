@@ -20,6 +20,15 @@ const pendingPicks = new Map<string, PendingPick>()
 /** Margin under the client's call budget for returning "still waiting". */
 const BUDGET_MARGIN_MS = 5_000
 const MIN_WAIT_MS = 1_000
+/**
+ * Even without a client call budget, a pick checks back with the agent this
+ * often: the user may have stepped away, and a pick nobody makes used to hold
+ * the agent until it was stopped. The picker stays up; point action=wait
+ * keeps waiting on it.
+ */
+export const POINT_CHECK_IN_MS = 120_000
+/** Overridable in tests only. */
+export const pointTiming = { checkInMs: POINT_CHECK_IN_MS }
 
 type WaitResult = { done: true; outcome: PickOutcome } | { done: false }
 
@@ -32,7 +41,7 @@ async function waitWithin(
     pick.promise.then((outcome) => ({ done: true as const, outcome })),
   ]
   let timer: ReturnType<typeof setTimeout> | undefined
-  if (budgetMs !== undefined) {
+  if (budgetMs !== undefined && Number.isFinite(budgetMs)) {
     const ms = Math.max(MIN_WAIT_MS, budgetMs - BUDGET_MARGIN_MS)
     waits.push(
       new Promise((resolve) => {
@@ -120,10 +129,17 @@ export const point = defineTool({
       )
     }
 
-    const waited = await waitWithin(pick, ctx.callBudgetMs, ctx.signal)
+    const waited = await waitWithin(
+      pick,
+      Math.min(
+        ctx.callBudgetMs ?? Number.POSITIVE_INFINITY,
+        pointTiming.checkInMs + BUDGET_MARGIN_MS,
+      ),
+      ctx.signal,
+    )
     if (!waited.done) {
       return textResult(
-        'Still waiting for the user to point at something. Call point action=wait to keep waiting.',
+        'Still waiting for the user to point at something; the picker is still up. If they may be away, say so in your reply or carry on another way (point action=cancel removes the picker). Call point action=wait to keep waiting.',
         { page: args.page, status: 'waiting' },
       )
     }

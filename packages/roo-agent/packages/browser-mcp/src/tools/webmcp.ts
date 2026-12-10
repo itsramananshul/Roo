@@ -9,6 +9,7 @@ import {
   abortableDelay,
   defineTool,
   errorResult,
+  type ToolContext,
   textResult,
 } from './framework'
 import { writeTempToolOutputFile } from './output-file'
@@ -221,34 +222,52 @@ export const webmcp = defineTool({
       )
     }
     const target = candidates[0] as WebMcpTool
-    const { invocationId } = await monitor.session.WebMCP.invokeTool({
-      frameId: target.frameId,
-      toolName: target.name,
-      input: args.input ?? {},
-    })
-    const response = await new Promise<ToolRespondedEvent>(
-      (resolve, reject) => {
-        const early = state.early.get(invocationId)
-        if (early) {
-          state.early.delete(invocationId)
-          resolve(early)
-          return
-        }
-        const onAbort = () => {
-          state.pending.delete(invocationId)
-          void monitor.session.WebMCP.cancelInvocation({ invocationId }).catch(
-            () => {},
-          )
-          reject(ctx.signal?.reason ?? new Error('aborted'))
-        }
-        ctx.signal?.addEventListener('abort', onAbort, { once: true })
-        state.pending.set(invocationId, (event) => {
-          ctx.signal?.removeEventListener('abort', onAbort)
-          state.pending.delete(invocationId)
-          resolve(event)
-        })
-      },
-    )
+    // The page answers the invocation, unless its document goes away first
+    // (a navigation, reload, removed frame or closed tab): then no answer
+    // ever comes, so those end the wait too.
+    const gone = await watchInvocationGone(ctx, monitor, target)
+    let response: ToolRespondedEvent
+    let invocationId = ''
+    try {
+      ;({ invocationId } = await monitor.session.WebMCP.invokeTool({
+        frameId: target.frameId,
+        toolName: target.name,
+        input: args.input ?? {},
+      }))
+      response = await Promise.race([
+        new Promise<ToolRespondedEvent>((resolve, reject) => {
+          const early = state.early.get(invocationId)
+          if (early) {
+            state.early.delete(invocationId)
+            resolve(early)
+            return
+          }
+          const onAbort = () => {
+            state.pending.delete(invocationId)
+            void monitor.session.WebMCP.cancelInvocation({
+              invocationId,
+            }).catch(() => {})
+            reject(ctx.signal?.reason ?? new Error('aborted'))
+          }
+          ctx.signal?.addEventListener('abort', onAbort, { once: true })
+          state.pending.set(invocationId, (event) => {
+            ctx.signal?.removeEventListener('abort', onAbort)
+            state.pending.delete(invocationId)
+            resolve(event)
+          })
+        }),
+        gone.promise.then(
+          (reason): ToolRespondedEvent => ({
+            invocationId,
+            status: 'Error',
+            errorText: `no answer: ${reason} before the tool answered. Check the page (snapshot) before calling it again; the tool may or may not have acted.`,
+          }),
+        ),
+      ])
+    } finally {
+      gone.dispose()
+      state.pending.delete(invocationId)
+    }
 
     if (response.status !== 'Completed') {
       const detail =
@@ -279,3 +298,54 @@ export const webmcp = defineTool({
     )
   },
 })
+
+/**
+ * Resolves with a reason once the invoked tool's document is gone: the page
+ * removed the tool, the frame navigated or detached, or the tab closed.
+ */
+async function watchInvocationGone(
+  ctx: ToolContext,
+  monitor: PageMonitor,
+  target: WebMcpTool,
+): Promise<{ promise: Promise<string>; dispose: () => void }> {
+  const offs: Array<() => void> = []
+  let settle: (reason: string) => void = () => {}
+  const promise = new Promise<string>((resolve) => {
+    settle = resolve
+  })
+  offs.push(
+    monitor.on('WebMCP.toolsRemoved', (params) => {
+      const removed = (params as ToolsRemovedEvent).tools.some(
+        (tool) => tool.frameId === target.frameId && tool.name === target.name,
+      )
+      if (removed)
+        settle('the page removed the tool (it navigated or reloaded)')
+    }),
+    monitor.on('Page.frameNavigated', (params) => {
+      const frame = (params as { frame?: { id?: string } }).frame
+      if (frame?.id === target.frameId) settle('the page navigated')
+    }),
+    monitor.on('Page.frameDetached', (params) => {
+      if ((params as { frameId?: string }).frameId === target.frameId)
+        settle("the tool's frame was removed")
+    }),
+  )
+  try {
+    offs.push(
+      ctx.session.protocol.Target.on('detachedFromTarget', (params) => {
+        if (params.sessionId === monitor.sessionId) settle('the tab closed')
+      }),
+    )
+  } catch {
+    // Test doubles may not expose Target events.
+  }
+  await monitor
+    .enableOnce('Page', () => monitor.session.Page.enable())
+    .catch(() => {})
+  return {
+    promise,
+    dispose: () => {
+      for (const off of offs) off()
+    },
+  }
+}
