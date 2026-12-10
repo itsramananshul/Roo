@@ -74,6 +74,7 @@ import {
 import {
   conversationReconnectUrl,
   fetchConversationRunState,
+  isRunAlreadyActiveError,
   requestConversationStop,
   steerOutcome,
 } from './conversation-run-client'
@@ -639,7 +640,23 @@ export const useChatSession = (options?: ChatSessionOptions) => {
     regenerate,
   } = useChat({
     transport: chatTransport,
-    onError: () => {
+    onError: (error) => {
+      if (
+        localStreamConversationRef.current &&
+        isRunAlreadyActiveError(error)
+      ) {
+        // The run is still going though this panel showed it idle. Hand the
+        // message to that run as a steer and follow the run again, instead
+        // of leaving it as a failed send the agent never sees.
+        const conversation = conversationIdRef.current
+        const text = getLastUserMessageText(messagesRef.current)
+        if (text) steerMessageRef.current({ text })
+        void attachLiveRunRef.current(
+          conversation,
+          () => conversationIdRef.current !== conversation,
+        )
+        return
+      }
       // A failed local POST belongs to the user's Retry action. Only mirrored
       // stream failures should rehydrate; replaying an older run here would
       // erase the failed prompt and hide the provider error in the source panel.
