@@ -892,6 +892,95 @@ describe('ChatService tabs across a restart', () => {
     expect(runStates.progress).toHaveLength(1)
   })
 
+  it('records the tabs whose panel shows the conversation', async () => {
+    agentStreamCalls.length = 0
+    agentToReturn = createFakeAgent()
+    const runStates = createRunStates()
+    const service = createService({
+      runStates: runStates.store,
+      pages: [
+        { tabId: 22, windowId: 1, url: 'https://mail.test/', title: 'Mail' },
+      ],
+    })
+    const conversationId = crypto.randomUUID()
+    const response = await service.processMessage(
+      {
+        ...nativeRequest(conversationId, 'sort my mail'),
+        browserContext: {
+          windowId: 1,
+          activeTab: { id: 22, url: 'https://mail.test/', title: 'Mail' },
+        },
+      } as never,
+      new AbortController().signal,
+    )
+    await response.body?.cancel()
+    const call = agentStreamCalls[0]
+    if (!call) throw new Error('turn did not start')
+    for (const chunk of STEP_ONE) call.stream.push(chunk)
+    await waitFor(() => runStates.progress.length === 1, 'the progress write')
+    expect(runStates.rows.get(conversationId)?.progress.panelTabs).toEqual([
+      { id: 22, url: 'https://mail.test/' },
+    ])
+
+    await finishTurn(call, 'Sorted.')
+    await waitFor(
+      () => runStates.finished.includes(conversationId),
+      'the run to settle',
+    )
+  })
+
+  it('routes a resumed run back to panel tabs still on their page', async () => {
+    agentStreamCalls.length = 0
+    agentToReturn = createFakeAgent()
+    const conversationId = crypto.randomUUID()
+    const runStates = createRunStates([
+      interruptedRecord(conversationId, {
+        progress: {
+          saved: true,
+          tabs: [],
+          panelTabs: [
+            { id: 31, url: 'https://shop.test/cart' },
+            { id: 32, url: 'https://shop.test/orders' },
+          ],
+        },
+      }),
+    ])
+    const service = createService({
+      runStates: runStates.store,
+      conversationStore: createConversationStore(
+        new Map([[conversationId, { targetType: 'browseros', messages: [] }]]),
+      ),
+      // Tab 31 still shows the cart; tab 32 now shows something else.
+      pages: [
+        { tabId: 31, windowId: 1, url: 'https://shop.test/cart', title: 'C' },
+        { tabId: 32, windowId: 1, url: 'https://news.test/', title: 'N' },
+      ],
+    })
+
+    const result = await service.resumeInterruptedRuns(async (stored) => ({
+      ok: true,
+      request: stored as never,
+    }))
+    expect(result.resumed).toEqual([conversationId])
+
+    const panels = service.subscribePanelAssignments().getReader()
+    const routed = (await panels.read()).value?.assignments ?? []
+    await panels.cancel()
+    expect(routed.map((entry) => [entry.tabId, entry.conversationId])).toEqual([
+      [31, conversationId],
+    ])
+    expect(runStates.begins.at(-1)?.progress?.panelTabs).toEqual([
+      { id: 31, url: 'https://shop.test/cart' },
+    ])
+
+    const call = agentStreamCalls[0]
+    if (call) await finishTurn(call, 'Done.')
+    await waitFor(
+      () => runStates.finished.includes(conversationId),
+      'the resumed run to finish',
+    )
+  })
+
   it('takes back only tabs still on the same page and never grants a reused tab id', async () => {
     agentStreamCalls.length = 0
     const agent = createFakeAgent()

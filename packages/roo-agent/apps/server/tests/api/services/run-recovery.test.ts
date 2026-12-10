@@ -386,6 +386,8 @@ describe('DbRunStateStore', () => {
     const progress = {
       saved: true,
       tabs: [{ id: 4, url: 'https://shop.test/cart' }],
+      // The tabs whose panel showed the conversation survive a restart too.
+      panelTabs: [{ id: 9, url: 'https://shop.test/' }],
     }
     await store.updateProgress('c1', 'r1', { saved: true, tabs: [] })
     await store.updateProgress('c1', 'r2', progress)

@@ -307,10 +307,11 @@ export class ChatService {
     await this.conversationRuns.start({
       conversationId: request.conversationId,
       messages: [],
-      // A resumed run starts with nobody watching: it must not open a panel
-      // or pull a tab forward. Opening the conversation attaches to it.
+      // A resumed run is routed back to the tabs whose panel showed it (still
+      // on the same page), so those panels keep following it. Routing never
+      // opens a panel or pulls a tab forward.
       panelTabIds: resumption
-        ? []
+        ? (resumption.progress.panelTabs ?? []).map((tab) => tab.id)
         : browserContextTabIds(request.browserContext),
       panelsVisible: !request.isScheduledTask,
       tabGroup: request.isScheduledTask
@@ -1702,9 +1703,17 @@ export class ChatService {
   private async recordRunProgress(conversationId: string): Promise<void> {
     const recorded = this.recordedRuns.get(conversationId)
     if (!recorded) return
+    const pages = await this.deps.browser.listPages().catch(() => [])
+    const panelTabs = this.conversationRuns
+      .panelTabsOf(conversationId)
+      .flatMap((id) => {
+        const url = pages.find((page) => page.tabId === id)?.url
+        return url ? [{ id, url }] : []
+      })
     const progress: RunProgress = {
       saved: true,
-      tabs: await this.ownedRunTabs(conversationId),
+      tabs: await this.ownedRunTabs(conversationId, pages),
+      ...(panelTabs.length > 0 && { panelTabs }),
     }
     const serialized = JSON.stringify(progress)
     if (serialized === recorded.progress) return
@@ -1715,11 +1724,13 @@ export class ChatService {
   }
 
   /** The tabs a conversation's runs own now, with their current URLs. */
-  private async ownedRunTabs(conversationId: string): Promise<RunTab[]> {
+  private async ownedRunTabs(
+    conversationId: string,
+    pages: Awaited<ReturnType<Browser['listPages']>>,
+  ): Promise<RunTab[]> {
     const ids =
       this.tabOwnership()?.ownedBy(conversationOwnerId(conversationId)) ?? []
     if (ids.length === 0) return []
-    const pages = await this.deps.browser.listPages().catch(() => [])
     return ids.flatMap((id) => {
       const url = pages.find((page) => page.tabId === id)?.url
       return url ? [{ id, url }] : []
@@ -1875,6 +1886,13 @@ export class ChatService {
           message: record.userRequest,
         }).title,
       )
+      // Panels that showed the conversation follow the resumed run again,
+      // while their tab still shows the page it showed (a tab id may name a
+      // different tab after a browser restart).
+      const panelTabs = (record.progress.panelTabs ?? []).flatMap((tab) => {
+        const page = matchSavedTab(tab, pages)
+        return page ? [{ id: tab.id, url: page.url }] : []
+      })
       const request = followUpRequest(
         hydrated.request,
         resumeAfterRestartMessage(record.userRequest, {
@@ -1897,6 +1915,7 @@ export class ChatService {
               record.progress.saved ||
               existing.get(record.conversationId) === true,
             tabs,
+            ...(panelTabs.length > 0 && { panelTabs }),
           },
           customMcpServerNames,
         })
