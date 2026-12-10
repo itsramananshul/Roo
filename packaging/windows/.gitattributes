@@ -1,0 +1,4 @@
+# build-windows.ps1 pins these files by SHA-256, so check them out byte for
+# byte. Without this, Windows checkouts (core.autocrlf=true, the default on
+# GitHub's Windows runners) rewrite the JSON with CRLF and the build stops.
+assets/** -text
