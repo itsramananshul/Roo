@@ -216,6 +216,8 @@ export function createAskUserToolFactory(
       handler: async (args, ctx) => {
         let pageId: number | undefined
         let page: AskUserPage | undefined
+        // Set when this question made the user the solver of a check.
+        let releaseHandoff: (() => void) | undefined
         if (args.kind === 'takeover' || args.page !== undefined) {
           const resolved = await resolveOwnTakeoverPage(
             ctx,
@@ -232,8 +234,19 @@ export function createAskUserToolFactory(
               // A human-verification check on the tab makes the user its
               // solver: record it so the agent cannot navigate away mid-solve.
               const challenge = await probePageChallenge(ctx, pageId)
-              if (challenge)
-                beginChallengeHandoff(ctx.session, pageId, challenge)
+              if (challenge) {
+                const handedPage = pageId
+                const handoff = beginChallengeHandoff(
+                  ctx.session,
+                  handedPage,
+                  challenge,
+                )
+                // Only this question's own lock, never a later one.
+                releaseHandoff = () => {
+                  if (challengeHandoffOf(ctx.session, handedPage) === handoff)
+                    abandonChallengeHandoff(ctx.session, handedPage)
+                }
+              }
             }
             page = await describePage(ctx.session, pageId).catch(() => ({
               pageId: pageId as number,
@@ -241,14 +254,24 @@ export function createAskUserToolFactory(
           }
         }
 
-        if (ctx.signal?.aborted) throw new AskUserAbortedError()
-        const request = broker.register({
-          conversationId: scope.conversationId,
-          kind: args.kind,
-          question: args.question,
-          choices: args.choices,
-          page,
-        })
+        if (ctx.signal?.aborted) {
+          releaseHandoff?.()
+          throw new AskUserAbortedError()
+        }
+        // The run can end while no call waits on the question (a client
+        // with a call budget is between ask_user_wait calls), so the lock is
+        // released by the broker when the question is withdrawn.
+        const request = broker.register(
+          {
+            conversationId: scope.conversationId,
+            kind: args.kind,
+            question: args.question,
+            choices: args.choices,
+            page,
+          },
+          Date.now(),
+          { onWithdrawn: releaseHandoff },
+        )
         return await awaitAnswer(
           broker,
           request,

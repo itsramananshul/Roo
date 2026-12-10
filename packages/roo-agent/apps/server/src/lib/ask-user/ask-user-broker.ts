@@ -107,6 +107,19 @@ interface PendingEntry {
    * per-call limit is between `ask_user_wait` calls). Kept until collected.
    */
   response?: AskUserResponse
+  /** Runs once if the question closes without its answer being collected. */
+  onWithdrawn?: () => void
+}
+
+export interface AskUserRegisterOptions {
+  /**
+   * Called once when the question is withdrawn (Stop, the run ended, the
+   * conversation was cleared) instead of answered and collected. A tool that
+   * set something up for the question (a takeover's "user is solving" lock)
+   * releases it here: no call may be waiting when the run ends, so the
+   * tool's own error path would never run.
+   */
+  onWithdrawn?: () => void
 }
 
 /** How a bounded wait ended: the answer, or the budget ran out first. */
@@ -227,9 +240,17 @@ export class AskUserBroker {
   }
 
   /** Shows a question on every surface without waiting for it. */
-  register(input: AskUserInput, now: number = Date.now()): AskUserRequest {
+  register(
+    input: AskUserInput,
+    now: number = Date.now(),
+    options: AskUserRegisterOptions = {},
+  ): AskUserRequest {
     const request = buildRequest(input, now)
-    this.pending.set(request.id, { request, waiters: new Set() })
+    this.pending.set(request.id, {
+      request,
+      waiters: new Set(),
+      onWithdrawn: options.onWithdrawn,
+    })
     this.emit()
     return request
   }
@@ -352,6 +373,7 @@ export class AskUserBroker {
       this.pending.delete(id)
       if (!entry.response) visible = true
       for (const waiter of [...entry.waiters]) waiter.withdraw()
+      runWithdrawn(entry)
     }
     if (visible) this.emit()
     return ids.length
@@ -363,6 +385,7 @@ export class AskUserBroker {
     this.pending.delete(id)
     // Any other call waiting on the same question ends too.
     for (const waiter of [...entry.waiters]) waiter.withdraw()
+    runWithdrawn(entry)
     if (!entry.response) this.emit()
   }
 
@@ -375,6 +398,16 @@ export class AskUserBroker {
         // A broken subscriber (closed SSE stream) must not block the others.
       }
     }
+  }
+}
+
+function runWithdrawn(entry: PendingEntry): void {
+  const onWithdrawn = entry.onWithdrawn
+  entry.onWithdrawn = undefined
+  try {
+    onWithdrawn?.()
+  } catch {
+    // Cleanup must not keep the other questions from closing.
   }
 }
 
