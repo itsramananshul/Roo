@@ -8,6 +8,7 @@ import {
   notificationFor,
   questionsForConversation,
   revealQuestion,
+  runMayAsk,
 } from './ask-user.helpers'
 
 function request(overrides: Partial<AskUserRequest> = {}): AskUserRequest {
@@ -126,6 +127,17 @@ describe('notifications', () => {
     ).toEqual([])
     expect(notificationAnswers({ kind: 'question', choices: [] })).toEqual([])
     expect(notificationAnswers({ kind: 'takeover', choices: [] })).toEqual([])
+  })
+})
+
+describe('runMayAsk', () => {
+  it('keeps polling while the server runs the conversation, streamed here or not', () => {
+    expect(runMayAsk('streaming', 'c1', [])).toBe(true)
+    expect(runMayAsk('ready', 'c1', ['c1'])).toBe(true)
+    expect(runMayAsk('error', 'c1', ['c1'])).toBe(true)
+    expect(runMayAsk('ready', 'c1', ['c2'])).toBe(false)
+    expect(runMayAsk('ready', undefined, ['c1'])).toBe(false)
+    expect(runMayAsk('ready', 'c1', undefined)).toBe(false)
   })
 })
 

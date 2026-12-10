@@ -127,6 +127,22 @@ export function notificationFor(request: AskUserRequest): {
 }
 
 /**
+ * Whether a panel should keep polling for questions: while it streams the
+ * run, or while the server lists its conversation as running.
+ */
+export function runMayAsk(
+  status: string,
+  conversationId: string | undefined,
+  runningIds: readonly string[] | undefined,
+): boolean {
+  if (status === 'streaming' || status === 'submitted') return true
+  return (
+    conversationId !== undefined &&
+    Boolean(runningIds?.includes(conversationId))
+  )
+}
+
+/**
  * Up to two answers a notification can offer as buttons: approve/deny, or a
  * question's choices when there are at most two. Anything else is answered
  * in the side panel.

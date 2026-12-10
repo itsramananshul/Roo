@@ -15,12 +15,14 @@ import {
   askUserTitle,
   buildAnswer,
   questionsForConversation,
+  runMayAsk,
 } from '@/modules/ask-user/ask-user.helpers'
 import {
   useAnswerQuestion,
   usePendingQuestions,
 } from '@/modules/ask-user/ask-user.hooks'
 import { useChatSessionContext } from '@/modules/chat/chat-session-context'
+import { useRunningConversations } from '@/modules/chat/conversation-runs.hooks'
 
 /**
  * Cards for questions the agent asked with `ask_user`, above the composer.
@@ -31,7 +33,11 @@ import { useChatSessionContext } from '@/modules/chat/chat-session-context'
  */
 export const AskUserCards: FC = () => {
   const { conversationId, status } = useChatSessionContext()
-  const runActive = status === 'streaming' || status === 'submitted'
+  // The server knows whether the run is going even when this panel is not
+  // streaming it (reopened mid-run, a follow-up turn, a dropped stream):
+  // a question asked then must still show up here.
+  const { data: runningIds } = useRunningConversations()
+  const runActive = runMayAsk(status, conversationId, runningIds)
   const { data } = usePendingQuestions(runActive)
   const questions = questionsForConversation(data ?? [], conversationId)
   if (questions.length === 0) return null
