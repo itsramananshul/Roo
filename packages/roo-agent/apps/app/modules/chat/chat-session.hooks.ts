@@ -74,6 +74,7 @@ import {
 import {
   conversationReconnectUrl,
   fetchConversationRunState,
+  requestConversationStop,
 } from './conversation-run-client'
 import { useExecutionHistoryTracker } from './execution-history-tracker.hooks'
 import { PanelConversationAttachment } from './panel-conversation-attachment'
@@ -499,6 +500,9 @@ export const useChatSession = (options?: ChatSessionOptions) => {
    * where the agent received them (or marked as never delivered).
    */
   const settleRunViewRef = useRef<() => Promise<void>>(async () => {})
+  const attachLiveRunRef = useRef<
+    (id: string, isCancelled: () => boolean) => Promise<void>
+  >(async () => {})
   const transportRef = useRef<DefaultChatTransport<UIMessage> | null>(null)
   if (!transportRef.current) {
     transportRef.current = new DefaultChatTransport<UIMessage>({
@@ -679,22 +683,28 @@ export const useChatSession = (options?: ChatSessionOptions) => {
     // no longer a lifecycle signal.
     const stoppedConversationId = conversationIdRef.current
     const detaching = detachView()
+    let stopped = false
     try {
       const serverUrl = agentUrlRef.current ?? (await resolveAgentServerUrl())
-      const response = await fetch(
-        `${serverUrl}/chat/${encodeURIComponent(stoppedConversationId)}/stop`,
-        { method: 'POST' },
-      )
-      if (!response.ok) {
-        throw new Error(`Conversation stop failed (${response.status})`)
-      }
-    } catch (error) {
-      logError(error, {
-        conversationId: conversationIdRef.current,
-        operation: 'stop-server-conversation',
-      })
+      stopped = await requestConversationStop(serverUrl, stoppedConversationId)
+    } catch {
+      stopped = false
     } finally {
       await detaching
+    }
+    if (!stopped) {
+      // The view is detached but the run may still be going: say so, and
+      // show it again instead of leaving an idle panel over a working agent.
+      logError(new Error('Conversation stop failed'), {
+        conversationId: stoppedConversationId,
+        operation: 'stop-server-conversation',
+      })
+      toast.error('Couldn’t stop the agent. It may still be running.')
+      void attachLiveRunRef.current(
+        stoppedConversationId,
+        () => conversationIdRef.current !== stoppedConversationId,
+      )
+      return
     }
     // The server has kept any undelivered message and paused the goal by now.
     void settleRunViewRef.current()
@@ -819,6 +829,7 @@ export const useChatSession = (options?: ChatSessionOptions) => {
       body: { conversationId: id, runId: state.runId },
     })
   }
+  attachLiveRunRef.current = attachLiveRun
 
   // The URL is retained in new tabs for refresh/back navigation. Its keyed
   // provider isolates each selection; sidepanel keeps its existing transient URL.

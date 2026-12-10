@@ -3,6 +3,7 @@ import {
   conversationReconnectUrl,
   fetchConversationRunState,
   fetchRunningConversationIds,
+  requestConversationStop,
 } from './conversation-run-client'
 
 describe('conversation run client', () => {
@@ -74,5 +75,37 @@ describe('conversation run client', () => {
       fetchRunningConversationIds('http://127.0.0.1:9000', (async () =>
         Response.json({ conversationIds: [1] })) as unknown as typeof fetch),
     ).rejects.toThrow('Invalid running conversations')
+  })
+
+  it('reports a stop the server did not confirm', async () => {
+    const ok = mock(async () => new Response(null, { status: 200 }))
+    expect(
+      await requestConversationStop(
+        'http://s',
+        'c/1',
+        ok as unknown as typeof fetch,
+      ),
+    ).toBe(true)
+    expect(ok).toHaveBeenCalledWith('http://s/chat/c%2F1/stop', {
+      method: 'POST',
+    })
+    const refused = mock(async () => new Response(null, { status: 503 }))
+    expect(
+      await requestConversationStop(
+        'http://s',
+        'c',
+        refused as unknown as typeof fetch,
+      ),
+    ).toBe(false)
+    const offline = mock(async () => {
+      throw new TypeError('Failed to fetch')
+    })
+    expect(
+      await requestConversationStop(
+        'http://s',
+        'c',
+        offline as unknown as typeof fetch,
+      ),
+    ).toBe(false)
   })
 })
