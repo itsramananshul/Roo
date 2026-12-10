@@ -1,0 +1,23 @@
+{
+  "resources.pak": {
+    "source_path": "resources.pak",
+    "source_sha256": "228823f8f55109d80d0d16ee9ed72513512f4948efd1ba1b4949c3266de2fe68",
+    "output_sha256": "8c3b5f200fcf9316588a7aaabb95328a259887f2ff7f8345dfc5f20a30238e87"
+  },
+  "chrome_100_percent.pak": {
+    "source_path": "chrome_100_percent.pak",
+    "source_sha256": "d528422f9000061faa513941d44797bc390a02336728c5331f48bd658bc0ced0",
+    "output_sha256": "f17088f98fe8258ea5a6774547406846cb727ae1f097066780ff52c6d1469981"
+  },
+  "chrome_200_percent.pak": {
+    "source_path": "chrome_200_percent.pak",
+    "source_sha256": "64180917887baf6502e3d2701fff93f5c2df8f1b2a03ac7d16e951fa2ed06810",
+    "output_sha256": "1e50ce9b0dcef837c886445ea1644ce820e6380e585060e39490c4f6fd431746"
+  },
+  "en-US.pak": {
+    "source_path": "Locales/en-US.pak",
+    "source_sha256": "92a37c8cacb1d51d934d7a6f3fe34252416a0e8415bccce8e644e6b418a8dfa1",
+    "output_sha256": "dc3b84a6eab21292989cab9190a4f957606a84f77e21c2445543790aebf29fc7"
+  },
+  "logo_resource": 14306
+}
