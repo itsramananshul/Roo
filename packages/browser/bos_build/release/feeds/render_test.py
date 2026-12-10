@@ -42,19 +42,19 @@ GOLDEN_MAC_APPCAST = """\
 <?xml version="1.0" encoding="utf-8"?>
 <rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
   <channel>
-    <title>BrowserOS</title>
+    <title>Roo</title>
     <link>https://cdn.browseros.com/appcast.xml</link>
     <description>Most recent changes with links to updates.</description>
     <language>en</language>
 
     <item>
-      <title>BrowserOS - 0.47.0.2</title>
+      <title>Roo - 0.47.0.2</title>
       <description sparkle:format="plain-text">
       </description>
       <sparkle:version>10000.0.47.0.2</sparkle:version>
       <sparkle:shortVersionString>0.47.0.2</sparkle:shortVersionString>
       <pubDate>Fri, 19 Jun 2026 06:41:33 +0000</pubDate>
-      <link>https://www.browseros.com/</link>
+      <link>https://github.com/itsramananshul/Roo</link>
       <enclosure
         url="https://cdn.browseros.com/releases/browseros/0.47.0.2/macos/BrowserOS_v0.47.0.2_arm64.dmg"
         sparkle:edSignature="MACSIG=="
@@ -71,19 +71,19 @@ GOLDEN_WIN_APPCAST = """\
 <?xml version="1.0" encoding="utf-8"?>
 <rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
   <channel>
-    <title>BrowserOS Windows Updates</title>
+    <title>Roo Windows Updates</title>
     <link>https://cdn.browseros.com/appcast-win.xml</link>
     <description>Most recent changes with links to updates.</description>
     <language>en</language>
 
     <item>
-      <title>BrowserOS - 0.47.0.2</title>
+      <title>Roo - 0.47.0.2</title>
       <description sparkle:format="plain-text">
       </description>
       <sparkle:version>10000.0.47.0.2</sparkle:version>
       <sparkle:shortVersionString>0.47.0.2</sparkle:shortVersionString>
       <pubDate>Fri, 19 Jun 2026 06:41:33 +0000</pubDate>
-      <link>https://www.browseros.com/</link>
+      <link>https://github.com/itsramananshul/Roo</link>
       <enclosure
         url="https://cdn.browseros.com/releases/browseros/0.47.0.2/win/BrowserOS_v0.47.0.2_x64_installer.exe"
         sparkle:os="windows"
@@ -208,7 +208,7 @@ class ServerAppcastRenderTest(unittest.TestCase):
         self.assertIn("Thu, 16 Apr 2026 18:58:59 +0000", content)
         self.assertIn("OLDSIG==", content)
         self.assertIn("NEWSIG==", content)
-        self.assertIn("BrowserOS Server (Alpha)", content)
+        self.assertIn("Roo server (Alpha)", content)
 
     def test_parse_server_appcast_content_malformed_returns_none(self):
         self.assertIsNone(parse_server_appcast_content("<rss><channel>"))
@@ -313,7 +313,7 @@ class VersionHelpersTest(unittest.TestCase):
     def test_extract_channel_metadata(self):
         self.assertEqual(
             extract_channel_metadata(GOLDEN_WIN_APPCAST),
-            ("BrowserOS Windows Updates", "https://cdn.browseros.com/appcast-win.xml"),
+            ("Roo Windows Updates", "https://cdn.browseros.com/appcast-win.xml"),
         )
 
 

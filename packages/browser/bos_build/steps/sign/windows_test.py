@@ -52,7 +52,7 @@ class WindowsSignPathsTest(unittest.TestCase):
             build_output_dir = Path(tmp)
             self._write_binary(build_output_dir / "chrome.exe")
 
-            with self.assertRaisesRegex(RuntimeError, "browseros_server.exe"):
+            with self.assertRaisesRegex(RuntimeError, "roo-server.exe"):
                 WindowsSignModule()._sign_executables(
                     build_output_dir, self._ctx("browseros")
                 )

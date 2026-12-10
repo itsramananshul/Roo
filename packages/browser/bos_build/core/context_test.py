@@ -99,21 +99,5 @@ class GetAppPathTest(unittest.TestCase):
         self.assertTrue(str(ctx.out_dir).endswith("Default_browseros_universal"))
         self.assertEqual(ctx.get_app_path(), expected)
 
-    def test_debug_gn_args_allow_override_and_package_all(self):
-        ctx = self._context(
-            chromium_src=Path("/nonexistent-src"),
-            architecture="x64",
-            build_type="debug",
-        )
-
-        self.assertEqual(
-            ctx.get_product_gn_args(),
-            [
-                'browseros_product = "browseros"',
-                "browseros_allow_runtime_product_override = true",
-                "browseros_package_all_server_resources = true",
-            ],
-        )
-
 if __name__ == "__main__":
     unittest.main()

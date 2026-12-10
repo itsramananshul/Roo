@@ -79,10 +79,8 @@ class BundledExtensionsTest(unittest.TestCase):
             output = module._get_output_dir(
                 self._ctx("browseros", chromium_src=chromium)
             )
-            self.assertEqual(
-                {path.stem for path in output.glob("*.crx")},
-                {BROWSEROS_AGENT_EXTENSION_ID, BROWSEROS_BUG_REPORTER_EXTENSION_ID},
-            )
+            # Roo requires no bundled extensions, so none are downloaded.
+            self.assertEqual({path.stem for path in output.glob("*.crx")}, set())
 
     def test_source_mode_propagates_validation_failures_before_staging(self) -> None:
         with tempfile.TemporaryDirectory() as temp:

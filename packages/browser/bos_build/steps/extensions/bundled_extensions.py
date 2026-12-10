@@ -111,13 +111,13 @@ class BundledExtensionsModule(Step):
             )
 
     def _get_output_dir(self, ctx: Context) -> Path:
-        return ctx.chromium_src / "chrome/browser/browseros/bundled_extensions"
+        return ctx.chromium_src / "chrome/browser/roo/bundled_extensions"
 
     def _clear_generated_outputs(self, ctx: Context, output_dir: Path) -> None:
         for crx_path in output_dir.glob("*.crx"):
             crx_path.unlink()
         (output_dir / "bundled_extensions.json").unlink(missing_ok=True)
-        generated = ctx.chromium_src / ctx.out_dir / "browseros_extensions"
+        generated = ctx.chromium_src / ctx.out_dir / "roo_extensions"
         if generated.is_symlink() or generated.is_file():
             generated.unlink()
         elif generated.exists():

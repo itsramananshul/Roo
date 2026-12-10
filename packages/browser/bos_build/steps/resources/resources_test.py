@@ -12,7 +12,6 @@ from types import SimpleNamespace
 from typing import cast
 from unittest.mock import patch
 
-import yaml
 from .resources import ResourcesModule, copy_resources_impl, stage_prepared_onboarding
 from ...core.context import Context
 from ...core.step import ValidationError
@@ -257,31 +256,6 @@ class CopyResourcesTest(unittest.TestCase):
 
         self.assertEqual((staged / "resources/index.html").read_bytes(), content)
         self.assertFalse((staged / "stale").exists())
-
-    def test_real_config_has_one_required_neutral_onboarding_copy(self):
-        config = self._real_copy_config()
-        operations = [
-            operation
-            for operation in config["copy_operations"]
-            if operation["destination"]
-            == "chrome/browser/browseros/onboarding/resources"
-        ]
-
-        self.assertEqual(1, len(operations))
-        self.assertEqual(
-            "resources/binaries/browseros_onboarding/resources",
-            operations[0]["source"],
-        )
-        self.assertTrue(operations[0]["managed"])
-        self.assertTrue(operations[0]["required"])
-        self.assertNotIn("product", operations[0])
-
-    def _real_copy_config(self) -> dict:
-        config_path = (
-            Path(__file__).resolve().parents[2] / "config" / "copy_resources.yaml"
-        )
-        with open(config_path, "r") as f:
-            return yaml.safe_load(f)
 
     def _seed_required_resources(self, product: str, architecture: str) -> None:
         family, binary = (

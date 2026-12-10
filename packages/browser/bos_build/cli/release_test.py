@@ -533,8 +533,8 @@ class PublishCliIntegrityTest(unittest.TestCase):
             self.assertEqual(
                 {call.args[3] for call in copy.call_args_list},
                 {
-                    "download/BrowserOS-arm64.AppImage",
-                    "download/BrowserOS-arm64.deb",
+                    "download/Roo-arm64.AppImage",
+                    "download/Roo-arm64.deb",
                 },
             )
 

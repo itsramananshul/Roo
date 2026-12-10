@@ -99,18 +99,18 @@ class ReleaseContractTest(unittest.TestCase):
 # get_download_path_mapping(browseros) must stay byte-identical to it.
 BROWSEROS_DOWNLOAD_GOLDEN = {
     "macos": {
-        "arm64": "download/BrowserOS-arm64.dmg",
-        "x64": "download/BrowserOS-x86_64.dmg",
-        "universal": "download/BrowserOS.dmg",
+        "arm64": "download/Roo-arm64.dmg",
+        "x64": "download/Roo-x86_64.dmg",
+        "universal": "download/Roo.dmg",
     },
     "win": {
-        "x64_installer": "download/BrowserOS_installer.exe",
+        "x64_installer": "download/Roo_installer.exe",
     },
     "linux": {
-        "x64_appimage": "download/BrowserOS.AppImage",
-        "x64_deb": "download/BrowserOS.deb",
-        "arm64_appimage": "download/BrowserOS-arm64.AppImage",
-        "arm64_deb": "download/BrowserOS-arm64.deb",
+        "x64_appimage": "download/Roo.AppImage",
+        "x64_deb": "download/Roo.deb",
+        "arm64_appimage": "download/Roo-arm64.AppImage",
+        "arm64_deb": "download/Roo-arm64.deb",
     },
 }
 
