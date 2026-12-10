@@ -65,7 +65,6 @@ export class Application {
     try {
       await createHttpServer({
         port: this.config.serverPort,
-        host: '0.0.0.0',
         version: VERSION,
         browser,
         browserSession,

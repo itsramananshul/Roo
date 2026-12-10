@@ -18,6 +18,22 @@ import { dbRemoteStore } from './remote-store'
 
 export const PAIRING_TTL_MS = 5 * 60 * 1000
 
+type EnabledListener = (enabled: boolean) => void
+const enabledListeners = new Set<EnabledListener>()
+
+/**
+ * Calls `listener` with the switch's value whenever it is set or read, so the
+ * server can open or close its network listeners. Returns an unsubscribe.
+ */
+export function onRemoteEnabled(listener: EnabledListener): () => void {
+  enabledListeners.add(listener)
+  return () => enabledListeners.delete(listener)
+}
+
+function notifyEnabled(enabled: boolean): void {
+  for (const listener of enabledListeners) listener(enabled)
+}
+
 /**
  * A six-digit code is small enough to guess, so a code dies after this many
  * misses rather than staying live for its whole five-minute window.
@@ -102,8 +118,12 @@ export class RemoteService {
   }
 
   async getStatus(): Promise<RemoteStatus> {
+    const enabled = (await this.store.getSettings()).enabled
+    // Re-checked on every read, so a network that changed since the switch
+    // was turned on gets its listener when the user looks at the settings.
+    notifyEnabled(enabled)
     return {
-      enabled: (await this.store.getSettings()).enabled,
+      enabled,
       lanUrls: this.lanUrls(),
       devices: await this.store.listDevices(),
       pairing: this.currentPairing(),
@@ -114,6 +134,7 @@ export class RemoteService {
     const settings = await this.store.updateSettings({ enabled })
     // Disabling must also drop a code that was about to be scanned.
     if (!enabled) this.pairing = null
+    notifyEnabled(settings.enabled)
     return settings
   }
 
