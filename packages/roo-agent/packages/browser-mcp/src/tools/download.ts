@@ -10,6 +10,8 @@ import {
   downloadsFromPage,
   downloadsOf,
   formatDownload,
+  stalledForMs,
+  stallNote,
 } from './downloads-tracker'
 import { defineTool, errorResult, textResult } from './framework'
 import { recordBrowserOutputFile } from './output-file'
@@ -55,36 +57,35 @@ export const download = defineTool({
     const dir = await mkdtemp(join(await getToolOutputDir(), 'download-'))
 
     // Browser.setDownloadBehavior is browser-wide, so the private folder is
-    // only in force while this call waits, and only one call (of any agent
-    // run) holds it at a time; the others queue. Chromium picks a download's
-    // folder some time after it starts, so the folder stays set until the
-    // download finishes or this call hands back. Only a download from this
-    // page counts as this click's.
+    // only in force while this call needs it, and only one call (of any agent
+    // run) holds it at a time; the others queue. The folder stays set from
+    // the click until Chromium has fixed where the download goes (its first
+    // progress event), then the lane is free for other runs while this call
+    // waits for the transfer. Only a download from this page counts as this
+    // click's.
     const fromThisPage = downloadsFromPage(ctx.session, tracker, args.page)
     let cursor = 0
-    let outcome: {
-      started: DownloadRecord | null
-      finished?: DownloadRecord
-    }
+    let started: DownloadRecord | null
     try {
-      outcome = await tracker.withCapture(
+      started = await tracker.withCapture(
         dir,
         async () => {
           cursor = tracker.cursor()
           await ctx.session.input(args.page).click(args.ref)
-          const started = await tracker.waitForStart(
+          const begun = await tracker.waitForStart(
             cursor,
             boundedByBudget(DOWNLOAD_START_CHECK_IN_MS, budget),
             ctx.signal,
             fromThisPage,
           )
-          if (!started) return { started }
-          const finished = await tracker.waitForFinish(
-            started.guid,
-            ctx.signal,
-            budget.remainingMs(),
-          )
-          return { started, finished }
+          if (begun) {
+            await tracker.waitForFolder(
+              begun.guid,
+              ctx.signal,
+              budget.remainingMs(),
+            )
+          }
+          return begun
         },
         {
           signal: ctx.signal,
@@ -98,6 +99,16 @@ export const download = defineTool({
         )
       }
       throw error
+    }
+    const outcome = {
+      started,
+      finished: started
+        ? await tracker.waitForFinish(
+            started.guid,
+            ctx.signal,
+            budget.remainingMs(),
+          )
+        : undefined,
     }
     const finished = outcome.finished
     if (!outcome.started || !finished) {
@@ -114,12 +125,13 @@ export const download = defineTool({
     }
     if (finished.state === 'inProgress') {
       return textResult(
-        `download: still downloading ${formatDownload(finished, claimerOf(ctx.caller))}. Nothing was cancelled; call \`downloads\` with action "wait" and guid "${finished.guid}" to keep waiting for it.`,
+        `download: still downloading ${formatDownload(finished, claimerOf(ctx.caller))}.${stallNote(finished)} Nothing was cancelled; call \`downloads\` with action "wait" and guid "${finished.guid}" to keep waiting for it.`,
         {
           page: args.page,
           ref: args.ref,
           started: true,
           stillDownloading: true,
+          ...(stalledForMs(finished) !== undefined && { stalled: true }),
           guid: finished.guid,
           receivedBytes: finished.receivedBytes,
           totalBytes: finished.totalBytes,

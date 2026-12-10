@@ -8,6 +8,8 @@ import {
   type DownloadRecord,
   downloadsOf,
   formatDownload,
+  stalledForMs,
+  stallNote,
   visibleDownloads,
 } from './downloads-tracker'
 import { defineTool, errorResult, textResult } from './framework'
@@ -161,8 +163,12 @@ export const downloads = defineTool({
     )
     if (finished.state === 'inProgress') {
       return textResult(
-        `Still downloading ${formatDownload(finished, claimer)}. Call downloads action="wait" with guid "${finished.guid}" again to keep waiting.`,
-        { download: toStructured(finished), stillDownloading: true },
+        `Still downloading ${formatDownload(finished, claimer)}.${stallNote(finished)} Call downloads action="wait" with guid "${finished.guid}" again to keep waiting.`,
+        {
+          download: toStructured(finished),
+          stillDownloading: true,
+          ...(stalledForMs(finished) !== undefined && { stalled: true }),
+        },
       )
     }
     // A download `download` handed back mid-way lands in Roo's private
