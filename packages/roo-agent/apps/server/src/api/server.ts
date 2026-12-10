@@ -12,8 +12,11 @@ import { initializeOAuth, shutdownOAuth } from '../lib/clients/oauth'
 import { getDataDir } from '../lib/data-dir'
 import { getDb } from '../lib/db'
 import { logger } from '../lib/logger'
+import { onRemoteEnabled } from '../lib/remote/remote-service'
+import { dbRemoteStore } from '../lib/remote/remote-store'
 import { reserveWatchLoopbackPort } from '../lib/watches/watch-input'
 import { PageWatchRunner } from '../lib/watches/watch-runner'
+import { LanListeners } from './lan-listeners'
 import { createApiRoutes } from './routes'
 import {
   FileConnectedAppsStore,
@@ -50,8 +53,13 @@ async function assertPortAvailable(port: number): Promise<void> {
 
 /** Creates the Hono app and Bun server after wiring process-level dependencies. */
 export async function createHttpServer(config: HttpServerConfig) {
-  const { port, host = '0.0.0.0', rooId } = config
+  // Loopback only: the extension, launcher and agents all connect locally.
+  // Phone control adds LAN listeners while it is on (lan-listeners.ts).
+  const { port, host = '127.0.0.1', rooId } = config
   const { onShutdown } = config
+
+  let lanListeners: LanListeners | undefined
+  let unsubscribeRemote: (() => void) | undefined
 
   const tokenManager = rooId ? initializeOAuth(getDb(), rooId) : null
   if (!rooId) shutdownOAuth()
@@ -85,6 +93,8 @@ export async function createHttpServer(config: HttpServerConfig) {
       startupTasks.push(task)
     },
     onShutdown: () => {
+      unsubscribeRemote?.()
+      lanListeners?.stop()
       shutdownOAuth()
       void klavis.stop()
       pageWatchRunner.stop()
@@ -128,15 +138,32 @@ export async function createHttpServer(config: HttpServerConfig) {
 
   await assertPortAvailable(port)
 
-  const server = Bun.serve({
-    fetch: (request, server) => app.fetch(request, { server }),
-    port,
-    hostname: host,
-    idleTimeout: 0,
-    websocket,
-  })
+  const serve = (hostname: string) =>
+    Bun.serve({
+      fetch: (request, server) => app.fetch(request, { server }),
+      port,
+      hostname,
+      idleTimeout: 0,
+      websocket,
+    })
+  const server = serve(host)
 
   logger.info('Consolidated HTTP Server started', { port, host })
+
+  // A server bound to every interface already reaches the LAN.
+  if (host === '127.0.0.1' || host === 'localhost') {
+    const lan = new LanListeners({ port, listen: serve })
+    lanListeners = lan
+    unsubscribeRemote = onRemoteEnabled((enabled) => lan.sync(enabled))
+    void dbRemoteStore
+      .getSettings()
+      .then((settings) => lan.sync(settings.enabled))
+      .catch((error) => {
+        logger.warn('Could not read the phone control setting', {
+          error: error instanceof Error ? error.message : String(error),
+        })
+      })
+  }
   pageWatchRunner.start()
   // The browser (CDP) is connected before this server is created. The short
   // wait lets the extension reconnect so resumed runs get their tab groups.
