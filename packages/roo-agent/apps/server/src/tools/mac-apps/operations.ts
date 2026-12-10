@@ -951,6 +951,9 @@ async function actMenu(kit: Kit): Promise<MacAppsToolResult> {
   return ok(`Chose ${resolvedPath.join(' > ')} in ${app.name}${allowed.note}.`)
 }
 
+/** Longest a single wait_for call watches before handing back to the agent. */
+export const WAIT_CHECK_IN_MS = 30_000
+
 async function actWaitFor(kit: Kit): Promise<MacAppsToolResult> {
   const { args, ctx, call, session, targetApp } = kit
   if (!args.title && !args.role)
@@ -962,10 +965,14 @@ async function actWaitFor(kit: Kit): Promise<MacAppsToolResult> {
     .join(' ')
   const now = ctx.now ?? Date.now
   const budget = ctx.callBudgetMs
+  // Check in with the agent at least every WAIT_CHECK_IN_MS, and sooner when
+  // the client's call budget is shorter: something that may never appear must
+  // not hold the step (and the native agent, which has no budget) forever.
   const deadline =
-    budget !== undefined && Number.isFinite(budget) && budget > 0
-      ? now() + budget
-      : undefined
+    now() +
+    (budget !== undefined && Number.isFinite(budget) && budget > 0
+      ? Math.min(budget, WAIT_CHECK_IN_MS)
+      : WAIT_CHECK_IN_MS)
   for (;;) {
     const out = await call({
       mode: 'find',
@@ -1010,7 +1017,7 @@ async function actWaitFor(kit: Kit): Promise<MacAppsToolResult> {
       return ok(`Found ${what} in ${app.name}:\n${lines.join('\n')}`)
     }
     const pollMs = ctx.pollMs ?? 1000
-    if (deadline !== undefined && now() + pollMs >= deadline) {
+    if (now() + pollMs >= deadline) {
       // A hand-back point, not a give-up: the app is still being watched for.
       return ok(
         `Still waiting for ${what} in ${app.name}; it has not appeared yet. Call mac_apps wait_for again with the same arguments to keep waiting.`,
