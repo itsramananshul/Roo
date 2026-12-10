@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'bun:test'
 import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
-import { waitForLoad } from './navigation'
+import { Navigation, waitForLoad } from './navigation'
+import type { PageManager } from './pages'
 
 /** Page whose readyState reads come from `states` (the last one repeats). */
 function pageSession(states: Array<string | Error | 'hang'>) {
@@ -82,5 +83,88 @@ describe('waitForLoad', () => {
     await expect(
       waitForLoad(closed.session, { signal: new AbortController().signal }),
     ).rejects.toThrow('Session with given id not found')
+  })
+})
+
+/** A Navigation over a fake page whose navigation commands answer per `answer`. */
+function navigationFor(options: {
+  answer: 'never' | 'now'
+  states?: string[]
+  history?: {
+    currentIndex: number
+    entries: Array<{ id: number; url: string }>
+  }
+}) {
+  const page = pageSession(options.states ?? ['complete'])
+  const sent: string[] = []
+  const command = (name: string) => async () => {
+    sent.push(name)
+    if (options.answer === 'never') return new Promise(() => {})
+    return {}
+  }
+  const session = {
+    ...page.session,
+    Page: {
+      navigate: command('navigate'),
+      reload: command('reload'),
+      navigateToHistoryEntry: command('navigateToHistoryEntry'),
+      getNavigationHistory: async () =>
+        options.history ?? { currentIndex: 0, entries: [] },
+    },
+  } as unknown as ProtocolApi
+  let fire = () => {}
+  const pages = {
+    getSession: async () => ({ session }),
+  } as unknown as PageManager
+  const nav = new Navigation(pages, 1, (listener) => {
+    fire = listener
+    return () => {}
+  })
+  return { nav, sent, fireDialog: () => fire() }
+}
+
+describe('Navigation: commands the browser does not answer', () => {
+  it('returns at the return point while the server has not responded', async () => {
+    const { nav } = navigationFor({ answer: 'never' })
+    const started = Date.now()
+    const state = await nav.goto('https://slow.test/', {
+      signal: new AbortController().signal,
+      returnAfterMs: 200,
+    })
+    expect(state).toMatchObject({
+      complete: false,
+      url: 'https://slow.test/',
+      awaitingResponse: true,
+    })
+    expect(Date.now() - started).toBeLessThan(2_000)
+  })
+
+  it('returns when a leave-page dialog holds the navigation', async () => {
+    const { nav, fireDialog } = navigationFor({ answer: 'never' })
+    const waiting = nav.goto('https://next.test/', {
+      signal: new AbortController().signal,
+    })
+    setTimeout(fireDialog, 100)
+    const outcome = await Promise.race([
+      waiting,
+      Bun.sleep(2_000).then(() => 'still waiting'),
+    ])
+    expect(outcome).toMatchObject({ complete: false, dialog: true })
+  })
+
+  it('goes back from the browser side, without running page script', async () => {
+    const { nav, sent } = navigationFor({
+      answer: 'now',
+      history: {
+        currentIndex: 1,
+        entries: [
+          { id: 10, url: 'https://a.test/' },
+          { id: 11, url: 'https://b.test/' },
+        ],
+      },
+    })
+    const state = await nav.back({ returnAfterMs: 1_000 })
+    expect(sent).toEqual(['navigateToHistoryEntry'])
+    expect(state.complete).toBe(true)
   })
 })

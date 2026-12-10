@@ -1,3 +1,7 @@
+import type {
+  PendingDialog,
+  PendingNavigation,
+} from '@roo/browser-core/core/page-ui'
 import type { BrowserSession } from '@roo/browser-core/core/session'
 import type { TabCaller } from '@roo/browser-core/core/tab-ownership'
 import type { TypeOf, ZodObject, ZodRawShape } from 'zod/v4'
@@ -12,6 +16,7 @@ import {
   isStaleTargetFailure,
   recoverySnapshotText,
 } from './failure-recovery'
+import { formatDialogNote, pageUiOf, quotePageText } from './page-ui-notes'
 import { checkTabDrive, claimingSession, drivesPage } from './tab-guard'
 
 export type ToolInputSchema = ZodObject<ZodRawShape>
@@ -185,8 +190,206 @@ function resultText(result: ToolResult): string {
     .join('\n')
 }
 
+/**
+ * Two states of a page hold every renderer-bound call on it (Runtime, DOM,
+ * Accessibility, input, screenshots), and the awaitPromise ones have no
+ * request timeout:
+ * - a JavaScript dialog, until it is answered;
+ * - a main-frame navigation the server has not answered yet, until it does
+ *   (a server that never answers holds them forever).
+ * Tools that know about these return on their own (wait, evaluate, act,
+ * navigate...). For every other page tool, executeTool hands the call back to
+ * the agent once the page has been held that way for the grace period, with
+ * what is going on, so the agent can answer the dialog or decide what to do
+ * about the slow server instead of the call hanging.
+ */
+export const pageHoldGuard = { dialogGraceMs: 2_000, navigationGraceMs: 15_000 }
+
+/** Tools a dialog never blocks: `dialog` answers it. */
+const DIALOG_GUARD_EXEMPT: ReadonlySet<string> = new Set(['dialog'])
+
+/** Tools that work on a page whose server has not answered yet. */
+const NAVIGATION_GUARD_EXEMPT: ReadonlySet<string> = new Set([
+  'dialog',
+  'navigate',
+  'tabs',
+  'windows',
+  'tab_groups',
+  'downloads',
+])
+
+type PageHold =
+  | { kind: 'dialog'; dialog: PendingDialog }
+  | { kind: 'navigation'; navigation: PendingNavigation }
+
+/**
+ * Resolves once `pageId` has had a dialog open for the dialog grace period,
+ * or a navigation waiting on its server for the navigation grace period
+ * (both counted from when this call first saw them). A dialog answered or a
+ * server that answered in time does not count.
+ */
+function watchPageHold(
+  session: BrowserSession,
+  pageId: number,
+  watchNavigation: boolean,
+): { held: Promise<PageHold>; dispose: () => void } {
+  const tracker = pageUiOf(session)
+  if (!tracker) return { held: new Promise(() => {}), dispose: () => {} }
+  const { dialogGraceMs, navigationGraceMs } = pageHoldGuard
+  const startedAt = Date.now()
+  let dialogSeenAt: number | undefined
+  let timer: ReturnType<typeof setInterval> | undefined
+  const held = new Promise<PageHold>((resolve) => {
+    const check = () => {
+      const now = Date.now()
+      const dialog = tracker.pendingDialog(pageId)
+      dialogSeenAt = dialog ? (dialogSeenAt ?? now) : undefined
+      if (dialog && now - (dialogSeenAt ?? now) >= dialogGraceMs) {
+        resolve({ kind: 'dialog', dialog })
+        return
+      }
+      const navigation = watchNavigation
+        ? tracker.pendingNavigation?.(pageId)
+        : undefined
+      if (
+        navigation &&
+        now - Math.max(startedAt, navigation.startedAt) >= navigationGraceMs
+      ) {
+        resolve({ kind: 'navigation', navigation })
+      }
+    }
+    check()
+    timer = setInterval(
+      check,
+      Math.max(10, Math.min(250, dialogGraceMs, navigationGraceMs)),
+    )
+  })
+  return {
+    held,
+    dispose: () => clearInterval(timer),
+  }
+}
+
+function pageHoldResult(
+  toolName: string,
+  pageId: number,
+  hold: PageHold,
+): ToolResult {
+  if (hold.kind === 'dialog') {
+    const { dialog } = hold
+    return textResult(
+      `${toolName}: page ${pageId} opened a dialog and is paused until it is answered, so this call returned without finishing. ${formatDialogNote(dialog)} Then check the page and repeat the call if it still needs doing.`,
+      {
+        page: pageId,
+        dialogOpen: true,
+        dialog: { type: dialog.type, message: dialog.message.slice(0, 300) },
+      },
+    )
+  }
+  const { navigation } = hold
+  const waitedS = Math.round((Date.now() - navigation.startedAt) / 1000)
+  return textResult(
+    `${toolName}: page ${pageId} is navigating to ${quotePageText(navigation.url)} and that server has not answered for ${waitedS} s; the browser holds every read of the page until it does, so this call returned without finishing. Repeat the call to keep waiting, or navigate elsewhere (navigate action="reload" or another url) if the site is down.`,
+    {
+      page: pageId,
+      awaitingServer: true,
+      url: navigation.url,
+      waitedMs: Date.now() - navigation.startedAt,
+    },
+  )
+}
+
+/** A signal that aborts with `parent`, or when the caller stops the work itself. */
+function childSignal(parent: AbortSignal | undefined): {
+  signal: AbortSignal
+  abort: (reason: Error) => void
+  dispose: () => void
+} {
+  const controller = new AbortController()
+  const follow = () => controller.abort(parent?.reason)
+  if (parent?.aborted) follow()
+  else parent?.addEventListener('abort', follow, { once: true })
+  return {
+    signal: controller.signal,
+    abort: (reason) => controller.abort(reason),
+    dispose: () => parent?.removeEventListener('abort', follow),
+  }
+}
+
+/**
+ * Runs `work`, handing back `held` instead once the page is held by a dialog
+ * or an unanswered navigation for the grace period (see pageHoldGuard).
+ */
+async function raceHold<T>(
+  def: ToolDefinition,
+  args: Record<string, unknown>,
+  ctx: ToolContext,
+  work: (signal: AbortSignal) => Promise<T>,
+): Promise<{ value: T } | { held: ToolResult }> {
+  const page =
+    typeof args.page === 'number' && !DIALOG_GUARD_EXEMPT.has(def.name)
+      ? args.page
+      : undefined
+  const signal = childSignal(ctx.signal)
+  const watchNavigation =
+    !NAVIGATION_GUARD_EXEMPT.has(def.name) &&
+    !(def.name === 'wait' && (args.for ?? 'time') === 'time')
+  const hold =
+    page === undefined
+      ? undefined
+      : watchPageHold(ctx.session, page, watchNavigation)
+  try {
+    const running = work(signal.signal)
+    const done = running.then((value) => ({ value }))
+    if (!hold || page === undefined) return await abortable(done, ctx.signal)
+    const outcome = await abortable(
+      Promise.race([done, hold.held.then((held) => ({ hold: held }))]),
+      ctx.signal,
+    )
+    if ('value' in outcome) return outcome
+    // The work cannot move until the page is free; stop it so it does not
+    // carry on unseen later.
+    const stop = new Error('The page is held; the call returned.')
+    stop.name = 'AbortError'
+    signal.abort(stop)
+    running.catch(() => {})
+    return {
+      held: withTabId(ctx, page, pageHoldResult(def.name, page, outcome.hold)),
+    }
+  } finally {
+    hold?.dispose()
+    signal.dispose()
+  }
+}
+
+/** Runs the handler under raceHold. */
+async function runHandler(
+  def: ToolDefinition,
+  args: Record<string, unknown>,
+  ctx: ToolContext,
+  response: ToolResponse,
+): Promise<{ result: ToolResult | undefined } | { held: ToolResult }> {
+  const outcome = await raceHold(def, args, ctx, (signal) =>
+    def.handler(args, { ...ctx, signal }, response),
+  )
+  return 'held' in outcome ? outcome : { result: outcome.value }
+}
+
 /** Tools whose results carry the WebMCP catalog announcement (webmcp.ts). */
 const ANNOUNCES_WEBMCP = new Set(['navigate', 'snapshot'])
+
+async function appendWebMcpNotice(
+  def: ToolDefinition,
+  args: Record<string, unknown>,
+  ctx: ToolContext,
+  response: ToolResponse,
+): Promise<void> {
+  if (!ANNOUNCES_WEBMCP.has(def.name) || typeof args.page !== 'number') return
+  // Loaded lazily: webmcp.ts itself depends on this module.
+  const { webMcpCatalogNotice } = await import('./webmcp')
+  const notice = await webMcpCatalogNotice(ctx.session, args.page, ctx.signal)
+  if (notice) response.appendResult(textResult(notice))
+}
 
 /** Validate args, run the handler, and convert any failure into an instructive error result. */
 export async function executeTool(
@@ -218,23 +421,13 @@ export async function executeTool(
   // Text of the failure, when the call failed, for the recovery step below.
   let failure: string | undefined
   try {
-    const result = await abortable(def.handler(args, ctx, response), ctx.signal)
+    const outcome = await runHandler(def, args, ctx, response)
+    if ('held' in outcome) return outcome.held
+    const { result } = outcome
     if (result) response.appendResult(result)
     if (result?.isError) failure = resultText(result)
-    if (
-      result &&
-      !result.isError &&
-      ANNOUNCES_WEBMCP.has(def.name) &&
-      typeof args.page === 'number'
-    ) {
-      // Loaded lazily: webmcp.ts itself depends on this module.
-      const { webMcpCatalogNotice } = await import('./webmcp')
-      const notice = await webMcpCatalogNotice(
-        ctx.session,
-        args.page,
-        ctx.signal,
-      )
-      if (notice) response.appendResult(textResult(notice))
+    if (result && !result.isError) {
+      await appendWebMcpNotice(def, args, ctx, response)
     }
     throwIfAborted(ctx.signal)
   } catch (err) {
@@ -260,21 +453,39 @@ export async function executeTool(
   }
 
   throwIfAborted(ctx.signal)
-  const result = await abortable(
+  // The auto-included snapshot or diff reads the page too.
+  const built = await raceHold(def, args, ctx, () =>
     response.buildForSession(ctx.session),
-    ctx.signal,
   )
   throwIfAborted(ctx.signal)
-
-  const pageId = (parsed.data as Record<string, unknown>).page
-  if (typeof pageId === 'number') {
-    const tabId = (
-      ctx.session.pages as { getTabId?: (pageId: number) => number | undefined }
-    ).getTabId?.(pageId)
-    if (tabId !== undefined) {
-      result.metadata = { ...result.metadata, tabId }
+  if ('held' in built) {
+    // Keep what the call did; say why the page readback is missing.
+    const done = response.toResult()
+    return {
+      ...built.held,
+      content: [...done.content, ...built.held.content],
+      ...(done.isError && { isError: true }),
+      ...(done.structuredContent !== undefined && {
+        structuredContent: done.structuredContent,
+      }),
     }
   }
+  const result = built.value
 
+  const pageId = (parsed.data as Record<string, unknown>).page
+  return typeof pageId === 'number' ? withTabId(ctx, pageId, result) : result
+}
+
+function withTabId(
+  ctx: ToolContext,
+  pageId: number,
+  result: ToolResult,
+): ToolResult {
+  const tabId = (
+    ctx.session.pages as { getTabId?: (pageId: number) => number | undefined }
+  ).getTabId?.(pageId)
+  if (tabId !== undefined) {
+    result.metadata = { ...result.metadata, tabId }
+  }
   return result
 }

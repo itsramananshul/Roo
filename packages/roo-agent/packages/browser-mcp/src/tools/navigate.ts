@@ -51,6 +51,20 @@ export const navigate = defineTool({
     // else (e.g. a Navigation stand-in returning nothing) counts as arrived.
     const stillLoading = load?.complete === false
     const where = `navigated (${args.action}) -> ${origin}`
+    if (load?.awaitingResponse) {
+      // The browser holds every read of the page until the server answers,
+      // so a snapshot now would only wait with it.
+      response.text(
+        `${where}; the server has not answered yet (${load.url}). The browser keeps waiting for it and the page cannot be read until it answers: check back with snapshot in a while, or navigate elsewhere if the site is down.`,
+      )
+      response.data({
+        page: args.page,
+        url: load.url,
+        loading: true,
+        awaitingServer: true,
+      })
+      return undefined
+    }
     response.text(
       load?.dialog
         ? `${where}; a JavaScript dialog opened before the page finished loading. Answer it with \`dialog\`; loading resumes after.`
