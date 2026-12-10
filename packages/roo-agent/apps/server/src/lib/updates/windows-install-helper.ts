@@ -122,9 +122,11 @@ try {
   if (-not $Target -or -not (Test-Path -LiteralPath (Join-Path $Target 'Roo.exe') -PathType Leaf)) {
     Fail ('No Roo.exe in ' + $Target)
   }
-  $info = [Diagnostics.FileVersionInfo]::GetVersionInfo($Installer)
-  if ($info.ProductName -ne $Product) {
-    Fail ('Not a Roo installer (product "' + $info.ProductName + '")')
+  # Inno Setup pads the setup program's version strings with spaces to a
+  # fixed width ("Roo" is stored as "Roo" plus 57 spaces), so compare trimmed.
+  $productName = ([string][Diagnostics.FileVersionInfo]::GetVersionInfo($Installer).ProductName).Trim()
+  if ($productName -ne $Product) {
+    Fail ('Not a Roo installer (product "' + $productName + '")')
   }
   Write-Log ('installing ' + $Installer + ' into ' + $Target)
 
