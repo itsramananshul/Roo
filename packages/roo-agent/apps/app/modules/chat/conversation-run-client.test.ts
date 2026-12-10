@@ -2,6 +2,7 @@ import { describe, expect, it, mock } from 'bun:test'
 import {
   conversationReconnectUrl,
   fetchConversationRunState,
+  HandedOffSends,
   handOffRefusedSend,
   isRunAlreadyActiveError,
   mustFollowRun,
@@ -157,5 +158,30 @@ describe('conversation run client', () => {
     expect(
       runToFollow(running, { ...view, followedRun: 'shown:r1' }),
     ).toBeUndefined()
+  })
+
+  it('never lets Retry send a message the live run already took', async () => {
+    const sends = new HandedOffSends()
+    expect(await sends.retryAction('c1', 'm1')).toBe('resend')
+    // Refused with 409; Retry pressed while the handoff is still deciding
+    // waits for it, then shows the run that took the message.
+    let settle!: (handed: boolean) => void
+    sends.track('c1', 'm1', new Promise((resolve) => (settle = resolve)))
+    const early = sends.retryAction('c1', 'm1')
+    settle(true)
+    expect(await early).toBe('show-run')
+    expect(await sends.retryAction('c1', 'm1')).toBe('show-run')
+    // Other messages and conversations retry normally.
+    expect(await sends.retryAction('c1', 'm2')).toBe('resend')
+    expect(await sends.retryAction('c2', 'm1')).toBe('resend')
+    expect(await sends.retryAction('c1', undefined)).toBe('resend')
+  })
+
+  it('lets Retry send a message no live run took', async () => {
+    const sends = new HandedOffSends()
+    sends.track('c1', 'm1', Promise.resolve(false))
+    expect(await sends.retryAction('c1', 'm1')).toBe('resend')
+    sends.track('c1', 'm2', Promise.reject(new Error('offline')))
+    expect(await sends.retryAction('c1', 'm2')).toBe('resend')
   })
 })

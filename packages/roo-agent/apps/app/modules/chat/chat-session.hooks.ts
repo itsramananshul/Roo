@@ -74,6 +74,7 @@ import {
 import {
   conversationReconnectUrl,
   fetchConversationRunState,
+  HandedOffSends,
   handOffRefusedSend,
   isRunAlreadyActiveError,
   mustFollowRun,
@@ -520,6 +521,8 @@ export const useChatSession = (options?: ChatSessionOptions) => {
   const steerMessageRef = useRef<
     (params: { text: string; now?: boolean }) => boolean
   >(() => false)
+  const handedOffSendsRef = useRef(new HandedOffSends())
+  const retryingRef = useRef(false)
   const attachLiveRunRef = useRef<
     (id: string, isCancelled: () => boolean) => Promise<void>
   >(async () => {})
@@ -652,6 +655,7 @@ export const useChatSession = (options?: ChatSessionOptions) => {
     stop: detachStream,
     resumeStream,
     error: chatError,
+    clearError,
     regenerate,
   } = useChat({
     transport: chatTransport,
@@ -665,7 +669,8 @@ export const useChatSession = (options?: ChatSessionOptions) => {
         // of leaving it as a failed send the agent never sees.
         const conversation = conversationIdRef.current
         const text = getLastUserMessageText(messagesRef.current)
-        void handOffRefusedSend({
+        const messageId = lastUserMessageId(messagesRef.current)
+        const handoff = handOffRefusedSend({
           isRunLive: async () =>
             (
               await fetchConversationRunState(
@@ -683,6 +688,10 @@ export const useChatSession = (options?: ChatSessionOptions) => {
               () => conversationIdRef.current !== conversation,
             ),
         })
+        // A Retry pressed meanwhile waits on this handoff instead of
+        // sending the message again.
+        if (messageId)
+          handedOffSendsRef.current.track(conversation, messageId, handoff)
         return
       }
       // A failed local POST belongs to the user's Retry action. Only mirrored
@@ -1701,6 +1710,45 @@ export const useChatSession = (options?: ChatSessionOptions) => {
     }
   }
 
+  /**
+   * Retry of the last turn. A message already handed to the live run as a
+   * steer is not sent again: Retry shows that run (or, once it ended, the
+   * server's transcript, which has the message) instead.
+   */
+  const retryLastTurn = async () => {
+    if (retryingRef.current) return
+    retryingRef.current = true
+    try {
+      const conversation = conversationIdRef.current
+      const action = await handedOffSendsRef.current.retryAction(
+        conversation,
+        lastUserMessageId(messagesRef.current),
+      )
+      if (conversationIdRef.current !== conversation) return
+      if (action === 'resend') {
+        await runLocalRequest(() => regenerate())
+        return
+      }
+      clearError()
+      const serverUrl = agentUrlRef.current ?? (await resolveAgentServerUrl())
+      const state = await fetchConversationRunState(serverUrl, conversation)
+      if (conversationIdRef.current !== conversation) return
+      if (state.status === 'running') {
+        await attachLiveRunRef.current(
+          conversation,
+          () => conversationIdRef.current !== conversation,
+        )
+        return
+      }
+      messagesRef.current = state.messages
+      setMessages(state.messages)
+    } catch (error) {
+      logError(error, { operation: 'retry-last-turn' })
+    } finally {
+      retryingRef.current = false
+    }
+  }
+
   const resetConversation = () => {
     const previousConversationId = conversationIdRef.current
     resetConversationState()
@@ -1743,7 +1791,7 @@ export const useChatSession = (options?: ChatSessionOptions) => {
     },
     agentUrlError,
     chatError,
-    retryLastTurn: () => runLocalRequest(() => regenerate()),
+    retryLastTurn,
     handleSelectProvider,
     getActionForMessage,
     resetConversation,
@@ -1760,4 +1808,11 @@ export const useChatSession = (options?: ChatSessionOptions) => {
     setConversationGoal,
     conversationId,
   }
+}
+
+function lastUserMessageId(messages: UIMessage[]): string | undefined {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    if (messages[i]?.role === 'user') return messages[i]?.id
+  }
+  return undefined
 }
