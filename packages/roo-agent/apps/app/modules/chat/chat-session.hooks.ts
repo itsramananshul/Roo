@@ -78,9 +78,10 @@ import {
   isRunAlreadyActiveError,
   mustFollowRun,
   requestConversationStop,
+  runToFollow,
   steerOutcome,
 } from './conversation-run-client'
-import { useRunningConversations } from './conversation-runs.hooks'
+import { useRunningConversationRuns } from './conversation-runs.hooks'
 import { useExecutionHistoryTracker } from './execution-history-tracker.hooks'
 import { PanelConversationAttachment } from './panel-conversation-attachment'
 import {
@@ -934,18 +935,23 @@ export const useChatSession = (options?: ChatSessionOptions) => {
   // it: from the phone, another tab, or a follow-up of a turn this view did
   // not stream. An idle view picks it up and shows it live, so a send while
   // it works becomes a steer instead of a refused turn.
+  // The background broker learns run starts from the server's panel stream,
+  // so this costs no request until one actually starts.
   const isIdle = status === 'ready' || status === 'error'
-  const { data: runningConversationIds } = useRunningConversations(
-    isIdle && !isRestoringConversation,
-  )
+  const runningConversations = useRunningConversationRuns()
   useEffect(() => {
-    if (!isIdle || isRestoringConversation) return
-    if (!runningConversationIds?.includes(conversationId)) return
+    const runId = runToFollow(runningConversations, {
+      conversationId,
+      idle: isIdle,
+      restoring: isRestoringConversation,
+      followedRun: followedRunRef.current,
+    })
+    if (!runId) return
     void attachLiveRunRef.current(
       conversationId,
       () => conversationIdRef.current !== conversationId,
     )
-  }, [runningConversationIds, conversationId, isIdle, isRestoringConversation])
+  }, [runningConversations, conversationId, isIdle, isRestoringConversation])
 
   // The URL is retained in new tabs for refresh/back navigation. Its keyed
   // provider isolates each selection; sidepanel keeps its existing transient URL.

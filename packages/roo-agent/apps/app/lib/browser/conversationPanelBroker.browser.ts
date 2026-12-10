@@ -3,6 +3,7 @@ import { ConversationPanelBroker } from './conversationPanelBroker'
 import {
   conversationGlowTabsStorage,
   conversationPanelViewsStorage,
+  runningConversationsStorage,
 } from './conversationPanelStorage'
 import { getAgentServerUrl } from './helpers'
 import { openSidePanel } from './toggleSidePanel'
@@ -22,6 +23,7 @@ export function createConversationPanelBroker(): ConversationPanelBroker {
     writeViews: (views) => conversationPanelViewsStorage.setValue(views),
     readGlow: () => conversationGlowTabsStorage.getValue(),
     writeGlow: (glow) => conversationGlowTabsStorage.setValue(glow),
+    writeRunning: (running) => runningConversationsStorage.setValue(running),
     sendGlow: (tabId, message) => {
       chrome.tabs.sendMessage(tabId, message).catch(() => undefined)
     },

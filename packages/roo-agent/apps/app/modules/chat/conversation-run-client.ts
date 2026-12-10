@@ -36,31 +36,6 @@ export function conversationReconnectUrl(
   return runId ? `${url}?runId=${encodeURIComponent(runId)}` : url
 }
 
-/** Conversations with a turn in flight, for badges in the conversation list. */
-export async function fetchRunningConversationIds(
-  serverUrl: string,
-  fetchImpl: typeof fetch = fetch,
-  signal?: AbortSignal,
-): Promise<string[]> {
-  const response = await fetchImpl(`${serverUrl}/chat/runs`, {
-    cache: 'no-store',
-    ...(signal && { signal }),
-  })
-  if (!response.ok) {
-    throw new Error(`Failed to load running conversations (${response.status})`)
-  }
-  const value: unknown = await response.json()
-  const conversationIds = (value as { conversationIds?: unknown })
-    ?.conversationIds
-  if (
-    !Array.isArray(conversationIds) ||
-    !conversationIds.every((id) => typeof id === 'string')
-  ) {
-    throw new Error('Invalid running conversations')
-  }
-  return conversationIds
-}
-
 function isConversationRunState(value: unknown): value is ConversationRunState {
   if (!value || typeof value !== 'object') return false
   const candidate = value as Record<string, unknown>
@@ -147,4 +122,29 @@ export async function handOffRefusedSend(input: {
   input.steer()
   input.follow()
   return true
+}
+
+/**
+ * The run an idle view must start following: one of the conversation it
+ * shows is in flight (started from the phone, another tab, a follow-up)
+ * and the view is not following it already. None while a send or a
+ * restore is under way; those show the run themselves.
+ */
+export function runToFollow(
+  running: readonly { conversationId: string; runId: string }[],
+  view: {
+    conversationId: string
+    idle: boolean
+    restoring: boolean
+    followedRun: string | undefined
+  },
+): string | undefined {
+  if (!view.idle || view.restoring) return undefined
+  const run = running.find(
+    (entry) => entry.conversationId === view.conversationId,
+  )
+  if (!run) return undefined
+  return view.followedRun === `${run.conversationId}:${run.runId}`
+    ? undefined
+    : run.runId
 }

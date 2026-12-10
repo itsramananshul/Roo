@@ -362,6 +362,26 @@ describe('ConversationPanelBroker', () => {
     expect(await fixture.broker.workingConversation(12)).toBeUndefined()
   })
 
+  it('tells views which conversations run, writing only when that changes', async () => {
+    const fixture = createFixture()
+    const phoneRun = { conversationId: 'from-phone', runId: 'r1' }
+    // A phone run has no panel tab; it still reaches views.
+    await fixture.broker.reconcile({
+      assignments: [],
+      runningConversations: [phoneRun],
+    })
+    // Heartbeats repeat the same set: no storage churn for idle views.
+    await fixture.broker.reconcile({
+      assignments: [],
+      runningConversations: [phoneRun],
+    })
+    // A tab closing changes no run.
+    await fixture.broker.removeTab(5)
+    expect(fixture.runningWrites).toEqual([[phoneRun]])
+    await fixture.broker.reconcile({ assignments: [] })
+    expect(fixture.runningWrites).toEqual([[phoneRun], []])
+  })
+
   it('reconnects a panel stream that went silent', async () => {
     let fetches = 0
     const broker = new ConversationPanelBroker({
@@ -423,6 +443,8 @@ interface FixtureOptions {
 function createFixture(options: FixtureOptions = {}) {
   const views: ConversationPanelViews = {}
   let storedGlow: ConversationGlowTabs = {}
+  const runningWrites: Array<Array<{ conversationId: string; runId: string }>> =
+    []
   const opened: Array<{ tabId: number; windowId: number }> = []
   const glow: Array<{
     tabId: number
@@ -461,6 +483,9 @@ function createFixture(options: FixtureOptions = {}) {
     writeGlow: async (next) => {
       storedGlow = { ...next }
     },
+    writeRunning: async (next) => {
+      runningWrites.push(next)
+    },
     sendGlow: (tabId, message) => {
       glow.push({ tabId, ...message })
     },
@@ -476,6 +501,7 @@ function createFixture(options: FixtureOptions = {}) {
     glow,
     markConfettiShown,
     opened,
+    runningWrites,
     views,
   }
 }
