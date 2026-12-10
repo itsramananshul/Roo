@@ -1,4 +1,5 @@
 import type { UIMessage } from 'ai'
+import { mergeDuplicateToolParts } from '@/modules/chat/tool-part-merge'
 
 export type ToolInvocationState =
   | 'partial-call'
@@ -83,8 +84,10 @@ export const getMessageSegments = (
     }
   }
 
-  for (let i = 0; i < message.parts.length; i++) {
-    const part = message.parts[i]
+  // Older saved ACP chats hold each tool call twice; show it once.
+  const parts = mergeDuplicateToolParts(message.parts)
+  for (let i = 0; i < parts.length; i++) {
+    const part = parts[i]
 
     if (part.type === 'text') {
       flushToolBatch()
@@ -100,8 +103,7 @@ export const getMessageSegments = (
         type: 'reasoning',
         key: `${message.id}-reasoning-${reasoningSegmentCount}`,
         text: part.text,
-        isStreaming:
-          isStreaming && i === message.parts.length - 1 && isLastMessage,
+        isStreaming: isStreaming && i === parts.length - 1 && isLastMessage,
       })
       reasoningSegmentCount++
     } else if (part.type?.startsWith('tool-') || part.type === 'dynamic-tool') {

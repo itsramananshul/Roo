@@ -2,6 +2,7 @@ import { STOPPED_TOOL_ERROR_TEXT } from '@roo/shared/constants/tool-results'
 import type { UIMessage } from 'ai'
 import type { ExecutionStepRecord } from '@/lib/execution-history/types'
 import { messagePlainText } from './conversation-branch'
+import { mergeDuplicateToolParts } from './tool-part-merge'
 
 /**
  * The run timeline: every tool call in a conversation, grouped by the user
@@ -312,7 +313,7 @@ export function buildRunTimeline(
       continue
     }
     if (message.role !== 'assistant') continue
-    for (const part of message.parts) {
+    for (const part of mergeDuplicateToolParts(message.parts)) {
       if (!isToolPart(part)) continue
       const tool = part as unknown as ToolLikePart
       const toolName = toolNameOf(tool)
