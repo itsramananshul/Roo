@@ -137,7 +137,8 @@ describe('mcpToolCallBudgetMs', () => {
     expect(mcpToolCallBudgetMs(agent('codex'))).toBe(270_000)
     expect(mcpToolCallBudgetMs(agent('claude'))).toBe(2_147_453_647)
     expect(mcpToolCallBudgetMs(custom('opencode acp'))).toBe(43_170_000)
-    expect(mcpToolCallBudgetMs(custom('gemini --acp'))).toBeUndefined()
+    // Agents Roo can't configure keep the MCP SDK's 60 s default.
+    expect(mcpToolCallBudgetMs(custom('gemini --acp'))).toBe(45_000)
   })
 })
 
@@ -184,13 +185,13 @@ describe('buildAcpAgentPolicy timeouts', () => {
     })
   })
 
-  it('leaves other custom agents untouched', async () => {
+  it('leaves other custom agents launch alone but budgets their calls', async () => {
     const policy = await policyFor(custom('gemini --acp'))
     expect(
       launchArgv(policy).some((arg) => arg.includes('OPENCODE_CONFIG_CONTENT')),
     ).toBe(false)
-    expect(policy.mcpServers[0]).toMatchObject({
-      url: 'http://127.0.0.1:9001/mcp',
-    })
+    // Long tools hand back before the client's 60 s default ceiling.
+    expect(policy.mcpServers[0]?.url).toStartWith('http://127.0.0.1:9001/mcp')
+    expect(policy.mcpServers[0]?.url).toContain('45000')
   })
 })
