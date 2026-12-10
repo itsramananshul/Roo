@@ -5,7 +5,11 @@ import { join } from 'node:path'
 import type { BrowserSession } from '@roo/browser-core/core/session'
 import { download } from './download'
 import { downloads } from './downloads'
-import { DownloadTracker } from './downloads-tracker'
+import {
+  DownloadTracker,
+  downloadsOf,
+  downloadTiming,
+} from './downloads-tracker'
 import { executeTool } from './framework'
 
 type Handler = (event: Record<string, unknown>) => void
@@ -209,5 +213,132 @@ describe('download / downloads under a client call budget', () => {
       stillWaiting: true,
       since: 1,
     })
+  })
+})
+
+describe('a download that stops receiving data', () => {
+  const stallMs = downloadTiming.stallCheckInMs
+  afterEach(() => {
+    downloadTiming.stallCheckInMs = stallMs
+  })
+
+  it('checks back in as stalled instead of waiting forever', async () => {
+    downloadTiming.stallCheckInMs = 150
+    const browser = fakeBrowser()
+    const tracker = new DownloadTracker(browser.domain as never)
+    browser.fire('downloadWillBegin', {
+      guid: 'g-stall',
+      url: 'https://files.test/big.bin',
+      suggestedFilename: 'big.bin',
+    })
+    browser.fire('downloadProgress', {
+      guid: 'g-stall',
+      state: 'inProgress',
+      receivedBytes: 1000,
+      totalBytes: 100000,
+    })
+    const waiting = tracker.waitForFinish('g-stall')
+    const outcome = await Promise.race([
+      waiting,
+      Bun.sleep(2_000).then(() => 'still waiting' as const),
+    ])
+    expect(outcome).toMatchObject({ guid: 'g-stall', state: 'inProgress' })
+  })
+
+  it('keeps waiting while bytes keep arriving', async () => {
+    downloadTiming.stallCheckInMs = 150
+    const browser = fakeBrowser()
+    const tracker = new DownloadTracker(browser.domain as never)
+    browser.fire('downloadWillBegin', {
+      guid: 'g-live',
+      url: 'https://files.test/live.bin',
+      suggestedFilename: 'live.bin',
+    })
+    let bytes = 0
+    const feed = setInterval(() => {
+      bytes += 100
+      browser.fire('downloadProgress', {
+        guid: 'g-live',
+        state: 'inProgress',
+        receivedBytes: bytes,
+        totalBytes: 100000,
+      })
+    }, 40)
+    setTimeout(() => {
+      clearInterval(feed)
+      browser.fire('downloadProgress', {
+        guid: 'g-live',
+        state: 'completed',
+        receivedBytes: bytes,
+        totalBytes: bytes,
+      })
+    }, 600)
+    const finished = await tracker.waitForFinish('g-live')
+    clearInterval(feed)
+    expect(finished.state).toBe('completed')
+  })
+
+  it('downloads wait says the download stalled', async () => {
+    downloadTiming.stallCheckInMs = 100
+    const browser = fakeBrowser()
+    const session = sessionWith(browser)
+    const tracker = downloadsOf(session)
+    if (!tracker) throw new Error('no tracker')
+    browser.fire('downloadWillBegin', {
+      guid: 'g-stuck',
+      url: 'https://files.test/stuck.bin',
+      suggestedFilename: 'stuck.bin',
+    })
+    const result = await executeTool(
+      downloads,
+      { action: 'wait', guid: 'g-stuck' },
+      { session },
+    )
+    expect(textOf(result)).toContain('No data has arrived')
+    expect(result.structuredContent).toMatchObject({
+      stillDownloading: true,
+      stalled: true,
+    })
+  })
+})
+
+describe('the download folder lane', () => {
+  it('is free for another run once the first download has its folder', async () => {
+    const browser = fakeBrowser()
+    let clicks = 0
+    const session = sessionWith(browser, () => {
+      clicks++
+      const guid = `lane-${clicks}`
+      browser.fire('downloadWillBegin', {
+        guid,
+        url: `https://files.test/${guid}.bin`,
+        suggestedFilename: `${guid}.bin`,
+      })
+      browser.fire('downloadProgress', {
+        guid,
+        state: clicks === 1 ? 'inProgress' : 'completed',
+        receivedBytes: 10,
+        totalBytes: clicks === 1 ? 1_000_000 : 10,
+        ...(clicks === 2 && { filePath: join(rooDir, `${guid}.bin`) }),
+      })
+    })
+    // The first download keeps going (or stalls) for a long time.
+    const first = executeTool(download, { page: 1, ref: 'e1' }, { session })
+    await Bun.sleep(20)
+    const second = await Promise.race([
+      executeTool(download, { page: 2, ref: 'e2' }, { session }),
+      Bun.sleep(2_000).then(() => undefined),
+    ])
+    if (!second) throw new Error('the second download is still queued')
+    expect(second.isError).toBeFalsy()
+    expect(textOf(second)).toContain('lane-2.bin')
+    browser.fire('downloadProgress', {
+      guid: 'lane-1',
+      state: 'completed',
+      receivedBytes: 1_000_000,
+      totalBytes: 1_000_000,
+      filePath: join(rooDir, 'lane-1.bin'),
+    })
+    expect(textOf(await first)).toContain('lane-1.bin')
   })
 })

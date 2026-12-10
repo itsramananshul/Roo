@@ -39,6 +39,10 @@ export interface DownloadRecord {
   /** Final path; Chromium reports it with the completed progress event. */
   filePath?: string
   startedAt: number
+  /** Last time bytes arrived (or the download began). */
+  progressAt: number
+  /** True once Chromium sent a progress event (its folder is fixed by then). */
+  reported?: boolean
   finishedAt?: number
   seq: number
   /** Frame that started it (a tab's main frame id is its target id). */
@@ -67,6 +71,27 @@ type BrowserDomain = Pick<
 
 const MAX_RECORDS = 100
 
+/**
+ * A download that receives no bytes for this long is reported back to the
+ * agent as stalled (still in progress, nothing cancelled): a stuck server or a
+ * download held by a browser prompt otherwise kept `download`/`downloads wait`
+ * waiting forever. A download that is receiving data is waited for without
+ * any limit.
+ */
+export const DOWNLOAD_STALL_CHECK_IN_MS = 60_000
+/** Overridable in tests only. */
+export const downloadTiming = { stallCheckInMs: DOWNLOAD_STALL_CHECK_IN_MS }
+
+/** Milliseconds since an in-progress download last received data, when it is stalled. */
+export function stalledForMs(
+  record: DownloadRecord,
+  now = Date.now(),
+): number | undefined {
+  if (record.state !== 'inProgress') return undefined
+  const idle = now - record.progressAt
+  return idle >= downloadTiming.stallCheckInMs ? idle : undefined
+}
+
 export class DownloadTracker {
   private readonly records = new Map<string, DownloadRecord>()
   private readonly listeners = new Set<(record: DownloadRecord) => void>()
@@ -75,9 +100,9 @@ export class DownloadTracker {
   /**
    * Browser.setDownloadBehavior is browser-wide: two `download` calls that
    * each pointed it at their own folder would swap or reset each other's.
-   * The lane gives one call at a time the window from its click until its
-   * download finishes (Chromium settles a download's folder only some time
-   * after it begins) or the call hands back.
+   * The lane gives one call at a time the window from its click until
+   * Chromium has fixed its download's folder (waitForFolder), so a long or
+   * stalled transfer does not keep other runs out.
    */
   private readonly captureLane = new ExclusiveLane(
     'The download folder',
@@ -100,6 +125,7 @@ export class DownloadTracker {
         receivedBytes: 0,
         totalBytes: 0,
         startedAt: Date.now(),
+        progressAt: Date.now(),
         seq: this.nextSeq++,
         frameId: event.frameId,
         originTabId: event.frameId ? this.originOf(event.frameId) : undefined,
@@ -112,6 +138,13 @@ export class DownloadTracker {
     browser.on('downloadProgress', (event: DownloadProgressEvent) => {
       const record = this.records.get(event.guid)
       if (!record) return
+      record.reported = true
+      if (
+        event.state !== record.state ||
+        (event.receivedBytes ?? record.receivedBytes) !== record.receivedBytes
+      ) {
+        record.progressAt = Date.now()
+      }
       record.state = event.state
       record.receivedBytes = event.receivedBytes ?? record.receivedBytes
       record.totalBytes = event.totalBytes ?? record.totalBytes
@@ -258,11 +291,55 @@ export class DownloadTracker {
   }
 
   /**
+   * Resolves once Chromium has fixed where the download is saved: its first
+   * progress event (the folder is chosen by the time the download is
+   * announced; the event confirms it), the end of the download, or a stall
+   * (no event for downloadTiming.stallCheckInMs, or `maxMs` when shorter).
+   * `download` holds the browser-wide download folder only until then, not
+   * for the whole transfer.
+   */
+  waitForFolder(
+    guid: string,
+    signal?: AbortSignal,
+    maxMs?: number,
+  ): Promise<void> {
+    const current = this.records.get(guid)
+    if (!current || current.reported || current.state !== 'inProgress') {
+      return Promise.resolve()
+    }
+    return new Promise((resolve, reject) => {
+      const done = (error?: unknown) => {
+        clearTimeout(timer)
+        this.listeners.delete(onRecord)
+        signal?.removeEventListener('abort', onAbort)
+        if (error) reject(error)
+        else resolve()
+      }
+      const onRecord = (record: DownloadRecord) => {
+        if (record.guid === guid) done()
+      }
+      const onAbort = () => done(abortReason(signal))
+      const timer = setTimeout(
+        () => done(),
+        Math.min(
+          downloadTiming.stallCheckInMs,
+          maxMs ?? Number.POSITIVE_INFINITY,
+        ),
+      )
+      this.listeners.add(onRecord)
+      if (signal?.aborted) onAbort()
+      else signal?.addEventListener('abort', onAbort, { once: true })
+    })
+  }
+
+  /**
    * Resolves when the download completes or is canceled. There is no time
-   * limit: a large download may take as long as it takes, and the user stops
-   * the wait by stopping the agent (the abort signal). With `checkInMs` (the
-   * MCP client's call budget) it may instead resolve with the record still
-   * `inProgress`; the download carries on and a later wait picks it up.
+   * limit while data arrives: a large download may take as long as it takes,
+   * and the user stops the wait by stopping the agent (the abort signal). It
+   * resolves with the record still `inProgress` when no data has arrived for
+   * downloadTiming.stallCheckInMs (see stalledForMs), or at `checkInMs` (the
+   * MCP client's call budget); the download carries on and a later wait picks
+   * it up.
    */
   waitForFinish(
     guid: string,
@@ -274,17 +351,33 @@ export class DownloadTracker {
       return Promise.resolve(current)
     }
     return new Promise((resolve, reject) => {
+      let stallTimer: ReturnType<typeof setTimeout> | undefined
       const done = (value: DownloadRecord | null, error?: unknown) => {
         if (timer !== undefined) clearTimeout(timer)
+        clearTimeout(stallTimer)
         this.listeners.delete(onRecord)
         signal?.removeEventListener('abort', onAbort)
         if (value) resolve(value)
         else reject(error)
       }
+      const watchStall = () => {
+        clearTimeout(stallTimer)
+        const record = this.records.get(guid)
+        if (!record) return
+        const idle = Date.now() - record.progressAt
+        stallTimer = setTimeout(
+          () => {
+            const latest = this.records.get(guid)
+            if (latest && stalledForMs(latest) !== undefined) done(latest)
+            else watchStall()
+          },
+          Math.max(0, downloadTiming.stallCheckInMs - idle),
+        )
+      }
       const onRecord = (record: DownloadRecord) => {
-        if (record.guid === guid && record.state !== 'inProgress') {
-          done(record)
-        }
+        if (record.guid !== guid) return
+        if (record.state !== 'inProgress') done(record)
+        else watchStall()
       }
       const onAbort = () => done(null, abortReason(signal))
       const timer =
@@ -297,6 +390,7 @@ export class DownloadTracker {
                 done(null, new Error(`download ${guid} is no longer tracked`))
             }, checkInMs)
       this.listeners.add(onRecord)
+      watchStall()
       if (signal?.aborted) onAbort()
       else signal?.addEventListener('abort', onAbort, { once: true })
     })
@@ -424,4 +518,14 @@ export function formatDownload(record: DownloadRecord, claimerId = ''): string {
     : formatBytes(record.receivedBytes)
   const where = record.filePath ? ` -> ${record.filePath}` : ''
   return `${record.guid}: ${JSON.stringify(record.suggestedFilename)} ${record.state} (${size})${where}${record.claimedBy.has(claimerId) ? ' [collected]' : ''}`
+}
+
+/**
+ * What to tell the agent about a download a wait handed back in progress:
+ * empty while data arrives, else that it has stalled and what to check.
+ */
+export function stallNote(record: DownloadRecord): string {
+  const idle = stalledForMs(record)
+  if (idle === undefined) return ''
+  return ` No data has arrived for ${Math.round(idle / 1000)} s: the site may have stopped sending, or the browser may be holding it for a prompt (a dangerous-file warning, a save dialog). Check the page or \`downloads\` list; wait again if it should resume, or cancel it.`
 }
