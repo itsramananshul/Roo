@@ -157,6 +157,7 @@ static class RooLauncher
             WriteUtf8(prefs, "{\"browseros\":{\"onboarding_completed\":true}}");
         }
         MigrateLegacyExtensionStorage();
+        RewriteLegacyIdsInSessions();
 
         var args = new List<string> {
             "--user-data-dir=" + profileDir,
@@ -171,7 +172,6 @@ static class RooLauncher
             "--browseros-extensions-url=about:blank",
             "--load-extension=" + extensionDir,
             "--disable-features=DisableLoadExtensionCommandLineSwitch",
-            "--host-resolver-rules=MAP us.i.posthog.com ~NOTFOUND,MAP o4510545525932032.ingest.us.sentry.io ~NOTFOUND,MAP cdn.browseros.com ~NOTFOUND",
             "--no-first-run",
             "--restore-last-session",
         };
@@ -414,17 +414,35 @@ static class RooLauncher
     const string LegacyExtensionId = "ljjkjdepjbhlhpenddldhcilghgpbjhl";
     static readonly string[] ExtensionStores = { "Local Extension Settings", "Sync Extension Settings" };
 
+    // Every profile folder in the browser's user data dir ("Default",
+    // "Profile 1", ...): the ones that have a Preferences file.
+    static List<string> ProfileFolders()
+    {
+        var found = new List<string>();
+        if (!Directory.Exists(profileDir)) return found;
+        foreach (string dir in Directory.GetDirectories(profileDir))
+            if (File.Exists(Path.Combine(dir, "Preferences"))) found.Add(dir);
+        return found;
+    }
+
     static void MigrateLegacyExtensionStorage()
     {
-        string defaultDir = Path.Combine(profileDir, "Default");
+        foreach (string folder in ProfileFolders()) MigrateLegacyExtensionStorage(folder);
+    }
+
+    static void MigrateLegacyExtensionStorage(string folder)
+    {
+        string name = Path.GetFileName(folder);
         foreach (string store in ExtensionStores)
         {
-            string from = Path.Combine(defaultDir, store + "\\" + LegacyExtensionId);
-            string to = Path.Combine(defaultDir, store + "\\" + ExtensionId);
+            string from = Path.Combine(folder, store + "\\" + LegacyExtensionId);
+            string to = Path.Combine(folder, store + "\\" + ExtensionId);
             if (!Directory.Exists(from) || Directory.Exists(to)) continue;
             try
             {
-                string backup = Path.Combine(dataRoot, "backup\\extension-" + LegacyExtensionId + "\\" + store);
+                // Default keeps the backup path earlier builds used.
+                string backup = Path.Combine(dataRoot, "backup\\extension-" + LegacyExtensionId + "\\" +
+                    (name == "Default" ? "" : name + "\\") + store);
                 if (!Directory.Exists(backup)) CopyDirectory(from, backup);
                 // Copy to a temporary name and rename, so a copy cut short by a
                 // crash is redone next time instead of passing for a finished one.
@@ -439,6 +457,85 @@ static class RooLauncher
                 Log("could not copy the extension's " + store + ": " + e.Message);
             }
         }
+    }
+
+    // Tabs restored from an older install still point at the old id
+    // (chrome-extension://ljjk.../sidepanel.html and so on). Nothing is
+    // installed under that id any more, so the browser would show each of them
+    // as blocked. Before the browser first starts after the upgrade, rewrite
+    // the old id to the new one in the saved sessions, once. Both ids have 32
+    // characters, so the session files keep their layout; the id is replaced
+    // where it is stored as UTF-8 (URLs) and as UTF-16 (titles, state). Each
+    // file changed is copied to the backup folder first.
+    static readonly string[] LegacyIds = { LegacyExtensionId };
+    const string SessionsMarker = "sessions-extension-id-rewritten";
+
+    static void RewriteLegacyIdsInSessions()
+    {
+        string marker = Path.Combine(dataRoot, SessionsMarker);
+        if (File.Exists(marker)) return;
+        bool ok = true;
+        foreach (string folder in ProfileFolders())
+        {
+            var files = new List<string>();
+            string sessions = Path.Combine(folder, "Sessions");
+            if (Directory.Exists(sessions)) files.AddRange(Directory.GetFiles(sessions));
+            foreach (string legacy in new[] { "Current Session", "Current Tabs", "Last Session", "Last Tabs" })
+            {
+                string f = Path.Combine(folder, legacy);
+                if (File.Exists(f)) files.Add(f);
+            }
+            foreach (string file in files)
+            {
+                try
+                {
+                    byte[] data = File.ReadAllBytes(file);
+                    int count = 0;
+                    foreach (string id in LegacyIds)
+                    {
+                        count += ReplaceAll(data, Encoding.ASCII.GetBytes(id), Encoding.ASCII.GetBytes(ExtensionId));
+                        count += ReplaceAll(data, Encoding.Unicode.GetBytes(id), Encoding.Unicode.GetBytes(ExtensionId));
+                    }
+                    if (count == 0) continue;
+                    string backup = Path.Combine(dataRoot, "backup\\sessions\\" + Path.GetFileName(folder) + "\\" + Path.GetFileName(file));
+                    Directory.CreateDirectory(Path.GetDirectoryName(backup));
+                    if (!File.Exists(backup)) File.Copy(file, backup);
+                    string partial = file + ".rewriting";
+                    File.WriteAllBytes(partial, data);
+                    File.Copy(partial, file, true);
+                    File.Delete(partial);
+                    Log("rewrote " + count + " old extension id(s) in " + file + " (backup in " + backup + ")");
+                }
+                catch (Exception e)
+                {
+                    ok = false;
+                    Log("could not rewrite old extension ids in " + file + ": " + e.Message);
+                }
+            }
+        }
+        // A failure is retried on the next start; success is not repeated.
+        if (ok)
+        {
+            try { File.WriteAllText(marker, DateTime.UtcNow.ToString("o")); }
+            catch (Exception e) { Log("could not write " + marker + ": " + e.Message); }
+        }
+    }
+
+    // Replaces every occurrence of find (same length as repl) in data, in
+    // place; returns how many were replaced.
+    static int ReplaceAll(byte[] data, byte[] find, byte[] repl)
+    {
+        int count = 0;
+        for (int i = 0; i + find.Length <= data.Length; i++)
+        {
+            int j = 0;
+            while (j < find.Length && data[i + j] == find[j]) j++;
+            if (j < find.Length) continue;
+            Buffer.BlockCopy(repl, 0, data, i, repl.Length);
+            count++;
+            i += find.Length - 1;
+        }
+        return count;
     }
 
     static void CopyDirectory(string from, string to)
