@@ -1,0 +1,197 @@
+import type {
+  LanguageModelV4,
+  LanguageModelV4CallOptions,
+  LanguageModelV4Middleware,
+  LanguageModelV4StreamPart,
+  LanguageModelV4StreamResult,
+} from '@ai-sdk/provider'
+
+/**
+ * How long a model request may stay silent before Roo treats it as stalled.
+ * Generous on purpose: a reasoning model or a local model working through a
+ * long prompt can be quiet for minutes. Only time spent waiting on the model
+ * counts. Tool calls run outside the model request, and a reader that is not
+ * asking for data (backpressure) does not count either.
+ */
+export const MODEL_STREAM_STALL_MS = 10 * 60_000
+
+/** Silent requests re-sent before any output, before the turn gets an error. */
+export const MODEL_STREAM_SILENT_RETRIES = 2
+
+/**
+ * The error a stalled request ends with. Its wording says "timed out" so the
+ * turn chain treats it as transient and retries the turn, or resumes it when
+ * the model had already produced output.
+ */
+export class ModelStreamStallError extends Error {
+  constructor(stallMs: number) {
+    const minutes = Math.round(stallMs / 60_000)
+    const span =
+      minutes >= 1
+        ? `${minutes} minute${minutes === 1 ? '' : 's'}`
+        : `${stallMs} ms`
+    super(`The model request timed out: the provider sent nothing for ${span}.`)
+    this.name = 'ModelStreamStallError'
+  }
+}
+
+interface WatchdogOptions {
+  stallMs?: number
+  retries?: number
+}
+
+type StreamPart = LanguageModelV4StreamPart
+type Reader = ReadableStreamDefaultReader<StreamPart>
+
+/** Parts that carry no model output, so re-sending after them is safe. */
+const PREAMBLE = new Set<StreamPart['type']>([
+  'stream-start',
+  'response-metadata',
+  'raw',
+])
+
+/**
+ * Recovers a model request that goes silent. Before any output the request is
+ * sent again (up to `retries` times); after output, or when the retries are
+ * spent, the stream ends with a ModelStreamStallError that the turn chain
+ * retries or resumes. Stop (the caller's abort signal) is never delayed.
+ */
+export function modelStreamWatchdog(
+  options: WatchdogOptions = {},
+): LanguageModelV4Middleware {
+  const stallMs = options.stallMs ?? MODEL_STREAM_STALL_MS
+  const retries = options.retries ?? MODEL_STREAM_SILENT_RETRIES
+  return {
+    specificationVersion: 'v4',
+    wrapStream: ({ params, model }) =>
+      watchStream(model, params, stallMs, retries),
+  }
+}
+
+interface Attempt {
+  result: LanguageModelV4StreamResult
+  reader: Reader
+  stop: AbortController
+}
+
+async function watchStream(
+  model: LanguageModelV4,
+  params: LanguageModelV4CallOptions,
+  stallMs: number,
+  retries: number,
+): Promise<LanguageModelV4StreamResult> {
+  const outer = params.abortSignal
+  let retried = 0
+
+  // Opens one request; undefined when it stalled before the response came.
+  const open = async (): Promise<Attempt | undefined> => {
+    const stop = new AbortController()
+    const abortSignal = outer
+      ? AbortSignal.any([outer, stop.signal])
+      : stop.signal
+    const pending = Promise.resolve(model.doStream({ ...params, abortSignal }))
+    const result = await within(pending, stallMs)
+    if (result === STALLED) {
+      stop.abort(new ModelStreamStallError(stallMs))
+      pending.then(
+        (late) => late.stream.cancel().catch(() => undefined),
+        () => undefined,
+      )
+      return undefined
+    }
+    return { result, reader: result.stream.getReader(), stop }
+  }
+
+  // Opens a request, re-sending silent ones while retries remain.
+  const openWithRetries = async (): Promise<Attempt> => {
+    for (;;) {
+      const attempt = await open()
+      if (attempt) return attempt
+      outer?.throwIfAborted()
+      if (retried >= retries) throw new ModelStreamStallError(stallMs)
+      retried++
+    }
+  }
+
+  let current = await openWithRetries()
+  let produced = false
+  let startSent = false
+
+  // After a stall: true when a re-sent request now replaces the silent one,
+  // false when the stream has been ended instead.
+  const recover = async (
+    controller: ReadableStreamDefaultController<StreamPart>,
+  ): Promise<boolean> => {
+    current.stop.abort(new ModelStreamStallError(stallMs))
+    current.reader.cancel().catch(() => undefined)
+    if (outer?.aborted) {
+      controller.error(outer.reason)
+      return false
+    }
+    if (produced || retried >= retries) {
+      fail(controller, new ModelStreamStallError(stallMs))
+      return false
+    }
+    retried++
+    try {
+      current = await openWithRetries()
+      return true
+    } catch (error) {
+      fail(controller, error)
+      return false
+    }
+  }
+
+  const stream = new ReadableStream<StreamPart>({
+    async pull(controller) {
+      for (;;) {
+        const next = await within(current.reader.read(), stallMs)
+        if (next === STALLED) {
+          if (await recover(controller)) continue
+          return
+        }
+        if (next.done) {
+          controller.close()
+          return
+        }
+        const part = next.value
+        if (part.type === 'stream-start') {
+          // A re-sent request starts again; the consumer saw one start.
+          if (startSent) continue
+          startSent = true
+        } else if (!PREAMBLE.has(part.type)) {
+          produced = true
+        }
+        controller.enqueue(part)
+        return
+      }
+    },
+    async cancel(reason) {
+      await current.reader.cancel(reason).catch(() => undefined)
+    },
+  })
+  return { ...current.result, stream }
+}
+
+/**
+ * Ends the stream the way a provider reports a mid-stream failure: an error
+ * part, which the tool loop turns into the turn's error chunk.
+ */
+function fail(
+  controller: ReadableStreamDefaultController<StreamPart>,
+  error: unknown,
+): void {
+  controller.enqueue({ type: 'error', error })
+  controller.close()
+}
+
+const STALLED = Symbol('stalled')
+
+/** `work`, or STALLED if it has not settled within `ms`. */
+function within<T>(work: Promise<T>, ms: number): Promise<T | typeof STALLED> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const stalled = new Promise<typeof STALLED>((resolve) => {
+    timer = setTimeout(() => resolve(STALLED), ms)
+  })
+  return Promise.race([work, stalled]).finally(() => clearTimeout(timer))
+}
