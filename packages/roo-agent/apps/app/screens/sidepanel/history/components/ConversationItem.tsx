@@ -20,12 +20,19 @@ dayjs.extend(relativeTime)
 export interface ConversationItemProps {
   conversation: HistoryConversation
   onDelete?: (id: string) => void
+  /**
+   * Opens the conversation through the session, which first detaches this
+   * tab from the conversation it leaves. A bare link would keep that
+   * routing, and the old conversation's next run would take the panel back.
+   */
+  onOpen?: (id: string) => void
   isActive: boolean
 }
 
 export const ConversationItem: FC<ConversationItemProps> = ({
   conversation,
   onDelete,
+  onOpen,
   isActive,
 }) => {
   const [showDeleteDialog, setShowDeleteDialog] = useState(false)
@@ -47,6 +54,11 @@ export const ConversationItem: FC<ConversationItemProps> = ({
     <>
       <Link
         to={`/?conversationId=${conversation.id}`}
+        onClick={(e) => {
+          if (!onOpen) return
+          e.preventDefault()
+          onOpen(conversation.id)
+        }}
         className={`group flex w-full items-start gap-3 rounded-lg px-3 py-2.5 transition-colors hover:bg-muted/50 ${
           isActive ? 'bg-muted/70' : ''
         }`}

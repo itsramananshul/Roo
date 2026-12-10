@@ -169,4 +169,80 @@ describe('panel attachment lifecycle', () => {
     expect(f.attach).not.toHaveBeenCalled()
     f.controller.dispose()
   })
+
+  it('never switches a panel showing another conversation to a routed run', async () => {
+    // The panel shows the chat the user picked; a run of another conversation
+    // (a phone message, a follow-up, a resumed run) is routed to its tab.
+    let shown = 'picked'
+    let runId = 'r1'
+    const attach = mock(async () => {})
+    const controller = new PanelConversationAttachment({
+      load: async () => state(runId),
+      attach,
+      clear: () => {},
+      ownsLocalStream: () => false,
+      mayShow: (id) => id === shown,
+      reportError: () => {},
+      retryMs: 1,
+    })
+    controller.update(view())
+    await tick()
+    runId = 'r2'
+    controller.update(view('r2'))
+    await tick()
+    controller.retry()
+    await tick()
+    expect(attach).not.toHaveBeenCalled()
+
+    // Its own conversation's next run is still followed.
+    shown = 'chat'
+    runId = 'r3'
+    controller.update(view('r3'))
+    await tick()
+    expect(attach).toHaveBeenCalledTimes(1)
+    controller.dispose()
+  })
+
+  it('drops a hydration when the user picks another conversation meanwhile', async () => {
+    let resolve!: (state: ConversationRunState) => void
+    let shown = 'chat'
+    const attach = mock(async () => {})
+    const controller = new PanelConversationAttachment({
+      load: () =>
+        new Promise((r) => {
+          resolve = r
+        }),
+      attach,
+      clear: () => {},
+      ownsLocalStream: () => false,
+      mayShow: (id) => id === shown,
+      reportError: () => {},
+    })
+    controller.update(view())
+    shown = 'picked'
+    resolve(state())
+    await tick()
+    expect(attach).not.toHaveBeenCalled()
+    controller.dispose()
+  })
+
+  it('checks the shown conversation again after detaching the old stream', async () => {
+    let shown = 'chat'
+    let current = false
+    const controller = new PanelConversationAttachment({
+      load: async () => state(),
+      attach: async (_state, isCurrent) => {
+        shown = 'picked' // a history pick lands while the old stream unwinds
+        current = isCurrent()
+      },
+      clear: () => {},
+      ownsLocalStream: () => false,
+      mayShow: (id) => id === shown,
+      reportError: () => {},
+    })
+    controller.update(view())
+    await tick()
+    expect(current).toBe(false)
+    controller.dispose()
+  })
 })

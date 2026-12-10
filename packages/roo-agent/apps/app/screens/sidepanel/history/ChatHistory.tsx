@@ -22,7 +22,8 @@ export const ChatHistory: FC = () => {
   const { data: runningConversationIds = [] } = useRunningConversations()
   const { chatTargets } = useChatTargetSelection()
   const deleteConversation = useDeleteServerConversation()
-  const { conversationId: activeConversationId } = useChatSessionContext()
+  const { conversationId: activeConversationId, openConversation } =
+    useChatSessionContext()
 
   const conversations = useMemo<HistoryConversation[]>(
     () =>
@@ -47,6 +48,7 @@ export const ChatHistory: FC = () => {
         groupedConversations={groupedConversations}
         activeConversationId={activeConversationId}
         onDelete={(id) => deleteConversation.mutate(id)}
+        onOpen={(id) => openConversation(id)}
         emptyMessage="No conversations on this device yet"
       />
     </main>
