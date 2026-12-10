@@ -32,6 +32,8 @@ interface ProbeResult {
   /** Agent processes started, and how many were still alive at the end. */
   launches: number
   alive: number
+  /** Child processes of the agents still running at the end. */
+  orphans: number
   error?: string
 }
 
@@ -158,14 +160,18 @@ describe('AcpAgentRuntime with an agent that stops responding', () => {
 })
 
 describe('AcpAgentRuntime with an agent CLI that hangs while starting', () => {
-  it('kills a CLI stopped while it hangs in initialize', async () => {
-    const result = await probe('reply', 'stop-setup', { PROBE_INIT: 'hang' })
+  it('kills a CLI stopped while it hangs in initialize, with its children', async () => {
+    const result = await probe('reply', 'stop-setup', {
+      PROBE_INIT: 'hang',
+      PROBE_CHILD: `68.${Math.floor(Math.random() * 1e6)}`,
+    })
     expect(result.error).toBeUndefined()
     const [turn] = result.turns
     expect(turn?.ended).toBe(true)
     expect(turn?.ms).toBeLessThan(5_000)
     expect(result.launches).toBe(1)
     expect(result.alive).toBe(0)
+    expect(result.orphans).toBe(0)
   }, 60_000)
 
   it('restarts a CLI that hangs in initialize and runs the turn', async () => {
