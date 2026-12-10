@@ -13,9 +13,14 @@
  * tools, with long descriptions shortened (validation unchanged), chosen in
  * priority order until the tool budget is spent, and each tool's output is
  * clipped so one large page cannot fill the window on its own.
+ *
+ * Every other tool stays reachable: two small gateway tools, tool_search and
+ * tool_run, let the model look up any left-out tool's input and run it, so a
+ * small model has the whole catalogue without paying for it up front.
  */
 
-import { asSchema, jsonSchema, type ToolSet } from 'ai'
+import { asSchema, jsonSchema, type ToolSet, tool } from 'ai'
+import { z } from 'zod'
 
 /** Windows below this many tokens get the fitted request. */
 export const SMALL_CONTEXT_WINDOW = 32_768
@@ -38,6 +43,10 @@ export const SMALL_CONTEXT_CORE_TOOLS = [
   'ask_user_wait',
 ] as const
 
+/** Gateway tools that reach every tool a fitted request leaves out. */
+export const TOOL_SEARCH_NAME = 'tool_search'
+export const TOOL_RUN_NAME = 'tool_run'
+
 /** Tiny tools a run cannot end without when a goal is set; always kept. */
 const ALWAYS_KEPT_TOOLS = ['goal_complete', 'goal_blocked'] as const
 
@@ -47,10 +56,24 @@ export const SMALL_CONTEXT_PROMPT_EXCLUDES = [
   'nudges',
 ] as const
 
+/**
+ * Extra instructions for a small model, placed last in the prompt where it
+ * attends best. A 4B model shown the page text tends to answer from it and
+ * report the clicks it never made; it also does not guess that tools beyond
+ * the listed ones exist.
+ */
+export const SMALL_MODEL_INSTRUCTIONS = `<small_model>
+You control a real browser through your tools. Nothing on a page changes unless you call a tool; page text in the message only shows what is there.
+- To click, pick an option, type or submit: call snapshot to get element refs, then act with page, kind and ref. Then check the result.
+- When the user asks you to do something on a page, do it with tools, step by step, until it is done. Do not only tell them the answer.
+- Never say you clicked, selected, filled, submitted or saved anything unless a tool result in this conversation shows it happened. If none of your tools can do what was asked, say so plainly; never pretend it is done.
+- You have more tools than the ones listed (new tabs, bookmarks, downloads, screenshots, files, Python and more). When you need one, call ${TOOL_SEARCH_NAME} with what you need, then ${TOOL_RUN_NAME}.
+</small_model>`
+
 /** Rough characters per token for English and JSON. */
 const CHARS_PER_TOKEN = 4
-/** Share of the window the tool definitions may take. */
-const TOOL_BUDGET_SHARE = 0.25
+/** Share of the window the tool definitions (gateway included) may take. */
+const TOOL_BUDGET_SHARE = 0.3
 /** Share of the window one tool result may take. */
 const TOOL_OUTPUT_SHARE = 0.3
 const TOOL_DESCRIPTION_MAX_CHARS = 320
@@ -142,9 +165,26 @@ export function clipToolOutput(result: unknown, maxChars: number): unknown {
 
 type AnyTool = ToolSet[string]
 
+/**
+ * Runs tool calls one at a time, in the order the model made them. A small
+ * model sends "click the option" and "click Submit" as parallel calls; run at
+ * once, their input events interleave on the page and neither lands.
+ */
+export function createToolQueue(): <T>(run: () => Promise<T>) => Promise<T> {
+  let tail: Promise<unknown> = Promise.resolve()
+  return (run) => {
+    const result = tail.then(run, run)
+    tail = result.catch(() => undefined)
+    return result
+  }
+}
+
+type ToolQueue = ReturnType<typeof createToolQueue>
+
 async function slimTool(
   tool: AnyTool,
   maxOutputChars: number,
+  inOrder: ToolQueue,
 ): Promise<{ tool: AnyTool; size: number }> {
   const original = asSchema(tool.inputSchema as never)
   const schemaJson = shortenSchemaDescriptions(await original.jsonSchema)
@@ -160,13 +200,161 @@ async function slimTool(
       validate: original.validate,
     }),
     ...(execute && {
-      execute: async (...args: Parameters<typeof execute>) =>
-        clipToolOutput(await execute(...args), maxOutputChars),
+      execute: (...args: Parameters<typeof execute>) =>
+        inOrder(async () =>
+          clipToolOutput(await execute(...args), maxOutputChars),
+        ),
     }),
   } as AnyTool
   const size =
     (description?.length ?? 0) + JSON.stringify(schemaJson ?? {}).length
   return { tool: slim, size }
+}
+
+const SEARCH_RESULT_LIMIT = 5
+
+function words(text: string): string[] {
+  return text.toLowerCase().match(/[a-z0-9]+/g) ?? []
+}
+
+/** Tools ranked by how well their name and description match `query`. */
+export function rankTools(
+  catalogue: Record<string, { description?: string }>,
+  query: string,
+): string[] {
+  const terms = words(query)
+  const scored = Object.entries(catalogue).map(([name, entry]) => {
+    const nameWords = words(name.replace(/_/g, ' '))
+    const descWords = new Set(words(entry.description ?? ''))
+    let score = 0
+    for (const term of terms) {
+      if (name.toLowerCase() === term) score += 10
+      if (nameWords.some((w) => w === term)) score += 5
+      else if (nameWords.some((w) => w.startsWith(term) || term.startsWith(w)))
+        score += 3
+      if (descWords.has(term)) score += 1
+    }
+    return { name, score }
+  })
+  return scored
+    .filter((entry) => entry.score > 0)
+    .sort((a, b) => b.score - a.score || a.name.localeCompare(b.name))
+    .map((entry) => entry.name)
+}
+
+/**
+ * tool_search and tool_run over `hidden`: the tools a fitted request leaves
+ * out. tool_run checks the input against the tool's own schema, then runs the
+ * tool itself, so its approvals, errors and output format are unchanged.
+ */
+async function buildGatewayTools(
+  hidden: ToolSet,
+  maxOutputChars: number,
+  inOrder: ToolQueue,
+): Promise<ToolSet> {
+  const entries: Record<string, { description?: string; schema: unknown }> = {}
+  for (const [name, original] of Object.entries(hidden)) {
+    entries[name] = {
+      description:
+        typeof original.description === 'string'
+          ? shortenText(original.description, TOOL_DESCRIPTION_MAX_CHARS)
+          : undefined,
+      schema: shortenSchemaDescriptions(
+        await asSchema(original.inputSchema as never).jsonSchema,
+      ),
+    }
+  }
+  const names = Object.keys(hidden).sort()
+  const describe = (name: string) =>
+    `${name}: ${entries[name].description ?? ''}\ninput: ${JSON.stringify(entries[name].schema)}`
+
+  const toolSearch = tool({
+    description: `Find one of your other tools by what it does, then run it with ${TOOL_RUN_NAME}. Returns each match's description and input. Other tools: ${names.join(', ')}.`,
+    inputSchema: z.object({
+      query: z
+        .string()
+        .describe(
+          'What you need, e.g. "screenshot", "download file", or a tool name.',
+        ),
+    }),
+    execute: async ({ query }) => {
+      const matches = rankTools(entries, query).slice(0, SEARCH_RESULT_LIMIT)
+      if (matches.length === 0) {
+        return `No tool matches "${query}". Other tools: ${names.join(', ')}.`
+      }
+      return clipToolOutput(
+        `${matches.map(describe).join('\n\n')}\n\nRun one with ${TOOL_RUN_NAME} {"name": "<tool>", "input": {...}}.`,
+        maxOutputChars,
+      )
+    },
+  })
+
+  const runHidden = async (
+    name: string,
+    input: Record<string, unknown> | undefined,
+    options: Parameters<NonNullable<AnyTool['execute']>>[1],
+  ) => {
+    const original = hidden[name]
+    if (!original?.execute) {
+      const close = rankTools(entries, name).slice(0, 3)
+      throw new Error(
+        `There is no tool named "${name}" to run.${close.length > 0 ? ` Did you mean ${close.join(', ')}?` : ''} Use ${TOOL_SEARCH_NAME} to find one.`,
+      )
+    }
+    const schema = asSchema(original.inputSchema as never)
+    const checked = schema.validate
+      ? await schema.validate(input ?? {})
+      : { success: true as const, value: input ?? {} }
+    if (!checked.success) {
+      throw new Error(
+        `Invalid input for ${name}: ${checked.error.message}\nExpected input: ${JSON.stringify(entries[name].schema)}`,
+      )
+    }
+    return clipToolOutput(
+      await original.execute(checked.value as never, options),
+      maxOutputChars,
+    )
+  }
+
+  const toolRun = tool({
+    description: `Run one of your other tools by name. Use ${TOOL_SEARCH_NAME} first to see its input.`,
+    inputSchema: z.object({
+      name: z.string().describe('The tool name, e.g. "screenshot".'),
+      input: z
+        .record(z.string(), z.unknown())
+        .optional()
+        .describe("The tool's input object."),
+    }),
+    execute: ({ name, input }, options) =>
+      inOrder(() => runHidden(name, input, options)),
+    toModelOutput: async ({ output, toolCallId, input }) => {
+      const original = hidden[input.name]
+      if (original?.toModelOutput) {
+        return original.toModelOutput({
+          output,
+          toolCallId,
+          input: input.input ?? {},
+        } as never)
+      }
+      return typeof output === 'string'
+        ? { type: 'text' as const, value: output }
+        : { type: 'json' as const, value: (output ?? null) as never }
+    },
+  })
+
+  return { [TOOL_SEARCH_NAME]: toolSearch, [TOOL_RUN_NAME]: toolRun } as ToolSet
+}
+
+async function toolSetSize(set: ToolSet): Promise<number> {
+  let size = 0
+  for (const entry of Object.values(set)) {
+    size +=
+      (typeof entry.description === 'string' ? entry.description.length : 0) +
+      JSON.stringify(
+        (await asSchema(entry.inputSchema as never).jsonSchema) ?? {},
+      ).length
+  }
+  return size
 }
 
 export interface FittedTools {
@@ -178,7 +366,7 @@ export interface FittedTools {
 /**
  * The tool set to send for `contextWindow`. A large window gets `tools`
  * unchanged; a small one gets the core tools that fit its budget, slimmed and
- * with clipped output.
+ * with clipped output, plus tool_search and tool_run to reach all the rest.
  */
 export async function fitToolsToContextWindow(
   tools: ToolSet,
@@ -194,28 +382,47 @@ export async function fitToolsToContextWindow(
     contextWindow * TOOL_OUTPUT_SHARE * CHARS_PER_TOKEN,
   )
   const fitted: ToolSet = {}
-  let used = 0
+  const inOrder = createToolQueue()
+  // Room for the gateway that reaches everything outside the core.
+  const core = new Set<string>([
+    ...ALWAYS_KEPT_TOOLS,
+    ...SMALL_CONTEXT_CORE_TOOLS,
+  ])
+  const outsideCore: ToolSet = {}
+  for (const [name, entry] of Object.entries(tools)) {
+    if (!core.has(name)) outsideCore[name] = entry
+  }
+  let used =
+    Object.keys(outsideCore).length > 0
+      ? await toolSetSize(
+          await buildGatewayTools(outsideCore, maxOutputChars, inOrder),
+        )
+      : 0
   for (const name of ALWAYS_KEPT_TOOLS) {
     const tool = tools[name]
     if (!tool) continue
-    const slim = await slimTool(tool, maxOutputChars)
+    const slim = await slimTool(tool, maxOutputChars, inOrder)
     fitted[name] = slim.tool
     used += slim.size
   }
   for (const name of SMALL_CONTEXT_CORE_TOOLS) {
     const tool = tools[name]
     if (!tool) continue
-    const slim = await slimTool(tool, maxOutputChars)
+    const slim = await slimTool(tool, maxOutputChars, inOrder)
     // The first core tool always goes in, so the model can still browse.
     const isFirstCore = !SMALL_CONTEXT_CORE_TOOLS.some((core) => core in fitted)
     if (!isFirstCore && used + slim.size > budgetChars) continue
     fitted[name] = slim.tool
     used += slim.size
   }
-  const kept = Object.keys(fitted)
-  return {
-    tools: fitted,
-    kept,
-    dropped: Object.keys(tools).filter((name) => !(name in fitted)),
+  const dropped = Object.keys(tools).filter((name) => !(name in fitted))
+  if (dropped.length > 0) {
+    const hidden: ToolSet = {}
+    for (const name of dropped) hidden[name] = tools[name]
+    Object.assign(
+      fitted,
+      await buildGatewayTools(hidden, maxOutputChars, inOrder),
+    )
   }
+  return { tools: fitted, kept: Object.keys(fitted), dropped }
 }

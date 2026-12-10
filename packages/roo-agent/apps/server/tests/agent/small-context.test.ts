@@ -82,8 +82,9 @@ describe('fitting the request to a small context window', () => {
         JSON.stringify(asSchema(t.inputSchema as never).jsonSchema).length,
       0,
     )
-    // A quarter of the window, at four characters a token.
-    expect(size).toBeLessThanOrEqual(8192)
+    // 30% of the window at four characters a token, the gateway included,
+    // with a little slack for left-out core names added to its list.
+    expect(size).toBeLessThanOrEqual(Math.floor(8192 * 0.3 * 4) + 200)
   })
 
   it('shortens descriptions but keeps validation', async () => {
@@ -182,5 +183,170 @@ describe('shortenText', () => {
     const out = shortenText('a'.repeat(50), 10)
     expect(out.length).toBe(10)
     expect(out.endsWith('…')).toBe(true)
+  })
+})
+
+describe('reaching the left-out tools', () => {
+  const run = (
+    tools: ToolSet,
+    name: string,
+    input: unknown,
+  ): Promise<unknown> => {
+    const execute = tools[name]?.execute
+    if (!execute) throw new Error(`${name} has no execute`)
+    return Promise.resolve(
+      execute(input as never, { toolCallId: 't1', messages: [] } as never),
+    )
+  }
+
+  it('adds tool_search and tool_run when tools are left out', async () => {
+    const fitted = await fitToolsToContextWindow(catalogue(), 8192)
+    expect(fitted.kept).toContain('tool_search')
+    expect(fitted.kept).toContain('tool_run')
+    expect(fitted.tools.tool_search.description).toContain('video')
+    expect(fitted.tools.tool_search.description).toContain('evaluate')
+  })
+
+  it('does not add them when every tool fits', async () => {
+    const fitted = await fitToolsToContextWindow(
+      { navigate: fakeTool('navigate') },
+      8192,
+    )
+    expect(fitted.kept).toEqual(['navigate'])
+  })
+
+  it('finds a left-out tool and shows its input', async () => {
+    const fitted = await fitToolsToContextWindow(catalogue(), 8192)
+    const found = (await run(fitted.tools, 'tool_search', {
+      query: 'video',
+    })) as string
+    expect(found.startsWith('video:')).toBe(true)
+    expect(found).toContain('"url"')
+    const none = (await run(fitted.tools, 'tool_search', {
+      query: 'zzzz',
+    })) as string
+    expect(none).toContain('No tool matches')
+  })
+
+  it('runs a left-out tool with its own validation and output format', async () => {
+    let ran: unknown
+    const tools: ToolSet = {
+      ...catalogue(),
+      plot: tool({
+        description: 'Draws a chart.',
+        inputSchema: z.object({ points: z.array(z.number()).min(1) }),
+        execute: async (input) => {
+          ran = input
+          return { text: 'drawn' }
+        },
+        toModelOutput: ({ output }) => ({
+          type: 'text',
+          value: `chart: ${(output as { text: string }).text}`,
+        }),
+      }),
+    }
+    const fitted = await fitToolsToContextWindow(tools, 8192)
+    const output = await run(fitted.tools, 'tool_run', {
+      name: 'plot',
+      input: { points: [1, 2] },
+    })
+    expect(ran).toEqual({ points: [1, 2] })
+    const toModel = fitted.tools.tool_run.toModelOutput
+    if (!toModel) throw new Error('tool_run lost toModelOutput')
+    expect(
+      await toModel({
+        output,
+        toolCallId: 't1',
+        input: { name: 'plot', input: { points: [1, 2] } },
+      } as never),
+    ).toEqual({ type: 'text', value: 'chart: drawn' })
+
+    await expect(
+      run(fitted.tools, 'tool_run', { name: 'plot', input: { points: [] } }),
+    ).rejects.toThrow('Invalid input for plot')
+    await expect(
+      run(fitted.tools, 'tool_run', { name: 'plott', input: {} }),
+    ).rejects.toThrow('Did you mean plot')
+  })
+})
+
+describe('small-model instructions', () => {
+  it('are added last only for a small model', () => {
+    const small = buildSystemPrompt({ smallModel: true })
+    expect(small).toContain('<small_model>')
+    expect(small).toContain('tool_search')
+    expect(small.indexOf('<small_model>')).toBeGreaterThan(
+      small.indexOf('<style>'),
+    )
+    expect(buildSystemPrompt({})).not.toContain('<small_model>')
+  })
+})
+
+describe('running a small model tool calls in order', () => {
+  it('runs parallel calls one at a time, in the order made', async () => {
+    const events: string[] = []
+    const slow = (name: string, ms: number) =>
+      tool({
+        description: `${name} tool.`,
+        inputSchema: z.object({}),
+        execute: async () => {
+          events.push(`${name} start`)
+          await new Promise((r) => setTimeout(r, ms))
+          events.push(`${name} end`)
+          return name
+        },
+      })
+    const fitted = await fitToolsToContextWindow(
+      {
+        navigate: slow('navigate', 30),
+        act: slow('act', 1),
+        video: slow('video', 1),
+      },
+      8192,
+    )
+    const options = { toolCallId: 't', messages: [] } as never
+    await Promise.all([
+      fitted.tools.navigate.execute?.({} as never, options),
+      fitted.tools.act.execute?.({} as never, options),
+      fitted.tools.tool_run.execute?.(
+        { name: 'video', input: {} } as never,
+        options,
+      ),
+    ])
+    expect(events).toEqual([
+      'navigate start',
+      'navigate end',
+      'act start',
+      'act end',
+      'video start',
+      'video end',
+    ])
+  })
+
+  it('keeps going after a call fails', async () => {
+    const fitted = await fitToolsToContextWindow(
+      {
+        navigate: tool({
+          description: 'x',
+          inputSchema: z.object({}),
+          execute: async () => {
+            throw new Error('boom')
+          },
+        }),
+        act: tool({
+          description: 'y',
+          inputSchema: z.object({}),
+          execute: async () => 'ok',
+        }),
+      },
+      8192,
+    )
+    const options = { toolCallId: 't', messages: [] } as never
+    const [first, second] = await Promise.allSettled([
+      fitted.tools.navigate.execute?.({} as never, options),
+      fitted.tools.act.execute?.({} as never, options),
+    ])
+    expect(first.status).toBe('rejected')
+    expect(second).toEqual({ status: 'fulfilled', value: 'ok' })
   })
 })

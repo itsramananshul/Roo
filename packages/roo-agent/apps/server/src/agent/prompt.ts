@@ -17,6 +17,7 @@
  */
 
 import { accessModeRules } from './access-mode-rules'
+import { SMALL_MODEL_INSTRUCTIONS } from './small-context'
 
 // -----------------------------------------------------------------------------
 // section: role-and-mode
@@ -311,6 +312,8 @@ const promptSections: Record<string, PromptSectionFn> = {
   nudges: getNudges,
   style: getStyle,
   'user-context': getUserContext,
+  'small-model': (_exclude, options) =>
+    options?.smallModel ? SMALL_MODEL_INSTRUCTIONS : '',
 }
 
 export interface BuildSystemPromptOptions {
@@ -331,6 +334,8 @@ export interface BuildSystemPromptOptions {
   generatedOutputReadAvailable?: boolean
   /** Standing objective from `/goal`; the run keeps going until a goal tool ends it. */
   goal?: string
+  /** A small context window: adds the small-model instructions. */
+  smallModel?: boolean
 }
 
 export function buildSystemPrompt(options?: BuildSystemPromptOptions): string {
