@@ -561,8 +561,20 @@ export class ConversationRuns {
     } catch {
       interrupted = false
     }
-    if (!interrupted) record.interruptPending = false
-    return interrupted ? 'interrupted' : 'queued'
+    if (!interrupted) {
+      record.interruptPending = false
+      return 'queued'
+    }
+    // The user's new instruction replaces any question the agent is still
+    // waiting on. Without this the agent stayed blocked in ask_user (an ACP
+    // agent finishes its open tool call before it honors a cancel), so the
+    // steer only arrived after the user also answered the old question.
+    try {
+      ;(this.deps.askUser ?? askUserBroker).withdrawConversation(conversationId)
+    } catch {
+      // Withdrawing cards must not undo the interrupt.
+    }
+    return 'interrupted'
   }
 
   /** Promotes one queued instruction with "steer now"; see `interruptTurn`. */
