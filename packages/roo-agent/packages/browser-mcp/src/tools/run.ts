@@ -158,10 +158,23 @@ function makeConsole(logs: string[]): Console {
   } as unknown as Console
 }
 
+/**
+ * Models often write page JavaScript here (`document.querySelector`, a
+ * Playwright-style `page`). This runs on the server, so name the right tool.
+ */
+const PAGE_GLOBAL_MISSING =
+  /\b(document|window|page|location|\$|\$\$|navigator)\b is not defined/
+
+const PAGE_GLOBAL_HINT =
+  'hint: run executes on the server with the `browser` SDK, not inside the page, so there is no document, window or page. To run JavaScript in the page use the evaluate tool ({ page, code }); to look at the page use snapshot or read.'
+
 function format(outcome: RunOutcome): string {
   const sections: string[] = []
   if (outcome.error) {
     sections.push(`error: ${outcome.error.message}`)
+    if (PAGE_GLOBAL_MISSING.test(outcome.error.message)) {
+      sections.push(PAGE_GLOBAL_HINT)
+    }
   } else {
     sections.push('ok')
     if (outcome.value !== undefined) {
