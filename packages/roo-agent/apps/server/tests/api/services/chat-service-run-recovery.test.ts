@@ -986,6 +986,61 @@ describe('ChatService tabs across a restart', () => {
     )
   })
 
+  it('routes a run interrupted before its first saved step back to its panel', async () => {
+    agentStreamCalls.length = 0
+    agentToReturn = createFakeAgent()
+    const runStates = createRunStates()
+    const pages = [
+      { tabId: 22, windowId: 1, url: 'https://mail.test/', title: 'Mail' },
+    ]
+    const first = createService({ runStates: runStates.store, pages })
+    const conversationId = crypto.randomUUID()
+    const response = await first.processMessage(
+      {
+        ...nativeRequest(conversationId, 'sort my mail'),
+        browserContext: {
+          windowId: 1,
+          activeTab: { id: 22, url: 'https://mail.test/', title: 'Mail' },
+        },
+      } as never,
+      new AbortController().signal,
+    )
+    await response.body?.cancel()
+    await waitFor(() => runStates.begins.length === 1, 'the run record')
+    // The process dies here, before any step completed.
+    expect(runStates.progress).toHaveLength(0)
+    const interrupted = agentStreamCalls[0]
+
+    agentStreamCalls.length = 0
+    agentToReturn = createFakeAgent()
+    const restarted = createService({ runStates: runStates.store, pages })
+    // The resume waits for the extension; a panel asking meanwhile learns
+    // the conversation is coming back, not that it is gone.
+    expect(await restarted.isAwaitingResume(conversationId)).toBe(true)
+    expect(await restarted.isAwaitingResume(crypto.randomUUID())).toBe(false)
+
+    const result = await restarted.resumeInterruptedRuns(async (stored) => ({
+      ok: true,
+      request: stored as never,
+    }))
+    expect(result.resumed).toEqual([conversationId])
+    expect(await restarted.isAwaitingResume(conversationId)).toBe(false)
+    const panels = restarted.subscribePanelAssignments().getReader()
+    const routed = (await panels.read()).value?.assignments ?? []
+    await panels.cancel()
+    expect(routed.map((entry) => [entry.tabId, entry.conversationId])).toEqual([
+      [22, conversationId],
+    ])
+
+    const call = agentStreamCalls[0]
+    if (call) await finishTurn(call, 'Sorted.')
+    await waitFor(
+      () => runStates.finished.includes(conversationId),
+      'the resumed run to finish',
+    )
+    if (interrupted) await finishTurn(interrupted, 'Gone.')
+  })
+
   it('takes back only tabs still on the same page and never grants a reused tab id', async () => {
     agentStreamCalls.length = 0
     const agent = createFakeAgent()

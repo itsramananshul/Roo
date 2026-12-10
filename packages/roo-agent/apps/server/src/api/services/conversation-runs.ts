@@ -847,11 +847,6 @@ export class ConversationRuns {
     return true
   }
 
-  /**
-   * A side panel stopped showing its conversation in `tabId` (the user
-   * switched it to another one). Routing only: the run may still be working
-   * in that tab, and its glow and favicon dot must stay until it is done.
-   */
   /** Tabs whose side panel is routed to this conversation now. */
   panelTabsOf(conversationId: string): number[] {
     const tabIds: number[] = []
@@ -861,6 +856,11 @@ export class ConversationRuns {
     return tabIds.sort((a, b) => a - b)
   }
 
+  /**
+   * A side panel stopped showing its conversation in `tabId` (the user
+   * switched it to another one). Routing only: the run may still be working
+   * in that tab, and its glow and favicon dot must stay until it is done.
+   */
   releasePanelTab(tabId: number): void {
     if (this.panelByTab.delete(tabId)) this.publishPanelAssignments()
   }

@@ -22,6 +22,7 @@ import {
 } from '../services/conversation-runs'
 import type { KlavisService } from '../services/klavis'
 import type { BrowserMcpModule } from '../services/mcp/browser-mcp-module'
+import { RUN_RECOVERY_LIMITS } from '../services/run-recovery'
 import type { ServerActivity } from '../services/server-activity'
 import {
   type AcpChatRequest,
@@ -223,8 +224,20 @@ export function createChatRoutes(deps: ChatRouteDeps): Hono<Env> {
     if (!parsed.success)
       return c.json({ error: 'Invalid conversation id' }, 400)
     const snapshot = await service.getRunSnapshot(parsed.data.conversationId)
-    if (!snapshot) return c.json({ error: 'Conversation not found' }, 404)
     c.header('Cache-Control', 'no-store')
+    if (!snapshot) {
+      // A run interrupted by the restart resumes shortly: not gone, just not
+      // back yet. A panel keeps the conversation and follows the run once it
+      // is routed again.
+      if (await service.isAwaitingResume(parsed.data.conversationId)) {
+        c.header(
+          'Retry-After',
+          String(Math.ceil(RUN_RECOVERY_LIMITS.START_DELAY_MS / 1000)),
+        )
+        return c.json({ error: 'Conversation run is resuming' }, 503)
+      }
+      return c.json({ error: 'Conversation not found' }, 404)
+    }
     return c.json(snapshot)
   })
   app.get(
