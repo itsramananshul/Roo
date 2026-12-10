@@ -35,12 +35,51 @@ function screenshotQuality(format: ScreenshotFormat, quality?: number) {
   return quality ?? DEFAULT_SCREENSHOT_QUALITY
 }
 
-/** Builds a viewport clip that fits the capture within the requested target size. */
+/**
+ * How long a plain viewport screenshot waits for the page's layout metrics.
+ * Page.getLayoutMetrics needs the renderer's main thread, which a navigation
+ * waiting on a silent server holds, while Page.captureScreenshot still
+ * answers from the compositor. Past this probe the capture goes ahead without
+ * a clip (the current viewport, unscaled) instead of waiting on the page.
+ */
+export const screenshotTiming = { layoutProbeMs: 3_000 }
+
+/** Layout metrics, or undefined when the page does not answer in time. */
+async function layoutMetricsWithin(
+  session: ProtocolApi,
+  ms: number,
+): Promise<
+  Awaited<ReturnType<ProtocolApi['Page']['getLayoutMetrics']>> | undefined
+> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const metrics = session.Page.getLayoutMetrics()
+  metrics.catch(() => {})
+  try {
+    return await Promise.race([
+      metrics,
+      new Promise<undefined>((resolve) => {
+        timer = setTimeout(() => resolve(undefined), ms)
+      }),
+    ])
+  } finally {
+    if (timer) clearTimeout(timer)
+  }
+}
+
+/**
+ * Builds a viewport clip that fits the capture within the requested target
+ * size; undefined when the page does not report its layout in time (see
+ * screenshotTiming).
+ */
 async function buildScreenshotClip(
   session: ProtocolApi,
   target?: ScreenshotSize,
-): Promise<Viewport> {
-  const metrics = await session.Page.getLayoutMetrics()
+): Promise<Viewport | undefined> {
+  const metrics = await layoutMetricsWithin(
+    session,
+    screenshotTiming.layoutProbeMs,
+  )
+  if (!metrics) return undefined
   const viewport = metrics.cssLayoutViewport ?? metrics.layoutViewport
   // Capture the user's CSS viewport without resizing the page. No default cap
   // means scale 1 preserves native device density (2x on Retina).
@@ -145,20 +184,33 @@ export const screenshot = defineTool({
       const clip = await buildRegionClip(session, args.region)
       if (typeof clip === 'string') return errorResult(`screenshot: ${clip}`)
       captureOptions.clip = clip
-    } else if (!fullPage) {
+    }
+    let layoutUnknown = false
+    if (!args.region && !fullPage) {
       const { session } = await ctx.session.pages.getSession(args.page)
-      captureOptions.clip = await buildScreenshotClip(session, args.size)
+      const clip = await buildScreenshotClip(session, args.size)
+      if (clip) captureOptions.clip = clip
+      else layoutUnknown = true
     }
 
     const result = await ctx.session.screenshot(args.page, captureOptions)
     return {
       content: [
         { type: 'image', data: result.data, mimeType: result.mimeType },
+        ...(layoutUnknown
+          ? [
+              {
+                type: 'text' as const,
+                text: `Page ${args.page} did not report its layout (it is loading or busy), so this is the plain viewport capture${args.size ? ' without the requested size' : ''}; it may still show the previous page.`,
+              },
+            ]
+          : []),
       ],
       structuredContent: {
         page: args.page,
         format: args.format,
         bytes: Buffer.from(result.data, 'base64').length,
+        ...(layoutUnknown && { layoutUnknown: true }),
         ...(result.annotations.length > 0 && {
           annotations: result.annotations,
         }),
