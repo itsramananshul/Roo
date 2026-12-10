@@ -784,6 +784,25 @@ export const useChatSession = (options?: ChatSessionOptions) => {
           setConversationId(nextId)
         })
       },
+      stillExists: async (id, signal) => {
+        const serverUrl = agentUrlRef.current ?? (await resolveAgentServerUrl())
+        const response = await fetch(
+          `${serverUrl}/chat/${encodeURIComponent(id)}/state`,
+          { cache: 'no-store', signal },
+        )
+        if (response.ok) {
+          // A run without routing (resumed after a restart): follow it here.
+          void attachLiveRunRef.current(
+            id,
+            () => conversationIdRef.current !== id,
+          )
+          return true
+        }
+        if (response.status !== 404) {
+          throw new Error(`Conversation state failed (${response.status})`)
+        }
+        return (await fetchServerConversation(id)) !== null
+      },
       reportError: (error) =>
         logError(error, { operation: 'attach-panel-conversation' }),
     })
