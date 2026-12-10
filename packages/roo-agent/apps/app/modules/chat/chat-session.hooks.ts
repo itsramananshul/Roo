@@ -75,6 +75,7 @@ import {
   conversationReconnectUrl,
   fetchConversationRunState,
   isRunAlreadyActiveError,
+  mustFollowRun,
   requestConversationStop,
   steerOutcome,
 } from './conversation-run-client'
@@ -1526,10 +1527,16 @@ export const useChatSession = (options?: ChatSessionOptions) => {
       const state = await fetchConversationRunState(serverUrl, id)
       if (conversationIdRef.current !== id) return
       // A run still going is a follow-up that took the messages; the panel
-      // attachment shows it. A finished one has them in its history.
+      // attachment shows it, and without one this view follows it itself. A
+      // finished one has them in its history.
       if (state.status !== 'running') {
         messagesRef.current = state.messages
         setMessages(state.messages)
+      } else if (mustFollowRun(state.status, Boolean(attachmentRef.current))) {
+        void attachLiveRunRef.current(
+          id,
+          () => conversationIdRef.current !== id,
+        )
       }
       setPendingSteers(() => [])
     } catch (error) {
