@@ -38,7 +38,7 @@ or architecture is never picked.
 | --- | --- | --- |
 | macOS, Apple Silicon | `Roo-<ver>-arm64.dmg` | `Roo-<ver>-macOS-arm64.dmg` |
 | macOS, Intel | `Roo-<ver>-x64.dmg` | `Roo-<ver>-macOS-x64.dmg` |
-| Windows | `RooSetup-<ver>.exe` | `Roo-<ver>-Windows-x64-Setup.exe` |
+| Windows x64 (also runs on Windows on ARM) | `Roo-<ver>-x64-setup.exe` | `RooSetup-<ver>.exe`, `Roo-<ver>-Windows-x64-Setup.exe` |
 
 The macOS DMG must contain `Roo.app` at the volume root with
 `CFBundleIdentifier` = `com.roo.app` and an executable
@@ -106,19 +106,24 @@ that it can fetch from the server.
 
 ## 5. Build the Windows installer
 
-There is no Windows packaging in this repository (`packaging/` has only
-`macos`). The existing `RooSetup-0.0.169.exe` was produced elsewhere.
-Whatever builds it must:
+On a Windows 10/11 x64 machine, follow `packaging/windows/README.md`:
 
-1. Use a server built with `bun scripts/build/server.ts --target=windows-x64 --ci`
-   from the bumped `apps/server/package.json`.
-2. Produce `RooSetup-<ver>.exe`.
-3. Close a running Roo (or tell the user to) before replacing files, and leave
-   the user's data folder alone. The updater only launches the installer and
-   then shuts the Roo server down; the installer does the replacing.
+1. Build the server with `bun scripts/build/server.ts --target=windows-x64 --ci`
+   from the bumped `apps/server/package.json`, copy
+   `dist/prod/server/roo-server-resources-windows-x64.zip` to
+   `packaging/windows/assets/`, and pin its hash in `build-windows.ps1`.
+2. Build the extension (`bun run build` in `apps/app`).
+3. Run `packaging/windows/build-windows.ps1`. It takes the version from
+   `packaging/macos/build-macos.sh` and writes
+   `packaging/windows/dist/Roo-<ver>-x64-setup.exe`.
 
-Downloaded installers go to `%LOCALAPPDATA%\Roo\updates` (override with
-`ROO_UPDATES_DIR`).
+The in-app updater downloads that file to `%LOCALAPPDATA%\Roo\updates`
+(override with `ROO_UPDATES_DIR`) and starts a hidden helper
+(`src/lib/updates/windows-install-helper.ts`). The helper closes Roo, runs the
+setup program with `/VERYSILENT` over the install folder, checks the installed
+version and relaunches Roo. It refuses a setup program whose product name is
+not `Roo`. The installer is per-user and leaves the user's data folder
+(`%LOCALAPPDATA%\Roo`) alone.
 
 ## 6. Publish the GitHub release
 

@@ -1,0 +1,180 @@
+/**
+ * @license
+ * Copyright 2026 Roo contributors
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ *
+ * The Windows install helper: a PowerShell script the server writes next to
+ * the downloaded setup program and starts hidden, because the setup program
+ * can only replace Roo's files once Roo (browser, launcher and this server)
+ * has stopped.
+ *
+ *   check the setup program is Roo's -> close the browser (as a user would,
+ *   then by force after the grace period) -> wait for everything running
+ *   from the install folder to exit -> run setup silently into that folder
+ *   -> check the installed version -> relaunch Roo
+ *
+ * The setup program is Roo's per-user Inno Setup installer
+ * (packaging/windows/roo.iss), which upgrades in place and rolls itself back
+ * on failure. A setup program that is not Roo's is rejected before Roo is
+ * asked to close. If Roo was closed and the update then fails, the installed
+ * Roo is relaunched. Only the install folder's processes, the setup program
+ * and the helper's own log/result files are touched; %LOCALAPPDATA%\Roo
+ * (profile, database, logs) is never read or written.
+ *
+ * Inputs arrive through the environment:
+ *
+ *   ROO_UPDATE_INSTALLER    downloaded Roo-<ver>-x64-setup.exe (required)
+ *   ROO_UPDATE_TARGET       install folder holding Roo.exe (required)
+ *   ROO_UPDATE_VERSION      version Roo.exe must report afterwards (optional)
+ *   ROO_UPDATE_LOG          log file (default: next to the installer)
+ *   ROO_UPDATE_RESULT       one-line JSON result file (optional)
+ *   ROO_UPDATE_RELAUNCH     1 to start Roo.exe afterwards (default 1)
+ *   ROO_UPDATE_QUIT_GRACE   seconds to wait for a clean quit (default 60)
+ *   ROO_UPDATE_PRODUCT      product name the setup program must carry
+ *                           (default Roo; tests only)
+ *   ROO_UPDATE_RUNNER       command run instead of the setup program, given
+ *                           the setup path and its arguments (tests only)
+ *
+ * Written for Windows PowerShell 5.1, which every supported Windows has.
+ */
+
+export const WINDOWS_INSTALL_HELPER_SCRIPT = String.raw`$ErrorActionPreference = 'Stop'
+
+$Installer = $env:ROO_UPDATE_INSTALLER
+$Target = $env:ROO_UPDATE_TARGET
+if ($Target) { $Target = $Target.TrimEnd('\') }
+$Version = $env:ROO_UPDATE_VERSION
+$Log = $env:ROO_UPDATE_LOG
+if (-not $Log) { $Log = [string]$Installer + '.install.log' }
+$Result = $env:ROO_UPDATE_RESULT
+$Relaunch = $env:ROO_UPDATE_RELAUNCH
+if (-not $Relaunch) { $Relaunch = '1' }
+$Grace = 60
+if ($env:ROO_UPDATE_QUIT_GRACE) { $Grace = [int]$env:ROO_UPDATE_QUIT_GRACE }
+$Product = $env:ROO_UPDATE_PRODUCT
+if (-not $Product) { $Product = 'Roo' }
+$Runner = $env:ROO_UPDATE_RUNNER
+$script:Stopped = $false
+
+function Write-Log([string]$Message) {
+  try {
+    $line = '[' + (Get-Date -Format 'yyyy-MM-dd HH:mm:ss') + '] ' + $Message
+    [IO.File]::AppendAllText($Log, $line + [Environment]::NewLine, (New-Object Text.UTF8Encoding $false))
+  } catch {}
+}
+
+function Write-Result([string]$Outcome, [string]$Reason) {
+  if (-not $Result) { return }
+  $json = [pscustomobject]@{
+    result = $Outcome
+    reason = $Reason
+    at = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ')
+    target = [string]$Target
+  } | ConvertTo-Json -Compress
+  [IO.File]::WriteAllText($Result, $json, (New-Object Text.UTF8Encoding $false))
+}
+
+function Start-Roo {
+  $exe = Join-Path $Target 'Roo.exe'
+  if ($Relaunch -eq '1' -and (Test-Path -LiteralPath $exe -PathType Leaf)) {
+    try { Start-Process -FilePath $exe -WorkingDirectory $Target | Out-Null }
+    catch { Write-Log ('could not relaunch Roo: ' + $_.Exception.Message) }
+  }
+}
+
+function Fail([string]$Message) {
+  Write-Log ('FAILED: ' + $Message)
+  Write-Result 'failed' $Message
+  if ($script:Stopped) { Start-Roo }
+  exit 1
+}
+
+# Runs a console tool with no window and ignores its output.
+function Invoke-Quiet([string]$Exe, [string]$Arguments) {
+  $psi = New-Object Diagnostics.ProcessStartInfo $Exe, $Arguments
+  $psi.UseShellExecute = $false
+  $psi.CreateNoWindow = $true
+  $psi.RedirectStandardOutput = $true
+  $psi.RedirectStandardError = $true
+  $p = [Diagnostics.Process]::Start($psi)
+  $null = $p.StandardOutput.ReadToEnd()
+  $null = $p.StandardError.ReadToEnd()
+  $p.WaitForExit()
+  return $p.ExitCode
+}
+
+# Every process whose program lives in the install folder: the launcher, the
+# browser and its helpers, the agent server.
+function Get-RooProcesses {
+  $prefix = $Target + '\'
+  $found = @(Get-CimInstance -ClassName Win32_Process | Where-Object {
+    $_.ExecutablePath -and $_.ExecutablePath.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)
+  })
+  # The leading comma keeps a one-item result an array: PowerShell would
+  # otherwise unroll it into a bare CIM object, which has no .Count.
+  return ,$found
+}
+
+try {
+  if (-not $Installer -or -not (Test-Path -LiteralPath $Installer -PathType Leaf)) {
+    Fail ('Installer not found: ' + $Installer)
+  }
+  if (-not $Target -or -not (Test-Path -LiteralPath (Join-Path $Target 'Roo.exe') -PathType Leaf)) {
+    Fail ('No Roo.exe in ' + $Target)
+  }
+  $info = [Diagnostics.FileVersionInfo]::GetVersionInfo($Installer)
+  if ($info.ProductName -ne $Product) {
+    Fail ('Not a Roo installer (product "' + $info.ProductName + '")')
+  }
+  Write-Log ('installing ' + $Installer + ' into ' + $Target)
+
+  $running = Get-RooProcesses
+  if ($running.Count -gt 0) {
+    $script:Stopped = $true
+    # Close the browser's windows the way a user would, so it saves the
+    # session; the launcher then stops the server and exits by itself.
+    foreach ($p in $running) {
+      if ($p.Name -ieq 'RooNav.exe') { $null = Invoke-Quiet 'taskkill.exe' ('/PID ' + $p.ProcessId) }
+    }
+    $deadline = (Get-Date).AddSeconds($Grace)
+    while ((Get-Date) -lt $deadline -and (Get-RooProcesses).Count -gt 0) {
+      Start-Sleep -Milliseconds 500
+    }
+    $left = Get-RooProcesses
+    if ($left.Count -gt 0) {
+      Write-Log ('stopping ' + $left.Count + ' process(es) that did not quit')
+      foreach ($p in $left) { $null = Invoke-Quiet 'taskkill.exe' ('/F /T /PID ' + $p.ProcessId) }
+      $deadline = (Get-Date).AddSeconds(15)
+      while ((Get-Date) -lt $deadline -and (Get-RooProcesses).Count -gt 0) {
+        Start-Sleep -Milliseconds 500
+      }
+    }
+    if ((Get-RooProcesses).Count -gt 0) { Fail 'Roo did not stop' }
+    Write-Log 'Roo stopped'
+  }
+
+  $setupLog = Join-Path (Split-Path -Parent $Log) 'setup.log'
+  $arguments = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /NOCANCEL /DIR="' + $Target + '" /LOG="' + $setupLog + '"'
+  $exe = $Installer
+  if ($Runner) {
+    $exe = $Runner
+    $arguments = '"' + $Installer + '" ' + $arguments
+  }
+  $setup = Start-Process -FilePath $exe -ArgumentList $arguments -WindowStyle Hidden -Wait -PassThru
+  if ($setup.ExitCode -ne 0) {
+    Fail ('Setup exited with code ' + $setup.ExitCode + '; see ' + $setupLog)
+  }
+  if ($Version) {
+    $got = [Diagnostics.FileVersionInfo]::GetVersionInfo((Join-Path $Target 'Roo.exe')).ProductVersion
+    if ($got -ne $Version) { Fail ('Installed Roo.exe reports version ' + $got + ', expected ' + $Version) }
+  }
+  Write-Log 'installed'
+  Write-Result 'ok' 'installed'
+  Remove-Item -LiteralPath $Installer -Force -ErrorAction SilentlyContinue
+  $script:Stopped = $true
+  Start-Roo
+  exit 0
+} catch {
+  Fail ('Unexpected error: ' + $_.Exception.Message)
+}
+`
