@@ -401,14 +401,15 @@ export function clickLoadMoreInPage(text: string): boolean {
 
 /**
  * Resolves once more than `before` items match, or once the DOM has added no
- * elements for `quietMs` (the page is done loading what it will load). There
- * is no overall cutoff: a page that keeps adding elements keeps the wait
- * alive, and the tool's abort signal ends it.
+ * elements for `quietMs` (the page is done loading what it will load), or at
+ * `maxMs`: a page that never stops adding elements (a ticking clock, a live
+ * feed) never goes quiet, and the crawl then reads what is there.
  */
 export function waitForItemsInPage(spec: {
   selector: string
   before: number
   quietMs: number
+  maxMs?: number
 }): Promise<{ count: number; grew: boolean }> {
   const count = () => {
     try {
@@ -423,10 +424,12 @@ export function waitForItemsInPage(spec: {
       return
     }
     let timer: ReturnType<typeof setTimeout> | undefined
+    let cap: ReturnType<typeof setTimeout> | undefined
     let observer: MutationObserver | undefined
     const finish = () => {
       observer?.disconnect()
       if (timer) clearTimeout(timer)
+      if (cap) clearTimeout(cap)
       const now = count()
       resolve({ count: now, grew: now > spec.before })
     }
@@ -454,6 +457,7 @@ export function waitForItemsInPage(spec: {
       })
     }
     arm()
+    if (spec.maxMs !== undefined) cap = setTimeout(finish, spec.maxMs)
   })
 }
 

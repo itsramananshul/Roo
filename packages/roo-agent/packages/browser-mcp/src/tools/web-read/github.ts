@@ -1,3 +1,4 @@
+import { guardedFetch, readText } from '../stall-guard'
 import type { Extracted } from './html-extract'
 
 /** First path segments on github.com that are not repository owners. */
@@ -79,14 +80,18 @@ export type JsonFetcher = (
 
 /** Unauthenticated public GitHub REST API reads (no user token is sent). */
 const fetchGithubPublic: JsonFetcher = async (url, accept) => {
-  const response = await fetch(url, {
+  const { response, watch } = await guardedFetch(url, {
     headers: {
       Accept: accept ?? 'application/vnd.github+json',
       'User-Agent': 'Roo-web_read',
       'X-GitHub-Api-Version': '2022-11-28',
     },
   })
-  return { status: response.status, body: await response.text() }
+  try {
+    return { status: response.status, body: await readText(response, watch) }
+  } finally {
+    watch.dispose()
+  }
 }
 
 function clip(text: string, max: number): string {

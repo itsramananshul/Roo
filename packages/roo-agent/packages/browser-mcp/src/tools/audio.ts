@@ -11,6 +11,7 @@ import {
   type ToolContext,
   type ToolResult,
 } from './framework'
+import { guardedFetch, readBody } from './stall-guard'
 import { wrapUntrusted } from './trust-boundary'
 import { pcmTimeline, videoSpeechTranscriber } from './video/audio'
 import {
@@ -213,46 +214,51 @@ async function download(
   url: string,
   dir: string,
 ): Promise<string> {
-  const response = await fetch(url, { signal: ctx.signal, redirect: 'follow' })
-  if (!response.ok || !response.body) {
-    throw new Error(`downloading it failed (HTTP ${response.status})`)
-  }
-  const type = response.headers.get('content-type') ?? ''
-  if (/text\/html|application\/xhtml/i.test(type)) {
-    await response.body.cancel().catch(() => {})
-    throw new Error(
-      'the URL is a web page, not an audio file; open it in a tab and use video action="info" / "transcript" on its player',
-    )
-  }
-  const declared = Number(response.headers.get('content-length') ?? 0)
-  if (declared > AUDIO_LIMITS.MAX_DOWNLOAD_BYTES) {
-    await response.body.cancel().catch(() => {})
-    throw new Error(
-      `the file is ${(declared / 1024 / 1024 / 1024).toFixed(1)} GB, more than Roo downloads for transcription`,
-    )
-  }
-  // AVFoundation identifies some formats by their extension.
-  const path = join(dir, `download${audioExtension(url, type)}`)
-  const file = await open(path, 'w', 0o600)
-  const reader = response.body.getReader()
-  let bytes = 0
+  const { response, watch } = await guardedFetch(
+    url,
+    { redirect: 'follow' },
+    ctx.signal,
+  )
   try {
-    for (;;) {
-      const { done, value } = await reader.read()
-      if (done) break
-      bytes += value.byteLength
-      if (bytes > AUDIO_LIMITS.MAX_DOWNLOAD_BYTES) {
-        throw new Error('the file is too large to transcribe')
-      }
-      await file.write(value)
+    if (!response.ok || !response.body) {
+      throw new Error(`downloading it failed (HTTP ${response.status})`)
     }
-  } catch (error) {
-    await reader.cancel().catch(() => {})
-    throw error
+    const type = response.headers.get('content-type') ?? ''
+    if (/text\/html|application\/xhtml/i.test(type)) {
+      await response.body.cancel().catch(() => {})
+      throw new Error(
+        'the URL is a web page, not an audio file; open it in a tab and use video action="info" / "transcript" on its player',
+      )
+    }
+    const declared = Number(response.headers.get('content-length') ?? 0)
+    if (declared > AUDIO_LIMITS.MAX_DOWNLOAD_BYTES) {
+      await response.body.cancel().catch(() => {})
+      throw new Error(
+        `the file is ${(declared / 1024 / 1024 / 1024).toFixed(1)} GB, more than Roo downloads for transcription`,
+      )
+    }
+    // AVFoundation identifies some formats by their extension.
+    const path = join(dir, `download${audioExtension(url, type)}`)
+    const file = await open(path, 'w', 0o600)
+    try {
+      // A server that goes silent mid-file ends the download with a
+      // FetchStalledError instead of holding the call (stall-guard.ts).
+      const written = await readBody(
+        response,
+        watch,
+        AUDIO_LIMITS.MAX_DOWNLOAD_BYTES,
+        async (chunk) => {
+          await file.write(chunk)
+        },
+      )
+      if (!written) throw new Error('the file is too large to transcribe')
+    } finally {
+      await file.close()
+    }
+    return path
   } finally {
-    await file.close()
+    watch.dispose()
   }
-  return path
 }
 
 /** Decodes [from, to) of an audio URL: the browser first, this Mac second. */

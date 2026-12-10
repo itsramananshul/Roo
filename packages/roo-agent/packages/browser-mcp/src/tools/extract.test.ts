@@ -369,3 +369,27 @@ describe('grewAfterScroll', () => {
     expect(grew).toBe(true)
   })
 })
+
+describe('grewAfterScroll on a page that never goes quiet', () => {
+  it('stops waiting once nothing grew for the no-growth limit', async () => {
+    const ctx = { signal: new AbortController().signal }
+    let elapsed = 0
+    const outcome = await Promise.race([
+      grewAfterScroll(
+        async () => ({ height: 100 }),
+        100,
+        0,
+        // A long-poll request that never finishes.
+        { inFlight: () => 1, lastActivityAt: () => 0, dispose: () => {} },
+        ctx,
+        () => 0,
+        () => {
+          elapsed += 20_000
+          return elapsed
+        },
+      ),
+      Bun.sleep(3_000).then(() => 'still waiting' as const),
+    ])
+    expect(outcome).toBe(false)
+  })
+})

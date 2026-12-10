@@ -10,6 +10,8 @@ import {
   throwIfAborted,
 } from './framework'
 import { writeTempToolOutputBinaryFile } from './output-file'
+import { answerDialogsOnOwnTab } from './page-ui-notes'
+import { guardedFetch, readBody, type StallWatch } from './stall-guard'
 import { wrapUntrusted } from './trust-boundary'
 import { evaluateValue } from './web-read/page-access'
 
@@ -156,6 +158,8 @@ async function fromUrl(ctx: ToolContext, url: string): Promise<PdfBytes> {
     tabGroupId: ctx.defaultTabGroupId,
   })
   let lastFailure = ''
+  // Nobody sees this background tab: answer any dialog so reads don't freeze.
+  const releaseDialogs = answerDialogsOnOwnTab(ctx.session, pageId)
   try {
     const { session } = await ctx.session.pages.getSession(pageId)
     await session.Page.setDownloadBehavior({ behavior: 'deny' }).catch(() => {})
@@ -173,17 +177,19 @@ async function fromUrl(ctx: ToolContext, url: string): Promise<PdfBytes> {
     if (fetched.error === 'too large') throw new Error(describeFailure(fetched))
     lastFailure = describeFailure(fetched)
   } finally {
+    releaseDialogs()
     await ctx.session.pages.close(pageId).catch(() => {})
   }
 
-  const response = await fetch(url, { signal: ctx.signal })
+  const { response, watch } = await guardedFetch(url, {}, ctx.signal)
   if (!response.ok) {
+    watch.dispose()
     await response.body?.cancel().catch(() => {})
     throw new Error(
       `could not fetch ${url}: ${lastFailure || `HTTP ${response.status}`}`,
     )
   }
-  const bytes = await readCapped(response, PDF_READ_LIMITS.MAX_BYTES)
+  const bytes = await readCapped(response, PDF_READ_LIMITS.MAX_BYTES, watch)
   if (!bytes) {
     throw new Error(
       describeFailure({
@@ -201,36 +207,24 @@ async function fromUrl(ctx: ToolContext, url: string): Promise<PdfBytes> {
   return { bytes, sourceUrl: response.url || url, notes }
 }
 
-/** The body, or undefined as soon as it grows past `max` bytes. */
+/**
+ * The body, or undefined as soon as it grows past `max` bytes. A server that
+ * goes silent ends it with FetchStalledError (stall-guard.ts).
+ */
 async function readCapped(
   response: Response,
   max: number,
+  watch: StallWatch,
 ): Promise<Uint8Array | undefined> {
-  if (Number(response.headers.get('content-length') ?? 0) > max) {
-    await response.body?.cancel().catch(() => {})
-    return undefined
-  }
-  if (!response.body) return new Uint8Array(await response.arrayBuffer())
-  const reader = response.body.getReader()
-  const chunks: Uint8Array[] = []
-  let size = 0
-  for (;;) {
-    const { done, value } = await reader.read()
-    if (done) break
-    size += value.byteLength
-    if (size > max) {
-      await reader.cancel().catch(() => {})
+  try {
+    if (Number(response.headers.get('content-length') ?? 0) > max) {
+      await response.body?.cancel().catch(() => {})
       return undefined
     }
-    chunks.push(value)
+    return await readBody(response, watch, max)
+  } finally {
+    watch.dispose()
   }
-  const bytes = new Uint8Array(size)
-  let offset = 0
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset)
-    offset += chunk.byteLength
-  }
-  return bytes
 }
 
 export const pdf_read = defineTool({

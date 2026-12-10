@@ -2,6 +2,8 @@ import { buildContentMarkdownExpression } from '@roo/browser-core/content-markdo
 import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
 import { type ConsentResult, dismissConsent } from '../consent/dismiss'
 import { abortableDelay, type ToolContext, throwIfAborted } from '../framework'
+import { answerDialogsOnOwnTab } from '../page-ui-notes'
+import { guardedFetch, readText } from '../stall-guard'
 import { planRead, type ReadMode, type StrategyId } from './extractor-registry'
 import { feedToMarkdown, looksLikeFeed, parseFeed } from './feeds'
 import { parseGithubUrl, readGithub } from './github'
@@ -226,16 +228,21 @@ async function runServerSide(
 
 /** Fetches a feed URL directly when the browser treats it as a download. */
 async function fetchFeedDirect(url: string): Promise<Extracted | null> {
-  const response = await fetch(url, {
+  const { response, watch } = await guardedFetch(url, {
     headers: {
       Accept:
         'application/rss+xml, application/atom+xml, application/feed+json, application/xml;q=0.9, */*;q=0.5',
     },
   })
-  const text = (await response.text()).slice(
-    0,
-    PAGE_ACCESS_LIMITS.FETCH_MAX_CHARS,
-  )
+  let text: string
+  try {
+    text = (await readText(response, watch)).slice(
+      0,
+      PAGE_ACCESS_LIMITS.FETCH_MAX_CHARS,
+    )
+  } finally {
+    watch.dispose()
+  }
   if (
     !response.ok ||
     !looksLikeFeed(text, response.headers.get('content-type') ?? '')
@@ -314,6 +321,7 @@ export async function runWebRead(
   let pageId = options.page
   let openedTab = false
   let keep = options.keepOpen
+  let releaseDialogs = () => {}
   if (options.url) {
     pageId = await ctx.session.pages.newPage('about:blank', {
       background: true,
@@ -321,6 +329,9 @@ export async function runWebRead(
       tabGroupId: ctx.defaultTabGroupId,
     })
     openedTab = true
+    // Nobody sees this background tab while it is read: a dialog in it would
+    // freeze the read with nobody to answer it.
+    releaseDialogs = answerDialogsOnOwnTab(ctx.session, pageId)
   }
   if (pageId === undefined) throw new Error('web_read needs a url or a page.')
   const resolvedPage: number = pageId
@@ -492,6 +503,7 @@ export async function runWebRead(
       ...pageRef(),
     }
   } finally {
+    releaseDialogs()
     if (openedTab && !keep) {
       await ctx.session.pages.close(pageId).catch(() => {})
     } else if (openedTab) {
