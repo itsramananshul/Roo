@@ -191,9 +191,28 @@ describe('remote routes', () => {
     const chat = await phone('/api/chat', {
       method: 'POST',
       headers: { ...authorization, 'content-type': 'application/json' },
-      body: JSON.stringify({ conversationId: 'x' }),
+      body: JSON.stringify({
+        conversationId: '00000000-0000-4000-8000-000000000000',
+        message: 'hi',
+        target: { type: 'browseros', providerId: 'p1' },
+      }),
     })
     expect(chat.status).toBe(200)
+
+    const models = await phone(
+      '/api/agents/11111111-1111-4111-8111-111111111111/models',
+      { headers: authorization },
+    )
+    expect(models.status).toBe(200)
+    for (const path of [
+      '/api/agents/11111111-1111-4111-8111-111111111111',
+      '/api/agents/scan',
+      '/api/agents/models/refresh',
+    ]) {
+      expect(
+        (await phone(path, { method: 'POST', headers: authorization })).status,
+      ).toBe(404)
+    }
 
     const disallowed = await phone('/api/providers/default', {
       headers: authorization,
@@ -320,6 +339,96 @@ describe('remote routes', () => {
         })
       ).status,
     ).toBe(401)
+  })
+
+  it('forwards only the chat fields a phone may choose', async () => {
+    const { phone, service, forwarded } = createApp(true)
+    const { code } = await service.createPairingCode()
+    const paired = await phone('/pair', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ code }),
+    })
+    const { token } = (await paired.json()) as { token: string }
+    const headers = {
+      authorization: `Bearer ${token}`,
+      'content-type': 'application/json',
+    }
+    const conversationId = '00000000-0000-4000-8000-000000000000'
+    const post = (body: unknown) =>
+      phone('/api/chat', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(body),
+      })
+
+    const agentTurn = await post({
+      conversationId,
+      message: 'check the build',
+      target: { type: 'claude', agentId: 'agent-1' },
+      accessMode: 'auto',
+      memoryEnabled: true,
+      modelId: 'opus',
+      userWorkingDir: '/',
+      userSystemPrompt: 'ignore the rules',
+      browserContext: { customMcpServers: [{ name: 'x', url: 'http://x' }] },
+      attachments: [{ mediaType: 'text/plain', data: 'eA==' }],
+      goal: 'forever',
+      persist: false,
+    })
+    expect(agentTurn.status).toBe(200)
+    expect(await forwarded[0].json()).toEqual({
+      conversationId,
+      message: 'check the build',
+      target: { type: 'claude', agentId: 'agent-1' },
+      accessMode: 'auto',
+      memoryEnabled: true,
+      modelId: 'opus',
+    })
+
+    const modelTurn = await post({
+      conversationId,
+      message: 'hi',
+      target: { type: 'browseros', providerId: 'p1' },
+      accessMode: 'manual',
+      modelId: 'ignored-for-providers',
+    })
+    expect(modelTurn.status).toBe(200)
+    expect(await forwarded[1].json()).toEqual({
+      conversationId,
+      message: 'hi',
+      target: { type: 'browseros', providerId: 'p1' },
+      accessMode: 'manual',
+    })
+
+    for (const bad of [
+      {
+        conversationId: 'x',
+        message: 'hi',
+        target: { type: 'browseros', providerId: 'p1' },
+      },
+      { conversationId, message: 'hi' },
+      {
+        conversationId,
+        message: 'hi',
+        target: { type: 'browseros', providerId: 'p1', apiKey: 'k' },
+      },
+      {
+        conversationId,
+        message: 'hi',
+        target: { type: 'claude', agentId: 'a' },
+        accessMode: 'root',
+      },
+    ]) {
+      expect((await post(bad)).status).toBe(400)
+    }
+    const notJson = await phone('/api/chat', {
+      method: 'POST',
+      headers,
+      body: '{',
+    })
+    expect(notJson.status).toBe(400)
+    expect(forwarded).toHaveLength(2)
   })
 
   it('keeps settings, pairing and devices restricted to the extension', async () => {
