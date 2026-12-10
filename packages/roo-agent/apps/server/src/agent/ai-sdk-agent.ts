@@ -52,6 +52,11 @@ import {
   serializesReasoningContent,
 } from './provider-factory'
 import { buildAgentReasoningConfig } from './reasoning-config'
+import {
+  fitToolsToContextWindow,
+  isSmallContextWindow,
+  SMALL_CONTEXT_PROMPT_EXCLUDES,
+} from './small-context'
 import { appendSteerModelMessages } from './steering'
 import type { ResolvedAgentConfig } from './types'
 
@@ -378,10 +383,27 @@ export class AiSdkAgent {
         delete tools.suggest_app_connection
       }
 
+      // A small window (a local model at 8K) cannot hold the full catalogue:
+      // the server would silently cut the start of the prompt. It gets the
+      // core browser tools that fit, with clipped output.
+      const fitted = await fitToolsToContextWindow(tools, contextWindow)
+      const agentTools = fitted.tools
+      if (fitted.dropped.length > 0) {
+        logger.info('Fitted tools to a small context window', {
+          conversationId: config.resolvedConfig.conversationId,
+          contextWindow,
+          kept: fitted.kept,
+          droppedCount: fitted.dropped.length,
+        })
+      }
+
       // Build system prompt with optional section exclusions
       const excludeSections: string[] = []
       if (config.resolvedConfig.isScheduledTask) {
         excludeSections.push('nudges')
+      }
+      if (isSmallContextWindow(contextWindow)) {
+        excludeSections.push(...SMALL_CONTEXT_PROMPT_EXCLUDES)
       }
       const promptOptions: BuildSystemPromptOptions = {
         userSystemPrompt: config.resolvedConfig.userSystemPrompt,
@@ -431,7 +453,7 @@ export class AiSdkAgent {
       const agent = new ToolLoopAgent({
         model,
         instructions,
-        tools,
+        tools: agentTools,
         // No step cap. The loop ends when the model stops calling tools, or
         // when a goal tool ends it; never because a counter ran out.
         stopWhen: [isLoopFinished()],
@@ -443,7 +465,7 @@ export class AiSdkAgent {
         conversationId: config.resolvedConfig.conversationId,
         provider: config.resolvedConfig.provider,
         model: config.resolvedConfig.model,
-        toolCount: Object.keys(tools).length,
+        toolCount: Object.keys(agentTools).length,
       })
 
       const result = new AiSdkAgent(
@@ -451,7 +473,7 @@ export class AiSdkAgent {
         [],
         connectedMcpClients,
         config.resolvedConfig.conversationId,
-        new Set(Object.keys(tools)),
+        new Set(Object.keys(agentTools)),
       )
       clientsTransferred = true
       return result
