@@ -75,6 +75,7 @@ import {
   conversationReconnectUrl,
   fetchConversationRunState,
   requestConversationStop,
+  steerOutcome,
 } from './conversation-run-client'
 import { useExecutionHistoryTracker } from './execution-history-tracker.hooks'
 import { PanelConversationAttachment } from './panel-conversation-attachment'
@@ -500,6 +501,9 @@ export const useChatSession = (options?: ChatSessionOptions) => {
    * where the agent received them (or marked as never delivered).
    */
   const settleRunViewRef = useRef<() => Promise<void>>(async () => {})
+  const steerMessageRef = useRef<
+    (params: { text: string; now?: boolean }) => boolean
+  >(() => false)
   const attachLiveRunRef = useRef<
     (id: string, isCancelled: () => boolean) => Promise<void>
   >(async () => {})
@@ -1325,17 +1329,34 @@ export const useChatSession = (options?: ChatSessionOptions) => {
         setPendingSteers((previous) =>
           previous.filter((steer) => steer.id !== id),
         )
-        dispatchMessage(text)
+        // 409: the run ended between the click and the request, so the
+        // message starts a new turn. Any other refusal is a failure.
+        if (steerOutcome(response.status) === 'new-turn') {
+          dispatchMessage(text)
+          return
+        }
+        throw new Error(`Steer failed (${response.status})`)
       } catch (error) {
         setPendingSteers((previous) =>
           previous.filter((steer) => steer.id !== id),
         )
-        toast.error('Couldn’t send that message to the agent.')
+        // The composer was already cleared: keep the text reachable.
+        toast.error('Couldn’t send that message to the agent.', {
+          description: text.length > 120 ? `${text.slice(0, 119)}…` : text,
+          action: {
+            label: 'Retry',
+            onClick: () => {
+              steerMessageRef.current({ text, now: params.now })
+            },
+          },
+        })
         logError(error, { operation: 'steer-conversation' })
       }
     })()
     return true
   }
+
+  steerMessageRef.current = steerMessage
 
   /** Applies a queued steer's edit (or cancel, with null) to the local chip. */
   const reviseSteerMessage = (id: string, text: string | null) => {
