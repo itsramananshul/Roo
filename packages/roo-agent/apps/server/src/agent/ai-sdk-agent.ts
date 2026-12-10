@@ -44,6 +44,7 @@ import {
   normalizeMessagesForModel,
   stripReasoningFromModelMessages,
 } from './message-normalization'
+import { modelStreamWatchdog } from './model-stream-watchdog'
 import { buildNudgeToolSet } from './nudge-tools'
 import { type BuildSystemPromptOptions, buildSystemPrompt } from './prompt'
 import {
@@ -230,9 +231,17 @@ export class AiSdkAgent {
       rawModel.specificationVersion === 'v4'
 
     let model = rawModel
-    if (isV4Model && config.aiSdkDevtoolsEnabled) {
+    if (isV4Model) {
+      // A model request that goes silent is re-sent or ended as a transient
+      // error the turn chain retries, instead of holding the run forever.
       model = wrapLanguageModel({
         model: rawModel as LanguageModelV4,
+        middleware: modelStreamWatchdog(),
+      })
+    }
+    if (isV4Model && config.aiSdkDevtoolsEnabled) {
+      model = wrapLanguageModel({
+        model: model as LanguageModelV4,
         middleware: devToolsMiddleware() as LanguageModelV4Middleware,
       })
       logger.info('AI SDK DevTools middleware enabled', {
