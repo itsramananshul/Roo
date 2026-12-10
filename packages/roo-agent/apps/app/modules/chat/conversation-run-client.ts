@@ -148,3 +148,40 @@ export function runToFollow(
     ? undefined
     : run.runId
 }
+
+/**
+ * Sends refused with "already running" and offered to the live run as a
+ * steer, by conversation and user message. Retry must not deliver such a
+ * message a second time: it waits for the handoff's outcome and sends again
+ * only if no live run took the message.
+ */
+export class HandedOffSends {
+  private readonly handoffs = new Map<string, Promise<boolean>>()
+
+  /** Records a handoff; it resolves to whether the run took the message. */
+  track(
+    conversationId: string,
+    messageId: string,
+    handoff: Promise<boolean>,
+  ): void {
+    const key = `${conversationId}\0${messageId}`
+    this.handoffs.set(key, handoff)
+    const forget = () => {
+      if (this.handoffs.get(key) === handoff) this.handoffs.delete(key)
+    }
+    handoff.then((handed) => {
+      if (!handed) forget()
+    }, forget)
+  }
+
+  /** What Retry does for the conversation's last user message. */
+  async retryAction(
+    conversationId: string,
+    lastUserMessageId: string | undefined,
+  ): Promise<'show-run' | 'resend'> {
+    if (lastUserMessageId === undefined) return 'resend'
+    const handoff = this.handoffs.get(`${conversationId}\0${lastUserMessageId}`)
+    if (!handoff) return 'resend'
+    return (await handoff.catch(() => false)) ? 'show-run' : 'resend'
+  }
+}
