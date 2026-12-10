@@ -783,15 +783,19 @@ export class ConversationRuns {
     record: ConversationRunRecord,
     requestedTabIds: readonly number[],
   ): void {
-    if (!record.panelsVisible) return
+    if (!record.panelsVisible) {
+      this.publishPanelAssignments()
+      return
+    }
     const tabIds = new Set(requestedTabIds)
     // A later turn wakes every tab still mapped to this conversation. A tab
     // claimed by another conversation is absent unless explicitly requested.
     for (const [tabId, owner] of this.panelByTab) {
       if (owner.conversationId === record.conversationId) tabIds.add(tabId)
     }
-    if (tabIds.size === 0) return
     for (const tabId of tabIds) this.panelByTab.set(tabId, record)
+    // Published even without tabs: views showing this conversation learn
+    // from `runningConversations` that a run started (from the phone, say).
     this.publishPanelAssignments()
   }
 
@@ -876,9 +880,18 @@ export class ConversationRuns {
 
   private currentPanelAssignments(): ConversationPanelAssignments {
     const workingTabs: ConversationPanelAssignments['workingTabs'] = []
+    const runningConversations: ConversationPanelAssignments['runningConversations'] =
+      []
     for (const record of this.runs.values()) {
       // A finished run's tabs drop out here, which is what ends their glow.
       if (record.status !== 'running' || record.deleting) continue
+      // Every run, scheduled ones too: the list's running badges and a
+      // view showing the conversation follow it. Only tabs and glow are
+      // kept from scheduled runs.
+      runningConversations.push({
+        conversationId: record.conversationId,
+        runId: record.runId,
+      })
       for (const tabId of record.workingTabIds) {
         workingTabs.push({
           tabId,
@@ -899,6 +912,11 @@ export class ConversationRuns {
       // Omitted when empty so an idle payload keeps its original shape.
       ...(workingTabs.length > 0 && {
         workingTabs: workingTabs.sort((a, b) => a.tabId - b.tabId),
+      }),
+      ...(runningConversations.length > 0 && {
+        runningConversations: runningConversations.sort((a, b) =>
+          a.conversationId.localeCompare(b.conversationId),
+        ),
       }),
     }
   }
@@ -997,12 +1015,8 @@ export class ConversationRuns {
     record.subscribers.clear()
 
     // Publishing drops this run's working tabs, ending their glow.
-    if (
-      record.workingTabIds.size > 0 ||
-      [...this.panelByTab.values()].includes(record)
-    ) {
-      this.publishPanelAssignments()
-    }
+    // Always: the run leaves `runningConversations` as well as its tabs.
+    this.publishPanelAssignments()
     try {
       if (record.activityStarted) this.deps.activity?.endChatStream()
     } finally {

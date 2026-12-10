@@ -1,23 +1,41 @@
-import { useQuery } from '@tanstack/react-query'
-import { useAgentServerUrl } from '@/modules/browser/agent-server-url.hooks'
-import { fetchRunningConversationIds } from './conversation-run-client'
-
-const RUNNING_CONVERSATIONS_QUERY_KEY = 'running-conversations'
+import type { ConversationRunning } from '@roo/shared/schemas/conversation-panels'
+import { useEffect, useMemo, useState } from 'react'
+import { runningConversationsStorage } from '@/lib/browser/conversationPanelStorage'
 
 /**
- * Conversations with a turn in flight, for the list's running badges.
+ * Conversations with a run in flight, with each run's id.
  *
- * The panel streams the conversation it is attached to; this list is the only
- * surface that has to notice a run happening in another tab or in a panel that
- * was closed. A cheap poll keeps that cheap, rather than a stream per row.
+ * The background broker keeps this from the server's panel stream, which
+ * announces every run start and end (from the phone too), so no view polls
+ * for it. Storage events reach a view only when the set changes.
  */
-export function useRunningConversations(enabled = true) {
-  const { baseUrl, isLoading } = useAgentServerUrl()
-  return useQuery({
-    queryKey: [RUNNING_CONVERSATIONS_QUERY_KEY, baseUrl],
-    queryFn: ({ signal }) =>
-      fetchRunningConversationIds(baseUrl as string, fetch, signal),
-    enabled: Boolean(baseUrl) && !isLoading && enabled,
-    refetchInterval: 3000,
-  })
+export function useRunningConversationRuns(): ConversationRunning[] {
+  const [running, setRunning] = useState<ConversationRunning[]>([])
+  useEffect(() => {
+    let active = true
+    void runningConversationsStorage
+      .getValue()
+      .then((value) => {
+        if (active) setRunning(value)
+      })
+      .catch(() => undefined)
+    const unwatch = runningConversationsStorage.watch((value) => {
+      setRunning(value ?? [])
+    })
+    return () => {
+      active = false
+      unwatch()
+    }
+  }, [])
+  return running
+}
+
+/** Conversations with a turn in flight, for the list's running badges. */
+export function useRunningConversations(): { data: string[] } {
+  const running = useRunningConversationRuns()
+  const data = useMemo(
+    () => running.map((run) => run.conversationId),
+    [running],
+  )
+  return { data }
 }

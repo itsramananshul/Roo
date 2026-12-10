@@ -1,5 +1,6 @@
 import type {
   ConversationPanelAssignment,
+  ConversationRunning,
   ConversationWorkingTab,
 } from '@roo/shared/schemas/conversation-panels'
 import { storage } from '@wxt-dev/storage'
@@ -34,6 +35,16 @@ export const conversationGlowTabsStorage =
   storage.defineItem<ConversationGlowTabs>('session:roo.side_panel.glow_tabs', {
     fallback: {},
   })
+
+/**
+ * Conversations with a run in flight, as the panel stream last reported
+ * them (the list's running badges read it too). A view showing one of them follows its run, whatever tab
+ * the run is routed to (or none, for a run started from the phone), with
+ * no poll of its own.
+ */
+export const runningConversationsStorage = storage.defineItem<
+  ConversationRunning[]
+>('session:roo.side_panel.running_conversations', { fallback: [] })
 
 export function conversationForTab(
   views: ConversationPanelViews,

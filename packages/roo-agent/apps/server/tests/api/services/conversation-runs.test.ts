@@ -47,6 +47,9 @@ describe('ConversationRuns', () => {
           status: 'running',
         },
       ],
+      runningConversations: [
+        { conversationId: 'conversation-1', runId: started.runId },
+      ],
     })
 
     const pinnedRun = runs.activeRun('conversation-1')
@@ -76,6 +79,48 @@ describe('ConversationRuns', () => {
     })
     expect(pinnedRun?.associateTabs([13])).toBe(false)
     await runs.stop('conversation-1')
+    await panels.cancel()
+  })
+
+  it('announces a run without panel tabs, and its end, to panel streams', async () => {
+    // A phone message carries no browser context, so its run has no panel
+    // tab. Views showing the conversation still learn it started and ended
+    // from the panel stream, with no poll.
+    const source = controlledSource()
+    const runs = new ConversationRuns()
+    const panels = runs.subscribePanelAssignments().getReader()
+    expect((await panels.read()).value).toEqual({ assignments: [] })
+
+    const started = await runs.start({
+      conversationId: 'from-phone',
+      messages: [],
+      createStream: () => source.stream,
+    })
+    expect((await panels.read()).value).toEqual({
+      assignments: [],
+      runningConversations: [
+        { conversationId: 'from-phone', runId: started.runId },
+      ],
+    })
+    source.close()
+    expect((await panels.read()).value).toEqual({ assignments: [] })
+
+    // A scheduled run takes no tab, but its conversation still runs.
+    const hidden = controlledSource()
+    const scheduled = await runs.start({
+      conversationId: 'scheduled',
+      messages: [],
+      panelsVisible: false,
+      createStream: () => hidden.stream,
+    })
+    expect((await panels.read()).value).toEqual({
+      assignments: [],
+      runningConversations: [
+        { conversationId: 'scheduled', runId: scheduled.runId },
+      ],
+    })
+    await runs.stop('scheduled')
+    expect((await panels.read()).value).toEqual({ assignments: [] })
     await panels.cancel()
   })
 
@@ -204,6 +249,9 @@ describe('ConversationRuns', () => {
           runId: started.runId,
           status: 'running',
         },
+      ],
+      runningConversations: [
+        { conversationId: 'conversation-heartbeat', runId: started.runId },
       ],
     })
     expect(heartbeat).toEqual(changed)
@@ -451,7 +499,7 @@ describe('ConversationRuns', () => {
   it('keeps scheduled runs out of panel state', async () => {
     const source = controlledSource()
     const runs = new ConversationRuns()
-    await runs.start({
+    const started = await runs.start({
       conversationId: 'scheduled',
       messages: [],
       panelTabIds: [30],
@@ -461,7 +509,13 @@ describe('ConversationRuns', () => {
 
     expect(runs.activeRun('scheduled')?.associateTabs([31])).toBe(false)
     expect(runs.activeRun('scheduled')?.markWorkingTabs([31])).toBe(false)
-    expect(await currentPanelAssignments(runs)).toEqual({ assignments: [] })
+    // No tab and no glow; only the running badge of its conversation.
+    expect(await currentPanelAssignments(runs)).toEqual({
+      assignments: [],
+      runningConversations: [
+        { conversationId: 'scheduled', runId: started.runId },
+      ],
+    })
     await runs.stop('scheduled')
   })
 

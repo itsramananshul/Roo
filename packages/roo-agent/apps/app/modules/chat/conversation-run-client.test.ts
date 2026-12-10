@@ -2,11 +2,11 @@ import { describe, expect, it, mock } from 'bun:test'
 import {
   conversationReconnectUrl,
   fetchConversationRunState,
-  fetchRunningConversationIds,
   handOffRefusedSend,
   isRunAlreadyActiveError,
   mustFollowRun,
   requestConversationStop,
+  runToFollow,
   steerOutcome,
 } from './conversation-run-client'
 
@@ -56,29 +56,6 @@ describe('conversation run client', () => {
           Response.json({ status: 'running' })) as unknown as typeof fetch,
       ),
     ).rejects.toThrow('Invalid active conversation state')
-  })
-
-  it('loads the ids of conversations with a turn in flight', async () => {
-    const fetchImpl = mock(async () =>
-      Response.json({ conversationIds: ['a', 'b'] }),
-    )
-
-    expect(
-      await fetchRunningConversationIds(
-        'http://127.0.0.1:9000',
-        fetchImpl as unknown as typeof fetch,
-      ),
-    ).toEqual(['a', 'b'])
-    expect(fetchImpl).toHaveBeenCalledWith('http://127.0.0.1:9000/chat/runs', {
-      cache: 'no-store',
-    })
-  })
-
-  it('rejects a malformed running list', async () => {
-    await expect(
-      fetchRunningConversationIds('http://127.0.0.1:9000', (async () =>
-        Response.json({ conversationIds: [1] })) as unknown as typeof fetch),
-    ).rejects.toThrow('Invalid running conversations')
   })
 
   it('reports a stop the server did not confirm', async () => {
@@ -157,5 +134,28 @@ describe('conversation run client', () => {
     expect(calls).toEqual([])
     expect(await handOffRefusedSend(deps(true))).toBe(true)
     expect(calls).toEqual(['steer', 'follow'])
+  })
+
+  it('follows a run of the shown conversation only from an idle view', () => {
+    const running = [
+      { conversationId: 'other', runId: 'o1' },
+      { conversationId: 'shown', runId: 'r1' },
+    ]
+    const view = {
+      conversationId: 'shown',
+      idle: true,
+      restoring: false,
+      followedRun: undefined,
+    }
+    expect(runToFollow(running, view)).toBe('r1')
+    // Never another conversation's run.
+    expect(runToFollow(running.slice(0, 1), view)).toBeUndefined()
+    // Not while streaming or restoring: those show the run themselves.
+    expect(runToFollow(running, { ...view, idle: false })).toBeUndefined()
+    expect(runToFollow(running, { ...view, restoring: true })).toBeUndefined()
+    // Not a run it follows already.
+    expect(
+      runToFollow(running, { ...view, followedRun: 'shown:r1' }),
+    ).toBeUndefined()
   })
 })

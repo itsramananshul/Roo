@@ -2,6 +2,7 @@ import {
   type ConversationPanelAssignment,
   type ConversationPanelAssignments,
   ConversationPanelAssignmentsSchema,
+  type ConversationRunning,
 } from '@roo/shared/schemas/conversation-panels'
 import { EventSourceParserStream } from 'eventsource-parser/stream'
 import type { GlowMessage } from '@/entrypoints/glow.content/GlowMessage'
@@ -26,6 +27,11 @@ export interface ConversationPanelBrokerDeps {
   /** Persisted glow state; without it the glow table lives in memory only. */
   readGlow?(): Promise<ConversationGlowTabs>
   writeGlow?(glow: ConversationGlowTabs): Promise<void>
+  /**
+   * Publishes the conversations with a run in flight to views, written only
+   * when the set changes (heartbeats repeat it every few seconds).
+   */
+  writeRunning?(running: ConversationRunning[]): Promise<void>
   sendGlow(tabId: number, message: GlowMessage): Promise<void> | void
   hasShownConfetti(): Promise<boolean>
   markConfettiShown(): Promise<void>
@@ -58,6 +64,9 @@ export class ConversationPanelBroker {
    * agent actually works there, and a tab from an earlier turn not at all.
    */
   private glow: ConversationGlowTabs = {}
+  private running: ConversationRunning[] = []
+  /** The running set last written; undefined until the first write. */
+  private writtenRunning: string | undefined
   /**
    * Tabs recently switched off, with the conversation that lit them, so a
    * later load can repeat an "off" the page may have missed (it was loading
@@ -111,6 +120,8 @@ export class ConversationPanelBroker {
             tabId: Number(tabId),
             ...lit,
           })),
+          // A tab closing changes no run.
+          runningConversations: this.running,
         })
       })
     this.reconciliation = cleaned
@@ -179,6 +190,13 @@ export class ConversationPanelBroker {
     // restart mid-way still knows which tabs to switch off later.
     await this.deps.writeGlow?.(nextGlow)
     this.glow = nextGlow
+    const running = assignments.runningConversations ?? []
+    const runningKey = JSON.stringify(running)
+    if (this.deps.writeRunning && runningKey !== this.writtenRunning) {
+      await this.deps.writeRunning(running)
+      this.writtenRunning = runningKey
+    }
+    this.running = running
 
     for (const stopped of unlit) {
       this.recentlyUnlit.delete(stopped.tabId)
