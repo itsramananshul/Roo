@@ -20,6 +20,7 @@
  * tables, tool output) scrolls inside its own box.
  */
 import { REMOTE_MARKDOWN_SCRIPT } from './mobile-markdown'
+import { REMOTE_STREAM_SCRIPT } from './mobile-stream'
 
 export const REMOTE_MOBILE_PAGE = String.raw`<!doctype html>
 <html lang="en">
@@ -454,6 +455,7 @@ export const REMOTE_MOBILE_PAGE = String.raw`<!doctype html>
 
 <script>
 ${REMOTE_MARKDOWN_SCRIPT}
+${REMOTE_STREAM_SCRIPT}
 </script>
 <script>
 (function(){
@@ -1079,10 +1081,7 @@ ${REMOTE_MARKDOWN_SCRIPT}
 
   /* ---------- rendering messages ---------- */
 
-  function isToolPart(part){
-    var type = String(part && part.type || '');
-    return type.indexOf('tool-') === 0 || type === 'dynamic-tool';
-  }
+  var isToolPart = RooStream.isToolPart;
   function isImageFile(part){
     return part && part.type === 'file' && /^image\//.test(String(part.mediaType || '')) && md.safeUrl(part.url, 'image');
   }
@@ -1141,16 +1140,17 @@ ${REMOTE_MARKDOWN_SCRIPT}
       if (open) body = '<div class="step-body"><pre>' + esc(stringify(part.text, 6000)) + '</pre></div>';
     } else {
       var state = part.state || '';
-      if (state === 'output-error' || part.errorText) icon = '<span class="step-icon bad">' + ICON.x + '</span>';
+      var failed = state === 'output-error';
+      if (failed) icon = '<span class="step-icon bad">' + ICON.x + '</span>';
       else if (state === 'output-available') icon = '<span class="step-icon ok">' + ICON.check + '</span>';
       else if (state === 'output-denied') icon = '<span class="step-icon bad">' + ICON.x + '</span>';
       else icon = '<span class="step-icon"><span class="spin"></span></span>';
       name = toolTitle(part);
-      detail = part.errorText ? truncate(part.errorText, 140) : toolDetail(part);
+      detail = failed && part.errorText ? truncate(part.errorText, 140) : toolDetail(part);
       if (open) {
         body = '<div class="step-body">';
         if (part.input != null) body += '<div class="k">Input</div><pre>' + esc(stringify(part.input, 4000)) + '</pre>';
-        if (part.errorText) body += '<div class="k">Error</div><pre>' + esc(stringify(part.errorText, 4000)) + '</pre>';
+        if (failed && part.errorText) body += '<div class="k">Error</div><pre>' + esc(stringify(part.errorText, 4000)) + '</pre>';
         else if (part.output != null) body += '<div class="k">Result</div><pre>' + esc(stringify(part.output, 4000)) + '</pre>';
         else body += '<div class="k">Result</div><pre>Still running…</pre>';
         body += '</div>';
@@ -1162,11 +1162,7 @@ ${REMOTE_MARKDOWN_SCRIPT}
 
   function groupHtml(group){
     var tools = group.items.filter(isToolPart);
-    var failed = tools.filter(function(p){ return p.state === 'output-error' || p.errorText; }).length;
-    var count = tools.length;
-    var label = group.running ? 'Working…' : (count ? 'Worked' : 'Thought');
-    if (count) label += ' · ' + count + (count === 1 ? ' step' : ' steps');
-    if (failed) label += ' · ' + failed + ' failed';
+    var label = RooStream.summarize(group.items, group.running).label;
     var last = tools[tools.length - 1];
     var current = group.running && last ? toolTitle(last) + (toolDetail(last) ? ': ' + toolDetail(last) : '') : '';
     var open = !!S.openGroups[group.key];
@@ -1348,7 +1344,7 @@ ${REMOTE_MARKDOWN_SCRIPT}
   /* ---------- live replies ---------- */
 
   function startLive(){
-    S.live = { id: null, role: 'assistant', parts: [], texts: {}, tools: {}, error: '' };
+    S.live = RooStream.createLive();
     var el = document.createElement('div');
     el.className = 'msg bot live';
     var parts = document.createElement('div');
@@ -1389,80 +1385,20 @@ ${REMOTE_MARKDOWN_SCRIPT}
     keepBottom();
   }
 
-  function livePart(live, map, id, type){
-    var key = id || '_';
-    var part = map[key];
-    if (!part) {
-      part = { type: type, text: '' };
-      map[key] = part;
-      live.parts.push(part);
-    }
-    return part;
-  }
-  function liveTool(live, event){
-    var part = live.tools[event.toolCallId];
-    if (!part) {
-      part = { type: 'dynamic-tool', toolCallId: event.toolCallId, toolName: event.toolName, state: 'input-streaming' };
-      live.tools[event.toolCallId] = part;
-      live.parts.push(part);
-    }
-    if (event.toolName) part.toolName = event.toolName;
-    return part;
-  }
-
   /* Folds one AI SDK UI-message stream chunk into the live message. */
   function applyChunk(live, event){
-    switch (event.type) {
-      case 'start':
-        if (event.messageId) {
-          live.id = event.messageId;
-          // A replayed run re-sends a message the snapshot already holds.
-          var last = S.messages[S.messages.length - 1];
-          if (last && last.role === 'assistant' && last.id === event.messageId) {
-            S.messages.pop();
-            var nodes = $('messages').children;
-            for (var n = nodes.length - 1; n >= 0; n--) {
-              if (nodes[n].__message === last) { nodes[n].parentNode.removeChild(nodes[n]); break; }
-            }
-          }
+    if (event && event.type === 'start' && event.messageId) {
+      // A replayed run re-sends a message the snapshot already holds.
+      var last = S.messages[S.messages.length - 1];
+      if (last && last.role === 'assistant' && last.id === event.messageId) {
+        S.messages.pop();
+        var nodes = $('messages').children;
+        for (var n = nodes.length - 1; n >= 0; n--) {
+          if (nodes[n].__message === last) { nodes[n].parentNode.removeChild(nodes[n]); break; }
         }
-        break;
-      case 'text-start': livePart(live, live.texts, event.id, 'text'); break;
-      case 'text-delta': livePart(live, live.texts, event.id, 'text').text += event.delta || event.textDelta || ''; break;
-      case 'reasoning-start': livePart(live, live.texts, 'r:' + event.id, 'reasoning'); break;
-      case 'reasoning-delta': livePart(live, live.texts, 'r:' + event.id, 'reasoning').text += event.delta || ''; break;
-      case 'tool-input-start': liveTool(live, event); break;
-      case 'tool-input-available':
-        var ready = liveTool(live, event);
-        ready.input = event.input;
-        ready.state = 'input-available';
-        break;
-      case 'tool-input-error':
-        var bad = liveTool(live, event);
-        bad.input = event.input;
-        bad.state = 'output-error';
-        bad.errorText = event.errorText || 'Invalid input';
-        break;
-      case 'tool-output-available':
-        var done = liveTool(live, event);
-        done.output = event.output;
-        done.state = 'output-available';
-        break;
-      case 'tool-output-error':
-        var failed = liveTool(live, event);
-        failed.errorText = event.errorText || 'The tool failed';
-        failed.state = 'output-error';
-        break;
-      case 'file':
-        live.parts.push({ type: 'file', url: event.url, mediaType: event.mediaType });
-        break;
-      case 'error':
-        live.error = event.errorText || 'The run failed';
-        break;
-      default:
-        return false;
+      }
     }
-    return true;
+    return RooStream.applyChunk(live, event);
   }
 
   /* Reads an SSE body of UI-message chunks into the live message. */
