@@ -64,6 +64,9 @@ export interface PageManagerHooks {
  */
 const ATTACH_RESPONSE_PROBE_MS = 3_000
 
+/** Cap on the browser-side tab lookup that explains an unresponsive page. */
+const TAB_INFO_PROBE_MS = 2_000
+
 /**
  * The page's renderer does not answer: almost always a JavaScript dialog that
  * opened before the agent attached. Chromium neither reports nor lets a new
@@ -75,9 +78,13 @@ export class PageUnresponsiveError extends Error {
   constructor(
     readonly pageId: number,
     readonly url: string,
+    /** The tab is still loading: a navigation waits on its server. */
+    readonly loading = false,
   ) {
     super(
-      `Page ${pageId} (${url || 'unknown url'}) is not responding: its main thread is blocked, most likely by a JavaScript alert/confirm/prompt that was already open before the agent attached. The browser does not let a new debugger session read or answer that dialog. Ask the user to answer it in the tab, or discard it by reloading (navigate action="reload", page=${pageId}; unsaved page state is lost). If the page is only busy, retry.`,
+      loading
+        ? `Page ${pageId} (${url || 'unknown url'}) is still loading and does not answer yet: the browser is waiting for that server (a navigation started before the agent attached), and it holds every read of the page until the server answers. Check back in a while (snapshot), or navigate elsewhere or reload (navigate action="reload", page=${pageId}) if the site is down.`
+        : `Page ${pageId} (${url || 'unknown url'}) is not responding: its main thread is blocked, most likely by a JavaScript alert/confirm/prompt that was already open before the agent attached, or by a script that keeps it busy. The browser does not let a new debugger session read or answer that dialog. Ask the user to answer it in the tab, or discard it by reloading (navigate action="reload", page=${pageId}; unsaved page state is lost). If the page is only busy, retry.`,
     )
     this.name = 'PageUnresponsiveError'
   }
@@ -99,6 +106,13 @@ export class PageManager {
   private readonly sessions = new Map<string, SessionId>()
   /** Attaches still waiting on their enables, keyed by targetId (deduped). */
   private readonly attaching = new Map<string, PendingAttach>()
+  /**
+   * Sessions attached to a crashed tab, keyed by targetId. Their enables
+   * failed (a crashed renderer answers nothing), but the session itself
+   * stays usable: Page.reload on it revives the tab, and the next attach
+   * re-runs the enables on it instead of attaching yet another session.
+   */
+  private readonly crashedAttach = new Map<string, SessionId>()
   private connectionEpoch: number
   private nextPageId = 1
 
@@ -365,6 +379,9 @@ export class PageManager {
     for (const [targetId, pending] of this.attaching) {
       if (pending.sessionId === sessionId) this.attaching.delete(targetId)
     }
+    for (const [targetId, sid] of this.crashedAttach) {
+      if (sid === sessionId) this.crashedAttach.delete(targetId)
+    }
     for (const [targetId, sid] of this.sessions) {
       if (sid === sessionId) {
         this.sessions.delete(targetId)
@@ -397,9 +414,37 @@ export class PageManager {
     if (allowUnresponsive) return pending.sessionId
     const outcome = await this.awaitAttach(pending)
     if (outcome === 'unresponsive') {
-      throw new PageUnresponsiveError(pageId, this.pages.get(pageId)?.url ?? '')
+      const tab = await this.tabLoadState(pageId)
+      throw new PageUnresponsiveError(
+        pageId,
+        tab?.url ?? this.pages.get(pageId)?.url ?? '',
+        tab?.isLoading ?? false,
+      )
     }
     return pending.sessionId
+  }
+
+  /** The browser's view of a tab (browser-side, answered while the renderer is held). */
+  private async tabLoadState(
+    pageId: number,
+  ): Promise<{ url: string; isLoading: boolean } | undefined> {
+    const info = this.pages.get(pageId)
+    if (!info) return undefined
+    let timer: ReturnType<typeof setTimeout> | undefined
+    try {
+      const result = await Promise.race([
+        this.cdp.Browser.getTabInfo({ tabId: info.tabId }),
+        new Promise<undefined>((resolve) => {
+          timer = setTimeout(() => resolve(undefined), TAB_INFO_PROBE_MS)
+        }),
+      ])
+      const tab = result?.tab as ProtocolTabInfo | undefined
+      return tab ? { url: tab.url, isLoading: tab.isLoading } : undefined
+    } catch {
+      return undefined
+    } finally {
+      if (timer) clearTimeout(timer)
+    }
   }
 
   private async startAttach(
@@ -407,15 +452,21 @@ export class PageManager {
     pageId: number,
   ): Promise<PendingAttach> {
     const epoch = this.connectionEpoch
-    const { sessionId } = await this.cdp.Target.attachToTarget({
-      targetId,
-      flatten: true,
-    })
+    const revived = this.crashedAttach.get(targetId)
+    const sessionId =
+      revived ??
+      (
+        await this.cdp.Target.attachToTarget({
+          targetId,
+          flatten: true,
+        })
+      ).sessionId
     // A concurrent caller may have started the same attach meanwhile.
     const raced = this.attaching.get(targetId)
     if (raced) return raced
+    this.crashedAttach.delete(targetId)
     const session = this.cdp.session(sessionId)
-    this.hooks.onSessionCreated?.(session, pageId, sessionId)
+    if (!revived) this.hooks.onSessionCreated?.(session, pageId, sessionId)
     const ready = (async () => {
       await Promise.all([
         session.Page.enable(),
@@ -432,11 +483,26 @@ export class PageManager {
       }
       this.sessions.set(targetId, sessionId)
       await this.hooks.onSessionAttached?.(session, pageId, sessionId)
-    })().finally(() => {
-      if (this.attaching.get(targetId)?.sessionId === sessionId) {
-        this.attaching.delete(targetId)
-      }
-    })
+    })()
+      .catch((error: unknown) => {
+        // Keep a session whose tab crashed for the next attach (see
+        // crashedAttach) rather than leaving it attached and unused.
+        if (
+          error instanceof Error &&
+          error.name === 'PageGoneError' &&
+          (error as { reason?: string }).reason === 'crashed' &&
+          epoch === this.connectionEpoch &&
+          this.attaching.get(targetId)?.sessionId === sessionId
+        ) {
+          this.crashedAttach.set(targetId, sessionId)
+        }
+        throw error
+      })
+      .finally(() => {
+        if (this.attaching.get(targetId)?.sessionId === sessionId) {
+          this.attaching.delete(targetId)
+        }
+      })
     // Callers may stop awaiting (dialog / unresponsive); never leave the
     // background attach as an unhandled rejection.
     ready.catch(() => {})
@@ -480,6 +546,7 @@ export class PageManager {
     if (epoch !== this.connectionEpoch) {
       this.sessions.clear()
       this.attaching.clear()
+      this.crashedAttach.clear()
       this.connectionEpoch = epoch
       return true
     }
