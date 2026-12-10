@@ -368,6 +368,58 @@ describe('ConversationRuns steer now', () => {
   })
 })
 
+describe('steer now while the agent waits on a question', () => {
+  it('withdraws the open question so the steer is not stuck behind it', async () => {
+    const source = controlledSource()
+    const withdrawn: string[] = []
+    const runs = new ConversationRuns({
+      askUser: {
+        withdrawConversation: (id) => {
+          withdrawn.push(id)
+          return 1
+        },
+      },
+    })
+    await runs.start({
+      conversationId: 'conv-ask',
+      messages: [],
+      createStream: (_signal, _runId, _update, steer) => {
+        steer.onInterrupt(() => true)
+        return source.stream
+      },
+    })
+    runs.enqueueSteer('conv-ask', 'never mind, use the other card')
+    expect(runs.interruptTurn('conv-ask')).toBe('interrupted')
+    expect(withdrawn).toEqual(['conv-ask'])
+    source.close()
+  })
+
+  it('leaves the question alone when nothing was interrupted', async () => {
+    const source = controlledSource()
+    const withdrawn: string[] = []
+    const runs = new ConversationRuns({
+      askUser: {
+        withdrawConversation: (id) => {
+          withdrawn.push(id)
+          return 0
+        },
+      },
+    })
+    await runs.start({
+      conversationId: 'conv-ask-queued',
+      messages: [],
+      createStream: (_signal, _runId, _update, steer) => {
+        steer.onInterrupt(() => false)
+        return source.stream
+      },
+    })
+    runs.enqueueSteer('conv-ask-queued', 'later')
+    expect(runs.interruptTurn('conv-ask-queued')).toBe('queued')
+    expect(withdrawn).toEqual([])
+    source.close()
+  })
+})
+
 async function startRun(conversationId: string) {
   const source = controlledSource()
   const runs = new ConversationRuns()
