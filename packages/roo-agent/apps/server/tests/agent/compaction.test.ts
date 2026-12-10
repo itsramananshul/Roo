@@ -9,6 +9,7 @@ import {
   estimateTotalTokens,
   getCurrentTokenCount,
   type StepWithUsage,
+  trimToolResultsToFit,
 } from '../../src/agent/compaction'
 import {
   countBinaryParts,
@@ -70,6 +71,21 @@ function toolResult(
       },
     ],
   }
+}
+
+/** The text of a tool message's first result, whatever its output shape. */
+function toolText(message: ModelMessage | undefined): string {
+  if (message?.role !== 'tool') return ''
+  const part = message.content[0]
+  if (part?.type !== 'tool-result') return ''
+  const output = part.output
+  if (output.type === 'text' || output.type === 'error-text')
+    return output.value
+  if (output.type === 'content')
+    return output.value
+      .map((item) => (item.type === 'text' ? item.text : ''))
+      .join('')
+  return ''
 }
 
 function toolResultJson(toolName: string, value: unknown): ModelMessage {
@@ -221,6 +237,84 @@ describe('computeBudget: overhead', () => {
       expect(overhead).toBeLessThan(threshold)
     })
   }
+})
+
+describe('computeBudget: measured overhead for small windows', () => {
+  it('8K model → budgets from what is sent and holds back an eighth', () => {
+    expect(computeBudget(8_192, 6_335)).toEqual({
+      contextWindow: 8_192,
+      threshold: 8_192 - 1_024,
+      overhead: 6_335,
+    })
+  })
+
+  it('16K model → holds back 2,048 for the reply', () => {
+    expect(computeBudget(16_384, 6_335).threshold).toBe(16_384 - 2_048)
+  })
+
+  it('a large window ignores the measurement', () => {
+    expect(computeBudget(200_000, 6_335)).toEqual(computeBudget(200_000))
+  })
+
+  it('ignores a non-finite measurement', () => {
+    expect(computeBudget(8_000, Number.NaN)).toEqual(computeBudget(8_000))
+  })
+})
+
+describe('trimToolResultsToFit', () => {
+  const opening = userMsg('answer the quiz')
+
+  it('leaves a transcript that already fits untouched', () => {
+    const messages = [
+      opening,
+      assistantToolCall('snapshot', {}),
+      toolResult('snapshot', 'short'),
+    ]
+    expect(trimToolResultsToFit(messages, 10_000, 100)).toBe(messages)
+  })
+
+  it('shortens the largest result first, keeping its start, until it fits', () => {
+    const messages = [
+      opening,
+      assistantToolCall('read', {}),
+      toolResult('read', `HEAD${repeat('r', 3_000)}`),
+      assistantToolCall('snapshot', {}),
+      toolResult('snapshot', `TOP${repeat('s', 12_000)}`),
+    ]
+    const budget = 3_000
+    const trimmed = trimToolResultsToFit(messages, budget, 500)
+
+    expect(estimateTotalTokens(trimmed, 500)).toBeLessThanOrEqual(budget)
+    expect(toolText(trimmed[2])).toBe(toolText(messages[2]))
+    expect(toolText(trimmed[4]).startsWith('TOP')).toBe(true)
+    expect(toolText(trimmed[4])).toContain('cut to fit')
+    // The input is not mutated.
+    expect(toolText(messages[4]).length).toBe(12_003)
+  })
+
+  it('trims text inside MCP content results', () => {
+    const messages = [
+      opening,
+      assistantToolCall('snapshot', {}),
+      toolResultContent('snapshot', [
+        { type: 'text', text: repeat('m', 9_000) },
+      ]),
+    ]
+    const trimmed = trimToolResultsToFit(messages, 1_500, 200)
+    expect(estimateTotalTokens(trimmed, 200)).toBeLessThanOrEqual(1_500)
+    expect(toolText(trimmed[2])).toContain('cut to fit')
+  })
+
+  it('never trims the opening message or below a readable minimum', () => {
+    const messages = [
+      userMsg(repeat('u', 6_000)),
+      assistantToolCall('a', {}),
+      toolResult('a', repeat('a', 1_000)),
+    ]
+    const trimmed = trimToolResultsToFit(messages, 100, 0)
+    expect(trimmed[0]).toBe(messages[0])
+    expect(toolText(trimmed[2]).length).toBeGreaterThanOrEqual(400)
+  })
 })
 
 describe('computeBudget: invalid context windows', () => {
@@ -522,7 +616,13 @@ describe('createCompactionPrepareStep: context retention', () => {
     // Before the fix this returned [user, tool]: an orphaned result that
     // providers reject outright.
     expectNoOrphanedToolResults(result.messages)
-    expect(result.messages).toEqual(messages)
+    expect(result.messages.slice(0, 2)).toEqual(messages.slice(0, 2))
+    // The result alone is over the window, so it is kept but shortened rather
+    // than sent whole and refused by the provider.
+    const text = toolText(result.messages[2])
+    expect(text.length).toBeLessThan(9_000)
+    expect(text).toContain("cut to fit this model's context window")
+    expect(text.startsWith('xxxx')).toBe(true)
   })
 
   it('leaves a compacted transcript alone on the next step', async () => {
