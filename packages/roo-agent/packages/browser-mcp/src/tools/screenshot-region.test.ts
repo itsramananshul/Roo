@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'bun:test'
 import type { BrowserSession } from '@roo/browser-core/core/session'
 import { executeTool } from './framework'
-import { screenshot } from './screenshot'
+import { screenshot, screenshotTiming } from './screenshot'
 
 function fakeBrowser() {
   const captures: unknown[] = []
@@ -113,5 +113,32 @@ describe('screenshot region zoom', () => {
       format: 'jpeg',
       bytes: 5,
     })
+  })
+
+  it('captures the plain viewport when the page holds its layout metrics', async () => {
+    // A navigation waiting on a silent server holds Page.getLayoutMetrics,
+    // while the compositor still answers captureScreenshot.
+    const { browser, captures } = fakeBrowser()
+    const held = await browser.pages.getSession(1)
+    Object.assign(held.session.Page, {
+      getLayoutMetrics: () => new Promise(() => {}),
+    })
+    Object.assign(browser.pages, { getSession: async () => held })
+    const saved = screenshotTiming.layoutProbeMs
+    screenshotTiming.layoutProbeMs = 30
+    try {
+      const result = await Promise.race([
+        executeTool(screenshot, { page: 1 }, { session: browser }),
+        Bun.sleep(2_000).then(() => undefined),
+      ])
+      if (!result) throw new Error('the screenshot is still waiting')
+      expect(result.isError).toBeFalsy()
+      expect(result.structuredContent).toMatchObject({ layoutUnknown: true })
+      expect(captures).toEqual([
+        { format: 'jpeg', fullPage: false, annotate: false, quality: 80 },
+      ])
+    } finally {
+      screenshotTiming.layoutProbeMs = saved
+    }
   })
 })
