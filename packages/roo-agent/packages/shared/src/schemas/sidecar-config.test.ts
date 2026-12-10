@@ -17,6 +17,21 @@ async function writeConfig(
 }
 
 describe('parseSidecarConfigFile', () => {
+  test("reads the browser version from Roo's own browser build", async () => {
+    const { dir, path } = await writeConfig({
+      ports: { server: 9100, cdp: 9000 },
+      instance: { roo_version: '0.0.181' },
+    })
+
+    const result = parseSidecarConfigFile(path)
+
+    expect(result.ok).toBe(true)
+    if (result.ok) {
+      expect(result.value.instance?.browseros_version).toBe('0.0.181')
+    }
+    await rm(dir, { recursive: true, force: true })
+  })
+
   test('parses Chromium-style sidecar config fields', async () => {
     const { dir, path } = await writeConfig({
       ports: {

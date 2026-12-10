@@ -3,16 +3,19 @@
  * Copyright 2026 Roo contributors
  * SPDX-License-Identifier: AGPL-3.0-or-later
  *
- * The prebuilt browser's binary interface.
+ * The browser's binary interface.
  *
- * Roo ships a prebuilt Chromium binary built from the patches in
- * packages/browser/chromium_patches. The names below are compiled into that
- * binary: its command-line switches, the extension API it injects, the pref
- * names it registers, and the sidecar config key it writes. They still say
- * "browseros" because renaming them needs a Chromium rebuild (see
- * docs/project/CHROMIUM_REBUILD.md). Until then they must stay exactly as they
- * are, and every TypeScript use should reference this module rather than
- * repeating the literal.
+ * The names below are compiled into the browser binary: its command-line
+ * switches, the extension API it injects, the pref names it registers, and the
+ * sidecar config key it writes. Two browsers are in use:
+ *
+ *   - the prebuilt browser (macOS), which still says "browseros" (the BROWSER_*
+ *     names below), and
+ *   - Roo's own build of the patches in packages/browser (Windows), which says
+ *     "roo" (the ROO_BROWSER_* names).
+ *
+ * Code that talks to the browser accepts both. Every TypeScript use should
+ * reference this module rather than repeating a literal.
  */
 
 /** Command-line switches the browser binary understands. */
@@ -91,3 +94,26 @@ export const BROWSER_BUNDLED_EXTENSIONS_DIR = 'browseros_extensions'
  * test browser never writes to the real home directory.
  */
 export const BROWSER_STATE_DIR_ENV = 'BROWSEROS_DIR'
+
+/** Extension API names in Roo's own browser build. */
+export const ROO_BROWSER_EXTENSION_API = {
+  NAMESPACE: 'roo',
+  SIDE_PANEL_TOGGLE: 'rooToggle',
+  SIDE_PANEL_IS_OPEN: 'rooIsOpen',
+} as const
+
+/** The sidecar `instance` key carrying the browser version in Roo's own build. */
+export const ROO_SIDECAR_BROWSER_VERSION_KEY = 'roo_version'
+
+const LEGACY_PREF_PREFIX = 'browseros.'
+const ROO_PREF_PREFIX = 'roo.'
+
+/**
+ * A BROWSER_PREFS name as Roo's own browser registers it: `browseros.x.y`
+ * becomes `roo.x.y`. Other names are returned unchanged.
+ */
+export function rooBrowserPrefName(name: string): string {
+  return name.startsWith(LEGACY_PREF_PREFIX)
+    ? ROO_PREF_PREFIX + name.slice(LEGACY_PREF_PREFIX.length)
+    : name
+}

@@ -1,4 +1,29 @@
+import { ROO_BROWSER_EXTENSION_API } from '@roo/shared/constants/browser-interface'
 import { sidePanelPerWindowStorage } from './sidePanelOpenStateStorage'
+
+type PanelToggle = (options: {
+  tabId: number
+  open: boolean
+}) => Promise<SidePanelToggleResult>
+type PanelIsOpen = (options: { tabId: number }) => Promise<boolean>
+
+/**
+ * The browser's per-tab panel calls: rooToggle/rooIsOpen in Roo's own browser
+ * build, browserosToggle/browserosIsOpen in the prebuilt browser.
+ */
+function panelToggle(options: { tabId: number; open: boolean }) {
+  const sidePanel = chrome.sidePanel as unknown as Record<string, unknown>
+  const toggle = (sidePanel[ROO_BROWSER_EXTENSION_API.SIDE_PANEL_TOGGLE] ??
+    chrome.sidePanel.browserosToggle) as PanelToggle
+  return toggle.call(chrome.sidePanel, options)
+}
+
+function panelIsOpen(options: { tabId: number }) {
+  const sidePanel = chrome.sidePanel as unknown as Record<string, unknown>
+  const isOpen = (sidePanel[ROO_BROWSER_EXTENSION_API.SIDE_PANEL_IS_OPEN] ??
+    chrome.sidePanel.browserosIsOpen) as PanelIsOpen
+  return isOpen.call(chrome.sidePanel, options)
+}
 
 export type SidePanelTarget = { tabId: number; windowId: number }
 export type SidePanelToggleResult = { opened: boolean }
@@ -38,7 +63,7 @@ export function openSidePanel(
 ): Promise<SidePanelToggleResult> {
   return forTab(target.tabId, async () => {
     await prepareTabSidePanel(target.tabId)
-    return chrome.sidePanel.browserosToggle({ tabId: target.tabId, open: true })
+    return panelToggle({ tabId: target.tabId, open: true })
   })
 }
 
@@ -62,15 +87,20 @@ export function toggleSidePanel(
 ): Promise<SidePanelToggleResult> {
   return forTab(target.tabId, async () => {
     await prepareTabSidePanel(target.tabId)
-    if (await chrome.sidePanel.browserosIsOpen({ tabId: target.tabId })) {
+    if (await panelIsOpen({ tabId: target.tabId })) {
       return closeTabPanel(target.tabId)
     }
-    return chrome.sidePanel.browserosToggle({ tabId: target.tabId, open: true })
+    return panelToggle({ tabId: target.tabId, open: true })
   })
 }
 
+/** Whether the tab's own panel is open. */
+export function isSidePanelOpen(tabId: number): Promise<boolean> {
+  return panelIsOpen({ tabId })
+}
+
 async function closeTabPanel(tabId: number): Promise<SidePanelToggleResult> {
-  await chrome.sidePanel.browserosToggle({ tabId, open: false })
+  await panelToggle({ tabId, open: false })
   await chrome.sidePanel.close({ tabId })
   return { opened: false }
 }
