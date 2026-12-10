@@ -6,8 +6,10 @@
  * The scope supplies the conversation (which selects the workspace), the
  * access mode for ACP leases (Full access lifts only the read limit), the
  * request's AbortSignal (Stop) and the client's call budget, before which a
- * long python cell hands back with a "wait" continuation. Workspace tools are
- * left out for unleased MCP clients, which have no conversation.
+ * long python cell hands back with a "wait" continuation. Unleased MCP
+ * clients have no conversation; their workspace tools run in one stable
+ * workspace of their own (MCP_CLIENT_WORKSPACE_ID), with the same
+ * confinement and network policy as a conversation's.
  */
 
 import {
@@ -36,9 +38,18 @@ export function toMcpResult(output: ComputeToolResult): ToolResult {
   }
 }
 
+/**
+ * The workspace (and Python session) of MCP clients that connect without a
+ * conversation lease. Conversation ids are UUIDs, so it cannot collide with
+ * one, and it stays the same across connections and restarts.
+ */
+export const MCP_CLIENT_WORKSPACE_ID = 'mcp-client'
+
 function factoryFor(spec: ComputeToolSpec): ServerToolFactory {
   return (scope: ServerToolScope): ToolDefinition | undefined => {
-    if (spec.needsWorkspace && !scope.conversationId) return undefined
+    const conversationId = spec.needsWorkspace
+      ? (scope.conversationId ?? MCP_CLIENT_WORKSPACE_ID)
+      : scope.conversationId
     return defineTool({
       name: spec.name,
       description: spec.description,
@@ -52,7 +63,7 @@ function factoryFor(spec: ComputeToolSpec): ServerToolFactory {
       handler: async (args, ctx) =>
         toMcpResult(
           await spec.run(args, {
-            conversationId: scope.conversationId,
+            conversationId,
             // Read lazily: chat-service refreshes the lease's mode every turn.
             fullAccess: scope.getAccessMode?.() === 'full',
             signal: ctx.signal,
