@@ -11,6 +11,8 @@ import { logger } from '../logger'
 import type { CdpTarget, CdpBackend as ICdpBackend } from './types'
 
 interface PendingRequest {
+  method: string
+  sessionId?: string
   resolve: (value: unknown) => void
   reject: (reason: Error) => void
   /** Absent for page work that may legitimately run long (see awaitsPageWork). */
@@ -29,6 +31,40 @@ function awaitsPageWork(params: Record<string, unknown> | string): boolean {
   return typeof params === 'string'
     ? /"awaitPromise"\s*:\s*true/.test(params)
     : params.awaitPromise === true
+}
+
+/**
+ * Commands a crashed tab still answers: they go to the browser, not to the
+ * dead renderer, and the navigations bring the tab back.
+ */
+const CRASH_RECOVERY_METHODS = new Set([
+  'Page.reload',
+  'Page.navigate',
+  'Page.close',
+  'Page.bringToFront',
+  'Page.stopLoading',
+  'Inspector.enable',
+  'Inspector.disable',
+])
+
+/**
+ * A tab that closes, is discarded or crashes never answers the commands that
+ * were waiting on it (Chromium drops them), and a crashed tab never answers new
+ * ones. Requests without a timeout (awaitsPageWork) would wait forever, so
+ * they fail with this instead, as soon as the browser reports it.
+ */
+export class PageGoneError extends Error {
+  constructor(
+    readonly reason: 'closed' | 'crashed',
+    method: string,
+  ) {
+    super(
+      reason === 'closed'
+        ? `Target closed: the tab was closed or detached while ${method} was waiting on it.`
+        : `Page crashed: the tab's renderer is gone (often out of memory), so it cannot answer ${method}. Reload it (navigate action="reload") or close it; its page state is lost.`,
+    )
+    this.name = 'PageGoneError'
+  }
 }
 
 interface CdpVersion {
@@ -63,6 +99,8 @@ class CdpBackend implements ICdpBackend {
     ((params: unknown, sessionId: string) => void)[]
   >()
   private sessionCache = new Map<string, ProtocolApi>()
+  /** Sessions whose renderer crashed and has not been reloaded since. */
+  private crashedSessions = new Set<string>()
   private keepaliveTimer: ReturnType<typeof setInterval> | null = null
   private preferredDiscoveryHost: LoopbackDiscoveryHost | null = null
 
@@ -332,6 +370,43 @@ class CdpBackend implements ICdpBackend {
       request.reject(error)
     }
     this.pending.clear()
+    this.crashedSessions.clear()
+  }
+
+  /** Fails the requests waiting on a session that will never answer them. */
+  private rejectSessionRequests(
+    sessionId: string,
+    reason: 'closed' | 'crashed',
+  ): void {
+    for (const [id, request] of this.pending) {
+      if (request.sessionId !== sessionId) continue
+      if (reason === 'crashed' && CRASH_RECOVERY_METHODS.has(request.method)) {
+        continue
+      }
+      clearTimeout(request.timer)
+      this.pending.delete(id)
+      request.reject(new PageGoneError(reason, request.method))
+    }
+  }
+
+  /** Tracks tabs going away or crashing; see PageGoneError. */
+  private noteLifecycleEvent(
+    method: string,
+    params: unknown,
+    sessionId: string | undefined,
+  ): void {
+    if (method === 'Target.detachedFromTarget') {
+      const detached = (params as { sessionId?: string } | undefined)?.sessionId
+      if (!detached) return
+      this.crashedSessions.delete(detached)
+      this.sessionCache.delete(detached)
+      this.rejectSessionRequests(detached, 'closed')
+    } else if (method === 'Inspector.targetCrashed' && sessionId) {
+      this.crashedSessions.add(sessionId)
+      this.rejectSessionRequests(sessionId, 'crashed')
+    } else if (method === 'Inspector.targetReloadedAfterCrash' && sessionId) {
+      this.crashedSessions.delete(sessionId)
+    }
   }
 
   private async reconnectWithRetries(): Promise<boolean> {
@@ -435,6 +510,16 @@ class CdpBackend implements ICdpBackend {
     if (!this.ws || !this.connected) {
       throw new Error('CDP not connected')
     }
+    if (sessionId && this.crashedSessions.has(sessionId)) {
+      if (!CRASH_RECOVERY_METHODS.has(method)) {
+        throw new PageGoneError('crashed', method)
+      }
+      if (method === 'Page.reload' || method === 'Page.navigate') {
+        // The navigation brings up a new renderer; targetReloadedAfterCrash
+        // confirms it, but page reads right after the reload may not wait.
+        this.crashedSessions.delete(sessionId)
+      }
+    }
 
     const id = ++this.messageId
     const messageJson =
@@ -456,7 +541,13 @@ class CdpBackend implements ICdpBackend {
             reject(new Error(`CDP request timeout: ${method} (id=${id})`))
           }, TIMEOUTS.CDP_REQUEST_TIMEOUT)
 
-      this.pending.set(id, { resolve, reject, timer })
+      this.pending.set(id, {
+        method,
+        ...(sessionId && { sessionId }),
+        resolve,
+        reject,
+        timer,
+      })
 
       try {
         ws.send(messageJson)
@@ -547,6 +638,7 @@ class CdpBackend implements ICdpBackend {
         }
       }
     } else if (message.method) {
+      this.noteLifecycleEvent(message.method, message.params, message.sessionId)
       // Dispatch to global event handlers
       const handlers = this.eventHandlers.get(message.method)
       if (handlers) {

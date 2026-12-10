@@ -45,6 +45,9 @@ export class BrowserSession {
           sessionId,
           this.pages.getInfo(pageId)?.targetId,
         )
+        // Inspector reports a renderer crash, which fails the calls waiting
+        // on the tab instead of leaving them unanswered (backends/cdp.ts).
+        session.Inspector?.enable?.().catch(() => {})
         hooks.onSessionCreated?.(session, pageId, sessionId)
       },
       onSessionAttached: async (session, pageId, sessionId) => {
