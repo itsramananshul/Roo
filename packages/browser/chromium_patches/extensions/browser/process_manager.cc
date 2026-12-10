@@ -1,12 +1,12 @@
 diff --git a/extensions/browser/process_manager.cc b/extensions/browser/process_manager.cc
-index d097a45600c4b40ea984d6935c49f5c2b8cbbd6f..96ccf9172e2f9f23e8fb9e88f3930b718ff54ed8 100644
+index d097a45600c4b40ea984d6935c49f5c2b8cbbd6f..990f092a0e041823b09b3055e4fe058098f10654 100644
 --- a/extensions/browser/process_manager.cc
 +++ b/extensions/browser/process_manager.cc
 @@ -23,6 +23,7 @@
  #include "base/time/time.h"
  #include "base/trace_event/trace_event.h"
  #include "base/uuid.h"
-+#include "chrome/browser/browseros/core/browseros_constants.h"
++#include "chrome/browser/roo/core/roo_constants.h"
  #include "components/back_forward_cache/back_forward_cache_disable.h"
  #include "components/back_forward_cache/disabled_reason_id.h"
  #include "content/public/browser/browser_context.h"
@@ -21,9 +21,9 @@ index d097a45600c4b40ea984d6935c49f5c2b8cbbd6f..96ccf9172e2f9f23e8fb9e88f3930b71
 +    base::Uuid keepalive_uuid = IncrementServiceWorkerKeepaliveCount(
 +        worker_id,
 +        content::ServiceWorkerExternalRequestTimeoutType::kDoesNotTimeout,
-+        Activity::PROCESS_MANAGER, "browseros_permanent_keepalive");
++        Activity::PROCESS_MANAGER, "roo_permanent_keepalive");
 +    browseros_permanent_keepalives_[worker_id] = keepalive_uuid;
-+    VLOG(1) << "browseros: Added permanent keepalive for extension "
++    VLOG(1) << "roo: Added permanent keepalive for extension "
 +            << worker_id.extension_id;
 +  }
 +
@@ -39,9 +39,9 @@ index d097a45600c4b40ea984d6935c49f5c2b8cbbd6f..96ccf9172e2f9f23e8fb9e88f3930b71
 +  if (keepalive_iter != browseros_permanent_keepalives_.end()) {
 +    DecrementServiceWorkerKeepaliveCount(worker_id, keepalive_iter->second,
 +                                         Activity::PROCESS_MANAGER,
-+                                         "browseros_permanent_keepalive");
++                                         "roo_permanent_keepalive");
 +    browseros_permanent_keepalives_.erase(keepalive_iter);
-+    VLOG(1) << "browseros: Removed permanent keepalive for extension "
++    VLOG(1) << "roo: Removed permanent keepalive for extension "
 +            << worker_id.extension_id;
 +  }
 +

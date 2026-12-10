@@ -1,0 +1,143 @@
+diff --git a/chrome/browser/roo/server/BUILD.gn b/chrome/browser/roo/server/BUILD.gn
+new file mode 100644
+index 0000000000000000000000000000000000000000..42d4fe7bbc94e51a1ddb9fc9c71adb05614e4720
+--- /dev/null
++++ b/chrome/browser/roo/server/BUILD.gn
+@@ -0,0 +1,137 @@
++# Copyright 2024 The Chromium Authors
++# Use of this source code is governed by a BSD-style license that can be
++# found in the LICENSE file.
++
++import("//build/config/chrome_build.gni")
++_server_resources = "//chrome/browser/roo/server/resources"
++
++_server_binary_name = "roo-server"
++
++if (is_win) {
++  _server_binary_name += ".exe"
++}
++
++action("validate_server_resources") {
++  script = "validate_resources.py"
++  args = [ "bin/${_server_binary_name}" ]
++  inputs = [ "${_server_resources}/bin/${_server_binary_name}" ]
++  outputs = [ "$target_gen_dir/server_resources_validated" ]
++}
++
++source_set("server") {
++  sources = [
++    "roo_appcast_parser.cc",
++    "roo_appcast_parser.h",
++    "roo_server_config.cc",
++    "roo_server_config.h",
++    "roo_server_constants.h",
++    "roo_server_manager.cc",
++    "roo_server_manager.h",
++    "roo_server_prefs.cc",
++    "roo_server_prefs.h",
++    "roo_server_proxy.cc",
++    "roo_server_proxy.h",
++    "roo_server_updater.cc",
++    "roo_server_updater.h",
++    "roo_server_utils.cc",
++    "roo_server_utils.h",
++    "health_checker.h",
++    "health_checker_impl.cc",
++    "health_checker_impl.h",
++    "process_controller.h",
++    "process_controller_impl.cc",
++    "process_controller_impl.h",
++    "server_process_launcher.h",
++    "server_state_store.h",
++    "server_state_store_impl.cc",
++    "server_state_store_impl.h",
++    "server_updater.h",
++  ]
++
++  if (is_win) {
++    sources += [ "server_process_launcher_win.cc" ]
++  } else {
++    sources += [ "server_process_launcher.cc" ]
++  }
++
++  deps = [
++    "//base",
++    "//chrome/browser:browser_process",
++    "//chrome/browser/roo/core:product",
++    "//chrome/common",
++    "//components/prefs",
++    "//content/public/browser",
++    "//crypto",
++    "//net",
++    "//services/network/public/cpp",
++    "//services/network/public/mojom",
++    "//third_party/boringssl",
++    "//third_party/libxml:xml_reader",
++    "//third_party/zlib/google:zip",
++  ]
++}
++
++source_set("test_support") {
++  testonly = true
++  sources = [
++    "test/mock_health_checker.h",
++    "test/mock_implementations.cc",
++    "test/mock_process_controller.h",
++    "test/mock_server_state_store.h",
++    "test/mock_server_updater.h",
++  ]
++
++  deps = [
++    ":server",
++    "//base",
++    "//testing/gmock",
++  ]
++}
++
++source_set("unit_tests") {
++  testonly = true
++  sources = [
++    "roo_appcast_parser_unittest.cc",
++    "roo_server_config_unittest.cc",
++    "roo_server_manager_unittest.cc",
++    "roo_server_proxy_unittest.cc",
++    "roo_server_utils_unittest.cc",
++    "server_process_launcher_unittest.cc",
++  ]
++
++  deps = [
++    ":server",
++    ":test_support",
++    "//base",
++    "//base/test:test_support",
++    "//chrome/browser/roo/core",
++    "//components/prefs:test_support",
++    "//net",
++    "//net:test_support",
++    "//testing/gmock",
++    "//testing/gtest",
++  ]
++}
++
++if (is_mac) {
++  import("//build/config/apple/symbols.gni")
++  import("//build/config/mac/mac_sdk.gni")
++
++  bundle_data("server_resources_bundle") {
++    sources = [ _server_resources ]
++    outputs = [ "{{bundle_resources_dir}}/RooServer/default/{{source_file_part}}" ]
++  }
++} else {
++  copy("server_resources_copy") {
++    sources = [ _server_resources ]
++    outputs = [ "$root_out_dir/RooServer/default/{{source_file_part}}" ]
++  }
++}
++
++group("browseros_server_resources") {
++  if (is_mac) {
++    deps = [ ":server_resources_bundle" ]
++  } else {
++    deps = [ ":server_resources_copy" ]
++  }
++}

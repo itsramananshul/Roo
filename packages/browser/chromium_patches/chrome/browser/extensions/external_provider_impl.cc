@@ -1,13 +1,13 @@
 diff --git a/chrome/browser/extensions/external_provider_impl.cc b/chrome/browser/extensions/external_provider_impl.cc
-index 1cf32e1b816acb5316337a7303fd905929d3335b..5470c3476997ab81c709c07f95f488b0177e8a33 100644
+index 1cf32e1b816acb5316337a7303fd905929d3335b..d5f9b96879ca8af58e91b278b134453130d59f38 100644
 --- a/chrome/browser/extensions/external_provider_impl.cc
 +++ b/chrome/browser/extensions/external_provider_impl.cc
 @@ -32,6 +32,8 @@
  #include "chrome/browser/browser_features.h"
  #include "chrome/browser/browser_process.h"
  #include "chrome/browser/browser_process_platform_part.h"
-+#include "chrome/browser/browseros/core/browseros_switches.h"
-+#include "chrome/browser/browseros/extensions/browseros_extension_loader.h"
++#include "chrome/browser/roo/core/roo_switches.h"
++#include "chrome/browser/roo/extensions/roo_extension_loader.h"
  #include "chrome/browser/extensions/extension_management.h"
  #include "chrome/browser/extensions/extension_migrator.h"
  #include "chrome/browser/extensions/external_component_loader.h"

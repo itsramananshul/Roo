@@ -1,12 +1,12 @@
 diff --git a/chrome/browser/chrome_content_browser_client.cc b/chrome/browser/chrome_content_browser_client.cc
-index 19045777b3d811c15ba6e3f16cff859a05327b88..d9dc05f599ce12f8d44c08440a388edeaac45778 100644
+index 19045777b3d811c15ba6e3f16cff859a05327b88..03c9b7c9a934bc3d809ce16896c22b7c6fd86221 100644
 --- a/chrome/browser/chrome_content_browser_client.cc
 +++ b/chrome/browser/chrome_content_browser_client.cc
 @@ -665,6 +665,7 @@
  #endif
  
  #if BUILDFLAG(ENABLE_EXTENSIONS_CORE)
-+#include "chrome/browser/browseros/core/browseros_constants.h"
++#include "chrome/browser/roo/core/roo_constants.h"
  #include "chrome/browser/extensions/chrome_content_browser_client_extensions_part.h"
  #include "chrome/browser/extensions/chrome_extension_cookies.h"
  #include "chrome/browser/extensions/extension_util.h"

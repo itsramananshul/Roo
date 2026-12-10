@@ -1,5 +1,5 @@
 diff --git a/chrome/common/chrome_paths.cc b/chrome/common/chrome_paths.cc
-index 32d01c008e1341eb8142cd80e1c91afe7928ed42..58b85f0cee91f235c28fe7f4b510b4e1562c1e9b 100644
+index 32d01c008e1341eb8142cd80e1c91afe7928ed42..1d537d9193511679c12e24cdbf557c85389f004c 100644
 --- a/chrome/common/chrome_paths.cc
 +++ b/chrome/common/chrome_paths.cc
 @@ -507,6 +507,19 @@ bool PathProvider(int key, base::FilePath* result) {
@@ -10,12 +10,12 @@ index 32d01c008e1341eb8142cd80e1c91afe7928ed42..58b85f0cee91f235c28fe7f4b510b4e1
 +#if BUILDFLAG(IS_MAC)
 +      cur = base::apple::FrameworkBundlePath();
 +      cur = cur.Append(FILE_PATH_LITERAL("Resources"))
-+                .Append(FILE_PATH_LITERAL("browseros_extensions"));
++                .Append(FILE_PATH_LITERAL("roo_extensions"));
 +#else
 +      if (!base::PathService::Get(base::DIR_MODULE, &cur)) {
 +        return false;
 +      }
-+      cur = cur.Append(FILE_PATH_LITERAL("browseros_extensions"));
++      cur = cur.Append(FILE_PATH_LITERAL("roo_extensions"));
 +#endif
 +      break;
 +

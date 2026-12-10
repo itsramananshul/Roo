@@ -1,5 +1,5 @@
 diff --git a/chrome/browser/devtools/BUILD.gn b/chrome/browser/devtools/BUILD.gn
-index 2e694986c7617565320e7259f4548ba6e75561b4..34eaeedaa4997dcc9f6e907a6c36f7b32e631131 100644
+index 2e694986c7617565320e7259f4548ba6e75561b4..d6b1b9191ad28b6fe6429c0976ecd93a131a25bf 100644
 --- a/chrome/browser/devtools/BUILD.gn
 +++ b/chrome/browser/devtools/BUILD.gn
 @@ -37,6 +37,10 @@ if (enable_devtools_frontend) {
@@ -19,7 +19,7 @@ index 2e694986c7617565320e7259f4548ba6e75561b4..34eaeedaa4997dcc9f6e907a6c36f7b3
        "//chrome/browser/badging",
 +      "//chrome/browser/bookmarks",
 +      # Keep BrowserOS CDP prefs independent of the browser aggregator.
-+      "//chrome/browser/browseros/core:prefs",
++      "//chrome/browser/roo/core:prefs",
        "//chrome/browser/custom_handlers",
        "//chrome/browser/first_party_sets",
 +      "//chrome/browser/history",

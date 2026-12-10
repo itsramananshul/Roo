@@ -1,5 +1,5 @@
 diff --git a/chrome/installer/setup/setup_main.cc b/chrome/installer/setup/setup_main.cc
-index 8689571a44a1393ac6afde429d7302cf336d1814..33b8bd852a17d909c959afb3034b9b00a6e478fb 100644
+index 8689571a44a1393ac6afde429d7302cf336d1814..6e5a9e63ba2d4f68c36aa5a02d29cea9ae40da92 100644
 --- a/chrome/installer/setup/setup_main.cc
 +++ b/chrome/installer/setup/setup_main.cc
 @@ -50,7 +50,6 @@
@@ -14,7 +14,7 @@ index 8689571a44a1393ac6afde429d7302cf336d1814..33b8bd852a17d909c959afb3034b9b00
  #include "chrome/install_static/install_details.h"
  #include "chrome/install_static/install_util.h"
  #include "chrome/installer/setup/brand_behaviors.h"
-+#include "chrome/installer/setup/browseros_install_ui.h"
++#include "chrome/installer/setup/roo_install_ui.h"
  #include "chrome/installer/setup/configure_app_container_sandbox.h"
  #include "chrome/installer/setup/downgrade_cleanup.h"
  #include "chrome/installer/setup/install.h"

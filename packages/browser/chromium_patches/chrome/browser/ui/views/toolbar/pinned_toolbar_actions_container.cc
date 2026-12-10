@@ -1,12 +1,12 @@
 diff --git a/chrome/browser/ui/views/toolbar/pinned_toolbar_actions_container.cc b/chrome/browser/ui/views/toolbar/pinned_toolbar_actions_container.cc
-index 9f47ccc8056035587393766d4032746f0bf1e4f8..b963e60930b5375b2e89abfdcc78b8372f76e1f7 100644
+index 9f47ccc8056035587393766d4032746f0bf1e4f8..d794de90cbee4189eeb91a4120cf7faca12de003 100644
 --- a/chrome/browser/ui/views/toolbar/pinned_toolbar_actions_container.cc
 +++ b/chrome/browser/ui/views/toolbar/pinned_toolbar_actions_container.cc
 @@ -18,6 +18,7 @@
  #include "base/scoped_observation.h"
  #include "base/task/single_thread_task_runner.h"
  #include "base/time/time.h"
-+#include "chrome/browser/browseros/core/browseros_action_utils.h"
++#include "chrome/browser/roo/core/roo_action_utils.h"
  #include "chrome/browser/profiles/profile.h"
  #include "chrome/browser/ui/actions/chrome_action_id.h"
  #include "chrome/browser/ui/browser_actions.h"

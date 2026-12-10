@@ -1,12 +1,12 @@
 diff --git a/chrome/common/importer/mock_importer_bridge.h b/chrome/common/importer/mock_importer_bridge.h
-index 9d91eac580b2f..23051e0887d0b 100644
+index 9d91eac580b2f7ba8e5cf4cc7da2c978c54b28cf..d44f8d25c7ef4c317809cea594bf61382ebfa1a6 100644
 --- a/chrome/common/importer/mock_importer_bridge.h
 +++ b/chrome/common/importer/mock_importer_bridge.h
 @@ -10,6 +10,7 @@
  
  #include "chrome/common/importer/importer_autofill_form_data_entry.h"
  #include "chrome/common/importer/importer_bridge.h"
-+#include "chrome/utility/importer/browseros/chrome_cookie_importer.h"
++#include "chrome/utility/importer/roo/chrome_cookie_importer.h"
  #include "components/user_data_importer/common/imported_bookmark_entry.h"
  #include "testing/gmock/include/gmock/gmock.h"
  

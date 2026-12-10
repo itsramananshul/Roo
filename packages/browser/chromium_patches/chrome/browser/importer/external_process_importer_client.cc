@@ -1,12 +1,12 @@
 diff --git a/chrome/browser/importer/external_process_importer_client.cc b/chrome/browser/importer/external_process_importer_client.cc
-index cf319714e5c89d052477e42686a5ccdcdfdf9f5f..2442f86a859ff97d149f8ef362ca00702a43a28c 100644
+index cf319714e5c89d052477e42686a5ccdcdfdf9f5f..0595c04147727e0945c2cac8f4585a32257f5d3b 100644
 --- a/chrome/browser/importer/external_process_importer_client.cc
 +++ b/chrome/browser/importer/external_process_importer_client.cc
 @@ -14,10 +14,12 @@
  #include "chrome/common/importer/firefox_importer_utils.h"
  #include "chrome/common/importer/profile_import.mojom.h"
  #include "chrome/grit/generated_resources.h"
-+#include "chrome/utility/importer/browseros/chrome_cookie_importer.h"
++#include "chrome/utility/importer/roo/chrome_cookie_importer.h"
  #include "components/strings/grit/components_strings.h"
  #include "components/user_data_importer/common/imported_bookmark_entry.h"
  #include "components/user_data_importer/mojom/bookmark_html_parser.mojom.h"

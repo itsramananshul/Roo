@@ -1,12 +1,12 @@
 diff --git a/chrome/browser/ui/bookmarks/bookmark_bar_controller.cc b/chrome/browser/ui/bookmarks/bookmark_bar_controller.cc
-index 68287f6eb78bf85479a488bee3be414657db072a..68a6097cd7e59f93735d9eeafea2f2fce4b1735d 100644
+index 68287f6eb78bf85479a488bee3be414657db072a..af36a04c91d44b2d63176382b6f87a2c651ac1ba 100644
 --- a/chrome/browser/ui/bookmarks/bookmark_bar_controller.cc
 +++ b/chrome/browser/ui/bookmarks/bookmark_bar_controller.cc
 @@ -7,6 +7,7 @@
  #include "base/feature_list.h"
  #include "base/types/to_address.h"
  #include "chrome/browser/bookmarks/bookmark_model_factory.h"
-+#include "chrome/browser/browseros/core/browseros_prefs.h"
++#include "chrome/browser/roo/core/roo_prefs.h"
  #include "chrome/browser/defaults.h"
  #include "chrome/browser/profiles/profile.h"
  #include "chrome/browser/search/search.h"

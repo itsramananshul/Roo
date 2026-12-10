@@ -1,21 +1,13 @@
 diff --git a/chrome/install_static/chromium_install_modes.h b/chrome/install_static/chromium_install_modes.h
-index a6d969df56d13d94eaa968934f909d6fd23b5f2f..56bf2a72ca207aefee13cbdf984ee7fbe7d3afcc 100644
+index a6d969df56d13d94eaa968934f909d6fd23b5f2f..79a333fdbcf6338b28e9232fc2856314c0bab8a8 100644
 --- a/chrome/install_static/chromium_install_modes.h
 +++ b/chrome/install_static/chromium_install_modes.h
-@@ -10,6 +10,7 @@
- #include <array>
- 
- #include "chrome/app/chrome_dll_resource.h"
-+#include "chrome/browser/browseros/buildflags.h"
- #include "chrome/common/chrome_icon_resources_win.h"
- #include "chrome/install_static/install_constants.h"
- 
-@@ -19,9 +20,83 @@ namespace install_static {
+@@ -19,9 +19,53 @@ namespace install_static {
  // and user data directory paths. May be empty if no such dir is to be used.
  inline constexpr wchar_t kCompanyPathName[] = L"";
  
-+// Product-specific registrations keep BrowserOS and BrowserOS neo installs
-+// isolated. COM interface IDs below still follow the shared Chromium ABI.
++// Roo's Windows registrations. COM interface IDs below still follow the
++// shared Chromium ABI; the CLSIDs and GUIDs are the ones Roo has shipped with.
 +struct ProductInstallIdentity {
 +  const wchar_t* base_app_name;
 +  const wchar_t* base_app_id;
@@ -34,18 +26,17 @@ index a6d969df56d13d94eaa968934f909d6fd23b5f2f..56bf2a72ca207aefee13cbdf984ee7fb
  // The brand-specific product name to be included as a component of the install
 -// and user data directory paths.
 -inline constexpr wchar_t kProductPathName[] = L"Chromium";
-+// and user data directory paths. Per-product so BrowserOS and BrowserClaw get
-+// disjoint user-data roots (and singletons) under %LOCALAPPDATA%.
-+#if BUILDFLAG(BROWSEROS_PRODUCT_BROWSERCLAW)
-+inline constexpr wchar_t kProductPathName[] = L"BrowserClaw";
++// and user data directory paths: %LOCALAPPDATA%\Roo\User Data and the registry
++// key HKCU\Software\Roo.
++inline constexpr wchar_t kProductPathName[] = L"Roo";
 +inline constexpr ProductInstallIdentity kProductInstallIdentity = {
-+    .base_app_name = L"BrowserOS neo",
-+    .base_app_id = L"BrowserClaw",
-+    .browser_prog_id_prefix = L"BClawHTML",
-+    .browser_prog_id_description = L"BrowserOS neo HTML Document",
-+    .direct_launch_url_scheme = "browserclaw",
-+    .pdf_prog_id_prefix = L"BClawPDF",
-+    .pdf_prog_id_description = L"BrowserOS neo PDF Document",
++    .base_app_name = L"Roo",
++    .base_app_id = L"Roo",
++    .browser_prog_id_prefix = L"RooHTML",
++    .browser_prog_id_description = L"Roo HTML Document",
++    .direct_launch_url_scheme = "roo-browser",
++    .pdf_prog_id_prefix = L"RooPDF",
++    .pdf_prog_id_description = L"Roo PDF Document",
 +    .active_setup_guid = L"{E9E65674-914E-4A29-83A9-A98D407446EC}",
 +    .toast_activator_clsid = {0xD0A19C03,
 +                              0xEE25,
@@ -64,39 +55,10 @@ index a6d969df56d13d94eaa968934f909d6fd23b5f2f..56bf2a72ca207aefee13cbdf984ee7fb
 +        L"1938553385-"
 +        L"924012147-",
 +};
-+#else
-+inline constexpr wchar_t kProductPathName[] = L"BrowserOS";
-+inline constexpr ProductInstallIdentity kProductInstallIdentity = {
-+    .base_app_name = L"BrowserOS",
-+    .base_app_id = L"BrowserOS",
-+    .browser_prog_id_prefix = L"BOSHTML",
-+    .browser_prog_id_description = L"BrowserOS HTML Document",
-+    .direct_launch_url_scheme = "browseros",
-+    .pdf_prog_id_prefix = L"BOSPDF",
-+    .pdf_prog_id_description = L"BrowserOS PDF Document",
-+    .active_setup_guid = L"{0EF5669B-7FD7-4138-A91F-E466631ADE97}",
-+    .toast_activator_clsid = {0xE76CCE76,
-+                              0x27A7,
-+                              0x46D3,
-+                              {0x9E, 0xED, 0xCC, 0x8C, 0x5E, 0xD7, 0xBE, 0x72}},
-+    .elevator_clsid = {0x29ED629C,
-+                       0x1F0E,
-+                       0x47D1,
-+                       {0xA6, 0x84, 0x93, 0x97, 0xAC, 0xDB, 0x71, 0xAB}},
-+    .tracing_service_clsid = {0xC39C8575,
-+                              0x9F42,
-+                              0x4599,
-+                              {0x96, 0xF1, 0x19, 0xDB, 0x7A, 0xEB, 0x51, 0xAF}},
-+    .sandbox_sid_prefix =
-+        L"S-1-15-2-3251537155-1984446955-2931258699-841473695-"
-+        L"1938553385-"
-+        L"924012148-",
-+};
-+#endif
  
  // The brand-specific safe browsing client name.
  inline constexpr char kSafeBrowsingName[] = "chromium";
-@@ -52,42 +127,29 @@ inline constexpr auto kInstallModes = std::to_array<InstallConstants>({
+@@ -52,42 +96,29 @@ inline constexpr auto kInstallModes = std::to_array<InstallConstants>({
          .install_suffix =
              L"",  // Empty install_suffix for the primary install mode.
          .logo_suffix = L"",  // No logo suffix for the primary install mode.
@@ -155,7 +117,7 @@ index a6d969df56d13d94eaa968934f909d6fd23b5f2f..56bf2a72ca207aefee13cbdf984ee7fb
          .tracing_service_iid = {0xe0b03e2d,
                                  0x7682,
                                  0x4d83,
-@@ -108,10 +170,7 @@ inline constexpr auto kInstallModes = std::to_array<InstallConstants>({
+@@ -108,10 +139,7 @@ inline constexpr auto kInstallModes = std::to_array<InstallConstants>({
              icon_resources::kHtmlDocIndex,  // HTML doc icon resource index.
          .pdf_doc_icon_resource_index =
              icon_resources::kPDFDocIndex,  // PDF doc icon resource index.

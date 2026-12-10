@@ -1,5 +1,5 @@
 diff --git a/chrome/browser/extensions/api/side_panel/side_panel_api.h b/chrome/browser/extensions/api/side_panel/side_panel_api.h
-index 72a88888eb9fc..3f0779a57b615 100644
+index 72a88888eb9fc5acdda1c6b683effd0c2db4cdff..01655400de72b85f072460444e960dce05b213e1 100644
 --- a/chrome/browser/extensions/api/side_panel/side_panel_api.h
 +++ b/chrome/browser/extensions/api/side_panel/side_panel_api.h
 @@ -115,6 +115,36 @@ class SidePanelCloseFunction : public SidePanelApiFunction {
@@ -8,7 +8,7 @@ index 72a88888eb9fc..3f0779a57b615 100644
  
 +class SidePanelBrowserosToggleFunction : public SidePanelApiFunction {
 + public:
-+  DECLARE_EXTENSION_FUNCTION("sidePanel.browserosToggle",
++  DECLARE_EXTENSION_FUNCTION("sidePanel.rooToggle",
 +                             SIDEPANEL_BROWSEROSTOGGLE)
 +  SidePanelBrowserosToggleFunction() = default;
 +  SidePanelBrowserosToggleFunction(const SidePanelBrowserosToggleFunction&) =
@@ -23,7 +23,7 @@ index 72a88888eb9fc..3f0779a57b615 100644
 +
 +class SidePanelBrowserosIsOpenFunction : public SidePanelApiFunction {
 + public:
-+  DECLARE_EXTENSION_FUNCTION("sidePanel.browserosIsOpen",
++  DECLARE_EXTENSION_FUNCTION("sidePanel.rooIsOpen",
 +                             SIDEPANEL_BROWSEROSISOPEN)
 +  SidePanelBrowserosIsOpenFunction() = default;
 +  SidePanelBrowserosIsOpenFunction(const SidePanelBrowserosIsOpenFunction&) =

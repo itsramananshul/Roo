@@ -1,49 +1,61 @@
 #!/usr/bin/env python3
-"""BrowserOS — the flagship product."""
+"""Roo, the one product this build makes."""
 
 from pathlib import Path
 
-from ...core.products import (
-    BROWSEROS_AGENT_EXTENSION_ID,
-    BROWSEROS_BUG_REPORTER_EXTENSION_ID,
-    ProductDescriptor,
-)
+from ...core.products import ProductDescriptor
 from ..server_binaries import ServerBundle, SignSpec
 
-BROWSEROS_PRODUCT = ProductDescriptor.define(
-    id="browseros",
-    display_name="BrowserOS",
-    windows_installer_guid="{5d8d08af-2df9-4da2-86c1-eac353a0ca32}",
-    summary="The open source agentic browser",
-    description="BrowserOS is a privacy-focused web browser built on Chromium.",
-    required_extensions=(
-        (BROWSEROS_AGENT_EXTENSION_ID, "BrowserOS agent"),
-        (BROWSEROS_BUG_REPORTER_EXTENSION_ID, "BrowserOS bug reporter"),
+# Product names in the branded string files become Roo; the company is Roo.
+ROO_STRING_REPLACEMENTS = (
+    (
+        r"The Chromium Authors. All rights reserved.",
+        "The Roo Authors. All rights reserved.",
     ),
+    (r"Google LLC. All rights reserved.", "The Roo Authors. All rights reserved."),
+    (r"The Chromium Authors", "Roo"),
+    (r"Google Chrome", "Roo"),
+    (r"(Google)(?! Play)", "Roo"),
+    (r"Chromium", "Roo"),
+    (r"Chrome", "Roo"),
+)
+
+BROWSEROS_PRODUCT = ProductDescriptor.define(
+    # The build-system id stays "browseros" so the product's chromium_files
+    # and patch layout keep their paths; everything shipped says Roo.
+    id="browseros",
+    display_name="Roo",
+    company="Roo",
+    mac_bundle_domain="com.roo",
+    homepage_url="https://github.com/itsramananshul/Roo",
+    support_url="https://github.com/itsramananshul/Roo",
+    bugtracker_url="https://github.com/itsramananshul/Roo/issues",
+    windows_installer_guid="{5d8d08af-2df9-4da2-86c1-eac353a0ca32}",
+    summary="Roo browser",
+    description="Roo is a web browser built on Chromium.",
+    string_replacements=ROO_STRING_REPLACEMENTS,
 )
 
 BROWSEROS_SERVER_BUNDLE = ServerBundle(
     id="browseros-server",
-    name="BrowserOS Server",
+    name="Roo server",
     product_ids=("browseros",),
-    chromium_output_root="BrowserOSServer",
-    local_resources_root=Path("resources/binaries/browseros_server"),
-    chromium_resources_root=Path("chrome/browser/browseros/server/resources"),
+    chromium_output_root="RooServer",
+    local_resources_root=Path("resources/binaries/roo_server"),
+    chromium_resources_root=Path("chrome/browser/roo/server/resources"),
     macos_bundle_resources_root=Path(
-        "Contents/Resources/BrowserOSServer/default/resources"
+        "Contents/Resources/RooServer/default/resources"
     ),
-    windows_bundle_resources_root=Path("BrowserOSServer/default/resources"),
+    windows_bundle_resources_root=Path("RooServer/default/resources"),
     macos_binaries={
-        "browseros_server": SignSpec(
-            "browseros_server", "runtime", "browseros-executable-entitlements.plist"
+        "roo-server": SignSpec(
+            "roo-server", "runtime", "browseros-executable-entitlements.plist"
         ),
         "bun": SignSpec("bun", "runtime", "browseros-executable-entitlements.plist"),
         "rg": SignSpec("rg", "runtime"),
     },
-    windows_binaries=("browseros_server.exe",),
+    windows_binaries=("roo-server.exe",),
     source_builder="bun",
     source_component="server",
-    # Name inside the server artifact. copy_resources.yaml renames it to
-    # browseros_server, the path the browser starts (macos_binaries above).
     runtime_binary_name="roo-server",
 )

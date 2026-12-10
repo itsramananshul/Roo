@@ -1,5 +1,5 @@
 diff --git a/chrome/browser/importer/in_process_importer_bridge.cc b/chrome/browser/importer/in_process_importer_bridge.cc
-index da614f0e7db5628e258f07fe0d7f2967dc1207f1..0c546a716728802b1cd038539e0f05b423fb1176 100644
+index da614f0e7db5628e258f07fe0d7f2967dc1207f1..47e2d6692027f0fc555b1cc760acae80885e0839 100644
 --- a/chrome/browser/importer/in_process_importer_bridge.cc
 +++ b/chrome/browser/importer/in_process_importer_bridge.cc
 @@ -8,6 +8,7 @@
@@ -14,7 +14,7 @@ index da614f0e7db5628e258f07fe0d7f2967dc1207f1..0c546a716728802b1cd038539e0f05b4
  #include "components/search_engines/template_url.h"
  #include "components/search_engines/template_url_parser.h"
  #include "components/search_engines/template_url_prepopulate_data.h"
-+#include "chrome/utility/importer/browseros/chrome_cookie_importer.h"
++#include "chrome/utility/importer/roo/chrome_cookie_importer.h"
  #include "components/user_data_importer/common/imported_bookmark_entry.h"
  #include "ui/base/l10n/l10n_util.h"
  

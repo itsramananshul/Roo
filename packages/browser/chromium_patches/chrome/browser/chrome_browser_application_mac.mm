@@ -1,5 +1,5 @@
 diff --git a/chrome/browser/chrome_browser_application_mac.mm b/chrome/browser/chrome_browser_application_mac.mm
-index 823b03b27cc31d2535d748dcf79b3a1e78a3d7ca..8bdcd99ae6ac9367c0855b27b32533ce50f5dfea 100644
+index 823b03b27cc31d2535d748dcf79b3a1e78a3d7ca..e4a2286e02389414867360dd867526515483e2af 100644
 --- a/chrome/browser/chrome_browser_application_mac.mm
 +++ b/chrome/browser/chrome_browser_application_mac.mm
 @@ -10,13 +10,16 @@
@@ -13,7 +13,7 @@ index 823b03b27cc31d2535d748dcf79b3a1e78a3d7ca..8bdcd99ae6ac9367c0855b27b32533ce
  #include "base/strings/sys_string_conversions.h"
  #include "base/trace_event/trace_event.h"
  #import "chrome/browser/app_controller_mac.h"
-+#include "chrome/browser/browseros/core/browseros_switches.h"
++#include "chrome/browser/roo/core/roo_switches.h"
  #import "chrome/browser/mac/exception_processor.h"
 +#import "chrome/browser/ui/cocoa/dock_icon.h"
  #include "chrome/browser/ui/cocoa/l10n_util.h"
@@ -59,14 +59,14 @@ index 823b03b27cc31d2535d748dcf79b3a1e78a3d7ca..8bdcd99ae6ac9367c0855b27b32533ce
 +    }
 +  }
 +
-+  LOG(WARNING) << "browseros: Ignoring unsupported --" << browseros::kDockIcon
++  LOG(WARNING) << "roo: Ignoring unsupported --" << browseros::kDockIcon
 +               << "=" << value << " (expected dev, alpha, or beta)";
 +}
 +
  // Calling -[NSEvent description] is rather slow to build up the event
  // description. The description is stored in a crash key to aid debugging, so
  // this helper function constructs a shorter, but still useful, description.
-@@ -193,6 +236,8 @@ - (void)finishLaunching {
+@@ -193,6 +236,8 @@ std::string DescriptionForNSEvent(NSEvent* event) {
        base::mac::MacOSVersion() >= 14'00'00 &&
        base::FeatureList::IsEnabled(
            features::kSonomaAccessibilityActivationRefinements);

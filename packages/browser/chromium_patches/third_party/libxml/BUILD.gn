@@ -1,12 +1,12 @@
 diff --git a/third_party/libxml/BUILD.gn b/third_party/libxml/BUILD.gn
-index 890afc0e83a92..a7b55708e3f42 100644
+index 890afc0e83a926d1c9c08c34da54556699110691..04b8b4b4d303d12d837dadf752ff61768e5ea52b 100644
 --- a/third_party/libxml/BUILD.gn
 +++ b/third_party/libxml/BUILD.gn
 @@ -81,6 +81,7 @@ static_library("xml_reader") {
    # Security Team.
    visibility = [
      "//base/test:test_support",
-+    "//chrome/browser/browseros/server:server",
++    "//chrome/browser/roo/server:server",
      "//components/policy/core/common:unit_tests",
  
      # For parsing trusted data from Google origins with public key pinning only.

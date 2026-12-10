@@ -1,5 +1,5 @@
 diff --git a/chrome/browser/devtools/protocol/browser_handler.cc b/chrome/browser/devtools/protocol/browser_handler.cc
-index 6af060d287872bf2ae881ff013c124eb7508c839..eefd161c2d5a1a8aacda1ee2c687c60f697b01f6 100644
+index 6af060d287872bf2ae881ff013c124eb7508c839..f916c50517381e82d501647eb5c3a8ad3ae76c96 100644
 --- a/chrome/browser/devtools/protocol/browser_handler.cc
 +++ b/chrome/browser/devtools/protocol/browser_handler.cc
 @@ -4,24 +4,41 @@
@@ -18,7 +18,7 @@ index 6af060d287872bf2ae881ff013c124eb7508c839..eefd161c2d5a1a8aacda1ee2c687c60f
 +#include "build/build_config.h"
  #include "chrome/app/chrome_command_ids.h"
 +#include "chrome/browser/browser_process.h"
-+#include "chrome/browser/browseros/core/browseros_prefs.h"
++#include "chrome/browser/roo/core/roo_prefs.h"
  #include "chrome/browser/devtools/chrome_devtools_manager_delegate.h"
 +#include "chrome/browser/devtools/devtools_browser_context_manager.h"
  #include "chrome/browser/devtools/devtools_dock_tile.h"

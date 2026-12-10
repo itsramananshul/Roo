@@ -1,5 +1,5 @@
 diff --git a/chrome/utility/importer/external_process_importer_bridge.cc b/chrome/utility/importer/external_process_importer_bridge.cc
-index 67092331c3801..df9cfc2576fd8 100644
+index 67092331c3801deddd2848162f5e4f3d41bff257..8f6045b6223da9a383653e313715b124c5ca8f87 100644
 --- a/chrome/utility/importer/external_process_importer_bridge.cc
 +++ b/chrome/utility/importer/external_process_importer_bridge.cc
 @@ -15,8 +15,11 @@
@@ -7,7 +7,7 @@ index 67092331c3801..df9cfc2576fd8 100644
  #include "build/build_config.h"
  #include "chrome/common/importer/importer_autofill_form_data_entry.h"
 +#include "chrome/common/importer/profile_import.mojom.h"
-+#include "chrome/utility/importer/browseros/chrome_cookie_importer.h"
++#include "chrome/utility/importer/roo/chrome_cookie_importer.h"
  #include "components/user_data_importer/common/imported_bookmark_entry.h"
  #include "components/user_data_importer/common/importer_data_types.h"
 +#include "net/cookies/cookie_constants.h"

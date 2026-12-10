@@ -1,12 +1,12 @@
 diff --git a/chrome/browser/extensions/chrome_extension_system.cc b/chrome/browser/extensions/chrome_extension_system.cc
-index c31a741d21e0206ee73860aa4cf7c643125f4c04..a5e396187dbcee97ee5cecc5ca1c66ff8c5c2447 100644
+index c31a741d21e0206ee73860aa4cf7c643125f4c04..92d2d7b0bf59641f9ec3199eb99ebf7a58031661 100644
 --- a/chrome/browser/extensions/chrome_extension_system.cc
 +++ b/chrome/browser/extensions/chrome_extension_system.cc
 @@ -18,6 +18,7 @@
  #include "build/build_config.h"
  #include "build/chromeos_buildflags.h"
  #include "chrome/browser/browser_process.h"
-+#include "chrome/browser/browseros/extensions/browseros_extension_loader.h"
++#include "chrome/browser/roo/extensions/roo_extension_loader.h"
  #include "chrome/browser/extensions/blocklist_factory.h"
  #include "chrome/browser/extensions/chrome_content_verifier_delegate.h"
  #include "chrome/browser/extensions/chrome_extension_system_factory.h"

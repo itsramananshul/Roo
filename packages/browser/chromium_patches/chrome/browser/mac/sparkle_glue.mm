@@ -1,9 +1,9 @@
 diff --git a/chrome/browser/mac/sparkle_glue.mm b/chrome/browser/mac/sparkle_glue.mm
 new file mode 100644
-index 0000000000000000000000000000000000000000..b0a5361e2d18f6d52c0b75d2a0f8ad641f9a6443
+index 0000000000000000000000000000000000000000..13a35d6d4f6ad2ad074dce0998dec4e06f422f25
 --- /dev/null
 +++ b/chrome/browser/mac/sparkle_glue.mm
-@@ -0,0 +1,714 @@
+@@ -0,0 +1,710 @@
 +// Copyright 2024 BrowserOS Authors. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -20,8 +20,7 @@ index 0000000000000000000000000000000000000000..b0a5361e2d18f6d52c0b75d2a0f8ad64
 +#include "base/system/sys_info.h"
 +#include "base/version.h"
 +#include "chrome/browser/browser_process.h"
-+#include "chrome/browser/browseros/core/browseros_product.h"
-+#include "chrome/browser/browseros/core/browseros_switches.h"
++#include "chrome/browser/roo/core/roo_switches.h"
 +#include "chrome/browser/upgrade_detector/build_state.h"
 +
 +#import <Sparkle/Sparkle.h>
@@ -33,11 +32,8 @@ index 0000000000000000000000000000000000000000..b0a5361e2d18f6d52c0b75d2a0f8ad64
 +namespace {
 +
 +NSString* GetArchitectureSpecificFeedURL() {
-+  // Feed keys are owned by release/feeds/spec.py (_BROWSER_FEED_SLUGS) in
-+  // the BrowserOS repo; keep the two in lockstep.
-+  const char* base_url = browseros::IsBrowserClawProduct()
-+                             ? "https://cdn.browseros.com/appcast-claw"
-+                             : "https://cdn.browseros.com/appcast";
++  // Roo ships no update feed; its installer updates the browser.
++  const char* base_url = "";
 +
 +  if (base::SysInfo::OperatingSystemArchitecture() == "x86_64") {
 +    return [NSString stringWithFormat:@"%s-x86_64.xml", base_url];

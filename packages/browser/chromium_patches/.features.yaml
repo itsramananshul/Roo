@@ -10,12 +10,12 @@ features:
       - chrome/VERSION
       - chrome/app/chromium_strings.grd
       - chrome/app/settings_chromium_strings.grdp
+      - components/components_chromium_strings.grd
+      - extensions/strings/extensions_chromium_strings.grdp
       - chrome/app/theme/chromium/
       - chrome/app/theme/default_100_percent/chromium/
       - chrome/app/theme/default_200_percent/chromium/
-      - chrome/browser/browseros/claw_server/resources/
-      - chrome/browser/browseros/server/resources/
-      - chrome/browser/browseros/onboarding/resources/
+      - chrome/browser/roo/server/resources/
       - chrome/enterprise_companion/branding.gni
       - chrome/updater/branding.gni
 
@@ -27,9 +27,9 @@ features:
     description: "chore: browseros core infrastructure"
     files:
       # Directory structure + core constants/prefs/switches + product identity
-      - chrome/browser/browseros/BUILD.gn
-      - chrome/browser/browseros/buildflags.gni
-      - chrome/browser/browseros/core/
+      - chrome/browser/roo/BUILD.gn
+      - chrome/browser/roo/buildflags.gni
+      - chrome/browser/roo/core/
       # Shared pref infrastructure (metrics + importer)
       - chrome/browser/prefs/browser_prefs.cc
       - chrome/browser/prefs/browser_prefs.h
@@ -87,7 +87,6 @@ features:
       # values themselves live in files claimed by browseros-core,
       # branding, and mac-sparkle-updater
       - chrome/common/BUILD.gn
-      - chrome/install_static/BUILD.gn
 
   # ── LAYER 2: PLATFORM PATCHES ─────────────────────────────
 
@@ -102,13 +101,6 @@ features:
       - chrome/installer/setup/setup.rc
       - components/download/internal/common/download_item_impl.cc
 
-  crash-reporter:
-    description: "fix: crash reporter branding"
-    files:
-      - chrome/app/chrome_crash_reporter_client.cc
-      - chrome/app/chrome_crash_reporter_client.h
-      - chrome/app/chrome_crash_reporter_client_win.cc
-      - chrome/app/chrome_crash_reporter_client_win.h
 
   # ── LAYER 3: INFRASTRUCTURE SERVICES ──────────────────────
 
@@ -161,16 +153,12 @@ features:
     description: "feat: browseros server"
     files:
       - base/threading/thread_restrictions.h
-      - chrome/browser/browseros/server/
+      - chrome/browser/roo/server/
       - third_party/libxml/BUILD.gn
 
   metrics:
     description: "feat: browseros metrics"
     files:
-      - chrome/browser/browseros/metrics/
-      - chrome/browser/metrics/chrome_metrics_service_client.cc
-      - chrome/browser/ui/webui/settings/browseros_metrics_handler.cc
-      - chrome/browser/ui/webui/settings/browseros_metrics_handler.h
       - chrome/browser/ui/webui/settings/settings_ui.cc
       - tools/metrics/histograms/metadata/sql/histograms.xml
 
@@ -180,16 +168,16 @@ features:
   api:
     description: "feat: browseros API"
     files:
-      - chrome/browser/extensions/api/browser_os/browser_os_api.cc
-      - chrome/browser/extensions/api/browser_os/browser_os_api.h
-      - chrome/browser/extensions/api/browser_os/browser_os_api_helpers.cc
-      - chrome/browser/extensions/api/browser_os/browser_os_api_helpers.h
-      - chrome/browser/extensions/api/browser_os/browser_os_api_utils.cc
-      - chrome/browser/extensions/api/browser_os/browser_os_api_utils.h
-      - chrome/browser/extensions/api/browser_os/browser_os_attention_mac.h
-      - chrome/browser/extensions/api/browser_os/browser_os_attention_mac.mm
-      - chrome/browser/extensions/api/browser_os/browser_os_change_detector.cc
-      - chrome/browser/extensions/api/browser_os/browser_os_change_detector.h
+      - chrome/browser/extensions/api/roo/roo_api.cc
+      - chrome/browser/extensions/api/roo/roo_api.h
+      - chrome/browser/extensions/api/roo/roo_api_helpers.cc
+      - chrome/browser/extensions/api/roo/roo_api_helpers.h
+      - chrome/browser/extensions/api/roo/roo_api_utils.cc
+      - chrome/browser/extensions/api/roo/roo_api_utils.h
+      - chrome/browser/extensions/api/roo/roo_attention_mac.h
+      - chrome/browser/extensions/api/roo/roo_attention_mac.mm
+      - chrome/browser/extensions/api/roo/roo_change_detector.cc
+      - chrome/browser/extensions/api/roo/roo_change_detector.h
       - chrome/browser/extensions/api/side_panel/side_panel_api.h
       - chrome/browser/extensions/api/side_panel/side_panel_service.cc
       - chrome/browser/extensions/api/side_panel/side_panel_service.h
@@ -205,7 +193,7 @@ features:
       - chrome/common/extensions/api/_api_features.json
       - chrome/common/extensions/api/_permission_features.json
       - chrome/common/extensions/api/api_sources.gni
-      - chrome/common/extensions/api/browser_os.idl
+      - chrome/common/extensions/api/roo.idl
       - chrome/common/extensions/api/side_panel.idl
       - chrome/common/extensions/permissions/chrome_api_permissions.cc
       - extensions/browser/BUILD.gn
@@ -220,8 +208,8 @@ features:
   ota-updater:
     description: "feat: extensions ota updater"
     files:
-      - chrome/browser/browseros/bundled_extensions/
-      - chrome/browser/browseros/extensions/
+      - chrome/browser/roo/bundled_extensions/
+      - chrome/browser/roo/extensions/
       - chrome/browser/extensions/chrome_extension_registrar_delegate.cc
       - chrome/browser/extensions/extension_url_overrides_registrar.cc
       - chrome/browser/extensions/external_provider_impl.cc
@@ -254,7 +242,7 @@ features:
       - chrome/test/data/webui/settings/import_data_dialog_test.ts
       - chrome/utility/BUILD.gn
       - chrome/utility/importer/bookmarks_file_importer_unittest.cc
-      - chrome/utility/importer/browseros/
+      - chrome/utility/importer/roo/
       - chrome/utility/importer/external_process_importer_bridge.cc
       - chrome/utility/importer/external_process_importer_bridge.h
       - chrome/utility/importer/importer_creator.cc
@@ -268,28 +256,12 @@ features:
     description: "feat: first run experience"
     files:
       - chrome/browser/chrome_browser_main.cc
-      - chrome/browser/ui/webui/chrome_web_ui_configs.cc
-      - chrome/common/webui_url_constants.cc
 
   onboarding-import:
     description: "feat: browseros onboarding import support"
     files:
-      - chrome/browser/browseros/onboarding/BUILD.gn
-      - chrome/browser/browseros/onboarding/browseros_onboarding.cc
-      - chrome/browser/browseros/onboarding/browseros_onboarding.h
-      - chrome/browser/browseros/onboarding/browseros_onboarding_api.ts
-      - chrome/browser/browseros/onboarding/browseros_onboarding_prefs.cc
-      - chrome/browser/browseros/onboarding/browseros_onboarding_prefs.h
-      - chrome/browser/ui/startup/BUILD.gn
       - chrome/browser/ui/startup/startup_browser_creator.cc
-      - chrome/browser/ui/views/profiles/first_run_flow_controller.cc
-      - chrome/browser/ui/views/profiles/first_run_flow_controller.h
-      - chrome/browser/ui/webui/BUILD.gn
-      - chrome/chrome_paks.gni
-      - chrome/common/webui_url_constants.h
-      - tools/gritsettings/resource_ids.spec
 
-      - "chrome/browser/ui/views/profiles/BUILD.gn"
   llm-chat:
     description: "feat: llm chat side panel"
     files:
@@ -304,8 +276,8 @@ features:
       - chrome/browser/ui/webui/side_panel/customize_chrome/customize_toolbar/customize_toolbar.mojom
       - chrome/browser/ui/webui/side_panel/customize_chrome/customize_toolbar/customize_toolbar_handler.cc
       # Chat-specific files
-      - chrome/browser/ui/views/side_panel/browseros_simple_page_extractor.cc
-      - chrome/browser/ui/views/side_panel/browseros_simple_page_extractor.h
+      - chrome/browser/ui/views/side_panel/roo_simple_page_extractor.cc
+      - chrome/browser/ui/views/side_panel/roo_simple_page_extractor.h
       - chrome/browser/ui/views/side_panel/third_party_llm/
 
       - "tools/metrics/histograms/metadata/browser/histograms.xml"
@@ -495,15 +467,14 @@ features:
     description: "feat: win visible installer ui"
     files:
       - chrome/installer/setup/BUILD.gn
-      - chrome/installer/setup/browseros_install_ui.cc
-      - chrome/installer/setup/browseros_install_ui.h
+      - chrome/installer/setup/roo_install_ui.cc
+      - chrome/installer/setup/roo_install_ui.h
       - chrome/installer/setup/setup_main.cc
       - chrome/installer/util/util_constants.h
 
   keychain-prompts:
     description: "fix: reduce macOS keychain prompts during Chrome import"
     files:
-      - components/os_crypt/common/BUILD.gn
       - components/os_crypt/common/keychain_password_mac_unittest.mm
       - ui/webui/resources/tools/generate_grd.gni
       - ui/webui/resources/tools/generate_grd.py
@@ -521,12 +492,11 @@ features:
   mac-passkeys:
     description: "feat: macOS passkey entitlements"
     files:
-      - chrome/app/app-entitlements-browseros.plist
+      - chrome/app/app-entitlements-roo.plist
 
   extension-startup-readiness:
     description: "feat: bundled extension startup readiness"
     files:
-      - chrome/browser/chrome_content_browser_client_navigation_throttles.cc
       - chrome/browser/extensions/external_provider_impl.h
       - chrome/browser/extensions/external_provider_manager.cc
       - extensions/browser/crx_installer.cc
@@ -543,7 +513,13 @@ features:
   disable-browseros-features:
     description: "feat: --disable-browseros-features switch"
     files:
-      - "chrome/browser/browseros/customization/"
+      - "chrome/browser/roo/customization/"
       - "chrome/browser/prefs/chrome_command_line_pref_store.cc"
       - "chrome/browser/ui/views/toolbar/toolbar_view.cc"
       - "chrome/browser/ui/views/toolbar/avatar_toolbar_button_interface.cc"
+
+  roo-identity:
+    description: "feat: Roo registry key for external extensions"
+    files:
+      - chrome/browser/extensions/external_registry_loader_win.cc
+      - chrome/browser/extensions/external_provider_impl_unittest.cc

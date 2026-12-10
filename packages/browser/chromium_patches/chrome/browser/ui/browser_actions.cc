@@ -1,12 +1,12 @@
 diff --git a/chrome/browser/ui/browser_actions.cc b/chrome/browser/ui/browser_actions.cc
-index 83b50c9d0440e75e275d5a09aca78a0af8dd850b..6762a8d686fbbd10aaf496480272ffc2c8b611f8 100644
+index 83b50c9d0440e75e275d5a09aca78a0af8dd850b..83b2a4d900a7b8db70e6158de511639547d4c859 100644
 --- a/chrome/browser/ui/browser_actions.cc
 +++ b/chrome/browser/ui/browser_actions.cc
 @@ -21,6 +21,7 @@
  #include "build/branding_buildflags.h"
  #include "chrome/app/chrome_command_ids.h"
  #include "chrome/app/vector_icons/vector_icons.h"
-+#include "chrome/browser/browseros/core/browseros_constants.h"
++#include "chrome/browser/roo/core/roo_constants.h"
  #include "chrome/browser/browsing_data/browsing_data_important_sites_util.h"
  #include "chrome/browser/contextual_cueing/contextual_cueing_controller.h"
  #include "chrome/browser/contextual_cueing/features.h"
@@ -82,7 +82,7 @@ index 83b50c9d0440e75e275d5a09aca78a0af8dd850b..6762a8d686fbbd10aaf496480272ffc2
 +                   actions::ActionInvocationContext context) {
 +                  auto* tab = bwi->GetActiveTabInterface();
 +                  if (!tab || !tab->GetContents()) {
-+                    LOG(WARNING) << "browseros: No active tab for Agent action";
++                    LOG(WARNING) << "roo: No active tab for Agent action";
 +                    return;
 +                  }
 +
@@ -95,7 +95,7 @@ index 83b50c9d0440e75e275d5a09aca78a0af8dd850b..6762a8d686fbbd10aaf496480272ffc2
 +                          ->enabled_extensions()
 +                          .GetByID(browseros::kAgentExtensionId);
 +                  if (!extension) {
-+                    LOG(WARNING) << "browseros: Agent extension not found";
++                    LOG(WARNING) << "roo: Agent extension not found";
 +                    infobars::ContentInfoBarManager* infobar_manager =
 +                        infobars::ContentInfoBarManager::FromWebContents(
 +                            contents);
@@ -105,7 +105,7 @@ index 83b50c9d0440e75e275d5a09aca78a0af8dd850b..6762a8d686fbbd10aaf496480272ffc2
 +                          infobars::InfoBarDelegate::
 +                              BROWSEROS_AGENT_INSTALLING_INFOBAR_DELEGATE,
 +                          nullptr,
-+                          u"BrowserOS Agent is installing/updating. Please try "
++                          u"Roo Agent is installing/updating. Please try "
 +                          u"again shortly.",
 +                          /*auto_expire=*/true,
 +                          /*should_animate=*/true,
@@ -115,33 +115,33 @@ index 83b50c9d0440e75e275d5a09aca78a0af8dd850b..6762a8d686fbbd10aaf496480272ffc2
 +                  }
 +
 +                  int tab_id = extensions::ExtensionTabUtil::GetTabId(contents);
-+                  LOG(INFO) << "browseros: Agent toolbar action for tab_id="
++                  LOG(INFO) << "roo: Agent toolbar action for tab_id="
 +                            << tab_id;
 +
 +                  extensions::SidePanelService* service =
 +                      extensions::SidePanelService::Get(profile);
 +                  if (!service) {
-+                    LOG(WARNING) << "browseros: SidePanelService not found";
++                    LOG(WARNING) << "roo: SidePanelService not found";
 +                    return;
 +                  }
 +
-+                  auto result = service->BrowserosToggleSidePanelForTab(
++                  auto result = service->RooToggleSidePanelForTab(
 +                      *extension, profile, tab_id,
 +                      /*include_incognito_information=*/true,
 +                      /*desired_state=*/std::nullopt);
 +
 +                  if (!result.has_value()) {
 +                    LOG(WARNING)
-+                        << "browseros: Agent toggle failed: " << result.error();
++                        << "roo: Agent toggle failed: " << result.error();
 +                  } else {
 +                    LOG(INFO)
-+                        << "browseros: Agent toggle result: " << result.value();
++                        << "roo: Agent toggle result: " << result.value();
 +                  }
 +                },
 +                bwi))
-+            .SetActionId(kActionBrowserOSAgent)
++            .SetActionId(kActionRooAgent)
 +            .SetText(u"Assistant")
-+            .SetTooltipText(u"Ask BrowserOS")
++            .SetTooltipText(u"Ask Roo")
 +            .SetImage(ui::ImageModel::FromResourceId(IDR_PRODUCT_LOGO_16))
 +            .SetProperty(
 +                actions::kActionItemPinnableKey,

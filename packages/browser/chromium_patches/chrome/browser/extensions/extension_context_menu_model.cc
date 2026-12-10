@@ -1,12 +1,12 @@
 diff --git a/chrome/browser/extensions/extension_context_menu_model.cc b/chrome/browser/extensions/extension_context_menu_model.cc
-index 1e239298fab827300c4f1645a2d588e48413ddbb..7010a3050d7370e1390f0db65df2a66dd23eddcd 100644
+index 1e239298fab827300c4f1645a2d588e48413ddbb..245dbba1d217ebec0646e588d505f266abd0c74b 100644
 --- a/chrome/browser/extensions/extension_context_menu_model.cc
 +++ b/chrome/browser/extensions/extension_context_menu_model.cc
 @@ -15,6 +15,7 @@
  #include "base/notreached.h"
  #include "base/strings/utf_string_conversions.h"
  #include "base/types/pass_key.h"
-+#include "chrome/browser/browseros/core/browseros_constants.h"
++#include "chrome/browser/roo/core/roo_constants.h"
  #include "chrome/browser/extensions/context_menu_matcher.h"
  #include "chrome/browser/extensions/extension_management.h"
  #include "chrome/browser/extensions/extension_tab_util.h"

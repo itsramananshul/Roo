@@ -1,13 +1,13 @@
 diff --git a/chrome/browser/ui/toolbar/pinned_toolbar/pinned_toolbar_actions_model.cc b/chrome/browser/ui/toolbar/pinned_toolbar/pinned_toolbar_actions_model.cc
-index c2ac3ec9618c1e77a90bf89822ca0df6d4130982..7878a3148379247438bc1657ce9399d34003d940 100644
+index c2ac3ec9618c1e77a90bf89822ca0df6d4130982..d676ea7e0a81d8f4237549e0afe7305f7a5e3b32 100644
 --- a/chrome/browser/ui/toolbar/pinned_toolbar/pinned_toolbar_actions_model.cc
 +++ b/chrome/browser/ui/toolbar/pinned_toolbar/pinned_toolbar_actions_model.cc
 @@ -16,6 +16,8 @@
  #include "base/observer_list.h"
  #include "base/strings/strcat.h"
  #include "base/values.h"
-+#include "chrome/browser/browseros/core/browseros_action_utils.h"
-+#include "chrome/browser/browseros/core/browseros_prefs.h"
++#include "chrome/browser/roo/core/roo_action_utils.h"
++#include "chrome/browser/roo/core/roo_prefs.h"
  #include "chrome/browser/profiles/profile.h"
  #include "chrome/browser/ui/actions/chrome_action_id.h"
  #include "chrome/browser/ui/toolbar/pinned_toolbar/pinned_toolbar_actions_model_factory.h"
@@ -71,8 +71,8 @@ index c2ac3ec9618c1e77a90bf89822ca0df6d4130982..7878a3148379247438bc1657ce9399d3
 +
 +  const bool should_pin_agent =
 +      browseros::IsActiveBrowserOSExtension(browseros::kAgentExtensionId) &&
-+      browseros::ShouldShowToolbarAction(kActionBrowserOSAgent, pref_service_);
-+  UpdatePinnedState(kActionBrowserOSAgent, should_pin_agent);
++      browseros::ShouldShowToolbarAction(kActionRooAgent, pref_service_);
++  UpdatePinnedState(kActionRooAgent, should_pin_agent);
 +
 +  // Pin native BrowserOS actions if:
 +  // 1. Their feature flag is enabled (or no feature flag exists)

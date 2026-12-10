@@ -1,5 +1,5 @@
 diff --git a/chrome/common/pref_names.h b/chrome/common/pref_names.h
-index a4b175a64f5a58eec344df0b38c49df459f16ba7..6c0ed877f379d0190bdf2d0f62d9efd703e4a704 100644
+index a4b175a64f5a58eec344df0b38c49df459f16ba7..0b39117be7f47c43109029231d3744895248873a 100644
 --- a/chrome/common/pref_names.h
 +++ b/chrome/common/pref_names.h
 @@ -485,13 +485,11 @@ inline constexpr char kDeskAPIThirdPartyAllowlist[] =
@@ -92,7 +92,7 @@ index a4b175a64f5a58eec344df0b38c49df459f16ba7..6c0ed877f379d0190bdf2d0f62d9efd7
  inline constexpr int kCpuPerformanceTierOverrideNone = -1;
  
 +// NOTE: Other BrowserOS prefs have been moved to
-+// chrome/browser/browseros/core/browseros_prefs.h
++// chrome/browser/roo/core/roo_prefs.h
 +
  }  // namespace prefs
  
