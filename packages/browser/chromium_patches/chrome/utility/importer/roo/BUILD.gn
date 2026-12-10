@@ -1,15 +1,15 @@
 diff --git a/chrome/utility/importer/roo/BUILD.gn b/chrome/utility/importer/roo/BUILD.gn
 new file mode 100644
-index 0000000000000000000000000000000000000000..aa7c7fd6f87ab28d510295f828a514fcad2bc511
+index 0000000000000000000000000000000000000000..1cf7acf653787459d5f9d60283a22b93307affef
 --- /dev/null
 +++ b/chrome/utility/importer/roo/BUILD.gn
 @@ -0,0 +1,68 @@
 +# Copyright 2024 AKW Technology Inc
-+# BrowserOS Chrome importer - all Chrome import code in one place
++# Roo Chrome importer - all Chrome import code in one place
 +
 +import("//build/config/features.gni")
 +
-+source_set("browseros") {
++source_set("roo") {
 +  sources = [
 +    # Main importer (thin orchestrator)
 +    "chrome_importer.cc",
