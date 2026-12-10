@@ -4,31 +4,32 @@
 Builds Roo for Windows x64 and its per-user installer.
 
 .DESCRIPTION
-Repackages the prebuilt upstream browser 0.52.1.1 for Windows x64 (Chromium
-155.0.8318.26), the same build the macOS package uses, the way
-packaging/macos/build-macos.sh does on a Mac. Nothing is compiled from Chromium
-source. See README.md for what each step does and why.
+Packages Roo's own browser, built from source with packages/browser (see
+docs/project/CHROMIUM_REBUILD.md), for Windows x64. The browser comes in as
+chrome.7z, the payload the Chromium build writes next to mini_installer.exe.
+See README.md for what each step does and why.
 
 Run it from Windows PowerShell 5.1 or PowerShell 7 on Windows 10/11 x64 (or a
 GitHub Actions windows-latest runner). Needs python (3.8+) and node on PATH and
 the .NET Framework 4 compiler that ships with Windows; with -BuildServer or
 -BuildExtension, also bun and an installed workspace (bun install in
 packages\roo-agent). Every other tool is downloaded on first use and checked
-against a pinned SHA-256: the upstream installer (135 MB), 7-Zip, rcedit, uv,
-and Inno Setup when no Inno Setup 6 is installed. Nothing prompts; any failure
-exits with code 1.
+against a pinned SHA-256: 7-Zip, rcedit, uv, and Inno Setup when no Inno
+Setup 6 is installed. Nothing prompts; any failure exits with code 1.
 
-  .\build-windows.ps1                stage the app and build the installer
-  .\build-windows.ps1 -StageOnly     stage the app only (build\stage\Roo)
-  .\build-windows.ps1 -BuildServer -BuildExtension
+  .\build-windows.ps1 -BrowserArchive <out>\chrome.7z
+                                     stage the app and build the installer
+  .\build-windows.ps1 -BrowserArchive <out>\chrome.7z -StageOnly
+                                     stage the app only (build\stage\Roo)
+  .\build-windows.ps1 -BrowserArchive <out>\chrome.7z -BuildServer -BuildExtension
                                      build the server and the extension from
                                      this checkout first (what CI runs)
 
 Output: dist\Roo-<ROO_VERSION>-x64-setup.exe
 
-.PARAMETER UpstreamInstaller
-Use this copy of the upstream installer instead of downloading it. It must
-still match the pinned SHA-256.
+.PARAMETER BrowserArchive
+The browser payload from the Chromium build: <out dir>\chrome.7z, written
+when the mini_installer target is built. Default: $env:ROO_BROWSER_ARCHIVE.
 
 .PARAMETER ServerZip
 The windows-x64 server artifact (roo-server-resources-windows-x64.zip). Default:
@@ -67,7 +68,7 @@ Stop after staging the app folder; do not build the installer.
 #>
 [CmdletBinding()]
 param(
-    [string]$UpstreamInstaller,
+    [string]$BrowserArchive = $env:ROO_BROWSER_ARCHIVE,
     [string]$ServerZip,
     [switch]$BuildServer,
     [string]$ExtensionBuild,
@@ -132,14 +133,14 @@ function Get-MacValue([string]$Name) {
 }
 $RooVersion = Get-MacValue 'ROO_VERSION'
 $ExtensionVersion = Get-MacValue 'EXTENSION_VERSION'
-$BrowserVersion = Get-MacValue 'BROWSER_VERSION'
 $OldExtensionId = Get-MacValue 'OLD_EXTENSION_ID'
-# The id patched into chrome.dll in place of the upstream bundled extension: an
-# id nothing installs. Not the macOS NEW_EXTENSION_ID: Roo 0.0.169 and earlier
-# on Windows installed Roo's extension as the bundled extension under that id
-# (ljjk...), so in an upgraded profile it is a real extension, and the browser
-# must not keep giving it the bundled extension's special treatment. Nor Roo's
-# own id: the browser blocks its bundled id when it arrives via --load-extension.
+# The browser's own catalog id for its primary extension (kRooPrimaryExtensionId
+# in packages/browser): an id nothing installs. Not the macOS NEW_EXTENSION_ID:
+# Roo 0.0.169 and earlier on Windows installed Roo's extension as the bundled
+# extension under that id (ljjk...), so in an upgraded profile it is a real
+# extension, and the browser must not give it the bundled extension's special
+# treatment. Nor Roo's own id: the browser blocks its bundled id when it
+# arrives via --load-extension.
 $NewExtensionId = 'gjohmeciopdblcfajhhmcimkbclfaefi'
 $RooExtensionId = Get-MacValue 'ROO_EXTENSION_ID'
 $RooExtensionKey = Get-MacValue 'ROO_EXTENSION_KEY'
@@ -147,10 +148,8 @@ if ($RooVersion -notmatch '^\d+\.\d+\.\d+$') { Fail "unexpected ROO_VERSION '$Ro
 $RooVersionQuad = "$RooVersion.0"
 
 # --- Pins --------------------------------------------------------------------
-$ChromiumVersion = '155.0.8318.26'
-$UpstreamName = "BrowserOS_neo_v${BrowserVersion}_x64_installer.exe"
-$UpstreamUrl = "https://github.com/browseros-ai/BrowserOS/releases/download/browserclaw/v0.52.0/$UpstreamName"
-$UpstreamSha256 = 'f9a8493dd8cbcf11b349ff41e434f5d67c301d99613ccc221f418385e361f2cd'
+# The Chromium version comes from the browser payload (its version folder).
+$ChromiumVersion = $null
 
 $SevenZrUrl = 'https://github.com/ip7z/7zip/releases/download/26.06/7zr.exe'
 $SevenZrSha256 = 'e80db2dad715a6c5adabe292d31ed54e11f4e9b99ca349827b50573b175891bc'
@@ -170,25 +169,6 @@ $InnoVersion = '6.7.3'
 $InnoUrl = "https://github.com/jrsoftware/issrc/releases/download/is-$($InnoVersion -replace '\.', '_')/innosetup-$InnoVersion.exe"
 $InnoSha256 = '9c73c3bae7ed48d44112a0f48e66742c00090bdb5bef71d9d3c056c66e97b732'
 
-# Source hashes of every pak in the upstream version folder.
-$UpstreamPaksSha256 = 'a1ba076d8ecc2b9b9f7a49608532733e08db6ed28352ea9639e5de39a333fcdb'
-# The four rebranded paks in assets\paks (built by tools\make-windows-paks.py
-# from the files these source hashes name).
-$Paks = @(
-    @{ Name = 'resources.pak'; Dest = 'resources.pak';
-       Src = '228823f8f55109d80d0d16ee9ed72513512f4948efd1ba1b4949c3266de2fe68';
-       Out = '8c3b5f200fcf9316588a7aaabb95328a259887f2ff7f8345dfc5f20a30238e87' },
-    @{ Name = 'chrome_100_percent.pak'; Dest = 'chrome_100_percent.pak';
-       Src = 'd528422f9000061faa513941d44797bc390a02336728c5331f48bd658bc0ced0';
-       Out = 'f17088f98fe8258ea5a6774547406846cb727ae1f097066780ff52c6d1469981' },
-    @{ Name = 'chrome_200_percent.pak'; Dest = 'chrome_200_percent.pak';
-       Src = '64180917887baf6502e3d2701fff93f5c2df8f1b2a03ac7d16e951fa2ed06810';
-       Out = '1e50ce9b0dcef837c886445ea1644ce820e6380e585060e39490c4f6fd431746' },
-    @{ Name = 'en-US.pak'; Dest = 'Locales\en-US.pak';
-       Src = '92a37c8cacb1d51d934d7a6f3fe34252416a0e8415bccce8e644e6b418a8dfa1';
-       Out = 'dc3b84a6eab21292989cab9190a4f957606a84f77e21c2445543790aebf29fc7' }
-)
-
 # The native agent server. For a local build it is built from this checkout and
 # copied to assets\ (README.md, "Build"), and pinned so a stale copy cannot
 # ship: the updater would then offer this release forever. Paste the hash the
@@ -200,7 +180,11 @@ $ServerZipSha256 = '7fbb0195824364d43c997e4c134bd879101abe64e18d55629889befd662c
 $Csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 
 # --- Preflight -----------------------------------------------------------------
-Step "Roo $RooVersion for Windows x64 (browser $BrowserVersion, Chromium $ChromiumVersion)"
+Step "Roo $RooVersion for Windows x64 (browser built from source)"
+if (-not $BrowserArchive) { Fail 'pass -BrowserArchive <out dir>\chrome.7z (or set ROO_BROWSER_ARCHIVE); build the mini_installer target to make it' }
+$BrowserArchive = Get-FullPath $BrowserArchive
+if (-not (Test-Path -LiteralPath $BrowserArchive)) { Fail "no browser payload at $BrowserArchive" }
+Write-Host "Browser:     $BrowserArchive"
 Write-Host "Work folder: $Work"
 Write-Host "Cache:       $Cache"
 Write-Host "Output:      $Dist"
@@ -316,8 +300,6 @@ function Get-Pinned([string]$Url, [string]$Path, [string]$Sha256) {
 }
 
 Step 'Fetching and checking the pinned downloads'
-if (-not $UpstreamInstaller) { $UpstreamInstaller = Join-Path $Cache "upstream\$UpstreamName" }
-Get-Pinned $UpstreamUrl $UpstreamInstaller $UpstreamSha256
 $SevenZr = Join-Path $Cache '7zip\7zr.exe'
 $SevenZipSetup = Join-Path $Cache '7zip\7z2606-x64.exe'
 $Rcedit = Join-Path $Cache 'rcedit\rcedit-x64.exe'
@@ -359,9 +341,9 @@ if (-not $StageOnly) {
 Write-Host 'All downloads match their pinned hashes.'
 
 # --- 2. Extract the browser --------------------------------------------------------
-# The upstream mini_installer carries chrome.7z inside a packed 7z resource;
-# 7-Zip opens both levels. The installer itself never runs.
-Step 'Extracting the browser from the upstream installer'
+# chrome.7z holds Chrome-bin\chrome.exe and Chrome-bin\<version>\, laid out by
+# chrome\installer\mini_installer\chrome.release.
+Step 'Extracting the browser payload'
 $SevenZipDir = Join-Path $Work '7z'
 $SevenZip = Join-Path $SevenZipDir '7z.exe'
 if (-not (Test-Path -LiteralPath $SevenZip)) {
@@ -369,18 +351,21 @@ if (-not (Test-Path -LiteralPath $SevenZip)) {
 }
 $Mini = Join-Path $Work 'mini'
 $Pristine = Join-Path $Mini 'Chrome-bin'
-$PristineMarker = Join-Path $Mini "extracted-$UpstreamSha256"
+$archiveSha256 = Get-Sha256 $BrowserArchive
+$PristineMarker = Join-Path $Mini "extracted-$archiveSha256"
 if (-not (Test-Path -LiteralPath $PristineMarker)) {
     if (Test-Path -LiteralPath $Mini) { Remove-Item -LiteralPath $Mini -Recurse -Force }
     New-Item -ItemType Directory -Force $Mini | Out-Null
-    Invoke-Tool $SevenZip @('x', $UpstreamInstaller, "-o$Mini", 'chrome.7z', '-y', '-bso0', '-bsp0')
-    Invoke-Tool $SevenZip @('x', (Join-Path $Mini 'chrome.7z'), "-o$Mini", '-y', '-bso0', '-bsp0')
-    Remove-Item -LiteralPath (Join-Path $Mini 'chrome.7z') -Force
-    if (-not (Test-Path -LiteralPath (Join-Path $Pristine "$ChromiumVersion\chrome.dll"))) {
-        Fail "the installer did not contain Chrome-bin\$ChromiumVersion\chrome.dll"
-    }
-    Set-Content -LiteralPath $PristineMarker -Value $UpstreamName
+    Invoke-Tool $SevenZip @('x', $BrowserArchive, "-o$Mini", '-y', '-bso0', '-bsp0')
+    Set-Content -LiteralPath $PristineMarker -Value $BrowserArchive
 }
+$versionDirs = @(Get-ChildItem -LiteralPath $Pristine -Directory | Where-Object { $_.Name -match '^\d+\.\d+\.\d+\.\d+$' })
+if ($versionDirs.Count -ne 1) { Fail "expected one version folder in the browser payload, found $($versionDirs.Count)" }
+$ChromiumVersion = $versionDirs[0].Name
+if (-not (Test-Path -LiteralPath (Join-Path $Pristine "$ChromiumVersion\chrome.dll"))) {
+    Fail "the browser payload has no Chrome-bin\$ChromiumVersion\chrome.dll"
+}
+Write-Host "Browser payload: Chromium $ChromiumVersion (sha256 $archiveSha256)"
 if (Test-Path -LiteralPath $StageRoot) { Remove-Item -LiteralPath $StageRoot -Recurse -Force }
 $Browser = Join-Path $Stage 'browser'
 $VersionDir = Join-Path $Browser $ChromiumVersion
@@ -389,9 +374,9 @@ New-Item -ItemType Directory -Force $Browser | Out-Null
 if ($LASTEXITCODE -ge 8) { Fail "copying the browser failed (robocopy $LASTEXITCODE)" }
 
 # --- 3. Extension catalog id ----------------------------------------------------------
-# Same patch as macOS (README.md, "The extension's id"): the upstream bundled
-# extension's id becomes an id nothing installs, so the browser's special
-# handling of its own bundled extension never touches Roo's extension.
+# The browser's primary-extension id is set in source to an id nothing installs
+# (README.md, "The extension's id"), so its special handling of its own
+# bundled extension never touches Roo's extension. Checked here.
 Add-Type -TypeDefinition @'
 using System;
 using System.IO;
@@ -422,67 +407,34 @@ public static class RooBytes {
     }
 }
 '@
-Step 'Patching the extension catalog id'
+Step 'Checking the extension catalog id'
 $ChromeDll = Join-Path $VersionDir 'chrome.dll'
-$before = [RooBytes]::Count($ChromeDll, $OldExtensionId)
-$beforeNew = [RooBytes]::Count($ChromeDll, $NewExtensionId)
-if ($before -ne 1 -or $beforeNew -ne 0) {
-    Fail "expected one $OldExtensionId and no $NewExtensionId in chrome.dll, found $before and $beforeNew. This is not the $BrowserVersion build the assets were made from."
+$oldCount = [RooBytes]::Count($ChromeDll, $OldExtensionId)
+$newCount = [RooBytes]::Count($ChromeDll, $NewExtensionId)
+if ($oldCount -ne 0 -or $newCount -lt 1) {
+    Fail "expected no $OldExtensionId and at least one $NewExtensionId in chrome.dll, found $oldCount and $newCount"
 }
-[RooBytes]::Replace($ChromeDll, $OldExtensionId, $NewExtensionId) | Out-Null
-$afterOld = [RooBytes]::Count($ChromeDll, $OldExtensionId)
-$afterNew = [RooBytes]::Count($ChromeDll, $NewExtensionId)
-if ($afterOld -ne 0 -or $afterNew -ne $before) {
-    Fail "extension id patch failed (old=$afterOld new=$afterNew expected=$before)"
-}
-Write-Host "Replaced $before occurrence(s)."
+Write-Host "chrome.dll names $NewExtensionId ($newCount time(s))."
 
 # --- 4. Bundled extensions -------------------------------------------------------------
 # The launcher loads Roo's extension unpacked with a fixed key, so the browser
-# installs no packed extension of its own.
-Step 'Emptying the bundled extension list'
-$BundledDir = Join-Path $VersionDir 'browseros_extensions'
-if (-not (Test-Path -LiteralPath (Join-Path $BundledDir 'bundled_extensions.json'))) { Fail "no bundled_extensions.json in $BundledDir" }
-Get-ChildItem -LiteralPath $BundledDir -Filter '*.crx' | Remove-Item -Force
-[IO.File]::WriteAllText((Join-Path $BundledDir 'bundled_extensions.json'), "{}`n", (New-Object Text.UTF8Encoding $false))
+# bundles no packed extension of its own: the list is empty at build time.
+Step 'Checking the bundled extension list'
+$BundledDir = Join-Path $VersionDir 'roo_extensions'
+$BundledJson = Join-Path $BundledDir 'bundled_extensions.json'
+if (-not (Test-Path -LiteralPath $BundledJson)) { Fail "no bundled_extensions.json in $BundledDir" }
+if (((Get-Content -LiteralPath $BundledJson -Raw) -replace '\s', '') -ne '{}') { Fail "$BundledJson is not empty" }
+if (@(Get-ChildItem -LiteralPath $BundledDir -Filter '*.crx').Count -ne 0) { Fail "$BundledDir holds packed extensions" }
 
-# --- 5. Resource paks ---------------------------------------------------------------------
-# Every upstream pak must be the exact file the prebuilt ones were made from.
-Step 'Installing the rebranded resource paks'
-$UpstreamPaksJson = Join-Path $Assets 'paks\upstream-paks.json'
-if ((Get-Sha256 $UpstreamPaksJson) -ne $UpstreamPaksSha256) { Fail "assets\paks\upstream-paks.json changed (sha256 $(Get-Sha256 $UpstreamPaksJson))" }
-$upstreamPaks = (Get-Content -LiteralPath $UpstreamPaksJson -Raw | ConvertFrom-Json).sha256
-$listed = @{}
-foreach ($p in $upstreamPaks.PSObject.Properties) {
-    $listed[$p.Name] = $true
-    $file = Join-Path $VersionDir ($p.Name -replace '/', '\')
-    if (-not (Test-Path -LiteralPath $file)) { Fail "upstream pak missing: $($p.Name)" }
-    $got = Get-Sha256 $file
-    if ($got -ne $p.Value) { Fail "unexpected upstream $($p.Name) (sha256 $got, expected $($p.Value)). Rebuild assets\paks for this browser build." }
-}
-foreach ($f in Get-ChildItem -LiteralPath $VersionDir -Recurse -Filter '*.pak') {
-    $rel = $f.FullName.Substring($VersionDir.Length + 1) -replace '\\', '/'
-    if (-not $listed.ContainsKey($rel)) { Fail "unlisted upstream pak: $rel" }
-}
-Write-Host "$($listed.Count) upstream paks match."
-foreach ($p in $Paks) {
-    $dest = Join-Path $VersionDir $p.Dest
-    if ((Get-Sha256 $dest) -ne $p.Src) { Fail "unexpected upstream $($p.Dest)" }
-    $src = Join-Path $Assets "paks\$($p.Name)"
-    if ((Get-Sha256 $src) -ne $p.Out) { Fail "assets\paks\$($p.Name) changed (sha256 $(Get-Sha256 $src))" }
-    Copy-Item -LiteralPath $src -Destination $dest -Force
-    if ((Get-Sha256 $dest) -ne $p.Out) { Fail "$($p.Dest) did not copy cleanly" }
-    Write-Host "$($p.Dest) patched."
-}
-
-# --- 6. Rebrand the browser ----------------------------------------------------------------
-# Renames chrome.exe to RooNav.exe, patches upstream names, telemetry and update
-# endpoints out of every binary and pak (tools\rebrand-windows.py).
-Step 'Removing the upstream branding from the browser'
-Invoke-Tool 'python' @('-I', (Join-Path $Tools 'rebrand-windows.py'), 'patch', $Browser)
+# --- 5. Prepare the browser folder ---------------------------------------------------------
+# Renames chrome.exe to RooNav.exe (the name earlier installs, shortcuts and the
+# launcher use) and drops the browser's bundled server and Start-tile images
+# (tools\rebrand-windows.py stage). The names inside are Roo already.
+Step 'Preparing the browser folder'
+Invoke-Tool 'python' @('-I', (Join-Path $Tools 'rebrand-windows.py'), 'stage', $Browser)
 $BrowserExe = Join-Path $Browser 'RooNav.exe'
 
-# --- 7. Version resources and icons ------------------------------------------------------------
+# --- 6. Version resources and icons ------------------------------------------------------------
 # What Task Manager, the file properties and the uninstall list show. File and
 # product versions stay: RooNav.exe finds its version folder from its own
 # version resource.
@@ -496,10 +448,9 @@ $stamped = 0
 foreach ($pe in Get-ChildItem -LiteralPath $Browser -Recurse -File | Where-Object { '.exe', '.dll' -contains $_.Extension.ToLowerInvariant() }) {
     $vi = [Diagnostics.FileVersionInfo]::GetVersionInfo($pe.FullName)
     $text = "$($vi.CompanyName)|$($vi.ProductName)|$($vi.FileDescription)|$($vi.LegalCopyright)"
-    # Third-party libraries (Direct3D, Vulkan, SwiftShader, WinSparkle) keep
-    # their own makers' names; only the browser's own files are restamped (the
-    # rebrand step has already turned their upstream names into Roo ones).
-    if ($pe.Extension -ne '.exe' -and $text -notmatch 'BrowserOS|Claw|Roo') { continue }
+    # Third-party libraries (Direct3D, Vulkan, SwiftShader) keep their own
+    # makers' names; only the browser's own files are restamped.
+    if ($pe.Extension -ne '.exe' -and $text -notmatch 'Roo') { continue }
     $rcArgs = @($pe.FullName)
     foreach ($k in $VersionStrings.Keys) { $rcArgs += @('--set-version-string', $k, $VersionStrings[$k]) }
     Invoke-Tool $Rcedit $rcArgs
@@ -525,7 +476,7 @@ Invoke-Tool $SetIcons (@('set', $MacIcon) + $IconTargets)
 Invoke-Tool $SetIcons (@('check', $MacIcon) + $IconTargets)
 
 Step 'Checking that no upstream name is left in the browser'
-Invoke-Tool 'python' @('-I', (Join-Path $Tools 'rebrand-windows.py'), 'verify', $Browser)
+Invoke-Tool 'python' @('-I', (Join-Path $Tools 'rebrand-windows.py'), 'verify-roo', $Browser)
 
 # --- 8. Roo's extension ------------------------------------------------------------------------
 Step 'Adding the Roo extension'
