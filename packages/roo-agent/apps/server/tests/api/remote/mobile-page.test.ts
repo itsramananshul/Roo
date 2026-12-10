@@ -1,16 +1,18 @@
 import { describe, expect, it } from 'bun:test'
 import { REMOTE_MARKDOWN_SCRIPT } from '../../../src/api/remote/mobile-markdown'
 import { REMOTE_MOBILE_PAGE } from '../../../src/api/remote/mobile-page'
+import { REMOTE_STREAM_SCRIPT } from '../../../src/api/remote/mobile-stream'
 
 function scripts(html: string): string[] {
   return [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1])
 }
 
 describe('phone page document', () => {
-  it('ships scripts that compile, with the shared markdown renderer inlined', () => {
+  it('ships scripts that compile, with the shared renderers inlined', () => {
     const bodies = scripts(REMOTE_MOBILE_PAGE)
     expect(bodies).toHaveLength(2)
     expect(bodies[0]).toContain(REMOTE_MARKDOWN_SCRIPT)
+    expect(bodies[0]).toContain(REMOTE_STREAM_SCRIPT)
     for (const body of bodies) {
       expect(() => new Function(body)).not.toThrow()
     }
