@@ -232,7 +232,17 @@ export class EventTranslator {
       const toolName = event.title?.trim() || 'tool'
       state = { blockId: callId, toolName, emittedText: '', inputClosed: false }
       this.toolCalls.set(callId, state)
-      parts.push({ type: 'tool-input-start', id: callId, toolName })
+      // Announced as dynamic and provider-executed like the tool-call that
+      // finishes it. Otherwise the AI SDK files the start under a static
+      // `tool-<title>` part and the call under a separate `dynamic-tool`
+      // part, which is then saved unfinished and shown as interrupted.
+      parts.push({
+        type: 'tool-input-start',
+        id: callId,
+        toolName,
+        providerExecuted: true,
+        dynamic: true,
+      } as LanguageModelV2StreamPart)
     }
 
     parts.push(...this.appendToolText(state, event.text))
