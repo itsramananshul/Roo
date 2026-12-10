@@ -1,0 +1,149 @@
+/**
+ * @license
+ * Copyright 2026 Roo contributors
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+
+/**
+ * A takeover on a page showing a human-verification check makes the user its
+ * solver, and navigation on that tab is refused until they answer. The lock
+ * must end with the question: before this fix, a run that ended while no
+ * call was waiting (a client with a call budget, between ask_user_wait
+ * calls) left the tab locked, and every later run's navigation on it was
+ * refused. Everything here is a fake: no browser, no UI.
+ */
+
+import { describe, expect, it } from 'bun:test'
+import type { BrowserSession } from '@roo/browser-core/core/session'
+import {
+  challengeHandoffOf,
+  handoffBlocksCall,
+} from '@roo/browser-mcp/tools/challenge-handoff'
+import { executeTool, type ToolResult } from '@roo/browser-mcp/tools/framework'
+import { AskUserBroker } from '../../../src/lib/ask-user/ask-user-broker'
+import { createAskUserToolFactory } from '../../../src/lib/ask-user/ask-user-tool'
+
+const PAGE = 3
+
+/** A page that shows a reCAPTCHA frame to the challenge probe. */
+function captchaSession(): BrowserSession {
+  const pageSession = {
+    Runtime: {
+      async evaluate() {
+        return {
+          result: {
+            value: {
+              title: 'Verify',
+              text: '',
+              frames: [
+                {
+                  src: 'https://www.google.com/recaptcha/api2/anchor?k=x',
+                  visible: true,
+                },
+              ],
+              markers: [],
+            },
+          },
+        }
+      },
+    },
+  }
+  return {
+    pages: {
+      async activate(pageId: number) {
+        return { pageId }
+      },
+      async refresh(pageId: number) {
+        return { pageId, tabId: 40 + pageId, url: 'https://login.example/' }
+      },
+      getInfo: () => undefined,
+      async getSession() {
+        return { session: pageSession, url: 'https://login.example/' }
+      },
+    },
+  } as unknown as BrowserSession
+}
+
+function takeoverTool(broker: AskUserBroker, callBudgetMs?: number) {
+  return createAskUserToolFactory({
+    broker,
+    snapshotPage: async () => '',
+  })({
+    conversationId: 'conv-1',
+    getBrowserContext: () => undefined,
+    toolCallBudgetMs: callBudgetMs,
+  })
+}
+
+function textOf(result: ToolResult): string {
+  return result.content
+    .map((item) => (item.type === 'text' ? item.text : ''))
+    .join('\n')
+}
+
+const navigate = { page: PAGE, url: 'https://elsewhere.example/' }
+
+describe('takeover solver lock', () => {
+  it('is released when the run ends between budgeted waits', async () => {
+    const broker = new AskUserBroker()
+    const session = captchaSession()
+    const handedBack = await Promise.race([
+      executeTool(
+        takeoverTool(broker, 20),
+        { question: 'Please solve the check', kind: 'takeover', page: PAGE },
+        { session },
+      ),
+      new Promise<never>((_, reject) =>
+        setTimeout(
+          () => reject(new Error('ask_user never handed back')),
+          5_000,
+        ),
+      ),
+    ])
+    expect(textOf(handedBack)).toContain('has not answered yet')
+    // The user is solving: navigating the tab away is refused.
+    expect(handoffBlocksCall(session, 'navigate', navigate)).not.toBeNull()
+
+    // The run ends while no call is waiting on the question.
+    expect(broker.withdrawConversation('conv-1')).toBe(1)
+
+    expect(challengeHandoffOf(session, PAGE)).toBeUndefined()
+    expect(handoffBlocksCall(session, 'navigate', navigate)).toBeNull()
+  })
+
+  it('is released when Stop withdraws a waiting takeover', async () => {
+    const broker = new AskUserBroker()
+    const session = captchaSession()
+    const stop = new AbortController()
+    const running = executeTool(
+      takeoverTool(broker),
+      { question: 'Please solve the check', kind: 'takeover', page: PAGE },
+      { session, signal: stop.signal },
+    )
+    for (let i = 0; i < 200 && broker.list().length === 0; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 2))
+    }
+    expect(handoffBlocksCall(session, 'navigate', navigate)).not.toBeNull()
+    stop.abort()
+    await expect(running).rejects.toMatchObject({ name: 'AbortError' })
+    expect(handoffBlocksCall(session, 'navigate', navigate)).toBeNull()
+  })
+
+  it('leaves another question about the same page alone', () => {
+    const broker = new AskUserBroker()
+    let released = 0
+    const first = broker.register(
+      { conversationId: 'a', kind: 'takeover', question: 'one' },
+      Date.now(),
+      { onWithdrawn: () => released++ },
+    )
+    broker.register({ conversationId: 'b', kind: 'question', question: 'two' })
+    expect(broker.withdrawConversation('b')).toBe(1)
+    expect(released).toBe(0)
+    expect(broker.answer(first.id, { done: true })).toEqual({ ok: true })
+    // Answered and held for collection: withdrawing now still releases once.
+    broker.withdrawConversation('a')
+    broker.withdrawConversation('a')
+    expect(released).toBe(1)
+  })
+})
