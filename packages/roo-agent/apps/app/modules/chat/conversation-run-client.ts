@@ -114,3 +114,16 @@ export function isRunAlreadyActiveError(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error)
   return message.includes('An agent turn is already running')
 }
+
+/**
+ * After a turn settles with queued messages, whether this view must attach
+ * to the run itself: a follow-up run is going, and no panel attachment (the
+ * tab routing that follows new runs) will show it, as for a conversation
+ * restored from history or the new-tab chat.
+ */
+export function mustFollowRun(
+  status: ConversationRunState['status'],
+  followedByAttachment: boolean,
+): boolean {
+  return status === 'running' && !followedByAttachment
+}

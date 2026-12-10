@@ -4,6 +4,7 @@ import {
   fetchConversationRunState,
   fetchRunningConversationIds,
   isRunAlreadyActiveError,
+  mustFollowRun,
   requestConversationStop,
   steerOutcome,
 } from './conversation-run-client'
@@ -126,5 +127,11 @@ describe('conversation run client', () => {
       ),
     ).toBe(true)
     expect(isRunAlreadyActiveError(new Error('Failed to fetch'))).toBe(false)
+  })
+
+  it('follows a follow-up run only where no panel attachment shows it', () => {
+    expect(mustFollowRun('running', false)).toBe(true)
+    expect(mustFollowRun('running', true)).toBe(false)
+    expect(mustFollowRun('completed', false)).toBe(false)
   })
 })
