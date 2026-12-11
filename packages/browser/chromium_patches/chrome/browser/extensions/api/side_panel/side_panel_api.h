@@ -6,33 +6,33 @@ index 72a88888eb9fc5acdda1c6b683effd0c2db4cdff..01655400de72b85f072460444e960dce
    ResponseAction RunFunction() override;
  };
  
-+class SidePanelBrowserosToggleFunction : public SidePanelApiFunction {
++class SidePanelRooToggleFunction : public SidePanelApiFunction {
 + public:
 +  DECLARE_EXTENSION_FUNCTION("sidePanel.rooToggle",
 +                             SIDEPANEL_BROWSEROSTOGGLE)
-+  SidePanelBrowserosToggleFunction() = default;
-+  SidePanelBrowserosToggleFunction(const SidePanelBrowserosToggleFunction&) =
++  SidePanelRooToggleFunction() = default;
++  SidePanelRooToggleFunction(const SidePanelRooToggleFunction&) =
 +      delete;
-+  SidePanelBrowserosToggleFunction& operator=(
-+      const SidePanelBrowserosToggleFunction&) = delete;
++  SidePanelRooToggleFunction& operator=(
++      const SidePanelRooToggleFunction&) = delete;
 +
 + private:
-+  ~SidePanelBrowserosToggleFunction() override = default;
++  ~SidePanelRooToggleFunction() override = default;
 +  ResponseAction RunFunction() override;
 +};
 +
-+class SidePanelBrowserosIsOpenFunction : public SidePanelApiFunction {
++class SidePanelRooIsOpenFunction : public SidePanelApiFunction {
 + public:
 +  DECLARE_EXTENSION_FUNCTION("sidePanel.rooIsOpen",
 +                             SIDEPANEL_BROWSEROSISOPEN)
-+  SidePanelBrowserosIsOpenFunction() = default;
-+  SidePanelBrowserosIsOpenFunction(const SidePanelBrowserosIsOpenFunction&) =
++  SidePanelRooIsOpenFunction() = default;
++  SidePanelRooIsOpenFunction(const SidePanelRooIsOpenFunction&) =
 +      delete;
-+  SidePanelBrowserosIsOpenFunction& operator=(
-+      const SidePanelBrowserosIsOpenFunction&) = delete;
++  SidePanelRooIsOpenFunction& operator=(
++      const SidePanelRooIsOpenFunction&) = delete;
 +
 + private:
-+  ~SidePanelBrowserosIsOpenFunction() override = default;
++  ~SidePanelRooIsOpenFunction() override = default;
 +  ResponseAction RunFunction() override;
 +};
 +

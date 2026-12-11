@@ -85,7 +85,7 @@ index 0000000000000000000000000000000000000000..6d29e9532896fb966092ea51c58bf163
 +
 +}  // namespace
 +
-+ExtensionFunction::ResponseAction BrowserOSGetPrefFunction::Run() {
++ExtensionFunction::ResponseAction RooGetPrefFunction::Run() {
 +  std::optional<roo::GetPref::Params> params =
 +      roo::GetPref::Params::Create(args());
 +  EXTENSION_FUNCTION_VALIDATE(params);
@@ -111,7 +111,7 @@ index 0000000000000000000000000000000000000000..6d29e9532896fb966092ea51c58bf163
 +      ArgumentList(roo::GetPref::Results::Create(pref_obj)));
 +}
 +
-+ExtensionFunction::ResponseAction BrowserOSSetPrefFunction::Run() {
++ExtensionFunction::ResponseAction RooSetPrefFunction::Run() {
 +  std::optional<roo::SetPref::Params> params =
 +      roo::SetPref::Params::Create(args());
 +  EXTENSION_FUNCTION_VALIDATE(params);
@@ -133,7 +133,7 @@ index 0000000000000000000000000000000000000000..6d29e9532896fb966092ea51c58bf163
 +  return RespondNow(ArgumentList(roo::SetPref::Results::Create(true)));
 +}
 +
-+ExtensionFunction::ResponseAction BrowserOSLogMetricFunction::Run() {
++ExtensionFunction::ResponseAction RooLogMetricFunction::Run() {
 +  std::optional<roo::LogMetric::Params> params =
 +      roo::LogMetric::Params::Create(args());
 +  EXTENSION_FUNCTION_VALIDATE(params);
@@ -141,7 +141,7 @@ index 0000000000000000000000000000000000000000..6d29e9532896fb966092ea51c58bf163
 +  return RespondNow(NoArguments());
 +}
 +
-+ExtensionFunction::ResponseAction BrowserOSGetVersionNumberFunction::Run() {
++ExtensionFunction::ResponseAction RooGetVersionNumberFunction::Run() {
 +  std::string version = std::string(version_info::GetVersionNumber());
 +
 +  return RespondNow(
@@ -149,7 +149,7 @@ index 0000000000000000000000000000000000000000..6d29e9532896fb966092ea51c58bf163
 +}
 +
 +ExtensionFunction::ResponseAction
-+BrowserOSGetBrowserosVersionNumberFunction::Run() {
++RooGetRooVersionNumberFunction::Run() {
 +  std::string version = std::string(version_info::GetBrowserOSVersionNumber());
 +
 +  return RespondNow(ArgumentList(
@@ -171,16 +171,16 @@ index 0000000000000000000000000000000000000000..6d29e9532896fb966092ea51c58bf163
 +
 +}  // namespace
 +
-+BrowserOSChoosePathFunction::BrowserOSChoosePathFunction() = default;
++RooChoosePathFunction::RooChoosePathFunction() = default;
 +
-+BrowserOSChoosePathFunction::~BrowserOSChoosePathFunction() {
++RooChoosePathFunction::~RooChoosePathFunction() {
 +  // Clean up pending file dialogs to prevent callbacks to a destroyed object.
 +  if (select_file_dialog_.get()) {
 +    select_file_dialog_->ListenerDestroyed();
 +  }
 +}
 +
-+ExtensionFunction::ResponseAction BrowserOSChoosePathFunction::Run() {
++ExtensionFunction::ResponseAction RooChoosePathFunction::Run() {
 +  std::optional<roo::ChoosePath::Params> params =
 +      roo::ChoosePath::Params::Create(args());
 +  EXTENSION_FUNCTION_VALIDATE(params);
@@ -230,7 +230,7 @@ index 0000000000000000000000000000000000000000..6d29e9532896fb966092ea51c58bf163
 +  return RespondLater();
 +}
 +
-+void BrowserOSChoosePathFunction::FileSelected(const ui::SelectedFileInfo& file,
++void RooChoosePathFunction::FileSelected(const ui::SelectedFileInfo& file,
 +                                               int index) {
 +  roo::SelectedPath result;
 +  result.path = file.path().AsUTF8Unsafe();
@@ -240,7 +240,7 @@ index 0000000000000000000000000000000000000000..6d29e9532896fb966092ea51c58bf163
 +  Release();
 +}
 +
-+void BrowserOSChoosePathFunction::FileSelectionCanceled() {
++void RooChoosePathFunction::FileSelectionCanceled() {
 +  // Return null to indicate cancellation (not an error)
 +  base::ListValue results;
 +  results.Append(base::Value());
@@ -248,7 +248,7 @@ index 0000000000000000000000000000000000000000..6d29e9532896fb966092ea51c58bf163
 +  Release();
 +}
 +
-+ExtensionFunction::ResponseAction BrowserOSShowToastFunction::Run() {
++ExtensionFunction::ResponseAction RooShowToastFunction::Run() {
 +  std::optional<roo::ShowToast::Params> params =
 +      roo::ShowToast::Params::Create(args());
 +  EXTENSION_FUNCTION_VALIDATE(params);
@@ -286,7 +286,7 @@ index 0000000000000000000000000000000000000000..6d29e9532896fb966092ea51c58bf163
 +}
 +
 +// Bridges chrome.browserOS.showInfoBar to Chrome's tab-scoped alert infobar.
-+ExtensionFunction::ResponseAction BrowserOSShowInfoBarFunction::Run() {
++ExtensionFunction::ResponseAction RooShowInfoBarFunction::Run() {
 +  std::optional<roo::ShowInfoBar::Params> params =
 +      roo::ShowInfoBar::Params::Create(args());
 +  EXTENSION_FUNCTION_VALIDATE(params);
@@ -334,7 +334,7 @@ index 0000000000000000000000000000000000000000..6d29e9532896fb966092ea51c58bf163
 +// Bridges chrome.browserOS.requestAttention to the macOS dock bounce. Other
 +// platforms report false; extensions there can use chrome.windows.update's
 +// drawAttention instead.
-+ExtensionFunction::ResponseAction BrowserOSRequestAttentionFunction::Run() {
++ExtensionFunction::ResponseAction RooRequestAttentionFunction::Run() {
 +  std::optional<roo::RequestAttention::Params> params =
 +      roo::RequestAttention::Params::Create(args());
 +  EXTENSION_FUNCTION_VALIDATE(params);
@@ -349,14 +349,14 @@ index 0000000000000000000000000000000000000000..6d29e9532896fb966092ea51c58bf163
 +      roo::RequestAttention::Results::Create(requested)));
 +}
 +
-+ExtensionFunction::ResponseAction BrowserOSCancelAttentionFunction::Run() {
++ExtensionFunction::ResponseAction RooCancelAttentionFunction::Run() {
 +#if BUILDFLAG(IS_MAC)
 +  browser_os_attention::CancelAttention();
 +#endif
 +  return RespondNow(NoArguments());
 +}
 +
-+ExtensionFunction::ResponseAction BrowserOSSetDockBadgeFunction::Run() {
++ExtensionFunction::ResponseAction RooSetDockBadgeFunction::Run() {
 +  std::optional<roo::SetDockBadge::Params> params =
 +      roo::SetDockBadge::Params::Create(args());
 +  EXTENSION_FUNCTION_VALIDATE(params);
