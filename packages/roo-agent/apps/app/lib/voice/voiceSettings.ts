@@ -85,6 +85,19 @@ export function withVoiceDefaults(
 }
 
 /** What `auto` means right now: this Mac when available, else the provider. */
+/** Whether Roo runs on a Mac: decides key names and what "this Mac" says. */
+export function isMacPlatform(): boolean {
+  return (
+    typeof navigator !== 'undefined' &&
+    navigator.platform.toUpperCase().includes('MAC')
+  )
+}
+
+/** The on-device engine's name: this Mac, or this PC. */
+export function localEngineLabel(isMac: boolean): string {
+  return isMac ? 'This Mac (on-device)' : 'This PC (on-device)'
+}
+
 export function resolveVoiceEngine(
   engine: VoiceEngineId,
   localAvailable: boolean | undefined,

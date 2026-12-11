@@ -1,5 +1,5 @@
 import { transcribeRecording } from '../transcriptionClient'
-import type { RecordingTarget } from '../voiceSettings'
+import { isMacPlatform, type RecordingTarget } from '../voiceSettings'
 import { recordingToWav } from '../wav'
 import { openMicrophone, stopStream } from './microphone'
 import {
@@ -105,7 +105,9 @@ async function toWav(audio: Blob): Promise<Blob> {
   if (converted.silent) {
     throw new VoiceError(
       'mic-silent',
-      'The microphone recorded only silence, so there was nothing to transcribe. macOS may be blocking Roo’s microphone: open System Settings → Privacy & Security → Microphone, turn Roo’s browser off and on again, then restart Roo. Also check the input device in System Settings → Sound.',
+      isMacPlatform()
+        ? 'The microphone recorded only silence, so there was nothing to transcribe. macOS may be blocking Roo’s microphone: open System Settings → Privacy & Security → Microphone, turn Roo’s browser off and on again, then restart Roo. Also check the input device in System Settings → Sound.'
+        : 'The microphone recorded only silence, so there was nothing to transcribe. Windows may be blocking Roo’s microphone: open Settings → Privacy & security → Microphone, make sure microphone access and “Let desktop apps access your microphone” are on, then restart Roo. Also check the input device in Settings → System → Sound.',
     )
   }
   return converted.wav

@@ -7,7 +7,7 @@
 import { accessSync, constants, readdirSync, statSync } from 'node:fs'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
-import { delimiter, join, resolve } from 'node:path'
+import { basename, delimiter, join, resolve } from 'node:path'
 import { isoLanguage } from './transcription-providers'
 
 /**
@@ -17,8 +17,10 @@ import { isoLanguage } from './transcription-providers'
  *   which runs Apple's SpeechAnalyzer/SpeechTranscriber on macOS 26+ and
  *   falls back to on-device SFSpeechRecognizer on older macOS. Its language
  *   models are system assets downloaded through AssetInventory.
- * - `whisper`: a whisper.cpp CLI and ggml model the user installed themselves.
- *   Detected only; Roo never installs either.
+ * - `whisper`: a whisper.cpp CLI and ggml model. Windows builds ship one in
+ *   `<resourcesDir>/bin/whisper` and `<resourcesDir>/models/whisper`, and it is
+ *   the on-device engine there; elsewhere it is one the user installed, which
+ *   Roo only detects.
  *
  * Both read audio files that AVFoundation / whisper.cpp understand, so the
  * extension uploads 16 kHz mono WAV for these engines (MediaRecorder's WebM has
@@ -65,7 +67,8 @@ export interface AppleLocalStatus {
   available: boolean
   /** Why it is unavailable, in words the settings page can show. */
   reason?: string
-  engine?: 'speech-analyzer' | 'sf-speech'
+  /** `whisper`: off macOS, the whisper.cpp Roo ships (or one installed). */
+  engine?: 'speech-analyzer' | 'sf-speech' | 'whisper'
   /** The supported locale the requested language maps to, if any. */
   locale?: string | null
   requestedLocale?: string
@@ -148,6 +151,8 @@ export const spawnHelper: HelperRunner = async (binary, args, options) => {
     stdout: 'pipe',
     stderr: 'ignore',
     stdin: 'ignore',
+    // whisper-cli.exe is a console program: no console window on Windows.
+    windowsHide: true,
   })
   const reader = child.stdout.getReader()
   let forceKill: ReturnType<typeof setTimeout> | undefined
@@ -276,11 +281,26 @@ function whisperModelRank(file: string): number {
   return index < 0 ? -1 : index
 }
 
-/** Finds a whisper.cpp CLI and a ggml model. Detection only. */
+/** The whisper.cpp Roo ships in its resources (Windows builds). */
+function bundledWhisperDirs(resourcesDir: string | null | undefined): {
+  bin: string[]
+  models: string[]
+} {
+  const dir = resourcesDir?.trim()
+  if (!dir) return { bin: [], models: [] }
+  return {
+    bin: [join(dir, 'bin', 'whisper')],
+    models: [join(dir, 'models', 'whisper')],
+  }
+}
+
+/** Finds a whisper.cpp CLI and a ggml model, Roo's own first. Detection only. */
 export function detectWhisper(
   input: {
     env?: Record<string, string | undefined>
     home?: string
+    resourcesDir?: string | null
+    platform?: NodeJS.Platform
     isExecutable?: (path: string) => boolean
     listDir?: (dir: string) => string[]
     isFile?: (path: string) => boolean
@@ -291,11 +311,18 @@ export function detectWhisper(
   const isExecutable = input.isExecutable ?? isExecutableFile
   const listDir = input.listDir ?? listDirectory
   const home = input.home ?? homedir()
+  const platform = input.platform ?? process.platform
+  const bundled = bundledWhisperDirs(input.resourcesDir)
 
-  const pathDirs = (env.PATH ?? '').split(delimiter).filter(Boolean)
-  const binDirs = [...new Set([...pathDirs, ...WHISPER_BIN_DIRS])]
+  const pathDirs = (env.PATH ?? env.Path ?? '').split(delimiter).filter(Boolean)
+  const binDirs = [
+    ...new Set([...bundled.bin, ...pathDirs, ...WHISPER_BIN_DIRS]),
+  ]
+  const names = WHISPER_BINARIES.map((name) =>
+    platform === 'win32' ? `${name}.exe` : name,
+  )
   let binary: string | null = null
-  for (const name of WHISPER_BINARIES) {
+  for (const name of names) {
     for (const dir of binDirs) {
       const candidate = join(dir, name)
       if (isExecutable(candidate)) {
@@ -310,20 +337,19 @@ export function detectWhisper(
   let model: string | null = null
   if (explicitModel && isFile(explicitModel)) model = explicitModel
   if (!model) {
-    const found = whisperModelDirs(home).flatMap((dir) =>
-      listDir(dir)
-        .filter(
-          (file) =>
-            file.startsWith('ggml-') &&
-            file.endsWith('.bin') &&
-            !file.includes('for-tests'),
-        )
-        .map((file) => join(dir, file)),
+    const found = [...bundled.models, ...whisperModelDirs(home)].flatMap(
+      (dir) =>
+        listDir(dir)
+          .filter(
+            (file) =>
+              file.startsWith('ggml-') &&
+              file.endsWith('.bin') &&
+              !file.includes('for-tests'),
+          )
+          .map((file) => join(dir, file)),
     )
     found.sort(
-      (a, b) =>
-        whisperModelRank(b.split('/').pop() ?? '') -
-        whisperModelRank(a.split('/').pop() ?? ''),
+      (a, b) => whisperModelRank(basename(b)) - whisperModelRank(basename(a)),
     )
     model = found[0] ?? null
   }
@@ -530,7 +556,13 @@ export class LocalTranscriptionService {
     this.runHelper = deps.runHelper ?? spawnHelper
     this.resourcesDir = deps.resourcesDir ?? null
     this.helperOverride = deps.helperPath
-    this.whisperDetector = deps.detectWhisper ?? (() => detectWhisper())
+    this.whisperDetector =
+      deps.detectWhisper ??
+      (() =>
+        detectWhisper({
+          resourcesDir: this.resourcesDir,
+          platform: this.platform,
+        }))
   }
 
   private helper(): string | null {
@@ -572,9 +604,7 @@ export class LocalTranscriptionService {
   }
 
   private async appleStatus(language?: string): Promise<AppleLocalStatus> {
-    if (this.platform !== 'darwin') {
-      return this.unavailable(LOCAL_UNSUPPORTED_OS_MESSAGE)
-    }
+    if (this.platform !== 'darwin') return this.deviceWhisperStatus(language)
     const helper = this.helper()
     if (!helper) {
       return this.unavailable(
@@ -625,6 +655,32 @@ export class LocalTranscriptionService {
         status: oneOf(out.authorization, PERMISSION_VALUES, 'unknown'),
       },
       download,
+    }
+  }
+
+  /**
+   * Off macOS the on-device engine is whisper.cpp: the one Windows builds ship,
+   * or one the user installed. Its model is a file on disk, so there is
+   * nothing to download and no permission to ask for.
+   */
+  private deviceWhisperStatus(language?: string): AppleLocalStatus {
+    const whisper = this.whisperDetector()
+    if (!whisper.available) {
+      return this.unavailable(
+        this.platform === 'win32'
+          ? `Roo’s on-device speech engine is missing from this build: ${whisper.reason ?? 'whisper.cpp wasn’t found.'}`
+          : LOCAL_UNSUPPORTED_OS_MESSAGE,
+      )
+    }
+    return {
+      available: true,
+      engine: 'whisper',
+      locale: language ?? null,
+      ...(language && { requestedLocale: language }),
+      modelStatus: 'installed',
+      installedLocales: [],
+      permission: { required: false, status: 'authorized' },
+      download: { state: 'idle' },
     }
   }
 
@@ -717,8 +773,18 @@ export class LocalTranscriptionService {
       )
     }
     const language = safeLanguageTag(input.language)
+    // Off macOS, "on-device" is whisper.cpp (see deviceWhisperStatus).
+    if (input.engine === 'apple' && this.platform !== 'darwin') {
+      const device = this.deviceWhisperStatus(language)
+      if (!device.available) {
+        throw new LocalTranscriptionError(
+          this.platform === 'win32' ? 'helper_missing' : 'unsupported_os',
+          device.reason ?? LOCAL_UNSUPPORTED_OS_MESSAGE,
+        )
+      }
+    }
     const command =
-      input.engine === 'apple'
+      input.engine === 'apple' && this.platform === 'darwin'
         ? this.appleCommand(language, input.words === true)
         : this.whisperCommand(language)
 
