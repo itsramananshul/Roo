@@ -3,7 +3,7 @@
 # tools, Sparkle, helper apps, the framework, the real browser executable, the
 # app. Signs with ROO_SIGN_IDENTITY from ROO_SIGN_KEYCHAIN when set
 # (tools/signing-identity.sh), ad hoc otherwise.
-#   sign-browser.sh /path/to/Browser.app
+#   sign-browser.sh /path/to/Browser.app [--source-built]
 set -euo pipefail
 APP="$1"
 APP_ID="$(/usr/bin/plutil -extract CFBundleIdentifier raw "$APP/Contents/Info.plist")"
@@ -12,12 +12,14 @@ FW_NAME="$(basename "$FW" .framework)"
 VER="$(readlink "$FW/Versions/Current")"
 V="$FW/Versions/$VER"
 
-# The names were patched in place (same length); install_name_tool restates
-# them so the load commands are authoritative, then the signatures are redone.
-install_name_tool -id "@executable_path/../Frameworks/$FW_NAME.framework/Versions/$VER/$FW_NAME" "$V/$FW_NAME" 2>/dev/null
-install_name_tool -id "@executable_path/../Frameworks/$FW_NAME.framework/Versions/$VER/Libraries/libaperitif.dylib" "$V/Libraries/libaperitif.dylib" 2>/dev/null
-old_dep="$(otool -L "$V/Helpers/web_app_shortcut_copier" | awk '/Framework \(/{print $1}')"
-install_name_tool -change "$old_dep" "@executable_path/../$FW_NAME" "$V/Helpers/web_app_shortcut_copier" 2>/dev/null
+# The fallback's names were patched in place. Restate its install names
+# before signing. The source build already links against its own names.
+if [ "${2:-}" != "--source-built" ]; then
+  install_name_tool -id "@executable_path/../Frameworks/$FW_NAME.framework/Versions/$VER/$FW_NAME" "$V/$FW_NAME" 2>/dev/null
+  install_name_tool -id "@executable_path/../Frameworks/$FW_NAME.framework/Versions/$VER/Libraries/libaperitif.dylib" "$V/Libraries/libaperitif.dylib" 2>/dev/null
+  old_dep="$(otool -L "$V/Helpers/web_app_shortcut_copier" | awk '/Framework \(/{print $1}')"
+  install_name_tool -change "$old_dep" "@executable_path/../$FW_NAME" "$V/Helpers/web_app_shortcut_copier" 2>/dev/null
+fi
 
 SIGN_ARGS=(--sign "${ROO_SIGN_IDENTITY:--}")
 if [ -n "${ROO_SIGN_KEYCHAIN:-}" ]; then

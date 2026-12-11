@@ -3,7 +3,9 @@
 Roo's Windows browser is built from source: the patch series in
 `packages/browser` applied to Chromium (`packages/browser/CHROMIUM_VERSION`,
 base commit in `packages/browser/BASE_COMMIT`) and compiled. macOS still
-repackages the prebuilt BrowserOS neo build (`packaging/macos/build-macos.sh`).
+uses the prebuilt BrowserOS neo fallback until the source build is available.
+Use `ROO_BROWSER_APP=/path/to/Roo.app packaging/macos/build-macos.sh` to package
+the release app produced by this patch series.
 
 ## What the series changes for Roo
 
@@ -49,6 +51,28 @@ and as the function names `base::Location` records;
 `packaging/windows/tools/rebrand-windows.py verify-roo` allows those and lists
 them, together with the three old names the migration reads.
 
+## Roo Assistant component
+
+Chromium registers Roo Assistant at startup for regular macOS and Windows
+profiles. The installer places the extension in `roo_assistant` under
+`Browser.app/Contents/Resources` on macOS and alongside `RooNav.exe` on Windows.
+Chromium checks the manifest's public key produces
+`iabchgbhjfnkjmbmhcncfjmjbdiomica` before registering it as a component. The
+assistant uses `chrome.roo` and its existing side panel, and the launcher keeps
+the loopback CDP connection for the agent server.
+
+Chromium loads the component before loading saved extensions. For profiles
+with a previous unpacked or command-line install under the same ID, it clears
+the old disable reasons, refreshes the extension service worker and writes
+the component install metadata in place. The origin stays the same, so
+`chrome.storage` and other profile data stay with the extension. This path
+does not invoke Chromium's uninstall or data deletion code.
+
+The legacy CRX catalog remains empty and its placeholder ID stays separate.
+On the macOS upstream fallback, the launcher still loads the extension from
+the outer app's `Contents/Resources/extension` with the upstream
+`chrome.browserOS` API.
+
 ## Building on Windows
 
 Needs depot_tools, Visual Studio 2022 with the C++ workload and the Windows
@@ -72,8 +96,8 @@ The `mini_installer` target writes `chrome.7z` next to it. Package it with:
 packaging\windows\build-windows.ps1 -BrowserArchive D:\src\chromium\src\out\Default_browseros_x64\chrome.7z
 ```
 
-`build-windows.ps1` checks the catalog id and the empty bundled-extension
-list, renames `chrome.exe` to `RooNav.exe`, drops the browser's own server
+`build-windows.ps1` checks for the component, verifies the empty CRX
+catalog, renames `chrome.exe` to `RooNav.exe`, drops the browser's own server
 folder (Roo ships its server separately), stamps version resources and icons,
 and fails if `verify-roo` finds any BrowserOS, BrowserClaw, telemetry or
 `browseros.com` string outside the listed exceptions.

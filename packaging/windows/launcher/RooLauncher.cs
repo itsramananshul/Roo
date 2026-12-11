@@ -62,7 +62,7 @@ static class RooLauncher
         new string[] { "codex-acp", "@agentclientprotocol/codex-acp@^2.13.0" },
     };
 
-    static string here, browserExe, serverExe, legacyServerExe, resourcesDir, extensionDir, uvExe;
+    static string here, browserExe, serverExe, legacyServerExe, resourcesDir, uvExe;
     static string dataRoot, profileDir, dataDir, executionDir, logDir;
     static readonly object logLock = new object();
     static StreamWriter serverLog;
@@ -119,7 +119,6 @@ static class RooLauncher
         // Roo 0.0.168 and earlier shipped the server under its pre-rename name.
         legacyServerExe = Path.Combine(resourcesDir, "bin\\browseros_server.exe");
         uvExe = Path.Combine(resourcesDir, "bin\\uv.exe");
-        extensionDir = Path.Combine(here, "extension");
 
         dataRoot = Env("ROO_DATA_ROOT");
         if (dataRoot == null)
@@ -170,8 +169,6 @@ static class RooLauncher
             "--roo-mcp-port=" + serverPort,
             "--roo-proxy-port=" + serverPort,
             "--roo-extensions-url=about:blank",
-            "--load-extension=" + extensionDir,
-            "--disable-features=DisableLoadExtensionCommandLineSwitch",
             "--no-first-run",
             "--restore-last-session",
         };
@@ -217,7 +214,7 @@ static class RooLauncher
             "  \"instance\": {\n" +
             "    \"client_id\": \"roo\",\n" +
             "    \"install_id\": \"roo-desktop\",\n" +
-            "    \"browseros_version\": " + Json(RooVersion) + ",\n" +
+            "    \"roo_version\": " + Json(RooVersion) + ",\n" +
             "    \"chromium_version\": " + Json(ChromiumVersion) + "\n" +
             "  }\n" +
             "}\n");

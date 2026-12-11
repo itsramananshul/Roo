@@ -205,6 +205,18 @@ features:
       - "tools/metrics/histograms/metadata/toasts/histograms.xml"
       - "tools/metrics/actions/actions.xml"
       - "chrome/browser/ui/extensions/extension_side_panel_utils.cc"
+  roo-assistant-component:
+    description: "feat: register Roo Assistant as a built-in component"
+    files:
+      - chrome/browser/extensions/component_extensions_allowlist/allowlist.cc
+      - chrome/browser/extensions/component_loader.cc
+      - chrome/browser/extensions/component_loader.h
+      - chrome/browser/extensions/standard_management_policy_provider.cc
+      - extensions/browser/extension_registrar.cc
+      - extensions/browser/extension_registrar_unittest.cc
+      - extensions/browser/ui_util.cc
+      - extensions/common/constants.h
+
   ota-updater:
     description: "feat: extensions ota updater"
     files:
