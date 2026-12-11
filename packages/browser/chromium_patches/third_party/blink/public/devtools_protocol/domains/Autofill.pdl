@@ -1,5 +1,5 @@
 diff --git a/third_party/blink/public/devtools_protocol/domains/Autofill.pdl b/third_party/blink/public/devtools_protocol/domains/Autofill.pdl
-index 4dd9d9ec283413c1c19b6188ad509eddd46f7757..6fd2a052b22610646c9b971a2d9128c52d25f57d 100644
+index 4dd9d9ec283413c1c19b6188ad509eddd46f7757..555c31fe83877776267f8b192a80e376a9eaca5e 100644
 --- a/third_party/blink/public/devtools_protocol/domains/Autofill.pdl
 +++ b/third_party/blink/public/devtools_protocol/domains/Autofill.pdl
 @@ -108,3 +108,76 @@ experimental domain Autofill
@@ -7,7 +7,7 @@ index 4dd9d9ec283413c1c19b6188ad509eddd46f7757..6fd2a052b22610646c9b971a2d9128c5
    # Enables autofill domain notifications.
    command enable
 +
-+  # BrowserOS saved password metadata. Passwords are never returned.
++  # Roo saved password metadata. Passwords are never returned.
 +  type CredentialInfo extends object
 +    properties
 +      string credentialId
