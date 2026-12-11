@@ -4,6 +4,7 @@ import { type FC, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Kbd, KbdGroup } from '@/components/ui/kbd'
 import { logError } from '@/lib/log-error'
+import { isMacPlatform } from '@/lib/platform'
 import type { PasswordExport } from '@/modules/browser-import/browser-import.api'
 import { useDeletePasswordFiles } from '@/modules/browser-import/browser-import.hooks'
 
@@ -56,15 +57,22 @@ export const PasswordFilePanel: FC<{
       </p>
       <ol className="list-decimal space-y-1 pl-5 text-muted-foreground">
         <li>Open Roo's password manager and click Import passwords.</li>
-        <li>
-          Click Select file, press{' '}
-          <KbdGroup>
-            <Kbd>⌘</Kbd>
-            <Kbd>⇧</Kbd>
-            <Kbd>G</Kbd>
-          </KbdGroup>
-          , paste the path below and press Return.
-        </li>
+        {isMacPlatform() ? (
+          <li>
+            Click Select file, press{' '}
+            <KbdGroup>
+              <Kbd>⌘</Kbd>
+              <Kbd>⇧</Kbd>
+              <Kbd>G</Kbd>
+            </KbdGroup>
+            , paste the path below and press Return.
+          </li>
+        ) : (
+          <li>
+            Click Select file, paste the path below into the File name box and
+            press Enter.
+          </li>
+        )}
         <li>Come back and click Done to delete the file.</li>
       </ol>
       <ul className="space-y-2">

@@ -24,7 +24,10 @@ import {
   BrowserImportError,
   BrowserImportService,
 } from '../../lib/browser-import/browser-import-service'
-import { IMPORT_LIMITS } from '../../lib/browser-import/browsers'
+import {
+  IMPORT_LIMITS,
+  isImportSupported,
+} from '../../lib/browser-import/browsers'
 import { ImportAccessError } from '../../lib/browser-import/files'
 import { logger } from '../../lib/logger'
 import type { Env } from '../types'
@@ -84,7 +87,7 @@ export function createBrowserImportRoutes(deps: BrowserImportRouteDeps = {}) {
   const service = deps.service ?? new BrowserImportService()
   const platform = deps.platform ?? process.platform
   const openUrl = deps.openUrl ?? openWithMacOS
-  const supported = platform === 'darwin'
+  const supported = isImportSupported(platform)
 
   // Password files a stopped server left behind go as soon as it is back.
   void service.passwordFiles.sweepLeftovers()
@@ -159,7 +162,9 @@ export function createBrowserImportRoutes(deps: BrowserImportRouteDeps = {}) {
       c.json({ removed: await service.passwordFiles.clear() }),
     )
     .post('/open-full-disk-access', async (c) => {
-      if (!supported) return c.json({ error: 'Only available on macOS' }, 400)
+      if (platform !== 'darwin') {
+        return c.json({ error: 'Only available on macOS' }, 400)
+      }
       try {
         await openUrl(FULL_DISK_ACCESS_URL)
         return c.json({ opened: true })

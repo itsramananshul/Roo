@@ -32,6 +32,9 @@ export class ImportAccessError extends Error {
   }
 }
 
+/** The other browser holds a file open so it can't be copied (Windows). */
+export class FileInUseError extends Error {}
+
 export function isPermissionError(error: unknown): boolean {
   const code = (error as NodeJS.ErrnoException | undefined)?.code
   return code === 'EPERM' || code === 'EACCES'
@@ -85,9 +88,17 @@ export async function readSqliteCopy<T>(
   const dir = await mkdtemp(join(tmpdir(), 'roo-import-db-'))
   try {
     const copy = join(dir, 'db.sqlite')
-    await copyFile(source, copy)
-    if (await fileExists(`${source}-wal`)) {
-      await copyFile(`${source}-wal`, `${copy}-wal`)
+    try {
+      await copyFile(source, copy)
+      if (await fileExists(`${source}-wal`)) {
+        await copyFile(`${source}-wal`, `${copy}-wal`)
+      }
+    } catch (error) {
+      // Windows refuses to copy a file another program holds locked.
+      if ((error as NodeJS.ErrnoException | undefined)?.code === 'EBUSY') {
+        throw new FileInUseError('The browser is holding its files open.')
+      }
+      throw error
     }
     const db = new Database(copy)
     try {

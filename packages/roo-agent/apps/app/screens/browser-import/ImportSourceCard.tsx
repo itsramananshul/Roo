@@ -9,6 +9,7 @@ import {
   CardTitle,
 } from '@/components/ui/card'
 import { Checkbox } from '@/components/ui/checkbox'
+import { isMacPlatform } from '@/lib/platform'
 import type {
   ImportDataType,
   ImportSource,
@@ -52,15 +53,21 @@ const AccessNotice: FC<{ source: ImportSource; onRetry: () => void }> = ({
 }) => {
   const openSettings = useOpenFullDiskAccess()
   const fullDisk = source.accessProblem === 'full-disk-access-required'
+  const isMac = isMacPlatform()
   return (
     <div className="space-y-3 rounded-md border border-amber-500/40 p-3 text-sm">
       <p className="flex items-center gap-2 font-medium">
         <ShieldAlert className="size-4" />
         {fullDisk
           ? 'Roo needs Full Disk Access to read Safari'
-          : `macOS didn't let Roo read ${source.browserName}'s data`}
+          : `${isMac ? 'macOS' : 'Windows'} didn't let Roo read ${source.browserName}'s data`}
       </p>
-      {fullDisk ? (
+      {!isMac ? (
+        <p className="text-muted-foreground">
+          Windows refused access to {source.browserName}'s folder. Close{' '}
+          {source.browserName}, then click Check again.
+        </p>
+      ) : fullDisk ? (
         <ol className="list-decimal space-y-1 pl-5 text-muted-foreground">
           <li>Open System Settings → Privacy & Security → Full Disk Access.</li>
           <li>
@@ -76,13 +83,15 @@ const AccessNotice: FC<{ source: ImportSource; onRetry: () => void }> = ({
         </p>
       )}
       <div className="flex flex-wrap gap-2">
-        <Button
-          size="sm"
-          onClick={() => openSettings.mutate()}
-          disabled={openSettings.isPending}
-        >
-          Open Full Disk Access settings
-        </Button>
+        {isMac && (
+          <Button
+            size="sm"
+            onClick={() => openSettings.mutate()}
+            disabled={openSettings.isPending}
+          >
+            Open Full Disk Access settings
+          </Button>
+        )}
         <Button size="sm" variant="outline" onClick={onRetry}>
           Check again
         </Button>
@@ -188,8 +197,9 @@ export const ImportSourceCard: FC<{
                       )}
                       {type === 'passwords' && (
                         <span className="block text-muted-foreground text-xs">
-                          macOS will ask to let Roo use "{source.browserName}{' '}
-                          Safe Storage" in your Keychain. Choose Allow.
+                          {isMacPlatform()
+                            ? `macOS will ask to let Roo use "${source.browserName} Safe Storage" in your Keychain. Choose Allow.`
+                            : `Close ${source.browserName} first if it's open. Windows lets Roo unlock them for your account without asking.`}
                         </span>
                       )}
                     </span>

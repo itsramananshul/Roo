@@ -15,7 +15,7 @@
 import { readdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { IMPORT_LIMITS } from './browsers'
-import { decryptChromiumValue } from './chromium-crypto'
+import { type ChromiumValueDecryptor, isAppBoundValue } from './chromium-crypto'
 import {
   clip,
   directoryExists,
@@ -126,7 +126,9 @@ export async function detectChromiumProfiles(
   }
   for (const id of [...ids].sort()) {
     // Local State keys are folder names; never follow one out of the root.
-    if (id.includes('/') || id === '.' || id === '..') continue
+    if (id.includes('/') || id.includes('\\') || id === '.' || id === '..') {
+      continue
+    }
     const dir = join(root, id)
     if (!(await directoryExists(dir))) continue
     const profile = await describeProfile(id, names.get(id) ?? id, dir)
@@ -274,24 +276,32 @@ export interface DecryptedLogins {
   logins: ImportedLogin[]
   /** Rows that couldn't be decrypted or aren't web logins. */
   skipped: number
+  /** Rows sealed with App-Bound Encryption (Windows), which Roo can't read. */
+  appBound: number
 }
 
 /**
- * Decrypts rows with one key. Duplicates across the two login stores are
- * dropped. `decrypted === 0` with rows present means the key is wrong.
+ * Decrypts rows with one key (macOS: decryptChromiumValue with the derived
+ * Keychain key; Windows: decryptChromiumValueWindows with the DPAPI key).
+ * Duplicates across the two login stores are dropped. `decrypted === 0`
+ * with rows present means the key is wrong, or every value is App-Bound.
  */
 export function decryptLoginRows(
   rows: LoginRow[],
-  key: Buffer,
+  decrypt: ChromiumValueDecryptor,
 ): DecryptedLogins & { decrypted: number } {
   const seen = new Set<string>()
   const logins: ImportedLogin[] = []
   let skipped = 0
   let decrypted = 0
+  let appBound = 0
   for (const row of rows) {
-    const password = row.password_value
-      ? decryptChromiumValue(row.password_value, key)
-      : ''
+    if (isAppBoundValue(row.password_value)) {
+      appBound++
+      skipped++
+      continue
+    }
+    const password = row.password_value ? decrypt(row.password_value) : ''
     if (password === null) {
       skipped++
       continue
@@ -307,5 +317,5 @@ export function decryptLoginRows(
     seen.add(dedupeKey)
     logins.push({ url: row.origin_url, username, password })
   }
-  return { logins, skipped, decrypted }
+  return { logins, skipped, decrypted, appBound }
 }
