@@ -8,6 +8,7 @@ import {
   CardHeader,
   CardTitle,
 } from '@/components/ui/card'
+import { isMacPlatform } from '@/lib/platform'
 import type { ImportSource } from '@/modules/browser-import/browser-import.api'
 import { useImportSources } from '@/modules/browser-import/browser-import.hooks'
 import { ImportSourceCard } from './ImportSourceCard'
@@ -26,6 +27,11 @@ const BUILT_IN_IMPORTER_URL = 'chrome://settings/importData'
  */
 export const BrowserImportPage: FC = () => {
   const { data, error, isLoading, isFetching, refetch } = useImportSources()
+  const isMac = isMacPlatform()
+  const browserList = isMac
+    ? 'Chrome, Safari, Microsoft Edge, Brave, Comet or Opera'
+    : 'Microsoft Edge, Chrome, Brave, Comet or Opera'
+  const here = isMac ? 'this Mac' : 'this PC'
   const sources = data?.sources ?? []
   const chromeProfiles = sources.filter((source) => source.browser === 'chrome')
   const others = sources.filter((source) => source.browser !== 'chrome')
@@ -40,9 +46,8 @@ export const BrowserImportPage: FC = () => {
             Import from another browser
           </h1>
           <p className="mt-1 text-muted-foreground text-sm">
-            Bring your bookmarks, history and saved passwords from Chrome,
-            Safari, Microsoft Edge, Brave, Comet or Opera. Roo reads them on
-            this Mac; nothing is uploaded.
+            Bring your bookmarks, history and saved passwords from {browserList}
+            . Roo reads them on {here}; nothing is uploaded.
           </p>
         </div>
         <Button
@@ -68,17 +73,18 @@ export const BrowserImportPage: FC = () => {
       )}
       {data && !data.supported && (
         <p className="text-muted-foreground text-sm">
-          Importing from other browsers is available on macOS.
+          Importing from other browsers is available on macOS and Windows.
         </p>
       )}
       {data?.supported && sources.length === 0 && (
         <p className="text-muted-foreground text-sm">
-          Roo didn't find Chrome, Safari, Edge, Brave, Comet or Opera data on
-          this Mac.
+          Roo didn't find {browserList} data on {here}.
         </p>
       )}
 
-      {chromeProfiles.length > 0 && <ChromeCard profiles={chromeProfiles} />}
+      {chromeProfiles.length > 0 && (
+        <ChromeCard profiles={chromeProfiles} isMac={isMac} />
+      )}
       {others.map((source) => (
         <ImportSourceCard
           key={`${source.id}:${source.accessProblem ?? 'ok'}`}
@@ -91,15 +97,20 @@ export const BrowserImportPage: FC = () => {
   )
 }
 
-const ChromeCard: FC<{ profiles: ImportSource[] }> = ({ profiles }) => (
+const ChromeCard: FC<{ profiles: ImportSource[]; isMac: boolean }> = ({
+  profiles,
+  isMac,
+}) => (
   <Card>
     <CardHeader>
       <CardTitle>Google Chrome</CardTitle>
       <CardDescription>
         Roo's built-in importer brings Chrome's bookmarks, full history with
         visit dates, and saved passwords straight into Roo. Pick the Chrome
-        profile there; macOS will ask to let Roo use "Chrome Safe Storage" for
-        passwords.
+        profile there
+        {isMac
+          ? '; macOS will ask to let Roo use "Chrome Safe Storage" for passwords.'
+          : ". Close Chrome first. Passwords that Chrome locks to itself are skipped; export those from Chrome's password settings and import the file."}
       </CardDescription>
     </CardHeader>
     <CardContent className="space-y-3">

@@ -5,8 +5,8 @@
  */
 
 /**
- * The browsers Roo can import from on macOS and, per data type, which path
- * does the import.
+ * The browsers Roo can import from on macOS and Windows and, per data type,
+ * which path does the import.
  *
  * Roo's browser ships Chromium's built-in importer extended with a Google
  * Chrome source (chrome://settings/importData). It reads Chrome's Bookmarks,
@@ -19,6 +19,8 @@
  * on chrome://password-manager/settings. Safari keeps passwords in the
  * Keychain, which apps cannot read, so that cell is a manual export.
  */
+
+import { join } from 'node:path'
 
 export type BrowserId =
   | 'chrome'
@@ -43,18 +45,28 @@ export const IMPORT_DATA_TYPES: readonly ImportDataType[] = [
  */
 export type ImportMethod = 'builtin' | 'roo' | 'manual'
 
+/** A data folder on Windows, under %LOCALAPPDATA% or %APPDATA%. */
+export interface WindowsDataDir {
+  base: 'LOCALAPPDATA' | 'APPDATA'
+  path: string
+}
+
 interface BrowserBase {
   id: BrowserId
   name: string
-  /** Data folder relative to the home directory. */
-  dir: string
+  /**
+   * Data folder per OS: on macOS relative to the home directory. A browser
+   * without one for this OS isn't looked for.
+   */
+  dirs: { darwin?: string; win32?: WindowsDataDir }
   methods: Record<ImportDataType, ImportMethod>
 }
 
 export interface ChromiumBrowser extends BrowserBase {
   kind: 'chromium'
   /**
-   * Keychain services that may hold the "Safe Storage" key, tried in order.
+   * macOS: Keychain services that may hold the "Safe Storage" key, tried in
+   * order. (On Windows the key is in Local State, sealed with DPAPI.)
    * A lookup of an item that does not exist fails without a macOS prompt,
    * so unverified spellings cost nothing.
    */
@@ -78,7 +90,10 @@ export const BROWSERS: readonly BrowserDefinition[] = [
     id: 'chrome',
     kind: 'chromium',
     name: 'Google Chrome',
-    dir: 'Library/Application Support/Google/Chrome',
+    dirs: {
+      darwin: 'Library/Application Support/Google/Chrome',
+      win32: { base: 'LOCALAPPDATA', path: 'Google/Chrome/User Data' },
+    },
     keychainServices: ['Chrome Safe Storage'],
     methods: { bookmarks: 'builtin', history: 'builtin', passwords: 'builtin' },
   },
@@ -86,14 +101,17 @@ export const BROWSERS: readonly BrowserDefinition[] = [
     id: 'safari',
     kind: 'safari',
     name: 'Safari',
-    dir: 'Library/Safari',
+    dirs: { darwin: 'Library/Safari' },
     methods: { bookmarks: 'roo', history: 'roo', passwords: 'manual' },
   },
   {
     id: 'edge',
     kind: 'chromium',
     name: 'Microsoft Edge',
-    dir: 'Library/Application Support/Microsoft Edge',
+    dirs: {
+      darwin: 'Library/Application Support/Microsoft Edge',
+      win32: { base: 'LOCALAPPDATA', path: 'Microsoft/Edge/User Data' },
+    },
     keychainServices: ['Microsoft Edge Safe Storage'],
     methods: ROO_READER,
   },
@@ -101,7 +119,13 @@ export const BROWSERS: readonly BrowserDefinition[] = [
     id: 'brave',
     kind: 'chromium',
     name: 'Brave',
-    dir: 'Library/Application Support/BraveSoftware/Brave-Browser',
+    dirs: {
+      darwin: 'Library/Application Support/BraveSoftware/Brave-Browser',
+      win32: {
+        base: 'LOCALAPPDATA',
+        path: 'BraveSoftware/Brave-Browser/User Data',
+      },
+    },
     keychainServices: ['Brave Safe Storage'],
     methods: ROO_READER,
   },
@@ -109,7 +133,10 @@ export const BROWSERS: readonly BrowserDefinition[] = [
     id: 'comet',
     kind: 'chromium',
     name: 'Comet',
-    dir: 'Library/Application Support/Comet',
+    dirs: {
+      darwin: 'Library/Application Support/Comet',
+      win32: { base: 'LOCALAPPDATA', path: 'Perplexity/Comet/User Data' },
+    },
     keychainServices: ['Comet Safe Storage', 'Perplexity Safe Storage'],
     methods: ROO_READER,
   },
@@ -117,11 +144,42 @@ export const BROWSERS: readonly BrowserDefinition[] = [
     id: 'opera',
     kind: 'chromium',
     name: 'Opera',
-    dir: 'Library/Application Support/com.operasoftware.Opera',
+    dirs: {
+      darwin: 'Library/Application Support/com.operasoftware.Opera',
+      win32: { base: 'APPDATA', path: 'Opera Software/Opera Stable' },
+    },
     keychainServices: ['Opera Safe Storage'],
     methods: ROO_READER,
   },
 ]
+
+/** The browser's data folder on this OS, or null when it isn't looked for. */
+export function browserDataDir(
+  browser: BrowserDefinition,
+  context: {
+    platform: NodeJS.Platform
+    home: string
+    env: Record<string, string | undefined>
+  },
+): string | null {
+  if (context.platform === 'darwin') {
+    return browser.dirs.darwin ? join(context.home, browser.dirs.darwin) : null
+  }
+  if (context.platform === 'win32' && browser.dirs.win32) {
+    const { base, path } = browser.dirs.win32
+    const fallback =
+      base === 'LOCALAPPDATA'
+        ? join(context.home, 'AppData', 'Local')
+        : join(context.home, 'AppData', 'Roaming')
+    return join(context.env[base]?.trim() || fallback, ...path.split('/'))
+  }
+  return null
+}
+
+/** The systems "Import from another browser" works on. */
+export function isImportSupported(platform: NodeJS.Platform): boolean {
+  return platform === 'darwin' || platform === 'win32'
+}
 
 export function findBrowser(id: string): BrowserDefinition | undefined {
   return BROWSERS.find((browser) => browser.id === id)
@@ -139,6 +197,6 @@ export const IMPORT_LIMITS = {
   MAX_TITLE_CHARS: 1_024,
   /** How long a password CSV may sit on disk before it is deleted anyway. */
   PASSWORD_FILE_TTL_MS: 10 * 60 * 1000,
-  /** Keychain prompts wait for the user; give up after this. */
+  /** Keychain prompts (and Windows' DPAPI helper) wait; give up after this. */
   KEYCHAIN_TIMEOUT_MS: 2 * 60 * 1000,
 } as const

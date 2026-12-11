@@ -6,7 +6,7 @@
 
 /**
  * Entry point for "Import from another browser" (settings page →
- * /browser-import → here). It finds browser profiles on this Mac and reads
+ * /browser-import → here). It finds browser profiles on this Mac or PC and reads
  * the data types Roo imports itself (see `methods` in browsers.ts); the
  * extension writes bookmarks and history through chrome.bookmarks and
  * chrome.history. Passwords never cross HTTP: they are decrypted in memory
@@ -17,10 +17,10 @@
  */
 
 import { homedir } from 'node:os'
-import { join } from 'node:path'
 import {
   BROWSERS,
   type BrowserDefinition,
+  browserDataDir,
   type ChromiumBrowser,
   IMPORT_DATA_TYPES,
   type ImportDataType,
@@ -33,8 +33,12 @@ import {
   readChromiumHistory,
   readChromiumLoginRows,
 } from './chromium'
-import { deriveChromiumKey } from './chromium-crypto'
-import { ImportAccessError, isPermissionError } from './files'
+import {
+  decryptChromiumValue,
+  decryptChromiumValueWindows,
+  deriveChromiumKey,
+} from './chromium-crypto'
+import { FileInUseError, ImportAccessError, isPermissionError } from './files'
 import { type KeychainReader, readKeychainSecret } from './keychain'
 import { type PasswordExport, PasswordExportFiles } from './password-csv'
 import {
@@ -48,6 +52,11 @@ import type {
   ImportedHistoryEntry,
   ImportSource,
 } from './types'
+import {
+  type DpapiUnprotect,
+  readWindowsChromiumKey,
+  unprotectWithDpapi,
+} from './windows-key'
 
 /** A request the service refuses; the route maps it to a 4xx. */
 export class BrowserImportError extends Error {
@@ -56,7 +65,9 @@ export class BrowserImportError extends Error {
       | 'unknown-source'
       | 'not-imported-here'
       | 'keychain-denied'
-      | 'no-passwords',
+      | 'no-passwords'
+      | 'browser-running'
+      | 'passwords-protected',
     message: string,
   ) {
     super(message)
@@ -65,12 +76,21 @@ export class BrowserImportError extends Error {
 
 export interface BrowserImportServiceDeps {
   home?: string
+  platform?: NodeJS.Platform
+  env?: Record<string, string | undefined>
   keychain?: KeychainReader
+  dpapi?: DpapiUnprotect
   passwordFiles?: PasswordExportFiles
 }
 
 type ResolvedSource =
-  | { source: ImportSource; browser: ChromiumBrowser; profile: ChromiumProfile }
+  | {
+      source: ImportSource
+      browser: ChromiumBrowser
+      profile: ChromiumProfile
+      /** The browser's data folder, which holds Local State. */
+      root: string
+    }
   | {
       source: ImportSource
       browser: BrowserDefinition & { kind: 'safari' }
@@ -84,12 +104,18 @@ export interface PasswordExportResult extends PasswordExport {
 
 export class BrowserImportService {
   private readonly home: string
+  private readonly platform: NodeJS.Platform
+  private readonly env: Record<string, string | undefined>
   private readonly keychain: KeychainReader
+  private readonly dpapi: DpapiUnprotect
   readonly passwordFiles: PasswordExportFiles
 
   constructor(deps: BrowserImportServiceDeps = {}) {
     this.home = deps.home ?? homedir()
+    this.platform = deps.platform ?? process.platform
+    this.env = deps.env ?? process.env
     this.keychain = deps.keychain ?? readKeychainSecret
+    this.dpapi = deps.dpapi ?? unprotectWithDpapi
     this.passwordFiles = deps.passwordFiles ?? new PasswordExportFiles()
   }
 
@@ -109,9 +135,27 @@ export class BrowserImportService {
 
   async readHistory(sourceId: string): Promise<ImportedHistoryEntry[]> {
     const resolved = await this.resolve(sourceId, 'history')
-    return resolved.browser.kind === 'safari'
-      ? readSafariHistory(resolved.profile as SafariProfile)
-      : readChromiumHistory(resolved.profile as ChromiumProfile)
+    return this.whileClosed(resolved.source.browserName, () =>
+      resolved.browser.kind === 'safari'
+        ? readSafariHistory(resolved.profile as SafariProfile)
+        : readChromiumHistory(resolved.profile as ChromiumProfile),
+    )
+  }
+
+  /** Turns "the other browser holds its files open" into a plain request. */
+  private async whileClosed<T>(
+    browserName: string,
+    read: () => Promise<T>,
+  ): Promise<T> {
+    try {
+      return await read()
+    } catch (error) {
+      if (!(error instanceof FileInUseError)) throw error
+      throw new BrowserImportError(
+        'browser-running',
+        `${browserName} is open and holding its files. Close ${browserName}, then try again.`,
+      )
+    }
   }
 
   /**
@@ -127,8 +171,8 @@ export class BrowserImportService {
       )
     }
     const { browser } = resolved
-    const rows = await readChromiumLoginRows(
-      resolved.profile as ChromiumProfile,
+    const rows = await this.whileClosed(browser.name, () =>
+      readChromiumLoginRows(resolved.profile as ChromiumProfile),
     )
     if (rows.length === 0) {
       throw new BrowserImportError(
@@ -137,28 +181,21 @@ export class BrowserImportService {
       )
     }
 
+    if (this.platform === 'win32' && 'root' in resolved) {
+      return this.exportWindowsPasswords(browser, resolved.root, rows)
+    }
+
     let foundKey = false
     for (const service of browser.keychainServices) {
       const secret = await this.keychain(service)
       if (!secret) continue
       foundKey = true
-      const result = decryptLoginRows(rows, deriveChromiumKey(secret))
-      if (result.decrypted === 0) continue
-      if (result.logins.length === 0) {
-        throw new BrowserImportError(
-          'no-passwords',
-          `${browser.name} has no saved website passwords to import.`,
-        )
-      }
-      const written = await this.passwordFiles.write(
-        browser.name,
-        result.logins,
+      const key = deriveChromiumKey(secret)
+      const result = decryptLoginRows(rows, (value) =>
+        decryptChromiumValue(value, key),
       )
-      return {
-        ...written,
-        count: result.logins.length,
-        skipped: result.skipped,
-      }
+      if (result.decrypted === 0) continue
+      return this.writeLogins(browser, result)
     }
     throw new BrowserImportError(
       'keychain-denied',
@@ -166,6 +203,49 @@ export class BrowserImportService {
         ? `Roo couldn't unlock ${browser.name}'s passwords with the key in your Keychain.`
         : `macOS didn't give Roo ${browser.name}'s password key. Try again and choose Allow when macOS asks.`,
     )
+  }
+
+  /** Windows: the key is in Local State, sealed for this Windows user. */
+  private async exportWindowsPasswords(
+    browser: ChromiumBrowser,
+    root: string,
+    rows: Awaited<ReturnType<typeof readChromiumLoginRows>>,
+  ): Promise<PasswordExportResult> {
+    const key = await readWindowsChromiumKey(root, this.dpapi)
+    const result = key
+      ? decryptLoginRows(rows, (value) =>
+          decryptChromiumValueWindows(value, key),
+        )
+      : null
+    if (result && result.decrypted > 0) return this.writeLogins(browser, result)
+    if (result && result.appBound > 0) {
+      throw new BrowserImportError(
+        'passwords-protected',
+        `${browser.name} locks its saved passwords so only ${browser.name} can read them. In ${browser.name}, open its password settings and choose Export passwords, then import that file on chrome://password-manager/settings in Roo and delete it.`,
+      )
+    }
+    throw new BrowserImportError(
+      'keychain-denied',
+      `Windows didn't give Roo the key to ${browser.name}'s saved passwords.`,
+    )
+  }
+
+  private async writeLogins(
+    browser: ChromiumBrowser,
+    result: ReturnType<typeof decryptLoginRows>,
+  ): Promise<PasswordExportResult> {
+    if (result.logins.length === 0) {
+      throw new BrowserImportError(
+        'no-passwords',
+        `${browser.name} has no saved website passwords to import.`,
+      )
+    }
+    const written = await this.passwordFiles.write(browser.name, result.logins)
+    return {
+      ...written,
+      count: result.logins.length,
+      skipped: result.skipped,
+    }
   }
 
   private async resolve(
@@ -188,7 +268,7 @@ export class BrowserImportService {
     if (match.source.accessProblem) {
       throw new ImportAccessError(
         match.source.accessProblem,
-        `macOS didn't let Roo read ${match.source.browserName}.`,
+        `${this.platform === 'win32' ? 'Windows' : 'macOS'} didn't let Roo read ${match.source.browserName}.`,
       )
     }
     if (
@@ -204,7 +284,12 @@ export class BrowserImportService {
   }
 
   private async detect(browser: BrowserDefinition): Promise<ResolvedSource[]> {
-    const root = join(this.home, browser.dir)
+    const root = browserDataDir(browser, {
+      platform: this.platform,
+      home: this.home,
+      env: this.env,
+    })
+    if (!root) return []
     if (browser.kind === 'safari') {
       try {
         const profile = await detectSafari(root)
@@ -254,6 +339,7 @@ export class BrowserImportService {
       return [
         {
           browser,
+          root,
           profile: {
             id: '.',
             name: 'Default',
@@ -269,6 +355,7 @@ export class BrowserImportService {
     const several = profiles.length > 1
     return profiles.map((profile) => ({
       browser,
+      root,
       profile,
       source: makeSource(browser, profile.id, profile.name, several, profile),
     }))

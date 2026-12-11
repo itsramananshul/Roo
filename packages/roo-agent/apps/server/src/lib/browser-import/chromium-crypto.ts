@@ -47,3 +47,51 @@ export function decryptChromiumValue(
     return null
   }
 }
+
+/** Decrypts one saved value; null when it can't be read with this key. */
+export type ChromiumValueDecryptor = (value: Uint8Array) => string | null
+
+const WINDOWS_PREFIXES = ['v10', 'v11']
+/** App-Bound Encryption: only the browser's own elevated service can read it. */
+const APP_BOUND_PREFIX = 'v20'
+const GCM_NONCE_BYTES = 12
+const GCM_TAG_BYTES = 16
+
+/**
+ * Chromium's Windows password encryption ("v10"/"v11"): AES-256-GCM with the
+ * 32-byte key from Local State (unsealed with DPAPI), a 12-byte nonce after
+ * the prefix and a 16-byte tag at the end. Returns null for anything else,
+ * including App-Bound ("v20") values and a wrong key.
+ */
+export function decryptChromiumValueWindows(
+  value: Uint8Array,
+  key: Buffer,
+): string | null {
+  const data = Buffer.from(value)
+  if (data.length === 0) return ''
+  const prefix = data.subarray(0, 3).toString('latin1')
+  if (!WINDOWS_PREFIXES.includes(prefix)) return null
+  if (data.length < 3 + GCM_NONCE_BYTES + GCM_TAG_BYTES) return null
+  try {
+    const nonce = data.subarray(3, 3 + GCM_NONCE_BYTES)
+    const tag = data.subarray(data.length - GCM_TAG_BYTES)
+    const decipher = createDecipheriv('aes-256-gcm', key, nonce)
+    decipher.setAuthTag(tag)
+    const plain = Buffer.concat([
+      decipher.update(data.subarray(3 + GCM_NONCE_BYTES, -GCM_TAG_BYTES)),
+      decipher.final(),
+    ])
+    return new TextDecoder('utf-8', { fatal: true }).decode(plain)
+  } catch {
+    return null
+  }
+}
+
+/** Whether a saved value uses App-Bound Encryption, which Roo can't read. */
+export function isAppBoundValue(value: Uint8Array | null): boolean {
+  return (
+    !!value &&
+    value.length >= 3 &&
+    Buffer.from(value.subarray(0, 3)).toString('latin1') === APP_BOUND_PREFIX
+  )
+}
