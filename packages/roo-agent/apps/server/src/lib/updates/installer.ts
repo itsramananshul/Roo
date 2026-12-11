@@ -105,10 +105,18 @@ export async function startMacInstall(options: {
   return { logPath, resultPath }
 }
 
-/** Like spawnDetached, but the child never shows a window (console or GUI). */
-export const spawnHiddenDetached: DetachedSpawner = (command, args, env) => {
+/**
+ * Starts the Windows relay PowerShell hidden, as an ordinary child.
+ *
+ * Not `detached`: on Windows that adds DETACHED_PROCESS, so PowerShell starts
+ * with no console at all and exits before running its command (0.0.182's
+ * updater stopped there and Roo never closed). The relay doesn't need to
+ * outlive the server anyway: it only Start-Processes the real helper, which
+ * is then outside the server's process tree, and exits.
+ */
+export const spawnHiddenRelay: DetachedSpawner = (command, args, env) => {
   const child = spawn(command, args, {
-    detached: true,
+    detached: false,
     stdio: 'ignore',
     env,
     windowsHide: true,
@@ -244,7 +252,7 @@ export async function startWindowsInstall(options: {
   const relay =
     `Start-Process -FilePath '${powershell.replaceAll("'", "''")}' -WindowStyle Hidden ` +
     `-ArgumentList '-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-WindowStyle','Hidden','-File',('"' + $env:ROO_UPDATE_HELPER + '"')`
-  ;(options.spawner ?? spawnHiddenDetached)(
+  ;(options.spawner ?? spawnHiddenRelay)(
     powershell,
     [
       '-NoProfile',
