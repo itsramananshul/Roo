@@ -1,41 +1,17 @@
 #!/bin/bash
 #
-# Builds Roo for macOS from the official BrowserOS neo 0.52.1.1 arm64 build.
-#
-# Run this on an Apple Silicon Mac running macOS 13 (Ventura) or later, after
-# building the server and the extension (README.md, "Build"). hdiutil, codesign,
-# osacompile, plutil, ditto, xattr and shasum ship with macOS; swiftc from the
-# Xcode command line tools adds voice input. The first run downloads a 168 MB DMG from
-# BrowserOS's CDN, the same build that ships in the Windows Roo package
-# (Chromium 155.0.8318.26).
+# Packages Roo for Apple Silicon Macs running macOS 13 or later.
+# Build the server and extension first (see README.md).
 #
 #   ./build-macos.sh
 #   ./build-macos.sh ~/Downloads/BrowserOS_neo_v0.52.1.1_arm64.dmg
+#   ROO_BROWSER_APP=/path/to/Roo.app ./build-macos.sh
+#
+# A source-built Roo browser already has its product resources. The fallback
+# downloads or uses the pinned upstream DMG and applies the rebranded paks and
+# bundle changes for that exact build.
 #
 # Output: dist/Roo-<ROO_VERSION>-arm64.dmg
-#
-# What it does, in order:
-#   1. Downloads and hash-checks the 0.52.1.1 arm64 DMG, then copies the app out.
-#   2. Patches the upstream bundled-extension id in the framework binary (see
-#      README.md, "The extension's id").
-#   3. Empties the bundled extension list; launch.sh loads Roo's extension
-#      unpacked from Contents/Resources/extension with a fixed id.
-#   4. Installs the prebuilt, already-rebranded resource paks (About page,
-#      theme logo, English strings) after checking the originals match the
-#      hashes they were built from. Fails loudly on any other build.
-#   5. Renames the app to Roo, swaps the icon and drops the claw server.
-#   5b. Removes BrowserOS from the browser bundle (tools/rebrand-browser.py):
-#      deletes the crash reporter, renames the executable, framework, helpers
-#      and bundle ids to "Roo Navigator" / com.roo.browser.navigator, renames
-#      the keychain entry to "Roo Browser Safe Storage", neutralises the
-#      PostHog, Sentry and cdn.browseros.com endpoints and rewrites the menu and
-#      UI strings to Roo. An existing install needs rebrand-migrate.sh once,
-#      or its saved logins and cookies cannot be decrypted.
-#   6. Adds the native agent server and a launcher, ad-hoc signs everything.
-#   7. Wraps it in Roo.app (an AppleScript applet) and builds the DMG.
-#
-# The patched paks and the icon live in assets/ and were generated from this
-# exact DMG; assets/paks/manifest.json records the source hashes checked below.
 
 set -euo pipefail
 
@@ -45,15 +21,11 @@ BROWSER_DMG_URL="https://cdn.browseros.com/releases/browserclaw/${BROWSER_VERSIO
 BROWSER_DMG_SHA256="f7c00eac4291717da874a55e5cb0fe839e3432452b94932a6b087c450b9e4375"
 OLD_EXTENSION_ID="pjimfkbpehlcllblajnpfamdfjhhlgkc"
 EXTENSION_VERSION="0.0.182"
-# launch.sh loads the extension unpacked (--load-extension) with this manifest
-# key, which fixes its id at iabchgbhjfnkjmbmhcncfjmjbdiomica. That is the id
-# Roo has run since the first macOS build, so an update keeps the extension's
-# settings and storage. A packed CRX would need a signing key that does not exist.
+# Both browser variants use this ID so profile settings and storage carry over.
 ROO_EXTENSION_ID="iabchgbhjfnkjmbmhcncfjmjbdiomica"
-# The id patched into the framework in place of the upstream bundled extension.
-# It must NOT be ROO_EXTENSION_ID: the browser blocks its bundled id when that id
-# arrives through --load-extension (ERR_BLOCKED_BY_CLIENT on every page). The
-# unpacked extension still gets chrome.browserOS on its pages without it.
+ROO_COMPONENT_DIR="roo_assistant"
+# The prebuilt browser's catalog slot must use a different ID from the
+# command-line fallback, which would otherwise be blocked by the catalog.
 NEW_EXTENSION_ID="ljjkjdepjbhlhpenddldhcilghgpbjhl"
 ROO_EXTENSION_KEY="MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAvf3YD11dfqeKltkO0N2dIZI3ZOr7aQHqaszQ0OW5TQ5W8xbOzswPDhalTnXsVYjkFugV7XB2/vcy9488F5OBg21fSJ742npmq2kAedFTzNX1tQlKoElNxanXaHKg6jFNsYNfiOWyhlM2E6wP5+UFfnADg3oDy2ov4jYENd4ERETyRSvuQjXMwUyV2AutCPSgWy9tmPV6cOK6sZFV7UAUOKFaPqHreQrm9ilauIOgq3l9TpdytULTRQ5mwBV6GUkA7vFgWfowF2e3Y+Jrlb+Yph0JMpYVmOdiyRlgMNvOm4QAKLP9q9L+EETMpps6mpyWgTYpktHeAM4FvRIXqcp1tQIDAQAB"
 # The production build of apps/app ("bun run build" there). Override with
@@ -78,6 +50,8 @@ CACHE="$WORK/cache"
 STAGE="$WORK/stage"
 DIST="$SCRIPT_DIR/dist"
 DMG_PATH="${1:-$CACHE/BrowserOS_neo_v${BROWSER_VERSION}_arm64.dmg}"
+SOURCE_APP="${ROO_BROWSER_APP:-}"
+USE_COMPONENT=0
 
 step() { printf '\n==> %s\n' "$1"; }
 fail() { echo "$1" >&2; exit 1; }
@@ -99,10 +73,18 @@ for tool in hdiutil codesign osacompile plutil xattr ditto curl unzip shasum \
             python3 cc otool install_name_tool; do
   command -v "$tool" >/dev/null 2>&1 || { echo "Missing required tool: $tool" >&2; exit 1; }
 done
-for asset in Roo.icns \
-             paks/resources.pak paks/chrome_100_percent.pak \
-             paks/chrome_200_percent.pak paks/en.lproj-locale.pak \
-             roo-server-resources-darwin-arm64.zip; do
+required_assets=(Roo.icns roo-server-resources-darwin-arm64.zip)
+if [ -n "$SOURCE_APP" ]; then
+  [ "$#" -eq 0 ] || fail "Choose either ROO_BROWSER_APP or an upstream DMG."
+  [ -f "$SOURCE_APP/Contents/Info.plist" ] || fail "Invalid Roo browser app: $SOURCE_APP"
+  [ "$(plutil -extract CFBundleIdentifier raw "$SOURCE_APP/Contents/Info.plist")" = "com.roo.browser.navigator" ] ||
+    fail "ROO_BROWSER_APP must be a release build of Roo's Chromium."
+  USE_COMPONENT=1
+else
+  required_assets+=(paks/resources.pak paks/chrome_100_percent.pak
+                    paks/chrome_200_percent.pak paks/en.lproj-locale.pak)
+fi
+for asset in "${required_assets[@]}"; do
   [ -f "$ASSETS/$asset" ] || { echo "Missing asset: $ASSETS/$asset" >&2; exit 1; }
 done
 
@@ -141,45 +123,46 @@ server_zip_version="$(unzip -p "$ASSETS/roo-server-resources-darwin-arm64.zip" a
 
 mkdir -p "$CACHE" "$DIST"
 
-if [ ! -f "$DMG_PATH" ]; then
-  step "Downloading BrowserOS neo $BROWSER_VERSION (arm64)"
-  curl -L --fail --progress-bar -o "$DMG_PATH.part" "$BROWSER_DMG_URL"
-  mv "$DMG_PATH.part" "$DMG_PATH"
-fi
-
-step "Checking the BrowserOS DMG"
-ACTUAL_DMG_SHA256="$(shasum -a 256 "$DMG_PATH" | awk '{print $1}')"
-if [ "$ACTUAL_DMG_SHA256" != "$BROWSER_DMG_SHA256" ]; then
-  fail "Unexpected DMG contents (sha256 $ACTUAL_DMG_SHA256, expected $BROWSER_DMG_SHA256).
-Delete $DMG_PATH and run again; if it still differs, BrowserOS changed the
-$BROWSER_VERSION build and the patched paks in assets/paks must be rebuilt."
-fi
-echo "sha256 matches."
-
-MNT="$WORK/mnt"
-hdiutil detach "$MNT" -quiet >/dev/null 2>&1 || true
-rm -rf "$MNT" "$STAGE"
-mkdir -p "$MNT" "$STAGE"
-
-step "Mounting the BrowserOS DMG"
-hdiutil attach "$DMG_PATH" -nobrowse -readonly -mountpoint "$MNT" >/dev/null
-detach() { hdiutil detach "$MNT" -quiet >/dev/null 2>&1 || true; }
-trap detach EXIT
-
-# The 0.52.1.1 DMG ships the app inside a "BrowserOS neo" folder; older
-# releases put it at the volume root. Accept both.
-SOURCE_APP=""
-for candidate in "$MNT/BrowserOS neo/BrowserOS neo.app" "$MNT/BrowserOS neo.app"; do
-  if [ -d "$candidate" ]; then
-    SOURCE_APP="$candidate"
-    break
+if [ "$USE_COMPONENT" -eq 0 ]; then
+  if [ ! -f "$DMG_PATH" ]; then
+    step "Downloading BrowserOS neo $BROWSER_VERSION (arm64)"
+    curl -L --fail --progress-bar -o "$DMG_PATH.part" "$BROWSER_DMG_URL"
+    mv "$DMG_PATH.part" "$DMG_PATH"
   fi
-done
-if [ -z "$SOURCE_APP" ]; then
-  SOURCE_APP="$(find "$MNT" -maxdepth 2 -name '*.app' -type d | head -n 1)"
+
+  step "Checking the BrowserOS DMG"
+  ACTUAL_DMG_SHA256="$(shasum -a 256 "$DMG_PATH" | awk '{print $1}')"
+  if [ "$ACTUAL_DMG_SHA256" != "$BROWSER_DMG_SHA256" ]; then
+    fail "Unexpected DMG contents (sha256 $ACTUAL_DMG_SHA256, expected $BROWSER_DMG_SHA256).
+  Delete $DMG_PATH and run again; if it still differs, BrowserOS changed the
+  $BROWSER_VERSION build and the patched paks in assets/paks must be rebuilt."
+  fi
+  echo "sha256 matches."
+
+  MNT="$WORK/mnt"
+  hdiutil detach "$MNT" -quiet >/dev/null 2>&1 || true
+  rm -rf "$MNT" "$STAGE"
+  mkdir -p "$MNT" "$STAGE"
+
+  step "Mounting the BrowserOS DMG"
+  hdiutil attach "$DMG_PATH" -nobrowse -readonly -mountpoint "$MNT" >/dev/null
+  detach() { hdiutil detach "$MNT" -quiet >/dev/null 2>&1 || true; }
+  trap detach EXIT
+
+  # The 0.52.1.1 DMG ships the app inside a "BrowserOS neo" folder; older
+  # releases put it at the volume root. Accept both.
+  for candidate in "$MNT/BrowserOS neo/BrowserOS neo.app" "$MNT/BrowserOS neo.app"; do
+    if [ -d "$candidate" ]; then
+      SOURCE_APP="$candidate"
+      break
+    fi
+  done
+  if [ -z "$SOURCE_APP" ]; then
+    SOURCE_APP="$(find "$MNT" -maxdepth 2 -name '*.app' -type d | head -n 1)"
+  fi
+  [ -n "$SOURCE_APP" ] && [ -d "$SOURCE_APP" ] ||
+    { echo "No .app bundle found in the DMG (volume root: $(ls "$MNT" | tr '\n' ' '))." >&2; exit 1; }
 fi
-[ -n "$SOURCE_APP" ] && [ -d "$SOURCE_APP" ] ||
-  { echo "No .app bundle found in the DMG (volume root: $(ls "$MNT" | tr '\n' ' '))." >&2; exit 1; }
 echo "Source app: $SOURCE_APP"
 
 OUTER_APP="$STAGE/Roo.app"
@@ -197,7 +180,6 @@ osacompile -o "$OUTER_APP" "$APPLESCRIPT"
 mkdir -p "$OUTER_APP/Contents/Resources"
 ditto "$SOURCE_APP" "$BROWSER_APP"
 
-step "Patching the extension catalog id"
 FRAMEWORK_DIR="$(find "$BROWSER_APP/Contents/Frameworks" -maxdepth 1 -name '*.framework' -type d | head -n 1)"
 [ -n "$FRAMEWORK_DIR" ] || { echo "Framework not found." >&2; exit 1; }
 FRAMEWORK_BIN="$FRAMEWORK_DIR/Versions/Current/$(basename "$FRAMEWORK_DIR" .framework)"
@@ -209,52 +191,58 @@ count_id() {
   { LC_ALL=C grep -a -o "$1" "$2" || true; } | wc -l | tr -d ' '
 }
 
-BEFORE="$(count_id "$OLD_EXTENSION_ID" "$FRAMEWORK_BIN")"
-[ "$BEFORE" -eq 1 ] ||
-  fail "Expected one extension id in the framework binary, found $BEFORE. This is not the $BROWSER_VERSION build the assets were made from."
-if command -v perl >/dev/null 2>&1; then
-  LC_ALL=C perl -pi -e "s/$OLD_EXTENSION_ID/$NEW_EXTENSION_ID/g" "$FRAMEWORK_BIN"
+if [ "$USE_COMPONENT" -eq 1 ]; then
+  [ "$(count_id "$ROO_EXTENSION_ID" "$FRAMEWORK_BIN")" -ge 1 ] ||
+    fail "The source-built browser is missing the Roo Assistant component. Rebuild Chromium with the current Roo patch series."
 else
-  LC_ALL=C sed -i '' "s/$OLD_EXTENSION_ID/$NEW_EXTENSION_ID/g" "$FRAMEWORK_BIN"
-fi
-AFTER_OLD="$(count_id "$OLD_EXTENSION_ID" "$FRAMEWORK_BIN")"
-AFTER_NEW="$(count_id "$NEW_EXTENSION_ID" "$FRAMEWORK_BIN")"
-if [ "$AFTER_OLD" -ne 0 ] || [ "$AFTER_NEW" -ne "$BEFORE" ]; then
-  echo "Extension id patch failed (old=$AFTER_OLD new=$AFTER_NEW expected=$BEFORE)." >&2
-  exit 1
-fi
-echo "Replaced $BEFORE occurrence(s)."
-
-step "Emptying the bundled extension list"
-# Roo's extension is loaded unpacked by launch.sh (see ROO_EXTENSION_KEY), so the
-# browser installs no packed extension of its own.
-EXT_DIR="$FRAMEWORK_DIR/Versions/Current/Resources/browseros_extensions"
-rm -f "${EXT_DIR:?}"/*.crx
-printf '{}\n' > "$EXT_DIR/bundled_extensions.json"
-
-# Copies a prebuilt pak only if the untouched file it replaces is the exact
-# build it was patched from, then checks the copy landed intact.
-install_pak() {
-  local name="$1" src_sha="$2" out_sha="$3" dest="$4"
-  local got
-  got="$(shasum -a 256 "$dest" | awk '{print $1}')"
-  if [ "$got" != "$src_sha" ]; then
-    fail "Unexpected $name in the DMG (sha256 $got, expected $src_sha).
-The first-run download may be incomplete or BrowserOS rebuilt $BROWSER_VERSION.
-Delete $DMG_PATH and run again; if it still differs, rebuild assets/paks."
+  step "Patching the extension catalog id"
+  BEFORE="$(count_id "$OLD_EXTENSION_ID" "$FRAMEWORK_BIN")"
+  [ "$BEFORE" -eq 1 ] ||
+    fail "Expected one extension id in the framework binary, found $BEFORE. This is not the $BROWSER_VERSION build the assets were made from."
+  if command -v perl >/dev/null 2>&1; then
+    LC_ALL=C perl -pi -e "s/$OLD_EXTENSION_ID/$NEW_EXTENSION_ID/g" "$FRAMEWORK_BIN"
+  else
+    LC_ALL=C sed -i '' "s/$OLD_EXTENSION_ID/$NEW_EXTENSION_ID/g" "$FRAMEWORK_BIN"
   fi
-  cp "$ASSETS/paks/$name" "$dest"
-  got="$(shasum -a 256 "$dest" | awk '{print $1}')"
-  [ "$got" = "$out_sha" ] || fail "Patched $name did not copy cleanly (sha256 $got)."
-  echo "$name patched."
-}
+  AFTER_OLD="$(count_id "$OLD_EXTENSION_ID" "$FRAMEWORK_BIN")"
+  AFTER_NEW="$(count_id "$NEW_EXTENSION_ID" "$FRAMEWORK_BIN")"
+  if [ "$AFTER_OLD" -ne 0 ] || [ "$AFTER_NEW" -ne "$BEFORE" ]; then
+    echo "Extension id patch failed (old=$AFTER_OLD new=$AFTER_NEW expected=$BEFORE)." >&2
+    exit 1
+  fi
+  echo "Replaced $BEFORE occurrence(s)."
 
-step "Installing the rebranded resource paks"
-FRAMEWORK_RES="$FRAMEWORK_DIR/Versions/Current/Resources"
-install_pak resources.pak "$RESOURCES_SRC_SHA256" "$RESOURCES_OUT_SHA256" "$FRAMEWORK_RES/resources.pak"
-install_pak chrome_100_percent.pak "$CHROME100_SRC_SHA256" "$CHROME100_OUT_SHA256" "$FRAMEWORK_RES/chrome_100_percent.pak"
-install_pak chrome_200_percent.pak "$CHROME200_SRC_SHA256" "$CHROME200_OUT_SHA256" "$FRAMEWORK_RES/chrome_200_percent.pak"
-install_pak en.lproj-locale.pak "$LOCALE_SRC_SHA256" "$LOCALE_OUT_SHA256" "$FRAMEWORK_RES/en.lproj/locale.pak"
+  step "Emptying the bundled extension list"
+  # Roo's extension is loaded unpacked by launch.sh (see ROO_EXTENSION_KEY), so the
+  # browser installs no packed extension of its own.
+  EXT_DIR="$FRAMEWORK_DIR/Versions/Current/Resources/browseros_extensions"
+  rm -f "${EXT_DIR:?}"/*.crx
+  printf '{}\n' > "$EXT_DIR/bundled_extensions.json"
+
+  # Copies a prebuilt pak only if the untouched file it replaces is the exact
+  # build it was patched from, then checks the copy landed intact.
+  install_pak() {
+    local name="$1" src_sha="$2" out_sha="$3" dest="$4"
+    local got
+    got="$(shasum -a 256 "$dest" | awk '{print $1}')"
+    if [ "$got" != "$src_sha" ]; then
+      fail "Unexpected $name in the DMG (sha256 $got, expected $src_sha).
+  The first-run download may be incomplete or BrowserOS rebuilt $BROWSER_VERSION.
+  Delete $DMG_PATH and run again; if it still differs, rebuild assets/paks."
+    fi
+    cp "$ASSETS/paks/$name" "$dest"
+    got="$(shasum -a 256 "$dest" | awk '{print $1}')"
+    [ "$got" = "$out_sha" ] || fail "Patched $name did not copy cleanly (sha256 $got)."
+    echo "$name patched."
+  }
+
+  step "Installing the rebranded resource paks"
+  FRAMEWORK_RES="$FRAMEWORK_DIR/Versions/Current/Resources"
+  install_pak resources.pak "$RESOURCES_SRC_SHA256" "$RESOURCES_OUT_SHA256" "$FRAMEWORK_RES/resources.pak"
+  install_pak chrome_100_percent.pak "$CHROME100_SRC_SHA256" "$CHROME100_OUT_SHA256" "$FRAMEWORK_RES/chrome_100_percent.pak"
+  install_pak chrome_200_percent.pak "$CHROME200_SRC_SHA256" "$CHROME200_OUT_SHA256" "$FRAMEWORK_RES/chrome_200_percent.pak"
+  install_pak en.lproj-locale.pak "$LOCALE_SRC_SHA256" "$LOCALE_OUT_SHA256" "$FRAMEWORK_RES/en.lproj/locale.pak"
+fi
 
 step "Rebranding the app"
 PLIST="$BROWSER_APP/Contents/Info.plist"
@@ -354,7 +342,9 @@ find "$FRAMEWORK_DIR/Versions/Current/Helpers" -maxdepth 1 -type d -name '*Alert
 # its current bundle id and keychain entry. Use it to update an existing install
 # when nobody is at the Mac to approve the one-time keychain migration
 # (tools/rebrand-migrate.sh); a fresh install never needs it.
-if [ "${ROO_KEEP_BROWSER_IDENTITY:-0}" = "1" ]; then
+if [ "$USE_COMPONENT" -eq 1 ]; then
+  BROWSER_EXE="$(plutil -extract CFBundleExecutable raw "$BROWSER_APP/Contents/Info.plist")"
+elif [ "${ROO_KEEP_BROWSER_IDENTITY:-0}" = "1" ]; then
   step "Keeping the browser's current identity (ROO_KEEP_BROWSER_IDENTITY=1)"
   BROWSER_EXE="$(plutil -extract CFBundleExecutable raw "$BROWSER_APP/Contents/Info.plist")"
 else
@@ -370,24 +360,18 @@ fi
 step "Adding the Roo extension"
 [ -f "$EXTENSION_BUILD/manifest.json" ] ||
   fail "No extension build at $EXTENSION_BUILD. Run 'bun run build' in packages/roo-agent/apps/app first."
-EXTENSION_OUT="$OUTER_APP/Contents/Resources/extension"
+if [ "$USE_COMPONENT" -eq 1 ]; then
+  EXTENSION_OUT="$BROWSER_APP/Contents/Resources/$ROO_COMPONENT_DIR"
+  rm -rf "${EXTENSION_OUT:?}"
+  BROWSER_API_PERMISSION=roo
+else
+  EXTENSION_OUT="$OUTER_APP/Contents/Resources/extension"
+  BROWSER_API_PERMISSION=browserOS
+fi
 ditto "$EXTENSION_BUILD" "$EXTENSION_OUT"
-python3 -I - "$EXTENSION_OUT/manifest.json" "$ROO_EXTENSION_KEY" "$ROO_EXTENSION_ID" "$EXTENSION_VERSION" <<'PY'
-import base64, hashlib, json, sys
-path, key, want_id, want_version = sys.argv[1:5]
-with open(path) as f:
-    manifest = json.load(f)
-manifest["key"] = key
-digest = hashlib.sha256(base64.b64decode(key)).hexdigest()[:32]
-got_id = "".join(chr(ord("a") + int(c, 16)) for c in digest)
-if got_id != want_id:
-    sys.exit(f"extension key gives id {got_id}, expected {want_id}")
-if manifest.get("version") != want_version:
-    sys.exit(f"extension build is version {manifest.get('version')}, expected {want_version}")
-with open(path, "w") as f:
-    json.dump(manifest, f, indent=2)
-print(f"{manifest['name']} {manifest['version']}, id {got_id}")
-PY
+python3 -I "$REPO_ROOT/packaging/tools/stage-extension.py" \
+  "$EXTENSION_OUT/manifest.json" "$ROO_EXTENSION_KEY" "$ROO_EXTENSION_ID" \
+  "$EXTENSION_VERSION" "$BROWSER_API_PERMISSION"
 
 step "Adding the native agent server"
 mkdir -p "$OUTER_APP/Contents/Resources/server"
@@ -506,11 +490,21 @@ fi
 /usr/bin/pkill -f "$SERVER_BIN" >/dev/null 2>&1 || true
 /usr/bin/pkill -f "$LEGACY_SERVER_BIN" >/dev/null 2>&1 || true
 
-# First run: mark onboarding complete before the browser starts, so it does not
-# show its own setup screen; Roo opens the assistant's setup page instead.
+if [ "@ROO_USE_COMPONENT@" = "1" ]; then
+  BROWSER_PREFIX=roo
+  BROWSER_LOAD_ARGS=()
+else
+  BROWSER_PREFIX=browseros
+  BROWSER_LOAD_ARGS=(
+    "--load-extension=$HERE/extension"
+    --disable-features=DisableLoadExtensionCommandLineSwitch,ExtensionDisableUnsupportedDeveloper
+  )
+fi
+
+# Roo opens the assistant's setup page on first run.
 if [ ! -f "$PROFILE_DIR/Default/Preferences" ]; then
   mkdir -p "$PROFILE_DIR/Default"
-  printf '%s' '{"browseros":{"onboarding_completed":true}}' > "$PROFILE_DIR/Default/Preferences"
+  printf '{"%s":{"onboarding_completed":true}}' "$BROWSER_PREFIX" > "$PROFILE_DIR/Default/Preferences"
 fi
 
 CHROMIUM_VERSION="$(/bin/ls "$FRAMEWORK_DIR/Versions" | /usr/bin/grep -v '^Current$' | /usr/bin/head -n 1)"
@@ -518,16 +512,15 @@ CHROMIUM_VERSION="$(/bin/ls "$FRAMEWORK_DIR/Versions" | /usr/bin/grep -v '^Curre
 "$BROWSER_BIN" \
   "--user-data-dir=$PROFILE_DIR" \
   "--remote-debugging-port=$CDP_PORT" \
-  "--browseros-cdp-port=$CDP_PORT" \
-  --disable-browseros-server \
+  "--${BROWSER_PREFIX}-cdp-port=$CDP_PORT" \
+  "--disable-${BROWSER_PREFIX}-server" \
   --disable-updates \
-  --disable-browseros-server-updater \
-  "--browseros-server-port=$SERVER_PORT" \
-  "--browseros-mcp-port=$SERVER_PORT" \
-  "--browseros-proxy-port=$SERVER_PORT" \
-  --browseros-extensions-url=about:blank \
-  "--load-extension=$HERE/extension" \
-  --disable-features=DisableLoadExtensionCommandLineSwitch \
+  "--disable-${BROWSER_PREFIX}-server-updater" \
+  "--${BROWSER_PREFIX}-server-port=$SERVER_PORT" \
+  "--${BROWSER_PREFIX}-mcp-port=$SERVER_PORT" \
+  "--${BROWSER_PREFIX}-proxy-port=$SERVER_PORT" \
+  "--${BROWSER_PREFIX}-extensions-url=about:blank" \
+  ${BROWSER_LOAD_ARGS[@]+"${BROWSER_LOAD_ARGS[@]}"} \
   --no-first-run \
   --restore-last-session &
 BROWSER_PID=$!
@@ -558,7 +551,7 @@ cat > "$DATA_ROOT/server.config.json" <<EOF
   "instance": {
     "client_id": "roo",
     "install_id": "roo-desktop",
-    "browseros_version": "@ROO_VERSION@",
+    "roo_version": "@ROO_VERSION@",
     "chromium_version": "$CHROMIUM_VERSION"
   }
 }
@@ -686,6 +679,7 @@ while kill -0 "$BROWSER_PID" 2>/dev/null; do
 done
 LAUNCH_SCRIPT
 sed -i '' -e "s/@ROO_VERSION@/$ROO_VERSION/" -e "s/@ROO_EXTENSION_ID@/$ROO_EXTENSION_ID/" \
+  -e "s/@ROO_USE_COMPONENT@/$USE_COMPONENT/" \
   "$OUTER_APP/Contents/Resources/launch.sh"
 if grep -q '@ROO_' "$OUTER_APP/Contents/Resources/launch.sh"; then
   fail "launch.sh still has an unfilled @ROO_...@ placeholder."
@@ -782,7 +776,11 @@ fi
 # Inside-out: libraries and tools, Sparkle, helper apps, framework, browser.
 # The outer applet is then signed without --deep so it seals the browser's
 # signatures instead of re-signing them with generic identifiers.
-"$SCRIPT_DIR/tools/sign-browser.sh" "$BROWSER_APP"
+if [ "$USE_COMPONENT" -eq 1 ]; then
+  "$SCRIPT_DIR/tools/sign-browser.sh" "$BROWSER_APP" --source-built
+else
+  "$SCRIPT_DIR/tools/sign-browser.sh" "$BROWSER_APP"
+fi
 codesign --force "${SIGN_ARGS[@]}" "$OUTER_APP"
 codesign --verify --deep --strict "$OUTER_APP"
 echo "Signature valid ($([ "$ROO_SIGN_IDENTITY" = "-" ] && echo "ad hoc" || echo "Roo Code Signing"))."

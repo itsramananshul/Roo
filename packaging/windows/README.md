@@ -138,26 +138,15 @@ In every case, the script checks:
    `-BuildExtension`, it first builds those from this checkout.
 2. **Extracts.** Unpacks the browser (`Chrome-bin`) from the installer with
    7-Zip into `build\stage\Roo\browser`.
-3. **Patches the extension catalog id.** In `chrome.dll`, the upstream bundled
-   extension's id becomes `gjohmeciopdblcfajhhmcimkbclfaefi`, an id nothing
-   installs. It is counted before and after: exactly one occurrence.
-   - It must not be Roo's own id. The browser blocks its bundled id when that
-     id arrives through `--load-extension`.
-   - It differs from the id the macOS build uses
-     (`ljjkjdepjbhlhpenddldhcilghgpbjhl`). Roo 0.0.168 and 0.0.169 for Windows
-     installed Roo's extension under that id, so their profiles still list it.
-     Reusing it would keep that old copy loaded next to the new one.
-4. **Empties the bundled extensions.** Deletes the bundled `.crx` files and
-   writes `{}` to `bundled_extensions.json`. Roo's extension is loaded unpacked
-   instead.
-5. **Installs the paks.** Checks all 223 upstream paks against
-   `assets\paks\upstream-paks.json`, then installs the four prebuilt Roo paks
-   (`assets\paks`), checking hashes before and after:
-   - the About page;
-   - the theme logo (the Roo panda, resource 14306 on Windows);
-   - the English strings.
-6. **Rebrands the browser** with `tools\rebrand-windows.py patch`; see
-   "Rebranding" below.
+3. **Checks the extension catalog and component.** In `chrome.dll`, it checks
+   for the unused CRX catalog slot (`gjohmeciopdblcfajhhmcimkbclfaefi`) and the
+   Roo Assistant component ID.
+4. **Checks the CRX catalog.** It verifies that `bundled_extensions.json` is
+   empty and the browser ships no bundled CRX files.
+5. **Prepares the browser.** It renames the browser executable to
+   `RooNav.exe` and removes the unused bundled server and tile images.
+6. **Uses the source browser's resource paks.** Roo's Chromium series supplies
+   the branding.
 7. **Stamps the version resources.** rcedit sets Company, Product and
    Description to "Roo" on every browser exe and dll, and the Roo icon on the
    exes.
@@ -167,8 +156,9 @@ In every case, the script checks:
      their makers' names.
 8. **Verifies the rebrand** with `tools\rebrand-windows.py verify`. The build
    fails on any name, string or visible pak text in the forbidden list.
-9. **Adds Roo's extension** in `extension\`, with the fixed manifest key that
-   gives the id `iabchgbhjfnkjmbmhcncfjmjbdiomica`.
+9. **Adds Roo Assistant** in `browser\roo_assistant\` beside `RooNav.exe`.
+   The fixed manifest key keeps the ID `iabchgbhjfnkjmbmhcncfjmjbdiomica` and
+   the manifest grants the `roo` permission for `chrome.roo`.
 10. **Adds the agent server** in `server\resources\bin\roo-server.exe`, with
     its version resource set to the release version.
 11. **Adds `uv.exe`** next to the server, for the Python tools.
@@ -327,8 +317,10 @@ launcher, before the first start of the new browser:
   `%LOCALAPPDATA%\Roo\backup\extension-ljjkjdepjbhlhpenddldhcilghgpbjhl`;
 - writes what it copied to `logs\launcher.log`.
 
-The extension's IndexedDB holds only a cache of server responses, so it is not
-copied; the cache refills itself.
+The old extension's IndexedDB holds a cache of server responses. The cache
+refills itself. For upgrades from later Roo versions that already use
+`iabchgbhjfnkjmbmhcncfjmjbdiomica`, Chromium migrates the install metadata to
+the built-in component and keeps the storage under that ID.
 
 ## Updating the upstream browser build
 

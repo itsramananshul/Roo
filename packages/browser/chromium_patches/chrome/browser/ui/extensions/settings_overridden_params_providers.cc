@@ -1,5 +1,5 @@
 diff --git a/chrome/browser/ui/extensions/settings_overridden_params_providers.cc b/chrome/browser/ui/extensions/settings_overridden_params_providers.cc
-index 59a08a4e0ec57771c631408eebaec98aee6562bd..8e64cd1bae0d2f840615c8904280d7e9d27ce9d4 100644
+index 59a08a4e0ec57771c631408eebaec98aee6562bd..178cba1239163566cfb8ef3fb62347bf68218384 100644
 --- a/chrome/browser/ui/extensions/settings_overridden_params_providers.cc
 +++ b/chrome/browser/ui/extensions/settings_overridden_params_providers.cc
 @@ -11,6 +11,7 @@
@@ -10,18 +10,32 @@ index 59a08a4e0ec57771c631408eebaec98aee6562bd..8e64cd1bae0d2f840615c8904280d7e9
  #include "base/memory/raw_ptr.h"
  #include "base/metrics/histogram_functions.h"
  #include "base/strings/utf_string_conversions.h"
-@@ -18,6 +19,7 @@
- #include "base/task/cancelable_task_tracker.h"
- #include "base/task/single_thread_task_runner.h"
- #include "build/branding_buildflags.h"
-+#include "chrome/browser/roo/core/roo_constants.h"
- #include "chrome/browser/extensions/extension_url_overrides.h"
- #include "chrome/browser/extensions/settings_api_helpers.h"
+@@ -23,6 +24,7 @@
  #include "chrome/browser/image_fetcher/image_fetcher_service_factory.h"
-@@ -407,6 +409,13 @@ std::optional<ExtensionSettingsOverriddenDialog::Params> GetNtpOverriddenParams(
+ #include "chrome/browser/profiles/profile.h"
+ #include "chrome/browser/profiles/profile_key.h"
++#include "chrome/browser/roo/core/roo_constants.h"
+ #include "chrome/browser/search_engines/template_url_service_factory.h"
+ #include "chrome/browser/ui/extensions/controlled_home_dialog_controller.h"
+ #include "chrome/browser/ui/extensions/settings_api_bubble_helpers.h"
+@@ -48,6 +50,7 @@
+ #include "extensions/browser/extension_pref_value_map_factory.h"
+ #include "extensions/browser/extension_registry.h"
+ #include "extensions/browser/ui_util.h"
++#include "extensions/common/constants.h"
+ #include "extensions/common/extension.h"
+ #include "extensions/common/extension_features.h"
+ #include "extensions/common/extension_set.h"
+@@ -407,6 +410,19 @@ std::optional<ExtensionSettingsOverriddenDialog::Params> GetNtpOverriddenParams(
      return std::nullopt;
    }
  
++  if (extension->location() ==
++          extensions::mojom::ManifestLocation::kComponent &&
++      extension->id() == extensions::kRooAssistantExtensionId) {
++    return std::nullopt;
++  }
++
 +  if (browseros::IsActiveBrowserOSExtension(extension->id())) {
 +    LOG(INFO) << "roo: Skipping settings override dialog for Roo "
 +                 "extension "

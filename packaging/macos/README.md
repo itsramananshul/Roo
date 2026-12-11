@@ -87,43 +87,44 @@ or a CLI agent (Claude Code, Codex, Gemini, OpenCode).
 Updates keep all of it. Deleting that folder resets Roo to a first run. To
 uninstall, quit Roo, delete `/Applications/Roo.app`, and delete that folder.
 
-## The extension's id
+## Roo Assistant
 
-The launcher loads the extension unpacked
-(`--load-extension=Contents/Resources/extension`). The build writes
-`ROO_EXTENSION_KEY` into its manifest, which fixes the id at
-`iabchgbhjfnkjmbmhcncfjmjbdiomica`, the id every macOS Roo has run under, so an
-update keeps the extension's settings and storage. The script checks the key
-really produces that id before it continues.
+The staged manifest uses a fixed public key that produces the ID
+`iabchgbhjfnkjmbmhcncfjmjbdiomica`. The ID is shared with Windows and keeps the
+existing profile's extension storage and settings when the browser changes.
 
-The framework binary still has the upstream bundled-extension id patched to
-`ljjkjdepjbhlhpenddldhcilghgpbjhl` (the Windows extension id), and
-`bundled_extensions.json` is empty. Do not patch in the macOS id instead: the
-browser blocks its bundled id when that id is loaded from the command line, and
-every extension page fails with `ERR_BLOCKED_BY_CLIENT`. The unpacked extension
-gets `chrome.browserOS` on its pages either way.
+Pass `ROO_BROWSER_APP=/path/to/Roo.app` to package a release build of Roo's
+Chromium. The script installs Roo Assistant as a component in
+`Browser.app/Contents/Resources/roo_assistant` and uses its `chrome.roo` API.
+It uses the source browser's own branding and resource paks.
 
-The server trusts both extension origins (`apps/server/src/api/utils/cors.ts`).
+The default still uses the pinned upstream DMG. Its launcher loads the
+extension from the outer app's `Contents/Resources/extension`, with
+`DisableLoadExtensionCommandLineSwitch` and `ExtensionDisableUnsupportedDeveloper`
+disabled. That build uses `chrome.browserOS`. Its catalog ID is patched to
+`ljjkjdepjbhlhpenddldhcilghgpbjhl` so the upstream browser permits the
+command-line extension.
 
 ## What the script changes
 
-1. Verifies the browser DMG's SHA-256 and copies the app out of it.
-2. Patches the bundled-extension id in the framework binary (see above) and
+1. Copies the source-built app when supplied. For the fallback, it verifies the
+   browser DMG's SHA-256 and copies the app out of it.
+2. For the fallback, patches the catalog ID in the framework binary and
    empties the bundled extension list.
-3. Installs four prebuilt, rebranded resource paks from `assets/paks/` after
+3. For the fallback, installs four prebuilt, rebranded resource paks from `assets/paks/` after
    checking the untouched files against `assets/paks/manifest.json`: the About
    row and link (`resources.pak`), the 1x/2x logos, and the English strings.
    Any other browser build fails the hash check instead of shipping half-branded.
 4. Names the app Roo, disables the Sparkle updater keys, installs `Roo.icns`, and
    removes the unused bundled server.
-5. Rebrands the browser bundle with `tools/rebrand-browser.py`: removes the crash
+5. For the fallback, rebrands the browser bundle with `tools/rebrand-browser.py`: removes the crash
    reporter, renames the executable, framework, helpers and bundle ids to
    "Roo Navigator" / `com.roo.browser.navigator`, renames the keychain entry to
    "Roo Browser Safe Storage", neutralises the upstream telemetry and update
    endpoints, and rewrites menu and UI strings. Skipped with
    `ROO_KEEP_BROWSER_IDENTITY=1`.
-6. Copies the extension build into `Contents/Resources/extension` with the fixed
-   key, unzips the server into `Contents/Resources/server`, and compiles
+6. Copies the extension build into the directory above with the fixed key,
+   unzips the server into `Contents/Resources/server`, and compiles
    `roo-transcribe` (push-to-talk) into `server/resources/bin`.
 7. Writes `launch.sh`, stamps the version into the launcher and `Info.plist`, and
    adds the speech-recognition and microphone usage strings.

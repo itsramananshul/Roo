@@ -134,16 +134,11 @@ function Get-MacValue([string]$Name) {
 $RooVersion = Get-MacValue 'ROO_VERSION'
 $ExtensionVersion = Get-MacValue 'EXTENSION_VERSION'
 $OldExtensionId = Get-MacValue 'OLD_EXTENSION_ID'
-# The browser's own catalog id for its primary extension (kRooPrimaryExtensionId
-# in packages/browser): an id nothing installs. Not the macOS NEW_EXTENSION_ID:
-# Roo 0.0.169 and earlier on Windows installed Roo's extension as the bundled
-# extension under that id (ljjk...), so in an upgraded profile it is a real
-# extension, and the browser must not give it the bundled extension's special
-# treatment. Nor Roo's own id: the browser blocks its bundled id when it
-# arrives via --load-extension.
+# Keep the unused CRX catalog slot separate from the Roo Assistant component.
 $NewExtensionId = 'gjohmeciopdblcfajhhmcimkbclfaefi'
 $RooExtensionId = Get-MacValue 'ROO_EXTENSION_ID'
 $RooExtensionKey = Get-MacValue 'ROO_EXTENSION_KEY'
+$RooComponentDir = Get-MacValue 'ROO_COMPONENT_DIR'
 if ($RooVersion -notmatch '^\d+\.\d+\.\d+$') { Fail "unexpected ROO_VERSION '$RooVersion'" }
 $RooVersionQuad = "$RooVersion.0"
 
@@ -374,9 +369,7 @@ New-Item -ItemType Directory -Force $Browser | Out-Null
 if ($LASTEXITCODE -ge 8) { Fail "copying the browser failed (robocopy $LASTEXITCODE)" }
 
 # --- 3. Extension catalog id ----------------------------------------------------------
-# The browser's primary-extension id is set in source to an id nothing installs
-# (README.md, "The extension's id"), so its special handling of its own
-# bundled extension never touches Roo's extension. Checked here.
+# Check the unused CRX catalog slot and require a build with the component.
 Add-Type -TypeDefinition @'
 using System;
 using System.IO;
@@ -397,14 +390,6 @@ public static class RooBytes {
         while ((i = IndexOf(d, n, i)) >= 0) { c++; i += n.Length; }
         return c;
     }
-    public static int Replace(string path, string from, string to) {
-        byte[] d = File.ReadAllBytes(path), a = Encoding.ASCII.GetBytes(from), b = Encoding.ASCII.GetBytes(to);
-        if (a.Length != b.Length) throw new ArgumentException("replacement must keep the length");
-        int c = 0, i = 0;
-        while ((i = IndexOf(d, a, i)) >= 0) { Buffer.BlockCopy(b, 0, d, i, b.Length); c++; i += b.Length; }
-        if (c > 0) File.WriteAllBytes(path, d);
-        return c;
-    }
 }
 '@
 Step 'Checking the extension catalog id'
@@ -415,10 +400,12 @@ if ($oldCount -ne 0 -or $newCount -lt 1) {
     Fail "expected no $OldExtensionId and at least one $NewExtensionId in chrome.dll, found $oldCount and $newCount"
 }
 Write-Host "chrome.dll names $NewExtensionId ($newCount time(s))."
+if ([RooBytes]::Count($ChromeDll, $RooExtensionId) -lt 1) {
+    Fail 'chrome.dll is missing the Roo Assistant component. Rebuild Chromium with the current Roo patch series.'
+}
 
 # --- 4. Bundled extensions -------------------------------------------------------------
-# The launcher loads Roo's extension unpacked with a fixed key, so the browser
-# bundles no packed extension of its own: the list is empty at build time.
+# Roo Assistant is a built-in component. The separate CRX catalog stays empty.
 Step 'Checking the bundled extension list'
 $BundledDir = Join-Path $VersionDir 'roo_extensions'
 $BundledJson = Join-Path $BundledDir 'bundled_extensions.json'
@@ -480,11 +467,13 @@ Invoke-Tool 'python' @('-I', (Join-Path $Tools 'rebrand-windows.py'), 'verify-ro
 
 # --- 8. Roo's extension ------------------------------------------------------------------------
 Step 'Adding the Roo extension'
-$ExtensionOut = Join-Path $Stage 'extension'
+$ExtensionOut = Join-Path $Browser $RooComponentDir
+if (Test-Path -LiteralPath $ExtensionOut) { Remove-Item -LiteralPath $ExtensionOut -Recurse -Force }
 & robocopy.exe $ExtensionBuild $ExtensionOut /E /NFL /NDL /NJH /NJS /NP | Out-Null
 if ($LASTEXITCODE -ge 8) { Fail "copying the extension failed (robocopy $LASTEXITCODE)" }
-Invoke-Tool 'python' @('-I', (Join-Path $Tools 'stage-extension.py'), (Join-Path $ExtensionOut 'manifest.json'),
-                       $RooExtensionKey, $RooExtensionId, $ExtensionVersion)
+Invoke-Tool 'python' @('-I', (Join-Path $RepoRoot 'packaging\tools\stage-extension.py'),
+                       (Join-Path $ExtensionOut 'manifest.json'),
+                       $RooExtensionKey, $RooExtensionId, $ExtensionVersion, 'roo')
 
 # --- 9. The native agent server ------------------------------------------------------------------
 Step 'Adding the native agent server'
