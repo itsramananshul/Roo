@@ -39,7 +39,8 @@ OCR uses Apple Vision on macOS and Windows.Media.Ocr on Windows. Other platforms
 
 ## Voice input doesn't work
 
-- The default engine sends audio to a provider you configured: OpenAI, an OpenAI-compatible server (such as Groq or a local Whisper), or Azure. Pick it in **Settings → Voice input**. Providers other than OpenAI need a model name there.
+- By default Roo transcribes on this computer: **Settings → Voice input** says whether it can. On a Mac, download the speech model for your language there, and allow speech recognition if macOS asks. On Windows the engine ships with Roo; if the page says it is missing, reinstall Roo.
+- Without an on-device engine, or with **My AI provider** picked, audio goes to a provider you configured: OpenAI, an OpenAI-compatible server (such as Groq or a local Whisper), or Azure. Providers other than OpenAI need a model name there.
 - The hold-to-talk hotkey doesn't work on `chrome://` pages, the New Tab page, the Web Store or PDFs. If Roo says "Reload this page to use push-to-talk here", reload the page once.
 - Recordings shorter than about 0.3 seconds are ignored.
 

@@ -132,10 +132,12 @@ appear too, under **Pages I've seen**.
 - **Dictate**: click the mic to start and stop, or hold it and release to insert the text.
 - **Hold-to-talk hotkey**: hold **Right Option/Alt** (configurable) on a web page or in the
   panel. If the panel is closed, the hotkey opens it. "Send when I let go" is off by default.
-- **Engine**: by default, audio is sent to the `/audio/transcriptions` endpoint of a provider
-  you already configured (OpenAI, an OpenAI-compatible server such as Groq or a local Whisper,
-  or Azure). That provider receives and bills the recording. Browser speech recognition is
-  available as an experimental option.
+- **Engine**: by default Roo transcribes on this computer when it can: with macOS's own
+  speech recognition on a Mac, and with whisper.cpp, which ships with Roo, on Windows. The
+  audio stays on the computer. Otherwise the default is **My AI provider**: audio is sent to
+  the `/audio/transcriptions` endpoint of a provider you already configured (OpenAI, an
+  OpenAI-compatible server such as Groq or a local Whisper, or Azure), which receives and
+  bills the recording. Browser speech recognition is available as an experimental option.
 - **Read aloud** on any answer uses the browser's built-in speech synthesis.
 
 Configure all of this in **Settings → Voice input**.
