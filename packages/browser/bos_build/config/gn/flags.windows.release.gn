@@ -29,3 +29,8 @@ symbol_level=0
 
 ffmpeg_branding="Chrome"
 
+# Same as the macOS release: no Chromium test experiments (field trials) baked
+# in, no Reporting API uploads, no local-network service discovery.
+disable_fieldtrial_testing_config=true
+enable_reporting=false
+enable_service_discovery=false
