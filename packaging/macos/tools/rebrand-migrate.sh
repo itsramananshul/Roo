@@ -105,11 +105,12 @@ count_cookies() {
   tmp="$BACKUP/verify-$tag"; rm -rf "$tmp"; mkdir -p "$tmp/Default"; chmod 700 "$tmp"
   cp "$PROFILE_DIR/Default/Cookies" "$tmp/Default/Cookies"
   [ -f "$PROFILE_DIR/Default/Cookies-journal" ] && cp "$PROFILE_DIR/Default/Cookies-journal" "$tmp/Default/"
-  printf '%s' '{"browseros":{"onboarding_completed":true}}' > "$tmp/Default/Preferences"
+  printf '%s' '{"browseros":{"onboarding_completed":true},"roo":{"onboarding_completed":true}}' > "$tmp/Default/Preferences"
   port=9399; while /usr/bin/nc -z 127.0.0.1 "$port" >/dev/null 2>&1; do port=$((port + 1)); done
   "$bin" --headless=new "--user-data-dir=$tmp" "--remote-debugging-port=$port" --no-first-run \
     --disable-extensions --disable-notifications --disable-updates --disable-sync \
     --disable-browseros-server --disable-browseros-server-updater --browseros-extensions-url=about:blank \
+    --disable-roo-server --disable-roo-server-updater --roo-extensions-url=about:blank \
     >/dev/null 2>&1 &
   pid=$!
   for _ in $(seq 1 120); do
@@ -209,10 +210,17 @@ else
   # names the app. This asks for your login password here in the terminal;
   # if you skip it (Ctrl-C or wrong password), macOS asks once in a dialog when
   # the browser first starts instead (enter the password, click Always Allow).
-  cd_hash="$(/usr/bin/codesign -dvvv "$NEW_BROWSER" 2>&1 | sed -n 's/^CDHash=//p')"
-  say "Allowing the new browser (cdhash:$cd_hash) to use the key. Enter your Mac login password if asked."
+  # Roo's own browser build runs "Roo Browser" behind the bundle's launcher; that
+  # executable is the one that reads the key, so allow both.
+  partitions="apple-tool:,apple:"
+  for exe in "$NEW_BROWSER" "$NEW_BROWSER/Contents/MacOS/Roo Browser"; do
+    [ -e "$exe" ] || continue
+    cd_hash="$(/usr/bin/codesign -dvvv "$exe" 2>&1 | sed -n 's/^CDHash=//p')"
+    [ -n "$cd_hash" ] && partitions="$partitions,cdhash:$cd_hash"
+  done
+  say "Allowing the new browser ($partitions) to use the key. Enter your Mac login password if asked."
   kpass=(); [ "$SANDBOX" = 1 ] && kpass=(-k "$ROO_SANDBOX_KC_PASSWORD")
-  /usr/bin/security set-generic-password-partition-list -S "apple-tool:,apple:,cdhash:$cd_hash" \
+  /usr/bin/security set-generic-password-partition-list -S "$partitions" \
     ${kpass[@]+"${kpass[@]}"} -s "$NEW_SVC" -a "$NEW_ACCT" "$LOGIN_KC" >/dev/null ||
     say "Partition list not updated; expect one keychain dialog on the first start."
 
