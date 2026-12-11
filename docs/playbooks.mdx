@@ -69,7 +69,7 @@ When a run is recorded:
   is replaced;
 - URL parameters such as `token`, `secret`, `password`, `key`, `auth`, `code`, `otp`, `sig`,
   `session` and `jwt` are blanked;
-- the whole text then goes through the same [credential guard](/memory#the-credential-guard)
+- the whole text then goes through the same [credential guard](memory.mdx#the-credential-guard)
   as memory, and a final check refuses to save if anything slipped through.
 
 `playbook_save` refuses steps that contain secrets, and agents are told to write
