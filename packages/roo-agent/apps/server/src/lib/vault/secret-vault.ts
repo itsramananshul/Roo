@@ -25,7 +25,7 @@ import {
   timingSafeEqual,
 } from 'node:crypto'
 import { chmod, mkdir, readFile, rename, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { getDataDir } from '../data-dir'
 import { logger } from '../logger'
 
@@ -57,8 +57,9 @@ export async function writePrivateFile(
   path: string,
   content: string | Buffer,
 ): Promise<void> {
-  const dir = path.slice(0, path.lastIndexOf('/'))
-  await mkdir(dir, { recursive: true, mode: VAULT_DIR_MODE })
+  // dirname, not a '/' split: Windows paths use backslashes, and a '/' split
+  // there made a stray folder named after the file minus its last letter.
+  await mkdir(dirname(path), { recursive: true, mode: VAULT_DIR_MODE })
   const temp = `${path}.${randomBytes(6).toString('hex')}.tmp`
   await writeFile(temp, content, { mode: VAULT_FILE_MODE })
   await chmod(temp, VAULT_FILE_MODE)

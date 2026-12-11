@@ -1,5 +1,11 @@
 import { afterEach, describe, expect, it } from 'bun:test'
-import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
+import {
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -7,6 +13,7 @@ import {
   keychainKeyProvider,
   SecretVault,
   type SecurityRunner,
+  writePrivateFile,
 } from '../../../src/lib/vault/secret-vault'
 
 const dirs: string[] = []
@@ -106,5 +113,16 @@ describe('keychainKeyProvider', () => {
     await expect(keychainKeyProvider(fake.run).getKey()).rejects.toThrow(
       /Could not store/,
     )
+  })
+})
+
+describe('writePrivateFile', () => {
+  it('creates the parent folder and nothing else beside the file', async () => {
+    const dir = tempDir()
+    const target = join(dir, 'vault', 'vault.key')
+    await writePrivateFile(target, 'secret')
+    expect(readFileSync(target, 'utf8')).toBe('secret')
+    expect(readdirSync(dir)).toEqual(['vault'])
+    expect(readdirSync(join(dir, 'vault'))).toEqual(['vault.key'])
   })
 })
