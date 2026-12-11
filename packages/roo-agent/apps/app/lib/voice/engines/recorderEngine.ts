@@ -93,12 +93,20 @@ export function createRecorderEngine(options: {
 
 /** On-device engines read WAV, not MediaRecorder's WebM. */
 async function toWav(audio: Blob): Promise<Blob> {
+  let converted: { wav: Blob; silent: boolean }
   try {
-    return await recordingToWav(audio)
+    converted = await recordingToWav(audio)
   } catch (error) {
     throw new VoiceError(
       'unsupported',
       `Couldn’t prepare the recording for on-device transcription: ${error instanceof Error ? error.message : String(error)}`,
     )
   }
+  if (converted.silent) {
+    throw new VoiceError(
+      'mic-silent',
+      'The microphone recorded only silence, so there was nothing to transcribe. macOS may be blocking Roo’s microphone: open System Settings → Privacy & Security → Microphone, turn Roo’s browser off and on again, then restart Roo. Also check the input device in System Settings → Sound.',
+    )
+  }
+  return converted.wav
 }

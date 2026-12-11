@@ -39,12 +39,12 @@
 
 set -euo pipefail
 
-ROO_VERSION="0.0.181"
+ROO_VERSION="0.0.182"
 BROWSER_VERSION="0.52.1.1"
 BROWSER_DMG_URL="https://cdn.browseros.com/releases/browserclaw/${BROWSER_VERSION}/macos/BrowserOS_neo_v${BROWSER_VERSION}_arm64.dmg"
 BROWSER_DMG_SHA256="f7c00eac4291717da874a55e5cb0fe839e3432452b94932a6b087c450b9e4375"
 OLD_EXTENSION_ID="pjimfkbpehlcllblajnpfamdfjhhlgkc"
-EXTENSION_VERSION="0.0.181"
+EXTENSION_VERSION="0.0.182"
 # launch.sh loads the extension unpacked (--load-extension) with this manifest
 # key, which fixes its id at iabchgbhjfnkjmbmhcncfjmjbdiomica. That is the id
 # Roo has run since the first macOS build, so an update keeps the extension's
@@ -115,7 +115,7 @@ done
 # previous pin (f1db0654..., browseros-server-resources-darwin-arm64.zip) cannot
 # match. Rebuild the artifact from this checkout, copy it to assets/, and paste
 # the hash this check prints into SERVER_ZIP_SHA256.
-SERVER_ZIP_SHA256="009b802b3fc2a7dfdecccedd2f7f770af8336a16aee806aab048dd4b017e33be"
+SERVER_ZIP_SHA256="dcb9edbb9f0918ef36e8a05577ea4f49914e4b59aaf25a660ea6ed4c8e6a7761"
 server_zip_hash="$(shasum -a 256 "$ASSETS/roo-server-resources-darwin-arm64.zip" | cut -d' ' -f1)"
 if [ -z "$SERVER_ZIP_SHA256" ]; then
   echo "Server artifact is not pinned yet:" >&2

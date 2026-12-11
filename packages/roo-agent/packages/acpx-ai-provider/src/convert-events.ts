@@ -18,6 +18,10 @@ interface ToolCallState {
   blockId: string
   toolName: string
   emittedText: string
+  /** The latest full input; it may replace what was streamed so far. */
+  input: string
+  /** The latest result detail, set by the terminal update. */
+  result?: string
   inputClosed: boolean
 }
 
@@ -230,7 +234,13 @@ export class EventTranslator {
     let state = this.toolCalls.get(callId)
     if (!state) {
       const toolName = event.title?.trim() || 'tool'
-      state = { blockId: callId, toolName, emittedText: '', inputClosed: false }
+      state = {
+        blockId: callId,
+        toolName,
+        emittedText: '',
+        input: '',
+        inputClosed: false,
+      }
       this.toolCalls.set(callId, state)
       // Announced as dynamic and provider-executed like the tool-call that
       // finishes it. Otherwise the AI SDK files the start under a static
@@ -245,9 +255,11 @@ export class EventTranslator {
       } as LanguageModelV2StreamPart)
     }
 
-    parts.push(...this.appendToolText(state, event.text))
+    const input = toolInputText(event)
+    if (input !== undefined) parts.push(...this.appendToolText(state, input))
 
     if (isTerminalToolStatus(event.status)) {
+      state.result = toolResultText(event)
       parts.push(
         ...this.finalizeToolCall(callId, state, event.status === 'failed'),
       )
@@ -260,16 +272,15 @@ export class EventTranslator {
     text: string,
   ): LanguageModelV2StreamPart[] {
     if (!text) return []
+    state.input = text
 
-    let delta = ''
-    if (text.startsWith(state.emittedText)) {
-      delta = text.slice(state.emittedText.length)
-    } else {
-      delta = text
-    }
+    // Deltas can only append. When the input is replaced rather than
+    // extended, the final tool-call carries the new input instead.
+    if (!text.startsWith(state.emittedText)) return []
+    const delta = text.slice(state.emittedText.length)
     if (!delta) return []
 
-    state.emittedText += delta
+    state.emittedText = text
     return [{ type: 'tool-input-delta', id: state.blockId, delta }]
   }
 
@@ -287,7 +298,7 @@ export class EventTranslator {
       type: 'tool-call',
       toolCallId: callId,
       toolName: state.toolName,
-      input: asJsonInput(state.emittedText),
+      input: asJsonInput(state.input),
       providerExecuted: true,
       // The agent ran this tool itself; the AI SDK has no definition for it.
       // Without `dynamic` it reported every call as a failed, unknown tool
@@ -300,7 +311,7 @@ export class EventTranslator {
       type: 'tool-result',
       toolCallId: callId,
       toolName: state.toolName,
-      result: state.emittedText,
+      result: state.result ?? state.input,
       ...(failed ? { isError: true } : {}),
     })
     this.toolCalls.delete(callId)
@@ -352,6 +363,50 @@ export class EventTranslator {
     })
     return [{ type: 'error', error }]
   }
+}
+
+type ToolCallEvent = Extract<AcpRuntimeEvent, { type: 'tool_call' }>
+
+/**
+ * acpx sets a tool event's `text` to a display line, "<title> (<status>)"
+ * followed by ": <detail>" when there is one. Returns just the detail.
+ */
+function toolEventDetail(event: ToolCallEvent): string {
+  const text = event.text ?? ''
+  const title = event.title?.trim() || 'tool call'
+  const head = event.status ? `${title} (${event.status})` : title
+  if (text === head) return ''
+  if (text.startsWith(`${head}: `)) return text.slice(head.length + 2)
+  return text
+}
+
+function isEmptyValue(value: unknown): boolean {
+  if (value === undefined || value === null || value === '') return true
+  if (Array.isArray(value)) return value.length === 0
+  if (typeof value === 'object') return Object.keys(value).length === 0
+  return false
+}
+
+function stringifyValue(value: unknown): string {
+  return typeof value === 'string' ? value : JSON.stringify(value)
+}
+
+/**
+ * The tool's input: the agent's rawInput when it has one, otherwise the
+ * event's detail. An update's detail summarises the output, not the input,
+ * so it is never used as input.
+ */
+function toolInputText(event: ToolCallEvent): string | undefined {
+  if (!isEmptyValue(event.rawInput)) return stringifyValue(event.rawInput)
+  if (event.tag === 'tool_call_update') return undefined
+  const detail = toolEventDetail(event)
+  return detail === '' ? undefined : detail
+}
+
+function toolResultText(event: ToolCallEvent): string | undefined {
+  if (!isEmptyValue(event.rawOutput)) return stringifyValue(event.rawOutput)
+  const detail = toolEventDetail(event)
+  return detail === '' ? undefined : detail
 }
 
 function isTerminalToolStatus(status: string | undefined): boolean {

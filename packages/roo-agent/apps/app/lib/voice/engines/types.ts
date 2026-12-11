@@ -43,6 +43,8 @@ export type VoiceErrorCode =
   /** The user (or policy) blocked the microphone for Roo. */
   | 'mic-blocked'
   | 'mic-missing'
+  /** The mic opened but delivered pure silence (macOS access missing). */
+  | 'mic-silent'
   | 'no-provider'
   | 'model-required'
   | 'provider-error'

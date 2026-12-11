@@ -248,7 +248,7 @@ describe('tool_call — pending and in_progress', () => {
     expect(deltas).toEqual(['abc'])
   })
 
-  test('falls back to emitting full text when prefix invariant breaks', () => {
+  test('replaced input is not appended; the tool-call carries the new input', () => {
     const t = newTranslator()
     const parts = feed(t, [
       tool({
@@ -263,11 +263,103 @@ describe('tool_call — pending and in_progress', () => {
         text: 'xyz',
         status: 'in_progress',
       }),
+      tool({ toolCallId: 't1', title: 'greet', status: 'completed' }),
     ])
     const deltas = parts
       .filter((p) => p.type === 'tool-input-delta')
       .map((p) => p.delta)
-    expect(deltas).toEqual(['abc', 'xyz'])
+    expect(deltas).toEqual(['abc'])
+    const call = parts.find((p) => p.type === 'tool-call') as {
+      input: string
+    }
+    expect(call.input).toBe('{"input":"xyz"}')
+  })
+})
+
+describe('tool_call — acpx display summaries', () => {
+  // acpx 0.19 sets `text` to a display line, "<title> (<status>): <detail>",
+  // and forwards the agent's real input and output as rawInput / rawOutput.
+  const acpx = (
+    fields: Partial<Extract<AcpRuntimeEvent, { type: 'tool_call' }>>,
+  ): AcpRuntimeEvent => ({ type: 'tool_call', text: '', ...fields })
+
+  test('status updates do not pile up in the tool input', () => {
+    const t = newTranslator()
+    const parts = feed(t, [
+      acpx({
+        toolCallId: 't1',
+        title: 'execute',
+        status: 'pending',
+        tag: 'tool_call',
+        text: 'execute (pending)',
+      }),
+      acpx({
+        toolCallId: 't1',
+        title: 'execute',
+        status: 'in_progress',
+        tag: 'tool_call_update',
+        text: 'execute (in_progress)',
+      }),
+      acpx({
+        toolCallId: 't1',
+        title: 'execute',
+        status: 'completed',
+        tag: 'tool_call_update',
+        text: 'execute (completed): ok (click)',
+      }),
+    ])
+    const deltas = parts
+      .filter((p) => p.type === 'tool-input-delta')
+      .map((p) => p.delta)
+      .join('')
+    expect(deltas).not.toContain('(pending)')
+    expect(deltas).not.toContain('(in_progress)')
+    const call = parts.find((p) => p.type === 'tool-call') as {
+      input: string
+    }
+    expect(call.input).not.toContain('(pending)')
+    const result = parts.find((p) => p.type === 'tool-result') as {
+      result: unknown
+    }
+    expect(result.result).toBe('ok (click)')
+  })
+
+  test('rawInput and rawOutput are used as the call input and result', () => {
+    const t = newTranslator()
+    const parts = feed(t, [
+      acpx({
+        toolCallId: 't1',
+        title: 'execute',
+        status: 'pending',
+        tag: 'tool_call',
+        text: 'execute (pending)',
+        rawInput: {},
+      }),
+      acpx({
+        toolCallId: 't1',
+        title: 'execute',
+        status: 'in_progress',
+        tag: 'tool_call_update',
+        text: 'execute (in_progress): roo act',
+        rawInput: { command: 'roo act', page: 3 },
+      }),
+      acpx({
+        toolCallId: 't1',
+        title: 'execute',
+        status: 'completed',
+        tag: 'tool_call_update',
+        text: 'execute (completed): ok (click)',
+        rawOutput: { output: 'ok (click)' },
+      }),
+    ])
+    const call = parts.find((p) => p.type === 'tool-call') as {
+      input: string
+    }
+    expect(JSON.parse(call.input)).toEqual({ command: 'roo act', page: 3 })
+    const result = parts.find((p) => p.type === 'tool-result') as {
+      result: unknown
+    }
+    expect(result.result).toBe('{"output":"ok (click)"}')
   })
 })
 
