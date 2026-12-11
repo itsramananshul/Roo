@@ -97,7 +97,7 @@ done
 # previous pin (f1db0654..., browseros-server-resources-darwin-arm64.zip) cannot
 # match. Rebuild the artifact from this checkout, copy it to assets/, and paste
 # the hash this check prints into SERVER_ZIP_SHA256.
-SERVER_ZIP_SHA256="dcb9edbb9f0918ef36e8a05577ea4f49914e4b59aaf25a660ea6ed4c8e6a7761"
+SERVER_ZIP_SHA256="15dda17bb4f992644648132b042a600d9fe9e87ee8627f5cb9745343e74e0a8f"
 server_zip_hash="$(shasum -a 256 "$ASSETS/roo-server-resources-darwin-arm64.zip" | cut -d' ' -f1)"
 if [ -z "$SERVER_ZIP_SHA256" ]; then
   echo "Server artifact is not pinned yet:" >&2
@@ -122,6 +122,9 @@ server_zip_version="$(unzip -p "$ASSETS/roo-server-resources-darwin-arm64.zip" a
   fail "The server artifact is version '$server_zip_version', not $ROO_VERSION. Bump apps/server/package.json and rebuild it."
 
 mkdir -p "$CACHE" "$DIST"
+# Both browser sources stage the app here; start from an empty folder.
+rm -rf "$STAGE"
+mkdir -p "$STAGE"
 
 if [ "$USE_COMPONENT" -eq 0 ]; then
   if [ ! -f "$DMG_PATH" ]; then
@@ -738,8 +741,15 @@ BROWSER_PLIST="$BROWSER_APP/Contents/Info.plist"
 REAL_BROWSER_EXE="$(plutil -extract CFBundleExecutable raw "$BROWSER_PLIST")"
 LAUNCHER_EXE="Roo"
 if [ "$REAL_BROWSER_EXE" = "$LAUNCHER_EXE" ]; then
-  echo "The browser executable is already the launcher; start from a fresh build." >&2
-  exit 1
+  # Roo's own Chromium names its executable "Roo" too. Move it aside so the
+  # launcher can take the bundle's executable name; the framework and helpers
+  # are found relative to the bundle, not by this name.
+  [ "$USE_COMPONENT" -eq 1 ] ||
+    fail "The browser executable is already the launcher; start from a fresh build."
+  [ ! -e "$BROWSER_APP/Contents/MacOS/Roo Browser" ] ||
+    fail "The browser executable is already the launcher; start from a fresh build."
+  mv "$BROWSER_APP/Contents/MacOS/$REAL_BROWSER_EXE" "$BROWSER_APP/Contents/MacOS/Roo Browser"
+  REAL_BROWSER_EXE="Roo Browser"
 fi
 cc -O2 -Wall -Werror -mmacosx-version-min=13.0 \
   -DREAL_EXECUTABLE="\"$REAL_BROWSER_EXE\"" \
@@ -812,7 +822,7 @@ README_END
 OUT_DMG="$DIST/Roo-${ROO_VERSION}-arm64.dmg"
 hdiutil create -volname "Roo" -srcfolder "$DMG_ROOT" -ov -format UDZO "$OUT_DMG" >/dev/null
 
-detach
+if declare -F detach >/dev/null; then detach; fi
 trap - EXIT
 
 printf '\nBuilt %s\n' "$OUT_DMG"
