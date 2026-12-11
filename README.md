@@ -41,8 +41,8 @@ schedules, playbooks and files stay in a local database and folder on your compu
   Playbooks that turn a finished run into steps you can rerun by name.
 - **Conversations you can work with.** Search across conversations and memory, branch from
   any message, edit and resend, replay a request, and inspect a timeline of every tool call.
-- **Voice.** Dictation through your own transcription provider, a hold-to-talk hotkey, and
-  read-aloud.
+- **Voice.** On-device dictation (macOS speech recognition, or whisper.cpp on Windows) or
+  your own transcription provider, a hold-to-talk hotkey, and read-aloud.
 - **Your phone as a remote.** Pair a phone over the local network with a QR code to chat,
   follow tool activity, stop runs and answer the agent's questions.
 - **Verified updates.** Roo updates itself from GitHub Releases and refuses any installer
@@ -165,7 +165,7 @@ Download from the [latest release](https://github.com/itsramananshul/Roo/release
 - **macOS (Apple Silicon)**: `Roo-<version>-arm64.dmg`. Open it and drag **Roo** to
   Applications. An Intel build (`Roo-<version>-x64.dmg`) is attached only when one was
   built for that release.
-- **Windows (x64)**: `RooSetup-<version>.exe`. Run it and follow the installer.
+- **Windows (x64)**: `Roo-<version>-x64-setup.exe`. Run it and follow the installer.
 
 There is no Linux package. Step-by-step instructions are in
 [docs/installation.mdx](docs/installation.mdx).

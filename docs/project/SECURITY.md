@@ -74,5 +74,13 @@ summary is in [docs/privacy-and-security.mdx](../privacy-and-security.mdx).
 - Full access has no per-action approval. Sensitive actions (sending,
   submitting, paying, deleting) rely on the agent's instructions and on the
   user watching or stopping the run.
-- The browser build still contains an inherited usage-metrics service that
-  posts to PostHog. Removing it needs a Chromium patch change and a rebuild.
+- Since 0.0.182 the browser is built from Chromium source without BrowserOS's
+  usage-metrics service (PostHog) and crash uploads. Chromium's own background
+  services (Safe Browsing, component updates, variations) are not patched out;
+  the build only ships without Google API keys. Their runtime traffic has not
+  been audited.
+- On Windows the secret vault's key is a plain `vault.key` file protected only
+  by the user profile's folder permissions, not by DPAPI.
+- Without the user's own Klavis key, Connect apps goes through the upstream
+  BrowserOS relay (`llm.browseros.com`), which sees the installation id used as
+  the Klavis user id and any app API keys the user enters.

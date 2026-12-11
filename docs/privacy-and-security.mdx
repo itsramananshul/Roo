@@ -6,7 +6,9 @@ description: "What Roo stores, what leaves your computer, and the protections ar
 ## What stays on your computer
 
 Roo has no Roo account, no Roo cloud and no sync. Everything it keeps is in **the Roo data
-folder** in your user account:
+folder** in your user account: `~/Library/Application Support/Roo/data` on macOS and
+`%LOCALAPPDATA%\Roo\data` on Windows. The browser profile (tabs, bookmarks, history, saved
+passwords, cookies) sits next to it in `profile`, and the logs in `logs`.
 
 | What | Where |
 |---|---|
@@ -18,14 +20,19 @@ folder** in your user account:
 | Two-factor setup keys and saved site sessions (`storage_state`), encrypted | A `vault` folder (readable only by your account) |
 | Saved site API adapters (URL templates and response shapes, no tokens) | A `site-apis` folder |
 
+"Readable only by your account" means owner-only file permissions on macOS. On Windows Roo
+sets no permissions of its own: these folders are private because `%LOCALAPPDATA%` is
+private to your Windows account by default.
+
 Provider keys are kept in the database, and the server's read endpoints never return them.
 They only report whether a key is set. Custom-agent environment variables are stored in
 plaintext, so prefer a CLI's own login for its secrets.
 
 Two-factor keys and saved site sessions are encrypted with AES-256-GCM. On macOS the key is
-kept in your login Keychain ("Roo Secret Vault"); elsewhere it is a file in the vault folder
-that only your account can read. Neither is ever shown to the model: two-factor codes are
-typed straight into the page, and saved sessions are referred to by id.
+kept in your login Keychain ("Roo Secret Vault"). On Windows it is a `vault.key` file in the
+vault folder, protected only by your account's folder permissions; it is not sealed with
+DPAPI or Credential Manager. Neither the key nor the secrets are ever shown to the model:
+two-factor codes are typed straight into the page, and saved sessions are referred to by id.
 
 Chats in an **incognito window** are not saved, not searchable, and never read or write
 memory.
@@ -34,19 +41,65 @@ memory.
 
 | Destination | When |
 |---|---|
-| Your model provider | Every native-agent turn: your message, page context, attachments' text, relevant memory, and tool results. Also the memory-learning step after a turn |
+| Your model provider | Every native-agent turn: your message, page context, attachments' text, relevant memory, and tool results. Also the memory-learning step after a turn, model-list refreshes and **Test** in settings |
 | The CLI agent you chose, and whatever service it uses | Every CLI-agent turn |
-| Your transcription provider | Voice input with the default engine; the recording is billed to that provider |
-| `api.github.com` and the release download | Update checks (about every six hours) and update downloads |
-| Websites | Whatever the agent browses, and page-watch checks, through your own browser session |
-| OpenAI, GitHub or Qwen sign-in endpoints | Only if you use those subscription sign-ins |
-| Klavis Strata, through the upstream BrowserOS relay or, with your own Klavis key, directly | Only if you use built-in apps in [Connect apps](connect-apps.mdx) |
+| Your transcription provider | Voice input with the **My AI provider** engine, which is also what the default picks when this computer can't transcribe on its own. The provider receives and bills the recording |
+| Google's speech service | Only with the experimental **Browser** voice engine, when Chromium has no on-device model for your language |
+| Apple | On macOS, a one-time download of the on-device speech model for your language |
+| `api.github.com` and GitHub's release downloads | Update checks (a minute after start, then about every six hours) and update downloads |
+| Websites | Whatever the agent browses, through your own browser session. Some reads go directly from Roo's server without your cookies: GitHub repository pages (through `api.github.com`), RSS feeds, PDF, audio and caption files, and page-watch checks when no browser tab can be opened |
+| Google's favicon service (`www.google.com/s2/favicons`) | The new-tab page loads icons for your most-visited sites from it, so Google sees those sites' host names. The LLM Hub does the same for its provider sites |
+| `doi.org`, `api.crossref.org`, `openlibrary.org`, `pubchem.ncbi.nlm.nih.gov` | Only when the agent uses the citation or chemistry tools: the DOI, ISBN or compound it looks up |
+| GitHub and PyPI, through `uv` | The first time the agent uses the Python compute tools: a standalone Python and a fixed set of packages are downloaded into the data folder. The agent can also install extra packages |
+| The npm registry | Roo fetches the Claude Code and Codex ACP adapters with `bun x` or `npx`. The launcher also fetches both in the background after an install or version change, if `npx` is on your PATH |
+| OpenAI, GitHub or Qwen sign-in endpoints | Only if you sign in with ChatGPT, GitHub Copilot or Qwen Code. Turns then go to `chatgpt.com`, `api.githubcopilot.com` or `portal.qwen.ai` |
+| Klavis, through the BrowserOS relay (`llm.browseros.com`) or, with your own Klavis key, directly (`api.klavis.ai`) | Only if you use built-in apps in [Connect apps](connect-apps.mdx). Roo sends a random installation id as your Klavis user id, plus any API keys you enter for an app. The apps' tool calls go to the Strata server address Klavis returns |
+| MCP servers you add | Whenever the agent uses their tools |
 
-**Telemetry code.** The agent server and the extension contain no analytics or crash
-reporting: nothing about how you use Roo is sent anywhere by them. Errors are written only to
-the local log and the extension's console. The browser source this release is built from still
-carries an inherited usage-metrics service that posts events to PostHog
-(`us.i.posthog.com`); removing it is tracked as part of the browser-side work.
+In **Full access**, shell commands the agent runs can reach any address on the network.
+
+**Telemetry.** The agent server and the extension contain no analytics or crash reporting:
+nothing about how you use Roo is sent anywhere by them. Errors are written only to the local
+log and the extension's console. Since 0.0.182 the browser itself is built from Chromium
+source by this project, on macOS and Windows. The usage-metrics service (which posted events
+to PostHog) and the crash uploads that the earlier BrowserOS-based browser carried are not in
+it. The build has no Google API keys and no browser sign-in. Chromium's own background
+services, such as Safe Browsing and component updates, are left as Chromium ships them.
+
+## Voice input
+
+By default Roo picks the engine itself. When this computer can transcribe on its own, it uses
+**This Mac (on-device)**, macOS's own speech recognition, or **This PC (on-device)**,
+whisper.cpp, which ships with Roo on Windows. The recording then goes only to Roo's local
+server, which transcribes it from a temporary file and deletes the file. Otherwise the
+default is **My AI provider**, which sends the recording to a provider you configured. Pick
+the engine in **Settings → Voice input**.
+
+## Import from another browser
+
+**Settings → Import from another browser** reads bookmarks, history and saved passwords from
+Chrome, Edge, Brave, Comet, Opera and Safari on this computer. It runs locally and uploads
+nothing.
+
+- **Chrome** goes through the browser's built-in importer (`chrome://settings/importData`),
+  which writes straight into Roo's bookmarks, history and password manager.
+- **The other browsers** are read by Roo's local server. Bookmarks and history are added to
+  Roo's browser profile. History is limited to the 1,000 most-visited pages of the last 90
+  days.
+- **Passwords are decrypted on this computer.** On macOS Roo reads the browser's "Safe
+  Storage" key from your Keychain, and macOS asks you to allow it. On Windows the key is in
+  the browser's `Local State` file, and Windows DPAPI unseals it through PowerShell for your
+  account only. Decrypted passwords never pass through the local API. They are written to a
+  temporary CSV file that only your account can read. You import it on
+  `chrome://password-manager/settings`, and Roo deletes it when you click **Done**, after ten
+  minutes, or at the next start.
+- **App-bound passwords.** On Windows, passwords a browser has sealed with app-bound
+  ("v20") encryption can only be read by that browser. Roo skips them. When that leaves
+  nothing to import, the page tells you to export the passwords from that browser and import
+  the file.
+- **Safari** keeps its passwords in the Keychain, which Roo can't read, so the page shows how
+  to export them from the Passwords app. Reading Safari's bookmarks and history needs Full
+  Disk Access.
 
 ## Protections around the agent
 
@@ -77,5 +130,10 @@ network. Details are in [Phone control](phone-control.mdx#security).
 
 ## Updates
 
-Updates come only from GitHub Releases, must match GitHub's published SHA-256, and on macOS
-must pass the bundle-id and `codesign` checks before Roo is touched. See [Updates](updates.mdx).
+Updates come only from GitHub Releases. The download must match the size and the SHA-256
+that GitHub publishes for the file, or Roo refuses it. On macOS the new app must also pass
+the bundle-id and `codesign` checks before the running app is touched, and the old app is
+restored if anything fails. On Windows Roo checks that the setup program is Roo's, closes
+Roo, runs it silently as a per-user install into the same folder, and checks the installed
+version. The setup program rolls itself back if it fails. Windows has no separate signature
+check. See [Updates](updates.mdx).

@@ -20,7 +20,7 @@ profile stay where they are.
 ## Installing
 
 1. **Download & install** fetches the installer for your machine: `Roo-<version>-arm64.dmg`
-   or `-x64.dmg` on macOS, `RooSetup-<version>.exe` on Windows. Asset names are matched
+   or `-x64.dmg` on macOS, `Roo-<version>-x64-setup.exe` on Windows. Asset names are matched
    exactly, so a file for another version or architecture is never picked.
 2. The download is checked against its expected **size** and the **SHA-256** that GitHub
    publishes for the asset. If GitHub publishes no checksum, Roo refuses to install the file
@@ -48,9 +48,18 @@ To roll back by hand: quit Roo, delete `Roo.app`, and rename `Roo.app.previous` 
 
 ### Windows
 
-Roo starts the downloaded `RooSetup` installer and shuts its server down; the installer
-replaces the files. The Windows path checks the SHA-256 but does not run its own signature
-check, and rollback is up to the installer.
+A hidden PowerShell helper takes over:
+
+1. It checks that the downloaded setup program is Roo's (its product name is "Roo"). Any
+   other file stops here, and Roo keeps running.
+2. It closes Roo's windows the way you would, waits up to 60 seconds for everything running
+   from Roo's install folder to exit, then stops what is left.
+3. It runs the setup program silently as a per-user install into the same folder. The setup
+   program rolls itself back if it fails.
+4. It checks that the installed `Roo.exe` reports the new version, then reopens Roo.
+
+If the update fails after Roo was closed, the helper reopens the installed Roo. Besides the
+SHA-256, the Windows path runs no signature check of its own.
 
 ## Where downloads go
 
