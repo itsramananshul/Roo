@@ -24,7 +24,7 @@ index 99e9cc39ad41e6cd7e85d8dc5340500628f7df86..4c38bb1f7bff5f1e9928a7736f2f8721
  }
  
 +ExtensionFunction::ResponseAction
-+SidePanelBrowserosToggleFunction::RunFunction() {
++SidePanelRooToggleFunction::RunFunction() {
 +  EXTENSION_FUNCTION_VALIDATE(extension());
 +
 +  std::optional<api::side_panel::RooToggle::Params> params =
@@ -53,7 +53,7 @@ index 99e9cc39ad41e6cd7e85d8dc5340500628f7df86..4c38bb1f7bff5f1e9928a7736f2f8721
 +}
 +
 +ExtensionFunction::ResponseAction
-+SidePanelBrowserosIsOpenFunction::RunFunction() {
++SidePanelRooIsOpenFunction::RunFunction() {
 +  EXTENSION_FUNCTION_VALIDATE(extension());
 +
 +  std::optional<api::side_panel::RooIsOpen::Params> params =
