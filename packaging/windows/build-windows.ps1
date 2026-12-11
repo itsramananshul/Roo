@@ -158,6 +158,16 @@ $UvVersion = '0.13.10'
 $UvUrl = "https://github.com/astral-sh/uv/releases/download/$UvVersion/uv-x86_64-pc-windows-msvc.zip"
 $UvSha256 = '297b3881fe1adfb922becc2c1613202abb41dc83ea5ff43d472aa087ca1f8683'
 
+# Voice input's on-device engine on Windows: whisper.cpp's CPU build and a
+# small multilingual model (ggml-base, 5-bit). The server finds them in
+# server\resources\bin\whisper and server\resources\models\whisper.
+$WhisperBuild = 'b5907'
+$WhisperUrl = "https://github.com/ggml-org/whisper.cpp/releases/download/$WhisperBuild/whisper-bin-x64.zip"
+$WhisperSha256 = 'ecca07b277d943e9b9f4712856a144b857271a6b333104e511e1988e80db582b'
+$WhisperModelName = 'ggml-base-q5_1.bin'
+$WhisperModelUrl = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/$WhisperModelName"
+$WhisperModelSha256 = '422f1ae452ade6f30a004d7e5c6a43195e4433bc370bf23fac9cc591f01a8898'
+
 # Used only when no Inno Setup 6 is installed: Inno Setup's own installer, run
 # with /PORTABLE=1 into the cache (no uninstaller, no Apps entry, no shortcuts).
 $InnoVersion = '6.7.3'
@@ -303,6 +313,10 @@ Get-Pinned $SevenZrUrl $SevenZr $SevenZrSha256
 Get-Pinned $SevenZipUrl $SevenZipSetup $SevenZipSha256
 Get-Pinned $RceditUrl $Rcedit $RceditSha256
 Get-Pinned $UvUrl $UvZip $UvSha256
+$WhisperZip = Join-Path $Cache "whisper\whisper-bin-x64-$WhisperBuild.zip"
+$WhisperModel = Join-Path $Cache "whisper\$WhisperModelName"
+Get-Pinned $WhisperUrl $WhisperZip $WhisperSha256
+Get-Pinned $WhisperModelUrl $WhisperModel $WhisperModelSha256
 
 # Inno Setup 6: an installed copy if there is one, else a portable copy in the
 # cache, set up from the pinned installer.
@@ -503,6 +517,30 @@ if (Test-Path -LiteralPath $UvExtract) { Remove-Item -LiteralPath $UvExtract -Re
 $uvFound = Get-ChildItem -LiteralPath $UvExtract -Recurse -Filter 'uv.exe' | Select-Object -First 1
 if (-not $uvFound) { Fail 'the uv archive has no uv.exe' }
 Copy-Item -LiteralPath $uvFound.FullName -Destination (Join-Path $ServerDir 'resources\bin\uv.exe')
+
+# --- 10b. whisper.cpp for on-device voice input ----------------------------------------------------
+# whisper-cli.exe and the DLLs beside it, plus the model. Nothing is
+# downloaded at run time; the recording never leaves the computer.
+Step "Adding whisper.cpp $WhisperBuild for on-device voice input"
+$WhisperExtract = Join-Path $Work 'whisper'
+if (Test-Path -LiteralPath $WhisperExtract) { Remove-Item -LiteralPath $WhisperExtract -Recurse -Force }
+[IO.Compression.ZipFile]::ExtractToDirectory($WhisperZip, $WhisperExtract)
+$whisperCli = Get-ChildItem -LiteralPath $WhisperExtract -Recurse -Filter 'whisper-cli.exe' | Select-Object -First 1
+if (-not $whisperCli) { Fail 'the whisper.cpp archive has no whisper-cli.exe' }
+$WhisperBin = Join-Path $ServerDir 'resources\bin\whisper'
+$WhisperModels = Join-Path $ServerDir 'resources\models\whisper'
+foreach ($dir in @($WhisperBin, $WhisperModels)) {
+    if (Test-Path -LiteralPath $dir) { Remove-Item -LiteralPath $dir -Recurse -Force }
+    New-Item -ItemType Directory -Force $dir | Out-Null
+}
+Copy-Item -LiteralPath $whisperCli.FullName -Destination $WhisperBin
+Get-ChildItem -LiteralPath $whisperCli.DirectoryName -Filter '*.dll' | ForEach-Object {
+    Copy-Item -LiteralPath $_.FullName -Destination $WhisperBin
+}
+Copy-Item -LiteralPath $WhisperModel -Destination $WhisperModels
+# The engine must start: --help exits 0 only when every DLL it needs loads.
+$whisperHelp = Start-Process -FilePath (Join-Path $WhisperBin 'whisper-cli.exe') -ArgumentList '--help' -NoNewWindow -Wait -PassThru -RedirectStandardOutput (Join-Path $Work 'whisper-help.txt') -RedirectStandardError (Join-Path $Work 'whisper-help.err')
+if ($whisperHelp.ExitCode -ne 0) { Fail "whisper-cli.exe does not start (exit $($whisperHelp.ExitCode))" }
 
 # --- 11. The launcher ----------------------------------------------------------------------------------
 Step 'Building the launcher (Roo.exe)'
