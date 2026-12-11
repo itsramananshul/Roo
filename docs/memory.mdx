@@ -40,7 +40,7 @@ On each turn Roo gives the agent, inside an untrusted-data block:
 
 - pinned notes plus notes that match your message (full-text search), up to 12;
 - up to 4 summaries of related past conversations;
-- the site rules (and [site playbooks](/playbooks#site-playbooks)) for the active tab's site.
+- the site rules (and [site playbooks](playbooks.mdx#site-playbooks)) for the active tab's site.
 
 The agent is told to say "from memory" when it relies on a note.
 
@@ -57,7 +57,7 @@ Memory refuses to store secrets. A note is rejected if it contains:
 - card numbers that pass the Luhn check.
 
 A note you type with a secret in it gets an error. A learned note with a secret is dropped.
-[Playbooks](/playbooks#secrets-are-never-stored) use the same guard and redact instead.
+[Playbooks](playbooks.mdx#secrets-are-never-stored) use the same guard and redact instead.
 
 ## Control it
 
@@ -81,5 +81,5 @@ The agent has no tool to write memory directly. Notes come from learning or from
 
 Separately from notes, the **Browsing memory** card on the same page can remember the text of
 pages you visit, so you and the agent (with its `recall` tool) can find them again. It is on
-unless you turn it off. See [Everyday browsing](/browsing#browsing-memory) for what it records,
+unless you turn it off. See [Everyday browsing](browsing.mdx#browsing-memory) for what it records,
 what it skips, and how long it keeps pages.

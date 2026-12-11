@@ -10,7 +10,7 @@ on this page runs on your machine.
 
 Two ways in:
 
-- **Attach** files to a message (see [Attachments](/side-panel#attachments)). Roo extracts
+- **Attach** files to a message (see [Attachments](side-panel.mdx#attachments)). Roo extracts
   the text before the turn.
 - Let the agent open them itself with **`document_read`**. It takes an absolute path, such as
   a file it just downloaded. In a chat turn it can also read files in your selected workspace
@@ -77,7 +77,7 @@ A typical request: *"Download the W-9 from this page and fill it from my attache
 Created files go to the **tool-output folder** inside the Roo data folder. Documents, extracts,
 filled forms and annotated images keep the name the agent chose, and a name that already exists
 gets a numeric suffix, so nothing is overwritten. Page prints from `pdf` get a generated name. They
-appear in the [Files shelf](/side-panel#the-files-shelf), and the agent's answer previews them.
+appear in the [Files shelf](side-panel.mdx#the-files-shelf), and the agent's answer previews them.
 
 ## Seeing and pointing
 
@@ -90,4 +90,4 @@ Two tools help when words aren't enough:
 - **`image_annotate`** draws on a screenshot or any image to show you where something is,
   using the same coordinates `screenshot_marks` reports.
 
-See the [Tools reference](/tools) for every parameter-level detail.
+See the [Tools reference](tools.mdx) for every parameter-level detail.

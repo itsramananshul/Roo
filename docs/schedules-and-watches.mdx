@@ -35,7 +35,7 @@ reports), the agent can show a scheduling card pre-filled from the conversation.
 - When the final retry fails and notifications are on, you get **"Scheduled task failed:
   &lt;name&gt;"** with the error and the number of attempts.
 - Roo keeps the last 15 runs of each task.
-- The first run records its browser steps into the [action cache](/playbooks#replay-without-the-model).
+- The first run records its browser steps into the [action cache](playbooks.mdx#replay-without-the-model).
   Later runs with the same prompt replay those steps without the model and fall back to it
   only for a step that no longer matches the page.
 

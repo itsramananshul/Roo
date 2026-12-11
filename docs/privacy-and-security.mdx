@@ -40,7 +40,7 @@ memory.
 | `api.github.com` and the release download | Update checks (about every six hours) and update downloads |
 | Websites | Whatever the agent browses, and page-watch checks, through your own browser session |
 | OpenAI, GitHub or Qwen sign-in endpoints | Only if you use those subscription sign-ins |
-| Klavis Strata, through the upstream BrowserOS relay or, with your own Klavis key, directly | Only if you use built-in apps in [Connect apps](/connect-apps) |
+| Klavis Strata, through the upstream BrowserOS relay or, with your own Klavis key, directly | Only if you use built-in apps in [Connect apps](connect-apps.mdx) |
 
 **Telemetry code.** The agent server and the extension contain no analytics or crash
 reporting: nothing about how you use Roo is sent anywhere by them. Errors are written only to
@@ -56,13 +56,13 @@ carries an inherited usage-metrics service that posts events to PostHog
 - **Credentials.** The `act` tool tells the agent never to type credentials into a page it
   navigated to by itself, only into pages you opened or pointed it to. Memory and playbooks
   refuse or redact passwords, keys, tokens, one-time codes, card numbers and SSNs (see
-  [the credential guard](/memory#the-credential-guard)).
+  [the credential guard](memory.mdx#the-credential-guard)).
 - **Tab ownership.** Each agent owns the tabs it opens and the tabs you hand it. It cannot
   drive your other tabs or another conversation's tabs, and it can give a tab back to you.
 - **Two-factor codes are opt-in.** Off until you turn them on in **Settings → Memory**; a code
   is only typed into the site you saved the key for, over HTTPS.
 - **Access modes** decide whether the agent may write files or run a shell. Full access is
-  the default and is deliberately powerful; see [Access modes](/access-modes) for the exact
+  the default and is deliberately powerful; see [Access modes](access-modes.mdx) for the exact
   rules, including what the sandbox does and doesn't contain.
 - **Commands don't see Roo's secrets.** Shell commands from the sandbox run with a minimal
   environment that leaves out Roo's own provider keys and tokens.
@@ -73,9 +73,9 @@ carries an inherited usage-metrics service that posts events to PostHog
 
 Off by default; six-digit single-use codes that expire in five minutes; only hashes of device
 tokens stored; a strict allowlist; revocable per device. Traffic is plain HTTP on your
-network. Details are in [Phone control](/phone-control#security).
+network. Details are in [Phone control](phone-control.mdx#security).
 
 ## Updates
 
 Updates come only from GitHub Releases, must match GitHub's published SHA-256, and on macOS
-must pass the bundle-id and `codesign` checks before Roo is touched. See [Updates](/updates).
+must pass the bundle-id and `codesign` checks before Roo is touched. See [Updates](updates.mdx).
