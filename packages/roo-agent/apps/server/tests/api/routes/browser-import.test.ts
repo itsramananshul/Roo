@@ -49,6 +49,9 @@ function app(platform: NodeJS.Platform = 'darwin') {
     platform,
     service: new BrowserImportService({
       home,
+      // The fixtures use the macOS layout; never fall back to real folders.
+      platform: 'darwin',
+      env: {},
       keychain: async (name) =>
         name === 'Brave Safe Storage' ? FAKE_SAFE_STORAGE_SECRET : null,
       passwordFiles: new PasswordExportFiles(files, 60_000),

@@ -70,6 +70,9 @@ function setup(keychain: Record<string, string> = {}) {
   const asked: string[] = []
   const service = new BrowserImportService({
     home,
+    // The fixtures use the macOS layout; never fall back to real folders.
+    platform: 'darwin',
+    env: {},
     keychain: async (name) => {
       asked.push(name)
       return keychain[name] ?? null
@@ -272,8 +275,11 @@ describe('BrowserImportService', () => {
     expect(result.skipped).toBe(2)
     expect(result.files).toHaveLength(1)
     const file = result.files[0] as string
-    expect(statSync(file).mode & 0o777).toBe(0o600)
-    expect(statSync(result.directory).mode & 0o777).toBe(0o700)
+    // POSIX modes; Windows keeps the files private through the user profile.
+    if (process.platform !== 'win32') {
+      expect(statSync(file).mode & 0o777).toBe(0o600)
+      expect(statSync(result.directory).mode & 0o777).toBe(0o700)
+    }
     expect(readFileSync(file, 'utf8')).toBe(
       'name,url,username,password,note\n' +
         'site.example,https://site.example/login,ada,"p,""w""\nx",\n' +
@@ -396,7 +402,8 @@ describe('BrowserImportService', () => {
   })
 
   it('flags Safari for Full Disk Access when macOS refuses the folder', async () => {
-    if (process.getuid?.() === 0) return
+    // chmod 000 can't lock a folder on Windows (or for root).
+    if (process.platform === 'win32' || process.getuid?.() === 0) return
     const { home, service } = setup()
     const safari = join(home, 'Library/Safari')
     writeSafari(safari, { history: [] })
