@@ -1,9 +1,9 @@
 diff --git a/chrome/browser/roo/server/process_controller_impl.cc b/chrome/browser/roo/server/process_controller_impl.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..91365bacd67650806579bd06ec064589e12f56e3
+index 0000000000000000000000000000000000000000..67ec8759e68fc6288f3fd31c0b7f509ea4f86061
 --- /dev/null
 +++ b/chrome/browser/roo/server/process_controller_impl.cc
-@@ -0,0 +1,167 @@
+@@ -0,0 +1,168 @@
 +// Copyright 2024 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -12,6 +12,7 @@ index 0000000000000000000000000000000000000000..91365bacd67650806579bd06ec064589
 +
 +#include <optional>
 +
++#include "base/command_line.h"
 +#include "base/files/file_util.h"
 +#include "base/json/json_writer.h"
 +#include "base/logging.h"
