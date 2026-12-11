@@ -1,5 +1,5 @@
 diff --git a/chrome/browser/ui/webui/help/version_updater_mac.mm b/chrome/browser/ui/webui/help/version_updater_mac.mm
-index 57648956faf5058fada6b02abd3301deebb5a295..c0e4f6aa2bf4f14ef2df49c692e3601b77054efb 100644
+index 57648956faf5058fada6b02abd3301deebb5a295..88930f1baa3d9bb34300156259ef9312aa9fd2f6 100644
 --- a/chrome/browser/ui/webui/help/version_updater_mac.mm
 +++ b/chrome/browser/ui/webui/help/version_updater_mac.mm
 @@ -6,6 +6,15 @@
@@ -27,7 +27,31 @@ index 57648956faf5058fada6b02abd3301deebb5a295..c0e4f6aa2bf4f14ef2df49c692e3601b
        switch (update_state.error_code) {
          case updater::GOOPDATE_E_APP_UPDATE_DISABLED_BY_POLICY:
            status = VersionUpdater::Status::DISABLED_BY_ADMIN;
-@@ -133,5 +144,18 @@ void CheckForUpdate(StatusCallback status_callback,
+@@ -129,9 +140,43 @@ void CheckForUpdate(StatusCallback status_callback,
+   void PromoteUpdater() override { updater::SetUpSystemUpdater(); }
+ };
+ 
++#if !BUILDFLAG(ENABLE_SPARKLE)
++// Roo updates through its own app updater, and Chromium's system updater is
++// not installed, so asking it would only show an error on the About page.
++// Report updates as handled elsewhere, as the basic updater does on Windows.
++class VersionUpdaterDisabled : public VersionUpdater {
++ public:
++  VersionUpdaterDisabled() = default;
++  VersionUpdaterDisabled(const VersionUpdaterDisabled&) = delete;
++  VersionUpdaterDisabled& operator=(const VersionUpdaterDisabled&) = delete;
++  ~VersionUpdaterDisabled() override = default;
++
++  void CheckForUpdate(StatusCallback status_callback,
++                      PromoteCallback promote_callback) override {
++    status_callback.Run(DISABLED, 0, false, false, std::string(), 0,
++                        std::u16string());
++  }
++  void PromoteUpdater() override {}
++};
++#endif
++
+ }  // namespace
  
  std::unique_ptr<VersionUpdater> VersionUpdater::Create(
      content::WebContents* /* web_contents */) {
@@ -40,9 +64,10 @@ index 57648956faf5058fada6b02abd3301deebb5a295..c0e4f6aa2bf4f14ef2df49c692e3601b
 +  else {
 +    LOG(INFO) << "VersionUpdater: Sparkle updater not available, using default updater";
 +  }
-+#endif
-+
 +  LOG(INFO) << "VersionUpdater: Using default Chromium updater";
 +  // Otherwise use the default Chromium updater
    return base::WrapUnique(new VersionUpdaterMac());
++#else
++  return std::make_unique<VersionUpdaterDisabled>();
++#endif
  }
