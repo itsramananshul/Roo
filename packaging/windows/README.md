@@ -27,6 +27,8 @@ The first run downloads, and checks against pinned SHA-256 hashes:
 - 7-Zip 26.06 (`7zr.exe`, then `7z.exe` from the official x64 package);
 - rcedit 2.0.0;
 - uv 0.13.10;
+- whisper.cpp build b5907 (`whisper-bin-x64.zip`, CPU) and the
+  `ggml-base-q5_1.bin` model (60 MB), voice input's on-device engine;
 - Inno Setup 6.7.3, only when no Inno Setup 6 is installed. Its own installer
   then runs with `/PORTABLE=1` into the cache: no uninstaller, no Apps entry,
   no shortcuts.
