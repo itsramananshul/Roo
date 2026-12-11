@@ -37,12 +37,14 @@ import { openMicSiteSettings } from '@/lib/voice/micPermission'
 import {
   sameShortcut,
   shortcutWarning,
-  VOICE_SHORTCUT_PRESETS,
   type VoiceShortcut,
+  voiceShortcutPresets,
 } from '@/lib/voice/shortcut'
 import type { LocalTranscriptionStatus } from '@/lib/voice/transcriptionClient'
 import {
   type ConcreteVoiceEngine,
+  isMacPlatform,
+  localEngineLabel,
   resolveVoiceEngine,
   type VoiceSettings,
 } from '@/lib/voice/voiceSettings'
@@ -117,7 +119,7 @@ export const VoiceSettingsPage: FC = () => {
           <div className="space-y-2">
             <p className="text-muted-foreground text-sm">Pick one:</p>
             <div className="space-y-2">
-              {VOICE_SHORTCUT_PRESETS.map((preset) => {
+              {voiceShortcutPresets(isMac).map((preset) => {
                 const selected = sameShortcut(preset.keys, settings.shortcut)
                 return (
                   <button
@@ -151,19 +153,21 @@ export const VoiceSettingsPage: FC = () => {
             />
           </div>
 
-          <Alert>
-            <AlertTriangle className="size-4" />
-            <AlertTitle>Why not Fn + Control?</AlertTitle>
-            <AlertDescription>
-              <p>
-                macOS handles the Fn (🌐) key inside the keyboard driver, and
-                Chrome never receives a key press for it, so no extension can
-                use Fn in a shortcut. Pressing Fn while recording captures only
-                the other keys. Right Option alone is the closest one-key
-                equivalent.
-              </p>
-            </AlertDescription>
-          </Alert>
+          {isMac && (
+            <Alert>
+              <AlertTriangle className="size-4" />
+              <AlertTitle>Why not Fn + Control?</AlertTitle>
+              <AlertDescription>
+                <p>
+                  macOS handles the Fn (🌐) key inside the keyboard driver, and
+                  Chrome never receives a key press for it, so no extension can
+                  use Fn in a shortcut. Pressing Fn while recording captures
+                  only the other keys. Right Option alone is the closest one-key
+                  equivalent.
+                </p>
+              </AlertDescription>
+            </Alert>
+          )}
           <p className="text-muted-foreground text-xs">
             On web pages the shortcut comes from a script Roo adds to each page.
             Chrome doesn’t run it on chrome:// pages, the New Tab page, the
@@ -203,11 +207,13 @@ export const VoiceSettingsPage: FC = () => {
   )
 }
 
-const ENGINE_LABELS: Record<ConcreteVoiceEngine, string> = {
-  local: 'This Mac (on-device)',
-  provider: 'My AI provider',
-  whisper: 'Whisper (local)',
-  browser: 'Browser (experimental)',
+function engineLabels(isMac: boolean): Record<ConcreteVoiceEngine, string> {
+  return {
+    local: localEngineLabel(isMac),
+    provider: 'My AI provider',
+    whisper: 'Whisper (local)',
+    browser: 'Browser (experimental)',
+  }
 }
 
 const EngineCard: FC<{
@@ -219,6 +225,8 @@ const EngineCard: FC<{
   const appleAvailable = local.data?.apple.available
   const whisperAvailable = local.data?.whisper.available === true
   const engine = resolveVoiceEngine(settings.engine, appleAvailable)
+  const isMac = isMacPlatform()
+  const ENGINE_LABELS = engineLabels(isMac)
 
   return (
     <Card>
@@ -243,7 +251,8 @@ const EngineCard: FC<{
                 {appleAvailable === false ? ' (unavailable)' : ''}
               </SelectItem>
               <SelectItem value="provider">{ENGINE_LABELS.provider}</SelectItem>
-              {(whisperAvailable || engine === 'whisper') && (
+              {/* Off a Mac, the on-device engine already is whisper.cpp. */}
+              {((isMac && whisperAvailable) || engine === 'whisper') && (
                 <SelectItem value="whisper">{ENGINE_LABELS.whisper}</SelectItem>
               )}
               <SelectItem value="browser">{ENGINE_LABELS.browser}</SelectItem>
@@ -253,7 +262,7 @@ const EngineCard: FC<{
             <p className="text-muted-foreground text-xs">
               Chosen automatically:{' '}
               {appleAvailable
-                ? 'this Mac can transcribe on its own.'
+                ? `this ${isMac ? 'Mac' : 'PC'} can transcribe on its own.`
                 : 'on-device transcription isn’t available here, so your AI provider is used.'}
             </p>
           )}
@@ -308,7 +317,7 @@ const LocalEngineSettings: FC<{
   if (status.isLoading) {
     return (
       <p className="flex items-center gap-2 text-muted-foreground text-sm">
-        <Loader2 className="size-4 animate-spin" /> Checking this Mac…
+        <Loader2 className="size-4 animate-spin" /> Checking this computer…
       </p>
     )
   }
@@ -329,9 +338,22 @@ const LocalEngineSettings: FC<{
           <AlertTriangle className="size-4" />
           <AlertTitle>On-device transcription isn’t available</AlertTitle>
           <AlertDescription>
-            <p>{apple.reason ?? 'This Mac reported no speech engine.'}</p>
+            <p>{apple.reason ?? 'This computer reported no speech engine.'}</p>
           </AlertDescription>
         </Alert>
+        <LanguageForm settings={settings} update={update} />
+      </div>
+    )
+  }
+
+  if (apple.engine === 'whisper') {
+    return (
+      <div className="space-y-4 text-sm">
+        <p className="flex items-center gap-2 text-green-600 dark:text-green-500">
+          <CheckCircle2 className="size-4" />
+          Transcribes on this PC with Whisper (whisper.cpp, built into Roo).
+          Your voice never leaves the computer and nothing is billed.
+        </p>
         <LanguageForm settings={settings} update={update} />
       </div>
     )
@@ -724,7 +746,7 @@ const BrowserEngineStatus: FC<{ settings: VoiceSettings }> = ({ settings }) => {
             builds like Roo don’t have, and in testing Roo’s on-device speech
             model installed and ran but returned no words. Shows live text while
             you speak when it does work. If dictation stays empty, switch to
-            This Mac or your AI provider.
+            {localEngineLabel(isMacPlatform())} or your AI provider.
           </p>
         </AlertDescription>
       </Alert>

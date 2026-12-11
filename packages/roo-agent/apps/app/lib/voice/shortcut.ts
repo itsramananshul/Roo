@@ -31,7 +31,7 @@ const MODIFIER_CODES: Record<ModifierToken, readonly string[]> = {
   Meta: ['MetaLeft', 'MetaRight'],
 }
 
-/** Right Option alone: easy to hold, and macOS and Chrome bind nothing to it. */
+/** Right Option (Right Alt off a Mac) alone: easy to hold, and the OS and Chrome bind nothing to it. */
 export const DEFAULT_VOICE_SHORTCUT: VoiceShortcut = ['AltRight']
 
 export interface ShortcutPreset {
@@ -57,6 +57,30 @@ export const VOICE_SHORTCUT_PRESETS: ShortcutPreset[] = [
     note: 'Either side. Avoid it if you use VoiceOver, which uses Control+Option.',
   },
 ]
+
+/**
+ * The same choices in Windows and Linux terms. No Windows-key preset: Windows
+ * opens the Start menu when the Windows key is let go on its own.
+ */
+export const OTHER_VOICE_SHORTCUT_PRESETS: ShortcutPreset[] = [
+  {
+    keys: ['AltRight'],
+    note: 'Recommended. Right Alt alone. An Alt shortcut typed with it cancels the recording. If your keyboard has AltGr there instead, pick another.',
+  },
+  {
+    keys: ['ControlRight'],
+    note: 'Right Ctrl alone. A Ctrl shortcut typed with it cancels the recording.',
+  },
+  {
+    keys: ['Control', 'Alt'],
+    note: 'Either side, no letter: hold Ctrl and Alt together. A Ctrl+Alt shortcut typed with them cancels the recording.',
+  },
+]
+
+/** The presets in the user's own keyboard's terms. */
+export function voiceShortcutPresets(isMac: boolean): ShortcutPreset[] {
+  return isMac ? VOICE_SHORTCUT_PRESETS : OTHER_VOICE_SHORTCUT_PRESETS
+}
 
 function isModifierToken(token: string): token is ModifierToken {
   return (MODIFIER_TOKENS as readonly string[]).includes(token)
@@ -178,7 +202,13 @@ export function shortcutWarning(
       return 'A single typing key would stop you typing it. Add a modifier, or use a modifier alone.'
     }
   }
-  if (shortcut.includes('Meta') && hasNonModifierKey(shortcut)) {
+  if (
+    !isMac &&
+    shortcut.every((token) => modifierOf(token) === 'Meta' || token === 'Meta')
+  ) {
+    return 'Windows opens the Start menu when you let go of the Windows key on its own. Add another key, or pick a preset.'
+  }
+  if (isMac && shortcut.includes('Meta') && hasNonModifierKey(shortcut)) {
     return 'On macOS, Chrome does not report releasing a key while ⌘ is held, so recording stops only when you let go of ⌘.'
   }
   return null

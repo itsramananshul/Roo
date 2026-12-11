@@ -27,6 +27,8 @@ import { HotkeyTracker, hasNonModifierKey } from './shortcut'
 import { isLocalTranscriptionAvailable } from './transcriptionClient'
 import {
   DEFAULT_VOICE_SETTINGS,
+  isMacPlatform,
+  localEngineLabel,
   readVoiceSettings,
   resolveVoiceEngine,
   resolveVoiceLanguage,
@@ -191,11 +193,11 @@ export function usePushToTalk({
         if (text) onTranscriptRef.current(text, { hold: effect.hold })
         else if (settingsRef.current.engine !== 'browser') {
           toast.info(
-            'Roo didn’t hear any words in that recording. Hold the key a little longer while you speak, or check the input device in System Settings → Sound.',
+            `Roo didn’t hear any words in that recording. Hold the key a little longer while you speak, or check the input device in ${isMacPlatform() ? 'System Settings → Sound' : 'Settings → System → Sound'}.`,
           )
         } else {
           toast.info(
-            'The browser’s speech engine returned no text. If that keeps happening, switch to “This Mac” or your AI provider in Settings → Voice input.',
+            `The browser’s speech engine returned no text. If that keeps happening, switch to “${localEngineLabel(isMacPlatform())}” or your AI provider in Settings → Voice input.`,
             {
               action: { label: 'Voice settings', onClick: openVoiceSettings },
             },

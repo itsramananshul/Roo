@@ -15,7 +15,7 @@ export interface LocalTranscriptionStatus {
   apple: {
     available: boolean
     reason?: string
-    engine?: 'speech-analyzer' | 'sf-speech'
+    engine?: 'speech-analyzer' | 'sf-speech' | 'whisper'
     locale?: string | null
     requestedLocale?: string
     modelStatus:

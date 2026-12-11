@@ -288,7 +288,7 @@ describe('/transcribe with a local engine', () => {
   })
 
   it('reports the OS limit off macOS', async () => {
-    const { local } = service({}, { platform: 'win32' })
+    const { local } = service({}, { platform: 'linux' })
     const routes = createTranscribeRoutes({ local })
     const res = await routes.request('/', form({ engine: 'local' }))
     expect(res.status).toBe(501)
@@ -325,7 +325,93 @@ describe('/transcribe with a local engine', () => {
   })
 })
 
+describe('on-device transcription on Windows', () => {
+  const BUNDLED = {
+    available: true,
+    binary: 'C:\\Roo\\resources\\bin\\whisper\\whisper-cli.exe',
+    model: 'C:\\Roo\\resources\\models\\whisper\\ggml-base-q5_1.bin',
+  }
+
+  function windows(
+    detect: () => typeof BUNDLED | ReturnType<typeof NO_WHISPER>,
+  ) {
+    const calls: { binary: string; args: string[] }[] = []
+    const local = new LocalTranscriptionService({
+      platform: 'win32',
+      runHelper: async (binary, args) => {
+        calls.push({ binary, args })
+        return {
+          exitCode: 0,
+          result: null,
+          stdout: ' Hello from\n Windows. \n',
+        }
+      },
+      helperPath: null,
+      detectWhisper: detect,
+    })
+    return { local, calls }
+  }
+
+  it('reports Roo’s whisper.cpp as the on-device engine', async () => {
+    const { local, calls } = windows(() => BUNDLED)
+    const status = await local.status('en-US')
+    expect(status.apple).toMatchObject({
+      available: true,
+      engine: 'whisper',
+      modelStatus: 'installed',
+      permission: { required: false },
+    })
+    expect(calls).toHaveLength(0)
+  })
+
+  it('transcribes with it through /transcribe', async () => {
+    const { local, calls } = windows(() => BUNDLED)
+    const routes = createTranscribeRoutes({ local })
+    const res = await routes.request(
+      '/',
+      form({ engine: 'local', language: 'en-US' }),
+    )
+    expect(res.status).toBe(200)
+    expect(((await res.json()) as { text: string }).text).toBe(
+      'Hello from Windows.',
+    )
+    expect(calls[0]?.binary).toBe(BUNDLED.binary)
+    expect(calls[0]?.args.slice(0, 2)).toEqual(['-m', BUNDLED.model])
+    expect(calls[0]?.args).toContain('en')
+  })
+
+  it('says the engine is missing from the build instead of blaming the OS', async () => {
+    const { local } = windows(NO_WHISPER)
+    const status = await local.status()
+    expect(status.apple.available).toBe(false)
+    expect(status.apple.reason).toContain('missing from this build')
+    const routes = createTranscribeRoutes({ local })
+    const res = await routes.request('/', form({ engine: 'local' }))
+    expect(((await res.json()) as { error: string }).error).toContain(
+      'missing from this build',
+    )
+  })
+})
+
 describe('detectWhisper', () => {
+  it('prefers the whisper.cpp in Roo’s resources, with .exe names on Windows', () => {
+    const status = detectWhisper({
+      env: { PATH: '/usr/bin' },
+      home: '/home/me',
+      platform: 'win32',
+      resourcesDir: '/roo/resources',
+      isExecutable: (path) =>
+        path === '/roo/resources/bin/whisper/whisper-cli.exe',
+      listDir: (dir) =>
+        dir === '/roo/resources/models/whisper' ? ['ggml-base-q5_1.bin'] : [],
+    })
+    expect(status).toEqual({
+      available: true,
+      binary: '/roo/resources/bin/whisper/whisper-cli.exe',
+      model: '/roo/resources/models/whisper/ggml-base-q5_1.bin',
+    })
+  })
+
   const exec = (paths: string[]) => (path: string) => paths.includes(path)
 
   it('finds whisper-cli in Homebrew and the largest ggml model', () => {

@@ -10,6 +10,7 @@ import {
   shortcutWarning,
   VOICE_SHORTCUT_PRESETS,
   type VoiceShortcut,
+  voiceShortcutPresets,
 } from './shortcut'
 
 const FLAG_OF: Record<string, keyof KeyLike> = {
@@ -232,6 +233,20 @@ describe('any combination can be recorded and used', () => {
     expect(edges).toEqual(['press', 'release'])
   })
 
+  it('offers Windows presets in Windows terms, with no Windows-key preset', () => {
+    const presets = voiceShortcutPresets(false)
+    expect(presets.map((preset) => preset.keys)).toEqual([
+      ['AltRight'],
+      ['ControlRight'],
+      ['Control', 'Alt'],
+    ])
+    for (const preset of presets) {
+      expect(preset.note).not.toMatch(/Option|Command|⌘|⌃|VoiceOver/)
+      expect(shortcutWarning(preset.keys, false)).toBeNull()
+    }
+    expect(voiceShortcutPresets(true)).toBe(VOICE_SHORTCUT_PRESETS)
+  })
+
   it('offers Control + Command as a preset', () => {
     expect(
       VOICE_SHORTCUT_PRESETS.some((preset) =>
@@ -288,6 +303,7 @@ describe('shortcut helpers', () => {
     expect(shortcutWarning(['AltRight'])).toBeNull()
     expect(shortcutWarning(['ShiftLeft'])).toContain('capital')
     expect(shortcutWarning(['KeyA'])).toContain('typing key')
-    expect(shortcutWarning(['Meta', 'KeyJ'])).toContain('⌘')
+    expect(shortcutWarning(['Meta', 'KeyJ'], true)).toContain('⌘')
+    expect(shortcutWarning(['MetaRight'])).toContain('Start menu')
   })
 })
