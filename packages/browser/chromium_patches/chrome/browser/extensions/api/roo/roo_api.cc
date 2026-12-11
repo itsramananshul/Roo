@@ -343,7 +343,7 @@ index 0000000000000000000000000000000000000000..6d29e9532896fb966092ea51c58bf163
 +#if BUILDFLAG(IS_MAC)
 +  const bool critical = params->options && params->options->critical &&
 +                        *params->options->critical;
-+  requested = browser_os_attention::RequestAttention(critical);
++  requested = roo_attention::RequestAttention(critical);
 +#endif
 +  return RespondNow(ArgumentList(
 +      roo::RequestAttention::Results::Create(requested)));
@@ -351,7 +351,7 @@ index 0000000000000000000000000000000000000000..6d29e9532896fb966092ea51c58bf163
 +
 +ExtensionFunction::ResponseAction RooCancelAttentionFunction::Run() {
 +#if BUILDFLAG(IS_MAC)
-+  browser_os_attention::CancelAttention();
++  roo_attention::CancelAttention();
 +#endif
 +  return RespondNow(NoArguments());
 +}
@@ -363,7 +363,7 @@ index 0000000000000000000000000000000000000000..6d29e9532896fb966092ea51c58bf163
 +
 +  bool set = false;
 +#if BUILDFLAG(IS_MAC)
-+  browser_os_attention::SetDockBadge(params->text);
++  roo_attention::SetDockBadge(params->text);
 +  set = true;
 +#endif
 +  return RespondNow(
