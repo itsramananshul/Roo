@@ -58,7 +58,9 @@ export const MessageContent = ({
 }: MessageContentProps) => (
   <div
     className={cn(
-      'is-user:dark flex w-fit flex-col gap-2 overflow-hidden text-sm',
+      // wrap-anywhere: a long word or URL wraps inside the bubble instead of
+      // running past the window edge and being cut off.
+      'is-user:dark wrap-anywhere flex w-fit min-w-0 max-w-full flex-col gap-2 overflow-hidden text-sm',
       // The user's own message: a blue bubble, tail at the bottom right.
       'group-[.is-user]:ml-auto group-[.is-user]:rounded-[18px] group-[.is-user]:rounded-br-md group-[.is-user]:bg-gradient-to-br group-[.is-user]:from-[#3f48ee] group-[.is-user]:to-[#3a7cf5] group-[.is-user]:px-3.5 group-[.is-user]:py-2.5 group-[.is-user]:text-[13.5px] group-[.is-user]:text-white group-[.is-user]:[&_a]:text-white group-[.is-user]:[&_a]:underline',
       'group-[.is-assistant]:w-full group-[.is-assistant]:text-foreground',
