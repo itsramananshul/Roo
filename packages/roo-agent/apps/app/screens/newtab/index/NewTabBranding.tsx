@@ -18,7 +18,7 @@ export const NewTabBranding: FC = () => {
           <img
             src={ProductLogoSvg}
             alt="Roo"
-            className="h-full w-full object-contain dark:drop-shadow-[0_0_1.5px_rgba(255,255,255,0.75)]"
+            className="h-full w-full object-contain"
           />
         </motion.div>
       </div>
