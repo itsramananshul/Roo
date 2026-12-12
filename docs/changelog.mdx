@@ -3,7 +3,211 @@ title: "Changelog"
 description: "What's new in Roo."
 ---
 
-<Update label="0.0.170" description="Documents, playbooks, watches, voice and a verified updater">
+## 0.0.185 · Dec 11, 2026
+
+Import from another browser on Windows.
+
+**Import from another browser, now on Windows**
+- **Settings → Import from another browser** finds Microsoft Edge, Google Chrome, Brave,
+  Comet and Opera on Windows, with every profile.
+- Bookmarks go into an "Imported from …" folder on the bookmarks bar. History brings your
+  most-visited pages of the last 90 days, so they show up as you type in the address bar.
+- Saved passwords are unlocked for your Windows account without a prompt and imported
+  through Roo's password manager; the temporary file is deleted afterwards. Passwords a
+  browser locks to itself (Chrome's newest encryption) are skipped, with steps to export them
+  yourself.
+- Nothing is uploaded. Website sign-ins (cookies) can't be moved from any browser: sign in
+  once in Roo. Chrome keeps using the built-in importer, which also carries visit dates.
+
+## 0.0.184 · Dec 11, 2026
+
+Windows updates install again.
+
+- In 0.0.182 and 0.0.183, **Settings → Updates** on Windows stayed on "Installing…": the
+  hidden helper that closes Roo and runs the installer died as soon as it started. It now
+  closes Roo, installs and reopens it.
+- On 0.0.182 or 0.0.183, install this release once by running
+  `Roo-0.0.184-x64-setup.exe` yourself. In-app updates work from then on, and your settings
+  and chats are kept.
+
+## 0.0.183 · Dec 11, 2026
+
+On-device voice input on Windows.
+
+**Voice input**
+- **This PC (on-device)** turns speech into text on the computer, like **This Mac** does on
+  a Mac. The Windows installer includes whisper.cpp with a small multilingual model. Nothing
+  is sent anywhere and nothing is billed.
+- On Windows the voice settings name Windows keys (Right Alt, Right Ctrl, Ctrl+Alt) and point
+  microphone help to Windows Settings.
+
+**Windows**
+- The Extensions menu draws normally again, with pin and close buttons. The browser now
+  starts with Chromium's test experiments off, as on macOS.
+
+## 0.0.182 · Dec 11, 2026
+
+Roo's own browser, built from Chromium source.
+
+**Browser**
+- On macOS and Windows the browser is now built from Chromium 155 source as Roo: an optimized
+  official release build with Roo's name and panda icon throughout. Its built-in usage
+  metrics and crash uploads are removed. Settings, tabs and chats carry over.
+- **Roo Assistant is part of the browser.** It is no longer an extension that Chromium can
+  switch off, so the "Turn on developer mode to use this extension" warning is gone.
+- The About page no longer tries Chromium's updater and reports an error; Roo updates through
+  its own updater.
+- Updating a Mac from 0.0.181 or earlier signs you out of websites once, because the browser
+  keeps its encryption key under a new Keychain name.
+
+**Voice and agent steps**
+- A silent recording now says the microphone is blocked and where to allow it, and an empty
+  transcript says no words were heard.
+- Agent steps from Claude Code and OpenCode show the tool's real input and result instead of
+  text like "execute (pending)".
+
+## 0.0.181 · Dec 10, 2026
+
+Clicks land again, and Windows gets a proper installer.
+
+**Agent**
+- **Clicks work again.** Roo's check that nothing covers a click target counted Roo's own
+  glowing border, so normal clicks were refused and the agent fell back to clicking by
+  screen position. The check now sees the page the way a real click does.
+- Small local models (8K, 16K) stay inside their context: the longest page text is shortened
+  instead of failing with "prompt is longer than the context length".
+- Page code run in the server-side `run` tool now points the model to `evaluate`,
+  `snapshot` or `read`.
+
+**Windows**
+- The panda icon on the taskbar, window, Alt-Tab, Start menu and shortcuts.
+- Old tabs that showed "This page has been blocked" are fixed on the first start.
+- No "unsupported command-line flag" bar, on Windows or macOS.
+- No firewall prompt: Roo's server listens on this computer only, and opens your local
+  network only while phone control is on.
+- The browser's helpers start reliably: the installer gives Windows' sandbox read access to
+  Roo's install folder.
+- A real installer with a welcome page, license and privacy page. It closes a running Roo by
+  itself, and in-app updates install quietly and reopen Roo.
+
+## 0.0.180 · Dec 10, 2026
+
+Includes the unreleased 0.0.178 and 0.0.179 changes. Ships for macOS and Windows.
+
+- **Claude Code and Codex start again on macOS.** Opened from Finder or the Dock, Roo now also
+  looks on your shell's PATH for Bun or npx, so they no longer fail with "Unable to start the
+  ACP agent".
+- **The agent no longer stops itself.** Roo's own glowing border and its Stop button are
+  hidden from the agent, so a model looking for "Submit" can't click Stop. The button still
+  works for you.
+- The "focus" page action works again.
+- **Thinking on or off for Ollama and LM Studio.** The provider's reasoning setting is passed
+  through, and "none" turns thinking off.
+
+## 0.0.177 · Dec 10, 2026
+
+Small local models act on the page.
+
+- Models with a small context window get two extra tools: one to look up any of Roo's other
+  tools by what it does, and one to run it.
+- Their tool calls run one at a time, in order, so "pick this option" and "Submit" no longer
+  collide.
+- They are told to act with tools, and never to claim a click or submit that no tool result
+  shows.
+- For every model: checked radio buttons and checkboxes now show as checked in the page
+  reader.
+
+## 0.0.176 · Dec 10, 2026
+
+- Models with a context window under 32K tokens (such as an Ollama model at 8K) get the core
+  browser tools that fit, with shorter descriptions, and long tool results are clipped.
+  Models with larger windows are unchanged.
+
+## 0.0.175 · Dec 10, 2026
+
+Each side panel stays on the chat you chose.
+
+**Chats and phone**
+- A side panel switches chats only when you switch it. A run from your phone, another chat
+  or a restart can't take it over.
+- Opening a running chat from history shows the live run, and sending while it runs steers
+  the agent. Retry never sends a message twice.
+- The phone can pick the model, the coding agent and its model, and the access mode.
+
+**Coding agents and long tasks**
+- Each coding-agent tool call shows as one step with its real result, and a hung agent is
+  restarted. Python, the code checker and plots are available to every connected agent.
+- A page that stops answering reports back after about 25 seconds instead of 2 minutes.
+  Clicks and scrolls in background tabs are fast.
+- Interrupted tasks resume on every provider and keep their panel through a restart.
+
+## 0.0.174 · Dec 10, 2026
+
+New tools, and tasks that keep moving.
+
+**New tools**
+- **Videos:** worked on in a hidden, muted copy of the page. On-screen text, lecture slides
+  (PDF or PowerPoint), chapters, word timings, English translation, and clips, GIFs or
+  audio.
+- **Audio:** transcribe audio links, files and Voice Memos (needs Full Disk Access on macOS).
+- **Python:** a private session with numpy, sympy, pandas, scipy and matplotlib, with no
+  network for the code it runs. It installs itself on first use (about 90 MB).
+- **Code checker** for Python, JavaScript/TypeScript, C/C++ and Java, **exact math and
+  science** (units, constants, equation balancing, PubChem lookups), **plots** and
+  **citations** (DOI, ISBN, arXiv or link to APA, MLA, Chicago, ACS or BibTeX).
+
+**Tasks keep moving**
+- Waits report back every 30 seconds, and steps return when a dialog pops up, a tab closes
+  or a site stops answering. Silent agents and models are nudged, restarted and resumed.
+- Stop works while an agent starts, and queued messages are no longer lost.
+- A new phone chat interface made for phones, in light and dark.
+- The orange glow and tab dot show again on every tab an agent works in. Notifications carry
+  Roo's name and icon, and simple questions can be answered from them.
+
+## 0.0.173 · Dec 9, 2026
+
+Agents watch videos, and tasks don't collide.
+
+- **Watch a video:** a timestamped transcript (from captions, or transcribed on your Mac),
+  screenshots at chosen times or on scene changes, or both on one timeline. Protected videos
+  can't be captured.
+- **Many tasks at once:** tasks in different tabs keep their own page, downloads, pop-ups and
+  dialogs, and can't touch each other's tabs.
+- A server crash that ended every task ("Connection failed") is fixed, and if Roo's local
+  server stops anyway, Roo restarts it and interrupted tasks continue.
+
+## 0.0.172 · Dec 9, 2026
+
+Steer now, and your access mode decides when the agent stops.
+
+- **Steer now** (the lightning bolt next to Send) stops the current step and acts on your
+  message right away. It works with Roo's own agent, Claude Code and Codex. Send still queues
+  a message for the next step.
+- **Full access** finishes without asking and stops only for a password, CAPTCHA, 2FA code or
+  payment details it can't get. **Auto** asks only for what only you can resolve. **Manual**
+  says what it is about to change and waits.
+- Memory no longer turns a one-off request into a rule for every chat.
+
+## 0.0.171 · Dec 9, 2026
+
+Recover instead of stopping, and import from other browsers on macOS.
+
+- When a browser step fails, the agent takes a fresh look and tries another way. Brief model
+  errors are retried.
+- Roo learns the steps that worked on a site and suggests them next time. It never stores
+  text you typed unless it was in your request. **Settings → Memory** has **Forget learned
+  site steps**.
+- Runs continue in the background and resume after Roo restarts. Agents can read up to 10
+  tabs and web PDFs in one call. Browsing memory is on by default.
+- The orange glow and a tab dot show only on tabs the agent works in. Agents open tabs in the
+  background and never switch tabs on their own.
+- **Settings → Import from another browser** brings in bookmarks, recent history and saved
+  passwords from Chrome, Safari, Edge, Brave, Comet and Opera on macOS.
+- Built-in apps connect without your own Klavis key.
+
+## 0.0.170 · Dec 9, 2026
+
+Documents, playbooks, watches, voice and a verified updater.
 
 **Read and write real documents**
 - `document_read` reads PDF, DOCX, XLSX, PPTX, CSV, Markdown, text, JSON, HTML and images.
@@ -92,9 +296,10 @@ description: "What's new in Roo."
   code signature are checked before Roo quits, and a failed install restores the previous
   version.
 
-</Update>
 
-<Update label="0.0.169 and earlier" description="The native Roo side panel">
+## 0.0.169 and earlier
+
+The native Roo side panel.
 
 - A native agent side panel (Alt+A or the toolbar)
   backed by a local server. Runs continue while you browse, and conversations run in parallel,
@@ -116,4 +321,3 @@ description: "What's new in Roo."
 - Drag and drop that sortable lists and HTML5 drop targets actually register.
 - Roo branding throughout the extension.
 
-</Update>
