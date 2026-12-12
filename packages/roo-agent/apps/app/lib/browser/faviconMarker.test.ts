@@ -142,7 +142,7 @@ describe('drawMarkedIcon', () => {
     return { calls, painter }
   }
 
-  it('draws the icon, cuts a ring and paints the orange dot top-right', () => {
+  it('draws the icon, cuts a ring and paints the blue dot top-right', () => {
     const { calls, painter } = recorder()
     drawMarkedIcon(
       painter as unknown as IconPainter,

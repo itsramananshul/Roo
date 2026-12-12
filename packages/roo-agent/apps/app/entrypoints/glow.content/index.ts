@@ -21,7 +21,7 @@ let working: WorkingGlow | null = null
 let faviconMarker: FaviconMarker | null = null
 
 /**
- * The orange dot on this tab's favicon. It follows the same working-tab
+ * The blue dot on this tab's favicon. It follows the same working-tab
  * signal as the glow, but unlike the overlay it stays while the tab is in
  * the background: that is where the tab list needs it.
  */
@@ -48,23 +48,23 @@ function injectStyles(): void {
       0% {
         box-shadow:
           inset 0 0 ${58 * t}px ${26 * t}px transparent,
-          inset 0 0 ${50 * t}px ${22 * t}px rgba(251, 102, 24, 0.06),
-          inset 0 0 ${42 * t}px ${18 * t}px rgba(251, 102, 24, 0.12),
-          inset 0 0 ${34 * t}px ${14 * t}px rgba(251, 102, 24, 0.18);
+          inset 0 0 ${50 * t}px ${22 * t}px rgba(52, 102, 246, 0.06),
+          inset 0 0 ${42 * t}px ${18 * t}px rgba(52, 102, 246, 0.12),
+          inset 0 0 ${34 * t}px ${14 * t}px rgba(52, 102, 246, 0.18);
       }
       50% {
         box-shadow:
           inset 0 0 ${72 * t}px ${35 * t}px transparent,
-          inset 0 0 ${64 * t}px ${32 * t}px rgba(251, 102, 24, 0.10),
-          inset 0 0 ${54 * t}px ${26 * t}px rgba(251, 102, 24, 0.18),
-          inset 0 0 ${46 * t}px ${22 * t}px rgba(251, 102, 24, 0.24);
+          inset 0 0 ${64 * t}px ${32 * t}px rgba(52, 102, 246, 0.10),
+          inset 0 0 ${54 * t}px ${26 * t}px rgba(52, 102, 246, 0.18),
+          inset 0 0 ${46 * t}px ${22 * t}px rgba(52, 102, 246, 0.24);
       }
       100% {
         box-shadow:
           inset 0 0 ${58 * t}px ${26 * t}px transparent,
-          inset 0 0 ${50 * t}px ${22 * t}px rgba(251, 102, 24, 0.06),
-          inset 0 0 ${42 * t}px ${18 * t}px rgba(251, 102, 24, 0.12),
-          inset 0 0 ${34 * t}px ${14 * t}px rgba(251, 102, 24, 0.18);
+          inset 0 0 ${50 * t}px ${22 * t}px rgba(52, 102, 246, 0.06),
+          inset 0 0 ${42 * t}px ${18 * t}px rgba(52, 102, 246, 0.12),
+          inset 0 0 ${34 * t}px ${14 * t}px rgba(52, 102, 246, 0.18);
       }
     }
 

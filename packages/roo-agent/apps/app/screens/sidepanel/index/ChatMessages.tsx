@@ -1,6 +1,7 @@
 import type { UIMessage } from 'ai'
-import { Bot, RotateCcw } from 'lucide-react'
+import { RotateCcw } from 'lucide-react'
 import { type FC, Fragment } from 'react'
+import PandaFace from '@/assets/roo_panda_face.png'
 import {
   Conversation,
   ConversationContent,
@@ -145,6 +146,7 @@ export const ChatMessages: FC<ChatMessagesProps> = ({
                       'ring-2 ring-[var(--accent-orange)]/50 ring-offset-2 ring-offset-background',
                   )}
                 >
+                  {message.role === 'assistant' && <RooReplyMark />}
                   <MessageContent>
                     {action ? (
                       <UserActionMessage action={action} />
@@ -245,9 +247,12 @@ export const ChatMessages: FC<ChatMessagesProps> = ({
 
       {isStreaming && (
         <div className="flex animate-fadeInUp gap-2 px-3">
-          <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[var(--accent-orange)] text-white">
-            <Bot className="h-3.5 w-3.5" />
-          </div>
+          <img
+            src={PandaFace}
+            alt="Roo"
+            className="h-7 w-7 shrink-0 object-contain"
+            draggable={false}
+          />
           <div className="flex items-center gap-1 rounded-xl rounded-tl-none border border-border/50 bg-card px-3 py-2.5 shadow-sm">
             <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-[var(--accent-orange)] [animation-delay:-0.3s]" />
             <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-[var(--accent-orange)] [animation-delay:-0.15s]" />
@@ -259,3 +264,16 @@ export const ChatMessages: FC<ChatMessagesProps> = ({
     </>
   )
 }
+
+/** Roo's panda and name above each of its replies. */
+const RooReplyMark: FC = () => (
+  <span className="flex items-center gap-1.5 font-semibold text-[12px] text-foreground/80">
+    <img
+      src={PandaFace}
+      alt=""
+      className="h-5 w-5 object-contain"
+      draggable={false}
+    />
+    Roo
+  </span>
+)
