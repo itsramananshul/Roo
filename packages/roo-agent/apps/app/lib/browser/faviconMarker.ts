@@ -1,5 +1,5 @@
 /**
- * Working-tab favicon marker: an orange dot on the favicon of every tab the
+ * Working-tab favicon marker: a blue dot on the favicon of every tab the
  * agent is working in, so the tab strip / vertical tab list shows which tabs
  * are in use. The browser UI itself cannot be changed, so the glow content
  * script swaps the page's icon for a canvas copy of it with a dot in the

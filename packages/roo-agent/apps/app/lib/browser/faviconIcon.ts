@@ -1,10 +1,10 @@
 /**
  * Drawing half of the working-tab favicon marker (see faviconMarker.ts):
- * which page icon to draw, and the canvas copy of it with Roo's orange dot.
+ * which page icon to draw, and the canvas copy of it with Roo's blue dot.
  */
 
-/** Roo's glow orange (the glow overlay's rgba(251, 102, 24)). */
-export const MARK_COLOR = '#fb6618'
+/** Roo blue (the glow overlay's rgba(52, 102, 246)). */
+export const MARK_COLOR = '#3466f6'
 const NEUTRAL_COLOR = '#9aa0a6'
 /** Canvas edge in pixels: a 16dip tab icon on a 2x display. */
 export const ICON_SIZE = 32
