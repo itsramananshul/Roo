@@ -1,11 +1,11 @@
 # Roo for Windows
 
 `build-windows.ps1` builds Roo for Windows x64 and its per-user installer,
-`dist\Roo-<version>-x64-setup.exe`. It takes the prebuilt upstream browser
-0.52.1.1 for Windows x64 (Chromium 155.0.8318.26), the same build the macOS
-package uses, and repackages it, the way `packaging/macos/build-macos.sh` does
-on a Mac. Nothing is compiled from Chromium source, and the upstream installer
-is never run: its payload is only unpacked.
+`dist\Roo-<version>-x64-setup.exe`. Since 0.0.182 it packages Roo's own
+browser, compiled from Chromium source with the patch series in
+`packages/browser`. The browser comes in as `chrome.7z`, the payload the
+Chromium build writes next to `mini_installer.exe`; how to build it is in
+`docs/project/CHROMIUM_REBUILD.md` ("Building on Windows").
 
 The version comes from `ROO_VERSION` in `packaging/macos/build-macos.sh`, so
 both platforms ship the same release number.
@@ -22,8 +22,9 @@ both platforms ship the same release number.
   otherwise the script sets up its own (below). Not needed with `-StageOnly`.
 - Bun, to build the server and the extension.
 
+- `chrome.7z` from a Roo Chromium build (see above).
+
 The first run downloads, and checks against pinned SHA-256 hashes:
-- the upstream installer (135 MB, from the project's GitHub release);
 - 7-Zip 26.06 (`7zr.exe`, then `7z.exe` from the official x64 package);
 - rcedit 2.0.0;
 - uv 0.13.10;
@@ -49,8 +50,8 @@ cd apps\app; bun run build; cd ..\..
 Then, in `packaging\windows`:
 
 ```powershell
-.\build-windows.ps1              # stage and build dist\Roo-<version>-x64-setup.exe
-.\build-windows.ps1 -StageOnly   # stage only, into build\stage\Roo
+.\build-windows.ps1 -BrowserArchive <out>\chrome.7z              # build dist\Roo-<version>-x64-setup.exe
+.\build-windows.ps1 -BrowserArchive <out>\chrome.7z -StageOnly   # stage only, into build\stage\Roo
 ```
 
 The server artifact is pinned by hash (`$ServerZipSha256`). After a rebuild,
@@ -62,7 +63,7 @@ Or let the script build both from this checkout (after `bun install` in
 `packages/roo-agent`):
 
 ```powershell
-.\build-windows.ps1 -BuildServer -BuildExtension
+.\build-windows.ps1 -BrowserArchive <out>\chrome.7z -BuildServer -BuildExtension
 ```
 
 A server built this way is checked by version, not by the pin.
@@ -71,6 +72,7 @@ Options:
 
 | Option | Default | Use |
 | --- | --- | --- |
+| `-BrowserArchive <path>` | `$env:ROO_BROWSER_ARCHIVE` | Required: `chrome.7z` from Roo's Chromium build. |
 | `-BuildServer` | off | Build the windows-x64 server first and use it. |
 | `-ServerZip <path>` | `assets\roo-server-resources-windows-x64.zip` | A server artifact built elsewhere (see the pin rules below). |
 | `-BuildExtension` | off | Run `bun run build` in `apps\app` first. |
@@ -79,7 +81,6 @@ Options:
 | `-CacheDir <path>` | `$env:ROO_WIN_CACHE_DIR`, else `<WorkDir>\cache` | Pinned downloads. |
 | `-OutDir <path>` | `$env:ROO_WIN_OUT_DIR`, else `dist` | The installer. |
 | `-ReleaseTag <tag>` | `$env:GITHUB_REF_NAME` on a tag build | Fails unless it is `v<ROO_VERSION>`. |
-| `-UpstreamInstaller <path>` | download | A local copy of the upstream installer (still hash-checked). |
 | `-StageOnly` | off | Stop after staging. |
 
 The script never prompts. Any failure exits with code 1; in GitHub Actions it
@@ -100,13 +101,15 @@ To build the Windows installer for every release, on a GitHub Actions
 - id: build
   shell: pwsh
   run: >
-    packaging/windows/build-windows.ps1 -BuildServer -BuildExtension
-    -ReleaseTag '${{ github.event.release.tag_name }}'
+    packaging/windows/build-windows.ps1 -BrowserArchive "$env:ROO_BROWSER_ARCHIVE"
+    -BuildServer -BuildExtension -ReleaseTag '${{ github.event.release.tag_name }}'
 - run: gh release upload '${{ github.event.release.tag_name }}' '${{ steps.build.outputs.setup }}'
   env: { GH_TOKEN: '${{ github.token }}' }
 ```
 
-This is only an outline; the real workflow file is not in this branch.
+This is only an outline; the real workflow file is not in this branch. A
+hosted runner can't compile Chromium, so `chrome.7z` has to come from a
+separate Chromium build.
 
 - The runner already has Python, Node, curl and the .NET Framework compiler.
   If Inno Setup 6 is not installed, the script sets up the pinned portable copy
@@ -116,8 +119,8 @@ This is only an outline; the real workflow file is not in this branch.
   version, and the extension too.
 - The step outputs `setup` (the installer's full path) and `sha256`, written to
   `GITHUB_OUTPUT`.
-- Caching `packaging/windows/build/cache` (or `-CacheDir`) saves the 135 MB
-  upstream download; everything in it is hash-checked on each run.
+- Caching `packaging/windows/build/cache` (or `-CacheDir`) saves the pinned
+  tool downloads; everything in it is hash-checked on each run.
 
 **Pin rules for the server.** The pinned hash protects local builds from a stale
 artifact. A server built in the same run cannot be stale, so it is checked
@@ -135,91 +138,68 @@ In every case, the script checks:
 
 ## What the script does
 
-1. **Downloads.** Fetches and hash-checks the upstream installer, 7-Zip,
-   rcedit, uv and, when none is installed, Inno Setup. With `-BuildServer` or
+1. **Downloads.** Fetches and hash-checks 7-Zip, rcedit, uv, whisper.cpp and
+   its model and, when none is installed, Inno Setup. With `-BuildServer` or
    `-BuildExtension`, it first builds those from this checkout.
-2. **Extracts.** Unpacks the browser (`Chrome-bin`) from the installer with
-   7-Zip into `build\stage\Roo\browser`.
+2. **Extracts.** Unpacks the browser from `chrome.7z` with 7-Zip into
+   `build\stage\Roo\browser`.
 3. **Checks the extension catalog and component.** In `chrome.dll`, it checks
    for the unused CRX catalog slot (`gjohmeciopdblcfajhhmcimkbclfaefi`) and the
    Roo Assistant component ID.
 4. **Checks the CRX catalog.** It verifies that `bundled_extensions.json` is
    empty and the browser ships no bundled CRX files.
-5. **Prepares the browser.** It renames the browser executable to
-   `RooNav.exe` and removes the unused bundled server and tile images.
-6. **Uses the source browser's resource paks.** Roo's Chromium series supplies
-   the branding.
-7. **Stamps the version resources.** rcedit sets Company, Product and
+5. **Prepares the browser** with `tools\rebrand-windows.py stage`: renames
+   `chrome.exe` to `RooNav.exe` (and the references to it inside the
+   binaries), and removes the browser's own server folder and the Start-tile
+   images. Roo ships its server separately.
+6. **Stamps the version resources.** rcedit sets Company, Product and
    Description to "Roo" on every browser exe and dll, and the Roo icon on the
    exes.
    - File and product versions stay as they are: the browser finds its
      version folder from its own version resource.
-   - Third-party libraries (Direct3D, Vulkan, SwiftShader, WinSparkle) keep
-     their makers' names.
-8. **Verifies the rebrand** with `tools\rebrand-windows.py verify`. The build
-   fails on any name, string or visible pak text in the forbidden list.
-9. **Adds Roo Assistant** in `browser\roo_assistant\` beside `RooNav.exe`.
+   - Third-party libraries (Direct3D, Vulkan, SwiftShader) keep their makers'
+     names.
+7. **Checks the names** with `tools\rebrand-windows.py verify-roo`. The build
+   fails on any BrowserOS or BrowserClaw name, or a `posthog.com` or
+   `sentry.io` string, outside a short list of allowed exceptions, which it
+   prints.
+8. **Adds Roo Assistant** in `browser\roo_assistant\` beside `RooNav.exe`.
    The fixed manifest key keeps the ID `iabchgbhjfnkjmbmhcncfjmjbdiomica` and
    the manifest grants the `roo` permission for `chrome.roo`.
-10. **Adds the agent server** in `server\resources\bin\roo-server.exe`, with
-    its version resource set to the release version.
-11. **Adds `uv.exe`** next to the server, for the Python tools.
-12. **Compiles the launcher** (`launcher\RooLauncher.cs`) into `Roo.exe`. The
+9. **Adds the agent server** in `server\resources\bin\roo-server.exe`, with
+   its version resource set to the release version.
+10. **Adds `uv.exe`** next to the server, for the Python tools, and
+    **whisper.cpp** with its model, for on-device voice input.
+11. **Compiles the launcher** (`launcher\RooLauncher.cs`) into `Roo.exe`. The
     build first checks that the ACP adapters it warms match
     `apps/server/src/lib/agents/host-acp/config.ts`.
-13. **Builds the installer** from `roo.iss` with Inno Setup.
+12. **Builds the installer** from `roo.iss` with Inno Setup.
 
-### Rebranding
+### Branding and telemetry
 
-Windows must show only Roo. `tools\rebrand-windows.py` makes the following
-changes.
+Roo's Chromium series does the branding at build time: product names, the
+Windows install constants (registry root `HKCU\Software\Roo`, AppUserModelID
+`Roo-Browser`, ProgIDs `RooBrHTML` / `RooBrPDF`, URL scheme `roo-browser`),
+strings, icons and error pages. The usage-metrics service, crash upload and
+BrowserOS update feeds are not compiled in. See
+`docs/project/CHROMIUM_REBUILD.md`.
 
-**Renames.**
-- `chrome.exe` becomes `RooNav.exe`, so Task Manager and the file properties
-  say Roo.
-- The upstream agent server and the Start-tile images are removed.
+The launcher still starts the browser with `--disable-updates`, and Roo's own
+updater replaces it. `tools\rebrand-windows.py` keeps its `patch` and `verify`
+modes, the byte-level rebrand of the old prebuilt upstream browser, but
+releases no longer use them.
 
-**Binary strings.** Patches every exe and dll with same-length replacements,
-in ASCII and UTF-16:
-- the product names;
-- the install constants in `chrome_elf.dll`:
-  - registry root `HKCU\Software\Roo\browser`;
-  - taskbar AppUserModelID `Roo-Browser.<user>`;
-  - ProgIDs `RooBrHTML` and `RooBrPDF`;
-  - URL scheme `roo-browser`;
-- the notification name, error messages, the flags page and toolbar strings.
+What `verify-roo` allows, and why:
+- `browseros`, `BROWSEROS_DIR` and `.browseros`: read once to move settings
+  and data from older installs.
+- C++ identifiers that kept their upstream names. They appear only as type
+  and function names.
 
-**Telemetry and updates.** The product-analytics endpoint and key, the crash
-upload URL and the update server all point at `*.invalid`, so nothing can
-reach them. That includes the feed of the browser's built-in updater
-library. The launcher also maps those hosts to nowhere
-(`--host-resolver-rules`) and starts the browser with `--disable-updates`.
-The upstream installer never runs, so its updater service and scheduled
-tasks are never registered.
+Outside the browser, `roo-server.exe` contains "posthog.com" in a
+site-recognition table (data about websites, not an endpoint).
 
-**Paks.** Rewrites the product strings in every pak, including the welcome
-(onboarding) page and the Lighthouse error-reporting key.
-
-Internal identifiers stay as they are:
-- the extension API namespace;
-- preference keys;
-- command-line switches;
-- environment variable names;
-- internal page hosts such as the onboarding page's `chrome://` URL.
-
-Renaming them would break the profile or the agent, and the user never sees
-them.
-
-What remains, and why:
-- `Roo.exe` contains the three blocked host names, as its own block list.
-- `roo-server.exe` contains "posthog.com" in a site-recognition table (data
-  about websites, not an endpoint). It also contains one sentence in the
-  agent's system prompt that names the upstream product, telling the model not
-  to use that product's tools.
-- One database migration mentions the upstream name in SQL comments.
-
-The browser's About page and `chrome://version` say Roo, and the welcome page
-says "Hi, I'm Roo." Window titles end in "- Roo".
+The browser's About page and `chrome://version` say Roo, and window titles end
+in "- Roo".
 
 ## Install
 
@@ -258,11 +238,8 @@ Everything Roo writes lives in `%LOCALAPPDATA%\Roo`:
 Uninstalling removes the program folder and shortcuts. The data folder stays.
 
 If the browser is started by itself, without the launcher, it uses
-`%LOCALAPPDATA%\Roo\browser\User Data`.
-- This is never Roo's real profile, which the launcher always passes
-  explicitly.
-- The folder name is set by a fixed-length string inside the browser binary,
-  so it cannot be `browser-default` like on macOS.
+`%LOCALAPPDATA%\Roo\User Data`. This is never Roo's real profile, which the
+launcher always passes explicitly.
 
 ## The launcher
 
@@ -324,18 +301,8 @@ refills itself. For upgrades from later Roo versions that already use
 `iabchgbhjfnkjmbmhcncfjmjbdiomica`, Chromium migrates the install metadata to
 the built-in component and keeps the storage under that ID.
 
-## Updating the upstream browser build
+## Updating the browser
 
-1. Update the pins (installer URL and hash) in `build-windows.ps1`.
-2. Run `.\build-windows.ps1 -StageOnly` once. It extracts the new build into
-   `build\mini\Chrome-bin`, then stops at the first pinned file that differs.
-3. Rebuild the paks:
-
-   ```powershell
-   python -I tools\make-windows-paks.py --source-dir build\mini\Chrome-bin\<chromium version> --out assets\paks
-   ```
-
-4. Paste the printed hashes into `build-windows.ps1`, and regenerate
-   `assets\paks\upstream-paks.json`.
-5. Check that `tools\rebrand-windows.py verify` still passes. A new build may
-   carry new strings.
+Rebuild Chromium with the patch series as described in
+`docs/project/CHROMIUM_REBUILD.md`, then pass the new `chrome.7z` with
+`-BrowserArchive`. Nothing in this folder pins the browser build.
