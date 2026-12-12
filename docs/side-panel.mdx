@@ -75,15 +75,21 @@ Open/Download card for Office files. Up to 8 previews per message.
 
 You don't have to wait for the agent to finish. While a run is live, the composer stays
 open: **Send** ("Send without stopping the run") delivers your message into the run, and a
-red **Stop** sits next to it. The lightning-bolt button (**Interrupt and send now**) stops the
+red **Stop** sits next to it. The return-arrow button (**Interrupt and send now**) stops the
 current step and has the agent act on your message right away. Messages already waiting get
-the same button.
+the same button (**Now** or **Send now**).
 
 - With a model provider, the message is folded into the agent's **next step** of the same turn.
 - With a CLI agent, it is queued and sent as the **next turn** of the same run.
 
-Messages waiting to be read show as chips above the composer ("Sent to the agent while it
-works"). While a chip is still queued you can **Edit** it or **Cancel** it. If you stop the
+Messages waiting to be read show in one of two ways, chosen in **Settings → Appearance →
+Messages while Roo works**:
+
+- **"Up next" card** (the default): a list above the composer, in the order the agent reads them.
+- **Bubbles in the chat**: dashed bubbles at the end of the chat that turn solid once the agent
+  has the message.
+
+While a message is still waiting you can **Edit** it or **Remove** it. If you stop the
 run before the agent reads a message, it is marked "Not delivered" and the agent is told
 not to act on it.
 

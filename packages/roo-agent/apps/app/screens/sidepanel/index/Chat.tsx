@@ -22,7 +22,7 @@ import { ChatFooter } from './ChatFooter'
 import { ChatMessages } from './ChatMessages'
 import { GoalBanner } from './GoalBanner'
 import { IncognitoNotice } from './IncognitoNotice'
-import { SteerQueueChips } from './SteerQueueChips'
+import { SteerQueueCard } from './SteerQueueCard'
 
 /**
  * @public
@@ -306,7 +306,7 @@ export const Chat = () => {
 
       <GoalBanner />
 
-      <SteerQueueChips />
+      <SteerQueueCard />
 
       <ChatFooter
         accessMode={accessMode}
