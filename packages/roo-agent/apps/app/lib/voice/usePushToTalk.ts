@@ -38,8 +38,11 @@ import {
   withVoiceDefaults,
 } from './voiceSettings'
 
-const VOICE_NO_TEXT_TOAST_ID = 'voice-no-text'
+// Every voice notice uses one id, so a new one replaces the last instead of
+// stacking over the message box and the mic button, and each closes itself.
+const VOICE_TOAST_ID = 'voice-notice'
 const VOICE_NO_TEXT_TOAST_MS = 6000
+const VOICE_ERROR_TOAST_MS = 8000
 
 export const VOICE_SETTINGS_URL = '/app.html#/settings/voice'
 
@@ -74,7 +77,10 @@ export function reportVoiceError(error: unknown): void {
   if (error instanceof DOMException && error.name === 'AbortError') return
   if (!(error instanceof VoiceError)) {
     logError(error, { message: 'Voice input failed unexpectedly' })
-    toast.error('Voice input failed. Try again.')
+    toast.error('Voice input failed. Try again.', {
+      id: VOICE_TOAST_ID,
+      duration: VOICE_ERROR_TOAST_MS,
+    })
     return
   }
   const action =
@@ -85,7 +91,11 @@ export function reportVoiceError(error: unknown): void {
         : error.action === 'open-voice-settings'
           ? { label: 'Voice settings', onClick: openVoiceSettings }
           : undefined
-  toast.error(error.message, { action, duration: 10_000 })
+  toast.error(error.message, {
+    id: VOICE_TOAST_ID,
+    action,
+    duration: VOICE_ERROR_TOAST_MS,
+  })
 }
 
 export interface PushToTalkOptions {
@@ -200,13 +210,13 @@ export function usePushToTalk({
             `Roo didn’t hear any words in that recording. Speak a little longer, or check the input device in ${isMacPlatform() ? 'System Settings → Sound' : 'Settings → System → Sound'}.`,
             // One notice at a time that goes away on its own, so repeated
             // empty recordings don't stack notices over the composer.
-            { id: VOICE_NO_TEXT_TOAST_ID, duration: VOICE_NO_TEXT_TOAST_MS },
+            { id: VOICE_TOAST_ID, duration: VOICE_NO_TEXT_TOAST_MS },
           )
         } else {
           toast.info(
             `The browser’s speech engine returned no text. If that keeps happening, switch to “${localEngineLabel(isMacPlatform())}” or your AI provider in Settings → Voice input.`,
             {
-              id: VOICE_NO_TEXT_TOAST_ID,
+              id: VOICE_TOAST_ID,
               duration: VOICE_NO_TEXT_TOAST_MS,
               action: { label: 'Voice settings', onClick: openVoiceSettings },
             },
