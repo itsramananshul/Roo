@@ -151,6 +151,8 @@ for (const [i, { slug, group }] of flat.entries()) {
     .replace('{{toc}}', tocHtml)
     .replace('{{pager}}', pager)
     .replace('{{content}}', html)
+    // The changelog also lists releases published since this build (src/changelog.js).
+    .replace('</body>', slug === 'changelog' ? '<script src="/changelog.js" defer></script>\n</body>' : '</body>')
   const dest = slug === 'index' ? join(out, 'docs', 'index.html') : join(out, 'docs', `${slug}.html`)
   mkdirSync(dirname(dest), { recursive: true })
   writeFileSync(dest, page)

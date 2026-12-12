@@ -194,6 +194,7 @@ footer a:hover { color: var(--ink); }
 .prose .desc { font-size: 18px; color: var(--muted); margin: 0 0 28px; }
 .prose h2 { font-size: 25px; letter-spacing: -0.025em; margin: 40px 0 12px; font-weight: 640; scroll-margin-top: 96px; }
 .prose h3 { font-size: 19px; letter-spacing: -0.015em; margin: 28px 0 8px; font-weight: 620; scroll-margin-top: 96px; }
+.prose h4 { font-size: 16px; margin: 20px 0 6px; font-weight: 620; }
 .prose p, .prose li { font-size: 16px; color: #262b3d; }
 .prose a { color: var(--blue); text-decoration: none; }
 .prose a:hover { text-decoration: underline; }
