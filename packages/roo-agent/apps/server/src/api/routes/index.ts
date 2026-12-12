@@ -15,6 +15,7 @@ import {
 } from '../../lib/transcription/screen-text'
 import { installVideoSpeechTranscriber } from '../../lib/transcription/video-speech'
 import { UpdateService } from '../../lib/updates/update-service'
+import { requireLoopbackPeer } from '../middleware/require-loopback-peer'
 import { requireTrustedOrigin } from '../middleware/require-trusted-origin'
 import { ConversationRuns } from '../services/conversation-runs'
 import type { KlavisService } from '../services/klavis'
@@ -120,6 +121,9 @@ export function createApiRoutes(deps: CreateApiRoutesDeps): Hono<Env> {
   // Hono mounts the module at '/remote', so the trailing-slash form a
   // browser may add is not routed; send it to the canonical page.
   app.get('/remote/', (c) => c.redirect('/remote', 302))
+  // Everything below answers only this computer, even while phone control
+  // also serves the app on the LAN addresses.
+  app.use('/*', requireLoopbackPeer())
   app.use('/*', requireTrustedOrigin())
 
   // System and runtime routes behind the trusted-origin check.
