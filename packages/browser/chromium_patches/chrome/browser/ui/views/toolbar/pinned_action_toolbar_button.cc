@@ -1,5 +1,5 @@
 diff --git a/chrome/browser/ui/views/toolbar/pinned_action_toolbar_button.cc b/chrome/browser/ui/views/toolbar/pinned_action_toolbar_button.cc
-index 80dbf1e8b81ecba427928e58f012a67aafa988db..4904411ab707aaf9895bc584da1d16583db63cb6 100644
+index 80dbf1e8b81ecba427928e58f012a67aafa988db..faec4663eaa5cddb93cab404f36ca5c6554f3458 100644
 --- a/chrome/browser/ui/views/toolbar/pinned_action_toolbar_button.cc
 +++ b/chrome/browser/ui/views/toolbar/pinned_action_toolbar_button.cc
 @@ -13,13 +13,19 @@
@@ -94,21 +94,20 @@ index 80dbf1e8b81ecba427928e58f012a67aafa988db..4904411ab707aaf9895bc584da1d1658
  void PinnedActionToolbarButton::UpdateIcon() {
    const std::optional<VectorIcons>& icons = GetVectorIcons();
    // If the button is a cached permanent button the color provider will not be
-@@ -248,7 +304,12 @@ void PinnedActionToolbarButton::UpdateIcon() {
+@@ -248,7 +304,11 @@ void PinnedActionToolbarButton::UpdateIcon() {
                                      ? icons->touch_icon
                                      : icons->icon;
  
 -  if (is_icon_visible_ && action_engaged_) {
-+  // Special case for Third Party LLM - use custom orange color
 +  if (action_id_ == kActionSidePanelShowThirdPartyLlm) {
-+    const SkColor orange = SkColorSetRGB(0xFB, 0x65, 0x18);
-+    UpdateIconsWithColors(icon, orange, orange, orange,
++    const SkColor blue = GetColorProvider()->GetColor(kColorRooAiChatIcon);
++    UpdateIconsWithColors(icon, blue, blue, blue,
 +                          GetForegroundColor(ButtonState::STATE_DISABLED));
 +  } else if (is_icon_visible_ && action_engaged_) {
      UpdateIconsWithColors(
          icon, GetColorProvider()->GetColor(kColorToolbarActionItemEngaged),
          GetColorProvider()->GetColor(kColorToolbarActionItemEngaged),
-@@ -341,6 +402,26 @@ void PinnedActionToolbarButtonActionViewInterface::ActionItemChangedImpl(
+@@ -341,6 +401,26 @@ void PinnedActionToolbarButtonActionViewInterface::ActionItemChangedImpl(
      }
    }
  

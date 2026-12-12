@@ -1,5 +1,5 @@
 diff --git a/chrome/browser/ui/browser_actions.cc b/chrome/browser/ui/browser_actions.cc
-index 83b50c9d0440e75e275d5a09aca78a0af8dd850b..83b2a4d900a7b8db70e6158de511639547d4c859 100644
+index 83b50c9d0440e75e275d5a09aca78a0af8dd850b..aa01b07cb3089e63c6dea08e7cc433028ca02d08 100644
 --- a/chrome/browser/ui/browser_actions.cc
 +++ b/chrome/browser/ui/browser_actions.cc
 @@ -21,6 +21,7 @@
@@ -142,7 +142,7 @@ index 83b50c9d0440e75e275d5a09aca78a0af8dd850b..83b2a4d900a7b8db70e6158de5116395
 +            .SetActionId(kActionRooAgent)
 +            .SetText(u"Assistant")
 +            .SetTooltipText(u"Ask Roo")
-+            .SetImage(ui::ImageModel::FromResourceId(IDR_PRODUCT_LOGO_16))
++            .SetImage(ui::ImageModel::FromResourceId(IDR_ROO_ASSISTANT_ICON))
 +            .SetProperty(
 +                actions::kActionItemPinnableKey,
 +                std::underlying_type_t<actions::ActionPinnableState>(

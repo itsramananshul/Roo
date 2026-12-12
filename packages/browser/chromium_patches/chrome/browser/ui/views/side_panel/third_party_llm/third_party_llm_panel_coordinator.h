@@ -1,9 +1,9 @@
 diff --git a/chrome/browser/ui/views/side_panel/third_party_llm/third_party_llm_panel_coordinator.h b/chrome/browser/ui/views/side_panel/third_party_llm/third_party_llm_panel_coordinator.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..63a28755a5cd19044e912166731e52b63cb4735f
+index 0000000000000000000000000000000000000000..221b8825835671d8834af5bebe2d1cbfcb7ed916
 --- /dev/null
 +++ b/chrome/browser/ui/views/side_panel/third_party_llm/third_party_llm_panel_coordinator.h
-@@ -0,0 +1,236 @@
+@@ -0,0 +1,257 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -14,14 +14,17 @@ index 0000000000000000000000000000000000000000..63a28755a5cd19044e912166731e52b6
 +#include <map>
 +#include <string>
 +
++#include "base/callback_list.h"
 +#include "base/memory/raw_ptr.h"
 +#include "base/memory/raw_ref.h"
 +#include "base/memory/weak_ptr.h"
 +#include "base/scoped_multi_source_observation.h"
 +#include "base/scoped_observation.h"
++#include "base/task/cancelable_task_tracker.h"
 +#include "base/timer/timer.h"
-+#include "chrome/browser/ui/browser_window/public/browser_collection_observer.h"
 +#include "chrome/browser/profiles/profile_observer.h"
++#include "chrome/browser/ui/browser_window/public/browser_collection_observer.h"
++#include "components/favicon/core/favicon_driver.h"
 +#include "components/prefs/pref_change_registrar.h"
 +#include "content/public/browser/media_stream_request.h"
 +#include "content/public/browser/web_contents_delegate.h"
@@ -31,10 +34,14 @@ index 0000000000000000000000000000000000000000..63a28755a5cd19044e912166731e52b6
 +#include "third_party/blink/public/mojom/window_features/window_features.mojom.h"
 +#include "ui/accessibility/ax_node_id_forward.h"
 +#include "ui/base/window_open_disposition.h"
-+#include "ui/views/controls/webview/unhandled_keyboard_event_handler.h"
-+#include "url/gurl.h"
-+#include "ui/views/view_observer.h"
 +#include "ui/menus/simple_menu_model.h"
++#include "ui/views/controls/webview/unhandled_keyboard_event_handler.h"
++#include "ui/views/view_observer.h"
++#include "url/gurl.h"
++
++namespace favicon_base {
++struct FaviconImageResult;
++}  // namespace favicon_base
 +
 +namespace gfx {
 +class Image;
@@ -88,6 +95,7 @@ index 0000000000000000000000000000000000000000..63a28755a5cd19044e912166731e52b6
 +      public content::WebContentsDelegate,
 +      public content::WebContentsObserver,
 +      public views::ViewObserver,
++      public favicon::FaviconDriverObserver,
 +      public ui::SimpleMenuModel::Delegate {
 + public:
 +  ThirdPartyLlmPanelCoordinator(Profile* profile, TabStripModel* tab_strip_model);
@@ -124,11 +132,10 @@ index 0000000000000000000000000000000000000000..63a28755a5cd19044e912166731e52b6
 +      content::WebContents* web_contents,
 +      const content::MediaStreamRequest& request,
 +      content::MediaResponseCallback callback) override;
-+  bool CheckMediaAccessPermission(
-+      content::RenderFrameHost* render_frame_host,
-+      const url::Origin& security_origin,
-+      blink::mojom::MediaStreamType type) override;
-+  
++  bool CheckMediaAccessPermission(content::RenderFrameHost* render_frame_host,
++                                  const url::Origin& security_origin,
++                                  blink::mojom::MediaStreamType type) override;
++
 +  // content::WebContentsObserver:
 +  void DidFinishLoad(content::RenderFrameHost* render_frame_host,
 +                     const GURL& validated_url) override;
@@ -146,7 +153,6 @@ index 0000000000000000000000000000000000000000..63a28755a5cd19044e912166731e52b6
 +  void ExecuteCommand(int command_id, int event_flags) override;
 +
 + private:
-+
 +  // Menu command IDs
 +  enum MenuCommands {
 +    IDC_COPY_CONTENT = 1,
@@ -159,6 +165,16 @@ index 0000000000000000000000000000000000000000..63a28755a5cd19044e912166731e52b6
 +      SidePanelEntryScope& scope);
 +
 +  void OnProviderChanged();
++  void OnCachedProviderFavicon(
++      size_t index,
++      const favicon_base::FaviconImageResult& result);
++
++  // favicon::FaviconDriverObserver:
++  void OnFaviconUpdated(favicon::FaviconDriver* driver,
++                        NotificationIconType icon_type,
++                        const GURL& icon_url,
++                        bool icon_url_changed,
++                        const gfx::Image& image) override;
 +  void OnRefreshContent();
 +  void OnOpenInNewTab();
 +  void OnCopyContent();
@@ -201,6 +217,11 @@ index 0000000000000000000000000000000000000000..63a28755a5cd19044e912166731e52b6
 +  // We need to own the WebContents because WebView doesn't take ownership
 +  // when we call SetWebContents with externally created WebContents
 +  std::unique_ptr<content::WebContents> owned_web_contents_;
++
++  base::CancelableTaskTracker favicon_tasks_;
++  base::ScopedObservation<favicon::FaviconDriver, favicon::FaviconDriverObserver>
++      favicon_observation_{this};
++  base::CallbackListSubscription web_contents_attached_subscription_;
 +
 +  // Store the last URL for each provider to restore state
 +  std::map<size_t, GURL> last_urls_;

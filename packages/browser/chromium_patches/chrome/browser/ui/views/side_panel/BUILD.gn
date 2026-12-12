@@ -1,5 +1,5 @@
 diff --git a/chrome/browser/ui/views/side_panel/BUILD.gn b/chrome/browser/ui/views/side_panel/BUILD.gn
-index f51ca03ca233cd31098de9cd2bf80cd9e129b28e..61f5c35956e4660103f02aeb489240d3e8ee456b 100644
+index f51ca03ca233cd31098de9cd2bf80cd9e129b28e..474e2d16c44d2fa2093d8610b3b00dec309829c2 100644
 --- a/chrome/browser/ui/views/side_panel/BUILD.gn
 +++ b/chrome/browser/ui/views/side_panel/BUILD.gn
 @@ -11,6 +11,8 @@ source_set("side_panel") {
@@ -28,3 +28,19 @@ index f51ca03ca233cd31098de9cd2bf80cd9e129b28e..61f5c35956e4660103f02aeb489240d3
      "//chrome/browser/history_clusters",
      "//chrome/browser/optimization_guide",
      "//chrome/browser/profiles:profile",
+@@ -69,6 +76,7 @@ source_set("side_panel") {
+     "//chrome/browser/ui/webui/side_panel/reading_list",
+     "//chrome/common",
+     "//chrome/common/read_anything:mojo_bindings",
++    "//components/favicon/core",
+     "//components/omnibox/browser",
+     "//components/prefs",
+     "//components/search_engines",
+@@ -111,6 +119,7 @@ source_set("side_panel") {
+     "//chrome/browser/search_engines",
+     "//chrome/browser/tab_group_sync:factories",
+     "//chrome/browser/themes",
++    "//chrome/browser/ui:accelerator_table",
+     "//chrome/browser/ui:browser_actions",
+     "//chrome/browser/ui:browser_element_identifiers",
+     "//chrome/browser/ui:ui_features",
