@@ -7,7 +7,7 @@ description: "Fixes for the problems people actually hit with agents, models, sc
 
 On a Mac, the scan searches your **login-shell PATH** plus the usual installer folders, because an app started from Finder gets a minimal PATH. Make sure the CLI runs from a new terminal window. On Windows, the scan uses the PATH Roo started with: after installing a CLI, quit and reopen Roo.
 
-For CLIs that aren't built in, Roo reads the CLI's own `--help` to find its ACP flag or subcommand. If the help text advertises none, the CLI is reported but **not** added, because guessing a launch command would save an agent that can't answer. Update the CLI, or add it by hand in **Settings → AI & Agents** as a custom agent with the right command (for example `opencode acp` or `gemini --acp`).
+For CLIs that aren't built in, Roo reads the CLI's own `--help` to find its ACP flag or subcommand. If the help text advertises none, the CLI is reported but **not** added, because guessing a launch command would save an agent that can't answer. Update the CLI, or add it by hand in **Settings → Models & agents** as a custom agent with the right command (for example `opencode acp` or `gemini --acp`).
 
 ## A CLI agent ignores the model I picked, or the turn fails after picking one
 
@@ -39,7 +39,7 @@ OCR uses Apple Vision on macOS and Windows.Media.Ocr on Windows. On Windows it r
 
 ## Voice input doesn't work
 
-- By default Roo transcribes on this computer: **Settings → Voice input** says whether it can. On a Mac, download the speech model for your language there, and allow speech recognition if macOS asks. On Windows the engine ships with Roo; if the page says it is missing, reinstall Roo.
+- By default Roo transcribes on this computer: **Settings → Voice** says whether it can. On a Mac, download the speech model for your language there, and allow speech recognition if macOS asks. On Windows the engine ships with Roo; if the page says it is missing, reinstall Roo.
 - Without an on-device engine, or with **My AI provider** picked, audio goes to a provider you configured: OpenAI, an OpenAI-compatible server (such as Groq or a local Whisper), or Azure. Providers other than OpenAI need a model name there.
 - The hold-to-talk hotkey doesn't work on `chrome://` pages, the New Tab page, the Web Store or PDFs. If Roo says "Reload this page to use push-to-talk here", reload the page once.
 - Recordings shorter than about 0.3 seconds are ignored.

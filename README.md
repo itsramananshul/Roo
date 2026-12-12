@@ -23,7 +23,7 @@ Releases ship for macOS and Windows. For first-launch prompts and platform detai
 
 1. **Open the side panel.** Press **Option+A** on a Mac or **Alt+A** on Windows, or click
    the Roo toolbar button.
-2. **Choose an agent or model.** Open **Settings → AI & Agents** to add a provider, sign in
+2. **Choose an agent or model.** Open **Settings → Models & agents** to add a provider, sign in
    with a supported subscription or use **Scan & refresh** to find an installed coding agent.
    Select it in the picker at the top of the panel.
 3. **Choose an access mode.** The pill under the composer defaults to **Full access**.
@@ -68,8 +68,7 @@ by name. See [Schedules & watches](docs/schedules-and-watches.mdx) and [Playbook
 
 ### Import from another browser
 
-Bring over bookmarks, recent history and saved passwords through **Settings → Import from
-another browser**. Roo supports Chrome, Edge, Brave, Comet and Opera on macOS and Windows,
+Bring over bookmarks, recent history and saved passwords through **Settings → Import**. Roo supports Chrome, Edge, Brave, Comet and Opera on macOS and Windows,
 plus Safari on a Mac. Sign in to your sites again after importing. See
 [Import from another browser](docs/browsing.mdx#bring-your-data-from-another-browser).
 
