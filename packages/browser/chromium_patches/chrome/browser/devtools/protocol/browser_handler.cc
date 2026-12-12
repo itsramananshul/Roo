@@ -1,5 +1,5 @@
 diff --git a/chrome/browser/devtools/protocol/browser_handler.cc b/chrome/browser/devtools/protocol/browser_handler.cc
-index 6af060d287872bf2ae881ff013c124eb7508c839..f916c50517381e82d501647eb5c3a8ad3ae76c96 100644
+index 6af060d287872bf2ae881ff013c124eb7508c839..806ee663d73ba70b61153fbf053e3bf11f312098 100644
 --- a/chrome/browser/devtools/protocol/browser_handler.cc
 +++ b/chrome/browser/devtools/protocol/browser_handler.cc
 @@ -4,24 +4,41 @@
@@ -581,7 +581,7 @@ index 6af060d287872bf2ae881ff013c124eb7508c839..f916c50517381e82d501647eb5c3a8ad
  Response BrowserHandler::GetWindowBounds(
      int window_id,
      std::unique_ptr<protocol::Browser::Bounds>* out_bounds) {
-@@ -305,3 +838,767 @@ protocol::Response BrowserHandler::AddPrivacySandboxEnrollmentOverride(
+@@ -305,3 +838,781 @@ protocol::Response BrowserHandler::AddPrivacySandboxEnrollmentOverride(
        net::SchemefulSite(url_to_add));
    return Response::Success();
  }
@@ -1031,9 +1031,15 @@ index 6af060d287872bf2ae881ff013c124eb7508c839..f916c50517381e82d501647eb5c3a8ad
 +    return Response::ServerError("Failed to duplicate tab");
 +  }
 +
-+  TabStripModel* tab_strip = lookup.bwi->GetTabStripModel();
-+  int new_index = tab_strip->GetIndexOfWebContents(new_wc);
-+  *out_tab = BuildTabInfo(new_wc, lookup.bwi, new_index);
++  // The duplicate can land in another window (e.g. for app windows), so look
++  // up where it actually is.
++  TabLookupResult new_lookup;
++  response = ResolveTabLocation(new_wc, &new_lookup);
++  if (!response.IsSuccess()) {
++    return response;
++  }
++  *out_tab = BuildTabInfo(new_lookup.web_contents, new_lookup.bwi,
++                          new_lookup.tab_index);
 +  return Response::Success();
 +}
 +
@@ -1138,6 +1144,9 @@ index 6af060d287872bf2ae881ff013c124eb7508c839..f916c50517381e82d501647eb5c3a8ad
 +  }
 +
 +  TabStripModel* strip = bwi->GetTabStripModel();
++  if (!strip->SupportsTabGroups()) {
++    return Response::ServerError("This window does not support tab groups");
++  }
 +  tab_groups::TabGroupId gid = strip->AddToNewGroup(indices);
 +
 +  if (title.has_value()) {
@@ -1303,6 +1312,10 @@ index 6af060d287872bf2ae881ff013c124eb7508c839..f916c50517381e82d501647eb5c3a8ad
 +  if (target_bwi->GetProfile() != lookup.bwi->GetProfile()) {
 +    return Response::InvalidParams("Cannot move tab groups between profiles");
 +  }
++  if (!target_bwi->GetTabStripModel()->SupportsTabGroups()) {
++    return Response::ServerError(
++        "The target window does not support tab groups");
++  }
 +  TabStripModel* source_strip = lookup.bwi->GetTabStripModel();
 +  const tab_groups::TabGroupVisualData* visual =
 +      source_strip->group_model()->GetTabGroup(lookup.group_id)->visual_data();
@@ -1336,10 +1349,11 @@ index 6af060d287872bf2ae881ff013c124eb7508c839..f916c50517381e82d501647eb5c3a8ad
 +  int insert_at = index.value_or(target_strip->count());
 +  std::vector<int> new_indices;
 +  for (auto& wc : detached) {
-+    target_strip->InsertWebContentsAt(insert_at, std::move(wc),
-+                                      AddTabTypes::ADD_NONE);
-+    new_indices.push_back(insert_at);
-+    insert_at++;
++    // The strip can adjust the index (e.g. to keep pinned tabs first).
++    int actual = target_strip->InsertWebContentsAt(insert_at, std::move(wc),
++                                                   AddTabTypes::ADD_NONE);
++    new_indices.push_back(actual);
++    insert_at = actual + 1;
 +  }
 +
 +  // Group the inserted tabs.

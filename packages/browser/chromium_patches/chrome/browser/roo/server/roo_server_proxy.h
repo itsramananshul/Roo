@@ -1,9 +1,9 @@
 diff --git a/chrome/browser/roo/server/roo_server_proxy.h b/chrome/browser/roo/server/roo_server_proxy.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..c3b9f783707b19b2e2f3b68592d5cef7464497f1
+index 0000000000000000000000000000000000000000..affb1daf62a780ead57a431ad3ea30761970b648
 --- /dev/null
 +++ b/chrome/browser/roo/server/roo_server_proxy.h
-@@ -0,0 +1,93 @@
+@@ -0,0 +1,97 @@
 +// Copyright 2024 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -13,6 +13,7 @@ index 0000000000000000000000000000000000000000..c3b9f783707b19b2e2f3b68592d5cef7
 +
 +#include <cstddef>
 +#include <memory>
++#include <string>
 +
 +#include "base/containers/flat_map.h"
 +#include "base/memory/scoped_refptr.h"
@@ -55,6 +56,8 @@ index 0000000000000000000000000000000000000000..c3b9f783707b19b2e2f3b68592d5cef7
 +  void Stop();
 +
 +  void SetBackendPort(int port);
++  // Call before Start(): the listeners bind 127.0.0.1 unless remote access is
++  // allowed. Changing it later only affects which peers are accepted.
 +  void SetAllowRemote(bool allow);
 +
 +  int GetPort() const { return bound_http_port_; }
@@ -67,6 +70,7 @@ index 0000000000000000000000000000000000000000..c3b9f783707b19b2e2f3b68592d5cef7
 +
 +  bool StartHttpListener(int http_port);
 +  bool StartHttpsListener(int https_port);
++  std::string GetBindAddress() const;
 +  bool GenerateTlsCredentials();
 +  void StartAccept(ListenerState* listener);
 +  void OnAccept(ListenerState* listener, int result);

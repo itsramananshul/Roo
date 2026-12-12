@@ -1,14 +1,15 @@
 diff --git a/chrome/common/extensions/api/_permission_features.json b/chrome/common/extensions/api/_permission_features.json
-index 8fc9516817eed135909939de32918823cf7186b5..b59c811e84d408529abefceb50cb8dfdadbd7ece 100644
+index 8fc9516817eed135909939de32918823cf7186b5..dac36af14374cfe0c13554af73730c4241198261 100644
 --- a/chrome/common/extensions/api/_permission_features.json
 +++ b/chrome/common/extensions/api/_permission_features.json
-@@ -93,6 +93,10 @@
+@@ -93,6 +93,11 @@
      // "desktop_android" is not supported.
      "platforms": ["chromeos", "linux", "mac", "win"]
    },
 +  "roo": {
 +    "channel": "stable",
-+    "extension_types": ["extension", "platform_app"]
++    "extension_types": ["extension"],
++    "location": "component"
 +  },
    "browsingData": {
      "channel": "stable",

@@ -1,5 +1,5 @@
 diff --git a/chrome/browser/global_keyboard_shortcuts_mac.mm b/chrome/browser/global_keyboard_shortcuts_mac.mm
-index 1bbe4c5fab65668acadce3f60c0e6d181f83036e..b2905db33b87c14b95747ca8683162ceb8d8f938 100644
+index 1bbe4c5fab65668acadce3f60c0e6d181f83036e..687c2d99b2cda7d03fef7240700544b99a665c63 100644
 --- a/chrome/browser/global_keyboard_shortcuts_mac.mm
 +++ b/chrome/browser/global_keyboard_shortcuts_mac.mm
 @@ -15,6 +15,7 @@
@@ -10,7 +10,7 @@ index 1bbe4c5fab65668acadce3f60c0e6d181f83036e..b2905db33b87c14b95747ca8683162ce
  #include "chrome/browser/ui/tabs/features.h"
  #include "chrome/browser/ui/ui_features.h"
  #include "ui/base/accelerators/accelerator.h"
-@@ -165,6 +166,18 @@ const std::vector<KeyboardShortcutData>& GetShortcutsNotPresentInMainMenu() {
+@@ -165,6 +166,15 @@ CommandForKeyEventResult ShortcutCommand(int cmd) {
      keys.push_back(
          {true, false, true, false, kVK_ANSI_Z, IDC_FOCUS_PREV_TAB_GROUP});
  
@@ -21,9 +21,6 @@ index 1bbe4c5fab65668acadce3f60c0e6d181f83036e..b2905db33b87c14b95747ca8683162ce
 +      keys.push_back(
 +          {true, true, false, false, kVK_ANSI_L,
 +           IDC_CYCLE_THIRD_PARTY_LLM_PROVIDER});
-+      keys.push_back(
-+          {false, false, false, true, kVK_ANSI_A,
-+           IDC_TOGGLE_BROWSEROS_AGENT});
 +    }
 +
      if (base::FeatureList::IsEnabled(features::kUIDebugTools)) {

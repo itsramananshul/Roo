@@ -1,9 +1,9 @@
 diff --git a/chrome/browser/ui/views/side_panel/third_party_llm/third_party_llm_panel_coordinator.cc b/chrome/browser/ui/views/side_panel/third_party_llm/third_party_llm_panel_coordinator.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..2f09f604539ae7a455b09ae6922e8af50b7eb540
+index 0000000000000000000000000000000000000000..59b12efcf026f36e1cf3a3c66f8a2c26fb7cebdd
 --- /dev/null
 +++ b/chrome/browser/ui/views/side_panel/third_party_llm/third_party_llm_panel_coordinator.cc
-@@ -0,0 +1,1318 @@
+@@ -0,0 +1,1431 @@
 +// Copyright 2024 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -17,6 +17,7 @@ index 0000000000000000000000000000000000000000..2f09f604539ae7a455b09ae6922e8af5
 +
 +#include "base/check.h"
 +#include "base/check_deref.h"
++#include "base/functional/bind.h"
 +#include "base/functional/callback.h"
 +#include "base/strings/utf_string_conversions.h"
 +#include "base/task/sequenced_task_runner.h"
@@ -60,7 +61,10 @@ index 0000000000000000000000000000000000000000..2f09f604539ae7a455b09ae6922e8af5
 +#include "components/viz/common/frame_sinks/copy_output_result.h"
 +#include "content/public/browser/browser_accessibility_state.h"
 +#include "content/public/browser/file_select_listener.h"
++#include "content/public/browser/navigation_controller.h"
 +#include "content/public/browser/navigation_entry.h"
++#include "content/public/browser/navigation_handle.h"
++#include "content/public/browser/page_navigator.h"
 +#include "content/public/browser/render_frame_host.h"
 +#include "content/public/browser/render_widget_host_view.h"
 +#include "content/public/browser/web_contents.h"
@@ -100,6 +104,10 @@ index 0000000000000000000000000000000000000000..2f09f604539ae7a455b09ae6922e8af5
 +#include "ui/views/vector_icons.h"
 +#include "ui/views/view_class_properties.h"
 +#include "url/origin.h"
++
++#if BUILDFLAG(IS_MAC)
++#include "chrome/browser/permissions/system/system_media_capture_permissions_mac.h"
++#endif
 +
 +namespace {
 +
@@ -926,6 +934,13 @@ index 0000000000000000000000000000000000000000..2f09f604539ae7a455b09ae6922e8af5
 +    // Just clear our pointer. DO NOT call methods on the view being destroyed!
 +    web_contents_attached_subscription_ = {};
 +    web_view_ = nullptr;
++    // Remember where the conversation was so reopening the panel restores it.
++    if (owned_web_contents_) {
++      GURL current_url = owned_web_contents_->GetURL();
++      if (IsRestorableProviderUrl(current_url)) {
++        last_urls_[current_provider_index_] = current_url;
++      }
++    }
 +    // The side panel WebView is being destroyed; tear down the owned
 +    // WebContents without touching the view.
 +    CleanupWebContents();
@@ -1068,6 +1083,47 @@ index 0000000000000000000000000000000000000000..2f09f604539ae7a455b09ae6922e8af5
 +  return nullptr;
 +}
 +
++content::WebContents* ThirdPartyLlmPanelCoordinator::OpenURLFromTab(
++    content::WebContents* source,
++    const content::OpenURLParams& params,
++    base::OnceCallback<void(content::NavigationHandle&)>
++        navigation_handle_callback) {
++  switch (params.disposition) {
++    case WindowOpenDisposition::NEW_FOREGROUND_TAB:
++    case WindowOpenDisposition::NEW_BACKGROUND_TAB:
++    case WindowOpenDisposition::NEW_WINDOW: {
++      // Open in the browser's tab strip, as OnOpenInNewTab() does.
++      content::WebContents::CreateParams create_params(GetProfile());
++      std::unique_ptr<content::WebContents> new_contents =
++          content::WebContents::Create(create_params);
++      content::WebContents* new_contents_ptr = new_contents.get();
++      new_contents->GetController().LoadURL(params.url, params.referrer,
++                                            ui::PAGE_TRANSITION_LINK,
++                                            std::string());
++      GetTabStripModel()->AddWebContents(
++          std::move(new_contents), -1, ui::PAGE_TRANSITION_LINK,
++          params.disposition == WindowOpenDisposition::NEW_BACKGROUND_TAB
++              ? AddTabTypes::ADD_NONE
++              : AddTabTypes::ADD_ACTIVE);
++      return new_contents_ptr;
++    }
++    case WindowOpenDisposition::CURRENT_TAB: {
++      if (!source || source != owned_web_contents_.get()) {
++        return nullptr;
++      }
++      base::WeakPtr<content::NavigationHandle> handle =
++          source->GetController().LoadURLWithParams(
++              content::NavigationController::LoadURLParams(params));
++      if (handle && navigation_handle_callback) {
++        std::move(navigation_handle_callback).Run(*handle);
++      }
++      return source;
++    }
++    default:
++      return nullptr;
++  }
++}
++
 +void ThirdPartyLlmPanelCoordinator::RunFileChooser(
 +    content::RenderFrameHost* render_frame_host,
 +    scoped_refptr<content::FileSelectListener> listener,
@@ -1109,6 +1165,36 @@ index 0000000000000000000000000000000000000000..2f09f604539ae7a455b09ae6922e8af5
 +    LOG(INFO) << "[roo] Auto-granting media permission for trusted LLM: "
 +              << origin_url.host();
 +
++    const bool wants_audio =
++        request.audio_type ==
++        blink::mojom::MediaStreamType::DEVICE_AUDIO_CAPTURE;
++
++#if BUILDFLAG(IS_MAC)
++    // The browser also needs the macOS microphone permission.
++    if (wants_audio) {
++      using system_permission_settings::SystemPermission;
++      const SystemPermission system_audio_permission =
++          system_permission_settings::CheckSystemAudioCapturePermission();
++      if (system_audio_permission == SystemPermission::kNotDetermined) {
++        system_permission_settings::RequestSystemAudioCapturePermission(
++            base::BindOnce(&ThirdPartyLlmPanelCoordinator::
++                               OnSystemAudioCapturePermissionRequested,
++                           weak_factory_.GetWeakPtr(),
++                           web_contents->GetWeakPtr(), request,
++                           std::move(callback)));
++        return;
++      }
++      if (system_audio_permission == SystemPermission::kDenied ||
++          system_audio_permission == SystemPermission::kRestricted) {
++        std::move(callback).Run(
++            blink::mojom::StreamDevicesSet(),
++            blink::mojom::MediaStreamRequestResult::PERMISSION_DENIED_BY_SYSTEM,
++            std::unique_ptr<content::MediaStreamUI>());
++        return;
++      }
++    }
++#endif  // BUILDFLAG(IS_MAC)
++
 +    // Get available audio devices
 +    const blink::MediaStreamDevices& audio_devices =
 +        MediaCaptureDevicesDispatcher::GetInstance()->GetAudioCaptureDevices();
@@ -1117,11 +1203,21 @@ index 0000000000000000000000000000000000000000..2f09f604539ae7a455b09ae6922e8af5
 +    blink::mojom::StreamDevicesSetPtr stream_devices_set =
 +        blink::mojom::StreamDevicesSet::New();
 +
-+    if (request.audio_type != blink::mojom::MediaStreamType::NO_SERVICE &&
-+        !audio_devices.empty()) {
++    if (wants_audio && !audio_devices.empty()) {
 +      blink::mojom::StreamDevicesPtr devices = blink::mojom::StreamDevices::New();
 +      devices->audio_device = audio_devices.front();
 +      stream_devices_set->stream_devices.push_back(std::move(devices));
++    }
++
++    if (stream_devices_set->stream_devices.empty()) {
++      // Only the microphone is granted here.
++      std::move(callback).Run(
++          blink::mojom::StreamDevicesSet(),
++          wants_audio ? blink::mojom::MediaStreamRequestResult::NO_HARDWARE
++                      : blink::mojom::MediaStreamRequestResult::
++                            PERMISSION_DENIED,
++          std::unique_ptr<content::MediaStreamUI>());
++      return;
 +    }
 +
 +    // Return success with granted devices
@@ -1136,6 +1232,23 @@ index 0000000000000000000000000000000000000000..2f09f604539ae7a455b09ae6922e8af5
 +        web_contents, request, std::move(callback), /*extension=*/nullptr);
 +  }
 +}
++
++#if BUILDFLAG(IS_MAC)
++void ThirdPartyLlmPanelCoordinator::OnSystemAudioCapturePermissionRequested(
++    base::WeakPtr<content::WebContents> web_contents,
++    const content::MediaStreamRequest& request,
++    content::MediaResponseCallback callback) {
++  if (!web_contents) {
++    std::move(callback).Run(
++        blink::mojom::StreamDevicesSet(),
++        blink::mojom::MediaStreamRequestResult::FAILED_DUE_TO_SHUTDOWN_OTHER,
++        std::unique_ptr<content::MediaStreamUI>());
++    return;
++  }
++  RequestMediaAccessPermission(web_contents.get(), request,
++                               std::move(callback));
++}
++#endif  // BUILDFLAG(IS_MAC)
 +
 +bool ThirdPartyLlmPanelCoordinator::CheckMediaAccessPermission(
 +    content::RenderFrameHost* render_frame_host,

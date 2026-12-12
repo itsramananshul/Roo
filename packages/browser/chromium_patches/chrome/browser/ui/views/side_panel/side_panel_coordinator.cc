@@ -1,5 +1,5 @@
 diff --git a/chrome/browser/ui/views/side_panel/side_panel_coordinator.cc b/chrome/browser/ui/views/side_panel/side_panel_coordinator.cc
-index f65b51ef5ea4c5338bd83224826dbc5eaf6174a0..85aacb50dff8f1ad997f0cdb516acd81ab6a82a3 100644
+index f65b51ef5ea4c5338bd83224826dbc5eaf6174a0..a8081d79eb74590b8fd8876ec591ca40255b3fbb 100644
 --- a/chrome/browser/ui/views/side_panel/side_panel_coordinator.cc
 +++ b/chrome/browser/ui/views/side_panel/side_panel_coordinator.cc
 @@ -16,6 +16,7 @@
@@ -35,14 +35,16 @@ index f65b51ef5ea4c5338bd83224826dbc5eaf6174a0..85aacb50dff8f1ad997f0cdb516acd81
    } else {
      side_panel->RemoveHeaderView();
    }
-@@ -345,9 +352,8 @@ void SidePanelCoordinator::PopulateSidePanel(
+@@ -345,7 +352,11 @@ void SidePanelCoordinator::PopulateSidePanel(
    entry->OnEntryShown();
    if (previous_entry) {
      previous_entry->OnEntryHidden();
 -  } else {
--    content->RequestFocus();
++  }
++  // Switching tabs swaps the panel's entry but must not pull focus away from
++  // the newly active tab.
++  if (!previous_entry || !open_trigger.has_value() ||
++      open_trigger.value() != SidePanelOpenTrigger::kTabChanged) {
+     content->RequestFocus();
    }
-+  content->RequestFocus();
- 
-   side_panel->UpdateWidthOnEntryChanged();
  

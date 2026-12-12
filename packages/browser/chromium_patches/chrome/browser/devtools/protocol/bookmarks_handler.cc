@@ -1,9 +1,9 @@
 diff --git a/chrome/browser/devtools/protocol/bookmarks_handler.cc b/chrome/browser/devtools/protocol/bookmarks_handler.cc
 new file mode 100644
-index 0000000000000..7b1e0ef01fe5e
+index 0000000000000000000000000000000000000000..455af77bff3c80b32ac9e1762da6b90f85bb9704
 --- /dev/null
 +++ b/chrome/browser/devtools/protocol/bookmarks_handler.cc
-@@ -0,0 +1,304 @@
+@@ -0,0 +1,349 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -17,6 +17,7 @@ index 0000000000000..7b1e0ef01fe5e
 +#include "base/strings/utf_string_conversions.h"
 +#include "chrome/browser/bookmarks/bookmark_model_factory.h"
 +#include "chrome/browser/profiles/profile.h"
++#include "components/bookmarks/browser/bookmark_client.h"
 +#include "components/bookmarks/browser/bookmark_model.h"
 +#include "components/bookmarks/browser/bookmark_node.h"
 +#include "components/bookmarks/browser/bookmark_utils.h"
@@ -84,6 +85,22 @@ index 0000000000000..7b1e0ef01fe5e
 +    return nullptr;
 +  }
 +  return bookmarks::GetBookmarkNodeByID(model, node_id);
++}
++
++// The root, the permanent folders and managed bookmarks cannot be changed;
++// BookmarkModel CHECKs on some of these.
++bool CanModifyNode(BookmarkModel* model, const BookmarkNode* node) {
++  return !model->is_permanent_node(node) &&
++         !model->client()->IsNodeManaged(node);
++}
++
++bool CanBeParent(BookmarkModel* model, const BookmarkNode* parent) {
++  return parent->is_folder() && !model->is_root_node(parent) &&
++         !model->client()->IsNodeManaged(parent);
++}
++
++bool IsValidInsertIndex(const BookmarkNode* parent, int index) {
++  return index >= 0 && static_cast<size_t>(index) <= parent->children().size();
 +}
 +
 +}  // namespace
@@ -194,6 +211,12 @@ index 0000000000000..7b1e0ef01fe5e
 +    if (!parent->is_folder()) {
 +      return Response::InvalidParams("Parent is not a folder");
 +    }
++    if (!CanBeParent(model, parent)) {
++      return Response::InvalidParams("Cannot add bookmarks to this folder");
++    }
++  }
++  if (index.has_value() && !IsValidInsertIndex(parent, index.value())) {
++    return Response::InvalidParams("Index out of range");
 +  }
 +
 +  size_t insert_index = index.has_value()
@@ -235,6 +258,20 @@ index 0000000000000..7b1e0ef01fe5e
 +  if (!node) {
 +    return Response::ServerError("No bookmark with given id");
 +  }
++  if (!CanModifyNode(model, node)) {
++    return Response::InvalidParams("Cannot modify this bookmark");
++  }
++
++  GURL new_url;
++  if (url.has_value()) {
++    if (node->is_folder()) {
++      return Response::InvalidParams("Cannot set URL on a folder");
++    }
++    new_url = GURL(url.value());
++    if (!new_url.is_valid()) {
++      return Response::InvalidParams("Invalid URL");
++    }
++  }
 +
 +  if (title.has_value()) {
 +    model->SetTitle(node, base::UTF8ToUTF16(title.value()),
@@ -242,13 +279,6 @@ index 0000000000000..7b1e0ef01fe5e
 +  }
 +
 +  if (url.has_value()) {
-+    if (node->is_folder()) {
-+      return Response::InvalidParams("Cannot set URL on a folder");
-+    }
-+    GURL new_url(url.value());
-+    if (!new_url.is_valid()) {
-+      return Response::InvalidParams("Invalid URL");
-+    }
 +    model->SetURL(node, new_url,
 +                  bookmarks::metrics::BookmarkEditSource::kOther);
 +  }
@@ -271,6 +301,9 @@ index 0000000000000..7b1e0ef01fe5e
 +  if (!node) {
 +    return Response::ServerError("No bookmark with given id");
 +  }
++  if (!CanModifyNode(model, node)) {
++    return Response::InvalidParams("Cannot move this bookmark");
++  }
 +
 +  const BookmarkNode* new_parent = node->parent();
 +  if (parent_id.has_value()) {
@@ -281,6 +314,15 @@ index 0000000000000..7b1e0ef01fe5e
 +    if (!new_parent->is_folder()) {
 +      return Response::InvalidParams("Parent is not a folder");
 +    }
++  }
++  if (!CanBeParent(model, new_parent)) {
++    return Response::InvalidParams("Cannot move bookmarks to this folder");
++  }
++  if (new_parent->HasAncestor(node)) {
++    return Response::InvalidParams("Cannot move a folder into itself");
++  }
++  if (index.has_value() && !IsValidInsertIndex(new_parent, index.value())) {
++    return Response::InvalidParams("Index out of range");
 +  }
 +
 +  size_t new_index = index.has_value()
@@ -302,6 +344,9 @@ index 0000000000000..7b1e0ef01fe5e
 +  const BookmarkNode* node = FindNodeById(model, id);
 +  if (!node) {
 +    return Response::ServerError("No bookmark with given id");
++  }
++  if (!CanModifyNode(model, node)) {
++    return Response::InvalidParams("Cannot remove this bookmark");
 +  }
 +
 +  model->Remove(node, bookmarks::metrics::BookmarkEditSource::kOther,

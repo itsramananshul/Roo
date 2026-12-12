@@ -1,40 +1,116 @@
 diff --git a/chrome/browser/media/extension_media_access_handler.cc b/chrome/browser/media/extension_media_access_handler.cc
-index c3b79e679637fd8b4a7ffa6caabe18a31afdc12b..d7586904e4af6ba5b10b1c5858a9de008095eaa8 100644
+index c3b79e679637fd8b4a7ffa6caabe18a31afdc12b..56e75db10cbdac0bd2aed4cac45e48d5702ae2d6 100644
 --- a/chrome/browser/media/extension_media_access_handler.cc
 +++ b/chrome/browser/media/extension_media_access_handler.cc
-@@ -6,6 +6,7 @@
+@@ -6,19 +6,54 @@
  
  #include <utility>
  
-+#include "chrome/browser/roo/core/roo_constants.h"
++#include "base/functional/bind.h"
++#include "base/memory/scoped_refptr.h"
++#include "build/build_config.h"
  #include "chrome/browser/media/webrtc/media_stream_device_permissions.h"
  #include "chrome/browser/profiles/profile.h"
  #include "chrome/common/extensions/extension_constants.h"
-@@ -30,6 +31,7 @@ namespace {
+ #include "chrome/common/pref_names.h"
+ #include "content/public/browser/web_contents.h"
++#include "extensions/common/constants.h"
+ #include "extensions/common/extension.h"
+ #include "extensions/common/permissions/permissions_data.h"
+ #include "extensions/common/utils/extension_utils.h"
+ 
++#if BUILDFLAG(IS_MAC)
++#include "chrome/browser/permissions/system/system_media_capture_permissions_mac.h"
++#endif
++
+ using extensions::mojom::APIPermissionID;
+ 
+ namespace {
+ 
++// Roo Assistant is built into the browser as a component extension.
++bool IsRooAssistant(const extensions::Extension* extension) {
++  return extension->id() == extensions::kRooAssistantExtensionId &&
++         extension->location() ==
++             extensions::mojom::ManifestLocation::kComponent;
++}
++
++#if BUILDFLAG(IS_MAC)
++// Runs the request again once macOS has answered the microphone prompt.
++void HandleRequestAfterSystemAudioPermission(
++    base::WeakPtr<ExtensionMediaAccessHandler> handler,
++    base::WeakPtr<content::WebContents> web_contents,
++    const content::MediaStreamRequest& request,
++    content::MediaResponseCallback callback,
++    scoped_refptr<const extensions::Extension> extension) {
++  if (!handler || !web_contents) {
++    std::move(callback).Run(
++        blink::mojom::StreamDevicesSet(),
++        blink::mojom::MediaStreamRequestResult::FAILED_DUE_TO_SHUTDOWN_OTHER,
++        nullptr);
++    return;
++  }
++  handler->HandleRequest(web_contents.get(), request, std::move(callback),
++                         extension.get());
++}
++#endif  // BUILDFLAG(IS_MAC)
++
+ // This is a short-term solution to grant camera and/or microphone access to
+ // extensions:
+ // 1. Virtual keyboard extension.
+@@ -30,6 +65,7 @@ namespace {
  // 7. M17n/T13n/CJK input method component extension.
  // 8. Accessibility Common extension (used for Dictation)
  // 9. Dictation Connector component extension.
-+// 10. BrowserOS extensions (AI Side Panel and Bug Reporter)
++// 10. Roo Assistant component extension.
  // Once http://crbug.com/40333126 is fixed, remove this allowlist.
  // Note that if an extension is included here, then the permission request is
  // evaluated based on whether the extension has audioCapture or videoCapture
-@@ -53,7 +55,8 @@ bool IsMediaRequestHandledByManifestForExtension(
+@@ -53,7 +89,8 @@ bool IsMediaRequestHandledByManifestForExtension(
           extension->id() == "jkghodnilhceideoidjikpgommlajknk" ||
           extension->id() == "gjaehgfemfahhmlgpdfknkhdnemmolop" ||
           extension->id() == "egfdjlfmgnehecnclamagfafdccgfndp" ||
 -         extension->id() == extension_misc::kDictationConnectorExtensionId;
 +         extension->id() == extension_misc::kDictationConnectorExtensionId ||
-+         browseros::IsActiveBrowserOSExtension(extension->id());
++         IsRooAssistant(extension);
  }
  
  }  // namespace
-@@ -106,6 +109,11 @@ void ExtensionMediaAccessHandler::HandleRequest(
+@@ -106,6 +143,40 @@ void ExtensionMediaAccessHandler::HandleRequest(
        GetDevicePolicy(profile, extension->url(), prefs::kVideoCaptureAllowed,
                        prefs::kVideoCaptureAllowedUrls) != ALWAYS_DENY;
  
-+  if (browseros::IsActiveBrowserOSExtension(extension->id())) {
-+    audio_allowed = request.audio_type ==
-+                    blink::mojom::MediaStreamType::DEVICE_AUDIO_CAPTURE;
++  if (IsRooAssistant(extension)) {
++    // Roo Assistant does not declare audioCapture; the AudioCaptureAllowed
++    // policy still applies.
++    audio_allowed =
++        request.audio_type ==
++            blink::mojom::MediaStreamType::DEVICE_AUDIO_CAPTURE &&
++        GetDevicePolicy(profile, extension->url(), prefs::kAudioCaptureAllowed,
++                        prefs::kAudioCaptureAllowedUrls) != ALWAYS_DENY;
++#if BUILDFLAG(IS_MAC)
++    if (audio_allowed) {
++      using system_permission_settings::SystemPermission;
++      const SystemPermission system_audio_permission =
++          system_permission_settings::CheckSystemAudioCapturePermission();
++      if (system_audio_permission == SystemPermission::kNotDetermined) {
++        system_permission_settings::RequestSystemAudioCapturePermission(
++            base::BindOnce(&HandleRequestAfterSystemAudioPermission,
++                           weak_factory_.GetWeakPtr(),
++                           web_contents->GetWeakPtr(), request,
++                           std::move(callback),
++                           base::WrapRefCounted(extension)));
++        return;
++      }
++      if (system_audio_permission == SystemPermission::kDenied ||
++          system_audio_permission == SystemPermission::kRestricted) {
++        std::move(callback).Run(
++            blink::mojom::StreamDevicesSet(),
++            blink::mojom::MediaStreamRequestResult::PERMISSION_DENIED_BY_SYSTEM,
++            nullptr);
++        return;
++      }
++    }
++#endif  // BUILDFLAG(IS_MAC)
 +  }
 +
    CheckDevicesAndRunCallback(web_contents, request, std::move(callback),

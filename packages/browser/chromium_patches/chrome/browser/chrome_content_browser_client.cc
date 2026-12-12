@@ -1,5 +1,5 @@
 diff --git a/chrome/browser/chrome_content_browser_client.cc b/chrome/browser/chrome_content_browser_client.cc
-index 19045777b3d811c15ba6e3f16cff859a05327b88..03c9b7c9a934bc3d809ce16896c22b7c6fd86221 100644
+index 19045777b3d811c15ba6e3f16cff859a05327b88..ec9fa4ad5890ec96b5096163a0825973b06072b4 100644
 --- a/chrome/browser/chrome_content_browser_client.cc
 +++ b/chrome/browser/chrome_content_browser_client.cc
 @@ -665,6 +665,7 @@
@@ -78,16 +78,23 @@ index 19045777b3d811c15ba6e3f16cff859a05327b88..03c9b7c9a934bc3d809ce16896c22b7c
  #if BUILDFLAG(IS_ANDROID)
    // Handler to rewrite chrome://newtab on Android.
    handler->AddHandlerPair(&chrome::android::HandleAndroidNativePageURL,
-@@ -8131,6 +8177,15 @@ content::ContentBrowserClient::LocalNetworkAccessRequestPolicyOverride
+@@ -8131,6 +8177,22 @@ content::ContentBrowserClient::LocalNetworkAccessRequestPolicyOverride
  ChromeContentBrowserClient::ShouldOverrideLocalNetworkAccessRequestPolicy(
      content::BrowserContext* browser_context,
      const url::Origin& origin) {
 +#if BUILDFLAG(ENABLE_EXTENSIONS_CORE)
-+  // Allow BrowserOS extensions to access private networks (e.g., localhost).
-+  // This enables extension service workers to connect to local servers.
++  // Allow Roo Assistant to access private networks (e.g., localhost). This
++  // lets its service worker connect to the local Roo server.
 +  if (origin.scheme() == extensions::kExtensionScheme &&
-+      browseros::IsActiveBrowserOSExtension(origin.host())) {
-+    return LocalNetworkAccessRequestPolicyOverride::kForceAllow;
++      origin.host() == extensions::kRooAssistantExtensionId) {
++    const extensions::Extension* extension =
++        extensions::ExtensionRegistry::Get(browser_context)
++            ->enabled_extensions()
++            .GetByID(origin.host());
++    if (extension && extension->location() ==
++                         extensions::mojom::ManifestLocation::kComponent) {
++      return LocalNetworkAccessRequestPolicyOverride::kForceAllow;
++    }
 +  }
 +#endif
 +

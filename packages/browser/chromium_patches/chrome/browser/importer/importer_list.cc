@@ -1,5 +1,5 @@
 diff --git a/chrome/browser/importer/importer_list.cc b/chrome/browser/importer/importer_list.cc
-index 62546b572bab849b182fed62ad964d5cef136571..88a404a3aa8a56311c1f5dbebb83dbd7ff85b99d 100644
+index 62546b572bab849b182fed62ad964d5cef136571..394ea45f33b8461d36f0f39bad0c5f24f4b66143 100644
 --- a/chrome/browser/importer/importer_list.cc
 +++ b/chrome/browser/importer/importer_list.cc
 @@ -6,10 +6,15 @@
@@ -26,7 +26,7 @@ index 62546b572bab849b182fed62ad964d5cef136571..88a404a3aa8a56311c1f5dbebb83dbd7
  
  #if BUILDFLAG(IS_MAC)
  #include "base/apple/foundation_util.h"
-@@ -29,6 +35,235 @@
+@@ -29,6 +35,239 @@
  
  namespace {
  
@@ -124,7 +124,11 @@ index 62546b572bab849b182fed62ad964d5cef136571..88a404a3aa8a56311c1f5dbebb83dbd7
 +  base::FilePath bookmarks_path = profile_path.Append(FILE_PATH_LITERAL("Bookmarks"));
 +  base::FilePath history_path = profile_path.Append(FILE_PATH_LITERAL("History"));
 +  base::FilePath passwords_path = profile_path.Append(FILE_PATH_LITERAL("Login Data"));
-+  base::FilePath cookies_path = profile_path.Append(FILE_PATH_LITERAL("Cookies"));
++  // Chrome keeps Cookies in the Network directory on some platforms.
++  base::FilePath cookies_path = profile_path.Append(FILE_PATH_LITERAL("Network"))
++                                    .Append(FILE_PATH_LITERAL("Cookies"));
++  if (!base::PathExists(cookies_path))
++    cookies_path = profile_path.Append(FILE_PATH_LITERAL("Cookies"));
 +  base::FilePath preferences_path = profile_path.Append(FILE_PATH_LITERAL("Preferences"));
 +  base::FilePath secure_preferences_path = profile_path.Append(FILE_PATH_LITERAL("Secure Preferences"));
 +
@@ -262,7 +266,7 @@ index 62546b572bab849b182fed62ad964d5cef136571..88a404a3aa8a56311c1f5dbebb83dbd7
  #if BUILDFLAG(IS_WIN)
  void DetectIEProfiles(
      std::vector<user_data_importer::SourceProfile>* profiles) {
-@@ -71,6 +306,21 @@ void DetectBuiltinWindowsProfiles(
+@@ -71,6 +310,21 @@ void DetectBuiltinWindowsProfiles(
  
  #endif  // BUILDFLAG(IS_WIN)
  
@@ -284,7 +288,7 @@ index 62546b572bab849b182fed62ad964d5cef136571..88a404a3aa8a56311c1f5dbebb83dbd7
  #if BUILDFLAG(IS_MAC)
  void DetectSafariProfiles(
      std::vector<user_data_importer::SourceProfile>* profiles) {
-@@ -88,8 +338,30 @@ void DetectSafariProfiles(
+@@ -88,8 +342,30 @@ void DetectSafariProfiles(
    safari.services_supported = items;
    profiles->push_back(safari);
  }
@@ -315,7 +319,7 @@ index 62546b572bab849b182fed62ad964d5cef136571..88a404a3aa8a56311c1f5dbebb83dbd7
  // |locale|: The application locale used for lookups in Firefox's
  // locale-specific search engines feature (see firefox_importer.cc for
  // details).
-@@ -170,8 +442,10 @@ std::vector<user_data_importer::SourceProfile> DetectSourceProfilesWorker(
+@@ -170,8 +446,10 @@ std::vector<user_data_importer::SourceProfile> DetectSourceProfilesWorker(
  #if BUILDFLAG(IS_WIN)
    if (shell_integration::IsFirefoxDefaultBrowser()) {
      DetectFirefoxProfiles(locale, &profiles);
@@ -326,7 +330,7 @@ index 62546b572bab849b182fed62ad964d5cef136571..88a404a3aa8a56311c1f5dbebb83dbd7
      DetectBuiltinWindowsProfiles(&profiles);
      DetectFirefoxProfiles(locale, &profiles);
    }
-@@ -179,11 +453,15 @@ std::vector<user_data_importer::SourceProfile> DetectSourceProfilesWorker(
+@@ -179,11 +457,15 @@ std::vector<user_data_importer::SourceProfile> DetectSourceProfilesWorker(
    if (shell_integration::IsFirefoxDefaultBrowser()) {
      DetectFirefoxProfiles(locale, &profiles);
      DetectSafariProfiles(&profiles);
