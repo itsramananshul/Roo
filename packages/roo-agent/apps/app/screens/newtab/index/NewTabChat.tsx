@@ -7,11 +7,14 @@ import { consumePendingHomeMessage } from '@/modules/chat/pending-home-message'
 import { useChatActions } from '@/modules/chat-actions/chat-actions.hooks'
 import { useActiveConversation } from '@/modules/conversations/active-conversation-context'
 import { conversationTitle } from '@/modules/conversations/history-list'
+import { AskUserCards } from '@/screens/sidepanel/index/AskUserCard'
 import { ChatEmptyState } from '@/screens/sidepanel/index/ChatEmptyState'
 import { ChatError } from '@/screens/sidepanel/index/ChatError'
 import { ChatFooter } from '@/screens/sidepanel/index/ChatFooter'
 import { ChatHeader } from '@/screens/sidepanel/index/ChatHeader'
 import { ChatMessages } from '@/screens/sidepanel/index/ChatMessages'
+import { GoalBanner } from '@/screens/sidepanel/index/GoalBanner'
+import { SteerQueueCard } from '@/screens/sidepanel/index/SteerQueueCard'
 
 export const NewTabChat: FC = () => {
   const [searchParams, setSearchParams] = useSearchParams()
@@ -48,6 +51,7 @@ export const NewTabChat: FC = () => {
     toggleTabSelection,
     removeTab,
     handleSubmit,
+    handleSteerNow,
     handleSuggestionClick,
     retryLastTurn,
     hasAnyTarget,
@@ -214,6 +218,9 @@ export const NewTabChat: FC = () => {
       </main>
 
       <div className="mx-auto w-full max-w-5xl flex-shrink-0 px-4 pb-2 sm:w-[calc(100%-4rem)]">
+        <AskUserCards />
+        <GoalBanner />
+        <SteerQueueCard />
         <ChatFooter
           accessMode={accessMode}
           onAccessModeChange={handleAccessModeChange}
@@ -222,6 +229,7 @@ export const NewTabChat: FC = () => {
           input={input}
           onInputChange={setInput}
           onSubmit={handleSubmit}
+          onSteerNow={handleSteerNow}
           status={status}
           onStop={handleStop}
           sendDisabled={!canSend}

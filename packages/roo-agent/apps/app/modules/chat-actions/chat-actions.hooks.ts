@@ -10,7 +10,8 @@ export interface ChatActionsConfig {
 
 export function useChatActions(config: ChatActionsConfig = {}) {
   const session = useChatSessionContext()
-  const { accessMode, setAccessMode, sendMessage, stop } = session
+  const { accessMode, setAccessMode, sendMessage, stop, status, steerMessage } =
+    session
 
   const [input, setInput] = useState('')
   const [attachedTabs, setAttachedTabs] = useState<chrome.tabs.Tab[]>([])
@@ -53,9 +54,22 @@ export function useChatActions(config: ChatActionsConfig = {}) {
     setAttachedTabs((prev) => prev.filter((t) => t.id !== tabId))
   }
 
-  const executeMessage = (customMessageText?: string) => {
+  const executeMessage = (
+    customMessageText?: string,
+    options: { now?: boolean } = {},
+  ) => {
     const messageText = customMessageText ? customMessageText : input.trim()
     if (!messageText) return
+
+    // A message typed while the agent works joins that run and waits in the
+    // "Up next" queue, the same as in the side panel. "Send now" cuts the
+    // current turn short and makes it the next turn.
+    if (status === 'streaming' || status === 'submitted') {
+      if (!steerMessage({ text: messageText, now: options.now })) return
+      setInput('')
+      setAttachedTabs([])
+      return
+    }
 
     const sent = attachedTabs.length
       ? sendMessage({
@@ -79,6 +93,10 @@ export function useChatActions(config: ChatActionsConfig = {}) {
     executeMessage()
   }
 
+  const handleSteerNow = () => {
+    executeMessage(undefined, { now: true })
+  }
+
   const handleSuggestionClick = (suggestion: string) => {
     executeMessage(suggestion)
   }
@@ -99,6 +117,7 @@ export function useChatActions(config: ChatActionsConfig = {}) {
     removeTab,
     executeMessage,
     handleSubmit,
+    handleSteerNow,
     handleSuggestionClick,
   }
 }
