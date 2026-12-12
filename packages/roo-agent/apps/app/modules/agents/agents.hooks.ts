@@ -2,6 +2,7 @@ import type { AgentRoutes } from '@roo/server'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { hc } from 'hono/client'
 import { Feature } from '@/lib/browser/capabilities'
+import { invalidateEverywhere } from '@/lib/query/invalidate-everywhere'
 import { useAgentServerUrl } from '@/modules/browser/agent-server-url.hooks'
 import { useCapabilities } from '@/modules/browser/capabilities.hooks'
 import type { AcpAgentType, CustomAcpAgentConfig } from './acp-agent-types'
@@ -122,8 +123,7 @@ export function useCreateAcpAgent() {
       const result = await response.json()
       return result.agent
     },
-    onSuccess: () =>
-      queryClient.invalidateQueries({ queryKey: [AGENTS_QUERY_KEY] }),
+    onSuccess: () => invalidateEverywhere(queryClient, [[AGENTS_QUERY_KEY]]),
   })
 }
 
@@ -144,8 +144,7 @@ export function useUpdateAcpAgent() {
       const result = await response.json()
       return result.agent
     },
-    onSuccess: () =>
-      queryClient.invalidateQueries({ queryKey: [AGENTS_QUERY_KEY] }),
+    onSuccess: () => invalidateEverywhere(queryClient, [[AGENTS_QUERY_KEY]]),
   })
 }
 
@@ -164,7 +163,6 @@ export function useDeleteAcpAgent() {
       if (!response.ok) throw await agentRequestError(response)
       return response.json()
     },
-    onSuccess: () =>
-      queryClient.invalidateQueries({ queryKey: [AGENTS_QUERY_KEY] }),
+    onSuccess: () => invalidateEverywhere(queryClient, [[AGENTS_QUERY_KEY]]),
   })
 }

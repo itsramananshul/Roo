@@ -2,6 +2,7 @@ import type { AgentRoutes, ProviderModelRoutes } from '@roo/server'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { hc } from 'hono/client'
 import { useState } from 'react'
+import { invalidateEverywhere } from '@/lib/query/invalidate-everywhere'
 import { useAgentServerUrl } from '@/modules/browser/agent-server-url.hooks'
 import { useProvidersQuery } from '@/modules/llm-providers/llm-providers.hooks'
 import { AGENT_MODELS_QUERY_KEY, AGENTS_QUERY_KEY } from './agents.hooks'
@@ -85,15 +86,12 @@ export function useScanAndRefresh() {
     },
     onSettled: async () => {
       setPhase('idle')
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: [AGENTS_QUERY_KEY] }),
-        queryClient.invalidateQueries({ queryKey: [AGENT_MODELS_QUERY_KEY] }),
-        queryClient.invalidateQueries({
-          queryKey: [PROVIDER_MODEL_STATUS_QUERY_KEY],
-        }),
-        queryClient.invalidateQueries({
-          queryKey: useProvidersQuery.getKey(),
-        }),
+      // Other open pages (e.g. a full-page chat in another tab) update too.
+      await invalidateEverywhere(queryClient, [
+        [AGENTS_QUERY_KEY],
+        [AGENT_MODELS_QUERY_KEY],
+        [PROVIDER_MODEL_STATUS_QUERY_KEY],
+        useProvidersQuery.getKey(),
       ])
     },
   })
