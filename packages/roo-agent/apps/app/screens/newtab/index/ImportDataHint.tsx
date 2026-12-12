@@ -1,88 +1,56 @@
-import { Upload, X } from 'lucide-react'
+import { ArrowRight, Download, X } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
 import { useState } from 'react'
-import { Button } from '@/components/ui/button'
-import {
-  Card,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from '@/components/ui/card'
-import { Checkbox } from '@/components/ui/checkbox'
 import { importHintDismissedAtStorage } from '@/lib/onboarding/onboardingStorage'
 
 // Roo's import page: Chrome via the built-in importer, other browsers via Roo.
 const importSettingsPath = '/app.html#/settings/import'
 
+/** Home strip offering to bring data over from another browser. */
 export const ImportDataHint = () => {
   const [dismissed, setDismissed] = useState(false)
-  const [dontAskAgain, setDontAskAgain] = useState(false)
 
+  // Dismissing snoozes the strip; useShowImportHint brings it back later.
   const handleDismiss = async () => {
     setDismissed(true)
-    if (dontAskAgain) {
-      await importHintDismissedAtStorage.setValue(
-        Date.now() + 100 * 365 * 24 * 60 * 60 * 1000,
-      )
-    } else {
-      await importHintDismissedAtStorage.setValue(Date.now())
-    }
+    await importHintDismissedAtStorage.setValue(Date.now())
   }
 
   const handleImport = () => {
     chrome.tabs.create({ url: chrome.runtime.getURL(importSettingsPath) })
-    handleDismiss()
+    void handleDismiss()
   }
 
   return (
     <AnimatePresence>
       {!dismissed && (
         <motion.div
-          className="fixed right-4 bottom-4 z-50"
-          initial={{ opacity: 0, x: 100 }}
-          animate={{ opacity: 1, x: 0 }}
-          exit={{ opacity: 0, x: 100 }}
+          className="roo-glass group flex items-center gap-3 rounded-[18px] px-[18px] py-3 text-[13.5px] text-foreground/85"
+          initial={{ opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={{ opacity: 0, y: 8 }}
           transition={{ type: 'spring', damping: 25, stiffness: 300 }}
         >
-          <Card className="w-80 gap-0 py-4">
-            <CardHeader className="gap-3">
-              <div className="flex items-start justify-between">
-                <div className="flex items-center gap-2">
-                  <Upload className="size-5 text-muted-foreground" />
-                  <CardTitle className="text-base">Import your data</CardTitle>
-                </div>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  className="size-7 shrink-0"
-                  onClick={handleDismiss}
-                >
-                  <X className="size-4" />
-                </Button>
-              </div>
-              <CardDescription>
-                Bring bookmarks, history, and passwords from Chrome, Safari,
-                Edge, Brave, Comet or Opera.
-              </CardDescription>
-              <label
-                htmlFor="import-dont-ask-again"
-                className="flex items-center gap-2 text-muted-foreground text-sm"
-              >
-                <Checkbox
-                  id="import-dont-ask-again"
-                  checked={dontAskAgain}
-                  onCheckedChange={(checked) =>
-                    setDontAskAgain(checked === true)
-                  }
-                />
-                Don't show this again
-              </label>
-              <Button className="w-full" onClick={handleImport}>
-                <Upload className="size-4" />
-                Choose a browser
-              </Button>
-            </CardHeader>
-          </Card>
+          <Download aria-hidden="true" className="size-3.5 shrink-0" />
+          <span className="min-w-0 flex-1 truncate">
+            Bring bookmarks and passwords from Chrome, Edge or Safari
+          </span>
+          <button
+            type="button"
+            onClick={handleImport}
+            className="inline-flex shrink-0 items-center gap-1 font-semibold text-[#3466f6] hover:underline dark:text-[#6f95ff]"
+          >
+            Choose a browser
+            <ArrowRight className="size-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => void handleDismiss()}
+            aria-label="Dismiss"
+            className="shrink-0 rounded-full p-0.5 text-muted-foreground opacity-0 transition-opacity hover:text-foreground focus-visible:opacity-100 group-hover:opacity-100"
+          >
+            <X className="size-3.5" />
+          </button>
         </motion.div>
       )}
     </AnimatePresence>

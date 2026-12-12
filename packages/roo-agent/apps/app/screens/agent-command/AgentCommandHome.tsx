@@ -1,10 +1,13 @@
 import { type FC, useState } from 'react'
 import { useNavigate } from 'react-router'
+import PandaFace from '@/assets/roo_panda_face.png'
 import { NoProviderNotice } from '@/components/chat/NoProviderNotice'
+import { RooBackdrop } from '@/components/layout/RooBackdrop'
 import { Feature } from '@/lib/browser/capabilities'
 import { createRooAction } from '@/lib/chat-actions/types'
 import { openSidePanelWithSearch } from '@/lib/messaging/sidepanel/openSidepanelWithSearch'
 import { useCapabilities } from '@/modules/browser/capabilities.hooks'
+import type { ChatAccessMode } from '@/modules/chat/chat-types'
 import { stagePendingHomeMessage } from '@/modules/chat/pending-home-message'
 import { useChatTargetSelection } from '@/modules/chat/use-chat-target-selection'
 import { ImportDataHint } from '@/screens/newtab/index/ImportDataHint'
@@ -16,6 +19,30 @@ import {
   type ConversationInputSendInput,
 } from './ConversationInput'
 import { resolveHomeLlmRoutingMode } from './home-compose.helpers'
+
+/** One-click tasks under the composer. They run on the selected agent. */
+const HOME_SUGGESTIONS = [
+  {
+    label: 'Summarize my open tabs',
+    prompt:
+      'Look at my open tabs and summarize each one in a few bullet points.',
+  },
+  {
+    label: 'Find cheap flights to NYC',
+    prompt:
+      'Find the cheapest round-trip flights to New York next month and list the best three options with prices and times.',
+  },
+  {
+    label: 'Fill this form for me',
+    prompt:
+      'Find the form in my most recently used tab and fill it in for me. Ask me for anything you do not know, and do not submit it.',
+  },
+  {
+    label: 'Compare these 3 laptops',
+    prompt:
+      'Compare the laptops in my open tabs in a table: price, CPU, RAM, battery life and weight. Then tell me which one to buy.',
+  },
+] as const
 
 export const AgentCommandHome: FC = () => {
   const navigate = useNavigate()
@@ -44,6 +71,8 @@ export const AgentCommandHome: FC = () => {
   // This composer does not run through the chat session hook, so it carries its
   // own copy of the refused-send state.
   const [sendAttemptBlocked, setSendAttemptBlocked] = useState(false)
+  // Full access is the product default; the chat starts in what is picked here.
+  const [accessMode, setAccessMode] = useState<ChatAccessMode>('full')
   const sendBlocked = sendAttemptBlocked && noTarget
 
   const handleSend = async (input: ConversationInputSendInput) => {
@@ -86,67 +115,88 @@ export const AgentCommandHome: FC = () => {
       .map((tab) => tab.id)
       .filter((id): id is number => id !== undefined)
     if (tabIds.length > 0) search.set('tabs', tabIds.join(','))
+    if (accessMode !== 'full') search.set('access', accessMode)
     navigate(`/home/chat?${search.toString()}`)
   }
 
   return (
-    <div className="min-h-full px-4 py-6">
-      <div className="mx-auto flex w-full max-w-5xl flex-col gap-8">
-        <div className="flex flex-col items-center gap-5 pt-[max(10vh,24px)] text-center">
-          <div className="space-y-3">
-            <h1 className="font-semibold text-[clamp(2.25rem,4.5vw,3.5rem)] leading-[1.08] tracking-[-0.025em] [text-wrap:balance]">
-              What should your agent{' '}
-              <span className="font-medium text-[var(--accent-orange)] italic">
-                work on
-              </span>{' '}
-              next?
-            </h1>
-            <p className="mx-auto max-w-2xl text-muted-foreground text-sm leading-6 [text-wrap:pretty]">
-              Pick any provider or agent you have connected, then start a task,
-              all without leaving this tab.
-            </p>
-          </div>
+    <div className="relative min-h-full px-4 py-6">
+      <RooBackdrop />
+      <div className="relative mx-auto flex w-full max-w-[820px] flex-col items-center pt-[max(7vh,16px)] pb-12">
+        <img
+          src={PandaFace}
+          alt="Roo"
+          className="h-20 w-20 object-contain drop-shadow-[0_10px_24px_rgba(52,102,246,0.25)] dark:drop-shadow-none"
+        />
+        <h1 className="mt-3 text-center font-bold text-[clamp(2rem,4vw,2.75rem)] leading-[1.1] tracking-[-0.03em]">
+          What should <span className="roo-gradient-text">Roo</span> do?
+        </h1>
 
-          <div className="w-full max-w-3xl space-y-3">
-            <ConversationInput
-              variant="home"
-              providers={providerOptions}
-              selectedProvider={selectedProvider}
-              onSelectProvider={selectProvider}
-              onSend={handleSend}
-              streaming={false}
-              // Stays usable with nothing connected so the task someone came to
-              // write survives the trip to provider setup. Only a genuinely
-              // pending load disables it.
-              disabled={
-                waitingForLlmCapabilities || (!selectedProvider && !noTarget)
-              }
-              attachmentsEnabled={selectedProvider?.kind === 'acp'}
-              placeholder={
-                selectedProvider
-                  ? `Ask ${selectedProvider.name} to handle a task...`
-                  : noTarget
-                    ? 'Describe a task...'
-                    : 'Loading providers...'
-              }
+        <div className="mt-7 w-full space-y-3">
+          <ConversationInput
+            variant="home"
+            providers={providerOptions}
+            selectedProvider={selectedProvider}
+            onSelectProvider={selectProvider}
+            onSend={handleSend}
+            accessMode={accessMode}
+            onAccessModeChange={setAccessMode}
+            streaming={false}
+            // Stays usable with nothing connected so the task someone came to
+            // write survives the trip to provider setup. Only a genuinely
+            // pending load disables it.
+            disabled={
+              waitingForLlmCapabilities || (!selectedProvider && !noTarget)
+            }
+            attachmentsEnabled={selectedProvider?.kind === 'acp'}
+            placeholder={
+              selectedProvider
+                ? 'Ask Roo anything, or tell it what to do on the web...'
+                : noTarget
+                  ? 'Describe a task...'
+                  : 'Loading providers...'
+            }
+          />
+          {noTarget && (
+            <NoProviderNotice
+              blocked={sendBlocked}
+              variant="inline"
+              className="text-left"
             />
-            {noTarget && (
-              <NoProviderNotice
-                blocked={sendBlocked}
-                variant="inline"
-                className="text-left"
-              />
-            )}
-          </div>
+          )}
         </div>
 
-        <div className="mx-auto flex w-full max-w-3xl flex-col gap-10 pb-12">
+        <div className="mt-4 flex flex-wrap justify-center gap-2">
+          {HOME_SUGGESTIONS.map((suggestion) => (
+            <button
+              key={suggestion.label}
+              type="button"
+              disabled={waitingForLlmCapabilities}
+              onClick={() =>
+                void handleSend({
+                  text: suggestion.prompt,
+                  attachments: [],
+                  selectedTabs: [],
+                })
+              }
+              className="roo-glass rounded-full px-4 py-2 text-[13.5px] text-foreground/80 shadow-none transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3466f6]/40 disabled:opacity-50"
+            >
+              {suggestion.label}
+            </button>
+          ))}
+        </div>
+
+        <div className="mt-8 flex w-full flex-col gap-4 md:flex-row [&>*]:min-w-0">
           <RecentSites />
           <ScheduleResults />
         </div>
-      </div>
 
-      {showImportHint ? <ImportDataHint /> : null}
+        {showImportHint ? (
+          <div className="mt-4 w-full">
+            <ImportDataHint />
+          </div>
+        ) : null}
+      </div>
     </div>
   )
 }

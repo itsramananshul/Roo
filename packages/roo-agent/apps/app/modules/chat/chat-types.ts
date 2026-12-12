@@ -14,3 +14,12 @@ export type LegacyChatMode = 'chat' | 'agent'
  * schema `ChatAccessModeSchema`.
  */
 export type ChatAccessMode = 'auto' | 'manual' | 'full'
+
+/** Reads an access mode from untrusted input such as a URL; unknown is undefined. */
+export function parseAccessMode(
+  value: string | null | undefined,
+): ChatAccessMode | undefined {
+  return value === 'auto' || value === 'manual' || value === 'full'
+    ? value
+    : undefined
+}

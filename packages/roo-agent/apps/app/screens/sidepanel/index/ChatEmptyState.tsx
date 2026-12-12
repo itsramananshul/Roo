@@ -1,5 +1,6 @@
-import { ArrowRight, Pencil, Sparkles } from 'lucide-react'
+import { FileText, Pencil, Search, ShoppingCart, Sparkles } from 'lucide-react'
 import { type FC, useEffect, useRef, useState } from 'react'
+import PandaFace from '@/assets/roo_panda_face.png'
 import { logError } from '@/lib/log-error'
 import { cn } from '@/lib/utils'
 import {
@@ -9,6 +10,17 @@ import {
 import { useStarterPrompts } from '@/modules/chat/starter-prompts.hooks'
 import { saveStarterPrompts } from '@/modules/chat/starter-prompts-storage'
 import { StarterPromptEditor } from './StarterPromptEditor'
+
+const CHIP_COLORS = ['#3466f6', '#0ea5e9', '#f97316', '#8b5cf6']
+
+/** An icon that fits the prompt's words; prompts are user-editable. */
+function promptIcon(text: string) {
+  const lower = text.toLowerCase()
+  if (/summar|tl;?dr|key points/.test(lower)) return FileText
+  if (/order|buy|shop|cart|amazon|purchase/.test(lower)) return ShoppingCart
+  if (/research|search|find|look up|compare/.test(lower)) return Search
+  return Sparkles
+}
 
 export interface ChatEmptyStateProps {
   mounted: boolean
@@ -64,46 +76,55 @@ export const ChatEmptyState: FC<ChatEmptyStateProps> = ({
         />
       ) : (
         <>
-          <div className="mb-2 flex h-14 w-14 items-center justify-center rounded-2xl bg-muted/50">
-            <Sparkles className="h-7 w-7 text-[var(--accent-orange)]" />
-          </div>
+          <img
+            src={PandaFace}
+            alt=""
+            className="size-16 object-contain drop-shadow-[0_8px_20px_rgba(52,102,246,0.25)] dark:drop-shadow-none"
+          />
           <div>
-            <h2 className="mb-1 font-semibold text-lg">Ask or delegate</h2>
-            <p className="max-w-[230px] text-muted-foreground text-xs">
-              Ask about this page or anything else, or tell Roo what to do
+            <h2 className="mb-1.5 font-bold text-2xl tracking-[-0.025em]">
+              What should <span className="roo-gradient-text">Roo</span> do?
+            </h2>
+            <p className="text-[13px] text-muted-foreground">
+              Ask about this page, or tell Roo what to do
             </p>
           </div>
-          <div className="group/prompts mt-6 flex w-full max-w-[320px] flex-col gap-2">
-            {STARTER_PROMPT_SLOTS.map((slot) => (
-              <button
-                type="button"
-                key={slot}
-                onClick={() => onSuggestionClick(prompts[slot].prompt)}
-                className="group flex min-h-11 items-center justify-between gap-3 rounded-lg border border-border/50 bg-card px-3 py-2.5 text-left text-[13px] transition-colors hover:border-[var(--accent-orange)]/50 hover:bg-[var(--accent-orange)]/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              >
-                <span className="min-w-0 flex-1 break-words">
-                  {prompts[slot].display}
-                </span>
-                <ArrowRight
-                  aria-hidden="true"
-                  className="size-3.5 shrink-0 text-muted-foreground opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100"
-                />
-              </button>
-            ))}
-            {/* Opacity reserves the hover target's space and keeps it keyboard
-                reachable. Touch users get the same action without needing hover. */}
+          <div className="mt-2 flex w-full max-w-[380px] flex-wrap justify-center gap-2">
+            {STARTER_PROMPT_SLOTS.map((slot, index) => {
+              const Icon = promptIcon(prompts[slot].display)
+              return (
+                <button
+                  type="button"
+                  key={slot}
+                  onClick={() => onSuggestionClick(prompts[slot].prompt)}
+                  title={prompts[slot].display}
+                  className="roo-glass inline-flex h-9 max-w-full cursor-pointer items-center gap-2 rounded-full pr-3.5 pl-2 text-[13px] shadow-none transition-colors hover:border-[var(--accent-orange)]/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  <span
+                    aria-hidden="true"
+                    className="grid size-[22px] shrink-0 place-items-center rounded-[7px] text-white"
+                    style={{
+                      background: CHIP_COLORS[index % CHIP_COLORS.length],
+                    }}
+                  >
+                    <Icon className="size-3" />
+                  </span>
+                  <span className="truncate">{prompts[slot].display}</span>
+                </button>
+              )
+            })}
             <button
               ref={customizeRef}
               type="button"
               disabled={isLoading || loadError}
               onClick={() => setEditing(true)}
-              className="flex items-center justify-center gap-1.5 rounded py-2 text-muted-foreground text-xs opacity-0 transition-opacity hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-wait group-focus-within/prompts:opacity-100 group-hover/prompts:opacity-100 [@media(hover:none)]:opacity-100"
+              className="roo-glass inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full px-3.5 text-[13px] text-muted-foreground shadow-none transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-wait"
             >
-              <Pencil aria-hidden="true" className="size-3" />
-              Customize prompts
+              <Pencil aria-hidden="true" className="size-3.5" />
+              Edit
             </button>
             {loadError && (
-              <p role="alert" className="text-destructive text-xs">
+              <p role="alert" className="basis-full text-destructive text-xs">
                 Could not load saved prompts.{' '}
                 <button type="button" onClick={retry} className="underline">
                   Retry

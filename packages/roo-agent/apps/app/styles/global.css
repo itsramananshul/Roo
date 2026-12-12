@@ -47,14 +47,14 @@
 
 :root {
   --radius: 0.65rem;
-  --background: oklch(0.985 0.002 85);
+  --background: #f6f6fc;
   --foreground: oklch(0.141 0.005 285.823);
-  --card: oklch(0.99 0.001 85);
+  --card: #ffffff;
   --card-foreground: oklch(0.141 0.005 285.823);
-  --popover: oklch(0.99 0.001 85);
+  --popover: #ffffff;
   --popover-foreground: oklch(0.141 0.005 285.823);
-  --primary: oklch(0.646 0.222 41.116);
-  --primary-foreground: oklch(0.98 0.016 73.684);
+  --primary: #3466f6;
+  --primary-foreground: #ffffff;
   --secondary: oklch(0.97 0.002 85);
   --secondary-foreground: oklch(0.21 0.006 285.885);
   --muted: oklch(0.97 0.002 85);
@@ -65,60 +65,61 @@
   --destructive-foreground: oklch(0.99 0 0);
   --border: oklch(0.92 0.004 286.32);
   --input: oklch(0.92 0.004 286.32);
-  --ring: oklch(0.75 0.183 55.934);
+  --ring: #7d9bff;
   --chart-1: oklch(0.837 0.128 66.29);
   --chart-2: oklch(0.705 0.213 47.604);
   --chart-3: oklch(0.646 0.222 41.116);
   --chart-4: oklch(0.553 0.195 38.402);
   --chart-5: oklch(0.47 0.157 37.304);
-  --sidebar: oklch(0.98 0.002 85);
+  --sidebar: #f3f3fa;
   --sidebar-foreground: oklch(0.141 0.005 285.823);
-  --sidebar-primary: oklch(0.646 0.222 41.116);
-  --sidebar-primary-foreground: oklch(0.98 0.016 73.684);
+  --sidebar-primary: #3466f6;
+  --sidebar-primary-foreground: #ffffff;
   --sidebar-accent: oklch(0.92 0.004 85);
   --sidebar-accent-foreground: oklch(0.21 0.006 285.885);
   --sidebar-border: oklch(0.92 0.004 286.32);
-  --sidebar-ring: oklch(0.75 0.183 55.934);
-  /* Roo accent: the warm orange the product has always used. Every surface
-     reads this token, so the brand color lives here and nowhere else. */
-  --accent-orange: oklch(0.6781 0.1663 43.21);
+  --sidebar-ring: #7d9bff;
+  /* Roo accent: the blue of the glass home page. Every surface reads this
+     token (its name predates the switch from orange), so the brand color
+     lives here and nowhere else. */
+  --accent-orange: #3466f6;
   /* Brighter variant for shimmer and hover states. */
-  --accent-orange-bright: oklch(0.7531 0.1963 43.21);
+  --accent-orange-bright: #4f86ff;
 }
 
 .dark {
-  --background: oklch(0.25 0.01 265);
-  --foreground: oklch(0.92 0 0);
-  --card: oklch(0.28 0.01 265);
-  --card-foreground: oklch(0.92 0 0);
-  --popover: oklch(0.28 0.01 265);
-  --popover-foreground: oklch(0.92 0 0);
-  --primary: oklch(0.705 0.213 47.604);
-  --primary-foreground: oklch(0.98 0.016 73.684);
-  --secondary: oklch(0.32 0.01 265);
-  --secondary-foreground: oklch(0.92 0 0);
-  --muted: oklch(0.32 0.01 265);
-  --muted-foreground: oklch(0.65 0 0);
-  --accent: oklch(0.32 0.01 265);
-  --accent-foreground: oklch(0.92 0 0);
+  --background: #000000;
+  --foreground: #f2f3f8;
+  --card: #0d0d10;
+  --card-foreground: #f2f3f8;
+  --popover: #111114;
+  --popover-foreground: #f2f3f8;
+  --primary: #4f7bff;
+  --primary-foreground: #ffffff;
+  --secondary: #1a1a1f;
+  --secondary-foreground: #f2f3f8;
+  --muted: #1a1a1f;
+  --muted-foreground: #8b8e9a;
+  --accent: #1a1a1f;
+  --accent-foreground: #f2f3f8;
   --destructive: oklch(0.704 0.191 22.216);
   --destructive-foreground: oklch(0.92 0 0);
-  --border: oklch(0.38 0.01 265);
-  --input: oklch(0.38 0.01 265);
-  --ring: oklch(0.408 0.123 38.172);
+  --border: #26262c;
+  --input: #26262c;
+  --ring: #3a5bd0;
   --chart-1: oklch(0.837 0.128 66.29);
   --chart-2: oklch(0.705 0.213 47.604);
   --chart-3: oklch(0.646 0.222 41.116);
   --chart-4: oklch(0.553 0.195 38.402);
   --chart-5: oklch(0.47 0.157 37.304);
-  --sidebar: oklch(0.25 0.01 265);
-  --sidebar-foreground: oklch(0.92 0 0);
-  --sidebar-primary: oklch(0.705 0.213 47.604);
-  --sidebar-primary-foreground: oklch(0.92 0 0);
-  --sidebar-accent: oklch(0.32 0.01 265);
-  --sidebar-accent-foreground: oklch(0.92 0 0);
-  --sidebar-border: oklch(0.38 0.01 265);
-  --sidebar-ring: oklch(0.408 0.123 38.172);
+  --sidebar: #050506;
+  --sidebar-foreground: #f2f3f8;
+  --sidebar-primary: #4f7bff;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: #1a1a1f;
+  --sidebar-accent-foreground: #f2f3f8;
+  --sidebar-border: #26262c;
+  --sidebar-ring: #3a5bd0;
 }
 
 @theme inline {
@@ -626,4 +627,101 @@
 
 .dark .mdx-editor-themed .mdxeditor [class*="linkDialogPopover"] {
   filter: drop-shadow(0 4px 16px rgb(0 0 0 / 0.4));
+}
+
+/* Home (new tab): frosted glass panels over soft blue light. */
+.roo-glass {
+  background: rgb(255 255 255 / 0.66);
+  border: 1px solid rgb(255 255 255 / 0.95);
+  box-shadow:
+    0 18px 50px rgb(52 102 246 / 0.12),
+    inset 0 1px 0 rgb(255 255 255);
+  backdrop-filter: blur(26px) saturate(1.2);
+}
+
+.dark .roo-glass {
+  background: rgb(255 255 255 / 0.045);
+  border-color: rgb(255 255 255 / 0.09);
+  box-shadow:
+    0 20px 60px rgb(0 0 0 / 0.5),
+    inset 0 1px 0 rgb(255 255 255 / 0.05);
+}
+
+.roo-home-blob {
+  position: absolute;
+  border-radius: 9999px;
+  filter: blur(90px);
+  opacity: 0.55;
+}
+
+.dark .roo-home-blob {
+  /* Pure black (and before the look loads): no glow. */
+  display: none;
+}
+
+/* Looks (Settings > Customize Roo), for the home page and the side panel. */
+.dark.roo-dark-glow .roo-home-blob {
+  display: block;
+  opacity: 0.2;
+  filter: blur(110px);
+}
+
+.dark.roo-dark-neutral .roo-home-blob {
+  display: block;
+  background: #fff;
+  opacity: 0.06;
+  filter: blur(120px);
+}
+
+.dark.roo-dark-glow .roo-glass,
+.dark.roo-dark-neutral .roo-glass {
+  background: linear-gradient(
+    180deg,
+    rgb(255 255 255 / 0.085),
+    rgb(255 255 255 / 0.035)
+  );
+  border-color: rgb(255 255 255 / 0.13);
+  box-shadow:
+    0 24px 60px rgb(0 0 0 / 0.55),
+    inset 0 1px 0 rgb(255 255 255 / 0.1);
+  backdrop-filter: blur(30px) saturate(1.3);
+}
+
+:root:not(.dark).roo-light-neutral {
+  --background: #f6f6f7;
+  --sidebar: #f2f2f4;
+}
+
+:root:not(.dark).roo-light-neutral .roo-home-blob {
+  background: #cfd1d9;
+  opacity: 0.5;
+}
+
+:root:not(.dark).roo-light-neutral .roo-glass {
+  box-shadow:
+    0 18px 50px rgb(20 20 40 / 0.07),
+    inset 0 1px 0 rgb(255 255 255);
+}
+
+:root:not(.dark).roo-light-white {
+  --background: #ffffff;
+  --sidebar: #fafafa;
+}
+
+:root:not(.dark).roo-light-white .roo-home-blob {
+  display: none;
+}
+
+:root:not(.dark).roo-light-white .roo-glass {
+  background: #fff;
+  border-color: #e7e7ed;
+  box-shadow: 0 1px 3px rgb(20 20 40 / 0.05);
+  backdrop-filter: none;
+}
+
+.roo-gradient-text {
+  background: linear-gradient(90deg, #3466f6, #38b4fb);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
 }

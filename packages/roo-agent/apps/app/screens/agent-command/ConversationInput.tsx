@@ -1,5 +1,6 @@
 import {
   ArrowRight,
+  ArrowUp,
   Bot,
   ChevronDown,
   FileText,
@@ -37,8 +38,10 @@ import { ProviderIcon } from '@/lib/llm-providers/providerIcons'
 import type { ProviderType } from '@/lib/llm-providers/types'
 import { useMcpServers } from '@/lib/mcp/mcpServerStorage'
 import { cn } from '@/lib/utils'
+import type { ChatAccessMode } from '@/modules/chat/chat-types'
 import { useGetUserMCPIntegrations } from '@/modules/mcp/user-integrations.hooks'
 import { useWorkspace } from '@/modules/workspace/workspace.hooks'
+import { ChatAccessModeToggle } from '@/screens/sidepanel/index/ChatAccessModeToggle'
 
 export interface ConversationInputSendInput {
   text: string
@@ -67,6 +70,9 @@ export interface ConversationInputProps {
    * composer omits this callback and has no Stop button.
    */
   onStop?: () => void
+  /** Home only: access mode the new conversation starts in. */
+  accessMode?: ChatAccessMode
+  onAccessModeChange?: (mode: ChatAccessMode) => void
 }
 
 function InputActionButton({
@@ -282,9 +288,133 @@ function CalmContextControls({
   )
 }
 
+const HOME_PILL =
+  'inline-flex h-8 max-w-[220px] items-center gap-1.5 rounded-full bg-[#eef1ff] px-3 text-[13px] text-[#3a3d55] transition-colors hover:bg-[#e2e8ff] disabled:cursor-not-allowed disabled:opacity-50 data-[state=open]:bg-[#e2e8ff] dark:bg-white/[0.07] dark:text-[#c9cdf0] dark:data-[state=open]:bg-white/[0.12] dark:hover:bg-white/[0.12]'
+
+/**
+ * Home composer controls: agent, tabs and access mode as soft pills, with the
+ * other context pickers as icon pills, and a round send button on the right.
+ */
+function HomeComposerControls({
+  providers,
+  selectedProvider,
+  onSelectProvider,
+  selectedTabs,
+  onToggleTab,
+  accessMode,
+  onAccessModeChange,
+  onAttachClick,
+  attachDisabled,
+  attachmentsEnabled,
+  sendButton,
+}: {
+  providers?: Provider[]
+  selectedProvider?: Provider | null
+  onSelectProvider?: (provider: Provider) => void
+  selectedTabs: chrome.tabs.Tab[]
+  onToggleTab: (tab: chrome.tabs.Tab) => void
+  accessMode?: ChatAccessMode
+  onAccessModeChange?: (mode: ChatAccessMode) => void
+  onAttachClick: () => void
+  attachDisabled: boolean
+  attachmentsEnabled: boolean
+  sendButton: ReactNode
+}) {
+  const { selectedFolder } = useWorkspace()
+  return (
+    <div className="flex items-center gap-2.5 px-[22px] pt-1 pb-[14px]">
+      {providers && selectedProvider && onSelectProvider ? (
+        <ChatProviderSelector
+          providers={providers}
+          selectedProvider={selectedProvider}
+          onSelectProvider={onSelectProvider}
+        >
+          <button type="button" className={HOME_PILL}>
+            <TargetPillIcon provider={selectedProvider} />
+            <span className="truncate">{selectedProvider.name}</span>
+          </button>
+        </ChatProviderSelector>
+      ) : null}
+      <TabPickerPopover
+        variant="selector"
+        selectedTabs={selectedTabs}
+        onToggleTab={onToggleTab}
+      >
+        <button type="button" className={HOME_PILL}>
+          <span aria-hidden="true">＋</span>
+          <span>
+            {selectedTabs.length > 0
+              ? `${selectedTabs.length} tab${selectedTabs.length === 1 ? '' : 's'}`
+              : 'Add tabs'}
+          </span>
+        </button>
+      </TabPickerPopover>
+      {accessMode && onAccessModeChange ? (
+        <ChatAccessModeToggle
+          accessMode={accessMode}
+          onAccessModeChange={onAccessModeChange}
+          triggerClassName={HOME_PILL}
+          side="bottom"
+        />
+      ) : null}
+      <WorkspaceSelector>
+        <button
+          type="button"
+          className={HOME_PILL}
+          title={`Workspace: ${selectedFolder?.name ?? 'none'}`}
+          aria-label="Workspace"
+        >
+          <Folder className="size-3.5" />
+        </button>
+      </WorkspaceSelector>
+      <button
+        type="button"
+        onClick={onAttachClick}
+        disabled={attachDisabled || !attachmentsEnabled}
+        title="Attach files"
+        aria-label="Attach files"
+        className={HOME_PILL}
+      >
+        <Paperclip className="size-3.5" />
+      </button>
+      <AppSelector side="bottom">
+        <button
+          type="button"
+          className={HOME_PILL}
+          title="Apps"
+          aria-label="Apps"
+        >
+          <FileText className="size-3.5" />
+        </button>
+      </AppSelector>
+      <div className="ml-auto">{sendButton}</div>
+    </div>
+  )
+}
+
+function HomeSendButton({
+  disabled,
+  onClick,
+}: {
+  disabled: boolean
+  onClick: () => void
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={disabled}
+      aria-label="Send"
+      className="grid size-[42px] place-items-center rounded-full bg-gradient-to-br from-[#3f48ee] to-[#38b4fb] text-white shadow-[0_6px_18px_rgba(52,102,246,0.4)] transition-opacity disabled:opacity-60 dark:shadow-none"
+    >
+      <ArrowUp className="size-5" />
+    </button>
+  )
+}
+
 function HomeShell({ children }: { children: ReactNode }) {
   return (
-    <div className="overflow-hidden rounded-[1.55rem] border border-border/60 bg-card/95 shadow-sm transition-[border-color,box-shadow] duration-150 focus-within:border-[var(--accent-orange)]/40 focus-within:shadow-[0_0_0_4px_color-mix(in_oklch,var(--accent-orange)_15%,transparent),0_1px_2px_rgba(15,23,42,0.04)]">
+    <div className="roo-glass overflow-hidden rounded-[28px] transition-[border-color,box-shadow] duration-150 focus-within:border-[#3466f6]/40">
       {children}
     </div>
   )
@@ -309,6 +439,8 @@ export const ConversationInput: FC<ConversationInputProps> = ({
   attachmentsEnabled = true,
   variant = 'conversation',
   onStop,
+  accessMode,
+  onAccessModeChange,
 }) => {
   const [input, setInput] = useState('')
   const [selectedTabs, setSelectedTabs] = useState<chrome.tabs.Tab[]>([])
@@ -515,11 +647,13 @@ export const ConversationInput: FC<ConversationInputProps> = ({
         <div
           className={cn(
             'flex gap-3',
-            variant === 'home' ? 'px-4 py-3' : 'px-4 py-3',
+            variant === 'home' ? 'px-[22px] pt-4 pb-1' : 'px-4 py-3',
             isExpandedDraft ? 'items-end' : 'items-center',
           )}
         >
-          <BotInputIcon provider={selectedProvider} />
+          {variant === 'home' ? null : (
+            <BotInputIcon provider={selectedProvider} />
+          )}
           <div className="flex-1">
             <Textarea
               ref={textareaRef}
@@ -538,41 +672,64 @@ export const ConversationInput: FC<ConversationInputProps> = ({
               }
               disabled={disabled}
               className={cn(
-                'resize-none border-none bg-transparent px-0 text-[15px] shadow-none focus-visible:ring-0 dark:bg-transparent',
+                'resize-none border-none bg-transparent px-0 shadow-none focus-visible:ring-0 dark:bg-transparent',
                 '[field-sizing:fixed]',
                 variant === 'home'
-                  ? 'min-h-[40px] py-2 leading-6'
-                  : 'min-h-[40px] py-2 leading-6',
+                  ? 'min-h-[50px] py-1 text-[19px] leading-7 md:text-[19px]'
+                  : 'min-h-[40px] py-2 text-[15px] leading-6',
                 'placeholder:text-muted-foreground/80',
               )}
             />
           </div>
           {streaming && onStop ? <StopButton onStop={onStop} /> : null}
-          <InputActionButton
-            disabled={
-              !hasContent ||
-              isStaging ||
-              !!disabled ||
-              (streaming && !queueAware)
-            }
-            onClick={handleSend}
-            // Spinner stays the user-facing "agent is busy" hint; with the
-            // queue active we still spin while a turn is in flight.
-            streaming={streaming}
-            hasContent={hasContent}
-          />
+          {variant === 'home' ? null : (
+            <InputActionButton
+              disabled={
+                !hasContent ||
+                isStaging ||
+                !!disabled ||
+                (streaming && !queueAware)
+              }
+              onClick={handleSend}
+              // Spinner stays the user-facing "agent is busy" hint; with the
+              // queue active we still spin while a turn is in flight.
+              streaming={streaming}
+              hasContent={hasContent}
+            />
+          )}
         </div>
-        <CalmContextControls
-          providers={providers}
-          selectedProvider={selectedProvider}
-          onSelectProvider={onSelectProvider}
-          selectedTabs={selectedTabs}
-          onToggleTab={toggleTab}
-          showAgentSelector={variant === 'home'}
-          onAttachClick={openFilePicker}
-          attachDisabled={attachments.length >= 10 || isStaging || !!disabled}
-          attachmentsEnabled={attachmentsEnabled}
-        />
+        {variant === 'home' ? (
+          <HomeComposerControls
+            providers={providers}
+            selectedProvider={selectedProvider}
+            onSelectProvider={onSelectProvider}
+            selectedTabs={selectedTabs}
+            onToggleTab={toggleTab}
+            accessMode={accessMode}
+            onAccessModeChange={onAccessModeChange}
+            onAttachClick={openFilePicker}
+            attachDisabled={attachments.length >= 10 || isStaging || !!disabled}
+            attachmentsEnabled={attachmentsEnabled}
+            sendButton={
+              <HomeSendButton
+                disabled={!hasContent || isStaging || !!disabled || streaming}
+                onClick={handleSend}
+              />
+            }
+          />
+        ) : (
+          <CalmContextControls
+            providers={providers}
+            selectedProvider={selectedProvider}
+            onSelectProvider={onSelectProvider}
+            selectedTabs={selectedTabs}
+            onToggleTab={toggleTab}
+            showAgentSelector={false}
+            onAttachClick={openFilePicker}
+            attachDisabled={attachments.length >= 10 || isStaging || !!disabled}
+            attachmentsEnabled={attachmentsEnabled}
+          />
+        )}
         {isDragOver ? (
           <div className="pointer-events-none absolute inset-0 flex items-center justify-center rounded-[inherit] bg-background/80 font-medium text-foreground text-sm backdrop-blur-sm">
             Drop files to attach

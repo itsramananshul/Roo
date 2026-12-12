@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect, useState } from 'react'
+import { useApplyLook } from '@/lib/theme/look-storage'
 import { type Theme, themeStorage } from '@/lib/theme/theme-storage'
 
 export type ThemeProviderProps = {
@@ -27,6 +28,7 @@ export function ThemeProvider({
   ...props
 }: ThemeProviderProps) {
   const [theme, setThemeState] = useState<Theme | undefined>(defaultTheme)
+  useApplyLook()
 
   useEffect(() => {
     themeStorage.getValue().then((savedTheme) => {

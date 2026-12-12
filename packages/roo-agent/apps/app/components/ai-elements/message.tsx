@@ -36,8 +36,10 @@ export type MessageProps = HTMLAttributes<HTMLDivElement> & {
 export const Message = ({ className, from, ...props }: MessageProps) => (
   <div
     className={cn(
-      'group flex w-full max-w-[80%] flex-col gap-2',
-      from === 'user' ? 'is-user ml-auto justify-end' : 'is-assistant',
+      'group flex w-full flex-col gap-2',
+      from === 'user'
+        ? 'is-user ml-auto max-w-[80%] justify-end'
+        : 'is-assistant',
       className,
     )}
     {...props}
@@ -57,8 +59,9 @@ export const MessageContent = ({
   <div
     className={cn(
       'is-user:dark flex w-fit flex-col gap-2 overflow-hidden text-sm',
-      'group-[.is-user]:ml-auto group-[.is-user]:rounded-lg group-[.is-user]:bg-secondary group-[.is-user]:px-4 group-[.is-user]:py-3 group-[.is-user]:text-foreground',
-      'group-[.is-assistant]:text-foreground',
+      // The user's own message: a blue bubble, tail at the bottom right.
+      'group-[.is-user]:ml-auto group-[.is-user]:rounded-[18px] group-[.is-user]:rounded-br-md group-[.is-user]:bg-gradient-to-br group-[.is-user]:from-[#3f48ee] group-[.is-user]:to-[#3a7cf5] group-[.is-user]:px-3.5 group-[.is-user]:py-2.5 group-[.is-user]:text-[13.5px] group-[.is-user]:text-white group-[.is-user]:[&_a]:text-white group-[.is-user]:[&_a]:underline',
+      'group-[.is-assistant]:w-full group-[.is-assistant]:text-foreground',
       className,
     )}
     {...props}

@@ -61,7 +61,7 @@ export const ChatHeader: FC<ChatHeaderProps> = ({
   return (
     <header
       className={cn(
-        'flex items-center justify-between border-border/40 border-b bg-background/80 px-3 py-2.5 backdrop-blur-md',
+        'relative flex items-center justify-between px-3 py-2.5',
         className,
       )}
     >
@@ -101,13 +101,13 @@ export const ChatHeader: FC<ChatHeaderProps> = ({
         )}
       </div>
 
-      <div className="flex shrink-0 items-center gap-0.5">
+      <div className="flex shrink-0 items-center gap-1.5">
         <UpdateAvailableBadge />
         {!isHistoryPage && (
           <button
             type="button"
             onClick={onNewConversation}
-            className="cursor-pointer rounded-lg p-1.5 text-muted-foreground transition-colors hover:bg-muted/50 hover:text-foreground"
+            className="roo-glass grid size-8 cursor-pointer place-items-center rounded-full text-foreground/80 shadow-none transition-colors hover:text-foreground"
             title="New conversation in this tab"
           >
             <Plus className="h-4 w-4" />
@@ -119,7 +119,7 @@ export const ChatHeader: FC<ChatHeaderProps> = ({
             <button
               type="button"
               onClick={handleNewConversationFromHistory}
-              className="cursor-pointer rounded-lg p-1.5 text-muted-foreground transition-colors hover:bg-muted/50 hover:text-foreground"
+              className="roo-glass grid size-8 cursor-pointer place-items-center rounded-full text-foreground/80 shadow-none transition-colors hover:text-foreground"
               title="New conversation"
             >
               <Plus className="h-4 w-4" />
@@ -127,7 +127,7 @@ export const ChatHeader: FC<ChatHeaderProps> = ({
           ) : (
             <Link
               to="/history"
-              className="cursor-pointer rounded-lg p-1.5 text-muted-foreground transition-colors hover:bg-muted/50 hover:text-foreground"
+              className="roo-glass grid size-8 cursor-pointer place-items-center rounded-full text-foreground/80 shadow-none transition-colors hover:text-foreground"
               title="Chat history"
             >
               <History className="h-4 w-4" />

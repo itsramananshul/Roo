@@ -134,6 +134,8 @@ export interface ChatSessionOptions {
   origin?: ChatOrigin
   /** When false, messages are queued until integrations finish syncing. */
   isIntegrationsSynced?: boolean
+  /** Access mode a new conversation starts in, e.g. as picked on /home. */
+  initialAccessMode?: ChatAccessMode
 }
 
 const NEWTAB_SYSTEM_PROMPT = `IMPORTANT: The user is chatting from the New Tab page. When performing browser actions, ALWAYS open content in a NEW TAB rather than navigating the current tab. The user's new tab page should remain accessible.`
@@ -300,7 +302,9 @@ export const useChatSession = (options?: ChatSessionOptions) => {
 
   // Full access is the product default; the narrower modes are opt-in per
   // conversation and can change between turns.
-  const [accessMode, setAccessMode] = useState<ChatAccessMode>('full')
+  const [accessMode, setAccessMode] = useState<ChatAccessMode>(
+    () => options?.initialAccessMode ?? 'full',
+  )
   // Personal memory is on by default and can be switched off for this
   // conversation. Incognito turns ignore it: the server never learns from a
   // turn it does not persist.

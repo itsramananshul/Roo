@@ -1,25 +1,59 @@
 import { STOPPED_TOOL_ERROR_TEXT } from '@roo/shared/constants/tool-results'
 import {
-  BotIcon,
-  CheckCircle2,
+  Check,
+  ChevronDown,
   CircleDashed,
   CircleStop,
   Clock,
+  Download,
+  Eye,
+  FileText,
+  Globe,
+  Hourglass,
+  Keyboard,
+  LayoutGrid,
   Loader2,
+  MousePointerClick,
+  ScrollText,
+  Search,
   ShieldX,
+  Sparkles,
+  SquareTerminal,
+  Wrench,
   XCircle,
 } from 'lucide-react'
 import { type FC, useEffect, useState } from 'react'
 import {
-  Task,
-  TaskContent,
-  TaskItem,
-  TaskTrigger,
-} from '@/components/ai-elements/task'
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from '@/components/ui/collapsible'
+import { cn } from '@/lib/utils'
 import type {
   ToolInvocationInfo,
   ToolInvocationState,
 } from './getMessageSegments'
+import {
+  describeTool,
+  presentTense,
+  type ToolIconKind,
+  workingHost,
+} from './tool-labels'
+
+const TOOL_ICONS: Record<ToolIconKind, typeof Globe> = {
+  open: Globe,
+  click: MousePointerClick,
+  type: Keyboard,
+  read: ScrollText,
+  look: Eye,
+  search: Search,
+  tabs: LayoutGrid,
+  file: FileText,
+  terminal: SquareTerminal,
+  wait: Hourglass,
+  download: Download,
+  other: Wrench,
+}
 
 export interface ToolBatchProps {
   tools: ToolInvocationInfo[]
@@ -51,30 +85,86 @@ export const ToolBatch: FC<ToolBatchProps> = ({
   }, [isStreaming, isLastMessage, isLastBatch, hasUserInteracted])
 
   const completedCount = tools.filter((t) => isToolCompleted(t.state)).length
-  const triggerTitle = `${completedCount}/${tools.length} actions completed`
+  const host = workingHost(tools)
+  const summary =
+    completedCount === tools.length
+      ? `${tools.length} ${tools.length === 1 ? 'step' : 'steps'} done`
+      : `${completedCount} of ${tools.length} steps done`
 
   const onManualToggle = (newState: boolean) => {
     setHasUserInteracted(true)
     setIsOpen(newState)
   }
 
+  // Plain list straight on the page: while running, a "Working" line and
+  // every step; afterwards one "N steps done" line that opens the list.
   return (
-    <Task open={isOpen} onOpenChange={onManualToggle}>
-      <TaskTrigger title={triggerTitle} TriggerIcon={BotIcon} />
-      <TaskContent>
-        {tools.map((tool) => (
-          <div key={tool.toolCallId}>
-            <TaskItem className="flex items-center gap-2">
-              <ToolStatusIcon
-                state={tool.state}
-                stopped={isToolStopped(tool, isLive)}
-              />
-              <span className="flex-1">{formatToolName(tool.toolName)}</span>
-            </TaskItem>
-          </div>
-        ))}
-      </TaskContent>
-    </Task>
+    <Collapsible open={isOpen} onOpenChange={onManualToggle}>
+      {isLive ? (
+        <div className="flex items-center gap-1.5 px-1.5 pb-1 text-muted-foreground text-xs">
+          <Sparkles className="h-3 w-3" />
+          <span>{host ? `Working on ${host}` : 'Working'}</span>
+          <CollapsibleTrigger className="ml-auto cursor-pointer rounded-full p-0.5 hover:text-foreground">
+            <ChevronDown
+              className={cn(
+                'h-3.5 w-3.5 transition-transform',
+                !isOpen && '-rotate-90',
+              )}
+            />
+            <span className="sr-only">
+              {isOpen ? 'Hide steps' : 'Show steps'}
+            </span>
+          </CollapsibleTrigger>
+        </div>
+      ) : (
+        <CollapsibleTrigger className="flex cursor-pointer items-center gap-1.5 px-1.5 py-0.5 text-muted-foreground text-xs hover:text-foreground">
+          {completedCount === tools.length ? (
+            <Check className="h-3.5 w-3.5 text-green-500" />
+          ) : (
+            <CircleStop className="h-3.5 w-3.5" />
+          )}
+          <span>{summary}</span>
+          <ChevronDown
+            className={cn(
+              'h-3.5 w-3.5 transition-transform',
+              !isOpen && '-rotate-90',
+            )}
+          />
+        </CollapsibleTrigger>
+      )}
+      <CollapsibleContent>
+        <ul className="space-y-0.5 pt-0.5">
+          {tools.map((tool) => {
+            const label = describeTool(tool.toolName, tool.input)
+            const Icon = TOOL_ICONS[label.icon]
+            const stopped = isToolStopped(tool, isLive)
+            const running = !stopped && isToolInProgress(tool.state)
+            return (
+              <li
+                key={tool.toolCallId}
+                title={formatToolName(tool.toolName)}
+                className={cn(
+                  'flex items-center gap-2.5 rounded-lg px-1.5 py-1 text-[12.5px]',
+                  running && 'bg-[var(--accent-orange)]/[0.08]',
+                )}
+              >
+                <Icon className="h-3.5 w-3.5 shrink-0 text-[var(--accent-orange)]" />
+                <span className="min-w-0 flex-1 truncate">
+                  {running ? presentTense(label.verb) : label.verb}
+                  {label.detail ? (
+                    <span className="text-muted-foreground">
+                      {' '}
+                      {label.detail}
+                    </span>
+                  ) : null}
+                </span>
+                <ToolStatusIcon state={tool.state} stopped={stopped} />
+              </li>
+            )
+          })}
+        </ul>
+      </CollapsibleContent>
+    </Collapsible>
   )
 }
 
@@ -127,7 +217,7 @@ const ToolStatusIcon: FC<{ state: ToolInvocationState; stopped: boolean }> = ({
     )
   }
   if (isToolCompleted(state)) {
-    return <CheckCircle2 className="h-3.5 w-3.5 text-green-500" />
+    return <Check className="h-3.5 w-3.5 text-green-500" aria-label="Done" />
   }
   if (isToolWaitingForApproval(state)) {
     return <Clock className="h-3.5 w-3.5 text-yellow-500" />

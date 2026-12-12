@@ -5,6 +5,7 @@ import {
   useChatSessionContext,
 } from '@/modules/chat/chat-session-context'
 import { ChatHeader } from '@/screens/sidepanel/index/ChatHeader'
+import { RooBackdrop } from './RooBackdrop'
 
 const ChatLayoutContent: FC = () => {
   const {
@@ -31,7 +32,8 @@ const ChatLayoutContent: FC = () => {
   }
 
   return (
-    <div className="mx-auto flex h-screen w-screen flex-col overflow-hidden bg-background text-foreground">
+    <div className="relative mx-auto flex h-screen w-screen flex-col overflow-hidden bg-background text-foreground">
+      <RooBackdrop variant="panel" />
       <ChatHeader
         selectedProvider={selectedProvider ?? null}
         onSelectProvider={handleSelectProvider}
@@ -49,7 +51,7 @@ const ChatLayoutContent: FC = () => {
             : undefined
         }
       />
-      <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+      <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
         <Outlet />
       </div>
     </div>
