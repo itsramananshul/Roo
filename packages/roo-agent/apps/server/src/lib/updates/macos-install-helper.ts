@@ -190,6 +190,15 @@ if ! "$DITTO" "$NEW_APP" "$TARGET" >>"$LOG" 2>&1; then
 fi
 bundle_ok "$TARGET" || rollback "the copied app failed verification"
 /usr/bin/xattr -dr com.apple.quarantine "$TARGET" >/dev/null 2>&1 || true
+# The copy keeps the old bundle path and id, so macOS keeps showing the old
+# icon from its cache (the Dock kept 0.0.187's tiled panda after 0.0.190).
+# A newer date and a forced re-registration make it read the new icon.
+LSREGISTER=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+for bundle in "$TARGET" "$TARGET/Contents/Resources/Browser.app"; do
+  [ -d "$bundle" ] || continue
+  /usr/bin/touch "$bundle" >/dev/null 2>&1 || true
+  [ -x "$LSREGISTER" ] && "$LSREGISTER" -f "$bundle" >/dev/null 2>&1 || true
+done
 log "new app installed at $TARGET"
 
 detach_dmg
