@@ -1,6 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test'
 
+// Keep the module's other exports: agent-server-url.hooks imports them too.
+const realAgentServerUrlHelpers = await import(
+  '@/modules/browser/agent-server-url.helpers'
+)
 mock.module('@/modules/browser/agent-server-url.helpers', () => ({
+  ...realAgentServerUrlHelpers,
   resolveAgentServerUrl: mock(async () => 'http://127.0.0.1:9999'),
 }))
 
