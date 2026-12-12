@@ -1,9 +1,9 @@
 diff --git a/chrome/browser/ui/views/side_panel/third_party_llm/third_party_llm_panel_coordinator.h b/chrome/browser/ui/views/side_panel/third_party_llm/third_party_llm_panel_coordinator.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..b7cdb844e69d8aea28d5113fe75cacf0ef23d6ab
+index 0000000000000000000000000000000000000000..91e24d5df99843034785f5436d867c94427a2f64
 --- /dev/null
 +++ b/chrome/browser/ui/views/side_panel/third_party_llm/third_party_llm_panel_coordinator.h
-@@ -0,0 +1,273 @@
+@@ -0,0 +1,275 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -159,6 +159,8 @@ index 0000000000000000000000000000000000000000..b7cdb844e69d8aea28d5113fe75cacf0
 +
 +  // ui::SimpleMenuModel::Delegate:
 +  void ExecuteCommand(int command_id, int event_flags) override;
++  bool GetAcceleratorForCommandId(int command_id,
++                                  ui::Accelerator* accelerator) const override;
 +
 + private:
 +  // Menu command IDs

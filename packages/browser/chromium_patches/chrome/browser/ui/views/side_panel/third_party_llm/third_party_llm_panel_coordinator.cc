@@ -1,9 +1,9 @@
 diff --git a/chrome/browser/ui/views/side_panel/third_party_llm/third_party_llm_panel_coordinator.cc b/chrome/browser/ui/views/side_panel/third_party_llm/third_party_llm_panel_coordinator.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..59b12efcf026f36e1cf3a3c66f8a2c26fb7cebdd
+index 0000000000000000000000000000000000000000..537e9d4d3028ced431497451be967826690a5ed5
 --- /dev/null
 +++ b/chrome/browser/ui/views/side_panel/third_party_llm/third_party_llm_panel_coordinator.cc
-@@ -0,0 +1,1431 @@
+@@ -0,0 +1,1428 @@
 +// Copyright 2024 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -152,40 +152,6 @@ index 0000000000000000000000000000000000000000..59b12efcf026f36e1cf3a3c66f8a2c26
 +  label->SetFontList(label->font_list().DeriveWithSizeDelta(-1));
 +  label->SetSubpixelRenderingEnabled(false);
 +  return label;
-+}
-+
-+void AddShortcutFooter(views::View* container) {
-+  ui::Accelerator toggle;
-+  ui::Accelerator cycle;
-+  if (!GetAcceleratorForCommandId(IDC_SHOW_THIRD_PARTY_LLM_SIDE_PANEL,
-+                                  &toggle) ||
-+      !GetAcceleratorForCommandId(IDC_CYCLE_THIRD_PARTY_LLM_PROVIDER, &cycle)) {
-+    return;
-+  }
-+
-+  auto* footer = container->AddChildView(std::make_unique<views::View>());
-+  auto* layout = footer->SetLayoutManager(std::make_unique<views::BoxLayout>(
-+      views::BoxLayout::Orientation::kHorizontal, gfx::Insets::VH(8, 4), 6));
-+  layout->set_main_axis_alignment(views::BoxLayout::MainAxisAlignment::kCenter);
-+  layout->set_cross_axis_alignment(
-+      views::BoxLayout::CrossAxisAlignment::kCenter);
-+
-+  auto add_key_chip = [footer](const ui::Accelerator& accelerator) {
-+    auto* chip = footer->AddChildView(
-+        CreateShortcutLabel(accelerator.GetShortcutText()));
-+    constexpr int kChipRadius = 5;
-+    chip->SetBackground(views::CreateRoundedRectBackground(
-+        kColorRooAiChatPillBackground, kChipRadius, kBorderWidth));
-+    chip->SetBorder(views::CreatePaddedBorder(
-+        views::CreateRoundedRectBorder(kBorderWidth, kChipRadius,
-+                                       kColorRooAiChatPillBorder),
-+        gfx::Insets::VH(1, 4)));
-+  };
-+  add_key_chip(toggle);
-+  footer->AddChildView(CreateShortcutLabel(u"open / close"));
-+  footer->AddChildView(CreateShortcutLabel(u"·"));
-+  add_key_chip(cycle);
-+  footer->AddChildView(CreateShortcutLabel(u"next AI"));
 +}
 +
 +bool IsRestorableProviderUrl(const GURL& url) {
@@ -436,7 +402,10 @@ index 0000000000000000000000000000000000000000..59b12efcf026f36e1cf3a3c66f8a2c26
 +
 +  web_view_ =
 +      container->AddChildView(std::make_unique<views::WebView>(GetProfile()));
-+  web_view_->SetProperty(views::kMarginsKey, gfx::Insets::VH(0, kPanelPadding));
++  // The page runs to the bottom of the panel, with the same inset as the sides.
++  web_view_->SetProperty(views::kMarginsKey,
++                         gfx::Insets::TLBR(0, kPanelPadding, kPanelPadding,
++                                           kPanelPadding));
 +  web_view_->SetBackground(views::CreateRoundedRectBackground(
 +      kColorRooAiChatCardBackground, kCardRadius, kBorderWidth));
 +  web_view_->SetBorder(views::CreateRoundedRectBorder(
@@ -502,8 +471,6 @@ index 0000000000000000000000000000000000000000..59b12efcf026f36e1cf3a3c66f8a2c26
 +
 +  // Allow accelerators (keyboard shortcuts) to be processed
 +  web_view_->set_allow_accelerators(true);
-+
-+  AddShortcutFooter(container.get());
 +
 +  return container;
 +}
@@ -1381,6 +1348,11 @@ index 0000000000000000000000000000000000000000..59b12efcf026f36e1cf3a3c66f8a2c26
 +      IDC_OPEN_IN_NEW_TAB,
 +      u"Open in new tab",
 +      ui::ImageModel::FromVectorIcon(kOpenInNewIcon));
++  // The keyboard shortcuts used to sit in a row under the page; the menu shows
++  // them next to these items instead, so the page gets the full height.
++  menu_model_->AddSeparator(ui::NORMAL_SEPARATOR);
++  menu_model_->AddItem(IDC_CYCLE_THIRD_PARTY_LLM_PROVIDER, u"Next AI");
++  menu_model_->AddItem(IDC_SHOW_THIRD_PARTY_LLM_SIDE_PANEL, u"Close Chat");
 +
 +  // Create and run menu
 +  menu_runner_ = std::make_unique<views::MenuRunner>(
@@ -1426,7 +1398,32 @@ index 0000000000000000000000000000000000000000..59b12efcf026f36e1cf3a3c66f8a2c26
 +    case IDC_OPEN_IN_NEW_TAB:
 +      OnOpenInNewTab();
 +      break;
++    case IDC_CYCLE_THIRD_PARTY_LLM_PROVIDER:
++      CycleProvider();
++      break;
++    case IDC_SHOW_THIRD_PARTY_LLM_SIDE_PANEL:
++      // Same as the shortcut: toggles (here, closes) the panel in this window.
++      ProfileBrowserCollection::GetForProfile(GetProfile())
++          ->ForEach([this](BrowserWindowInterface* browser) {
++            if (browser->GetTabStripModel() != &tab_strip_model_.get()) {
++              return true;
++            }
++            chrome::ExecuteCommand(browser,
++                                   IDC_SHOW_THIRD_PARTY_LLM_SIDE_PANEL);
++            return false;
++          });
++      break;
 +  }
++}
++
++bool ThirdPartyLlmPanelCoordinator::GetAcceleratorForCommandId(
++    int command_id,
++    ui::Accelerator* accelerator) const {
++  if (command_id != IDC_CYCLE_THIRD_PARTY_LLM_PROVIDER &&
++      command_id != IDC_SHOW_THIRD_PARTY_LLM_SIDE_PANEL) {
++    return false;
++  }
++  return ::GetAcceleratorForCommandId(command_id, accelerator);
 +}
 +
 +// static
