@@ -15,12 +15,12 @@
 
 set -euo pipefail
 
-ROO_VERSION="0.0.188"
+ROO_VERSION="0.0.189"
 BROWSER_VERSION="0.52.1.1"
 BROWSER_DMG_URL="https://cdn.browseros.com/releases/browserclaw/${BROWSER_VERSION}/macos/BrowserOS_neo_v${BROWSER_VERSION}_arm64.dmg"
 BROWSER_DMG_SHA256="f7c00eac4291717da874a55e5cb0fe839e3432452b94932a6b087c450b9e4375"
 OLD_EXTENSION_ID="pjimfkbpehlcllblajnpfamdfjhhlgkc"
-EXTENSION_VERSION="0.0.188"
+EXTENSION_VERSION="0.0.189"
 # Both browser variants use this ID so profile settings and storage carry over.
 ROO_EXTENSION_ID="iabchgbhjfnkjmbmhcncfjmjbdiomica"
 ROO_COMPONENT_DIR="roo_assistant"
