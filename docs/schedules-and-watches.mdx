@@ -3,83 +3,85 @@ title: "Schedules & watches"
 description: "Run tasks on a timer with retries, failure alerts and run-to-run diffs, and get notified when a page changes."
 ---
 
-Both live under **Scheduled Tasks** in Roo's main sidebar, with three tabs: **Results**,
-**Scheduled Tasks** and **Watches**. Notifications use your operating system's notification
-center. Clicking one opens the run or the watch that caused it. If none appear, allow
-notifications for Roo in **System Settings → Notifications** on a Mac, or check
-**Settings → System → Notifications** (and Do Not Disturb) on Windows. Both run only while Roo
-is open.
+A scheduled task runs a prompt on a timer. A page watch checks a page’s text and tells you
+when it changes. Open **Scheduled Tasks** in Roo’s main sidebar to find **Results**,
+**Scheduled Tasks** and **Watches**. Both features run while Roo is open.
+
+![Roo shows scheduled tasks with run histories alongside a page watch with a highlighted change](images/roo/showcase/03-schedules-and-watches.png)
 
 ## Scheduled tasks
 
-A scheduled task is a prompt Roo runs for you on a timer, with the agent you choose.
+### Create a task
 
-### Create one
-
-Open **Scheduled Tasks** and click **New Task**, or let the agent offer: after a task that could recur (news, prices,
-reports), the agent can show a scheduling card pre-filled from the conversation.
+1. Open **Scheduled Tasks** and click **New Task**. After a task that could recur, Roo can
+   also show a scheduling card filled in from the conversation.
+2. Enter a **Name** and **Prompt**, then pick the agent or model under **AI Provider**.
+3. Set the schedule and how Roo should handle failures.
 
 | Field | Options |
-|---|---|
-| Schedule | **Daily at time**; **Every N hours** (1–24); **Every N minutes** (1–60) |
-| Retries if it fails | 0–10, default **2**. Retries wait 1, 5, 15, 30, then 60 minutes. A run you cancelled is never retried |
+| --- | --- |
+| Schedule | **Daily at time**, **Every N hours** (1–24) or **Every N minutes** (1–60) |
+| Retries if it fails | 0–10, default **2**. Delay between attempts is 1, 5, 15, 30, then 60 minutes. Roo skips retries for runs you cancel. |
 | Notify me if the last attempt fails | On by default |
 | Enable this task | On or off |
 
-### How runs work
+### Review a run
 
-- The browser times the runs, so **Roo must be open** for a task to run. When Roo starts, an
-  enabled task that should have run while it was closed (and hasn't run in the last 24 hours)
-  runs once to catch up.
-- A run has no time limit. If the browser closes mid-run, the run is marked failed with
-  "Interrupted: the browser closed or restarted during this run".
-- If the local server can't be reached, that counts as a failed attempt and is retried like
-  any other.
-- When the final retry fails and notifications are on, you get **"Scheduled task failed:
-  &lt;name&gt;"** with the error and the number of attempts.
-- Roo keeps the last 15 runs of each task.
-- The first run records its browser steps into the [action cache](playbooks.mdx#replay-without-the-model).
-  Later runs with the same prompt replay those steps without the model and fall back to it
-  only for a step that no longer matches the page.
+Open **Results → What changed since the last run** for a line-by-line diff against the
+previous completed run. **No changes since the last run** means the answers are identical.
+The first run has no comparison, and retried runs carry a **Retry N** label. Roo keeps
+the last 15 runs of each task.
 
-### What changed since last time
+For example, schedule *“List today’s open issues on this repo”* and check the diff for new
+issues.
 
-Every completed run is compared line by line with the task's previous completed run. In
-**Results**, open **What changed since the last run** to see a coloured diff. "No changes
-since the last run" means the answer was identical. A task's first run has nothing to compare
-against. Retried runs carry a **Retry N** label.
+### How tasks run
 
-That makes a daily task a monitor: ask for "today's open issues on this repo", and the diff
-shows what's new.
+- The browser times the runs. At startup, Roo runs an enabled task once to catch up if
+  it missed a run while closed and hasn’t run in the last 24 hours.
+- Runs have no time limit. If Roo closes mid-run, the run is marked failed with
+  “Interrupted: the browser closed or restarted during this run”.
+- An unreachable local server counts as a failed attempt and is retried like any other.
+  If the final retry fails and notifications are on, the **Scheduled task failed**
+  notification shows the task name, error and number of attempts.
+- The first run saves browser steps to the [action cache](playbooks.mdx#replay-without-the-model).
+  Later runs with the same prompt replay those steps and call the model only for steps
+  that no longer match the page.
 
 ## Page watches
 
-A watch checks a page for changes in its **text** and tells you when it changes. Unlike a
-scheduled task, it runs no model, so it costs nothing per check.
+Watches compare text and run without a model, so there is no model cost per check.
 
-### Create one
+### Create a watch
 
-- Ask in chat: *"Watch this page and tell me when it changes."* The agent calls `watch_page`
-  for the active tab, or for a URL you name.
-- Or open **Watches → Watch a page**.
+Ask *“Watch this page and tell me when it changes”* to have the agent call `watch_page`
+on the active tab or on a URL you give it. You can also open **Watches → Watch a page**.
 
-| Field | |
-|---|---|
-| URL | http(s) only. Browser-internal pages, `file:` URLs and Roo's own local server are refused |
+| Field | Options |
+| --- | --- |
+| URL | HTTP or HTTPS. Roo refuses browser-internal pages, `file:` URLs and its own local server. |
 | Name | Optional, up to 200 characters |
-| CSS selector | Optional: watch only part of the page (every matching element is read) |
-| Check every (minutes) | 1 minute to 1 week; default 60 |
+| CSS selector | Optional. Roo reads every matching element when you give it a selector. |
+| Check every (minutes) | 1 minute to 1 week, default 60 minutes |
 
-### How checks work
+Each watch card has a pause/resume switch, **Check now**, a delete button and
+**Change history** with the diffs.
 
-- Roo's server checks due watches every minute, one at a time. Each check opens the page in a
-  **background tab of your own browser**, so pages you're logged in to work. It waits for
-  the page to load, reads the visible text, and closes the tab.
-- If no browser is connected, Roo falls back to a plain download: no cookies, no JavaScript.
-- The first check records a baseline. After that, a different text fingerprint counts as a
-  change and is stored as a line-by-line diff. Roo keeps the last 50 checks per watch.
-- Notifications are limited to one per watch every 15 minutes. Several changes at once are
-  grouped ("N watched pages changed").
+### How watches check pages
 
-Each watch card has a pause/resume switch, **Check now**, a delete button, and a **Change
-history** with the diffs.
+- The local server looks for due watches every minute and runs them one at a time. A
+  check opens the page in a background tab of your browser, waits for it to load, reads
+  visible text and closes the tab. This also works with signed-in pages.
+- When no browser is connected, Roo falls back to a plain download without cookies or
+  JavaScript.
+- The first check records a baseline. A different text fingerprint on a later check
+  produces a line-by-line diff. Roo keeps the last 50 checks per watch.
+
+## Notifications
+
+Click an operating-system notification to open the relevant task run or watch. Watches
+notify at most once every 15 minutes per watch, and simultaneous changes are grouped
+(“N watched pages changed”).
+
+If notifications are missing, allow them for Roo in **System Settings → Notifications**
+on macOS. On Windows, check **Settings → System → Notifications** and **Do Not Disturb**.

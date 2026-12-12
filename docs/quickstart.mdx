@@ -3,31 +3,47 @@ title: "Quick start"
 description: "Connect a model, open the side panel and give Roo its first task."
 ---
 
-1. **Open the side panel.** Press **Alt+A** (**Option+A** on a Mac), or click the Roo toolbar button. The panel opens on the current tab and already has that tab attached.
+Start with a page you want Roo to read or work on. If you’re still setting up the browser,
+see [Installation](installation.mdx).
 
-2. **Connect a model.** Open **Settings → AI & Agents** (the panel's **More** (…) menu → **Settings**). Then pick one:
+## Connect an agent
 
-   - **Add a provider** with an API key (Anthropic, OpenAI, Google, OpenRouter, Azure, Bedrock, Moonshot, or any OpenAI-compatible endpoint), or point it at a local server (Ollama, LM Studio).
+1. **Open the side panel.** Press **Option+A** on a Mac, **Alt+A** on Windows or click the
+   Roo toolbar button. Roo attaches the current tab when the panel opens on a web page.
+2. **Open Settings → AI & Agents.** You can get to **Settings** from the panel’s **More**
+   (…) menu.
+   - **Add a provider** using an API key or a local model server such as Ollama or LM Studio.
+     See [Model providers](model-providers.mdx).
    - **Sign in** with ChatGPT Plus/Pro, GitHub Copilot or Qwen Code.
-   - Click **Scan & refresh** to add the coding-agent CLIs already installed on this computer (Claude Code, Codex, OpenCode, Gemini CLI and more).
+   - **Scan & refresh** to add installed coding agents such as Claude Code, Codex, OpenCode
+     or Gemini CLI. See [Agents & models](agents-and-models.mdx#cli-agents).
+3. **Select your agent or provider** in the picker at the top of the panel.
+4. **Set an access mode** under the composer. **Full access** is the default. In **Auto**,
+   Roo’s own tools can browse freely, with read-only access to your files and no shell.
+   CLI agents keep their own tools. In **Manual**, the agent asks before making changes.
+   See [Access modes](access-modes.mdx).
 
-   Pick the one you want in the provider picker at the top of the panel.
+## Give Roo a task
 
-3. **Choose how much it may do.** The access-mode pill under the composer is **Full access** by default. Switch to **Auto** to keep it in the browser and away from your files and shell, or **Manual** to have it act only when you explicitly tell it to. See [Access modes](access-modes.mdx).
+Type a question or request in the composer. For example:
 
-4. **Ask, or give it a task.** There's one composer for both. Try:
+- *“Summarize this page and list anything that needs a reply from me.”*
+- *“Pull every row of this table into an Excel file.”*
+- *“Fill this form using the PDF I attached.”* Drop the PDF on the composer before sending.
+- *“Watch this page and tell me when the price changes.”*
+- `/goal Find three flights under $400 for next Friday and put them in a CSV`
 
-   - *"Summarize this page and list anything that needs a reply from me."*
-   - *"Pull every row of this table into an Excel file."*
-   - *"Fill this form using the PDF I attached."* (drop the PDF on the composer)
-   - *"Watch this page and tell me when the price changes."*
-   - `/goal Find three flights under $400 for next Friday and put them in a CSV`
+## Steer the run
 
-5. **Steer while it works.** You don't have to wait. Type while it runs and press **Send**: the message joins the run at the agent's next step. The lightning-bolt button (**Interrupt and send now**) cuts in at once instead. **Stop** sits next to Send.
+Type a follow-up and press **Send** to add it to the running task. The agent receives it
+at its next step with a model provider, or as its next turn with a CLI agent. Use the
+lightning-bolt button (**Interrupt and send now**) to cut in immediately, or **Stop** to
+end the run. See [Steer a running turn](side-panel.mdx#steer-a-running-turn).
 
-## Where to go next
+## Explore more
 
-- **[The side panel](side-panel.mdx).** Attachments, the Files shelf, branching, search, the run timeline and voice.
-- **[Documents & OCR](documents.mdx).** What Roo can read and create.
-- **[Schedules & watches](schedules-and-watches.mdx).** Run tasks on a timer and get told when pages change.
-- **[Memory](memory.mdx).** What Roo remembers and how to control it.
+- [The side panel](side-panel.mdx) covers attachments, the Files shelf, branching, search,
+  the run timeline and voice.
+- [Documents & OCR](documents.mdx) lists the files Roo reads and creates.
+- [Schedules & watches](schedules-and-watches.mdx) shows how to automate tasks and track changes.
+- [Memory](memory.mdx) explains what Roo remembers and how to control it.

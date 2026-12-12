@@ -3,75 +3,69 @@ title: "Agents & models"
 description: "Use a model from your own provider, or a coding-agent CLI such as Claude Code, Codex or OpenCode, as Roo's agent."
 ---
 
-Roo has two kinds of agent, and both appear in the same picker at the top of the side panel.
+Choose a provider or coding agent in the picker at the top of the side panel. Roo remembers
+your choice as the default for new conversations. Older conversations keep their own agent
+when you reopen them.
+
+![Roo’s agent picker shows provider choices above Claude Code, Codex and OpenCode](images/roo/showcase/02-bring-your-own-ai.png)
 
 | | Native model agent | CLI agent (ACP) |
-|---|---|---|
-| **What runs** | Roo's own agent loop (AI SDK) calling your provider's model | A coding-agent CLI on your computer, driven over the Agent Client Protocol |
-| **Tools** | Roo's browser and server tools, plus workspace file tools, the sandbox and goal tools | Roo's browser and server tools over MCP, plus the CLI's own tools |
-| **Model choice** | Set on the provider | Picked per conversation in the header, remembered per agent |
-| **Mid-run messages** | Folded into the next step | Sent as the next turn of the same run |
-
-The agent you pick is saved as the default for new conversations. Opening an older
-conversation shows that conversation's own agent without changing your default.
+| --- | --- | --- |
+| What runs | Roo’s own agent loop (AI SDK) calls your provider’s model | A coding-agent CLI runs on your computer through the Agent Client Protocol |
+| Tools | Roo’s browser and server tools, including workspace files, sandbox and goals | Roo’s browser and server tools over MCP, plus the CLI’s own tools |
+| Model choice | Set on the provider | Picked in the conversation header and remembered for that agent |
+| Mid-run messages | Added to the next step | Sent as the next turn of the same run |
 
 ## Native model providers
 
-Add them in **Settings → AI & Agents**:
+Add an API key, subscription sign-in or local endpoint in **Settings → AI & Agents**,
+then select the provider in the side panel. See [Model providers](model-providers.mdx) for
+supported providers and setup. Roo keeps keys in its local database and its list endpoints
+report only whether a key is set.
 
-| Kind | Providers |
-|---|---|
-| API key | Anthropic, OpenAI, Google (**Gemini** in the picker), OpenRouter, Azure, AWS Bedrock, Moonshot AI |
-| Any compatible endpoint | OpenAI-compatible (base URL, optional key and headers) |
-| Local | Ollama, LM Studio |
-| Sign in with a subscription | ChatGPT (Plus or Pro plan), GitHub Copilot, Qwen Code |
+### How native turns run
 
-Keys are stored in Roo's local database. The server's list endpoints never return them;
-they only report whether a key is set. Step-by-step setup for each kind, including local
-models and subscription sign-ins, is in [Model providers](model-providers.mdx).
-
-The native loop has no step limit: a turn ends when the model stops calling tools. When the
-conversation approaches the model's context window, Roo first drops binary payloads such as
-images, then reasoning, then tool traffic older than the last 40 messages. If that is not enough, it drops the oldest
-whole turns. It always keeps your first message and the recent exchange, and never separates
-a tool call from its result.
+A native turn ends when the model stops calling tools, with no step limit. When the
+conversation approaches the model’s context window, Roo drops binary payloads such as
+images first, then reasoning, then tool traffic older than the last 40 messages. If it
+needs more room, Roo drops the oldest whole turns. It always keeps your first message and
+the recent exchange, and keeps each tool call with its result.
 
 ## CLI agents
 
-Roo runs coding-agent CLIs as agents through ACP. Each one gets Roo's full tool catalogue as
-an MCP server, so Claude Code or Codex can drive your browser, read documents and save
-playbooks just like a native agent.
+CLI agents get Roo’s full tool catalogue over MCP, so they can drive your browser, read
+documents and save playbooks.
 
-- **Claude Code** and **Codex** are built in. Roo launches their pinned ACP adapter packages
-  with the Bun bundled in Roo, falling back to a Bun on your PATH and then to `npx`. If your
-  own `claude` or `codex` is at least as new as the one the adapter ships, Roo uses yours.
-- **Everything else** runs as a *custom* agent: a command line that starts the CLI in ACP
-  mode (for example `opencode acp` or `gemini --acp`).
+1. **Install and sign in** to your CLI as you normally would.
+2. **Choose Scan & refresh** in **Settings → AI & Agents** or in the provider picker’s menu.
+3. **Select your CLI** in the picker at the top of the side panel.
 
-All CLI agents share one working folder in Roo's data folder, where Roo writes a
-`CLAUDE.md` / `AGENTS.md` with its browser instructions. You can give an agent its own
-working directory instead.
+**Claude Code** and **Codex** have built-in entries. Roo launches pinned ACP adapter packages
+with the bundled Bun, falling back to Bun on your PATH and then to `npx`. If your installed
+`claude` or `codex` is at least as new as the one in the adapter, Roo uses yours.
+
+Other CLIs run as custom agents through an ACP command, such as `opencode acp` or
+`gemini --acp`. By default, all CLI agents share a working folder in Roo’s data folder.
+Roo writes its browser instructions there in `CLAUDE.md` / `AGENTS.md`. You can give
+any agent its own working directory.
 
 ### Scan and refresh
 
-**Scan & refresh** is in **Settings → AI & Agents** and in the provider picker's menu. It does
-two things:
+**Scan & refresh** finds installed CLIs and updates model lists:
 
-1. **Scans** for these CLIs and adds each one you don't have yet. On macOS it searches your
-   login shell's PATH plus common install folders such as `~/.local/bin` and
-   `/opt/homebrew/bin`. On Windows it searches the PATH Roo started with and finds `.exe`,
-   `.cmd` and `.bat` files, so quit and reopen Roo after installing a CLI. The CLIs:
-   Claude Code, Codex, OpenCode, Gemini CLI, Qwen Code, Goose, Cursor Agent, Kimi CLI,
-   Auggie, Hermes and OpenClaw. For CLIs that aren't built in, Roo reads the binary's own
-   `--help` to choose the right ACP flag or subcommand. A CLI whose help advertises no ACP
-   mode is reported but not added. The scan only runs `--version` and `--help`, and it never
-   edits or removes agents you already have.
-2. **Refreshes model lists** for every agent and every provider. Providers that publish a
-   model list (OpenAI, Anthropic, Google, OpenRouter, Moonshot, Ollama, LM Studio and
-   OpenAI-compatible endpoints) are queried with your key. The others keep the list shipped
-   with Roo.
+- **CLI discovery.** Roo looks for Claude Code, Codex, OpenCode, Gemini CLI, Qwen Code,
+  Goose, Cursor Agent, Kimi CLI, Auggie, Hermes and OpenClaw. On macOS, it searches your login
+  shell’s PATH and common locations such as `~/.local/bin` and `/opt/homebrew/bin`. On Windows,
+  it searches the PATH Roo started with for `.exe`, `.cmd` and `.bat` files. Quit and reopen
+  Roo after installing a CLI on Windows.
+- **ACP support.** For CLIs without built-in entries, Roo uses `--help` to pick the ACP
+  flag or subcommand. It reports a CLI whose help offers no ACP mode and skips it. The
+  scan runs only `--version` and `--help` and leaves existing agents in place.
+- **Model refresh.** Roo refreshes every agent’s model list and checks
+  [providers that publish one](model-providers.mdx#keeping-model-lists-current). Other
+  providers keep the lists shipped with Roo.
 
-A toast reports what was added and anything that failed.
+A toast reports which agents Roo added and any failures.
 
 ### Models for CLI agents
 
@@ -91,11 +85,11 @@ own settings. A pinned model that disappears from the agent's list stays selecte
 marked "(not in latest list)". Roo switches the live CLI session to the chosen model. If the
 CLI refuses, the turn fails with a message asking you to pick another model.
 
-### Speed
+### Session startup
 
-Roo starts a new conversation's CLI process while you're still typing, so the first turn
-doesn't pay the cold start. Idle CLI processes are kept running, up to six; beyond that the
-least recently used one is closed.
+Roo starts the CLI process for a new conversation while you type. It keeps up to six idle
+CLI processes running. When that limit would be exceeded, Roo closes the least recently
+used one.
 
 ### Custom agents
 
