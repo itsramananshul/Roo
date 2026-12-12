@@ -41,6 +41,9 @@ import {
 // Every voice notice uses one id, so a new one replaces the last instead of
 // stacking over the message box and the mic button, and each closes itself.
 const VOICE_TOAST_ID = 'voice-notice'
+// Voice notices show at the top so they never cover the mic button, which
+// sits at the bottom right next to the default toast corner.
+const VOICE_TOAST_POSITION = 'top-center' as const
 const VOICE_NO_TEXT_TOAST_MS = 6000
 const VOICE_ERROR_TOAST_MS = 8000
 
@@ -79,6 +82,7 @@ export function reportVoiceError(error: unknown): void {
     logError(error, { message: 'Voice input failed unexpectedly' })
     toast.error('Voice input failed. Try again.', {
       id: VOICE_TOAST_ID,
+      position: VOICE_TOAST_POSITION,
       duration: VOICE_ERROR_TOAST_MS,
     })
     return
@@ -93,6 +97,7 @@ export function reportVoiceError(error: unknown): void {
           : undefined
   toast.error(error.message, {
     id: VOICE_TOAST_ID,
+    position: VOICE_TOAST_POSITION,
     action,
     duration: VOICE_ERROR_TOAST_MS,
   })
@@ -210,13 +215,18 @@ export function usePushToTalk({
             `Roo didn’t hear any words in that recording. Speak a little longer, or check the input device in ${isMacPlatform() ? 'System Settings → Sound' : 'Settings → System → Sound'}.`,
             // One notice at a time that goes away on its own, so repeated
             // empty recordings don't stack notices over the composer.
-            { id: VOICE_TOAST_ID, duration: VOICE_NO_TEXT_TOAST_MS },
+            {
+              id: VOICE_TOAST_ID,
+              position: VOICE_TOAST_POSITION,
+              duration: VOICE_NO_TEXT_TOAST_MS,
+            },
           )
         } else {
           toast.info(
             `The browser’s speech engine returned no text. If that keeps happening, switch to “${localEngineLabel(isMacPlatform())}” or your AI provider in Settings → Voice input.`,
             {
               id: VOICE_TOAST_ID,
+              position: VOICE_TOAST_POSITION,
               duration: VOICE_NO_TEXT_TOAST_MS,
               action: { label: 'Voice settings', onClick: openVoiceSettings },
             },

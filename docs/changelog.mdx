@@ -13,14 +13,16 @@ Privacy and polish fixes.
 
 **App**
 - Voice notices, such as "didn't hear any words" or "recorded only silence", show one at a time
-  and close by themselves after a few seconds. Repeated tries no longer stack notices over the
-  message box and the mic button.
+  at the top of the page and close by themselves after a few seconds. They no longer stack over
+  the message box or cover the mic button, so you can try again right away.
 - After **Scan & refresh** finds your coding agents, every open Roo page updates. A full-page chat
   in another tab no longer keeps saying "Connect a provider" until you reload it.
 
 **Windows**
 - If Windows has reserved Roo's usual ports (Hyper-V, WSL or Docker can do this), Roo picks
   another free port instead of stopping with "Roo found no free port for its local server".
+- Windows Firewall no longer asks to allow Roo on public and private networks when Roo starts.
+  Roo only listens on your own computer, and its port checks now do too.
 
 ## 0.0.191 · Dec 12, 2026
 
