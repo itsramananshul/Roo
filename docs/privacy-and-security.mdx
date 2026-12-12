@@ -55,6 +55,7 @@ memory.
 | OpenAI, GitHub or Qwen sign-in endpoints | Only if you sign in with ChatGPT, GitHub Copilot or Qwen Code. Turns then go to `chatgpt.com`, `api.githubcopilot.com` or `portal.qwen.ai` |
 | Klavis, through the BrowserOS relay (`llm.browseros.com`) or, with your own Klavis key, directly (`api.klavis.ai`) | Only if you use built-in apps in [Connect apps](connect-apps.mdx). Roo sends a random installation id as your Klavis user id, plus any API keys you enter for an app. The apps' tool calls go to the Strata server address Klavis returns |
 | MCP servers you add | Whenever the agent uses their tools |
+| Roo's website (`roo.anshullabs.com`), which forwards it to the developer | Only when you finish the survey in **Settings → Send feedback** and press **OK, send**: your answers, your Roo version and your operating system. Nothing is sent if you choose **Keep it on this computer** |
 
 In **Full access**, shell commands the agent runs can reach any address on the network.
 
@@ -73,11 +74,11 @@ By default Roo picks the engine itself. When this computer can transcribe on its
 whisper.cpp, which ships with Roo on Windows. The recording then goes only to Roo's local
 server, which transcribes it from a temporary file and deletes the file. Otherwise the
 default is **My AI provider**, which sends the recording to a provider you configured. Pick
-the engine in **Settings → Voice input**.
+the engine in **Settings → Voice**.
 
 ## Import from another browser
 
-**Settings → Import from another browser** reads bookmarks, history and saved passwords from
+**Settings → Import** reads bookmarks, history and saved passwords from
 Chrome, Edge, Brave, Comet, Opera and Safari on this computer. It runs locally and uploads
 nothing.
 

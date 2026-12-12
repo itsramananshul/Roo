@@ -9,11 +9,10 @@ export const Header: FC = () => {
           <MessageSquareHeart className="h-6 w-6 text-[var(--accent-orange)]" />
         </div>
         <div className="flex-1">
-          <h2 className="mb-1 font-semibold text-xl">Product Survey</h2>
+          <h2 className="mb-1 font-semibold text-xl">Send feedback</h2>
           <p className="text-muted-foreground text-sm">
-            A short interview about how you use Roo. It runs on your own model,
-            and your answers stay on this computer unless you choose to send
-            them.
+            Six quick questions about how you use Roo. Your answers stay on this
+            computer unless you choose to send them to the developer.
           </p>
         </div>
       </div>
