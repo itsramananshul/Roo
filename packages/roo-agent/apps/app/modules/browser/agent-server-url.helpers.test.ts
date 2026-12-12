@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'bun:test'
-import { resolveAgentServerUrl } from './agent-server-url.helpers'
+import {
+  agentServerUrlRetryDelayMs,
+  resolveAgentServerUrl,
+} from './agent-server-url.helpers'
 
 /**
  * The retry exists for one window: the browser publishes the port pref shortly
@@ -86,5 +89,26 @@ describe('resolveAgentServerUrl', () => {
         sleep: async () => {},
       }),
     ).rejects.toThrow('port pref missing')
+  })
+})
+
+/**
+ * After a failed resolve the hook keeps asking in the background, so Send and
+ * the mic recover without a reload.
+ */
+describe('agentServerUrlRetryDelayMs', () => {
+  it('backs off from one second, doubling each failure', () => {
+    expect(agentServerUrlRetryDelayMs(1)).toBe(1_000)
+    expect(agentServerUrlRetryDelayMs(2)).toBe(2_000)
+    expect(agentServerUrlRetryDelayMs(3)).toBe(4_000)
+  })
+
+  it('caps the wait at thirty seconds so it never gives up', () => {
+    expect(agentServerUrlRetryDelayMs(6)).toBe(30_000)
+    expect(agentServerUrlRetryDelayMs(50)).toBe(30_000)
+  })
+
+  it('treats a zero failure count as the first wait', () => {
+    expect(agentServerUrlRetryDelayMs(0)).toBe(1_000)
   })
 })

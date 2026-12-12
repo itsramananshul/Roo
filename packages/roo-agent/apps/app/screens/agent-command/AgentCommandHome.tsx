@@ -18,7 +18,10 @@ import {
   ConversationInput,
   type ConversationInputSendInput,
 } from './ConversationInput'
-import { resolveHomeLlmRoutingMode } from './home-compose.helpers'
+import {
+  findHomeSendTarget,
+  resolveHomeLlmRoutingMode,
+} from './home-compose.helpers'
 
 /** One-click tasks under the composer. They run on the selected agent. */
 const HOME_SUGGESTIONS = [
@@ -75,20 +78,28 @@ export const AgentCommandHome: FC = () => {
   const [accessMode, setAccessMode] = useState<ChatAccessMode>('full')
   const sendBlocked = sendAttemptBlocked && noTarget
 
-  const handleSend = async (input: ConversationInputSendInput) => {
+  /** False when the send cannot go anywhere yet: the composer keeps the draft. */
+  const handleSend = (input: ConversationInputSendInput): boolean => {
     if (!selectedProvider) {
       // Answer the send rather than dropping it. This used to return silently,
       // which was invisible only because a provider was always present.
       setSendAttemptBlocked(true)
-      return
+      return false
     }
-    if (selectedProvider.kind === 'llm' && llmRoutingMode === 'wait') return
-    const target = chatTargets.find(
-      (entry) =>
-        entry.kind === selectedProvider.kind &&
-        entry.id === selectedProvider.id,
-    )
-    if (!target) return
+    const target = findHomeSendTarget({
+      selectedProvider,
+      chatTargets,
+      llmRoutingMode,
+    })
+    if (!target) return false
+    void dispatchSend(target, input)
+    return true
+  }
+
+  const dispatchSend = async (
+    target: (typeof chatTargets)[number],
+    input: ConversationInputSendInput,
+  ) => {
     await selectChatTarget(target)
     if (target.kind === 'llm' && llmRoutingMode === 'sidepanel') {
       const action = createRooAction({
@@ -173,7 +184,7 @@ export const AgentCommandHome: FC = () => {
               type="button"
               disabled={waitingForLlmCapabilities}
               onClick={() =>
-                void handleSend({
+                handleSend({
                   text: suggestion.prompt,
                   attachments: [],
                   selectedTabs: [],

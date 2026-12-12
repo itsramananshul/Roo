@@ -1,0 +1,118 @@
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  mock,
+} from 'bun:test'
+import { parseHTML } from 'linkedom'
+import type { GlowMessage } from './GlowMessage'
+
+mock.module('@/lib/messaging/runtime/runtimeMessages', () => ({
+  RuntimeMessageType: {
+    stopAgent: 'runtime.stopAgent',
+    getWorkingConversation: 'runtime.getWorkingConversation',
+  },
+  // The background has nothing to say: only pushes light the page.
+  sendRuntimeMessage: async () => ({}),
+}))
+mock.module('canvas-confetti', () => ({ default: () => undefined }))
+
+type Push = (message: GlowMessage, sender: unknown, reply: () => void) => void
+
+const scope = globalThis as unknown as Record<string, unknown>
+let script: { main: () => void }
+let push: Push
+
+beforeAll(async () => {
+  scope.defineContentScript = (definition: unknown) => definition
+  script = (await import('./index')).default as unknown as typeof script
+})
+
+// Other test files share this process: leave no page globals behind.
+afterAll(() => {
+  for (const name of [
+    'defineContentScript',
+    'document',
+    'window',
+    'location',
+    'browser',
+  ]) {
+    delete scope[name]
+  }
+})
+
+/** A page at document_start: the parser has not made <body> yet. */
+function loadingPage() {
+  const { document, window } = parseHTML('<html><head></head></html>')
+  // linkedom makes a <body> on first read; a loading page has none yet.
+  let body: HTMLElement | null = null
+  Object.defineProperty(document, 'body', { get: () => body })
+  scope.document = document
+  scope.window = window
+  scope.location = { href: 'https://shop.example/' }
+  scope.browser = {
+    runtime: {
+      onMessage: {
+        addListener: (listener: Push) => {
+          push = listener
+        },
+      },
+    },
+  }
+  const setInterval = globalThis.setInterval
+  scope.setInterval = () => 0
+  try {
+    script.main()
+  } finally {
+    scope.setInterval = setInterval
+  }
+  return {
+    send: (isActive: boolean) =>
+      push({ conversationId: 'chat', isActive }, {}, () => undefined),
+    finishParsing: () => {
+      body = document.createElement('body')
+      document.documentElement.appendChild(body)
+      document.dispatchEvent(new window.Event('DOMContentLoaded'))
+    },
+    overlays: () => document.querySelectorAll('#roo-glow-overlay').length,
+  }
+}
+
+describe('glow overlay on a page still loading', () => {
+  beforeEach(() => {
+    // Leave no overlay pending from the previous page.
+    push?.({ conversationId: 'chat', isActive: false }, {}, () => undefined)
+  })
+
+  it('adds one overlay when the page is lit twice before it has a body', () => {
+    const page = loadingPage()
+    page.send(true)
+    page.send(true)
+
+    page.finishParsing()
+
+    expect(page.overlays()).toBe(1)
+  })
+
+  it('adds no overlay when the run ends before the page has a body', () => {
+    const page = loadingPage()
+    page.send(true)
+    page.send(false)
+
+    page.finishParsing()
+
+    expect(page.overlays()).toBe(0)
+  })
+
+  it('still lights a page that gets its body later', () => {
+    const page = loadingPage()
+    page.send(true)
+
+    page.finishParsing()
+
+    expect(page.overlays()).toBe(1)
+  })
+})

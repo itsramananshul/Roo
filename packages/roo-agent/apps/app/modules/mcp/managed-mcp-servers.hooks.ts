@@ -16,13 +16,20 @@ const getAllManagedServers = async ([hostUrl]: [hostUrl: string]) => {
 }
 
 export const useGetMCPServersList = () => {
-  const { baseUrl: agentServerUrl } = useAgentServerUrl()
+  const { baseUrl: agentServerUrl, isLoading: isUrlLoading } =
+    useAgentServerUrl()
 
-  return useSWR(
+  const list = useSWR(
     agentServerUrl ? [agentServerUrl, 'klavis/servers'] : null,
     getAllManagedServers,
     {
       keepPreviousData: true,
     },
   )
+  return {
+    data: list.data,
+    // Still finding the server counts as loading, so the list is not shown
+    // as unreachable before it has been asked for.
+    isLoading: isUrlLoading || list.isLoading,
+  }
 }

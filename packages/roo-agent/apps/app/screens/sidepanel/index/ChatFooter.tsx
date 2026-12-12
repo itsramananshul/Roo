@@ -76,10 +76,14 @@ export const ChatFooter: FC<ChatFooterProps> = ({
 
   // Track active tab for tab-scoped selection display
   useEffect(() => {
-    chrome.tabs
-      .query({ active: true, currentWindow: true })
-      .then((tabs) => setActiveTabId(tabs[0]?.id))
-    const listener = (activeInfo: { tabId: number }) => {
+    // onActivated fires for every window; this panel follows its own.
+    let windowId: number | undefined
+    chrome.tabs.query({ active: true, currentWindow: true }).then((tabs) => {
+      windowId = tabs[0]?.windowId
+      setActiveTabId(tabs[0]?.id)
+    })
+    const listener = (activeInfo: { tabId: number; windowId: number }) => {
+      if (windowId !== undefined && activeInfo.windowId !== windowId) return
       setActiveTabId(activeInfo.tabId)
     }
     chrome.tabs.onActivated.addListener(listener)

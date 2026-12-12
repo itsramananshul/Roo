@@ -64,10 +64,11 @@ export function pushToTalkTransition(
           effect: { kind: 'start' },
         }
       }
-      if (state.mode === 'toggle') {
-        return { state: IDLE, effect: { kind: 'stop', hold: false } }
-      }
-      return stay
+      // Any other press stops what is recording: a second click ends
+      // dictation, and a press during a hold whose release this document
+      // never saw (a panel opened by the key that mounted after the key was
+      // let go, a lost `up`) must not leave the button dead until reload.
+      return { state: IDLE, effect: { kind: 'stop', hold: false } }
     case 'pointerUp':
       if (state.mode !== 'pointer') return stay
       if (event.at - state.since < CLICK_MAX_MS) {
@@ -105,4 +106,18 @@ export function pushToTalkTransition(
     case 'ended':
       return { state: IDLE, effect: null }
   }
+}
+
+/**
+ * Sends `blur` whenever the window loses focus. A held mic button needs this
+ * as much as a held hotkey (the release will never be seen), so it is wired
+ * regardless of whether the keyboard shortcut is enabled.
+ */
+export function watchWindowBlur(
+  target: Pick<EventTarget, 'addEventListener' | 'removeEventListener'>,
+  dispatch: (event: PushToTalkEvent) => void,
+): () => void {
+  const onBlur = () => dispatch({ type: 'blur' })
+  target.addEventListener('blur', onBlur)
+  return () => target.removeEventListener('blur', onBlur)
 }

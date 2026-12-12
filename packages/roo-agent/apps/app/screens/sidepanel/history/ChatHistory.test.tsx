@@ -11,6 +11,7 @@ let localRows: Array<{
   providerId?: string
   modelId?: string
 }>
+let queryState: { isPending?: boolean; isError?: boolean }
 let runningIds: string[]
 let chatTargets: Array<{
   kind: 'llm' | 'acp'
@@ -19,7 +20,7 @@ let chatTargets: Array<{
 }>
 
 mock.module('@/modules/conversations/conversations.hooks', () => ({
-  useServerConversations: () => ({ data: localRows }),
+  useServerConversations: () => ({ data: localRows, ...queryState }),
   useDeleteServerConversation: () => ({ mutate: () => {} }),
 }))
 mock.module('@/modules/chat/conversation-runs.hooks', () => ({
@@ -36,6 +37,7 @@ const { ChatHistory } = (await import('./ChatHistory')) as { ChatHistory: FC }
 
 beforeEach(() => {
   localRows = []
+  queryState = {}
   runningIds = []
   chatTargets = []
 })
@@ -94,5 +96,21 @@ describe('ChatHistory', () => {
     const html = render()
     expect(html).toContain('OpenAI · gpt-5.5')
     expect(html).toContain('Running')
+  })
+
+  it('does not claim there is no history while it loads or when it fails', () => {
+    queryState = { isPending: true }
+    expect(render()).toContain('Loading conversations…')
+    expect(render()).not.toContain('No conversations on this device yet')
+
+    queryState = { isPending: false, isError: true }
+    expect(render()).toContain('Couldn’t load history.')
+    expect(render()).not.toContain('No conversations on this device yet')
+  })
+
+  it('names a conversation whose last message had no text', () => {
+    localRows = [{ id: 'a', lastMessagedAt: Date.now(), lastUserMessage: '' }]
+
+    expect(render()).toContain('Untitled conversation')
   })
 })

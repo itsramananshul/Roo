@@ -42,6 +42,8 @@ export type VoiceErrorCode =
   | 'mic-needs-permission'
   /** The user (or policy) blocked the microphone for Roo. */
   | 'mic-blocked'
+  /** Chrome allows the mic but the OS (macOS/Windows privacy) blocks Roo. */
+  | 'mic-blocked-by-system'
   | 'mic-missing'
   /** The mic opened but delivered pure silence (macOS access missing). */
   | 'mic-silent'

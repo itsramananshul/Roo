@@ -18,6 +18,11 @@ const GLOW_OPACITY = 0.6
 const LIT_RECHECK_MS = 25_000
 
 let working: WorkingGlow | null = null
+/**
+ * An overlay made before the page had a <body>, waiting to be added. It is
+ * not in the document yet, so the id lookups below cannot see it.
+ */
+let pendingOverlay: HTMLElement | null = null
 let faviconMarker: FaviconMarker | null = null
 
 /**
@@ -133,7 +138,7 @@ function injectStyles(): void {
 function startGlow(): void {
   // Idempotent: the page asks again when it is shown and the background
   // re-sends after a load, and a glowing page must not restart its fade-in.
-  if (document.getElementById(GLOW_OVERLAY_ID)) return
+  if (pendingOverlay || document.getElementById(GLOW_OVERLAY_ID)) return
   injectStyles()
 
   const overlay = document.createElement('div')
@@ -158,12 +163,21 @@ function startGlow(): void {
 
   overlay.appendChild(button)
 
-  const appendOverlay = () => document.body.appendChild(overlay)
-
   if (document.body) {
-    appendOverlay()
+    document.body.appendChild(overlay)
   } else {
-    document.addEventListener('DOMContentLoaded', appendOverlay, { once: true })
+    // A second start before the body exists must not add a second overlay,
+    // and a stop meanwhile must keep this one out of the page.
+    pendingOverlay = overlay
+    document.addEventListener(
+      'DOMContentLoaded',
+      () => {
+        if (pendingOverlay !== overlay) return
+        pendingOverlay = null
+        document.body.appendChild(overlay)
+      },
+      { once: true },
+    )
   }
 }
 
@@ -214,6 +228,7 @@ function fireConfetti(): void {
 }
 
 function stopGlow(): void {
+  pendingOverlay = null
   const overlay = document.getElementById(GLOW_OVERLAY_ID)
   if (overlay) {
     overlay.remove()

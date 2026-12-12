@@ -1,18 +1,41 @@
 import type { ScheduledJob } from './scheduleTypes'
 
-const getNextScheduledTime = (timeString: string): number => {
+/**
+ * The next local wall-clock occurrence of `HH:MM` after `now`. Built from the
+ * calendar date, not by adding 24 hours, so it stays on the same local time
+ * across a daylight-saving change.
+ */
+export const getNextScheduledTime = (
+  timeString: string,
+  now: Date = new Date(),
+): number => {
   const [hours, minutes] = timeString.split(':').map(Number)
-  const now = new Date()
-  const scheduled = new Date()
+  const scheduled = new Date(now.getTime())
 
   scheduled.setHours(hours, minutes, 0, 0)
 
   // If time has passed today, schedule for tomorrow
   if (scheduled.getTime() <= now.getTime()) {
     scheduled.setDate(scheduled.getDate() + 1)
+    scheduled.setHours(hours, minutes, 0, 0)
   }
 
   return scheduled.getTime()
+}
+
+/**
+ * Whether a daily job's pending alarm is set for the wrong local time, e.g. a
+ * 24-hour period that crossed a daylight-saving change. An alarm already due
+ * is left to fire.
+ */
+export const isDailyAlarmMisaligned = (
+  job: ScheduledJob,
+  scheduledTime: number,
+  now: Date = new Date(),
+): boolean => {
+  if (job.scheduleType !== 'daily' || !job.scheduleTime) return false
+  if (scheduledTime <= now.getTime()) return false
+  return scheduledTime !== getNextScheduledTime(job.scheduleTime, now)
 }
 
 export const createAlarmFromJob = async (job: ScheduledJob) => {
@@ -21,9 +44,12 @@ export const createAlarmFromJob = async (job: ScheduledJob) => {
   let time: chrome.alarms.AlarmCreateInfo | undefined
 
   if (job.scheduleType === 'daily' && job.scheduleTime) {
+    // A fixed 24-hour period drifts an hour at each daylight-saving change,
+    // so each firing re-creates this alarm for the next local occurrence
+    // (scheduledJobRuns). The period is only a fallback in case that fails.
     time = {
       when: getNextScheduledTime(job.scheduleTime),
-      periodInMinutes: 24 * 60, // Repeat every 24 hours
+      periodInMinutes: 24 * 60,
     }
   } else if (job.scheduleType === 'hourly' && job.scheduleInterval) {
     const intervalInMinutes = job.scheduleInterval * 60

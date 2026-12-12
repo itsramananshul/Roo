@@ -42,3 +42,21 @@ export async function resolveAgentServerUrl({
 
   throw lastError instanceof Error ? lastError : new Error(String(lastError))
 }
+
+const BACKGROUND_RETRY_BASE_MS = 1_000
+const BACKGROUND_RETRY_MAX_MS = 30_000
+
+/**
+ * How long to wait before asking again after `failures` failed resolves.
+ *
+ * A surface that could not find the server keeps asking in the background so
+ * it recovers on its own (Send and the mic come back) instead of staying
+ * disabled until a reload. Doubles from one second, capped at thirty.
+ */
+export function agentServerUrlRetryDelayMs(failures: number): number {
+  const exponent = Math.max(0, failures - 1)
+  return Math.min(
+    BACKGROUND_RETRY_MAX_MS,
+    BACKGROUND_RETRY_BASE_MS * 2 ** exponent,
+  )
+}

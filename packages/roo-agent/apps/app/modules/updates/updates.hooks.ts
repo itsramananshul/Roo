@@ -46,7 +46,10 @@ export function useUpdates() {
   })
 
   const check = useMutation({
-    mutationFn: () => loadStatus(baseUrl as string, true),
+    mutationFn: async () => {
+      if (!baseUrl) throw new Error("Roo's local server is not available")
+      return loadStatus(baseUrl, true)
+    },
     onSuccess: (status) => queryClient.setQueryData(key, status),
   })
 

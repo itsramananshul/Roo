@@ -13,7 +13,11 @@ import {
  * from anywhere; the freshly mounted panel picks the press up from storage.
  */
 export function voicePushToTalk(): void {
-  let seq = 0
+  // The worker restarts whenever it idles out (e.g. during a long hold), and
+  // the panel skips a signal whose seq equals the last one it saw. Starting
+  // from the clock keeps seq increasing across restarts, so a restart cannot
+  // make the release repeat the press's seq and get dropped.
+  let seq = Date.now()
 
   onVoiceMessage('voice.pushToTalk', async ({ data, sender }) => {
     const tabId = sender.tab?.id
