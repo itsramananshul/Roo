@@ -2,6 +2,7 @@ import { Menu } from 'lucide-react'
 import type { FC } from 'react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Outlet, useLocation } from 'react-router'
+import { RooBackdrop } from '@/components/layout/RooBackdrop'
 import { AppSidebar } from '@/components/sidebar/AppSidebar'
 import { Button } from '@/components/ui/button'
 import { Sheet, SheetContent } from '@/components/ui/sheet'
@@ -16,6 +17,8 @@ const COLLAPSE_DELAY = 150
 const SidebarLayoutContent: FC = () => {
   const location = useLocation()
   const isChatPage = location.pathname === '/home/chat'
+  // The home page draws its own backdrop behind the composer.
+  const showBackdrop = location.pathname !== '/home'
   const isMobile = useIsMobile()
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const [mobileOpen, setMobileOpen] = useState(false)
@@ -60,11 +63,12 @@ const SidebarLayoutContent: FC = () => {
       <RpcClientProvider>
         <div
           className={cn(
-            'flex flex-col bg-background',
+            'relative flex flex-col bg-background',
             isChatPage ? 'h-dvh' : 'min-h-screen',
           )}
         >
-          <header className="flex h-14 shrink-0 items-center gap-2 border-b px-4">
+          {showBackdrop && <RooBackdrop />}
+          <header className="relative flex h-14 shrink-0 items-center gap-2 px-4">
             <Button
               variant="ghost"
               size="icon"
@@ -81,14 +85,14 @@ const SidebarLayoutContent: FC = () => {
               <Outlet />
             </main>
           ) : (
-            <main className="flex-1 overflow-y-auto">
+            <main className="roo-glass-content relative flex-1 overflow-y-auto">
               <div className="mx-auto max-w-4xl px-4 py-8 sm:px-6 lg:px-8">
                 <Outlet />
               </div>
             </main>
           )}
           <Sheet open={mobileOpen} onOpenChange={setMobileOpen}>
-            <SheetContent side="left" className="w-72 p-0">
+            <SheetContent side="left" className="w-72 bg-background p-2">
               <AppSidebar
                 expanded
                 onOpenShortcuts={openShortcuts}
@@ -107,13 +111,14 @@ const SidebarLayoutContent: FC = () => {
 
   return (
     <RpcClientProvider>
-      {/* pl-14 offsets all content by the collapsed sidebar width (w-14 = 56px) so it never sits under the rail */}
-      <div className="relative min-h-screen bg-background pl-14">
+      {/* pl-[72px] offsets all content by the collapsed rail (56px) plus its 8px margin on each side, so it never sits under the rail */}
+      <div className="relative min-h-screen bg-background pl-[72px]">
+        {showBackdrop && <RooBackdrop />}
         {/* Sidebar - fixed overlay */}
         {/* biome-ignore lint/a11y/noStaticElementInteractions: hover interactions needed */}
         <div
           ref={sidebarRef}
-          className="fixed inset-y-0 left-0 z-40"
+          className="fixed inset-y-0 left-0 z-40 p-2"
           onMouseEnter={handleMouseEnter}
           onMouseLeave={handleMouseLeave}
           onFocusCapture={handleMouseEnter}
@@ -140,7 +145,7 @@ const SidebarLayoutContent: FC = () => {
             <Outlet />
           </main>
         ) : (
-          <main className="min-h-screen overflow-y-auto">
+          <main className="roo-glass-content relative min-h-screen overflow-y-auto">
             <div className="mx-auto max-w-4xl px-4 py-8 sm:px-6 lg:px-8">
               <Outlet />
             </div>

@@ -35,7 +35,7 @@ export const SettingsSidebarLayout: FC = () => {
             </Button>
             <span className="font-semibold">Settings</span>
           </header>
-          <main className="roo-settings-content relative flex-1 overflow-y-auto">
+          <main className="roo-glass-content relative flex-1 overflow-y-auto">
             <div className="mx-auto max-w-4xl px-4 py-8 sm:px-6 lg:px-8">
               <Outlet />
             </div>
@@ -57,7 +57,7 @@ export const SettingsSidebarLayout: FC = () => {
         <div className="relative shrink-0 p-3 pr-0">
           <SettingsSidebar />
         </div>
-        <main className="roo-settings-content relative flex-1 overflow-y-auto">
+        <main className="roo-glass-content relative flex-1 overflow-y-auto">
           <div className="mx-auto max-w-4xl px-4 py-8 sm:px-6 lg:px-8">
             <Outlet />
           </div>

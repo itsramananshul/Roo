@@ -18,7 +18,7 @@ export const AppSidebar: FC<AppSidebarProps> = ({
   return (
     <div
       className={cn(
-        'flex h-full flex-col border-r bg-sidebar text-sidebar-foreground transition-all duration-200 ease-in-out',
+        'roo-glass flex h-full flex-col overflow-hidden rounded-[20px] text-sidebar-foreground transition-[width] duration-200 ease-in-out',
         expanded ? 'w-64' : 'w-14',
       )}
     >

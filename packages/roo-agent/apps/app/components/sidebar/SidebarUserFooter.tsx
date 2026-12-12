@@ -8,6 +8,7 @@ import {
   TooltipTrigger,
 } from '@/components/ui/tooltip'
 import { cn } from '@/lib/utils'
+import { sidebarItemClassName } from './nav-styles'
 
 export interface SidebarUserFooterProps {
   expanded?: boolean
@@ -40,9 +41,12 @@ export const SidebarUserFooter: FC<SidebarUserFooterProps> = ({
     <Button
       variant="ghost"
       onClick={onOpenShortcuts}
-      className="flex h-9 w-full items-center justify-start gap-2 overflow-hidden whitespace-nowrap rounded-md px-3 font-medium text-sm transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
+      className={cn(
+        sidebarItemClassName(false),
+        'w-full justify-start font-normal text-muted-foreground',
+      )}
     >
-      <Keyboard className="size-4 shrink-0" />
+      <Keyboard className="size-[17px] shrink-0" strokeWidth={1.9} />
       <span
         className={cn(
           'truncate transition-opacity duration-200',
@@ -56,7 +60,7 @@ export const SidebarUserFooter: FC<SidebarUserFooterProps> = ({
 
   return (
     <TooltipProvider delayDuration={0}>
-      <div className="mt-auto space-y-1 border-t p-2">
+      <div className="mt-auto space-y-1 p-2">
         {expanded ? (
           shortcutsButton
         ) : (

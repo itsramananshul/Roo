@@ -15,6 +15,7 @@ import {
   historyList,
   historyTimestamp,
 } from '@/modules/conversations/history-list'
+import { sidebarItemClassName } from './nav-styles'
 
 /** Compact navigation into SQLite history. It never queries the legacy cloud archive. */
 export function SidebarHistory({
@@ -54,11 +55,14 @@ export function SidebarHistory({
       aria-controls={contentId}
       onClick={() => setOpen((value) => !value)}
       className={cn(
-        'flex h-9 w-full items-center gap-2 overflow-hidden whitespace-nowrap rounded-md px-3 font-medium text-sm transition-colors hover:bg-sidebar-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-        open && 'bg-[var(--accent-orange)]/10',
+        sidebarItemClassName(false),
+        'w-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
       )}
     >
-      <History className="size-4 shrink-0" />
+      <History
+        className="size-[17px] shrink-0 text-[#8b5cf6] dark:text-[#a78bfa]"
+        strokeWidth={1.9}
+      />
       <span
         className={cn(
           'flex-1 text-left transition-opacity duration-200',
@@ -88,7 +92,7 @@ export function SidebarHistory({
       </Tooltip>
       <div id={contentId} hidden={!visible}>
         <div className="mx-3 my-3 space-y-2">
-          <label className="flex h-8 items-center gap-2 rounded-md border bg-background px-2 focus-within:ring-2 focus-within:ring-ring">
+          <label className="flex h-8 items-center gap-2 rounded-[10px] border border-border/70 bg-background/60 px-2 focus-within:border-[#3466f6]/50">
             <Search className="size-3.5 shrink-0 text-muted-foreground" />
             <input
               type="search"
@@ -160,8 +164,10 @@ export function SidebarHistory({
                           }
                           title={title}
                           className={cn(
-                            'flex h-10 min-w-0 flex-col justify-center rounded-md px-2 hover:bg-sidebar-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-                            activeId === conversation.id && 'bg-sidebar-accent',
+                            'flex h-10 min-w-0 flex-col justify-center rounded-[10px] px-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                            activeId === conversation.id
+                              ? 'bg-[#3466f6]/10 dark:bg-[#5078ff]/[0.18]'
+                              : 'hover:bg-foreground/[0.05]',
                           )}
                         >
                           <span className="truncate text-[13px] leading-[19px]">
@@ -186,7 +192,7 @@ export function SidebarHistory({
               <button
                 type="button"
                 onClick={() => setLimit((value) => value + HISTORY_PAGE_SIZE)}
-                className="w-full rounded-md px-2 py-2 text-left text-muted-foreground text-xs hover:bg-sidebar-accent"
+                className="w-full rounded-[10px] px-2 py-2 text-left text-muted-foreground text-xs hover:bg-foreground/[0.05]"
               >
                 Show older
               </button>

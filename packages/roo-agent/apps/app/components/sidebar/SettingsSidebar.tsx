@@ -22,6 +22,7 @@ import { ThemeToggle } from '@/components/elements/theme-toggle'
 import type { Feature } from '@/lib/browser/capabilities'
 import { cn } from '@/lib/utils'
 import { useCapabilities } from '@/modules/browser/capabilities.hooks'
+import { sidebarItemClassName } from './nav-styles'
 import { filterSettingsSections, type SettingsNavSection } from './settings-nav'
 
 type NavItem = SettingsNavSection['items'][number] & {
@@ -153,14 +154,6 @@ const settingsSections: NavSection[] = [
   },
 ]
 
-const navLinkClassName = (isActive: boolean) =>
-  cn(
-    'flex h-9 items-center gap-2.5 overflow-hidden whitespace-nowrap rounded-[10px] px-2.5 text-[14px] transition-colors',
-    isActive
-      ? 'bg-[#3466f6]/10 font-medium text-[#2f5be8] dark:bg-[#5078ff]/[0.18] dark:text-[#9db5ff]'
-      : 'text-foreground/90 hover:bg-foreground/[0.05]',
-  )
-
 export const SettingsSidebar: FC = () => {
   const { supports } = useCapabilities()
   const [query, setQuery] = useState('')
@@ -229,7 +222,7 @@ export const SettingsSidebar: FC = () => {
                     key={item.to}
                     to={item.to}
                     end
-                    className={({ isActive }) => navLinkClassName(isActive)}
+                    className={({ isActive }) => sidebarItemClassName(isActive)}
                   >
                     <Icon
                       className={cn('size-[17px] shrink-0', item.tone)}

@@ -8,6 +8,7 @@ import {
   TooltipTrigger,
 } from '@/components/ui/tooltip'
 import { cn } from '@/lib/utils'
+import { sidebarItemClassName } from './nav-styles'
 import { SidebarHistory } from './SidebarHistory'
 
 export interface SidebarNavigationProps {
@@ -19,20 +20,34 @@ type NavItem = {
   name: string
   to: string
   icon: typeof Home
+  /** Icon colour, light and dark. */
+  tone: string
 }
 
 const primaryNavItems: NavItem[] = [
-  { name: 'Home', to: '/home', icon: Home },
   {
-    name: 'Connect Apps',
+    name: 'Home',
+    to: '/home',
+    icon: Home,
+    tone: 'text-[#3466f6] dark:text-[#7c9dff]',
+  },
+  {
+    name: 'Connect apps',
     to: '/connect-apps',
     icon: PlugZap,
+    tone: 'text-[#14b8a6] dark:text-[#2dd4bf]',
   },
-  { name: 'Scheduled Tasks', to: '/scheduled', icon: CalendarClock },
+  {
+    name: 'Scheduled tasks',
+    to: '/scheduled',
+    icon: CalendarClock,
+    tone: 'text-[#f59e0b] dark:text-[#fbbf24]',
+  },
   {
     name: 'Settings',
     to: '/settings/ai',
     icon: Settings,
+    tone: 'text-[#64748b] dark:text-[#94a3b8]',
   },
 ]
 
@@ -52,8 +67,8 @@ export const SidebarNavigation: FC<SidebarNavigationProps> = ({
 
   return (
     <TooltipProvider delayDuration={0}>
-      <div className="flex-1 overflow-y-auto overflow-x-hidden p-2">
-        <nav className="space-y-1">
+      <div className="flex-1 overflow-y-auto overflow-x-hidden px-2 pt-1 pb-2">
+        <nav className="space-y-0.5">
           {primaryNavItems.map((item) => {
             const Icon = item.icon
             const isActive = isNavItemActive(item, location.pathname)
@@ -62,13 +77,12 @@ export const SidebarNavigation: FC<SidebarNavigationProps> = ({
               <NavLink
                 to={item.to}
                 onClick={onNavigate}
-                className={cn(
-                  'flex h-9 items-center gap-2 overflow-hidden whitespace-nowrap rounded-md px-3 font-medium text-sm transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground',
-                  isActive &&
-                    'bg-sidebar-accent text-sidebar-accent-foreground',
-                )}
+                className={sidebarItemClassName(isActive)}
               >
-                <Icon className="size-4 shrink-0" />
+                <Icon
+                  className={cn('size-[17px] shrink-0', item.tone)}
+                  strokeWidth={1.9}
+                />
                 <span
                   className={cn(
                     'truncate transition-opacity duration-200',
