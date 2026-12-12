@@ -803,7 +803,30 @@ static class RooLauncher
         {
             if (port != avoid && CanBind(IPAddress.Loopback, port) && CanBind(IPAddress.Any, port)) return port;
         }
+        // Windows can reserve whole blocks of ports (Hyper-V, WSL, Docker),
+        // sometimes covering this entire range. Let the system pick one.
+        for (int attempt = 0; attempt < 5; attempt++)
+        {
+            int port = SystemAssignedPort();
+            if (port > 0 && port != avoid && CanBind(IPAddress.Any, port))
+            {
+                Log("ports near " + start + " are unavailable; using " + port);
+                return port;
+            }
+        }
         return -1;
+    }
+
+    static int SystemAssignedPort()
+    {
+        var listener = new TcpListener(IPAddress.Loopback, 0);
+        try
+        {
+            listener.Start();
+            return ((IPEndPoint)listener.LocalEndpoint).Port;
+        }
+        catch (SocketException) { return -1; }
+        finally { try { listener.Stop(); } catch (Exception) { } }
     }
 
     static bool CanBind(IPAddress address, int port)
