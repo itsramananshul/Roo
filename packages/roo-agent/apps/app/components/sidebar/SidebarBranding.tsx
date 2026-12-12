@@ -26,7 +26,7 @@ export const SidebarBranding: FC<SidebarBrandingProps> = ({
         <img
           src={ProductLogo}
           alt="Roo"
-          className="h-8 w-auto max-w-full shrink-0 object-contain"
+          className="h-8 w-auto max-w-full shrink-0 object-contain dark:drop-shadow-[0_0_1px_rgba(255,255,255,0.75)]"
         />
         <span
           className={cn(
