@@ -1,5 +1,6 @@
 import { getRooAdapter } from '@/lib/browser/adapter'
 import { BROWSER_PREFS } from '@/lib/browser/prefs'
+import { localFaviconUrl } from '@/lib/getFavicons'
 
 /** @public */
 export interface LlmHubProvider {
@@ -42,7 +43,7 @@ export function getFaviconUrl(url: string, size = 128): string | undefined {
         ? normalized
         : `https://${normalized}`,
     )
-    return `https://www.google.com/s2/favicons?domain=${parsed.hostname}&sz=${size}`
+    return localFaviconUrl(parsed.href, size)
   } catch {
     return undefined
   }

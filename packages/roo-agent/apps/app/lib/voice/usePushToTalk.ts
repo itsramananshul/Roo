@@ -38,6 +38,9 @@ import {
   withVoiceDefaults,
 } from './voiceSettings'
 
+const VOICE_NO_TEXT_TOAST_ID = 'voice-no-text'
+const VOICE_NO_TEXT_TOAST_MS = 6000
+
 export const VOICE_SETTINGS_URL = '/app.html#/settings/voice'
 
 export function openVoiceSettings(): void {
@@ -194,12 +197,17 @@ export function usePushToTalk({
         if (text) onTranscriptRef.current(text, { hold: effect.hold })
         else if (settingsRef.current.engine !== 'browser') {
           toast.info(
-            `Roo didn’t hear any words in that recording. Hold the key a little longer while you speak, or check the input device in ${isMacPlatform() ? 'System Settings → Sound' : 'Settings → System → Sound'}.`,
+            `Roo didn’t hear any words in that recording. Speak a little longer, or check the input device in ${isMacPlatform() ? 'System Settings → Sound' : 'Settings → System → Sound'}.`,
+            // One notice at a time that goes away on its own, so repeated
+            // empty recordings don't stack notices over the composer.
+            { id: VOICE_NO_TEXT_TOAST_ID, duration: VOICE_NO_TEXT_TOAST_MS },
           )
         } else {
           toast.info(
             `The browser’s speech engine returned no text. If that keeps happening, switch to “${localEngineLabel(isMacPlatform())}” or your AI provider in Settings → Voice input.`,
             {
+              id: VOICE_NO_TEXT_TOAST_ID,
+              duration: VOICE_NO_TEXT_TOAST_MS,
               action: { label: 'Voice settings', onClick: openVoiceSettings },
             },
           )

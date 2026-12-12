@@ -1,6 +1,6 @@
 import { Globe } from 'lucide-react'
 import { type FC, useState } from 'react'
-import { getFavicons } from '@/lib/getFavicons'
+import { localFaviconUrl } from '@/lib/getFavicons'
 import { useRecentSites } from './recent-sites.hooks'
 
 const RecentSiteIcon: FC<{ src: string; alt: string }> = ({ src, alt }) => {
@@ -40,7 +40,7 @@ export const RecentSites: FC = () => {
       </h2>
       <div className="grid grid-cols-3 gap-3">
         {recentSites.map((site) => {
-          const icon = site.host ? getFavicons(site.host) : undefined
+          const icon = site.url ? localFaviconUrl(site.url, 28) : undefined
           return (
             <a
               key={site.url}
