@@ -1,6 +1,6 @@
 {
   "name": "@roo/server",
-  "version": "0.0.191",
+  "version": "0.0.192",
   "description": "Roo server",
   "type": "module",
   "main": "./src/index.ts",
