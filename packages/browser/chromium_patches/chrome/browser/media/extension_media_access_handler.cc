@@ -1,8 +1,8 @@
 diff --git a/chrome/browser/media/extension_media_access_handler.cc b/chrome/browser/media/extension_media_access_handler.cc
-index c3b79e679637fd8b4a7ffa6caabe18a31afdc12b..56e75db10cbdac0bd2aed4cac45e48d5702ae2d6 100644
+index c3b79e679637fd8b4a7ffa6caabe18a31afdc12b..c1d0d9a13106b8161e33eda888146f01627fe7fc 100644
 --- a/chrome/browser/media/extension_media_access_handler.cc
 +++ b/chrome/browser/media/extension_media_access_handler.cc
-@@ -6,19 +6,54 @@
+@@ -6,19 +6,55 @@
  
  #include <utility>
  
@@ -18,11 +18,12 @@ index c3b79e679637fd8b4a7ffa6caabe18a31afdc12b..56e75db10cbdac0bd2aed4cac45e48d5
  #include "extensions/common/extension.h"
  #include "extensions/common/permissions/permissions_data.h"
  #include "extensions/common/utils/extension_utils.h"
- 
++#include "third_party/blink/public/mojom/mediastream/media_stream.mojom.h"
++
 +#if BUILDFLAG(IS_MAC)
 +#include "chrome/browser/permissions/system/system_media_capture_permissions_mac.h"
 +#endif
-+
+ 
  using extensions::mojom::APIPermissionID;
  
  namespace {
@@ -57,7 +58,7 @@ index c3b79e679637fd8b4a7ffa6caabe18a31afdc12b..56e75db10cbdac0bd2aed4cac45e48d5
  // This is a short-term solution to grant camera and/or microphone access to
  // extensions:
  // 1. Virtual keyboard extension.
-@@ -30,6 +65,7 @@ namespace {
+@@ -30,6 +66,7 @@ namespace {
  // 7. M17n/T13n/CJK input method component extension.
  // 8. Accessibility Common extension (used for Dictation)
  // 9. Dictation Connector component extension.
@@ -65,7 +66,7 @@ index c3b79e679637fd8b4a7ffa6caabe18a31afdc12b..56e75db10cbdac0bd2aed4cac45e48d5
  // Once http://crbug.com/40333126 is fixed, remove this allowlist.
  // Note that if an extension is included here, then the permission request is
  // evaluated based on whether the extension has audioCapture or videoCapture
-@@ -53,7 +89,8 @@ bool IsMediaRequestHandledByManifestForExtension(
+@@ -53,7 +90,8 @@ bool IsMediaRequestHandledByManifestForExtension(
           extension->id() == "jkghodnilhceideoidjikpgommlajknk" ||
           extension->id() == "gjaehgfemfahhmlgpdfknkhdnemmolop" ||
           extension->id() == "egfdjlfmgnehecnclamagfafdccgfndp" ||
@@ -75,7 +76,7 @@ index c3b79e679637fd8b4a7ffa6caabe18a31afdc12b..56e75db10cbdac0bd2aed4cac45e48d5
  }
  
  }  // namespace
-@@ -106,6 +143,40 @@ void ExtensionMediaAccessHandler::HandleRequest(
+@@ -106,6 +144,40 @@ void ExtensionMediaAccessHandler::HandleRequest(
        GetDevicePolicy(profile, extension->url(), prefs::kVideoCaptureAllowed,
                        prefs::kVideoCaptureAllowedUrls) != ALWAYS_DENY;
  
