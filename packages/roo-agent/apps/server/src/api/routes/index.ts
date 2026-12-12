@@ -50,7 +50,6 @@ import { createSearchRoutes } from './search'
 import { createSecretsRoutes } from './secrets'
 import { createShutdownRoute } from './shutdown'
 import { createStatusRoute } from './status'
-import { createSurveyRoutes } from './survey'
 import { createTranscribeRoutes } from './transcribe'
 import { createUpdatesRoutes } from './updates'
 import { createWatchRoutes } from './watches'
@@ -198,9 +197,6 @@ export function createApiRoutes(deps: CreateApiRoutesDeps): Hono<Env> {
   // Voice input: carries the user's recorded speech and spends a stored
   // provider credential on it.
   app.use('/transcribe/*', requireTrustedAppOrigin())
-  // Product survey: the user's interview answers, run on a stored
-  // provider credential.
-  app.use('/survey/*', requireTrustedAppOrigin())
   app.use('/scheduled-jobs/*', requireTrustedAppOrigin())
   app.use('/scheduled-job-runs/*', requireTrustedAppOrigin())
   // Agent output files: what the user downloaded or had generated.
@@ -247,7 +243,6 @@ export function createApiRoutes(deps: CreateApiRoutesDeps): Hono<Env> {
     '/transcribe',
     createTranscribeRoutes({ resourcesDir, local: localTranscription }),
   )
-  app.route('/survey', createSurveyRoutes({ rooId }))
   app.route('/scheduled-jobs', createScheduledJobRoutes())
   app.route('/scheduled-job-runs', createScheduledJobRunRoutes())
   app.route(

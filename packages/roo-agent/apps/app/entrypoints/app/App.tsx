@@ -23,14 +23,6 @@ import { ScheduledTasksPage } from '@/screens/scheduled-tasks/ScheduledTasksPage
 import { UpdatesPage } from '@/screens/updates/UpdatesPage'
 import { VoiceSettingsPage } from '@/screens/voice-settings/VoiceSettingsPage'
 
-function getSurveyParams(): { maxTurns?: number; experimentId?: string } {
-  const params = new URLSearchParams(window.location.search)
-  const maxTurnsStr = params.get('maxTurns')
-  const experimentId = params.get('experimentId') ?? 'default'
-  const maxTurns = maxTurnsStr ? Number.parseInt(maxTurnsStr, 10) : 7
-  return { maxTurns, experimentId }
-}
-
 const OptionsRedirect: FC = () => {
   const params = useParams()
   const path = params['*'] || ''
@@ -51,8 +43,6 @@ const OptionsRedirect: FC = () => {
 }
 
 export const App: FC = () => {
-  const surveyParams = getSurveyParams()
-
   return (
     <HashRouter>
       <Routes>
@@ -85,7 +75,7 @@ export const App: FC = () => {
               path="search"
               element={<Navigate to="/settings/ai" replace />}
             />
-            <Route path="survey" element={<SurveyPage {...surveyParams} />} />
+            <Route path="survey" element={<SurveyPage />} />
             <Route path="*" element={<Navigate to="/settings/ai" replace />} />
           </Route>
         </Route>

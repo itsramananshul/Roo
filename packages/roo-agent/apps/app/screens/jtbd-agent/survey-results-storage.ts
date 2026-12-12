@@ -1,20 +1,22 @@
 import { storage } from '@wxt-dev/storage'
-import type { SurveySummary } from './survey-summary'
+import type { SurveyResponse } from './survey-questions'
 
-/** Finished survey results, newest first, kept only in this browser. */
-const MAX_SAVED_SURVEY_RESULTS = 20
+/** Finished surveys, newest first, kept only in this browser. */
+const MAX_SAVED_SURVEY_RESPONSES = 20
 
-export const surveyResultsStorage = storage.defineItem<SurveySummary[]>(
-  'local:rooSurveyResults',
+export const surveyResponsesStorage = storage.defineItem<SurveyResponse[]>(
+  'local:rooSurveyResponses',
   { fallback: [] },
 )
 
-export async function saveSurveyResult(summary: SurveySummary): Promise<void> {
-  const current = await surveyResultsStorage.getValue()
-  await surveyResultsStorage.setValue(
-    [summary, ...current.filter((s) => s.id !== summary.id)].slice(
+export async function saveSurveyResponse(
+  response: SurveyResponse,
+): Promise<void> {
+  const current = await surveyResponsesStorage.getValue()
+  await surveyResponsesStorage.setValue(
+    [response, ...current.filter((s) => s.id !== response.id)].slice(
       0,
-      MAX_SAVED_SURVEY_RESULTS,
+      MAX_SAVED_SURVEY_RESPONSES,
     ),
   )
 }
