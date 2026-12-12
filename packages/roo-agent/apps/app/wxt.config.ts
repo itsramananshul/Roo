@@ -52,6 +52,8 @@ export default defineConfig({
       'sidePanel',
       'bookmarks',
       'history',
+      // Site icons from the browser's own favicon store (_favicon), offline.
+      'favicon',
       // The browser's own extension API (chrome.browserOS).
       BROWSER_EXTENSION_API.NAMESPACE,
       'alarms',
