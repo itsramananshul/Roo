@@ -22,6 +22,14 @@ export interface InstalledCliSpec {
    * the shipped CLI.
    */
   minVersion: string
+  /**
+   * Hand the adapter the target of a Windows npm `.cmd` shim rather than the
+   * shim. The Claude Agent SDK spawns this path without a shell (a `.js` or
+   * `.mjs` with its own runtime, anything else directly) and Node refuses to
+   * spawn a `.cmd` that way, so the shim is resolved to the script or `.exe`
+   * it wraps, or the adapter keeps its own CLI.
+   */
+  resolveWindowsShim?: boolean
 }
 
 interface HostAcpAdapterConfig {
@@ -53,6 +61,7 @@ export const HOST_ACP_ADAPTER_CONFIG = {
       bin: 'claude',
       pathEnv: 'CLAUDE_CODE_EXECUTABLE',
       minVersion: '2.1.337',
+      resolveWindowsShim: true,
     },
   },
   codex: {

@@ -2,7 +2,10 @@ import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import { mkdir, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
-import { createBashTool } from '../../../src/tools/filesystem/bash'
+import {
+  createBashTool,
+  shellInvocation,
+} from '../../../src/tools/filesystem/bash'
 import type { FilesystemToolResult } from '../../../src/tools/filesystem/utils'
 
 let tmpDir: string
@@ -106,4 +109,49 @@ describe('filesystem_bash', () => {
     expect(result.isError).toBeUndefined()
     expect(result.text.trim().length).toBeGreaterThan(0)
   })
+})
+
+describe('filesystem_bash shell invocation', () => {
+  it('hands cmd.exe the command verbatim so inner quotes survive', () => {
+    const command = 'cd "C:\\Users\\John Smith" && git commit -m "a b"'
+    expect(shellInvocation(command, 'win32')).toEqual({
+      argv: ['cmd.exe', '/d', '/s', '/c', `"${command}"`],
+      windowsVerbatimArguments: true,
+    })
+  })
+
+  it('passes the command as one argument to the POSIX shell', () => {
+    const { argv, windowsVerbatimArguments } = shellInvocation(
+      'echo "a b"',
+      'darwin',
+    )
+    expect(argv.slice(1)).toEqual(['-c', 'echo "a b"'])
+    expect(windowsVerbatimArguments).toBe(false)
+  })
+})
+
+describe.skipIf(process.platform === 'win32')('filesystem_bash timeout', () => {
+  it('returns on timeout even when a child of the shell holds the output', async () => {
+    const dir = join(
+      tmpdir(),
+      `fs-bash-tree-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+    )
+    await mkdir(dir, { recursive: true })
+    try {
+      // The trailing echo keeps the shell from exec-ing sleep, so killing
+      // only the shell would leave sleep holding stdout for 30 seconds.
+      const tool = createBashTool(dir)
+      const started = Date.now()
+      // biome-ignore lint/suspicious/noExplicitAny: test helper
+      const result = await (tool as any).execute({
+        command: 'sleep 30; echo after',
+        timeout: 1,
+      })
+      expect(result.isError).toBe(true)
+      expect(result.text).toContain('timed out')
+      expect(Date.now() - started).toBeLessThan(8_000)
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  }, 15_000)
 })

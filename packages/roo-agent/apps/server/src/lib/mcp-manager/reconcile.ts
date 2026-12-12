@@ -39,6 +39,7 @@ import {
   getMcpManager,
   isStdioServerName,
   MANAGED_MCP_SERVER_NAMES,
+  withManifestLock,
 } from './manager'
 import { CURATED_AGENTS, cleanupNonCuratedLinks } from './service'
 import type { McpAgentId, ReconcileResult } from './types'
@@ -77,7 +78,13 @@ function rebuildSpec(
  * manifest spec already reads the new URL, and so user-removed entries
  * are never resurrected.
  */
-export async function reconcileUrl(
+export function reconcileUrl(
+  input: ReconcileUrlInput,
+): Promise<ReconcileResult> {
+  return withManifestLock(() => relinkCurated(input))
+}
+
+async function relinkCurated(
   input: ReconcileUrlInput,
 ): Promise<ReconcileResult> {
   const mgr = getMcpManager()
@@ -140,8 +147,8 @@ export interface SelfHealInput {
  * One-shot boot self-heal, run non-blocking. First disconnects
  * Roo from any agent no longer in the curated surface (Gemini,
  * Claude Desktop from older builds), then repairs the URL on every
- * remaining agent. The two steps are serialised so their manifest
- * writes cannot race.
+ * remaining agent. Each step holds the manifest lock, so neither races
+ * an install or uninstall from the panel.
  */
 export async function selfHealMcpLinks(
   input: SelfHealInput,

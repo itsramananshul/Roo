@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { spawn } from 'node:child_process'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -108,12 +109,13 @@ export async function probeAcpAgent(
   const cwd = input.cwd?.trim() || homedir()
   const signal = input.signal
   if (signal?.aborted) return cancelledResult()
-  const pidFile = await cancellablePidFile(signal)
+  const platform = input.platform ?? process.platform
+  const pidFile = await cancellablePidFile(signal, launcher.argv, platform)
   const argv = pidFile
-    ? withPidFile(launcher.argv, pidFile.path)
+    ? withPidFile(launcher.argv, pidFile.path, platform)
     : launcher.argv
   const onAbort = () => {
-    if (pidFile) void stopProbeChild(pidFile.path)
+    if (pidFile) void stopProbeChild(pidFile.path, platform)
   }
   signal?.addEventListener('abort', onAbort, { once: true })
   try {
@@ -131,10 +133,21 @@ export async function probeAcpAgent(
  * argv is wrapped in `/bin/sh -c 'echo $$ > pidfile; exec "$@"'`: the shell
  * writes its pid and then becomes the adapter (exec keeps the pid), so a
  * cancel can SIGTERM exactly that process. acp-probe then sees the child exit
- * and returns. On Windows there is no such wrapper; a cancelled probe's
- * adapter ends when acp-probe's own deadline passes or the adapter exits.
+ * and returns. Windows has no exec, and its launcher argv always starts with
+ * a JS runtime running `--eval` (launcher.ts). The same runtime runs a small
+ * wrapper that writes its own pid and starts that argv as its child, so a
+ * cancel can end the whole tree (wrapper, launcher, adapter, CLI) with
+ * `taskkill /T /F`. Windows has no SIGTERM to try first.
  */
 const PID_WRAPPER = 'echo $$ > "$0" && exec "$@"'
+const WINDOWS_PID_WRAPPER = [
+  "const { spawn } = require('node:child_process')",
+  'const [pidFile, command, ...args] = process.argv.slice(1)',
+  "require('node:fs').writeFileSync(pidFile, String(process.pid))",
+  "const child = spawn(command, args, { stdio: 'inherit', windowsHide: true })",
+  "child.once('error', error => { console.error(error); process.exit(1) })",
+  "child.once('exit', code => process.exit(code ?? 1))",
+].join(';')
 /** Waits for the wrapper to write its pid: protocol polling, not a give-up. */
 const PID_POLL_MS = 50
 const PID_POLL_ATTEMPTS = 100
@@ -146,10 +159,18 @@ interface PidFile {
   dispose(): Promise<void>
 }
 
+/** Whether `argv` starts with a JS runtime's `--eval` (Windows launcher). */
+function isEvalLauncher(argv: readonly string[]): boolean {
+  return argv.length > 1 && argv[1] === '--eval'
+}
+
 async function cancellablePidFile(
   signal: AbortSignal | undefined,
+  argv: readonly string[],
+  platform: NodeJS.Platform,
 ): Promise<PidFile | undefined> {
-  if (!signal || process.platform === 'win32') return undefined
+  if (!signal) return undefined
+  if (platform === 'win32' && !isEvalLauncher(argv)) return undefined
   const dir = await mkdtemp(join(tmpdir(), 'roo-acp-probe-'))
   return {
     path: join(dir, 'pid'),
@@ -157,11 +178,27 @@ async function cancellablePidFile(
   }
 }
 
-function withPidFile(argv: readonly string[], pidFile: string): string[] {
+export function withPidFile(
+  argv: readonly string[],
+  pidFile: string,
+  platform: NodeJS.Platform = process.platform,
+): string[] {
+  if (platform === 'win32') {
+    // argv[0] is the runtime the launcher already relies on.
+    return [argv[0] as string, '--eval', WINDOWS_PID_WRAPPER, pidFile, ...argv]
+  }
   return ['/bin/sh', '-c', PID_WRAPPER, pidFile, ...argv]
 }
 
-async function stopProbeChild(pidFile: string): Promise<void> {
+/** `taskkill` arguments that end `pid` and every process it started. */
+export function windowsTreeKillArgs(pid: number): string[] {
+  return ['/T', '/F', '/PID', String(pid)]
+}
+
+async function stopProbeChild(
+  pidFile: string,
+  platform: NodeJS.Platform,
+): Promise<void> {
   let pid: number | undefined
   for (let attempt = 0; attempt < PID_POLL_ATTEMPTS && !pid; attempt++) {
     pid = Number((await readFile(pidFile, 'utf8').catch(() => '')).trim())
@@ -169,6 +206,15 @@ async function stopProbeChild(pidFile: string): Promise<void> {
   }
   if (!pid) return
   const target = pid
+  if (platform === 'win32') {
+    const killer = spawn('taskkill', windowsTreeKillArgs(target), {
+      stdio: 'ignore',
+      windowsHide: true,
+    })
+    // Already gone, or taskkill missing: nothing more Roo can do.
+    killer.once('error', () => {})
+    return
+  }
   try {
     process.kill(target, 'SIGTERM')
   } catch {

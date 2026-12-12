@@ -454,6 +454,35 @@ describe('resolveAcpSpawnCommand (custom)', () => {
     expect(out.argv.join(' ')).not.toContain('--package')
   })
 
+  it('runs a Windows custom command through the bundled Bun, not Node', () => {
+    const out = resolveAcpSpawnCommand({
+      agentType: 'custom',
+      customCommand: 'goose acp',
+      env: { ComSpec: 'C:\\Windows\\System32\\cmd.exe', Path: 'C:\\Tools' },
+      resourcesDir: 'C:\\fake\\resources',
+      platform: 'win32',
+      resolveBundledBun: () => WINDOWS_BUN_PATH,
+      resolveLoginShellPath: noLoginPath,
+    })
+    expect(out.source).toBe('custom')
+    expect(out.argv.slice(0, 2)).toEqual([WINDOWS_BUN_PATH, '--eval'])
+    const payload = decodeEnvironmentPayload(out.argv[3])
+    expect(payload.argv[0]).toBe('C:\\Windows\\System32\\cmd.exe')
+    expect(payload.argv[4]).toContain('goose')
+  })
+
+  it('keeps Node as the Windows custom runner when Roo ships no Bun', () => {
+    const out = resolveAcpSpawnCommand({
+      agentType: 'custom',
+      customCommand: 'goose acp',
+      env: { Path: 'C:\\Tools' },
+      platform: 'win32',
+      resolveBundledBun: stubBunMissing,
+      resolveLoginShellPath: noLoginPath,
+    })
+    expect(out.argv.slice(0, 2)).toEqual(['node', '--eval'])
+  })
+
   it('prepends the login-shell PATH so profile-installed binaries resolve', () => {
     const out = resolveAcpSpawnCommand({
       agentType: 'custom',

@@ -8,7 +8,11 @@ import {
   outputsMatch,
   valuesMatch,
 } from '../../../src/tools/compute/check-compare'
-import { buildComputeProfile } from '../../../src/tools/compute/confine'
+import {
+  buildComputeProfile,
+  parseResidentKb,
+  residentMemoryArgv,
+} from '../../../src/tools/compute/confine'
 import { parseHelperOutput } from '../../../src/tools/compute/helper'
 import { REPLY_MARKER } from '../../../src/tools/compute/helper-source'
 import { MCP_CLIENT_WORKSPACE_ID } from '../../../src/tools/compute/mcp-tools'
@@ -18,8 +22,10 @@ import {
   PYTHON_LOCK,
   resolveUv,
   validRequirement,
+  venvPython,
 } from '../../../src/tools/compute/python-runtime'
 import {
+  findBun,
   findJdk,
   type JdkProbe,
   jdkBinCandidates,
@@ -137,6 +143,83 @@ describe('python runtime', () => {
       resolveUv({ HOME: '/h' }, '/app/resources/bin/roo-server', exists),
     ).toBe('/app/resources/bin/uv')
     expect(resolveUv({ HOME: '/h' }, '/elsewhere/bun', exists)).toBeUndefined()
+  })
+
+  it('looks for uv.exe on Windows', () => {
+    const server = join('/app', 'resources', 'bin', 'roo-server.exe')
+    const bundled = join('/app', 'resources', 'bin', 'uv.exe')
+    const user = join('/h', '.local', 'bin', 'uv.exe')
+    expect(
+      resolveUv({ HOME: '/h' }, server, (path) => path === bundled, 'win32'),
+    ).toBe(bundled)
+    expect(
+      resolveUv({ HOME: '/h' }, server, (path) => path === user, 'win32'),
+    ).toBe(user)
+    // A bare `uv` next to the server is not what Windows runs.
+    expect(
+      resolveUv(
+        { HOME: '/h' },
+        server,
+        (path) => path === join('/app', 'resources', 'bin', 'uv'),
+        'win32',
+      ),
+    ).toBeUndefined()
+  })
+
+  it('runs the venv interpreter from Scripts on Windows, bin elsewhere', () => {
+    expect(venvPython('/env', 'win32')).toBe(
+      join('/env', 'Scripts', 'python.exe'),
+    )
+    expect(venvPython('/env', 'darwin')).toBe(join('/env', 'bin', 'python'))
+  })
+
+  it('finds the Bun bundled beside the server binary on each platform', () => {
+    const bin = join('/app', 'resources', 'bin')
+    const macBun = join(bin, 'third_party', 'bun')
+    const winBun = join(bin, 'third_party', 'bun.exe')
+    const has = (target: string) => (path: string) => path === target
+    expect(
+      findBun({ HOME: '/h' }, join(bin, 'roo-server'), 'darwin', has(macBun)),
+    ).toBe(macBun)
+    expect(
+      findBun(
+        { HOME: '/h' },
+        join(bin, 'roo-server.exe'),
+        'win32',
+        has(winBun),
+      ),
+    ).toBe(winBun)
+  })
+
+  it('samples resident memory with ps, or tasklist on Windows', () => {
+    expect(residentMemoryArgv(42, 'darwin')).toEqual([
+      '/bin/ps',
+      '-o',
+      'rss=',
+      '-p',
+      '42',
+    ])
+    expect(residentMemoryArgv(42, 'win32')[0]).toBe('tasklist')
+    expect(residentMemoryArgv(42, 'win32')).toContain('PID eq 42')
+    expect(parseResidentKb('  12345\n', 'darwin')).toBe(12345)
+    expect(parseResidentKb('', 'darwin')).toBeUndefined()
+    expect(
+      parseResidentKb(
+        '"python.exe","42","Console","1","12,345 K"\r\n',
+        'win32',
+      ),
+    ).toBe(12345)
+    // German locale separators.
+    expect(
+      parseResidentKb('"python.exe","42","Console","1","1.234.567 K"', 'win32'),
+    ).toBe(1234567)
+    // The process is gone.
+    expect(
+      parseResidentKb(
+        'INFO: No tasks are running which match the specified criteria.',
+        'win32',
+      ),
+    ).toBeUndefined()
   })
 
   it('reads the helper reply after its marker only', () => {

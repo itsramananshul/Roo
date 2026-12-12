@@ -474,6 +474,27 @@ describe('install', () => {
     expect(call.env.ROO_TRUSTED_ORIGINS).toBeUndefined()
     expect(existsSync(join(updatesDir, 'roo-install-helper.ps1'))).toBe(true)
   })
+
+  it('starts one helper when install is called twice at once', async () => {
+    const { service, spawned } = makeService({ bundlePath: fakeBundle() })
+    await service.startDownload()
+    await service.waitForDownload()
+    const [first, second] = await Promise.all([
+      service.install(),
+      service.install(),
+    ])
+    expect(spawned).toHaveLength(1)
+    expect(second).toEqual(first)
+  })
+
+  it('lets a later install run once the first has settled', async () => {
+    const { service, spawned } = makeService({ bundlePath: fakeBundle() })
+    await expect(service.install()).rejects.toThrow('Download the update')
+    await service.startDownload()
+    await service.waitForDownload()
+    await service.install()
+    expect(spawned).toHaveLength(1)
+  })
 })
 
 describe('routes', () => {

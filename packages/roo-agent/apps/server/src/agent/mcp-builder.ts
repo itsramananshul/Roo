@@ -92,10 +92,15 @@ export async function buildMcpServerSpecs(
   return specs
 }
 
-async function connectMcpClient(
+/** Exported for tests, which inject the client factory and timeout. */
+export async function connectMcpClient(
   spec: McpServerSpec,
+  deps: {
+    create?: typeof createMCPClient
+    timeoutMs?: number
+  } = {},
 ): Promise<{ client: { close(): Promise<void> }; tools: ToolSet } | null> {
-  const timeout = TIMEOUTS.MCP_CLIENT_CONNECT
+  const timeout = deps.timeoutMs ?? TIMEOUTS.MCP_CLIENT_CONNECT
   const logContext = {
     name: spec.name,
     url: summarizeMcpUrl(spec.url),
@@ -104,15 +109,17 @@ async function connectMcpClient(
   }
   logger.debug('Connecting MCP client', logContext)
   let connectedClient: { close(): Promise<void> } | undefined
+  let connecting: ReturnType<typeof createMCPClient> | undefined
   try {
+    connecting = (deps.create ?? createMCPClient)({
+      transport: {
+        type: spec.transport === 'sse' ? 'sse' : 'http',
+        url: spec.url,
+        headers: spec.headers,
+      },
+    })
     const client = await Promise.race([
-      createMCPClient({
-        transport: {
-          type: spec.transport === 'sse' ? 'sse' : 'http',
-          url: spec.url,
-          headers: spec.headers,
-        },
-      }),
+      connecting,
       new Promise<never>((_, reject) =>
         setTimeout(
           () =>
@@ -152,6 +159,11 @@ async function connectMcpClient(
     // A transport can connect successfully and then fail during tools/list.
     // Until this function returns, it still owns that partial client.
     await connectedClient?.close().catch(() => undefined)
+    // A connect that lost the race to the timeout may still succeed later;
+    // nobody else holds that client, so close it when it arrives.
+    if (!connectedClient) {
+      void connecting?.then((late) => late.close()).catch(() => undefined)
+    }
     const message = spec.required
       ? 'Failed to connect required MCP client'
       : 'Failed to connect MCP client, skipping'
@@ -184,7 +196,9 @@ export async function createMcpClients(
   // Connections are parallel, but ownership transfers only if the whole batch
   // settles successfully. A required failure must close siblings that happened
   // to connect first instead of leaking transports during agent construction.
-  const settled = await Promise.allSettled(specs.map(connectMcpClient))
+  const settled = await Promise.allSettled(
+    specs.map((spec) => connectMcpClient(spec)),
+  )
   const rejected = settled.find(
     (result): result is PromiseRejectedResult => result.status === 'rejected',
   )

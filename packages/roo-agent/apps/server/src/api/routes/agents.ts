@@ -98,6 +98,7 @@ interface ModelsCacheEntry {
 function probeInputFor(
   agent: AcpAgentDefinition,
   resourcesDir?: string | null,
+  signal?: AbortSignal,
 ): ServerAcpxProbeInput {
   const custom = agent.type === 'custom' ? agent.customConfig : undefined
   return {
@@ -108,6 +109,9 @@ function probeInputFor(
     // Without it a packaged build skips its bundled Bun and the model probe
     // falls back to whatever npx the (often minimal GUI) PATH holds.
     resourcesDir,
+    // The probe has no time limit of its own; the request signal (picker
+    // closed, phone gone) is what stops it and its adapter process.
+    ...(signal ? { signal } : {}),
   }
 }
 
@@ -172,8 +176,10 @@ export function createAgentRoutes(
         const agents = await store.list()
         const results = await refreshAgentModels({
           agents,
-          probe: (agent) => probe(probeInputFor(agent, options.resourcesDir)),
+          probe: (agent) =>
+            probe(probeInputFor(agent, options.resourcesDir, c.req.raw.signal)),
           onProbed: (agent, result) => {
+            if (result.error?.code === 'cancelled') return
             const now = Date.now()
             modelsCache.set(`${agent.id}:${agent.updatedAt}`, {
               result,
@@ -216,8 +222,12 @@ export function createAgentRoutes(
 
           try {
             const result = await probe(
-              probeInputFor(agent, options.resourcesDir),
+              probeInputFor(agent, options.resourcesDir, c.req.raw.signal),
             )
+            // A cancelled probe says nothing about the agent; don't cache it.
+            if (result.error?.code === 'cancelled') {
+              return c.json({ ...result, cached: false, fetchedAt: now })
+            }
             modelsCache.set(cacheKey, {
               result,
               fetchedAt: now,

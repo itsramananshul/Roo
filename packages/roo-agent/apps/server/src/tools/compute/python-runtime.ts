@@ -114,21 +114,24 @@ function isExecutable(path: string): boolean {
 
 /**
  * The uv binary: ROO_UV_PATH, else the copy bundled next to the packaged
- * server (resources/bin/uv), else one the user installed.
+ * server (resources/bin/uv, uv.exe on Windows), else one the user installed.
  */
 export function resolveUv(
   env: NodeJS.ProcessEnv = process.env,
   execPath: string = process.execPath,
   exists: (path: string) => boolean = isExecutable,
+  platform: NodeJS.Platform = process.platform,
 ): string | undefined {
   const home = env.HOME || homedir()
+  const uv = platform === 'win32' ? 'uv.exe' : 'uv'
   const candidates = [
     env[UV_PATH_ENV]?.trim(),
-    join(dirname(execPath), 'uv'),
-    '/opt/homebrew/bin/uv',
-    '/usr/local/bin/uv',
-    join(home, '.local', 'bin', 'uv'),
-    join(home, '.cargo', 'bin', 'uv'),
+    join(dirname(execPath), uv),
+    ...(platform === 'win32'
+      ? []
+      : ['/opt/homebrew/bin/uv', '/usr/local/bin/uv']),
+    join(home, '.local', 'bin', uv),
+    join(home, '.cargo', 'bin', uv),
   ]
   return candidates.find((path): path is string => !!path && exists(path))
 }
@@ -146,11 +149,21 @@ export interface PythonRuntime {
 /** Thrown when the runtime cannot be set up; the message is user-facing. */
 export class PythonRuntimeError extends Error {}
 
+/** The interpreter inside a virtual environment: Scripts\python.exe on Windows. */
+export function venvPython(
+  envDir: string,
+  platform: NodeJS.Platform = process.platform,
+): string {
+  return platform === 'win32'
+    ? join(envDir, 'Scripts', 'python.exe')
+    : join(envDir, 'bin', 'python')
+}
+
 function envPaths(runtimeDir: string) {
   const envDir = join(runtimeDir, 'envs', PYTHON_SPEC_ID)
   return {
     envDir,
-    python: join(envDir, 'bin', 'python'),
+    python: venvPython(envDir),
     marker: join(envDir, MARKER_FILE),
     mplConfigDir: join(runtimeDir, 'mplconfig'),
     cpythonDir: join(runtimeDir, 'cpython'),

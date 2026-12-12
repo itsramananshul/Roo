@@ -11,10 +11,11 @@
  * setup program silently over the install folder and relaunches Roo.
  */
 
-import { spawn } from 'node:child_process'
+import { type ChildProcess, spawn } from 'node:child_process'
 import { constants, existsSync } from 'node:fs'
 import { access, chmod, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
+import { logger } from '../logger'
 import { MACOS_INSTALL_HELPER_SCRIPT } from './macos-install-helper'
 import { WINDOWS_INSTALL_HELPER_SCRIPT } from './windows-install-helper'
 
@@ -39,6 +40,18 @@ export type DetachedSpawner = (
   env: Record<string, string>,
 ) => void
 
+/**
+ * A spawn that fails (missing bash or PowerShell, a bad path) reports it as
+ * an 'error' event; with no listener Node throws it and the server crashes.
+ */
+export function logSpawnError(child: { once: ChildProcess['once'] }): void {
+  child.once('error', (error) => {
+    logger.error('Update install helper failed to start', {
+      error: error instanceof Error ? error.message : String(error),
+    })
+  })
+}
+
 export const spawnDetached: DetachedSpawner = (command, args, env) => {
   const child = spawn(command, args, {
     detached: true,
@@ -46,6 +59,7 @@ export const spawnDetached: DetachedSpawner = (command, args, env) => {
     env,
     windowsHide: false,
   })
+  logSpawnError(child)
   child.unref()
 }
 
@@ -121,6 +135,7 @@ export const spawnHiddenRelay: DetachedSpawner = (command, args, env) => {
     env,
     windowsHide: true,
   })
+  logSpawnError(child)
   child.unref()
 }
 

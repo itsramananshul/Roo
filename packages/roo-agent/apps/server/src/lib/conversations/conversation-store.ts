@@ -155,6 +155,14 @@ const MAX_SNIPPET_CHARS = 200
  */
 const MAX_SEARCH_CANDIDATES = 200
 
+/** The spellings of a lowercase term the LIKE pre-filter tries (see search). */
+function likeSpellings(term: string): string[] {
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: ASCII range test
+  if (/^[\x00-\x7f]*$/.test(term)) return [term]
+  const capitalised = term.charAt(0).toUpperCase() + term.slice(1)
+  return [...new Set([term, capitalised, term.toUpperCase()])]
+}
+
 export class DbConversationStore implements ConversationStore {
   private readonly injectedDb?: RooDatabase
   private writeQueue: Promise<unknown> = Promise.resolve()
@@ -304,9 +312,14 @@ export class DbConversationStore implements ConversationStore {
     if (terms.length === 0) return []
     // LIKE is a coarse pre-filter over the JSON blob (it also matches keys and
     // tool payloads); real matching happens on extracted message text below.
-    const filters: SQL[] = terms.map(
-      (term) =>
-        sql`${conversations.messages} LIKE ${`%${escapeLikePattern(term)}%`} ESCAPE '\\'`,
+    // SQLite's LIKE folds case for ASCII letters only, so a term with other
+    // letters also tries its capitalised and upper-case spellings; otherwise
+    // `über` would never find "Über" (or `привет` "Привет").
+    const filters: SQL[] = terms.flatMap((term) =>
+      likeSpellings(term).map(
+        (spelling) =>
+          sql`${conversations.messages} LIKE ${`%${escapeLikePattern(spelling)}%`} ESCAPE '\\'`,
+      ),
     )
     const rows = this.db
       .select({

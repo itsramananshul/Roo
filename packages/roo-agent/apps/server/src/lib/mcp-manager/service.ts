@@ -35,6 +35,7 @@ import {
   MANAGED_MCP_SERVER_NAMES,
   ROO_MCP_SERVER_NAME,
   ROO_MCP_STDIO_SERVER_NAME,
+  withManifestLock,
 } from './manager'
 import type {
   InstallAgentResult,
@@ -168,6 +169,13 @@ export async function installInto(
   if (!isAgentSupported(agentId)) {
     throw new AgentNotSupportedError(agentId)
   }
+  return withManifestLock(() => linkInto(agentId, currentUrl))
+}
+
+async function linkInto(
+  agentId: AgentId,
+  currentUrl: string,
+): Promise<InstallAgentResult> {
   const mgr = getMcpManager()
   const { serverName, spec } = planFor(agentId, currentUrl)
 
@@ -206,6 +214,10 @@ export async function uninstallFrom(
   if (!isAgentSupported(agentId)) {
     throw new AgentNotSupportedError(agentId)
   }
+  return withManifestLock(() => unlinkFrom(agentId))
+}
+
+async function unlinkFrom(agentId: AgentId): Promise<UninstallAgentResult> {
   const mgr = getMcpManager()
   let foreignError: ForeignEntryError | null = null
   for (const serverName of ROO_SERVER_NAMES) {
@@ -299,7 +311,11 @@ export function humaniseInstallError(err: unknown): {
  * per-agent failures are swallowed so one bad config cannot block the
  * rest. Returns the agents that were actually unlinked.
  */
-export async function cleanupNonCuratedLinks(): Promise<AgentId[]> {
+export function cleanupNonCuratedLinks(): Promise<AgentId[]> {
+  return withManifestLock(disconnectNonCurated)
+}
+
+async function disconnectNonCurated(): Promise<AgentId[]> {
   const mgr = getMcpManager()
   const curated = new Set<string>(CURATED_AGENTS)
   let links: Awaited<ReturnType<typeof mgr.listLinks>>
