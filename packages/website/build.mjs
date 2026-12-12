@@ -36,6 +36,48 @@ cpSync(join(brand, 'GeistMono.woff2'), join(out, 'fonts', 'GeistMono.woff2'))
 cpSync(join(localDocs, 'images'), join(out, 'docs', 'images'), { recursive: true })
 
 const config = JSON.parse(readFileSync(join(localDocs, 'docs.json'), 'utf8'))
+
+// The site deploys on every push to main, and a release's version bump lands
+// on main before the release is published. So the changelog keeps only
+// versions GitHub has published; newer ones appear once they are released
+// (src/changelog.js adds them live, and the publish triggers a rebuild).
+const VERSION_HEADING = /^## v?(\d+)\.(\d+)\.(\d+)\b/
+const versionNewer = (a, b) => {
+  for (let i = 0; i < 3; i++) if (a[i] !== b[i]) return a[i] > b[i]
+  return false
+}
+async function newestPublishedVersion() {
+  try {
+    const response = await fetch('https://api.github.com/repos/itsramananshul/Roo/releases?per_page=30', {
+      headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'roo-website-build' },
+      signal: AbortSignal.timeout(15000),
+    })
+    if (!response.ok) throw new Error(`GitHub answered ${response.status}`)
+    const versions = (await response.json())
+      .filter((r) => !r.draft)
+      .map((r) => /^v?(\d+)\.(\d+)\.(\d+)/.exec(r.tag_name ?? ''))
+      .filter(Boolean)
+      .map((m) => [Number(m[1]), Number(m[2]), Number(m[3])])
+    return versions.reduce((a, b) => (!a || versionNewer(b, a) ? b : a), null)
+  } catch (error) {
+    console.warn(`Could not read GitHub releases (${error.message}); the changelog keeps every entry.`)
+    return null
+  }
+}
+/** Drops changelog sections for versions newer than `newest`. */
+function withoutUnreleased(source, newest) {
+  if (!newest) return source
+  const kept = []
+  let skipping = false
+  for (const line of source.split('\n')) {
+    const m = VERSION_HEADING.exec(line)
+    if (m) skipping = versionNewer([Number(m[1]), Number(m[2]), Number(m[3])], newest)
+    else if (line.startsWith('## ')) skipping = false
+    if (!skipping) kept.push(line)
+  }
+  return kept.join('\n')
+}
+const newestPublished = await newestPublishedVersion()
 const groups = config.navigation.groups
 
 const escapeHtml = (s) =>
@@ -81,7 +123,8 @@ function parseFrontmatter(source) {
 }
 
 function renderPage(slug) {
-  const source = readFileSync(join(localDocs, `${slug}.mdx`), 'utf8')
+  const raw = readFileSync(join(localDocs, `${slug}.mdx`), 'utf8')
+  const source = slug === 'changelog' ? withoutUnreleased(raw, newestPublished) : raw
   const { meta, body } = parseFrontmatter(source)
   const toc = []
   const seen = new Map()
