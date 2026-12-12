@@ -32,9 +32,32 @@
   const dateLabel = (iso) =>
     new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
 
+  // A build whose GitHub check failed keeps every changelog entry; hide any
+  // version GitHub hasn't published yet, with its table-of-contents link.
+  const hideUnpublished = (releases) => {
+    const published = releases
+      .filter((r) => !r.draft)
+      .map((r) => parse(r.tag_name))
+      .filter(Boolean)
+    if (!published.length) return
+    const newestPublished = published.reduce((a, b) => (newer(b, a) ? b : a))
+    for (const heading of builtHeadings) {
+      const version = parse(heading.textContent)
+      if (!version || !newer(version, newestPublished)) continue
+      let node = heading.nextElementSibling
+      while (node && node.tagName !== 'H2') {
+        node.hidden = true
+        node = node.nextElementSibling
+      }
+      heading.hidden = true
+      document.querySelector(`.docs-toc a[href="#${heading.id}"]`)?.setAttribute('hidden', '')
+    }
+  }
+
   fetch(RELEASES_API, { headers: { Accept: 'application/vnd.github.html+json' } })
     .then((r) => (r.ok ? r.json() : Promise.reject(r.status)))
     .then((releases) => {
+      hideUnpublished(releases)
       const fresh = releases
         .filter((r) => !r.draft && !r.prerelease && r.published_at)
         .map((r) => ({ release: r, version: parse(r.tag_name) }))
