@@ -13,8 +13,8 @@ multi-step task, then follow its work in the side panel.
 
 | Platform | Download | Install |
 | --- | --- | --- |
-| macOS 13 or later on Apple Silicon | `Roo-<version>-arm64.dmg` | Open the DMG and drag Roo into Applications. |
-| Windows 10 or 11 (64-bit) | `Roo-<version>-x64-setup.exe` | Run the installer. It installs for your account and needs no administrator rights. |
+| macOS 13 or later on Apple Silicon | `Roo-<version>-arm64.dmg` | Open the DMG and drag Roo into Applications. Roo is signed but not notarized, so if macOS blocks the first launch, right-click Roo and choose **Open**. |
+| Windows 10 or 11 (64-bit) | `Roo-<version>-x64-setup.exe` | Run the installer. It installs for your account and needs no administrator rights. The installer is unsigned, so if SmartScreen says “Windows protected your PC,” choose **More info**, then **Run anyway**. |
 
 Releases ship for macOS and Windows. For first-launch prompts and platform details, see
 [Installation](docs/installation.mdx).
