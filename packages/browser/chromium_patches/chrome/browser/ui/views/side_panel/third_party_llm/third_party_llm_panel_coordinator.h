@@ -1,9 +1,9 @@
 diff --git a/chrome/browser/ui/views/side_panel/third_party_llm/third_party_llm_panel_coordinator.h b/chrome/browser/ui/views/side_panel/third_party_llm/third_party_llm_panel_coordinator.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..221b8825835671d8834af5bebe2d1cbfcb7ed916
+index 0000000000000000000000000000000000000000..b7cdb844e69d8aea28d5113fe75cacf0ef23d6ab
 --- /dev/null
 +++ b/chrome/browser/ui/views/side_panel/third_party_llm/third_party_llm_panel_coordinator.h
-@@ -0,0 +1,257 @@
+@@ -0,0 +1,273 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -22,6 +22,7 @@ index 0000000000000000000000000000000000000000..221b8825835671d8834af5bebe2d1cbf
 +#include "base/scoped_observation.h"
 +#include "base/task/cancelable_task_tracker.h"
 +#include "base/timer/timer.h"
++#include "build/build_config.h"
 +#include "chrome/browser/profiles/profile_observer.h"
 +#include "chrome/browser/ui/browser_window/public/browser_collection_observer.h"
 +#include "components/favicon/core/favicon_driver.h"
@@ -63,8 +64,10 @@ index 0000000000000000000000000000000000000000..221b8825835671d8834af5bebe2d1cbf
 +
 +namespace content {
 +class FileSelectListener;
++class NavigationHandle;
 +class RenderFrameHost;
 +class WebContents;
++struct OpenURLParams;
 +}  // namespace content
 +
 +namespace ui {
@@ -125,6 +128,11 @@ index 0000000000000000000000000000000000000000..221b8825835671d8834af5bebe2d1cbf
 +      const blink::mojom::WindowFeatures& window_features,
 +      bool user_gesture,
 +      bool* was_blocked) override;
++  content::WebContents* OpenURLFromTab(
++      content::WebContents* source,
++      const content::OpenURLParams& params,
++      base::OnceCallback<void(content::NavigationHandle&)>
++          navigation_handle_callback) override;
 +  void RunFileChooser(content::RenderFrameHost* render_frame_host,
 +                      scoped_refptr<content::FileSelectListener> listener,
 +                      const blink::mojom::FileChooserParams& params) override;
@@ -200,6 +208,14 @@ index 0000000000000000000000000000000000000000..221b8825835671d8834af5bebe2d1cbf
 +
 +  // Clean up WebContents early to avoid shutdown crashes.
 +  void CleanupWebContents();
++
++#if BUILDFLAG(IS_MAC)
++  // Re-runs a media request once macOS has answered the microphone prompt.
++  void OnSystemAudioCapturePermissionRequested(
++      base::WeakPtr<content::WebContents> web_contents,
++      const content::MediaStreamRequest& request,
++      content::MediaResponseCallback callback);
++#endif
 +
 +  const raw_ref<Profile> profile_;
 +  const raw_ref<TabStripModel> tab_strip_model_;

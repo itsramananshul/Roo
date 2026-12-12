@@ -1,0 +1,14 @@
+diff --git a/chrome/browser/media/BUILD.gn b/chrome/browser/media/BUILD.gn
+index 1390d0cb7b69a08601b8c0f2e17a180c47215cbd..270edf8f6e2a68b83c1dfd950be2b04617b7f8d2 100644
+--- a/chrome/browser/media/BUILD.gn
++++ b/chrome/browser/media/BUILD.gn
+@@ -514,6 +514,9 @@ source_set("impl") {
+ 
+   if (enable_extensions) {
+     sources += [ "extension_media_access_handler.cc" ]
++    if (is_mac) {
++      deps += [ "//chrome/browser/permissions/system" ]
++    }
+   }
+ 
+   if (enable_library_cdms) {

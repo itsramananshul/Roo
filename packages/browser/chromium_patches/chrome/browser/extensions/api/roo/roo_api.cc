@@ -1,9 +1,9 @@
 diff --git a/chrome/browser/extensions/api/roo/roo_api.cc b/chrome/browser/extensions/api/roo/roo_api.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..6d29e9532896fb966092ea51c58bf163d0282571
+index 0000000000000000000000000000000000000000..9a1c518065848b5e8c22f4c05e28849081c0763a
 --- /dev/null
 +++ b/chrome/browser/extensions/api/roo/roo_api.cc
-@@ -0,0 +1,368 @@
+@@ -0,0 +1,386 @@
 +// Copyright 2024 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -90,6 +90,11 @@ index 0000000000000000000000000000000000000000..6d29e9532896fb966092ea51c58bf163
 +      roo::GetPref::Params::Create(args());
 +  EXTENSION_FUNCTION_VALIDATE(params);
 +
++  // Only roo.* preferences are exposed.
++  if (!params->name.starts_with("roo.")) {
++    return RespondNow(Error("Only roo.* preferences can be read"));
++  }
++
 +  Profile* profile = Profile::FromBrowserContext(browser_context());
 +  PrefService* prefs = FindPrefService(params->name, profile);
 +
@@ -116,7 +121,7 @@ index 0000000000000000000000000000000000000000..6d29e9532896fb966092ea51c58bf163
 +      roo::SetPref::Params::Create(args());
 +  EXTENSION_FUNCTION_VALIDATE(params);
 +
-+  // Security: only allow modifying browseros.* prefs
++  // Security: only allow modifying roo.* prefs
 +  if (!params->name.starts_with("roo.")) {
 +    return RespondNow(Error("Only roo.* preferences can be modified"));
 +  }
@@ -126,6 +131,19 @@ index 0000000000000000000000000000000000000000..6d29e9532896fb966092ea51c58bf163
 +
 +  if (!prefs) {
 +    return RespondNow(Error("Preference not found: " + params->name));
++  }
++
++  const PrefService::Preference* pref = prefs->FindPreference(params->name);
++  if (!pref) {
++    return RespondNow(Error("Preference not found: " + params->name));
++  }
++  if (!pref->IsUserModifiable()) {
++    return RespondNow(Error("Preference is not modifiable: " + params->name));
++  }
++  // PrefService::Set() with a value of the wrong type is a NOTREACHED().
++  if (pref->GetType() != params->value.type()) {
++    return RespondNow(Error("Wrong value type for preference: " +
++                            params->name));
 +  }
 +
 +  prefs->Set(params->name, params->value);

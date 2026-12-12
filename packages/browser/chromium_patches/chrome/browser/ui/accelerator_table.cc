@@ -1,5 +1,5 @@
 diff --git a/chrome/browser/ui/accelerator_table.cc b/chrome/browser/ui/accelerator_table.cc
-index 1a68ca92321945aa8e3f61755351f455f27cca73..d2b0838da03fd8024b6d157ce02f0d616cfb0c24 100644
+index 1a68ca92321945aa8e3f61755351f455f27cca73..a4b77d69f82ec93ee3c39ca73aeb0b2e183cac61 100644
 --- a/chrome/browser/ui/accelerator_table.cc
 +++ b/chrome/browser/ui/accelerator_table.cc
 @@ -15,6 +15,7 @@
@@ -10,7 +10,7 @@ index 1a68ca92321945aa8e3f61755351f455f27cca73..d2b0838da03fd8024b6d157ce02f0d61
  #include "chrome/browser/ui/tabs/features.h"
  #include "chrome/browser/ui/ui_features.h"
  #include "components/lens/buildflags.h"
-@@ -346,6 +347,17 @@ std::vector<AcceleratorMapping> GetAcceleratorList() {
+@@ -346,6 +347,15 @@ std::vector<AcceleratorMapping> GetAcceleratorList() {
      }
  #endif
  
@@ -21,8 +21,6 @@ index 1a68ca92321945aa8e3f61755351f455f27cca73..d2b0838da03fd8024b6d157ce02f0d61
 +      accelerators->push_back(
 +          {ui::VKEY_L, ui::EF_SHIFT_DOWN | ui::EF_PLATFORM_ACCELERATOR,
 +           IDC_CYCLE_THIRD_PARTY_LLM_PROVIDER});
-+      accelerators->push_back(
-+          {ui::VKEY_A, ui::EF_ALT_DOWN, IDC_TOGGLE_BROWSEROS_AGENT});
 +    }
 +
      if (base::FeatureList::IsEnabled(features::kUIDebugTools)) {

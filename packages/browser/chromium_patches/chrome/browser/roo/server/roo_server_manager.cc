@@ -1,6 +1,6 @@
 diff --git a/chrome/browser/roo/server/roo_server_manager.cc b/chrome/browser/roo/server/roo_server_manager.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..38be5904e9e5d73e7ca166747c802b60397f60e1
+index 0000000000000000000000000000000000000000..daf04b884f9c01af4505f73785f424063d3fe62e
 --- /dev/null
 +++ b/chrome/browser/roo/server/roo_server_manager.cc
 @@ -0,0 +1,1553 @@
@@ -691,13 +691,14 @@ index 0000000000000000000000000000000000000000..38be5904e9e5d73e7ca166747c802b60
 +      FROM_HERE, base::BindOnce(
 +                     [](BrowserOSServerProxy* proxy, int http_port,
 +                        int https_port, bool allow_remote) {
++                       // Set before Start() so the listeners bind loopback
++                       // only when remote access is off.
++                       proxy->SetAllowRemote(allow_remote);
 +                       if (!proxy->Start(http_port, https_port)) {
 +                         LOG(ERROR)
 +                             << "roo: Failed to start MCP proxy on port "
 +                             << http_port;
-+                         return;
 +                       }
-+                       proxy->SetAllowRemote(allow_remote);
 +                     },
 +                     server_proxy_.get(), ports_.proxy, proxy_https_port_,
 +                     allow_remote_in_mcp_));
@@ -1416,11 +1417,10 @@ index 0000000000000000000000000000000000000000..38be5904e9e5d73e7ca166747c802b60
 +
 +    allow_remote_in_mcp_ = new_value;
 +
++    // The listen address depends on the setting, so rebind the proxy.
 +    if (server_proxy_) {
-+      content::GetIOThreadTaskRunner({})->PostTask(
-+          FROM_HERE,
-+          base::BindOnce(&BrowserOSServerProxy::SetAllowRemote,
-+                         base::Unretained(server_proxy_.get()), new_value));
++      StopProxy();
++      StartProxy();
 +    }
 +
 +    RestartBrowserOSProcess();

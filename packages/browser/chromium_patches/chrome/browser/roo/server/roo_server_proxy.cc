@@ -1,9 +1,9 @@
 diff --git a/chrome/browser/roo/server/roo_server_proxy.cc b/chrome/browser/roo/server/roo_server_proxy.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..62d92a0a828da10da30e83136c8de0cb5986019b
+index 0000000000000000000000000000000000000000..894e1d6ff02e76047757f7fef8f13060dea8a7ee
 --- /dev/null
 +++ b/chrome/browser/roo/server/roo_server_proxy.cc
-@@ -0,0 +1,650 @@
+@@ -0,0 +1,658 @@
 +// Copyright 2024 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -371,11 +371,12 @@ index 0000000000000000000000000000000000000000..62d92a0a828da10da30e83136c8de0cb
 +  auto listener = std::make_unique<ListenerState>(/*is_https=*/false);
 +  listener->socket =
 +      std::make_unique<net::TCPServerSocket>(nullptr, net::NetLogSource());
++  const std::string bind_address = GetBindAddress();
 +  int result = listener->socket->ListenWithAddressAndPort(
-+      "0.0.0.0", static_cast<uint16_t>(http_port), kBackLog);
++      bind_address, static_cast<uint16_t>(http_port), kBackLog);
 +  if (result != net::OK) {
-+    LOG(ERROR) << "roo: Proxy failed to bind 0.0.0.0:" << http_port
-+               << " - " << net::ErrorToString(result);
++    LOG(ERROR) << "roo: Proxy failed to bind " << bind_address << ":"
++               << http_port << " - " << net::ErrorToString(result);
 +    return false;
 +  }
 +
@@ -391,7 +392,8 @@ index 0000000000000000000000000000000000000000..62d92a0a828da10da30e83136c8de0cb
 +  bound_http_port_ = local_address.port();
 +  StartAccept(http_listener_.get());
 +
-+  LOG(INFO) << "roo: MCP proxy listening on 0.0.0.0:" << bound_http_port_;
++  LOG(INFO) << "roo: MCP proxy listening on " << bind_address << ":"
++            << bound_http_port_;
 +  return true;
 +}
 +
@@ -411,11 +413,12 @@ index 0000000000000000000000000000000000000000..62d92a0a828da10da30e83136c8de0cb
 +  auto listener = std::make_unique<ListenerState>(/*is_https=*/true);
 +  listener->socket =
 +      std::make_unique<net::TCPServerSocket>(nullptr, net::NetLogSource());
++  const std::string bind_address = GetBindAddress();
 +  int result = listener->socket->ListenWithAddressAndPort(
-+      "0.0.0.0", static_cast<uint16_t>(https_port), kBackLog);
++      bind_address, static_cast<uint16_t>(https_port), kBackLog);
 +  if (result != net::OK) {
-+    LOG(ERROR) << "roo: HTTPS proxy failed to bind 0.0.0.0:" << https_port
-+               << " - " << net::ErrorToString(result)
++    LOG(ERROR) << "roo: HTTPS proxy failed to bind " << bind_address << ":"
++               << https_port << " - " << net::ErrorToString(result)
 +               << ", continuing HTTP-only";
 +    tls_context_.reset();
 +    tls_cert_.reset();
@@ -438,9 +441,14 @@ index 0000000000000000000000000000000000000000..62d92a0a828da10da30e83136c8de0cb
 +  bound_https_port_ = local_address.port();
 +  StartAccept(https_listener_.get());
 +
-+  LOG(INFO) << "roo: HTTPS MCP proxy listening on 0.0.0.0:"
++  LOG(INFO) << "roo: HTTPS MCP proxy listening on " << bind_address << ":"
 +            << bound_https_port_;
 +  return true;
++}
++
++std::string BrowserOSServerProxy::GetBindAddress() const {
++  // Listen on every interface only when remote MCP clients are allowed.
++  return allow_remote_ ? "0.0.0.0" : "127.0.0.1";
 +}
 +
 +bool BrowserOSServerProxy::GenerateTlsCredentials() {

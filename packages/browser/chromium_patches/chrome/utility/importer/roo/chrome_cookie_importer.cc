@@ -1,9 +1,9 @@
 diff --git a/chrome/utility/importer/roo/chrome_cookie_importer.cc b/chrome/utility/importer/roo/chrome_cookie_importer.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..a36b907db7c173ec0bb36e331543ef7e502e1421
+index 0000000000000000000000000000000000000000..c34393b2ef7203c36fe3405f1a9f02c52981315b
 --- /dev/null
 +++ b/chrome/utility/importer/roo/chrome_cookie_importer.cc
-@@ -0,0 +1,295 @@
+@@ -0,0 +1,306 @@
 +// Copyright 2024 AKW Technology Inc
 +// Chrome cookie importer implementation
 +
@@ -37,6 +37,9 @@ index 0000000000000000000000000000000000000000..a36b907db7c173ec0bb36e331543ef7e
 +inline constexpr sql::Database::Tag kDatabaseTag{"ChromeImporter"};
 +
 +constexpr char kCookiesFilename[] = "Cookies";
++// Chrome keeps the database in the Network directory where the network
++// service is sandboxed (e.g. on Windows).
++constexpr char kNetworkDirname[] = "Network";
 +
 +// Map Chrome's samesite integer to net::CookieSameSite
 +net::CookieSameSite IntToSameSite(int value) {
@@ -161,8 +164,13 @@ index 0000000000000000000000000000000000000000..a36b907db7c173ec0bb36e331543ef7e
 +    return cookies;
 +  }
 +
-+  // Path to Cookies database
-+  base::FilePath cookies_path = profile_path.AppendASCII(kCookiesFilename);
++  // Path to Cookies database: <profile>/Network/Cookies, else
++  // <profile>/Cookies.
++  base::FilePath cookies_path =
++      profile_path.AppendASCII(kNetworkDirname).AppendASCII(kCookiesFilename);
++  if (!base::PathExists(cookies_path)) {
++    cookies_path = profile_path.AppendASCII(kCookiesFilename);
++  }
 +  if (!base::PathExists(cookies_path)) {
 +    LOG(WARNING) << "roo: Cookies not found at: " << cookies_path.value();
 +    return cookies;
@@ -210,7 +218,10 @@ index 0000000000000000000000000000000000000000..a36b907db7c173ec0bb36e331543ef7e
 +        "is_secure, is_httponly, creation_utc, last_access_utc, "
 +        "samesite, priority, source_scheme, source_port, is_persistent, "
 +        "last_update_utc "
-+        "FROM cookies";
++        "FROM cookies "
++        // Partitioned (CHIPS) cookies would be imported unpartitioned, so
++        // only import unpartitioned ones.
++        "WHERE top_frame_site_key = ''";
 +
 +    sql::Statement statement(db.GetUniqueStatement(kQuery));
 +    if (!statement.is_valid()) {
