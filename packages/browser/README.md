@@ -1,13 +1,12 @@
 # Roo browser (Chromium fork)
 
-The Chromium patch series and build system behind the browser Roo runs in.
-Both are inherited from BrowserOS, and the product they build is still called
-`browseros`.
-
-> Roo ships a prebuilt browser today; nothing here is built for a Roo release
-> yet. `docs/project/CHROMIUM_REBUILD.md` covers what a rebuild has to change,
-> including the telemetry and the BrowserOS-hosted URLs compiled into the
-> patches.
+The Chromium patch series and build system behind Roo's browser. Since 0.0.182
+every Roo release, on macOS and Windows, ships a browser built from this folder:
+Chromium compiled from source with these patches, branded Roo, with Roo
+Assistant built in as a component and without BrowserOS's usage metrics, crash
+uploads or hosted services. The build system is inherited from BrowserOS, so its
+CLI and product id are still called `browseros`.
+`docs/project/CHROMIUM_REBUILD.md` lists what the series changes for Roo.
 
 Pinned to the Chromium version in `CHROMIUM_VERSION` (`BASE_COMMIT` holds the
 matching commit). Python 3.12+. Licensed under [AGPL-3.0](../../LICENSE).
@@ -32,17 +31,32 @@ packages/browser/
 
 ## Building
 
+A Chromium build needs about 100 GB of disk and the platform toolchain: Xcode
+on macOS, Visual Studio 2022 with the Windows SDK on Windows. Check out
+Chromium at `BASE_COMMIT` first, then apply the series and configure:
+
 ```bash
 cd packages/browser
 uv sync
-uv run browseros --help
-uv run browseros build --preset debug
+uv run browseros build -m chromium_replace,string_replaces,series_patches,patches,resources,configure \
+  -t release -a <arm64|x64> -S /path/to/chromium/src
 ```
 
-`bos_build/README.md` explains presets, resources, signing and packaging.
-A Chromium build needs about 100 GB of disk and the platform toolchain
-(Xcode on macOS, Visual Studio 2022 and the Windows SDK on Windows, Chromium's
-Linux build deps on Linux).
+Then compile and package:
+
+- **macOS (arm64):** `autoninja -C out/Default_browseros_arm64 chrome` builds
+  `Roo.app` (bundle id `com.roo.browser.navigator`). Package it with
+  `ROO_BROWSER_APP=/path/to/Roo.app packaging/macos/build-macos.sh`.
+- **Windows (x64):** `ninja -C out\Default_browseros_x64 chrome mini_installer`
+  writes `chrome.7z`. Package it with
+  `packaging\windows\build-windows.ps1 -BrowserArchive <out>\chrome.7z`.
+
+Both packagers need the agent server staged first: see
+`docs/project/CHROMIUM_REBUILD.md` for the Windows steps and
+`packaging/macos/README.md` for macOS. Release flags (official build, no Google
+API keys, no Sparkle or WinSparkle, no reporting) are in
+`bos_build/config/gn/flags.*.release.gn`. `bos_build/README.md` explains
+presets, resources and signing.
 
 ## Patches
 

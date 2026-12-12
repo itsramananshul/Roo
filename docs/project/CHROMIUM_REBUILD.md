@@ -1,11 +1,12 @@
 # Rebuilding the browser
 
-Roo's Windows browser is built from source: the patch series in
-`packages/browser` applied to Chromium (`packages/browser/CHROMIUM_VERSION`,
-base commit in `packages/browser/BASE_COMMIT`) and compiled. macOS still
-uses the prebuilt BrowserOS neo fallback until the source build is available.
-Use `ROO_BROWSER_APP=/path/to/Roo.app packaging/macos/build-macos.sh` to package
-the release app produced by this patch series.
+Since 0.0.182 Roo's browser is built from source on macOS and Windows: the
+patch series in `packages/browser` applied to Chromium
+(`packages/browser/CHROMIUM_VERSION`, base commit in
+`packages/browser/BASE_COMMIT`) and compiled. Package the macOS app with
+`ROO_BROWSER_APP=/path/to/Roo.app packaging/macos/build-macos.sh`; Windows is
+below. `build-macos.sh` without `ROO_BROWSER_APP` still falls back to the pinned
+upstream BrowserOS DMG, which releases no longer use.
 
 ## What the series changes for Roo
 
