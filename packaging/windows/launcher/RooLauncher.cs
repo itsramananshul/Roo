@@ -87,13 +87,23 @@ static class RooLauncher
             // Double-clicking Roo while it is already running hands the request
             // to the running browser, which opens a window, instead of starting
             // a second browser and server.
-            bool created;
-            instance = new Mutex(true, "Local\\Roo-Launcher-" + ShortHash(profileDir.ToLowerInvariant()), out created);
-            if (!created || ProfileInUse())
+            bool owned;
+            instance = new Mutex(true, "Local\\Roo-Launcher-" + ShortHash(profileDir.ToLowerInvariant()), out owned);
+            // Another launcher holds the mutex while it starts or stops Roo. Wait
+            // for its browser to take the profile, or for it to exit, instead of
+            // starting a browser without Roo's server and flags.
+            if (!owned && !ProfileInUse()) owned = WaitForLauncherMutex(instance);
+            if (ProfileInUse())
             {
                 Log("Roo is already running; handing over to it");
                 StartProcess(browserExe, Quote("--user-data-dir=" + profileDir), Path.GetDirectoryName(browserExe), false);
                 return 0;
+            }
+            if (!owned)
+            {
+                Log("another Roo launcher is still busy after 30 s");
+                ShowError("Roo is still starting. Try again in a moment.");
+                return 1;
             }
             return Run();
         }
@@ -108,6 +118,26 @@ static class RooLauncher
             StopServer();
             if (instance != null) instance.Dispose();
         }
+    }
+
+    // Waits up to 30 s for another launcher to release the mutex. Returns false
+    // early once that launcher's browser has the profile open.
+    static bool WaitForLauncherMutex(Mutex mutex)
+    {
+        for (int i = 0; i < 120; i++)
+        {
+            try
+            {
+                if (mutex.WaitOne(250)) return true;
+            }
+            catch (AbandonedMutexException)
+            {
+                // The other launcher exited without releasing it; we own it now.
+                return true;
+            }
+            if (ProfileInUse()) return false;
+        }
+        return false;
     }
 
     static void ResolvePaths()
@@ -182,9 +212,11 @@ static class RooLauncher
         string extra = Env("ROO_EXTRA_BROWSER_ARGS");
         if (extra != null) line.Append(' ').Append(extra);
 
+        // Stamp the shortcuts first, so the browser's windows match them from
+        // the start. The wait is bounded in case the shell is slow.
+        StampShortcutsInBackground().Join(2000);
         Process browser = StartProcess(browserExe, line.ToString(), Path.GetDirectoryName(browserExe), false);
         Log("browser started, pid " + browser.Id);
-        StampShortcutsInBackground();
 
         bool cdpReady = false;
         for (int i = 0; i < 240; i++)
@@ -258,7 +290,13 @@ static class RooLauncher
         bool gaveUp = false;
         while (true)
         {
-            if (browser.HasExited && !ProfileInUse()) break;
+            if (browser.HasExited && !ProfileInUse())
+            {
+                // A restarting browser can leave the profile unlocked for a
+                // moment before the new process takes it.
+                Thread.Sleep(3000);
+                if (!ProfileInUse()) break;
+            }
             if (!gaveUp && server.HasExited)
             {
                 DateTime now = DateTime.UtcNow;
@@ -637,7 +675,7 @@ static class RooLauncher
         return sb.ToString();
     }
 
-    static void StampShortcutsInBackground()
+    static Thread StampShortcutsInBackground()
     {
         var t = new Thread(delegate ()
         {
@@ -646,12 +684,24 @@ static class RooLauncher
                 string appId = BrowserAppUserModelId();
                 Log("browser taskbar id " + appId);
                 string launcher = Path.Combine(here, "Roo.exe");
+                var links = new List<string>();
                 foreach (string dir in new string[] {
                     Environment.GetFolderPath(Environment.SpecialFolder.Programs),
                     Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory) })
                 {
                     string lnk = Path.Combine(dir, "Roo.lnk");
-                    if (File.Exists(lnk)) StampShortcut(lnk, launcher, appId);
+                    if (File.Exists(lnk)) links.Add(lnk);
+                }
+                // A pinned taskbar shortcut can have any name; StampShortcut
+                // only changes the ones that start Roo.exe.
+                string pinned = Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+                    "Microsoft\\Internet Explorer\\Quick Launch\\User Pinned\\TaskBar");
+                if (Directory.Exists(pinned)) links.AddRange(Directory.GetFiles(pinned, "*.lnk"));
+                foreach (string lnk in links)
+                {
+                    try { StampShortcut(lnk, launcher, appId); }
+                    catch (Exception e) { Log("shortcut app id for " + lnk + ": " + e.Message); }
                 }
             }
             catch (Exception e) { Log("shortcut app id: " + e.Message); }
@@ -659,6 +709,7 @@ static class RooLauncher
         t.IsBackground = true;
         t.SetApartmentState(ApartmentState.STA);
         t.Start();
+        return t;
     }
 
     // Sets System.AppUserModel.ID on a shortcut that points at this launcher.
@@ -671,6 +722,7 @@ static class RooLauncher
             file.Load(lnk, 2 /* STGM_READWRITE */);
             var target = new StringBuilder(1024);
             ((IShellLinkW)link).GetPath(target, target.Capacity, IntPtr.Zero, 0);
+            if (target.Length == 0) return;
             if (!string.Equals(Path.GetFullPath(target.ToString()), launcher, StringComparison.OrdinalIgnoreCase)) return;
             var store = (IPropertyStore)link;
             var key = new PropertyKey { fmtid = new Guid("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3"), pid = 5 };

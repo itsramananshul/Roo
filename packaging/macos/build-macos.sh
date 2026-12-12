@@ -657,20 +657,28 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 0' INT TERM
 
+# chrome://restart and Relaunch replace the browser process: a relauncher
+# starts a new browser with the same arguments, so the first PID alone does
+# not tell whether Roo is still open.
+browser_running() {
+  kill -0 "$BROWSER_PID" 2>/dev/null ||
+    /usr/bin/pgrep -f "user-data-dir=$PROFILE_DIR" >/dev/null 2>&1
+}
+
 # Keep the server up for as long as the browser is open. If it exits, every
 # task in every tab loses its agent, so start it again; interrupted runs
 # resume on their own. Restarts back off, and a server that keeps dying is
 # reported once instead of restarted forever.
 restarts=0
 last_restart=0
-while kill -0 "$BROWSER_PID" 2>/dev/null; do
+while browser_running; do
   if ! kill -0 "$SERVER_PID" 2>/dev/null; then
     now="$(/bin/date +%s)"
     if [ $((now - last_restart)) -gt 600 ]; then restarts=0; fi
     restarts=$((restarts + 1))
     if [ "$restarts" -gt 5 ]; then
       show_error "Roo's local server keeps stopping. See $LOG_DIR/server.log."
-      wait "$BROWSER_PID"
+      while browser_running; do /bin/sleep 2; done
       break
     fi
     echo "[$(/bin/date '+%Y-%m-%d %H:%M:%S')] server exited; restarting (attempt $restarts)"
