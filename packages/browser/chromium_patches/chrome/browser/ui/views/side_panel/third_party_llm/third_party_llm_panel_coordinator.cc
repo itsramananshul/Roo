@@ -1,9 +1,9 @@
 diff --git a/chrome/browser/ui/views/side_panel/third_party_llm/third_party_llm_panel_coordinator.cc b/chrome/browser/ui/views/side_panel/third_party_llm/third_party_llm_panel_coordinator.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..537e9d4d3028ced431497451be967826690a5ed5
+index 0000000000000000000000000000000000000000..c29e333c5b115201caa68f29bc13f6e0d4cbb00b
 --- /dev/null
 +++ b/chrome/browser/ui/views/side_panel/third_party_llm/third_party_llm_panel_coordinator.cc
-@@ -0,0 +1,1428 @@
+@@ -0,0 +1,1650 @@
 +// Copyright 2024 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -19,6 +19,8 @@ index 0000000000000000000000000000000000000000..537e9d4d3028ced431497451be967826
 +#include "base/check_deref.h"
 +#include "base/functional/bind.h"
 +#include "base/functional/callback.h"
++#include "base/strings/string_split.h"
++#include "base/strings/string_util.h"
 +#include "base/strings/utf_string_conversions.h"
 +#include "base/task/sequenced_task_runner.h"
 +#include "base/timer/timer.h"
@@ -28,8 +30,10 @@ index 0000000000000000000000000000000000000000..537e9d4d3028ced431497451be967826
 +#include "chrome/browser/favicon/favicon_service_factory.h"
 +#include "chrome/browser/favicon/favicon_utils.h"
 +#include "chrome/browser/file_select_helper.h"
++#include "chrome/browser/image_fetcher/image_fetcher_service_factory.h"
 +#include "chrome/browser/media/webrtc/media_capture_devices_dispatcher.h"
 +#include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/profiles/profile_key.h"
 +#include "chrome/browser/ui/accelerator_table.h"
 +#include "chrome/browser/ui/browser.h"
 +#include "chrome/browser/ui/browser_commands.h"
@@ -53,6 +57,9 @@ index 0000000000000000000000000000000000000000..537e9d4d3028ced431497451be967826
 +#include "chrome/grit/generated_resources.h"
 +#include "components/favicon/core/favicon_service.h"
 +#include "components/favicon_base/favicon_types.h"
++#include "components/image_fetcher/core/image_fetcher.h"
++#include "components/image_fetcher/core/image_fetcher_service.h"
++#include "components/image_fetcher/core/request_metadata.h"
 +#include "components/input/native_web_keyboard_event.h"
 +#include "components/pref_registry/pref_registry_syncable.h"
 +#include "components/prefs/pref_service.h"
@@ -67,8 +74,14 @@ index 0000000000000000000000000000000000000000..537e9d4d3028ced431497451be967826
 +#include "content/public/browser/page_navigator.h"
 +#include "content/public/browser/render_frame_host.h"
 +#include "content/public/browser/render_widget_host_view.h"
++#include "content/public/browser/storage_partition.h"
 +#include "content/public/browser/web_contents.h"
++#include "net/traffic_annotation/network_traffic_annotation.h"
++#include "services/network/public/cpp/resource_request.h"
++#include "services/network/public/cpp/shared_url_loader_factory.h"
++#include "services/network/public/cpp/simple_url_loader.h"
 +#include "third_party/blink/public/common/mediastream/media_stream_request.h"
++#include "third_party/re2/src/re2/re2.h"
 +#include "third_party/skia/include/core/SkBitmap.h"
 +#include "ui/accessibility/ax_enums.mojom.h"
 +#include "ui/accessibility/ax_node.h"
@@ -79,7 +92,6 @@ index 0000000000000000000000000000000000000000..537e9d4d3028ced431497451be967826
 +#include "ui/base/clipboard/scoped_clipboard_writer.h"
 +#include "ui/base/l10n/l10n_util.h"
 +#include "ui/base/metadata/metadata_impl_macros.h"
-+#include "ui/base/models/combobox_model.h"
 +#include "ui/base/mojom/menu_source_type.mojom.h"
 +#include "ui/color/color_provider.h"
 +#include "ui/gfx/canvas.h"
@@ -87,13 +99,14 @@ index 0000000000000000000000000000000000000000..537e9d4d3028ced431497451be967826
 +#include "ui/gfx/favicon_size.h"
 +#include "ui/gfx/geometry/rounded_corners_f.h"
 +#include "ui/gfx/image/image.h"
++#include "ui/gfx/image/image_skia_operations.h"
 +#include "ui/gfx/paint_vector_icon.h"
 +#include "ui/views/accessibility/view_accessibility.h"
 +#include "ui/views/background.h"
 +#include "ui/views/border.h"
 +#include "ui/views/controls/button/image_button.h"
 +#include "ui/views/controls/button/image_button_factory.h"
-+#include "ui/views/controls/combobox/combobox.h"
++#include "ui/views/controls/button/label_button.h"
 +#include "ui/views/controls/highlight_path_generator.h"
 +#include "ui/views/controls/label.h"
 +#include "ui/views/controls/menu/menu_runner.h"
@@ -158,75 +171,90 @@ index 0000000000000000000000000000000000000000..537e9d4d3028ced431497451be967826
 +  return url.is_valid() && url.SchemeIsHTTPOrHTTPS();
 +}
 +
-+class LlmProviderComboboxModel : public ui::ComboboxModel {
-+ public:
-+  explicit LlmProviderComboboxModel(
-+      const std::vector<LlmProviderInfo>& providers)
-+      : providers_(providers), icons_(providers.size()) {}
-+  ~LlmProviderComboboxModel() override = default;
-+
-+  size_t GetItemCount() const override { return providers_.size(); }
-+
-+  std::u16string GetItemAt(size_t index) const override {
-+    return providers_[index].name;
-+  }
-+
-+  ui::ImageModel GetIconAt(size_t index) const override {
-+    if (!icons_[index].IsEmpty()) {
-+      return icons_[index];
++// Returns the first <link rel="icon"> in `html` that the image decoder can
++// read (so not SVG), resolved against `base_url`. Empty if there is none.
++GURL FindPageIconUrl(std::string_view html, const GURL& base_url) {
++  static const LazyRE2 kLinkTag = {R"((?i)(<link\b[^>]*>))"};
++  static const LazyRE2 kAttribute = {
++      R"re((?i)([a-z-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+)))re"};
++  std::string_view input = html;
++  std::string_view tag;
++  while (RE2::FindAndConsume(&input, *kLinkTag, &tag)) {
++    std::string rel, href, type;
++    std::string_view attributes = tag;
++    std::string name, double_quoted, single_quoted, unquoted;
++    while (RE2::FindAndConsume(&attributes, *kAttribute, &name, &double_quoted,
++                               &single_quoted, &unquoted)) {
++      std::string value = !double_quoted.empty()   ? double_quoted
++                          : !single_quoted.empty() ? single_quoted
++                                                   : unquoted;
++      name = base::ToLowerASCII(name);
++      if (name == "rel") {
++        rel = base::ToLowerASCII(value);
++      } else if (name == "href") {
++        href = value;
++      } else if (name == "type") {
++        type = base::ToLowerASCII(value);
++      }
 +    }
-+    return ui::ImageModel::FromVectorIcon(vector_icons::kGlobeIcon,
-+                                          ui::kColorIcon, gfx::kFaviconSize);
++    const std::vector<std::string_view> rel_tokens = base::SplitStringPiece(
++        rel, " \t\n", base::TRIM_WHITESPACE, base::SPLIT_WANT_NONEMPTY);
++    if (href.empty() || !std::ranges::contains(rel_tokens, "icon") ||
++        type.find("svg") != std::string::npos) {
++      continue;
++    }
++    base::ReplaceSubstringsAfterOffset(&href, 0, "&amp;", "&");
++    const GURL url = base_url.Resolve(href);
++    if (url.is_valid() && url.SchemeIsHTTPOrHTTPS() &&
++        !base::EndsWith(url.path(), ".svg",
++                        base::CompareCase::INSENSITIVE_ASCII)) {
++      return url;
++    }
 +  }
++  return GURL();
++}
 +
-+  bool HasFaviconAt(size_t index) const { return !icons_[index].IsEmpty(); }
++// Menu command IDs for the AI list start here: one per provider, by index.
++constexpr int kProviderCommandBase = 1000;
 +
-+  void SetIconAt(size_t index, const gfx::Image& image) {
-+    icons_[index] = ui::ImageModel::FromImage(image);
-+  }
-+
-+ private:
-+  const std::vector<LlmProviderInfo> providers_;
-+  std::vector<ui::ImageModel> icons_;
-+};
-+
-+class LlmProviderCombobox : public views::Combobox {
-+  METADATA_HEADER(LlmProviderCombobox, views::Combobox)
++// The Chat panel's AI picker: a pill with the current AI's logo, its name and
++// a chevron. Clicking it opens the list of AIs (see ShowProviderMenu()).
++class LlmProviderPill : public views::LabelButton {
++  METADATA_HEADER(LlmProviderPill, views::LabelButton)
 +
 + public:
-+  explicit LlmProviderCombobox(std::unique_ptr<ui::ComboboxModel> model)
-+      : Combobox(std::move(model)) {
-+    SetShouldShowArrow(false);
-+    SetSizeToLargestLabel(false);
++  explicit LlmProviderPill(PressedCallback callback)
++      : LabelButton(std::move(callback)) {
++    SetImageLabelSpacing(8);
 +    SetBackground(views::CreatePillBackground(kColorRooAiChatPillBackground,
 +                                              kBorderWidth));
 +    SetBorder(views::CreatePaddedBorder(
 +        views::CreateRoundedRectBorder(kBorderWidth, kPillRadius,
 +                                       kColorRooAiChatPillBorder),
-+        gfx::Insets().set_right(kChevronSize + 4)));
++        gfx::Insets::TLBR(0, 10, 0, kChevronSize + 14)));
 +    views::InstallRoundRectHighlightPathGenerator(this, gfx::Insets(),
 +                                                  kPillRadius);
 +  }
 +
 +  gfx::Size CalculatePreferredSize(
 +      const views::SizeBounds& available_size) const override {
-+    gfx::Size size = Combobox::CalculatePreferredSize(available_size);
++    gfx::Size size = LabelButton::CalculatePreferredSize(available_size);
 +    size.set_height(std::max(size.height(), 2 * kPillRadius));
 +    return size;
 +  }
 +
-+  void OnPaint(gfx::Canvas* canvas) override {
-+    Combobox::OnPaint(canvas);
++  void PaintButtonContents(gfx::Canvas* canvas) override {
++    LabelButton::PaintButtonContents(canvas);
 +    const gfx::ImageSkia chevron = gfx::CreateVectorIcon(
 +        vector_icons::kExpandMoreOldIcon, kChevronSize,
 +        GetColorProvider()->GetColor(ui::kColorIcon));
-+    const int x = width() - kChevronSize - 10;
++    const int x = width() - kChevronSize - 12;
 +    canvas->DrawImageInt(chevron, GetMirroredXWithWidthInView(x, kChevronSize),
 +                         (height() - kChevronSize) / 2);
 +  }
 +};
 +
-+BEGIN_METADATA(LlmProviderCombobox)
++BEGIN_METADATA(LlmProviderPill)
 +END_METADATA
 +
 +}  // namespace
@@ -326,14 +354,13 @@ index 0000000000000000000000000000000000000000..537e9d4d3028ced431497451be967826
 +      .SetDefault(views::kMarginsKey, gfx::Insets().set_right(6))
 +      .SetIgnoreDefaultMainAxisMargins(true);
 +
-+  provider_selector_ =
-+      header->AddChildView(std::make_unique<LlmProviderCombobox>(
-+          std::make_unique<LlmProviderComboboxModel>(providers_)));
-+  provider_selector_->SetSelectedIndex(current_provider_index_);
-+  provider_selector_->SetCallback(
-+      base::BindRepeating(&ThirdPartyLlmPanelCoordinator::OnProviderChanged,
-+                          weak_factory_.GetWeakPtr()));
-+  provider_selector_->GetViewAccessibility().SetName(u"LLM Provider Selection");
++  provider_icons_.assign(providers_.size(), ui::ImageModel());
++  provider_selector_ = header->AddChildView(std::make_unique<LlmProviderPill>(
++      base::BindRepeating(&ThirdPartyLlmPanelCoordinator::ShowProviderMenu,
++                          weak_factory_.GetWeakPtr())));
++  UpdateProviderPill();
++  provider_selector_->SetTooltipText(u"Choose AI");
++  provider_selector_->GetViewAccessibility().SetName(u"Choose AI");
 +  provider_selector_->SetProperty(
 +      views::kFlexBehaviorKey,
 +      views::FlexSpecification(views::MinimumFlexSizeRule::kScaleToZero,
@@ -475,31 +502,22 @@ index 0000000000000000000000000000000000000000..537e9d4d3028ced431497451be967826
 +  return container;
 +}
 +
-+void ThirdPartyLlmPanelCoordinator::OnProviderChanged() {
-+  if (!provider_selector_) {
-+    return;
-+  }
-+
-+  auto selected_index = provider_selector_->GetSelectedIndex();
-+  if (!selected_index || selected_index.value() >= providers_.size()) {
-+    return;
-+  }
-+
-+  DoProviderChange(selected_index.value());
-+}
-+
 +void ThirdPartyLlmPanelCoordinator::OnCachedProviderFavicon(
 +    size_t index,
 +    const favicon_base::FaviconImageResult& result) {
-+  if (!provider_selector_ || result.image.IsEmpty()) {
++  if (!provider_selector_ || index >= provider_icons_.size()) {
 +    return;
 +  }
-+  auto* model = static_cast<LlmProviderComboboxModel*>(
-+      provider_selector_->GetModel());
++  if (result.image.IsEmpty()) {
++    // Not visited yet, so history has no logo. Fetch the site's own icon so
++    // the AI list shows real logos from the start.
++    FetchProviderFavicon(index);
++    return;
++  }
 +  // A live update may have arrived while the history lookup was running.
-+  if (!model->HasFaviconAt(index)) {
-+    model->SetIconAt(index, result.image);
-+    provider_selector_->SchedulePaint();
++  if (provider_icons_[index].IsEmpty()) {
++    provider_icons_[index] = ui::ImageModel::FromImage(result.image);
++    UpdateProviderPill();
 +  }
 +}
 +
@@ -524,10 +542,11 @@ index 0000000000000000000000000000000000000000..537e9d4d3028ced431497451be967826
 +       entry->GetOriginalRequestURL() != provider_url)) {
 +    return;
 +  }
-+  auto* model = static_cast<LlmProviderComboboxModel*>(
-+      provider_selector_->GetModel());
-+  model->SetIconAt(current_provider_index_, image);
-+  provider_selector_->SchedulePaint();
++  if (current_provider_index_ >= provider_icons_.size()) {
++    return;
++  }
++  provider_icons_[current_provider_index_] = ui::ImageModel::FromImage(image);
++  UpdateProviderPill();
 +}
 +
 +std::vector<LlmProviderInfo> ThirdPartyLlmPanelCoordinator::GetDefaultProviders() const {
@@ -643,6 +662,7 @@ index 0000000000000000000000000000000000000000..537e9d4d3028ced431497451be967826
 +  }
 +
 +  current_provider_index_ = new_provider_index;
++  UpdateProviderPill();
 +
 +  // Persist preference.
 +  if (PrefService* prefs = GetProfile()->GetPrefs()) {
@@ -1251,7 +1271,7 @@ index 0000000000000000000000000000000000000000..537e9d4d3028ced431497451be967826
 +
 +void ThirdPartyLlmPanelCoordinator::CycleProvider() {
 +  // If a provider change is already in flight, ignore additional toggle
-+  // requests to prevent state races that could desynchronize the combobox and
++  // requests to prevent state races that could desynchronize the AI picker and
 +  // WebView.
 +  if (provider_change_in_progress_)
 +    return;
@@ -1268,12 +1288,7 @@ index 0000000000000000000000000000000000000000..537e9d4d3028ced431497451be967826
 +  // Calculate next provider (cycle through all providers)
 +  size_t next_provider_index = (current_provider_index_ + 1) % providers_.size();
 +
-+  // Update the provider selector
-+  // Combobox selection changes made programmatically do NOT invoke the
-+  // `SetCallback` observer, so we must call `OnProviderChanged()` manually
-+  // to keep the page in sync with the visible provider label.
-+  provider_selector_->SetSelectedIndex(next_provider_index);
-+  OnProviderChanged();
++  DoProviderChange(next_provider_index);
 +  
 +  // Removed provider change notification to prevent crash
 +}
@@ -1365,8 +1380,215 @@ index 0000000000000000000000000000000000000000..537e9d4d3028ced431497451be967826
 +      ui::mojom::MenuSourceType::kNone);
 +}
 +
++void ThirdPartyLlmPanelCoordinator::FetchProviderFavicon(size_t index) {
++  if (index >= providers_.size() || !providers_[index].url.is_valid() ||
++      !providers_[index].url.SchemeIsHTTPOrHTTPS()) {
++    return;
++  }
++  // Most sites serve /favicon.ico; for the rest the page names its icon.
++  const GURL& page_url = providers_[index].url;
++  FetchProviderIconImage(
++      index, page_url,
++      url::Origin::Create(page_url).GetURL().Resolve("/favicon.ico"),
++      /*last_try=*/false);
++}
++
++void ThirdPartyLlmPanelCoordinator::FetchProviderIconImage(
++    size_t index,
++    const GURL& page_url,
++    const GURL& icon_url,
++    bool last_try) {
++  auto* image_fetcher_service =
++      ImageFetcherServiceFactory::GetForKey(GetProfile()->GetProfileKey());
++  if (!image_fetcher_service) {
++    return;
++  }
++
++  constexpr net::NetworkTrafficAnnotationTag kTrafficAnnotation =
++      net::DefineNetworkTrafficAnnotation("roo_chat_provider_favicon", R"(
++        semantics {
++          sender: "Roo Chat side panel"
++          description:
++            "Fetches the favicon of an AI site listed in the Chat side panel "
++            "that the user has not visited yet, so the AI list can show its "
++            "logo."
++          trigger: "The user opens the Chat side panel."
++          data: "None. The request goes only to the AI site itself."
++          destination: WEBSITE
++        }
++        policy {
++          cookies_allowed: NO
++          setting: "Remove the AI from the Chat panel's list."
++          policy_exception_justification: "Not implemented."
++        })");
++  image_fetcher::ImageFetcherParams params(kTrafficAnnotation,
++                                           "RooChatProviderFavicon");
++  params.set_max_download_size(1024 * 1024);
++  params.set_frame_size(gfx::Size(32, 32));
++  image_fetcher_service
++      ->GetImageFetcher(image_fetcher::ImageFetcherConfig::kNetworkOnly)
++      ->FetchImage(
++          icon_url,
++          base::BindOnce(
++              &ThirdPartyLlmPanelCoordinator::OnProviderFaviconFetched,
++              weak_factory_.GetWeakPtr(), index, page_url, icon_url, last_try),
++          std::move(params));
++}
++
++void ThirdPartyLlmPanelCoordinator::OnProviderFaviconFetched(
++    size_t index,
++    const GURL& page_url,
++    const GURL& icon_url,
++    bool last_try,
++    const gfx::Image& image,
++    const image_fetcher::RequestMetadata& metadata) {
++  // The provider list may have been reloaded while the fetch was running.
++  if (index >= providers_.size() || providers_[index].url != page_url) {
++    return;
++  }
++  if (image.IsEmpty()) {
++    if (!last_try) {
++      FetchProviderPageIcon(index);
++    }
++    return;
++  }
++  const gfx::Image icon(gfx::ImageSkiaOperations::CreateResizedImage(
++      image.AsImageSkia(), skia::ImageOperations::RESIZE_BEST,
++      gfx::Size(gfx::kFaviconSize, gfx::kFaviconSize)));
++
++  // Keep it for next time. On-demand favicons give way to the real one as
++  // soon as the site is visited.
++  if (auto* favicon_service = FaviconServiceFactory::GetForProfile(
++          GetProfile(), ServiceAccessType::IMPLICIT_ACCESS)) {
++    favicon_service->SetOnDemandFavicons(page_url, icon_url,
++                                         favicon_base::IconType::kFavicon,
++                                         icon, base::DoNothing());
++  }
++
++  if (provider_selector_ && index < provider_icons_.size() &&
++      provider_icons_[index].IsEmpty()) {
++    provider_icons_[index] = ui::ImageModel::FromImage(icon);
++    UpdateProviderPill();
++  }
++}
++
++void ThirdPartyLlmPanelCoordinator::FetchProviderPageIcon(size_t index) {
++  if (index >= providers_.size() || provider_page_loaders_.contains(index)) {
++    return;
++  }
++  constexpr net::NetworkTrafficAnnotationTag kTrafficAnnotation =
++      net::DefineNetworkTrafficAnnotation("roo_chat_provider_page_icon", R"(
++        semantics {
++          sender: "Roo Chat side panel"
++          description:
++            "Loads the start page of an AI site listed in the Chat side panel "
++            "to find its icon, when the site has no /favicon.ico and the user "
++            "has not visited it yet."
++          trigger: "The user opens the Chat side panel."
++          data: "None. The request goes only to the AI site itself."
++          destination: WEBSITE
++        }
++        policy {
++          cookies_allowed: NO
++          setting: "Remove the AI from the Chat panel's list."
++          policy_exception_justification: "Not implemented."
++        })");
++  auto request = std::make_unique<network::ResourceRequest>();
++  request->url = providers_[index].url;
++  request->credentials_mode = network::mojom::CredentialsMode::kOmit;
++  auto loader = network::SimpleURLLoader::Create(std::move(request),
++                                                 kTrafficAnnotation);
++  network::SimpleURLLoader* loader_ptr = loader.get();
++  provider_page_loaders_[index] = std::move(loader);
++  loader_ptr->DownloadToString(
++      GetProfile()
++          ->GetDefaultStoragePartition()
++          ->GetURLLoaderFactoryForBrowserProcess()
++          .get(),
++      base::BindOnce(&ThirdPartyLlmPanelCoordinator::OnProviderPageFetched,
++                     weak_factory_.GetWeakPtr(), index,
++                     providers_[index].url),
++      4 * 1024 * 1024);
++}
++
++void ThirdPartyLlmPanelCoordinator::OnProviderPageFetched(
++    size_t index,
++    const GURL& page_url,
++    std::optional<std::string> body) {
++  auto it = provider_page_loaders_.find(index);
++  if (it == provider_page_loaders_.end()) {
++    return;
++  }
++  const std::unique_ptr<network::SimpleURLLoader> loader =
++      std::move(it->second);
++  provider_page_loaders_.erase(it);
++  if (!body || index >= providers_.size() ||
++      providers_[index].url != page_url) {
++    return;
++  }
++  const GURL base_url =
++      loader->GetFinalURL().is_valid() ? loader->GetFinalURL() : page_url;
++  const GURL icon_url = FindPageIconUrl(*body, base_url);
++  if (icon_url.is_valid()) {
++    FetchProviderIconImage(index, page_url, icon_url, /*last_try=*/true);
++  }
++}
++
++ui::ImageModel ThirdPartyLlmPanelCoordinator::GetProviderIcon(
++    size_t index) const {
++  if (index < provider_icons_.size() && !provider_icons_[index].IsEmpty()) {
++    return provider_icons_[index];
++  }
++  return ui::ImageModel::FromVectorIcon(vector_icons::kGlobeIcon,
++                                        ui::kColorIcon, gfx::kFaviconSize);
++}
++
++void ThirdPartyLlmPanelCoordinator::UpdateProviderPill() {
++  if (!provider_selector_ || current_provider_index_ >= providers_.size()) {
++    return;
++  }
++  provider_selector_->SetText(providers_[current_provider_index_].name);
++  provider_selector_->SetImageModel(views::Button::STATE_NORMAL,
++                                    GetProviderIcon(current_provider_index_));
++}
++
++void ThirdPartyLlmPanelCoordinator::ShowProviderMenu() {
++  if (!provider_selector_ || providers_.empty()) {
++    return;
++  }
++
++  // A plain list: each AI's own logo and name, with a check on the right of
++  // the one in use.
++  provider_menu_model_ = std::make_unique<ui::SimpleMenuModel>(this);
++  for (size_t i = 0; i < providers_.size(); ++i) {
++    provider_menu_model_->AddItemWithIcon(
++        kProviderCommandBase + static_cast<int>(i), providers_[i].name,
++        GetProviderIcon(i));
++    if (i == current_provider_index_) {
++      provider_menu_model_->SetMinorIcon(
++          i, ui::ImageModel::FromVectorIcon(views::kCheckIcon,
++                                            ui::kColorMenuIcon, 16));
++    }
++  }
++
++  provider_menu_runner_ = std::make_unique<views::MenuRunner>(
++      provider_menu_model_.get(), views::MenuRunner::NO_FLAGS);
++  provider_menu_runner_->RunMenuAt(
++      provider_selector_->GetWidget(),
++      nullptr,  // button controller
++      provider_selector_->GetAnchorBoundsInScreen(),
++      views::MenuAnchorPosition::kTopLeft, ui::mojom::MenuSourceType::kNone);
++}
++
 +void ThirdPartyLlmPanelCoordinator::ExecuteCommand(int command_id,
 +                                                   int event_flags) {
++  if (command_id >= kProviderCommandBase &&
++      static_cast<size_t>(command_id - kProviderCommandBase) <
++          providers_.size()) {
++    DoProviderChange(static_cast<size_t>(command_id - kProviderCommandBase));
++    return;
++  }
++
 +  std::string event_name;
 +  switch (command_id) {
 +    case IDC_COPY_CONTENT:

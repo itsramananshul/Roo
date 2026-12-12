@@ -1,9 +1,9 @@
 diff --git a/chrome/browser/ui/views/side_panel/third_party_llm/third_party_llm_panel_coordinator.h b/chrome/browser/ui/views/side_panel/third_party_llm/third_party_llm_panel_coordinator.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..91e24d5df99843034785f5436d867c94427a2f64
+index 0000000000000000000000000000000000000000..638bf04b8a6e53aa6f29a2d23d04acec0008840b
 --- /dev/null
 +++ b/chrome/browser/ui/views/side_panel/third_party_llm/third_party_llm_panel_coordinator.h
-@@ -0,0 +1,275 @@
+@@ -0,0 +1,315 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -12,6 +12,7 @@ index 0000000000000000000000000000000000000000..91e24d5df99843034785f5436d867c94
 +#define CHROME_BROWSER_UI_VIEWS_SIDE_PANEL_THIRD_PARTY_LLM_THIRD_PARTY_LLM_PANEL_COORDINATOR_H_
 +
 +#include <map>
++#include <optional>
 +#include <string>
 +
 +#include "base/callback_list.h"
@@ -34,6 +35,7 @@ index 0000000000000000000000000000000000000000..91e24d5df99843034785f5436d867c94
 +#include "third_party/blink/public/mojom/mediastream/media_stream.mojom.h"
 +#include "third_party/blink/public/mojom/window_features/window_features.mojom.h"
 +#include "ui/accessibility/ax_node_id_forward.h"
++#include "ui/base/models/image_model.h"
 +#include "ui/base/window_open_disposition.h"
 +#include "ui/menus/simple_menu_model.h"
 +#include "ui/views/controls/webview/unhandled_keyboard_event_handler.h"
@@ -75,10 +77,18 @@ index 0000000000000000000000000000000000000000..91e24d5df99843034785f5436d867c94
 +struct AXTreeUpdate;
 +}  // namespace ui
 +
++namespace image_fetcher {
++struct RequestMetadata;
++}  // namespace image_fetcher
++
++namespace network {
++class SimpleURLLoader;
++}  // namespace network
++
 +namespace views {
-+class Combobox;
 +class ImageButton;
 +class Label;
++class LabelButton;
 +class MenuRunner;
 +class View;
 +class WebView;
@@ -174,7 +184,28 @@ index 0000000000000000000000000000000000000000..91e24d5df99843034785f5436d867c94
 +  std::unique_ptr<views::View> CreateThirdPartyLlmWebView(
 +      SidePanelEntryScope& scope);
 +
-+  void OnProviderChanged();
++  // The AI picker: the pill shows the current AI; ShowProviderMenu() opens the
++  // list of AIs under it.
++  ui::ImageModel GetProviderIcon(size_t index) const;
++  void UpdateProviderPill();
++  void ShowProviderMenu();
++  // Fetches the logo of a provider that history has none for (never visited).
++  // Tries /favicon.ico first, then the icon named by the site's start page.
++  void FetchProviderFavicon(size_t index);
++  void FetchProviderIconImage(size_t index,
++                              const GURL& page_url,
++                              const GURL& icon_url,
++                              bool last_try);
++  void OnProviderFaviconFetched(size_t index,
++                                const GURL& page_url,
++                                const GURL& icon_url,
++                                bool last_try,
++                                const gfx::Image& image,
++                                const image_fetcher::RequestMetadata& metadata);
++  void FetchProviderPageIcon(size_t index);
++  void OnProviderPageFetched(size_t index,
++                             const GURL& page_url,
++                             std::optional<std::string> body);
 +  void OnCachedProviderFavicon(
 +      size_t index,
 +      const favicon_base::FaviconImageResult& result);
@@ -228,7 +259,12 @@ index 0000000000000000000000000000000000000000..91e24d5df99843034785f5436d867c94
 +
 +  // UI elements
 +  raw_ptr<views::WebView> web_view_ = nullptr;
-+  raw_ptr<views::Combobox> provider_selector_ = nullptr;
++  raw_ptr<views::LabelButton> provider_selector_ = nullptr;
++  // Each provider's logo (favicon), by index; empty until it is loaded.
++  std::vector<ui::ImageModel> provider_icons_;
++  // Start-page loads looking for a provider's icon, by provider index.
++  std::map<size_t, std::unique_ptr<network::SimpleURLLoader>>
++      provider_page_loaders_;
 +  raw_ptr<views::Label> copy_feedback_label_ = nullptr;
 +  raw_ptr<views::ImageButton> menu_button_ = nullptr;
 +
@@ -255,7 +291,7 @@ index 0000000000000000000000000000000000000000..91e24d5df99843034785f5436d867c94
 +  views::UnhandledKeyboardEventHandler unhandled_keyboard_event_handler_;
 +  
 +  // Reentrancy guard to prevent nested/overlapping provider changes that can
-+  // leave the combobox selection and WebView out of sync.
++  // leave the AI picker and WebView out of sync.
 +  bool provider_change_in_progress_ = false;
 +  
 +  // Observe lifetime of UI views we hold raw pointers to so that we can
@@ -273,6 +309,10 @@ index 0000000000000000000000000000000000000000..91e24d5df99843034785f5436d867c94
 +  // Menu model and runner for options menu
 +  std::unique_ptr<ui::SimpleMenuModel> menu_model_;
 +  std::unique_ptr<views::MenuRunner> menu_runner_;
++
++  // Menu model and runner for the AI list.
++  std::unique_ptr<ui::SimpleMenuModel> provider_menu_model_;
++  std::unique_ptr<views::MenuRunner> provider_menu_runner_;
 +  
 +  // Weak pointer factory for callbacks
 +  base::WeakPtrFactory<ThirdPartyLlmPanelCoordinator> weak_factory_{this};

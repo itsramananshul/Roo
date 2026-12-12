@@ -1,5 +1,5 @@
 diff --git a/chrome/browser/ui/views/side_panel/BUILD.gn b/chrome/browser/ui/views/side_panel/BUILD.gn
-index f51ca03ca233cd31098de9cd2bf80cd9e129b28e..f7b21543613b6882b575e0c646eb13a0bfce8784 100644
+index f51ca03ca233cd31098de9cd2bf80cd9e129b28e..5e785c8d113e8d9561096d124448be9290faf1b5 100644
 --- a/chrome/browser/ui/views/side_panel/BUILD.gn
 +++ b/chrome/browser/ui/views/side_panel/BUILD.gn
 @@ -11,6 +11,8 @@ source_set("side_panel") {
@@ -28,15 +28,26 @@ index f51ca03ca233cd31098de9cd2bf80cd9e129b28e..f7b21543613b6882b575e0c646eb13a0
      "//chrome/browser/history_clusters",
      "//chrome/browser/optimization_guide",
      "//chrome/browser/profiles:profile",
-@@ -69,6 +76,7 @@ source_set("side_panel") {
+@@ -69,6 +76,8 @@ source_set("side_panel") {
      "//chrome/browser/ui/webui/side_panel/reading_list",
      "//chrome/common",
      "//chrome/common/read_anything:mojo_bindings",
 +    "//components/favicon/core",
++    "//components/image_fetcher/core",
      "//components/omnibox/browser",
      "//components/prefs",
      "//components/search_engines",
-@@ -111,6 +119,7 @@ source_set("side_panel") {
+@@ -99,6 +108,9 @@ source_set("side_panel") {
+     "//chrome/app/vector_icons",
+     "//chrome/browser/contextual_tasks",
+     "//chrome/browser/favicon",
++    "//chrome/browser/image_fetcher",
++    "//services/network/public/cpp",
++    "//third_party/re2",
+     "//chrome/browser/glic",
+     "//chrome/browser/media/webrtc",
+     "//chrome/browser/new_tab_page",
+@@ -111,6 +123,7 @@ source_set("side_panel") {
      "//chrome/browser/search_engines",
      "//chrome/browser/tab_group_sync:factories",
      "//chrome/browser/themes",
@@ -44,7 +55,7 @@ index f51ca03ca233cd31098de9cd2bf80cd9e129b28e..f7b21543613b6882b575e0c646eb13a0
      "//chrome/browser/ui:browser_actions",
      "//chrome/browser/ui:browser_element_identifiers",
      "//chrome/browser/ui:ui_features",
-@@ -188,5 +197,9 @@ source_set("side_panel") {
+@@ -188,5 +201,9 @@ source_set("side_panel") {
      ]
    }
  
