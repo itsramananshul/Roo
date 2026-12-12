@@ -33,7 +33,7 @@ export function applyLookClasses(
   root.classList.add(`roo-dark-${dark}`, `roo-light-${light}`)
 }
 
-function useStoredValue<T>(
+export function useStoredValue<T>(
   item: {
     getValue: () => Promise<T>
     setValue: (value: T) => Promise<void>

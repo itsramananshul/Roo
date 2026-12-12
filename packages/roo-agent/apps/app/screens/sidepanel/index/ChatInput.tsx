@@ -1,4 +1,11 @@
-import { ArrowUp, FileText, Paperclip, SquareStop, X, Zap } from 'lucide-react'
+import {
+  ArrowUp,
+  CornerDownLeft,
+  FileText,
+  Paperclip,
+  SquareStop,
+  X,
+} from 'lucide-react'
 import type { FormEvent, KeyboardEvent, ReactNode } from 'react'
 import {
   forwardRef,
@@ -326,7 +333,7 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
                 title="Interrupt and send now"
                 className="cursor-pointer rounded-full p-2 text-[var(--accent-orange)] transition-colors duration-200 hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50"
               >
-                <Zap className="h-3.5 w-3.5" />
+                <CornerDownLeft className="h-3.5 w-3.5" />
                 <span className="sr-only">Steer now</span>
               </button>
             )}

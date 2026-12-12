@@ -39,6 +39,7 @@ import {
   MessagePreviews,
 } from './MessagePreviews'
 import { ScheduleSuggestionCard } from './ScheduleSuggestionCard'
+import { SteerQueueBubbles } from './SteerQueueBubbles'
 import { ToolBatch } from './ToolBatch'
 import { UserActionMessage } from './UserActionMessage'
 
@@ -234,6 +235,7 @@ export const ChatMessages: FC<ChatMessagesProps> = ({
               </Fragment>
             )
           })}
+          <SteerQueueBubbles />
           {showJtbdPopup && (
             <JtbdPopup
               onTakeSurvey={onTakeSurvey}
