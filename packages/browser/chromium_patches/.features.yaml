@@ -338,6 +338,7 @@ features:
     description: "feat: keyboard shortcuts"
     files:
       - chrome/browser/ui/accelerator_table.cc
+      - chrome/browser/ui/cocoa/accelerators_cocoa.mm
 
   vertical-tabs:
     description: "feat: vertical tab strip"
