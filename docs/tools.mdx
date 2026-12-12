@@ -5,7 +5,7 @@ description: "Every tool Roo's agent can call: what it does, whether it changes 
 
 {/* Built from packages/browser-mcp/src/tools/registry.ts and apps/server/src/api/services/mcp/server-tools.ts (names, titles and readOnlyHint). Keep in sync when either list changes. */}
 
-Roo serves **57 browser tools** and **19 server tools** on one MCP catalogue. It adds `totp_fill` once you turn two-factor codes on, `mac_apps` on macOS in Full access, and one `api_<site>_<name>` tool per saved site API adapter. Native model agents and CLI agents (Claude Code, Codex, OpenCode and the rest) get the same catalogue, and so does any external MCP client you connect to **Settings → Roo as MCP**. Native model agents also get a few tools that only make sense inside Roo's own agent loop (listed at the end).
+Roo serves **57 browser tools** and **19 server tools** on one MCP catalogue. It adds `totp_fill` once you turn two-factor codes on, `mac_apps` on macOS in Full access, and one `api_<site>_<name>` tool per saved site API adapter. Native model agents and CLI agents (Claude Code, Codex, OpenCode and the rest) get the same catalogue, and so does any external MCP client you connect to **Settings → Roo as MCP server**. Native model agents also get a few tools that only make sense inside Roo's own agent loop (listed at the end).
 
 **Read-only** means the tool carries the MCP `readOnlyHint`: it changes nothing in the browser or in existing files. When an external client asks for a read-only catalogue (by adding `?read_only=1` to the URL), it gets only these, plus a `tabs` that can only list. Tools that create a *new* file in the tool-output folder (the document creators, `pdf`, `image_annotate`) are marked read-only because nothing existing is modified.
 

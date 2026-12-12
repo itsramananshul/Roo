@@ -4,187 +4,184 @@ import {
   BookOpen,
   Bot,
   Brain,
-  Compass,
   Download,
-  MessageSquare,
+  FlaskConical,
   MessageSquareHeart,
+  MessagesSquare,
   Mic,
   Palette,
   RefreshCw,
+  Search,
   Server,
   Smartphone,
+  X,
 } from 'lucide-react'
-import type { FC } from 'react'
+import { type FC, useState } from 'react'
 import { NavLink } from 'react-router'
 import { ThemeToggle } from '@/components/elements/theme-toggle'
 import type { Feature } from '@/lib/browser/capabilities'
 import { cn } from '@/lib/utils'
 import { useCapabilities } from '@/modules/browser/capabilities.hooks'
+import { filterSettingsSections, type SettingsNavSection } from './settings-nav'
 
-type BaseNavItem = {
-  name: string
+type NavItem = SettingsNavSection['items'][number] & {
   icon: typeof Bot
+  /** Icon colour, light and dark. */
+  tone: string
   feature?: Feature
 }
 
-type InternalNavItem = BaseNavItem & {
-  href?: never
-  to: string
-}
+type NavSection = { label: string; items: NavItem[] }
 
-type ExternalNavItem = BaseNavItem & {
-  href: string
-  to?: never
-}
-
-type NavItem = InternalNavItem | ExternalNavItem
-
-type NavSection = {
-  label: string
-  items: NavItem[]
-}
-
-function isExternalNavItem(item: NavItem): item is ExternalNavItem {
-  return 'href' in item
-}
-
-const getNavLinkClassName = (isActive: boolean) =>
-  cn(
-    'flex h-9 items-center gap-2 overflow-hidden whitespace-nowrap rounded-md px-3 font-medium text-sm transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground',
-    isActive && 'bg-sidebar-accent text-sidebar-accent-foreground',
-  )
-
-const getSectionClassName = (index: number) =>
-  cn(index > 0 && 'mt-3 border-t pt-3')
-
-const sectionLabelClassName =
-  'mb-2 px-3 font-semibold text-[10px] text-muted-foreground uppercase tracking-[0.18em]'
-
-const primarySettingsSections: NavSection[] = [
+const settingsSections: NavSection[] = [
   {
-    label: 'Roo Assistant',
+    label: 'AI',
     items: [
-      { name: 'AI & Agents', to: '/settings/ai', icon: Bot },
       {
-        name: 'Chat & Council Provider',
-        to: '/settings/chat',
-        icon: MessageSquare,
+        name: 'Models & agents',
+        to: '/settings/ai',
+        icon: Bot,
+        tone: 'text-[#3466f6] dark:text-[#7c9dff]',
+        keywords: 'provider api key model agent claude codex opencode ollama',
       },
-      { name: 'Voice input', to: '/settings/voice', icon: Mic },
+      {
+        name: 'Chat & Council',
+        to: '/settings/chat',
+        icon: MessagesSquare,
+        tone: 'text-[#0ea5e9] dark:text-[#38bdf8]',
+        keywords: 'chat council provider',
+      },
+      {
+        name: 'Voice',
+        to: '/settings/voice',
+        icon: Mic,
+        tone: 'text-[#f97316] dark:text-[#fb923c]',
+        keywords: 'voice input microphone speech transcription dictation',
+      },
     ],
   },
   {
-    label: 'Roo Agents',
-    items: [{ name: 'Roo as MCP', to: '/settings/mcp', icon: Server }],
-  },
-  {
-    label: 'Roo Memory',
-    items: [
-      { name: 'Memory', to: '/settings/memory', icon: Brain },
-      { name: 'Playbooks', to: '/settings/playbooks', icon: BookOpen },
-    ],
-  },
-  {
-    label: 'Roo Connect',
-    items: [
-      { name: 'Phone control', to: '/settings/remote', icon: Smartphone },
-    ],
-  },
-  {
-    label: 'Roo Browser',
+    label: 'Agent',
     items: [
       {
-        name: 'Customize Roo',
+        name: 'Memory',
+        to: '/settings/memory',
+        icon: Brain,
+        tone: 'text-[#8b5cf6] dark:text-[#a78bfa]',
+        keywords: 'remember notes',
+      },
+      {
+        name: 'Playbooks',
+        to: '/settings/playbooks',
+        icon: BookOpen,
+        tone: 'text-[#10b981] dark:text-[#34d399]',
+        keywords: 'saved runs replay',
+      },
+    ],
+  },
+  {
+    label: 'Connections',
+    items: [
+      {
+        name: 'Phone control',
+        to: '/settings/remote',
+        icon: Smartphone,
+        tone: 'text-[#14b8a6] dark:text-[#2dd4bf]',
+        keywords: 'remote mobile pair phone',
+      },
+      {
+        name: 'Roo as MCP server',
+        to: '/settings/mcp',
+        icon: Server,
+        tone: 'text-[#64748b] dark:text-[#94a3b8]',
+        keywords: 'mcp server tools',
+      },
+    ],
+  },
+  {
+    label: 'Browser',
+    items: [
+      {
+        name: 'Appearance',
         to: '/settings/customization',
         icon: Palette,
+        tone: 'text-[#ec4899] dark:text-[#f472b6]',
+        keywords: 'look theme dark light toolbar customize customization',
       },
       {
-        name: 'Import from another browser',
+        name: 'Import',
         to: '/settings/import',
         icon: Download,
+        tone: 'text-[#f59e0b] dark:text-[#fbbf24]',
+        keywords:
+          'import another browser chrome edge brave bookmarks passwords history',
       },
-      { name: 'Updates', to: '/settings/updates', icon: RefreshCw },
+      {
+        name: 'Updates',
+        to: '/settings/updates',
+        icon: RefreshCw,
+        tone: 'text-[#22c55e] dark:text-[#4ade80]',
+        keywords: 'version update',
+      },
     ],
   },
   {
-    label: 'Roo Labs',
+    label: 'Help',
     items: [
-      { name: 'Features', to: '/features', icon: Compass },
-      { name: 'Diagnostics', to: '/settings/diagnostics', icon: Activity },
       {
-        name: 'Product survey',
+        name: 'Labs',
+        to: '/features',
+        icon: FlaskConical,
+        tone: 'text-[#a855f7] dark:text-[#c084fc]',
+        keywords: 'features experimental',
+      },
+      {
+        name: 'Diagnostics',
+        to: '/settings/diagnostics',
+        icon: Activity,
+        tone: 'text-[#ef4444] dark:text-[#f87171]',
+        keywords: 'logs health debug',
+      },
+      {
+        name: 'Send feedback',
         to: '/settings/survey',
         icon: MessageSquareHeart,
+        tone: 'text-[#3466f6] dark:text-[#7c9dff]',
+        keywords: 'survey feedback developer',
       },
     ],
   },
 ]
 
-const helpItems: NavItem[] = []
+const navLinkClassName = (isActive: boolean) =>
+  cn(
+    'flex h-9 items-center gap-2.5 overflow-hidden whitespace-nowrap rounded-[10px] px-2.5 text-[14px] transition-colors',
+    isActive
+      ? 'bg-[#3466f6]/10 font-medium text-[#2f5be8] dark:bg-[#5078ff]/[0.18] dark:text-[#9db5ff]'
+      : 'text-foreground/90 hover:bg-foreground/[0.05]',
+  )
 
 export const SettingsSidebar: FC = () => {
   const { supports } = useCapabilities()
+  const [query, setQuery] = useState('')
 
-  const filteredSections = primarySettingsSections
-    .map((section) => ({
-      ...section,
-      items: section.items.filter(
-        (item) => !item.feature || supports(item.feature),
-      ),
-    }))
-    .filter((section) => section.items.length > 0)
-
-  const filteredHelpItems = helpItems.filter(
-    (item) => !item.feature || supports(item.feature),
-  )
-
-  const renderNavItem = (item: NavItem) => {
-    const Icon = item.icon
-
-    if (isExternalNavItem(item)) {
-      return (
-        <a
-          key={item.href}
-          href={item.href}
-          target="_blank"
-          rel="noopener noreferrer"
-          className={getNavLinkClassName(false)}
-        >
-          <Icon className="size-4 shrink-0" />
-          <span className="truncate">{item.name}</span>
-        </a>
-      )
-    }
-
-    return (
-      <NavLink
-        key={item.to}
-        to={item.to}
-        end
-        className={({ isActive }) => getNavLinkClassName(isActive)}
-      >
-        <Icon className="size-4 shrink-0" />
-        <span className="truncate">{item.name}</span>
-      </NavLink>
-    )
-  }
-
-  const renderSection = (section: NavSection, index: number) => (
-    <div key={section.label} className={getSectionClassName(index)}>
-      <div className={sectionLabelClassName}>{section.label}</div>
-      <nav className="space-y-1">{section.items.map(renderNavItem)}</nav>
-    </div>
-  )
+  const available = settingsSections.map((section) => ({
+    ...section,
+    items: section.items.filter(
+      (item) => !item.feature || supports(item.feature),
+    ),
+  }))
+  const sections = filterSettingsSections(available, query)
 
   return (
-    <div className="flex h-full w-64 flex-col border-r bg-sidebar text-sidebar-foreground">
-      <div className="flex h-14 items-center justify-between border-b px-2">
+    <div className="roo-glass flex h-full w-64 flex-col overflow-hidden rounded-[20px] text-sidebar-foreground">
+      <div className="flex items-center justify-between px-2 pt-2">
         <NavLink
           to="/home"
-          className="flex h-9 items-center gap-2 overflow-hidden whitespace-nowrap rounded-md px-3 font-medium text-sm transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
+          className="flex h-9 items-center gap-2 rounded-[10px] px-2.5 text-[14px] text-muted-foreground transition-colors hover:bg-foreground/[0.05] hover:text-foreground"
         >
           <ArrowLeft className="size-4 shrink-0" />
-          <span className="truncate">Back</span>
+          Back to Roo
         </NavLink>
         <ThemeToggle
           className="mr-1 h-8 w-8 shrink-0"
@@ -192,18 +189,63 @@ export const SettingsSidebar: FC = () => {
         />
       </div>
 
-      <div className="flex flex-1 flex-col overflow-y-auto overflow-x-hidden p-2">
-        <div className="mb-2 px-3 font-semibold text-muted-foreground text-xs uppercase tracking-wider">
-          Settings
+      <div className="px-2.5 pt-2 pb-1">
+        <div className="flex h-9 items-center gap-2 rounded-[10px] border border-border/70 bg-background/60 px-2.5 focus-within:border-[#3466f6]/50">
+          <Search className="size-4 shrink-0 text-muted-foreground" />
+          <input
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') setQuery('')
+            }}
+            placeholder="Search settings"
+            aria-label="Search settings"
+            className="min-w-0 flex-1 bg-transparent text-[14px] outline-none placeholder:text-muted-foreground"
+          />
+          {query && (
+            <button
+              type="button"
+              onClick={() => setQuery('')}
+              aria-label="Clear search"
+              className="text-muted-foreground hover:text-foreground"
+            >
+              <X className="size-3.5" />
+            </button>
+          )}
         </div>
-        <div>{filteredSections.map(renderSection)}</div>
-        {filteredHelpItems.length > 0 && (
-          <div className="mt-auto pt-4">
-            <div className={sectionLabelClassName}>Help</div>
-            <nav className="space-y-1">
-              {filteredHelpItems.map(renderNavItem)}
+      </div>
+
+      <div className="flex flex-1 flex-col overflow-y-auto overflow-x-hidden px-2 pb-3">
+        {sections.map((section) => (
+          <div key={section.label}>
+            <div className="px-2.5 pt-3 pb-1 font-semibold text-[11px] text-muted-foreground uppercase tracking-[0.08em]">
+              {section.label}
+            </div>
+            <nav className="space-y-0.5">
+              {section.items.map((item) => {
+                const Icon = item.icon
+                return (
+                  <NavLink
+                    key={item.to}
+                    to={item.to}
+                    end
+                    className={({ isActive }) => navLinkClassName(isActive)}
+                  >
+                    <Icon
+                      className={cn('size-[17px] shrink-0', item.tone)}
+                      strokeWidth={2}
+                    />
+                    <span className="truncate">{item.name}</span>
+                  </NavLink>
+                )
+              })}
             </nav>
           </div>
+        ))}
+        {sections.length === 0 && (
+          <p className="px-3 pt-4 text-muted-foreground text-sm">
+            No settings match “{query.trim()}”.
+          </p>
         )}
       </div>
     </div>
