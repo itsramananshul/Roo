@@ -1,9 +1,9 @@
 diff --git a/chrome/browser/ui/views/side_panel/third_party_llm/third_party_llm_panel_coordinator.cc b/chrome/browser/ui/views/side_panel/third_party_llm/third_party_llm_panel_coordinator.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..7b4a37e6de70f0f7ada61e9e3e9a55687826f886
+index 0000000000000000000000000000000000000000..2f09f604539ae7a455b09ae6922e8af50b7eb540
 --- /dev/null
 +++ b/chrome/browser/ui/views/side_panel/third_party_llm/third_party_llm_panel_coordinator.cc
-@@ -0,0 +1,1314 @@
+@@ -0,0 +1,1318 @@
 +// Copyright 2024 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -378,10 +378,14 @@ index 0000000000000000000000000000000000000000..7b4a37e6de70f0f7ada61e9e3e9a5568
 +    }
 +  }
 +
++  // Flex only horizontally: the two-argument FlexSpecification is unbounded
++  // in both axes, which made this spacer as tall as the panel and left the
++  // provider WebView below it with no height.
 +  auto* spacer = header->AddChildView(std::make_unique<views::View>());
 +  spacer->SetProperty(
 +      views::kFlexBehaviorKey,
-+      views::FlexSpecification(views::MinimumFlexSizeRule::kScaleToZero,
++      views::FlexSpecification(views::LayoutOrientation::kHorizontal,
++                               views::MinimumFlexSizeRule::kScaleToZero,
 +                               views::MaximumFlexSizeRule::kUnbounded)
 +          .WithOrder(2));
 +  spacer->SetProperty(views::kMarginsKey, gfx::Insets());
