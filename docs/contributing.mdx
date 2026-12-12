@@ -4,8 +4,8 @@ description: "Where Roo's code lives and how to work on it."
 ---
 
 Roo's code is on [GitHub](https://github.com/itsramananshul/Roo). Almost everything you will
-want to change lives in the agent platform, a Bun workspace under the repository's
-`packages/` folder:
+want to change lives in the agent platform, a Bun workspace in `packages/roo-agent`. Paths
+below are relative to it:
 
 | Path | What it is |
 |---|---|
@@ -15,13 +15,26 @@ want to change lives in the agent platform, a Bun workspace under the repository
 | `packages/shared` | Schemas and constants shared by the app and server |
 | `packages/acpx-ai-provider` | The ACP provider that drives CLI agents |
 
-The browser build itself sits next to it in `packages/`.
+Roo's own Chromium (the patch series and its build system) is in `packages/browser`, and the
+macOS and Windows packaging is in `packaging/`.
 
 ## Get set up
 
-The agent platform's `README.md` is the developer guide: install, typecheck, tests, lint, the
+Start with `CONTRIBUTING.md` at the repository root. The agent platform's `README.md` is the developer guide: install, typecheck, tests, lint, the
 server and extension builds, and the dev loop. `RELEASING.md` in the same folder describes how
 a release is cut.
+
+## Packaging
+
+- **macOS:** `packaging/macos/build-macos.sh`, with `ROO_BROWSER_APP` pointing at a Roo
+  Chromium build. See `packaging/macos/README.md`.
+- **Windows:** build the server with `bun scripts/build/server.ts --target=windows-x64 --ci`,
+  then run `packaging\windows\build-windows.ps1 -BrowserArchive <out>\chrome.7z`. See
+  `packaging/windows/README.md` for what it needs.
+- **The browser:** `packages/browser/README.md` and `docs/project/CHROMIUM_REBUILD.md`.
+
+The dev loop (`bun run dev:watch`) is a bash script that needs Go and make, so on Windows it
+needs a bash environment with both.
 
 ## Conventions
 
@@ -32,5 +45,5 @@ a release is cut.
   tool `readOnlyHint: true` only if it changes nothing. Update the [Tools reference](tools.mdx)
   in the same change.
 - User-facing documentation lives in `docs/` (this site). Engineering notes live in
-  `docs/project/` (architecture, security, testing and remote access).
-- Contributions are licensed under AGPL-3.0, the same as Roo.
+  `docs/project/` (architecture, security, testing, remote access and rebuilding the browser).
+- Contributions are licensed under AGPL-3.0-or-later, the same as Roo.

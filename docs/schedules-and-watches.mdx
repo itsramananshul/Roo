@@ -5,7 +5,10 @@ description: "Run tasks on a timer with retries, failure alerts and run-to-run d
 
 Both live under **Scheduled Tasks** in Roo's main sidebar, with three tabs: **Results**,
 **Scheduled Tasks** and **Watches**. Notifications use your operating system's notification
-center. Clicking one opens the run or the watch that caused it.
+center. Clicking one opens the run or the watch that caused it. If none appear, allow
+notifications for Roo in **System Settings → Notifications** on a Mac, or check
+**Settings → System → Notifications** (and Do Not Disturb) on Windows. Both run only while Roo
+is open.
 
 ## Scheduled tasks
 
@@ -13,7 +16,7 @@ A scheduled task is a prompt Roo runs for you on a timer, with the agent you cho
 
 ### Create one
 
-Open **Scheduled Tasks** and create one (the dialog is **Create Scheduled Task**), or let the agent offer: after a task that could recur (news, prices,
+Open **Scheduled Tasks** and click **New Task**, or let the agent offer: after a task that could recur (news, prices,
 reports), the agent can show a scheduling card pre-filled from the conversation.
 
 | Field | Options |
@@ -78,5 +81,5 @@ scheduled task, it runs no model, so it costs nothing per check.
 - Notifications are limited to one per watch every 15 minutes. Several changes at once are
   grouped ("N watched pages changed").
 
-Each watch card has a pause/resume switch, **Check now**, **Stop watching**, and a **Change
+Each watch card has a pause/resume switch, **Check now**, a delete button, and a **Change
 history** with the diffs.

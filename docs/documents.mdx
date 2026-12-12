@@ -14,8 +14,10 @@ Two ways in:
   the text before the turn.
 - Let the agent open them itself with **`document_read`**. It takes an absolute path, such as
   a file it just downloaded. In a chat turn it can also read files in your selected workspace
-  folder (relative paths work) and in your **Downloads** folder. Long documents come back a
-  page at a time by line, and the agent continues with an offset.
+  folder (relative paths work) and in your **Downloads** folder (the one in your user folder).
+  Long documents come back a page at a time by line, and the agent continues with an offset.
+- For a PDF open in a tab or behind a link, **`pdf_read`** reads it with your signed-in
+  session.
 
 | Format | How it's read |
 |---|---|
@@ -29,8 +31,13 @@ Two ways in:
 Roo uses the operating system's own text recognition, so nothing is bundled or downloaded:
 
 - **macOS**: Apple Vision. Scanned PDF pages are rasterized with PDFKit.
-- **Windows**: `Windows.Media.Ocr`. PDF pages are rasterized with `Windows.Data.Pdf`.
+- **Windows**: `Windows.Media.Ocr`. PDF pages are rasterized with `Windows.Data.Pdf`. It reads
+  with the languages installed for your Windows account; if it says no OCR language is
+  installed, add one in **Settings → Time & language → Language & region**. HEIC images are
+  OCR'd only on a Mac.
 - Other platforms report that OCR is unavailable.
+
+Roo OCRs up to 50 pages of a scanned PDF.
 
 Recognized lines are laid back out as rows, with tabs between widely separated columns, so
 tables in scans stay readable.
@@ -60,6 +67,9 @@ heuristic, so the agent is told to verify fields against the excerpt.
    be edited, and saves a new PDF. The original file is never modified.
 
 A typical request: *"Download the W-9 from this page and fill it from my attached details."*
+
+For a form on a web page, **`fill_from_document`** fills it from a file, pasted text or data.
+It shows a plan first, never submits, and never fills passwords, card numbers or CAPTCHAs.
 
 ## Creating files
 

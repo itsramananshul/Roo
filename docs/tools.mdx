@@ -5,9 +5,9 @@ description: "Every tool Roo's agent can call: what it does, whether it changes 
 
 {/* Built from packages/browser-mcp/src/tools/registry.ts and apps/server/src/api/services/mcp/server-tools.ts (names, titles and readOnlyHint). Keep in sync when either list changes. */}
 
-Roo serves **53 browser tools** and **15 server tools** on one MCP catalogue, plus `totp_fill` once you turn two-factor codes on and one `api_<site>_<name>` tool per saved site API adapter. Native model agents and CLI agents (Claude Code, Codex, OpenCode and the rest) get the same catalogue, and so does any external MCP client you connect to **Settings → Roo as MCP**. Native model agents also get a few tools that only make sense inside Roo's own agent loop (listed at the end).
+Roo serves **57 browser tools** and **19 server tools** on one MCP catalogue. It adds `totp_fill` once you turn two-factor codes on, `mac_apps` on macOS in Full access, and one `api_<site>_<name>` tool per saved site API adapter. Native model agents and CLI agents (Claude Code, Codex, OpenCode and the rest) get the same catalogue, and so does any external MCP client you connect to **Settings → Roo as MCP**. Native model agents also get a few tools that only make sense inside Roo's own agent loop (listed at the end).
 
-**Read-only** means the tool carries the MCP `readOnlyHint`: it changes nothing in the browser or in existing files. When an external client asks for a read-only catalogue, it gets only these. Tools that create a *new* file in the tool-output folder (the document creators, `pdf`, `image_annotate`) are marked read-only because nothing existing is modified.
+**Read-only** means the tool carries the MCP `readOnlyHint`: it changes nothing in the browser or in existing files. When an external client asks for a read-only catalogue (by adding `?read_only=1` to the URL), it gets only these, plus a `tabs` that can only list. Tools that create a *new* file in the tool-output folder (the document creators, `pdf`, `image_annotate`) are marked read-only because nothing existing is modified.
 
 ## Browser tools
 
@@ -21,6 +21,7 @@ Roo serves **53 browser tools** and **15 server tools** on one MCP catalogue, pl
 | `popups` | List and close tabs or windows that pages opened by themselves (`window.open`, `target=_blank`). | Changes state |
 | `navigate` | Load a URL, or go back, forward or reload. Returns a fresh snapshot. | Changes state |
 | `history` | Recent browsing history: URLs, titles, visit times and counts. | Read-only |
+| `tabs_read` | Read several open tabs in one call: title, URL and readable text for each. | Read-only |
 | `wait` | Pause for a time, or until text or a CSS selector appears (reports whether it matched). Over MCP, a long wait hands back before the client's per-call limit with how to continue. | Read-only |
 
 ### Seeing the page
@@ -35,7 +36,7 @@ Roo serves **53 browser tools** and **15 server tools** on one MCP catalogue, pl
 | `find` | Find elements from a plain-language description ("the login button", "basket") and get ranked candidates with refs and a suggested `act` call. Deterministic, no model call. | Read-only |
 | `screenshot` | A screenshot of the viewport or full page, returned inline. | Read-only |
 | `screenshot_marks` | A viewport screenshot with a numbered box on every interactive element, plus a table of mark → role, name, ref and x/y. | Read-only |
-| `computer` | Control a page by screenshot coordinates (click, drag, scroll, type, keys, zoom) for canvas apps, maps and widgets the snapshot cannot reach. Screenshots are scaled to at most 1280 px; coordinates map back to the page. Models trained on computer use (Claude 5, Opus 4.5 and 4.8, OpenAI computer-use models) get their provider's own computer tool, which runs through this one. | Changes state |
+| `computer` | Control a page by screenshot coordinates (click, drag, scroll, type, keys, zoom) for canvas apps, maps and widgets the snapshot cannot reach. Screenshots are scaled to at most 1280 px; coordinates map back to the page. Models trained on computer use (Claude 5, Opus 4.5 and 4.8 through the Anthropic provider; GPT-5.4 and later and `computer-use-preview` through OpenAI or ChatGPT) get their provider's own computer tool, which runs through this one. | Changes state |
 
 ### Acting on the page
 
@@ -65,21 +66,24 @@ Roo serves **53 browser tools** and **15 server tools** on one MCP catalogue, pl
 |---|---|---|
 | `site_permissions` | Grant, deny or reset a site's permission request (camera, microphone, location, notifications, clipboard…) for this browser session, without changing saved site settings. | Changes state |
 | `http_auth` | Detect an HTTP Basic/Digest sign-in prompt and, with credentials you gave for that site, sign in to that origin only. | Changes state |
-| `native_prompt` | Read or answer browser prompts outside any page, such as "Add extension?" or "Save password?" (print and other sheets on macOS). | Changes state |
+| `native_prompt` | Read or answer browser prompts outside any page, such as "Add extension?", "Save password?" or print sheets. macOS only for now; on Windows it returns an error. | Changes state |
 
 ### Extracting data
 
 | Tool | What it does | Access |
 |---|---|---|
 | `extract` | Pull tables, records (CSS item + fields) or auto-detected repeated items into JSON, CSV or XLSX, optionally after scrolling. Returns a preview and the file path. | Read-only |
+| `crawl` | Crawl a site section into JSON, CSV and XLSX, following pagination and optionally each item's detail page. Obeys robots.txt and can resume. | Changes state |
 
 ### Reading documents
 
 | Tool | What it does | Access |
 |---|---|---|
+| `pdf_read` | Read a PDF open in a tab, or behind a link, with your signed-in session. Scanned pages are OCR'd. | Read-only |
 | `document_read` | Read a local PDF (scanned pages OCR'd), DOCX, XLSX, PPTX, CSV, Markdown, text, JSON, HTML or image (OCR) as text, paginated by line. | Read-only |
 | `document_parse_invoice` | Extract vendor, invoice number, dates, currency, subtotal, tax, total and line items from an invoice file or text, with arithmetic checks. | Read-only |
 | `pdf_form` | Inspect a fillable PDF's fields, or fill them (optionally flattening) into a new PDF. The source is never modified. | Changes state |
+| `fill_from_document` | Fill a web form from a file, pasted text or data. Shows a plan first, never submits, and never fills passwords, card numbers or CAPTCHAs. | Changes state |
 
 ### Creating files
 
@@ -92,6 +96,13 @@ Roo serves **53 browser tools** and **15 server tools** on one MCP catalogue, pl
 | `document_csv` | Create an RFC 4180 CSV file from a header and rows. | Read-only |
 | `document_pptx` | Create a 16:9 PowerPoint deck: title slide, one slide per entry with bullets, speaker notes. | Read-only |
 | `image_annotate` | Draw rectangles, arrows and labels on an image or a fresh screenshot and save a new PNG. | Read-only |
+
+### Video and audio
+
+| Tool | What it does | Access |
+|---|---|---|
+| `video` | Work with a video or audio player in a tab, in a hidden muted copy of the page: transcript, screenshots, on-screen text, slides, chapters, clips. | Changes state |
+| `audio` | Transcribe an audio file or link on this computer. Voice Memos recordings and Apple translation are macOS only. | Read-only |
 
 ### Developer and site tools
 
@@ -127,12 +138,22 @@ These need Roo's database or the calling conversation, so the server adds them t
 | `sandbox_write` | Write or append a text file in this conversation's sandbox folder. | Changes state |
 | `sandbox_read` | Read a text file from the sandbox folder. | Read-only |
 | `sandbox_list` | List files in the sandbox folder. | Read-only |
-| `recall` | Search pages you have visited in Roo (browsing memory, off unless you turn it on): title, URL, visit time and a matching snippet. Not a web search. | Read-only |
+| `recall` | Search pages you have visited in Roo (browsing memory, on unless you turn it off): title, URL, visit time and a matching snippet. Not a web search. | Read-only |
 | `ask_user` | Pause and ask you something: a question (optionally with choices), an approval before a risky step such as paying, sending or deleting, or a takeover where you finish something in a tab (a CAPTCHA, a sign-in) and press Done. The run waits until you answer or press Stop; a question left open when the run ends is withdrawn. | Read-only |
+| `ask_user_wait` | Keep waiting on a question `ask_user` handed back before the client's time limit. | Read-only |
+| `python` | Run Python in a persistent session in the conversation's workspace, with numpy, sympy, pandas, scipy and matplotlib. | Changes state |
+| `code_check` | Run code against test cases (Python, JavaScript/TypeScript, C/C++, Java) with time and memory limits. | Changes state |
+| `math` | Exact math and science: algebra, calculus, units, constants, molar mass, equation balancing, PubChem lookups. | Read-only |
+| `plot` | Plot and fit data, or render an equation, to an image file. | Changes state |
+| `cite` | Turn a DOI, ISBN, arXiv id or link into a formatted citation (APA, MLA, Chicago, ACS, BibTeX). | Read-only |
 | `storage_state` | Save a site session (the page's cookies plus its local and session storage), encrypted, and restore it later. The agent only sees an id and counts. Saved sessions are listed in **Settings → Memory**. | Changes state |
-| `totp_fill` | Off until you turn on **Settings → Memory → Two-factor codes** and save a site's setup key. Types the current authenticator code into a field on that site over HTTPS; the agent never sees the key or the code. | Changes state |
+| `totp_fill` | Off until you turn on **Fill two-factor codes** in **Settings → Memory → Two-factor codes and saved sessions** and save a site's setup key. Types the current authenticator code into a field on that site over HTTPS; the agent never sees the key or the code. | Changes state |
 | `site_api` | Turn a site's own JSON endpoints into typed adapters: discover them from captured traffic, save one per site (URL template, parameters, response shape; no tokens), list, call from the page with your cookies, delete. Saved adapters also appear as `api_<site>_<name>` tools. | Changes state |
-| `mac_apps` | Operate native macOS apps through the Accessibility API: open apps and files, read the window, click, type, use menus, take screenshots. Never types passwords; asks before deleting anything you didn't ask to delete. Offered to CLI agents over MCP only on macOS in Full access. | Changes state |
+| `mac_apps` | Operate native macOS apps through the Accessibility API: open apps and files, read the window, click, type, use menus, take screenshots. Never types passwords; asks before deleting anything you didn't ask to delete. Offered only on macOS in Full access, to the native agent and to CLI agents. | Changes state |
+
+On macOS, `python`, `code_check` and `plot` run sandboxed: no network, and writes only in the
+conversation's workspace. On Windows they run unconfined, with your account's permissions, in
+every access mode.
 
 ## Native agent only
 
@@ -143,8 +164,9 @@ These are attached inside Roo's own agent loop and are not served over MCP. CLI 
 | `filesystem_read` | Read a file with line numbers (or an image), paginated. Without a workspace folder it reads only files Roo's tools produced. | Always |
 | `filesystem_ls`, `filesystem_find`, `filesystem_grep` | List, glob and regex-search inside the selected workspace folder. | A workspace folder is selected |
 | `filesystem_write`, `filesystem_edit`, `filesystem_bash` | Create or overwrite files, make exact-match edits, and run shell commands in the workspace folder. | A workspace folder is selected, in Full access or Manual (withheld in Auto) |
-| `sandbox_exec` | Run a shell command in the conversation's sandbox folder. No time limit: it runs until it exits or you press Stop, which kills the whole process tree. | Full access only |
+| `sandbox_exec` | Run a shell command in the conversation's sandbox folder (`/bin/sh` on macOS, `cmd.exe` on Windows). No time limit: it runs until it exits or you press Stop, which kills the whole process tree. | Full access only |
 | `goal_complete`, `goal_blocked` | End a `/goal`: complete with a summary, or blocked with what only you can resolve (login, CAPTCHA, 2FA, payment, real ambiguity). | Always attached; they do nothing unless a goal is set |
+| `tool_search`, `tool_run` | Look up and run any tool left out for a model with a small context window. | Context window below 32K tokens |
 | `suggest_schedule`, `suggest_app_connection` | Offer to schedule a task that could recur, or to connect an app. Both appear as cards in the chat. | Interactive chats, not scheduled runs |
 
 In Full access, the native agent's `sandbox_*` tools also accept absolute and `~` paths, so they can work anywhere your user account can. See [Access modes](access-modes.mdx).

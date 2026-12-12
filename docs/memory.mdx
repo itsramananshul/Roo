@@ -18,8 +18,8 @@ learning step described below.
 | **Instruction** | How you want the assistant to behave |
 | **Site rule** | A standing rule for one website ("on github.com, open PRs as drafts"). It applies only while the agent works on that site or its subdomains |
 
-Each note shows whether you added it or it was **learned from a chat**, which conversation it
-came from, and how often it has been used. **Pinned** notes go into every turn.
+Each note shows whether you added it or it was **learned from a chat**. **Pinned** notes
+("always included") go into every turn, up to eight of them.
 
 ## How Roo learns
 
@@ -28,15 +28,17 @@ message and the reply and proposes up to five new notes (each up to 500 characte
 note can replace older notes that turn was shown, so a changed preference overwrites the stale
 one instead of contradicting it. This never delays or changes the answer you got.
 
-Learning uses the model provider of the conversation. When the conversation uses a CLI agent,
-it uses your first configured model provider instead. With no model provider at all, nothing
-is learned automatically, but notes you add by hand still work.
+Learning uses your selected model provider, whatever the conversation used. If you selected a
+CLI agent, it uses your first model provider instead, and that provider needs a model set. With
+no model provider at all, nothing is learned automatically, but notes you add by hand still
+work.
 
 Roo also keeps one short summary per conversation (with secrets redacted) for **recall**.
 
 ## How Roo uses memory
 
-On each turn Roo gives the agent, inside an untrusted-data block:
+On each turn Roo gives the agent, in a separate memory block (with prompt tags stripped from
+the notes):
 
 - pinned notes plus notes that match your message (full-text search), up to 12;
 - up to 4 summaries of related past conversations;
@@ -63,13 +65,15 @@ A note you type with a secret in it gets an error. A learned note with a secret 
 
 **Settings → Memory**:
 
-- **Learn notes from chats**: automatic learning on or off.
+- **Learn notes from chats**: memory notes on or off. When it's off, Roo learns nothing new
+  and gives the agent no notes or site rules, including ones you wrote. Nothing is deleted.
 - **Recall past conversations**: conversation summaries on or off.
-- **Add a note** of any kind. Notes you write are kept even when learning is off.
+- **Add a note** of any kind.
 - **Search notes**, filter by kind, **pin** ("Always include note"), edit and delete.
 - **Past conversations** lists the recall summaries.
 
-Turning a switch off stops new learning or recall. It doesn't delete what's stored.
+Turning a switch off doesn't delete what's stored. The same page also holds two-factor codes
+and saved site sessions; see [Everyday browsing](browsing.mdx#sign-ins-stay-yours).
 
 In a conversation, the **Memory** pill under the composer turns memory off for that
 conversation only. Chats in an incognito window never read or write memory, whatever the

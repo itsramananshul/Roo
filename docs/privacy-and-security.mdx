@@ -8,7 +8,8 @@ description: "What Roo stores, what leaves your computer, and the protections ar
 Roo has no Roo account, no Roo cloud and no sync. Everything it keeps is in **the Roo data
 folder** in your user account: `~/Library/Application Support/Roo/data` on macOS and
 `%LOCALAPPDATA%\Roo\data` on Windows. The browser profile (tabs, bookmarks, history, saved
-passwords, cookies) sits next to it in `profile`, and the logs in `logs`.
+passwords, cookies) sits next to it in `profile`, the logs in `logs`, and downloaded updates in
+`updates`.
 
 | What | Where |
 |---|---|
@@ -16,7 +17,6 @@ passwords, cookies) sits next to it in `profile`, and the logs in `logs`.
 | Documents the agent created, files it downloaded, page captures | The tool-output folder (readable only by your account) |
 | Each conversation's scratch files | One sandbox folder per conversation (readable only by your account) |
 | Instructions Roo gives CLI agents (`CLAUDE.md`, `AGENTS.md`) | A shared working folder for CLI agents |
-| Downloaded update installers and the last install log | An `updates` folder |
 | Two-factor setup keys and saved site sessions (`storage_state`), encrypted | A `vault` folder (readable only by your account) |
 | Saved site API adapters (URL templates and response shapes, no tokens) | A `site-apis` folder |
 

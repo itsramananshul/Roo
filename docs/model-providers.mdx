@@ -13,18 +13,20 @@ per conversation.
 |---|---|
 | Anthropic | Claude models |
 | OpenAI | GPT models |
-| Google | Gemini models |
+| Google (**Gemini** in the picker) | Gemini models |
 | OpenRouter | Many vendors' models through one key |
-| Azure OpenAI | Needs your resource name or endpoint URL |
-| Amazon Bedrock | AWS access key, secret, region and optional session token |
-| Moonshot | Kimi models |
-| OpenAI-compatible | Any endpoint that speaks the OpenAI API: give a base URL, an optional key and optional extra headers |
+| Azure | Azure OpenAI. Needs your resource name or endpoint URL |
+| AWS Bedrock | AWS access key, secret, region and optional session token |
+| Moonshot AI | Kimi models |
+| OpenAI Compatible | Any endpoint that speaks the OpenAI API: give a base URL, an optional key and optional extra headers |
 
 ## Sign in with a subscription
 
 No API key needed. Roo signs in on your behalf and keeps the token in its local database:
 
-- **ChatGPT Plus/Pro**: sign in with your OpenAI account in the browser.
+- **ChatGPT** (Plus or Pro plan): sign in with your OpenAI account in the browser. Sign-in
+  uses a local callback on port 1455; if it says the port is in use, finish or close a running
+  Codex CLI login and try again.
 - **GitHub Copilot**: Roo shows a device code. Enter it on GitHub and authorize.
 - **Qwen Code**: the same device-code flow, on Qwen's site.
 
@@ -40,6 +42,8 @@ Run models on your own computer and nothing leaves it:
 Start the app, load a model, then add the provider in Roo with that model's id. Agent work
 needs a long context. Give the model a large context length in Ollama or LM Studio, and set
 the same **context window** on the provider in Roo so Roo manages the conversation to fit.
+With a window under 32K tokens, Roo sends only the core browser tools and lets the model look
+up the rest as it needs them.
 
 ## Provider settings
 
