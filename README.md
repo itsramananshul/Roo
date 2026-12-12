@@ -26,7 +26,7 @@ schedules, playbooks and files stay in a local database and folder on your compu
   the goal complete or blocked.
 - **It knows the page.** The visible text, headings and metadata of the active tab, and of
   every tab you `@`-mention, go with each message.
-- **47 browser tools**, plus server tools for playbooks, page watches, browsing memory, a
+- **57 browser tools**, plus server tools for playbooks, page watches, browsing memory, a
   sandbox workspace and questions back to you. See the [tools reference](docs/tools.mdx).
 - **Real documents.** Read PDF, DOCX, XLSX, PPTX, CSV and images, with native OCR for scans.
   Create PDF, Word, Excel, CSV and PowerPoint files. Fill PDF forms and parse invoices.
@@ -95,7 +95,8 @@ can solve), the agent pauses with `ask_user` and waits for your answer.
 - **Branch** from any message, **edit and resend** into a new branch, or **replay** a
   request. The original conversation is never rewritten.
 - **Run timeline**: every tool call with status, duration, arguments and screenshots.
-- **Search** across all conversations, memory and, if you turn it on, pages you've visited.
+- **Search** across all conversations, memory and pages you've visited (unless browsing
+  memory is off).
 - **Previews** of files the agent mentions: images and PDFs inline, the first 50 rows of a
   CSV, and open/download cards for Office files.
 - **Voice**: click to dictate or hold a hotkey (Right Option/Alt by default), and have any
@@ -127,7 +128,7 @@ can solve), the agent pauses with `ask_user` and waits for your answer.
 - **Memory** learns standing facts after each turn and recalls past conversations when a
   question looks related. Site rules apply only on their site. The credential guard
   refuses passwords, API keys, tokens, one-time codes, card numbers and private keys.
-- **Browsing memory** (off by default) remembers the text of pages you visit for 90 days,
+- **Browsing memory** (on unless you turn it off) remembers the text of pages you visit for 90 days,
   skipping incognito windows and pages with password or payment fields.
 - **Playbooks** turn a finished run into numbered steps you can run by name ("Run playbook
   weekly report"). Site playbooks are shown to the agent whenever you're on that site.
@@ -137,7 +138,8 @@ can solve), the agent pauses with `ask_user` and waits for your answer.
 - Conversations, memory, playbooks, schedules, watches and provider keys live in a local
   SQLite database. There is no Roo account and no cloud sync.
 - Chats in an incognito window are never stored or learned from.
-- Page text, tool output and memory reach the model inside untrusted-data blocks.
+- Page text and tool output reach the model inside untrusted-data blocks. Memory goes in its
+  own block, with prompt tags stripped.
 - Phone access is off by default. Pairing codes are six digits, single-use, expire after
   five minutes and die after ten wrong tries. Only SHA-256 hashes of device tokens are
   stored, and the phone can reach only an allowlist of routes.
@@ -195,7 +197,8 @@ Roo keeps everything in **the Roo data folder** in your user account:
   instructions Roo gives them
 - downloaded update installers and the last install log
 
-Folder names on disk are being finalized, so these docs don't hardcode paths. Deleting a
+The data folder is `~/Library/Application Support/Roo/data` on macOS and
+`%LOCALAPPDATA%\Roo\data` on Windows; downloaded updates go in `updates` next to it. Deleting a
 conversation or a memory note in the app removes it from the database.
 
 ## Build from source

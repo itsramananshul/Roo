@@ -14,18 +14,28 @@ over your network.
 2. **Show a pairing code.** Click **Show pairing code**. Roo shows a QR code, a six-digit code, and this computer's network addresses (every non-loopback IPv4 address, so a Tailscale `100.x.y.z` address is listed when Tailscale is connected).
 3. **Pair.** Scan the QR code with the phone, or open the shown address on the phone and type the code. The phone stores its device token, and you're in.
 
+Roo's server listens only on this computer until you allow paired phones. On Windows, the
+first time you do, Windows Firewall asks about Roo's server: allow it on private networks, or
+the phone can't connect.
+
+The QR code uses the first address in the list. If it doesn't open on the phone, type another
+listed address. If you change networks or connect Tailscale later, reopen
+**Settings → Phone control** so Roo serves the new address.
+
 ## What the phone can do
 
 - list conversations and agents, and open a conversation with its pinned agent;
-- send a message and start a run;
+- send a message and start a run, or add a message to a run that is still going;
+- pick the model, the coding agent and its model, and the access mode;
 - watch the reply stream in, with tool activity;
 - stop a run;
 - answer the agent's questions. When the agent pauses with `ask_user`, the question appears
   at the top of the phone page (the phone vibrates for a new one where supported): pick a
   choice or type an answer, **Approve** or **Deny** a risky step, or press **Done** once you've
   finished something in a handed-over tab;
-- view a **screenshot of the active tab**. On Windows with `ffmpeg` on the PATH, it can also
-  show the **whole screen** (3 frames a second, stopping after 30 seconds without a viewer).
+- view a **screenshot of the active tab**. On Windows with `ffmpeg` installed and on the PATH,
+  it can also show the **whole screen** (3 frames a second, stopping after 30 seconds without a
+  viewer). Roo doesn't include ffmpeg, and the whole-screen view isn't available on a Mac.
 
 It cannot reach settings, memory, provider keys or any other part of Roo.
 
@@ -38,8 +48,9 @@ It cannot reach settings, memory, provider keys or any other part of Roo.
 - **Tokens** are random 32-byte values. Roo stores only their SHA-256 hash. **Paired devices**
   shows when each phone was paired and last used, and you can revoke any of them.
 - **Allowlist.** The phone's requests go through a proxy that forwards only these calls:
-  list and read conversations, list agents and providers, list runs, read a run's state and
-  stream, send a message, stop a run, and list and answer the agent's pending questions. Everything else returns 404, whatever token is
+  list and read conversations, list agents, their models and providers, list runs, read a
+  run's state and stream, send a message, add a message to a running run, stop a run, and list
+  and answer the agent's pending questions. The tab and screen views need the same token. Everything else returns 404, whatever token is
   presented. The proxy drops the phone's credentials and re-issues each call to Roo locally.
 - **Plain HTTP.** Traffic on your network is not encrypted. Use it on a network you trust,
   or over Tailscale or another VPN, and never forward the port to the internet.

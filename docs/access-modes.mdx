@@ -4,14 +4,14 @@ description: "Full access, Auto and Manual: exactly what the agent may do in eac
 ---
 
 The pill under the composer sets how much the agent may do in this conversation. The default
-is **Full access**. No mode adds per-action approval prompts: you choose the level up front,
-and the agent works without interrupting you.
+is **Full access**. No mode adds pop-up approval prompts: you choose the level up front. In
+**Manual**, the agent asks in the chat before it changes anything.
 
 | Mode | In the picker | In one line |
 |---|---|---|
 | **Full access** | "Acts on pages and files without asking" | The agent can act anywhere on your computer that your user account can |
 | **Auto** | "Browses freely; leaves your files and shell alone" | Fully autonomous in the browser, read-only on your disk, no shell |
-| **Manual** | "Acts only when you explicitly order it" | Same tools as Full access, but it only changes things when your message tells it to |
+| **Manual** | "Acts only when you explicitly order it" | Same tools as Full access, but it says what it will change and waits for your go-ahead |
 
 ## What each mode allows
 
@@ -19,15 +19,22 @@ For a **native model agent** (a provider you added in Roo):
 
 | | Full access | Auto | Manual |
 |---|---|---|---|
-| Browser tools (read, click, type, navigate, tabs, downloads, documents…) | Yes | Yes | Yes; changes only on explicit orders |
-| Server tools (playbooks, page watches, sandbox files) | Yes | Yes | Yes; changes only on explicit orders |
+| Browser tools (read, click, type, navigate, tabs, downloads, documents…) | Yes | Yes | Yes; changes only after your go-ahead |
+| Server tools (playbooks, page watches, sandbox files) | Yes | Yes | Yes; changes only after your go-ahead |
 | Workspace folder: read, list, find, grep | Yes | Yes | Yes |
-| Workspace folder: write, edit, shell | Yes | No | Yes; only on explicit orders |
+| Workspace folder: write, edit, shell | Yes | No | Yes; only after your go-ahead |
+| Compute tools (`python`, `code_check`, `plot`) | Yes | Yes | Yes |
 | Sandbox file tools reach outside the sandbox (absolute and `~` paths) | Yes | No | No |
 | `sandbox_exec` shell | Yes, unconfined | No | No |
 
 The workspace tools exist only when you have picked a folder with the workspace control in
-the composer. Without one, the file tools can read only the files Roo's own tools produced.
+the composer. Without one, the file tools can read only the files Roo's own tools produced
+(and `document_read` can also open files in your Downloads folder).
+
+The compute tools run code the model writes. On macOS they are sandboxed in every mode: no
+network, and writes only in the conversation's folder. On Windows there is no such sandbox, so
+they run with your account's permissions, in Auto too. Use **Manual** on Windows if that
+matters.
 
 For a **CLI agent** (Claude Code, Codex, OpenCode…):
 
@@ -35,34 +42,39 @@ For a **CLI agent** (Claude Code, Codex, OpenCode…):
   approves the permission requests the CLI raises.
 - **Full access** also switches the CLI into its own unattended mode: `bypassPermissions` for
   Claude Code, full access for Codex, or the mode ids you set on a custom agent.
-- **Auto** and **Manual** leave the CLI in its own default permission mode. **Manual** adds
-  the explicit-orders rule to its instructions.
+- **Auto** and **Manual** leave the CLI in its own default permission mode.
+- Each mode adds its own rule to the CLI's instructions: Full access says finish without
+  asking, Auto says ask only for what you alone can resolve, Manual says ask before any change.
 - A CLI agent always keeps its own file and shell tools. Auto mode restricts Roo's tools,
   not the CLI's.
 
 ## What "Manual" means
 
-Manual is a rule, not a smaller toolset. The tools stay available because the same message
-that asks for something may also authorize it. The agent is told:
+Manual is a rule, not a smaller toolset. The tools stay available, and the agent asks in the
+chat before using one that changes something. The agent is told:
 
-> Act on the browser only when the current user message explicitly orders it: clicking,
-> typing, submitting, navigating, opening or closing tabs, and filesystem writes. When the
-> message only asks a question, asks for an opinion, or asks you to look at something,
-> observe and report.
+> Manual mode: ask before you do anything. Before any action that changes something
+> (clicking, typing, submitting, navigating, opening or closing tabs, filesystem writes), say
+> exactly what you will do and wait for the user's go-ahead; it covers the steps you
+> described, not new ones. Reading pages, snapshots and answering questions need no
+> permission; when the message only asks a question or asks you to look, observe and report
+> without changing anything.
 
 Use it when you want to look and ask without anything changing behind your back.
 
 ## The sandbox, plainly
 
 Every conversation gets its **own private scratch folder** inside the Roo data folder. It is
-created on first use, readable only by your account, and kept between turns. The agent uses
+created on first use, kept between turns, and readable only by your account (on Windows, it
+has the same permissions as the rest of your user folder). The agent uses
 it for scripts, intermediate data and converted files:
 
 - `sandbox_write`, `sandbox_read` and `sandbox_list` work inside that folder. Paths that try
   to climb out, including through symlinks, are rejected. CLI agents get these three tools
   too.
-- `sandbox_exec` runs a shell command with the sandbox folder as its working directory. It
-  is offered **only in Full access**, and there it is **not confined**: the command runs with
+- `sandbox_exec` runs a shell command (`/bin/sh` on macOS, `cmd.exe` on Windows; start
+  PowerShell with `powershell -Command …` if you need it) with the sandbox folder as its
+  working directory. It is offered **only in Full access**, and there it is **not confined**: the command runs with
   your permissions and can read, change and delete files anywhere your account can, install
   software and use the network. Roo strips its own secrets (provider keys, tokens) from the
   command's environment. There is no time limit, and pressing **Stop** kills the command and

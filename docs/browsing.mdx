@@ -10,7 +10,7 @@ already signed in to.
 
 ## The agent, on your terms
 
-- **Alt+A** or the Roo toolbar button ("Ask Roo") opens and closes the side panel.
+- **Alt+A** (**Option+A** on a Mac) or the Roo toolbar button opens and closes the side panel.
 - While the agent works in a tab, that tab glows and shows a **Stop** button, so you always
   know where it's acting. Stop ends the run.
 - Runs keep going in the background. Switch tabs, keep reading, or close the panel; the
@@ -48,13 +48,22 @@ battery recycling I read last week"*. It is controlled by **Remember pages I vis
   saved.
 - **Never remember these sites** starts with government, banking and payments, health, and
   account and password-manager sites. Add or remove entries as you like.
-- **Pause memory on this site** in the side panel's **More** menu stops recording one site;
-  lift the pause from the same menu or from the **Paused sites** list in settings.
+- **Pause memory on** *site* in the side panel's **More** menu stops recording that site.
+  **Remember** *site* **again** in the same menu, or the **Paused sites** list in settings,
+  lifts the pause.
 - **Delete everything** removes every remembered page.
 
 Remembered pages show up under **Pages I've seen** in the side panel's search, and the agent
 can search them with its `recall` tool. Recall looks only at pages you've already seen; it is
 not a web search.
+
+## Bring your data from another browser
+
+**Settings → Import from another browser** brings bookmarks, recent history and saved
+passwords from Chrome, Edge, Brave, Comet and Opera on macOS and Windows, and from Safari on a
+Mac. It runs on this computer and uploads nothing. Website sign-ins (cookies) can't be moved:
+sign in once in Roo. Details, including passwords a browser locks to itself, are in
+[Privacy & security](privacy-and-security.mdx#import-from-another-browser).
 
 ## Sign-ins stay yours
 
@@ -63,7 +72,8 @@ credentials into a page it navigated to on its own, only into pages you opened o
 to. When it hits a login wall, a CAPTCHA or a payment step, it can hand you the tab and wait
 until you're done.
 
-If you turn on **Settings → Memory → Two-factor codes** and save a site's authenticator setup
+If you turn on **Fill two-factor codes** in **Settings → Memory → Two-factor codes and saved
+sessions** and save a site's authenticator setup
 key, the agent can fill that site's current code for you without ever seeing it. The agent can
 also save a signed-in session (cookies and site storage, encrypted) and restore it later; you
 can delete saved sessions on the same settings card.

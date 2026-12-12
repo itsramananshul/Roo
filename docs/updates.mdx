@@ -20,7 +20,7 @@ profile stay where they are.
 ## Installing
 
 1. **Download & install** fetches the installer for your machine: `Roo-<version>-arm64.dmg`
-   or `-x64.dmg` on macOS, `Roo-<version>-x64-setup.exe` on Windows. Asset names are matched
+   on macOS, `Roo-<version>-x64-setup.exe` on Windows. Asset names are matched
    exactly, so a file for another version or architecture is never picked.
 2. The download is checked against its expected **size** and the **SHA-256** that GitHub
    publishes for the asset. If GitHub publishes no checksum, Roo refuses to install the file
@@ -39,6 +39,9 @@ A small helper script takes over:
 3. It moves the running app aside to `Roo.app.previous`, copies the new one into the same
    place, verifies it again, and clears the download quarantine flag.
 4. It reopens Roo on the new version.
+
+After an update, macOS may ask once whether Roo's browser may use its keychain entry. Choose
+**Always Allow**, or saved sign-ins and cookies stay locked.
 
 If anything fails after the old app is moved, the helper restores it and reopens the old
 version. Settings → Updates then reports the failed attempt.
@@ -63,8 +66,9 @@ SHA-256, the Windows path runs no signature check of its own.
 
 ## Where downloads go
 
-Installers are downloaded into an `updates` folder in the Roo data folder. The last install's
-outcome and log are written next to them.
+Installers are downloaded into `~/Library/Application Support/Roo/updates` on macOS and
+`%LOCALAPPDATA%\Roo\updates` on Windows. The last install's outcome and log are written next
+to them.
 
 For maintainers, the release checklist (asset names, version stamping, publishing) is the
 `RELEASING.md` file next to the agent platform's developer README.

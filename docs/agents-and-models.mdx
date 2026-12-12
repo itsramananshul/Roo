@@ -21,10 +21,10 @@ Add them in **Settings → AI & Agents**:
 
 | Kind | Providers |
 |---|---|
-| API key | Anthropic, OpenAI, Google, OpenRouter, Azure, Amazon Bedrock, Moonshot |
+| API key | Anthropic, OpenAI, Google (**Gemini** in the picker), OpenRouter, Azure, AWS Bedrock, Moonshot AI |
 | Any compatible endpoint | OpenAI-compatible (base URL, optional key and headers) |
 | Local | Ollama, LM Studio |
-| Sign in with a subscription | ChatGPT Plus/Pro, GitHub Copilot, Qwen Code |
+| Sign in with a subscription | ChatGPT (Plus or Pro plan), GitHub Copilot, Qwen Code |
 
 Keys are stored in Roo's local database. The server's list endpoints never return them;
 they only report whether a key is set. Step-by-step setup for each kind, including local
@@ -43,7 +43,8 @@ an MCP server, so Claude Code or Codex can drive your browser, read documents an
 playbooks just like a native agent.
 
 - **Claude Code** and **Codex** are built in. Roo launches their pinned ACP adapter packages
-  with the Bun bundled in Roo, falling back to a Bun on your PATH and then to `npx`.
+  with the Bun bundled in Roo, falling back to a Bun on your PATH and then to `npx`. If your
+  own `claude` or `codex` is at least as new as the one the adapter ships, Roo uses yours.
 - **Everything else** runs as a *custom* agent: a command line that starts the CLI in ACP
   mode (for example `opencode acp` or `gemini --acp`).
 
@@ -56,7 +57,10 @@ working directory instead.
 **Scan & refresh** is in **Settings → AI & Agents** and in the provider picker's menu. It does
 two things:
 
-1. **Scans** your login-shell PATH for these CLIs and adds each one you don't have yet:
+1. **Scans** for these CLIs and adds each one you don't have yet. On macOS it searches your
+   login shell's PATH plus common install folders such as `~/.local/bin` and
+   `/opt/homebrew/bin`. On Windows it searches the PATH Roo started with and finds `.exe`,
+   `.cmd` and `.bat` files, so quit and reopen Roo after installing a CLI. The CLIs:
    Claude Code, Codex, OpenCode, Gemini CLI, Qwen Code, Goose, Cursor Agent, Kimi CLI,
    Auggie, Hermes and OpenClaw. For CLIs that aren't built in, Roo reads the binary's own
    `--help` to choose the right ACP flag or subcommand. A CLI whose help advertises no ACP
@@ -110,6 +114,6 @@ list. A custom agent has:
 
 ## Roo as an MCP server
 
-Other tools can use Roo's browser tools too: **Settings → Roo as MCP** shows the server URL and
-quick-setup snippets (for example for Claude Code and Claude Desktop) that connect an external
-MCP client to the same tool catalogue. See [Roo as MCP](roo-as-mcp.mdx).
+Other tools can use Roo's browser tools too: **Settings → Roo as MCP** connects Roo to MCP
+clients it finds on your computer with one click, and **Show manual setup** gives the server
+URL and copy-ready snippets for the rest. See [Roo as MCP](roo-as-mcp.mdx).

@@ -9,14 +9,35 @@ updater offers.
 
 ## macOS
 
-1. **Download the DMG.** From the [latest release](https://github.com/itsramananshul/Roo/releases/latest), download `Roo-<version>-arm64.dmg` for Apple Silicon. An Intel build, `Roo-<version>-x64.dmg`, is attached only to releases that include one.
+Needs an Apple Silicon Mac (M1 or later) with macOS 13 (Ventura) or later. There is no Intel
+build.
+
+1. **Download the DMG.** From the [latest release](https://github.com/itsramananshul/Roo/releases/latest), download `Roo-<version>-arm64.dmg`.
 2. **Install.** Open the DMG and drag **Roo** into **Applications**.
-3. **Launch.** Open Roo from Applications. The side panel opens with **Alt+A** or the Roo toolbar button.
+3. **Launch.** Open Roo from Applications. Roo is signed but not notarized, so the first time
+   macOS may say it is from an unidentified developer. Right-click Roo and choose **Open**, or
+   allow it in **System Settings → Privacy & Security → Open Anyway**.
 
 ## Windows
 
-1. **Download the installer.** From the [latest release](https://github.com/itsramananshul/Roo/releases/latest), download `Roo-<version>-x64-setup.exe` (64-bit).
-2. **Run it.** Run the installer, follow its steps, then start Roo.
+Needs 64-bit Windows 10 or 11.
+
+1. **Download the installer.** From the [latest release](https://github.com/itsramananshul/Roo/releases/latest), download `Roo-<version>-x64-setup.exe`.
+2. **Run it.** The installer isn't code-signed, so Windows SmartScreen may show "Windows
+   protected your PC": choose **More info**, then **Run anyway**. Your browser may also flag
+   the download as uncommon.
+3. **Install.** It needs no administrator rights and installs into
+   `%LOCALAPPDATA%\Programs\Roo`. It adds a Start menu shortcut, and a desktop shortcut if you
+   tick it. If Roo is running, the installer closes it first.
+
+## First launch
+
+The first launch opens a setup page where you pick a model provider or a coding-agent CLI.
+After that, the side panel opens with **Alt+A** (**Option+A** on a Mac) or the Roo toolbar
+button. See [Quick start](quickstart.mdx).
+
+To bring your bookmarks, history and passwords along, use **Settings → Import from another
+browser** (Chrome, Edge, Brave, Comet and Opera, and Safari on a Mac).
 
 ## Linux
 
@@ -36,3 +57,10 @@ yourself.
 ## Updating
 
 Roo updates itself from the same releases. See [Updates](updates.mdx).
+
+## Uninstalling
+
+Roo keeps your data in `~/Library/Application Support/Roo` on macOS and `%LOCALAPPDATA%\Roo` on
+Windows. On a Mac, quit Roo and delete `Roo.app`, then that folder if you want your data gone.
+On Windows, uninstall **Roo** from **Settings → Apps**. The uninstaller leaves the data folder;
+delete it yourself if you want it gone.

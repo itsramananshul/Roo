@@ -9,17 +9,25 @@ real, signed-in browser.
 
 ## Connect a client
 
-Open **Settings → Roo as MCP**. The **Roo MCP Server** card shows the server URL, and you can
-change the **Server port** there. **Quick setup** gives a copy-ready snippet for each client:
+Open **Settings → Roo as MCP**. **Connected agents** lists the MCP clients Roo finds on your
+computer (Claude Code, Cursor, VS Code, Codex, OpenCode, Antigravity and Zed). Press **Connect**
+to add Roo to one, with no copy and paste, and **Disconnect** to remove it.
+
+For anything else, open **Show manual setup**. It gives a copy-ready snippet for each client:
 
 | Client | How |
 |---|---|
 | Claude Code | One `claude mcp add --transport http …` command |
 | Codex | One `codex mcp add …` command |
-| Claude Desktop | A `claude_desktop_config.json` entry that bridges with `mcp-remote` |
+| Claude Desktop | A `claude_desktop_config.json` entry that bridges with `mcp-remote` (needs Node.js) |
 | Other agents | A JSON entry with `type` and `url` for any client that takes an HTTP MCP server |
 
 Paste the snippet, restart the client if it needs it, and Roo's tools appear in that client.
+
+The server URL is usually `http://127.0.0.1:9216/mcp`. If that port is busy when Roo starts,
+Roo takes the next free one, so check this page if a client stops connecting. Roo's launcher
+sets the port at every start, so to choose one, set the `ROO_SERVER_PORT` environment variable
+before starting Roo.
 **Available Tools** on the same page lists what the server offers.
 
 ## What clients get
@@ -29,7 +37,11 @@ External clients get the same catalogue as Roo's own agents; see the
 
 - The sandbox tools need a Roo conversation, so they answer with an error for an external
   client.
-- A client that asks for a read-only catalogue gets only the tools marked read-only.
+- A client that asks for a read-only catalogue (add `?read_only=1` to the URL) gets only the
+  tools marked read-only.
+- `mac_apps` is not offered to external clients.
+- `python` and the other compute tools work in one workspace shared by all external clients.
+  On Windows they run unconfined (see [Access modes](access-modes.mdx)).
 
 You don't need this page to use Claude Code or Codex **inside** Roo's side panel; Roo connects
 them itself. See [Agents & models](agents-and-models.mdx#cli-agents).

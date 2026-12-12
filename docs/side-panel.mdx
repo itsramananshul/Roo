@@ -3,7 +3,7 @@ title: "The side panel and chat"
 description: "One composer for questions and tasks, with attachments, steering, goals, branching, search, a run timeline and voice."
 ---
 
-The side panel is where you work with Roo. Open it with **Alt+A** or the Roo toolbar button
+The side panel is where you work with Roo. Open it with **Alt+A** (**Option+A** on a Mac) or the Roo toolbar button
 ("Ask Roo"). Runs happen in Roo's local server, so you can switch tabs, close the panel or
 keep browsing while the agent works. Each conversation stays pinned to its own agent and
 model, so several conversations can run at once.
@@ -43,7 +43,7 @@ Drop files on the composer, paste them, or use the paperclip.
 |---|---|
 | **Images** (sent as images to vision models; OCR'd for text-only models) | PNG, JPEG, WebP, GIF. Images over 1.5 MB are downscaled to 2048 px on the long edge |
 | **Documents** (text extracted on your machine) | PDF (scanned pages OCR'd), DOCX, XLSX, PPTX, CSV, TSV, Markdown, TXT/log, JSON, HTML, XML, YAML |
-| **Other images** | HEIC, TIFF and BMP are OCR'd |
+| **Other images** | TIFF and BMP are OCR'd, and HEIC on a Mac |
 | **Limits** | 25 MB per file, 10 files and 64 MB per message. Extracted text is capped at 50,000 characters per document and 120,000 per message |
 
 Legacy `.doc`, `.xls` and `.ppt` files are refused with a hint to save them in the modern
@@ -60,7 +60,7 @@ The agent can ask you the same way with its `point` tool.
 
 ## The Files shelf
 
-The folder icon in the header opens **Files**: "Documents the agent created and files it
+**Files**, in the header's **More** (…) menu, opens the shelf: "Documents the agent created and files it
 downloaded." Tabs filter **All / Created / Downloaded**, and a **Captures** switch also
 shows tool scratch output such as page dumps and screenshots. Each file can be opened in a
 new tab, downloaded, or shown in Finder/Explorer.
@@ -75,7 +75,9 @@ Open/Download card for Office files. Up to 8 previews per message.
 
 You don't have to wait for the agent to finish. While a run is live, the composer stays
 open: **Send** ("Send without stopping the run") delivers your message into the run, and a
-red **Stop** sits next to it.
+red **Stop** sits next to it. The lightning-bolt button (**Interrupt and send now**) stops the
+current step and has the agent act on your message right away. Messages already waiting get
+the same button.
 
 - With a model provider, the message is folded into the agent's **next step** of the same turn.
 - With a CLI agent, it is queued and sent as the **next turn** of the same run.
@@ -113,7 +115,7 @@ A branch shows a "Branched from …" link back to the exact message it came from
 
 ## Run timeline
 
-The timeline icon in the header opens **Run timeline**: every tool call in the conversation,
+**Run timeline**, in the header's **More** (…) menu, shows every tool call in the conversation,
 grouped by the request that caused it. Each call shows its status, tool name, duration, start
 time, a summary of its arguments, any error, and up to two screenshots. Timings update live
 while a run is going. Playbook and scheduled-task replays list each step as **Cache hit**,
@@ -130,8 +132,9 @@ appear too, under **Pages I've seen**.
 ## Voice
 
 - **Dictate**: click the mic to start and stop, or hold it and release to insert the text.
-- **Hold-to-talk hotkey**: hold **Right Option/Alt** (configurable) on a web page or in the
-  panel. If the panel is closed, the hotkey opens it. "Send when I let go" is off by default.
+- **Hold-to-talk hotkey**: hold **Right Option** on a Mac or **Right Alt** on Windows
+  (configurable; Windows also offers Right Ctrl and Ctrl+Alt) on a web page or in the panel.
+  On keyboards where Right Alt is AltGr, pick another key. If the panel is closed, the hotkey opens it. "Send when I let go" is off by default.
 - **Engine**: by default Roo transcribes on this computer when it can: with macOS's own
   speech recognition on a Mac, and with whisper.cpp, which ships with Roo, on Windows. The
   audio stays on the computer. Otherwise the default is **My AI provider**: audio is sent to
