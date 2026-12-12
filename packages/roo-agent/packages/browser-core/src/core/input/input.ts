@@ -2,6 +2,12 @@ import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
 import type { Observer } from '../observer/observer'
 import type { PageManager } from '../pages'
 import {
+  type FieldText,
+  readFieldText,
+  readFocusedFieldText,
+  selectFieldContents,
+} from './field'
+import {
   callOnElement,
   focusElement,
   getElementCenter,
@@ -30,6 +36,13 @@ export interface DragResult {
 }
 
 export type ScrollDirection = 'up' | 'down' | 'left' | 'right'
+
+export interface FillOptions {
+  /** false types at the caret after the click; anything else replaces the content. */
+  clear?: boolean
+  /** Stops the typing between characters once the calling tool call is stopped. */
+  signal?: AbortSignal
+}
 
 const SELECT_OPTION_FN = `function(val){
   for(var i=0;i<this.options.length;i++){
@@ -90,11 +103,12 @@ export class Input {
     y: number,
     text: string,
     clear = false,
+    signal?: AbortSignal,
   ): Promise<void> {
     await this.withPageSessionRetry(async (session) => {
       await dispatchClick(session, x, y, 'left', 1, 0)
       if (clear) await clearField(session)
-      await typeText(session, text)
+      await typeText(session, text, signal)
     })
   }
 
@@ -165,7 +179,7 @@ export class Input {
   async fill(
     ref: string,
     value: string,
-    opts: { clear?: boolean } = {},
+    opts: FillOptions = {},
   ): Promise<void> {
     const { session, backendNodeId } = await this.observer.resolveRef(ref)
     await this.fillNode(session, backendNodeId, value, opts)
@@ -174,18 +188,25 @@ export class Input {
   async fillBackendNode(
     backendNodeId: number,
     value: string,
-    opts: { clear?: boolean } = {},
+    opts: FillOptions = {},
   ): Promise<{ x: number; y: number } | undefined> {
     return this.withPageSessionRetry((session) =>
       this.fillNode(session, backendNodeId, value, opts),
     )
   }
 
+  /**
+   * Replaces a field's content with `value` (or, with clear:false, types at the click point).
+   * Replace must hold for rich-text editors too, and on every retry: a fill that typed into
+   * existing text instead duplicated an email body once per repeat. So the content is selected
+   * in the page first, then by keyboard, and a contenteditable that still holds text is refused
+   * rather than typed into.
+   */
   private async fillNode(
     session: ProtocolApi,
     backendNodeId: number,
     value: string,
-    opts: { clear?: boolean } = {},
+    opts: FillOptions = {},
   ): Promise<{ x: number; y: number } | undefined> {
     await scrollIntoView(session, backendNodeId)
 
@@ -200,14 +221,41 @@ export class Input {
 
     const keys = await this.pageSession()
     if (opts.clear !== false) {
+      // The click put the caret wherever it landed; select the whole field
+      // before the keyboard select-all, which a page or platform may ignore.
+      const kind = await selectFieldContents(session, backendNodeId).catch(
+        () => null,
+      )
       await clearField(keys)
-      if (coords && (await getInputValue(session, backendNodeId))) {
+      if (kind === 'contenteditable') {
+        // A triple-click here would select one paragraph, and typing over it
+        // would nest the new text inside the old.
+        const left = await readFieldText(session, backendNodeId).catch(
+          () => null,
+        )
+        if (left?.text.trim()) {
+          throw new Error(
+            'fill could not clear this editor, so nothing was typed and its old text is still there. Press Meta+a (macOS) or Control+a, then Backspace, and fill again with clear:false.',
+          )
+        }
+      } else if (coords && (await getInputValue(session, backendNodeId))) {
         // Still populated — triple-click to select all, then overwrite.
         await dispatchClick(session, coords.x, coords.y, 'left', 3, 0)
       }
     }
-    await typeText(keys, value)
+    await typeText(keys, value, opts.signal)
     return coords
+  }
+
+  /** What the field behind `ref` holds now; null when it is no text field. */
+  async readField(ref: string): Promise<FieldText | null> {
+    const { session, backendNodeId } = await this.observer.resolveRef(ref)
+    return readFieldText(session, backendNodeId)
+  }
+
+  /** What the focused text field holds now; null when focus is in no text field. */
+  async readFocusedField(): Promise<FieldText | null> {
+    return readFocusedFieldText(await this.pageSession())
   }
 
   async focus(ref: string): Promise<void> {
@@ -216,8 +264,10 @@ export class Input {
     await focusElement(session, backendNodeId)
   }
 
-  async type(text: string): Promise<void> {
-    await this.withPageSessionRetry((session) => typeText(session, text))
+  async type(text: string, signal?: AbortSignal): Promise<void> {
+    await this.withPageSessionRetry((session) =>
+      typeText(session, text, signal),
+    )
   }
 
   async press(key: string): Promise<void> {

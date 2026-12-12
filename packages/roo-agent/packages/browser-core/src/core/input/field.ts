@@ -1,0 +1,123 @@
+import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
+import { callOnElement } from './geometry'
+
+/**
+ * Text-field helpers that work on the element itself instead of on the
+ * keyboard. `fill` must replace a field's content, and a keyboard select-all
+ * is not reliable for that: on macOS Blink leaves Cmd+A to the browser's menu,
+ * so a CDP-injected Cmd+A selects nothing, and a click on a rich-text editor
+ * leaves the caret wherever the click landed. Typing then inserts the new text
+ * in the middle of the old, and every repeat of the fill adds another copy.
+ */
+
+/** What a text field holds, for `fill`'s clear check and act's readback. */
+export interface FieldText {
+  kind: 'input' | 'textarea' | 'contenteditable'
+  /** The field's text; empty for a password, whose text is never read back. */
+  text: string
+  /** Character count of the field's text (also set for a password). */
+  length: number
+  secret: boolean
+}
+
+/**
+ * `this` -> the text field it is or sits in, or null. A node inside a rich-text
+ * editor maps to the editor's editing host (its outermost contenteditable), so
+ * the whole editor is selected and read, not one paragraph of it.
+ */
+const FIELD_OF_FN = `function fieldOf(el){
+  if(!el||el.nodeType!==1) return null;
+  var tag=el.tagName;
+  if(tag==='TEXTAREA') return el;
+  if(tag==='INPUT'){
+    var t=(el.type||'text').toLowerCase();
+    return /^(checkbox|radio|button|submit|reset|file|image|range|color|hidden)$/.test(t)?null:el;
+  }
+  if(!el.isContentEditable) return null;
+  var host=el;
+  while(host.parentElement&&host.parentElement.isContentEditable) host=host.parentElement;
+  return host;
+}`
+
+const READ_FIELD_FN = `function(){
+  ${FIELD_OF_FN}
+  var f=fieldOf(this);
+  if(!f) return null;
+  if(f.tagName==='TEXTAREA') return {kind:'textarea',text:f.value,length:f.value.length,secret:false};
+  if(f.tagName==='INPUT'){
+    var secret=(f.type||'').toLowerCase()==='password';
+    return {kind:'input',text:secret?'':f.value,length:f.value.length,secret:secret};
+  }
+  var text=f.innerText||'';
+  return {kind:'contenteditable',text:text,length:text.length,secret:false};
+}`
+
+/**
+ * Selects the whole content of the field: `select()` for an input or
+ * textarea, a range over the editing host for a contenteditable. Returns the
+ * field kind it selected, or null when `this` is not a text field.
+ */
+const SELECT_FIELD_FN = `function(){
+  ${FIELD_OF_FN}
+  var f=fieldOf(this);
+  if(!f) return null;
+  f.focus();
+  if(f.tagName==='INPUT'||f.tagName==='TEXTAREA'){
+    try{f.select();}catch(e){}
+    return f.tagName==='INPUT'?'input':'textarea';
+  }
+  var doc=f.ownerDocument;
+  var sel=doc.getSelection();
+  var range=doc.createRange();
+  range.selectNodeContents(f);
+  sel.removeAllRanges();
+  sel.addRange(range);
+  return 'contenteditable';
+}`
+
+/** The focused element, through open shadow roots and same-origin frames. */
+const FOCUSED_ELEMENT_EXPR = `(function(){
+  var el=document.activeElement;
+  for(;;){
+    if(el&&el.shadowRoot&&el.shadowRoot.activeElement){el=el.shadowRoot.activeElement;continue}
+    if(el&&(el.tagName==='IFRAME'||el.tagName==='FRAME')){
+      try{var inner=el.contentDocument&&el.contentDocument.activeElement;if(inner){el=inner;continue}}catch(e){}
+    }
+    return el;
+  }
+})()`
+
+/** Selects all of a field's content in the page; null when it is no text field. */
+export async function selectFieldContents(
+  session: ProtocolApi,
+  backendNodeId: number,
+): Promise<FieldText['kind'] | null> {
+  const kind = await callOnElement(session, backendNodeId, SELECT_FIELD_FN)
+  return (kind as FieldText['kind'] | null) ?? null
+}
+
+/** What the field holds now; null when the node is not (in) a text field. */
+export async function readFieldText(
+  session: ProtocolApi,
+  backendNodeId: number,
+): Promise<FieldText | null> {
+  const value = await callOnElement(session, backendNodeId, READ_FIELD_FN)
+  return (value as FieldText | null) ?? null
+}
+
+/** What the focused text field holds; null when focus is not in a text field. */
+export async function readFocusedFieldText(
+  session: ProtocolApi,
+): Promise<FieldText | null> {
+  const focused = await session.Runtime.evaluate({
+    expression: FOCUSED_ELEMENT_EXPR,
+  })
+  const objectId = focused.result?.objectId
+  if (!objectId) return null
+  const result = await session.Runtime.callFunctionOn({
+    functionDeclaration: READ_FIELD_FN,
+    objectId,
+    returnByValue: true,
+  })
+  return (result.result?.value as FieldText | null) ?? null
+}
