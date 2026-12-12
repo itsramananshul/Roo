@@ -10,9 +10,56 @@ import {
 
 const TOOL_NAME = 'filesystem_bash'
 
-function getShellArgs(): [string, string] {
-  if (process.platform === 'win32') return ['cmd.exe', '/c']
-  return [process.env.SHELL || '/bin/sh', '-c']
+/**
+ * The shell invocation for a command. On Windows the command goes to cmd.exe
+ * verbatim, wrapped in one pair of quotes that `/s` strips (what Node's
+ * `shell: true` does): quoted as an ordinary argument, every `"` inside it
+ * would reach cmd.exe as `\"`, which cmd does not understand, so commands
+ * with quoted paths or arguments broke.
+ */
+export function shellInvocation(
+  command: string,
+  platform: NodeJS.Platform = process.platform,
+): { argv: string[]; windowsVerbatimArguments: boolean } {
+  if (platform === 'win32') {
+    return {
+      argv: ['cmd.exe', '/d', '/s', '/c', `"${command}"`],
+      windowsVerbatimArguments: true,
+    }
+  }
+  return {
+    argv: [process.env.SHELL || '/bin/sh', '-c', command],
+    windowsVerbatimArguments: false,
+  }
+}
+
+/**
+ * Stops the command and everything it started. Killing only the shell leaves
+ * a child (`npm test`, `sleep 5; echo`) holding stdout open, so the output
+ * never ends and the timeout never returns.
+ */
+function killProcessTree(pid: number): void {
+  if (process.platform === 'win32') {
+    try {
+      Bun.spawn(['taskkill', '/pid', String(pid), '/T', '/F'], {
+        stdio: ['ignore', 'ignore', 'ignore'],
+        windowsHide: true,
+      })
+    } catch {
+      // Already gone.
+    }
+    return
+  }
+  try {
+    // detached made the shell a process-group leader.
+    process.kill(-pid, 'SIGKILL')
+  } catch {
+    try {
+      process.kill(pid, 'SIGKILL')
+    } catch {
+      // Already gone.
+    }
+  }
 }
 
 export function createBashTool(cwd: string): Tool {
@@ -28,21 +75,23 @@ export function createBashTool(cwd: string): Tool {
     }),
     execute: (params) =>
       runFilesystemTool(TOOL_NAME, async () => {
-        const [shell, flag] = getShellArgs()
+        const shell = shellInvocation(params.command)
         const timeoutMs = (params.timeout || DEFAULT_BASH_TIMEOUT) * 1000
         const resolvedCwd = resolve(cwd)
 
-        const proc = Bun.spawn([shell, flag, params.command], {
+        const proc = Bun.spawn(shell.argv, {
           cwd: resolvedCwd,
           stdout: 'pipe',
           stderr: 'pipe',
           env: { ...process.env },
+          detached: process.platform !== 'win32',
+          windowsVerbatimArguments: shell.windowsVerbatimArguments,
         })
 
         let timedOut = false
         const timer = setTimeout(() => {
           timedOut = true
-          proc.kill()
+          killProcessTree(proc.pid)
         }, timeoutMs)
 
         const [stdoutText, stderrText] = await Promise.all([

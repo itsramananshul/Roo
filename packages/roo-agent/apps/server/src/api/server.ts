@@ -5,9 +5,6 @@
  */
 
 import { websocket } from 'hono/bun'
-import type { ContentfulStatusCode } from 'hono/utils/http-status'
-import { toChatError } from '../agent/chat-error'
-import { HttpAgentError } from '../agent/errors'
 import { initializeOAuth, shutdownOAuth } from '../lib/clients/oauth'
 import { getDataDir } from '../lib/data-dir'
 import { getDb } from '../lib/db'
@@ -26,6 +23,7 @@ import {
 import { RUN_RECOVERY_LIMITS } from './services/run-recovery'
 import { ServerActivity } from './services/server-activity'
 import type { HttpServerConfig } from './types'
+import { handleAppError } from './utils/error-handler'
 
 /** Checks the loopback bind before Bun.serve so startup errors stay explicit. */
 async function assertPortAvailable(port: number): Promise<void> {
@@ -102,39 +100,7 @@ export async function createHttpServer(config: HttpServerConfig) {
     },
   })
 
-  app.onError((err, c) => {
-    const error = err as Error
-
-    if (error instanceof HttpAgentError) {
-      logger.warn('HTTP Agent Error', {
-        name: error.name,
-        message: error.message,
-        code: error.code,
-        statusCode: error.statusCode,
-      })
-      return c.json(error.toJSON(), error.statusCode as ContentfulStatusCode)
-    }
-
-    logger.error('Unhandled Error', {
-      message: error.message,
-      stack: error.stack,
-    })
-
-    // Same envelope the chat stream emits, so the client parses failures that
-    // happen before streaming starts with the one parser it already has.
-    // `name`/`statusCode` are kept for callers that read the previous shape.
-    const chatError = toChatError(error)
-    return c.json(
-      {
-        error: {
-          ...chatError,
-          name: 'InternalServerError',
-          statusCode: chatError.statusCode ?? 500,
-        },
-      },
-      500,
-    )
-  })
+  app.onError(handleAppError)
 
   await assertPortAvailable(port)
 

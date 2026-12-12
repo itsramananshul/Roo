@@ -15,6 +15,7 @@ import {
   readCliVersion,
   resetInstalledCliCache,
   resolveInstalledCli,
+  resolveWindowsShimTarget,
 } from '../../../../src/lib/agents/host-acp/installed-cli'
 
 const CODEX = HOST_ACP_ADAPTER_CONFIG.codex.installedCli
@@ -148,5 +149,131 @@ describe.skipIf(process.platform === 'win32')('resolveInstalledCli', () => {
     // The default reader caches by path, size and mtime.
     expect(resolveInstalledCli(input)).toBe(path)
     expect(resolveInstalledCli(input)).toBe(path)
+  })
+})
+
+/** npm's cmd-shim output for a package whose bin is `target`. */
+function npmShim(dir: string, name: string, target: string): string {
+  mkdirSync(dir, { recursive: true })
+  const path = join(dir, name)
+  writeFileSync(
+    path,
+    [
+      '@ECHO off',
+      'GOTO start',
+      ':find_dp0',
+      'SET dp0=%~dp0',
+      'EXIT /b',
+      ':start',
+      'SETLOCAL',
+      'CALL :find_dp0',
+      '',
+      'IF EXIST "%dp0%\\node.exe" (',
+      '  SET "_prog=%dp0%\\node.exe"',
+      ') ELSE (',
+      '  SET "_prog=node"',
+      '  SET PATHEXT=%PATHEXT:;.JS;=;%',
+      ')',
+      '',
+      `endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\\${target}" %*`,
+      '',
+    ].join('\r\n'),
+  )
+  return path
+}
+
+function touch(path: string): string {
+  mkdirSync(join(path, '..'), { recursive: true })
+  writeFileSync(path, '')
+  return path
+}
+
+/**
+ * The Agent SDK spawns CLAUDE_CODE_EXECUTABLE without a shell, which Node
+ * refuses for a `.cmd`; the shim's own target is what it can run.
+ */
+describe('Windows npm shim for Claude Code', () => {
+  it('reads the script an npm shim runs', () => {
+    const bin = join(root, 'npm')
+    const cli = touch(
+      join(bin, 'node_modules', '@anthropic-ai', 'claude-code', 'cli.js'),
+    )
+    const shim = npmShim(
+      bin,
+      'claude.cmd',
+      'node_modules\\@anthropic-ai\\claude-code\\cli.js',
+    )
+    expect(resolveWindowsShimTarget(shim)).toBe(cli)
+  })
+
+  it('reads the native binary an npm shim runs', () => {
+    const bin = join(root, 'npm')
+    const exe = touch(
+      join(
+        bin,
+        'node_modules',
+        '@anthropic-ai',
+        'claude-code',
+        'bin',
+        'claude.exe',
+      ),
+    )
+    const shim = npmShim(
+      bin,
+      'claude.cmd',
+      'node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe',
+    )
+    expect(resolveWindowsShimTarget(shim)).toBe(exe)
+  })
+
+  it('gives up on a shim whose target is missing or unknown', () => {
+    const bin = join(root, 'npm')
+    expect(
+      resolveWindowsShimTarget(
+        npmShim(bin, 'claude.cmd', 'node_modules\\gone\\cli.js'),
+      ),
+    ).toBeNull()
+    touch(join(bin, 'node_modules', 'x', 'run.cjs'))
+    expect(
+      resolveWindowsShimTarget(
+        npmShim(bin, 'other.cmd', 'node_modules\\x\\run.cjs'),
+      ),
+    ).toBeNull()
+    expect(resolveWindowsShimTarget(join(bin, 'absent.cmd'))).toBeNull()
+  })
+
+  it('names the shim target, not the .cmd, in CLAUDE_CODE_EXECUTABLE', () => {
+    const bin = join(root, 'npm')
+    const cli = touch(
+      join(bin, 'node_modules', '@anthropic-ai', 'claude-code', 'cli.js'),
+    )
+    npmShim(
+      bin,
+      'claude.cmd',
+      'node_modules\\@anthropic-ai\\claude-code\\cli.js',
+    )
+    expect(
+      resolveInstalledCli({
+        spec: CLAUDE,
+        env: { Path: bin },
+        platform: 'win32',
+        home: root,
+        readVersion: () => '2.1.400 (Claude Code)',
+      }),
+    ).toBe(cli)
+  })
+
+  it('keeps the shipped CLI when the shim cannot be resolved', () => {
+    const bin = join(root, 'npm')
+    npmShim(bin, 'claude.cmd', 'node_modules\\gone\\cli.js')
+    expect(
+      resolveInstalledCli({
+        spec: CLAUDE,
+        env: { Path: bin },
+        platform: 'win32',
+        home: root,
+        readVersion: () => '2.1.400 (Claude Code)',
+      }),
+    ).toBeNull()
   })
 })

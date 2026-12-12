@@ -28,7 +28,12 @@ mock.module('acp-probe', () => ({
 }))
 
 const mod = await import('../../../../src/api/services/acpx-probe/probeAgent')
-const { probeAcpAgent, MAX_PROBE_TIMEOUT_MS } = mod
+const {
+  probeAcpAgent,
+  MAX_PROBE_TIMEOUT_MS,
+  withPidFile,
+  windowsTreeKillArgs,
+} = mod
 
 beforeEach(() => {
   lastCall = null
@@ -180,6 +185,54 @@ describe('probeAcpAgent — cancellation', () => {
     },
     10_000,
   )
+
+  it('wraps the Windows launcher so a cancel can find the tree to kill', async () => {
+    nextResult = baseProbeResult()
+    await probeAcpAgent({
+      type: 'claude',
+      platform: 'win32',
+      signal: new AbortController().signal,
+    })
+    const argv = lastCall?.argv ?? []
+    // The launcher's own runtime runs the pid wrapper around the launcher.
+    expect(argv[0]).toBe(argv[4])
+    expect(argv[1]).toBe('--eval')
+    expect(argv[2]).toContain('writeFileSync(pidFile')
+    expect(argv[5]).toBe('--eval')
+  })
+
+  it('kills the whole Windows process tree, forcefully', () => {
+    expect(windowsTreeKillArgs(4242)).toEqual(['/T', '/F', '/PID', '4242'])
+  })
+
+  it('runs the Windows pid wrapper: writes its pid and passes the exit code', async () => {
+    const { spawn } = await import('node:child_process')
+    const { mkdtempSync, readFileSync, rmSync } = await import('node:fs')
+    const { tmpdir } = await import('node:os')
+    const { join } = await import('node:path')
+    const dir = mkdtempSync(join(tmpdir(), 'roo-probe-pid-'))
+    const pidFile = join(dir, 'pid')
+    try {
+      const argv = withPidFile(
+        [process.execPath, '--eval', 'process.exit(7)'],
+        pidFile,
+        'win32',
+      )
+      const { pid, code } = await new Promise<{
+        pid: number | undefined
+        code: number | null
+      }>((resolve) => {
+        const child = spawn(argv[0] as string, argv.slice(1))
+        child.once('exit', (exitCode) =>
+          resolve({ pid: child.pid, code: exitCode }),
+        )
+      })
+      expect(code).toBe(7)
+      expect(Number(readFileSync(pidFile, 'utf8'))).toBe(pid as number)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }, 10_000)
 
   it('returns cancelled without spawning when already aborted', async () => {
     const controller = new AbortController()

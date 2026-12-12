@@ -17,6 +17,7 @@ import {
   runSandboxCommand,
   sandboxConfinementSupported,
   sandboxEnv,
+  shellArgv,
 } from '../../../src/tools/sandbox/exec'
 import { sandboxServerToolFactories } from '../../../src/tools/sandbox/mcp-tools'
 import {
@@ -151,6 +152,27 @@ describe('sandbox exposure', () => {
     expect(readOnly).toContain('sandbox_list')
     expect(readOnly).not.toContain('sandbox_write')
     expect(readOnly).not.toContain('sandbox_exec')
+  })
+})
+
+describe('sandbox shell argv', () => {
+  it('hands cmd.exe the command verbatim so inner quotes survive', () => {
+    const command = 'type "C:\\Users\\John Smith\\a.txt" && echo "done"'
+    expect(shellArgv(command, 'win32')).toEqual([
+      'cmd.exe',
+      '/d',
+      '/s',
+      '/c',
+      `"${command}"`,
+    ])
+  })
+
+  it('passes the command as one sh -c argument on POSIX', () => {
+    expect(shellArgv('echo "a b"', 'darwin')).toEqual([
+      '/bin/sh',
+      '-c',
+      'echo "a b"',
+    ])
   })
 })
 

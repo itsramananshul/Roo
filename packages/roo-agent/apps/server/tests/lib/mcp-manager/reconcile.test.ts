@@ -260,3 +260,53 @@ describe('selfHealMcpLinks', () => {
     expect(callsOf(stub, 'link')).toHaveLength(0)
   })
 })
+
+describe('manifest writes are serialised', () => {
+  it('an install racing the boot self-heal keeps every link record', async () => {
+    const stub = createStubMcpManager()
+    stub.seedServer(
+      'roo',
+      { transport: 'http', url: 'http://127.0.0.1:9100/mcp' },
+      [{ agent: 'claude-code' }],
+    )
+    // Model the real manifest: one file that each verb reads, changes after
+    // an await, and writes back whole. Track how many verbs overlap.
+    let onDisk = new Set(['claude-code'])
+    let active = 0
+    let maxActive = 0
+    const tick = () => new Promise((resolve) => setTimeout(resolve, 5))
+    const track =
+      <A extends unknown[], R>(fn: (...args: A) => Promise<R>) =>
+      async (...args: A): Promise<R> => {
+        active++
+        maxActive = Math.max(maxActive, active)
+        try {
+          await tick()
+          return await fn(...args)
+        } finally {
+          active--
+        }
+      }
+    const baseLink = stub.link.bind(stub)
+    stub.link = track(async (input: Parameters<typeof baseLink>[0]) => {
+      const snapshot = new Set(onDisk)
+      await tick()
+      snapshot.add(input.agent)
+      onDisk = snapshot
+      return baseLink(input)
+    })
+    stub.unlink = track(stub.unlink.bind(stub))
+    stub.disconnect = track(stub.disconnect.bind(stub))
+    stub.rescan = track(stub.rescan.bind(stub))
+    stub.listLinks = track(stub.listLinks.bind(stub))
+    setMcpManagerForTesting(stub)
+
+    await Promise.all([
+      selfHealMcpLinks({ currentUrl: 'http://127.0.0.1:9105/mcp' }),
+      installInto('cursor', 'http://127.0.0.1:9105/mcp'),
+    ])
+
+    expect(maxActive).toBe(1)
+    expect([...onDisk].sort()).toEqual(['claude-code', 'cursor'])
+  })
+})

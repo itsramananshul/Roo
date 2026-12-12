@@ -64,6 +64,21 @@ export function isStdioServerName(serverName: string): boolean {
 
 let cached: BoundApi | null = null
 
+/**
+ * The manifest is one JSON file that every `link`/`unlink`/`disconnect`
+ * reads, changes and writes back. Two of those running at once (an install
+ * racing the boot self-heal) each write their own copy and one link record is
+ * lost. Every manifest-changing operation runs through this queue, one at a
+ * time. Not re-entrant: a locked operation must not call another.
+ */
+let manifestQueue: Promise<unknown> = Promise.resolve()
+
+export function withManifestLock<T>(task: () => Promise<T>): Promise<T> {
+  const run = manifestQueue.then(task)
+  manifestQueue = run.catch(() => undefined)
+  return run
+}
+
 export function getMcpManagerWorkspaceDir(): string {
   return join(getDataDir(), 'mcp-manager')
 }

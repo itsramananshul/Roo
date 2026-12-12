@@ -192,9 +192,17 @@ export interface SandboxExecResult {
   backgroundGroup?: number
 }
 
-function shellArgv(command: string): string[] {
-  if (process.platform === 'win32')
-    return ['cmd.exe', '/d', '/s', '/c', command]
+/**
+ * On Windows the command reaches cmd.exe verbatim inside one pair of quotes
+ * that `/s` strips, as Node's `shell: true` does (the spawn below sets
+ * windowsVerbatimArguments). Quoted as an ordinary argument, each `"` in the
+ * command arrived as `\"`, which cmd.exe does not understand.
+ */
+export function shellArgv(
+  command: string,
+  platform: NodeJS.Platform = process.platform,
+): string[] {
+  if (platform === 'win32') return ['cmd.exe', '/d', '/s', '/c', `"${command}"`]
   return ['/bin/sh', '-c', command]
 }
 
@@ -253,6 +261,7 @@ export function runSandboxCommand(
       stdio: ['ignore', 'pipe', 'pipe'],
       detached: process.platform !== 'win32',
       windowsHide: true,
+      windowsVerbatimArguments: process.platform === 'win32',
     })
     const stdout = new TailBuffer(limit)
     const stderr = new TailBuffer(limit)

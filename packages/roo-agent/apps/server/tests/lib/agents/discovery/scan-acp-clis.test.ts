@@ -17,8 +17,10 @@ import {
   findExecutable,
   helpAdvertises,
   parseVersion,
+  runProbeCommand,
   type ScanEnvironment,
   scanAndAddAgents,
+  shimSpawnTarget,
 } from '../../../../src/lib/agents/discovery/scan-acp-clis'
 import type { CreateAcpAgentInput } from '../../../../src/lib/agents/storage/acp-agent-store'
 
@@ -132,6 +134,41 @@ describe('findExecutable', () => {
     expect(findExecutable('codex', search, 'linux')).toBeNull()
     expect(findExecutable('kimi', search, 'linux')).toBeNull()
   })
+})
+
+describe('shimSpawnTarget', () => {
+  it('quotes a Windows .cmd shim under a folder with a space for cmd.exe', () => {
+    const shim = 'C:\\Users\\John Smith\\AppData\\Roaming\\npm\\gemini.cmd'
+    expect(shimSpawnTarget(shim, 'win32')).toEqual({
+      file: `"${shim}"`,
+      shell: true,
+    })
+  })
+
+  it('spawns executables directly', () => {
+    expect(shimSpawnTarget('C:\\Tools\\goose.exe', 'win32')).toEqual({
+      file: 'C:\\Tools\\goose.exe',
+      shell: false,
+    })
+    expect(shimSpawnTarget('/usr/local/bin/gemini.cmd', 'darwin')).toEqual({
+      file: '/usr/local/bin/gemini.cmd',
+      shell: false,
+    })
+  })
+})
+
+describe.skipIf(process.platform === 'win32')('runProbeCommand', () => {
+  it('returns after its timeout when a child process holds the output open', async () => {
+    const started = Date.now()
+    // sh is killed at the timeout; the sleep it started keeps stdout open.
+    const result = await runProbeCommand(
+      '/bin/sh',
+      ['-c', 'sleep 30; echo late'],
+      process.env,
+    )
+    expect(result.ok).toBe(false)
+    expect(Date.now() - started).toBeLessThan(20_000)
+  }, 25_000)
 })
 
 describe('helpAdvertises', () => {

@@ -44,6 +44,12 @@ import {
 
 /** Bounds on the `--version` / `--help` probes, which must never hang a scan. */
 const PROBE_COMMAND_TIMEOUT_MS = 10_000
+/**
+ * After the timeout kills the command, how long to wait for its output to
+ * close. A process it started (node.exe behind a .cmd shim's cmd.exe, a
+ * forked daemon) can hold the pipes open forever, and the scan waits on this.
+ */
+const PROBE_CLOSE_GRACE_MS = 1_000
 const PROBE_OUTPUT_LIMIT_BYTES = 256 * 1024
 const MAX_VERSION_LENGTH = 120
 
@@ -199,26 +205,43 @@ export function findExecutable(
   return null
 }
 
+/**
+ * How to spawn `file`: a Windows `.cmd`/`.bat` shim needs cmd.exe, and with
+ * `shell: true` the command line is `file` and its args joined by spaces,
+ * unquoted, so a shim under a folder with a space (`C:\Users\John Smith\...`)
+ * ran `C:\Users\John`. The path is quoted for cmd.exe in that case.
+ */
+export function shimSpawnTarget(
+  file: string,
+  platform: NodeJS.Platform = process.platform,
+): { file: string; shell: boolean } {
+  const shell = platform === 'win32' && /\.(cmd|bat)$/i.test(file)
+  return { file: shell ? `"${file}"` : file, shell }
+}
+
 /** Runs a short-lived probe command with no stdin and bounded output. */
 export const runProbeCommand: RunCommandFn = (file, args, env) =>
   new Promise((resolve) => {
     let stdout = ''
     let stderr = ''
     let settled = false
+    let deadline: ReturnType<typeof setTimeout> | undefined
     const finish = (ok: boolean) => {
       if (settled) return
       settled = true
+      if (deadline) clearTimeout(deadline)
       resolve({ ok, stdout, stderr })
     }
     let child: ReturnType<typeof spawn>
     try {
-      child = spawn(file, args, {
+      const target = shimSpawnTarget(file)
+      child = spawn(target.file, args, {
         env,
         cwd: homedir(),
         stdio: ['ignore', 'pipe', 'pipe'],
         timeout: PROBE_COMMAND_TIMEOUT_MS,
         windowsHide: true,
-        shell: process.platform === 'win32' && /\.(cmd|bat)$/i.test(file),
+        shell: target.shell,
       })
     } catch {
       finish(false)
@@ -232,6 +255,11 @@ export const runProbeCommand: RunCommandFn = (file, args, env) =>
     })
     child.once('error', () => finish(false))
     child.once('close', (code) => finish(code === 0))
+    deadline = setTimeout(() => {
+      child.stdout?.destroy()
+      child.stderr?.destroy()
+      finish(false)
+    }, PROBE_COMMAND_TIMEOUT_MS + PROBE_CLOSE_GRACE_MS)
   })
 
 // biome-ignore lint/suspicious/noControlCharactersInRegex: strips ANSI escapes

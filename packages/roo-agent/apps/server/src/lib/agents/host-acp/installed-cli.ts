@@ -19,9 +19,14 @@
  */
 
 import { spawnSync } from 'node:child_process'
-import { statSync } from 'node:fs'
+import { readFileSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { findExecutable, installerDirs } from '../discovery/scan-acp-clis'
+import { dirname, join } from 'node:path'
+import {
+  findExecutable,
+  installerDirs,
+  shimSpawnTarget,
+} from '../discovery/scan-acp-clis'
 import type { InstalledCliSpec } from './config'
 import { mergePath, resolveLoginShellPath } from './resolve-login-path'
 
@@ -72,13 +77,14 @@ export function isAtLeastVersion(version: string, minimum: string): boolean {
 /** Runs `<path> --version` with no stdin and bounded output and time. */
 export const readCliVersion: ReadCliVersionFn = (path) => {
   try {
-    const result = spawnSync(path, ['--version'], {
+    const target = shimSpawnTarget(path)
+    const result = spawnSync(target.file, ['--version'], {
       encoding: 'utf8',
       timeout: VERSION_COMMAND_TIMEOUT_MS,
       maxBuffer: VERSION_OUTPUT_LIMIT_BYTES,
       stdio: ['ignore', 'pipe', 'pipe'],
       windowsHide: true,
-      shell: process.platform === 'win32' && /\.(cmd|bat)$/i.test(path),
+      shell: target.shell,
     })
     if (result.status !== 0) return null
     const text = `${result.stdout ?? ''}\n${result.stderr ?? ''}`
@@ -86,6 +92,42 @@ export const readCliVersion: ReadCliVersionFn = (path) => {
   } catch {
     return null
   }
+}
+
+/** Script entries the Agent SDK runs with its runtime instead of directly. */
+const SDK_SCRIPT_ENTRY = /\.(js|mjs)$/i
+
+/**
+ * The file a Windows npm `.cmd` shim runs, or null when it cannot be read.
+ *
+ * npm's shim ends in `"%_prog%" "%dp0%\node_modules\<pkg>\cli.js" %*` for
+ * a script, or `"%dp0%\node_modules\<pkg>\bin\claude.exe" %*` for a
+ * native binary (older shims spell the folder `%~dp0`). Only a `.js`/`.mjs`
+ * or a non-Node `.exe` that exists is returned: those are what the Agent SDK
+ * can spawn without a shell.
+ */
+export function resolveWindowsShimTarget(shim: string): string | null {
+  let text: string
+  try {
+    text = readFileSync(shim, 'utf8')
+  } catch {
+    return null
+  }
+  const quoted = [...text.matchAll(/"%~?dp0%?\\([^"%]+)"/gi)]
+  for (let index = quoted.length - 1; index >= 0; index--) {
+    const relative = quoted[index]?.[1] ?? ''
+    const isEntry =
+      SDK_SCRIPT_ENTRY.test(relative) ||
+      (/\.exe$/i.test(relative) && !/(^|\\)node\.exe$/i.test(relative))
+    if (!isEntry) continue
+    const target = join(dirname(shim), ...relative.split('\\').filter(Boolean))
+    try {
+      if (statSync(target).isFile()) return target
+    } catch {
+      // A stale shim; try the next path or give up.
+    }
+  }
+  return null
 }
 
 function searchPath(
@@ -146,6 +188,13 @@ export function resolveInstalledCli(
   }
   if (!version || !isAtLeastVersion(version, input.spec.minVersion)) {
     return null
+  }
+  if (
+    input.spec.resolveWindowsShim &&
+    platform === 'win32' &&
+    /\.(cmd|bat)$/i.test(path)
+  ) {
+    return resolveWindowsShimTarget(path)
   }
   return path
 }

@@ -134,16 +134,48 @@ export function killGroup(pid: number | undefined, signal: NodeJS.Signals) {
   }
 }
 
-/** Resident set size of one process in bytes, from ps; undefined once it exits. */
+/**
+ * The command that prints one process's resident memory in KiB: ps on macOS
+ * and Linux, tasklist on Windows (which has no /bin/ps).
+ */
+export function residentMemoryArgv(
+  pid: number,
+  platform: NodeJS.Platform = process.platform,
+): string[] {
+  return platform === 'win32'
+    ? ['tasklist', '/FI', `PID eq ${pid}`, '/FO', 'CSV', '/NH']
+    : ['/bin/ps', '-o', 'rss=', '-p', String(pid)]
+}
+
+/**
+ * KiB from residentMemoryArgv's output, or undefined once the process is
+ * gone. tasklist's last CSV column reads like "12,345 K", its thousands
+ * separator depending on the locale, so only the digits are kept.
+ */
+export function parseResidentKb(
+  text: string,
+  platform: NodeJS.Platform = process.platform,
+): number | undefined {
+  if (platform === 'win32') {
+    const column = /"([^"]*)"\s*$/.exec(text.trim())?.[1]
+    const digits = column?.replace(/\D/g, '')
+    return digits ? Number.parseInt(digits, 10) : undefined
+  }
+  const kb = Number.parseInt(text.trim(), 10)
+  return Number.isFinite(kb) ? kb : undefined
+}
+
+/** Resident set size of one process in bytes; undefined once it exits. */
 async function residentBytes(pid: number): Promise<number | undefined> {
-  const proc = Bun.spawn(['/bin/ps', '-o', 'rss=', '-p', String(pid)], {
+  const proc = Bun.spawn(residentMemoryArgv(pid), {
     stdout: 'pipe',
     stderr: 'ignore',
+    windowsHide: true,
   })
   const text = await new Response(proc.stdout).text()
   await proc.exited
-  const kb = Number.parseInt(text.trim(), 10)
-  return Number.isFinite(kb) ? kb * 1024 : undefined
+  const kb = parseResidentKb(text)
+  return kb === undefined ? undefined : kb * 1024
 }
 
 export interface RunLimitedOptions {

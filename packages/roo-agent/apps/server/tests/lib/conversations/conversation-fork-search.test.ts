@@ -250,6 +250,39 @@ describe('DbConversationStore fork', () => {
   })
 })
 
+describe('DbConversationStore search beyond ASCII', () => {
+  const tempDirs: string[] = []
+  afterEach(async () => {
+    closeDb()
+    await Promise.all(
+      tempDirs.map((dir) => rm(dir, { recursive: true, force: true })),
+    )
+    tempDirs.length = 0
+  })
+
+  test('finds capitalised non-ASCII words typed in lower case', async () => {
+    const store = createStore(tempDirs)
+    await store.save({
+      id: SOURCE_ID,
+      messages: [
+        user('u1', 'Über den Wolken'),
+        user('u2', 'Привет, мир'),
+        user('u3', 'ÉCOLE NORMALE'),
+      ],
+      targetType: 'browseros',
+    })
+
+    for (const [query, messageId] of [
+      ['über', 'u1'],
+      ['привет', 'u2'],
+      ['école', 'u3'],
+    ]) {
+      const hits = await store.search(query as string, 10)
+      expect(hits.map((hit) => hit.messageId)).toEqual([messageId as string])
+    }
+  })
+})
+
 describe('conversation search scoring', () => {
   test('tokenizes to unique lowercase words', () => {
     expect(tokenizeSearchQuery('  Hello, hello WORLD!  a ')).toEqual([

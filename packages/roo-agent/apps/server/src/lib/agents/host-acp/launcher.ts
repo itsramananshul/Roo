@@ -214,12 +214,22 @@ function resolveCustomSpawnCommand(
       ''
     spawnEnv.PATH = mergePath(loginPath, inherited)
   }
+  // On Windows the command always goes through the --eval environment
+  // launcher. Roo's own Bun runs it when Roo ships one, so a native agent
+  // (goose, opencode) does not also need Node.js installed.
+  const environmentRunner =
+    platform === 'win32'
+      ? ((input.resolveBundledBun ?? resolveBundledBun)({
+          resourcesDir: input.resourcesDir,
+          platform,
+        }) ?? 'node')
+      : 'node'
   return {
     argv: withSpawnEnvironment(
       baseArgv,
       spawnEnv,
       platform,
-      'node',
+      environmentRunner,
       platform === 'win32',
     ),
     source: 'custom',

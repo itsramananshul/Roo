@@ -483,17 +483,28 @@ export class UpdateService {
     await this.downloading
   }
 
+  /** The install being started, shared by concurrent callers. */
+  private installing: Promise<InstallStarted> | null = null
+
   /**
    * Hands the verified installer to the OS. On both platforms a detached
    * helper quits Roo (browser first, which stops this server too), installs
    * and relaunches it. The server must not exit by itself first: on Windows
    * the launcher would restart a server that exits while the browser is open.
+   *
+   * Single-flight: a second call while one is starting (a double click, two
+   * windows) gets the same result instead of a second helper.
    */
-  async install(): Promise<{
-    started: true
-    platform: UpdatePlatform
-    logPath?: string
-  }> {
+  install(): Promise<InstallStarted> {
+    if (this.installing) return this.installing
+    const starting = this.startInstall().finally(() => {
+      this.installing = null
+    })
+    this.installing = starting
+    return starting
+  }
+
+  private async startInstall(): Promise<InstallStarted> {
     const support = this.installSupport()
     if (!support.supported || !this.target) {
       throw new UpdateActionError(
@@ -558,6 +569,12 @@ export class UpdateService {
       throw error
     }
   }
+}
+
+type InstallStarted = {
+  started: true
+  platform: UpdatePlatform
+  logPath?: string
 }
 
 export class UpdateActionError extends Error {

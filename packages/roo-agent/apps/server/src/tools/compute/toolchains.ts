@@ -40,21 +40,29 @@ function run(command: string, args: string[]): string | undefined {
   }
 }
 
-/** Bun: the copy bundled with Roo, the running Bun (development), or the user's. */
+/**
+ * Bun: the copy bundled with Roo (resources/bin/third_party/bun, bun.exe on
+ * Windows, beside the server binary), the running Bun (development), or the
+ * user's.
+ */
 export function findBun(
   env: NodeJS.ProcessEnv = process.env,
   execPath: string = process.execPath,
+  platform: NodeJS.Platform = process.platform,
+  exists: (path: string) => boolean = isExecutable,
 ): string | undefined {
   const home = env.HOME || homedir()
+  const bun = platform === 'win32' ? 'bun.exe' : 'bun'
   const candidates = [
     env.ROO_BUN_PATH?.trim(),
-    join(dirname(execPath), 'third_party', 'bun'),
+    join(dirname(execPath), 'third_party', bun),
     basename(execPath).startsWith('bun') ? execPath : undefined,
-    join(home, '.bun', 'bin', 'bun'),
-    '/opt/homebrew/bin/bun',
-    '/usr/local/bin/bun',
+    join(home, '.bun', 'bin', bun),
+    ...(platform === 'win32'
+      ? []
+      : ['/opt/homebrew/bin/bun', '/usr/local/bin/bun']),
   ]
-  return candidates.find((path): path is string => !!path && isExecutable(path))
+  return candidates.find((path): path is string => !!path && exists(path))
 }
 
 export interface ClangToolchain {

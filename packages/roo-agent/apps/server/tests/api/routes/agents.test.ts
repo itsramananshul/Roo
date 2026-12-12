@@ -168,11 +168,55 @@ describe('ACP agent routes', () => {
       command: undefined,
       env: undefined,
       cwd: '/tmp/work',
+      signal: expect.any(AbortSignal),
     })
 
     const second = await routes.request(`/${AGENT_ID}/models`)
     expect(await second.json()).toMatchObject({ cached: true })
     expect(probe).toHaveBeenCalledTimes(1)
+  })
+
+  it('stops the probe when the request is aborted and does not cache it', async () => {
+    const store = new MemoryAcpAgentStore()
+    await store.create({ name: 'Codex', type: 'codex' })
+    const seen: AbortSignal[] = []
+    const probe = mock(
+      async (input: {
+        signal?: AbortSignal
+      }): Promise<ServerAcpxProbeResult> => {
+        if (!input.signal) return probeResult(['never'])
+        seen.push(input.signal)
+        // A hung adapter: only the request signal ends it.
+        await new Promise<void>((resolve) =>
+          input.signal?.addEventListener('abort', () => resolve(), {
+            once: true,
+          }),
+        )
+        return {
+          ...probeResult([]),
+          error: { code: 'cancelled', message: 'The probe was cancelled.' },
+        }
+      },
+    )
+    const routes = createAgentRoutes({ store, probe })
+
+    const controller = new AbortController()
+    const pending = routes.request(`/${AGENT_ID}/models`, {
+      signal: controller.signal,
+    })
+    while (seen.length === 0) await new Promise((r) => setTimeout(r, 5))
+    controller.abort()
+    await pending.catch(() => undefined)
+    expect(seen[0]?.aborted).toBe(true)
+
+    const again = new AbortController()
+    const next = routes.request(`/${AGENT_ID}/models`, {
+      signal: again.signal,
+    })
+    while (seen.length < 2) await new Promise((r) => setTimeout(r, 5))
+    again.abort()
+    await next.catch(() => undefined)
+    expect(probe).toHaveBeenCalledTimes(2)
   })
 
   it('probes again after the agent settings change', async () => {
