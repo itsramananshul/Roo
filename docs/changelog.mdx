@@ -3,6 +3,41 @@ title: "Changelog"
 description: "What's new in Roo."
 ---
 
+## 0.0.190 · Dec 12, 2026
+
+A big round of fixes from a full bug hunt across the browser, the app and the agents.
+
+**Agents**
+- Editing text in a rich editor (for example a Gmail draft) replaces it instead of typing the
+  new version into the middle of the old one. After typing, the agent sees the field's text and
+  fixes mistakes in one go. Stop now stops typing immediately.
+- Model menus and agent scans no longer hang; on Windows, commands with quotes, npm-installed
+  Claude Code, custom agents without Node.js and Python tools work.
+
+**Microphone**
+- The mic button no longer gets stuck until you reload, and Send and the mic recover on their
+  own if Roo's server was briefly unreachable.
+- Roo Assistant and the Chat panel ask macOS for microphone access properly, so the first
+  recording isn't silent. If the system blocks the mic, Roo says where to turn it on.
+
+**Browser**
+- Only Roo can use Roo's private browser controls; other extensions can't.
+- Fixed crashes in bookmark and tab commands agents use.
+- The Chat panel keeps your conversation when you close and reopen it, and Ctrl/Cmd-click opens
+  links in a new tab.
+- Switching tabs no longer moves typing focus into the side panel.
+- Roo's tool server only listens on this computer unless remote access is on.
+- On Mac, the assistant stays online when the browser restarts itself.
+
+**App**
+- The home message box uses smaller text and grows to about seven lines.
+- Your typed task is kept when it couldn't be sent.
+- Updates, History, Connect apps and Scheduled tasks show loading and error states instead of
+  getting stuck; failed saves show an error and keep what you typed.
+- Daily scheduled tasks keep their time across daylight-saving changes, and a missed task can't
+  run twice.
+- Japanese and Chinese input no longer sends half-typed messages.
+
 ## 0.0.189 · Dec 12, 2026
 
 Fixes for the new browser build. On Mac this is the first release with it, so it also brings
