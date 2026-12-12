@@ -1,0 +1,250 @@
+/**
+ * Plain-words descriptions of tool calls for the chat's step list, so a step
+ * reads "Opened amazon.com" instead of "navigate".
+ */
+
+export type ToolIconKind =
+  | 'open'
+  | 'click'
+  | 'type'
+  | 'read'
+  | 'look'
+  | 'search'
+  | 'tabs'
+  | 'file'
+  | 'terminal'
+  | 'wait'
+  | 'download'
+  | 'other'
+
+export interface ToolLabel {
+  icon: ToolIconKind
+  /** The action, e.g. "Opened". */
+  verb: string
+  /** What it acted on, shown muted, e.g. "amazon.com". */
+  detail?: string
+}
+
+const MAX_DETAIL = 60
+
+function clip(text: string): string {
+  const flat = text.replace(/\s+/g, ' ').trim()
+  return flat.length > MAX_DETAIL ? `${flat.slice(0, MAX_DETAIL - 1)}…` : flat
+}
+
+function quoted(value: unknown): string | undefined {
+  return typeof value === 'string' && value.trim()
+    ? `“${clip(value)}”`
+    : undefined
+}
+
+/** "https://www.amazon.com/s?k=x" → "amazon.com". Non-URLs pass through. */
+export function hostOf(url: unknown): string | undefined {
+  if (typeof url !== 'string' || !url.trim()) return undefined
+  try {
+    return new URL(url).hostname.replace(/^www\./, '')
+  } catch {
+    return clip(url)
+  }
+}
+
+function fileName(path: unknown): string | undefined {
+  if (typeof path !== 'string' || !path.trim()) return undefined
+  return path.split(/[\\/]/).filter(Boolean).pop()
+}
+
+/**
+ * The bare tool name: MCP and agent prefixes ("mcp__roo__navigate",
+ * "browser_navigate") are dropped and the result lowercased.
+ */
+export function baseToolName(name: string): string {
+  const afterMcp = name.split('__').pop() ?? name
+  return afterMcp.replace(/^browser_/, '').toLowerCase()
+}
+
+function sentenceCase(name: string): string {
+  const words = name
+    .replace(/[_-]+/g, ' ')
+    .replace(/([a-z])([A-Z])/g, '$1 $2')
+    .trim()
+    .toLowerCase()
+  return words.replace(/^./, (c) => c.toUpperCase())
+}
+
+function describeAct(input: Record<string, unknown>): ToolLabel {
+  switch (input.kind) {
+    case 'click':
+    case 'click_at':
+      return { icon: 'click', verb: 'Clicked on the page' }
+    case 'type':
+    case 'type_at':
+      return { icon: 'type', verb: 'Typed', detail: quoted(input.text) }
+    case 'fill': {
+      const count = Array.isArray(input.fields) ? input.fields.length : 0
+      return count > 1
+        ? { icon: 'type', verb: `Filled in ${count} fields` }
+        : { icon: 'type', verb: 'Filled in', detail: quoted(input.value) }
+    }
+    case 'select':
+      return { icon: 'click', verb: 'Picked', detail: quoted(input.value) }
+    case 'press':
+      return {
+        icon: 'type',
+        verb: 'Pressed',
+        detail: typeof input.key === 'string' ? input.key : undefined,
+      }
+    case 'scroll':
+      return {
+        icon: 'look',
+        verb: 'Scrolled',
+        detail:
+          typeof input.direction === 'string' ? input.direction : undefined,
+      }
+    case 'check':
+      return { icon: 'click', verb: 'Ticked a box' }
+    case 'uncheck':
+      return { icon: 'click', verb: 'Unticked a box' }
+    case 'hover':
+    case 'hover_at':
+      return { icon: 'click', verb: 'Pointed at something' }
+    case 'drag':
+    case 'drag_at':
+      return { icon: 'click', verb: 'Dragged on the page' }
+    default:
+      return { icon: 'click', verb: 'Worked on the page' }
+  }
+}
+
+export function describeTool(
+  name: string,
+  input: Record<string, unknown> | undefined,
+): ToolLabel {
+  const args = input ?? {}
+  switch (baseToolName(name)) {
+    case 'navigate':
+      if (args.action === 'back') return { icon: 'open', verb: 'Went back' }
+      if (args.action === 'forward')
+        return { icon: 'open', verb: 'Went forward' }
+      if (args.action === 'reload')
+        return { icon: 'open', verb: 'Reloaded the page' }
+      return { icon: 'open', verb: 'Opened', detail: hostOf(args.url) }
+    case 'act':
+      return describeAct(args)
+    case 'read':
+    case 'slow_read':
+      // Coding agents' Read takes a file path; Roo's browser read does not.
+      if (args.file_path ?? args.path) {
+        return {
+          icon: 'file',
+          verb: 'Read',
+          detail: fileName(args.file_path ?? args.path),
+        }
+      }
+      return { icon: 'read', verb: 'Read the page' }
+    case 'web_read':
+    case 'webfetch':
+      return { icon: 'read', verb: 'Read', detail: hostOf(args.url) }
+    case 'snapshot':
+    case 'screenshot':
+    case 'screenshot_marks':
+      return { icon: 'look', verb: 'Looked at the page' }
+    case 'find':
+    case 'grep':
+      return {
+        icon: 'search',
+        verb: 'Searched for',
+        detail: quoted(args.query ?? args.text ?? args.pattern),
+      }
+    case 'websearch':
+    case 'web_search':
+      return {
+        icon: 'search',
+        verb: 'Searched the web for',
+        detail: quoted(args.query),
+      }
+    case 'tabs':
+    case 'tabs_read':
+      return { icon: 'tabs', verb: 'Checked your tabs' }
+    case 'extract':
+      return { icon: 'read', verb: 'Pulled data from the page' }
+    case 'crawl':
+      return { icon: 'read', verb: 'Went through the site' }
+    case 'wait':
+      return { icon: 'wait', verb: 'Waited for the page' }
+    case 'download':
+      return { icon: 'download', verb: 'Downloaded a file' }
+    case 'upload':
+      return { icon: 'file', verb: 'Uploaded a file' }
+    case 'search_flights':
+      return { icon: 'search', verb: 'Searched flights' }
+    case 'bash':
+      return { icon: 'terminal', verb: 'Ran', detail: quoted(args.command) }
+    case 'edit':
+    case 'multiedit':
+      return {
+        icon: 'file',
+        verb: 'Edited',
+        detail: fileName(args.file_path ?? args.path),
+      }
+    case 'write':
+      return {
+        icon: 'file',
+        verb: 'Wrote',
+        detail: fileName(args.file_path ?? args.path),
+      }
+    case 'glob':
+    case 'ls':
+      return { icon: 'file', verb: 'Looked through files' }
+    default:
+      return { icon: 'other', verb: sentenceCase(baseToolName(name)) }
+  }
+}
+
+/** The site a batch is working on: the last page it opened, if any. */
+export function workingHost(
+  tools: readonly { toolName: string; input: Record<string, unknown> }[],
+): string | undefined {
+  for (let i = tools.length - 1; i >= 0; i -= 1) {
+    const tool = tools[i]
+    if (baseToolName(tool.toolName) === 'navigate') {
+      const host = hostOf(tool.input?.url)
+      if (host) return host
+    }
+  }
+  return undefined
+}
+
+const PRESENT: Record<string, string> = {
+  Opened: 'Opening',
+  Went: 'Going',
+  Reloaded: 'Reloading',
+  Clicked: 'Clicking',
+  Typed: 'Typing',
+  Filled: 'Filling',
+  Picked: 'Picking',
+  Pressed: 'Pressing',
+  Scrolled: 'Scrolling',
+  Ticked: 'Ticking',
+  Unticked: 'Unticking',
+  Pointed: 'Pointing',
+  Dragged: 'Dragging',
+  Worked: 'Working',
+  Read: 'Reading',
+  Looked: 'Looking',
+  Searched: 'Searching',
+  Checked: 'Checking',
+  Pulled: 'Pulling',
+  Waited: 'Waiting',
+  Downloaded: 'Downloading',
+  Uploaded: 'Uploading',
+  Ran: 'Running',
+  Edited: 'Editing',
+  Wrote: 'Writing',
+}
+
+/** "Clicked on the page" → "Clicking on the page", for a step still running. */
+export function presentTense(verb: string): string {
+  const [first, ...rest] = verb.split(' ')
+  const now = PRESENT[first]
+  return now ? [now, ...rest].join(' ') : verb
+}

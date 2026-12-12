@@ -1,78 +1,70 @@
 import dayjs from 'dayjs'
 import relativeTime from 'dayjs/plugin/relativeTime'
-import {
-  Calendar,
-  CheckCircle2,
-  ChevronDown,
-  Clock,
-  Loader2,
-  RotateCcw,
-  Square,
-  XCircle,
-} from 'lucide-react'
+import { Play, Plus, Square } from 'lucide-react'
 import { type FC, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { RunResultDialog } from '@/components/ai-elements/run-result-dialog'
-import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
-import {
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
-} from '@/components/ui/collapsible'
+import { Switch } from '@/components/ui/switch'
+import type {
+  ScheduledJob,
+  ScheduledJobRun,
+} from '@/lib/schedules/scheduleTypes'
+import { cn } from '@/lib/utils'
 import {
   useScheduledJobRuns,
   useScheduledJobs,
 } from '@/modules/schedules/schedules.hooks'
-import {
-  countRunningRuns,
-  type JobRunWithDetails,
-  selectDisplayedRuns,
-} from './schedule-results.helpers'
+import { formatSchedule } from '@/screens/scheduled-tasks/ScheduledTaskCard'
+import type { JobRunWithDetails } from './schedule-results.helpers'
 
 dayjs.extend(relativeTime)
 
-const MAX_DISPLAY_COUNT = 3
-const SCHEDULE_RESULTS_COLLAPSED_KEY = 'schedule-results-collapsed'
+const MAX_DISPLAY_COUNT = 4
 
-const getStatusIcon = (status: JobRunWithDetails['status']) => {
-  switch (status) {
-    case 'completed':
-      return <CheckCircle2 className="h-4 w-4 text-green-500" />
-    case 'running':
-      return <Loader2 className="h-4 w-4 animate-spin text-accent-orange" />
-    case 'failed':
-      return <XCircle className="h-4 w-4 text-destructive" />
+/** The newest run of each job, keyed by job id. */
+function latestRunByJob(
+  runs: readonly ScheduledJobRun[],
+): Map<string, ScheduledJobRun> {
+  const latest = new Map<string, ScheduledJobRun>()
+  for (const run of runs) {
+    const current = latest.get(run.jobId)
+    if (!current || dayjs(run.startedAt).isAfter(current.startedAt)) {
+      latest.set(run.jobId, run)
+    }
   }
+  return latest
 }
 
-const formatTimestamp = (dateString: string) => dayjs(dateString).fromNow()
+function describeJob(job: ScheduledJob, run: ScheduledJobRun | undefined) {
+  if (!job.enabled) return `${formatSchedule(job)} · paused`
+  if (run?.status === 'running') return `${formatSchedule(job)} · running now`
+  if (run?.status === 'failed') {
+    return `${formatSchedule(job)} · failed ${dayjs(run.startedAt).fromNow()}`
+  }
+  const lastRun = run?.startedAt ?? job.lastRunAt
+  return lastRun
+    ? `${formatSchedule(job)} · ran ${dayjs(lastRun).fromNow()}`
+    : formatSchedule(job)
+}
 
+/** Home page card listing the user's schedules, like the Scheduled Tasks page. */
 export const ScheduleResults: FC = () => {
   const navigate = useNavigate()
-  const [isOpen, setIsOpen] = useState(() => {
-    const stored = localStorage.getItem(SCHEDULE_RESULTS_COLLAPSED_KEY)
-    return stored !== 'true'
-  })
   const [viewingRun, setViewingRun] = useState<JobRunWithDetails | null>(null)
 
-  const handleOpenChange = (open: boolean) => {
-    setIsOpen(open)
-    localStorage.setItem(SCHEDULE_RESULTS_COLLAPSED_KEY, (!open).toString())
-  }
-
   const { jobRuns, cancelJobRun } = useScheduledJobRuns()
-  const { jobs, runJob } = useScheduledJobs()
+  const { jobs, runJob, toggleJob } = useScheduledJobs()
 
-  const runningCount = countRunningRuns(jobRuns)
-  const displayedRuns = useMemo(
-    () => selectDisplayedRuns(jobRuns, jobs, MAX_DISPLAY_COUNT),
-    [jobRuns, jobs],
+  const latestRuns = useMemo(() => latestRunByJob(jobRuns), [jobRuns])
+  const displayedJobs = useMemo(
+    () =>
+      [...jobs]
+        .sort((a, b) => Number(b.enabled) - Number(a.enabled))
+        .slice(0, MAX_DISPLAY_COUNT),
+    [jobs],
   )
 
-  const viewRun = (run: JobRunWithDetails) => {
-    setViewingRun(run)
-  }
+  const openSchedules = () => navigate('/scheduled')
 
   const handleCancelRun = async (runId: string) => {
     await cancelJobRun(runId)
@@ -83,101 +75,109 @@ export const ScheduleResults: FC = () => {
     setViewingRun(null)
   }
 
-  const handleViewMore = () => {
-    navigate('/scheduled')
-  }
-
-  if (!displayedRuns.length) return null
-
   return (
-    <Collapsible
-      open={isOpen}
-      onOpenChange={handleOpenChange}
-      className="space-y-3"
-    >
-      <CollapsibleTrigger asChild>
-        <Button
-          variant="ghost"
-          className="group flex h-auto w-full items-center justify-between rounded-xl border border-border/50 bg-card/50 p-3 transition-all hover:border-border hover:bg-card"
-        >
-          <div className="flex items-center gap-3">
-            <Calendar className="h-4 w-4 text-muted-foreground" />
-            <span className="font-medium text-foreground text-sm">
-              Scheduled Task Outputs
-            </span>
-            {runningCount > 0 && (
-              <Badge variant="secondary" className="text-xs">
-                {runningCount} running
-              </Badge>
-            )}
-          </div>
-          <ChevronDown
-            className={`h-4 w-4 text-muted-foreground transition-transform duration-200 ${isOpen ? 'rotate-180' : ''}`}
-          />
-        </Button>
-      </CollapsibleTrigger>
-
-      <CollapsibleContent className="fade-in-0 slide-in-from-top-2 animate-in space-y-2 duration-200">
-        {displayedRuns.map((run) => (
-          <Button
-            key={run.id}
-            variant="ghost"
-            onClick={() => viewRun(run)}
-            className="h-auto w-full justify-start rounded-xl border border-border/50 bg-card p-4 text-left transition-all hover:border-border"
+    <section className="roo-glass min-w-0 flex-1 rounded-[24px] p-[18px]">
+      <div className="mb-3 flex items-center justify-between">
+        <h2 className="font-semibold text-[11.5px] text-muted-foreground uppercase tracking-[0.11em]">
+          Schedules
+        </h2>
+        {jobs.length > 0 ? (
+          <button
+            type="button"
+            onClick={openSchedules}
+            className="text-[12px] text-muted-foreground hover:text-foreground"
           >
-            <div className="flex w-full items-start gap-3">
-              {getStatusIcon(run.status)}
-              <div className="min-w-0 flex-1">
-                <div className="mb-1 flex items-center gap-2">
-                  <span className="truncate font-medium text-foreground text-sm">
-                    {run.job?.name}
+            View all
+          </button>
+        ) : null}
+      </div>
+
+      {jobs.length === 0 ? (
+        <p className="mb-2 text-[13.5px] text-foreground/75">
+          Have Roo do a task on its own, every morning or every hour.
+        </p>
+      ) : (
+        <ul className="mb-2 space-y-1">
+          {displayedJobs.map((job) => {
+            const run = latestRuns.get(job.id)
+            const running = run?.status === 'running'
+            return (
+              <li key={job.id} className="group flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() =>
+                    run ? setViewingRun({ ...run, job }) : openSchedules()
+                  }
+                  title={run ? 'See the last result' : 'Open schedules'}
+                  className="flex min-w-0 flex-1 items-center gap-2.5 rounded-lg py-1 text-left"
+                >
+                  <span
+                    aria-hidden="true"
+                    className={cn(
+                      'size-2 shrink-0 rounded-full bg-muted-foreground/40',
+                      job.enabled &&
+                        run?.status === 'completed' &&
+                        'bg-green-500',
+                      job.enabled && running && 'animate-pulse bg-[#3466f6]',
+                      job.enabled &&
+                        run?.status === 'failed' &&
+                        'bg-destructive',
+                    )}
+                  />
+                  <span className="min-w-0">
+                    <span
+                      className={cn(
+                        'block truncate text-[13.5px] text-foreground/90',
+                        !job.enabled && 'text-foreground/55',
+                      )}
+                    >
+                      {job.name}
+                    </span>
+                    <span className="block truncate text-[11.5px] text-muted-foreground">
+                      {describeJob(job, run)}
+                    </span>
                   </span>
-                  <span className="flex items-center gap-1 text-muted-foreground text-xs">
-                    <Clock className="h-3 w-3" />
-                    {formatTimestamp(run.startedAt)}
-                  </span>
-                </div>
-                {run.result && (
-                  <p className="line-clamp-2 text-ellipsis text-muted-foreground text-xs">
-                    {run.result}
-                  </p>
+                </button>
+                {running && run ? (
+                  <button
+                    type="button"
+                    onClick={() => handleCancelRun(run.id)}
+                    className="grid size-7 shrink-0 place-items-center rounded-full text-destructive opacity-0 hover:bg-destructive/10 focus-visible:opacity-100 group-hover:opacity-100"
+                    aria-label={`Stop ${job.name}`}
+                    title="Stop this run"
+                  >
+                    <Square className="size-3.5" />
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => runJob(job.id)}
+                    className="grid size-7 shrink-0 place-items-center rounded-full text-muted-foreground opacity-0 hover:bg-muted hover:text-foreground focus-visible:opacity-100 group-hover:opacity-100"
+                    aria-label={`Run ${job.name} now`}
+                    title="Run now"
+                  >
+                    <Play className="size-3.5" />
+                  </button>
                 )}
-              </div>
-              {run.status === 'running' && (
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  onClick={(e) => {
-                    e.stopPropagation()
-                    handleCancelRun(run.id)
-                  }}
-                  className="shrink-0 text-destructive hover:bg-destructive/10 hover:text-destructive"
-                  aria-label="Cancel run"
-                >
-                  <Square className="h-3.5 w-3.5" />
-                </Button>
-              )}
-              {run.status === 'failed' && (
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  onClick={(e) => {
-                    e.stopPropagation()
-                    handleRetryRun(run.jobId)
-                  }}
-                  className="shrink-0 text-muted-foreground hover:text-foreground"
-                  aria-label="Retry run"
-                >
-                  <RotateCcw className="h-3.5 w-3.5" />
-                </Button>
-              )}
-            </div>
-          </Button>
-        ))}
-        <Button variant="ghost" onClick={handleViewMore} className="w-full">
-          View more
-        </Button>
-      </CollapsibleContent>
+                <Switch
+                  checked={job.enabled}
+                  onCheckedChange={(enabled) => toggleJob(job.id, enabled)}
+                  aria-label={`${job.enabled ? 'Pause' : 'Resume'} ${job.name}`}
+                />
+              </li>
+            )
+          })}
+        </ul>
+      )}
+
+      <button
+        type="button"
+        onClick={openSchedules}
+        className="inline-flex items-center gap-1 font-semibold text-[13.5px] text-[var(--accent-orange)] hover:underline"
+      >
+        <Plus className="size-3.5" />
+        New schedule
+      </button>
 
       <RunResultDialog
         run={viewingRun}
@@ -186,6 +186,6 @@ export const ScheduleResults: FC = () => {
         onCancelRun={handleCancelRun}
         onRetryRun={handleRetryRun}
       />
-    </Collapsible>
+    </section>
   )
 }

@@ -1,6 +1,6 @@
-import { ChevronDown, Cpu } from 'lucide-react'
+import { ChevronDown, Cpu, Search } from 'lucide-react'
 import type { FC } from 'react'
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -16,6 +16,7 @@ import {
   HEADER_PILL_CLASS,
   HEADER_PILL_LABEL_CLASS,
 } from './header-pill'
+import { filterModels } from './model-search'
 
 export interface ChatModelSelectorProps {
   agentId: string
@@ -42,6 +43,7 @@ export const ChatModelSelector: FC<ChatModelSelectorProps> = ({
   onModelChange,
 }) => {
   const [open, setOpen] = useState(false)
+  const [query, setQuery] = useState('')
   // The agent's configured default arrives as a model id (or the literal
   // "Agent default"), not a display name.
   const defaultModelId =
@@ -49,6 +51,11 @@ export const ChatModelSelector: FC<ChatModelSelectorProps> = ({
   const { data, isLoading, error } = useAcpAgentModels(agentId, open)
 
   const models = data?.models ?? []
+  const shownModels = useMemo(
+    () => filterModels(data?.models ?? [], query),
+    [data?.models, query],
+  )
+  const searching = query.trim().length > 0
   const activeModelId = modelId ?? defaultModelId
   const activeModelName = activeModelId
     ? models.find((model) => model.id === activeModelId)?.name
@@ -64,7 +71,13 @@ export const ChatModelSelector: FC<ChatModelSelectorProps> = ({
   const defaultUnlisted = isUnlisted(defaultModelId)
 
   return (
-    <DropdownMenu open={open} onOpenChange={setOpen}>
+    <DropdownMenu
+      open={open}
+      onOpenChange={(next) => {
+        setOpen(next)
+        if (!next) setQuery('')
+      }}
+    >
       <DropdownMenuTrigger asChild>
         <button
           type="button"
@@ -80,29 +93,54 @@ export const ChatModelSelector: FC<ChatModelSelectorProps> = ({
           <ChevronDown className={HEADER_PILL_CHEVRON_CLASS} />
         </button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" className="w-56">
+      <DropdownMenuContent align="start" className="w-64">
         <DropdownMenuLabel>Model</DropdownMenuLabel>
+        {models.length > 0 && (
+          <div className="relative px-1 pb-1">
+            <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-[calc(50%+2px)] text-muted-foreground" />
+            <input
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key !== 'Escape' && event.key !== 'ArrowDown') {
+                  event.stopPropagation()
+                }
+              }}
+              placeholder="Search models"
+              aria-label="Search models"
+              className="h-8 w-full rounded-md border border-border bg-transparent pr-2 pl-7 text-[13px] outline-none placeholder:text-muted-foreground focus:border-[var(--accent-orange)]/50"
+            />
+          </div>
+        )}
         {isLoading ? (
           <DropdownMenuItem disabled>Loading models…</DropdownMenuItem>
         ) : error ? (
           <DropdownMenuItem disabled>Couldn’t load models</DropdownMenuItem>
         ) : (
           <DropdownMenuRadioGroup
+            className="max-h-[min(60vh,420px)] overflow-y-auto"
             value={modelId ?? 'default'}
             onValueChange={(value) =>
               onModelChange(value === 'default' ? undefined : value)
             }
           >
-            <DropdownMenuRadioItem value="default" className="items-start">
-              <div className="flex flex-col gap-0.5">
-                <span className="font-medium">Agent default</span>
-                <span className="text-muted-foreground text-xs">
-                  {defaultLabel ?? 'Whatever the agent is saved with'}
-                  {defaultUnlisted && ' (not in latest list)'}
-                </span>
+            {!searching && (
+              <DropdownMenuRadioItem value="default" className="items-start">
+                <div className="flex flex-col gap-0.5">
+                  <span className="font-medium">Agent default</span>
+                  <span className="text-muted-foreground text-xs">
+                    {defaultLabel ?? 'Whatever the agent is saved with'}
+                    {defaultUnlisted && ' (not in latest list)'}
+                  </span>
+                </div>
+              </DropdownMenuRadioItem>
+            )}
+            {searching && shownModels.length === 0 && (
+              <div className="px-2 py-1.5 text-muted-foreground text-xs">
+                No models match “{query.trim()}”
               </div>
-            </DropdownMenuRadioItem>
-            {models.map((model) => (
+            )}
+            {shownModels.map((model) => (
               <DropdownMenuRadioItem
                 key={model.id}
                 value={model.id}
@@ -118,7 +156,7 @@ export const ChatModelSelector: FC<ChatModelSelectorProps> = ({
                 </div>
               </DropdownMenuRadioItem>
             ))}
-            {chosenUnlisted && modelId && (
+            {chosenUnlisted && modelId && !searching && (
               <DropdownMenuRadioItem value={modelId} className="items-start">
                 <div className="flex flex-col gap-0.5">
                   <span className="font-medium">{modelId}</span>

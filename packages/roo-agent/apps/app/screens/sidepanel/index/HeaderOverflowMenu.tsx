@@ -56,7 +56,7 @@ export const HeaderOverflowMenu: FC<{ showTimeline: boolean }> = ({
         <DropdownMenuTrigger asChild>
           <button
             type="button"
-            className="cursor-pointer rounded-lg p-1.5 text-muted-foreground transition-colors hover:bg-muted/50 hover:text-foreground data-[state=open]:bg-muted/50 data-[state=open]:text-foreground"
+            className="roo-glass grid size-8 cursor-pointer place-items-center rounded-full text-foreground/80 shadow-none transition-colors hover:text-foreground data-[state=open]:text-foreground"
             title="More"
           >
             <MoreHorizontal className="h-4 w-4" />

@@ -68,7 +68,7 @@ export const PointAtButton: FC<{
       }
       aria-pressed={pointing}
       className={cn(
-        'mb-1.5 shrink-0 cursor-pointer rounded-full p-1.5 text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40',
+        'shrink-0 cursor-pointer rounded-full p-1.5 text-muted-foreground/70 transition-colors hover:bg-muted/60 hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40',
         pointing && 'bg-[var(--accent-orange)]/15 text-[var(--accent-orange)]',
       )}
     >

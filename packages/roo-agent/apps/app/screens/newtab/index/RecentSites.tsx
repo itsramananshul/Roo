@@ -7,14 +7,14 @@ const RecentSiteIcon: FC<{ src: string; alt: string }> = ({ src, alt }) => {
   const [failed, setFailed] = useState(false)
 
   if (failed) {
-    return <Globe className="h-7 w-7 text-foreground" />
+    return <Globe className="h-5 w-5 text-foreground" />
   }
 
   return (
     <img
       src={src}
       alt={alt}
-      className="h-7 w-7 object-contain"
+      className="h-5 w-5 object-contain"
       onError={() => {
         setFailed(true)
       }}
@@ -34,33 +34,31 @@ export const RecentSites: FC = () => {
   if (!recentSites.length) return null
 
   return (
-    <div className="space-y-4">
-      <h2 className="text-center font-medium text-muted-foreground text-xs uppercase tracking-wide">
+    <section className="roo-glass min-w-0 flex-[1.3] rounded-[24px] p-[18px]">
+      <h2 className="mb-3.5 font-semibold text-[11.5px] text-muted-foreground uppercase tracking-[0.11em]">
         Recent sites
       </h2>
-      <div className="flex flex-wrap items-center justify-center gap-6">
+      <div className="grid grid-cols-3 gap-3">
         {recentSites.map((site) => {
           const icon = site.host ? getFavicons(site.host) : undefined
           return (
             <a
               key={site.url}
               href={site.url}
-              className="group flex flex-col items-center gap-2 transition-transform hover:scale-110"
+              className="group flex min-w-0 items-center gap-2.5 rounded-xl text-[13.5px] text-foreground/85 transition-colors hover:text-foreground"
             >
-              <div className="flex h-14 w-14 items-center justify-center rounded-2xl border border-border/50 bg-card shadow-sm transition-all group-hover:border-[var(--accent-orange)]/30 group-hover:shadow-md">
+              <span className="flex size-[34px] shrink-0 items-center justify-center rounded-[11px] bg-white shadow-sm ring-1 ring-black/5 transition-transform group-hover:scale-105 dark:bg-white/10 dark:ring-white/10">
                 {icon ? (
                   <RecentSiteIcon src={icon} alt={site.name} />
                 ) : (
-                  <Globe className="h-7 w-7 text-foreground" />
+                  <Globe className="h-5 w-5 text-foreground" />
                 )}
-              </div>
-              <span className="line-clamp-1 max-w-18 text-muted-foreground text-xs transition-colors group-hover:text-foreground">
-                {site.name}
               </span>
+              <span className="truncate">{site.name}</span>
             </a>
           )
         })}
       </div>
-    </div>
+    </section>
   )
 }

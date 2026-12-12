@@ -1,4 +1,4 @@
-import { Brain, ChevronDown, Folder, Layers, PlugZap } from 'lucide-react'
+import { Folder, Plus } from 'lucide-react'
 import type { FC, FormEvent } from 'react'
 import { useEffect, useRef, useState } from 'react'
 import { AppSelector } from '@/components/elements/AppSelector'
@@ -42,6 +42,9 @@ export interface ChatFooterProps {
   onAddFiles?: (files: File[]) => void
   onRemoveAttachment?: (id: string) => void
 }
+
+const FOOTER_PILL =
+  'inline-flex h-7 cursor-pointer items-center gap-1 whitespace-nowrap rounded-full bg-[#eef1ff] px-2.5 text-[12px] text-[#3a3d55] transition-colors hover:bg-[#e2e8ff] data-[state=open]:bg-[#e2e8ff] dark:bg-white/[0.08] dark:text-[#d4d6e2] dark:hover:bg-white/[0.12] dark:data-[state=open]:bg-white/[0.12]'
 
 export const ChatFooter: FC<ChatFooterProps> = ({
   accessMode,
@@ -124,7 +127,7 @@ export const ChatFooter: FC<ChatFooterProps> = ({
   })
 
   return (
-    <footer className="border-border/40 border-t bg-background/80 backdrop-blur-md">
+    <footer className="relative px-3 pt-1 pb-3">
       <ChatAttachedTabs tabs={attachedTabs} onRemoveTab={onRemoveTab} />
       {visibleSelectedText && (
         <ChatSelectedText
@@ -140,116 +143,7 @@ export const ChatFooter: FC<ChatFooterProps> = ({
         />
       )}
 
-      <div className="p-3">
-        <div className="flex items-center gap-2">
-          <ChatAccessModeToggle
-            accessMode={accessMode}
-            onAccessModeChange={onAccessModeChange}
-          />
-
-          <button
-            type="button"
-            onClick={onToggleMemory}
-            aria-pressed={memoryEnabled}
-            title={
-              memoryEnabled
-                ? 'Personal memory is on for this conversation'
-                : 'Personal memory is off for this conversation'
-            }
-            className={cn(
-              'flex cursor-pointer items-center gap-1 whitespace-nowrap rounded-full border px-2 py-0.5 font-medium text-[11px] transition-all',
-              memoryEnabled
-                ? 'border-[var(--accent-orange)]/30 bg-[var(--accent-orange)]/10 text-[var(--accent-orange)]'
-                : 'border-border/50 bg-muted text-muted-foreground hover:text-foreground',
-            )}
-          >
-            <Brain className="h-3 w-3" />
-            <span>Memory</span>
-          </button>
-
-          <div className="h-4 w-px bg-border/50" />
-
-          <div className="flex items-center gap-1">
-            <button
-              type="button"
-              onClick={() => chatInputRef.current?.toggleTabMention()}
-              data-tab-mention-trigger
-              data-state={isTabMentionOpen ? 'open' : 'closed'}
-              aria-expanded={isTabMentionOpen}
-              aria-haspopup="dialog"
-              className="flex cursor-pointer items-center gap-1 rounded-lg p-1.5 text-muted-foreground transition-colors hover:bg-muted/50 hover:text-foreground data-[state=open]:bg-accent"
-              title="Attach tabs (@)"
-            >
-              <Layers className="h-4 w-4" />
-              {attachedTabs.length > 0 && (
-                <span className="font-medium text-[var(--accent-orange)] text-xs">
-                  {attachedTabs.length}
-                </span>
-              )}
-              <ChevronDown className="h-3 w-3" />
-            </button>
-
-            <WorkspaceSelector side="top">
-              <button
-                type="button"
-                className={cn(
-                  'flex cursor-pointer items-center gap-1 rounded-lg p-1.5 transition-colors hover:bg-muted/50 data-[state=open]:bg-accent',
-                  selectedFolder
-                    ? 'text-foreground'
-                    : 'text-muted-foreground hover:text-foreground',
-                )}
-                title={
-                  selectedFolder
-                    ? selectedFolder.name
-                    : 'Select workspace folder'
-                }
-              >
-                <div className="relative">
-                  <Folder className="h-4 w-4" />
-                  {selectedFolder && (
-                    <div className="absolute -top-0.5 -right-0.5 h-1.5 w-1.5 rounded-full bg-[var(--accent-orange)]" />
-                  )}
-                </div>
-                <ChevronDown className="h-3 w-3" />
-              </button>
-            </WorkspaceSelector>
-
-            <AppSelector side="top">
-              <button
-                type="button"
-                className="flex cursor-pointer items-center gap-1 rounded-lg p-1.5 text-muted-foreground transition-colors hover:bg-muted/50 hover:text-foreground data-[state=open]:bg-accent"
-                title="Connect apps"
-              >
-                {connectedManagedServers.length > 0 ? (
-                  <>
-                    <div className="flex items-center -space-x-1">
-                      {connectedManagedServers.slice(0, 3).map((s) => (
-                        <div
-                          key={s.id}
-                          className="rounded-full ring-2 ring-background"
-                        >
-                          <McpServerIcon
-                            serverName={s.managedServerName ?? ''}
-                            size={14}
-                          />
-                        </div>
-                      ))}
-                    </div>
-                    {connectedManagedServers.length > 3 && (
-                      <span className="font-medium text-xs">
-                        +{connectedManagedServers.length - 3}
-                      </span>
-                    )}
-                  </>
-                ) : (
-                  <PlugZap className="h-4 w-4" />
-                )}
-                <ChevronDown className="h-3 w-3" />
-              </button>
-            </AppSelector>
-          </div>
-        </div>
-
+      <div className="roo-glass rounded-[24px] px-3 pt-2 pb-2.5">
         <ChatInput
           input={input}
           status={status}
@@ -265,6 +159,95 @@ export const ChatFooter: FC<ChatFooterProps> = ({
           onAddFiles={onAddFiles}
           onRemoveAttachment={onRemoveAttachment}
           ref={chatInputRef}
+          toolbar={
+            <>
+              <button
+                type="button"
+                onClick={() => chatInputRef.current?.toggleTabMention()}
+                data-tab-mention-trigger
+                data-state={isTabMentionOpen ? 'open' : 'closed'}
+                aria-expanded={isTabMentionOpen}
+                aria-haspopup="dialog"
+                className={FOOTER_PILL}
+                title="Attach tabs (@)"
+              >
+                <Plus className="h-3 w-3" />
+                <span>
+                  {attachedTabs.length > 0
+                    ? `${attachedTabs.length} tabs`
+                    : 'Tabs'}
+                </span>
+              </button>
+
+              <AppSelector side="top">
+                <button
+                  type="button"
+                  className={FOOTER_PILL}
+                  title="Connect apps"
+                >
+                  {connectedManagedServers.length > 0 ? (
+                    <span className="flex items-center -space-x-1">
+                      {connectedManagedServers.slice(0, 3).map((s) => (
+                        <span
+                          key={s.id}
+                          className="rounded-full ring-2 ring-background"
+                        >
+                          <McpServerIcon
+                            serverName={s.managedServerName ?? ''}
+                            size={12}
+                          />
+                        </span>
+                      ))}
+                    </span>
+                  ) : null}
+                  <span>Apps</span>
+                </button>
+              </AppSelector>
+
+              <ChatAccessModeToggle
+                accessMode={accessMode}
+                onAccessModeChange={onAccessModeChange}
+                triggerClassName={FOOTER_PILL}
+              />
+
+              <button
+                type="button"
+                onClick={onToggleMemory}
+                aria-pressed={memoryEnabled}
+                title={
+                  memoryEnabled
+                    ? 'Personal memory is on for this conversation'
+                    : 'Personal memory is off for this conversation'
+                }
+                className={cn(FOOTER_PILL, !memoryEnabled && 'opacity-60')}
+              >
+                <span>Memory</span>
+              </button>
+            </>
+          }
+          inlineTools={
+            <WorkspaceSelector side="top">
+              <button
+                type="button"
+                className={cn(
+                  'relative shrink-0 cursor-pointer rounded-full p-1.5 text-muted-foreground/70 transition-colors hover:bg-muted/60 hover:text-foreground',
+                  selectedFolder && 'text-[var(--accent-orange)]',
+                )}
+                title={
+                  selectedFolder
+                    ? `Workspace: ${selectedFolder.name}`
+                    : 'Select workspace folder'
+                }
+              >
+                <Folder className="h-4 w-4" />
+                <span className="sr-only">
+                  {selectedFolder
+                    ? `Workspace: ${selectedFolder.name}`
+                    : 'Select workspace folder'}
+                </span>
+              </button>
+            </WorkspaceSelector>
+          }
         />
       </div>
     </footer>

@@ -1,5 +1,5 @@
-import { FileText, Paperclip, Send, SquareStop, X, Zap } from 'lucide-react'
-import type { FormEvent, KeyboardEvent } from 'react'
+import { ArrowUp, FileText, Paperclip, SquareStop, X, Zap } from 'lucide-react'
+import type { FormEvent, KeyboardEvent, ReactNode } from 'react'
 import {
   forwardRef,
   useCallback,
@@ -50,6 +50,10 @@ interface ChatInputProps {
   attachments?: PendingAttachment[]
   onAddFiles?: (files: File[]) => void
   onRemoveAttachment?: (id: string) => void
+  /** Pills shown in the bottom row, left of the send button. */
+  toolbar?: ReactNode
+  /** Extra icon controls shown beside the attach, point and voice icons. */
+  inlineTools?: ReactNode
 }
 
 export interface ChatInputHandle {
@@ -75,6 +79,8 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
       attachments = [],
       onAddFiles,
       onRemoveAttachment,
+      toolbar,
+      inlineTools,
     },
     ref,
   ) => {
@@ -328,9 +334,9 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
               type="submit"
               disabled={!canSteer || sendDisabled}
               title="Send without stopping the run"
-              className="cursor-pointer rounded-full bg-[var(--accent-orange)] p-2 text-white shadow-sm transition-all duration-200 hover:bg-[var(--accent-orange-bright)] disabled:cursor-not-allowed disabled:opacity-50"
+              className="grid size-9 cursor-pointer place-items-center rounded-full bg-gradient-to-br from-[#3f48ee] to-[#38b4fb] text-white shadow-[0_6px_18px_rgba(52,102,246,0.4)] transition-opacity duration-200 hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50 dark:shadow-none"
             >
-              <Send className="h-3.5 w-3.5" />
+              <ArrowUp className="h-4 w-4" />
               <span className="sr-only">Send to the running agent</span>
             </button>
             <button
@@ -349,9 +355,9 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
         <button
           type="submit"
           disabled={isSubmitDisabled || !input.trim()}
-          className="cursor-pointer rounded-full bg-[var(--accent-orange)] p-2 text-white shadow-sm transition-all duration-200 hover:bg-[var(--accent-orange-bright)] disabled:cursor-not-allowed disabled:opacity-50"
+          className="grid size-9 cursor-pointer place-items-center rounded-full bg-gradient-to-br from-[#3f48ee] to-[#38b4fb] text-white shadow-[0_6px_18px_rgba(52,102,246,0.4)] transition-opacity duration-200 hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50 dark:shadow-none"
         >
-          <Send className="h-3.5 w-3.5" />
+          <ArrowUp className="h-4 w-4" />
           <span className="sr-only">Send</span>
         </button>
       )
@@ -414,10 +420,7 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
             )}
           </div>
         )}
-        <form
-          onSubmit={handleSubmit}
-          className="relative mt-2 flex w-full items-end gap-1"
-        >
+        <form onSubmit={handleSubmit} className="relative flex w-full flex-col">
           <TabPickerPopover
             variant="mention"
             isOpen={mentionState.isOpen}
@@ -427,71 +430,79 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
             onClose={closeMention}
             anchorRef={textareaRef}
           />
-          {onAddFiles && (
-            <>
-              <input
-                ref={fileInputRef}
-                type="file"
-                multiple
-                hidden
-                accept={ATTACH_ACCEPT}
-                onChange={(event) => {
-                  addFiles(event.target.files)
-                  event.target.value = ''
-                }}
-              />
-              <button
-                type="button"
-                disabled={!canAttach}
-                onClick={() => fileInputRef.current?.click()}
-                title={
-                  canAttach
-                    ? 'Attach files: images, PDF, Word, Excel, PowerPoint, CSV, Markdown, text, JSON, HTML'
-                    : 'Attach files before sending'
+          {/* Text on top; quiet input tools sit at its top right. These
+              wrappers are not positioned, so the voice status bubble still
+              anchors to the form. */}
+          <div className="flex items-start gap-1">
+            <textarea
+              ref={textareaRef}
+              className="field-sizing-content max-h-60 min-h-[44px] min-w-0 flex-1 resize-none overflow-hidden border-0 bg-transparent py-2 pr-1 pl-1 text-[15px] outline-none placeholder:text-muted-foreground/80"
+              value={input}
+              onChange={(e) => handleInputChange(e.target.value)}
+              onKeyDown={handleKeyDown}
+              onPaste={(event) => {
+                const files = Array.from(event.clipboardData?.files ?? [])
+                if (files.length > 0 && canAttach) {
+                  event.preventDefault()
+                  addFiles(files)
                 }
-                className="mb-1.5 shrink-0 cursor-pointer rounded-full p-1.5 text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
-              >
-                <Paperclip className="h-4 w-4" />
-                <span className="sr-only">Attach files</span>
-              </button>
-            </>
-          )}
-          {onAddFiles && (
-            <PointAtButton
-              input={input}
-              onInputChange={onInputChange}
-              onAddFiles={onAddFiles}
-              disabled={!canAttach}
+              }}
+              placeholder="Ask Roo anything…"
+              rows={1}
             />
-          )}
-          <VoiceInputButton
-            input={input}
-            onInputChange={onInputChange}
-            disabled={sendDisabled}
-          />
-          {/* Reserve right padding for the overlaid send/stop button. */}
-          <textarea
-            ref={textareaRef}
-            className={cn(
-              'field-sizing-content max-h-60 min-h-[42px] flex-1 resize-none overflow-hidden rounded-2xl border border-border/50 bg-muted/50 py-2.5 pr-11 pl-4 text-sm outline-none transition-colors placeholder:text-muted-foreground/70 hover:border-border focus:border-[var(--accent-orange)]',
-              // Room for the steer-now, send and stop buttons while busy.
-              isBusy && onSteerNow && 'pr-28',
-            )}
-            value={input}
-            onChange={(e) => handleInputChange(e.target.value)}
-            onKeyDown={handleKeyDown}
-            onPaste={(event) => {
-              const files = Array.from(event.clipboardData?.files ?? [])
-              if (files.length > 0 && canAttach) {
-                event.preventDefault()
-                addFiles(files)
-              }
-            }}
-            placeholder="Ask anything or tell Roo what to do…"
-            rows={1}
-          />
-          <div className="absolute right-1.5 bottom-1.5 flex items-center gap-1">
-            {renderSendButton()}
+            <div className="flex shrink-0 items-center gap-0.5 pt-1">
+              {onAddFiles && (
+                <>
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    multiple
+                    hidden
+                    accept={ATTACH_ACCEPT}
+                    onChange={(event) => {
+                      addFiles(event.target.files)
+                      event.target.value = ''
+                    }}
+                  />
+                  <button
+                    type="button"
+                    disabled={!canAttach}
+                    onClick={() => fileInputRef.current?.click()}
+                    title={
+                      canAttach
+                        ? 'Attach files: images, PDF, Word, Excel, PowerPoint, CSV, Markdown, text, JSON, HTML'
+                        : 'Attach files before sending'
+                    }
+                    className="shrink-0 cursor-pointer rounded-full p-1.5 text-muted-foreground/70 transition-colors hover:bg-muted/60 hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
+                  >
+                    <Paperclip className="h-4 w-4" />
+                    <span className="sr-only">Attach files</span>
+                  </button>
+                </>
+              )}
+              {onAddFiles && (
+                <PointAtButton
+                  input={input}
+                  onInputChange={onInputChange}
+                  onAddFiles={onAddFiles}
+                  disabled={!canAttach}
+                />
+              )}
+              <VoiceInputButton
+                input={input}
+                onInputChange={onInputChange}
+                disabled={sendDisabled}
+              />
+              {inlineTools}
+            </div>
+          </div>
+          <div className="flex items-center gap-2 pt-1">
+            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+              {toolbar}
+            </div>
+            <div className="flex shrink-0 items-center gap-1">
+              {renderSendButton()}
+            </div>
           </div>
         </form>
       </section>

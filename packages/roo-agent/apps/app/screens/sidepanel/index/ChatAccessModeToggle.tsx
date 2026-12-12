@@ -44,11 +44,16 @@ const ACCESS_MODES: Array<{
 export interface ChatAccessModeToggleProps {
   accessMode: ChatAccessMode
   onAccessModeChange: (mode: ChatAccessMode) => void
+  /** Replaces the default trigger styling (the home composer uses its own pills). */
+  triggerClassName?: string
+  side?: 'top' | 'bottom'
 }
 
 export const ChatAccessModeToggle: FC<ChatAccessModeToggleProps> = ({
   accessMode,
   onAccessModeChange,
+  triggerClassName,
+  side = 'top',
 }) => {
   const current =
     ACCESS_MODES.find((mode) => mode.value === accessMode) ?? ACCESS_MODES[0]
@@ -59,12 +64,15 @@ export const ChatAccessModeToggle: FC<ChatAccessModeToggleProps> = ({
       <DropdownMenuTrigger asChild>
         <button
           type="button"
-          className={cn(
-            'group flex cursor-pointer items-center gap-1 whitespace-nowrap rounded-full border px-2 py-0.5 font-medium text-[11px] transition-all',
-            accessMode === 'full'
-              ? 'border-[var(--accent-orange)]/30 bg-[var(--accent-orange)]/10 text-[var(--accent-orange)]'
-              : 'border-border/50 bg-muted text-muted-foreground hover:text-foreground',
-          )}
+          className={
+            triggerClassName ??
+            cn(
+              'group flex cursor-pointer items-center gap-1 whitespace-nowrap rounded-full border px-2 py-0.5 font-medium text-[11px] transition-all',
+              accessMode === 'full'
+                ? 'border-[var(--accent-orange)]/30 bg-[var(--accent-orange)]/10 text-[var(--accent-orange)]'
+                : 'border-border/50 bg-muted text-muted-foreground hover:text-foreground',
+            )
+          }
           title="Agent access mode"
         >
           <Icon className="h-3 w-3" />
@@ -72,7 +80,7 @@ export const ChatAccessModeToggle: FC<ChatAccessModeToggleProps> = ({
           <ChevronDown className="h-2.5 w-2.5 opacity-70" />
         </button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent side="top" align="start" className="w-56">
+      <DropdownMenuContent side={side} align="start" className="w-56">
         <DropdownMenuLabel>Access mode</DropdownMenuLabel>
         <DropdownMenuRadioGroup
           value={accessMode}

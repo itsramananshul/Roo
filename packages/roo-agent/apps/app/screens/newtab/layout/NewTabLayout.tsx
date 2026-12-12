@@ -1,6 +1,7 @@
 import type { FC } from 'react'
 import { Outlet, useLocation } from 'react-router'
 import { ChatSessionProvider } from '@/modules/chat/chat-session-context'
+import { parseAccessMode } from '@/modules/chat/chat-types'
 import { NewTabFocusGrid } from './NewTabFocusGrid'
 import { shouldHideFocusGrid, shouldUseChatSession } from './route-utils'
 
@@ -19,11 +20,14 @@ export const NewTabLayout: FC = () => {
 
   // Each history selection gets its own SDK session and composer. A late
   // stream or restore from the previous selection cannot replace this view.
-  const conversationId = new URLSearchParams(location.search).get(
-    'conversationId',
-  )
+  const params = new URLSearchParams(location.search)
+  const conversationId = params.get('conversationId')
   return (
-    <ChatSessionProvider key={conversationId ?? 'new'} origin="newtab">
+    <ChatSessionProvider
+      key={conversationId ?? 'new'}
+      origin="newtab"
+      initialAccessMode={parseAccessMode(params.get('access'))}
+    >
       {content}
     </ChatSessionProvider>
   )

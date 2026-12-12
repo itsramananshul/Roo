@@ -34,7 +34,7 @@ export const ChatSearchButton: FC = () => {
       <button
         type="button"
         onClick={() => setOpen(true)}
-        className="cursor-pointer rounded-lg p-1.5 text-muted-foreground transition-colors hover:bg-muted/50 hover:text-foreground"
+        className="roo-glass grid size-8 cursor-pointer place-items-center rounded-full text-foreground/80 shadow-none transition-colors hover:text-foreground"
         title="Search conversations and memory"
       >
         <Search className="h-4 w-4" />

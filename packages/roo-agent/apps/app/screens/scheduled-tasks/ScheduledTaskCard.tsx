@@ -40,7 +40,7 @@ export interface ScheduledTaskCardProps {
   onRetryRun: (jobId: string) => void
 }
 
-function formatSchedule(job: ScheduledJob): string {
+export function formatSchedule(job: ScheduledJob): string {
   if (job.scheduleType === 'daily' && job.scheduleTime) {
     return `Daily at ${job.scheduleTime}`
   }
