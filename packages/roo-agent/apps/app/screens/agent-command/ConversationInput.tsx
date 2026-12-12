@@ -655,7 +655,9 @@ export const ConversationInput: FC<ConversationInputProps> = ({
           {variant === 'home' ? null : (
             <BotInputIcon provider={selectedProvider} />
           )}
-          <div className="flex-1">
+          {/* min-w-0: a long word must wrap in the box, not widen the row
+              and push the send button around. */}
+          <div className="min-w-0 flex-1">
             <Textarea
               ref={textareaRef}
               value={input}
@@ -679,7 +681,10 @@ export const ConversationInput: FC<ConversationInputProps> = ({
               disabled={disabled}
               className={cn(
                 'resize-none border-none bg-transparent px-0 shadow-none focus-visible:ring-0 dark:bg-transparent',
-                '[field-sizing:fixed]',
+                // Fixed sizing (the height is set from the content in code) and
+                // wrapping anywhere, so text without spaces wraps instead of
+                // scrolling sideways out of view.
+                'field-sizing-fixed wrap-anywhere',
                 variant === 'home'
                   ? 'min-h-[50px] py-1 text-[16px] leading-6 md:text-[16px]'
                   : 'min-h-[40px] py-2 text-[15px] leading-6',
