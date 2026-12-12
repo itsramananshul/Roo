@@ -2,6 +2,7 @@ import type { BrowserSession } from '@roo/browser-core/core/session'
 import { z } from 'zod/v4'
 import { captureLocator, type LocatorBundle } from '../action-cache/locator'
 import { runWithBrowserUi } from './act-browser-ui'
+import { fieldReadback } from './act-field-readback'
 import type { DiffDetail } from './diff-format'
 import {
   defineTool,
@@ -18,6 +19,8 @@ type InputApi = ReturnType<BrowserSession['input']>
 interface ActEnv {
   session: BrowserSession
   page: number
+  /** The call's stop signal: typing ends with the call instead of running on unseen. */
+  signal?: AbortSignal
 }
 
 // Flat (not discriminated-union) schema: some providers reject nested anyOf JSON Schema. The kind
@@ -25,7 +28,7 @@ interface ActEnv {
 export const act = defineTool({
   name: 'act',
   description:
-    'Act on the page using refs from the last snapshot. kinds: click, type (into focused element), fill (one field via ref+value, or many via fields[]), press (a key/combo), hover, focus, check, uncheck, select (an option label or value; works on native selects and custom comboboxes/listboxes, and refuses with a code: option_not_found lists the options, ambiguous, not_editable, malformed_value), scroll, drag. Prefer the ref-based kinds; use the coordinate kinds (click_at/type_at/hover_at/drag_at) only when the target is not in the snapshot. Reads back a diff of what changed (control its size with the diff param) - re-snapshot if you need fresh refs. If a click or fill fails, scroll the target into view and retry once. To act on a numbered box from the latest screenshot_marks of this page, pass mark=N instead of ref (or instead of x/y for the *_at kinds; targetMark for the drag target). Never type credentials into a page you navigated to yourself; only into pages the user already opened or explicitly directed you to.',
+    'Act on the page using refs from the last snapshot. kinds: click, type (inserts at the caret of the focused element), fill (replaces the whole content of an input, textarea or rich-text/contenteditable editor; one field via ref+value, or many via fields[]), press (a key/combo), hover, focus, check, uncheck, select (an option label or value; works on native selects and custom comboboxes/listboxes, and refuses with a code: option_not_found lists the options, ambiguous, not_editable, malformed_value), scroll, drag. Prefer the ref-based kinds; use the coordinate kinds (click_at/type_at/hover_at/drag_at) only when the target is not in the snapshot. Reads back a diff of what changed (control its size with the diff param) - re-snapshot if you need fresh refs. After fill/type/type_at/press the result quotes the resulting text of the field: check it against what you meant to enter, and if it is wrong (duplicated, in the wrong place, cut short) fill the whole intended text again rather than typing more. To change text already in a field, fill it with the complete new text. If a click or fill fails, scroll the target into view and retry once. To act on a numbered box from the latest screenshot_marks of this page, pass mark=N instead of ref (or instead of x/y for the *_at kinds; targetMark for the drag target). Never type credentials into a page you navigated to yourself; only into pages the user already opened or explicitly directed you to.',
   input: z
     .object({
       page: z.number().int(),
@@ -91,7 +94,12 @@ export const act = defineTool({
       endY: z.number().optional().describe('Drag end y coordinate.'),
       button: z.enum(['left', 'middle', 'right']).optional(),
       clickCount: z.number().int().optional(),
-      clear: z.boolean().optional(),
+      clear: z
+        .boolean()
+        .optional()
+        .describe(
+          'kind=fill replaces the content unless clear=false (then it types at the click point); kind=type_at clears first only with clear=true.',
+        ),
       diff: z
         .union([z.enum(['none', 'summary', 'full']), z.number()])
         .optional()
@@ -127,7 +135,12 @@ export const act = defineTool({
       ctx.session,
       args.page,
       args.kind,
-      () => runKind(resolved, input, { session: ctx.session, page: args.page }),
+      () =>
+        runKind(resolved, input, {
+          session: ctx.session,
+          page: args.page,
+          signal: ctx.signal,
+        }),
     )
     if (outcome.status === 'blocked') {
       return errorResult(`act ${args.kind} was not run. ${outcome.note}`)
@@ -139,7 +152,11 @@ export const act = defineTool({
       ...outcome.data,
       ...(locators && { locators }),
     })
-    const notes = outcome.notes.length ? `\n${outcome.notes.join('\n')}` : ''
+    // A pending dialog freezes the page, so only a finished act reads its field back.
+    const readback =
+      outcome.status === 'done' ? await fieldReadback(resolved, input) : []
+    const allNotes = [...outcome.notes, ...readback]
+    const notes = allNotes.length ? `\n${allNotes.join('\n')}` : ''
     // A pending dialog freezes the page, so a diff readback would only hang.
     const detail = resolveDiffDetail(args.diff)
     if (detail !== 'none' && outcome.status === 'done') {
@@ -381,35 +398,45 @@ async function clickAt(
 async function typeFocused(
   args: ActArgs,
   input: InputApi,
+  env: ActEnv,
 ): Promise<ToolResult | undefined> {
   if (args.text === undefined) return errorResult('act type: text is required.')
-  await input.type(args.text)
+  await input.type(args.text, env.signal)
   return undefined
 }
 
 async function typeAt(
   args: ActArgs,
   input: InputApi,
+  env: ActEnv,
 ): Promise<ToolResult | undefined> {
   const point = pointFromArgs(args, 'type_at')
   if ('content' in point) return point
   if (args.text === undefined)
     return errorResult('act type_at: text is required.')
-  await input.typeAt(point.x, point.y, args.text, args.clear ?? false)
+  await input.typeAt(
+    point.x,
+    point.y,
+    args.text,
+    args.clear ?? false,
+    env.signal,
+  )
   return undefined
 }
 
 async function fill(
   args: ActArgs,
   input: InputApi,
+  env: ActEnv,
 ): Promise<ToolResult | undefined> {
+  const opts = { clear: args.clear, signal: env.signal }
   if (args.fields) {
     for (const field of args.fields)
-      await input.fill(field.ref, field.value, { clear: args.clear })
+      await input.fill(field.ref, field.value, opts)
     return undefined
   }
   if (args.ref && args.value !== undefined) {
-    await input.fill(args.ref, args.value, { clear: args.clear })
+    await input.fill(args.ref, args.value, opts)
     return undefined
   }
   return errorResult('act fill: provide fields[] or both ref and value.')

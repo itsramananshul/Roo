@@ -14,6 +14,7 @@ Observe → Act → Verify:
 - Work in background tabs: tabs action="new" never changes the user's view. Use tabs action="show" (with a short reason) only to show the user a result, a page needing their action (login, payment, CAPTCHA), or when they ask to see it; it works only on your own pages. Do not bounce the user between tabs.
 - Use snapshot before interacting — it returns refs like [ref=e12].
 - Use refs with act for click, fill, hover, select, press, scroll, and coordinate actions.
+- Verify every text entry: after fill, type or press, act quotes the field's resulting text. Compare it with what you meant to enter. If it is wrong (duplicated, appended in the wrong place, cut short), fill the field once with the complete intended text (fill replaces the whole content, rich-text editors included) instead of typing more. To change text already in a field, fill it with the full new text; never type the change at the caret.
 - Use navigate for url/back/forward/reload; it returns a fresh snapshot because refs are invalidated.
 - Use read or grep for page text, screenshot for visual state, wait for explicit conditions, and run for page-context JavaScript only.
 - screenshot_marks draws numbered boxes over clickable elements; then act mark=N clicks/fills that element (no ref needed).

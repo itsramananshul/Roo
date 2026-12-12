@@ -1,0 +1,167 @@
+import { describe, expect, it } from 'bun:test'
+import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
+import type { Observer } from '../observer/observer'
+import type { PageManager } from '../pages'
+import { Input } from './input'
+
+/**
+ * A rich-text editor (a contenteditable like a mail compose body) behind a fake
+ * CDP session, with the macOS keyboard: Blink ignores Cmd+A unless the key
+ * event carries the `selectAll` editing command, a click leaves the caret where
+ * it lands (the middle of the text) and a triple-click selects one paragraph.
+ */
+function fakeEditor(initial: string) {
+  const state = { text: initial, start: 0, end: 0, triples: 0 }
+  const insert = (s: string) => {
+    state.text =
+      state.text.slice(0, state.start) + s + state.text.slice(state.end)
+    state.start = state.end = state.start + s.length
+  }
+  const session = {
+    DOM: {
+      scrollIntoViewIfNeeded: async () => ({}),
+      getContentQuads: async () => ({
+        quads: [[0, 0, 100, 0, 100, 100, 0, 100]],
+      }),
+      resolveNode: async () => ({ object: { objectId: 'editor' } }),
+      focus: async () => ({}),
+    },
+    Runtime: {
+      callFunctionOn: async ({
+        functionDeclaration: fn,
+      }: {
+        functionDeclaration: string
+      }) => {
+        if (fn.includes('selectNodeContents')) {
+          state.start = 0
+          state.end = state.text.length
+          return { result: { value: 'contenteditable' } }
+        }
+        if (fn.includes("kind:'contenteditable'")) {
+          return {
+            result: {
+              value: {
+                kind: 'contenteditable',
+                text: state.text,
+                length: state.text.length,
+                secret: false,
+              },
+            },
+          }
+        }
+        // getInputValue: a div has no value, so its textContent.
+        if (fn.includes('this.textContent'))
+          return { result: { value: state.text } }
+        return { result: {} }
+      },
+    },
+    Input: {
+      dispatchMouseEvent: async (e: { type: string; clickCount?: number }) => {
+        if (e.type !== 'mousePressed') return
+        const mid = Math.floor(state.text.length / 2)
+        if (e.clickCount === 3) {
+          state.triples++
+          const from = state.text.lastIndexOf('\n', mid - 1) + 1
+          const nl = state.text.indexOf('\n', mid)
+          state.start = from
+          state.end = nl === -1 ? state.text.length : nl
+        } else {
+          state.start = state.end = mid
+        }
+      },
+      dispatchKeyEvent: async (e: {
+        type: string
+        key?: string
+        text?: string
+        commands?: string[]
+      }) => {
+        if (e.type === 'keyDown' && e.commands?.includes('selectAll')) {
+          state.start = 0
+          state.end = state.text.length
+        } else if (e.type === 'keyDown' && e.key === 'Backspace') {
+          if (state.start === state.end && state.start > 0) state.start--
+          insert('')
+        } else if (e.type === 'char' && e.text) {
+          insert(e.text === '\r' ? '\n' : e.text)
+        }
+      },
+    },
+  } as unknown as ProtocolApi
+  const observer = {
+    resolveRef: async () => ({ session, backendNodeId: 7 }),
+  } as unknown as Observer
+  const pages = {
+    getSession: async () => ({ session }),
+  } as unknown as PageManager
+  return { state, input: new Input(observer, pages, 1) }
+}
+
+const OLD =
+  'Hi there,\nFirst draft paragraph.\nSecond draft paragraph.\nThanks,\nMe'
+const NEW = 'Hi there,\nRevised paragraph.\nThanks,\nMe'
+
+describe('Input.fill on a contenteditable editor', () => {
+  it('replaces the whole content instead of inserting at the click point', async () => {
+    const { state, input } = fakeEditor(OLD)
+    await input.fill('e1', NEW)
+    expect(state.text).toBe(NEW)
+    // A paragraph triple-click would nest the new text inside the old.
+    expect(state.triples).toBe(0)
+  })
+
+  it('leaves one copy when the same fill is repeated (a retry)', async () => {
+    const { state, input } = fakeEditor(OLD)
+    await input.fill('e1', NEW)
+    await input.fill('e1', NEW)
+    await input.fill('e1', NEW)
+    expect(state.text).toBe(NEW)
+  })
+
+  it('still types at the click point with clear:false', async () => {
+    const { state, input } = fakeEditor('abcd')
+    await input.fill('e1', 'X', { clear: false })
+    expect(state.text).toBe('abXcd')
+  })
+
+  it('stops typing once the call is stopped', async () => {
+    const { state, input } = fakeEditor('')
+    const controller = new AbortController()
+    const session = (await (
+      input as unknown as { pageSession(): Promise<ProtocolApi> }
+    ).pageSession()) as unknown as {
+      Input: { dispatchKeyEvent: (e: { type: string }) => Promise<void> }
+    }
+    const dispatch = session.Input.dispatchKeyEvent
+    let chars = 0
+    session.Input.dispatchKeyEvent = async (e) => {
+      await dispatch(e)
+      if (e.type === 'char' && ++chars === 3) controller.abort()
+    }
+    await expect(
+      input.fill('e1', 'abcdefgh', { signal: controller.signal }),
+    ).rejects.toThrow()
+    expect(state.text).toBe('abc')
+  })
+
+  it('refuses to type when the editor could not be cleared', async () => {
+    const { state, input } = fakeEditor(OLD)
+    const session = (await (
+      input as unknown as { pageSession(): Promise<ProtocolApi> }
+    ).pageSession()) as unknown as {
+      Runtime: {
+        callFunctionOn: (a: { functionDeclaration: string }) => Promise<unknown>
+      }
+      Input: { dispatchKeyEvent: (e: { commands?: string[] }) => Promise<void> }
+    }
+    // An editor that ignores every select-all and keeps its text.
+    const call = session.Runtime.callFunctionOn
+    session.Runtime.callFunctionOn = async (a) =>
+      a.functionDeclaration.includes('selectNodeContents')
+        ? { result: { value: 'contenteditable' } }
+        : call(a)
+    const key = session.Input.dispatchKeyEvent
+    session.Input.dispatchKeyEvent = async (e) => key({ ...e, commands: [] })
+    await expect(input.fill('e1', NEW)).rejects.toThrow('could not clear')
+    expect(state.text.includes(NEW)).toBe(false)
+  })
+})

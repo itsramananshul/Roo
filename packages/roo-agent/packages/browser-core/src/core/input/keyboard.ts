@@ -125,12 +125,18 @@ export function modifierBitmask(modifiers: string[]): number {
   return mask
 }
 
-/** Types literal text character-by-character, emitting keydown/char/keyup so frameworks observe it. */
+/**
+ * Types literal text character-by-character, emitting keydown/char/keyup so frameworks observe it.
+ * Stops between characters once `signal` aborts: the tool call that started the typing has
+ * been stopped or abandoned, and typing on unseen would interleave with the next call's text.
+ */
 export async function typeText(
   session: ProtocolApi,
   text: string,
+  signal?: AbortSignal,
 ): Promise<void> {
   for (const char of text) {
+    signal?.throwIfAborted()
     const isNewline = char === '\n'
     const key = isNewline ? 'Enter' : char
     const info = getKeyInfo(key)
@@ -154,7 +160,12 @@ export async function typeText(
   }
 }
 
-/** Select-all + backspace, using the platform's primary modifier. */
+/**
+ * Select-all + backspace, using the platform's primary modifier. The explicit `selectAll`
+ * editing command is what makes it work on macOS: Blink maps Ctrl+A to SelectAll only off
+ * the Mac (editing_behavior.cc) and leaves Cmd+A to the browser's menu, which CDP-injected
+ * keys never reach. Selecting all twice elsewhere is harmless.
+ */
 export async function clearField(session: ProtocolApi): Promise<void> {
   await session.Input.dispatchKeyEvent({
     type: 'keyDown',
@@ -162,6 +173,7 @@ export async function clearField(session: ProtocolApi): Promise<void> {
     code: 'KeyA',
     modifiers: PLATFORM_MODIFIER,
     windowsVirtualKeyCode: 65,
+    commands: ['selectAll'],
   })
   await session.Input.dispatchKeyEvent({
     type: 'keyUp',
@@ -224,6 +236,9 @@ export async function pressCombo(
   }
 
   const mainInfo = getKeyInfo(mainKey)
+  // The platform select-all needs the explicit command on macOS (see clearField).
+  const selectAll =
+    modBitmask === PLATFORM_MODIFIER && mainKey.toLowerCase() === 'a'
   // Control/Alt/Meta suppress character generation; Shift does not.
   const suppressChar = modifiers.some(
     (m) => m === 'Control' || m === 'Alt' || m === 'Meta',
@@ -237,6 +252,7 @@ export async function pressCombo(
     modifiers: modBitmask,
     windowsVirtualKeyCode: mainInfo.keyCode,
     ...(text && { text }),
+    ...(selectAll && { commands: ['selectAll'] }),
   })
   await session.Input.dispatchKeyEvent({
     type: 'keyUp',
