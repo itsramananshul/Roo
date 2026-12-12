@@ -30,6 +30,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Net;
+using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Reflection;
 using System.Runtime.InteropServices;
@@ -799,22 +800,38 @@ static class RooLauncher
 
     static int FreePort(int start, int avoid)
     {
+        // Only ever bind loopback here. A test listener on 0.0.0.0 makes
+        // Windows Firewall ask the user to allow Roo on the network, so
+        // ports taken on other interfaces are read from the system instead.
+        var taken = ListeningPorts();
         for (int port = start; port < start + 100 && port < 65536; port++)
         {
-            if (port != avoid && CanBind(IPAddress.Loopback, port) && CanBind(IPAddress.Any, port)) return port;
+            if (port != avoid && !taken.Contains(port) && CanBind(IPAddress.Loopback, port)) return port;
         }
         // Windows can reserve whole blocks of ports (Hyper-V, WSL, Docker),
         // sometimes covering this entire range. Let the system pick one.
         for (int attempt = 0; attempt < 5; attempt++)
         {
             int port = SystemAssignedPort();
-            if (port > 0 && port != avoid && CanBind(IPAddress.Any, port))
+            if (port > 0 && port != avoid && !taken.Contains(port))
             {
                 Log("ports near " + start + " are unavailable; using " + port);
                 return port;
             }
         }
         return -1;
+    }
+
+    static HashSet<int> ListeningPorts()
+    {
+        var ports = new HashSet<int>();
+        try
+        {
+            foreach (var endpoint in IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpListeners())
+                ports.Add(endpoint.Port);
+        }
+        catch (NetworkInformationException) { }
+        return ports;
     }
 
     static int SystemAssignedPort()

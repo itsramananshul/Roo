@@ -1,9 +1,9 @@
 diff --git a/chrome/browser/roo/server/roo_server_utils.cc b/chrome/browser/roo/server/roo_server_utils.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..a8b167090825eea3e16b827457d637afd0bcf6e1
+index 0000000000000000000000000000000000000000..884011b0a0763a3f7a3495b635f973920f99285c
 --- /dev/null
 +++ b/chrome/browser/roo/server/roo_server_utils.cc
-@@ -0,0 +1,518 @@
+@@ -0,0 +1,520 @@
 +// Copyright 2024 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -125,11 +125,13 @@ index 0000000000000000000000000000000000000000..a8b167090825eea3e16b827457d637af
 +  if (allow_reuse) {
 +    // Use TCPServerSocket which sets SO_REUSEADDR, allowing bind to succeed
 +    // even when the port is in TIME_WAIT (e.g. after a crash). This matches
-+    // the actual bind behavior of net::HttpServer.
++    // the actual bind behavior of net::HttpServer. Probe loopback only: a
++    // listener on 0.0.0.0 makes Windows Firewall ask the user to allow the
++    // browser on the network, and Roo's servers listen on loopback.
 +    auto socket =
 +        std::make_unique<net::TCPServerSocket>(nullptr, net::NetLogSource());
 +    int result =
-+        socket->ListenWithAddressAndPort("0.0.0.0", port, /*backlog=*/1);
++        socket->ListenWithAddressAndPort("127.0.0.1", port, /*backlog=*/1);
 +    return result == net::OK;
 +  }
 +
