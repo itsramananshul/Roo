@@ -1,54 +1,27 @@
 diff --git a/components/vector_icons/chat_orange.icon b/components/vector_icons/chat_orange.icon
 new file mode 100644
-index 0000000000000..255a41ae79134
+index 0000000000000000000000000000000000000000..1f0aed21b7ca78d2c1ac193b6a126c874361bb07
 --- /dev/null
 +++ b/components/vector_icons/chat_orange.icon
-@@ -0,0 +1,48 @@
+@@ -0,0 +1,21 @@
 +// Copyright 2024 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
 +
-+CANVAS_DIMENSIONS, 960,
-+FILL_RULE_NONZERO,
-+MOVE_TO, 240, 560,
-+R_H_LINE_TO, 320,
-+R_V_LINE_TO, -80,
-+H_LINE_TO, 240,
-+R_V_LINE_TO, 80,
++// The two rounded bars use the default even-odd fill to cut out the bubble.
++CANVAS_DIMENSIONS, 24,
++MOVE_TO, 7.5f, 3.5f,
++R_H_LINE_TO, 9,
++R_ARC_TO, 4.5f, 4.5f, 0, 0, 1, 4.5f, 4.5f,
++R_V_LINE_TO, 5.5f,
++R_ARC_TO, 4.5f, 4.5f, 0, 0, 1, -4.5f, 4.5f,
++H_LINE_TO, 11,
++R_LINE_TO, -4.3f, 3.1f,
++R_CUBIC_TO, -.5f, .4f, -1.2f, 0, -1.2f, -.6f,
++V_LINE_TO, 18,
++R_ARC_TO, 4.5f, 4.5f, 0, 0, 1, -2.5f, -4,
++V_LINE_TO, 8,
++R_ARC_TO, 4.5f, 4.5f, 0, 0, 1, 4.5f, -4.5f,
 +CLOSE,
-+R_MOVE_TO, 0, -120,
-+R_H_LINE_TO, 480,
-+R_V_LINE_TO, -80,
-+H_LINE_TO, 240,
-+R_V_LINE_TO, 80,
-+CLOSE,
-+R_MOVE_TO, 0, -120,
-+R_H_LINE_TO, 480,
-+R_V_LINE_TO, -80,
-+H_LINE_TO, 240,
-+R_V_LINE_TO, 80,
-+CLOSE,
-+MOVE_TO, 80, 880,
-+R_V_LINE_TO, -720,
-+R_QUADRATIC_TO, 0, -33, 23.5f, -56.5f,
-+QUADRATIC_TO_SHORTHAND, 160, 80,
-+R_H_LINE_TO, 640,
-+R_QUADRATIC_TO, 33, 0, 56.5f, 23.5f,
-+QUADRATIC_TO_SHORTHAND, 880, 160,
-+R_V_LINE_TO, 480,
-+R_QUADRATIC_TO, 0, 33, -23.5f, 56.5f,
-+QUADRATIC_TO_SHORTHAND, 800, 720,
-+H_LINE_TO, 240,
-+LINE_TO, 80, 880,
-+CLOSE,
-+R_MOVE_TO, 126, -240,
-+R_H_LINE_TO, 594,
-+R_V_LINE_TO, -480,
-+H_LINE_TO, 160,
-+R_V_LINE_TO, 525,
-+R_LINE_TO, 46, -45,
-+CLOSE,
-+R_MOVE_TO, -46, 0,
-+R_V_LINE_TO, -480,
-+R_V_LINE_TO, 480,
-+CLOSE
++ROUND_RECT, 7.5f, 8.4f, 9, 1.8f, .9f,
++ROUND_RECT, 7.5f, 12, 5.6f, 1.8f, .9f

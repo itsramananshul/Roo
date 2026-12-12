@@ -76,6 +76,10 @@ features:
       - chrome/browser/chrome_browser_application_mac.mm
       - chrome/browser/ui/cocoa/dock_icon.h
       - chrome/browser/ui/cocoa/dock_icon.mm
+      # Dedicated Roo Assistant toolbar resource
+      - chrome/app/theme/theme_resources.grd
+      - chrome/app/theme/default_100_percent/common/roo_assistant_icon.png
+      - chrome/app/theme/default_200_percent/common/roo_assistant_icon.png
       # Custom vector icons
       - components/vector_icons/BUILD.gn
       - components/vector_icons/chat_orange.icon
@@ -287,6 +291,10 @@ features:
       - chrome/browser/ui/views/side_panel/side_panel_helper.cc
       - chrome/browser/ui/webui/side_panel/customize_chrome/customize_toolbar/customize_toolbar.mojom
       - chrome/browser/ui/webui/side_panel/customize_chrome/customize_toolbar/customize_toolbar_handler.cc
+      # Chat colors and views
+      - chrome/browser/ui/color/chrome_color_id.h
+      - chrome/browser/ui/color/chrome_color_mixer.cc
+      - chrome/browser/ui/views/side_panel/side_panel_header_controller.cc
       # Chat-specific files
       - chrome/browser/ui/views/side_panel/roo_simple_page_extractor.cc
       - chrome/browser/ui/views/side_panel/roo_simple_page_extractor.h

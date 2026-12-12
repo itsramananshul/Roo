@@ -1,0 +1,12 @@
+diff --git a/chrome/app/theme/theme_resources.grd b/chrome/app/theme/theme_resources.grd
+index 2285fe81082d72b682ab739afe9cf0576d6c216d..1ac096991687ff9356b914b187cc74fcda4cd2e1 100644
+--- a/chrome/app/theme/theme_resources.grd
++++ b/chrome/app/theme/theme_resources.grd
+@@ -155,6 +155,7 @@
+       <structure type="chrome_scaled_image" name="IDR_PRERENDER" file="common/prerender_succeed_icon.png" />
+       <structure type="chrome_scaled_image" name="IDR_PRODUCT_LOGO_32" file="${branding_path_component}/product_logo_32.png" />
+       <if expr="not is_android">
++          <structure type="chrome_scaled_image" name="IDR_ROO_ASSISTANT_ICON" file="common/roo_assistant_icon.png" />
+           <structure type="chrome_scaled_image" name="IDR_PRICE_TRACKING_ON_IOS_ICON" file="common/price_tracking_on_ios.png" />
+       </if>
+       <if expr="_google_chrome">

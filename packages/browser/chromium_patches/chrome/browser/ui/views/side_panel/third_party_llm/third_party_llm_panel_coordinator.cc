@@ -1,117 +1,259 @@
 diff --git a/chrome/browser/ui/views/side_panel/third_party_llm/third_party_llm_panel_coordinator.cc b/chrome/browser/ui/views/side_panel/third_party_llm/third_party_llm_panel_coordinator.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..5c8847eb3068807a2e91d1ad84171b76e8695c69
+index 0000000000000000000000000000000000000000..7b4a37e6de70f0f7ada61e9e3e9a55687826f886
 --- /dev/null
 +++ b/chrome/browser/ui/views/side_panel/third_party_llm/third_party_llm_panel_coordinator.cc
-@@ -0,0 +1,1171 @@
+@@ -0,0 +1,1314 @@
 +// Copyright 2024 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
 +
 +#include "chrome/browser/ui/views/side_panel/third_party_llm/third_party_llm_panel_coordinator.h"
 +
++#include <algorithm>
 +#include <memory>
++#include <utility>
 +#include <vector>
 +
 +#include "base/check.h"
 +#include "base/check_deref.h"
-+#include "build/build_config.h"
 +#include "base/functional/callback.h"
-+#include "ui/views/controls/menu/menu_runner.h"
-+#include "ui/base/mojom/menu_source_type.mojom.h"
-+#include "chrome/browser/ui/views/side_panel/third_party_llm/third_party_llm_view.h"
 +#include "base/strings/utf_string_conversions.h"
++#include "base/task/sequenced_task_runner.h"
++#include "base/timer/timer.h"
++#include "build/build_config.h"
++#include "chrome/app/chrome_command_ids.h"
++#include "chrome/app/vector_icons/vector_icons.h"
++#include "chrome/browser/favicon/favicon_service_factory.h"
++#include "chrome/browser/favicon/favicon_utils.h"
++#include "chrome/browser/file_select_helper.h"
++#include "chrome/browser/media/webrtc/media_capture_devices_dispatcher.h"
 +#include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/ui/accelerator_table.h"
 +#include "chrome/browser/ui/browser.h"
++#include "chrome/browser/ui/browser_commands.h"
++#include "chrome/browser/ui/browser_tabstrip.h"
 +#include "chrome/browser/ui/browser_window.h"
 +#include "chrome/browser/ui/browser_window/public/browser_window_features.h"
 +#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
++#include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
 +#include "chrome/browser/ui/browser_window/public/profile_browser_collection.h"
-+#include "chrome/browser/ui/views/chrome_layout_provider.h"
++#include "chrome/browser/ui/chrome_pages.h"
++#include "chrome/browser/ui/color/chrome_color_id.h"
++#include "chrome/browser/ui/navigator/browser_navigator.h"
++#include "chrome/browser/ui/navigator/browser_navigator_params.h"
 +#include "chrome/browser/ui/side_panel/side_panel_entry.h"
 +#include "chrome/browser/ui/side_panel/side_panel_entry_id.h"
 +#include "chrome/browser/ui/side_panel/side_panel_registry.h"
 +#include "chrome/browser/ui/side_panel/side_panel_ui.h"
++#include "chrome/browser/ui/tabs/tab_strip_model.h"
++#include "chrome/browser/ui/views/chrome_layout_provider.h"
++#include "chrome/browser/ui/views/side_panel/third_party_llm/third_party_llm_view.h"
 +#include "chrome/grit/generated_resources.h"
++#include "components/favicon/core/favicon_service.h"
++#include "components/favicon_base/favicon_types.h"
++#include "components/input/native_web_keyboard_event.h"
++#include "components/pref_registry/pref_registry_syncable.h"
++#include "components/prefs/pref_service.h"
++#include "components/user_prefs/user_prefs.h"
++#include "components/vector_icons/vector_icons.h"
++#include "components/viz/common/frame_sinks/copy_output_result.h"
++#include "content/public/browser/browser_accessibility_state.h"
++#include "content/public/browser/file_select_listener.h"
++#include "content/public/browser/navigation_entry.h"
++#include "content/public/browser/render_frame_host.h"
++#include "content/public/browser/render_widget_host_view.h"
 +#include "content/public/browser/web_contents.h"
++#include "third_party/blink/public/common/mediastream/media_stream_request.h"
++#include "third_party/skia/include/core/SkBitmap.h"
++#include "ui/accessibility/ax_enums.mojom.h"
++#include "ui/accessibility/ax_node.h"
++#include "ui/accessibility/ax_node_data.h"
++#include "ui/accessibility/ax_tree_update.h"
++#include "ui/base/accelerators/accelerator.h"
++#include "ui/base/clipboard/clipboard.h"
++#include "ui/base/clipboard/scoped_clipboard_writer.h"
 +#include "ui/base/l10n/l10n_util.h"
++#include "ui/base/metadata/metadata_impl_macros.h"
 +#include "ui/base/models/combobox_model.h"
++#include "ui/base/mojom/menu_source_type.mojom.h"
++#include "ui/color/color_provider.h"
++#include "ui/gfx/canvas.h"
++#include "ui/gfx/codec/png_codec.h"
++#include "ui/gfx/favicon_size.h"
++#include "ui/gfx/geometry/rounded_corners_f.h"
++#include "ui/gfx/image/image.h"
++#include "ui/gfx/paint_vector_icon.h"
++#include "ui/views/accessibility/view_accessibility.h"
++#include "ui/views/background.h"
++#include "ui/views/border.h"
 +#include "ui/views/controls/button/image_button.h"
-+#include "ui/views/controls/button/label_button.h"
++#include "ui/views/controls/button/image_button_factory.h"
 +#include "ui/views/controls/combobox/combobox.h"
++#include "ui/views/controls/highlight_path_generator.h"
 +#include "ui/views/controls/label.h"
-+#include "ui/views/controls/separator.h"
++#include "ui/views/controls/menu/menu_runner.h"
++#include "ui/views/controls/native/native_view_host.h"
 +#include "ui/views/controls/webview/webview.h"
 +#include "ui/views/layout/box_layout.h"
 +#include "ui/views/layout/flex_layout.h"
 +#include "ui/views/vector_icons.h"
-+#include "components/vector_icons/vector_icons.h"
-+#include "chrome/app/vector_icons/vector_icons.h"
-+#include "components/prefs/pref_service.h"
-+#include "components/user_prefs/user_prefs.h"
-+#include "components/pref_registry/pref_registry_syncable.h"
-+#include "chrome/browser/ui/navigator/browser_navigator.h"
-+#include "chrome/browser/ui/navigator/browser_navigator_params.h"
-+#include "chrome/browser/ui/tabs/tab_strip_model.h"
-+#include "content/public/browser/browser_accessibility_state.h"
-+#include "ui/accessibility/ax_node.h"
-+#include "ui/accessibility/ax_node_data.h"
-+#include "ui/accessibility/ax_enums.mojom.h"
-+#include "ui/accessibility/ax_tree_update.h"
-+#include "ui/base/clipboard/clipboard.h"
-+#include "ui/base/clipboard/scoped_clipboard_writer.h"
-+#include "chrome/browser/ui/browser_commands.h"
-+#include "chrome/browser/ui/chrome_pages.h"
-+#include "chrome/app/chrome_command_ids.h"
-+#include "chrome/browser/ui/browser_tabstrip.h"
-+#include "base/timer/timer.h"
-+#include "base/task/sequenced_task_runner.h"
-+#include "components/input/native_web_keyboard_event.h"
-+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
-+#include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
-+#include "components/viz/common/frame_sinks/copy_output_result.h"
-+#include "content/public/browser/render_widget_host_view.h"
-+#include "third_party/skia/include/core/SkBitmap.h"
-+#include "ui/gfx/codec/png_codec.h"
-+#include "ui/gfx/image/image.h"
-+#include "chrome/browser/file_select_helper.h"
-+#include "chrome/browser/media/webrtc/media_capture_devices_dispatcher.h"
-+#include "content/public/browser/file_select_listener.h"
-+#include "third_party/blink/public/common/mediastream/media_stream_request.h"
-+#include "content/public/browser/render_frame_host.h"
++#include "ui/views/view_class_properties.h"
++#include "url/origin.h"
 +
 +namespace {
 +
 +// Preference names
 +const char kThirdPartyLlmProvidersPref[] = "roo.third_party_llm.providers";
-+const char kThirdPartyLlmSelectedProviderPref[] = "roo.third_party_llm.selected_provider";
++const char kThirdPartyLlmSelectedProviderPref[] =
++    "roo.third_party_llm.selected_provider";
++
++constexpr int kPanelPadding = 10;
++constexpr int kPillRadius = 18;
++constexpr int kCardRadius = 18;
++constexpr int kBorderWidth = 1;
++constexpr int kActionButtonSize = 32;
++constexpr int kActionIconSize = 16;
++constexpr int kChevronSize = 14;
++
++void SetPillAppearance(views::View* view, int radius) {
++  view->SetBackground(
++      views::CreatePillBackground(kColorRooAiChatPillBackground, kBorderWidth));
++  view->SetBorder(views::CreateRoundedRectBorder(kBorderWidth, radius,
++                                                 kColorRooAiChatPillBorder));
++}
++
++std::unique_ptr<views::ImageButton> CreateChatButton(
++    base::RepeatingClosure callback,
++    const gfx::VectorIcon& icon,
++    std::u16string accessible_name,
++    std::u16string tooltip) {
++  auto button = views::CreateVectorImageButtonWithNativeTheme(
++      std::move(callback), icon, kActionIconSize, ui::kColorIcon,
++      ui::kColorIconDisabled, kColorRooAiChatIcon);
++  button->SetPreferredSize(gfx::Size(kActionButtonSize, kActionButtonSize));
++  button->SetTooltipText(std::move(tooltip));
++  button->GetViewAccessibility().SetName(std::move(accessible_name));
++  views::InstallCircleHighlightPathGenerator(button.get());
++  return button;
++}
++
++std::unique_ptr<views::Label> CreateShortcutLabel(std::u16string text) {
++  auto label = std::make_unique<views::Label>(std::move(text));
++  label->SetEnabledColor(ui::kColorLabelForegroundSecondary);
++  label->SetFontList(label->font_list().DeriveWithSizeDelta(-1));
++  label->SetSubpixelRenderingEnabled(false);
++  return label;
++}
++
++void AddShortcutFooter(views::View* container) {
++  ui::Accelerator toggle;
++  ui::Accelerator cycle;
++  if (!GetAcceleratorForCommandId(IDC_SHOW_THIRD_PARTY_LLM_SIDE_PANEL,
++                                  &toggle) ||
++      !GetAcceleratorForCommandId(IDC_CYCLE_THIRD_PARTY_LLM_PROVIDER, &cycle)) {
++    return;
++  }
++
++  auto* footer = container->AddChildView(std::make_unique<views::View>());
++  auto* layout = footer->SetLayoutManager(std::make_unique<views::BoxLayout>(
++      views::BoxLayout::Orientation::kHorizontal, gfx::Insets::VH(8, 4), 6));
++  layout->set_main_axis_alignment(views::BoxLayout::MainAxisAlignment::kCenter);
++  layout->set_cross_axis_alignment(
++      views::BoxLayout::CrossAxisAlignment::kCenter);
++
++  auto add_key_chip = [footer](const ui::Accelerator& accelerator) {
++    auto* chip = footer->AddChildView(
++        CreateShortcutLabel(accelerator.GetShortcutText()));
++    constexpr int kChipRadius = 5;
++    chip->SetBackground(views::CreateRoundedRectBackground(
++        kColorRooAiChatPillBackground, kChipRadius, kBorderWidth));
++    chip->SetBorder(views::CreatePaddedBorder(
++        views::CreateRoundedRectBorder(kBorderWidth, kChipRadius,
++                                       kColorRooAiChatPillBorder),
++        gfx::Insets::VH(1, 4)));
++  };
++  add_key_chip(toggle);
++  footer->AddChildView(CreateShortcutLabel(u"open / close"));
++  footer->AddChildView(CreateShortcutLabel(u"·"));
++  add_key_chip(cycle);
++  footer->AddChildView(CreateShortcutLabel(u"next AI"));
++}
 +
 +bool IsRestorableProviderUrl(const GURL& url) {
 +  return url.is_valid() && url.SchemeIsHTTPOrHTTPS();
 +}
 +
-+// ComboboxModel for LLM provider selection
 +class LlmProviderComboboxModel : public ui::ComboboxModel {
 + public:
-+  explicit LlmProviderComboboxModel(const std::vector<LlmProviderInfo>* providers)
-+      : providers_(providers) {}
++  explicit LlmProviderComboboxModel(
++      const std::vector<LlmProviderInfo>& providers)
++      : providers_(providers), icons_(providers.size()) {}
 +  ~LlmProviderComboboxModel() override = default;
 +
-+  // ui::ComboboxModel:
-+  size_t GetItemCount() const override {
-+    return providers_ ? providers_->size() : 0;
-+  }
++  size_t GetItemCount() const override { return providers_.size(); }
 +
 +  std::u16string GetItemAt(size_t index) const override {
-+    if (!providers_ || index >= providers_->size()) {
-+      NOTREACHED();
++    return providers_[index].name;
++  }
++
++  ui::ImageModel GetIconAt(size_t index) const override {
++    if (!icons_[index].IsEmpty()) {
++      return icons_[index];
 +    }
-+    return (*providers_)[index].name;
++    return ui::ImageModel::FromVectorIcon(vector_icons::kGlobeIcon,
++                                          ui::kColorIcon, gfx::kFaviconSize);
++  }
++
++  bool HasFaviconAt(size_t index) const { return !icons_[index].IsEmpty(); }
++
++  void SetIconAt(size_t index, const gfx::Image& image) {
++    icons_[index] = ui::ImageModel::FromImage(image);
 +  }
 +
 + private:
-+  raw_ptr<const std::vector<LlmProviderInfo>> providers_;
++  const std::vector<LlmProviderInfo> providers_;
++  std::vector<ui::ImageModel> icons_;
 +};
++
++class LlmProviderCombobox : public views::Combobox {
++  METADATA_HEADER(LlmProviderCombobox, views::Combobox)
++
++ public:
++  explicit LlmProviderCombobox(std::unique_ptr<ui::ComboboxModel> model)
++      : Combobox(std::move(model)) {
++    SetShouldShowArrow(false);
++    SetSizeToLargestLabel(false);
++    SetBackground(views::CreatePillBackground(kColorRooAiChatPillBackground,
++                                              kBorderWidth));
++    SetBorder(views::CreatePaddedBorder(
++        views::CreateRoundedRectBorder(kBorderWidth, kPillRadius,
++                                       kColorRooAiChatPillBorder),
++        gfx::Insets().set_right(kChevronSize + 4)));
++    views::InstallRoundRectHighlightPathGenerator(this, gfx::Insets(),
++                                                  kPillRadius);
++  }
++
++  gfx::Size CalculatePreferredSize(
++      const views::SizeBounds& available_size) const override {
++    gfx::Size size = Combobox::CalculatePreferredSize(available_size);
++    size.set_height(std::max(size.height(), 2 * kPillRadius));
++    return size;
++  }
++
++  void OnPaint(gfx::Canvas* canvas) override {
++    Combobox::OnPaint(canvas);
++    const gfx::ImageSkia chevron = gfx::CreateVectorIcon(
++        vector_icons::kExpandMoreOldIcon, kChevronSize,
++        GetColorProvider()->GetColor(ui::kColorIcon));
++    const int x = width() - kChevronSize - 10;
++    canvas->DrawImageInt(chevron, GetMirroredXWithWidthInView(x, kChevronSize),
++                         (height() - kChevronSize) / 2);
++  }
++};
++
++BEGIN_METADATA(LlmProviderCombobox)
++END_METADATA
 +
 +}  // namespace
 +
@@ -143,7 +285,7 @@ index 0000000000000000000000000000000000000000..5c8847eb3068807a2e91d1ad84171b76
 +          &ThirdPartyLlmPanelCoordinator::CreateThirdPartyLlmWebView,
 +          base::Unretained(this)),
 +      base::RepeatingCallback<int()>());
-+  
++
 +  global_registry->Register(std::move(entry));
 +}
 +
@@ -161,7 +303,8 @@ index 0000000000000000000000000000000000000000..5c8847eb3068807a2e91d1ad84171b76
 +    }
 +  }
 +
-+  // Reload providers from preferences
++  // Reload providers from preferences.
++  favicon_tasks_.TryCancelAll();
 +  LoadProvidersFromPrefs();
 +
 +  // If provider list size changed, reset to first provider for safety
@@ -189,140 +332,117 @@ index 0000000000000000000000000000000000000000..5c8847eb3068807a2e91d1ad84171b76
 +  // Stop observing any previous views to prevent dangling observations.
 +  view_observation_.RemoveAllObservations();
 +
-+  // Create the main container using our custom view that handles cleanup
 +  auto container = std::make_unique<ThirdPartyLlmView>();
-+  auto* container_layout = container->SetLayoutManager(std::make_unique<views::FlexLayout>());
-+  container_layout->SetOrientation(views::LayoutOrientation::kVertical)
-+      .SetMainAxisAlignment(views::LayoutAlignment::kStart)
++  container->SetBackground(
++      views::CreateSolidBackground(kColorRooAiChatBackground));
++  container->SetLayoutManager(std::make_unique<views::FlexLayout>())
++      ->SetOrientation(views::LayoutOrientation::kVertical)
 +      .SetCrossAxisAlignment(views::LayoutAlignment::kStretch);
-+  
-+  // Create header container with vertical layout for dropdown and feedback
-+  auto* header_container = container->AddChildView(std::make_unique<views::View>());
++
++  auto* header_container =
++      container->AddChildView(std::make_unique<views::View>());
 +  header_container->SetLayoutManager(std::make_unique<views::BoxLayout>(
-+      views::BoxLayout::Orientation::kVertical, 
-+      gfx::Insets::TLBR(8, 12, 4, 12), 
-+      4));
-+  
-+  // Create header row with dropdown and buttons
-+  auto* header = header_container->AddChildView(std::make_unique<views::View>());
-+  header->SetLayoutManager(std::make_unique<views::BoxLayout>(
-+      views::BoxLayout::Orientation::kHorizontal, 
-+      gfx::Insets(), 
-+      12));  // Increased spacing between elements
-+  
-+  // Add dropdown
-+  auto provider_model = std::make_unique<LlmProviderComboboxModel>(&providers_);
-+  provider_selector_ = header->AddChildView(
-+      std::make_unique<views::Combobox>(std::move(provider_model)));
++      views::BoxLayout::Orientation::kVertical,
++      gfx::Insets::TLBR(3, kPanelPadding, 10, kPanelPadding), 4));
++
++  auto* header =
++      header_container->AddChildView(std::make_unique<views::View>());
++  header->SetLayoutManager(std::make_unique<views::FlexLayout>())
++      ->SetCrossAxisAlignment(views::LayoutAlignment::kCenter)
++      .SetDefault(views::kMarginsKey, gfx::Insets().set_right(6))
++      .SetIgnoreDefaultMainAxisMargins(true);
++
++  provider_selector_ =
++      header->AddChildView(std::make_unique<LlmProviderCombobox>(
++          std::make_unique<LlmProviderComboboxModel>(providers_)));
 +  provider_selector_->SetSelectedIndex(current_provider_index_);
-+  provider_selector_->SetCallback(base::BindRepeating(
-+      &ThirdPartyLlmPanelCoordinator::OnProviderChanged,
-+      weak_factory_.GetWeakPtr()));
-+  provider_selector_->SetAccessibleName(u"LLM Provider Selection");
-+
-+  // Add feedback label below dropdown (initially hidden)
-+  copy_feedback_label_ = header_container->AddChildView(
-+      std::make_unique<views::Label>(u""));
-+  copy_feedback_label_->SetVisible(false);
-+  copy_feedback_label_->SetEnabledColor(ui::kColorLabelForegroundSecondary);
-+  copy_feedback_label_->SetFontList(
-+      copy_feedback_label_->font_list().DeriveWithSizeDelta(-1));
-+  
-+  // Observe UI elements so we can reset pointers when they are destroyed.
-+  view_observation_.AddObservation(copy_feedback_label_);
++  provider_selector_->SetCallback(
++      base::BindRepeating(&ThirdPartyLlmPanelCoordinator::OnProviderChanged,
++                          weak_factory_.GetWeakPtr()));
++  provider_selector_->GetViewAccessibility().SetName(u"LLM Provider Selection");
++  provider_selector_->SetProperty(
++      views::kFlexBehaviorKey,
++      views::FlexSpecification(views::MinimumFlexSizeRule::kScaleToZero,
++                               views::MaximumFlexSizeRule::kPreferred));
 +  view_observation_.AddObservation(provider_selector_);
-+  
-+  // Add flexible spacer
-+  views::BoxLayout* box_layout = static_cast<views::BoxLayout*>(header->GetLayoutManager());
-+  box_layout->SetFlexForView(header->AddChildView(std::make_unique<views::View>()), 1);
-+  
-+  // Add copy content button
-+  auto* copy_button = header->AddChildView(
-+      std::make_unique<views::ImageButton>(base::BindRepeating(
-+          &ThirdPartyLlmPanelCoordinator::OnCopyContent,
-+          weak_factory_.GetWeakPtr())));
-+  copy_button->SetImageModel(
-+      views::Button::STATE_NORMAL,
-+      ui::ImageModel::FromVectorIcon(vector_icons::kContentCopyIcon, ui::kColorIcon, 20));
-+  copy_button->SetAccessibleName(u"Copy page content");
-+  copy_button->SetTooltipText(u"Copy main page content to clipboard");
-+  copy_button->SetPreferredSize(gfx::Size(32, 32));
-+  copy_button->SetImageHorizontalAlignment(views::ImageButton::ALIGN_CENTER);
-+  copy_button->SetImageVerticalAlignment(views::ImageButton::ALIGN_MIDDLE);
-+  
-+  // Add screenshot button
-+  auto* screenshot_button = header->AddChildView(
-+      std::make_unique<views::ImageButton>(base::BindRepeating(
-+          &ThirdPartyLlmPanelCoordinator::OnScreenshotContent,
-+          weak_factory_.GetWeakPtr())));
-+  screenshot_button->SetImageModel(
-+      views::Button::STATE_NORMAL,
-+      ui::ImageModel::FromVectorIcon(vector_icons::kPhotoChromeRefreshOldIcon, ui::kColorIcon, 20));
-+  screenshot_button->SetAccessibleName(u"Take screenshot");
-+  screenshot_button->SetTooltipText(u"Capture visible page screenshot to clipboard");
-+  screenshot_button->SetPreferredSize(gfx::Size(32, 32));
-+  screenshot_button->SetImageHorizontalAlignment(views::ImageButton::ALIGN_CENTER);
-+  screenshot_button->SetImageVerticalAlignment(views::ImageButton::ALIGN_MIDDLE);
 +
-+  // Add refresh button
-+  auto* refresh_button = header->AddChildView(
-+      std::make_unique<views::ImageButton>(base::BindRepeating(
-+          &ThirdPartyLlmPanelCoordinator::OnRefreshContent,
-+          weak_factory_.GetWeakPtr())));
-+  refresh_button->SetImageModel(
-+      views::Button::STATE_NORMAL,
-+      ui::ImageModel::FromVectorIcon(vector_icons::kReloadChromeRefreshOldIcon, ui::kColorIcon, 20));
-+  refresh_button->SetAccessibleName(u"Refresh");
-+  refresh_button->SetTooltipText(u"Reload default page for current provider");
-+  refresh_button->SetPreferredSize(gfx::Size(32, 32));
-+  refresh_button->SetImageHorizontalAlignment(views::ImageButton::ALIGN_CENTER);
-+  refresh_button->SetImageVerticalAlignment(views::ImageButton::ALIGN_MIDDLE);
++  if (auto* favicon_service = FaviconServiceFactory::GetForProfile(
++          GetProfile(), ServiceAccessType::IMPLICIT_ACCESS)) {
++    for (size_t i = 0; i < providers_.size(); ++i) {
++      favicon_service->GetFaviconImageForPageURL(
++          providers_[i].url,
++          base::BindOnce(
++              &ThirdPartyLlmPanelCoordinator::OnCachedProviderFavicon,
++              weak_factory_.GetWeakPtr(), i),
++          &favicon_tasks_);
++    }
++  }
 +
-+  // Add open in new tab button
-+  auto* open_button = header->AddChildView(
-+      std::make_unique<views::ImageButton>(base::BindRepeating(
-+          &ThirdPartyLlmPanelCoordinator::OnOpenInNewTab,
-+          weak_factory_.GetWeakPtr())));
-+  open_button->SetImageModel(
-+      views::Button::STATE_NORMAL,
-+      ui::ImageModel::FromVectorIcon(vector_icons::kLaunchOldIcon, ui::kColorIcon, 20));
-+  open_button->SetAccessibleName(u"Open in new tab");
-+  open_button->SetTooltipText(u"Open in new tab");
-+  open_button->SetPreferredSize(gfx::Size(32, 32));
-+  open_button->SetImageHorizontalAlignment(views::ImageButton::ALIGN_CENTER);
-+  open_button->SetImageVerticalAlignment(views::ImageButton::ALIGN_MIDDLE);
-+  
-+  // Add options menu button (3-dot menu)
-+  menu_button_ = header->AddChildView(
-+      std::make_unique<views::ImageButton>(base::BindRepeating(
-+          &ThirdPartyLlmPanelCoordinator::ShowOptionsMenu,
-+          weak_factory_.GetWeakPtr())));
-+  menu_button_->SetImageModel(
-+      views::Button::STATE_NORMAL,
-+      ui::ImageModel::FromVectorIcon(kBrowserToolsOldIcon, ui::kColorIcon, 20));
-+  menu_button_->SetAccessibleName(u"More options");
-+  menu_button_->SetTooltipText(u"More options");
-+  menu_button_->SetPreferredSize(gfx::Size(32, 32));
-+  menu_button_->SetImageHorizontalAlignment(views::ImageButton::ALIGN_CENTER);
-+  menu_button_->SetImageVerticalAlignment(views::ImageButton::ALIGN_MIDDLE);
-+  
-+  // Observe the menu button
++  auto* spacer = header->AddChildView(std::make_unique<views::View>());
++  spacer->SetProperty(
++      views::kFlexBehaviorKey,
++      views::FlexSpecification(views::MinimumFlexSizeRule::kScaleToZero,
++                               views::MaximumFlexSizeRule::kUnbounded)
++          .WithOrder(2));
++  spacer->SetProperty(views::kMarginsKey, gfx::Insets());
++
++  auto* actions = header->AddChildView(std::make_unique<views::View>());
++  SetPillAppearance(actions, kPillRadius);
++  actions->SetLayoutManager(std::make_unique<views::BoxLayout>(
++      views::BoxLayout::Orientation::kHorizontal, gfx::Insets(1)));
++  actions->AddChildView(CreateChatButton(
++      base::BindRepeating(&ThirdPartyLlmPanelCoordinator::OnCopyContent,
++                          weak_factory_.GetWeakPtr()),
++      vector_icons::kContentCopyIcon, u"Copy page content",
++      u"Copy main page content to clipboard"));
++  actions->AddChildView(CreateChatButton(
++      base::BindRepeating(&ThirdPartyLlmPanelCoordinator::OnScreenshotContent,
++                          weak_factory_.GetWeakPtr()),
++      kPhotoCameraIcon, u"Take screenshot",
++      u"Capture visible page screenshot to clipboard"));
++  actions->AddChildView(CreateChatButton(
++      base::BindRepeating(&ThirdPartyLlmPanelCoordinator::OnRefreshContent,
++                          weak_factory_.GetWeakPtr()),
++      vector_icons::kReloadCustomIcon, u"Refresh",
++      u"Reload default page for current provider"));
++  actions->AddChildView(CreateChatButton(
++      base::BindRepeating(&ThirdPartyLlmPanelCoordinator::OnOpenInNewTab,
++                          weak_factory_.GetWeakPtr()),
++      kOpenInNewIcon, u"Open in new tab", u"Open in new tab"));
++
++  menu_button_ = header->AddChildView(CreateChatButton(
++      base::BindRepeating(&ThirdPartyLlmPanelCoordinator::ShowOptionsMenu,
++                          weak_factory_.GetWeakPtr()),
++      views::kMoreHorizIcon, u"More options", u"More options"));
++  SetPillAppearance(menu_button_, kActionButtonSize / 2);
 +  view_observation_.AddObservation(menu_button_);
-+  
-+  // Add separator
-+  container->AddChildView(std::make_unique<views::Separator>());
-+  
-+  // Create WebView
-+  web_view_ = container->AddChildView(
-+      std::make_unique<views::WebView>(GetProfile()));
++
++  copy_feedback_label_ =
++      header_container->AddChildView(CreateShortcutLabel(u""));
++  copy_feedback_label_->SetVisible(false);
++  view_observation_.AddObservation(copy_feedback_label_);
++
++  web_view_ =
++      container->AddChildView(std::make_unique<views::WebView>(GetProfile()));
++  web_view_->SetProperty(views::kMarginsKey, gfx::Insets::VH(0, kPanelPadding));
++  web_view_->SetBackground(views::CreateRoundedRectBackground(
++      kColorRooAiChatCardBackground, kCardRadius, kBorderWidth));
++  web_view_->SetBorder(views::CreateRoundedRectBorder(
++      kBorderWidth, kCardRadius, kColorRooAiChatCardBorder));
 +  web_view_->SetProperty(
 +      views::kFlexBehaviorKey,
 +      views::FlexSpecification(views::MinimumFlexSizeRule::kScaleToZero,
 +                               views::MaximumFlexSizeRule::kUnbounded));
-+  
++  web_contents_attached_subscription_ =
++      web_view_->AddWebContentsAttachedCallback(
++          base::BindRepeating([](views::WebView* web_view) {
++            web_view->holder()->SetNativeViewCornerRadii(
++                gfx::RoundedCornersF(kCardRadius - kBorderWidth));
++          }));
++
 +  // Observe UI elements so we can reset pointers when they are destroyed.
 +  view_observation_.AddObservation(web_view_);
-+  
++
 +  // Create WebContents if we don't have one yet
 +  if (!owned_web_contents_) {
 +    content::WebContents::CreateParams params(GetProfile());
@@ -330,6 +450,9 @@ index 0000000000000000000000000000000000000000..5c8847eb3068807a2e91d1ad84171b76
 +
 +    // Set this as the delegate to handle keyboard events
 +    owned_web_contents_->SetDelegate(this);
++    favicon::CreateContentFaviconDriverForWebContents(owned_web_contents_.get());
++    favicon_observation_.Observe(
++        favicon::ContentFaviconDriver::FromWebContents(owned_web_contents_.get()));
 +  }
 +
 +  // Navigate to initial provider (use last URL if available)
@@ -347,9 +470,7 @@ index 0000000000000000000000000000000000000000..5c8847eb3068807a2e91d1ad84171b76
 +
 +  if (provider_url.is_valid()) {
 +    owned_web_contents_->GetController().LoadURL(
-+        provider_url,
-+        content::Referrer(),
-+        ui::PAGE_TRANSITION_AUTO_TOPLEVEL,
++        provider_url, content::Referrer(), ui::PAGE_TRANSITION_AUTO_TOPLEVEL,
 +        std::string());
 +  }
 +
@@ -357,7 +478,7 @@ index 0000000000000000000000000000000000000000..5c8847eb3068807a2e91d1ad84171b76
 +  // We pass the raw pointer but retain ownership via owned_web_contents_
 +  web_view_->SetWebContents(owned_web_contents_.get());
 +  web_view_->SetVisible(true);
-+  
++
 +  // Tell our custom container about the WebView for proper cleanup
 +  container->SetWebView(web_view_);
 +
@@ -370,45 +491,64 @@ index 0000000000000000000000000000000000000000..5c8847eb3068807a2e91d1ad84171b76
 +  // Allow accelerators (keyboard shortcuts) to be processed
 +  web_view_->set_allow_accelerators(true);
 +
-+  // Add separator before footer
-+  container->AddChildView(std::make_unique<views::Separator>());
++  AddShortcutFooter(container.get());
 +
-+  // Create footer with keyboard shortcuts
-+  auto* footer = container->AddChildView(std::make_unique<views::View>());
-+  footer->SetLayoutManager(std::make_unique<views::BoxLayout>(
-+      views::BoxLayout::Orientation::kHorizontal,
-+      gfx::Insets::TLBR(6, 12, 6, 12),
-+      8));
-+  
-+  // Add keyboard icon
-+  auto* keyboard_icon = footer->AddChildView(std::make_unique<views::Label>(u"⌨️"));
-+  keyboard_icon->SetEnabledColor(ui::kColorLabelForegroundSecondary);
-+  
-+  // Add shortcut text
-+#if BUILDFLAG(IS_MAC)
-+  auto* shortcuts_label = footer->AddChildView(
-+      std::make_unique<views::Label>(u"Toggle: ⌘+Shift+K  •  Next: ⌘+Shift+L"));
-+#else
-+  auto* shortcuts_label = footer->AddChildView(
-+      std::make_unique<views::Label>(u"Toggle: Ctrl+Shift+K  •  Next: Ctrl+Shift+L"));
-+#endif
-+  shortcuts_label->SetEnabledColor(ui::kColorLabelForegroundSecondary);
-+  shortcuts_label->SetFontList(
-+      shortcuts_label->font_list().DeriveWithSizeDelta(-1));
-+  
-+  
 +  return container;
 +}
 +
 +void ThirdPartyLlmPanelCoordinator::OnProviderChanged() {
-+  if (!provider_selector_)
++  if (!provider_selector_) {
 +    return;
++  }
 +
 +  auto selected_index = provider_selector_->GetSelectedIndex();
-+  if (!selected_index || selected_index.value() >= providers_.size())
++  if (!selected_index || selected_index.value() >= providers_.size()) {
 +    return;
++  }
 +
 +  DoProviderChange(selected_index.value());
++}
++
++void ThirdPartyLlmPanelCoordinator::OnCachedProviderFavicon(
++    size_t index,
++    const favicon_base::FaviconImageResult& result) {
++  if (!provider_selector_ || result.image.IsEmpty()) {
++    return;
++  }
++  auto* model = static_cast<LlmProviderComboboxModel*>(
++      provider_selector_->GetModel());
++  // A live update may have arrived while the history lookup was running.
++  if (!model->HasFaviconAt(index)) {
++    model->SetIconAt(index, result.image);
++    provider_selector_->SchedulePaint();
++  }
++}
++
++void ThirdPartyLlmPanelCoordinator::OnFaviconUpdated(
++    favicon::FaviconDriver* driver,
++    favicon::FaviconDriverObserver::NotificationIconType icon_type,
++    const GURL& icon_url,
++    bool icon_url_changed,
++    const gfx::Image& image) {
++  if (!provider_selector_ || current_provider_index_ >= providers_.size() ||
++      icon_type != favicon::FaviconDriverObserver::NON_TOUCH_16_DIP ||
++      image.IsEmpty()) {
++    return;
++  }
++  // During navigation the favicon driver can still report the previous page.
++  // Accept the provider's own pages and redirects from its configured URL.
++  const GURL& provider_url = providers_[current_provider_index_].url;
++  auto& navigation = owned_web_contents_->GetController();
++  const auto* entry = navigation.GetLastCommittedEntry();
++  if (!entry || navigation.GetPendingEntry() ||
++      (!url::Origin::Create(provider_url).IsSameOriginWith(entry->GetURL()) &&
++       entry->GetOriginalRequestURL() != provider_url)) {
++    return;
++  }
++  auto* model = static_cast<LlmProviderComboboxModel*>(
++      provider_selector_->GetModel());
++  model->SetIconAt(current_provider_index_, image);
++  provider_selector_->SchedulePaint();
 +}
 +
 +std::vector<LlmProviderInfo> ThirdPartyLlmPanelCoordinator::GetDefaultProviders() const {
@@ -774,11 +914,13 @@ index 0000000000000000000000000000000000000000..5c8847eb3068807a2e91d1ad84171b76
 +  }
 +
 +  if (observed_view == provider_selector_) {
++    favicon_tasks_.TryCancelAll();
 +    provider_selector_ = nullptr;
 +  }
 +
 +  if (observed_view == web_view_) {
 +    // Just clear our pointer. DO NOT call methods on the view being destroyed!
++    web_contents_attached_subscription_ = {};
 +    web_view_ = nullptr;
 +    // The side panel WebView is being destroyed; tear down the owned
 +    // WebContents without touching the view.
@@ -1069,7 +1211,8 @@ index 0000000000000000000000000000000000000000..5c8847eb3068807a2e91d1ad84171b76
 +    web_view_->SetWebContents(nullptr);
 +  }
 +
-+  // Destroy the WebContents we own
++  // Destroy the WebContents we own.
++  favicon_observation_.Reset();
 +  owned_web_contents_.reset();
 +
 +  // Stop observing
@@ -1112,15 +1255,15 @@ index 0000000000000000000000000000000000000000..5c8847eb3068807a2e91d1ad84171b76
 +  menu_model_->AddItemWithIcon(
 +      IDC_SCREENSHOT,
 +      u"Screenshot webpage and copy",
-+      ui::ImageModel::FromVectorIcon(vector_icons::kPhotoChromeRefreshOldIcon));
++      ui::ImageModel::FromVectorIcon(kPhotoCameraIcon));
 +  menu_model_->AddItemWithIcon(
 +      IDC_REFRESH,
 +      u"Reset LLM chat",
-+      ui::ImageModel::FromVectorIcon(vector_icons::kReloadChromeRefreshOldIcon));
++      ui::ImageModel::FromVectorIcon(vector_icons::kReloadCustomIcon));
 +  menu_model_->AddItemWithIcon(
 +      IDC_OPEN_IN_NEW_TAB,
 +      u"Open in new tab",
-+      ui::ImageModel::FromVectorIcon(vector_icons::kLaunchOldIcon));
++      ui::ImageModel::FromVectorIcon(kOpenInNewIcon));
 +
 +  // Create and run menu
 +  menu_runner_ = std::make_unique<views::MenuRunner>(
