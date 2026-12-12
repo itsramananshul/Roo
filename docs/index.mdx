@@ -1,46 +1,72 @@
 ---
 title: "Introduction"
-description: "Roo is a desktop web browser with an AI agent built in. Browse as you always do, and hand the agent anything from a quick question to a multi-step task in your signed-in tabs."
+description: "Roo is a desktop web browser with an AI agent that can work in your signed-in tabs."
 keywords: ["Roo", "AI browser", "browser agent", "Claude Code browser", "Codex browser", "local AI agent"]
 ---
 
-<img src="images/roo/home.png" alt="Roo home screen with the provider picker and a running agent" className="rounded-xl" />
+Roo is a Chromium browser for macOS and Windows with an AI agent in the side panel. Press
+**Option+A** on a Mac or **Alt+A** on Windows to ask about the page you’re on, work across
+signed-in tabs or create a document.
 
-Roo is a web browser for macOS and Windows with an AI agent built into its side panel. It is
-a complete browser first: your tabs, sign-ins, extensions, bookmarks and history work the way
-you expect. When you want help, press **Alt+A** (**Option+A** on a Mac), say what you want, and the agent does it in
-the same browser. It reads the page you're on, clicks and types in your signed-in tabs, reads
-and writes PDF, Word, Excel and PowerPoint files, and keeps working until the result exists.
+**[Install Roo](installation.mdx)** · **[Run your first task](quickstart.mdx)**
 
-You choose the model. Use your own provider (Anthropic, OpenAI, Google, OpenRouter, Ollama,
-LM Studio and more), sign in with a ChatGPT or Copilot subscription, or drive Roo with a
-coding-agent CLI you already have (Claude Code, Codex, OpenCode, Gemini CLI and others).
-Conversations, memory and files stay in a local database and folder on your computer. Roo has
-no account and no cloud sync.
+![Claude Code checks a hotel listing in Roo while the side panel shows the search and its completed steps](images/roo/showcase/01-agent-at-work.png)
 
 ## What Roo does
 
-- **[Knows the page](side-panel.mdx#page-context).** Every message carries the visible text, headings and metadata of the active tab. Type `@` to bring in any other tab.
-- **[Works in your browser](tools.mdx).** 57 browser tools: an accessibility snapshot with stable refs, click-by-number screenshots, forms, dialogs, file pickers, drag-and-drop, downloads, and checks that confirm the job is done.
-- **[Reads and writes documents](documents.mdx).** Reads PDFs (with native OCR for scans), Office files, CSVs and images. Creates PDF, DOCX, XLSX, CSV and PPTX. Fills PDF forms.
-- **[Finishes the job](side-panel.mdx).** No step cap. `/goal` keeps it working until the goal is done or truly blocked, and you can steer it mid-run.
-- **[Remembers what matters](memory.mdx).** Local memory with site rules, people and projects, and optional browsing memory. A credential guard keeps passwords and keys out.
-- **[Works while you don't](schedules-and-watches.mdx).** Scheduled tasks with retries and diffs, page watches with notifications, and playbooks you can rerun by name.
+- Roo includes the browser features you use daily, including tabs, bookmarks, history and
+  extensions. See [Everyday browsing](browsing.mdx).
+- Every message includes the active tab’s visible text, headings and metadata. Add other
+  tabs with `@`. See [Page context](side-panel.mdx#page-context).
+- The agent uses 57 browser tools to read and act on pages, handle dialogs and files, and
+  verify results. It reads and creates documents, recognizes text in scans and fills PDF
+  forms. See [Tools](tools.mdx) and [Documents & OCR](documents.mdx).
+- You can steer a run as it works. Use `/goal` to keep the agent working until it completes
+  your objective or needs your help. See [The side panel](side-panel.mdx).
+
+### Choose an agent or model
+
+Connect your own provider, run a local model, sign in with a supported subscription or use
+an installed CLI such as Claude Code, Codex or OpenCode. Open **Settings → AI & Agents**
+to set it up, then select it at the top of the side panel. See
+[Agents & models](agents-and-models.mdx) and [Model providers](model-providers.mdx).
+
+![Roo’s picker shows OpenAI, Anthropic, Gemini and Ollama providers alongside Claude Code, Codex and OpenCode](images/roo/showcase/02-bring-your-own-ai.png)
+
+### Schedule a task or watch a page
+
+In **Scheduled Tasks**, set a prompt to run on a timer or watch the text of a page for
+changes. Tasks support retries and run-to-run diffs, and watches send change notifications.
+Both run while Roo is open. You can also save a finished run as a playbook and run it by
+name. See [Schedules & watches](schedules-and-watches.mdx) and [Playbooks](playbooks.mdx).
+
+![Roo shows scheduled tasks with run history and a page watch with highlighted text changes](images/roo/showcase/03-schedules-and-watches.png)
+
+### Bring your browser data
+
+In **Settings → Import from another browser**, bring over bookmarks, recent history and
+saved passwords from supported browsers. The import runs on your device. See
+[Import from another browser](browsing.mdx#bring-your-data-from-another-browser).
+
+![Roo’s import screen shows options for Chrome and Brave and an Edge import in progress](images/roo/showcase/04-import-from-another-browser.png)
+
+### Dictate a prompt
+
+Click the microphone in the composer or hold **Right Option** on a Mac or **Right Alt**
+on Windows to speak. Configure transcription in **Settings → Voice input**. See
+[Voice](side-panel.mdx#voice).
+
+![Roo listens for dictation on a Mac while Right Option is held](images/roo/showcase/05-voice.png)
 
 ## You stay in control
 
-- **Access modes.** Choose **Full access**, **Auto** or **Manual** per conversation. See
-  [Access modes](access-modes.mdx).
-- **Stop at any time.** The tab the agent is working in glows and shows a **Stop** button.
-- **Private by default.** Incognito chats are never saved, browsing memory stays on this
-  device and skips banking, health and password pages, and phone access is off until you pair
-  a device. See
-  [Privacy & security](privacy-and-security.mdx).
-- **Verified updates.** Roo updates itself from GitHub Releases and refuses any installer whose
-  checksum doesn't match. See [Updates](updates.mdx).
-
-## Get started
-
-- **[Install Roo](installation.mdx).** macOS and Windows, from GitHub Releases.
-- **[Quick start](quickstart.mdx).** Connect a model and run your first task.
-- **[Everyday browsing](browsing.mdx).** The browser, the toolbar and the agent together.
+- Choose **Full access**, **Auto** or **Manual** for each conversation. The active working
+  tab glows and shows a **Stop** button. See [Access modes](access-modes.mdx).
+- Roo stores conversations, memory and files on your computer. It has no account or cloud
+  sync. Incognito chats are never saved, and the credential guard keeps passwords and keys
+  out of memory. Browsing memory is configurable and skips pages
+  with password or payment fields, along with sites on its exclusion list. See
+  [Memory](memory.mdx) and [Privacy & security](privacy-and-security.mdx).
+- Phone access stays off until you enable it and pair a device. Roo also checks the
+  checksum of every update installer. See [Phone control](phone-control.mdx) and
+  [Updates](updates.mdx).

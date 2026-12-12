@@ -3,24 +3,24 @@ title: "The side panel and chat"
 description: "One composer for questions and tasks, with attachments, steering, goals, branching, search, a run timeline and voice."
 ---
 
-The side panel is where you work with Roo. Open it with **Alt+A** (**Option+A** on a Mac) or the Roo toolbar button
-("Ask Roo"). Runs happen in Roo's local server, so you can switch tabs, close the panel or
-keep browsing while the agent works. Each conversation stays pinned to its own agent and
-model, so several conversations can run at once.
+Open the side panel with **Option+A** on a Mac, **Alt+A** on Windows or the Roo toolbar
+button (**Ask Roo**). Roo runs tasks in its local server, so you can switch tabs or close
+the panel while it works. Conversations can run at the same time, each with its own agent
+and model.
 
 ## One composer
 
-There is no Chat/Agent switch. Every message goes to a full agent, and how much it may do
-is set by the **access mode** pill under the composer (**Full access**, **Auto** or
-**Manual**; see [Access modes](access-modes.mdx)). Next to it:
+Use the same composer for questions and tasks. Choose **Full access**, **Auto** or
+**Manual** from the pill under the composer. See [Access modes](access-modes.mdx).
+The controls beside it let you:
 
-- **Memory**: turns personal memory on or off for this conversation.
-- **Workspace folder**: picks a folder for the file tools ("Select workspace folder").
-- **Connect apps**: opens the app integrations (Gmail, Slack, GitHub and more). See
+- Turn **Memory** on or off for this conversation.
+- Choose a **Workspace folder** for file tools with **Select workspace folder**.
+- Open **Connect apps** to set up Gmail, Slack, GitHub and other integrations. See
   [Connect apps](connect-apps.mdx).
 
-When the selected agent is a coding-agent CLI, the header also shows a **model picker**;
-see [Agents & models](agents-and-models.mdx#models-for-cli-agents).
+For CLI agents, use the model picker in the header to change the conversation’s model.
+See [Models for CLI agents](agents-and-models.mdx#models-for-cli-agents).
 
 ## Page context
 
@@ -131,19 +131,35 @@ appear too, under **Pages I've seen**.
 
 ## Voice
 
-- **Dictate**: click the mic to start and stop, or hold it and release to insert the text.
-- **Hold-to-talk hotkey**: hold **Right Option** on a Mac or **Right Alt** on Windows
-  (configurable; Windows also offers Right Ctrl and Ctrl+Alt) on a web page or in the panel.
-  On keyboards where Right Alt is AltGr, pick another key. If the panel is closed, the hotkey opens it. "Send when I let go" is off by default.
-- **Engine**: by default Roo transcribes on this computer when it can: with macOS's own
-  speech recognition on a Mac, and with whisper.cpp, which ships with Roo, on Windows. The
-  audio stays on the computer. Otherwise the default is **My AI provider**: audio is sent to
-  the `/audio/transcriptions` endpoint of a provider you already configured (OpenAI, an
-  OpenAI-compatible server such as Groq or a local Whisper, or Azure), which receives and
-  bills the recording. Browser speech recognition is available as an experimental option.
-- **Read aloud** on any answer uses the browser's built-in speech synthesis.
+Dictate messages in the composer, or use the hold-to-talk shortcut from a web page.
+Roo can also read any answer aloud with the browser’s built-in speech synthesis.
 
-Configure all of this in **Settings → Voice input**.
+![On a Mac, Roo’s voice indicator shows that it is listening until Right Option is released](images/roo/showcase/05-voice.png)
+
+### Dictate a message
+
+- **Use the microphone.** Click it to start or stop, or hold it and release to insert the text.
+- **Use the hotkey.** Hold **Right Option** on a Mac or **Right Alt** on Windows and speak.
+  Use the hotkey on a web page or in the panel. Release the key to stop. The hotkey
+  opens the panel if it’s closed.
+
+Change the hotkey in **Settings → Voice input**. On Windows, you can also choose **Right
+Ctrl** or **Ctrl+Alt**, including on keyboards that use Right Alt as AltGr.
+**Send when I let go** is off by default.
+
+### Choose a transcription engine
+
+By default Roo transcribes on your device when it can, using macOS speech recognition or
+the whisper.cpp engine that ships with Roo on Windows. In this mode, the audio stays on
+your computer.
+
+Otherwise, Roo defaults to **My AI provider**. It sends the recording to the configured
+provider’s `/audio/transcriptions` endpoint. Supported options include OpenAI, Azure
+and OpenAI-compatible servers such as Groq or a local Whisper. The configured provider
+receives and bills the recording.
+
+Use **Settings → Voice input** to choose the engine. Browser speech recognition is
+available as an experimental option.
 
 ## Saving and incognito
 

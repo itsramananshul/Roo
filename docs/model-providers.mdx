@@ -3,73 +3,74 @@ title: "Model providers"
 description: "Connect a cloud API key, a subscription sign-in, or a model running on your own machine."
 ---
 
-A model provider powers Roo's own agent. Add one in **Settings → AI & Agents**, then pick it in
-the provider picker at the top of the side panel. You can add as many as you like and switch
-per conversation.
+A model provider powers Roo’s own agent. Add a provider in **Settings → AI & Agents**, then
+select it in the picker at the top of the side panel. You can add multiple providers and
+choose one for each conversation. The same picker lists [CLI agents](agents-and-models.mdx#cli-agents).
 
-## Cloud providers with an API key
+![Roo’s picker lists cloud and local providers, including OpenAI, Anthropic, Gemini and Ollama](images/roo/showcase/02-bring-your-own-ai.png)
 
-| Provider | Notes |
-|---|---|
+## Connect a provider
+
+### Cloud providers with an API key
+
+| Provider | What to use |
+| --- | --- |
 | Anthropic | Claude models |
 | OpenAI | GPT models |
 | Google (**Gemini** in the picker) | Gemini models |
-| OpenRouter | Many vendors' models through one key |
-| Azure | Azure OpenAI. Needs your resource name or endpoint URL |
+| OpenRouter | One key for models from multiple vendors |
+| Azure | Azure OpenAI with your resource name or endpoint URL |
 | AWS Bedrock | AWS access key, secret, region and optional session token |
 | Moonshot AI | Kimi models |
-| OpenAI Compatible | Any endpoint that speaks the OpenAI API: give a base URL, an optional key and optional extra headers |
+| OpenAI Compatible | An OpenAI-compatible base URL, with an optional key and extra headers |
 
-## Sign in with a subscription
+Roo keeps keys in its local database. Settings shows whether a key is set and keeps the
+key itself hidden.
 
-No API key needed. Roo signs in on your behalf and keeps the token in its local database:
+### Sign in with a subscription
 
-- **ChatGPT** (Plus or Pro plan): sign in with your OpenAI account in the browser. Sign-in
-  uses a local callback on port 1455; if it says the port is in use, finish or close a running
-  Codex CLI login and try again.
-- **GitHub Copilot**: Roo shows a device code. Enter it on GitHub and authorize.
-- **Qwen Code**: the same device-code flow, on Qwen's site.
+Roo stores your sign-in token in its local database.
 
-## Local models
+| Provider | How to sign in |
+| --- | --- |
+| ChatGPT Plus or Pro | Sign in to your OpenAI account in the browser. The callback uses local port 1455. If that port is in use, finish or close any running Codex CLI sign-in and try again. |
+| GitHub Copilot | Enter the device code Roo shows on GitHub and authorize access. |
+| Qwen Code | Enter the device code Roo shows on Qwen’s site and authorize access. |
 
-Run models on your own computer and nothing leaves it:
+### Local models
+
+Model requests to a local server stay on your computer.
 
 | App | Default address |
-|---|---|
+| --- | --- |
 | Ollama | `http://localhost:11434/v1` |
 | LM Studio | `http://localhost:1234/v1` |
 
-Start the app, load a model, then add the provider in Roo with that model's id. Agent work
-needs a long context. Give the model a large context length in Ollama or LM Studio, and set
-the same **context window** on the provider in Roo so Roo manages the conversation to fit.
-With a window under 32K tokens, Roo sends only the core browser tools and lets the model look
-up the rest as it needs them.
+1. **Start** Ollama or LM Studio and load a model.
+2. **Add** the provider in Roo using that model’s ID.
+3. **Match** the provider’s **context window** in Roo to the model’s configured context
+   length. Use a large context for agent tasks.
 
-## Provider settings
+With a context window under 32K tokens, Roo sends the core browser tools and lets the model
+look up the rest as needed.
 
-Every provider has:
+## Configure a model
 
-| Setting | |
-|---|---|
-| Model | The model id to use |
-| Context window | 1,000 to 2,000,000 tokens. Roo compacts the conversation before it overflows |
-| Supports images | Send screenshots and image attachments as images; without it, images are OCR'd to text |
+| Setting | What it controls |
+| --- | --- |
+| Model | The model ID Roo uses |
+| Context window | 1,000 to 2,000,000 tokens. Roo compacts the conversation before it overflows. |
+| Supports images | Roo sends screenshots and image attachments as images when enabled. Otherwise, it extracts text via OCR. |
 | Temperature | 0 to 2 |
-| Reasoning effort / summary | For models that support reasoning |
+| Reasoning effort / summary | Options for models that support reasoning |
 
-Keys are stored in Roo's local database. The settings screens show only whether a key is set,
-never the key itself.
+Use a capable cloud model for long, multi-step tasks. Smaller and local models work well
+for questions about a page, summaries and extraction.
 
 ## Keeping model lists current
 
-**Scan & refresh** (in **Settings → AI & Agents** and in the provider picker's menu) pulls the
-live model list from every provider that publishes one, using your own key: OpenAI,
-Anthropic, Google, OpenRouter, Moonshot, Ollama, LM Studio and OpenAI-compatible endpoints.
-The others keep the list that ships with Roo. The same button also finds new
-[coding-agent CLIs](agents-and-models.mdx#cli-agents).
-
-## Choosing a model
-
-Agent work clicks real buttons across many steps, so strong reasoning matters more than raw
-speed. Use a capable cloud model for long multi-step tasks. Local and smaller models work
-well for questions about a page, summaries and extraction.
+Choose **Scan & refresh** in **Settings → AI & Agents** or in the provider picker’s menu.
+Roo uses your key to fetch live lists from OpenAI, Anthropic, Google, OpenRouter, Moonshot,
+Ollama, LM Studio and OpenAI-compatible endpoints. Other providers keep the lists shipped
+with Roo. The same action can find newly installed
+[coding-agent CLIs](agents-and-models.mdx#scan-and-refresh).

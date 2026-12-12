@@ -3,64 +3,65 @@ title: "Installation"
 description: "Install Roo on macOS or Windows from GitHub Releases."
 ---
 
-Roo is published on the [GitHub Releases page](https://github.com/itsramananshul/Roo/releases).
-Use the newest release that is not marked *Pre-release*; that is also the one Roo's built-in
-updater offers.
+Download Roo from the [latest release on GitHub](https://github.com/itsramananshul/Roo/releases/latest).
+Choose the newest published release without the *Pre-release* label. Roo’s built-in updater
+uses the same release.
 
 ## macOS
 
-Needs an Apple Silicon Mac (M1 or later) with macOS 13 (Ventura) or later. There is no Intel
-build.
+**Requires an Apple Silicon Mac (M1 or later) running macOS 13 Ventura or later.**
 
-1. **Download the DMG.** From the [latest release](https://github.com/itsramananshul/Roo/releases/latest), download `Roo-<version>-arm64.dmg`.
-2. **Install.** Open the DMG and drag **Roo** into **Applications**.
-3. **Launch.** Open Roo from Applications. Roo is signed but not notarized, so the first time
-   macOS may say it is from an unidentified developer. Right-click Roo and choose **Open**, or
-   allow it in **System Settings → Privacy & Security → Open Anyway**.
+1. **Download** `Roo-<version>-arm64.dmg`.
+2. **Install** by opening the DMG and dragging **Roo** into **Applications**.
+3. **Open** Roo from **Applications**. If macOS blocks the first launch, right-click Roo and
+   choose **Open**, or go to **System Settings → Privacy & Security → Open Anyway**.
+
+Roo is signed. macOS may show the unidentified developer prompt because the app hasn’t
+been notarized.
 
 ## Windows
 
-Needs 64-bit Windows 10 or 11.
+**Requires 64-bit Windows 10 or 11.**
 
-1. **Download the installer.** From the [latest release](https://github.com/itsramananshul/Roo/releases/latest), download `Roo-<version>-x64-setup.exe`.
-2. **Run it.** The installer isn't code-signed, so Windows SmartScreen may show "Windows
-   protected your PC": choose **More info**, then **Run anyway**. Your browser may also flag
-   the download as uncommon.
-3. **Install.** It needs no administrator rights and installs into
-   `%LOCALAPPDATA%\Programs\Roo`. It adds a Start menu shortcut, and a desktop shortcut if you
-   tick it. If Roo is running, the installer closes it first.
+1. **Download** `Roo-<version>-x64-setup.exe`. Your browser may flag the download as uncommon.
+2. **Run** the installer. If SmartScreen shows “Windows protected your PC,” choose
+   **More info**, then **Run anyway**. The installer is unsigned.
+3. **Follow** the installer to add Roo to your Start menu. Select the desktop shortcut
+   option if you want one.
+
+The installer closes any running copy of Roo and installs into
+`%LOCALAPPDATA%\Programs\Roo` without administrator rights.
 
 ## First launch
 
-The first launch opens a setup page where you pick a model provider or a coding-agent CLI.
-After that, the side panel opens with **Alt+A** (**Option+A** on a Mac) or the Roo toolbar
-button. See [Quick start](quickstart.mdx).
-
-To bring your bookmarks, history and passwords along, use **Settings → Import from another
-browser** (Chrome, Edge, Brave, Comet and Opera, and Safari on a Mac).
-
-## Linux
-
-There is no Linux package: releases ship macOS and Windows installers only. To work on
-Roo's code, see [Contributing](contributing.mdx).
+1. **Pick a model provider or coding agent** on the setup page.
+2. **Open the side panel** with **Option+A** on a Mac, **Alt+A** on Windows or the Roo
+   toolbar button. See [Quick start](quickstart.mdx).
+3. **Bring over your browser data** if you want it. Open
+   **Settings → Import from another browser** to import bookmarks, recent history and
+   saved passwords. See [Everyday browsing](browsing.mdx#bring-your-data-from-another-browser).
 
 ## Optional: coding-agent CLIs
 
-To use Claude Code, Codex, OpenCode, Gemini CLI or another ACP-capable CLI as Roo's agent,
-install and sign in to it the usual way first. Then click **Scan & refresh** in Roo, and
-Roo adds each CLI it finds. See [Agents & models](agents-and-models.mdx).
+Install and sign in to Claude Code, Codex, OpenCode, Gemini CLI or another ACP-capable CLI
+first. Then choose **Scan & refresh** in Roo to add the CLIs it finds. See
+[Agents & models](agents-and-models.mdx#cli-agents).
 
-Roo launches Claude Code and Codex through their ACP adapter packages. It uses the Bun
-bundled with Roo, then a Bun on your PATH, then `npx`, so you don't install the adapters
-yourself.
+Roo launches the Claude Code and Codex ACP adapter packages for you. It tries its bundled
+Bun first, then Bun on your PATH, then `npx`.
 
 ## Updating
 
-Roo updates itself from the same releases. See [Updates](updates.mdx).
+Roo updates itself from GitHub Releases. See [Updates](updates.mdx).
 
 ## Uninstalling
 
-Roo keeps your data in `~/Library/Application Support/Roo` on macOS and `%LOCALAPPDATA%\Roo` on
-Windows. On a Mac, quit Roo and delete `Roo.app`, then that folder if you want your data gone.
-On Windows, uninstall **Roo** from **Settings → Apps**. The uninstaller leaves the data folder;
-delete it yourself if you want it gone.
+| Platform | Remove the app | Remove your data, if desired |
+| --- | --- | --- |
+| macOS | Quit Roo and delete `Roo.app`. | Delete `~/Library/Application Support/Roo`. |
+| Windows | Uninstall **Roo** from **Settings → Apps**. | Delete `%LOCALAPPDATA%\Roo`. The uninstaller leaves it in place. |
+
+## Linux
+
+Releases ship macOS and Windows installers only. To work on Roo’s source, see
+[Contributing](contributing.mdx).
