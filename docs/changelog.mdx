@@ -22,7 +22,9 @@ Privacy and polish fixes.
 - If Windows has reserved Roo's usual ports (Hyper-V, WSL or Docker can do this), Roo picks
   another free port instead of stopping with "Roo found no free port for its local server".
 - Windows Firewall no longer asks to allow Roo on public and private networks when Roo starts.
-  Roo only listens on your own computer, and its port checks now do too.
+  Roo only listens on your own computer, and its port checks now do too. As in Chrome, Windows
+  may still ask once the first time a site uses WebRTC (video calls, some captchas); choosing
+  Cancel is safe.
 
 ## 0.0.191 · Dec 12, 2026
 
