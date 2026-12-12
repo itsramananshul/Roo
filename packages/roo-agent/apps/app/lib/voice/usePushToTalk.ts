@@ -22,6 +22,7 @@ import {
   type PushToTalkEvent,
   type PushToTalkState,
   pushToTalkTransition,
+  watchWindowBlur,
 } from './pushToTalk'
 import { HotkeyTracker, hasNonModifierKey } from './shortcut'
 import { isLocalTranscriptionAvailable } from './transcriptionClient'
@@ -244,10 +245,8 @@ export function usePushToTalk({
         dispatchRef.current({ type: 'hotkeyUp', at: Date.now() })
       }
     }
-    const onBlur = () => {
-      tracker.reset()
-      dispatchRef.current({ type: 'blur' })
-    }
+    // The blur itself is dispatched by the effect below, shortcut or not.
+    const onBlur = () => tracker.reset()
     window.addEventListener('keydown', onKeyDown, true)
     window.addEventListener('keyup', onKeyUp, true)
     window.addEventListener('blur', onBlur)
@@ -257,6 +256,13 @@ export function usePushToTalk({
       window.removeEventListener('blur', onBlur)
     }
   }, [settings.shortcutEnabled, settings.shortcut, hotkeyEnabled])
+
+  // Losing focus ends a hold, from the mic button as well as the hotkey, so
+  // this does not depend on the shortcut being enabled.
+  useEffect(
+    () => watchWindowBlur(window, (event) => dispatchRef.current(event)),
+    [],
+  )
 
   // Hotkey held on the web page this panel belongs to, relayed through the
   // background. A panel opened by that very press finds it pending on mount.

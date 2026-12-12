@@ -39,3 +39,17 @@ export function selectDisplayedRuns(
 
   return [...running, ...finished]
 }
+
+/**
+ * The run a result dialog shows, read from the current list on every render
+ * so a run that was still going updates when it finishes.
+ */
+export function findRunWithJob(
+  runs: readonly ScheduledJobRun[],
+  jobs: readonly ScheduledJob[],
+  runId: string | null,
+): JobRunWithDetails | null {
+  const run = runId ? runs.find((each) => each.id === runId) : undefined
+  if (!run) return null
+  return { ...run, job: jobs.find((job) => job.id === run.jobId) }
+}

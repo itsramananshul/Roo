@@ -16,6 +16,7 @@ import {
 import { Button } from '@/components/ui/button'
 import { testProvider } from '@/lib/llm-providers/testProvider'
 import type { LlmProviderConfig } from '@/lib/llm-providers/types'
+import { logError } from '@/lib/log-error'
 import { useAgentServerUrl } from '@/modules/browser/agent-server-url.hooks'
 import { useLlmProviders } from '@/modules/llm-providers/llm-providers.hooks'
 import { AddProviderSection } from './AddProviderSection'
@@ -81,7 +82,16 @@ export const RooAiPane: FC = () => {
       await oauthFlow.disconnect()
     }
 
-    await deleteProvider(providerToDelete.id)
+    try {
+      await deleteProvider(providerToDelete.id)
+    } catch (error) {
+      // The dialog has already closed: without this a failed delete looked
+      // like a Delete button that did nothing.
+      toast.error('Couldn’t delete the provider', {
+        description: error instanceof Error ? error.message : undefined,
+      })
+      logError(error, { message: 'Failed to delete LLM provider' })
+    }
     setProviderToDelete(null)
   }
 

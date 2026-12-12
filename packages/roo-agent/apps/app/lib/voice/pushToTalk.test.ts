@@ -6,6 +6,7 @@ import {
   type PushToTalkEvent,
   type PushToTalkState,
   pushToTalkTransition,
+  watchWindowBlur,
 } from './pushToTalk'
 
 function run(events: PushToTalkEvent[], from: PushToTalkState = IDLE) {
@@ -97,11 +98,7 @@ describe('pushToTalkTransition', () => {
     expect(effects).toEqual([{ kind: 'stop', hold: false }])
   })
 
-  it('ignores a second input while one gesture is in progress', () => {
-    expect(
-      run([{ type: 'pointerDown', at: 10 }], { mode: 'hotkey', since: 0 })
-        .effects,
-    ).toEqual([])
+  it('ignores the hotkey and stray releases while the button is held', () => {
     expect(
       run([{ type: 'hotkeyDown', at: 10 }], { mode: 'pointer', since: 0 })
         .effects,
@@ -110,9 +107,71 @@ describe('pushToTalkTransition', () => {
     expect(run([{ type: 'hotkeyUp', at: 10 }]).effects).toEqual([])
   })
 
+  it('the button stops a hotkey recording whose release was never seen', () => {
+    // A panel opened by the key mounts after a quick release, or the page's
+    // `up` is lost: the hold looks live forever. The button must end it, or
+    // it stays dead until the page is reloaded.
+    const stuck = run([{ type: 'hotkeyDown', at: 0 }])
+    expect(stuck.state.mode).toBe('hotkey')
+
+    const click = run(
+      [
+        { type: 'pointerDown', at: 60_000 },
+        { type: 'pointerUp', at: 60_050 },
+      ],
+      stuck.state,
+    )
+    expect(click.state).toEqual(IDLE)
+    expect(click.effects).toEqual([{ kind: 'stop', hold: false }])
+
+    // The button works normally again afterwards.
+    expect(
+      run([{ type: 'pointerDown', at: 70_000 }], click.state).effects,
+    ).toEqual([{ kind: 'start' }])
+  })
+
+  it('a press after a lost button release stops instead of doing nothing', () => {
+    const { state, effects } = run([{ type: 'pointerDown', at: 10_000 }], {
+      mode: 'pointer',
+      since: 0,
+    })
+    expect(state).toEqual(IDLE)
+    expect(effects).toEqual([{ kind: 'stop', hold: false }])
+  })
+
   it('returns to idle when the engine ends on its own', () => {
     expect(
       run([{ type: 'ended' }], { mode: 'hotkey', since: 0 }).state,
     ).toEqual(IDLE)
+  })
+})
+
+describe('window blur', () => {
+  it('ends a mouse hold when the window loses focus', () => {
+    const target = new EventTarget()
+    let state = { mode: 'pointer', since: 0 } as PushToTalkState
+    const effects: unknown[] = []
+    const stop = watchWindowBlur(target, (event) => {
+      const next = pushToTalkTransition(state, event)
+      state = next.state
+      effects.push(next.effect)
+    })
+
+    target.dispatchEvent(new Event('blur'))
+
+    expect(state).toEqual(IDLE)
+    expect(effects).toEqual([{ kind: 'stop', hold: false }])
+    stop()
+  })
+
+  it('stops listening once disposed', () => {
+    const target = new EventTarget()
+    const seen: PushToTalkEvent[] = []
+    const stop = watchWindowBlur(target, (event) => seen.push(event))
+
+    stop()
+    target.dispatchEvent(new Event('blur'))
+
+    expect(seen).toEqual([])
   })
 })

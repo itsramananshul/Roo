@@ -134,7 +134,8 @@ const AskUserCard: FC<{ request: AskUserRequest }> = ({ request }) => {
           if (
             request.kind === 'question' &&
             event.key === 'Enter' &&
-            !event.shiftKey
+            !event.shiftKey &&
+            !event.nativeEvent.isComposing
           ) {
             event.preventDefault()
             act({ type: 'send' })

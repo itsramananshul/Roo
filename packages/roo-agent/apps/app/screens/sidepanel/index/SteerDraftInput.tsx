@@ -26,7 +26,9 @@ export const SteerDraftInput: FC<{
         value={draft}
         onChange={(event) => setDraft(event.target.value)}
         onKeyDown={(event) => {
-          if (event.key === 'Escape') onDone(null)
+          // Escape during IME composition only cancels the composition.
+          if (event.key === 'Escape' && !event.nativeEvent.isComposing)
+            onDone(null)
         }}
         aria-label="Edit queued message"
         className="min-w-0 flex-1 bg-transparent text-[12.5px] outline-none"

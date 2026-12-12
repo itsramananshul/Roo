@@ -18,7 +18,11 @@ import { conversationPinnedLabel, groupConversations } from './components/utils'
  * there is one source again and no deduplication to do between them.
  */
 export const ChatHistory: FC = () => {
-  const { data: serverConversations = [] } = useServerConversations()
+  const {
+    data: serverConversations = [],
+    isPending,
+    isError,
+  } = useServerConversations()
   const { data: runningConversationIds = [] } = useRunningConversations()
   const { chatTargets } = useChatTargetSelection()
   const deleteConversation = useDeleteServerConversation()
@@ -49,7 +53,15 @@ export const ChatHistory: FC = () => {
         activeConversationId={activeConversationId}
         onDelete={(id) => deleteConversation.mutate(id)}
         onOpen={(id) => openConversation(id)}
-        emptyMessage="No conversations on this device yet"
+        // While loading, or when the server can't be reached, the list is
+        // empty too: saying there are no conversations then is wrong.
+        emptyMessage={
+          isError
+            ? 'Couldn’t load history.'
+            : isPending
+              ? 'Loading conversations…'
+              : 'No conversations on this device yet'
+        }
       />
     </main>
   )

@@ -1,5 +1,6 @@
 import { type FC, useEffect, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router'
+import { toast } from 'sonner'
 import { RunResultDialog } from '@/components/ai-elements/run-result-dialog'
 import { NoProviderNotice } from '@/components/chat/NoProviderNotice'
 import {
@@ -13,6 +14,7 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { logError } from '@/lib/log-error'
 import type { ScheduledJobRun } from '@/lib/schedules/scheduleTypes'
 import { useAcpAgents } from '@/modules/agents/agents.hooks'
 import { useLlmProviders } from '@/modules/llm-providers/llm-providers.hooks'
@@ -122,7 +124,12 @@ export const ScheduledTasksPage: FC = () => {
 
   const confirmDelete = async () => {
     if (deleteJobId) {
-      await removeJob(deleteJobId)
+      try {
+        await removeJob(deleteJobId)
+      } catch (error) {
+        toast.error('Couldn’t delete the scheduled task. Please try again.')
+        logError(error, { message: 'Failed to delete a scheduled task' })
+      }
       setDeleteJobId(null)
     }
   }
@@ -139,7 +146,12 @@ export const ScheduledTasksPage: FC = () => {
   }
 
   const handleToggle = async (jobId: string, enabled: boolean) => {
-    await toggleJob(jobId, enabled)
+    try {
+      await toggleJob(jobId, enabled)
+    } catch (error) {
+      toast.error('Couldn’t update the scheduled task. Please try again.')
+      logError(error, { message: 'Failed to toggle a scheduled task' })
+    }
   }
 
   const handleRun = async (jobId: string) => {

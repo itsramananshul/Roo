@@ -15,7 +15,7 @@ import {
   useScheduledJobs,
 } from '@/modules/schedules/schedules.hooks'
 import { formatSchedule } from '@/screens/scheduled-tasks/ScheduledTaskCard'
-import type { JobRunWithDetails } from './schedule-results.helpers'
+import { findRunWithJob } from './schedule-results.helpers'
 
 dayjs.extend(relativeTime)
 
@@ -50,10 +50,13 @@ function describeJob(job: ScheduledJob, run: ScheduledJobRun | undefined) {
 /** Home page card listing the user's schedules, like the Scheduled Tasks page. */
 export const ScheduleResults: FC = () => {
   const navigate = useNavigate()
-  const [viewingRun, setViewingRun] = useState<JobRunWithDetails | null>(null)
+  // An id, not a copy of the run: a copy taken while the run was going kept
+  // showing it as running after it finished.
+  const [viewingRunId, setViewingRunId] = useState<string | null>(null)
 
   const { jobRuns, cancelJobRun } = useScheduledJobRuns()
   const { jobs, runJob, toggleJob } = useScheduledJobs()
+  const viewingRun = findRunWithJob(jobRuns, jobs, viewingRunId)
 
   const latestRuns = useMemo(() => latestRunByJob(jobRuns), [jobRuns])
   const displayedJobs = useMemo(
@@ -70,9 +73,11 @@ export const ScheduleResults: FC = () => {
     await cancelJobRun(runId)
   }
 
+  // runJob resolves only when the new run ends, so the dialog closes first
+  // instead of minutes later, under whatever the user is doing by then.
   const handleRetryRun = async (jobId: string) => {
+    setViewingRunId(null)
     await runJob(jobId)
-    setViewingRun(null)
   }
 
   return (
@@ -106,7 +111,7 @@ export const ScheduleResults: FC = () => {
                 <button
                   type="button"
                   onClick={() =>
-                    run ? setViewingRun({ ...run, job }) : openSchedules()
+                    run ? setViewingRunId(run.id) : openSchedules()
                   }
                   title={run ? 'See the last result' : 'Open schedules'}
                   className="flex min-w-0 flex-1 items-center gap-2.5 rounded-lg py-1 text-left"
@@ -182,7 +187,7 @@ export const ScheduleResults: FC = () => {
       <RunResultDialog
         run={viewingRun}
         jobName={viewingRun?.job?.name}
-        onOpenChange={(open) => !open && setViewingRun(null)}
+        onOpenChange={(open) => !open && setViewingRunId(null)}
         onCancelRun={handleCancelRun}
         onRetryRun={handleRetryRun}
       />

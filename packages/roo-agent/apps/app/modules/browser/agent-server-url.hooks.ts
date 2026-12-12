@@ -1,12 +1,21 @@
 import { useEffect, useState } from 'react'
-import { resolveAgentServerUrl } from './agent-server-url.helpers'
+import {
+  agentServerUrlRetryDelayMs,
+  resolveAgentServerUrl,
+} from './agent-server-url.helpers'
 
 export type UseAgentServerUrlResult =
   | { baseUrl: string; isLoading: false; error: null }
   | { baseUrl?: never; isLoading: true; error: null }
   | { baseUrl?: never; isLoading: false; error: Error }
 
-/** Resolves the local Roo server URL used by React surfaces. */
+/**
+ * Resolves the local Roo server URL used by React surfaces.
+ *
+ * A failed resolve is reported as an error but not final: the hook keeps
+ * asking with backoff, so the surface recovers without a reload once the
+ * server's port is published.
+ */
 export function useAgentServerUrl(): UseAgentServerUrlResult {
   const [state, setState] = useState<UseAgentServerUrlResult>({
     isLoading: true,
@@ -15,6 +24,8 @@ export function useAgentServerUrl(): UseAgentServerUrlResult {
 
   useEffect(() => {
     let cancelled = false
+    let retryTimer: ReturnType<typeof setTimeout> | undefined
+    let failures = 0
 
     async function loadUrl() {
       try {
@@ -23,12 +34,15 @@ export function useAgentServerUrl(): UseAgentServerUrlResult {
           setState({ baseUrl: url, isLoading: false, error: null })
         }
       } catch (e) {
-        if (!cancelled) {
-          setState({
-            isLoading: false,
-            error: e instanceof Error ? e : new Error(String(e)),
-          })
-        }
+        if (cancelled) return
+        failures += 1
+        setState({
+          isLoading: false,
+          error: e instanceof Error ? e : new Error(String(e)),
+        })
+        retryTimer = setTimeout(() => {
+          void loadUrl()
+        }, agentServerUrlRetryDelayMs(failures))
       }
     }
 
@@ -36,6 +50,7 @@ export function useAgentServerUrl(): UseAgentServerUrlResult {
 
     return () => {
       cancelled = true
+      if (retryTimer !== undefined) clearTimeout(retryTimer)
     }
   }, [])
 

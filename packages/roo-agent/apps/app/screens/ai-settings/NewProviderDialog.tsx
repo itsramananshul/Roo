@@ -10,6 +10,7 @@ import {
 } from 'lucide-react'
 import { type FC, useEffect, useMemo, useRef, useState } from 'react'
 import { useForm } from 'react-hook-form'
+import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import {
@@ -57,6 +58,7 @@ import {
 } from '@/lib/llm-providers/providerTemplates'
 import { type TestResult, testProvider } from '@/lib/llm-providers/testProvider'
 import type { LlmProviderConfig, ProviderType } from '@/lib/llm-providers/types'
+import { logError } from '@/lib/log-error'
 import { cn } from '@/lib/utils'
 import { useAgentServerUrl } from '@/modules/browser/agent-server-url.hooks'
 import { useCapabilities } from '@/modules/browser/capabilities.hooks'
@@ -459,7 +461,17 @@ export const NewProviderDialog: FC<NewProviderDialogProps> = ({
       updatedAt: Date.now(),
     }
 
-    await onSave(provider)
+    try {
+      await onSave(provider)
+    } catch (error) {
+      // A refused save keeps the dialog open with what was typed; say why
+      // instead of leaving Save looking like it did nothing.
+      toast.error('Couldn’t save the provider', {
+        description: error instanceof Error ? error.message : undefined,
+      })
+      logError(error, { message: 'Failed to save LLM provider' })
+      return
+    }
     form.reset()
     onOpenChange(false)
   }

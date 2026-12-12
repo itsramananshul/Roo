@@ -93,9 +93,11 @@ export const UpdatesPage: FC = () => {
         <CardHeader>
           <CardTitle>Version</CardTitle>
           <CardDescription>
-            {isLoading || !status
+            {isLoading
               ? 'Checking…'
-              : `${summary(status)} Last checked ${formatWhen(status.checkedAt)}.`}
+              : status
+                ? `${summary(status)} Last checked ${formatWhen(status.checkedAt)}.`
+                : 'Update status is unknown.'}
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
@@ -122,7 +124,8 @@ export const UpdatesPage: FC = () => {
               variant="outline"
               size="sm"
               className="ml-auto"
-              disabled={!status || check.isPending}
+              // A failed first load leaves no status: Check now is the retry.
+              disabled={isLoading || check.isPending}
               onClick={() => check.mutate()}
             >
               <RefreshCw

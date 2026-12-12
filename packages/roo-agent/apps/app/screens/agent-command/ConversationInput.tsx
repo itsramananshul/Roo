@@ -50,7 +50,8 @@ export interface ConversationInputSendInput {
 }
 
 export interface ConversationInputProps {
-  onSend: (input: ConversationInputSendInput) => void
+  /** Returning false means nothing was sent: the draft stays in the box. */
+  onSend: (input: ConversationInputSendInput) => boolean
   /**
    * Merged provider/agent picker shown only on the `home` variant. Lets the
    * composer target either an LLM provider (Roo, etc.) or a named agent.
@@ -507,7 +508,7 @@ export const ConversationInput: FC<ConversationInputProps> = ({
     const element = textareaRef.current
     if (!element) return
 
-    const maxHeight = isConversation ? 176 : 100
+    const maxHeight = isConversation ? 176 : 168
     const collapsedHeight = isConversation ? 56 : 72
     element.style.height = '0px'
     const nextHeight = Math.min(element.scrollHeight, maxHeight)
@@ -553,7 +554,7 @@ export const ConversationInput: FC<ConversationInputProps> = ({
       setAttachmentError(refused)
       return
     }
-    onSend({ text, attachments, selectedTabs })
+    if (onSend({ text, attachments, selectedTabs }) === false) return
     setInput('')
     setAttachments([])
     setSelectedTabs([])
@@ -660,7 +661,12 @@ export const ConversationInput: FC<ConversationInputProps> = ({
               value={input}
               onChange={(event) => setInput(event.currentTarget.value)}
               onKeyDown={(event) => {
-                if (event.key === 'Enter' && !event.shiftKey) {
+                if (
+                  event.key === 'Enter' &&
+                  !event.shiftKey &&
+                  // Enter that confirms an IME candidate is not a send.
+                  !event.nativeEvent.isComposing
+                ) {
                   event.preventDefault()
                   handleSend()
                 }
@@ -675,7 +681,7 @@ export const ConversationInput: FC<ConversationInputProps> = ({
                 'resize-none border-none bg-transparent px-0 shadow-none focus-visible:ring-0 dark:bg-transparent',
                 '[field-sizing:fixed]',
                 variant === 'home'
-                  ? 'min-h-[50px] py-1 text-[19px] leading-7 md:text-[19px]'
+                  ? 'min-h-[50px] py-1 text-[16px] leading-6 md:text-[16px]'
                   : 'min-h-[40px] py-2 text-[15px] leading-6',
                 'placeholder:text-muted-foreground/80',
               )}

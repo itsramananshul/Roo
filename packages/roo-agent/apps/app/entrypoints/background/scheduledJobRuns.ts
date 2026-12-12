@@ -1,6 +1,9 @@
 import { logError } from '@/lib/log-error'
 import { onScheduleMessage } from '@/lib/messaging/schedules/scheduleMessages'
-import { createAlarmFromJob } from '@/lib/schedules/createAlarmFromJob'
+import {
+  createAlarmFromJob,
+  isDailyAlarmMisaligned,
+} from '@/lib/schedules/createAlarmFromJob'
 import { getChatServerResponse } from '@/lib/schedules/getChatServerResponse'
 import {
   clearRetryAlarms,
@@ -17,6 +20,7 @@ import type {
   ScheduledJob,
   ScheduledJobRun,
 } from '@/lib/schedules/scheduleTypes'
+import { createSlotClaims } from '@/lib/schedules/slots'
 import {
   listScheduledJobRunsOrNull,
   listScheduledJobsOrNull,
@@ -53,6 +57,12 @@ const runsStartedHere = new Set<string>()
 
 /** The job of each live run, so a cancel can drop that job's pending retries. */
 const runJobIds = new Map<string, string>()
+
+/** One automatic run per job and scheduled occurrence (alarm vs catch-up). */
+const slotClaims = createSlotClaims()
+
+/** What started a run: its own alarm, the startup catch-up, or anything else. */
+type RunTrigger = 'alarm' | 'missed'
 
 /** The server could not be reached, so no run row could be written. */
 class ServerUnreachableError extends Error {
@@ -115,7 +125,10 @@ export const scheduledJobRuns = async () => {
       const alarmName = `scheduled-job-${job.id}`
       const existingAlarm = await chrome.alarms.get(alarmName)
 
-      if (!existingAlarm) {
+      if (
+        !existingAlarm ||
+        isDailyAlarmMisaligned(job, existingAlarm.scheduledTime)
+      ) {
         await createAlarmFromJob(job)
       }
     }
@@ -187,6 +200,7 @@ export const scheduledJobRuns = async () => {
   const executeScheduledJob = async (
     jobId: string,
     attempt = 1,
+    trigger?: RunTrigger,
   ): Promise<void> => {
     const jobs = await listScheduledJobsOrNull()
     if (jobs === null) throw new ServerUnreachableError()
@@ -195,6 +209,16 @@ export const scheduledJobRuns = async () => {
     if (!job) {
       throw new Error(`Job not found: ${jobId}`)
     }
+
+    // Claimed before any await, so the alarm and the catch-up cannot both
+    // start this occurrence.
+    const claimed = trigger ? slotClaims.claim(job) : true
+    if (trigger === 'alarm' && job.enabled && job.scheduleType === 'daily') {
+      // Re-arm from the local clock, not a fixed 24-hour period, so a
+      // daylight-saving change does not move the run by an hour.
+      await createAlarmFromJob(job).catch((error) => logError(error))
+    }
+    if (!claimed) return
 
     const jobRun: ScheduledJobRun = {
       id: crypto.randomUUID(),
@@ -326,7 +350,7 @@ export const scheduledJobRuns = async () => {
           if (now - createdAt < intervalMs) continue
         }
 
-        await executeScheduledJob(job.id)
+        await executeScheduledJob(job.id, 1, 'missed')
       }
     } finally {
       runningMissedJobs = false
@@ -359,7 +383,7 @@ export const scheduledJobRuns = async () => {
     // firing; leaving it would run the job twice.
     await clearRetryAlarms(jobId).catch((error) => logError(error))
     try {
-      await executeScheduledJob(jobId)
+      await executeScheduledJob(jobId, 1, 'alarm')
     } catch (error) {
       if (error instanceof ServerUnreachableError) {
         // The job (and its own retry policy) lives on the unreachable server,

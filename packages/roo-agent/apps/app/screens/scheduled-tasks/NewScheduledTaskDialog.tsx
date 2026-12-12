@@ -38,6 +38,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { resolveChatProvider } from '@/lib/llm-providers/provider-runtime'
 import { ProviderIcon } from '@/lib/llm-providers/providerIcons'
 import type { ProviderType } from '@/lib/llm-providers/types'
+import { logError } from '@/lib/log-error'
 import { refinePrompt } from '@/lib/schedules/refine-prompt'
 import {
   DEFAULT_MAX_RETRIES,
@@ -95,7 +96,9 @@ export interface NewScheduledTaskDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
   initialValues?: ScheduledJob | null
-  onSave: (data: Omit<ScheduledJob, 'id' | 'createdAt' | 'updatedAt'>) => void
+  onSave: (
+    data: Omit<ScheduledJob, 'id' | 'createdAt' | 'updatedAt'>,
+  ) => void | Promise<void>
 }
 
 export const NewScheduledTaskDialog: FC<NewScheduledTaskDialogProps> = ({
@@ -251,13 +254,13 @@ export const NewScheduledTaskDialog: FC<NewScheduledTaskDialogProps> = ({
     }
   }
 
-  const onSubmit = (values: FormValues) => {
+  const onSubmit = async (values: FormValues) => {
     // Either kind, so an id that names an agent is stored as readily as one
     // that names a provider.
     const provider = chatTargets.find(
       (target) => target.id === values.providerId,
     )
-    onSave({
+    const data = {
       name: values.name.trim(),
       query: values.query.trim(),
       scheduleType: values.scheduleType,
@@ -269,7 +272,16 @@ export const NewScheduledTaskDialog: FC<NewScheduledTaskDialogProps> = ({
       enabled: values.enabled,
       maxRetries: values.maxRetries,
       notifyOnFailure: values.notifyOnFailure,
-    })
+    }
+    // A failed save keeps the dialog and what was typed in it; closing first
+    // dropped the task without a word when the server refused or was down.
+    try {
+      await onSave(data)
+    } catch (error) {
+      toast.error('Couldn’t save the scheduled task. Please try again.')
+      logError(error, { message: 'Failed to save a scheduled task' })
+      return
+    }
     form.reset()
     originalPromptRef.current = null
     onOpenChange(false)
@@ -544,7 +556,11 @@ export const NewScheduledTaskDialog: FC<NewScheduledTaskDialogProps> = ({
               >
                 Cancel
               </Button>
-              <Button type="submit">{isEditing ? 'Update' : 'Create'}</Button>
+              {/* The dialog now stays open while it saves; a second click
+                  then must not create the task twice. */}
+              <Button type="submit" disabled={form.formState.isSubmitting}>
+                {isEditing ? 'Update' : 'Create'}
+              </Button>
             </DialogFooter>
           </form>
         </Form>

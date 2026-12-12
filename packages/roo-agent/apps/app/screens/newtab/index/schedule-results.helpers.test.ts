@@ -5,6 +5,7 @@ import type {
 } from '@/lib/schedules/scheduleTypes'
 import {
   countRunningRuns,
+  findRunWithJob,
   selectDisplayedRuns,
 } from './schedule-results.helpers'
 
@@ -73,5 +74,23 @@ describe('countRunningRuns', () => {
     ]
 
     expect(countRunningRuns(runs)).toBe(2)
+  })
+})
+
+describe('findRunWithJob', () => {
+  it('reads the run from the current list, so a finished run shows as finished', () => {
+    const started = run('r1', 'j1', 'running', '2026-01-02T00:00:00.000Z')
+    expect(findRunWithJob([started], jobs, 'r1')?.status).toBe('running')
+
+    const finished = { ...started, status: 'completed' as const }
+    const shown = findRunWithJob([finished], jobs, 'r1')
+    expect(shown?.status).toBe('completed')
+    expect(shown?.job?.name).toBe('Daily digest')
+  })
+
+  it('shows nothing when no run is chosen or the run is gone', () => {
+    const one = run('r1', 'j1', 'failed', '2026-01-02T00:00:00.000Z')
+    expect(findRunWithJob([one], jobs, null)).toBeNull()
+    expect(findRunWithJob([], jobs, 'r1')).toBeNull()
   })
 })
