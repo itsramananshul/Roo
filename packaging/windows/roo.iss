@@ -40,6 +40,10 @@ OutputDir={#OutputDir}
 OutputBaseFilename=Roo-{#RooVersion}-x64-setup
 SetupIconFile={#StageDir}\roo.ico
 UninstallDisplayIcon={app}\Roo.exe
+; Tell Explorer that icons changed (SHChangeNotify SHCNE_ASSOCCHANGED) when
+; setup ends. ie4uinit -show below refreshes shortcuts, but a running Roo
+; taskbar button kept the old white-square panda after the 0.0.188 upgrade.
+ChangesAssociations=yes
 UninstallDisplayName=Roo
 VersionInfoVersion={#RooVersionQuad}
 VersionInfoProductVersion={#RooVersionQuad}
