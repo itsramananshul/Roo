@@ -5,7 +5,8 @@ import {
   PersistQueryClientProvider,
 } from '@tanstack/react-query-persist-client'
 import { del, get, set } from 'idb-keyval'
-import type { FC, ReactNode } from 'react'
+import { type FC, type ReactNode, useEffect } from 'react'
+import { listenForInvalidations } from './invalidate-everywhere'
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -26,6 +27,7 @@ const asyncStoragePersister = createAsyncStoragePersister({
 })
 
 export const QueryProvider: FC<{ children: ReactNode }> = ({ children }) => {
+  useEffect(() => listenForInvalidations(queryClient), [])
   return (
     <PersistQueryClientProvider
       persistOptions={{ persister: asyncStoragePersister }}
