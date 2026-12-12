@@ -1,0 +1,17 @@
+{
+  "name": "roo-website",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "roo.anshullabs.com: the Roo landing page, the docs and the survey feedback endpoint.",
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node --test tests/"
+  },
+  "dependencies": {
+    "marked": "^15.0.0"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

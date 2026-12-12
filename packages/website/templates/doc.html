@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{title}} · Roo Docs</title>
+<meta name="description" content="{{description}}">
+<meta property="og:title" content="{{title}} · Roo Docs">
+<meta property="og:description" content="{{description}}">
+<link rel="icon" href="/roo-panda.png">
+<link rel="preload" href="/fonts/Geist.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<div class="backdrop" aria-hidden="true"><span></span><span></span><span></span></div>
+<header class="nav wrap">
+  <div class="glass">
+    <a class="brand" href="/"><img src="/roo-panda.png" alt="">Roo <span style="color:var(--faint);font-weight:500">Docs</span></a>
+    <nav class="nav-links" onclick="this.closest('.nav').classList.remove('open')">
+      <a href="/">Home</a>
+      <a href="/docs/quickstart">Quickstart</a>
+      <a href="/docs/changelog">Changelog</a>
+      <a href="https://github.com/itsramananshul/Roo">GitHub</a>
+    </nav>
+    <div class="nav-spacer"></div>
+    <button class="nav-toggle" type="button" aria-label="Menu" aria-expanded="false" onclick="const n=this.closest('.nav');const o=n.classList.toggle('open');this.setAttribute('aria-expanded',o)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+    <a class="btn btn-primary" href="/#download">Download</a>
+  </div>
+</header>
+<div class="wrap docs">
+  <div>
+    <button class="btn btn-ghost docs-menu" type="button" onclick="document.querySelector('.docs-nav').classList.toggle('open')">All docs pages</button>
+    <aside class="docs-nav glass">{{nav}}</aside>
+  </div>
+  <article class="prose glass">
+    <div class="crumb">{{group}}</div>
+    <h1>{{title}}</h1>
+    <p class="desc">{{description}}</p>
+    {{content}}
+    <nav class="pager">{{pager}}</nav>
+  </article>
+  <aside class="docs-toc">{{toc}}</aside>
+</div>
+<footer>
+  <div class="wrap">
+    <a class="brand" href="/"><img src="/roo-panda.png" alt="" style="width:24px;height:24px">Roo</a>
+    <span>Made by Anshul Raman</span>
+    <div class="nav-spacer"></div>
+    <a href="/docs">Docs</a>
+    <a href="/docs/privacy-and-security">Privacy</a>
+    <a href="https://github.com/itsramananshul/Roo">GitHub</a>
+  </div>
+</footer>
+</body>
+</html>

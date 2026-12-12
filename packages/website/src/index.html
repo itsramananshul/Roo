@@ -1,0 +1,199 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Roo: the AI browser that runs on the AI you already have</title>
+<meta name="description" content="Roo is a free, open-source browser for Mac and Windows with an AI agent built in. Use Claude Code, Codex, OpenCode, your own API keys or local models.">
+<meta property="og:title" content="Roo: the AI browser that runs on the AI you already have">
+<meta property="og:description" content="A free, open-source browser with an AI agent built in. Bring your own AI: Claude Code, Codex, OpenCode, API keys or local models.">
+<meta property="og:image" content="/docs/images/roo/showcase/01-agent-at-work.png">
+<meta property="og:type" content="website">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="/roo-panda.png">
+<link rel="preload" href="/fonts/Geist.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<div class="backdrop" aria-hidden="true"><span></span><span></span><span></span></div>
+
+<header class="nav wrap">
+  <div class="glass">
+    <a class="brand" href="/"><img src="/roo-panda.png" alt="">Roo</a>
+    <nav class="nav-links" onclick="this.closest('.nav').classList.remove('open')">
+      <a href="#features">Features</a>
+      <a href="#ai">Bring your own AI</a>
+      <a href="/docs">Docs</a>
+      <a href="/docs/changelog">Changelog</a>
+      <a href="https://github.com/itsramananshul/Roo">GitHub</a>
+    </nav>
+    <div class="nav-spacer"></div>
+    <button class="nav-toggle" type="button" aria-label="Menu" aria-expanded="false" onclick="const n=this.closest('.nav');const o=n.classList.toggle('open');this.setAttribute('aria-expanded',o)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+    <a class="btn btn-primary" href="#download">Download</a>
+  </div>
+</header>
+
+<main>
+  <div class="wrap hero">
+    <a class="pill glass" href="/docs/changelog" data-release-pill><b>New</b><span data-release-label>See what's new in Roo</span></a>
+    <h1>The browser that does the work, <span class="grad">on the AI you already have.</span></h1>
+    <p class="lead">Roo is a free, open-source browser with an agent built in. Tell it what you need and it reads pages, clicks, fills in forms and hands you the result, in your own signed-in tabs.</p>
+    <div class="cta">
+      <a class="btn btn-primary btn-lg" href="#download" data-dl-primary>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0l-5-5m5 5l5-5M5 21h14"/></svg>
+        <span data-dl-primary-label>Download Roo</span>
+      </a>
+      <a class="btn btn-ghost btn-lg" href="/docs/quickstart">Read the quickstart</a>
+    </div>
+    <div class="cta-note">Free for Mac (Apple Silicon) and Windows 10/11 · No Roo account needed</div>
+
+    <div class="shot glass">
+      <img src="/docs/images/roo/showcase/01-agent-at-work.png" alt="Roo's agent searching hotels in Lisbon in the side panel while it clicks through the site" width="2880" height="1620">
+    </div>
+
+    <div class="agents" id="ai">
+      <h2>Works with the AI you already pay for</h2>
+      <div class="chips">
+        <span class="chip glass"><i style="background:#d97757">✳</i>Claude Code</span>
+        <span class="chip glass"><i style="background:#111">◎</i>Codex</span>
+        <span class="chip glass"><i style="background:#3466f6">▢</i>OpenCode</span>
+        <span class="chip glass"><i style="background:#10a37f">O</i>OpenAI</span>
+        <span class="chip glass"><i style="background:#c96442">A</i>Anthropic</span>
+        <span class="chip glass"><i style="background:#4285f4">G</i>Gemini</span>
+        <span class="chip glass"><i style="background:#555">🦙</i>Ollama, on your computer</span>
+      </div>
+    </div>
+  </div>
+
+  <section id="features">
+    <div class="wrap">
+      <div class="kicker">What Roo does</div>
+      <h2 class="section-title">An agent in every tab, not another chat window.</h2>
+      <p class="section-lead">Press <b>Option+A</b> on a Mac or <b>Alt+A</b> on Windows. Roo sees the page you're on and can work across all your signed-in tabs.</p>
+
+      <div class="feature-row">
+        <div class="feature-text">
+          <h3>Bring your own AI. No new subscription.</h3>
+          <p>Every other AI browser wants another $20 a month for its own models. Roo runs on what you already have.</p>
+          <ul>
+            <li>Your coding agents: Claude Code, Codex and OpenCode</li>
+            <li>Your own API keys for OpenAI, Anthropic, Gemini and more</li>
+            <li>Local models with Ollama, right on your computer</li>
+            <li>Switch agent or model at the top of the side panel</li>
+          </ul>
+        </div>
+        <div class="feature-media glass"><img src="/docs/images/roo/showcase/02-bring-your-own-ai.png" alt="Roo's agent picker listing providers and coding agents" loading="lazy"></div>
+      </div>
+
+      <div class="feature-row flip">
+        <div class="feature-text">
+          <h3>Set it once. Roo keeps going.</h3>
+          <p>Run a prompt every morning, or watch a page and get told the moment it changes.</p>
+          <ul>
+            <li>Scheduled tasks with retries and run-to-run diffs</li>
+            <li>Page watches that notify you about changes</li>
+            <li>Save a finished run as a playbook and replay it</li>
+          </ul>
+        </div>
+        <div class="feature-media glass"><img src="/docs/images/roo/showcase/03-schedules-and-watches.png" alt="Roo's scheduled tasks and page watches" loading="lazy"></div>
+      </div>
+
+      <div class="feature-row">
+        <div class="feature-text">
+          <h3>Move in, in one click.</h3>
+          <p>Bring your bookmarks, history and passwords over from Chrome, Edge, Brave, Arc and more. Roo is Chromium, so your extensions work too.</p>
+          <ul>
+            <li>Import from the browser you use today</li>
+            <li>Tabs, bookmarks, history and extensions, as you expect</li>
+            <li>Updates itself in the background</li>
+          </ul>
+        </div>
+        <div class="feature-media glass"><img src="/docs/images/roo/showcase/04-import-from-another-browser.png" alt="Importing from another browser into Roo" loading="lazy"></div>
+      </div>
+
+      <div class="grid">
+        <div class="card glass">
+          <div class="ico" style="background:linear-gradient(135deg,#3f48ee,#3a7cf5)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v3"/></svg></div>
+          <h4>Talk to it</h4>
+          <p>Hold the mic and say what you need. Roo turns your voice into the task.</p>
+        </div>
+        <div class="card glass">
+          <div class="ico" style="background:linear-gradient(135deg,#0ea5e9,#22b5f0)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M9 13h6M9 17h6"/></svg></div>
+          <h4>Documents and PDFs</h4>
+          <p>Reads and writes documents, recognizes text in scans and fills in PDF forms.</p>
+        </div>
+        <div class="card glass">
+          <div class="ico" style="background:linear-gradient(135deg,#8b5cf6,#a78bfa)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="2" width="14" height="20" rx="2"/><path d="M12 18h.01"/></svg></div>
+          <h4>From your phone</h4>
+          <p>Pair your phone and hand Roo a task while you're away from your desk.</p>
+        </div>
+        <div class="card glass">
+          <div class="ico" style="background:linear-gradient(135deg,#f97316,#fb923c)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9.5 2A2.5 2.5 0 0 1 12 4.5v15a2.5 2.5 0 0 1-4.96.44A2.5 2.5 0 0 1 4.5 17a2.5 2.5 0 0 1-.5-4.96A2.5 2.5 0 0 1 6 7.5 2.5 2.5 0 0 1 9.5 2zM14.5 2A2.5 2.5 0 0 0 12 4.5v15a2.5 2.5 0 0 0 4.96.44A2.5 2.5 0 0 0 19.5 17a2.5 2.5 0 0 0 .5-4.96A2.5 2.5 0 0 0 18 7.5 2.5 2.5 0 0 0 14.5 2z"/></svg></div>
+          <h4>Memory you control</h4>
+          <p>Roo remembers what matters across chats. See it, edit it or turn it off.</p>
+        </div>
+        <div class="card glass">
+          <div class="ico" style="background:linear-gradient(135deg,#10b981,#34d399)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg></div>
+          <h4>Connect your apps</h4>
+          <p>Hook up Gmail, Calendar, Drive and other apps so the agent can use them too.</p>
+        </div>
+        <div class="card glass">
+          <div class="ico" style="background:linear-gradient(135deg,#0d1020,#3a3f5c)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></div>
+          <h4>Private by design</h4>
+          <p>No Roo account, no Roo cloud. Your chats, keys and memory stay on your computer.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="download">
+    <div class="wrap">
+      <div class="download glass">
+        <img class="logo" src="/roo-panda.png" alt="Roo">
+        <h2>Get Roo. It's free.</h2>
+        <p>Open source under AGPL-3.0. Updates itself. Your data stays on your computer.</p>
+        <div class="cta">
+          <a class="btn btn-primary btn-lg" data-dl="mac" href="https://github.com/itsramananshul/Roo/releases/latest">
+            <svg viewBox="0 0 24 24" fill="currentColor"><path d="M16.37 12.6c-.02-2.2 1.8-3.27 1.88-3.32-1.03-1.5-2.62-1.7-3.18-1.72-1.35-.14-2.64.8-3.32.8-.69 0-1.74-.78-2.87-.76-1.47.02-2.83.86-3.59 2.18-1.53 2.66-.39 6.6 1.1 8.76.73 1.05 1.6 2.24 2.73 2.2 1.1-.05 1.51-.71 2.84-.71 1.32 0 1.7.71 2.86.69 1.18-.02 1.93-1.07 2.65-2.13.84-1.22 1.18-2.4 1.2-2.46-.03-.01-2.3-.88-2.32-3.5zM14.2 6.13c.6-.73 1.01-1.75.9-2.76-.87.04-1.92.58-2.54 1.31-.56.64-1.05 1.67-.92 2.66.97.07 1.96-.5 2.56-1.21z"/></svg>
+            Download for Mac
+          </a>
+          <a class="btn btn-ghost btn-lg" data-dl="win" href="https://github.com/itsramananshul/Roo/releases/latest">
+            <svg viewBox="0 0 24 24" fill="currentColor"><path d="M3 5.5l7.5-1v7H3zM11.5 4.4L21 3v8.5h-9.5zM3 12.5h7.5v7L3 18.5zM11.5 12.5H21V21l-9.5-1.4z"/></svg>
+            Download for Windows
+          </a>
+        </div>
+        <div class="dl-meta"><span data-dl-version>Latest release</span> · Mac needs Apple Silicon and macOS 13+ · Windows 10/11, 64-bit · <a href="/docs/installation">Install guide</a></div>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <div class="wrap">
+      <div class="kicker">Questions</div>
+      <h2 class="section-title">Good to know</h2>
+      <div class="faq">
+        <details class="glass"><summary>Is Roo really free?</summary><p>Yes. Roo is free and open source. You pay only for the AI you choose to use, like the subscription or API keys you already have. Local models with Ollama cost nothing.</p></details>
+        <details class="glass"><summary>Do I need an account?</summary><p>No. Roo has no account and no cloud. Install it, connect a model or agent in Settings → AI &amp; Agents, and start.</p></details>
+        <details class="glass"><summary>What does the agent send to the AI?</summary><p>Only what a task needs: your message and the page content it works with go to the provider or agent you picked. Nothing goes to Roo. See <a href="/docs/privacy-and-security">Privacy &amp; security</a>.</p></details>
+        <details class="glass"><summary>Will my extensions and passwords work?</summary><p>Roo is built on Chromium, so Chrome extensions work. You can import bookmarks, history and passwords from the browser you use now.</p></details>
+        <details class="glass"><summary>Why does my Mac or Windows warn me on first launch?</summary><p>Roo is an independent project and isn't notarized by Apple or signed for Windows SmartScreen yet. The <a href="/docs/installation">install guide</a> shows how to open it.</p></details>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <a class="brand" href="/"><img src="/roo-panda.png" alt="" style="width:24px;height:24px">Roo</a>
+    <span>Made by Anshul Raman</span>
+    <div class="nav-spacer"></div>
+    <a href="/docs">Docs</a>
+    <a href="/docs/changelog">Changelog</a>
+    <a href="/docs/privacy-and-security">Privacy</a>
+    <a href="https://github.com/itsramananshul/Roo">GitHub</a>
+  </div>
+</footer>
+
+<script src="/download.js" defer></script>
+</body>
+</html>
