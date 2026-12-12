@@ -21,12 +21,12 @@ export const SidebarBranding: FC<SidebarBrandingProps> = ({
   const { selectedFolder } = useWorkspace()
 
   return (
-    <div className="flex h-14 items-center justify-between border-b px-2">
+    <div className="flex h-14 items-center justify-between px-2">
       <div className="flex items-center gap-2 p-1.5">
         <img
           src={ProductLogo}
           alt="Roo"
-          className="h-8 w-auto max-w-full shrink-0 object-contain"
+          className="h-8 w-auto max-w-full shrink-0 object-contain dark:drop-shadow-[0_0_1px_rgba(255,255,255,0.75)]"
         />
         <span
           className={cn(

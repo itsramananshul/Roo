@@ -28,9 +28,7 @@ export const AvailableManagedServers: FC<AvailableManagedServersProps> = ({
           <div className="flex flex-col items-start">
             <h3 className="font-semibold text-lg">Built-in Apps</h3>
             <p className="text-muted-foreground text-sm">
-              {isLoading
-                ? 'Loading...'
-                : `${availableServers?.length} apps available`}
+              {appCountLabel(availableServers, isLoading)}
             </p>
           </div>
           <ChevronDown
@@ -81,4 +79,16 @@ export const AvailableManagedServers: FC<AvailableManagedServersProps> = ({
       </div>
     </Collapsible>
   )
+}
+
+/** The list is missing when Roo's server could not be reached. */
+function appCountLabel(
+  servers: readonly unknown[] | undefined,
+  isLoading?: boolean,
+): string {
+  if (isLoading) return 'Loading…'
+  if (!servers) return 'The app list could not be loaded'
+  return servers.length === 1
+    ? '1 app available'
+    : `${servers.length} apps available`
 }
