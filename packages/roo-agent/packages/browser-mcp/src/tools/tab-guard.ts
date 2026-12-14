@@ -34,10 +34,13 @@ export function drivesPage(
   // the page or in a tab it may drive, which it checks itself
   // (video/workspace.ts).
   if (def.name === 'video') return false
-  // Showing a tab to the user is not driving it (tabs checks it itself).
+  // Showing a tab to the user is not driving it, and closing may use the
+  // user's approval instead of a hand-over: tabs checks both itself.
   if (
     def.name === 'tabs' &&
-    (args.action === 'show' || args.action === 'focus')
+    (args.action === 'show' ||
+      args.action === 'focus' ||
+      args.action === 'close')
   )
     return false
   if (typeof args.action === 'string' && READING_ACTIONS.has(args.action)) {

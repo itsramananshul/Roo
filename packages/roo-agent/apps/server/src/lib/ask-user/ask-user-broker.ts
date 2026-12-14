@@ -37,6 +37,7 @@ export const MAX_ASK_QUESTION_CHARS = 2_000
 export const MAX_ASK_CHOICES = 8
 export const MAX_ASK_CHOICE_CHARS = 200
 export const MAX_ASK_ANSWER_CHARS = 4_000
+export const MAX_ASK_CLOSE_TABS = 500
 
 export interface AskUserPage {
   pageId: number
@@ -53,6 +54,11 @@ export interface AskUserRequest {
   question: string
   choices: string[]
   page?: AskUserPage
+  /**
+   * For an approval to close the user's own tabs: the tabs, listed on the
+   * card. Approving lets the asking agent close exactly these.
+   */
+  closeTabs?: AskUserPage[]
   createdAt: number
 }
 
@@ -78,6 +84,7 @@ export interface AskUserInput {
   question: string
   choices?: string[]
   page?: AskUserPage
+  closeTabs?: AskUserPage[]
 }
 
 export type AnswerResult =
@@ -196,6 +203,10 @@ function buildRequest(input: AskUserInput, now: number): AskUserRequest {
     question: input.question.trim().slice(0, MAX_ASK_QUESTION_CHARS),
     choices: input.kind === 'question' ? normalizeChoices(input.choices) : [],
     ...(input.page && { page: input.page }),
+    ...(input.kind === 'approval' &&
+      input.closeTabs?.length && {
+        closeTabs: input.closeTabs.slice(0, MAX_ASK_CLOSE_TABS),
+      }),
     createdAt: now,
   }
 }

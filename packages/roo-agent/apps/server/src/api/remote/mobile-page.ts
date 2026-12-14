@@ -220,6 +220,8 @@ export const REMOTE_MOBILE_PAGE = String.raw`<!doctype html>
   .ask-kind .other{margin-left:auto;font-weight:500;color:var(--muted);min-height:32px;padding:0 4px;display:inline-flex;align-items:center;gap:4px}
   .ask-q{font-size:17px;font-weight:600;line-height:1.4;white-space:pre-wrap;overflow-wrap:anywhere;margin:0 0 6px}
   .ask-page{font-size:13.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin:0 0 8px}
+  .ask-close{font-size:13.5px;color:var(--muted);max-height:160px;overflow-y:auto;margin:0 0 8px;padding-left:18px}
+  .ask-close li{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .ask-help{font-size:14.5px;color:var(--muted);margin:0 0 8px}
   .ask-choices{display:flex;flex-direction:column;gap:8px;margin:10px 0}
   .ask-choice{min-height:50px;width:100%;text-align:left;padding:12px 16px;border:1px solid var(--line);border-radius:14px;font-size:16px;line-height:1.35;overflow-wrap:anywhere;background:var(--surface)}
@@ -2069,6 +2071,15 @@ ${REMOTE_STREAM_SCRIPT}
       html += '<div class="ask-q">' + esc(r.question) + '</div>';
       if (r.page && (r.page.title || r.page.url)) {
         html += '<div class="ask-page">' + esc(r.page.title || r.page.url) + '</div>';
+      }
+      if (r.closeTabs && r.closeTabs.length) {
+        html += '<div class="ask-page">' + (r.closeTabs.length === 1 ? 'Tab to close:' : esc(String(r.closeTabs.length)) + ' tabs to close:') + '</div>';
+        html += '<ul class="ask-close">';
+        for (var ct = 0; ct < r.closeTabs.length; ct++) {
+          var tab = r.closeTabs[ct];
+          html += '<li>' + esc(tab.title || tab.url || ('Page ' + tab.pageId)) + '</li>';
+        }
+        html += '</ul>';
       }
       if (r.kind === 'question') {
         if (r.choices && r.choices.length) {

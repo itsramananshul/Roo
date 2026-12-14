@@ -11,12 +11,12 @@ import {
   type ToolContext,
   textResult,
 } from './framework'
-import { openerTabId, releaseTabLive } from './tab-guard'
+import { checkTabDrive, openerTabId, releaseTabLive } from './tab-guard'
 
 export const tabs = defineTool({
   name: 'tabs',
   description:
-    "Manage browser tabs. `list` returns every open page, `active` shows your current page (the tab your task started on, else the page you used last, else the browser's front page), `new` opens a fresh page in the background (the user's view never changes), `show` takes the user to a page (selects its tab and brings its window to the front; `focus` is the same): one of yours, or one of the user's own tabs (for example when they ask to be taken to it), never another agent's, `close` closes a page, `release` gives a page you opened back to the user when you no longer need it, and `handoff` gives it back as a result the user should look at or finish (it stays open). Each page in `list` shows its owner: `yours` (opened by you or handed to you), `user` (the user's own tab: read it, but do not drive it unless the user hands it over) or another agent's (never touch it). Work in background pages; use `show` (with a short `reason`) only when seeing the page helps the user: a result to look at, a step they must do themselves (login, payment, captcha), or when they ask to see it. Do not bounce the user between tabs. When a task would disrupt a tab the user is actively using, prefer cloning it: copy its URL from `list` into `tabs new`, then work in the new page.",
+    "Manage browser tabs. `list` returns every open page, `active` shows your current page (the tab your task started on, else the page you used last, else the browser's front page), `new` opens a fresh page in the background (the user's view never changes), `show` takes the user to a page (selects its tab and brings its window to the front; `focus` is the same): one of yours, or one of the user's own tabs (for example when they ask to be taken to it), never another agent's, `close` closes pages (`page`, or several at once with `pages`): your own, and the user's own tabs only when the user asked you to close them and approved it (ask once with ask_user kind `approval` and `close_pages` listing every page to close, then close them here), `release` gives a page you opened back to the user when you no longer need it, and `handoff` gives it back as a result the user should look at or finish (it stays open). Each page in `list` shows its owner: `yours` (opened by you or handed to you), `user` (the user's own tab: read it, but do not drive it unless the user hands it over) or another agent's (never touch it). Work in background pages; use `show` (with a short `reason`) only when seeing the page helps the user: a result to look at, a step they must do themselves (login, payment, captcha), or when they ask to see it. Do not bounce the user between tabs. When a task would disrupt a tab the user is actively using, prefer cloning it: copy its URL from `list` into `tabs new`, then work in the new page.",
   input: z
     .object({
       action: z
@@ -48,6 +48,11 @@ export const tabs = defineTool({
         .describe(
           'Page id for action="show", "focus", "close", "release" or "handoff".',
         ),
+      pages: z
+        .array(z.number().int())
+        .max(500)
+        .optional()
+        .describe('For action="close": several page ids to close at once.'),
       reason: z
         .string()
         .max(200)
@@ -127,13 +132,16 @@ export const tabs = defineTool({
         return await showPage(ctx, args.page, args.action, args.reason)
       }
       case 'close': {
-        if (args.page === undefined) {
-          return errorResult('tabs close: page is required.')
+        const ids = [
+          ...new Set([
+            ...(args.page === undefined ? [] : [args.page]),
+            ...(args.pages ?? []),
+          ]),
+        ]
+        if (ids.length === 0) {
+          return errorResult('tabs close: page or pages is required.')
         }
-        const closing = ctx.session.pages.getInfo(args.page)
-        await ctx.session.pages.close(args.page)
-        if (closing) tabOwnershipOf(ctx.session).forget(closing.tabId)
-        return textResult(`closed page ${args.page}`, { page: args.page })
+        return await closePages(ctx, ids)
       }
       case 'release':
       case 'handoff': {
@@ -147,6 +155,66 @@ export const tabs = defineTool({
     }
   },
 })
+
+const CLOSE_APPROVAL_HINT =
+  ' If the user asked you to close it, ask once with ask_user kind "approval" and close_pages listing every page to close; after they approve, close them with tabs action="close".'
+
+/**
+ * `close`: closes each page the caller may close: its own (or handed-over)
+ * pages, and user tabs the user approved closing through ask_user
+ * `close_pages`. Another agent's tab is never closed. Callers without an
+ * identity (in-process helpers) close anything.
+ */
+async function closePages(ctx: ToolContext, ids: number[]) {
+  const ownership = tabOwnershipOf(ctx.session)
+  const closed: number[] = []
+  const refused: string[] = []
+  for (const pageId of ids) {
+    const info =
+      ctx.session.pages.getInfo(pageId) ??
+      (await ctx.session.pages.list()).find((p) => p.pageId === pageId)
+    if (ctx.caller && info && typeof info.tabId === 'number') {
+      const approved =
+        !ownership.heldByOther(info.tabId, ctx.caller) &&
+        ownership.takeCloseGrant(info.tabId, ctx.caller)
+      if (!approved) {
+        const refusal = await checkTabDrive(ctx.session, ctx.caller, pageId)
+        if (refusal) {
+          refused.push(
+            refusal.includes("user's own tab")
+              ? `${refusal}${CLOSE_APPROVAL_HINT}`
+              : refusal,
+          )
+          continue
+        }
+      }
+    }
+    try {
+      await ctx.session.pages.close(pageId)
+    } catch (error) {
+      refused.push(
+        `Could not close page ${pageId}: ${error instanceof Error ? error.message : String(error)}`,
+      )
+      continue
+    }
+    if (info) ownership.forget(info.tabId)
+    closed.push(pageId)
+  }
+  const lines = [
+    ...(closed.length > 0
+      ? [
+          closed.length === 1
+            ? `closed page ${closed[0]}`
+            : `closed pages ${closed.join(', ')}`,
+        ]
+      : []),
+    ...refused,
+  ]
+  const data = { closed, ...(ids.length === 1 && { page: ids[0] }) }
+  return closed.length === 0
+    ? errorResult(lines.join('\n'))
+    : textResult(lines.join('\n'), data)
+}
 
 /**
  * The caller's own notion of "the current page": the tab its task started on

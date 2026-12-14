@@ -109,6 +109,26 @@ const AskUserCard: FC<{ request: AskUserRequest }> = ({ request }) => {
           {request.page.title || request.page.url}
         </p>
       )}
+      {request.closeTabs && request.closeTabs.length > 0 && (
+        <div className="mt-1.5">
+          <p className="text-muted-foreground">
+            {request.closeTabs.length === 1
+              ? 'Tab to close:'
+              : `${request.closeTabs.length} tabs to close:`}
+          </p>
+          <ul className="mt-0.5 max-h-32 overflow-y-auto rounded border border-border/60 px-2 py-1">
+            {request.closeTabs.map((tab) => (
+              <li
+                key={tab.pageId}
+                className="truncate text-muted-foreground"
+                title={tab.url}
+              >
+                {tab.title || tab.url || `Page ${tab.pageId}`}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
 
       {request.kind === 'question' && request.choices.length > 0 && (
         <div className="mt-2 flex flex-wrap gap-1.5">

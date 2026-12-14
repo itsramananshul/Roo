@@ -21,6 +21,7 @@
  */
 
 import type { BrowserSession } from '@roo/browser-core/core/session'
+import { tabOwnershipOf } from '@roo/browser-core/core/tab-ownership'
 import { BROWSER_TOOLS } from '@roo/browser-mcp/registry'
 import { probeChallenge } from '@roo/browser-mcp/tools/challenge'
 import {
@@ -54,6 +55,7 @@ import {
   askUserBroker,
   MAX_ASK_CHOICE_CHARS,
   MAX_ASK_CHOICES,
+  MAX_ASK_CLOSE_TABS,
   MAX_ASK_QUESTION_CHARS,
 } from './ask-user-broker'
 
@@ -168,6 +170,44 @@ async function snapshotAfterTakeover(
   }
 }
 
+/**
+ * The tabs an approval with `close_pages` asks to close, as the card shows
+ * them. Refuses another agent's tab or an unknown page outright, so the
+ * user only ever approves closing their own tabs (or the caller's).
+ */
+async function resolveCloseTabs(
+  ctx: ToolContext,
+  kind: string,
+  pageIds: number[] | undefined,
+): Promise<{ tabs?: AskUserPage[] } | { refusal: string }> {
+  if (pageIds === undefined) return {}
+  if (kind !== 'approval') {
+    return {
+      refusal: 'ask_user: close_pages goes with kind "approval" only.',
+    }
+  }
+  const listed = await ctx.session.pages.list()
+  const tabs: AskUserPage[] = []
+  for (const pageId of [...new Set(pageIds)]) {
+    const info = listed.find((p) => p.pageId === pageId)
+    if (!info) {
+      return {
+        refusal: `ask_user: unknown page ${pageId}; take the ids from tabs list.`,
+      }
+    }
+    if (pageHeldByOther(ctx.session, ctx.caller, pageId)) {
+      return { refusal: otherAgentRefusal(ctx.session, 'ask_user', pageId) }
+    }
+    tabs.push({
+      pageId,
+      ...(typeof info.tabId === 'number' && { tabId: info.tabId }),
+      ...(info.url && { url: info.url }),
+      ...(info.title && { title: info.title }),
+    })
+  }
+  return { tabs }
+}
+
 export interface AskUserToolOptions {
   broker?: AskUserBroker
   /** Injectable for tests; defaults to the browser `snapshot` tool. */
@@ -183,7 +223,7 @@ export function createAskUserToolFactory(
     defineTool({
       name: 'ask_user',
       description:
-        'Pause and ask the user, then continue with their answer. kind "question" asks for information (offer `choices` when there are a few likely answers); "approval" asks before a risky or irreversible step (paying, sending, deleting); "takeover" hands the user a tab to do something themselves and waits for Done. Use takeover when a page shows a captcha, human verification or login wall. The user may answer from the side panel or their phone; the run waits as long as it takes.',
+        'Pause and ask the user, then continue with their answer. kind "question" asks for information (offer `choices` when there are a few likely answers); "approval" asks before a risky or irreversible step (paying, sending, deleting); when the user asked you to close their own tabs, ask one "approval" with `close_pages` listing every page to close (the card lists them), and once approved close them with tabs action="close"; "takeover" hands the user a tab to do something themselves and waits for Done. Use takeover when a page shows a captcha, human verification or login wall. The user may answer from the side panel or their phone; the run waits as long as it takes.',
       input: z.object({
         question: z
           .string()
@@ -208,12 +248,24 @@ export function createAskUserToolFactory(
           .describe(
             'For takeover: the page id to hand over. Defaults to the active tab.',
           ),
+        close_pages: z
+          .array(z.number().int())
+          .min(1)
+          .max(MAX_ASK_CLOSE_TABS)
+          .optional()
+          .describe(
+            'For kind "approval": page ids of the user\'s own tabs to close, when the user asked you to close them. Approving lets you close exactly these with tabs action="close".',
+          ),
       }),
       // Read-only: asking changes no page, file or record (takeover only
       // brings a tab to the front), and a read-only agent that meets a
       // captcha needs this most.
       annotations: { title: 'Ask the user', readOnlyHint: true },
       handler: async (args, ctx) => {
+        // Checked first, so a refusal leaves nothing set up to undo.
+        const close = await resolveCloseTabs(ctx, args.kind, args.close_pages)
+        if ('refusal' in close) return errorResult(close.refusal)
+        const closeTabs = close.tabs
         let pageId: number | undefined
         let page: AskUserPage | undefined
         // Set when this question made the user the solver of a check.
@@ -268,6 +320,7 @@ export function createAskUserToolFactory(
             question: args.question,
             choices: args.choices,
             page,
+            closeTabs,
           },
           Date.now(),
           { onWithdrawn: releaseHandoff },
@@ -362,6 +415,20 @@ async function awaitAnswer(
   const { response } = result
   const pageId = request.page?.pageId
   let text = formatAskUserResponse(response)
+  if (
+    response.kind === 'approval' &&
+    response.approved &&
+    request.closeTabs?.length &&
+    ctx.caller
+  ) {
+    tabOwnershipOf(ctx.session).grantClose(
+      request.closeTabs.flatMap((tab) =>
+        tab.tabId === undefined ? [] : [tab.tabId],
+      ),
+      ctx.caller.id,
+    )
+    text += `\nClose them now with tabs action="close" pages=[${request.closeTabs.map((tab) => tab.pageId).join(', ')}].`
+  }
   if (
     response.kind === 'takeover' &&
     'done' in response &&
