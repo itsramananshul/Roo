@@ -16,6 +16,8 @@ export interface AskUserRequest {
   question: string
   choices: string[]
   page?: { pageId: number; tabId?: number; url?: string; title?: string }
+  /** An approval to close these tabs of the user's (shown as a list). */
+  closeTabs?: { pageId: number; tabId?: number; url?: string; title?: string }[]
   createdAt: number
 }
 

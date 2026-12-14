@@ -81,6 +81,7 @@ describe('registerBrowserTools', () => {
       'action',
       'background',
       'page',
+      'pages',
       'reason',
       'url',
     ])

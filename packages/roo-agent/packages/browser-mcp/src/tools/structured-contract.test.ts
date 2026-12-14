@@ -293,7 +293,7 @@ describe('browser tool structured contract', () => {
         'tabs.list': ['pages'],
         'tabs.active': ['action', 'page'],
         'tabs.new': ['page'],
-        'tabs.close': ['page'],
+        'tabs.close': ['closed', 'page'],
         'tab_groups.list': ['count', 'groups'],
         'tab_groups.create': ['group'],
         'tab_groups.update': ['group'],

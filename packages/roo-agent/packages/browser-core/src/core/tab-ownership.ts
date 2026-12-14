@@ -69,6 +69,11 @@ export const IDLE_CLAIM_EXPIRY_MS = 30 * 60_000
 
 export class TabOwnership {
   private readonly claims = new Map<number, TabClaim>()
+  /**
+   * User tabs the user approved closing (ask_user approval with
+   * `close_pages`), per tab: the caller allowed to close it. One close each.
+   */
+  private readonly closeGrants = new Map<number, string>()
   private liveness: ((ownerId: string) => boolean | undefined) | undefined
 
   constructor(private readonly now: () => number = Date.now) {}
@@ -216,9 +221,25 @@ export class TabOwnership {
       .map(([tabId]) => tabId)
   }
 
+  /**
+   * Records that the user approved `callerId` closing these tabs. Closing is
+   * the only thing a grant allows: driving a user tab still needs a hand-over.
+   */
+  grantClose(tabIds: Iterable<number>, callerId: string): void {
+    for (const tabId of tabIds) this.closeGrants.set(tabId, callerId)
+  }
+
+  /** Uses up `caller`'s approval to close `tabId`; false when it has none. */
+  takeCloseGrant(tabId: number, caller: TabCaller): boolean {
+    if (this.closeGrants.get(tabId) !== caller.id) return false
+    this.closeGrants.delete(tabId)
+    return true
+  }
+
   /** Drops the claim of a closed tab. */
   forget(tabId: number): void {
     this.claims.delete(tabId)
+    this.closeGrants.delete(tabId)
   }
 
   /** Drops claims for tabs that no longer exist. */
@@ -226,6 +247,9 @@ export class TabOwnership {
     const live = new Set(liveTabIds)
     for (const tabId of this.claims.keys()) {
       if (!live.has(tabId)) this.claims.delete(tabId)
+    }
+    for (const tabId of this.closeGrants.keys()) {
+      if (!live.has(tabId)) this.closeGrants.delete(tabId)
     }
   }
 }

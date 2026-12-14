@@ -79,6 +79,10 @@ describe('tab ownership guard', () => {
     )
     expect(drivesPage({ name: 'cookies' }, { action: 'list' })).toBe(false)
     expect(drivesPage({ name: 'crawl' }, { page: 1 })).toBe(false)
+    // tabs checks closing itself (own tabs, or the user's after approval).
+    expect(drivesPage({ name: 'tabs' }, { action: 'close', page: 1 })).toBe(
+      false,
+    )
   })
 
   it('refuses to close the user tab and lets the agent close its own', async () => {
@@ -257,6 +261,29 @@ describe('tab ownership guard', () => {
       'activate:3',
       'activate:4',
     ])
+  })
+
+  it("closes the user's tab once they approved it, and only once", async () => {
+    const { session } = fakeSession()
+    const ctx = { session, caller: agent }
+    tabOwnershipOf(session).grantClose([101], agent.id)
+    const closed = await executeTool(tabs, { action: 'close', page: 1 }, ctx)
+    expect(closed.isError).toBeFalsy()
+    expect(JSON.stringify(closed.content)).toContain('closed page 1')
+  })
+
+  it("never closes another agent's tab, even with an approval", async () => {
+    const { session } = fakeSession()
+    const other = { id: 'conversation:y', label: 'run y' }
+    tabOwnershipOf(session).claim(102, other)
+    tabOwnershipOf(session).grantClose([102], agent.id)
+    const refused = await executeTool(
+      tabs,
+      { action: 'close', page: 2 },
+      { session, caller: agent },
+    )
+    expect(refused.isError).toBe(true)
+    expect(JSON.stringify(refused.content)).toContain('another agent')
   })
 
   it('leaves in-process callers without an identity unrestricted', async () => {
