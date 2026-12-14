@@ -41,6 +41,12 @@ together.
 
 The result is `dist/Roo-<ROO_VERSION>-arm64.dmg`.
 
+**Releases use Roo's own browser build**, not the default upstream DMG: build the
+release DMG with `ROO_BROWSER_APP=/path/to/out/Default_browseros_arm64/Roo.app
+./build-macos.sh` (see [Roo Assistant](#roo-assistant)). Before publishing, check
+that the DMG's `Browser.app` has the same bundle id and Chromium version as the
+previous release; a DMG built from the upstream default ships a different browser.
+
 `assets/roo-server-resources-darwin-arm64.zip` is a build output and is not
 committed; the paks, icons and logos in `assets/` are.
 
