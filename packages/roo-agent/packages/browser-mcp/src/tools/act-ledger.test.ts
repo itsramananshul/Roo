@@ -1,0 +1,364 @@
+import { describe, expect, it } from 'bun:test'
+import type { BrowserSession } from '@roo/browser-core/core/session'
+import { act } from './act'
+import { REPEAT_COMMIT_CODE } from './act-commit-guard'
+import { MemoryActionLedger } from './action-ledger'
+import { createFakeBrowser } from './fake-browser.test-support'
+import { executeTool, type ToolContext, type ToolResult } from './framework'
+
+const MAIL = 'https://mail.example/compose'
+
+const PAGE = `<html><body>
+  <form id="compose">
+    <input name="to" value="bob@example.com">
+    <textarea name="body">Hello Bob</textarea>
+    <input type="hidden" name="csrf" value="token-1">
+    <input type="password" name="pin" value="1234">
+    <button data-ref="e1"><span data-ref="e9">Send</span></button>
+  </form>
+  <button data-ref="e2">Add to cart</button>
+  <a href="/books" data-ref="e3">Books</a>
+  <a href="/signup" data-ref="e7">Sign up</a>
+  <a href="#" data-ref="e8">Delete draft</a>
+  <div role="button" data-ref="e4" data-at="40,50">Place order</div>
+  <form id="search" role="search"><input data-ref="e5" name="q" value="shoes"></form>
+  <form id="note"><input data-ref="e6" name="title" value="Groceries"></form>
+</body></html>`
+
+function textOf(result: ToolResult): string {
+  return result.content
+    .map((item) => ('text' in item ? item.text : ''))
+    .join('\n')
+}
+
+function setup(ledger: MemoryActionLedger | null = new MemoryActionLedger()) {
+  const fake = createFakeBrowser({ [MAIL]: PAGE })
+  const page = fake.open(MAIL)
+  const ctx: ToolContext = {
+    session: fake.session,
+    ...(ledger && { actionLedger: ledger }),
+  }
+  const run = (
+    args: Record<string, unknown>,
+    extra: Partial<ToolContext> = {},
+  ) => executeTool(act, { page, diff: 'none', ...args }, { ...ctx, ...extra })
+  const clicks = () =>
+    fake.inputCalls.filter((call) => call.method !== 'press').length
+  const presses = () =>
+    fake.inputCalls.filter((call) => call.method === 'press').length
+  const doc = () => fake.pages.get(page)?.document as Document
+  const focus = (selector: string) => {
+    const target = doc().querySelector(selector)
+    Object.defineProperty(doc(), 'activeElement', {
+      value: target,
+      configurable: true,
+    })
+  }
+  return { fake, page, ledger, run, clicks, presses, doc, focus }
+}
+
+describe('act with an action ledger', () => {
+  it('never blocks a plain link to another page, even a commit-sounding one', async () => {
+    const t = setup()
+    await t.run({ kind: 'click', ref: 'e7' })
+    const again = await t.run({ kind: 'click', ref: 'e7' })
+    expect(again.isError).toBeFalsy()
+    expect(t.clicks()).toBe(2)
+    expect(t.ledger?.entries() ?? []).toHaveLength(0)
+  })
+
+  it('still guards a script link (href "#") that commits something', async () => {
+    const t = setup()
+    await t.run({ kind: 'click', ref: 'e8' })
+    const again = await t.run({ kind: 'click', ref: 'e8' })
+    expect(again.isError).toBe(true)
+    expect(t.clicks()).toBe(1)
+  })
+
+  it('runs and records the first commit click, refuses the identical second', async () => {
+    const t = setup()
+    const first = await t.run({ kind: 'click', ref: 'e1' })
+    expect(first.isError).toBeFalsy()
+    expect(t.clicks()).toBe(1)
+    const notes = t.ledger?.entries() ?? []
+    expect(notes).toHaveLength(1)
+    expect(notes[0]).toMatchObject({
+      callerId: 'local',
+      label: 'Send',
+      site: 'https://mail.example',
+      kind: 'click',
+      status: 'done',
+    })
+    expect(notes[0]?.key.startsWith('https://mail.example|send|')).toBe(true)
+
+    const second = await t.run({ kind: 'click', ref: 'e1' })
+    expect(second.isError).toBe(true)
+    const text = textOf(second)
+    expect(text).toContain(
+      'this looks like a repeat of "Send" on https://mail.example, which this task already started at',
+    )
+    expect(text).toContain('and completed.')
+    expect(text).toContain('Check the real site first')
+    expect(text).toContain('call act again with repeat: true')
+    expect(text).toContain('ask the user with the ask_user tool')
+    expect(second.structuredContent).toMatchObject({
+      code: REPEAT_COMMIT_CODE,
+      label: 'Send',
+      site: 'https://mail.example',
+      status: 'completed',
+    })
+    // Pinned: the structured keys of a refused repeat.
+    expect(Object.keys(second.structuredContent as object).sort()).toEqual([
+      'code',
+      'label',
+      'site',
+      'startedAt',
+      'status',
+    ])
+    // The refused call dispatched nothing.
+    expect(t.clicks()).toBe(1)
+  })
+
+  it('treats a click on the label inside the button as the button', async () => {
+    const t = setup()
+    await t.run({ kind: 'click', ref: 'e1' })
+    const viaChild = await t.run({ kind: 'click', ref: 'e9' })
+    expect(viaChild.isError).toBe(true)
+    expect(t.clicks()).toBe(1)
+  })
+
+  it('runs a repeat: true call and records it afresh', async () => {
+    const t = setup()
+    await t.run({ kind: 'click', ref: 'e1' })
+    const before = t.ledger?.entries()[0]?.startedAt ?? 0
+    await Bun.sleep(2)
+    const again = await t.run({ kind: 'click', ref: 'e1', repeat: true })
+    expect(again.isError).toBeFalsy()
+    expect(t.clicks()).toBe(2)
+    const notes = t.ledger?.entries() ?? []
+    expect(notes).toHaveLength(1)
+    expect(notes[0]?.startedAt).toBeGreaterThan(before)
+    // repeat applies once: the next identical call is refused again.
+    expect((await t.run({ kind: 'click', ref: 'e1' })).isError).toBe(true)
+    expect(t.clicks()).toBe(2)
+  })
+
+  it('runs the same button with different form contents', async () => {
+    const t = setup()
+    await t.run({ kind: 'click', ref: 'e1' })
+    const body = t.doc().querySelector('textarea') as HTMLTextAreaElement
+    body.value = 'Hello Alice'
+    body.textContent = 'Hello Alice'
+    const other = await t.run({ kind: 'click', ref: 'e1' })
+    expect(other.isError).toBeFalsy()
+    expect(t.clicks()).toBe(2)
+    expect(t.ledger?.entries()).toHaveLength(2)
+  })
+
+  it('ignores hidden and password inputs in the fingerprint', async () => {
+    const t = setup()
+    await t.run({ kind: 'click', ref: 'e1' })
+    // A new CSRF token after a reload is still the same email.
+    t.doc()
+      .querySelector('input[name="csrf"]')
+      ?.setAttribute('value', 'token-2')
+    t.doc().querySelector('input[name="pin"]')?.setAttribute('value', '9999')
+    expect((await t.run({ kind: 'click', ref: 'e1' })).isError).toBe(true)
+  })
+
+  it('never blocks clicks that do not commit', async () => {
+    const t = setup()
+    for (let i = 0; i < 2; i++) {
+      expect((await t.run({ kind: 'click', ref: 'e2' })).isError).toBeFalsy()
+      expect((await t.run({ kind: 'click', ref: 'e3' })).isError).toBeFalsy()
+    }
+    expect(t.clicks()).toBe(4)
+    expect(t.ledger?.entries()).toEqual([])
+  })
+
+  it('keys notes by caller', async () => {
+    const t = setup()
+    await t.run({ kind: 'click', ref: 'e1' })
+    const ledger = t.ledger as MemoryActionLedger
+    const [mine] = ledger.entries()
+    if (!mine) throw new Error('expected a note')
+    await ledger.start({
+      ...mine,
+      callerId: 'conversation:other',
+      startedAt: Date.now(),
+    })
+    expect(
+      ledger
+        .entries()
+        .map((note) => note.callerId)
+        .sort(),
+    ).toEqual(['conversation:other', 'local'])
+    // Another caller's note for the same key does not refuse this caller.
+    await ledger.discard('local', mine.key)
+    expect((await t.run({ kind: 'click', ref: 'e1' })).isError).toBeFalsy()
+  })
+
+  it('refuses a commit that a crash left unconfirmed', async () => {
+    const t = setup()
+    await t.run({ kind: 'click', ref: 'e1' })
+    const ledger = t.ledger as MemoryActionLedger
+    const [note] = ledger.entries()
+    if (!note) throw new Error('expected a note')
+    // As if the process died between "started" and the outcome.
+    await ledger.start({ ...note, startedAt: Date.now() })
+    const result = await t.run({ kind: 'click', ref: 'e1' })
+    expect(result.isError).toBe(true)
+    expect(textOf(result)).toContain('and never confirmed.')
+    expect(result.structuredContent).toMatchObject({ status: 'unconfirmed' })
+  })
+
+  it('tells an unattended run to report the step as blocked', async () => {
+    const t = setup()
+    await t.run({ kind: 'click', ref: 'e1' })
+    const result = await t.run(
+      { kind: 'click', ref: 'e1' },
+      { attended: false },
+    )
+    expect(textOf(result)).toContain('report this step as blocked')
+    expect(textOf(result)).not.toContain('ask_user')
+  })
+
+  it('guards coordinate clicks through the element at that point', async () => {
+    const t = setup()
+    expect(
+      (await t.run({ kind: 'click_at', x: 40, y: 50 })).isError,
+    ).toBeFalsy()
+    const again = await t.run({ kind: 'click_at', x: 40, y: 50 })
+    expect(again.isError).toBe(true)
+    expect(textOf(again)).toContain('repeat of "Place order"')
+    expect(t.clicks()).toBe(1)
+    // A point with no commit control under it is never guarded.
+    await t.run({ kind: 'click_at', x: 1, y: 1 })
+    await t.run({ kind: 'click_at', x: 1, y: 1 })
+    expect(t.clicks()).toBe(3)
+  })
+
+  it('guards Enter that submits a form', async () => {
+    const t = setup()
+    t.focus('input[name="to"]')
+    expect((await t.run({ kind: 'press', key: 'Enter' })).isError).toBeFalsy()
+    const again = await t.run({ kind: 'press', key: 'Enter' })
+    expect(again.isError).toBe(true)
+    expect(textOf(again)).toContain('repeat of "Send"')
+    expect(t.presses()).toBe(1)
+    // Shift+Enter and other keys never are.
+    await t.run({ kind: 'press', key: 'Shift+Enter' })
+    await t.run({ kind: 'press', key: 'Tab' })
+    await t.run({ kind: 'press', key: 'Tab' })
+    expect(t.presses()).toBe(4)
+  })
+
+  it('labels a form without a submit button "Submit form"', async () => {
+    const t = setup()
+    t.focus('input[name="title"]')
+    await t.run({ kind: 'press', key: 'Enter' })
+    const again = await t.run({ kind: 'press', key: 'Enter' })
+    expect(textOf(again)).toContain('repeat of "Submit form"')
+  })
+
+  it('leaves search forms and plain Enter in a textarea alone', async () => {
+    const t = setup()
+    t.focus('input[name="q"]')
+    await t.run({ kind: 'press', key: 'Enter' })
+    await t.run({ kind: 'press', key: 'Enter' })
+    t.focus('textarea')
+    await t.run({ kind: 'press', key: 'Enter' })
+    await t.run({ kind: 'press', key: 'Enter' })
+    expect(t.presses()).toBe(4)
+    expect(t.ledger?.entries()).toEqual([])
+    // Control+Enter in the textarea sends the form.
+    await t.run({ kind: 'press', key: 'Control+Enter' })
+    expect((await t.run({ kind: 'press', key: 'Control+Enter' })).isError).toBe(
+      true,
+    )
+  })
+
+  it('drops the note when the click provably never dispatched', async () => {
+    const t = setup()
+    const base = t.fake.session.input.bind(t.fake.session)
+    ;(t.fake.session as { input: BrowserSession['input'] }).input = ((
+      id: number,
+    ) => ({
+      ...base(id),
+      click: async () => {
+        throw new Error('Stale ref e1 (button "Send"); take a new snapshot.')
+      },
+    })) as unknown as BrowserSession['input']
+    const failed = await t.run({ kind: 'click', ref: 'e1' })
+    expect(failed.isError).toBe(true)
+    expect(t.ledger?.entries()).toEqual([])
+  })
+
+  it('keeps an unknown note when the click failed after it may have dispatched', async () => {
+    const t = setup()
+    const base = t.fake.session.input.bind(t.fake.session)
+    ;(t.fake.session as { input: BrowserSession['input'] }).input = ((
+      id: number,
+    ) => ({
+      ...base(id),
+      click: async () => {
+        throw new Error('Input.dispatchMouseEvent timed out')
+      },
+    })) as unknown as BrowserSession['input']
+    await t.run({ kind: 'click', ref: 'e1' })
+    expect(t.ledger?.entries()[0]).toMatchObject({ status: 'unknown' })
+    const again = await t.run({ kind: 'click', ref: 'e1' })
+    expect(textOf(again)).toContain('never confirmed')
+  })
+
+  it('without a ledger, behaves exactly as before', async () => {
+    const t = setup(null)
+    // Count page reads for classification: there must be none.
+    const observe = t.fake.session.observe.bind(t.fake.session)
+    let probes = 0
+    ;(t.fake.session as { observe: BrowserSession['observe'] }).observe = ((
+      id: number,
+    ) => {
+      const observer = observe(id)
+      return {
+        ...observer,
+        diff: observer.diff,
+        resolveRef: async (ref: string) => {
+          probes++
+          return observer.resolveRef(ref)
+        },
+      }
+    }) as unknown as BrowserSession['observe']
+    for (let i = 0; i < 2; i++) {
+      const result = await t.run({ kind: 'click', ref: 'e1' })
+      expect(textOf(result)).toContain('ok (click)')
+      expect(result.isError).toBeFalsy()
+    }
+    expect(t.clicks()).toBe(2)
+    expect(probes).toBe(0)
+  })
+
+  it('runs the act when the ledger itself fails', async () => {
+    const t = setup()
+    const broken = {
+      find: async () => {
+        throw new Error('disk gone')
+      },
+      start: async () => {
+        throw new Error('disk gone')
+      },
+      settle: async () => {
+        throw new Error('disk gone')
+      },
+      discard: async () => {
+        throw new Error('disk gone')
+      },
+    }
+    const result = await t.run(
+      { kind: 'click', ref: 'e1' },
+      { actionLedger: broken },
+    )
+    expect(result.isError).toBeFalsy()
+    expect(t.clicks()).toBe(1)
+  })
+})

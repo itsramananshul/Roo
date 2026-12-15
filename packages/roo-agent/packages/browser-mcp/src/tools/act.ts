@@ -1,7 +1,8 @@
 import type { BrowserSession } from '@roo/browser-core/core/session'
 import { z } from 'zod/v4'
 import { captureLocator, type LocatorBundle } from '../action-cache/locator'
-import { runWithBrowserUi } from './act-browser-ui'
+import { type ActUiOutcome, runWithBrowserUi } from './act-browser-ui'
+import { probeCommitTarget, runLedgered } from './act-commit-guard'
 import { fieldReadback } from './act-field-readback'
 import type { DiffDetail } from './diff-format'
 import {
@@ -28,7 +29,7 @@ interface ActEnv {
 export const act = defineTool({
   name: 'act',
   description:
-    'Act on the page using refs from the last snapshot. kinds: click, type (inserts at the caret of the focused element), fill (replaces the whole content of an input, textarea or rich-text/contenteditable editor; one field via ref+value, or many via fields[]), press (a key/combo), hover, focus, check, uncheck, select (an option label or value; works on native selects and custom comboboxes/listboxes, and refuses with a code: option_not_found lists the options, ambiguous, not_editable, malformed_value), scroll, drag. Prefer the ref-based kinds; use the coordinate kinds (click_at/type_at/hover_at/drag_at) only when the target is not in the snapshot. Reads back a diff of what changed (control its size with the diff param) - re-snapshot if you need fresh refs. After fill/type/type_at/press the result quotes the resulting text of the field: check it against what you meant to enter, and if it is wrong (duplicated, in the wrong place, cut short) fill the whole intended text again rather than typing more. To change text already in a field, fill it with the complete new text. If a click or fill fails, scroll the target into view and retry once. To act on a numbered box from the latest screenshot_marks of this page, pass mark=N instead of ref (or instead of x/y for the *_at kinds; targetMark for the drag target). Never type credentials into a page you navigated to yourself; only into pages the user already opened or explicitly directed you to.',
+    'Act on the page using refs from the last snapshot. kinds: click, type (inserts at the caret of the focused element), fill (replaces the whole content of an input, textarea or rich-text/contenteditable editor; one field via ref+value, or many via fields[]), press (a key/combo), hover, focus, check, uncheck, select (an option label or value; works on native selects and custom comboboxes/listboxes, and refuses with a code: option_not_found lists the options, ambiguous, not_editable, malformed_value), scroll, drag. Prefer the ref-based kinds; use the coordinate kinds (click_at/type_at/hover_at/drag_at) only when the target is not in the snapshot. Reads back a diff of what changed (control its size with the diff param) - re-snapshot if you need fresh refs. After fill/type/type_at/press the result quotes the resulting text of the field: check it against what you meant to enter, and if it is wrong (duplicated, in the wrong place, cut short) fill the whole intended text again rather than typing more. To change text already in a field, fill it with the complete new text. If a click or fill fails, scroll the target into view and retry once. To act on a numbered box from the latest screenshot_marks of this page, pass mark=N instead of ref (or instead of x/y for the *_at kinds; targetMark for the drag target). Never type credentials into a page you navigated to yourself; only into pages the user already opened or explicitly directed you to. Commit actions (place order, pay, send, post, submit, book, delete...) are written down: a repeat of one this task already started is refused until you check on the site whether it went through; if it did not, call again with repeat=true.',
   input: z
     .object({
       page: z.number().int(),
@@ -100,6 +101,12 @@ export const act = defineTool({
         .describe(
           'kind=fill replaces the content unless clear=false (then it types at the click point); kind=type_at clears first only with clear=true.',
         ),
+      repeat: z
+        .boolean()
+        .optional()
+        .describe(
+          'Run a commit action (order, pay, send, post, delete...) that this task already started, once, after checking on the site that it did not go through.',
+        ),
       diff: z
         .union([z.enum(['none', 'summary', 'full']), z.number()])
         .optional()
@@ -124,6 +131,12 @@ export const act = defineTool({
     )
     if ('content' in resolved) return resolved
     const input = ctx.session.input(args.page)
+    // With a ledger (the server passes one), a click or key press that would
+    // commit something (order, pay, send...) is written down first and a
+    // repeat of one is refused; see act-commit-guard.ts and action-ledger.ts.
+    const commit = ctx.actionLedger
+      ? await probeCommitTarget(ctx.session, args.page, resolved)
+      : undefined
     // Read the target's locator before acting: a click may navigate away.
     const locators = ctx.captureLocators
       ? await captureActLocators(ctx.session, args.page, resolved)
@@ -131,17 +144,31 @@ export const act = defineTool({
 
     // Dialogs, file choosers, popups and downloads the action opens are
     // browser UI the diff cannot show; see act-browser-ui.ts.
-    const outcome = await runWithBrowserUi(
-      ctx.session,
-      args.page,
-      args.kind,
-      () =>
+    const perform = () =>
+      runWithBrowserUi(ctx.session, args.page, args.kind, () =>
         runKind(resolved, input, {
           session: ctx.session,
           page: args.page,
           signal: ctx.signal,
         }),
-    )
+      )
+    let outcome: ActUiOutcome<ToolResult | undefined>
+    if (commit && ctx.actionLedger) {
+      const ledgered = await runLedgered(
+        ctx.actionLedger,
+        ctx.caller?.id ?? LOCAL_CALLER_ID,
+        commit,
+        { kind: args.kind, repeat: args.repeat, attended: ctx.attended },
+        async () => {
+          const value = await perform()
+          return { value, ran: dispatchedBy(value) }
+        },
+      )
+      if ('refused' in ledgered) return ledgered.refused
+      outcome = ledgered.value
+    } else {
+      outcome = await perform()
+    }
     if (outcome.status === 'blocked') {
       return errorResult(`act ${args.kind} was not run. ${outcome.note}`)
     }
@@ -165,6 +192,22 @@ export const act = defineTool({
     return textResult(`ok (${args.kind})${notes}`)
   },
 })
+
+/** Ledger owner for in-process calls that carry no caller. */
+const LOCAL_CALLER_ID = 'local'
+
+/**
+ * Whether an act outcome dispatched its input, for the action ledger: a
+ * blocked act or a kind that refused its arguments never did; one that opened
+ * a dialog did, but whether it committed hangs on the dialog's answer.
+ */
+function dispatchedBy(
+  outcome: ActUiOutcome<ToolResult | undefined>,
+): boolean | 'unconfirmed' {
+  if (outcome.status === 'blocked') return false
+  if (outcome.status === 'dialog') return 'unconfirmed'
+  return !outcome.value?.isError
+}
 
 /**
  * Locator bundles for the elements an act call targets (one ref, or each
@@ -230,6 +273,7 @@ type ActArgs = {
   button?: 'left' | 'middle' | 'right'
   clickCount?: number
   clear?: boolean
+  repeat?: boolean
 }
 
 const REF_KINDS = new Set([

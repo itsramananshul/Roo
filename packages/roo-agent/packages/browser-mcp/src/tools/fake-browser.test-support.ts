@@ -1,6 +1,8 @@
 /**
- * Test support for `crawl` and `fill_from_document`: a small fake of the
- * BrowserSession surface those tools use, backed by linkedom documents.
+ * Test support for `crawl`, `fill_from_document` and `act`: a small fake of
+ * the BrowserSession surface those tools use, backed by linkedom documents.
+ * Snapshot refs are `data-ref` attributes (observe().resolveRef finds them),
+ * and a `data-at="x,y"` attribute is what DOM.getNodeForLocation hits.
  *
  * Expressions and function declarations are executed from their source text,
  * as CDP would, with DOM globals bound to the page's document, so the
@@ -36,11 +38,27 @@ export interface FakeBrowser {
   visits: string[]
   closed: number[]
   cdpCalls: Array<{ method: string; params?: Record<string, unknown> }>
+  /** Input dispatched through session.input(page): method and arguments, in order. */
+  inputCalls: Array<{ method: string; args: unknown[] }>
   /** Opens a page directly (for tools that act on an existing page). */
   open(url: string): number
 }
 
 type Hook = (page: FakePage) => void
+
+/** The parts of `location` page code reads; about:blank has no origin. */
+function locationOf(url: string): {
+  href: string
+  origin: string
+  pathname: string
+} {
+  try {
+    const parsed = new URL(url)
+    return { href: url, origin: parsed.origin, pathname: parsed.pathname }
+  } catch {
+    return { href: url, origin: '', pathname: '' }
+  }
+}
 
 /** Builds a fake browser serving `site`; `hooks` attach page behaviour (click handlers) after load. */
 export function createFakeBrowser(
@@ -51,6 +69,7 @@ export function createFakeBrowser(
   const visits: string[] = []
   const closed: number[] = []
   const cdpCalls: FakeBrowser['cdpCalls'] = []
+  const inputCalls: FakeBrowser['inputCalls'] = []
   let nextPage = 1
   let nextObject = 1
   let nextNode = 1
@@ -107,7 +126,7 @@ export function createFakeBrowser(
     return {
       document: page.document,
       window: page.window,
-      location: { href: page.url },
+      location: locationOf(page.url),
       performance: {
         getEntriesByType: (type: string) =>
           type === 'navigation' ? [{ responseStatus: page.status }] : [],
@@ -211,20 +230,44 @@ export function createFakeBrowser(
         }
       },
       releaseObjectGroup: async () => ({}),
+      releaseObject: async () => ({}),
     },
     DOM: {
       describeNode: async (params: { objectId: string }) => {
         const node = objects.get(params.objectId)
-        let id = nodeIds.get(node)
-        if (id === undefined) {
-          id = nextNode++
-          nodeIds.set(node, id)
-          nodes.set(id, node)
-        }
-        return { node: { backendNodeId: id } }
+        return { node: { backendNodeId: backendIdOf(node) } }
+      },
+      resolveNode: async (params: { backendNodeId: number }) => {
+        const node = nodes.get(params.backendNodeId)
+        if (!node) return { object: {} }
+        const objectId = `obj-${nextObject++}`
+        objects.set(objectId, node)
+        return { object: { objectId } }
+      },
+      getNodeForLocation: async (params: { x: number; y: number }) => {
+        const hit = page.document.querySelector(
+          `[data-at="${params.x},${params.y}"]`,
+        )
+        return hit ? { backendNodeId: backendIdOf(hit) } : {}
       },
     },
   })
+
+  const backendIdOf = (node: unknown): number => {
+    let id = nodeIds.get(node)
+    if (id === undefined) {
+      id = nextNode++
+      nodeIds.set(node, id)
+      nodes.set(id, node)
+    }
+    return id
+  }
+
+  const refElement = (page: FakePage, ref: string): Element => {
+    const found = page.document.querySelector(`[data-ref="${ref}"]`)
+    if (!found) throw new Error(`Unknown ref ${ref}; take a new snapshot.`)
+    return found
+  }
 
   const element = (id: number) => nodes.get(id) as HTMLInputElement
   const fire = (target: Element, type: string, page: FakePage) => {
@@ -266,6 +309,17 @@ export function createFakeBrowser(
 
   const session = {
     pages: pagesApi,
+    observe: (id: number) => ({
+      lastRefs: new Map(),
+      resolveRef: async (ref: string) => {
+        const page = pageOf(id)
+        return {
+          session: protocolFor(page),
+          backendNodeId: backendIdOf(refElement(page, ref)),
+        }
+      },
+      diff: async () => ({ changed: false, text: '', added: 0, removed: 0 }),
+    }),
     nav: (id: number) => ({
       goto: async (url: string) => {
         const page = pages.get(id)
@@ -312,7 +366,17 @@ export function createFakeBrowser(
         element(node).click()
         return undefined
       },
-      press: async () => undefined,
+      click: async (ref: string) => {
+        inputCalls.push({ method: 'click', args: [ref] })
+        ;(refElement(pageOf(id), ref) as HTMLElement).click()
+      },
+      clickAt: async (x: number, y: number) => {
+        inputCalls.push({ method: 'clickAt', args: [x, y] })
+      },
+      press: async (key: string) => {
+        inputCalls.push({ method: 'press', args: [key] })
+      },
+      readFocusedField: async () => null,
     }),
   }
 
@@ -322,6 +386,7 @@ export function createFakeBrowser(
     visits,
     closed,
     cdpCalls,
+    inputCalls,
     open(url: string) {
       const page = blank()
       pages.set(page.id, page)

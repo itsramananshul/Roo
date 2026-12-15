@@ -26,6 +26,7 @@ import {
 } from '@roo/browser-mcp/tools/framework'
 import { actionCacheRecorder } from '../../../lib/action-cache/action-cache-recorder'
 import { siteRecipeRecorder } from '../../../lib/action-cache/site-recipes'
+import { getActionLedger } from '../../../lib/action-ledger/action-ledger-store'
 import { logger } from '../../../lib/logger'
 import type { ActiveConversationRun } from '../conversation-runs'
 import type { ConversationTabGroups } from './conversation-tab-groups'
@@ -181,6 +182,11 @@ async function executeBrowserTool(call: BrowserToolCall): Promise<ToolResult> {
       captureLocators:
         actionCacheRecorder.isRecording(call.lease?.conversationId) ||
         siteRecipeRecorder.isActive(call.lease?.conversationId),
+      // Commit actions (order, pay, send...) are written down on disk before
+      // they run, keyed by caller, so a step retried after a crash or a
+      // restart is refused instead of done twice. Every caller (native and
+      // ACP agents, external MCP clients) shares the one ledger.
+      actionLedger: call.context.actionLedger ?? getActionLedger(),
     }),
   )
 }

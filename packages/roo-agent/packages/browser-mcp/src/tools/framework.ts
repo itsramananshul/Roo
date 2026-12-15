@@ -10,6 +10,7 @@ import {
   type ToolResult as ResponseToolResult,
   ToolResponse,
 } from '../response'
+import type { ActionLedger } from './action-ledger'
 import { handoffBlocksCall } from './challenge-handoff'
 import {
   ELEMENT_TARGETING_TOOLS,
@@ -52,6 +53,13 @@ export interface ToolContext {
    * the user cannot be answered. Undefined: unknown, assume attended.
    */
   attended?: boolean
+  /**
+   * Where `act` writes down commit actions (place order, pay, send...) before
+   * running them, so a retried step cannot do one twice; see action-ledger.ts.
+   * The server passes a ledger that survives restarts. Undefined: no
+   * bookkeeping, act runs every call as asked.
+   */
+  actionLedger?: ActionLedger
 }
 
 export type ContentBlock = ContentItem

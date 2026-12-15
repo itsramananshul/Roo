@@ -92,6 +92,34 @@ describe('registerBrowserTools', () => {
       'action',
       'windowId',
     ])
+    const actSchema = fake.configs.get('act')?.inputSchema as
+      | { shape: Record<string, unknown> }
+      | undefined
+    expect(Object.keys(actSchema?.shape ?? {}).sort()).toEqual([
+      'amount',
+      'button',
+      'clear',
+      'clickCount',
+      'diff',
+      'direction',
+      'endX',
+      'endY',
+      'fields',
+      'key',
+      'kind',
+      'mark',
+      'page',
+      'ref',
+      'repeat',
+      'startX',
+      'startY',
+      'targetMark',
+      'targetRef',
+      'text',
+      'value',
+      'x',
+      'y',
+    ])
     expect(fake.configs.get('snapshot')?.annotations).toEqual({
       title: 'Snapshot accessibility tree',
       readOnlyHint: true,
