@@ -225,7 +225,9 @@ static class RooLauncher
         {
             if (key == null) return;
             string value = key.GetValue("") as string;
-            if (value == null || value.IndexOf("RooNav.exe", StringComparison.OrdinalIgnoreCase) < 0) return;
+            // Only this copy's own browser: another Roo install (or a test copy)
+            // keeps its registration.
+            if (value == null || value.IndexOf(browserExe, StringComparison.OrdinalIgnoreCase) < 0) return;
             key.SetValue("", "\"" + launcher + "\"" + (withTarget ? " --single-argument %1" : ""));
             Log("pointed " + path + " at Roo.exe");
         }
