@@ -105,6 +105,39 @@ Source: "{#StageDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs c
 Name: "{autoprograms}\Roo"; Filename: "{app}\Roo.exe"; WorkingDir: "{app}"; IconFilename: "{app}\roo.ico"
 Name: "{autodesktop}\Roo"; Filename: "{app}\Roo.exe"; WorkingDir: "{app}"; IconFilename: "{app}\roo.ico"; Tasks: desktopicon
 
+[Registry]
+; Registers Roo as a web browser for this Windows account, so Settings > Apps >
+; Default apps lists it. Windows lets only the user choose the default browser;
+; Roo's Settings > Default browser opens that page. Links go through Roo.exe,
+; which starts Roo with its server or hands the link to the running browser.
+Root: HKCU; Subkey: "Software\Classes\RooHTML"; ValueType: string; ValueName: ""; ValueData: "Roo HTML Document"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\RooHTML"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\RooHTML\Application"; ValueType: string; ValueName: "ApplicationName"; ValueData: "Roo"
+Root: HKCU; Subkey: "Software\Classes\RooHTML\Application"; ValueType: string; ValueName: "ApplicationIcon"; ValueData: "{app}\roo.ico,0"
+Root: HKCU; Subkey: "Software\Classes\RooHTML\Application"; ValueType: string; ValueName: "ApplicationCompany"; ValueData: "Roo"
+Root: HKCU; Subkey: "Software\Classes\RooHTML\Application"; ValueType: string; ValueName: "ApplicationDescription"; ValueData: "Roo is a browser with an AI agent that works in your signed-in tabs."
+Root: HKCU; Subkey: "Software\Classes\RooHTML\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\roo.ico,0"
+Root: HKCU; Subkey: "Software\Classes\RooHTML\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\Roo.exe"" --single-argument %1"
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\Roo"; ValueType: string; ValueName: ""; ValueData: "Roo"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\Roo\Capabilities"; ValueType: string; ValueName: "ApplicationName"; ValueData: "Roo"
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\Roo\Capabilities"; ValueType: string; ValueName: "ApplicationIcon"; ValueData: "{app}\roo.ico,0"
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\Roo\Capabilities"; ValueType: string; ValueName: "ApplicationDescription"; ValueData: "Roo is a browser with an AI agent that works in your signed-in tabs."
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\Roo\Capabilities\StartMenu"; ValueType: string; ValueName: "StartMenuInternet"; ValueData: "Roo"
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\Roo\Capabilities\URLAssociations"; ValueType: string; ValueName: "http"; ValueData: "RooHTML"
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\Roo\Capabilities\URLAssociations"; ValueType: string; ValueName: "https"; ValueData: "RooHTML"
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\Roo\Capabilities\FileAssociations"; ValueType: string; ValueName: ".htm"; ValueData: "RooHTML"
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\Roo\Capabilities\FileAssociations"; ValueType: string; ValueName: ".html"; ValueData: "RooHTML"
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\Roo\Capabilities\FileAssociations"; ValueType: string; ValueName: ".shtml"; ValueData: "RooHTML"
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\Roo\Capabilities\FileAssociations"; ValueType: string; ValueName: ".xht"; ValueData: "RooHTML"
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\Roo\Capabilities\FileAssociations"; ValueType: string; ValueName: ".xhtml"; ValueData: "RooHTML"
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\Roo\Capabilities\FileAssociations"; ValueType: string; ValueName: ".pdf"; ValueData: "RooHTML"
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\Roo\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\roo.ico,0"
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\Roo\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\Roo.exe"""
+Root: HKCU; Subkey: "Software\RegisteredApplications"; ValueType: string; ValueName: "Roo"; ValueData: "Software\Clients\StartMenuInternet\Roo\Capabilities"; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Classes\.htm\OpenWithProgids"; ValueType: string; ValueName: "RooHTML"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Classes\.html\OpenWithProgids"; ValueType: string; ValueName: "RooHTML"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Classes\.pdf\OpenWithProgids"; ValueType: string; ValueName: "RooHTML"; ValueData: ""; Flags: uninsdeletevalue
+
 [Run]
 ; The browser runs its network service (and other utilities) in an app
 ; container sandbox, which can only start programs the app-container SIDs may

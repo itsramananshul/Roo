@@ -8,6 +8,7 @@ import { AISettingsPage } from '@/screens/ai-settings/AISettingsPage'
 import { BrowserImportPage } from '@/screens/browser-import/BrowserImportPage'
 import { ConnectMCP } from '@/screens/connect-mcp/ConnectMCP'
 import { CustomizationPage } from '@/screens/customization/CustomizationPage'
+import { DefaultBrowserPage } from '@/screens/default-browser/DefaultBrowserPage'
 import { FeaturesPage } from '@/screens/features/Features'
 import { SurveyPage } from '@/screens/jtbd-agent/SurveyPage'
 import { LlmHubPage } from '@/screens/llm-hub/LlmHubPage'
@@ -70,6 +71,7 @@ export const App: FC = () => {
             <Route path="import" element={<BrowserImportPage />} />
             <Route path="voice" element={<VoiceSettingsPage />} />
             <Route path="diagnostics" element={<DiagnosticsPage />} />
+            <Route path="default-browser" element={<DefaultBrowserPage />} />
             <Route path="updates" element={<UpdatesPage />} />
             <Route
               path="search"

@@ -1,0 +1,221 @@
+/**
+ * @license
+ * Copyright 2026 Roo contributors
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+
+import { describe, expect, it } from 'bun:test'
+import { Hono } from 'hono'
+import { createDefaultBrowserRoutes } from '../../../src/api/routes/default-browser'
+import {
+  type CommandResult,
+  DefaultBrowserService,
+  isRooProgId,
+  parseRegValue,
+  windowsBrowserName,
+} from '../../../src/lib/default-browser/default-browser-service'
+
+const MAC_APP = '/Applications/Roo.app'
+const INNER = `${MAC_APP}/Contents/Resources/Browser.app`
+
+function fakeRun(answers: (args: string[]) => CommandResult) {
+  const calls: Array<{ command: string; args: string[] }> = []
+  return {
+    calls,
+    run: async (command: string, args: string[]) => {
+      calls.push({ command, args })
+      return answers(args)
+    },
+  }
+}
+
+const ok = (stdout: string): CommandResult => ({ code: 0, stdout, stderr: '' })
+
+describe('DefaultBrowserService on macOS', () => {
+  const env = { ROO_APP_BUNDLE_PATH: MAC_APP }
+  const exists = (path: string) => path === INNER
+
+  it('reports the current default browser by name', async () => {
+    const { run } = fakeRun(() => ok('com.apple.Safari\tSafari\n'))
+    const service = new DefaultBrowserService({
+      platform: 'darwin',
+      env,
+      run,
+      exists,
+    })
+    expect(await service.getStatus()).toEqual({
+      supported: true,
+      isDefault: false,
+      currentBrowser: 'Safari',
+      method: 'system-prompt',
+    })
+  })
+
+  it('knows when Roo is already the default and does nothing', async () => {
+    const { run, calls } = fakeRun(() => ok('com.roo.browser.navigator\tRoo\n'))
+    const service = new DefaultBrowserService({
+      platform: 'darwin',
+      env,
+      run,
+      exists,
+    })
+    expect((await service.getStatus()).isDefault).toBe(true)
+    expect(await service.makeDefault()).toEqual({ outcome: 'already-default' })
+    // Only status reads: no request to change the default.
+    expect(calls.every((call) => !call.args.includes(INNER))).toBe(true)
+  })
+
+  it('asks macOS to send links to the browser inside Roo.app', async () => {
+    const { run, calls } = fakeRun(() => ok('com.apple.Safari\tSafari\n'))
+    const service = new DefaultBrowserService({
+      platform: 'darwin',
+      env,
+      run,
+      exists,
+    })
+    expect(await service.makeDefault()).toEqual({ outcome: 'asked' })
+    const set = calls.at(-1)
+    expect(set?.command).toBe('/usr/bin/osascript')
+    expect(set?.args.at(-1)).toBe(INNER)
+    expect(set?.args.join(' ')).toContain("'https'")
+  })
+
+  it('is unsupported outside Roo.app (a development server)', async () => {
+    const { run } = fakeRun(() => ok(''))
+    const service = new DefaultBrowserService({
+      platform: 'darwin',
+      env: {},
+      execPath: '/usr/local/bin/bun',
+      run,
+      exists: () => false,
+    })
+    const status = await service.getStatus()
+    expect(status.supported).toBe(false)
+    await expect(service.makeDefault()).rejects.toThrow(
+      'Open Roo from the Roo app',
+    )
+  })
+})
+
+describe('DefaultBrowserService on Windows', () => {
+  const installDir = 'C:\\Users\\me\\AppData\\Local\\Programs\\Roo'
+  const env = { ROO_APP_INSTALL_DIR: installDir }
+  const exists = () => true
+  const registered = (progId: string | null) => (args: string[]) => {
+    if (args.includes('HKCU\\Software\\RegisteredApplications')) {
+      return ok(
+        '\r\nHKEY_CURRENT_USER\\Software\\RegisteredApplications\r\n    Roo    REG_SZ    Software\\Clients\\StartMenuInternet\\Roo\\Capabilities\r\n',
+      )
+    }
+    return progId === null
+      ? { code: 1, stdout: '', stderr: 'ERROR: not found' }
+      : ok(
+          `\r\nHKEY_CURRENT_USER\\...\\UserChoice\r\n    ProgId    REG_SZ    ${progId}\r\n`,
+        )
+  }
+
+  it('names the browser Windows uses now', async () => {
+    const { run } = fakeRun(registered('MSEdgeHTM'))
+    const service = new DefaultBrowserService({
+      platform: 'win32',
+      env,
+      run,
+      exists,
+    })
+    expect(await service.getStatus()).toEqual({
+      supported: true,
+      isDefault: false,
+      currentBrowser: 'Microsoft Edge',
+      method: 'system-settings',
+    })
+  })
+
+  it('opens Settings on Roo’s page instead of changing the default itself', async () => {
+    const { run } = fakeRun(registered('ChromeHTML'))
+    const launched: Array<{ command: string; args: string[] }> = []
+    const service = new DefaultBrowserService({
+      platform: 'win32',
+      env,
+      run,
+      exists,
+      launch: (command, args) => launched.push({ command, args }),
+    })
+    expect(await service.makeDefault()).toEqual({ outcome: 'opened-settings' })
+    expect(launched).toEqual([
+      {
+        command: 'explorer.exe',
+        args: ['ms-settings:defaultapps?registeredAppUser=Roo'],
+      },
+    ])
+  })
+})
+
+describe('Windows registration', () => {
+  it('is unsupported until the installer registered Roo', async () => {
+    const { run } = fakeRun(() => ({
+      code: 1,
+      stdout: '',
+      stderr: 'not found',
+    }))
+    const service = new DefaultBrowserService({
+      platform: 'win32',
+      env: { ROO_APP_INSTALL_DIR: 'C:\\Roo' },
+      run,
+      exists: () => true,
+    })
+    expect((await service.getStatus()).supported).toBe(false)
+  })
+
+  it('counts Roo as the default when Windows uses its ProgID', async () => {
+    const { run } = fakeRun((args) =>
+      args.includes('HKCU\\Software\\RegisteredApplications')
+        ? ok(
+            '    Roo    REG_SZ    Software\\Clients\\StartMenuInternet\\Roo\\Capabilities\r\n',
+          )
+        : ok('    ProgId    REG_SZ    RooHTML\r\n'),
+    )
+    const service = new DefaultBrowserService({
+      platform: 'win32',
+      env: { ROO_APP_INSTALL_DIR: 'C:\\Roo' },
+      run,
+      exists: () => true,
+    })
+    expect(await service.getStatus()).toMatchObject({
+      supported: true,
+      isDefault: true,
+    })
+    expect(await service.makeDefault()).toEqual({ outcome: 'already-default' })
+  })
+})
+
+describe('Windows registry helpers', () => {
+  it('reads a value from reg query output', () => {
+    const out =
+      '\r\nHKEY_CURRENT_USER\\x\r\n    ProgId    REG_SZ    RooHTML\r\n    Hash    REG_SZ    abc\r\n'
+    expect(parseRegValue(out, 'ProgId')).toBe('RooHTML')
+    expect(parseRegValue(out, 'Missing')).toBeNull()
+  })
+
+  it('recognises Roo and other browsers', () => {
+    expect(isRooProgId('RooHTML')).toBe(true)
+    expect(isRooProgId('RooBrHTML.ABCDEF')).toBe(true)
+    expect(isRooProgId('ChromeHTML')).toBe(false)
+    expect(windowsBrowserName('FirefoxURL-308046B0AF4A39CB')).toBe('Firefox')
+    expect(windowsBrowserName('SomethingElse')).toBe('SomethingElse')
+  })
+})
+
+describe('default-browser routes', () => {
+  it('reports status and refuses where Roo cannot be the default', async () => {
+    const service = new DefaultBrowserService({ platform: 'linux' })
+    const app = new Hono().route(
+      '/default-browser',
+      createDefaultBrowserRoutes({ service }),
+    )
+    const status = await app.request('/default-browser')
+    expect(status.status).toBe(200)
+    expect((await status.json()).supported).toBe(false)
+    const make = await app.request('/default-browser', { method: 'POST' })
+    expect(make.status).toBe(400)
+  })
+})
