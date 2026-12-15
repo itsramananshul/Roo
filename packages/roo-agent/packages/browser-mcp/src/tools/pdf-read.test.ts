@@ -128,7 +128,7 @@ describe('pdf_read', () => {
   })
 
   it('opens a URL in a background tab with the user session and closes it', async () => {
-    const bytes = await samplePdf(['Invoice 42'])
+    const bytes = await samplePdf(['Invoice 42', 'Amount due: 120.00 USD'])
     const browser = fakeBrowser((url) => ok(bytes, url))
 
     const result = await executeTool(
