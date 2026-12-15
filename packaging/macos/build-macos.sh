@@ -483,11 +483,42 @@ show_error() {
   /usr/bin/osascript -e "display dialog \"$1\" buttons {\"OK\"} default button 1 with title \"Roo\" with icon stop" >/dev/null 2>&1 || true
 }
 
+# Links and files the browser launcher was asked to open while Roo was not
+# running (Roo is the default browser and a link was clicked). It leaves them
+# here, one per line; only web pages and local files are taken.
+PENDING_URLS="$DATA_ROOT/.pending-urls"
+OPEN_URLS=()
+take_pending_urls() {
+  OPEN_URLS=()
+  [ -s "$PENDING_URLS" ] || return 0
+  local taken="$PENDING_URLS.$$" line
+  /bin/mv -f "$PENDING_URLS" "$taken" 2>/dev/null || return 0
+  while IFS= read -r line || [ -n "$line" ]; do
+    case "$line" in
+      http://* | https://* | file://*) OPEN_URLS+=("$line") ;;
+    esac
+  done <"$taken"
+  /bin/rm -f "$taken"
+}
+# Hands queued links to the running browser, which opens them in tabs.
+open_pending_in_running_browser() {
+  take_pending_urls
+  if [ "${#OPEN_URLS[@]}" -gt 0 ]; then
+    /usr/bin/open -a "$BROWSER_APP" "${OPEN_URLS[@]}"
+  fi
+}
+
 # Double-clicking Roo while it is already running focuses the existing window.
 if /usr/bin/pgrep -f "user-data-dir=$PROFILE_DIR" >/dev/null 2>&1; then
-  /usr/bin/open "$BROWSER_APP"
+  take_pending_urls
+  if [ "${#OPEN_URLS[@]}" -gt 0 ]; then
+    /usr/bin/open -a "$BROWSER_APP" "${OPEN_URLS[@]}"
+  else
+    /usr/bin/open "$BROWSER_APP"
+  fi
   exit 0
 fi
+take_pending_urls
 
 # A server left behind by an earlier session still holds its port.
 /usr/bin/pkill -f "$SERVER_BIN" >/dev/null 2>&1 || true
@@ -525,7 +556,8 @@ CHROMIUM_VERSION="$(/bin/ls "$FRAMEWORK_DIR/Versions" | /usr/bin/grep -v '^Curre
   "--${BROWSER_PREFIX}-extensions-url=about:blank" \
   ${BROWSER_LOAD_ARGS[@]+"${BROWSER_LOAD_ARGS[@]}"} \
   --no-first-run \
-  --restore-last-session &
+  --restore-last-session \
+  ${OPEN_URLS[@]+"${OPEN_URLS[@]}"} &
 BROWSER_PID=$!
 
 cdp_ready=0
@@ -541,6 +573,11 @@ if [ "$cdp_ready" -ne 1 ]; then
   show_error "Roo's browser did not open its debugging port $CDP_PORT."
   exit 1
 fi
+
+# A link clicked while the browser was still starting was queued by a second
+# launcher start; once the browser is up, macOS sends new links to it directly.
+open_pending_in_running_browser
+( /bin/sleep 5; open_pending_in_running_browser ) >/dev/null 2>&1 &
 
 # The sidecar config is generated on every launch so the app stays relocatable.
 cat > "$DATA_ROOT/server.config.json" <<EOF
@@ -743,8 +780,10 @@ step "Adding the browser launcher"
 # Opening the inner Browser.app directly (a Dock item kept from a running Roo,
 # Finder, Spotlight) started the browser with no arguments: a blank default
 # profile with the upstream welcome screen and no Roo extension. The launcher
-# becomes the bundle's executable; without --user-data-dir it opens Roo.app
-# instead, otherwise it execs the real browser executable unchanged.
+# becomes the bundle's executable; without --user-data-dir it queues the links
+# macOS asked it to open (Roo as the default browser, started by a click) and
+# opens Roo.app instead, otherwise it execs the real browser executable
+# unchanged.
 BROWSER_PLIST="$BROWSER_APP/Contents/Info.plist"
 REAL_BROWSER_EXE="$(plutil -extract CFBundleExecutable raw "$BROWSER_PLIST")"
 LAUNCHER_EXE="Roo"
@@ -759,9 +798,9 @@ if [ "$REAL_BROWSER_EXE" = "$LAUNCHER_EXE" ]; then
   mv "$BROWSER_APP/Contents/MacOS/$REAL_BROWSER_EXE" "$BROWSER_APP/Contents/MacOS/Roo Browser"
   REAL_BROWSER_EXE="Roo Browser"
 fi
-cc -O2 -Wall -Werror -mmacosx-version-min=13.0 \
+cc -O2 -Wall -Werror -fobjc-arc -framework AppKit -mmacosx-version-min=13.0 \
   -DREAL_EXECUTABLE="\"$REAL_BROWSER_EXE\"" \
-  -o "$BROWSER_APP/Contents/MacOS/$LAUNCHER_EXE" "$SCRIPT_DIR/tools/browser-launcher.c"
+  -o "$BROWSER_APP/Contents/MacOS/$LAUNCHER_EXE" "$SCRIPT_DIR/tools/browser-launcher.m"
 plutil -replace CFBundleExecutable -string "$LAUNCHER_EXE" "$BROWSER_PLIST"
 
 step "Signing"

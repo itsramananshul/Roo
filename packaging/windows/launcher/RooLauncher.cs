@@ -38,6 +38,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
+using Microsoft.Win32;
 
 [assembly: AssemblyTitle("Roo")]
 [assembly: AssemblyDescription("Roo")]
@@ -73,6 +74,10 @@ static class RooLauncher
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     static extern int MessageBoxW(IntPtr hWnd, string text, string caption, uint type);
 
+    // The link or file Windows asked Roo to open (Roo as the default browser),
+    // or null for a plain start.
+    static string openTarget;
+
     [STAThread]
     static int Main()
     {
@@ -84,6 +89,7 @@ static class RooLauncher
             Directory.CreateDirectory(executionDir);
             Directory.CreateDirectory(logDir);
             Log("launch " + RooVersion);
+            openTarget = ReadOpenTarget();
 
             // Double-clicking Roo while it is already running hands the request
             // to the running browser, which opens a window, instead of starting
@@ -97,7 +103,7 @@ static class RooLauncher
             if (ProfileInUse())
             {
                 Log("Roo is already running; handing over to it");
-                StartProcess(browserExe, Quote("--user-data-dir=" + profileDir), Path.GetDirectoryName(browserExe), false);
+                StartProcess(browserExe, Quote("--user-data-dir=" + profileDir) + OpenTargetArgs(), Path.GetDirectoryName(browserExe), false);
                 return 0;
             }
             if (!owned)
@@ -141,6 +147,90 @@ static class RooLauncher
         return false;
     }
 
+    // Windows starts a default browser as `Roo.exe --single-argument <link>`
+    // (the installer registers it that way, like Chrome): the rest of the
+    // command line after the switch is one link, spaces included. Only web
+    // pages and existing local files are passed on to the browser.
+    static string ReadOpenTarget()
+    {
+        string line = Environment.CommandLine;
+        const string marker = " --single-argument ";
+        int at = line.IndexOf(marker, StringComparison.Ordinal);
+        string target = null;
+        if (at >= 0)
+        {
+            target = line.Substring(at + marker.Length).Trim();
+        }
+        else
+        {
+            string[] argv = Environment.GetCommandLineArgs();
+            if (argv.Length == 2) target = argv[1];
+        }
+        if (!AcceptableOpenTarget(target)) return null;
+        Log("asked to open " + (target.Length > 200 ? target.Substring(0, 200) + "..." : target));
+        return target;
+    }
+
+    static bool AcceptableOpenTarget(string target)
+    {
+        if (string.IsNullOrEmpty(target) || target.Length > 8192) return false;
+        if (target.IndexOfAny(new char[] { '\r', '\n', '\0' }) >= 0) return false;
+        if (target.StartsWith("-")) return false;
+        Uri uri;
+        if (!Uri.TryCreate(target, UriKind.Absolute, out uri)) return false;
+        if (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps) return true;
+        return uri.IsFile && File.Exists(uri.LocalPath);
+    }
+
+    static string OpenTargetArgs()
+    {
+        return openTarget == null ? "" : " --single-argument " + openTarget;
+    }
+
+    // The browser's own Settings > Default browser registers it under its own
+    // names, starting RooNav.exe directly: links would then open in a profile
+    // without Roo's server and settings. Point every such registration at this
+    // launcher instead, which opens them in Roo.
+    static void RouteBrowserRegistrationThroughLauncher()
+    {
+        string launcher = Assembly.GetExecutingAssembly().Location;
+        using (RegistryKey classes = Registry.CurrentUser.OpenSubKey("Software\\Classes", true))
+        {
+            if (classes != null)
+            {
+                foreach (string name in classes.GetSubKeyNames())
+                {
+                    if (name.StartsWith("RooBrHTML", StringComparison.OrdinalIgnoreCase) ||
+                        name.StartsWith("RooBrPDF", StringComparison.OrdinalIgnoreCase))
+                        RouteCommand(classes, name + "\\shell\\open\\command", launcher, true);
+                }
+            }
+        }
+        using (RegistryKey clients = Registry.CurrentUser.OpenSubKey("Software\\Clients\\StartMenuInternet", true))
+        {
+            if (clients != null)
+            {
+                foreach (string name in clients.GetSubKeyNames())
+                {
+                    if (name.StartsWith("Roo", StringComparison.OrdinalIgnoreCase))
+                        RouteCommand(clients, name + "\\shell\\open\\command", launcher, false);
+                }
+            }
+        }
+    }
+
+    static void RouteCommand(RegistryKey root, string path, string launcher, bool withTarget)
+    {
+        using (RegistryKey key = root.OpenSubKey(path, true))
+        {
+            if (key == null) return;
+            string value = key.GetValue("") as string;
+            if (value == null || value.IndexOf("RooNav.exe", StringComparison.OrdinalIgnoreCase) < 0) return;
+            key.SetValue("", "\"" + launcher + "\"" + (withTarget ? " --single-argument %1" : ""));
+            Log("pointed " + path + " at Roo.exe");
+        }
+    }
+
     static void ResolvePaths()
     {
         here = Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location);
@@ -166,6 +256,9 @@ static class RooLauncher
     {
         if (!File.Exists(browserExe)) throw new FileNotFoundException("The browser is missing: " + browserExe);
         if (!File.Exists(serverExe)) throw new FileNotFoundException("The server is missing: " + serverExe);
+
+        try { RouteBrowserRegistrationThroughLauncher(); }
+        catch (Exception e) { Log("could not check the browser registration: " + e.Message); }
 
         // A server left behind by an earlier session still holds its port.
         KillStrayServers(serverExe);
@@ -212,6 +305,8 @@ static class RooLauncher
         foreach (string a in args) { if (line.Length > 0) line.Append(' '); line.Append(Quote(a)); }
         string extra = Env("ROO_EXTRA_BROWSER_ARGS");
         if (extra != null) line.Append(' ').Append(extra);
+        // Last: everything after --single-argument is the one page to open.
+        line.Append(OpenTargetArgs());
 
         // Stamp the shortcuts first, so the browser's windows match them from
         // the start. The wait is bounded in case the shell is slow.

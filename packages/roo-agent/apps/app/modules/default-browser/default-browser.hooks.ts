@@ -1,0 +1,46 @@
+import { useMutation, useQuery } from '@tanstack/react-query'
+import { useState } from 'react'
+import {
+  fetchDefaultBrowserStatus,
+  type MakeDefaultResult,
+  makeRooDefaultBrowser,
+} from '@/lib/default-browser/default-browser'
+import { useAgentServerUrl } from '@/modules/browser/agent-server-url.hooks'
+
+/**
+ * After asking, the answer comes from the system (macOS's confirmation or
+ * Windows Settings), so the status is re-read for a while until it changes.
+ */
+const WATCH_MS = 2_000
+const WATCH_FOR_MS = 120_000
+
+export function useDefaultBrowser() {
+  const { baseUrl, error: urlError } = useAgentServerUrl()
+  const [watchingSince, setWatchingSince] = useState<number | null>(null)
+
+  const statusQuery = useQuery({
+    queryKey: ['default-browser', baseUrl],
+    queryFn: () => fetchDefaultBrowserStatus(baseUrl as string),
+    enabled: Boolean(baseUrl),
+    refetchOnWindowFocus: true,
+    refetchInterval: (query) => {
+      if (watchingSince === null || query.state.data?.isDefault) return false
+      return Date.now() - watchingSince < WATCH_FOR_MS ? WATCH_MS : false
+    },
+  })
+
+  const makeDefault = useMutation<MakeDefaultResult>({
+    mutationFn: () => makeRooDefaultBrowser(baseUrl as string),
+    onSuccess: (result) => {
+      if (result.outcome !== 'already-default') setWatchingSince(Date.now())
+      void statusQuery.refetch()
+    },
+  })
+
+  return {
+    status: statusQuery.data,
+    isLoading: statusQuery.isLoading,
+    error: urlError ?? statusQuery.error,
+    makeDefault,
+  }
+}

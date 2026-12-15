@@ -6,6 +6,7 @@ import {
   Brain,
   Download,
   FlaskConical,
+  Globe,
   MessageSquareHeart,
   MessagesSquare,
   Mic,
@@ -116,6 +117,13 @@ const settingsSections: NavSection[] = [
         tone: 'text-[#f59e0b] dark:text-[#fbbf24]',
         keywords:
           'import another browser chrome edge brave bookmarks passwords history',
+      },
+      {
+        name: 'Default browser',
+        to: '/settings/default-browser',
+        icon: Globe,
+        tone: 'text-[#0ea5e9] dark:text-[#38bdf8]',
+        keywords: 'default browser links open make default',
       },
       {
         name: 'Updates',

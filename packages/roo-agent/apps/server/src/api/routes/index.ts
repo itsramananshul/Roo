@@ -8,6 +8,7 @@ import { Hono } from 'hono'
 import { cors } from 'hono/cors'
 import { AcpAgentRuntime } from '../../lib/agents/acp/acp-agent-runtime'
 import type { OAuthTokenManager } from '../../lib/clients/oauth/token-manager'
+import { DefaultBrowserService } from '../../lib/default-browser/default-browser-service'
 import { LocalTranscriptionService } from '../../lib/transcription/local-transcription'
 import {
   installScreenTextRecognizer,
@@ -28,6 +29,7 @@ import { createAgentRoutes } from './agents'
 import { createBrowserImportRoutes } from './browser-import'
 import { createChatRoutes } from './chat'
 import { createConversationRoutes } from './conversations'
+import { createDefaultBrowserRoutes } from './default-browser'
 import { createDemoRecordingRoutes } from './demo-recording'
 import { createDiagnosticsRoute } from './diagnostics'
 import { createFilesRoutes } from './files'
@@ -207,6 +209,9 @@ export function createApiRoutes(deps: CreateApiRoutesDeps): Hono<Env> {
   app.use('/files/*', requireTrustedAppOrigin())
   // Download and install replace the running app.
   app.use('/updates/*', requireTrustedAppOrigin())
+  // Making Roo the default changes how the computer opens every link.
+  app.use('/default-browser', requireTrustedAppOrigin())
+  app.use('/default-browser/*', requireTrustedAppOrigin())
   // Watched URLs and their diffs reveal what the user reads and where.
   app.use('/watches/*', requireTrustedAppOrigin())
   // Two-factor keys and saved site sessions (lib/vault).
@@ -254,6 +259,12 @@ export function createApiRoutes(deps: CreateApiRoutesDeps): Hono<Env> {
     createUpdatesRoutes({
       service: new UpdateService({ serverVersion: version, resourcesDir }),
       activity,
+    }),
+  )
+  app.route(
+    '/default-browser',
+    createDefaultBrowserRoutes({
+      service: new DefaultBrowserService({ resourcesDir }),
     }),
   )
   app.route('/watches', createWatchRoutes({ browserSession }))
