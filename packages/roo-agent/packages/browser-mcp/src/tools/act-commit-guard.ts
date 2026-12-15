@@ -1,0 +1,536 @@
+import type { BrowserSession } from '@roo/browser-core/core/session'
+import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
+import type { ActionLedger, ActionLedgerEntry } from './action-ledger'
+import { errorResult, type ToolResult } from './framework'
+import { pageUiOf } from './page-ui-notes'
+
+/**
+ * Recognises `act` calls that commit something on a site (place an order, pay,
+ * send, post, book, delete...) and keys them, so the action ledger
+ * (action-ledger.ts) can refuse a retried one that this task already started.
+ *
+ * One page call reads the target: the clickable ancestor of a clicked element,
+ * or the form a key press would submit. It returns the control's label and a
+ * fingerprint of what the action would submit (the visible field values of the
+ * enclosing form, else dialog, else the page path). The label decides whether
+ * this is a commit action at all (commitLabel below); the key is
+ *
+ *   origin | normalized label | fingerprint
+ *
+ * so sending two different emails are two keys, and retrying one is the same
+ * key. Classification is best effort: anything that fails or takes too long
+ * counts as "not a commit action" and the act runs as it always did.
+ */
+
+/**
+ * Labels that commit. A label commits when, normalized, it starts with one of
+ * these as whole words ("books", "posts", "paypal" do not). Deliberately
+ * absent: checkout, add to cart, next, continue, apply, search, sign in, log in.
+ */
+const COMMIT_PHRASES = [
+  'place order',
+  'place your order',
+  'buy',
+  'buy now',
+  'purchase',
+  'pay',
+  'pay now',
+  'complete purchase',
+  'complete order',
+  'complete payment',
+  'confirm',
+  'submit',
+  'send',
+  'post',
+  'publish',
+  'tweet',
+  'reply',
+  'book',
+  'book now',
+  'reserve',
+  'donate',
+  'transfer',
+  'send money',
+  'delete',
+  'subscribe',
+  'sign up',
+  'register',
+  'create account',
+  'order now',
+  'schedule send',
+] as const
+
+/** Longer labels are prose (a link sentence), not a command button. */
+export const MAX_COMMIT_LABEL_CHARS = 48
+
+const COMMIT_LABEL_RE = new RegExp(
+  `^(?:${[...COMMIT_PHRASES]
+    .sort((a, b) => b.length - a.length)
+    .join('|')})(?![\\p{L}\\p{N}])`,
+  'u',
+)
+
+/**
+ * Lowercased, NFKC, hyphens as spaces ("Sign-up"), single-spaced, without
+ * leading/trailing symbols ("→ Send ›").
+ */
+export function normalizeCommitLabel(label: string): string {
+  return label
+    .normalize('NFKC')
+    .toLowerCase()
+    .replace(/[-_\u2010-\u2015]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '')
+}
+
+/** The normalized label when `label` names a commit action, else undefined. */
+export function commitLabel(label: string): string | undefined {
+  const normalized = normalizeCommitLabel(label)
+  if (!normalized || normalized.length > MAX_COMMIT_LABEL_CHARS) return
+  return COMMIT_LABEL_RE.test(normalized) ? normalized : undefined
+}
+
+/**
+ * Keys that submit the focused form: Enter, Control+Enter, Meta+Enter (and
+ * their aliases). Shift+Enter and anything else never commit.
+ */
+export function submitKey(key: string): 'plain' | 'modified' | undefined {
+  const parts = key
+    .split('+')
+    .map((part) => part.trim().toLowerCase())
+    .filter(Boolean)
+  const main = parts.pop()
+  if (main !== 'enter' && main !== 'return') return
+  if (parts.length === 0) return 'plain'
+  const modifiers = new Set(['control', 'ctrl', 'meta', 'cmd', 'command'])
+  if (parts.length === 1 && modifiers.has(parts[0] as string)) return 'modified'
+  return
+}
+
+/** What the page probe reports; null when the target is no candidate. */
+interface ProbeResult {
+  label: string
+  fingerprint: string
+  origin: string
+}
+
+/**
+ * Runs on the target element (`this`; a text node is lifted to its parent).
+ * mode 'click': walks up to the clickable ancestor (button, link, menuitem,
+ * submit/button input) and reads its label. mode 'press' / 'press-plain':
+ * `this` is the focused element; a focused button or link counts as its own
+ * click, otherwise the enclosing form's submit button is the label ("Submit
+ * form" when it has none). A plain Enter in a textarea or editor inserts a
+ * line, and search forms are browsing, so those return null.
+ * The fingerprint hashes (FNV-1a, two seeds) the visible values of the
+ * form/dialog around the control, skipping password and hidden inputs (a
+ * CSRF token changes on every load). Outside any form or dialog it is the
+ * page path plus the text of the list row or card holding the control, so
+ * "Delete" on two different rows of one inbox are two actions.
+ * ES5 on purpose: it runs in whatever page the agent is on.
+ */
+export const COMMIT_PROBE_FN = `function(mode){
+  var MAX_FIELDS=200,MAX_VALUE=2000,MAX_DEPTH=10;
+  function norm(s){return String(s==null?'':s).replace(/\\s+/g,' ').trim()}
+  function attr(n,a){return (n&&n.getAttribute&&n.getAttribute(a))||''}
+  function tag(n){return String((n&&(n.localName||n.tagName))||'').toLowerCase()}
+  function parent(n){return n.parentElement||(n.parentNode&&n.parentNode.host)||null}
+  function textOf(n){return norm(typeof n.innerText==='string'?n.innerText:n.textContent)}
+  function editable(n){
+    for(var c=n;c&&c.nodeType===1;c=c.parentElement){
+      var v=c.getAttribute&&c.getAttribute('contenteditable');
+      if(v!=null)return v.toLowerCase()!=='false';
+    }
+    return false;
+  }
+  function clickable(n){
+    var t=tag(n),role=attr(n,'role').toLowerCase(),type=attr(n,'type').toLowerCase();
+    if(t==='button')return true;
+    if(t==='a'&&n.hasAttribute&&n.hasAttribute('href'))return true;
+    if(t==='input')return type==='submit'||type==='button'||type==='image';
+    return role==='button'||role==='link'||role==='menuitem';
+  }
+  // A link to another page is a plain GET: following it twice changes
+  // nothing. Only script links (href "#" or javascript:) and link-styled
+  // buttons can submit something.
+  function navigates(n){
+    if(tag(n)!=='a'||attr(n,'role').toLowerCase()==='button')return false;
+    var h=norm(attr(n,'href')).toLowerCase();
+    return h!==''&&h.charAt(0)!=='#'&&h.indexOf('javascript:')!==0;
+  }
+  function labelOf(n){
+    var aria=norm(attr(n,'aria-label'));
+    if(aria)return aria;
+    var by=attr(n,'aria-labelledby'),doc=n.ownerDocument;
+    if(by&&doc){
+      var parts=[],ids=by.split(/\\s+/);
+      for(var i=0;i<ids.length;i++){var r=ids[i]&&doc.getElementById(ids[i]);if(r)parts.push(textOf(r))}
+      var joined=norm(parts.join(' '));
+      if(joined)return joined;
+    }
+    if(tag(n)==='input'){
+      var type=attr(n,'type').toLowerCase();
+      var value=norm(n.value!=null?n.value:attr(n,'value'));
+      if(value)return value;
+      if(type==='image')return norm(attr(n,'alt'))||'Submit';
+      return type==='submit'?'Submit':'';
+    }
+    return textOf(n)||norm(attr(n,'title'));
+  }
+  function visible(n){
+    try{
+      if(typeof n.getClientRects==='function'&&n.getClientRects().length===0)return false;
+      var cs=typeof getComputedStyle==='function'?getComputedStyle(n):null;
+      if(cs&&(cs.display==='none'||cs.visibility==='hidden'))return false;
+    }catch(e){}
+    return true;
+  }
+  function formOf(n){
+    var f=n.form;
+    if(f&&tag(f)==='form')return f;
+    return n.closest?n.closest('form'):null;
+  }
+  function scopeOf(n){
+    return formOf(n)||(n.closest?n.closest('[role="dialog"],[role="alertdialog"],dialog'):null);
+  }
+  function values(scope){
+    var out=[],list=scope.querySelectorAll('input,textarea,select,[contenteditable]');
+    for(var i=0;i<list.length&&out.length<MAX_FIELDS;i++){
+      var f=list[i],t=tag(f),type=attr(f,'type').toLowerCase(),v;
+      if(t==='input'&&/^(hidden|password|submit|button|image|reset|file)$/.test(type))continue;
+      if(!visible(f))continue;
+      if(t==='input'&&(type==='checkbox'||type==='radio')){
+        if(!f.checked)continue;
+        v=attr(f,'value')||'on';
+      }else if(t==='input'||t==='textarea'||t==='select'){
+        v=f.value;
+      }else{
+        if(!editable(f))continue;
+        var p=f.parentElement;
+        if(p&&editable(p))continue;
+        v=typeof f.innerText==='string'?f.innerText:f.textContent;
+      }
+      out.push(norm(v).slice(0,MAX_VALUE));
+    }
+    return out.join('\\n');
+  }
+  function fnv(s,h){
+    for(var i=0;i<s.length;i++){h^=s.charCodeAt(i);h=Math.imul(h,16777619)}
+    return ('0000000'+(h>>>0).toString(16)).slice(-8);
+  }
+  function result(control,label){
+    var scope=scopeOf(control),path=(typeof location!=='undefined'&&location.pathname)||'';
+    var row=!scope&&control.closest?control.closest('tr,li,article,[role="row"],[role="listitem"],[role="article"]'):null;
+    var basis=scope?values(scope):'path:'+path+(row?'\\nrow:'+textOf(row).slice(0,500):'');
+    return {label:label.slice(0,200),fingerprint:fnv(basis,2166136261)+fnv(basis,84696351),
+      origin:(typeof location!=='undefined'&&location.origin)||''};
+  }
+  var el=this;
+  if(el&&el.nodeType!==1)el=el.parentElement||null;
+  if(!el||el.nodeType!==1)return null;
+  if(mode==='click'){
+    for(var n=el,d=0;n&&n.nodeType===1&&d<MAX_DEPTH;n=parent(n),d++){
+      if(clickable(n)){if(navigates(n))return null;var l=labelOf(n);return l?result(n,l):null}
+    }
+    return null;
+  }
+  if(clickable(el)){if(navigates(el))return null;var own=labelOf(el);return own?result(el,own):null}
+  var t=tag(el);
+  if(mode==='press-plain'&&(t==='textarea'||editable(el)))return null;
+  var form=formOf(el);
+  if(!form||attr(form,'role').toLowerCase()==='search')return null;
+  var submit=null,controls=form.querySelectorAll('button,input'),searchField=false;
+  for(var i=0;i<controls.length;i++){
+    var c=controls[i],ct=tag(c),type=attr(c,'type').toLowerCase();
+    if(ct==='input'&&type==='search')searchField=true;
+    if(!submit&&((ct==='button'&&(type===''||type==='submit'))||(ct==='input'&&(type==='submit'||type==='image'))))submit=c;
+  }
+  if(!submit)return searchField?null:result(el,'Submit form');
+  var label=labelOf(submit);
+  return label?result(submit,label):null;
+}`
+
+/** Deep focused element (through shadow roots and same-origin frames), probed in one evaluate. */
+const FOCUSED_PROBE_EXPR = (mode: string) => `(function(){
+  var el=document.activeElement;
+  for(;;){
+    if(el&&el.shadowRoot&&el.shadowRoot.activeElement){el=el.shadowRoot.activeElement;continue}
+    if(el&&(el.tagName==='IFRAME'||el.tagName==='FRAME')){
+      try{var inner=el.contentDocument&&el.contentDocument.activeElement;if(inner){el=inner;continue}}catch(e){}
+    }
+    break;
+  }
+  if(!el)return null;
+  return (${COMMIT_PROBE_FN}).call(el,${JSON.stringify(mode)});
+})()`
+
+/** A held or very slow page must not stall the act; it then runs unguarded. */
+const PROBE_TIMEOUT_MS = 2_000
+
+/** A commit action about to run: its ledger key and how to describe it. */
+export interface CommitTarget {
+  key: string
+  /** The label the page shows, bounded. */
+  label: string
+  /** Origin of the page. */
+  site: string
+}
+
+export interface ProbeArgs {
+  kind: string
+  ref?: string
+  x?: number
+  y?: number
+  key?: string
+  button?: string
+}
+
+/** Act kinds that can commit; every other kind is never probed. */
+const PROBED_KINDS: ReadonlySet<string> = new Set([
+  'click',
+  'click_at',
+  'press',
+])
+
+/**
+ * The commit action this act call would perform, or undefined when it is none
+ * (or cannot be told). Never throws. `args` are the call's arguments after
+ * marks were resolved to a ref or a point.
+ */
+export async function probeCommitTarget(
+  session: BrowserSession,
+  page: number,
+  args: ProbeArgs,
+): Promise<CommitTarget | undefined> {
+  if (!PROBED_KINDS.has(args.kind)) return undefined
+  // Only the primary button activates a control.
+  if (args.button && args.button !== 'left') return undefined
+  // A dialog freezes the page; act refuses to run behind it anyway.
+  if (pageUiOf(session)?.pendingDialog(page)) return undefined
+  try {
+    const probe = await withTimeout(runProbe(session, page, args))
+    if (!probe) return undefined
+    const normalized = commitLabel(probe.label)
+    if (!normalized) return undefined
+    const site = originOf(session.pages.getInfo(page)?.url) ?? probe.origin
+    return {
+      key: `${site}|${normalized}|${probe.fingerprint}`,
+      label: probe.label.replace(/\s+/g, ' ').trim().slice(0, 120),
+      site,
+    }
+  } catch {
+    return undefined
+  }
+}
+
+async function runProbe(
+  session: BrowserSession,
+  page: number,
+  args: ProbeArgs,
+): Promise<ProbeResult | null> {
+  if (args.kind === 'press') {
+    const submit = args.key ? submitKey(args.key) : undefined
+    if (!submit) return null
+    const { session: cdp } = await session.pages.getSession(page)
+    const evaluated = await cdp.Runtime.evaluate({
+      expression: FOCUSED_PROBE_EXPR(
+        submit === 'plain' ? 'press-plain' : 'press',
+      ),
+      returnByValue: true,
+    })
+    return asProbe(evaluated.result?.value)
+  }
+  if (args.kind === 'click_at') {
+    if (args.x === undefined || args.y === undefined) return null
+    const { session: cdp } = await session.pages.getSession(page)
+    const hit = await cdp.DOM.getNodeForLocation({
+      x: Math.round(args.x),
+      y: Math.round(args.y),
+      includeUserAgentShadowDOM: false,
+      ignorePointerEventsNone: false,
+    })
+    if (!hit.backendNodeId) return null
+    return probeNode(cdp, hit.backendNodeId)
+  }
+  if (!args.ref) return null
+  const target = await session.observe(page).resolveRef(args.ref)
+  return probeNode(target.session, target.backendNodeId)
+}
+
+async function probeNode(
+  cdp: ProtocolApi,
+  backendNodeId: number,
+): Promise<ProbeResult | null> {
+  const resolved = await cdp.DOM.resolveNode({ backendNodeId })
+  const objectId = resolved.object?.objectId
+  if (!objectId) return null
+  try {
+    const called = await cdp.Runtime.callFunctionOn({
+      functionDeclaration: COMMIT_PROBE_FN,
+      objectId,
+      arguments: [{ value: 'click' }],
+      returnByValue: true,
+    })
+    return asProbe(called.result?.value)
+  } finally {
+    await cdp.Runtime.releaseObject({ objectId }).catch(() => {})
+  }
+}
+
+function asProbe(value: unknown): ProbeResult | null {
+  if (typeof value !== 'object' || value === null) return null
+  const probe = value as Record<string, unknown>
+  if (
+    typeof probe.label !== 'string' ||
+    typeof probe.fingerprint !== 'string' ||
+    typeof probe.origin !== 'string'
+  ) {
+    return null
+  }
+  return {
+    label: probe.label,
+    fingerprint: probe.fingerprint,
+    origin: probe.origin,
+  }
+}
+
+function originOf(url: string | undefined): string | undefined {
+  if (!url) return undefined
+  try {
+    const origin = new URL(url).origin
+    return origin && origin !== 'null' ? origin : undefined
+  } catch {
+    return undefined
+  }
+}
+
+async function withTimeout<T>(work: Promise<T>): Promise<T | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    return await Promise.race([
+      work,
+      new Promise<null>((resolve) => {
+        timer = setTimeout(() => resolve(null), PROBE_TIMEOUT_MS)
+      }),
+    ])
+  } finally {
+    clearTimeout(timer)
+    work.catch(() => {})
+  }
+}
+
+/** Structured code of a refused repeat. */
+export const REPEAT_COMMIT_CODE = 'repeat_commit_action'
+
+/**
+ * The refusal for a repeat of a commit action this caller already started:
+ * plain words for the model, and the same facts in structuredContent.
+ */
+export function repeatRefusal(
+  kind: string,
+  entry: ActionLedgerEntry,
+  attended: boolean | undefined,
+  now = Date.now(),
+): ToolResult {
+  const completed = entry.status === 'done'
+  const when = formatWhen(entry.startedAt, now)
+  const unsure =
+    attended === false
+      ? 'If you cannot tell, stop and report this step as blocked: nobody is watching this run to ask.'
+      : 'If you cannot tell, ask the user with the ask_user tool.'
+  const text = [
+    `act ${kind} was not run: this looks like a repeat of "${entry.label}" on ${entry.site}, which this task already started at ${when} and ${completed ? 'completed' : 'never confirmed'}.`,
+    'Check the real site first for whether it went through (for example the orders page, the sent folder, or a confirmation message).',
+    'If it did not go through, call act again with repeat: true.',
+    unsure,
+  ].join(' ')
+  return {
+    ...errorResult(text),
+    structuredContent: {
+      code: REPEAT_COMMIT_CODE,
+      label: entry.label,
+      site: entry.site,
+      startedAt: new Date(entry.startedAt).toISOString(),
+      status: completed ? 'completed' : 'unconfirmed',
+    },
+  }
+}
+
+function formatWhen(startedAt: number, now: number): string {
+  const iso = new Date(startedAt).toISOString()
+  const stamp = `${iso.slice(0, 10)} ${iso.slice(11, 16)} UTC`
+  const minutes = Math.max(0, Math.round((now - startedAt) / 60_000))
+  const ago =
+    minutes < 1
+      ? 'moments ago'
+      : minutes < 120
+        ? `${minutes} min ago`
+        : `${Math.round(minutes / 60)} h ago`
+  return `${stamp} (${ago})`
+}
+
+/**
+ * Errors thrown before any input reached the page: the ref did not resolve
+ * or the target was covered (refused without clicking). Anything else may
+ * have dispatched, so its note stays as "unknown".
+ */
+export function failedBeforeDispatch(error: unknown): boolean {
+  if (!(error instanceof Error)) return false
+  if (error.name === 'ElementCoveredError') return true
+  return /^(Unknown ref |Stale ref )|Element not found in DOM/.test(
+    error.message,
+  )
+}
+
+/**
+ * Runs `work` (one act action) under the ledger:
+ *   repeat found and not `repeat` → refusal, `work` never runs
+ *   otherwise → note "started" → work → "done" / "unknown" / removed
+ * `work` reports whether it ran (`ran: false` for a validation error or a
+ * page that refused the act before any input). Ledger failures never fail
+ * the action.
+ */
+export async function runLedgered<T>(
+  ledger: ActionLedger,
+  callerId: string,
+  target: CommitTarget,
+  options: { kind: string; repeat?: boolean; attended?: boolean },
+  work: () => Promise<{ value: T; ran: boolean | 'unconfirmed' }>,
+): Promise<{ refused: ToolResult } | { value: T }> {
+  if (!options.repeat) {
+    const prior = await ledger.find(callerId, target.key).catch(() => undefined)
+    if (prior) {
+      return { refused: repeatRefusal(options.kind, prior, options.attended) }
+    }
+  }
+  await ledger
+    .start({
+      callerId,
+      key: target.key,
+      label: target.label,
+      site: target.site,
+      kind: options.kind,
+      startedAt: Date.now(),
+    })
+    .catch(() => {})
+  let outcome: { value: T; ran: boolean | 'unconfirmed' }
+  try {
+    outcome = await work()
+  } catch (error) {
+    await (failedBeforeDispatch(error)
+      ? ledger.discard(callerId, target.key)
+      : ledger.settle(callerId, target.key, 'unknown')
+    ).catch(() => {})
+    throw error
+  }
+  await (outcome.ran === false
+    ? ledger.discard(callerId, target.key)
+    : ledger.settle(
+        callerId,
+        target.key,
+        outcome.ran === true ? 'done' : 'unknown',
+      )
+  ).catch(() => {})
+  return { value: outcome.value }
+}

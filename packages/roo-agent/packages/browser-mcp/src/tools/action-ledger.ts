@@ -1,0 +1,184 @@
+/**
+ * The action ledger: notes of commit actions (place order, pay, send, post,
+ * delete...) an agent started, so a retried step cannot do one twice.
+ *
+ *   act ─► classify target (act-commit-guard.ts)
+ *          │ commit action?
+ *          ├─► find(caller, key) ── found ─► refuse, unless repeat: true
+ *          ├─► start(entry)            "started", written before the input
+ *          ├─► run the action
+ *          └─► settle(done | unknown), or discard when it provably never ran
+ *
+ * A retry can come after a failure, a crash or a server restart (runs resume),
+ * so the server passes a ledger that persists to disk (apps/server
+ * action-ledger-store.ts). Tools only see this interface; with no ledger in the
+ * ToolContext, act behaves exactly as without the feature.
+ */
+
+/**
+ * `started`: written before the input was dispatched; a crash or restart
+ * leaves it here. `done`: the input went through without error. `unknown`: the
+ * call failed after the input may have been dispatched.
+ */
+export type ActionLedgerStatus = 'started' | 'done' | 'unknown'
+
+export interface ActionLedgerEntry {
+  /** Owner of the note (`conversation:<id>`, `mcp:<session>`); notes never cross callers. */
+  callerId: string
+  /** origin + normalized label + scope fingerprint; see act-commit-guard.ts. */
+  key: string
+  /** The control's label as the page showed it (bounded), for the refusal text. */
+  label: string
+  /** Origin of the page the action ran on. */
+  site: string
+  /** The act kind that performed it (click, click_at, press). */
+  kind: string
+  status: ActionLedgerStatus
+  /** Epoch ms when the action was written down. */
+  startedAt: number
+  /** Epoch ms of the last status change. */
+  updatedAt: number
+}
+
+export type ActionLedgerStart = Omit<ActionLedgerEntry, 'status' | 'updatedAt'>
+
+/**
+ * Where commit actions are written down. Implementations must tolerate being
+ * called concurrently; act awaits each call but never fails an action because
+ * the ledger did (it catches and carries on).
+ */
+export interface ActionLedger {
+  /** The live (unexpired) note for this caller and key, if any. */
+  find(callerId: string, key: string): Promise<ActionLedgerEntry | undefined>
+  /** Writes a fresh `started` note, replacing any earlier one for the key. */
+  start(entry: ActionLedgerStart): Promise<void>
+  /** Records how the action ended. A note that is gone stays gone. */
+  settle(
+    callerId: string,
+    key: string,
+    status: Exclude<ActionLedgerStatus, 'started'>,
+  ): Promise<void>
+  /** Removes the note: the action provably never dispatched any input. */
+  discard(callerId: string, key: string): Promise<void>
+}
+
+/** How long a note blocks a repeat. A task resumed later than this starts fresh. */
+export const ACTION_LEDGER_TTL_MS = 24 * 60 * 60 * 1000
+/** Upper bound on stored notes; the oldest go first past it. */
+export const ACTION_LEDGER_MAX_ENTRIES = 5_000
+
+export interface MemoryActionLedgerOptions {
+  ttlMs?: number
+  maxEntries?: number
+  now?: () => number
+}
+
+/**
+ * The ledger kept in memory: what tests use, and the state the server's file
+ * ledger loads into and persists from. Expired notes are invisible to `find`
+ * and dropped by `entries()`.
+ */
+export class MemoryActionLedger implements ActionLedger {
+  private readonly notes = new Map<string, ActionLedgerEntry>()
+  private readonly ttlMs: number
+  private readonly maxEntries: number
+  private readonly now: () => number
+
+  constructor(
+    initial: Iterable<ActionLedgerEntry> = [],
+    options: MemoryActionLedgerOptions = {},
+  ) {
+    this.ttlMs = options.ttlMs ?? ACTION_LEDGER_TTL_MS
+    this.maxEntries = options.maxEntries ?? ACTION_LEDGER_MAX_ENTRIES
+    this.now = options.now ?? Date.now
+    for (const entry of initial) {
+      this.notes.set(noteId(entry.callerId, entry.key), { ...entry })
+    }
+    this.prune()
+  }
+
+  async find(
+    callerId: string,
+    key: string,
+  ): Promise<ActionLedgerEntry | undefined> {
+    const entry = this.notes.get(noteId(callerId, key))
+    if (!entry || this.expired(entry)) return undefined
+    return { ...entry }
+  }
+
+  async start(entry: ActionLedgerStart): Promise<void> {
+    const id = noteId(entry.callerId, entry.key)
+    // Re-inserting moves the note to the end, so the size cap drops the oldest.
+    this.notes.delete(id)
+    this.notes.set(id, {
+      ...entry,
+      status: 'started',
+      updatedAt: entry.startedAt,
+    })
+    this.prune()
+  }
+
+  async settle(
+    callerId: string,
+    key: string,
+    status: Exclude<ActionLedgerStatus, 'started'>,
+  ): Promise<void> {
+    const entry = this.notes.get(noteId(callerId, key))
+    if (!entry) return
+    entry.status = status
+    entry.updatedAt = this.now()
+  }
+
+  async discard(callerId: string, key: string): Promise<void> {
+    this.notes.delete(noteId(callerId, key))
+  }
+
+  /** Every live note, oldest first (what a persistent ledger writes out). */
+  entries(): ActionLedgerEntry[] {
+    this.prune()
+    return [...this.notes.values()].map((entry) => ({ ...entry }))
+  }
+
+  private expired(entry: ActionLedgerEntry): boolean {
+    return this.now() - entry.startedAt > this.ttlMs
+  }
+
+  private prune(): void {
+    for (const [id, entry] of this.notes) {
+      if (this.expired(entry)) this.notes.delete(id)
+    }
+    const excess = this.notes.size - this.maxEntries
+    if (excess <= 0) return
+    let dropped = 0
+    for (const id of this.notes.keys()) {
+      if (dropped++ >= excess) break
+      this.notes.delete(id)
+    }
+  }
+}
+
+function noteId(callerId: string, key: string): string {
+  return `${callerId}\u0000${key}`
+}
+
+/** Narrows untrusted JSON (a ledger file) to a well-formed entry. */
+export function isActionLedgerEntry(
+  value: unknown,
+): value is ActionLedgerEntry {
+  if (typeof value !== 'object' || value === null) return false
+  const entry = value as Record<string, unknown>
+  return (
+    typeof entry.callerId === 'string' &&
+    typeof entry.key === 'string' &&
+    typeof entry.label === 'string' &&
+    typeof entry.site === 'string' &&
+    typeof entry.kind === 'string' &&
+    (entry.status === 'started' ||
+      entry.status === 'done' ||
+      entry.status === 'unknown') &&
+    typeof entry.startedAt === 'number' &&
+    Number.isFinite(entry.startedAt) &&
+    typeof entry.updatedAt === 'number' &&
+    Number.isFinite(entry.updatedAt)
+  )
+}

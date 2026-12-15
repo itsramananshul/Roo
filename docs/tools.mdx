@@ -52,6 +52,8 @@ Roo serves **57 browser tools** and **19 server tools** on one MCP catalogue. It
 | `downloads` | List recent downloads, wait for one to start or finish and get its path, or cancel one. A plain wait returns the oldest download not yet collected, so two downloads are never mixed up. A long wait reports "still downloading" instead of failing. | Changes state |
 | `consent_dismiss` | Dismiss a cookie-consent banner, always choosing reject or only-necessary, never accept. | Changes state |
 
+**A task is never done twice.** Before `act` clicks a button that commits something (place order, buy, pay, confirm, submit, send, post, book, delete, subscribe, sign up and similar), or presses Enter to submit a form, Roo writes the action down. If the same task tries the same action again (same site, same button, same form contents), for example after a failure, a crash or a restart, `act` refuses and says when the action was first started and whether it completed. The agent then checks the site (orders page, sent folder, confirmation message) and either passes `repeat: true` to run it once more or asks you. Ordinary links to other pages are never blocked: following a link twice changes nothing. Notes are kept in `action-ledger.json` in the Roo data folder for 24 hours.
+
 ### Checking and showing results
 
 | Tool | What it does | Access |
