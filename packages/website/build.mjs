@@ -92,6 +92,8 @@ const slugify = (text) =>
     .trim()
     .replace(/\s+/g, '-')
 
+// The address search engines should use for every page.
+const SITE = 'https://roo.anshullabs.com'
 const pageUrl = (slug) => (slug === 'index' ? '/docs' : `/docs/${slug}`)
 
 /** Rewrites a docs link (`side-panel.mdx#x`, `images/a.png`) to its site path. */
@@ -189,6 +191,7 @@ for (const [i, { slug, group }] of flat.entries()) {
   const page = template
     .replaceAll('{{title}}', escapeHtml(meta.title ?? slug))
     .replaceAll('{{description}}', escapeHtml(meta.description ?? ''))
+    .replaceAll('{{url}}', `${SITE}${pageUrl(slug)}`)
     .replace('{{group}}', escapeHtml(group))
     .replace('{{nav}}', navHtml(slug))
     .replace('{{toc}}', tocHtml)
@@ -200,5 +203,18 @@ for (const [i, { slug, group }] of flat.entries()) {
   mkdirSync(dirname(dest), { recursive: true })
   writeFileSync(dest, page)
 }
+
+// Search engines: every page, and where the list of pages is.
+const today = new Date().toISOString().slice(0, 10)
+const urls = ['/', ...flat.map(({ slug }) => pageUrl(slug))]
+writeFileSync(
+  join(out, 'sitemap.xml'),
+  `<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+${urls.map((u) => `  <url><loc>${SITE}${u === '/' ? '/' : u}</loc><lastmod>${today}</lastmod></url>`).join('\n')}
+</urlset>
+`,
+)
+writeFileSync(join(out, 'robots.txt'), `User-agent: *\nAllow: /\nDisallow: /api/\n\nSitemap: ${SITE}/sitemap.xml\n`)
 
 console.log(`Built the landing page and ${flat.length} docs pages into dist/`)
