@@ -1,5 +1,5 @@
 diff --git a/chrome/browser/ui/views/frame/browser_view.cc b/chrome/browser/ui/views/frame/browser_view.cc
-index ea25c0c141ee6ee464049f39af1b349c0dd3a014..f147966bd152f7d9b6b434a97937489a72f610be 100644
+index ea25c0c141ee6ee464049f39af1b349c0dd3a014..5ad610e2cfaa762387d4ecd8551229c1fef71345 100644
 --- a/chrome/browser/ui/views/frame/browser_view.cc
 +++ b/chrome/browser/ui/views/frame/browser_view.cc
 @@ -59,6 +59,8 @@
@@ -29,7 +29,15 @@ index ea25c0c141ee6ee464049f39af1b349c0dd3a014..f147966bd152f7d9b6b434a97937489a
  #include "ui/gfx/color_utils.h"
  #include "ui/gfx/geometry/outsets.h"
  #include "ui/gfx/geometry/point.h"
-@@ -482,6 +488,47 @@ void CheckFocusListForCycles(views::View* const start_view) {
+@@ -347,6 +353,7 @@
+ #include "ui/gfx/geometry/size.h"
+ #include "ui/gfx/scoped_canvas.h"
+ #include "ui/gfx/scrollbar_size.h"
++#include "ui/native_theme/native_theme.h"
+ #include "ui/views/accessibility/view_accessibility.h"
+ #include "ui/views/accessibility/view_accessibility_utils.h"
+ #include "ui/views/animation/compositor_animation_runner.h"
+@@ -482,6 +489,47 @@ void CheckFocusListForCycles(views::View* const start_view) {
 
  #endif  // DCHECK_IS_ON()
 
@@ -77,7 +85,7 @@ index ea25c0c141ee6ee464049f39af1b349c0dd3a014..f147966bd152f7d9b6b434a97937489a
  bool GetGestureCommand(ui::GestureEvent* event, int* command) {
    DCHECK(command);
    *command = 0;
-@@ -888,6 +935,46 @@ class BrowserView::PipExclusionObserverImpl
+@@ -888,6 +936,46 @@ class BrowserView::PipExclusionObserverImpl
  ///////////////////////////////////////////////////////////////////////////////
  // BrowserView, public:
 
@@ -124,7 +132,7 @@ index ea25c0c141ee6ee464049f39af1b349c0dd3a014..f147966bd152f7d9b6b434a97937489a
  BrowserView::BrowserView(BrowserWindowInterface* browser)
      : views::ClientView(nullptr, nullptr),
        exclusive_access_context_(
-@@ -1057,6 +1144,53 @@ BrowserView::BrowserView(BrowserWindowInterface* browser)
+@@ -1057,6 +1145,53 @@ BrowserView::BrowserView(BrowserWindowInterface* browser)
                            base::Unretained(this), CanFullscreen()));
    UpdateFullscreenAllowedFromPolicy(CanFullscreen());
 
@@ -178,7 +186,7 @@ index ea25c0c141ee6ee464049f39af1b349c0dd3a014..f147966bd152f7d9b6b434a97937489a
    WebUIContentsPreloadManager::GetInstance()->WarmupForBrowser(browser_.get());
 
    browser_->GetFeatures().InitPostBrowserViewConstruction(this);
-@@ -5231,6 +5365,15 @@ bool BrowserView::AcceleratorPressed(const ui::Accelerator& accelerator) {
+@@ -5231,6 +5366,15 @@ bool BrowserView::AcceleratorPressed(const ui::Accelerator& accelerator) {
      return true;
    }
 
@@ -194,7 +202,7 @@ index ea25c0c141ee6ee464049f39af1b349c0dd3a014..f147966bd152f7d9b6b434a97937489a
    int command_id;
    // Though AcceleratorManager should not send unknown |accelerator| to us, it's
    // still possible the command cannot be executed now.
-@@ -5658,6 +5801,16 @@ void BrowserView::LoadAccelerators() {
+@@ -5658,6 +5802,16 @@ void BrowserView::LoadAccelerators() {
          accelerator, ui::AcceleratorManager::kNormalPriority, this);
    }
 
@@ -211,7 +219,7 @@ index ea25c0c141ee6ee464049f39af1b349c0dd3a014..f147966bd152f7d9b6b434a97937489a
    // Register the Esc accelerators (both press and release) to ensure they are
    // sent to the ExclusiveAccessManager for press-and-hold fullscreen exit.
    ui::Accelerator escape_pressed(ui::VKEY_ESCAPE, ui::EF_NONE,
-@@ -5810,6 +5963,70 @@ void BrowserView::UpdateAcceleratorMetrics(const ui::Accelerator& accelerator,
+@@ -5810,6 +5964,94 @@ void BrowserView::UpdateAcceleratorMetrics(const ui::Accelerator& accelerator,
  #endif
  }
 
@@ -230,6 +238,30 @@ index ea25c0c141ee6ee464049f39af1b349c0dd3a014..f147966bd152f7d9b6b434a97937489a
 +
 +SkColor BrowserView::GetRooProfileChromeColor(bool toolbar,
 +                                             SkColor target) const {
++  const auto* prefs = GetProfile()->GetPrefs();
++  if (browseros::UsesNewLook(prefs) && GetProfile()->IsRegularProfile() &&
++      ui::NativeTheme::GetInstanceForNativeUi()->preferred_contrast() !=
++          ui::NativeTheme::PreferredContrast::kMore &&
++      !ThemeServiceFactory::GetForProfile(GetProfile())->UsingExtensionTheme()) {
++    const bool dark =
++        ThemeServiceFactory::GetForProfile(GetProfile())->BrowserUsesDarkColors();
++    if (toolbar) {
++      target = dark ? SkColorSetRGB(0x1D, 0x1E, 0x20) : SK_ColorWHITE;
++    } else {
++      target = dark ? SkColorSetRGB(0x19, 0x1A, 0x1C)
++                    : SkColorSetRGB(0xF6, 0xF6, 0xF7);
++    }
++    if (prefs->GetBoolean(browseros::prefs::kAppearanceProfileColors)) {
++      const auto tint = SkColorSetA(
++          static_cast<SkColor>(
++              prefs->GetInteger(browseros::prefs::kAppearanceProfileColor)),
++          SK_AlphaOPAQUE);
++      const float intensity = std::clamp(
++          prefs->GetInteger(browseros::prefs::kAppearanceProfileIntensity),
++          0, 60) / 100.0f;
++      target = color_utils::AlphaBlend(tint, target, intensity);
++    }
++  }
 +  return roo_profile_color_transition_
 +             ? roo_profile_color_transition_->Color(toolbar, target)
 +             : target;

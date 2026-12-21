@@ -102,7 +102,7 @@ export const ChatModelSelector: FC<ChatModelSelectorProps> = ({
       <DropdownMenuContent
         side={side}
         align={side === 'top' ? 'end' : 'start'}
-        className="w-64"
+        className="roo-v13-popover w-64"
       >
         <DropdownMenuLabel>Model</DropdownMenuLabel>
         {models.length > 0 && (

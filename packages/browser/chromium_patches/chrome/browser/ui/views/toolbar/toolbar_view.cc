@@ -1,5 +1,5 @@
 diff --git a/chrome/browser/ui/views/toolbar/toolbar_view.cc b/chrome/browser/ui/views/toolbar/toolbar_view.cc
-index bfc981b7ee720c039cd927c5cfc717ed72fa1bd5..62b6a34929957cf83a85ddf1276ec8e1e7ad8b92 100644
+index bfc981b7ee720c039cd927c5cfc717ed72fa1bd5..bc9c16f96a39a7fa00e1b40844a138560dccefab 100644
 --- a/chrome/browser/ui/views/toolbar/toolbar_view.cc
 +++ b/chrome/browser/ui/views/toolbar/toolbar_view.cc
 @@ -5,6 +5,7 @@
@@ -51,7 +51,7 @@ index bfc981b7ee720c039cd927c5cfc717ed72fa1bd5..62b6a34929957cf83a85ddf1276ec8e1
  #include "ui/views/view.h"
  #include "ui/views/view_class_properties.h"
  #include "ui/views/view_utils.h"
-@@ -185,6 +195,60 @@ DEFINE_UI_CLASS_PROPERTY_KEY(bool, kActionItemUnderlineIndicatorKey, false)
+@@ -185,6 +195,63 @@ DEFINE_UI_CLASS_PROPERTY_KEY(bool, kActionItemUnderlineIndicatorKey, false)
 
  namespace {
 
@@ -68,6 +68,9 @@ index bfc981b7ee720c039cd927c5cfc717ed72fa1bd5..62b6a34929957cf83a85ddf1276ec8e1
 +
 +  void OnPaint(gfx::Canvas* canvas) override {
 +    View::OnPaint(canvas);
++    if (browseros::UsesNewLook(browser_view_->GetProfile()->GetPrefs())) {
++      return;
++    }
 +    cc::PaintFlags flags;
 +    flags.setAntiAlias(true);
 +    flags.setColor(GetColorProvider()->GetColor(kColorToolbarButtonIcon));
@@ -112,7 +115,7 @@ index bfc981b7ee720c039cd927c5cfc717ed72fa1bd5..62b6a34929957cf83a85ddf1276ec8e1
  // Gets the display mode for a given browser.
  ToolbarView::DisplayMode GetDisplayMode(BrowserWindowInterface* browser) {
    // Checked in this order because even tabbed PWAs use the CUSTOM_TAB
-@@ -409,7 +473,14 @@ void ToolbarView::Init() {
+@@ -409,7 +476,14 @@ void ToolbarView::Init() {
    // profile (only regular and incognito profiles host extensions).
    if (!browser_->GetProfile()->IsGuestSession() &&
        !features::IsWebUIExtensionsContainerEnabled()) {
@@ -128,7 +131,7 @@ index bfc981b7ee720c039cd927c5cfc717ed72fa1bd5..62b6a34929957cf83a85ddf1276ec8e1
 
      toolbar_divider = std::make_unique<ToolbarDivider>();
    }
-@@ -424,6 +495,29 @@ void ToolbarView::Init() {
+@@ -424,6 +498,29 @@ void ToolbarView::Init() {
  #endif
 
    // Always add children in order from left to right, for accessibility.
@@ -158,7 +161,7 @@ index bfc981b7ee720c039cd927c5cfc717ed72fa1bd5..62b6a34929957cf83a85ddf1276ec8e1
    if (!features::IsWebUIBackForwardButtonEnabled()) {
      back_ = AddChildView(std::make_unique<BackForwardButton>(
          BackForwardButton::Direction::kBack,
-@@ -478,6 +572,19 @@ void ToolbarView::Init() {
+@@ -478,6 +575,19 @@ void ToolbarView::Init() {
      contextual_tasks_button_ = AddChildViewAt(std::move(button), 0);
    }
 
@@ -178,20 +181,35 @@ index bfc981b7ee720c039cd927c5cfc717ed72fa1bd5..62b6a34929957cf83a85ddf1276ec8e1
    if (location_bar_view) {
      location_bar_view_ = AddChildView(std::move(location_bar_view));
      location_bar_ = location_bar_view_;
-@@ -598,6 +705,12 @@ void ToolbarView::Init() {
+@@ -598,7 +708,15 @@ void ToolbarView::Init() {
      avatar_ = AddChildView(std::make_unique<AvatarToolbarButton>(browser_));
      bool show_avatar_toolbar_button =
          AvatarToolbarButtonInterface::CanShowForProfile(browser_->GetProfile());
+-    avatar_->SetVisible(show_avatar_toolbar_button);
 +    // BrowserOS: browseros.show_avatar_button can hide it, e.g. forced off by
 +    // --disable-browseros-features=AvatarButton. Nothing changes the avatar's
 +    // visibility after this, so reading the pref once per window is enough.
 +    if (!prefs->GetBoolean(browseros::prefs::kShowAvatarButton)) {
 +      show_avatar_toolbar_button = false;
 +    }
-     avatar_->SetVisible(show_avatar_toolbar_button);
++    avatar_->SetVisible(show_avatar_toolbar_button &&
++                        !(UsesRooDesktopToolbarMetrics() &&
++                          browser_->GetProfile()->IsRegularProfile()));
    }
 
-@@ -1391,6 +1504,9 @@ gfx::Size ToolbarView::CalculatePreferredSize(
+   // Only manage the overflow button when there are at least some views
+@@ -664,9 +782,7 @@ void ToolbarView::Init() {
+       base::BindRepeating(&ToolbarView::OnShowHomeButtonChanged,
+                           base::Unretained(this)));
+
+-  if (home_) {
+-    home_->SetVisible(show_home_button_.GetValue());
+-  }
++  OnShowHomeButtonChanged();
+
+   auto* vertical_tab_strip_state_controller =
+       tabs::VerticalTabStripStateController::From(browser_view_->browser());
+@@ -1391,6 +1507,9 @@ gfx::Size ToolbarView::CalculatePreferredSize(
          size.SetToMin({size.width(), max_height});
        }
    }
@@ -201,7 +219,7 @@ index bfc981b7ee720c039cd927c5cfc717ed72fa1bd5..62b6a34929957cf83a85ddf1276ec8e1
    size.set_height(size.height() * size_animation_.GetCurrentValue());
    return size;
  }
-@@ -1429,6 +1545,9 @@ gfx::Size ToolbarView::GetMinimumSize() const {
+@@ -1429,6 +1548,9 @@ gfx::Size ToolbarView::GetMinimumSize() const {
              default_margin + overflow_button_->GetMinimumSize().width(), 0);
        }
    }
@@ -211,7 +229,7 @@ index bfc981b7ee720c039cd927c5cfc717ed72fa1bd5..62b6a34929957cf83a85ddf1276ec8e1
    size.set_height(size.height() * size_animation_.GetCurrentValue());
    return size;
  }
-@@ -1666,9 +1785,57 @@ void ToolbarView::InitLayout() {
+@@ -1666,9 +1788,69 @@ void ToolbarView::InitLayout() {
      }
    }
 
@@ -233,6 +251,18 @@ index bfc981b7ee720c039cd927c5cfc717ed72fa1bd5..62b6a34929957cf83a85ddf1276ec8e1
 +    return;
 +  }
 +  const bool compact = UsesRooDesktopToolbarMetrics();
++  OnShowHomeButtonChanged();
++  if (split_tabs_) {
++    split_tabs_->UpdateButtonVisibility();
++  }
++  if (avatar_) {
++    const auto* prefs = browser_->GetProfile()->GetPrefs();
++    const bool new_regular_window = compact && browser_->GetProfile()->IsRegularProfile();
++    avatar_->SetVisible(!new_regular_window &&
++                        prefs->GetBoolean(browseros::prefs::kShowAvatarButton) &&
++                        AvatarToolbarButtonInterface::CanShowForProfile(
++                            browser_->GetProfile()));
++  }
 +  if (!compact && !roo_toolbar_metrics_applied_) {
 +    return;
 +  }
@@ -269,7 +299,7 @@ index bfc981b7ee720c039cd927c5cfc717ed72fa1bd5..62b6a34929957cf83a85ddf1276ec8e1
  void ToolbarView::LayoutCommon() {
    DCHECK(display_mode_ == DisplayMode::kNormal);
 
-@@ -1742,6 +1909,11 @@ void ToolbarView::LayoutCommon() {
+@@ -1742,6 +1924,11 @@ void ToolbarView::LayoutCommon() {
        interior_margin.set_right(0);
      }
    }
@@ -281,7 +311,17 @@ index bfc981b7ee720c039cd927c5cfc717ed72fa1bd5..62b6a34929957cf83a85ddf1276ec8e1
    layout_manager_->SetInteriorMargin(interior_margin);
 
    // Extend buttons to the window edge if we're either in a maximized or
-@@ -2106,6 +2278,7 @@ void ToolbarView::OnTouchUiChanged() {
+@@ -2086,7 +2273,8 @@ void ToolbarView::OnShowForwardButtonChanged() {
+
+ void ToolbarView::OnShowHomeButtonChanged() {
+   if (home_) {
+-    home_->SetVisible(show_home_button_.GetValue());
++    home_->SetVisible(!UsesRooDesktopToolbarMetrics() &&
++                      show_home_button_.GetValue());
+   }
+ }
+
+@@ -2106,6 +2294,7 @@ void ToolbarView::OnTouchUiChanged() {
                                        gfx::Insets::VH(0, location_bar_margin));
      }
 
