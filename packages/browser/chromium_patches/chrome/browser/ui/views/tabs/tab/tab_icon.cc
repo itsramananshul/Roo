@@ -1,12 +1,13 @@
 diff --git a/chrome/browser/ui/views/tabs/tab/tab_icon.cc b/chrome/browser/ui/views/tabs/tab/tab_icon.cc
-index 496a254fc9e4943b14e918a63eedb936e6644310..863916daeb989ee25128b3552bc375414f5c17e3 100644
+index 496a254fc9e4943b14e918a63eedb936e6644310..0ecdb78a5d580139b3f7a710e566db95b223b88f 100644
 --- a/chrome/browser/ui/views/tabs/tab/tab_icon.cc
 +++ b/chrome/browser/ui/views/tabs/tab/tab_icon.cc
-@@ -6,5 +6,17 @@
+@@ -6,5 +6,18 @@
 
 +#include <algorithm>
 +#include <array>
 +#include <functional>
++#include <optional>
 +#include <string_view>
 +#include <utility>
 +
@@ -20,7 +21,7 @@ index 496a254fc9e4943b14e918a63eedb936e6644310..863916daeb989ee25128b3552bc37541
 +#include "base/strings/string_util.h"
 +#include "base/task/cancelable_task_tracker.h"
  #include "base/metrics/histogram_functions.h"
-@@ -13,4 +25,8 @@
+@@ -13,4 +26,8 @@
  #include "base/trace_event/trace_event.h"
 +#include "cc/paint/color_filter.h"
 +#include "cc/paint/paint_image_builder.h"
@@ -29,12 +30,12 @@ index 496a254fc9e4943b14e918a63eedb936e6644310..863916daeb989ee25128b3552bc37541
 +#include "chrome/browser/favicon/large_icon_service_factory.h"
 +#include "chrome/browser/roo/core/roo_site_logo.h"
  #include "chrome/browser/ui/browser_element_identifiers.h"
-@@ -25,2 +41,4 @@
+@@ -25,2 +42,4 @@
  #include "chrome/browser/ui/views/dotted_icon.h"
 +#include "components/favicon/core/large_icon_service.h"
 +#include "components/favicon_base/favicon_types.h"
  #include "components/feature_engagement/public/feature_constants.h"
-@@ -29,2 +47,11 @@
+@@ -29,2 +48,11 @@
  #include "components/prefs/pref_service.h"
 +#include "content/public/browser/page.h"
 +#include "content/public/browser/render_frame_host.h"
@@ -46,12 +47,12 @@ index 496a254fc9e4943b14e918a63eedb936e6644310..863916daeb989ee25128b3552bc37541
 +#include "third_party/skia/include/core/SkImage.h"
 +#include "third_party/skia/include/core/SkSamplingOptions.h"
  #include "ui/base/metadata/metadata_impl_macros.h"
-@@ -43,2 +70,4 @@
+@@ -43,2 +71,4 @@
  #include "ui/gfx/favicon_size.h"
 +#include "ui/gfx/font_list.h"
 +#include "ui/gfx/geometry/skia_conversions.h"
  #include "ui/gfx/geometry/transform_util.h"
-@@ -61,2 +90,50 @@ constexpr int kLoadingAnimationStrokeWidthDp = 2;
+@@ -61,2 +91,50 @@ constexpr int kLoadingAnimationStrokeWidthDp = 2;
 
 +std::u16string MonogramForSite(const GURL& url) {
 +  std::string_view host = url.host();
@@ -102,7 +103,7 @@ index 496a254fc9e4943b14e918a63eedb936e6644310..863916daeb989ee25128b3552bc37541
 +}
 +
  bool NetworkStateIsAnimated(tabs::TabNetworkState network_state) {
-@@ -99,2 +176,273 @@ DEFINE_CUSTOM_ELEMENT_EVENT_TYPE(kDiscardAnimationFinishes);
+@@ -99,2 +177,274 @@ DEFINE_CUSTOM_ELEMENT_EVENT_TYPE(kDiscardAnimationFinishes);
  // Helper class that manages the favicon crash animation.
 +// Artwork for the expanded pinned grid. Regular tab favicons can be padded or
 +// scaled by the favicon driver. Download these candidates at their original
@@ -123,12 +124,12 @@ index 496a254fc9e4943b14e918a63eedb936e6644310..863916daeb989ee25128b3552bc37541
 +    if (bounds.IsEmpty()) {
 +      return;
 +    }
-+    const auto* colors = host_->GetColorProvider();
-+    if (!colors) {
++    if (!host_->GetColorProvider()) {
 +      return;
 +    }
-+    const SkColor ink = colors->GetColor(ui::kColorSysOnSurfaceVariant);
-+    for (const auto& [icon, quality, monochrome] : images_) {
++    const SkColor ink = host_->GetFaviconForeground();
++    const SkColor background = host_->GetFaviconBackground();
++    for (const auto& [icon, quality, monochrome_ink] : images_) {
 +      if (!icon) {
 +        continue;
 +      }
@@ -138,9 +139,10 @@ index 496a254fc9e4943b14e918a63eedb936e6644310..863916daeb989ee25128b3552bc37541
 +              std::max(icon.width(), icon.height()));
 +      bounds.ClampToCenteredSize(size);
 +      cc::PaintFlags flags;
-+      if (monochrome) {
++      if (const auto tint =
++              browseros::SiteLogoTint(monochrome_ink, ink, background)) {
 +        flags.setColorFilter(
-+            cc::ColorFilter::MakeBlend(SkColor4f::FromColor(ink),
++            cc::ColorFilter::MakeBlend(SkColor4f::FromColor(*tint),
 +                                       SkBlendMode::kSrcIn));
 +      }
 +      canvas->sk_canvas()->drawImageRect(
@@ -170,7 +172,7 @@ index 496a254fc9e4943b14e918a63eedb936e6644310..863916daeb989ee25128b3552bc37541
 +  struct Artwork {
 +    cc::PaintImage image;
 +    int quality = 0;
-+    bool monochrome = false;
++    std::optional<SkColor> monochrome_ink;
 +  };
 +  static constexpr int kMinSiteIconPixels = 32;
 +  static constexpr int kMaxDecodedIconPixels = 128;
@@ -361,7 +363,7 @@ index 496a254fc9e4943b14e918a63eedb936e6644310..863916daeb989ee25128b3552bc37541
 +            .set_image(logo.bitmap.asImage(), cc::PaintImage::GetNextContentId())
 +            .TakePaintImage(),
 +        quality,
-+        logo.monochrome};
++        logo.monochrome_ink};
 +    host_->SchedulePaint();
 +  }
 +
@@ -376,7 +378,7 @@ index 496a254fc9e4943b14e918a63eedb936e6644310..863916daeb989ee25128b3552bc37541
 +};
 +
  class TabIcon::CrashAnimation : public gfx::LinearAnimation,
-@@ -156,2 +504,16 @@ TabIcon::~TabIcon() = default;
+@@ -156,2 +506,16 @@ TabIcon::~TabIcon() = default;
 
 +void TabIcon::SetPinnedTileContents(content::WebContents* contents) {
 +  if (!contents) {
@@ -393,7 +395,7 @@ index 496a254fc9e4943b14e918a63eedb936e6644310..863916daeb989ee25128b3552bc37541
 +}
 +
  void TabIcon::SetData(const tabs::TabData& data) {
-@@ -161,3 +523,11 @@ void TabIcon::SetData(const tabs::TabData& data) {
+@@ -161,3 +525,11 @@ void TabIcon::SetData(const tabs::TabData& data) {
    is_monochrome_favicon_ = data.is_monochrome_favicon;
 +  const std::u16string monogram = data.last_committed_url.SchemeIsHTTPOrHTTPS()
 +                                    ? MonogramForSite(data.last_committed_url)
@@ -405,7 +407,7 @@ index 496a254fc9e4943b14e918a63eedb936e6644310..863916daeb989ee25128b3552bc37541
 +    UpdateThemedFavicon();
 +  }
    SetNetworkState(data.network_state);
-@@ -268,2 +638,12 @@ void TabIcon::OnDiscardRingTreatmentEnabledChanged() {
+@@ -268,2 +640,12 @@ void TabIcon::OnDiscardRingTreatmentEnabledChanged() {
  void TabIcon::OnPaint(gfx::Canvas* canvas) {
 +  if (pinned_tile_icon_ && pinned_tile_icon_->IsSite() &&
 +      !GetShowingLoadingAnimation() &&
@@ -418,17 +420,43 @@ index 496a254fc9e4943b14e918a63eedb936e6644310..863916daeb989ee25128b3552bc37541
 +  }
 +
    // Compute the bounds adjusted for the hiding fraction.
-@@ -731,2 +1111,13 @@ void TabIcon::UpdateThemedFavicon() {
+@@ -715,2 +1097,25 @@ void TabIcon::UpdateThrobber() {
 
-+  if (!site_monogram_.empty() && GetNonDefaultFavicon() && favicon_.IsImage()) {
-+    const auto ink = GetColorProvider()->GetColor(ui::kColorSysOnSurfaceVariant);
-+    const auto image = themed_favicon_.isNull()
-+                           ? favicon_.Rasterize(GetColorProvider())
-+                           : themed_favicon_;
-+    themed_favicon_ = browseros::CleanFavicon(image, ink);
-+    if (themed_favicon_.isNull()) {
-+      themed_favicon_ = browseros::SiteMonogram(site_monogram_, ink,
-+                                                gfx::kFaviconSize);
-+    }
++void TabIcon::SetFaviconColors(SkColor foreground, SkColor background) {
++  if (favicon_foreground_ == foreground && favicon_background_ == background) {
++    return;
 +  }
-   SchedulePaint();
++  favicon_foreground_ = foreground;
++  favicon_background_ = background;
++  UpdateThemedFavicon();
++}
++
++SkColor TabIcon::GetFaviconForeground() const {
++  return favicon_foreground_ != SK_ColorTRANSPARENT
++             ? favicon_foreground_
++             : GetColorProvider()->GetColor(ui::kColorSysOnSurfaceVariant);
++}
++
++SkColor TabIcon::GetFaviconBackground() const {
++  return favicon_background_ != SK_ColorTRANSPARENT
++             ? favicon_background_
++             : GetColorProvider()->GetColor(
++                   is_active_tab_ ? kColorTabBackgroundActiveFrameActive
++                                  : kColorTabBackgroundInactiveFrameActive);
++}
++
+ void TabIcon::UpdateThemedFavicon() {
+@@ -720,3 +1125,12 @@ void TabIcon::UpdateThemedFavicon() {
+
+-  if (!GetNonDefaultFavicon() || should_themify_favicon_) {
++  if (!site_monogram_.empty() && GetNonDefaultFavicon() &&
++      !should_themify_favicon_ && favicon_.IsImage()) {
++    const auto ink = GetFaviconForeground();
++    themed_favicon_ = browseros::CleanFavicon(
++        favicon_.Rasterize(GetColorProvider()), ink, GetFaviconBackground());
++    if (themed_favicon_.isNull()) {
++      themed_favicon_ =
++          browseros::SiteMonogram(site_monogram_, ink, gfx::kFaviconSize);
++    }
++  } else if (!GetNonDefaultFavicon() || should_themify_favicon_) {
+     themed_favicon_ = tabs::ThemeFaviconForTab(

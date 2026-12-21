@@ -1,5 +1,5 @@
 diff --git a/chrome/browser/ui/views/tabs/common/tab_view.cc b/chrome/browser/ui/views/tabs/common/tab_view.cc
-index cc16ff231e9376213c81a219a2e9e790b8c26f23..b29173ce7a32216156ad5f755de488b7733cd941 100644
+index cc16ff231e9376213c81a219a2e9e790b8c26f23..1af06475e77f721e7aaed645600faa3f4684cf3f 100644
 --- a/chrome/browser/ui/views/tabs/common/tab_view.cc
 +++ b/chrome/browser/ui/views/tabs/common/tab_view.cc
 @@ -15,8 +15,10 @@
@@ -23,7 +23,17 @@ index cc16ff231e9376213c81a219a2e9e790b8c26f23..b29173ce7a32216156ad5f755de488b7
  #include "content/public/browser/navigation_controller.h"
  #include "third_party/skia/include/core/SkPath.h"
  #include "third_party/skia/include/core/SkPathBuilder.h"
-@@ -91,8 +94,9 @@
+@@ -76,8 +79,9 @@
+ #include "ui/compositor/clip_recorder.h"
+ #include "ui/compositor/layer.h"
+ #include "ui/events/keycodes/keyboard_codes.h"
+ #include "ui/events/types/event_type.h"
++#include "ui/gfx/color_utils.h"
+ #include "ui/gfx/geometry/insets.h"
+ #include "ui/gfx/geometry/rect.h"
+ #include "ui/gfx/geometry/rounded_corners_f.h"
+ #include "ui/gfx/geometry/size.h"
+@@ -91,8 +95,9 @@
  #include "ui/views/controls/label.h"
  #include "ui/views/layout/delegating_layout_manager.h"
  #include "ui/views/layout/layout_types.h"
@@ -33,7 +43,7 @@ index cc16ff231e9376213c81a219a2e9e790b8c26f23..b29173ce7a32216156ad5f755de488b7
  #include "ui/views/view_class_properties.h"
  #include "ui/views/view_utils.h"
 
-@@ -1042,8 +1046,9 @@ void TabView::OnAXNameChanged(ax::mojom::StringAttribute attribute,
+@@ -1042,8 +1047,9 @@ void TabView::OnAXNameChanged(ax::mojom::StringAttribute attribute,
 
  void TabView::OnCollapseStateChanged(
      tabs::VerticalTabStripCollapseState state) {
@@ -43,7 +53,7 @@ index cc16ff231e9376213c81a219a2e9e790b8c26f23..b29173ce7a32216156ad5f755de488b7
 
  void TabView::OnTabStateChanged() {
    CHECK(collection_node_);
-@@ -1130,8 +1135,9 @@ void TabView::UpdateTabData(const tabs::TabData& data) {
+@@ -1130,8 +1136,9 @@ void TabView::UpdateTabData(const tabs::TabData& data) {
      UpdateAccessibleName();
    }
 
@@ -53,7 +63,7 @@ index cc16ff231e9376213c81a219a2e9e790b8c26f23..b29173ce7a32216156ad5f755de488b7
    icon_->SetAttention(TabIcon::AttentionType::kBlockedWebContents,
                        !tab->IsActivated() && tab->IsBlocked());
    icon_->SetAttention(TabIcon::AttentionType::kTabWantsAttentionStatus,
-@@ -1163,32 +1169,50 @@ void TabView::UpdateBorder() {
+@@ -1163,32 +1170,59 @@ void TabView::UpdateBorder() {
      return;
    }
 
@@ -96,6 +106,15 @@ index cc16ff231e9376213c81a219a2e9e790b8c26f23..b29173ce7a32216156ad5f755de488b7
    }
    TabStyle::TabColors colors = tab_styling()->CalculateTargetColors();
    title_->SetEnabledColor(colors.foreground_color);
++  if (const auto* provider = GetColorProvider()) {
++    const auto frame = provider->GetColor(IsFrameActive()
++                                              ? ui::kColorFrameActive
++                                              : ui::kColorFrameInactive);
++    const auto fill = GetBackgroundColor();
++    const auto surface =
++        fill ? color_utils::GetResultingPaintColor(*fill, frame) : frame;
++    icon_->SetFaviconColors(colors.foreground_color, surface);
++  }
 +  const auto* tab = GetTabInterface();
 +  const auto* browser = tab ? tab->GetBrowserWindowInterface() : nullptr;
 +  const bool roo_row = orientation_ == TabStripOrientation::kVertical &&

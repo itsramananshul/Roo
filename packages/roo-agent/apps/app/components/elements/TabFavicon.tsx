@@ -28,7 +28,6 @@ export const TabFavicon: FC<{
       src={src}
       label={tab.title || pageUrl || 'Tab'}
       size={size}
-      className="text-muted-foreground"
     />
   )
 }
