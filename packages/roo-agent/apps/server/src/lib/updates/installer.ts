@@ -19,6 +19,10 @@ import { access, chmod, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { logger } from '../logger'
 import { MACOS_INSTALL_HELPER_SCRIPT } from './macos-install-helper'
+import {
+  buildWindowsRelaunchEnvironment,
+  type WindowsRegistryReader,
+} from './windows-environment'
 import { WINDOWS_INSTALL_HELPER_SCRIPT } from './windows-install-helper'
 
 export const ROO_BUNDLE_ID = 'com.roo.app'
@@ -202,57 +206,6 @@ export function detectWindowsInstallDir(options: {
 }
 
 /**
- * Standard Windows variables the helper, the setup program and the relaunched
- * Roo need. The rest of the server's environment (the launcher's ROO_* and
- * NODE_ENV settings, any secrets) stays out; the relaunched launcher sets its
- * own again. PATH is kept so the relaunched Roo still finds node/npx for the
- * ACP agents.
- */
-const WINDOWS_ENV_KEYS = [
-  'ALLUSERSPROFILE',
-  'APPDATA',
-  'COMPUTERNAME',
-  'ComSpec',
-  'CommonProgramFiles',
-  'HOMEDRIVE',
-  'HOMEPATH',
-  'LOCALAPPDATA',
-  'NUMBER_OF_PROCESSORS',
-  'OS',
-  'PATH',
-  'PATHEXT',
-  'PROCESSOR_ARCHITECTURE',
-  'ProgramData',
-  'ProgramFiles',
-  'ProgramFiles(x86)',
-  'ProgramW6432',
-  'PSModulePath',
-  'PUBLIC',
-  'SystemDrive',
-  'SystemRoot',
-  'TEMP',
-  'TMP',
-  'USERDOMAIN',
-  'USERNAME',
-  'USERPROFILE',
-  'windir',
-]
-
-/** Windows environment names are case-insensitive; a plain object is not. */
-function pickEnv(source: NodeJS.ProcessEnv, keys: string[]) {
-  const byLower = new Map<string, string>()
-  for (const [key, value] of Object.entries(source)) {
-    if (typeof value === 'string') byLower.set(key.toLowerCase(), value)
-  }
-  const picked: Record<string, string> = {}
-  for (const key of keys) {
-    const value = byLower.get(key.toLowerCase())
-    if (value !== undefined) picked[key] = value
-  }
-  return picked
-}
-
-/**
  * Writes the Windows helper and starts it hidden; returns its log path.
  *
  * The launcher stops the server with a process-tree kill once the browser
@@ -268,6 +221,7 @@ export async function startWindowsInstall(options: {
   version?: string
   spawner?: DetachedSpawner
   env?: NodeJS.ProcessEnv
+  readRegistry?: WindowsRegistryReader
 }): Promise<{ logPath: string; resultPath: string }> {
   const installDir = resolve(options.installDir)
   try {
@@ -294,7 +248,10 @@ export async function startWindowsInstall(options: {
   await writeFile(scriptPath, WINDOWS_INSTALL_HELPER_SCRIPT)
 
   const helperEnv: Record<string, string> = {
-    ...pickEnv(env, WINDOWS_ENV_KEYS),
+    ...buildWindowsRelaunchEnvironment({
+      env,
+      readRegistry: options.readRegistry,
+    }),
     ROO_UPDATE_HELPER: scriptPath,
     ROO_UPDATE_INSTALLER: options.installerPath,
     ROO_UPDATE_TARGET: installDir,
