@@ -762,6 +762,7 @@
 
 /* V13 surfaces inherit the same light/dark choice as Classic. */
 :root[data-roo-look="new"] {
+  color-scheme: light;
   --background: #fff;
   --foreground: #151721;
   --card: #f4f4f7;
@@ -779,6 +780,7 @@
 }
 
 :root.dark[data-roo-look="new"] {
+  color-scheme: dark;
   --background: #202124;
   --foreground: #f2f3f8;
   --card: #292a2e;
