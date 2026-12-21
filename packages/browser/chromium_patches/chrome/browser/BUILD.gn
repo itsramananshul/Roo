@@ -33,7 +33,7 @@ index b58905ddb371f96377320c2948fe64bb17257663..26913981e684fa2687c8d2318f8c6903
 @@ -1578,6 +1585,25 @@ source_set("core") {
      ]
    }
- 
+
 +  if (is_mac && enable_sparkle) {
 +    sources += [ "mac/sparkle_glue.mm" ]
 +    deps += [ "//chrome/browser/mac:sparkle_glue_headers" ]

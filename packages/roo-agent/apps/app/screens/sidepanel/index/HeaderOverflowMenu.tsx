@@ -5,13 +5,16 @@ import {
   Monitor,
   Moon,
   MoreHorizontal,
+  Search,
   SettingsIcon,
   Sun,
+  Wrench,
 } from 'lucide-react'
-import { type FC, useState } from 'react'
+import { type FC, useEffect, useState } from 'react'
 import { useTheme } from '@/components/theme-provider'
 import {
   DropdownMenu,
+  DropdownMenuCheckboxItem,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuRadioGroup,
@@ -22,10 +25,13 @@ import {
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
+import { getRooAdapter } from '@/lib/browser/adapter'
+import { BROWSER_PREFS } from '@/lib/browser/prefs'
 import { productRepositoryUrl } from '@/lib/constants/productUrls'
 import type { Theme } from '@/lib/theme/theme-storage'
 import { FilesShelfButton } from '../files/FilesShelfButton'
 import { BrowsingMemoryPauseItem } from './BrowsingMemoryPauseItem'
+import { ChatSearchDialog } from './ChatSearchDialog'
 import { ChatTimelineButton } from './ChatTimelineDrawer'
 
 const THEMES: { value: Theme; icon: typeof Monitor; label: string }[] = [
@@ -42,11 +48,30 @@ const THEMES: { value: Theme; icon: typeof Monitor; label: string }[] = [
  * are opened through their controlled `open` props, since the menu content
  * unmounts when it closes.
  */
-export const HeaderOverflowMenu: FC<{ showTimeline: boolean }> = ({
-  showTimeline,
-}) => {
-  const [panel, setPanel] = useState<'timeline' | 'files' | null>(null)
+export const HeaderOverflowMenu: FC<{
+  showTimeline: boolean
+  compact?: boolean
+}> = ({ showTimeline, compact }) => {
+  const [panel, setPanel] = useState<'timeline' | 'files' | 'search' | null>(
+    null,
+  )
   const { theme, setTheme } = useTheme()
+  const [toolbarPinned, setToolbarPinned] = useState<boolean>()
+  useEffect(() => {
+    if (!compact) return
+    let active = true
+    void getRooAdapter()
+      .getPref(BROWSER_PREFS.SHOW_ASSISTANT)
+      .then((pref) => {
+        if (active && typeof pref.value === 'boolean') {
+          setToolbarPinned(pref.value)
+        }
+      })
+      .catch(() => undefined)
+    return () => {
+      active = false
+    }
+  }, [compact])
   const ThemeIcon = THEMES.find((t) => t.value === theme)?.icon ?? Monitor
 
   return (
@@ -57,13 +82,25 @@ export const HeaderOverflowMenu: FC<{ showTimeline: boolean }> = ({
           <button
             type="button"
             className="roo-glass grid size-8 cursor-pointer place-items-center rounded-full text-foreground/80 shadow-none transition-colors hover:text-foreground data-[state=open]:text-foreground"
-            title="More"
+            title={compact ? 'Roo settings and tools' : 'More'}
           >
-            <MoreHorizontal className="h-4 w-4" />
-            <span className="sr-only">More</span>
+            {compact ? (
+              <SettingsIcon className="size-4" />
+            ) : (
+              <MoreHorizontal className="size-4" />
+            )}
+            <span className="sr-only">
+              {compact ? 'Roo settings and tools' : 'More'}
+            </span>
           </button>
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" className="w-48">
+        <DropdownMenuContent align="end" className={compact ? 'w-56' : 'w-48'}>
+          {compact && (
+            <DropdownMenuItem onSelect={() => setPanel('search')}>
+              <Search className="size-4" />
+              Search conversations and memory
+            </DropdownMenuItem>
+          )}
           {showTimeline && (
             <DropdownMenuItem onSelect={() => setPanel('timeline')}>
               <ListTree className="h-4 w-4" />
@@ -74,6 +111,58 @@ export const HeaderOverflowMenu: FC<{ showTimeline: boolean }> = ({
             <FolderOpen className="h-4 w-4" />
             Files
           </DropdownMenuItem>
+          {compact && (
+            <DropdownMenuSub>
+              <DropdownMenuSubTrigger>
+                <Wrench className="size-4" />
+                Runs and tools
+              </DropdownMenuSubTrigger>
+              <DropdownMenuSubContent>
+                <DropdownMenuItem asChild>
+                  <a
+                    href="/app.html#/scheduled"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    Scheduled tasks
+                  </a>
+                </DropdownMenuItem>
+                <DropdownMenuItem asChild>
+                  <a
+                    href="/app.html#/scheduled?tab=watches"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    Page watches
+                  </a>
+                </DropdownMenuItem>
+                <DropdownMenuItem asChild>
+                  <a
+                    href="/app.html#/settings/playbooks"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    Playbooks
+                  </a>
+                </DropdownMenuItem>
+              </DropdownMenuSubContent>
+            </DropdownMenuSub>
+          )}
+          {compact && toolbarPinned !== undefined && (
+            <DropdownMenuCheckboxItem
+              checked={toolbarPinned}
+              onCheckedChange={(next) => {
+                void getRooAdapter()
+                  .setPref(BROWSER_PREFS.SHOW_ASSISTANT, next)
+                  .then((saved) => {
+                    if (saved) setToolbarPinned(next)
+                  })
+                  .catch(() => undefined)
+              }}
+            >
+              Show Roo in toolbar
+            </DropdownMenuCheckboxItem>
+          )}
           <BrowsingMemoryPauseItem />
           <DropdownMenuSeparator />
           <DropdownMenuItem asChild>
@@ -124,6 +213,10 @@ export const HeaderOverflowMenu: FC<{ showTimeline: boolean }> = ({
           onOpenChange={(open) => setPanel(open ? 'timeline' : null)}
         />
       )}
+      <ChatSearchDialog
+        open={panel === 'search'}
+        setOpen={(open) => setPanel(open ? 'search' : null)}
+      />
       <FilesShelfButton
         open={panel === 'files'}
         onOpenChange={(open) => setPanel(open ? 'files' : null)}

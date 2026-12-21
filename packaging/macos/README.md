@@ -93,6 +93,10 @@ or a CLI agent (Claude Code, Codex, Gemini, OpenCode).
 Updates keep all of it. Deleting that folder resets Roo to a first run. To
 uninstall, quit Roo, delete `/Applications/Roo.app`, and delete that folder.
 
+When `ROO_PROFILE_DIR` points to a different browser profile, its server
+database, configuration, and logs live in `.roo-launcher/` inside that profile.
+Launcher locks and server process records are also stored per profile.
+
 ## Roo Assistant
 
 The staged manifest uses a fixed public key that produces the ID

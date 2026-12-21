@@ -175,7 +175,7 @@ export const SettingsSidebar: FC = () => {
   const sections = filterSettingsSections(available, query)
 
   return (
-    <div className="roo-glass flex h-full w-64 flex-col overflow-hidden rounded-[20px] text-sidebar-foreground">
+    <div className="roo-settings-nav roo-glass flex h-full w-64 flex-col overflow-hidden rounded-[20px] text-sidebar-foreground">
       <div className="flex items-center justify-between px-2 pt-2">
         <NavLink
           to="/home"
@@ -191,7 +191,7 @@ export const SettingsSidebar: FC = () => {
       </div>
 
       <div className="px-2.5 pt-2 pb-1">
-        <div className="flex h-9 items-center gap-2 rounded-[10px] border border-border/70 bg-background/60 px-2.5 focus-within:border-[#3466f6]/50">
+        <div className="roo-settings-search flex h-9 items-center gap-2 rounded-[10px] border border-border/70 bg-background/60 px-2.5 focus-within:border-[#3466f6]/50">
           <Search className="size-4 shrink-0 text-muted-foreground" />
           <input
             value={query}
@@ -219,7 +219,7 @@ export const SettingsSidebar: FC = () => {
       <div className="flex flex-1 flex-col overflow-y-auto overflow-x-hidden px-2 pb-3">
         {sections.map((section) => (
           <div key={section.label}>
-            <div className="px-2.5 pt-3 pb-1 font-semibold text-[11px] text-muted-foreground uppercase tracking-[0.08em]">
+            <div className="roo-settings-nav-label px-2.5 pt-3 pb-1 font-semibold text-[11px] text-muted-foreground uppercase tracking-[0.08em]">
               {section.label}
             </div>
             <nav className="space-y-0.5">
@@ -233,7 +233,10 @@ export const SettingsSidebar: FC = () => {
                     className={({ isActive }) => sidebarItemClassName(isActive)}
                   >
                     <Icon
-                      className={cn('size-[17px] shrink-0', item.tone)}
+                      className={cn(
+                        'roo-settings-nav-icon size-[17px] shrink-0',
+                        item.tone,
+                      )}
                       strokeWidth={2}
                     />
                     <span className="truncate">{item.name}</span>

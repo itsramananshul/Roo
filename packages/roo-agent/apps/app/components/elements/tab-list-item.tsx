@@ -1,6 +1,7 @@
-import { Check, Globe } from 'lucide-react'
+import { Check } from 'lucide-react'
 import type { FC } from 'react'
 import { cn } from '@/lib/utils'
+import { TabFavicon } from './TabFavicon'
 
 export interface TabListItemProps {
   tab: chrome.tabs.Tab
@@ -30,7 +31,7 @@ export const TabListItem: FC<TabListItemProps> = ({
       >
         {isSelected && <Check className="h-3 w-3 text-white" />}
       </div>
-      <TabFavicon url={tab.favIconUrl} />
+      <TabFavicon tab={tab} />
       <div className="min-w-0 flex-1">
         <div className="truncate font-medium text-foreground text-xs">
           {tab.title}
@@ -42,13 +43,3 @@ export const TabListItem: FC<TabListItemProps> = ({
     </div>
   )
 }
-
-const TabFavicon: FC<{ url?: string }> = ({ url }) => (
-  <div className="flex h-5 w-5 flex-shrink-0 items-center justify-center rounded border border-border bg-background">
-    {url ? (
-      <img src={url} alt="" className="h-3.5 w-3.5" />
-    ) : (
-      <Globe className="h-3.5 w-3.5 text-muted-foreground" />
-    )}
-  </div>
-)

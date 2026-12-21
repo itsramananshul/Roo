@@ -167,6 +167,16 @@ features:
       - tools/metrics/histograms/metadata/sql/histograms.xml
 
       - "chrome/browser/ui/webui/settings/BUILD.gn"
+  settings-appearance:
+    description: "style: New-look Settings"
+    files:
+      - chrome/browser/resources/settings/settings.html
+      - chrome/browser/resources/settings/settings_menu/settings_menu.html
+      - chrome/browser/resources/settings/settings_page/settings_section.css
+      - chrome/browser/resources/settings/settings_ui/settings_ui.html
+      - chrome/browser/resources/settings/settings_ui/settings_ui.ts
+      - chrome/browser/resources/settings/settings_vars.css
+
   # ── LAYER 4: FEATURES ─────────────────────────────────────
 
   api:
@@ -218,6 +228,8 @@ features:
       - chrome/browser/extensions/component_loader.cc
       - chrome/browser/extensions/component_loader.h
       - chrome/browser/extensions/standard_management_policy_provider.cc
+      - chrome/browser/roo/core/roo_action_utils.h
+      - chrome/browser/ui/views/side_panel/side_panel_toolbar_pinning_controller.cc
       - extensions/browser/extension_registrar.cc
       - extensions/browser/extension_registrar_unittest.cc
       - extensions/browser/ui_util.cc
@@ -349,6 +361,53 @@ features:
       # Chromium 155 removed the kVerticalTabs feature gate; retain pref sync.
       - chrome/browser/ui/tabs/vertical_tab_strip_state_controller.cc
       - chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc
+      - chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
+      - chrome/browser/ui/views/frame/vertical_tab_strip_region_view.h
+      - chrome/browser/ui/views/tabs/common/BUILD.gn
+      - chrome/browser/ui/views/tabs/common/pinned_tab_container_view.cc
+      - chrome/browser/ui/views/tabs/common/tab_group_view.cc
+      - chrome/browser/ui/views/tabs/common/tab_group_view_layout.cc
+      - chrome/browser/ui/views/tabs/common/tab_strip_view_layout.cc
+      - chrome/browser/ui/views/tabs/common/tab_view_vertical_layout.cc
+      - chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.cc
+      - chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.h
+      - chrome/browser/ui/views/tabs/common/unpinned_tab_container_view_layout.cc
+      - chrome/browser/ui/views/tabs/common/vertical_tab_style_views.cc
+
+  roo-appearance:
+    description: "feat: Roo appearance, omnibox and profiles"
+    files:
+      - chrome/browser/ui/views/frame/browser_view.cc
+      - chrome/browser/ui/views/frame/browser_view.h
+      - chrome/browser/ui/views/frame/themed_background.cc
+      - chrome/browser/ui/views/profiles/profile_menu_view.cc
+      - chrome/browser/ui/views/location_bar/BUILD.gn
+      - chrome/browser/ui/views/location_bar/location_bar_view.cc
+      - chrome/browser/ui/views/location_bar/location_bar_view.h
+      - chrome/browser/ui/views/toolbar/toolbar_view.h
+
+  roo-v13-layout:
+    description: "feat: match the Roo v13 toolbar, tab cards and panel layout"
+    files:
+      - chrome/browser/ui/toolbar/app_menu_model.cc
+      - chrome/browser/ui/views/page_action/page_action_view.cc
+      - chrome/browser/ui/views/page_action/page_action_view.h
+      - chrome/browser/ui/views/profiles/profile_menu_coordinator.cc
+      - chrome/browser/ui/views/tabs/common/tab_group_header_view.cc
+      - chrome/browser/ui/views/tabs/common/tab_group_header_view.h
+      - chrome/browser/ui/views/tabs/common/tab_view.cc
+      - chrome/browser/ui/views/tabs/shared/tab_strip_flat_edge_button.cc
+      - chrome/browser/ui/views/tabs/shared/tab_strip_flat_edge_button.h
+      - chrome/browser/ui/views/toolbar/split_tabs_button.cc
+      - chrome/browser/ui/views/toolbar/split_tabs_button.h
+
+  roo-pinned-site-icons:
+    description: "feat: transparent site artwork for Roo tab icons"
+    files:
+      - chrome/browser/ui/views/tabs/common/tab_view.h
+      - chrome/browser/ui/views/tabs/tab/BUILD.gn
+      - chrome/browser/ui/views/tabs/tab/tab_icon.cc
+      - chrome/browser/ui/views/tabs/tab/tab_icon.h
 
   chromium-urls:
     description: "feat: chromium urls for browseros"

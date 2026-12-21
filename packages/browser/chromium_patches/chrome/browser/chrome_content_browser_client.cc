@@ -4,7 +4,7 @@ index 19045777b3d811c15ba6e3f16cff859a05327b88..ec9fa4ad5890ec96b5096163a0825973
 +++ b/chrome/browser/chrome_content_browser_client.cc
 @@ -665,6 +665,7 @@
  #endif
- 
+
  #if BUILDFLAG(ENABLE_EXTENSIONS_CORE)
 +#include "chrome/browser/roo/core/roo_constants.h"
  #include "chrome/browser/extensions/chrome_content_browser_client_extensions_part.h"
@@ -22,7 +22,7 @@ index 19045777b3d811c15ba6e3f16cff859a05327b88..ec9fa4ad5890ec96b5096163a0825973
 @@ -5030,6 +5031,44 @@ bool ChromeContentBrowserClient::
               prefs.root_scrollbar_theme_color;
  }
- 
+
 +// Handles chrome://browseros/* URLs by rewriting to extension URLs.
 +// Forward handler: chrome://browseros/ai ->
 +// chrome-extension://[id]/options.html
@@ -67,7 +67,7 @@ index 19045777b3d811c15ba6e3f16cff859a05327b88..ec9fa4ad5890ec96b5096163a0825973
 @@ -5046,6 +5085,13 @@ void ChromeContentBrowserClient::BrowserURLHandlerCreated(
    handler->AddHandlerPair(&HandleChromeAboutAndChromeSyncRewrite,
                            BrowserURLHandler::null_handler());
- 
+
 +  // Handler to rewrite chrome://browseros/* to extension URLs.
 +  handler->AddHandlerPair(&HandleBrowserOSURL, &ReverseBrowserOSURL);
 +  // Reverse-only handler for when extension opens its URL directly

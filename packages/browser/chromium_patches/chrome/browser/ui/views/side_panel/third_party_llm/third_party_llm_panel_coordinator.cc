@@ -1,9 +1,9 @@
 diff --git a/chrome/browser/ui/views/side_panel/third_party_llm/third_party_llm_panel_coordinator.cc b/chrome/browser/ui/views/side_panel/third_party_llm/third_party_llm_panel_coordinator.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..c29e333c5b115201caa68f29bc13f6e0d4cbb00b
+index 0000000000000000000000000000000000000000..fceb965d533bb4f3e5b7cf44ab5f3f469cb6ddf6
 --- /dev/null
 +++ b/chrome/browser/ui/views/side_panel/third_party_llm/third_party_llm_panel_coordinator.cc
-@@ -0,0 +1,1650 @@
+@@ -0,0 +1,1873 @@
 +// Copyright 2024 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -34,6 +34,8 @@ index 0000000000000000000000000000000000000000..c29e333c5b115201caa68f29bc13f6e0
 +#include "chrome/browser/media/webrtc/media_capture_devices_dispatcher.h"
 +#include "chrome/browser/profiles/profile.h"
 +#include "chrome/browser/profiles/profile_key.h"
++#include "chrome/browser/roo/core/roo_prefs.h"
++#include "chrome/browser/roo/core/roo_site_logo.h"
 +#include "chrome/browser/ui/accelerator_table.h"
 +#include "chrome/browser/ui/browser.h"
 +#include "chrome/browser/ui/browser_commands.h"
@@ -54,6 +56,7 @@ index 0000000000000000000000000000000000000000..c29e333c5b115201caa68f29bc13f6e0
 +#include "chrome/browser/ui/tabs/tab_strip_model.h"
 +#include "chrome/browser/ui/views/chrome_layout_provider.h"
 +#include "chrome/browser/ui/views/side_panel/third_party_llm/third_party_llm_view.h"
++#include "chrome/common/chrome_isolated_world_ids.h"
 +#include "chrome/grit/generated_resources.h"
 +#include "components/favicon/core/favicon_service.h"
 +#include "components/favicon_base/favicon_types.h"
@@ -83,6 +86,7 @@ index 0000000000000000000000000000000000000000..c29e333c5b115201caa68f29bc13f6e0
 +#include "third_party/blink/public/common/mediastream/media_stream_request.h"
 +#include "third_party/re2/src/re2/re2.h"
 +#include "third_party/skia/include/core/SkBitmap.h"
++#include "third_party/skia/include/utils/SkParsePath.h"
 +#include "ui/accessibility/ax_enums.mojom.h"
 +#include "ui/accessibility/ax_node.h"
 +#include "ui/accessibility/ax_node_data.h"
@@ -98,7 +102,9 @@ index 0000000000000000000000000000000000000000..c29e333c5b115201caa68f29bc13f6e0
 +#include "ui/gfx/codec/png_codec.h"
 +#include "ui/gfx/favicon_size.h"
 +#include "ui/gfx/geometry/rounded_corners_f.h"
++#include "ui/gfx/image/canvas_image_source.h"
 +#include "ui/gfx/image/image.h"
++#include "ui/gfx/scoped_canvas.h"
 +#include "ui/gfx/image/image_skia_operations.h"
 +#include "ui/gfx/paint_vector_icon.h"
 +#include "ui/views/accessibility/view_accessibility.h"
@@ -124,12 +130,104 @@ index 0000000000000000000000000000000000000000..c29e333c5b115201caa68f29bc13f6e0
 +
 +namespace {
 +
++// 24-unit transparent SVG paths from Roo's existing @lobehub/icons dependency
++// (MIT). White and black marks use the toolbar's current foreground color.
++struct ProviderBrand {
++  const char* domain;
++  const char* svg_path;
++  SkColor color;
++};
++constexpr ProviderBrand kProviderBrands[] = {
++    {"chatgpt.com", "M21.55 10.004a5.416 5.416 0 00-.478-4.501c-1.217-2.09-3.662-3.166-6.05-2.66A5.59 5.59 0 0010.831 1C8.39.995 6.224 2.546 5.473 4.838A5.553 5.553 0 001.76 7.496a5.487 5.487 0 00.691 6.5 5.416 5.416 0 00.477 4.502c1.217 2.09 3.662 3.165 6.05 2.66A5.586 5.586 0 0013.168 23c2.443.006 4.61-1.546 5.361-3.84a5.553 5.553 0 003.715-2.66 5.488 5.488 0 00-.693-6.497v.001zm-8.381 11.558a4.199 4.199 0 01-2.675-.954c.034-.018.093-.05.132-.074l4.44-2.53a.71.71 0 00.364-.623v-6.176l1.877 1.069c.02.01.033.029.036.05v5.115c-.003 2.274-1.87 4.118-4.174 4.123zM4.192 17.78a4.059 4.059 0 01-.498-2.763c.032.02.09.055.131.078l4.44 2.53c.225.13.504.13.73 0l5.42-3.088v2.138a.068.068 0 01-.027.057L9.9 19.288c-1.999 1.136-4.552.46-5.707-1.51h-.001zM3.023 8.216A4.15 4.15 0 015.198 6.41l-.002.151v5.06a.711.711 0 00.364.624l5.42 3.087-1.876 1.07a.067.067 0 01-.063.005l-4.489-2.559c-1.995-1.14-2.679-3.658-1.53-5.63h.001zm15.417 3.54l-5.42-3.088L14.896 7.6a.067.067 0 01.063-.006l4.489 2.557c1.998 1.14 2.683 3.662 1.529 5.633a4.163 4.163 0 01-2.174 1.807V12.38a.71.71 0 00-.363-.623zm1.867-2.773a6.04 6.04 0 00-.132-.078l-4.44-2.53a.731.731 0 00-.729 0l-5.42 3.088V7.325a.068.068 0 01.027-.057L14.1 4.713c2-1.137 4.555-.46 5.707 1.513.487.833.664 1.809.499 2.757h.001zm-11.741 3.81l-1.877-1.068a.065.065 0 01-.036-.051V6.559c.001-2.277 1.873-4.122 4.181-4.12.976 0 1.92.338 2.671.954-.034.018-.092.05-.131.073l-4.44 2.53a.71.71 0 00-.365.623l-.003 6.173v.002zm1.02-2.168L12 9.25l2.414 1.375v2.75L12 14.75l-2.415-1.375v-2.75z", SK_ColorTRANSPARENT},
++    {"claude.ai", "M4.709 15.955l4.72-2.647.08-.23-.08-.128H9.2l-.79-.048-2.698-.073-2.339-.097-2.266-.122-.571-.121L0 11.784l.055-.352.48-.321.686.06 1.52.103 2.278.158 1.652.097 2.449.255h.389l.055-.157-.134-.098-.103-.097-2.358-1.596-2.552-1.688-1.336-.972-.724-.491-.364-.462-.158-1.008.656-.722.881.06.225.061.893.686 1.908 1.476 2.491 1.833.365.304.145-.103.019-.073-.164-.274-1.355-2.446-1.446-2.49-.644-1.032-.17-.619a2.97 2.97 0 01-.104-.729L6.283.134 6.696 0l.996.134.42.364.62 1.414 1.002 2.229 1.555 3.03.456.898.243.832.091.255h.158V9.01l.128-1.706.237-2.095.23-2.695.08-.76.376-.91.747-.492.584.28.48.685-.067.444-.286 1.851-.559 2.903-.364 1.942h.212l.243-.242.985-1.306 1.652-2.064.73-.82.85-.904.547-.431h1.033l.76 1.129-.34 1.166-1.064 1.347-.881 1.142-1.264 1.7-.79 1.36.073.11.188-.02 2.856-.606 1.543-.28 1.841-.315.833.388.091.395-.328.807-1.969.486-2.309.462-3.439.813-.042.03.049.061 1.549.146.662.036h1.622l3.02.225.79.522.474.638-.079.485-1.215.62-1.64-.389-3.829-.91-1.312-.329h-.182v.11l1.093 1.068 2.006 1.81 2.509 2.33.127.578-.322.455-.34-.049-2.205-1.657-.851-.747-1.926-1.62h-.128v.17l.444.649 2.345 3.521.122 1.08-.17.353-.608.213-.668-.122-1.374-1.925-1.415-2.167-1.143-1.943-.14.08-.674 7.254-.316.37-.729.28-.607-.461-.322-.747.322-1.476.389-1.924.315-1.53.286-1.9.17-.632-.012-.042-.14.018-1.434 1.967-2.18 2.945-1.726 1.845-.414.164-.717-.37.067-.662.401-.589 2.388-3.036 1.44-1.882.93-1.086-.006-.158h-.055L4.132 18.56l-1.13.146-.487-.456.061-.746.231-.243 1.908-1.312-.006.006z", 0xffD97757},
++    {"grok.com", "M9.27 15.29l7.978-5.897c.391-.29.95-.177 1.137.272.98 2.369.542 5.215-1.41 7.169-1.951 1.954-4.667 2.382-7.149 1.406l-2.711 1.257c3.889 2.661 8.611 2.003 11.562-.953 2.341-2.344 3.066-5.539 2.388-8.42l.006.007c-.983-4.232.242-5.924 2.75-9.383.06-.082.12-.164.179-.248l-3.301 3.305v-.01L9.267 15.292M7.623 16.723c-2.792-2.67-2.31-6.801.071-9.184 1.761-1.763 4.647-2.483 7.166-1.425l2.705-1.25a7.808 7.808 0 00-1.829-1A8.975 8.975 0 005.984 5.83c-2.533 2.536-3.33 6.436-1.962 9.764 1.022 2.487-.653 4.246-2.34 6.022-.599.63-1.199 1.259-1.682 1.925l7.62-6.815", SK_ColorTRANSPARENT},
++    {"gemini.google.com", "M20.616 10.835a14.147 14.147 0 01-4.45-3.001 14.111 14.111 0 01-3.678-6.452.503.503 0 00-.975 0 14.134 14.134 0 01-3.679 6.452 14.155 14.155 0 01-4.45 3.001c-.65.28-1.318.505-2.002.678a.502.502 0 000 .975c.684.172 1.35.397 2.002.677a14.147 14.147 0 014.45 3.001 14.112 14.112 0 013.679 6.453.502.502 0 00.975 0c.172-.685.397-1.351.677-2.003a14.145 14.145 0 013.001-4.45 14.113 14.113 0 016.453-3.678.503.503 0 000-.975 13.245 13.245 0 01-2.003-.678z", 0xff478BFA},
++    {"perplexity.ai", "M19.785 0v7.272H22.5V17.62h-2.935V24l-7.037-6.194v6.145h-1.091v-6.152L4.392 24v-6.465H1.5V7.188h2.884V0l7.053 6.494V.19h1.09v6.49L19.786 0zm-7.257 9.044v7.319l5.946 5.234V14.44l-5.946-5.397zm-1.099-.08l-5.946 5.398v7.235l5.946-5.234V8.965zm8.136 7.58h1.844V8.349H13.46l6.105 5.54v2.655zm-8.982-8.28H2.59v8.195h1.8v-2.576l6.192-5.62zM5.475 2.476v4.71h5.115l-5.115-4.71zm13.219 0l-5.115 4.71h5.115v-4.71z", 0xff20808D},
++};
++
++const ProviderBrand* FindProviderBrand(const GURL& url) {
++  for (const auto& brand : kProviderBrands) {
++    if (url.SchemeIsCryptographic() && url.DomainIs(brand.domain)) {
++      return &brand;
++    }
++  }
++  return nullptr;
++}
++
++class ProviderBrandSource : public gfx::CanvasImageSource {
++ public:
++  ProviderBrandSource(SkPath path, SkColor color)
++      : CanvasImageSource(gfx::Size(gfx::kFaviconSize, gfx::kFaviconSize)),
++        path_(std::move(path)),
++        color_(color) {
++    path_.setFillType(SkPathFillType::kEvenOdd);
++  }
++
++  void Draw(gfx::Canvas* canvas) override {
++    gfx::ScopedCanvas scoped(canvas);
++    canvas->Scale(gfx::kFaviconSize / 24.0f, gfx::kFaviconSize / 24.0f);
++    cc::PaintFlags flags;
++    flags.setAntiAlias(true);
++    flags.setColor(color_);
++    canvas->DrawPath(path_, flags);
++  }
++
++ private:
++  SkPath path_;
++  const SkColor color_;
++};
++
++
 +// Preference names
 +const char kThirdPartyLlmProvidersPref[] = "roo.third_party_llm.providers";
 +const char kThirdPartyLlmSelectedProviderPref[] =
 +    "roo.third_party_llm.selected_provider";
 +
 +constexpr int kPanelPadding = 10;
++
++// Give only the AI panel's document the same slim scrollbar as Roo's own UI.
++// A constructed stylesheet stays attached to this document across SPA routes.
++constexpr char16_t kInstallPanelScrollbars[] = uR"JS(
++  (() => {
++    const sheet = globalThis.rooAiPanelScrollbars ??= new CSSStyleSheet();
++    if (document.adoptedStyleSheets.includes(sheet)) return;
++    sheet.replaceSync(`
++      @media (forced-colors: none) {
++        :where(*) {
++          --roo-scrollbar-thumb: color-mix(in srgb, currentColor 40%, transparent);
++          scrollbar-width: thin;
++          scrollbar-color: var(--roo-scrollbar-thumb) transparent;
++        }
++        @supports selector(::-webkit-scrollbar) {
++          :where(*) { scrollbar-width: auto; scrollbar-color: auto; }
++          :where(*)::-webkit-scrollbar {
++            width: 8px;
++            height: 8px;
++            background: transparent;
++          }
++          :where(*)::-webkit-scrollbar-button { display: none; }
++          :where(*)::-webkit-scrollbar-thumb {
++            border: 1px solid transparent;
++            border-radius: 8px;
++            background: transparent;
++            background-clip: padding-box;
++          }
++          :where(:hover, :focus-within)::-webkit-scrollbar-thumb {
++            background-color: var(--roo-scrollbar-thumb);
++          }
++        }
++      }
++    `);
++    document.adoptedStyleSheets.push(sheet);
++  })();
++)JS";
++
++constexpr char16_t kRemovePanelScrollbars[] = uR"JS(
++  if (globalThis.rooAiPanelScrollbars) {
++    document.adoptedStyleSheets = document.adoptedStyleSheets.filter(
++        sheet => sheet !== globalThis.rooAiPanelScrollbars);
++  }
++)JS";
 +constexpr int kPillRadius = 18;
 +constexpr int kCardRadius = 18;
 +constexpr int kBorderWidth = 1;
@@ -216,6 +314,7 @@ index 0000000000000000000000000000000000000000..c29e333c5b115201caa68f29bc13f6e0
 +
 +// Menu command IDs for the AI list start here: one per provider, by index.
 +constexpr int kProviderCommandBase = 1000;
++constexpr int kPinAiChatCommand = 999;
 +
 +// The Chat panel's AI picker: a pill with the current AI's logo, its name and
 +// a chevron. Clicking it opens the list of AIs (see ShowProviderMenu()).
@@ -223,35 +322,47 @@ index 0000000000000000000000000000000000000000..c29e333c5b115201caa68f29bc13f6e0
 +  METADATA_HEADER(LlmProviderPill, views::LabelButton)
 +
 + public:
-+  explicit LlmProviderPill(PressedCallback callback)
-+      : LabelButton(std::move(callback)) {
-+    SetImageLabelSpacing(8);
++  LlmProviderPill(PressedCallback callback, bool compact)
++      : LabelButton(std::move(callback)),
++        radius_(compact ? 13 : kPillRadius),
++        chevron_size_(compact ? 11 : kChevronSize),
++        trailing_pad_(compact ? 7 : 12) {
++    SetImageLabelSpacing(compact ? 6 : 8);
++    if (compact) {
++      label()->SetFontList(label()->font_list().DeriveWithSizeDelta(-2));
++    }
 +    SetBackground(views::CreatePillBackground(kColorRooAiChatPillBackground,
 +                                              kBorderWidth));
 +    SetBorder(views::CreatePaddedBorder(
-+        views::CreateRoundedRectBorder(kBorderWidth, kPillRadius,
++        views::CreateRoundedRectBorder(kBorderWidth, radius_,
 +                                       kColorRooAiChatPillBorder),
-+        gfx::Insets::TLBR(0, 10, 0, kChevronSize + 14)));
++        gfx::Insets::TLBR(0, compact ? 7 : 10, 0,
++                          chevron_size_ + trailing_pad_ + 3)));
 +    views::InstallRoundRectHighlightPathGenerator(this, gfx::Insets(),
-+                                                  kPillRadius);
++                                                  radius_);
 +  }
 +
 +  gfx::Size CalculatePreferredSize(
 +      const views::SizeBounds& available_size) const override {
 +    gfx::Size size = LabelButton::CalculatePreferredSize(available_size);
-+    size.set_height(std::max(size.height(), 2 * kPillRadius));
++    size.set_height(std::max(size.height(), 2 * radius_));
 +    return size;
 +  }
 +
 +  void PaintButtonContents(gfx::Canvas* canvas) override {
 +    LabelButton::PaintButtonContents(canvas);
 +    const gfx::ImageSkia chevron = gfx::CreateVectorIcon(
-+        vector_icons::kExpandMoreOldIcon, kChevronSize,
++        vector_icons::kExpandMoreOldIcon, chevron_size_,
 +        GetColorProvider()->GetColor(ui::kColorIcon));
-+    const int x = width() - kChevronSize - 12;
-+    canvas->DrawImageInt(chevron, GetMirroredXWithWidthInView(x, kChevronSize),
-+                         (height() - kChevronSize) / 2);
++    const int x = width() - chevron_size_ - trailing_pad_;
++    canvas->DrawImageInt(chevron, GetMirroredXWithWidthInView(x, chevron_size_),
++                         (height() - chevron_size_) / 2);
 +  }
++
++ private:
++  const int radius_;
++  const int chevron_size_;
++  const int trailing_pad_;
 +};
 +
 +BEGIN_METADATA(LlmProviderPill)
@@ -269,6 +380,15 @@ index 0000000000000000000000000000000000000000..c29e333c5b115201caa68f29bc13f6e0
 +  browser_collection_observation_.Observe(
 +      ProfileBrowserCollection::GetForProfile(profile));
 +  profile_observation_.Observe(&profile_.get());
++
++  if (profile->GetPrefs()->FindPreference(browseros::prefs::kAppearanceLook)) {
++    appearance_pref_registrar_.Init(profile->GetPrefs());
++    appearance_pref_registrar_.Add(
++        browseros::prefs::kAppearanceLook,
++        base::BindRepeating(
++            &ThirdPartyLlmPanelCoordinator::RefreshPanelScrollbars,
++            weak_factory_.GetWeakPtr()));
++  }
 +
 +  // Load providers from preferences
 +  LoadProvidersFromPrefs();
@@ -334,9 +454,12 @@ index 0000000000000000000000000000000000000000..c29e333c5b115201caa68f29bc13f6e0
 +  // Stop observing any previous views to prevent dangling observations.
 +  view_observation_.RemoveAllObservations();
 +
++  const bool compact = browseros::UsesNewLook(GetProfile()->GetPrefs());
++  const int card_radius = compact ? 8 : kCardRadius;
 +  auto container = std::make_unique<ThirdPartyLlmView>();
 +  container->SetBackground(
-+      views::CreateSolidBackground(kColorRooAiChatBackground));
++      views::CreateSolidBackground(compact ? kColorRooNewAiPanel
++                                           : kColorRooAiChatBackground));
 +  container->SetLayoutManager(std::make_unique<views::FlexLayout>())
 +      ->SetOrientation(views::LayoutOrientation::kVertical)
 +      .SetCrossAxisAlignment(views::LayoutAlignment::kStretch);
@@ -345,7 +468,8 @@ index 0000000000000000000000000000000000000000..c29e333c5b115201caa68f29bc13f6e0
 +      container->AddChildView(std::make_unique<views::View>());
 +  header_container->SetLayoutManager(std::make_unique<views::BoxLayout>(
 +      views::BoxLayout::Orientation::kVertical,
-+      gfx::Insets::TLBR(3, kPanelPadding, 10, kPanelPadding), 4));
++      gfx::Insets::TLBR(compact ? 9 : 3, kPanelPadding,
++                        compact ? 7 : 10, kPanelPadding), 4));
 +
 +  auto* header =
 +      header_container->AddChildView(std::make_unique<views::View>());
@@ -357,7 +481,8 @@ index 0000000000000000000000000000000000000000..c29e333c5b115201caa68f29bc13f6e0
 +  provider_icons_.assign(providers_.size(), ui::ImageModel());
 +  provider_selector_ = header->AddChildView(std::make_unique<LlmProviderPill>(
 +      base::BindRepeating(&ThirdPartyLlmPanelCoordinator::ShowProviderMenu,
-+                          weak_factory_.GetWeakPtr())));
++                          weak_factory_.GetWeakPtr()),
++      compact));
 +  UpdateProviderPill();
 +  provider_selector_->SetTooltipText(u"Choose AI");
 +  provider_selector_->GetViewAccessibility().SetName(u"Choose AI");
@@ -370,6 +495,9 @@ index 0000000000000000000000000000000000000000..c29e333c5b115201caa68f29bc13f6e0
 +  if (auto* favicon_service = FaviconServiceFactory::GetForProfile(
 +          GetProfile(), ServiceAccessType::IMPLICIT_ACCESS)) {
 +    for (size_t i = 0; i < providers_.size(); ++i) {
++      if (FindProviderBrand(providers_[i].url)) {
++        continue;
++      }
 +      favicon_service->GetFaviconImageForPageURL(
 +          providers_[i].url,
 +          base::BindOnce(
@@ -391,35 +519,41 @@ index 0000000000000000000000000000000000000000..c29e333c5b115201caa68f29bc13f6e0
 +          .WithOrder(2));
 +  spacer->SetProperty(views::kMarginsKey, gfx::Insets());
 +
-+  auto* actions = header->AddChildView(std::make_unique<views::View>());
-+  SetPillAppearance(actions, kPillRadius);
-+  actions->SetLayoutManager(std::make_unique<views::BoxLayout>(
-+      views::BoxLayout::Orientation::kHorizontal, gfx::Insets(1)));
-+  actions->AddChildView(CreateChatButton(
-+      base::BindRepeating(&ThirdPartyLlmPanelCoordinator::OnCopyContent,
-+                          weak_factory_.GetWeakPtr()),
-+      vector_icons::kContentCopyIcon, u"Copy page content",
-+      u"Copy main page content to clipboard"));
-+  actions->AddChildView(CreateChatButton(
-+      base::BindRepeating(&ThirdPartyLlmPanelCoordinator::OnScreenshotContent,
-+                          weak_factory_.GetWeakPtr()),
-+      kPhotoCameraIcon, u"Take screenshot",
-+      u"Capture visible page screenshot to clipboard"));
-+  actions->AddChildView(CreateChatButton(
-+      base::BindRepeating(&ThirdPartyLlmPanelCoordinator::OnRefreshContent,
-+                          weak_factory_.GetWeakPtr()),
-+      vector_icons::kReloadCustomIcon, u"Refresh",
-+      u"Reload default page for current provider"));
-+  actions->AddChildView(CreateChatButton(
-+      base::BindRepeating(&ThirdPartyLlmPanelCoordinator::OnOpenInNewTab,
-+                          weak_factory_.GetWeakPtr()),
-+      kOpenInNewIcon, u"Open in new tab", u"Open in new tab"));
++  if (!compact) {
++    auto* actions = header->AddChildView(std::make_unique<views::View>());
++    SetPillAppearance(actions, kPillRadius);
++    actions->SetLayoutManager(std::make_unique<views::BoxLayout>(
++        views::BoxLayout::Orientation::kHorizontal, gfx::Insets(1)));
++    actions->AddChildView(CreateChatButton(
++        base::BindRepeating(&ThirdPartyLlmPanelCoordinator::OnCopyContent,
++                            weak_factory_.GetWeakPtr()),
++        vector_icons::kContentCopyIcon, u"Copy page content",
++        u"Copy main page content to clipboard"));
++    actions->AddChildView(CreateChatButton(
++        base::BindRepeating(&ThirdPartyLlmPanelCoordinator::OnScreenshotContent,
++                            weak_factory_.GetWeakPtr()),
++        kPhotoCameraIcon, u"Take screenshot",
++        u"Capture visible page screenshot to clipboard"));
++    actions->AddChildView(CreateChatButton(
++        base::BindRepeating(&ThirdPartyLlmPanelCoordinator::OnRefreshContent,
++                            weak_factory_.GetWeakPtr()),
++        vector_icons::kReloadCustomIcon, u"Refresh",
++        u"Reload default page for current provider"));
++    actions->AddChildView(CreateChatButton(
++        base::BindRepeating(&ThirdPartyLlmPanelCoordinator::OnOpenInNewTab,
++                            weak_factory_.GetWeakPtr()),
++        kOpenInNewIcon, u"Open in new tab", u"Open in new tab"));
++  }
 +
 +  menu_button_ = header->AddChildView(CreateChatButton(
 +      base::BindRepeating(&ThirdPartyLlmPanelCoordinator::ShowOptionsMenu,
 +                          weak_factory_.GetWeakPtr()),
 +      views::kMoreHorizIcon, u"More options", u"More options"));
-+  SetPillAppearance(menu_button_, kActionButtonSize / 2);
++  if (compact) {
++    menu_button_->SetPreferredSize(gfx::Size(26, 26));
++  } else {
++    SetPillAppearance(menu_button_, kActionButtonSize / 2);
++  }
 +  view_observation_.AddObservation(menu_button_);
 +
 +  copy_feedback_label_ =
@@ -434,19 +568,21 @@ index 0000000000000000000000000000000000000000..c29e333c5b115201caa68f29bc13f6e0
 +                         gfx::Insets::TLBR(0, kPanelPadding, kPanelPadding,
 +                                           kPanelPadding));
 +  web_view_->SetBackground(views::CreateRoundedRectBackground(
-+      kColorRooAiChatCardBackground, kCardRadius, kBorderWidth));
++      compact ? kColorRooNewAiPaper : kColorRooAiChatCardBackground,
++      card_radius, kBorderWidth));
 +  web_view_->SetBorder(views::CreateRoundedRectBorder(
-+      kBorderWidth, kCardRadius, kColorRooAiChatCardBorder));
++      kBorderWidth, card_radius, compact ? kColorRooNewAiBorder
++                                          : kColorRooAiChatCardBorder));
 +  web_view_->SetProperty(
 +      views::kFlexBehaviorKey,
 +      views::FlexSpecification(views::MinimumFlexSizeRule::kScaleToZero,
 +                               views::MaximumFlexSizeRule::kUnbounded));
 +  web_contents_attached_subscription_ =
 +      web_view_->AddWebContentsAttachedCallback(
-+          base::BindRepeating([](views::WebView* web_view) {
++          base::BindRepeating([](int radius, views::WebView* web_view) {
 +            web_view->holder()->SetNativeViewCornerRadii(
-+                gfx::RoundedCornersF(kCardRadius - kBorderWidth));
-+          }));
++                gfx::RoundedCornersF(radius - kBorderWidth));
++          }, card_radius));
 +
 +  // Observe UI elements so we can reset pointers when they are destroyed.
 +  view_observation_.AddObservation(web_view_);
@@ -1296,7 +1432,28 @@ index 0000000000000000000000000000000000000000..c29e333c5b115201caa68f29bc13f6e0
 +void ThirdPartyLlmPanelCoordinator::DidFinishLoad(
 +    content::RenderFrameHost* render_frame_host,
 +    const GURL& validated_url) {
-+  // Nothing to do on page load
++  if (render_frame_host->IsInPrimaryMainFrame() &&
++      browseros::UsesNewLook(GetProfile()->GetPrefs())) {
++    RefreshPanelScrollbars();
++  }
++}
++
++void ThirdPartyLlmPanelCoordinator::RefreshPanelScrollbars() {
++  if (!owned_web_contents_) {
++    return;
++  }
++
++  auto* frame = owned_web_contents_->GetPrimaryMainFrame();
++  if (!frame->IsRenderFrameLive() ||
++      !frame->GetLastCommittedURL().SchemeIsHTTPOrHTTPS()) {
++    return;
++  }
++
++  frame->ExecuteJavaScriptInIsolatedWorld(
++      browseros::UsesNewLook(GetProfile()->GetPrefs())
++          ? kInstallPanelScrollbars
++          : kRemovePanelScrollbars,
++      base::NullCallback(), ISOLATED_WORLD_ID_CHROME_INTERNAL);
 +}
 +
 +void ThirdPartyLlmPanelCoordinator::CleanupWebContents() {
@@ -1337,6 +1494,7 @@ index 0000000000000000000000000000000000000000..c29e333c5b115201caa68f29bc13f6e0
 +  if (profile == GetProfile()) {
 +    // Profile is being destroyed - clean up WebContents if not already done
 +    CleanupWebContents();
++    appearance_pref_registrar_.Reset();
 +  }
 +}
 +
@@ -1367,6 +1525,12 @@ index 0000000000000000000000000000000000000000..c29e333c5b115201caa68f29bc13f6e0
 +  // them next to these items instead, so the page gets the full height.
 +  menu_model_->AddSeparator(ui::NORMAL_SEPARATOR);
 +  menu_model_->AddItem(IDC_CYCLE_THIRD_PARTY_LLM_PROVIDER, u"Next AI");
++  if (GetProfile()->IsRegularProfile()) {
++    menu_model_->AddItem(kPinAiChatCommand,
++                         browseros::ShouldShowLLMChat(GetProfile()->GetPrefs())
++                             ? u"Unpin Chat from toolbar"
++                             : u"Pin Chat to toolbar");
++  }
 +  menu_model_->AddItem(IDC_SHOW_THIRD_PARTY_LLM_SIDE_PANEL, u"Close Chat");
 +
 +  // Create and run menu
@@ -1536,8 +1700,46 @@ index 0000000000000000000000000000000000000000..c29e333c5b115201caa68f29bc13f6e0
 +
 +ui::ImageModel ThirdPartyLlmPanelCoordinator::GetProviderIcon(
 +    size_t index) const {
-+  if (index < provider_icons_.size() && !provider_icons_[index].IsEmpty()) {
-+    return provider_icons_[index];
++  const auto size = gfx::Size(gfx::kFaviconSize, gfx::kFaviconSize);
++  if (index < providers_.size()) {
++    if (const auto* brand = FindProviderBrand(providers_[index].url)) {
++      if (auto path = SkParsePath::FromSVGString(brand->svg_path)) {
++        return ui::ImageModel::FromImageGenerator(
++            base::BindRepeating(
++                [](const SkPath& path, SkColor requested,
++                   const ui::ColorProvider* colors) {
++                  const SkColor color =
++                      requested != SK_ColorTRANSPARENT ? requested
++                      : colors ? colors->GetColor(ui::kColorIcon)
++                               : SK_ColorBLACK;
++                  return gfx::CanvasImageSource::MakeImageSkia<ProviderBrandSource>(
++                      path, color);
++                },
++                *path, brand->color),
++            size);
++      }
++    }
++
++    const std::u16string monogram = providers_[index].name.substr(0, 1);
++    const auto image = index < provider_icons_.size() ? provider_icons_[index]
++                                                      : ui::ImageModel();
++    return ui::ImageModel::FromImageGenerator(
++        base::BindRepeating(
++            [](const ui::ImageModel& image, const std::u16string& monogram,
++               const ui::ColorProvider* colors) {
++              const auto ink =
++                  colors ? colors->GetColor(ui::kColorIcon) : SK_ColorBLACK;
++              const auto background =
++                  colors ? colors->GetColor(ui::kColorMenuBackground)
++                         : SK_ColorWHITE;
++              auto icon = browseros::CleanFavicon(image.Rasterize(colors), ink,
++                                                  background);
++              return icon.isNull()
++                         ? browseros::SiteMonogram(monogram, ink, gfx::kFaviconSize)
++                         : std::move(icon);
++            },
++            image, monogram),
++        size);
 +  }
 +  return ui::ImageModel::FromVectorIcon(vector_icons::kGlobeIcon,
 +                                        ui::kColorIcon, gfx::kFaviconSize);
@@ -1553,7 +1755,8 @@ index 0000000000000000000000000000000000000000..c29e333c5b115201caa68f29bc13f6e0
 +}
 +
 +void ThirdPartyLlmPanelCoordinator::ShowProviderMenu() {
-+  if (!provider_selector_ || providers_.empty()) {
++  if (!provider_selector_ || providers_.empty() ||
++      (provider_menu_runner_ && provider_menu_runner_->IsRunning())) {
 +    return;
 +  }
 +
@@ -1571,8 +1774,22 @@ index 0000000000000000000000000000000000000000..c29e333c5b115201caa68f29bc13f6e0
 +    }
 +  }
 +
++  base::RepeatingClosure on_closed;
++  if (browseros::UsesNewLook(GetProfile()->GetPrefs())) {
++    // A tooltip scheduled while hovering the pill can cover the first item
++    // after the menu opens. Restore it when the menu releases the pill.
++    provider_selector_->SetTooltipText(std::u16string());
++    on_closed = base::BindRepeating(
++        [](base::WeakPtr<ThirdPartyLlmPanelCoordinator> coordinator) {
++          if (coordinator && coordinator->provider_selector_) {
++            coordinator->provider_selector_->SetTooltipText(u"Choose AI");
++          }
++        },
++        weak_factory_.GetWeakPtr());
++  }
 +  provider_menu_runner_ = std::make_unique<views::MenuRunner>(
-+      provider_menu_model_.get(), views::MenuRunner::NO_FLAGS);
++      provider_menu_model_.get(), views::MenuRunner::NO_FLAGS,
++      std::move(on_closed));
 +  provider_menu_runner_->RunMenuAt(
 +      provider_selector_->GetWidget(),
 +      nullptr,  // button controller
@@ -1589,6 +1806,12 @@ index 0000000000000000000000000000000000000000..c29e333c5b115201caa68f29bc13f6e0
 +    return;
 +  }
 +
++  if (command_id == kPinAiChatCommand) {
++    auto* prefs = GetProfile()->GetPrefs();
++    prefs->SetBoolean(browseros::prefs::kShowLLMChat,
++                      !browseros::ShouldShowLLMChat(prefs));
++    return;
++  }
 +  std::string event_name;
 +  switch (command_id) {
 +    case IDC_COPY_CONTENT:

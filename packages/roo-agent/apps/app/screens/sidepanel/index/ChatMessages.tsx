@@ -1,6 +1,6 @@
 import type { UIMessage } from 'ai'
 import { RotateCcw } from 'lucide-react'
-import { type FC, Fragment } from 'react'
+import type { FC } from 'react'
 import PandaFace from '@/assets/roo_panda_face.png'
 import {
   Conversation,
@@ -18,6 +18,8 @@ import {
   ReasoningTrigger,
 } from '@/components/ai-elements/reasoning'
 import type { ChatAction } from '@/lib/chat-actions/types'
+import { browserLookStorage } from '@/lib/theme/appearance-storage'
+import { useStoredValue } from '@/lib/theme/look-storage'
 import { cn } from '@/lib/utils'
 import { useChatSessionContext } from '@/modules/chat/chat-session-context'
 import { useMessageFocus } from '@/modules/chat/message-focus.hooks'
@@ -41,7 +43,7 @@ import {
 import { ScheduleSuggestionCard } from './ScheduleSuggestionCard'
 import { SteerQueueBubbles } from './SteerQueueBubbles'
 import { ToolBatch } from './ToolBatch'
-import { UserActionMessage } from './UserActionMessage'
+import { UserActionContext, UserActionMessage } from './UserActionMessage'
 
 export interface ChatMessagesProps {
   messages: UIMessage[]
@@ -62,6 +64,7 @@ export const ChatMessages: FC<ChatMessagesProps> = ({
   onTakeSurvey,
   onDismissJtbdPopup,
 }) => {
+  const [look] = useStoredValue(browserLookStorage, 'new')
   const isStreaming = status === 'streaming' || status === 'submitted'
   const { conversationId } = useChatSessionContext()
   // A search hit or "Branched from" link may ask to scroll to a message.
@@ -80,10 +83,10 @@ export const ChatMessages: FC<ChatMessagesProps> = ({
             if (isRunResumedMessage(message)) {
               const request = resumedRequestOf(message)
               return (
-                <Fragment key={message.id}>
+                <div key={message.id} className="roo-message-row w-full">
                   {request && (
                     <Message from="user">
-                      <MessageContent>
+                      <MessageContent className="roo-v13-user-message">
                         <MessageResponse
                           components={LOCAL_FILE_MARKDOWN_COMPONENTS}
                         >
@@ -100,7 +103,7 @@ export const ChatMessages: FC<ChatMessagesProps> = ({
                     Resumed after Roo restarted. The agent re-checks the page
                     before it continues.
                   </div>
-                </Fragment>
+                </div>
               )
             }
             // Likewise the server's note that continued a turn after a
@@ -118,6 +121,10 @@ export const ChatMessages: FC<ChatMessagesProps> = ({
               )
             }
             const action = getActionForMessage?.(message)
+            const contextTabs =
+              look === 'new' && action?.type === 'browseros'
+                ? action.tabs
+                : undefined
             const isLastMessage = messageIndex === messages.length - 1
             const segments = getMessageSegments(
               message,
@@ -137,7 +144,14 @@ export const ChatMessages: FC<ChatMessagesProps> = ({
             const showPreviews = !(isLastMessage && isStreaming)
 
             return (
-              <Fragment key={message.id}>
+              <div
+                key={message.id}
+                className={
+                  look === 'new'
+                    ? 'roo-message-row flex flex-col gap-2'
+                    : 'contents'
+                }
+              >
                 <Message
                   from={message.role}
                   data-message-id={message.id}
@@ -148,9 +162,19 @@ export const ChatMessages: FC<ChatMessagesProps> = ({
                   )}
                 >
                   {message.role === 'assistant' && <RooReplyMark />}
-                  <MessageContent>
+                  {contextTabs && <UserActionContext tabs={contextTabs} />}
+                  <MessageContent
+                    className={
+                      message.role === 'user'
+                        ? 'roo-v13-user-message'
+                        : 'roo-v13-assistant-message'
+                    }
+                  >
                     {action ? (
-                      <UserActionMessage action={action} />
+                      <UserActionMessage
+                        action={action}
+                        contextAbove={look === 'new'}
+                      />
                     ) : (
                       segments.map((segment) => {
                         switch (segment.type) {
@@ -220,19 +244,25 @@ export const ChatMessages: FC<ChatMessagesProps> = ({
                       Interrupted by a restart and not resumed
                     </span>
                   )}
-                  {message.role === 'user' && !action && (
-                    <UserMessageActions message={message} />
-                  )}
+                  {message.role === 'user' &&
+                  (!action || action.type === 'browseros') &&
+                  messageText.trim() ? (
+                    <div className="roo-message-actions">
+                      <UserMessageActions message={message} />
+                    </div>
+                  ) : null}
                 </Message>
                 {message.role === 'assistant' &&
                 (!isLastMessage || !isStreaming) ? (
-                  <ChatMessageActions
-                    message={message}
-                    messageId={message.id}
-                    messageText={messageText}
-                  />
+                  <div className="roo-message-actions">
+                    <ChatMessageActions
+                      message={message}
+                      messageId={message.id}
+                      messageText={messageText}
+                    />
+                  </div>
                 ) : null}
-              </Fragment>
+              </div>
             )
           })}
           <SteerQueueBubbles />

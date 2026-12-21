@@ -17,7 +17,11 @@ import {
   sandboxConfinementSupported,
 } from './confine'
 import { COMPUTE_HELPER, REPLY_MARKER } from './helper-source'
-import { ensurePythonRuntime, seedWorkspaceCaches } from './python-runtime'
+import {
+  ensurePythonRuntime,
+  pythonReadableDirs,
+  seedWorkspaceCaches,
+} from './python-runtime'
 
 export interface HelperReply {
   error?: string
@@ -65,7 +69,7 @@ export async function runComputeHelper(
     const profile = sandboxConfinementSupported()
       ? buildComputeProfile({
           writable: [workDir],
-          readable: [realDir(runtime.runtimeDir)],
+          readable: pythonReadableDirs(runtime),
           denyReadUnder: readDenyRoots(options.fullAccess ?? false),
         })
       : undefined

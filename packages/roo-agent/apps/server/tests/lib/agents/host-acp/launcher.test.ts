@@ -4,7 +4,8 @@
  */
 
 import { describe, expect, it } from 'bun:test'
-import { dirname } from 'node:path'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
 import { HOST_ACP_ADAPTER_CONFIG } from '../../../../src/lib/agents/host-acp/config'
 import { resolveAcpSpawnCommand } from '../../../../src/lib/agents/host-acp/launcher'
 
@@ -490,6 +491,10 @@ describe('resolveAcpSpawnCommand (custom)', () => {
       env: { PATH: '/usr/bin' },
       platform: 'darwin',
       resolveLoginShellPath: () => '/opt/homebrew/bin:/usr/bin',
+      varlock: {
+        env: { PATH: '/usr/bin', OPENCODE_API_KEY: 'test' },
+        home: join(tmpdir(), 'roo-no-varlock-launcher-test'),
+      },
     })
     expect(out.argv).toEqual([
       'env',

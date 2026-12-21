@@ -1,9 +1,9 @@
 import type { SVGProps } from 'react'
 
-const CodexDark = (props: SVGProps<SVGSVGElement>) => (
+const Codex = (props: SVGProps<SVGSVGElement>) => (
   <svg
     {...props}
-    fill="#fff"
+    fill="currentColor"
     fillRule="evenodd"
     style={{ flex: 'none', lineHeight: '1' }}
     viewBox="0 0 24 24"
@@ -16,4 +16,4 @@ const CodexDark = (props: SVGProps<SVGSVGElement>) => (
   </svg>
 )
 
-export { CodexDark }
+export { Codex }

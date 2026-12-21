@@ -1,19 +1,29 @@
 diff --git a/chrome/browser/extensions/api/side_panel/side_panel_service.cc b/chrome/browser/extensions/api/side_panel/side_panel_service.cc
-index 5f43bf1b2af2f8abe271fac57e68654e6c0d8305..5e30fdd6e50aeb8f7f2e84a29574194bfd285dd7 100644
+index 5f43bf1b2af2f8abe271fac57e68654e6c0d8305..a83ebdb51416ef4f76b4bbfc55a78f2f8b23b7ff 100644
 --- a/chrome/browser/extensions/api/side_panel/side_panel_service.cc
 +++ b/chrome/browser/extensions/api/side_panel/side_panel_service.cc
-@@ -9,6 +9,7 @@
+@@ -9,7 +9,9 @@
  #include <optional>
  #include <string_view>
- 
+
 +#include "base/logging.h"
  #include "base/no_destructor.h"
++#include "base/strings/string_number_conversions.h"
  #include "base/strings/stringprintf.h"
  #include "base/strings/to_string.h"
-@@ -479,6 +480,140 @@ void SidePanelService::OnExtensionUninstalled(
+ #include "build/build_config.h"
+@@ -24,6 +26,7 @@
+ #include "extensions/browser/event_router.h"
+ #include "extensions/browser/extension_prefs.h"
+ #include "extensions/browser/pref_types.h"
++#include "extensions/common/constants.h"
+ #include "extensions/common/error_utils.h"
+
+ namespace extensions {
+@@ -479,6 +482,146 @@ void SidePanelService::OnExtensionUninstalled(
    RemoveExtensionOptions(extension->id());
  }
- 
+
 +base::expected<bool, std::string>
 +SidePanelService::RooToggleSidePanelForTab(
 +    const Extension& extension,
@@ -79,6 +89,12 @@ index 5f43bf1b2af2f8abe271fac57e68654e6c0d8305..5e30fdd6e50aeb8f7f2e84a29574194b
 +    api::side_panel::PanelOptions contextual_options;
 +    contextual_options.tab_id = tab_id;
 +    contextual_options.path = std::move(default_options.path);
++    if (extension.id() == kRooAssistantExtensionId &&
++        contextual_options.path == "sidepanel.html") {
++      // The panel's own close button and conversation scope use this tab ID.
++      contextual_options.path->append("?tabId=").append(
++          base::NumberToString(tab_id));
++    }
 +    contextual_options.enabled = true;
 +    SetOptions(extension, std::move(contextual_options));
 +  }

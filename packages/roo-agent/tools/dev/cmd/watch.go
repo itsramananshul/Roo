@@ -317,6 +317,7 @@ func startRooWatch(ctx context.Context, wg *sync.WaitGroup, root string, env []s
 // rooManualProcConfig keeps the direct Chromium launch on the same
 // product-state environment as WXT and the server process.
 func rooManualProcConfig(root string, env []string, p proc.Ports, userDataDir string) proc.ProcConfig {
+	_ = browser.SeedQuietProfile(userDataDir)
 	return proc.ProcConfig{
 		Tag:     proc.TagBrowser,
 		Dir:     root,

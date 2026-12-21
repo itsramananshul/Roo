@@ -1,5 +1,6 @@
-import { Bot, FileText, Globe } from 'lucide-react'
+import { Bot, FileText } from 'lucide-react'
 import type { FC } from 'react'
+import { TabFavicon } from '@/components/elements/TabFavicon'
 import type {
   AITabAction,
   ChatAction,
@@ -8,6 +9,7 @@ import type {
 
 export interface UserActionMessageProps {
   action: ChatAction
+  contextAbove?: boolean
 }
 
 interface AttachedTabsProps {
@@ -23,20 +25,23 @@ const AttachedTabs: FC<AttachedTabsProps> = ({ tabs }) => {
             key={tab.id || idx}
             className="flex items-center gap-1.5 rounded-md border border-border/50 bg-accent/50 px-2 py-1"
           >
-            {tab.favIconUrl ? (
-              <img
-                src={tab.favIconUrl}
-                alt={tab.title}
-                className="h-3 w-3 object-contain"
-              />
-            ) : (
-              <Globe className="h-3 w-3 text-muted-foreground" />
-            )}
+            <TabFavicon tab={tab} size={12} />
             <span className="max-w-[150px] truncate text-xs">{tab.title}</span>
           </div>
         ))}
       </div>
     )
+  )
+}
+
+export const UserActionContext: FC<AttachedTabsProps> = ({ tabs }) => {
+  if (!tabs.length) return null
+  const label = tabs.map((tab) => tab.title || tab.url || 'Tab').join(' + ')
+  return (
+    <div className="roo-v13-message-context" title={label}>
+      <FileText aria-hidden="true" />
+      <span className="truncate">{label}</span>
+    </div>
   )
 }
 
@@ -77,12 +82,19 @@ const RooActionCard: FC<{ action: RooAction }> = ({ action }) => (
   </div>
 )
 
-export const UserActionMessage: FC<UserActionMessageProps> = ({ action }) => {
+export const UserActionMessage: FC<UserActionMessageProps> = ({
+  action,
+  contextAbove,
+}) => {
   switch (action.type) {
     case 'ai-tab':
       return <AITabActionCard action={action} />
     case 'browseros':
-      return <RooActionCard action={action} />
+      return contextAbove ? (
+        <div>{action.message}</div>
+      ) : (
+        <RooActionCard action={action} />
+      )
     default:
       return null
   }
