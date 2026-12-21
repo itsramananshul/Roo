@@ -152,6 +152,7 @@ export const ChatFooter: FC<ChatFooterProps> = ({
   const contextClass = compact
     ? 'roo-context-row roo-v13-chat-choice'
     : FOOTER_PILL
+  const attachedTabCount = attachedTabs.length
   const contextTabs = (
     <button
       type="button"
@@ -171,7 +172,9 @@ export const ChatFooter: FC<ChatFooterProps> = ({
     >
       {compact ? <AtSign className="size-3.5" /> : <Plus className="size-3" />}
       <span>
-        {attachedTabs.length ? `${attachedTabs.length} tabs` : 'Tabs'}
+        {attachedTabCount === 0
+          ? 'Tabs'
+          : `${attachedTabCount} ${attachedTabCount === 1 ? 'tab' : 'tabs'}`}
       </span>
     </button>
   )
@@ -239,7 +242,10 @@ export const ChatFooter: FC<ChatFooterProps> = ({
   )
 
   return (
-    <footer className="relative px-3 pt-1 pb-3">
+    <footer
+      className="roo-chat-footer relative px-3 pt-1 pb-3"
+      data-tab-mention-open={isTabMentionOpen || undefined}
+    >
       <ChatAttachedTabs tabs={attachedTabs} onRemoveTab={onRemoveTab} />
       {visibleSelectedText && (
         <ChatSelectedText

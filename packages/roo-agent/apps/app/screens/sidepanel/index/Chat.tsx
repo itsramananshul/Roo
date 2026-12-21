@@ -1,12 +1,7 @@
-import { ChevronDown, Loader2 } from 'lucide-react'
+import { Loader2 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { NoProviderNotice } from '@/components/chat/NoProviderNotice'
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from '@/components/ui/popover'
 import {
   type AttachmentStager,
   attachmentSendError,
@@ -15,18 +10,16 @@ import {
   toFilePart,
 } from '@/lib/attachments'
 import { createRooAction } from '@/lib/chat-actions/types'
-import { browserLookStorage } from '@/lib/theme/appearance-storage'
-import { useStoredValue } from '@/lib/theme/look-storage'
 import { useChatSessionContext } from '@/modules/chat/chat-session-context'
 import type { ChatAccessMode } from '@/modules/chat/chat-types'
 import { parseGoalCommand } from '@/modules/chat/goal-command'
 import { useJtbdPopup } from '@/modules/jtbd-popup/jtbd-popup.hooks'
 import { AskUserCards } from './AskUserCard'
 import { buildChatErrorProps } from './Chat.helpers'
+import { ChatComposerTarget } from './ChatComposerTarget'
 import { ChatEmptyState } from './ChatEmptyState'
 import { ChatError } from './ChatError'
 import { ChatFooter } from './ChatFooter'
-import { ChatTargetControls, HeaderProviderIcon } from './ChatHeader'
 import { ChatMessages } from './ChatMessages'
 import { GoalBanner } from './GoalBanner'
 import { IncognitoNotice } from './IncognitoNotice'
@@ -74,7 +67,6 @@ export const Chat = () => {
     onDismiss: onDismissJtbdPopup,
   } = useJtbdPopup()
 
-  const [look] = useStoredValue(browserLookStorage, 'new')
   const [input, setInput] = useState('')
   const [attachedTabs, setAttachedTabs] = useState<chrome.tabs.Tab[]>([])
   // Files are validated, read and (for large images) downscaled once, when
@@ -323,49 +315,21 @@ export const Chat = () => {
 
       <ChatFooter
         targetControl={
-          <Popover>
-            <PopoverTrigger asChild>
-              <button
-                type="button"
-                className="roo-composer-pill roo-chat-target-pill"
-                aria-label="Choose agent and model"
-              >
-                <HeaderProviderIcon
-                  provider={selectedProvider}
-                  useClaudeMark={look === 'new'}
-                />
-                <span className="truncate">
-                  {selectedProvider?.name ?? 'Choose agent'}
-                  {selectedProvider &&
-                  (acpModelId || selectedProvider.modelLabel)
-                    ? ` · ${acpModelId ?? selectedProvider.modelLabel}`
-                    : ''}
-                </span>
-                <ChevronDown className="size-3 shrink-0" />
-              </button>
-            </PopoverTrigger>
-            <PopoverContent
-              side="top"
-              align="start"
-              className="flex w-max max-w-[calc(100vw-24px)] flex-wrap gap-1.5 p-2"
-            >
-              <ChatTargetControls
-                providers={providers}
-                selectedProvider={selectedProvider}
-                onSelectProvider={handleSelectProvider}
-                acpModel={
-                  selectedProvider?.kind === 'acp' && selectedProvider.agentId
-                    ? {
-                        agentId: selectedProvider.agentId,
-                        defaultLabel: selectedProvider.modelLabel,
-                        modelId: acpModelId,
-                        onModelChange: handleAcpModelChange,
-                      }
-                    : undefined
-                }
-              />
-            </PopoverContent>
-          </Popover>
+          <ChatComposerTarget
+            providers={providers}
+            selectedProvider={selectedProvider}
+            onSelectProvider={handleSelectProvider}
+            acpModel={
+              selectedProvider?.kind === 'acp' && selectedProvider.agentId
+                ? {
+                    agentId: selectedProvider.agentId,
+                    defaultLabel: selectedProvider.modelLabel,
+                    modelId: acpModelId,
+                    onModelChange: handleAcpModelChange,
+                  }
+                : undefined
+            }
+          />
         }
         accessMode={accessMode}
         onAccessModeChange={handleAccessModeChange}

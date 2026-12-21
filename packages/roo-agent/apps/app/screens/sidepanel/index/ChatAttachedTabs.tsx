@@ -14,7 +14,7 @@ export const ChatAttachedTabs: FC<ChatAttachedTabsProps> = ({
   if (tabs.length === 0) return null
 
   return (
-    <div className="px-3 pt-2">
+    <div className="roo-chat-attached-tabs px-3 pt-2">
       <div className="styled-scrollbar flex items-center gap-2 overflow-x-auto pb-1">
         {tabs.map((tab) => (
           <div

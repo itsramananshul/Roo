@@ -833,6 +833,12 @@
   opacity: 0.45;
 }
 
+/* Hide the covered context without moving the composer or its popup anchor. */
+.roo-chat-footer:is([data-tab-mention-open], :has(button[data-state="open"]))
+:is(.roo-chat-attached-tabs, .roo-v13-chat-hint) {
+  visibility: hidden;
+}
+
 .roo-context-trigger,
 .roo-composer-pill {
   display: inline-flex;
