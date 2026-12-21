@@ -1,9 +1,9 @@
 diff --git a/chrome/browser/roo/core/roo_site_logo.cc b/chrome/browser/roo/core/roo_site_logo.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..897fcce81f3d4850729d4707ad071176b8361ab5
+index 0000000000000000000000000000000000000000..c5bb712f8890c008acec99ce041f8dbe599b16b0
 --- /dev/null
 +++ b/chrome/browser/roo/core/roo_site_logo.cc
-@@ -0,0 +1,206 @@
+@@ -0,0 +1,258 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -33,11 +33,20 @@ index 0000000000000000000000000000000000000000..897fcce81f3d4850729d4707ad071176
 +constexpr int kOpaque = 250;
 +constexpr int kTransparent = 16;
 +constexpr int kPlateTolerance = 24;
++constexpr int kNeutralChroma = 20;
++constexpr int kInkRange = 32;
++constexpr int kSingleInkPercent = 90;
 +
 +int ColorDistance(SkColor a, SkColor b) {
 +  return std::max({std::abs(static_cast<int>(SkColorGetR(a)) - static_cast<int>(SkColorGetR(b))),
 +                   std::abs(static_cast<int>(SkColorGetG(a)) - static_cast<int>(SkColorGetG(b))),
 +                   std::abs(static_cast<int>(SkColorGetB(a)) - static_cast<int>(SkColorGetB(b)))});
++}
++
++bool HasNeutralHue(SkColor color) {
++  const auto channels = {SkColorGetR(color), SkColorGetG(color),
++                         SkColorGetB(color)};
++  return std::max(channels) - std::min(channels) <= kNeutralChroma;
 +}
 +
 +std::array<SkColor, 4> Corners(const SkBitmap& bitmap, int inset) {
@@ -101,6 +110,8 @@ index 0000000000000000000000000000000000000000..897fcce81f3d4850729d4707ad071176
 +            });
 +  }
 +
++  const SkColor plate_color = corners.front();
++  const bool neutral_plate = plate && HasNeutralHue(plate_color);
 +  const int count = width * height;
 +  std::vector<uint8_t> outside(count);
 +  std::vector<int> pending;
@@ -109,7 +120,7 @@ index 0000000000000000000000000000000000000000..897fcce81f3d4850729d4707ad071176
 +    const auto pixel = source.getColor(x, y);
 +    if (!outside[p] &&
 +        (SkColorGetA(pixel) <= kTransparent ||
-+         (plate && ColorDistance(pixel, corners.front()) <= kPlateTolerance))) {
++         (plate && ColorDistance(pixel, plate_color) <= kPlateTolerance))) {
 +      outside[p] = 1;
 +      pending.push_back(p);
 +    }
@@ -138,8 +149,10 @@ index 0000000000000000000000000000000000000000..897fcce81f3d4850729d4707ad071176
 +  }
 +
 +  SkIRect ink = SkIRect::MakeEmpty();
-+  SkColor first = SK_ColorTRANSPARENT;
-+  bool monochrome = true;
++  // Measure the body of the glyph after removing its plate. A few
++  // antialiased edge pixels can still contain the old plate color.
++  std::array<int, 256> neutral_coverage{};
++  int total_coverage = 0;
 +  SkBitmap masked;
 +  if (!masked.tryAllocN32Pixels(width, height)) {
 +    return {};
@@ -151,17 +164,56 @@ index 0000000000000000000000000000000000000000..897fcce81f3d4850729d4707ad071176
 +      if (outside[y * width + x] || SkColorGetA(pixel) <= kTransparent) {
 +        continue;
 +      }
-+      if (first == SK_ColorTRANSPARENT) {
-+        first = pixel;
-+      }
-+      monochrome &= ColorDistance(first, pixel) <= 32;
 +      ink.join(SkIRect::MakeXYWH(x, y, 1, 1));
 +      *masked.getAddr32(x, y) = SkPreMultiplyColor(pixel);
++      // The plate can also show through enclosed parts of the mark, such
++      // as the face of the Notion cube. Count those pixels as background.
++      if (neutral_plate &&
++          ColorDistance(pixel, plate_color) <= kPlateTolerance) {
++        continue;
++      }
++      const int alpha = SkColorGetA(pixel);
++      total_coverage += alpha;
++      if (HasNeutralHue(pixel)) {
++        const int tone =
++            (SkColorGetR(pixel) + SkColorGetG(pixel) + SkColorGetB(pixel)) / 3;
++        neutral_coverage[tone] += alpha;
++      }
 +    }
 +  }
 +
 +  if (ink.width() < 2 || ink.height() < 2) {
 +    return {};
++  }
++
++  const int ink_tone = std::ranges::max_element(neutral_coverage) -
++                       neutral_coverage.begin();
++  int single_ink_coverage = 0;
++  for (int tone = std::max(0, ink_tone - kInkRange);
++       tone <= std::min(255, ink_tone + kInkRange); ++tone) {
++    single_ink_coverage += neutral_coverage[tone];
++  }
++
++  const int plate_contrast = ColorDistance(
++      SkColorSetRGB(ink_tone, ink_tone, ink_tone), plate_color);
++  const bool monochrome =
++      total_coverage > 0 &&
++      single_ink_coverage * 100 >= total_coverage * kSingleInkPercent &&
++      (!neutral_plate || plate_contrast > kPlateTolerance);
++  if (monochrome && neutral_plate) {
++    for (int y = ink.top(); y < ink.bottom(); ++y) {
++      for (int x = ink.left(); x < ink.right(); ++x) {
++        const auto pixel = masked.getColor(x, y);
++        const int distance = ColorDistance(pixel, plate_color);
++        const int alpha = distance <= kPlateTolerance
++                              ? 0
++                              : SkColorGetA(pixel) *
++                                    std::min(distance, plate_contrast) /
++                                    plate_contrast;
++        *masked.getAddr32(x, y) =
++            SkPreMultiplyColor(SkColorSetA(pixel, alpha));
++      }
++    }
 +  }
 +
 +  SiteLogo result;

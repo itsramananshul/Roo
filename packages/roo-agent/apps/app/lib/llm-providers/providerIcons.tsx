@@ -12,6 +12,7 @@ import {
 import { Bot, Github } from 'lucide-react'
 import type { FC, SVGProps } from 'react'
 import { ClaudeAiIcon } from '@/components/ui/svgs/claudeAiIcon'
+import { cn } from '@/lib/utils'
 import type { ProviderType } from './types'
 
 interface IconProps extends SVGProps<SVGSVGElement> {
@@ -58,7 +59,9 @@ export const ProviderIcon: FC<ProviderIconProps> = ({
   const IconComponent = providerIconMap[type]
 
   if (IconComponent) {
-    return <IconComponent size={size} className={className} />
+    return (
+      <IconComponent size={size} className={cn('text-foreground', className)} />
+    )
   }
 
   return <Bot size={size} className={className} />

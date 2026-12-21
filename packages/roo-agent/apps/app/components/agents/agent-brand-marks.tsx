@@ -3,8 +3,7 @@ import HermesIcon from '@/assets/hermes.png'
 import { LogoImage } from '@/components/elements/LogoImage'
 import { Antigravity } from '@/components/ui/svgs/antigravity'
 import { ClaudeAiIcon } from '@/components/ui/svgs/claudeAiIcon'
-import { CodexDark } from '@/components/ui/svgs/codexDark'
-import { CodexLight } from '@/components/ui/svgs/codexLight'
+import { Codex } from '@/components/ui/svgs/codex'
 import { Opencode } from '@/components/ui/svgs/opencode'
 import { cn } from '@/lib/utils'
 
@@ -25,10 +24,7 @@ const ClaudeMark: FC<AgentMarkProps> = ({ className }) => (
 )
 
 const CodexMark: FC<AgentMarkProps> = ({ className }) => (
-  <>
-    <CodexLight className={cn(className, 'dark:hidden')} />
-    <CodexDark className={cn('hidden dark:block', className)} />
-  </>
+  <Codex className={cn('text-foreground', className)} />
 )
 
 const AntigravityMark: FC<AgentMarkProps> = ({ className }) => (

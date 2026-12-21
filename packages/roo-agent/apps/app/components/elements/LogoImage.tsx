@@ -17,7 +17,73 @@ interface Logo {
 const OPAQUE = 250
 const TRANSPARENT = 16
 const PLATE_TOLERANCE = 24
+const NEUTRAL_CHROMA = 20
+const INK_RANGE = 32
+const SINGLE_INK_PERCENT = 90
 const MAX_PIXELS_PER_SIDE = 128
+
+function prepareInk(
+  data: Uint8ClampedArray,
+  plate: number | undefined,
+  distance: (a: number, b: number) => number,
+): boolean {
+  const plateChannels =
+    plate === undefined ? [] : [data[plate], data[plate + 1], data[plate + 2]]
+  const neutralPlate =
+    plate !== undefined &&
+    Math.max(...plateChannels) - Math.min(...plateChannels) <= NEUTRAL_CHROMA
+
+  // A few edge pixels can still contain the old plate color. Count the
+  // dominant ink by alpha coverage and keep multicolored artwork intact.
+  const neutralCoverage = new Uint32Array(256)
+  let totalCoverage = 0
+  for (let offset = 0; offset < data.length; offset += 4) {
+    const alpha = data[offset + 3]
+    if (
+      alpha === 0 ||
+      (neutralPlate && distance(offset, plate) <= PLATE_TOLERANCE)
+    ) {
+      continue
+    }
+    const red = data[offset]
+    const green = data[offset + 1]
+    const blue = data[offset + 2]
+    totalCoverage += alpha
+    if (
+      Math.max(red, green, blue) - Math.min(red, green, blue) <=
+      NEUTRAL_CHROMA
+    ) {
+      neutralCoverage[Math.floor((red + green + blue) / 3)] += alpha
+    }
+  }
+
+  const inkTone = neutralCoverage.indexOf(Math.max(...neutralCoverage))
+  const singleInkCoverage = neutralCoverage
+    .subarray(Math.max(0, inkTone - INK_RANGE), inkTone + INK_RANGE + 1)
+    .reduce((coverage, alpha) => coverage + alpha, 0)
+  if (
+    totalCoverage === 0 ||
+    singleInkCoverage * 100 < totalCoverage * SINGLE_INK_PERCENT
+  ) {
+    return false
+  }
+  if (neutralPlate) {
+    const plateContrast = Math.max(
+      ...plateChannels.map((channel) => Math.abs(channel - inkTone)),
+    )
+    if (plateContrast <= PLATE_TOLERANCE) return false
+    // Drop the old plate from enclosed negative space and antialiased edges.
+    for (let offset = 0; offset < data.length; offset += 4) {
+      const difference = distance(offset, plate)
+      data[offset + 3] =
+        difference <= PLATE_TOLERANCE
+          ? 0
+          : (data[offset + 3] * Math.min(difference, plateContrast)) /
+            plateContrast
+    }
+  }
+  return true
+}
 
 async function prepareLogo(src: string): Promise<Logo | undefined> {
   const image = new Image()
@@ -125,7 +191,6 @@ async function prepareLogo(src: string): Promise<Logo | undefined> {
   let right = -1
   let top = height
   let bottom = -1
-  let monochrome = true
   for (let index = 0; index < outside.length; index++) {
     const offset = index * 4
     if (outside[index] || data[offset + 3] <= TRANSPARENT) {
@@ -138,13 +203,12 @@ async function prepareLogo(src: string): Promise<Logo | undefined> {
     right = Math.max(right, x)
     top = Math.min(top, y)
     bottom = Math.max(bottom, y)
-    const channels = [data[offset], data[offset + 1], data[offset + 2]]
-    monochrome &&= Math.max(...channels) - Math.min(...channels) < 16
   }
 
   const inkWidth = right - left + 1
   const inkHeight = bottom - top + 1
   if (inkWidth < 2 || inkHeight < 2) return undefined
+  const monochrome = prepareInk(data, plate, distance)
   ctx.putImageData(pixels, 0, 0)
   const output = document.createElement('canvas')
   output.width = Math.max(inkWidth, inkHeight)
@@ -196,7 +260,7 @@ export const LogoImage: FC<LogoImageProps> = ({
       aria-label={decorative ? undefined : label}
       role="img"
       className={cn(
-        'inline-grid shrink-0 place-items-center leading-none',
+        'inline-grid shrink-0 place-items-center text-foreground leading-none',
         className,
       )}
       style={{ width: size, height: size }}
