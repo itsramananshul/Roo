@@ -1,0 +1,33 @@
+diff --git a/chrome/browser/resources/side_panel/customize_chrome/appearance.css b/chrome/browser/resources/side_panel/customize_chrome/appearance.css
+index 4ba6e885993a5a8815c5bde85e64f70238a03585..d3fd73ad48681132b467f7ca22bc7bed9ae8ba71 100644
+--- a/chrome/browser/resources/side_panel/customize_chrome/appearance.css
++++ b/chrome/browser/resources/side_panel/customize_chrome/appearance.css
+@@ -115,11 +115,26 @@ cr-theme-color-picker {
+   display: flex;
+   justify-content: space-between;
+   align-items: center;
+-  margin: 8px 0;
+-  padding: 10px var(--sp-card-inline-padding);
++  margin: 0;
++  padding: var(--sp-card-padding);
++}
++
++#followThemeToggle:hover {
++  background-color: var(--cr-hover-background-color);
++  cursor: pointer;
++}
++
++#followThemeToggle:focus {
++  background-color: var(--cr-menu-background-focus-color);
++  outline: none;
++}
++
++#followThemeToggle cr-toggle {
++  margin-inline-start: 16px;
+ }
+ 
+ #followThemeToggleTitle {
++  flex-grow: 1;
+   font-size: inherit;
+   line-height: inherit;
+ }

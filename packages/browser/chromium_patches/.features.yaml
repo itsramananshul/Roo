@@ -386,6 +386,13 @@ features:
       - chrome/browser/ui/views/location_bar/location_bar_view.h
       - chrome/browser/ui/views/toolbar/toolbar_view.h
       - chrome/app/profiles_strings.grdp
+      - chrome/browser/resources/side_panel/customize_chrome/appearance.css
+      - chrome/browser/resources/side_panel/customize_chrome/appearance.html.ts
+      - chrome/browser/resources/side_panel/customize_chrome/appearance.ts
+      - ui/views/bubble/bubble_border.cc
+      - ui/views/bubble/bubble_border.h
+      - ui/views/bubble/bubble_border_unittest.cc
+      - ui/views/bubble/bubble_frame_view.cc
 
   roo-v13-layout:
     description: "feat: match the Roo v13 toolbar, tab cards and panel layout"
