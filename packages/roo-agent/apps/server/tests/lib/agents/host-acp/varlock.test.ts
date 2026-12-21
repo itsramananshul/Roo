@@ -5,6 +5,7 @@
  */
 
 import { afterEach, describe, expect, it } from 'bun:test'
+import type { spawnSync as realSpawnSync } from 'node:child_process'
 import {
   chmodSync,
   mkdirSync,
@@ -18,6 +19,7 @@ import type { AcpAgentDefinition } from '../../../../src/lib/agents/agent-types'
 import {
   AcpAgentSetupError,
   applyVarlockSpawn,
+  buildVarlockInvocation,
   CODEX_SIGNED_OUT_MESSAGE,
   OPENCODE_SIGNED_OUT_MESSAGE,
   VARLOCK_LOCKED_MESSAGE,
@@ -45,14 +47,18 @@ function write(path: string, content: string, mode = 0o644): void {
 }
 
 function addVarlock(home: string): void {
-  write(
-    join(home, '.config/varlock/global/.env.schema'),
-    '# @proxy(domain="ai.anshullabs.com")\nLITELLM_API_KEY=\n',
-  )
+  addVarlockConfig(home)
   write(
     join(home, '.config/varlock/shims/opencode'),
     '#!/bin/sh\nexit 0\n',
     0o755,
+  )
+}
+
+function addVarlockConfig(home: string): void {
+  write(
+    join(home, '.config/varlock/global/.env.schema'),
+    '# @proxy(domain="ai.anshullabs.com")\nLITELLM_API_KEY=\n',
   )
 }
 
@@ -128,9 +134,11 @@ function withoutVarlock(
 
 function opencodeAgent(
   command: string,
-): Pick<AcpAgentDefinition, 'type' | 'customConfig'> {
+  modelId: string | undefined = 'litellm/deepseek-v4.1-flash',
+): Pick<AcpAgentDefinition, 'type' | 'customConfig' | 'modelId'> {
   return {
     type: 'custom',
+    modelId,
     customConfig: { command, icon: 'opencode' },
   }
 }
@@ -469,5 +477,329 @@ describe('applyVarlockSpawn — Codex provider validation', () => {
       expect((error as Error).message).toContain('explabs')
       expect((error as Error).message).toContain('not defined')
     }
+  })
+})
+
+function windowsVarlockInstall(home: string): {
+  binary: string
+  cliPath: string
+  nodePath: string
+  nodeDir: string
+} {
+  const npmDir = join(home, 'npm')
+  const binary = join(npmDir, 'varlock.cmd')
+  const cliPath = join(npmDir, 'node_modules/varlock/bin/cli.js')
+  const nodeDir = join(home, 'nodejs')
+  const nodePath = join(nodeDir, 'node.exe')
+  write(binary, '@echo off\r\n')
+  write(cliPath, '// varlock cli\n')
+  write(nodePath, '')
+  return { binary, cliPath, nodePath, nodeDir }
+}
+
+function windowsProbeInput(
+  home: string,
+  install: ReturnType<typeof windowsVarlockInstall>,
+  spawnSync: typeof realSpawnSync,
+  extra: Partial<VarlockSpawnInput> = {},
+): VarlockSpawnInput {
+  const command = join(home, '.opencode/bin/opencode')
+  return {
+    agentType: 'custom',
+    agent: opencodeAgent(`${command} acp`),
+    customCommand: `${command} acp`,
+    argv: [command, 'acp'],
+    env: {
+      PATH: install.nodeDir,
+      ComSpec: 'C:\\Windows\\System32\\cmd.exe',
+    },
+    home,
+    platform: 'win32',
+    resolveLoginShellPath: () => undefined,
+    resolveVarlockBinary: () => install.binary,
+    spawnSync,
+    ...extra,
+  }
+}
+
+describe('applyVarlockSpawn — Windows .cmd and uncertain probes', () => {
+  it('launches unchanged when probing a Windows .cmd varlock fails with EINVAL', () => {
+    const home = tempHome()
+    addVarlockConfig(home)
+    writeOpenCodeConfig(home, '{env:LITELLM_API_KEY}')
+    const install = windowsVarlockInstall(home)
+    const argv = [join(home, '.opencode/bin/opencode'), 'acp']
+    let calls = 0
+    const throwingSpawn = (() => {
+      calls += 1
+      throw Object.assign(new Error('spawnSync EINVAL'), { code: 'EINVAL' })
+    }) as unknown as typeof realSpawnSync
+
+    const result = applyVarlockSpawn(
+      windowsProbeInput(home, install, throwingSpawn, {
+        argv,
+      }),
+    )
+
+    expect(calls).toBeGreaterThan(0)
+    expect(result).toEqual({ argv, via: 'unchanged' })
+  })
+
+  it('throws varlock_locked when status succeeds with no session and credentials are missing', () => {
+    const home = tempHome()
+    addVarlockConfig(home)
+    writeOpenCodeConfig(home, '{env:LITELLM_API_KEY}')
+    const install = windowsVarlockInstall(home)
+    const seen: Array<{ command: string; args: string[] }> = []
+    const spawn = ((command: string, args: string[]) => {
+      seen.push({ command, args })
+      return {
+        status: 0,
+        stdout: '[]',
+        stderr: '',
+        error: undefined,
+      }
+    }) as unknown as typeof realSpawnSync
+
+    expect(() =>
+      applyVarlockSpawn(windowsProbeInput(home, install, spawn)),
+    ).toThrow(VARLOCK_LOCKED_MESSAGE)
+    expect(seen[0]?.command).toBe(install.nodePath)
+    expect(seen[0]?.args.slice(0, 5)).toEqual([
+      install.cliPath,
+      'proxy',
+      'status',
+      '--format',
+      'json',
+    ])
+  })
+
+  it('launches unchanged for every failed probe shape', () => {
+    const home = tempHome()
+    addVarlockConfig(home)
+    writeOpenCodeConfig(home, '{env:LITELLM_API_KEY}')
+    const install = windowsVarlockInstall(home)
+    const argv = [join(home, '.opencode/bin/opencode'), 'acp']
+    const failures = [
+      { status: 1, stdout: '', stderr: '', error: undefined },
+      {
+        status: null,
+        stdout: '',
+        stderr: '',
+        error: Object.assign(new Error('timeout'), { code: 'ETIMEDOUT' }),
+      },
+      { status: 0, stdout: 'not json', stderr: '', error: undefined },
+      { status: 0, stdout: '{"not":"an array"}', stderr: '', error: undefined },
+      { status: 0, stdout: '', stderr: '', error: undefined },
+    ]
+    for (const failure of failures) {
+      const spawn = (() => failure) as unknown as typeof realSpawnSync
+      const result = applyVarlockSpawn(
+        windowsProbeInput(home, install, spawn, { argv }),
+      )
+      expect(result).toEqual({ argv, via: 'unchanged' })
+    }
+  })
+
+  it('returns unchanged when the agent does not need varlock even if unlocked', () => {
+    const home = tempHome()
+    addVarlock(home)
+    writeOpenCodeConfig(home, 'literal-api-key')
+    const command = join(home, '.opencode/bin/opencode')
+    const argv = [command, 'acp']
+
+    const result = applyVarlockSpawn(
+      withVarlock(home, true, {
+        agent: opencodeAgent(`${command} acp`),
+        customCommand: `${command} acp`,
+        argv,
+      }),
+    )
+
+    expect(result).toEqual({ argv, via: 'unchanged' })
+  })
+
+  it('finds a .cmd shim for a Windows program', () => {
+    const home = tempHome()
+    addVarlockConfig(home)
+    const shim = join(home, '.config/varlock/shims/opencode.cmd')
+    write(shim, '@echo off\r\n')
+    writeOpenCodeConfig(home, '{env:LITELLM_API_KEY}')
+    const command = join(home, '.opencode/bin/opencode')
+    const argv = [command, 'acp']
+
+    const result = applyVarlockSpawn(
+      withVarlock(home, true, {
+        platform: 'win32',
+        agent: opencodeAgent(`${command} acp`),
+        customCommand: `${command} acp`,
+        argv,
+      }),
+    )
+
+    expect(result).toEqual({ argv: [shim, 'acp'], via: 'shim' })
+  })
+
+  it('wraps proxy run through node for a Windows .cmd varlock', () => {
+    const home = tempHome()
+    addVarlockConfig(home)
+    writeCodexConfig(home)
+    const install = windowsVarlockInstall(home)
+    const argv = [
+      'env',
+      'CODEX_CONFIG={"model_provider":"litellm"}',
+      install.nodePath,
+      '--eval',
+      'source',
+    ]
+
+    const result = applyVarlockSpawn({
+      agentType: 'codex',
+      argv,
+      customEnv: { CODEX_CONFIG: '{"model_provider":"litellm"}' },
+      env: { PATH: install.nodeDir, ComSpec: 'C:\\Windows\\System32\\cmd.exe' },
+      home,
+      platform: 'win32',
+      resolveLoginShellPath: () => undefined,
+      resolveVarlockBinary: () => install.binary,
+      resolveVarlockSession: () => 'sess-win',
+      resolveVarlockProvidedKeys: () => new Set(['LITELLM_API_KEY']),
+    })
+
+    expect(result.via).toBe('varlock-proxy')
+    expect(result.argv).toEqual([
+      install.nodePath,
+      install.cliPath,
+      'proxy',
+      'run',
+      '--session',
+      'sess-win',
+      '--',
+      ...argv,
+    ])
+  })
+
+  it('falls back to cmd.exe when the .cmd shim has no node CLI beside it', () => {
+    const invocation = buildVarlockInvocation(
+      'C:\\Users\\me\\AppData\\Roaming\\npm\\varlock.cmd',
+      ['proxy', 'status', '--format', 'json'],
+      { ComSpec: 'C:\\Windows\\System32\\cmd.exe' },
+      'win32',
+    )
+
+    expect(invocation.windowsVerbatimArguments).toBe(true)
+    expect(invocation.argv.slice(0, 4)).toEqual([
+      'C:\\Windows\\System32\\cmd.exe',
+      '/d',
+      '/s',
+      '/c',
+    ])
+    expect(invocation.argv[4]).toContain('varlock.cmd')
+    expect(invocation.argv[4]).toContain('proxy')
+  })
+})
+
+describe('analyzeOpenCode — provider and providers merge', () => {
+  function writeConfig(home: string, config: unknown): void {
+    write(join(home, '.config/opencode/opencode.json'), JSON.stringify(config))
+  }
+
+  it('reads the chosen provider from config.provider and ignores other providers', () => {
+    const home = tempHome()
+    addVarlock(home)
+    writeConfig(home, {
+      providers: {
+        other: { settings: { apiKey: 'literal-other-key' } },
+      },
+      provider: {
+        litellm: {
+          settings: {
+            baseURL: 'https://example.invalid/v1',
+            apiKey: '{env:LITELLM_API_KEY}',
+          },
+        },
+      },
+    })
+    const command = join(home, '.opencode/bin/opencode')
+
+    expect(() =>
+      applyVarlockSpawn(
+        withVarlock(home, false, {
+          agent: opencodeAgent(`${command} acp`),
+          customCommand: `${command} acp`,
+          argv: [command, 'acp'],
+        }),
+      ),
+    ).toThrow(VARLOCK_LOCKED_MESSAGE)
+  })
+
+  it('merges provider and providers entries for the same provider', () => {
+    const home = tempHome()
+    writeConfig(home, {
+      providers: {
+        litellm: { settings: { apiKey: 'literal-key' } },
+      },
+      provider: {
+        litellm: { settings: { baseURL: 'https://example.invalid/v1' } },
+      },
+    })
+    const command = join(home, '.opencode/bin/opencode')
+    const argv = [command, 'acp']
+
+    const result = applyVarlockSpawn(
+      withoutVarlock(
+        home,
+        { PATH: '/usr/bin:/bin' },
+        {
+          agent: opencodeAgent(`${command} acp`),
+          customCommand: `${command} acp`,
+          argv,
+        },
+      ),
+    )
+
+    expect(result).toEqual({ argv, via: 'unchanged' })
+  })
+
+  it('leaves the spawn unchanged when the model provider cannot be told', () => {
+    const home = tempHome()
+    addVarlock(home)
+    writeOpenCodeConfig(home, '{env:LITELLM_API_KEY}')
+    const command = join(home, '.opencode/bin/opencode')
+    const argv = [command, 'acp']
+
+    const result = applyVarlockSpawn(
+      withVarlock(home, false, {
+        agent: opencodeAgent(`${command} acp`, ''),
+        customCommand: `${command} acp`,
+        argv,
+      }),
+    )
+
+    expect(result).toEqual({ argv, via: 'unchanged' })
+  })
+
+  it('uses the top-level config model when the agent has no model id', () => {
+    const home = tempHome()
+    addVarlock(home)
+    writeConfig(home, {
+      model: 'litellm/deepseek-v4.1-flash',
+      provider: {
+        litellm: {
+          settings: { apiKey: '{env:LITELLM_API_KEY}' },
+        },
+      },
+    })
+    const command = join(home, '.opencode/bin/opencode')
+
+    expect(() =>
+      applyVarlockSpawn(
+        withVarlock(home, false, {
+          agent: opencodeAgent(`${command} acp`, ''),
+          customCommand: `${command} acp`,
+          argv: [command, 'acp'],
+        }),
+      ),
+    ).toThrow(VARLOCK_LOCKED_MESSAGE)
   })
 })
