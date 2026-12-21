@@ -1,5 +1,5 @@
 diff --git a/chrome/browser/ui/views/location_bar/location_bar_view.cc b/chrome/browser/ui/views/location_bar/location_bar_view.cc
-index 9251f8590b1ad0ee0db49d3e013d946162ca02a8..120fc4e0651542bf50f341d5713bee50448f1702 100644
+index 9251f8590b1ad0ee0db49d3e013d946162ca02a8..1a88fc205f9f495bf758363cfeb1933a0ee45a46 100644
 --- a/chrome/browser/ui/views/location_bar/location_bar_view.cc
 +++ b/chrome/browser/ui/views/location_bar/location_bar_view.cc
 @@ -14,6 +14,7 @@
@@ -167,7 +167,7 @@ index 9251f8590b1ad0ee0db49d3e013d946162ca02a8..120fc4e0651542bf50f341d5713bee50
    if (!IsInitialized()) {
      return gfx::Size(0, height);
    }
-@@ -766,6 +826,47 @@ void LocationBarView::Layout(PassKey) {
+@@ -766,6 +826,48 @@ void LocationBarView::Layout(PassKey) {
      return;
    }
 
@@ -180,7 +180,8 @@ index 9251f8590b1ad0ee0db49d3e013d946162ca02a8..120fc4e0651542bf50f341d5713bee50
 +  bool show_summary = false;
 +  if (roo_page_label_) {
 +    const bool show_actions = use_address_actions &&
-+        (IsMouseHovered() || IsFocusWithin()) && width() >= 230;
++        (hover_animation_.IsShowing() || IsMouseHovered() || IsFocusWithin()) &&
++        width() >= 230;
 +    roo_copy_link_->SetVisible(show_actions);
 +    roo_more_actions_->SetVisible(show_actions);
 +    if (page_action_container_) {
@@ -215,7 +216,7 @@ index 9251f8590b1ad0ee0db49d3e013d946162ca02a8..120fc4e0651542bf50f341d5713bee50
    selected_keyword_view_->SetVisible(false);
 
    // TODO(manukh): Move constants to layout_constants.cc.
-@@ -883,6 +984,13 @@ void LocationBarView::Layout(PassKey) {
+@@ -883,6 +985,13 @@ void LocationBarView::Layout(PassKey) {
      }
    };
 
@@ -229,7 +230,7 @@ index 9251f8590b1ad0ee0db49d3e013d946162ca02a8..120fc4e0651542bf50f341d5713bee50
    if (features::IsPageActionsElevatedToolbarEnabled()) {
      if (page_action_container_ && page_action_container_->GetVisible()) {
        const bool is_capsule_active = page_action_container_->IsCapsuleActive();
-@@ -1019,6 +1127,9 @@ void LocationBarView::Layout(PassKey) {
+@@ -1019,6 +1128,9 @@ void LocationBarView::Layout(PassKey) {
      position_view(omnibox_additional_text_view_, omnibox_additional_text_width);
    }
 
@@ -239,7 +240,7 @@ index 9251f8590b1ad0ee0db49d3e013d946162ca02a8..120fc4e0651542bf50f341d5713bee50
    LayoutSuperclass<View>(this);
  }
 
-@@ -1368,7 +1479,7 @@ int LocationBarView::GetMinimumTrailingWidth() const {
+@@ -1368,7 +1480,7 @@ int LocationBarView::GetMinimumTrailingWidth() const {
  }
 
  gfx::Rect LocationBarView::GetLocalBoundsWithoutEndcaps() const {
@@ -248,7 +249,7 @@ index 9251f8590b1ad0ee0db49d3e013d946162ca02a8..120fc4e0651542bf50f341d5713bee50
    gfx::Rect bounds_without_endcaps(GetLocalBounds());
    bounds_without_endcaps.Inset(gfx::Insets::VH(0, border_radius));
    return bounds_without_endcaps;
-@@ -1384,10 +1495,23 @@ void LocationBarView::RefreshBackground() {
+@@ -1384,10 +1496,23 @@ void LocationBarView::RefreshBackground() {
                               ui::NativeTheme::PreferredContrast::kMore;
 
    const auto* const color_provider = GetColorProvider();
@@ -272,7 +273,7 @@ index 9251f8590b1ad0ee0db49d3e013d946162ca02a8..120fc4e0651542bf50f341d5713bee50
    background_color_ = gfx::Tween::ColorValueBetween(opacity, normal, hovered);
    if (is_caret_visible) {
      // Match the background color to the popup if the Omnibox is visibly
-@@ -1423,7 +1547,13 @@ void LocationBarView::RefreshBackground() {
+@@ -1423,7 +1548,13 @@ void LocationBarView::RefreshBackground() {
      SetBackground(CreateRoundRectBackground(
          background_color_, border_color, size(),
          /*blend_mode=*/SkBlendMode::kSrcOver,
@@ -287,7 +288,7 @@ index 9251f8590b1ad0ee0db49d3e013d946162ca02a8..120fc4e0651542bf50f341d5713bee50
    }
 
    // Keep the views::Textfield in sync. It needs an opaque background to
-@@ -2075,6 +2205,9 @@ bool LocationBarView::IsFullWebUiOmniboxReady() const {
+@@ -2075,6 +2206,9 @@ bool LocationBarView::IsFullWebUiOmniboxReady() const {
  }
 
  void LocationBarView::OnOmniboxHovered(bool is_hovering) {

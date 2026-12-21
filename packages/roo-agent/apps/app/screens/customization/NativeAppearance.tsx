@@ -114,6 +114,7 @@ export function ProfileColorsCard() {
   if (color.value === undefined || intensity.value === undefined) return null
 
   const currentColor = `#${(color.value & 0xffffff).toString(16).padStart(6, '0')}`
+  const customSelected = !TINT_PRESETS.some(([, hex]) => currentColor === hex)
   const displayedIntensity = intensityDraft ?? intensity.value
   const commitIntensity = async () => {
     if (intensityDraft === undefined || intensity.saving) return
@@ -141,7 +142,7 @@ export function ProfileColorsCard() {
             aria-pressed={currentColor === hex}
             disabled={color.saving}
             onClick={() => void color.save(Number.parseInt(hex.slice(1), 16))}
-            className="size-6 rounded-full border border-border aria-pressed:outline-2 aria-pressed:outline-ring aria-pressed:outline-offset-2"
+            className="roo-profile-color-swatch"
             style={{ backgroundColor: hex }}
           />
         ))}
@@ -156,7 +157,8 @@ export function ProfileColorsCard() {
                 Number.parseInt(event.currentTarget.value.slice(1), 16),
               )
             }
-            className="size-6"
+            data-selected={customSelected}
+            className="roo-profile-color-swatch roo-profile-custom-color"
           />
         </label>
       </fieldset>
@@ -185,6 +187,7 @@ export function ProfileColorsCard() {
           Intensity
           <input
             type="range"
+            className="roo-profile-intensity"
             min={0}
             max={60}
             step={1}

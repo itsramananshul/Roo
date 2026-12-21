@@ -1095,12 +1095,79 @@
   --v13-shadow: #171f342c;
 }
 
+.roo-profile-color-swatch {
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+}
+
+.roo-profile-color-swatch:is(
+  [aria-pressed="true"],
+  [data-selected="true"],
+  :focus-visible
+),
+.roo-profile-intensity:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+.roo-profile-custom-color {
+  appearance: none;
+  padding: 0;
+  background: transparent;
+}
+
+.roo-profile-custom-color::-webkit-color-swatch-wrapper {
+  padding: 0;
+}
+
+.roo-profile-custom-color::-webkit-color-swatch {
+  border: 0;
+  border-radius: 50%;
+}
+
+.roo-profile-intensity {
+  appearance: none;
+  width: 128px;
+  height: 24px;
+  border-radius: 12px;
+  background: transparent;
+}
+
+.roo-profile-intensity::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--border);
+}
+
+.roo-profile-intensity::-webkit-slider-thumb {
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  margin-top: -6px;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  background: var(--primary);
+}
+
+@media (forced-colors: active) {
+  .roo-profile-intensity::-webkit-slider-runnable-track {
+    background: ButtonBorder;
+  }
+
+  .roo-profile-intensity::-webkit-slider-thumb {
+    background: Highlight;
+  }
+}
+
 .roo-v13-main {
   position: relative;
   min-width: 0;
   min-height: 100dvh;
   background: var(--v13-paper);
-  font-family: "Segoe UI", Inter, sans-serif;
+  font-family: "Geist", sans-serif;
 }
 
 .roo-v13-home-page {
