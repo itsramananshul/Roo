@@ -1,41 +1,81 @@
 diff --git a/chrome/browser/ui/views/tabs/common/tab_view.cc b/chrome/browser/ui/views/tabs/common/tab_view.cc
-index cc16ff231e9376213c81a219a2e9e790b8c26f23..6345477b2c78fc261132d4646a4023ea070f6689 100644
+index cc16ff231e9376213c81a219a2e9e790b8c26f23..b29173ce7a32216156ad5f755de488b7733cd941 100644
 --- a/chrome/browser/ui/views/tabs/common/tab_view.cc
 +++ b/chrome/browser/ui/views/tabs/common/tab_view.cc
-@@ -18,2 +18,4 @@
+@@ -15,8 +15,10 @@
+ #include "chrome/browser/dictation/dictation_keyed_service.h"
+ #include "chrome/browser/glic/browser_ui/tab_underline_controller.h"
+ #include "chrome/browser/glic/browser_ui/tab_underline_view.h"
  #include "chrome/browser/glic/public/glic_enabling.h"
 +#include "chrome/browser/profiles/profile.h"
 +#include "chrome/browser/roo/core/roo_prefs.h"
  #include "chrome/browser/themes/theme_properties.h"
-@@ -64,2 +66,3 @@
+ #include "chrome/browser/ui/browser_element_identifiers.h"
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+ #include "chrome/browser/ui/layout_constants.h"
+@@ -61,8 +63,9 @@
+ #include "components/contextual_tasks/public/features.h"
+ #include "components/tab_groups/tab_group_id.h"
+ #include "components/tabs/public/tab_alert.h"
  #include "components/tabs/public/tab_collection_types.h"
 +#include "components/prefs/pref_service.h"
  #include "components/tabs/public/tab_interface.h"
-@@ -94,2 +97,3 @@
+ #include "content/public/browser/navigation_controller.h"
+ #include "third_party/skia/include/core/SkPath.h"
+ #include "third_party/skia/include/core/SkPathBuilder.h"
+@@ -91,8 +94,9 @@
+ #include "ui/views/controls/label.h"
+ #include "ui/views/layout/delegating_layout_manager.h"
+ #include "ui/views/layout/layout_types.h"
  #include "ui/views/layout/proposed_layout.h"
 +#include "ui/views/style/typography_provider.h"
  #include "ui/views/view.h"
-@@ -1045,2 +1049,3 @@ void TabView::OnCollapseStateChanged(
+ #include "ui/views/view_class_properties.h"
+ #include "ui/views/view_utils.h"
+
+@@ -1042,8 +1046,9 @@ void TabView::OnAXNameChanged(ax::mojom::StringAttribute attribute,
+
+ void TabView::OnCollapseStateChanged(
+     tabs::VerticalTabStripCollapseState state) {
    collapsed_ = state == tabs::VerticalTabStripCollapseState::kCollapsed;
 +  UpdatePinnedTileIcon();
  }
-@@ -1133,2 +1138,3 @@ void TabView::UpdateTabData(const tabs::TabData& data) {
+
+ void TabView::OnTabStateChanged() {
+   CHECK(collection_node_);
+@@ -1130,8 +1135,9 @@ void TabView::UpdateTabData(const tabs::TabData& data) {
+     UpdateAccessibleName();
+   }
+
    icon_->SetData(tab_data_);
 +  UpdatePinnedTileIcon();
    icon_->SetActiveState(tab->IsActivated());
-@@ -1166,4 +1172,9 @@ void TabView::UpdateBorder() {
+   icon_->SetAttention(TabIcon::AttentionType::kBlockedWebContents,
+                       !tab->IsActivated() && tab->IsBlocked());
+   icon_->SetAttention(TabIcon::AttentionType::kTabWantsAttentionStatus,
+@@ -1163,32 +1169,50 @@ void TabView::UpdateBorder() {
+     return;
+   }
+
    if (pinned_) {
 -    if (split_) {
 -      // Insets for border handled by the `SplitTabView`.
-+    const auto* tab = GetTabInterface();
-+    const auto* browser = tab ? tab->GetBrowserWindowInterface() : nullptr;
-+    const auto* prefs = browser ? browser->GetProfile()->GetPrefs() : nullptr;
-+    const bool roo_tile = browseros::UsesNewLook(prefs) &&
-+                          prefs->GetBoolean(browseros::prefs::kAppearancePinnedTiles);
-+    if (split_ || roo_tile) {
-+      // Split tabs outline their container. Roo tiles use a neutral fill.
-       SetBorder(views::CreateEmptyBorder(gfx::Insets(GetLayoutConstant(
-@@ -1182,3 +1193,14 @@ void TabView::UpdateBorder() {
+-      SetBorder(views::CreateEmptyBorder(gfx::Insets(GetLayoutConstant(
+-          LayoutConstant::kVerticalTabPinnedBorderThickness))));
+-    } else {
+-      SetBorder(views::CreateRoundedRectBorder(
+-          GetLayoutConstant(LayoutConstant::kVerticalTabPinnedBorderThickness),
+-          GetLayoutConstant(LayoutConstant::kVerticalTabCornerRadius),
+-          IsFrameActive() ? kColorVerticalTabPinnedOutline
+-                          : kColorTabDividerFrameInactive));
+-    }
++    // Preserve the icon's inset and the split container's geometry.
++    SetBorder(views::CreateEmptyBorder(gfx::Insets(GetLayoutConstant(
++        LayoutConstant::kVerticalTabPinnedBorderThickness))));
+   } else if (GetBorder()) {
+     SetBorder(nullptr);
+   }
+ }
 
 +void TabView::UpdatePinnedTileIcon() {
 +  const auto* tab = GetTabInterface();
@@ -50,7 +90,11 @@ index cc16ff231e9376213c81a219a2e9e790b8c26f23..6345477b2c78fc261132d4646a4023ea
  void TabView::UpdateColors() {
 +  UpdatePinnedTileIcon();
    UpdateContrastRatioValues();
-@@ -1190,2 +1212,17 @@ void TabView::UpdateColors() {
+   if (auto* theme_provider = GetThemeProvider()) {
+     should_fill_background_tab_color_ = theme_provider->GetDisplayProperty(
+         ThemeProperties::SHOULD_FILL_BACKGROUND_TAB_COLOR);
+   }
+   TabStyle::TabColors colors = tab_styling()->CalculateTargetColors();
    title_->SetEnabledColor(colors.foreground_color);
 +  const auto* tab = GetTabInterface();
 +  const auto* browser = tab ? tab->GetBrowserWindowInterface() : nullptr;
@@ -68,3 +112,6 @@ index cc16ff231e9376213c81a219a2e9e790b8c26f23..6345477b2c78fc261132d4646a4023ea
 +    title_->SetFontList(font);
 +  }
    close_button_->SetColors(colors);
+   alert_indicator_->OnParentTabButtonColorChanged();
+
+   UpdateBorder();
