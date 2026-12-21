@@ -1,12 +1,24 @@
-import { type FC, useState } from 'react'
+import { type FC, useEffect, useState } from 'react'
 import { useNavigate } from 'react-router'
 import PandaFace from '@/assets/roo_panda_face.png'
 import { NoProviderNotice } from '@/components/chat/NoProviderNotice'
 import { RooBackdrop } from '@/components/layout/RooBackdrop'
 import { Feature } from '@/lib/browser/capabilities'
 import { createRooAction } from '@/lib/chat-actions/types'
+import { logError } from '@/lib/log-error'
 import { openSidePanelWithSearch } from '@/lib/messaging/sidepanel/openSidepanelWithSearch'
+import { newTabLayoutStorage } from '@/lib/theme/appearance-storage'
+import { useStoredValue } from '@/lib/theme/look-storage'
+import { cn } from '@/lib/utils'
 import { useCapabilities } from '@/modules/browser/capabilities.hooks'
+import {
+  type AcpModelPreferences,
+  withAcpModelPreference,
+} from '@/modules/chat/acp-model-preference'
+import {
+  observeAcpModelPreferences,
+  saveAcpModelPreference,
+} from '@/modules/chat/acp-model-preference-storage'
 import type { ChatAccessMode } from '@/modules/chat/chat-types'
 import { stagePendingHomeMessage } from '@/modules/chat/pending-home-message'
 import { useChatTargetSelection } from '@/modules/chat/use-chat-target-selection'
@@ -49,6 +61,25 @@ const HOME_SUGGESTIONS = [
 
 export const AgentCommandHome: FC = () => {
   const navigate = useNavigate()
+  const [compactHome] = useStoredValue(newTabLayoutStorage, true)
+  const [modelPreferences, setModelPreferences] = useState<AcpModelPreferences>(
+    {},
+  )
+  useEffect(
+    () =>
+      observeAcpModelPreferences(setModelPreferences, (error) => {
+        logError(error, { operation: 'read-acp-model-preferences' })
+      }),
+    [],
+  )
+  const chooseModel = (agentId: string, modelId: string | undefined) => {
+    setModelPreferences((previous) =>
+      withAcpModelPreference(previous, agentId, modelId),
+    )
+    void saveAcpModelPreference(agentId, modelId).catch((error) => {
+      logError(error, { operation: 'save-acp-model-preference', agentId })
+    })
+  }
   const showImportHint = useShowImportHint()
   const { supports, isLoading: capabilitiesLoading } = useCapabilities()
   const supportsInlineChat = supports(Feature.NEWTAB_CHAT_SUPPORT)
@@ -127,25 +158,53 @@ export const AgentCommandHome: FC = () => {
       .filter((id): id is number => id !== undefined)
     if (tabIds.length > 0) search.set('tabs', tabIds.join(','))
     if (accessMode !== 'full') search.set('access', accessMode)
-    navigate(`/home/chat?${search.toString()}`)
+    // A fast submit can navigate before the next route reads extension storage.
+    // Seed the chat with the same profile-local choice shown in this composer.
+    navigate(`/home/chat?${search.toString()}`, {
+      state: { acpModelPreferences: modelPreferences },
+    })
   }
 
   return (
     <div className="relative min-h-full px-4 py-6">
       <RooBackdrop />
-      <div className="relative mx-auto flex w-full max-w-[820px] flex-col items-center pt-[max(7vh,16px)] pb-12">
+      <div
+        className={cn(
+          'relative mx-auto flex w-full max-w-[820px] flex-col items-center pt-[max(7vh,16px)] pb-12',
+          compactHome && 'roo-centered-home',
+        )}
+      >
         <img
           src={PandaFace}
           alt="Roo"
           className="h-20 w-20 object-contain drop-shadow-[0_10px_24px_rgba(52,102,246,0.25)] dark:drop-shadow-none"
         />
-        <h1 className="mt-3 text-center font-bold text-[clamp(2rem,4vw,2.75rem)] leading-[1.1] tracking-[-0.03em]">
+        <h1
+          className={cn(
+            compactHome && 'sr-only',
+            'mt-3 text-center font-bold text-[clamp(2rem,4vw,2.75rem)] leading-[1.1] tracking-[-0.03em]',
+          )}
+        >
           What should <span className="roo-gradient-text">Roo</span> do?
         </h1>
 
-        <div className="mt-7 w-full space-y-3">
+        <div className="roo-home-prompt mt-7 w-full space-y-3">
           <ConversationInput
             variant="home"
+            compactHome={compactHome}
+            acpModel={
+              selectedProvider?.kind === 'acp' && selectedProvider.agentId
+                ? {
+                    agentId: selectedProvider.agentId,
+                    modelId: modelPreferences[selectedProvider.agentId],
+                    defaultLabel: selectedProvider.modelLabel,
+                    onModelChange: (modelId) => {
+                      if (selectedProvider.agentId)
+                        chooseModel(selectedProvider.agentId, modelId)
+                    },
+                  }
+                : undefined
+            }
             providers={providerOptions}
             selectedProvider={selectedProvider}
             onSelectProvider={selectProvider}
@@ -162,7 +221,7 @@ export const AgentCommandHome: FC = () => {
             attachmentsEnabled={selectedProvider?.kind === 'acp'}
             placeholder={
               selectedProvider
-                ? 'Ask Roo anything, or tell it what to do on the web...'
+                ? 'Ask Roo anything…'
                 : noTarget
                   ? 'Describe a task...'
                   : 'Loading providers...'
@@ -190,7 +249,7 @@ export const AgentCommandHome: FC = () => {
                   selectedTabs: [],
                 })
               }
-              className="roo-glass rounded-full px-4 py-2 text-[13.5px] text-foreground/80 shadow-none transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3466f6]/40 disabled:opacity-50"
+              className="roo-home-suggestion roo-glass rounded-full px-4 py-2 text-[13.5px] text-foreground/80 shadow-none transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3466f6]/40 disabled:opacity-50"
             >
               {suggestion.label}
             </button>

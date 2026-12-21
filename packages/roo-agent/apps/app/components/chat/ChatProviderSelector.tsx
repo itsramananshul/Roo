@@ -29,6 +29,7 @@ import type { Provider } from './chatComponentTypes'
 
 export interface ChatProviderSelectorProps {
   providers: Provider[]
+  side?: 'top' | 'bottom'
   /** Null while nothing is connected; the list is empty and Add Provider is the only action. */
   selectedProvider: Provider | null
   onSelectProvider: (provider: Provider) => void
@@ -36,7 +37,13 @@ export interface ChatProviderSelectorProps {
 
 export const ChatProviderSelector: FC<
   PropsWithChildren<ChatProviderSelectorProps>
-> = ({ children, providers, selectedProvider, onSelectProvider }) => {
+> = ({
+  children,
+  providers,
+  selectedProvider,
+  onSelectProvider,
+  side = 'bottom',
+}) => {
   const [open, setOpen] = useState(false)
   const groups = groupProviderOptions(providers)
   // A refresh never switches a provider's saved model; when the model left the
@@ -51,7 +58,15 @@ export const ChatProviderSelector: FC<
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>{children}</PopoverTrigger>
-      <PopoverContent side="bottom" align="start" className="w-56 p-0">
+      <PopoverContent
+        side={side}
+        align={side === 'top' ? 'end' : 'start'}
+        className={
+          side === 'top'
+            ? 'w-[min(310px,calc(100vw-24px))] rounded-[11px] p-1'
+            : 'w-56 p-0'
+        }
+      >
         <Command>
           <CommandInput
             placeholder="Search providers or agents..."

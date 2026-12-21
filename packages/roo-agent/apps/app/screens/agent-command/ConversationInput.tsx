@@ -28,6 +28,11 @@ import { TabPickerPopover } from '@/components/elements/tab-picker-popover'
 import { WorkspaceSelector } from '@/components/elements/workspace-selector'
 import { McpServerIcon } from '@/components/mcp/McpServerIcon'
 import { Button } from '@/components/ui/button'
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from '@/components/ui/popover'
 import { Textarea } from '@/components/ui/textarea'
 import {
   attachmentSendError,
@@ -42,6 +47,10 @@ import type { ChatAccessMode } from '@/modules/chat/chat-types'
 import { useGetUserMCPIntegrations } from '@/modules/mcp/user-integrations.hooks'
 import { useWorkspace } from '@/modules/workspace/workspace.hooks'
 import { ChatAccessModeToggle } from '@/screens/sidepanel/index/ChatAccessModeToggle'
+import {
+  ChatModelSelector,
+  type ChatModelSelectorProps,
+} from '@/screens/sidepanel/index/ChatModelSelector'
 
 export interface ConversationInputSendInput {
   text: string
@@ -59,6 +68,8 @@ export interface ConversationInputProps {
   providers?: Provider[]
   selectedProvider?: Provider | null
   onSelectProvider?: (provider: Provider) => void
+  compactHome?: boolean
+  acpModel?: ChatModelSelectorProps
   streaming: boolean
   disabled?: boolean
   status?: string
@@ -308,6 +319,8 @@ function HomeComposerControls({
   attachDisabled,
   attachmentsEnabled,
   sendButton,
+  compact,
+  acpModel,
 }: {
   providers?: Provider[]
   selectedProvider?: Provider | null
@@ -320,24 +333,43 @@ function HomeComposerControls({
   attachDisabled: boolean
   attachmentsEnabled: boolean
   sendButton: ReactNode
+  compact: boolean
+  acpModel?: ChatModelSelectorProps
 }) {
   const { selectedFolder } = useWorkspace()
-  return (
-    <div className="flex items-center gap-2.5 px-[22px] pt-1 pb-[14px]">
-      {providers && selectedProvider && onSelectProvider ? (
-        <ChatProviderSelector
-          providers={providers}
-          selectedProvider={selectedProvider}
-          onSelectProvider={onSelectProvider}
+  const agent =
+    providers && selectedProvider && onSelectProvider ? (
+      <ChatProviderSelector
+        providers={providers}
+        selectedProvider={selectedProvider}
+        onSelectProvider={onSelectProvider}
+        side={compact ? 'top' : 'bottom'}
+      >
+        <button
+          type="button"
+          aria-label={`Choose agent or provider, ${selectedProvider.name}`}
+          className={compact ? 'roo-home-picker' : HOME_PILL}
         >
-          <button type="button" className={HOME_PILL}>
-            <TargetPillIcon provider={selectedProvider} />
-            <span className="truncate">{selectedProvider.name}</span>
-          </button>
-        </ChatProviderSelector>
-      ) : null}
+          <TargetPillIcon provider={selectedProvider} />
+          <span className="truncate">{selectedProvider.name}</span>
+          {compact && (
+            <ChevronDown className="size-[11px] shrink-0 text-muted-foreground" />
+          )}
+        </button>
+      </ChatProviderSelector>
+    ) : null
+  return (
+    <div
+      className={
+        compact
+          ? 'roo-home-controls'
+          : 'flex items-center gap-2.5 px-[22px] pt-1 pb-[14px]'
+      }
+    >
+      {!compact && agent}
       <TabPickerPopover
         variant="selector"
+        side={compact ? 'top' : 'bottom'}
         selectedTabs={selectedTabs}
         onToggleTab={onToggleTab}
       >
@@ -355,10 +387,10 @@ function HomeComposerControls({
           accessMode={accessMode}
           onAccessModeChange={onAccessModeChange}
           triggerClassName={HOME_PILL}
-          side="bottom"
+          side={compact ? 'top' : 'bottom'}
         />
       ) : null}
-      <WorkspaceSelector>
+      <WorkspaceSelector side={compact ? 'top' : 'bottom'}>
         <button
           type="button"
           className={HOME_PILL}
@@ -377,8 +409,9 @@ function HomeComposerControls({
         className={HOME_PILL}
       >
         <Paperclip className="size-3.5" />
+        {compact && <span>Attach</span>}
       </button>
-      <AppSelector side="bottom">
+      <AppSelector side={compact ? 'top' : 'bottom'}>
         <button
           type="button"
           className={HOME_PILL}
@@ -388,7 +421,53 @@ function HomeComposerControls({
           <FileText className="size-3.5" />
         </button>
       </AppSelector>
-      <div className="ml-auto">{sendButton}</div>
+      {compact && (
+        <div className="roo-home-selectors">
+          {agent}
+          {acpModel && selectedProvider && (
+            <ChatModelSelector
+              {...acpModel}
+              side="top"
+              icon={<TargetPillIcon provider={selectedProvider} />}
+            />
+          )}
+          {selectedProvider?.kind === 'llm' && selectedProvider.modelLabel && (
+            <Popover>
+              <PopoverTrigger asChild>
+                <button
+                  type="button"
+                  className="roo-home-picker"
+                  aria-label={`Configured model, ${selectedProvider.modelLabel}`}
+                >
+                  <TargetPillIcon provider={selectedProvider} />
+                  <span className="truncate">
+                    {selectedProvider.modelLabel}
+                  </span>
+                  <ChevronDown className="size-[11px] shrink-0 text-muted-foreground" />
+                </button>
+              </PopoverTrigger>
+              <PopoverContent
+                side="top"
+                align="end"
+                className="w-56 space-y-1 rounded-[11px] p-2 text-xs"
+              >
+                <p className="break-all px-1 font-semibold">
+                  {selectedProvider.modelLabel}
+                </p>
+                <a
+                  href="/app.html#/settings/ai"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="block rounded-md p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
+                >
+                  Change model in provider settings
+                </a>
+              </PopoverContent>
+            </Popover>
+          )}
+        </div>
+      )}
+      {!compact && <div className="ml-auto">{sendButton}</div>}
     </div>
   )
 }
@@ -413,9 +492,20 @@ function HomeSendButton({
   )
 }
 
-function HomeShell({ children }: { children: ReactNode }) {
+function HomeShell({
+  children,
+  compact,
+}: {
+  children: ReactNode
+  compact: boolean
+}) {
   return (
-    <div className="roo-glass overflow-hidden rounded-[28px] transition-[border-color,box-shadow] duration-150 focus-within:border-[#3466f6]/40">
+    <div
+      className={cn(
+        'roo-glass overflow-hidden rounded-[28px] transition-[border-color,box-shadow] duration-150 focus-within:border-[#3466f6]/40',
+        compact && 'roo-home-composer',
+      )}
+    >
       {children}
     </div>
   )
@@ -434,6 +524,8 @@ export const ConversationInput: FC<ConversationInputProps> = ({
   providers,
   selectedProvider,
   onSelectProvider,
+  compactHome = false,
+  acpModel,
   streaming,
   disabled,
   placeholder,
@@ -617,9 +709,15 @@ export const ConversationInput: FC<ConversationInputProps> = ({
 
   const shell = variant === 'home' ? HomeShell : ConversationShell
   const Shell = shell
+  const homeSendButton = (
+    <HomeSendButton
+      disabled={!hasContent || isStaging || !!disabled || streaming}
+      onClick={handleSend}
+    />
+  )
 
   return (
-    <Shell>
+    <Shell compact={compactHome}>
       <section
         // Drag/drop on a region isn't a click affordance — wrap the
         // composer in a labeled <section> so the a11y rule is satisfied
@@ -692,6 +790,7 @@ export const ConversationInput: FC<ConversationInputProps> = ({
               )}
             />
           </div>
+          {variant === 'home' && compactHome && homeSendButton}
           {streaming && onStop ? <StopButton onStop={onStop} /> : null}
           {variant === 'home' ? null : (
             <InputActionButton
@@ -721,12 +820,9 @@ export const ConversationInput: FC<ConversationInputProps> = ({
             onAttachClick={openFilePicker}
             attachDisabled={attachments.length >= 10 || isStaging || !!disabled}
             attachmentsEnabled={attachmentsEnabled}
-            sendButton={
-              <HomeSendButton
-                disabled={!hasContent || isStaging || !!disabled || streaming}
-                onClick={handleSend}
-              />
-            }
+            compact={compactHome}
+            acpModel={acpModel}
+            sendButton={homeSendButton}
           />
         ) : (
           <CalmContextControls
