@@ -391,6 +391,14 @@ features:
       - chrome/browser/ui/views/toolbar/split_tabs_button.cc
       - chrome/browser/ui/views/toolbar/split_tabs_button.h
 
+  roo-pinned-site-icons:
+    description: "feat: high-resolution artwork for Roo pinned site tiles"
+    files:
+      - chrome/browser/ui/views/tabs/common/tab_view.h
+      - chrome/browser/ui/views/tabs/tab/BUILD.gn
+      - chrome/browser/ui/views/tabs/tab/tab_icon.cc
+      - chrome/browser/ui/views/tabs/tab/tab_icon.h
+
   chromium-urls:
     description: "feat: chromium urls for browseros"
     files:

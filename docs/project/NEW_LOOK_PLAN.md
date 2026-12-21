@@ -67,7 +67,7 @@ Headless Chrome measured `roo-v13.html` in a 1440 × 900 viewport at 1×, with t
 | --- | --- | --- | --- |
 | Rail | 222 wide, 11 side insets, 6 top and 16 bottom padding | `#191a1c` | `#f6f6f7` |
 | Profile row | 200 × 32, panda 24, chevron button 38 × 27 | Transparent | Transparent |
-| Pinned tile | 97 × 40, 6 gap, radius 8, favicon box 19 × 19 | `#252629` | `#ececef` |
+| Pinned tile | 97 × 40, 6 gap, radius 8, 22 DIP built icon (19 in v13) | `#252629` | `#ececef` |
 | Group card | 200 wide, radius 10, padding 4, gap 6 | `#222326` | `#ededf0` |
 | Group heading | 34 high, 14px at weight 650, 6 side padding | `#f2f3f8` | `#151721` |
 | Group tab, loose tab and New tab | 35 high, radius 7, 10 child indent, 24 × 24 close hit area | Selected `#36373b` | Selected `#e1e3ec` |
