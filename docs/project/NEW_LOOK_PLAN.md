@@ -13,6 +13,7 @@ Use the v13 interactive prototype for final layout and tokens. Keep the controls
 | AI chat | Chromium Views `ThirdPartyLlmPanelCoordinator` already implements the icon/name/chevron pill and checked native menu. Retain its provider WebContents, persisted config, favicon resolution and page actions. There is no separate provider WebUI to rebuild. |
 | New tab | The extension's `AgentCommandHome`, `ConversationInput` and `NewTabChat` route. Preserve recents, schedules, import, provider setup and handoff. |
 | Appearance | Extension customization route, backed by profile-scoped Chromium prefs for native choices and extension-local profile storage for extension-only settings. |
+| Settings | Chromium Settings styles its existing toolbar, navigation and section elements from the Look preference. Roo Settings applies matching tokens in its shared sidebar layout. The Look preference is read-only in native Settings and remains writable through Roo Appearance. |
 | Profiles and color | Chromium's profile picker/window switching, profile attributes and theme service. Never migrate an active WebContents or an agent session across browser profiles. |
 
 ## Preference contract
@@ -57,7 +58,7 @@ From the dedicated source root, run `autoninja -C out/Default_browseros_arm64 ch
 
 The extension switches and palette are live across extension pages. The tab picker uses browser tab group IDs, and group selection attaches the real member tabs. The home ACP Model chip uses the existing sticky model preference and seeds the first chat with the choice displayed at submit. API-provider models remain configured in the provider's settings.
 
-The native changes are Chromium patches. They add the tile layout, group cards, sidebar profile controls, address summary and actions, chat toolbar styling, compact AI provider panel, and profile tint and switching inputs. The AI panel reads Look when its view is created. Reopen the panel when verifying a Look change.
+The native changes are Chromium patches. Both Settings surfaces listen to the profile’s Look choice and apply the v13 styling in New. Classic uses the original Settings presentation. They add the tile layout, group cards, sidebar profile controls, address summary and actions, chat toolbar styling, compact AI provider panel, and profile tint and switching inputs. The AI panel reads Look when its view is created. Reopen the panel when verifying a Look change.
 
 ### Native v13 measurements
 

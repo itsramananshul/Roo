@@ -1317,12 +1317,123 @@
   box-shadow: 0 10px 28px var(--v13-shadow);
 }
 
-:root[data-roo-look="new"] .roo-v13-appearance-block {
-  margin-bottom: 10px;
-  padding: 11px 13px;
-  border: 1px solid var(--v13-border);
-  border-radius: 11px;
+/* Look applies to both settings layouts, including the mobile drawer. */
+:root[data-roo-look="new"] :is(.roo-settings, .roo-settings-nav) {
+  font-family: system-ui, sans-serif;
+}
+
+:root[data-roo-look="new"] .roo-settings {
   background: var(--v13-paper);
+  color: var(--v13-ink);
+}
+
+:root[data-roo-look="new"] .roo-settings-rail {
+  padding: 14px 0 14px 14px;
+}
+
+:root[data-roo-look="new"] .roo-settings-nav {
+  width: 238px;
+  border: 1px solid var(--v13-border);
+  border-radius: 12px;
+  background: var(--v13-tile);
+  color: var(--v13-ink);
+}
+
+:root[data-roo-look="new"] .roo-settings-search {
+  height: 34px;
+  border-color: var(--v13-border);
+  border-radius: 8px;
+  background: var(--v13-card);
+}
+
+:root[data-roo-look="new"] .roo-settings-search:focus-within {
+  border-color: var(--v13-accent);
+}
+
+:root[data-roo-look="new"] .roo-settings-nav-label {
+  color: var(--v13-quiet);
+  font-size: 11px;
+  letter-spacing: 0.04em;
+}
+
+:root[data-roo-look="new"] .roo-settings-nav nav a {
+  height: 34px;
+  border-radius: 8px;
+  color: var(--v13-muted);
+  font-size: 13px;
+}
+
+:root[data-roo-look="new"] .roo-settings-nav nav a:not([aria-current]):hover {
+  background: var(--v13-hover);
+  color: var(--v13-ink);
+}
+
+:root[data-roo-look="new"] .roo-settings-nav nav a[aria-current="page"] {
+  background: var(--v13-selected);
+  color: var(--v13-ink);
+  font-weight: 600;
+}
+
+:root[data-roo-look="new"] .roo-settings-nav nav .roo-settings-nav-icon {
+  width: 16px;
+  height: 16px;
+  color: var(--v13-muted);
+}
+
+:root[data-roo-look="new"]
+  .roo-settings-nav
+  nav
+  [aria-current="page"]
+  .roo-settings-nav-icon {
+  color: var(--v13-accent);
+}
+
+:root[data-roo-look="new"] .roo-settings-content {
+  max-width: 980px;
+}
+
+:root[data-roo-look="new"] .roo-settings-content h1 {
+  color: var(--v13-ink);
+  font-size: clamp(23px, 2vw, 30px);
+  font-weight: 650;
+  line-height: 1.2;
+  letter-spacing: -0.025em;
+}
+
+:root[data-roo-look="new"]
+  .roo-settings-main
+  :is(div, section).bg-card.rounded-xl {
+  border-radius: 12px;
+  background: var(--v13-card);
+}
+
+:root[data-roo-look="new"]
+  .roo-settings-main
+  [data-slot="switch"][data-state="unchecked"] {
+  background: var(--v13-selected);
+}
+
+:root[data-roo-look="new"]
+  .roo-settings-main
+  [data-slot="switch"][data-state="checked"] {
+  background: #315cd4;
+}
+
+:root[data-roo-look="new"].dark
+  .roo-settings-main
+  [data-slot="switch"][data-state="checked"] {
+  background: #4981f8;
+}
+
+:root[data-roo-look="new"] .roo-settings-main [data-slot="switch-thumb"] {
+  background: #fff;
+  box-shadow: 0 1px 2px var(--v13-shadow);
+}
+
+:root[data-roo-look="new"] .roo-v13-appearance-block {
+  border-color: var(--v13-border);
+  border-radius: 12px;
+  background: var(--v13-card);
 }
 
 :root[data-roo-look="new"] .roo-v13-look-card {
@@ -1332,7 +1443,12 @@
   gap: 12px;
   padding: 8px;
   border-radius: 9px;
-  background: var(--v13-card);
+  background: var(--v13-tile);
+}
+
+:root[data-roo-look="new"] .roo-v13-look-card[aria-pressed="true"] {
+  border-color: var(--v13-accent);
+  background: var(--v13-selected);
 }
 
 :root[data-roo-look="new"] .roo-v13-look-card:hover {
