@@ -1,9 +1,9 @@
 diff --git a/chrome/browser/ui/views/side_panel/third_party_llm/third_party_llm_panel_coordinator.cc b/chrome/browser/ui/views/side_panel/third_party_llm/third_party_llm_panel_coordinator.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..04bec87c256189f171736c7825a7e39d98e17162
+index 0000000000000000000000000000000000000000..fceb965d533bb4f3e5b7cf44ab5f3f469cb6ddf6
 --- /dev/null
 +++ b/chrome/browser/ui/views/side_panel/third_party_llm/third_party_llm_panel_coordinator.cc
-@@ -0,0 +1,1875 @@
+@@ -0,0 +1,1873 @@
 +// Copyright 2024 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -1775,7 +1775,6 @@ index 0000000000000000000000000000000000000000..04bec87c256189f171736c7825a7e39d
 +  }
 +
 +  base::RepeatingClosure on_closed;
-+#if BUILDFLAG(IS_WIN)
 +  if (browseros::UsesNewLook(GetProfile()->GetPrefs())) {
 +    // A tooltip scheduled while hovering the pill can cover the first item
 +    // after the menu opens. Restore it when the menu releases the pill.
@@ -1788,7 +1787,6 @@ index 0000000000000000000000000000000000000000..04bec87c256189f171736c7825a7e39d
 +        },
 +        weak_factory_.GetWeakPtr());
 +  }
-+#endif
 +  provider_menu_runner_ = std::make_unique<views::MenuRunner>(
 +      provider_menu_model_.get(), views::MenuRunner::NO_FLAGS,
 +      std::move(on_closed));

@@ -1,5 +1,5 @@
 diff --git a/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc b/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc
-index 29dfbde914c55ad1453a1c70998c9299b49c1132..474121b4d938d9f33fba2e14adc41e145510cd25 100644
+index 29dfbde914c55ad1453a1c70998c9299b49c1132..90b1e9ebee3a421621764d2649a4125359f07caf 100644
 --- a/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc
 +++ b/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc
 @@ -15,6 +15,10 @@
@@ -22,7 +22,33 @@ index 29dfbde914c55ad1453a1c70998c9299b49c1132..474121b4d938d9f33fba2e14adc41e14
 
  // Maximum portion of the window a "size-restricted" contents-height side panel
  // can take up. This is not the only limit on side panel size.
-@@ -378,6 +382,10 @@ BrowserViewTabbedLayoutImpl::HorizontalLayout
+@@ -324,16 +328,21 @@ int BrowserViewTabbedLayoutImpl::GetHorizontalTabStripLeadingMargin(
+ }
+
+ int BrowserViewTabbedLayoutImpl::GetVerticalTabStripContentOverlap() const {
+-#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_WIN)
+-  // On fractional display scaling (e.g. 1.25x, 1.5x), overlap the content area
+-  // by 1 DIP over the vertical tab strip border to prevent subpixel seams.
++#if !BUILDFLAG(IS_LINUX) && !BUILDFLAG(IS_WIN)
++  const auto* browser_view =
++      views::AsViewClass<BrowserView>(views().browser_view.get());
++  if (!browser_view ||
++      !browseros::UsesNewLook(browser_view->GetProfile()->GetPrefs())) {
++    return 0;
++  }
++#endif
++  // Use the same seam overlap in New at fractional scale on all desktops.
+   if (auto* const widget = views().browser_view->GetWidget()) {
+     if (const auto display = widget->GetNearestDisplay()) {
+       const float scale = display->device_scale_factor();
+       return scale != std::floor(scale) ? 1 : 0;
+     }
+   }
+-#endif
+   return 0;
+ }
+
+@@ -378,6 +387,10 @@ BrowserViewTabbedLayoutImpl::HorizontalLayout
  BrowserViewTabbedLayoutImpl::CalculateHorizontalLayout(
      BrowserLayoutParams& params) const {
    HorizontalLayout layout;
@@ -33,7 +59,7 @@ index 29dfbde914c55ad1453a1c70998c9299b49c1132..474121b4d938d9f33fba2e14adc41e14
    // Start with some preliminary values.
    layout.force_top_container_to_top =
        layout_data_->tab_strip_type != TabStripType::kHorizontal;
-@@ -470,7 +478,8 @@ BrowserViewTabbedLayoutImpl::CalculateHorizontalLayout(
+@@ -470,7 +483,8 @@ BrowserViewTabbedLayoutImpl::CalculateHorizontalLayout(
 
      // Add additional padding.
      layout.side_panel_padding =
@@ -43,7 +69,7 @@ index 29dfbde914c55ad1453a1c70998c9299b49c1132..474121b4d938d9f33fba2e14adc41e14
 
      // See if the toolbar-height side panel can fit next to the toolbar. If not,
      // it is forced into content height.
-@@ -778,7 +787,8 @@ BrowserViewTabbedLayoutImpl::CalculateProposedLayout(
+@@ -778,7 +792,8 @@ BrowserViewTabbedLayoutImpl::CalculateProposedLayout(
        }
 
        const int vertical_tab_strip_hover_width =
@@ -53,7 +79,7 @@ index 29dfbde914c55ad1453a1c70998c9299b49c1132..474121b4d938d9f33fba2e14adc41e14
                            horizontal_layout.vertical_tab_strip_width) *
            vertical_tab_strip_animation.expand_on_hover_width;
 
-@@ -964,6 +974,24 @@ BrowserViewTabbedLayoutImpl::CalculateProposedLayout(
+@@ -964,6 +979,24 @@ BrowserViewTabbedLayoutImpl::CalculateProposedLayout(
      }
    }
 
@@ -78,7 +104,7 @@ index 29dfbde914c55ad1453a1c70998c9299b49c1132..474121b4d938d9f33fba2e14adc41e14
    // Lay out the main area background.
    ProposedLayout* main_background_layout = nullptr;
    if (IsParentedTo(views().main_background_region, views().browser_view)) {
-@@ -1214,8 +1242,21 @@ BrowserViewTabbedLayoutImpl::CalculateProposedLayout(
+@@ -1214,8 +1247,21 @@ BrowserViewTabbedLayoutImpl::CalculateProposedLayout(
      }
    }
 
@@ -102,7 +128,7 @@ index 29dfbde914c55ad1453a1c70998c9299b49c1132..474121b4d938d9f33fba2e14adc41e14
      gfx::RoundedCornersF content_corners;
      if (layout_data_->tab_strip_type == TabStripType::kVertical &&
          !is_fullscreen(layout_data_->window_state)) {
-@@ -1231,6 +1272,8 @@ BrowserViewTabbedLayoutImpl::CalculateProposedLayout(
+@@ -1231,6 +1277,8 @@ BrowserViewTabbedLayoutImpl::CalculateProposedLayout(
        }
      }
      views().multi_contents_view->SetBackgroundRadii(content_corners);
