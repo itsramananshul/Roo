@@ -3,18 +3,13 @@
  * wrapper around the brand SVG installed from the SVGL shadcn
  * registry (see `apps/app/components.json`). The wrappers exist
  * so the consumer can pass a single `className` for sizing.
- *
- * The tile that hosts each mark is a flat white chip (in both
- * light and dark modes) so the brand's native colours render
- * correctly. Trying to recolour them via `currentColor` would
- * defeat the point of using brand-accurate artwork.
  */
 
 import type { FC, SVGProps } from 'react'
 import { AnthropicBlack } from '@/components/ui/svgs/anthropicBlack'
 import { Antigravity } from '@/components/ui/svgs/antigravity'
 import { ClaudeAiIcon } from '@/components/ui/svgs/claudeAiIcon'
-import { CodexLight } from '@/components/ui/svgs/codexLight'
+import { Codex } from '@/components/ui/svgs/codex'
 import { CursorLight } from '@/components/ui/svgs/cursorLight'
 import { Opencode } from '@/components/ui/svgs/opencode'
 import { Vscode } from '@/components/ui/svgs/vscode'
@@ -23,7 +18,7 @@ import { ZedLogo } from '@/components/ui/svgs/zedLogo'
 export type AgentMarkProps = SVGProps<SVGSVGElement>
 
 export const ClaudeMark: FC<AgentMarkProps> = (props) => (
-  <AnthropicBlack aria-hidden {...props} />
+  <AnthropicBlack fill="currentColor" aria-hidden {...props} />
 )
 
 // Kept so legacy installs that still have an active Roo link
@@ -42,7 +37,7 @@ export const VSCodeMark: FC<AgentMarkProps> = (props) => (
 )
 
 export const CodexMark: FC<AgentMarkProps> = (props) => (
-  <CodexLight aria-hidden {...props} />
+  <Codex aria-hidden {...props} />
 )
 
 export const OpenCodeMark: FC<AgentMarkProps> = (props) => (
