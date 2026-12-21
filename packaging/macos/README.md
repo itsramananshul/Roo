@@ -108,6 +108,13 @@ Chromium. The script installs Roo Assistant as a component in
 `Browser.app/Contents/Resources/roo_assistant` and uses its `chrome.roo` API.
 It uses the source browser's own branding and resource paks.
 
+To ship an extension, server or launcher change without rebuilding Chromium,
+pass `ROO_PREBUILT_BROWSER_APP=/path/to/Browser.app` with the inner
+`Browser.app` copied out of a published Roo DMG. That browser is reused as-is;
+the extension, server, launcher, plist, icon, bundled Python and signing are
+still built fresh from this checkout. The browser bundle id and Chromium
+version in the resulting DMG stay the same as the published release.
+
 The default still uses the pinned upstream DMG. Its launcher loads the
 extension from the outer app's `Contents/Resources/extension`, with
 `DisableLoadExtensionCommandLineSwitch` and `ExtensionDisableUnsupportedDeveloper`
