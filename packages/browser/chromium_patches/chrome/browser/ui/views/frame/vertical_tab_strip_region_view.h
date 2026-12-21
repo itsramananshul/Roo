@@ -1,11 +1,46 @@
 diff --git a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.h b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.h
-index 76f8e997d61b2d606024eb72e6bcaf538265d290..07000452a4cec093ce2cb0431c4e4794f29eb77e 100644
+index 76f8e997d61b2d606024eb72e6bcaf538265d290..80f41b2240c5e302adf893caff6eb74793442e1e 100644
 --- a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.h
 +++ b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.h
-@@ -268,6 +268,7 @@ class VerticalTabStripRegionView final
+@@ -8,6 +8,7 @@
+ #include <optional>
+
+ #include "base/callback_list.h"
++#include "components/prefs/pref_change_registrar.h"
+ #include "base/containers/flat_set.h"
+ #include "base/memory/raw_ptr.h"
+ #include "base/time/time.h"
+@@ -140,6 +141,7 @@ class VerticalTabStripRegionView final
+
+   bool is_expanded_on_hover() const { return is_expanded_on_hover_; }
+   ShadowFrameView* shadow_frame() { return shadow_frame_; }
++  int GetDefaultUncollapsedWidth() const;
+   int uncollapsed_width() const {
+     return target_collapse_state_.uncollapsed_width;
+   }
+@@ -204,6 +206,7 @@ class VerticalTabStripRegionView final
+       tabs::VerticalTabStripCollapseState collapse_state);
+
+   void UpdateColors();
++  void UpdateRooRail();
+
+   void OnAnimationProgressed(const BrowserAnimationController* controller,
+                              BrowserAnimationUpdate status);
+@@ -240,6 +243,9 @@ class VerticalTabStripRegionView final
+
+   raw_ptr<VerticalTabStripTopContainer> top_button_container_ = nullptr;
+   raw_ptr<views::Separator> top_button_separator_ = nullptr;
++  PrefChangeRegistrar roo_rail_prefs_;
++  raw_ptr<views::View> roo_profile_row_ = nullptr;
++  int roo_caption_width_ = 0;
+   raw_ptr<VerticalTabStripBottomContainer> bottom_button_container_ = nullptr;
+   raw_ptr<views::View> gemini_button_ = nullptr;
+   raw_ptr<views::ResizeArea> resize_area_ = nullptr;
+@@ -268,6 +274,8 @@ class VerticalTabStripRegionView final
    // when the animation ends.
    tabs::VerticalTabStripState target_collapse_state_;
 
++  base::CallbackListSubscription new_tab_row_pressed_subscription_;
 +  base::CallbackListSubscription profile_collapse_subscription_;
    base::CallbackListSubscription collapsed_state_changed_subscription_;
    base::RepeatingCallback<void(bool)>

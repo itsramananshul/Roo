@@ -1,12 +1,13 @@
 diff --git a/chrome/browser/ui/views/toolbar/pinned_action_toolbar_button.cc b/chrome/browser/ui/views/toolbar/pinned_action_toolbar_button.cc
-index 80dbf1e8b81ecba427928e58f012a67aafa988db..17ade811947695c0a343f8459910c495386a1084 100644
+index 80dbf1e8b81ecba427928e58f012a67aafa988db..6753a45abd264dcd1c5e109add2184e750e6e032 100644
 --- a/chrome/browser/ui/views/toolbar/pinned_action_toolbar_button.cc
 +++ b/chrome/browser/ui/views/toolbar/pinned_action_toolbar_button.cc
-@@ -13,13 +13,19 @@
+@@ -13,13 +13,20 @@
  #include "base/metrics/user_metrics.h"
  #include "base/notreached.h"
  #include "base/strings/strcat.h"
 +#include "chrome/browser/roo/core/roo_action_utils.h"
++#include "chrome/browser/roo/core/roo_appearance_metrics.h"
 +#include "chrome/browser/roo/core/roo_prefs.h"
  #include "chrome/browser/profiles/profile.h"
 +#include "chrome/browser/ui/actions/chrome_action_id.h"
@@ -22,7 +23,7 @@ index 80dbf1e8b81ecba427928e58f012a67aafa988db..17ade811947695c0a343f8459910c495
  #include "chrome/browser/ui/tabs/public/tab_features.h"
  #include "chrome/browser/ui/toolbar/pinned_toolbar/pinned_toolbar_actions_ids.h"
  #include "chrome/browser/ui/views/event_utils.h"
-@@ -32,7 +38,11 @@
+@@ -32,7 +39,11 @@
  #include "chrome/browser/ui/views/toolbar/toolbar_ink_drop_util.h"
  #include "chrome/browser/ui/views/toolbar/toolbar_view.h"
  #include "chrome/browser/ui/web_applications/app_browser_controller.h"
@@ -34,7 +35,7 @@ index 80dbf1e8b81ecba427928e58f012a67aafa988db..17ade811947695c0a343f8459910c495
  #include "ui/actions/action_id.h"
  #include "ui/actions/actions.h"
  #include "ui/base/metadata/metadata_impl_macros.h"
-@@ -97,6 +107,28 @@ PinnedActionToolbarButton::PinnedActionToolbarButton(
+@@ -97,6 +108,28 @@ PinnedActionToolbarButton::PinnedActionToolbarButton(
    GetViewAccessibility().SetDescription(
        std::u16string(), ax::mojom::DescriptionFrom::kAttributeExplicitlyEmpty);
 
@@ -63,7 +64,35 @@ index 80dbf1e8b81ecba427928e58f012a67aafa988db..17ade811947695c0a343f8459910c495
    // Normally, the notify action is determined by whether a view is draggable
    // (and is set to press for non-draggable and release for draggable views).
    // However, PinnedActionToolbarButton may be draggable or non-draggable
-@@ -236,6 +268,30 @@ void PinnedActionToolbarButton::OnMouseReleased(const ui::MouseEvent& event) {
+@@ -201,10 +234,23 @@ gfx::Size PinnedActionToolbarButton::CalculatePreferredSize(
+   const gfx::Size toolbar_button_size = container_->GetDefaultButtonSize();
+   const gfx::Size preferred_size =
+       ToolbarButton::CalculatePreferredSize(available_size);
+-  return std::max(preferred_size, toolbar_button_size,
+-                  [](const gfx::Size s1, const gfx::Size s2) {
+-                    return s1.width() < s2.width();
+-                  });
++  const gfx::Size size = std::max(
++      preferred_size, toolbar_button_size,
++      [](const gfx::Size s1, const gfx::Size s2) {
++        return s1.width() < s2.width();
++      });
++  if (browser_ && GetLayoutConstant(LayoutConstant::kToolbarButtonHeight) <
++                      browseros::appearance::kToolbarHeight &&
++      browseros::UsesNewLook(browser_->GetProfile()->GetPrefs())) {
++    const int height = browseros::appearance::kToolbarChatButtonHeight;
++    if (action_id_ == kActionRooAgent) {
++      return gfx::Size(height, height);
++    }
++    if (action_id_ == kActionSidePanelShowThirdPartyLlm) {
++      return gfx::Size(size.width(), height);
++    }
++  }
++  return size;
+ }
+
+ void PinnedActionToolbarButton::Layout(PassKey) {
+@@ -236,6 +282,30 @@ void PinnedActionToolbarButton::OnMouseReleased(const ui::MouseEvent& event) {
    skip_execution_ = false;
  }
 
@@ -94,7 +123,7 @@ index 80dbf1e8b81ecba427928e58f012a67aafa988db..17ade811947695c0a343f8459910c495
  void PinnedActionToolbarButton::UpdateIcon() {
    const std::optional<VectorIcons>& icons = GetVectorIcons();
    // If the button is a cached permanent button the color provider will not be
-@@ -248,7 +304,11 @@ void PinnedActionToolbarButton::UpdateIcon() {
+@@ -248,7 +318,11 @@ void PinnedActionToolbarButton::UpdateIcon() {
                                      ? icons->touch_icon
                                      : icons->icon;
 
@@ -107,7 +136,7 @@ index 80dbf1e8b81ecba427928e58f012a67aafa988db..17ade811947695c0a343f8459910c495
      UpdateIconsWithColors(
          icon, GetColorProvider()->GetColor(kColorToolbarActionItemEngaged),
          GetColorProvider()->GetColor(kColorToolbarActionItemEngaged),
-@@ -341,6 +401,31 @@ void PinnedActionToolbarButtonActionViewInterface::ActionItemChangedImpl(
+@@ -341,6 +415,31 @@ void PinnedActionToolbarButtonActionViewInterface::ActionItemChangedImpl(
      }
    }
 
