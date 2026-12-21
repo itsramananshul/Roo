@@ -1,5 +1,5 @@
 diff --git a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
-index b7cdb8f55758ada28f37ffe6b78cfe1725fbc291..e1f7d218af7becc8dc5cc8f010292bfc41c2b3af 100644
+index b7cdb8f55758ada28f37ffe6b78cfe1725fbc291..2edcbf292ef651c4534cf8fd7c13497ad89de1d2 100644
 --- a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
 +++ b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
 @@ -11,18 +11,29 @@
@@ -32,15 +32,17 @@ index b7cdb8f55758ada28f37ffe6b78cfe1725fbc291..e1f7d218af7becc8dc5cc8f010292bfc
  #include "chrome/browser/ui/layout_constants.h"
  #include "chrome/browser/ui/omnibox/omnibox_tab_helper.h"
  #include "chrome/browser/ui/tabs/features.h"
-@@ -64,6 +75,7 @@
+@@ -64,7 +75,9 @@
  #include "ui/display/screen.h"
  #include "ui/events/event.h"
  #include "ui/gfx/geometry/point.h"
 +#include "ui/views/accessibility/view_accessibility.h"
  #include "ui/views/background.h"
++#include "ui/views/controls/button/image_button.h"
  #include "ui/views/controls/button/label_button.h"
  #include "ui/views/controls/focus_ring.h"
-@@ -141,6 +153,59 @@ VerticalTabStripRegionView::VerticalTabStripRegionView(
+ #include "ui/views/controls/resize_area.h"
+@@ -141,6 +154,61 @@ VerticalTabStripRegionView::VerticalTabStripRegionView(
    top_button_separator_->SetProperty(
        views::kMarginsKey, gfx::Insets::VH(0, region_horizontal_padding));
 
@@ -60,7 +62,9 @@ index b7cdb8f55758ada28f37ffe6b78cfe1725fbc291..e1f7d218af7becc8dc5cc8f010292bfc
 +      &BrowserView::ShowAvatarBubbleFromAvatarButton,
 +      base::Unretained(browser_view), /*is_source_accelerator=*/false);
 +  auto* panda = profile_row->AddChildView(
-+      std::make_unique<views::LabelButton>(open_profile_menu));
++      std::make_unique<views::ImageButton>(open_profile_menu));
++  panda->SetImageHorizontalAlignment(views::ImageButton::ALIGN_CENTER);
++  panda->SetImageVerticalAlignment(views::ImageButton::ALIGN_MIDDLE);
 +  panda->SetImageModel(
 +      views::Button::STATE_NORMAL,
 +      ui::ImageModel::FromImageSkia(gfx::ImageSkiaOperations::CreateResizedImage(
@@ -100,7 +104,7 @@ index b7cdb8f55758ada28f37ffe6b78cfe1725fbc291..e1f7d218af7becc8dc5cc8f010292bfc
    bottom_button_container_ =
        AddChildView(std::make_unique<VerticalTabStripBottomContainer>(
            state_controller_, root_action_item, browser_view->browser(),
-@@ -195,6 +260,14 @@ VerticalTabStripRegionView::VerticalTabStripRegionView(
+@@ -195,6 +263,14 @@ VerticalTabStripRegionView::VerticalTabStripRegionView(
    }
 
    SetNotifyEnterExitOnChild(true);
@@ -115,7 +119,7 @@ index b7cdb8f55758ada28f37ffe6b78cfe1725fbc291..e1f7d218af7becc8dc5cc8f010292bfc
    UpdateColors();
  }
 
-@@ -318,6 +391,10 @@ void VerticalTabStripRegionView::SetToolbarHeightForLayout(int toolbar_height) {
+@@ -318,6 +394,10 @@ void VerticalTabStripRegionView::SetToolbarHeightForLayout(int toolbar_height) {
 
  void VerticalTabStripRegionView::SetCaptionButtonWidthForLayout(
      int caption_button_width) {
@@ -126,7 +130,7 @@ index b7cdb8f55758ada28f37ffe6b78cfe1725fbc291..e1f7d218af7becc8dc5cc8f010292bfc
    top_button_container_->SetCaptionButtonWidthForLayout(caption_button_width);
  }
 
-@@ -346,6 +423,12 @@ void VerticalTabStripRegionView::SetTransitionButtonOpacity(float opacity) {
+@@ -346,6 +426,12 @@ void VerticalTabStripRegionView::SetTransitionButtonOpacity(float opacity) {
    }
  }
 
@@ -139,7 +143,7 @@ index b7cdb8f55758ada28f37ffe6b78cfe1725fbc291..e1f7d218af7becc8dc5cc8f010292bfc
  bool VerticalTabStripRegionView::WillWrapDueToOverflow(
      int available_width) const {
    return top_button_container_->WillWrapDueToOverflow(available_width);
-@@ -605,11 +688,9 @@ void VerticalTabStripRegionView::OnResize(int resize_amount,
+@@ -605,11 +691,9 @@ void VerticalTabStripRegionView::OnResize(int resize_amount,
    if (!new_state.collapsed) {
      new_state.uncollapsed_width =
          std::clamp(proposed_width, kUncollapsedMinWidth, kUncollapsedMaxWidth);
@@ -154,7 +158,7 @@ index b7cdb8f55758ada28f37ffe6b78cfe1725fbc291..e1f7d218af7becc8dc5cc8f010292bfc
      }
      if (done_resizing) {
        // We only want to save the uncollapsed width to the state controller if
-@@ -743,11 +824,14 @@ void VerticalTabStripRegionView::OnTabStripViewSet() {
+@@ -743,11 +827,14 @@ void VerticalTabStripRegionView::OnTabStripViewSet() {
    std::optional<size_t> separator_index = GetIndexOf(top_button_separator_);
    CHECK(separator_index.has_value());
    ReorderChildView(tab_strip_view(), separator_index.value() + 1);
@@ -169,7 +173,7 @@ index b7cdb8f55758ada28f37ffe6b78cfe1725fbc291..e1f7d218af7becc8dc5cc8f010292bfc
    on_animation_update_subscription_.reset();
    expand_on_hover_enabled_changed_subscription_.reset();
    omnibox_tab_helper_observation_.Reset();
-@@ -770,6 +854,7 @@ void VerticalTabStripRegionView::OnCollapseStateChanged(
+@@ -770,6 +857,7 @@ void VerticalTabStripRegionView::OnCollapseStateChanged(
 
    if (tab_strip_view()) {
      tab_strip_view()->SetCollapsedState(collapsed);
@@ -177,7 +181,7 @@ index b7cdb8f55758ada28f37ffe6b78cfe1725fbc291..e1f7d218af7becc8dc5cc8f010292bfc
    }
 
    if ((state == tabs::VerticalTabStripCollapseState::kCollapsing) ||
-@@ -804,6 +889,82 @@ void VerticalTabStripRegionView::UpdateColors() {
+@@ -804,6 +892,82 @@ void VerticalTabStripRegionView::UpdateColors() {
                                          : kColorTabDividerFrameInactive);
  }
 
@@ -239,7 +243,7 @@ index b7cdb8f55758ada28f37ffe6b78cfe1725fbc291..e1f7d218af7becc8dc5cc8f010292bfc
 +        browser_view()->browser(), browseros::appearance::kTabRowHeight, 15,
 +        browseros::appearance::kTabRadius));
 +    button->SetShouldShowLabel(true);
-+    button->SetLabelText(l10n_util::GetStringUTF16(IDS_NEW_TAB));
++    button->SetLabelText(l10n_util::GetStringUTF16(IDS_TOOLTIP_NEW_TAB));
 +    button->SetHorizontalAlignment(gfx::ALIGN_LEFT);
 +    button->SetInsets(gfx::Insets::VH(0, 7));
 +    button->SetPaintTransparentForGlass(true);
@@ -260,7 +264,7 @@ index b7cdb8f55758ada28f37ffe6b78cfe1725fbc291..e1f7d218af7becc8dc5cc8f010292bfc
  bool VerticalTabStripRegionView::IsFrameActive() const {
    return GetWidget() ? GetWidget()->ShouldPaintAsActive() : true;
  }
-@@ -822,7 +983,9 @@ gfx::Rect VerticalTabStripRegionView::GetTabStripDraggableBounds() const {
+@@ -822,7 +986,9 @@ gfx::Rect VerticalTabStripRegionView::GetTabStripDraggableBounds() const {
    gfx::Rect tab_strip_draggable_bounds = tab_strip_view()->GetBoundsInScreen();
    tab_strip_draggable_bounds.set_height(
        GetBoundsInScreen().bottom() -

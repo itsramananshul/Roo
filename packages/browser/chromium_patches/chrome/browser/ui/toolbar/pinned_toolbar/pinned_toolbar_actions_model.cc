@@ -1,5 +1,5 @@
 diff --git a/chrome/browser/ui/toolbar/pinned_toolbar/pinned_toolbar_actions_model.cc b/chrome/browser/ui/toolbar/pinned_toolbar/pinned_toolbar_actions_model.cc
-index c2ac3ec9618c1e77a90bf89822ca0df6d4130982..5a0d0ce1a624bc483d4644297bd232928a9236ad 100644
+index c2ac3ec9618c1e77a90bf89822ca0df6d4130982..c844f60b5c0758e8fd3fef755c4d3e9b2ed5efab 100644
 --- a/chrome/browser/ui/toolbar/pinned_toolbar/pinned_toolbar_actions_model.cc
 +++ b/chrome/browser/ui/toolbar/pinned_toolbar/pinned_toolbar_actions_model.cc
 @@ -16,6 +16,8 @@
@@ -51,7 +51,7 @@ index c2ac3ec9618c1e77a90bf89822ca0df6d4130982..5a0d0ce1a624bc483d4644297bd23292
      pref_service_->SetBoolean(prefs::kPinnedChromeLabsMigrationComplete, true);
    }
    if (!pref_service_->GetBoolean(prefs::kPinnedCastMigrationComplete)) {
-@@ -257,6 +280,49 @@ void PinnedToolbarActionsModel::MaybeMigrateExistingPinnedStates() {
+@@ -257,6 +280,59 @@ void PinnedToolbarActionsModel::MaybeMigrateExistingPinnedStates() {
    }
  }
 
@@ -72,6 +72,7 @@ index c2ac3ec9618c1e77a90bf89822ca0df6d4130982..5a0d0ce1a624bc483d4644297bd23292
 +  const bool should_pin_agent =
 +      browseros::IsBrowserOSAction(kActionRooAgent) &&
 +      browseros::ShouldShowToolbarAction(kActionRooAgent, pref_service_);
++  const bool add_agent = should_pin_agent && !Contains(kActionRooAgent);
 +  UpdatePinnedState(kActionRooAgent, should_pin_agent);
 +
 +  // Pin native BrowserOS actions if:
@@ -95,13 +96,22 @@ index c2ac3ec9618c1e77a90bf89822ca0df6d4130982..5a0d0ce1a624bc483d4644297bd23292
 +    }
 +  }
 +
++  if (add_agent) {
++    const auto chat =
++        std::ranges::find(pinned_action_ids_, kActionSidePanelShowThirdPartyLlm);
++    if (chat != pinned_action_ids_.end()) {
++      MovePinnedAction(kActionRooAgent,
++                       static_cast<int>(chat - pinned_action_ids_.begin()));
++    }
++  }
++
 +  // Note: Extension pinning is handled by ExtensionSidePanelManager
 +}
 +
  const std::vector<actions::ActionId>&
  PinnedToolbarActionsModel::PinnedActionIds() const {
    return pinned_action_ids_;
-@@ -275,3 +341,20 @@ void PinnedToolbarActionsModel::UpdatePref(
+@@ -275,3 +351,20 @@ void PinnedToolbarActionsModel::UpdatePref(
      list_of_values.Append(id_string.value());
    }
  }
