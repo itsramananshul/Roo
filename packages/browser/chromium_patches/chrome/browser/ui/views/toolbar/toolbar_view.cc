@@ -1,5 +1,5 @@
 diff --git a/chrome/browser/ui/views/toolbar/toolbar_view.cc b/chrome/browser/ui/views/toolbar/toolbar_view.cc
-index bfc981b7ee720c039cd927c5cfc717ed72fa1bd5..ba73dc1b3068dbe5b05643531dcaf1b006d67dbb 100644
+index bfc981b7ee720c039cd927c5cfc717ed72fa1bd5..62b6a34929957cf83a85ddf1276ec8e1e7ad8b92 100644
 --- a/chrome/browser/ui/views/toolbar/toolbar_view.cc
 +++ b/chrome/browser/ui/views/toolbar/toolbar_view.cc
 @@ -5,6 +5,7 @@
@@ -56,9 +56,9 @@ index bfc981b7ee720c039cd927c5cfc717ed72fa1bd5..ba73dc1b3068dbe5b05643531dcaf1b0
  namespace {
 
 +class RooProfileGrip final : public views::View {
-+ public:
 +  METADATA_HEADER(RooProfileGrip, views::View)
 +
++ public:
 +  explicit RooProfileGrip(BrowserView* browser_view)
 +      : browser_view_(browser_view) {
 +    SetPreferredSize(gfx::Size(browseros::appearance::kToolbarGripWidth,
