@@ -1,9 +1,9 @@
 diff --git a/chrome/browser/roo/core/roo_prefs.h b/chrome/browser/roo/core/roo_prefs.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..c828cbbd50485fdb3e7357069b47a973f498bc90
+index 0000000000000000000000000000000000000000..dd0ca36581c25c3fc9eeae42e59018cf3dd89ac8
 --- /dev/null
 +++ b/chrome/browser/roo/core/roo_prefs.h
-@@ -0,0 +1,146 @@
+@@ -0,0 +1,167 @@
 +// Copyright 2025 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -36,7 +36,26 @@ index 0000000000000000000000000000000000000000..c828cbbd50485fdb3e7357069b47a973
 +// Boolean: Show labels on BrowserOS toolbar actions (default: true)
 +inline constexpr char kShowToolbarLabels[] = "roo.show_toolbar_labels";
 +
++// Profile-scoped presentation choices. Look never changes tab membership.
++inline constexpr char kAppearanceLook[] = "roo.appearance.look";
++inline constexpr char kAppearancePinnedTiles[] = "roo.appearance.pinned_tiles";
++inline constexpr char kAppearanceGroupCards[] = "roo.appearance.group_cards";
++inline constexpr char kAppearanceAddressHover[] = "roo.appearance.address_hover";
++
++// Optional profile tint and the inputs that switch between real profiles.
++inline constexpr char kAppearanceProfileColors[] =
++    "roo.appearance.profile_colors";
++inline constexpr char kAppearanceProfileColor[] =
++    "roo.appearance.profile_color";
++inline constexpr char kAppearanceProfileIntensity[] =
++    "roo.appearance.profile_intensity";
++inline constexpr char kAppearanceProfileSwipe[] =
++    "roo.appearance.profile_swipe";
++inline constexpr char kAppearanceProfileShortcuts[] =
++    "roo.appearance.profile_shortcuts";
++
 +// Boolean: Enable vertical tabs (default: true)
++
 +inline constexpr char kVerticalTabsEnabled[] =
 +    "roo.vertical_tabs_enabled";
 +
@@ -104,6 +123,8 @@ index 0000000000000000000000000000000000000000..c828cbbd50485fdb3e7357069b47a973
 +bool ShouldShowToolbarLabels(PrefService* pref_service);
 +
 +// Check if vertical tabs should be enabled.
++bool UsesNewLook(const PrefService* pref_service);
++
 +bool IsVerticalTabsEnabled(PrefService* pref_service);
 +
 +// Check if saved tab groups should be shown in the bookmark bar.

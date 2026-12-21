@@ -1,9 +1,9 @@
 diff --git a/chrome/browser/roo/core/roo_prefs.cc b/chrome/browser/roo/core/roo_prefs.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..c8b215cf53d7241bdcb27aa9c1618826fc83dc8b
+index 0000000000000000000000000000000000000000..3e627f4073529f34942d7c8ab4f49a065690f2e2
 --- /dev/null
 +++ b/chrome/browser/roo/core/roo_prefs.cc
-@@ -0,0 +1,204 @@
+@@ -0,0 +1,214 @@
 +// Copyright 2025 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -72,16 +72,21 @@ index 0000000000000000000000000000000000000000..c8b215cf53d7241bdcb27aa9c1618826
 +}
 +
 +void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry) {
-+  // Roo keeps the toolbar controls hidden until the user turns them on.
-+  const bool show_toolbar_controls_by_default = false;
-+
-+  registry->RegisterBooleanPref(prefs::kShowLLMChat,
-+                                show_toolbar_controls_by_default);
-+  registry->RegisterBooleanPref(prefs::kShowAssistant,
-+                                show_toolbar_controls_by_default);
-+  registry->RegisterBooleanPref(prefs::kShowToolbarLabels,
-+                                show_toolbar_controls_by_default);
++  // Registered defaults apply to fresh profiles. Explicit pin/label choices
++  // from earlier builds and managed preferences still take precedence.
++  registry->RegisterBooleanPref(prefs::kShowLLMChat, true);
++  registry->RegisterBooleanPref(prefs::kShowAssistant, true);
++  registry->RegisterBooleanPref(prefs::kShowToolbarLabels, true);
 +  registry->RegisterBooleanPref(prefs::kVerticalTabsEnabled, true);
++  registry->RegisterStringPref(prefs::kAppearanceLook, "new");
++  registry->RegisterBooleanPref(prefs::kAppearancePinnedTiles, true);
++  registry->RegisterBooleanPref(prefs::kAppearanceGroupCards, true);
++  registry->RegisterBooleanPref(prefs::kAppearanceAddressHover, true);
++  registry->RegisterBooleanPref(prefs::kAppearanceProfileColors, false);
++  registry->RegisterIntegerPref(prefs::kAppearanceProfileColor, 0x65B288);
++  registry->RegisterIntegerPref(prefs::kAppearanceProfileIntensity, 24);
++  registry->RegisterBooleanPref(prefs::kAppearanceProfileSwipe, true);
++  registry->RegisterBooleanPref(prefs::kAppearanceProfileShortcuts, true);
 +  registry->RegisterBooleanPref(prefs::kShowTabGroupsInBookmarkBar, false);
 +
 +  registry->RegisterStringPref(prefs::kProviders, "");
@@ -105,6 +110,11 @@ index 0000000000000000000000000000000000000000..c8b215cf53d7241bdcb27aa9c1618826
 +
 +bool ShouldShowToolbarLabels(PrefService* pref_service) {
 +  return pref_service->GetBoolean(prefs::kShowToolbarLabels);
++}
++
++bool UsesNewLook(const PrefService* pref_service) {
++  return pref_service && pref_service->FindPreference(prefs::kAppearanceLook) &&
++         pref_service->GetString(prefs::kAppearanceLook) == "new";
 +}
 +
 +bool IsVerticalTabsEnabled(PrefService* pref_service) {

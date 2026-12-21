@@ -1,5 +1,6 @@
 import { storage } from '@wxt-dev/storage'
 import { useEffect, useState } from 'react'
+import { browserLookStorage } from './appearance-storage'
 
 /**
  * Roo's look: the light behind the home page and the Roo Assistant panel,
@@ -44,8 +45,19 @@ export function useStoredValue<T>(
   const [value, setValue] = useState<T>(fallback)
 
   useEffect(() => {
-    item.getValue().then(setValue)
-    return item.watch((next) => setValue(next ?? fallback))
+    let active = true
+    let changed = false
+    const unwatch = item.watch((next) => {
+      changed = true
+      if (active) setValue(next ?? fallback)
+    })
+    void item.getValue().then((next) => {
+      if (active && !changed) setValue(next)
+    })
+    return () => {
+      active = false
+      unwatch()
+    }
   }, [item, fallback])
 
   const save = (next: T) => {
@@ -63,9 +75,16 @@ export const useLightLook = () =>
 
 /** Keeps <html>'s look classes in step with the saved choices. */
 export function useApplyLook(): void {
+  const [look] = useStoredValue(browserLookStorage, 'new')
   const [dark] = useDarkLook()
   const [light] = useLightLook()
   useEffect(() => {
-    applyLookClasses(document.documentElement, dark, light)
-  }, [dark, light])
+    const root = document.documentElement
+    root.dataset.rooLook = look
+    if (look === 'classic') {
+      applyLookClasses(root, dark, light)
+    } else {
+      root.classList.remove(...DARK_CLASSES, ...LIGHT_CLASSES)
+    }
+  }, [look, dark, light])
 }
