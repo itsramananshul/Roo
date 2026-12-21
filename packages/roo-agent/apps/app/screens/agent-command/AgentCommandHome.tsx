@@ -1,8 +1,10 @@
+import { ClipboardList, List, PanelsTopLeft, Plane } from 'lucide-react'
 import { type FC, useEffect, useState } from 'react'
-import { useNavigate } from 'react-router'
+import { useNavigate, useOutletContext } from 'react-router'
 import PandaFace from '@/assets/roo_panda_face.png'
 import { NoProviderNotice } from '@/components/chat/NoProviderNotice'
 import { RooBackdrop } from '@/components/layout/RooBackdrop'
+import type { HomeNavigation } from '@/components/layout/SidebarLayout'
 import { Feature } from '@/lib/browser/capabilities'
 import { createRooAction } from '@/lib/chat-actions/types'
 import { logError } from '@/lib/log-error'
@@ -42,21 +44,25 @@ import {
 const HOME_SUGGESTIONS = [
   {
     label: 'Summarize my open tabs',
+    icon: List,
     prompt:
       'Look at my open tabs and summarize each one in a few bullet points.',
   },
   {
     label: 'Find cheap flights to NYC',
+    icon: Plane,
     prompt:
       'Find the cheapest round-trip flights to New York next month and list the best three options with prices and times.',
   },
   {
     label: 'Fill this form for me',
+    icon: ClipboardList,
     prompt:
       'Find the form in my most recently used tab and fill it in for me. Ask me for anything you do not know, and do not submit it.',
   },
   {
     label: 'Compare these 3 laptops',
+    icon: PanelsTopLeft,
     prompt:
       'Compare the laptops in my open tabs in a table: price, CPU, RAM, battery life and weight. Then tell me which one to buy.',
   },
@@ -64,6 +70,7 @@ const HOME_SUGGESTIONS = [
 
 export const AgentCommandHome: FC = () => {
   const navigate = useNavigate()
+  const openNavigation = useOutletContext<HomeNavigation | null>()
   const [compactHome] = useStoredValue(newTabLayoutStorage, true)
   const [look] = useStoredValue(browserLookStorage, 'new')
   const useV13 = look === 'new' && compactHome
@@ -251,22 +258,33 @@ export const AgentCommandHome: FC = () => {
           )}
         </div>
 
-        <div className="mt-4 flex flex-wrap justify-center gap-2">
-          {HOME_SUGGESTIONS.map((suggestion) => (
+        <div
+          className={
+            useV13
+              ? 'roo-v13-home-suggestions'
+              : 'mt-4 flex flex-wrap justify-center gap-2'
+          }
+        >
+          {HOME_SUGGESTIONS.map(({ icon: Icon, label, prompt }) => (
             <button
-              key={suggestion.label}
+              key={label}
               type="button"
               disabled={waitingForLlmCapabilities}
               onClick={() =>
                 handleSend({
-                  text: suggestion.prompt,
+                  text: prompt,
                   attachments: [],
                   selectedTabs: [],
                 })
               }
-              className="roo-home-suggestion roo-glass rounded-full px-4 py-2 text-[13.5px] text-foreground/80 shadow-none transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3466f6]/40 disabled:opacity-50"
+              className={
+                useV13
+                  ? 'roo-v13-home-suggestion'
+                  : 'roo-home-suggestion roo-glass rounded-full px-4 py-2 text-[13.5px] text-foreground/80 shadow-none transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3466f6]/40 disabled:opacity-50'
+              }
             >
-              {suggestion.label}
+              {useV13 && <Icon aria-hidden="true" />}
+              {label}
             </button>
           ))}
         </div>
@@ -274,6 +292,15 @@ export const AgentCommandHome: FC = () => {
         {useV13 ? (
           <details className="roo-v13-home-activity">
             <summary>Recent sites and schedules</summary>
+            {openNavigation && (
+              <button
+                type="button"
+                className="roo-v13-activity-navigation"
+                onClick={openNavigation}
+              >
+                Open Roo navigation
+              </button>
+            )}
             <div className="mt-3 flex flex-col gap-4 md:flex-row [&>*]:min-w-0">
               <RecentSites />
               <ScheduleResults />

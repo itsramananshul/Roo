@@ -210,8 +210,10 @@ export function ChatTargetControls({
 
 export function HeaderProviderIcon({
   provider,
+  useClaudeMark,
 }: {
   provider: Provider | null
+  useClaudeMark?: boolean
 }) {
   if (!provider) return <Bot className="h-3.5 w-3.5 shrink-0" />
   if (provider.kind === 'acp') {
@@ -221,6 +223,10 @@ export function HeaderProviderIcon({
     ) : (
       <Bot className="h-3.5 w-3.5 shrink-0" />
     )
+  }
+  if (useClaudeMark && provider.type === 'anthropic') {
+    const Mark = BRAND_MARKS.claude
+    return <Mark className="h-3 w-3 shrink-0" />
   }
   return (
     <ProviderIcon

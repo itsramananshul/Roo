@@ -385,6 +385,9 @@ features:
       - chrome/browser/ui/views/profiles/profile_menu_coordinator.cc
       - chrome/browser/ui/views/tabs/common/tab_group_header_view.cc
       - chrome/browser/ui/views/tabs/common/tab_group_header_view.h
+      - chrome/browser/ui/views/tabs/common/tab_view.cc
+      - chrome/browser/ui/views/tabs/shared/tab_strip_flat_edge_button.cc
+      - chrome/browser/ui/views/tabs/shared/tab_strip_flat_edge_button.h
       - chrome/browser/ui/views/toolbar/split_tabs_button.cc
       - chrome/browser/ui/views/toolbar/split_tabs_button.h
 
