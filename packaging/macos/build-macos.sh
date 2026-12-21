@@ -556,7 +556,6 @@ CHROMIUM_VERSION="$(/bin/ls "$FRAMEWORK_DIR/Versions" | /usr/bin/grep -v '^Curre
   "--${BROWSER_PREFIX}-extensions-url=about:blank" \
   ${BROWSER_LOAD_ARGS[@]+"${BROWSER_LOAD_ARGS[@]}"} \
   --no-first-run \
-  --restore-last-session \
   ${OPEN_URLS[@]+"${OPEN_URLS[@]}"} &
 BROWSER_PID=$!
 

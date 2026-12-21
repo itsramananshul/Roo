@@ -296,7 +296,6 @@ static class RooLauncher
             "--roo-proxy-port=" + serverPort,
             "--roo-extensions-url=about:blank",
             "--no-first-run",
-            "--restore-last-session",
             // The 0.0.182 Windows browser was built without
             // disable_fieldtrial_testing_config, so Chromium's test experiments
             // were on (the half-finished Extensions menu among them). The Mac
