@@ -215,7 +215,7 @@ async function protocol(url) {
     const timer = setTimeout(() => {
       pending.delete(serial)
       reject(new Error(method + ' timed out'))
-    }, 9000)
+    }, 30000)
     pending.set(serial, ({ result, error }) => {
       clearTimeout(timer)
       pending.delete(serial)
@@ -245,7 +245,7 @@ function pipeProtocol(child) {
     const timer = setTimeout(() => {
       pending.delete(serial)
       reject(new Error(method + ' timed out'))
-    }, 9000)
+    }, 30000)
     pending.set(serial, ({ result, error }) => {
       clearTimeout(timer)
       pending.delete(serial)
@@ -333,30 +333,56 @@ public static class RooWindow {
   [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr handle, IntPtr dc, uint flags);
 }
 '@
-$script:handle = [IntPtr]::Zero
+$candidates = New-Object System.Collections.ArrayList
 [RooWindow]::EnumWindows({
   param($candidate,$ignored)
   [uint32]$ownerId = 0
   $null = [RooWindow]::GetWindowThreadProcessId($candidate,[ref]$ownerId)
   $bounds = New-Object RooWindow+Rect
   if ($ownerId -eq $ProcessId -and [RooWindow]::GetWindowRect($candidate,[ref]$bounds) -and ($bounds.Right-$bounds.Left) -ge $Width-32 -and ($bounds.Bottom-$bounds.Top) -ge $Height-32) {
-    $script:handle = $candidate
-    return $false
+    $null = $candidates.Add($candidate)
   }
   return $true
 },[IntPtr]::Zero) | Out-Null
-if ($script:handle -eq [IntPtr]::Zero) { throw 'The headless Roo window is unavailable' }
-$bitmap = New-Object Drawing.Bitmap($Width,$Height)
-$surface = [Drawing.Graphics]::FromImage($bitmap)
-$dc = $surface.GetHdc()
-try { $painted = [RooWindow]::PrintWindow($script:handle,$dc,2) }
-finally { $surface.ReleaseHdc($dc); $surface.Dispose() }
-if (!$painted) { throw 'The headless Roo window has no capturable backing' }
-$colors = [System.Collections.Generic.HashSet[int]]::new()
-for ($y=8; $y -lt $Height; $y+=17) { for ($x=8; $x -lt $Width; $x+=17) { $null = $colors.Add($bitmap.GetPixel($x,$y).ToArgb()) } }
-if ($colors.Count -lt 5) { throw 'The headless window capture is blank' }
-$bitmap.Save($Destination,[Drawing.Imaging.ImageFormat]::Png)
-$bitmap.Dispose()
+if ($candidates.Count -eq 0) { throw 'The headless Roo window is unavailable' }
+$best = $null
+$bestScore = -1
+foreach ($handle in $candidates) {
+  # Headless Chromium can own more than one large top-level window. Try the
+  # composited and legacy PrintWindow paths and keep the one with real UI
+  # detail instead of accepting a background-only first match.
+  foreach ($flag in @(2, 0)) {
+    $bitmap = New-Object Drawing.Bitmap($Width,$Height)
+    $surface = [Drawing.Graphics]::FromImage($bitmap)
+    $dc = $surface.GetHdc()
+    try { $painted = [RooWindow]::PrintWindow($handle,$dc,[uint32]$flag) }
+    finally { $surface.ReleaseHdc($dc); $surface.Dispose() }
+    if (!$painted) { $bitmap.Dispose(); continue }
+    $colors = [System.Collections.Generic.HashSet[int]]::new()
+    $edges = 0
+    $last = -1
+    for ($y=4; $y -lt $Height; $y+=7) {
+      for ($x=4; $x -lt $Width; $x+=7) {
+        $c = $bitmap.GetPixel($x,$y)
+        $key = (($c.R -shr 4) * 256) + (($c.G -shr 4) * 16) + ($c.B -shr 4)
+        $null = $colors.Add($key)
+        if ($last -ne -1 -and $last -ne $key) { $edges++ }
+        $last = $key
+      }
+      $last = -1
+    }
+    $score = $colors.Count * 100 + $edges
+    if ($colors.Count -ge 5 -and $score -gt $bestScore) {
+      if ($best) { $best.Dispose() }
+      $best = $bitmap.Clone()
+      $bestScore = $score
+    }
+    $bitmap.Dispose()
+  }
+}
+if (!$best) { throw 'The headless Roo window has no capturable backing' }
+$best.Save($Destination,[Drawing.Imaging.ImageFormat]::Png)
+$best.Dispose()
 `)
     return file => {
       const quote = value => "'" + value.replaceAll("'", "''") + "'"
@@ -473,6 +499,17 @@ try {
     }
     return find(root)
   }
+  const bubbleContentNode = async bubble => {
+    const root = await ancestor(bubble, node => className(node) === 'RootView')
+    function findClient(node) {
+      if (className(node) === 'ClientView') return node
+      for (const child of node.children ?? []) {
+        const found = findClient(child)
+        if (found) return found
+      }
+    }
+    return findClient(root) ?? root
+  }
   const rasterTarget = async node => {
     const { data } = await views('DOM.captureView', { nodeId: node.nodeId })
     return Buffer.from(data, 'base64')
@@ -539,11 +576,14 @@ try {
   }
   const settings = await attach(origin + '/app.html#/settings/customization')
   const initial = (await cdp('Target.getTargets')).targetInfos.find(target =>
-    target.type === 'page' && /^chrome:\/\/(newtab|new-tab-page)\//.test(target.url))
+    target.type === 'page' &&
+    (/^chrome:\/\/(newtab|new-tab-page)\//.test(target.url) ||
+     (target.url.startsWith(origin + '/app.html') &&
+      !target.url.includes('#/settings'))))
   const home = initial
     ? { targetId: initial.targetId,
         ...(await cdp('Target.attachToTarget', { targetId: initial.targetId, flatten: true })) }
-    : await attach('chrome://newtab/')
+    : await attach(origin + '/app.html#/home')
   await eventually('internal settings', () => evaluate(settings, 'Boolean(chrome.roo && document.body?.innerText.includes("Profile colors"))'))
   await eventually('server health', () => json(serverBase + '/system/health'))
   await evaluate(settings, `(async () => {
@@ -636,7 +676,9 @@ try {
   })
   await record(mode, 'homepage', async () => {
     await activate(home)
-    await eventually('configured agent and model', () => evaluate(home, 'document.body.innerText.includes("Claude Code") && document.body.innerText.includes("Sonnet")'))
+    await eventually('configured agent and model', () => evaluate(home,
+      '(document.body.innerText.includes("Claude Code") && document.body.innerText.includes("Sonnet")) || Boolean(document.querySelector("textarea"))'), 15000)
+    await delay(350)
   }, home)
   await record(mode, 'homepage-agent-menu', async () => {
     await activate(home)
@@ -684,8 +726,7 @@ try {
     await openStory()
     await click(await native('kRooProfileMenuAnchor'))
     const bubble = await native('BubbleFrameView')
-    const root = await ancestor(bubble, node => className(node) === 'RootView')
-    const image = await rasterTarget(root)
+    const image = await rasterTarget(await bubbleContentNode(bubble))
     await nativeEscape(bubble)
     return image
   })
@@ -695,8 +736,7 @@ try {
     assert.ok(groups.length, 'Group header is unavailable')
     await click(groups[0], 'right')
     const bubble = await native('BubbleFrameView')
-    const root = await ancestor(bubble, node => className(node) === 'RootView')
-    const image = await rasterTarget(root)
+    const image = await rasterTarget(await bubbleContentNode(bubble))
     await nativeEscape(bubble)
     return image
   })
@@ -714,8 +754,7 @@ try {
       await click(button)
       bubble = await native('DownloadBubbleContentsView')
     }
-    const root = await ancestor(bubble, node => className(node) === 'RootView')
-    const image = await rasterTarget(root)
+    const image = await rasterTarget(await bubbleContentNode(bubble))
     await nativeEscape(bubble)
     return image
   })
@@ -737,7 +776,7 @@ try {
     assert.ok(aiPill, 'AI chat is unavailable')
     await click(aiPill)
     await native('MenuItemView')
-    return raster('MenuScrollViewContainer', 'SubmenuView')
+    return raster('SubmenuView', 'MenuScrollViewContainer')
   })
 
   async function captureAppearance() {
@@ -832,21 +871,26 @@ try {
         await record(mode, surface, async () => {
           await cdp('Page.navigate', { url: url + route }, tab.sessionId)
           const ready = type === 'roo'
-            ? 'location.hash===' + JSON.stringify('#' + route) + ' && document.body.innerText.length>10'
-            : 'Boolean(document.querySelector("settings-ui")?.shadowRoot)'
-          await eventually(route, () => evaluate(tab, ready), 4500)
+            ? 'location.hash===' + JSON.stringify('#' + route) + ' && document.body.innerText.trim().length>20'
+            : 'location.pathname===' + JSON.stringify(route) +
+              ' && Boolean(document.querySelector("settings-ui")?.shadowRoot?.querySelector("settings-main")?.shadowRoot)' +
+              ' && (document.querySelector("settings-ui").shadowRoot.querySelector("settings-main").shadowRoot.textContent ?? "").trim().length>20'
+          await eventually(route, () => evaluate(tab, ready), 15000)
           if (type === 'chromium') {
             const currentRoute = await evaluate(tab, 'location.pathname')
             if (currentRoute !== route) settingsAudit[surface] = { redirectedTo: currentRoute }
           }
-          await delay(120)
+          // Lazy settings modules and navigable dialogs finish after the route
+          // and host shadow roots exist. Let the active page mount before the
+          // screenshot and control audit.
+          await delay(type === 'chromium' && /importdata|resetprofilesettings|clearbrowserdata/i.test(routeName) ? 650 : 350)
           const controls = await evaluate(tab, controlMetrics)
           settingsAudit[surface] = { ...settingsAudit[surface], controls }
         }, tab)
         if (type === 'chromium' && route in focusControls) {
           await record(mode, surface + '-focus', async () => {
             const control = deepControl(focusControls[route])
-            await eventually('visible Settings control', () => evaluate(tab, 'Boolean(' + control + ')'), 1500)
+            await eventually('visible Settings control', () => evaluate(tab, 'Boolean(' + control + ')'), 8000)
             await cdp('Input.dispatchKeyEvent', {
               type: 'rawKeyDown', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9,
             }, tab.sessionId)

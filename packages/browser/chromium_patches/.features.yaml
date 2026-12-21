@@ -385,6 +385,7 @@ features:
       - chrome/browser/ui/views/location_bar/location_bar_view.cc
       - chrome/browser/ui/views/location_bar/location_bar_view.h
       - chrome/browser/ui/views/toolbar/toolbar_view.h
+      - chrome/app/profiles_strings.grdp
 
   roo-v13-layout:
     description: "feat: match the Roo v13 toolbar, tab cards and panel layout"
