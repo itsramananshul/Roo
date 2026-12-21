@@ -119,10 +119,24 @@ describe.skipIf(!isWindows)('Windows install helper', () => {
     expect(args).toContain(`"${paths.installer}"`)
     expect(args).toContain('/VERYSILENT')
     expect(args).toContain('/SUPPRESSMSGBOXES')
+    expect(args).toContain('/CURRENTUSER')
+    expect(args).not.toContain('/ALLUSERS')
     expect(args).toContain(`/DIR="${paths.target}"`)
     // The downloaded setup program is removed once it has run.
     expect(existsSync(paths.installer)).toBe(false)
   }, 60_000)
+
+  it('updates an all-users install with /ALLUSERS', () => {
+    const paths = setup('all-users')
+    const { status, outcome } = runHelper(paths, { ROO_UPDATE_ALLUSERS: '1' })
+    expect(outcome.result).toBe('ok')
+    expect(status).toBe(0)
+    const args = readFileSync(paths.argsFile, 'utf8')
+    expect(args).toContain('/VERYSILENT')
+    expect(args).toContain('/ALLUSERS')
+    expect(args).not.toContain('/CURRENTUSER')
+    expect(args).toContain(`/DIR="${paths.target}"`)
+  })
 
   it('rejects a setup program that is not Roo before touching anything', () => {
     const paths = setup('foreign')
