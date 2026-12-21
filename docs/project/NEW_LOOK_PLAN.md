@@ -52,3 +52,13 @@ uv run browseros build -m chromium_replace,string_replaces,series_patches,patche
 ```
 
 From the dedicated source root, run `autoninja -C out/Default_browseros_arm64 chrome unit_tests browser_tests`. On Windows configure with `-a x64` and run `ninja -C out\Default_browseros_x64 chrome mini_installer unit_tests browser_tests`. Use a fresh temporary user-data directory for runtime verification.
+
+## Branch handoff
+
+The extension switches and palette are live across extension pages. The tab picker uses browser tab group IDs, and group selection attaches the real member tabs. The home ACP Model chip uses the existing sticky model preference and seeds the first chat with the choice displayed at submit. API-provider models remain configured in the provider's settings.
+
+The native changes are Chromium patches. They add the tile layout, group cards, sidebar profile controls, address summary and actions, chat toolbar styling, compact AI provider panel, and profile tint and switching inputs. The AI panel reads Look when its view is created. Reopen the panel when verifying a Look change.
+
+Remaining visual work includes the 275 ms cross-window tint transition, exact toolbar and rail dimensions, and placing the New tab row between group cards and loose tabs. The rail retains Chromium's tab ordering and its existing New tab button. Native Views, native provider interaction, the omnibox presentation, and platform caption hit testing still need a compiled Mac and Windows pass. The extension build can run independently of Chromium.
+
+After compiling, test tab drag/reorder across both columns, saved and collapsed groups, native toolbar access in full screen, restricted and incognito profile switching, and Page Info and omnibox focus. Exercise switching the AI provider without losing its saved navigation, then check its copy, screenshot, refresh, open-in-tab, pin and close actions. Check Roo chat context, model and permissions in each look, including voice, queue and interrupted turns on a disposable profile.
