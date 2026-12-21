@@ -278,7 +278,9 @@ features:
   onboarding-import:
     description: "feat: browseros onboarding import support"
     files:
+      - chrome/browser/sessions/session_restore_browsertest.cc
       - chrome/browser/ui/startup/startup_browser_creator.cc
+      - chrome/browser/ui/startup/startup_browser_creator_browsertest.cc
 
   llm-chat:
     description: "feat: llm chat side panel"
