@@ -1,5 +1,5 @@
 diff --git a/chrome/browser/ui/views/toolbar/toolbar_view.cc b/chrome/browser/ui/views/toolbar/toolbar_view.cc
-index bfc981b7ee720c039cd927c5cfc717ed72fa1bd5..c79118fbab4a5cb316d25a256f30a387e20a079a 100644
+index bfc981b7ee720c039cd927c5cfc717ed72fa1bd5..ba73dc1b3068dbe5b05643531dcaf1b006d67dbb 100644
 --- a/chrome/browser/ui/views/toolbar/toolbar_view.cc
 +++ b/chrome/browser/ui/views/toolbar/toolbar_view.cc
 @@ -5,6 +5,7 @@
@@ -51,12 +51,14 @@ index bfc981b7ee720c039cd927c5cfc717ed72fa1bd5..c79118fbab4a5cb316d25a256f30a387
  #include "ui/views/view.h"
  #include "ui/views/view_class_properties.h"
  #include "ui/views/view_utils.h"
-@@ -185,6 +195,56 @@ DEFINE_UI_CLASS_PROPERTY_KEY(bool, kActionItemUnderlineIndicatorKey, false)
+@@ -185,6 +195,60 @@ DEFINE_UI_CLASS_PROPERTY_KEY(bool, kActionItemUnderlineIndicatorKey, false)
 
  namespace {
 
 +class RooProfileGrip final : public views::View {
 + public:
++  METADATA_HEADER(RooProfileGrip, views::View)
++
 +  explicit RooProfileGrip(BrowserView* browser_view)
 +      : browser_view_(browser_view) {
 +    SetPreferredSize(gfx::Size(browseros::appearance::kToolbarGripWidth,
@@ -104,11 +106,13 @@ index bfc981b7ee720c039cd927c5cfc717ed72fa1bd5..c79118fbab4a5cb316d25a256f30a387
 +  int start_x_ = 0;
 +};
 +
++BEGIN_METADATA(RooProfileGrip)
++END_METADATA
 +
  // Gets the display mode for a given browser.
  ToolbarView::DisplayMode GetDisplayMode(BrowserWindowInterface* browser) {
    // Checked in this order because even tabbed PWAs use the CUSTOM_TAB
-@@ -409,7 +469,14 @@ void ToolbarView::Init() {
+@@ -409,7 +473,14 @@ void ToolbarView::Init() {
    // profile (only regular and incognito profiles host extensions).
    if (!browser_->GetProfile()->IsGuestSession() &&
        !features::IsWebUIExtensionsContainerEnabled()) {
@@ -124,7 +128,7 @@ index bfc981b7ee720c039cd927c5cfc717ed72fa1bd5..c79118fbab4a5cb316d25a256f30a387
 
      toolbar_divider = std::make_unique<ToolbarDivider>();
    }
-@@ -424,6 +491,29 @@ void ToolbarView::Init() {
+@@ -424,6 +495,29 @@ void ToolbarView::Init() {
  #endif
 
    // Always add children in order from left to right, for accessibility.
@@ -154,7 +158,7 @@ index bfc981b7ee720c039cd927c5cfc717ed72fa1bd5..c79118fbab4a5cb316d25a256f30a387
    if (!features::IsWebUIBackForwardButtonEnabled()) {
      back_ = AddChildView(std::make_unique<BackForwardButton>(
          BackForwardButton::Direction::kBack,
-@@ -478,6 +568,19 @@ void ToolbarView::Init() {
+@@ -478,6 +572,19 @@ void ToolbarView::Init() {
      contextual_tasks_button_ = AddChildViewAt(std::move(button), 0);
    }
 
@@ -174,7 +178,7 @@ index bfc981b7ee720c039cd927c5cfc717ed72fa1bd5..c79118fbab4a5cb316d25a256f30a387
    if (location_bar_view) {
      location_bar_view_ = AddChildView(std::move(location_bar_view));
      location_bar_ = location_bar_view_;
-@@ -598,6 +701,12 @@ void ToolbarView::Init() {
+@@ -598,6 +705,12 @@ void ToolbarView::Init() {
      avatar_ = AddChildView(std::make_unique<AvatarToolbarButton>(browser_));
      bool show_avatar_toolbar_button =
          AvatarToolbarButtonInterface::CanShowForProfile(browser_->GetProfile());
@@ -187,7 +191,7 @@ index bfc981b7ee720c039cd927c5cfc717ed72fa1bd5..c79118fbab4a5cb316d25a256f30a387
      avatar_->SetVisible(show_avatar_toolbar_button);
    }
 
-@@ -1391,6 +1500,9 @@ gfx::Size ToolbarView::CalculatePreferredSize(
+@@ -1391,6 +1504,9 @@ gfx::Size ToolbarView::CalculatePreferredSize(
          size.SetToMin({size.width(), max_height});
        }
    }
@@ -197,7 +201,7 @@ index bfc981b7ee720c039cd927c5cfc717ed72fa1bd5..c79118fbab4a5cb316d25a256f30a387
    size.set_height(size.height() * size_animation_.GetCurrentValue());
    return size;
  }
-@@ -1429,6 +1541,9 @@ gfx::Size ToolbarView::GetMinimumSize() const {
+@@ -1429,6 +1545,9 @@ gfx::Size ToolbarView::GetMinimumSize() const {
              default_margin + overflow_button_->GetMinimumSize().width(), 0);
        }
    }
@@ -207,7 +211,7 @@ index bfc981b7ee720c039cd927c5cfc717ed72fa1bd5..c79118fbab4a5cb316d25a256f30a387
    size.set_height(size.height() * size_animation_.GetCurrentValue());
    return size;
  }
-@@ -1666,9 +1781,57 @@ void ToolbarView::InitLayout() {
+@@ -1666,9 +1785,57 @@ void ToolbarView::InitLayout() {
      }
    }
 
@@ -265,7 +269,7 @@ index bfc981b7ee720c039cd927c5cfc717ed72fa1bd5..c79118fbab4a5cb316d25a256f30a387
  void ToolbarView::LayoutCommon() {
    DCHECK(display_mode_ == DisplayMode::kNormal);
 
-@@ -1742,6 +1905,11 @@ void ToolbarView::LayoutCommon() {
+@@ -1742,6 +1909,11 @@ void ToolbarView::LayoutCommon() {
        interior_margin.set_right(0);
      }
    }
@@ -277,7 +281,7 @@ index bfc981b7ee720c039cd927c5cfc717ed72fa1bd5..c79118fbab4a5cb316d25a256f30a387
    layout_manager_->SetInteriorMargin(interior_margin);
 
    // Extend buttons to the window edge if we're either in a maximized or
-@@ -2106,6 +2274,7 @@ void ToolbarView::OnTouchUiChanged() {
+@@ -2106,6 +2278,7 @@ void ToolbarView::OnTouchUiChanged() {
                                        gfx::Insets::VH(0, location_bar_margin));
      }
 
