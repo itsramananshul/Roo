@@ -285,7 +285,7 @@ async function seedProfiles() {
     await mkdir(path.join(profile, key))
     await writeFile(path.join(profile, key, 'Preferences'), JSON.stringify({
       browser: { theme: { color_scheme2: 2 } },
-      profile: { name, avatar_index: avatarIndex },
+      profile: { name, avatar_index: avatarIndex, default_content_setting_values: { notifications: 2 } },
       download: { default_directory: downloads, directory_upgrade: true, prompt_for_download: false },
       roo: {
         onboarding_completed: true, vertical_tabs_enabled: true,
@@ -419,6 +419,7 @@ try {
   // desktop launcher updates registration and shortcuts, even in headless mode.
   const browser = await launch(browserPath, [
     '--headless=new', '--no-first-run', '--no-default-browser-check', '--use-mock-keychain',
+    '--disable-notifications', '--deny-permission-prompts',
     '--disable-background-networking', '--disable-field-trial-config', '--disable-updates', '--no-proxy-server',
     '--disable-roo-server', '--disable-roo-server-updater',
     '--host-resolver-rules=MAP ' + seed.siteHost + ' 127.0.0.1, MAP * ~NOTFOUND, EXCLUDE 127.0.0.1',

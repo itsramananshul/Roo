@@ -1,7 +1,9 @@
 package browser
 
 import (
+	"encoding/json"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -43,6 +45,38 @@ func BuildArgs(cfg ArgsConfig) []string {
 	return buildArgs(cfg, BinaryPath())
 }
 
+// SeedQuietProfile blocks notification permission prompts in a dev/test
+// profile by writing profile.default_content_setting_values.notifications = 2.
+func SeedQuietProfile(userDataDir string) error {
+	prefsDir := filepath.Join(userDataDir, "Default")
+	if err := os.MkdirAll(prefsDir, 0o700); err != nil {
+		return err
+	}
+	prefsPath := filepath.Join(prefsDir, "Preferences")
+	prefs := map[string]any{}
+	if data, err := os.ReadFile(prefsPath); err == nil {
+		if err := json.Unmarshal(data, &prefs); err != nil {
+			prefs = map[string]any{}
+		}
+	}
+	profile, _ := prefs["profile"].(map[string]any)
+	if profile == nil {
+		profile = map[string]any{}
+	}
+	settings, _ := profile["default_content_setting_values"].(map[string]any)
+	if settings == nil {
+		settings = map[string]any{}
+	}
+	settings["notifications"] = 2
+	profile["default_content_setting_values"] = settings
+	prefs["profile"] = profile
+	data, err := json.Marshal(prefs)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(prefsPath, data, 0o600)
+}
+
 func buildArgs(cfg ArgsConfig, binaryPath string) []string {
 	product := cfg.Product
 	if product == "" {
@@ -51,9 +85,12 @@ func buildArgs(cfg ArgsConfig, binaryPath string) []string {
 
 	args := []string{binaryPath}
 
-	if cfg.LoadDevExtensions {
-		args = append(args, "--no-first-run", "--no-default-browser-check")
-	}
+	args = append(args,
+		"--no-first-run",
+		"--no-default-browser-check",
+		"--disable-notifications",
+		"--deny-permission-prompts",
+	)
 
 	args = append(args,
 		"--use-mock-keychain",

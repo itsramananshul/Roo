@@ -493,7 +493,7 @@ esac
 
 HEADLESS_ARGS=()
 if [ "${ROO_LAUNCHER_HEADLESS:-}" = "1" ]; then
-  HEADLESS_ARGS=(--headless=new --no-default-browser-check --use-mock-keychain)
+  HEADLESS_ARGS=(--headless=new --no-default-browser-check --disable-notifications --deny-permission-prompts --use-mock-keychain)
 fi
 
 exec >>"$LOG_DIR/launcher.log" 2>&1
@@ -541,6 +541,7 @@ take_pending_urls() {
 }
 # Hands queued links to the running browser, which opens them in tabs.
 open_pending_in_running_browser() {
+  if [ "${ROO_LAUNCHER_HEADLESS:-}" = "1" ]; then return 0; fi
   take_pending_urls
   if [ "${#OPEN_URLS[@]}" -gt 0 ]; then
     /usr/bin/open -a "$BROWSER_APP" "${OPEN_URLS[@]}"
@@ -597,7 +598,24 @@ fi
 # Roo opens the assistant's setup page on first run.
 if [ ! -f "$PROFILE_DIR/Default/Preferences" ]; then
   mkdir -p "$PROFILE_DIR/Default"
-  printf '{"%s":{"onboarding_completed":true}}' "$BROWSER_PREFIX" > "$PROFILE_DIR/Default/Preferences"
+  if [ "${ROO_LAUNCHER_HEADLESS:-}" = "1" ]; then
+    printf '{"%s":{"onboarding_completed":true},"profile":{"default_content_setting_values":{"notifications":2}}}' "$BROWSER_PREFIX" > "$PROFILE_DIR/Default/Preferences"
+  else
+    printf '{"%s":{"onboarding_completed":true}}' "$BROWSER_PREFIX" > "$PROFILE_DIR/Default/Preferences"
+  fi
+fi
+# Test/QA launches block notification prompts in the disposable profile too.
+if [ "${ROO_LAUNCHER_HEADLESS:-}" = "1" ] &&
+   ! /usr/bin/plutil -extract profile.default_content_setting_values.notifications raw "$PROFILE_DIR/Default/Preferences" >/dev/null 2>&1; then
+  if ! /usr/bin/plutil -extract profile.default_content_setting_values raw "$PROFILE_DIR/Default/Preferences" >/dev/null 2>&1; then
+    if ! /usr/bin/plutil -extract profile raw "$PROFILE_DIR/Default/Preferences" >/dev/null 2>&1; then
+      /usr/bin/plutil -insert profile -json '{"default_content_setting_values":{"notifications":2}}' "$PROFILE_DIR/Default/Preferences" >/dev/null 2>&1 || true
+    else
+      /usr/bin/plutil -insert profile.default_content_setting_values -json '{"notifications":2}' "$PROFILE_DIR/Default/Preferences" >/dev/null 2>&1 || true
+    fi
+  else
+    /usr/bin/plutil -insert profile.default_content_setting_values.notifications -integer 2 "$PROFILE_DIR/Default/Preferences" >/dev/null 2>&1 || true
+  fi
 fi
 
 CHROMIUM_VERSION="$(/bin/ls "$FRAMEWORK_DIR/Versions" | /usr/bin/grep -v '^Current$' | /usr/bin/head -n 1)"
