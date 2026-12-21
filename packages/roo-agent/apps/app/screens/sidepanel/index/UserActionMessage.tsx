@@ -1,5 +1,6 @@
-import { Bot, FileText, Globe } from 'lucide-react'
+import { Bot, FileText } from 'lucide-react'
 import type { FC } from 'react'
+import { TabFavicon } from '@/components/elements/TabFavicon'
 import type {
   AITabAction,
   ChatAction,
@@ -24,15 +25,7 @@ const AttachedTabs: FC<AttachedTabsProps> = ({ tabs }) => {
             key={tab.id || idx}
             className="flex items-center gap-1.5 rounded-md border border-border/50 bg-accent/50 px-2 py-1"
           >
-            {tab.favIconUrl ? (
-              <img
-                src={tab.favIconUrl}
-                alt={tab.title}
-                className="h-3 w-3 object-contain"
-              />
-            ) : (
-              <Globe className="h-3 w-3 text-muted-foreground" />
-            )}
+            <TabFavicon tab={tab} size={12} />
             <span className="max-w-[150px] truncate text-xs">{tab.title}</span>
           </div>
         ))}

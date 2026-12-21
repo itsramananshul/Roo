@@ -1024,7 +1024,7 @@ function BotInputIcon({ provider }: { provider?: Provider | null }) {
   const AcpMark =
     provider?.kind === 'acp' ? BRAND_MARKS[provider.brandKey ?? ''] : undefined
   return (
-    <div className="flex h-8 w-8 items-center justify-center overflow-hidden rounded-lg bg-[var(--accent-orange)]/10 text-[var(--accent-orange)]">
+    <div className="flex h-8 w-8 items-center justify-center text-[var(--accent-orange)]">
       {AcpMark ? (
         <AcpMark className="h-5 w-5" />
       ) : provider && provider.kind === 'llm' ? (

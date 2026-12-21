@@ -1,5 +1,5 @@
 diff --git a/chrome/browser/ui/views/tabs/tab/tab_icon.h b/chrome/browser/ui/views/tabs/tab/tab_icon.h
-index 3721a21eae5453d5a6512bd7a5e3ecafb0ab8ceb..a79690eac1e0fc1746f2960f890ea6c7d27a5d32 100644
+index 3721a21eae5453d5a6512bd7a5e3ecafb0ab8ceb..499a1c81c35fca94ff7fcbf47765cea9710ee485 100644
 --- a/chrome/browser/ui/views/tabs/tab/tab_icon.h
 +++ b/chrome/browser/ui/views/tabs/tab/tab_icon.h
 @@ -7,2 +7,4 @@
@@ -24,7 +24,8 @@ index 3721a21eae5453d5a6512bd7a5e3ecafb0ab8ceb..a79690eac1e0fc1746f2960f890ea6c7
    class CrashAnimation;
 +  class PinnedTileIcon;
    friend CrashAnimation;
-@@ -170,2 +180,3 @@ class TabIcon : public views::View, public views::AnimationDelegateViews {
+@@ -170,2 +180,4 @@ class TabIcon : public views::View, public views::AnimationDelegateViews {
    ui::ImageModel favicon_;
++  std::u16string site_monogram_;
 +  std::unique_ptr<PinnedTileIcon> pinned_tile_icon_;
    bool should_themify_favicon_ = false;

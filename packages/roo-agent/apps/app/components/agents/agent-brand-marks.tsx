@@ -1,9 +1,11 @@
 import type { FC } from 'react'
 import HermesIcon from '@/assets/hermes.png'
+import { LogoImage } from '@/components/elements/LogoImage'
 import { Antigravity } from '@/components/ui/svgs/antigravity'
 import { ClaudeAiIcon } from '@/components/ui/svgs/claudeAiIcon'
 import { CodexDark } from '@/components/ui/svgs/codexDark'
 import { CodexLight } from '@/components/ui/svgs/codexLight'
+import { Opencode } from '@/components/ui/svgs/opencode'
 import { cn } from '@/lib/utils'
 
 export interface AgentMarkProps {
@@ -33,33 +35,12 @@ const AntigravityMark: FC<AgentMarkProps> = ({ className }) => (
   <Antigravity className={className} />
 )
 
-// opencode's glyph. The shared svg carries a white background rect that reads
-// as a box in tiles, so render just the glyph in opencode's brand ink (dark on
-// light, white on dark) rather than the tile's accent color.
 const OpencodeMark: FC<AgentMarkProps> = ({ className }) => (
-  <svg
-    viewBox="0 0 512 512"
-    className={cn('text-[#17181c] dark:text-white', className)}
-    fill="none"
-    xmlns="http://www.w3.org/2000/svg"
-    role="img"
-    aria-label="opencode"
-  >
-    <path
-      fillRule="evenodd"
-      clipRule="evenodd"
-      d="M384 416H128V96H384V416ZM320 160H192V352H320V160Z"
-      fill="currentColor"
-    />
-  </svg>
+  <Opencode className={className} />
 )
 
 const HermesMark: FC<AgentMarkProps> = ({ className }) => (
-  <img
-    src={HermesIcon}
-    alt="Hermes"
-    className={cn('h-full w-full object-contain', className)}
-  />
+  <LogoImage src={HermesIcon} label="Hermes" size={16} className={className} />
 )
 
 const OpenClawMark: FC<AgentMarkProps> = ({ className }) => (
@@ -116,13 +97,12 @@ const PiMark: FC<AgentMarkProps> = ({ className }) => (
     role="img"
     aria-label="pi"
   >
-    <rect width="800" height="800" rx="120" fill="#09090b" />
     <path
-      fill="#fff"
+      fill="currentColor"
       fillRule="evenodd"
       d="M165.29 165.29H517.36V400H400V517.36H282.65V634.72H165.29ZM282.65 282.65V400H400V282.65Z"
     />
-    <path fill="#fff" d="M517.36 400H634.72V634.72H517.36Z" />
+    <path fill="currentColor" d="M517.36 400H634.72V634.72H517.36Z" />
   </svg>
 )
 
