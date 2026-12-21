@@ -220,7 +220,7 @@ export const AgentCommandHome: FC = () => {
             }
             attachmentsEnabled={selectedProvider?.kind === 'acp'}
             placeholder={
-              selectedProvider
+              selectedProvider || (compactHome && noTarget)
                 ? 'Ask Roo anything…'
                 : noTarget
                   ? 'Describe a task...'
