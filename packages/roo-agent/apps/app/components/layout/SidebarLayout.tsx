@@ -120,7 +120,7 @@ const SidebarLayoutContent: FC = () => {
               <Outlet />
             </main>
           ) : (
-            <main className="roo-glass-content relative flex-1 overflow-y-auto">
+            <main className="roo-glass-content relative flex-1 overflow-y-auto overflow-x-hidden">
               <div className="mx-auto max-w-4xl px-4 py-8 sm:px-6 lg:px-8">
                 <Outlet />
               </div>
@@ -180,7 +180,7 @@ const SidebarLayoutContent: FC = () => {
             <Outlet />
           </main>
         ) : (
-          <main className="roo-glass-content relative min-h-screen overflow-y-auto">
+          <main className="roo-glass-content relative min-h-screen overflow-y-auto overflow-x-hidden">
             <div className="mx-auto max-w-4xl px-4 py-8 sm:px-6 lg:px-8">
               <Outlet />
             </div>

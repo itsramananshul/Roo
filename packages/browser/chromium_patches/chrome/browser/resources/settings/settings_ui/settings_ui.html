@@ -67,7 +67,7 @@ index 385fc831447e377f0dd014b77c8c76e1c4629320..ad5943afe7853497bbdd7ac1b335066c
 +      }
 +
 +      @media (forced-colors: none) {
-+        :host-context([roo-new-look]) :is(#container, #left settings-menu) {
++        :host :is(#container, #left settings-menu) {
 +          --roo-scrollbar-thumb:
 +              color-mix(in srgb, var(--roo-settings-ink) 40%, transparent);
 +          scrollbar-width: thin;
@@ -76,29 +76,29 @@ index 385fc831447e377f0dd014b77c8c76e1c4629320..ad5943afe7853497bbdd7ac1b335066c
 +
 +        /* Chromium's native thin scrollbars can still draw arrow buttons. */
 +        @supports selector(::-webkit-scrollbar) {
-+          :host-context([roo-new-look]) :is(#container, #left settings-menu) {
++          :host :is(#container, #left settings-menu) {
 +            scrollbar-width: auto;
 +            scrollbar-color: auto;
 +          }
 +
-+          :host-context([roo-new-look]) :is(#container, #left settings-menu)::-webkit-scrollbar {
++          :host :is(#container, #left settings-menu)::-webkit-scrollbar {
 +            width: 8px;
 +            height: 8px;
 +            background: transparent;
 +          }
 +
-+          :host-context([roo-new-look]) :is(#container, #left settings-menu)::-webkit-scrollbar-button {
++          :host :is(#container, #left settings-menu)::-webkit-scrollbar-button {
 +            display: none;
 +          }
 +
-+          :host-context([roo-new-look]) :is(#container, #left settings-menu)::-webkit-scrollbar-thumb {
++          :host :is(#container, #left settings-menu)::-webkit-scrollbar-thumb {
 +            border: 1px solid transparent;
 +            border-radius: 8px;
 +            background: transparent;
 +            background-clip: padding-box;
 +          }
 +
-+          :host-context([roo-new-look]) :is(#container, #left settings-menu):is(:hover, :focus-within)::-webkit-scrollbar-thumb {
++          :host :is(#container, #left settings-menu):is(:hover, :focus-within)::-webkit-scrollbar-thumb {
 +            background-color: var(--roo-scrollbar-thumb);
 +          }
 +        }
