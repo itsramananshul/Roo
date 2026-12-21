@@ -15,6 +15,8 @@ import {
   toFilePart,
 } from '@/lib/attachments'
 import { createRooAction } from '@/lib/chat-actions/types'
+import { browserLookStorage } from '@/lib/theme/appearance-storage'
+import { useStoredValue } from '@/lib/theme/look-storage'
 import { useChatSessionContext } from '@/modules/chat/chat-session-context'
 import type { ChatAccessMode } from '@/modules/chat/chat-types'
 import { parseGoalCommand } from '@/modules/chat/goal-command'
@@ -72,6 +74,7 @@ export const Chat = () => {
     onDismiss: onDismissJtbdPopup,
   } = useJtbdPopup()
 
+  const [look] = useStoredValue(browserLookStorage, 'new')
   const [input, setInput] = useState('')
   const [attachedTabs, setAttachedTabs] = useState<chrome.tabs.Tab[]>([])
   // Files are validated, read and (for large images) downscaled once, when
@@ -327,7 +330,10 @@ export const Chat = () => {
                 className="roo-composer-pill roo-chat-target-pill"
                 aria-label="Choose agent and model"
               >
-                <HeaderProviderIcon provider={selectedProvider} />
+                <HeaderProviderIcon
+                  provider={selectedProvider}
+                  useClaudeMark={look === 'new'}
+                />
                 <span className="truncate">
                   {selectedProvider?.name ?? 'Choose agent'}
                   {selectedProvider &&

@@ -335,7 +335,7 @@ function HomeAgentPicker({
         aria-label={`Choose agent or provider, ${selectedProvider.name}`}
         className={compact ? 'roo-home-picker provider-pill' : HOME_PILL}
       >
-        <TargetPillIcon provider={selectedProvider} />
+        <TargetPillIcon provider={selectedProvider} useClaudeMark={v13} />
         <span className="truncate">{selectedProvider.name}</span>
         {compact && (
           <ChevronDown className="size-[11px] shrink-0 text-muted-foreground" />
@@ -521,7 +521,10 @@ function HomeComposerControls({
                   className="roo-home-picker"
                   aria-label={`Configured model, ${selectedProvider.modelLabel}`}
                 >
-                  <TargetPillIcon provider={selectedProvider} />
+                  <TargetPillIcon
+                    provider={selectedProvider}
+                    useClaudeMark={v13}
+                  />
                   <span className="truncate">
                     {selectedProvider.modelLabel}
                   </span>
@@ -841,7 +844,10 @@ export const ConversationInput: FC<ConversationInputProps> = ({
         >
           {v13Home ? (
             <span className="roo-v13-prompt-mark" aria-hidden="true">
-              <TargetPillIcon provider={selectedProvider ?? undefined} />
+              <TargetPillIcon
+                provider={selectedProvider ?? undefined}
+                useClaudeMark
+              />
             </span>
           ) : variant === 'home' ? null : (
             <BotInputIcon provider={selectedProvider} />
@@ -1030,11 +1036,21 @@ function BotInputIcon({ provider }: { provider?: Provider | null }) {
   )
 }
 
-function TargetPillIcon({ provider }: { provider?: Provider }) {
+function TargetPillIcon({
+  provider,
+  useClaudeMark,
+}: {
+  provider?: Provider
+  useClaudeMark?: boolean
+}) {
   if (!provider) return <Bot className="size-3" />
   if (provider.kind === 'acp') {
     const Mark = BRAND_MARKS[provider.brandKey ?? '']
     return Mark ? <Mark className="size-3" /> : <Bot className="size-3" />
+  }
+  if (useClaudeMark && provider.type === 'anthropic') {
+    const Mark = BRAND_MARKS.claude
+    return <Mark className="size-3" />
   }
   return <ProviderIcon type={provider.type as ProviderType} size={12} />
 }

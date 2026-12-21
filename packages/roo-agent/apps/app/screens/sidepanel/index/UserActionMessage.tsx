@@ -8,6 +8,7 @@ import type {
 
 export interface UserActionMessageProps {
   action: ChatAction
+  contextAbove?: boolean
 }
 
 interface AttachedTabsProps {
@@ -37,6 +38,17 @@ const AttachedTabs: FC<AttachedTabsProps> = ({ tabs }) => {
         ))}
       </div>
     )
+  )
+}
+
+export const UserActionContext: FC<AttachedTabsProps> = ({ tabs }) => {
+  if (!tabs.length) return null
+  const label = tabs.map((tab) => tab.title || tab.url || 'Tab').join(' + ')
+  return (
+    <div className="roo-v13-message-context" title={label}>
+      <FileText aria-hidden="true" />
+      <span className="truncate">{label}</span>
+    </div>
   )
 }
 
@@ -77,12 +89,19 @@ const RooActionCard: FC<{ action: RooAction }> = ({ action }) => (
   </div>
 )
 
-export const UserActionMessage: FC<UserActionMessageProps> = ({ action }) => {
+export const UserActionMessage: FC<UserActionMessageProps> = ({
+  action,
+  contextAbove,
+}) => {
   switch (action.type) {
     case 'ai-tab':
       return <AITabActionCard action={action} />
     case 'browseros':
-      return <RooActionCard action={action} />
+      return contextAbove ? (
+        <div>{action.message}</div>
+      ) : (
+        <RooActionCard action={action} />
+      )
     default:
       return null
   }
