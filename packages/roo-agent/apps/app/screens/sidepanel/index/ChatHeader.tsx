@@ -160,7 +160,7 @@ export const ChatHeader: FC<ChatHeaderProps> = ({
   )
 }
 
-export function ChatTargetControls({
+function ChatTargetControls({
   providers,
   selectedProvider,
   onSelectProvider,
