@@ -383,11 +383,10 @@ SERVER_BIN="$OUTER_APP/Contents/Resources/server/resources/bin/roo-server"
 [ -f "$SERVER_BIN" ] || fail "The server artifact has no resources/bin/roo-server; rebuild it from this checkout."
 chmod +x "$SERVER_BIN"
 
-# --- uv for the Python compute tools ----------------------------------------
-# The python, code_check, math and plot tools set up CPython and their
-# packages on first use with uv (hash-locked wheels, into Roo's data folder;
-# apps/server/src/tools/compute/python-runtime.ts). The server looks for uv
-# next to roo-server. Pinned release, checked against its SHA-256.
+# --- uv and CPython for the compute tools -----------------------------------
+# Ship CPython with the signed app. Chromium's quarantine policy applies to
+# executables downloaded by its child processes, including native Python wheels.
+# uv creates the private user environment from this signed, hash-locked base.
 UV_VERSION="0.13.10"
 UV_SHA256="e419bf07533bdbf48795fc793601c834dd79db57a8c49ce8e25cfe3a8639958d"
 UV_URL="https://github.com/astral-sh/uv/releases/download/$UV_VERSION/uv-aarch64-apple-darwin.tar.gz"
@@ -409,7 +408,26 @@ install -m 0755 "$UV_EXTRACT/uv-aarch64-apple-darwin/uv" "$UV_BIN"
 rm -rf "$UV_EXTRACT"
 "$UV_BIN" --version >/dev/null || fail "The bundled uv does not run."
 echo "uv $UV_VERSION added."
-# --- end uv ------------------------------------------------------------------
+
+PYTHON_VERSION="$(sed -n "s/^export const PYTHON_VERSION = '\([0-9.]*\)'$/\1/p" \
+  "$REPO_ROOT/packages/roo-agent/apps/server/src/tools/compute/python-runtime.ts")"
+[ -n "$PYTHON_VERSION" ] || fail "Unable to read the compute runtime's Python version."
+PYTHON_MINOR="${PYTHON_VERSION%.*}"
+PYTHON_DOWNLOADS="$WORK/cpython"
+ROO_BUNDLED_PYTHON_DIR="$OUTER_APP/Contents/Resources/server/resources/cpython"
+step "Adding CPython $PYTHON_VERSION for the Python tools"
+UV_NO_CONFIG=1 UV_CACHE_DIR="$CACHE/uv-cache" UV_PYTHON_INSTALL_DIR="$PYTHON_DOWNLOADS" \
+  "$UV_BIN" python install "$PYTHON_VERSION" --no-bin
+PYTHON_SOURCE="$PYTHON_DOWNLOADS/cpython-$PYTHON_VERSION-macos-aarch64-none"
+[ -x "$PYTHON_SOURCE/bin/python$PYTHON_MINOR" ] || fail "The managed Python executable was missing."
+ditto "$PYTHON_SOURCE" "$ROO_BUNDLED_PYTHON_DIR"
+ROO_BUNDLED_PYTHON="$ROO_BUNDLED_PYTHON_DIR/bin/python$PYTHON_MINOR"
+UV_NO_CONFIG=1 UV_CACHE_DIR="$CACHE/uv-cache" "$UV_BIN" pip install \
+  --python "$ROO_BUNDLED_PYTHON" --target "$ROO_BUNDLED_PYTHON_DIR/lib/python$PYTHON_MINOR/site-packages" \
+  --only-binary :all: --require-hashes \
+  -r "$REPO_ROOT/packages/roo-agent/apps/server/src/tools/compute/python-requirements.txt"
+"$ROO_BUNDLED_PYTHON" -I -c 'import matplotlib, numpy, pandas, pint, scipy, sympy'
+# --- end Python compute tools ------------------------------------------------
 
 step "Building the on-device speech helper"
 # Push-to-talk and the video/audio tools run roo-transcribe (speech, word
@@ -826,6 +844,10 @@ if [ -f "$TRANSCRIBE_BIN" ]; then
 fi
 # uv for the Python tools (re-signed so the whole bundle carries one identity).
 codesign --force "${SIGN_ARGS[@]}" --identifier com.roo.uv "$UV_BIN"
+while IFS= read -r -d '' python_library; do
+  codesign --force "${SIGN_ARGS[@]}" "$python_library"
+done < <(find "$ROO_BUNDLED_PYTHON_DIR" -type f \( -name '*.dylib' -o -name '*.so' \) -print0)
+codesign --force "${SIGN_ARGS[@]}" --identifier com.roo.python "$ROO_BUNDLED_PYTHON"
 if [ -f "$OCR_BIN" ]; then
   codesign --force "${SIGN_ARGS[@]}" --identifier com.roo.ocr "$OCR_BIN"
 fi
