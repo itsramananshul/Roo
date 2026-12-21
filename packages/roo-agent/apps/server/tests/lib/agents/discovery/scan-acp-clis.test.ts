@@ -17,6 +17,7 @@ import {
   findExecutable,
   helpAdvertises,
   parseVersion,
+  resolveScanEnvironment,
   runProbeCommand,
   type ScanEnvironment,
   scanAndAddAgents,
@@ -436,5 +437,24 @@ describe('scanAndAddAgents', () => {
       { kind: 'claude', name: 'Claude Code', error: 'disk full' },
     ])
     expect(result.added.map((item) => item.kind)).toEqual(['gemini'])
+  })
+})
+
+describe('resolveScanEnvironment — varlock shims', () => {
+  it('puts the varlock shim directory ahead of other PATH entries', () => {
+    const home = join(root, 'varlock scan home')
+    const shimDir = join(home, '.config', 'varlock', 'shims')
+    mkdirSync(shimDir, { recursive: true })
+    fakeCli(shimDir, 'opencode', {
+      version: 'opencode v2.0',
+      help: 'Commands:\n  acp   Start an ACP server',
+    })
+    const env = resolveScanEnvironment({
+      home,
+      env: { PATH: shellBin },
+      platform: process.platform,
+    })
+    const delimiter = process.platform === 'win32' ? ';' : ':'
+    expect(env.searchPath.split(delimiter)[0]).toBe(shimDir)
   })
 })
