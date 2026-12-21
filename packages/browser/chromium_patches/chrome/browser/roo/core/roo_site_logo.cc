@@ -1,9 +1,9 @@
 diff --git a/chrome/browser/roo/core/roo_site_logo.cc b/chrome/browser/roo/core/roo_site_logo.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..c5bb712f8890c008acec99ce041f8dbe599b16b0
+index 0000000000000000000000000000000000000000..818bda623990fb478810bf6ff9dddab684e3679e
 --- /dev/null
 +++ b/chrome/browser/roo/core/roo_site_logo.cc
-@@ -0,0 +1,258 @@
+@@ -0,0 +1,267 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -13,6 +13,7 @@ index 0000000000000000000000000000000000000000..c5bb712f8890c008acec99ce041f8dbe
 +#include <algorithm>
 +#include <array>
 +#include <cmath>
++#include <numeric>
 +#include <vector>
 +
 +#include "cc/paint/paint_flags.h"
@@ -36,6 +37,7 @@ index 0000000000000000000000000000000000000000..c5bb712f8890c008acec99ce041f8dbe
 +constexpr int kNeutralChroma = 20;
 +constexpr int kInkRange = 32;
 +constexpr int kSingleInkPercent = 90;
++constexpr int kNeutralPlatePercent = 97;
 +
 +int ColorDistance(SkColor a, SkColor b) {
 +  return std::max({std::abs(static_cast<int>(SkColorGetR(a)) - static_cast<int>(SkColorGetR(b))),
@@ -196,10 +198,17 @@ index 0000000000000000000000000000000000000000..c5bb712f8890c008acec99ce041f8dbe
 +
 +  const int plate_contrast = ColorDistance(
 +      SkColorSetRGB(ink_tone, ink_tone, ink_tone), plate_color);
++  // Once a neutral plate is identified, shades between its color and the
++  // foreground are opacity. Thin strokes are often mostly such pixels at
++  // favicon sizes, so use all neutral coverage when a plate can be removed.
++  const int neutral_total =
++      std::accumulate(neutral_coverage.begin(), neutral_coverage.end(), 0);
 +  const bool monochrome =
 +      total_coverage > 0 &&
-+      single_ink_coverage * 100 >= total_coverage * kSingleInkPercent &&
-+      (!neutral_plate || plate_contrast > kPlateTolerance);
++      (neutral_plate
++           ? plate_contrast > kPlateTolerance &&
++                 neutral_total * 100 >= total_coverage * kNeutralPlatePercent
++           : single_ink_coverage * 100 >= total_coverage * kSingleInkPercent);
 +  if (monochrome && neutral_plate) {
 +    for (int y = ink.top(); y < ink.bottom(); ++y) {
 +      for (int x = ink.left(); x < ink.right(); ++x) {

@@ -20,6 +20,7 @@ const PLATE_TOLERANCE = 24
 const NEUTRAL_CHROMA = 20
 const INK_RANGE = 32
 const SINGLE_INK_PERCENT = 90
+const NEUTRAL_PLATE_PERCENT = 97
 const MAX_PIXELS_PER_SIDE = 128
 
 function prepareInk(
@@ -61,26 +62,29 @@ function prepareInk(
   const singleInkCoverage = neutralCoverage
     .subarray(Math.max(0, inkTone - INK_RANGE), inkTone + INK_RANGE + 1)
     .reduce((coverage, alpha) => coverage + alpha, 0)
-  if (
-    totalCoverage === 0 ||
-    singleInkCoverage * 100 < totalCoverage * SINGLE_INK_PERCENT
-  ) {
-    return false
+  if (totalCoverage === 0) return false
+  if (!neutralPlate) {
+    return singleInkCoverage * 100 >= totalCoverage * SINGLE_INK_PERCENT
   }
-  if (neutralPlate) {
-    const plateContrast = Math.max(
-      ...plateChannels.map((channel) => Math.abs(channel - inkTone)),
-    )
-    if (plateContrast <= PLATE_TOLERANCE) return false
-    // Drop the old plate from enclosed negative space and antialiased edges.
-    for (let offset = 0; offset < data.length; offset += 4) {
-      const difference = distance(offset, plate)
-      data[offset + 3] =
-        difference <= PLATE_TOLERANCE
-          ? 0
-          : (data[offset + 3] * Math.min(difference, plateContrast)) /
-            plateContrast
-    }
+  const neutralTotal = neutralCoverage.reduce(
+    (coverage, alpha) => coverage + alpha,
+  )
+  if (neutralTotal * 100 < totalCoverage * NEUTRAL_PLATE_PERCENT) return false
+
+  // For neutral artwork on a known plate, intermediate shades carry opacity.
+  // This preserves narrow antialiased strokes and holes at favicon sizes.
+  const plateContrast = Math.max(
+    ...plateChannels.map((channel) => Math.abs(channel - inkTone)),
+  )
+  if (plateContrast <= PLATE_TOLERANCE) return false
+  // Drop the old plate from enclosed negative space and antialiased edges.
+  for (let offset = 0; offset < data.length; offset += 4) {
+    const difference = distance(offset, plate)
+    data[offset + 3] =
+      difference <= PLATE_TOLERANCE
+        ? 0
+        : (data[offset + 3] * Math.min(difference, plateContrast)) /
+          plateContrast
   }
   return true
 }
