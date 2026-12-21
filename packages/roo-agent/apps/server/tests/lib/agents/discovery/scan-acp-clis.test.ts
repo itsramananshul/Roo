@@ -207,6 +207,23 @@ describe('parseVersion', () => {
 })
 
 describe('detectInstalledClis', () => {
+  it('pins a working ACP executable shadowed by an earlier PATH entry', async () => {
+    const shadowBin = join(root, 'shadow-bin')
+    mkdirSync(shadowBin)
+    fakeCli(shadowBin, 'opencode', 'exit 1')
+    const searchPath = `${shadowBin}:${installerBin}`
+    const [detected] = await detectInstalledClis({
+      catalog: [knownCli('opencode')],
+      environment: { ...environment(), searchPath, launchPath: searchPath },
+    })
+
+    expect(detected.path).toBe(join(installerBin, 'opencode'))
+    expect(detected.launch).toEqual({
+      agentType: 'custom',
+      command: `"${join(installerBin, 'opencode')}" acp`,
+    })
+  })
+
   it('detects CLIs on a fake PATH and picks the advertised ACP mode', async () => {
     const detected = await detectInstalledClis({ environment: environment() })
     const byKind = Object.fromEntries(detected.map((cli) => [cli.kind, cli]))
