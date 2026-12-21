@@ -40,20 +40,27 @@ export const ChatSearchButton: FC = () => {
         <Search className="h-4 w-4" />
         <span className="sr-only">Search conversations and memory</span>
       </button>
-      <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent className="flex max-h-[85vh] flex-col gap-3 p-4">
-          <DialogHeader>
-            <DialogTitle>Search</DialogTitle>
-            <DialogDescription>
-              Conversations and memory on this device.
-            </DialogDescription>
-          </DialogHeader>
-          {open && <SearchBody onPicked={() => setOpen(false)} />}
-        </DialogContent>
-      </Dialog>
+      <ChatSearchDialog open={open} setOpen={setOpen} />
     </>
   )
 }
+
+export const ChatSearchDialog: FC<{
+  open: boolean
+  setOpen: (open: boolean) => void
+}> = ({ open, setOpen }) => (
+  <Dialog open={open} onOpenChange={setOpen}>
+    <DialogContent className="flex max-h-[85vh] flex-col gap-3 p-4">
+      <DialogHeader>
+        <DialogTitle>Search</DialogTitle>
+        <DialogDescription>
+          Conversations and memory on this device.
+        </DialogDescription>
+      </DialogHeader>
+      {open && <SearchBody onPicked={() => setOpen(false)} />}
+    </DialogContent>
+  </Dialog>
+)
 
 const SearchBody: FC<{ onPicked: () => void }> = ({ onPicked }) => {
   const { conversationId, messages, openConversation } = useChatSessionContext()

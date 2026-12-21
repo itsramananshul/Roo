@@ -1,9 +1,9 @@
 diff --git a/chrome/browser/ui/views/side_panel/third_party_llm/third_party_llm_panel_coordinator.cc b/chrome/browser/ui/views/side_panel/third_party_llm/third_party_llm_panel_coordinator.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..c29e333c5b115201caa68f29bc13f6e0d4cbb00b
+index 0000000000000000000000000000000000000000..ffa92390e4a867a36fddb20e35b15c4cedb37369
 --- /dev/null
 +++ b/chrome/browser/ui/views/side_panel/third_party_llm/third_party_llm_panel_coordinator.cc
-@@ -0,0 +1,1650 @@
+@@ -0,0 +1,1689 @@
 +// Copyright 2024 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -34,6 +34,7 @@ index 0000000000000000000000000000000000000000..c29e333c5b115201caa68f29bc13f6e0
 +#include "chrome/browser/media/webrtc/media_capture_devices_dispatcher.h"
 +#include "chrome/browser/profiles/profile.h"
 +#include "chrome/browser/profiles/profile_key.h"
++#include "chrome/browser/roo/core/roo_prefs.h"
 +#include "chrome/browser/ui/accelerator_table.h"
 +#include "chrome/browser/ui/browser.h"
 +#include "chrome/browser/ui/browser_commands.h"
@@ -216,6 +217,7 @@ index 0000000000000000000000000000000000000000..c29e333c5b115201caa68f29bc13f6e0
 +
 +// Menu command IDs for the AI list start here: one per provider, by index.
 +constexpr int kProviderCommandBase = 1000;
++constexpr int kPinAiChatCommand = 999;
 +
 +// The Chat panel's AI picker: a pill with the current AI's logo, its name and
 +// a chevron. Clicking it opens the list of AIs (see ShowProviderMenu()).
@@ -223,35 +225,47 @@ index 0000000000000000000000000000000000000000..c29e333c5b115201caa68f29bc13f6e0
 +  METADATA_HEADER(LlmProviderPill, views::LabelButton)
 +
 + public:
-+  explicit LlmProviderPill(PressedCallback callback)
-+      : LabelButton(std::move(callback)) {
-+    SetImageLabelSpacing(8);
++  LlmProviderPill(PressedCallback callback, bool compact)
++      : LabelButton(std::move(callback)),
++        radius_(compact ? 13 : kPillRadius),
++        chevron_size_(compact ? 11 : kChevronSize),
++        trailing_pad_(compact ? 7 : 12) {
++    SetImageLabelSpacing(compact ? 6 : 8);
++    if (compact) {
++      label()->SetFontList(label()->font_list().DeriveWithSizeDelta(-2));
++    }
 +    SetBackground(views::CreatePillBackground(kColorRooAiChatPillBackground,
 +                                              kBorderWidth));
 +    SetBorder(views::CreatePaddedBorder(
-+        views::CreateRoundedRectBorder(kBorderWidth, kPillRadius,
++        views::CreateRoundedRectBorder(kBorderWidth, radius_,
 +                                       kColorRooAiChatPillBorder),
-+        gfx::Insets::TLBR(0, 10, 0, kChevronSize + 14)));
++        gfx::Insets::TLBR(0, compact ? 7 : 10, 0,
++                          chevron_size_ + trailing_pad_ + 3)));
 +    views::InstallRoundRectHighlightPathGenerator(this, gfx::Insets(),
-+                                                  kPillRadius);
++                                                  radius_);
 +  }
 +
 +  gfx::Size CalculatePreferredSize(
 +      const views::SizeBounds& available_size) const override {
 +    gfx::Size size = LabelButton::CalculatePreferredSize(available_size);
-+    size.set_height(std::max(size.height(), 2 * kPillRadius));
++    size.set_height(std::max(size.height(), 2 * radius_));
 +    return size;
 +  }
 +
 +  void PaintButtonContents(gfx::Canvas* canvas) override {
 +    LabelButton::PaintButtonContents(canvas);
 +    const gfx::ImageSkia chevron = gfx::CreateVectorIcon(
-+        vector_icons::kExpandMoreOldIcon, kChevronSize,
++        vector_icons::kExpandMoreOldIcon, chevron_size_,
 +        GetColorProvider()->GetColor(ui::kColorIcon));
-+    const int x = width() - kChevronSize - 12;
-+    canvas->DrawImageInt(chevron, GetMirroredXWithWidthInView(x, kChevronSize),
-+                         (height() - kChevronSize) / 2);
++    const int x = width() - chevron_size_ - trailing_pad_;
++    canvas->DrawImageInt(chevron, GetMirroredXWithWidthInView(x, chevron_size_),
++                         (height() - chevron_size_) / 2);
 +  }
++
++ private:
++  const int radius_;
++  const int chevron_size_;
++  const int trailing_pad_;
 +};
 +
 +BEGIN_METADATA(LlmProviderPill)
@@ -334,9 +348,12 @@ index 0000000000000000000000000000000000000000..c29e333c5b115201caa68f29bc13f6e0
 +  // Stop observing any previous views to prevent dangling observations.
 +  view_observation_.RemoveAllObservations();
 +
++  const bool compact = browseros::UsesNewLook(GetProfile()->GetPrefs());
++  const int card_radius = compact ? 8 : kCardRadius;
 +  auto container = std::make_unique<ThirdPartyLlmView>();
 +  container->SetBackground(
-+      views::CreateSolidBackground(kColorRooAiChatBackground));
++      views::CreateSolidBackground(compact ? kColorRooNewAiPanel
++                                           : kColorRooAiChatBackground));
 +  container->SetLayoutManager(std::make_unique<views::FlexLayout>())
 +      ->SetOrientation(views::LayoutOrientation::kVertical)
 +      .SetCrossAxisAlignment(views::LayoutAlignment::kStretch);
@@ -345,7 +362,8 @@ index 0000000000000000000000000000000000000000..c29e333c5b115201caa68f29bc13f6e0
 +      container->AddChildView(std::make_unique<views::View>());
 +  header_container->SetLayoutManager(std::make_unique<views::BoxLayout>(
 +      views::BoxLayout::Orientation::kVertical,
-+      gfx::Insets::TLBR(3, kPanelPadding, 10, kPanelPadding), 4));
++      gfx::Insets::TLBR(compact ? 9 : 3, kPanelPadding,
++                        compact ? 7 : 10, kPanelPadding), 4));
 +
 +  auto* header =
 +      header_container->AddChildView(std::make_unique<views::View>());
@@ -357,7 +375,8 @@ index 0000000000000000000000000000000000000000..c29e333c5b115201caa68f29bc13f6e0
 +  provider_icons_.assign(providers_.size(), ui::ImageModel());
 +  provider_selector_ = header->AddChildView(std::make_unique<LlmProviderPill>(
 +      base::BindRepeating(&ThirdPartyLlmPanelCoordinator::ShowProviderMenu,
-+                          weak_factory_.GetWeakPtr())));
++                          weak_factory_.GetWeakPtr()),
++      compact));
 +  UpdateProviderPill();
 +  provider_selector_->SetTooltipText(u"Choose AI");
 +  provider_selector_->GetViewAccessibility().SetName(u"Choose AI");
@@ -391,35 +410,41 @@ index 0000000000000000000000000000000000000000..c29e333c5b115201caa68f29bc13f6e0
 +          .WithOrder(2));
 +  spacer->SetProperty(views::kMarginsKey, gfx::Insets());
 +
-+  auto* actions = header->AddChildView(std::make_unique<views::View>());
-+  SetPillAppearance(actions, kPillRadius);
-+  actions->SetLayoutManager(std::make_unique<views::BoxLayout>(
-+      views::BoxLayout::Orientation::kHorizontal, gfx::Insets(1)));
-+  actions->AddChildView(CreateChatButton(
-+      base::BindRepeating(&ThirdPartyLlmPanelCoordinator::OnCopyContent,
-+                          weak_factory_.GetWeakPtr()),
-+      vector_icons::kContentCopyIcon, u"Copy page content",
-+      u"Copy main page content to clipboard"));
-+  actions->AddChildView(CreateChatButton(
-+      base::BindRepeating(&ThirdPartyLlmPanelCoordinator::OnScreenshotContent,
-+                          weak_factory_.GetWeakPtr()),
-+      kPhotoCameraIcon, u"Take screenshot",
-+      u"Capture visible page screenshot to clipboard"));
-+  actions->AddChildView(CreateChatButton(
-+      base::BindRepeating(&ThirdPartyLlmPanelCoordinator::OnRefreshContent,
-+                          weak_factory_.GetWeakPtr()),
-+      vector_icons::kReloadCustomIcon, u"Refresh",
-+      u"Reload default page for current provider"));
-+  actions->AddChildView(CreateChatButton(
-+      base::BindRepeating(&ThirdPartyLlmPanelCoordinator::OnOpenInNewTab,
-+                          weak_factory_.GetWeakPtr()),
-+      kOpenInNewIcon, u"Open in new tab", u"Open in new tab"));
++  if (!compact) {
++    auto* actions = header->AddChildView(std::make_unique<views::View>());
++    SetPillAppearance(actions, kPillRadius);
++    actions->SetLayoutManager(std::make_unique<views::BoxLayout>(
++        views::BoxLayout::Orientation::kHorizontal, gfx::Insets(1)));
++    actions->AddChildView(CreateChatButton(
++        base::BindRepeating(&ThirdPartyLlmPanelCoordinator::OnCopyContent,
++                            weak_factory_.GetWeakPtr()),
++        vector_icons::kContentCopyIcon, u"Copy page content",
++        u"Copy main page content to clipboard"));
++    actions->AddChildView(CreateChatButton(
++        base::BindRepeating(&ThirdPartyLlmPanelCoordinator::OnScreenshotContent,
++                            weak_factory_.GetWeakPtr()),
++        kPhotoCameraIcon, u"Take screenshot",
++        u"Capture visible page screenshot to clipboard"));
++    actions->AddChildView(CreateChatButton(
++        base::BindRepeating(&ThirdPartyLlmPanelCoordinator::OnRefreshContent,
++                            weak_factory_.GetWeakPtr()),
++        vector_icons::kReloadCustomIcon, u"Refresh",
++        u"Reload default page for current provider"));
++    actions->AddChildView(CreateChatButton(
++        base::BindRepeating(&ThirdPartyLlmPanelCoordinator::OnOpenInNewTab,
++                            weak_factory_.GetWeakPtr()),
++        kOpenInNewIcon, u"Open in new tab", u"Open in new tab"));
++  }
 +
 +  menu_button_ = header->AddChildView(CreateChatButton(
 +      base::BindRepeating(&ThirdPartyLlmPanelCoordinator::ShowOptionsMenu,
 +                          weak_factory_.GetWeakPtr()),
 +      views::kMoreHorizIcon, u"More options", u"More options"));
-+  SetPillAppearance(menu_button_, kActionButtonSize / 2);
++  if (compact) {
++    menu_button_->SetPreferredSize(gfx::Size(26, 26));
++  } else {
++    SetPillAppearance(menu_button_, kActionButtonSize / 2);
++  }
 +  view_observation_.AddObservation(menu_button_);
 +
 +  copy_feedback_label_ =
@@ -434,19 +459,21 @@ index 0000000000000000000000000000000000000000..c29e333c5b115201caa68f29bc13f6e0
 +                         gfx::Insets::TLBR(0, kPanelPadding, kPanelPadding,
 +                                           kPanelPadding));
 +  web_view_->SetBackground(views::CreateRoundedRectBackground(
-+      kColorRooAiChatCardBackground, kCardRadius, kBorderWidth));
++      compact ? kColorRooNewAiPaper : kColorRooAiChatCardBackground,
++      card_radius, kBorderWidth));
 +  web_view_->SetBorder(views::CreateRoundedRectBorder(
-+      kBorderWidth, kCardRadius, kColorRooAiChatCardBorder));
++      kBorderWidth, card_radius, compact ? kColorRooNewAiBorder
++                                          : kColorRooAiChatCardBorder));
 +  web_view_->SetProperty(
 +      views::kFlexBehaviorKey,
 +      views::FlexSpecification(views::MinimumFlexSizeRule::kScaleToZero,
 +                               views::MaximumFlexSizeRule::kUnbounded));
 +  web_contents_attached_subscription_ =
 +      web_view_->AddWebContentsAttachedCallback(
-+          base::BindRepeating([](views::WebView* web_view) {
++          base::BindRepeating([](int radius, views::WebView* web_view) {
 +            web_view->holder()->SetNativeViewCornerRadii(
-+                gfx::RoundedCornersF(kCardRadius - kBorderWidth));
-+          }));
++                gfx::RoundedCornersF(radius - kBorderWidth));
++          }, card_radius));
 +
 +  // Observe UI elements so we can reset pointers when they are destroyed.
 +  view_observation_.AddObservation(web_view_);
@@ -1367,6 +1394,12 @@ index 0000000000000000000000000000000000000000..c29e333c5b115201caa68f29bc13f6e0
 +  // them next to these items instead, so the page gets the full height.
 +  menu_model_->AddSeparator(ui::NORMAL_SEPARATOR);
 +  menu_model_->AddItem(IDC_CYCLE_THIRD_PARTY_LLM_PROVIDER, u"Next AI");
++  if (GetProfile()->IsRegularProfile()) {
++    menu_model_->AddItem(kPinAiChatCommand,
++                         browseros::ShouldShowLLMChat(GetProfile()->GetPrefs())
++                             ? u"Unpin Chat from toolbar"
++                             : u"Pin Chat to toolbar");
++  }
 +  menu_model_->AddItem(IDC_SHOW_THIRD_PARTY_LLM_SIDE_PANEL, u"Close Chat");
 +
 +  // Create and run menu
@@ -1589,6 +1622,12 @@ index 0000000000000000000000000000000000000000..c29e333c5b115201caa68f29bc13f6e0
 +    return;
 +  }
 +
++  if (command_id == kPinAiChatCommand) {
++    auto* prefs = GetProfile()->GetPrefs();
++    prefs->SetBoolean(browseros::prefs::kShowLLMChat,
++                      !browseros::ShouldShowLLMChat(prefs));
++    return;
++  }
 +  std::string event_name;
 +  switch (command_id) {
 +    case IDC_COPY_CONTENT:

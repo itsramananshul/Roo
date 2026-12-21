@@ -1,7 +1,12 @@
-import { Loader2 } from 'lucide-react'
+import { ChevronDown, Loader2 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { NoProviderNotice } from '@/components/chat/NoProviderNotice'
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from '@/components/ui/popover'
 import {
   type AttachmentStager,
   attachmentSendError,
@@ -19,6 +24,7 @@ import { buildChatErrorProps } from './Chat.helpers'
 import { ChatEmptyState } from './ChatEmptyState'
 import { ChatError } from './ChatError'
 import { ChatFooter } from './ChatFooter'
+import { ChatTargetControls, HeaderProviderIcon } from './ChatHeader'
 import { ChatMessages } from './ChatMessages'
 import { GoalBanner } from './GoalBanner'
 import { IncognitoNotice } from './IncognitoNotice'
@@ -41,6 +47,10 @@ export const Chat = () => {
     chatError,
     canSend,
     selectedProvider,
+    providers,
+    handleSelectProvider,
+    acpModelId,
+    handleAcpModelChange,
     getActionForMessage,
     isRestoringConversation,
     isIncognito,
@@ -309,6 +319,48 @@ export const Chat = () => {
       <SteerQueueCard />
 
       <ChatFooter
+        targetControl={
+          <Popover>
+            <PopoverTrigger asChild>
+              <button
+                type="button"
+                className="roo-composer-pill roo-chat-target-pill"
+                aria-label="Choose agent and model"
+              >
+                <HeaderProviderIcon provider={selectedProvider} />
+                <span className="truncate">
+                  {selectedProvider?.name ?? 'Choose agent'}
+                  {selectedProvider &&
+                  (acpModelId || selectedProvider.modelLabel)
+                    ? ` · ${acpModelId ?? selectedProvider.modelLabel}`
+                    : ''}
+                </span>
+                <ChevronDown className="size-3 shrink-0" />
+              </button>
+            </PopoverTrigger>
+            <PopoverContent
+              side="top"
+              align="start"
+              className="flex w-max max-w-[calc(100vw-24px)] flex-wrap gap-1.5 p-2"
+            >
+              <ChatTargetControls
+                providers={providers}
+                selectedProvider={selectedProvider}
+                onSelectProvider={handleSelectProvider}
+                acpModel={
+                  selectedProvider?.kind === 'acp' && selectedProvider.agentId
+                    ? {
+                        agentId: selectedProvider.agentId,
+                        defaultLabel: selectedProvider.modelLabel,
+                        modelId: acpModelId,
+                        onModelChange: handleAcpModelChange,
+                      }
+                    : undefined
+                }
+              />
+            </PopoverContent>
+          </Popover>
+        }
         accessMode={accessMode}
         onAccessModeChange={handleAccessModeChange}
         memoryEnabled={memoryEnabled}
