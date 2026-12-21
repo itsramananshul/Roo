@@ -392,7 +392,7 @@ features:
       - chrome/browser/ui/views/toolbar/split_tabs_button.h
 
   roo-pinned-site-icons:
-    description: "feat: high-resolution artwork for Roo pinned site tiles"
+    description: "feat: transparent site artwork for Roo tab icons"
     files:
       - chrome/browser/ui/views/tabs/common/tab_view.h
       - chrome/browser/ui/views/tabs/tab/BUILD.gn

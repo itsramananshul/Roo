@@ -81,6 +81,8 @@ The inline **New tab** uses Chromium's New Tab action and menu. It sits after th
 
 When a profile switch activates its destination window, that window interpolates the rail and toolbar paint from the source colors over 275 ms. The switch uses Chromium's profile window API and honours its reduced-motion setting. Custom theme images remain supported.
 
+The expanded pinned grid prefers transparent SVG favicons, regular favicons with alpha, and manifest icons with the default “any” purpose. Roo removes edge-connected square mattes when possible and uses a monogram when it cannot isolate a mark. The public Calendar and Gmail landing pages can fall back to Roo’s bundled product marks when Workspace supplies only a small generic icon. The native provider menu uses the same transparent brand paths as Roo’s existing icon library. Tab mentions and chat attachments read cached favicons from Chromium and clean them locally.
+
 ### Verification before compile
 
 - The HTTP server integration test on `5294a0d1` (`origin/main`) fails at the same startup step as this branch. The default `Roo Navigator` binary is absent. After building, run `ROO_BINARY=/path/to/dedicated/Roo/binary ROO_TEST_HEADLESS=true bun test tests/server.integration.test.ts` from `packages/roo-agent/apps/server`. The test creates a temporary user-data directory.

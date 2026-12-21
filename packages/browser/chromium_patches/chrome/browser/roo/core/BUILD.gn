@@ -1,9 +1,9 @@
 diff --git a/chrome/browser/roo/core/BUILD.gn b/chrome/browser/roo/core/BUILD.gn
 new file mode 100644
-index 0000000000000000000000000000000000000000..db91f9248e9924727e3c9369cf553a8554337c38
+index 0000000000000000000000000000000000000000..b4a2d13373a8de48474b3511f31c0642404cbf67
 --- /dev/null
 +++ b/chrome/browser/roo/core/BUILD.gn
-@@ -0,0 +1,94 @@
+@@ -0,0 +1,106 @@
 +# Copyright 2024 The Chromium Authors
 +# Use of this source code is governed by a BSD-style license that can be
 +# found in the LICENSE file.
@@ -57,6 +57,18 @@ index 0000000000000000000000000000000000000000..db91f9248e9924727e3c9369cf553a85
 +  if (is_linux) {
 +    deps += [ "//ui/color:color_provider_key" ]
 +  }
++}
++
++source_set("site_logo") {
++  sources = [
++    "roo_site_logo.cc",
++    "roo_site_logo.h",
++  ]
++  public_deps = [
++    "//skia",
++    "//ui/gfx",
++  ]
++  deps = [ "//cc/paint" ]
 +}
 +
 +source_set("unit_tests") {

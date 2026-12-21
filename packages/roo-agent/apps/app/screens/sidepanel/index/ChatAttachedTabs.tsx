@@ -1,5 +1,6 @@
-import { Globe, X } from 'lucide-react'
+import { X } from 'lucide-react'
 import type { FC } from 'react'
+import { TabFavicon } from '@/components/elements/TabFavicon'
 
 export interface ChatAttachedTabsProps {
   tabs: chrome.tabs.Tab[]
@@ -20,13 +21,7 @@ export const ChatAttachedTabs: FC<ChatAttachedTabsProps> = ({
             key={tab.id}
             className="flex min-w-0 max-w-[200px] flex-shrink-0 items-center gap-1.5 rounded-lg border border-border bg-accent/50 px-2 py-1.5"
           >
-            <div className="flex h-4 w-4 flex-shrink-0 items-center justify-center rounded border border-border bg-background">
-              {tab.favIconUrl ? (
-                <img src={tab.favIconUrl} alt="" className="h-3 w-3" />
-              ) : (
-                <Globe className="h-3 w-3 text-muted-foreground" />
-              )}
-            </div>
+            <TabFavicon tab={tab} size={12} />
             <div className="flex-1 truncate font-medium text-foreground text-xs">
               {tab.title}
             </div>

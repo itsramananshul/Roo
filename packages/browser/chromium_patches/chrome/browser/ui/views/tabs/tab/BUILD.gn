@@ -1,15 +1,16 @@
 diff --git a/chrome/browser/ui/views/tabs/tab/BUILD.gn b/chrome/browser/ui/views/tabs/tab/BUILD.gn
-index fa8027d36afc27dc864c4f229aecae6721375a97..cb43daa24b8a4e0504120a82a678246bfc311392 100644
+index fa8027d36afc27dc864c4f229aecae6721375a97..802315c79282a96f7dd3d4b8a36bd4d4b86d667f 100644
 --- a/chrome/browser/ui/views/tabs/tab/BUILD.gn
 +++ b/chrome/browser/ui/views/tabs/tab/BUILD.gn
-@@ -50,4 +50,5 @@ source_set("impl") {
-   deps = [
+@@ -51,2 +51,3 @@ source_set("impl") {
      ":tab",
 +    "//cc/paint",
      "//chrome/app/vector_icons",
-     "//chrome/browser:browser_process",
-@@ -74,6 +75,9 @@ source_set("impl") {
-     "//chrome/browser/ui/window_metadata",
+@@ -56,2 +57,3 @@ source_set("impl") {
+     "//chrome/browser/favicon",
++    "//chrome/browser/roo/core:site_logo",
+     "//chrome/browser/ui:browser_element_identifiers",
+@@ -75,4 +77,7 @@ source_set("impl") {
      "//chrome/common",
 +    "//components/favicon/core",
 +    "//components/favicon_base",
@@ -17,4 +18,3 @@ index fa8027d36afc27dc864c4f229aecae6721375a97..cb43daa24b8a4e0504120a82a678246b
      "//content/public/browser",
 +    "//third_party/blink/public/mojom:mojom_platform",
      "//ui/base",
-     "//ui/views",

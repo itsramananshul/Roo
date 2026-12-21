@@ -1,9 +1,8 @@
 diff --git a/chrome/browser/ui/views/tabs/tab/tab_icon.cc b/chrome/browser/ui/views/tabs/tab/tab_icon.cc
-index 496a254fc9e4943b14e918a63eedb936e6644310..6a43419e945e1ef4e01042b08d212860b82b2297 100644
+index 496a254fc9e4943b14e918a63eedb936e6644310..863916daeb989ee25128b3552bc375414f5c17e3 100644
 --- a/chrome/browser/ui/views/tabs/tab/tab_icon.cc
 +++ b/chrome/browser/ui/views/tabs/tab/tab_icon.cc
-@@ -5,13 +5,27 @@
- #include "chrome/browser/ui/views/tabs/tab/tab_icon.h"
+@@ -6,5 +6,17 @@
 
 +#include <algorithm>
 +#include <array>
@@ -21,23 +20,21 @@ index 496a254fc9e4943b14e918a63eedb936e6644310..6a43419e945e1ef4e01042b08d212860
 +#include "base/strings/string_util.h"
 +#include "base/task/cancelable_task_tracker.h"
  #include "base/metrics/histogram_functions.h"
- #include "base/time/default_tick_clock.h"
- #include "base/time/time.h"
+@@ -13,4 +25,8 @@
  #include "base/trace_event/trace_event.h"
++#include "cc/paint/color_filter.h"
 +#include "cc/paint/paint_image_builder.h"
  #include "chrome/browser/browser_process.h"
  #include "chrome/browser/favicon/favicon_utils.h"
 +#include "chrome/browser/favicon/large_icon_service_factory.h"
++#include "chrome/browser/roo/core/roo_site_logo.h"
  #include "chrome/browser/ui/browser_element_identifiers.h"
- #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
-@@ -24,8 +38,19 @@
- #include "chrome/browser/ui/user_education/browser_user_education_interface.h"
+@@ -25,2 +41,4 @@
  #include "chrome/browser/ui/views/dotted_icon.h"
 +#include "components/favicon/core/large_icon_service.h"
 +#include "components/favicon_base/favicon_types.h"
  #include "components/feature_engagement/public/feature_constants.h"
- #include "components/grit/components_scaled_resources.h"
- #include "components/performance_manager/public/user_tuning/prefs.h"
+@@ -29,2 +47,11 @@
  #include "components/prefs/pref_service.h"
 +#include "content/public/browser/page.h"
 +#include "content/public/browser/render_frame_host.h"
@@ -49,16 +46,63 @@ index 496a254fc9e4943b14e918a63eedb936e6644310..6a43419e945e1ef4e01042b08d212860
 +#include "third_party/skia/include/core/SkImage.h"
 +#include "third_party/skia/include/core/SkSamplingOptions.h"
  #include "ui/base/metadata/metadata_impl_macros.h"
- #include "ui/base/resource/resource_bundle.h"
-@@ -42,4 +67,6 @@
- #include "ui/gfx/canvas.h"
+@@ -43,2 +70,4 @@
  #include "ui/gfx/favicon_size.h"
 +#include "ui/gfx/font_list.h"
 +#include "ui/gfx/geometry/skia_conversions.h"
  #include "ui/gfx/geometry/transform_util.h"
- #include "ui/gfx/image/image_skia_operations.h"
-@@ -98,4 +125,251 @@ DEFINE_CUSTOM_ELEMENT_EVENT_TYPE(kDiscardAnimationFinishes);
+@@ -61,2 +90,50 @@ constexpr int kLoadingAnimationStrokeWidthDp = 2;
 
++std::u16string MonogramForSite(const GURL& url) {
++  std::string_view host = url.host();
++  if (base::StartsWith(host, "www.")) {
++    host.remove_prefix(4);
++  }
++  return host.empty() || !base::IsAsciiAlphaNumeric(host.front())
++             ? u"R"
++             : std::u16string(1, base::ToUpperASCII(host.front()));
++}
++
++// The public Workspace product pages can replace Calendar's and Gmail's
++// own favicon with the generic, low-resolution Google mark. Use the same
++// transparent product artwork as Roo's app picker as a local fallback.
++GURL WorkspaceProductMark(const GURL& url) {
++  if (!url.SchemeIsCryptographic() || url.host() != "workspace.google.com") {
++    return GURL();
++  }
++  auto path = url.path();
++  if (path.ends_with('/')) {
++    path.remove_suffix(1);
++  }
++  if (path.ends_with("/gmail")) {
++    return GURL(
++        "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmci"
++        "CmFyaWEtbGFiZWw9IkdtYWlsIiByb2xlPSJpbWciCnZpZXdCb3g9IjAgMCA1MTIgNTEyIj48cGF0aC"
++        "BkPSJtNzYgMTkwdjE3MXEwIDMwIDMwIDMwaDUyVjE5MCIgZmlsbD0iIzQyODVmNCIvPjxwYXRoIGQ9"
++        "Im0zNTQgMTkwdjIwMWg1MnEzMCAwIDMwLTMwVjE5MCIgZmlsbD0iIzM0YTg1MyIvPjxwYXRoIGQ9Im"
++        "0zNTAgMjU1VjE0OWwyOC0yMWMyNC0xOCA1OCAyIDU4IDMwdjMyIiBmaWxsPSIjZmJiYzA0Ii8+PHBh"
++        "dGggZD0ibTE1NCAyNDlWMTQzbDEwMiA3NyA5OC03NHYxMDZsLTk4IDc0IiBmaWxsPSIjZWE0MzM1Ii"
++        "8+PHBhdGggZD0ibTc2IDE5MHYtMzJjMC0yOSAzNC00OCA1OC0zMGwyNCAxOHYxMDYiIGZpbGw9IiNj"
++        "NTIyMWYiLz48L3N2Zz4=");
++  }
++  if (path.ends_with("/products/calendar")) {
++    return GURL(
++        "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmci"
++        "CmFyaWEtbGFiZWw9Ikdvb2dsZSBDYWxlbmRhciIgcm9sZT0iaW1nIgp2aWV3Qm94PSIwIDAgNTEyID"
++        "UxMiI+PHBhdGggZD0iTTEwMCAxMzVxMC0zNSAzNy0zNUgzNDB2NzRIMTc0VjM0MEgxMDAiIGZpbGw9"
++        "IiM0Mjg1ZjQiLz48cGF0aCBkPSJtMzM4IDEwMHY3Nmg3NHYtNDFxMC0zNS0zNS0zNSIgZmlsbD0iIz"
++        "E5NjdkMiIvPjxwYXRoIGQ9Im0xMDAgMzM4djM5cTAgMzUgMzUgMzVoNDF2LTc0IiBmaWxsPSIjMTg4"
++        "MDM4Ii8+PHBhdGggZD0iTTM0OCAzMzhIMTc0djc0SDMzOCIgZmlsbD0iIzM0YTg1MyIvPjxwYXRoIG"
++        "Q9Im0zMzggMzM5VjE3NGg3NFYzMzgiIGZpbGw9IiNmYmJjMDQiLz48cGF0aCBkPSJNMzM4IDQxMnYt"
++        "NzRoNzQiIGZpbGw9IiNlYTQzMzUiLz48cGF0aCBkPSJtMjA0IDIyOWEyNSAyMiAxIDExMjUgMjdoLT"
++        "kgOWEyNSAyMiAxIDExLTI1IDI3bTY2LTUyIDI3LTE5aDR2OTYiIHN0cm9rZT0iIzQyODVmNCIgc3Ry"
++        "b2tlLXdpZHRoPSIxNSIgZmlsbD0ibm9uZSIvPjwvc3ZnPg==");
++  }
++  return GURL();
++}
++
+ bool NetworkStateIsAnimated(tabs::TabNetworkState network_state) {
+@@ -99,2 +176,273 @@ DEFINE_CUSTOM_ELEMENT_EVENT_TYPE(kDiscardAnimationFinishes);
  // Helper class that manages the favicon crash animation.
 +// Artwork for the expanded pinned grid. Regular tab favicons can be padded or
 +// scaled by the favicon driver. Download these candidates at their original
@@ -79,7 +123,12 @@ index 496a254fc9e4943b14e918a63eedb936e6644310..6a43419e945e1ef4e01042b08d212860
 +    if (bounds.IsEmpty()) {
 +      return;
 +    }
-+    for (const auto& icon : images_) {
++    const auto* colors = host_->GetColorProvider();
++    if (!colors) {
++      return;
++    }
++    const SkColor ink = colors->GetColor(ui::kColorSysOnSurfaceVariant);
++    for (const auto& [icon, quality, monochrome] : images_) {
 +      if (!icon) {
 +        continue;
 +      }
@@ -88,35 +137,41 @@ index 496a254fc9e4943b14e918a63eedb936e6644310..6a43419e945e1ef4e01042b08d212860
 +          static_cast<float>(bounds.width()) /
 +              std::max(icon.width(), icon.height()));
 +      bounds.ClampToCenteredSize(size);
++      cc::PaintFlags flags;
++      if (monochrome) {
++        flags.setColorFilter(
++            cc::ColorFilter::MakeBlend(SkColor4f::FromColor(ink),
++                                       SkBlendMode::kSrcIn));
++      }
 +      canvas->sk_canvas()->drawImageRect(
 +          icon, SkRect::MakeWH(icon.width(), icon.height()),
 +          gfx::RectToSkRect(bounds), SkSamplingOptions(SkFilterMode::kLinear),
-+          nullptr, SkCanvas::kStrict_SrcRectConstraint);
++          &flags, SkCanvas::kStrict_SrcRectConstraint);
 +      return;
 +    }
 +
-+    // A vector monogram stays legible at every display scale.
-+    const auto* colors = host_->GetColorProvider();
-+    if (!colors) {
-+      return;
-+    }
-+    cc::PaintFlags flags;
-+    flags.setAntiAlias(true);
-+    flags.setColor(colors->GetColor(ui::kColorSysSurfaceVariant));
-+    canvas->DrawRoundRect(bounds, 5, flags);
-+    const gfx::FontList default_font;
-+    const auto font = default_font.Derive(
-+        12 - default_font.GetFontSize(), gfx::Font::NORMAL,
-+        gfx::Font::Weight::SEMIBOLD);
-+    canvas->DrawStringRectWithFlags(
-+        monogram_, font, colors->GetColor(ui::kColorSysOnSurfaceVariant), bounds,
-+        gfx::Canvas::TEXT_ALIGN_CENTER);
++    canvas->DrawImageInt(
++        browseros::SiteMonogram(monogram_, ink, bounds.width()), bounds.x(),
++        bounds.y());
 +  }
 +
 + private:
-+  // Earlier sources win. Within each source, take the highest-resolution
-+  // available image. The final slot is the browser's local large-icon cache.
-+  enum Source { kSiteArtwork, kFavicon, kLargeIconCache, kSourceCount };
++  enum Source {
++    kSvg,
++    kFavicon,
++    kManifest,
++    kTouchIcon,
++    kLargeIconCache,
++    kRemovedPlate,
++    kProductMark,
++    kSourceCount
++  };
++
++  struct Artwork {
++    cc::PaintImage image;
++    int quality = 0;
++    bool monochrome = false;
++  };
 +  static constexpr int kMinSiteIconPixels = 32;
 +  static constexpr int kMaxDecodedIconPixels = 128;
 +  static constexpr int kMinCachedIconPixels = 48;
@@ -183,13 +238,7 @@ index 496a254fc9e4943b14e918a63eedb936e6644310..6a43419e945e1ef4e01042b08d212860
 +
 +  void Refresh() {
 +    const auto& page_url = web_contents()->GetLastCommittedURL();
-+    std::string_view host = page_url.host();
-+    if (base::StartsWith(host, "www.")) {
-+      host.remove_prefix(4);
-+    }
-+    monogram_ = host.empty() || !base::IsAsciiAlphaNumeric(host.front())
-+                    ? u"R"
-+                    : std::u16string(1, base::ToUpperASCII(host.front()));
++    monogram_ = MonogramForSite(page_url);
 +
 +    if (!page_url.SchemeIsHTTPOrHTTPS()) {
 +      return;
@@ -205,6 +254,7 @@ index 496a254fc9e4943b14e918a63eedb936e6644310..6a43419e945e1ef4e01042b08d212860
 +
 +    std::vector<Candidate> touch_icons;
 +    std::vector<Candidate> favicons;
++    std::vector<Candidate> svg_icons;
 +    for (const auto& icon : web_contents()->GetFaviconURLs()) {
 +      using blink::mojom::FaviconIconType;
 +      switch (icon->icon_type) {
@@ -213,15 +263,23 @@ index 496a254fc9e4943b14e918a63eedb936e6644310..6a43419e945e1ef4e01042b08d212860
 +          touch_icons.push_back(MakeCandidate(icon->icon_url, icon->icon_sizes));
 +          break;
 +        case FaviconIconType::kFavicon:
-+          favicons.push_back(MakeCandidate(icon->icon_url, icon->icon_sizes));
++          if (base::EndsWith(icon->icon_url.path(), ".svg",
++                             base::CompareCase::INSENSITIVE_ASCII) ||
++              icon->icon_url.spec().starts_with("data:image/svg+xml")) {
++            svg_icons.push_back(MakeCandidate(icon->icon_url, icon->icon_sizes));
++          } else {
++            favicons.push_back(MakeCandidate(icon->icon_url, icon->icon_sizes));
++          }
 +          break;
 +        default:
 +          break;
 +      }
 +    }
 +
-+    RequestCandidates(kSiteArtwork, std::move(touch_icons));
++    RequestCandidates(kSvg, std::move(svg_icons));
 +    RequestCandidates(kFavicon, std::move(favicons));
++    RequestCandidates(kTouchIcon, std::move(touch_icons));
++    RequestIcon(kProductMark, WorkspaceProductMark(page_url));
 +
 +    // The small-tab favicon cache can contain a 32 px representation
 +    // synthesized from a 16 px icon. Require a genuinely larger cached asset.
@@ -244,9 +302,12 @@ index 496a254fc9e4943b14e918a63eedb936e6644310..6a43419e945e1ef4e01042b08d212860
 +    }
 +    std::vector<Candidate> candidates;
 +    for (const auto& icon : manifest->icons) {
-+      candidates.push_back(MakeCandidate(icon.src, icon.sizes));
++      if (std::ranges::contains(
++              icon.purpose, blink::mojom::ManifestImageResource::Purpose::ANY)) {
++        candidates.push_back(MakeCandidate(icon.src, icon.sizes));
++      }
 +    }
-+    RequestCandidates(kSiteArtwork, std::move(candidates));
++    RequestCandidates(kManifest, std::move(candidates));
 +  }
 +
 +  void RequestIcon(Source source, const GURL& url) {
@@ -284,21 +345,28 @@ index 496a254fc9e4943b14e918a63eedb936e6644310..6a43419e945e1ef4e01042b08d212860
 +
 +  void AcceptIcon(Source source, const SkBitmap& bitmap) {
 +    const auto quality = std::min(bitmap.width(), bitmap.height());
-+    const auto& previous = images_[source];
-+    if (quality < kMinSiteIconPixels ||
-+        (previous && quality <= std::min(previous.width(), previous.height()))) {
++    auto logo = browseros::PrepareSiteLogo(bitmap);
++    if (quality < kMinSiteIconPixels || logo.bitmap.drawsNothing()) {
 +      return;
 +    }
-+    images_[source] =
++
++    auto& artwork = images_[logo.native_alpha || source == kProductMark ? source
++                                                         : kRemovedPlate];
++    if (quality <= artwork.quality) {
++      return;
++    }
++    artwork = {
 +        cc::PaintImageBuilder::WithDefault()
 +            .set_id(cc::PaintImage::GetNextId())
-+            .set_image(bitmap.asImage(), cc::PaintImage::GetNextContentId())
-+            .TakePaintImage();
++            .set_image(logo.bitmap.asImage(), cc::PaintImage::GetNextContentId())
++            .TakePaintImage(),
++        quality,
++        logo.monochrome};
 +    host_->SchedulePaint();
 +  }
 +
 +  const raw_ref<TabIcon> host_;
-+  std::array<cc::PaintImage, kSourceCount> images_;
++  std::array<Artwork, kSourceCount> images_;
 +  std::array<base::flat_set<GURL>, kSourceCount> requested_;
 +  GURL requested_manifest_;
 +  bool requested_cache_ = false;
@@ -308,9 +376,7 @@ index 496a254fc9e4943b14e918a63eedb936e6644310..6a43419e945e1ef4e01042b08d212860
 +};
 +
  class TabIcon::CrashAnimation : public gfx::LinearAnimation,
-                                 public gfx::AnimationDelegate {
-@@ -155,4 +429,18 @@ TabIcon::TabIcon()
- TabIcon::~TabIcon() = default;
+@@ -156,2 +504,16 @@ TabIcon::~TabIcon() = default;
 
 +void TabIcon::SetPinnedTileContents(content::WebContents* contents) {
 +  if (!contents) {
@@ -327,9 +393,19 @@ index 496a254fc9e4943b14e918a63eedb936e6644310..6a43419e945e1ef4e01042b08d212860
 +}
 +
  void TabIcon::SetData(const tabs::TabData& data) {
-   const bool was_showing_load = GetShowingLoadingAnimation();
-@@ -267,4 +555,14 @@ void TabIcon::OnDiscardRingTreatmentEnabledChanged() {
-
+@@ -161,3 +523,11 @@ void TabIcon::SetData(const tabs::TabData& data) {
+   is_monochrome_favicon_ = data.is_monochrome_favicon;
++  const std::u16string monogram = data.last_committed_url.SchemeIsHTTPOrHTTPS()
++                                    ? MonogramForSite(data.last_committed_url)
++                                    : std::u16string();
++  const bool site_changed = site_monogram_ != monogram;
++  site_monogram_ = monogram;
+   SetIcon(data.favicon, data.should_themify_favicon);
++  if (site_changed) {
++    UpdateThemedFavicon();
++  }
+   SetNetworkState(data.network_state);
+@@ -268,2 +638,12 @@ void TabIcon::OnDiscardRingTreatmentEnabledChanged() {
  void TabIcon::OnPaint(gfx::Canvas* canvas) {
 +  if (pinned_tile_icon_ && pinned_tile_icon_->IsSite() &&
 +      !GetShowingLoadingAnimation() &&
@@ -342,4 +418,17 @@ index 496a254fc9e4943b14e918a63eedb936e6644310..6a43419e945e1ef4e01042b08d212860
 +  }
 +
    // Compute the bounds adjusted for the hiding fraction.
-   gfx::Rect contents_bounds = GetContentsBounds();
+@@ -731,2 +1111,13 @@ void TabIcon::UpdateThemedFavicon() {
+
++  if (!site_monogram_.empty() && GetNonDefaultFavicon() && favicon_.IsImage()) {
++    const auto ink = GetColorProvider()->GetColor(ui::kColorSysOnSurfaceVariant);
++    const auto image = themed_favicon_.isNull()
++                           ? favicon_.Rasterize(GetColorProvider())
++                           : themed_favicon_;
++    themed_favicon_ = browseros::CleanFavicon(image, ink);
++    if (themed_favicon_.isNull()) {
++      themed_favicon_ = browseros::SiteMonogram(site_monogram_, ink,
++                                                gfx::kFaviconSize);
++    }
++  }
+   SchedulePaint();

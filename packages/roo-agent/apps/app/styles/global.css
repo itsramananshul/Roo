@@ -1114,8 +1114,6 @@
   height: 31px;
   flex: none;
   place-items: center;
-  border-radius: 8px;
-  background: var(--v13-tile);
 }
 
 .roo-v13-prompt-mark svg {

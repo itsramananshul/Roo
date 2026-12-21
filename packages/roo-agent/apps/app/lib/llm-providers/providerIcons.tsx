@@ -1,5 +1,4 @@
 import {
-  Anthropic,
   Azure,
   Bedrock,
   Gemini,
@@ -12,6 +11,7 @@ import {
 } from '@lobehub/icons'
 import { Bot, Github } from 'lucide-react'
 import type { FC, SVGProps } from 'react'
+import { ClaudeAiIcon } from '@/components/ui/svgs/claudeAiIcon'
 import type { ProviderType } from './types'
 
 interface IconProps extends SVGProps<SVGSVGElement> {
@@ -20,8 +20,12 @@ interface IconProps extends SVGProps<SVGSVGElement> {
 
 type IconComponent = FC<IconProps>
 
+const ClaudeProviderIcon: IconComponent = ({ size, ...props }) => (
+  <ClaudeAiIcon width={size} height={size} {...props} />
+)
+
 const providerIconMap: Record<ProviderType, IconComponent | null> = {
-  anthropic: Anthropic,
+  anthropic: ClaudeProviderIcon,
   openai: OpenAI,
   'openai-compatible': OpenAI,
   google: Gemini,
