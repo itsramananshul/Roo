@@ -151,7 +151,10 @@ command-line extension.
    new certificate makes macOS ask for each permission once more.
    `ROO_SIGN_IDENTITY=-` signs ad hoc instead.
 10. Wraps it in `Roo.app`, an AppleScript applet that runs `launch.sh`, and builds
-    the DMG.
+    the DMG. The outer app declares the web-link and browser-document handlers
+    (so macOS lists Roo as a browser) and forwards opened URLs and files to
+    `launch.sh`; the inner Browser.app uses `LSHandlerRank` `None` so only one
+    Roo appears in browser pickers and Open With.
 
 At runtime the launcher starts the browser with CDP on 9311 and the server on
 9216 (or the next free ports), the upstream server and updaters disabled, the
