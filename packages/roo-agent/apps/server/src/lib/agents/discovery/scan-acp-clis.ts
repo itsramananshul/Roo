@@ -32,6 +32,7 @@ import {
   resetLoginShellPathCache,
   resolveLoginShellPath,
 } from '../host-acp/resolve-login-path'
+import { varlockDiscoveryDirs } from '../host-acp/varlock'
 import type {
   AcpAgentStore,
   CreateAcpAgentInput,
@@ -157,15 +158,25 @@ export function resolveScanEnvironment(
   const env = options.env ?? process.env
   const platform = options.platform ?? process.platform
   const inherited = env.PATH ?? env.Path ?? ''
+  const home = options.home ?? homedir()
+  const shimPrefix = varlockDiscoveryDirs(home).join(
+    platform === 'win32' ? ';' : ':',
+  )
   if (platform === 'win32') {
-    return { searchPath: inherited, launchPath: inherited, platform, env }
+    return {
+      searchPath: prependPath(shimPrefix, inherited, platform),
+      launchPath: inherited,
+      platform,
+      env,
+    }
   }
   resetLoginShellPathCache()
   const loginPath = resolveLoginShellPath({ platform, env })
   const launchPath = loginPath ? mergePath(loginPath, inherited) : inherited
-  const searchPath = mergePath(
-    launchPath,
-    installerDirs(options.home ?? homedir()).join(':'),
+  const searchPath = prependPath(
+    shimPrefix,
+    mergePath(launchPath, installerDirs(home).join(':')),
+    platform,
   )
   return {
     searchPath,
@@ -173,6 +184,23 @@ export function resolveScanEnvironment(
     platform,
     env: { ...env, PATH: launchPath },
   }
+}
+
+function prependPath(
+  prefix: string,
+  base: string,
+  platform: NodeJS.Platform,
+): string {
+  if (!prefix) return base
+  const delimiter = platform === 'win32' ? ';' : ':'
+  const seen = new Set<string>()
+  const merged: string[] = []
+  for (const entry of `${prefix}${delimiter}${base}`.split(delimiter)) {
+    if (!entry || seen.has(entry)) continue
+    seen.add(entry)
+    merged.push(entry)
+  }
+  return merged.join(delimiter)
 }
 
 function pathEntries(path: string, platform: NodeJS.Platform): string[] {

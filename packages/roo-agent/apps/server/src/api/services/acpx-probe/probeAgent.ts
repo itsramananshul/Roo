@@ -11,7 +11,16 @@ import { join } from 'node:path'
 import { readEnv } from '@roo/shared/env/roo-env'
 import type { AcpAgentType } from '@roo/shared/schemas/agent'
 import { type AgentProbeResult, probeAgent as runProbe } from 'acp-probe'
+import { isOpenCodeAgent } from '../../../lib/agents/acp/mcp-tool-timeouts'
+import type { AcpAgentDefinition } from '../../../lib/agents/agent-types'
 import { resolveAcpSpawnCommand } from '../../../lib/agents/host-acp/launcher'
+import {
+  AcpAgentSetupError,
+  CODEX_SIGNED_OUT_MESSAGE,
+  isCodexAgent,
+  OPENCODE_SIGNED_OUT_MESSAGE,
+  type VarlockOptions,
+} from '../../../lib/agents/host-acp/varlock'
 import { getDataDir } from '../../../lib/data-dir'
 import { logger } from '../../../lib/logger'
 
@@ -33,6 +42,8 @@ export interface ServerAcpxProbeInput {
   resourcesDir?: string | null
   rooDir?: string | null
   platform?: NodeJS.Platform
+  /** Test/environment overrides for the optional varlock integration. */
+  varlock?: VarlockOptions
 }
 
 export interface ServerAcpxProbeModel {
@@ -90,14 +101,28 @@ export async function probeAcpAgent(
 ): Promise<ServerAcpxProbeResult> {
   const timeoutMs = resolveTimeout(input.timeoutMs)
 
-  const launcher = resolveAcpSpawnCommand({
-    agentType: input.type,
-    customCommand: input.command,
-    spawnEnv: input.env,
-    rooDir: input.rooDir ?? getDataDir(),
-    resourcesDir: input.resourcesDir,
-    platform: input.platform,
-  })
+  let launcher: ReturnType<typeof resolveAcpSpawnCommand>
+  try {
+    launcher = resolveAcpSpawnCommand({
+      agentType: input.type,
+      customCommand: input.command,
+      spawnEnv: input.env,
+      rooDir: input.rooDir ?? getDataDir(),
+      resourcesDir: input.resourcesDir,
+      platform: input.platform,
+      varlock: input.varlock,
+    })
+  } catch (error) {
+    if (error instanceof AcpAgentSetupError) {
+      return setupErrorResult(error)
+    }
+    throw error
+  }
+  const pseudoAgent = {
+    type: input.type,
+    ...(input.command ? { customConfig: { command: input.command } } : {}),
+  } as Pick<AcpAgentDefinition, 'type' | 'customConfig'>
+  const launchArgv = launcher.argv
   logger.debug('ACP probe using launcher-resolved command', {
     type: input.type,
     launcherSource: launcher.source,
@@ -110,17 +135,19 @@ export async function probeAcpAgent(
   const signal = input.signal
   if (signal?.aborted) return cancelledResult()
   const platform = input.platform ?? process.platform
-  const pidFile = await cancellablePidFile(signal, launcher.argv, platform)
+  const pidFile = await cancellablePidFile(signal, launchArgv, platform)
   const argv = pidFile
-    ? withPidFile(launcher.argv, pidFile.path, platform)
-    : launcher.argv
+    ? withPidFile(launchArgv, pidFile.path, platform)
+    : launchArgv
   const onAbort = () => {
     if (pidFile) void stopProbeChild(pidFile.path, platform)
   }
   signal?.addEventListener('abort', onAbort, { once: true })
   try {
     const result = await runProbe({ argv, cwd, authPolicy: 'skip', timeoutMs })
-    return signal?.aborted ? cancelledResult() : normalizeProbeResult(result)
+    if (signal?.aborted) return cancelledResult()
+    const normalized = normalizeProbeResult(result)
+    return translateProbeAuthError(normalized, pseudoAgent)
   } finally {
     signal?.removeEventListener('abort', onAbort)
     await pidFile?.dispose()
@@ -227,6 +254,41 @@ async function stopProbeChild(
       // Exited on SIGTERM.
     }
   }, KILL_GRACE_MS).unref?.()
+}
+
+function setupErrorResult(error: AcpAgentSetupError): ServerAcpxProbeResult {
+  return {
+    models: [],
+    reasoning: null,
+    supportsConfigOption: false,
+    agentInfo: null,
+    protocolVersion: 0,
+    error: { code: error.code, message: error.message },
+  }
+}
+
+const AUTH_ERROR_PATTERN =
+  /auth(?:entication)?\s*(?:required|failed)|unauthenticated|auth_required/i
+
+function translateProbeAuthError(
+  result: ServerAcpxProbeResult,
+  pseudoAgent: Pick<AcpAgentDefinition, 'type' | 'customConfig'>,
+): ServerAcpxProbeResult {
+  const message = result.error?.message ?? ''
+  if (!AUTH_ERROR_PATTERN.test(message)) return result
+  const opencode = isOpenCodeAgent(pseudoAgent)
+  const codex = isCodexAgent(pseudoAgent)
+  if (!opencode && !codex) return result
+  return {
+    ...result,
+    error: {
+      ...result.error,
+      code: 'agent_not_signed_in',
+      message: opencode
+        ? OPENCODE_SIGNED_OUT_MESSAGE
+        : CODEX_SIGNED_OUT_MESSAGE,
+    },
+  }
 }
 
 function cancelledResult(): ServerAcpxProbeResult {

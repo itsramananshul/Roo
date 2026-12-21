@@ -61,7 +61,9 @@ export const CALL_BUDGET_MARGIN_MS = 30_000
 export const OPENCODE_CONFIG_CONTENT_ENV = 'OPENCODE_CONFIG_CONTENT'
 
 /** The custom agent runs OpenCode, by saved brand icon or by its program. */
-export function isOpenCodeAgent(agent: AcpAgentDefinition): boolean {
+export function isOpenCodeAgent(
+  agent: Pick<AcpAgentDefinition, 'type' | 'customConfig'>,
+): boolean {
   if (agent.type !== 'custom' || !agent.customConfig) return false
   if (agent.customConfig.icon === 'opencode') return true
   let program: string | undefined
