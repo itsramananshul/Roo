@@ -1,9 +1,9 @@
 diff --git a/chrome/browser/ui/views/side_panel/third_party_llm/third_party_llm_panel_coordinator.cc b/chrome/browser/ui/views/side_panel/third_party_llm/third_party_llm_panel_coordinator.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..19935fe483646014928cc50e55857178cad747b3
+index 0000000000000000000000000000000000000000..04bec87c256189f171736c7825a7e39d98e17162
 --- /dev/null
 +++ b/chrome/browser/ui/views/side_panel/third_party_llm/third_party_llm_panel_coordinator.cc
-@@ -0,0 +1,1871 @@
+@@ -0,0 +1,1875 @@
 +// Copyright 2024 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -1729,7 +1729,11 @@ index 0000000000000000000000000000000000000000..19935fe483646014928cc50e55857178
 +               const ui::ColorProvider* colors) {
 +              const auto ink =
 +                  colors ? colors->GetColor(ui::kColorIcon) : SK_ColorBLACK;
-+              auto icon = browseros::CleanFavicon(image.Rasterize(colors), ink);
++              const auto background =
++                  colors ? colors->GetColor(ui::kColorMenuBackground)
++                         : SK_ColorWHITE;
++              auto icon = browseros::CleanFavicon(image.Rasterize(colors), ink,
++                                                  background);
 +              return icon.isNull()
 +                         ? browseros::SiteMonogram(monogram, ink, gfx::kFaviconSize)
 +                         : std::move(icon);

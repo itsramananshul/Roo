@@ -1,9 +1,9 @@
 diff --git a/chrome/browser/roo/core/roo_site_logo.cc b/chrome/browser/roo/core/roo_site_logo.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..818bda623990fb478810bf6ff9dddab684e3679e
+index 0000000000000000000000000000000000000000..e72cffe0ae13bf23f8465144f3bf9aaa368112fd
 --- /dev/null
 +++ b/chrome/browser/roo/core/roo_site_logo.cc
-@@ -0,0 +1,267 @@
+@@ -0,0 +1,285 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -23,6 +23,7 @@ index 0000000000000000000000000000000000000000..818bda623990fb478810bf6ff9dddab6
 +#include "third_party/skia/include/core/SkPaint.h"
 +#include "third_party/skia/include/core/SkSamplingOptions.h"
 +#include "ui/gfx/canvas.h"
++#include "ui/gfx/color_utils.h"
 +#include "ui/gfx/font_list.h"
 +#include "ui/gfx/image/canvas_image_source.h"
 +#include "ui/gfx/image/image_skia_rep.h"
@@ -220,7 +221,8 @@ index 0000000000000000000000000000000000000000..818bda623990fb478810bf6ff9dddab6
 +                                    std::min(distance, plate_contrast) /
 +                                    plate_contrast;
 +        *masked.getAddr32(x, y) =
-+            SkPreMultiplyColor(SkColorSetA(pixel, alpha));
++            SkPreMultiplyColor(
++                SkColorSetARGB(alpha, ink_tone, ink_tone, ink_tone));
 +      }
 +    }
 +  }
@@ -229,11 +231,26 @@ index 0000000000000000000000000000000000000000..818bda623990fb478810bf6ff9dddab6
 +  masked.extractSubset(&result.bitmap, ink);
 +  result.bitmap.setImmutable();
 +  result.native_alpha = !plate;
-+  result.monochrome = monochrome;
++  if (monochrome) {
++    result.monochrome_ink = SkColorSetRGB(ink_tone, ink_tone, ink_tone);
++  }
 +  return result;
 +}
 +
-+gfx::ImageSkia CleanFavicon(const gfx::ImageSkia& source, SkColor color) {
++std::optional<SkColor> SiteLogoTint(std::optional<SkColor> monochrome_ink,
++                                   SkColor foreground,
++                                   SkColor background) {
++  if (!monochrome_ink ||
++      color_utils::GetContrastRatio(*monochrome_ink, background) >=
++          color_utils::kMinimumVisibleContrastRatio) {
++    return std::nullopt;
++  }
++  return foreground;
++}
++
++gfx::ImageSkia CleanFavicon(const gfx::ImageSkia& source,
++                            SkColor foreground,
++                            SkColor background) {
 +  gfx::ImageSkia result;
 +  for (const auto& rep : source.image_reps()) {
 +    auto logo = PrepareSiteLogo(rep.GetBitmap());
@@ -252,8 +269,9 @@ index 0000000000000000000000000000000000000000..818bda623990fb478810bf6ff9dddab6
 +    const float width = logo.bitmap.width() * scale;
 +    const float height = logo.bitmap.height() * scale;
 +    SkPaint paint;
-+    if (logo.monochrome) {
-+      paint.setColorFilter(SkColorFilters::Blend(color, SkBlendMode::kSrcIn));
++    if (const auto tint =
++            SiteLogoTint(logo.monochrome_ink, foreground, background)) {
++      paint.setColorFilter(SkColorFilters::Blend(*tint, SkBlendMode::kSrcIn));
 +    }
 +    canvas.drawImageRect(
 +        logo.bitmap.asImage(),
