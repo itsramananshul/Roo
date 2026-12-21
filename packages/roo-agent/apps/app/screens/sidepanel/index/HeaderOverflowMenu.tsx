@@ -10,10 +10,11 @@ import {
   Sun,
   Wrench,
 } from 'lucide-react'
-import { type FC, useState } from 'react'
+import { type FC, useEffect, useState } from 'react'
 import { useTheme } from '@/components/theme-provider'
 import {
   DropdownMenu,
+  DropdownMenuCheckboxItem,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuRadioGroup,
@@ -24,6 +25,8 @@ import {
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
+import { getRooAdapter } from '@/lib/browser/adapter'
+import { BROWSER_PREFS } from '@/lib/browser/prefs'
 import { productRepositoryUrl } from '@/lib/constants/productUrls'
 import type { Theme } from '@/lib/theme/theme-storage'
 import { FilesShelfButton } from '../files/FilesShelfButton'
@@ -53,6 +56,22 @@ export const HeaderOverflowMenu: FC<{
     null,
   )
   const { theme, setTheme } = useTheme()
+  const [toolbarPinned, setToolbarPinned] = useState<boolean>()
+  useEffect(() => {
+    if (!compact) return
+    let active = true
+    void getRooAdapter()
+      .getPref(BROWSER_PREFS.SHOW_ASSISTANT)
+      .then((pref) => {
+        if (active && typeof pref.value === 'boolean') {
+          setToolbarPinned(pref.value)
+        }
+      })
+      .catch(() => undefined)
+    return () => {
+      active = false
+    }
+  }, [compact])
   const ThemeIcon = THEMES.find((t) => t.value === theme)?.icon ?? Monitor
 
   return (
@@ -128,6 +147,21 @@ export const HeaderOverflowMenu: FC<{
                 </DropdownMenuItem>
               </DropdownMenuSubContent>
             </DropdownMenuSub>
+          )}
+          {compact && toolbarPinned !== undefined && (
+            <DropdownMenuCheckboxItem
+              checked={toolbarPinned}
+              onCheckedChange={(next) => {
+                void getRooAdapter()
+                  .setPref(BROWSER_PREFS.SHOW_ASSISTANT, next)
+                  .then((saved) => {
+                    if (saved) setToolbarPinned(next)
+                  })
+                  .catch(() => undefined)
+              }}
+            >
+              Show Roo in toolbar
+            </DropdownMenuCheckboxItem>
           )}
           <BrowsingMemoryPauseItem />
           <DropdownMenuSeparator />

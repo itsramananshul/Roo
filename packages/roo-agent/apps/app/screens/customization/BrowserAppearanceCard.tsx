@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react'
 import { toast } from 'sonner'
+import classicPreview from '@/assets/v13-look-classic.png'
+import newPreview from '@/assets/v13-look-new.png'
 import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
 import {
@@ -73,7 +75,7 @@ export function BrowserAppearanceCard() {
 
   return (
     <>
-      <section className="rounded-xl border border-border bg-card p-6">
+      <section className="roo-v13-appearance-block rounded-xl border border-border bg-card p-6">
         <h2 className="mb-3 font-semibold text-lg">Look</h2>
         <div className="grid gap-2 sm:grid-cols-2">
           {LOOKS.map((option) => (
@@ -84,24 +86,31 @@ export function BrowserAppearanceCard() {
               disabled={saving || !look}
               onClick={() => void choose(option.value)}
               className={cn(
-                'rounded-[9px] border px-3 py-4 text-left transition-colors hover:bg-accent',
+                'roo-v13-look-card rounded-[9px] border px-3 py-4 text-left transition-colors hover:bg-accent',
                 look === option.value
                   ? 'border-ring bg-accent'
                   : 'border-border bg-background',
               )}
             >
-              <span className="block font-semibold text-sm">
-                {option.label}
-              </span>
-              <span className="text-muted-foreground text-xs">
-                {option.description}
+              <img
+                className="roo-v13-look-preview hidden"
+                src={option.value === 'new' ? newPreview : classicPreview}
+                alt=""
+              />
+              <span>
+                <strong className="block font-semibold text-sm">
+                  {option.label}
+                </strong>
+                <small className="text-muted-foreground text-xs">
+                  {option.description}
+                </small>
               </span>
             </button>
           ))}
         </div>
       </section>
       <ProfileColorsCard />
-      <section className="rounded-xl border border-border bg-card p-6">
+      <section className="roo-v13-appearance-block rounded-xl border border-border bg-card p-6">
         <h2 className="mb-2 font-semibold text-lg">Browser features</h2>
         <div className="grid gap-x-4 sm:grid-cols-2">
           <NativeFeatureSwitches />

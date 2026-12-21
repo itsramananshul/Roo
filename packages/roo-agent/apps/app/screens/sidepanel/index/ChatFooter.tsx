@@ -141,7 +141,9 @@ export const ChatFooter: FC<ChatFooterProps> = ({
     )?.is_authenticated
   })
 
-  const contextClass = compact ? 'roo-context-row' : FOOTER_PILL
+  const contextClass = compact
+    ? 'roo-context-row roo-v13-chat-choice'
+    : FOOTER_PILL
   const contextTabs = (
     <button
       type="button"
@@ -210,7 +212,7 @@ export const ChatFooter: FC<ChatFooterProps> = ({
         type="button"
         className={cn(
           compact
-            ? 'roo-context-row'
+            ? 'roo-context-row roo-v13-chat-choice'
             : 'relative shrink-0 cursor-pointer rounded-full p-1.5 text-muted-foreground/70 transition-colors hover:bg-muted/60 hover:text-foreground',
           selectedFolder && 'text-[var(--accent-orange)]',
         )}
@@ -284,7 +286,7 @@ export const ChatFooter: FC<ChatFooterProps> = ({
                 align="start"
                 sideOffset={8}
                 aria-label="Add context"
-                className="z-50 w-[min(245px,calc(100vw-24px))] rounded-[11px] border border-border bg-popover p-1.5 shadow-lg"
+                className="roo-v13-popover z-50 w-[min(245px,calc(100vw-24px))] rounded-[11px] border border-border bg-popover p-1.5 shadow-lg"
               >
                 <p className="px-2 py-1 font-semibold text-[13px]">
                   Add context

@@ -69,6 +69,9 @@ export interface ConversationInputProps {
   selectedProvider?: Provider | null
   onSelectProvider?: (provider: Provider) => void
   compactHome?: boolean
+  v13Home?: boolean
+  needsProvider?: boolean
+  providerRequiredForSend?: boolean
   acpModel?: ChatModelSelectorProps
   streaming: boolean
   disabled?: boolean
@@ -303,6 +306,57 @@ function CalmContextControls({
 const HOME_PILL =
   'inline-flex h-8 max-w-[220px] items-center gap-1.5 rounded-full bg-[#eef1ff] px-3 text-[13px] text-[#3a3d55] transition-colors hover:bg-[#e2e8ff] disabled:cursor-not-allowed disabled:opacity-50 data-[state=open]:bg-[#e2e8ff] dark:bg-white/[0.07] dark:text-[#c9cdf0] dark:data-[state=open]:bg-white/[0.12] dark:hover:bg-white/[0.12]'
 
+function HomeAgentPicker({
+  providers,
+  selectedProvider,
+  onSelectProvider,
+  compact,
+  v13,
+  needsProvider,
+  providerRequiredForSend,
+}: {
+  providers?: Provider[]
+  selectedProvider?: Provider | null
+  onSelectProvider?: (provider: Provider) => void
+  compact: boolean
+  v13: boolean
+  needsProvider: boolean
+  providerRequiredForSend: boolean
+}) {
+  return providers && selectedProvider && onSelectProvider ? (
+    <ChatProviderSelector
+      providers={providers}
+      selectedProvider={selectedProvider}
+      onSelectProvider={onSelectProvider}
+      side={compact ? 'top' : 'bottom'}
+    >
+      <button
+        type="button"
+        aria-label={`Choose agent or provider, ${selectedProvider.name}`}
+        className={compact ? 'roo-home-picker provider-pill' : HOME_PILL}
+      >
+        <TargetPillIcon provider={selectedProvider} />
+        <span className="truncate">{selectedProvider.name}</span>
+        {compact && (
+          <ChevronDown className="size-[11px] shrink-0 text-muted-foreground" />
+        )}
+      </button>
+    </ChatProviderSelector>
+  ) : v13 && needsProvider ? (
+    <a
+      href="/app.html#/settings/ai"
+      target="_blank"
+      rel="noopener noreferrer"
+      className="roo-home-picker"
+      role={providerRequiredForSend ? 'alert' : undefined}
+    >
+      <BotInputIcon />
+      <span>Connect a provider</span>
+      <ChevronDown className="size-[11px] shrink-0 text-muted-foreground" />
+    </a>
+  ) : null
+}
+
 /**
  * Home composer controls: agent, tabs and access mode as soft pills, with the
  * other context pickers as icon pills, and a round send button on the right.
@@ -320,6 +374,9 @@ function HomeComposerControls({
   attachmentsEnabled,
   sendButton,
   compact,
+  v13,
+  needsProvider,
+  providerRequiredForSend,
   acpModel,
 }: {
   providers?: Provider[]
@@ -334,35 +391,64 @@ function HomeComposerControls({
   attachmentsEnabled: boolean
   sendButton: ReactNode
   compact: boolean
+  v13: boolean
+  needsProvider: boolean
+  providerRequiredForSend: boolean
   acpModel?: ChatModelSelectorProps
 }) {
   const { selectedFolder } = useWorkspace()
-  const agent =
-    providers && selectedProvider && onSelectProvider ? (
-      <ChatProviderSelector
-        providers={providers}
-        selectedProvider={selectedProvider}
-        onSelectProvider={onSelectProvider}
-        side={compact ? 'top' : 'bottom'}
-      >
+  const agent = (
+    <HomeAgentPicker
+      providers={providers}
+      selectedProvider={selectedProvider}
+      onSelectProvider={onSelectProvider}
+      compact={compact}
+      v13={v13}
+      needsProvider={needsProvider}
+      providerRequiredForSend={providerRequiredForSend}
+    />
+  )
+  const extraContext = (
+    <>
+      {accessMode && onAccessModeChange ? (
+        <ChatAccessModeToggle
+          accessMode={accessMode}
+          onAccessModeChange={onAccessModeChange}
+          triggerClassName={HOME_PILL}
+          side={compact ? 'top' : 'bottom'}
+        />
+      ) : null}
+      <WorkspaceSelector side={compact ? 'top' : 'bottom'}>
         <button
           type="button"
-          aria-label={`Choose agent or provider, ${selectedProvider.name}`}
-          className={compact ? 'roo-home-picker' : HOME_PILL}
+          className={HOME_PILL}
+          title={`Workspace: ${selectedFolder?.name ?? 'none'}`}
+          aria-label="Workspace"
         >
-          <TargetPillIcon provider={selectedProvider} />
-          <span className="truncate">{selectedProvider.name}</span>
-          {compact && (
-            <ChevronDown className="size-[11px] shrink-0 text-muted-foreground" />
-          )}
+          <Folder className="size-3.5" />
         </button>
-      </ChatProviderSelector>
-    ) : null
+      </WorkspaceSelector>
+    </>
+  )
+  const apps = (
+    <AppSelector side={compact ? 'top' : 'bottom'}>
+      <button
+        type="button"
+        className={HOME_PILL}
+        title="Apps"
+        aria-label="Apps"
+      >
+        <FileText className="size-3.5" />
+      </button>
+    </AppSelector>
+  )
   return (
     <div
       className={
         compact
-          ? 'roo-home-controls'
+          ? v13
+            ? 'roo-home-controls roo-v13-composer-tools'
+            : 'roo-home-controls'
           : 'flex items-center gap-2.5 px-[22px] pt-1 pb-[14px]'
       }
     >
@@ -382,24 +468,7 @@ function HomeComposerControls({
           </span>
         </button>
       </TabPickerPopover>
-      {accessMode && onAccessModeChange ? (
-        <ChatAccessModeToggle
-          accessMode={accessMode}
-          onAccessModeChange={onAccessModeChange}
-          triggerClassName={HOME_PILL}
-          side={compact ? 'top' : 'bottom'}
-        />
-      ) : null}
-      <WorkspaceSelector side={compact ? 'top' : 'bottom'}>
-        <button
-          type="button"
-          className={HOME_PILL}
-          title={`Workspace: ${selectedFolder?.name ?? 'none'}`}
-          aria-label="Workspace"
-        >
-          <Folder className="size-3.5" />
-        </button>
-      </WorkspaceSelector>
+      {!v13 && extraContext}
       <button
         type="button"
         onClick={onAttachClick}
@@ -411,16 +480,29 @@ function HomeComposerControls({
         <Paperclip className="size-3.5" />
         {compact && <span>Attach</span>}
       </button>
-      <AppSelector side={compact ? 'top' : 'bottom'}>
-        <button
-          type="button"
-          className={HOME_PILL}
-          title="Apps"
-          aria-label="Apps"
-        >
-          <FileText className="size-3.5" />
-        </button>
-      </AppSelector>
+      {v13 ? (
+        <Popover>
+          <PopoverTrigger asChild>
+            <button
+              type="button"
+              className={HOME_PILL}
+              aria-label="More context and permissions"
+            >
+              <span aria-hidden="true">···</span>
+            </button>
+          </PopoverTrigger>
+          <PopoverContent
+            side="top"
+            align="start"
+            className="roo-v13-popover flex w-auto gap-1 p-1.5"
+          >
+            {extraContext}
+            {apps}
+          </PopoverContent>
+        </Popover>
+      ) : (
+        apps
+      )}
       {compact && (
         <div className="roo-home-selectors">
           {agent}
@@ -525,6 +607,9 @@ export const ConversationInput: FC<ConversationInputProps> = ({
   selectedProvider,
   onSelectProvider,
   compactHome = false,
+  v13Home = false,
+  needsProvider = false,
+  providerRequiredForSend = false,
   acpModel,
   streaming,
   disabled,
@@ -746,11 +831,19 @@ export const ConversationInput: FC<ConversationInputProps> = ({
         <div
           className={cn(
             'flex gap-3',
-            variant === 'home' ? 'px-[22px] pt-4 pb-1' : 'px-4 py-3',
+            v13Home
+              ? 'roo-v13-prompt-row'
+              : variant === 'home'
+                ? 'px-[22px] pt-4 pb-1'
+                : 'px-4 py-3',
             isExpandedDraft ? 'items-end' : 'items-center',
           )}
         >
-          {variant === 'home' ? null : (
+          {v13Home ? (
+            <span className="roo-v13-prompt-mark" aria-hidden="true">
+              <TargetPillIcon provider={selectedProvider ?? undefined} />
+            </span>
+          ) : variant === 'home' ? null : (
             <BotInputIcon provider={selectedProvider} />
           )}
           {/* min-w-0: a long word must wrap in the box, not widen the row
@@ -821,6 +914,9 @@ export const ConversationInput: FC<ConversationInputProps> = ({
             attachDisabled={attachments.length >= 10 || isStaging || !!disabled}
             attachmentsEnabled={attachmentsEnabled}
             compact={compactHome}
+            v13={v13Home}
+            needsProvider={needsProvider}
+            providerRequiredForSend={providerRequiredForSend}
             acpModel={acpModel}
             sendButton={homeSendButton}
           />
@@ -934,7 +1030,8 @@ function BotInputIcon({ provider }: { provider?: Provider | null }) {
   )
 }
 
-function TargetPillIcon({ provider }: { provider: Provider }) {
+function TargetPillIcon({ provider }: { provider?: Provider }) {
+  if (!provider) return <Bot className="size-3" />
   if (provider.kind === 'acp') {
     const Mark = BRAND_MARKS[provider.brandKey ?? '']
     return Mark ? <Mark className="size-3" /> : <Bot className="size-3" />

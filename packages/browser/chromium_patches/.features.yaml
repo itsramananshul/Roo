@@ -376,6 +376,18 @@ features:
       - chrome/browser/ui/views/location_bar/location_bar_view.h
       - chrome/browser/ui/views/toolbar/toolbar_view.h
 
+  roo-v13-layout:
+    description: "feat: match the Roo v13 toolbar, tab cards and panel layout"
+    files:
+      - chrome/browser/ui/toolbar/app_menu_model.cc
+      - chrome/browser/ui/views/page_action/page_action_view.cc
+      - chrome/browser/ui/views/page_action/page_action_view.h
+      - chrome/browser/ui/views/profiles/profile_menu_coordinator.cc
+      - chrome/browser/ui/views/tabs/common/tab_group_header_view.cc
+      - chrome/browser/ui/views/tabs/common/tab_group_header_view.h
+      - chrome/browser/ui/views/toolbar/split_tabs_button.cc
+      - chrome/browser/ui/views/toolbar/split_tabs_button.h
+
   chromium-urls:
     description: "feat: chromium urls for browseros"
     files:

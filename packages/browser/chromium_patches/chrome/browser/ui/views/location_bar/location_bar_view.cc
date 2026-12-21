@@ -1,5 +1,5 @@
 diff --git a/chrome/browser/ui/views/location_bar/location_bar_view.cc b/chrome/browser/ui/views/location_bar/location_bar_view.cc
-index 9251f8590b1ad0ee0db49d3e013d946162ca02a8..0c56925178915cd90b0d5cf4a897a5f0507e2f35 100644
+index 9251f8590b1ad0ee0db49d3e013d946162ca02a8..120fc4e0651542bf50f341d5713bee50448f1702 100644
 --- a/chrome/browser/ui/views/location_bar/location_bar_view.cc
 +++ b/chrome/browser/ui/views/location_bar/location_bar_view.cc
 @@ -14,6 +14,7 @@
@@ -29,7 +29,23 @@ index 9251f8590b1ad0ee0db49d3e013d946162ca02a8..0c56925178915cd90b0d5cf4a897a5f0
  #include "chrome/browser/ui/omnibox/omnibox_controller.h"
  #include "chrome/browser/ui/omnibox/omnibox_edit_model.h"
  #include "chrome/browser/ui/omnibox/omnibox_next_features.h"
-@@ -115,6 +120,7 @@
+@@ -80,6 +85,7 @@
+ #include "chrome/browser/ui/views/omnibox/omnibox_popup_webui_content.h"
+ #include "chrome/browser/ui/views/omnibox/omnibox_view_views.h"
+ #include "chrome/browser/ui/views/page_action/page_action_container_view.h"
++#include "chrome/browser/ui/views/page_action/page_action_view.h"
+ #include "chrome/browser/ui/views/page_action/page_action_view_params.h"
+ #include "chrome/browser/ui/views/page_info/page_info_bubble_specification.h"
+ #include "chrome/browser/ui/views/page_info/page_info_bubble_view.h"
+@@ -93,6 +99,7 @@
+ #include "chrome/browser/ui/webui/omnibox_popup/omnibox_popup_ui.h"
+ #include "chrome/browser/web_applications/link_capturing_features.h"
+ #include "chrome/common/chrome_features.h"
++#include "chrome/common/webui_url_constants.h"
+ #include "chrome/grit/generated_resources.h"
+ #include "chrome/grit/omnibox_popup_resources.h"
+ #include "components/commerce/core/commerce_feature_list.h"
+@@ -115,6 +122,7 @@
  #include "components/search_engines/template_url_service.h"
  #include "components/security_state/core/security_state.h"
  #include "components/startup_metric_utils/common/startup_metric_utils.h"
@@ -37,7 +53,7 @@ index 9251f8590b1ad0ee0db49d3e013d946162ca02a8..0c56925178915cd90b0d5cf4a897a5f0
  #include "content/public/browser/navigation_controller.h"
  #include "content/public/browser/navigation_entry.h"
  #include "content/public/browser/render_widget_host_view.h"
-@@ -161,6 +167,7 @@
+@@ -161,6 +169,7 @@
  #include "ui/views/style/typography.h"
  #include "ui/views/style/typography_provider.h"
  #include "ui/views/view.h"
@@ -45,7 +61,7 @@ index 9251f8590b1ad0ee0db49d3e013d946162ca02a8..0c56925178915cd90b0d5cf4a897a5f0
  #include "ui/views/view_class_properties.h"
  #include "ui/views/view_utils.h"
  #include "ui/views/widget/widget.h"
-@@ -507,7 +514,41 @@ void LocationBarView::Init() {
+@@ -507,7 +516,41 @@ void LocationBarView::Init() {
    // visible when the location entry has just been initialized.
    Update(nullptr);
 
@@ -88,7 +104,7 @@ index 9251f8590b1ad0ee0db49d3e013d946162ca02a8..0c56925178915cd90b0d5cf4a897a5f0
 
    RegisterOmniboxActions(browser_);
 
-@@ -518,8 +559,21 @@ bool LocationBarView::IsInitialized() const {
+@@ -518,8 +561,21 @@ bool LocationBarView::IsInitialized() const {
    return is_initialized_;
  }
 
@@ -111,7 +127,7 @@ index 9251f8590b1ad0ee0db49d3e013d946162ca02a8..0c56925178915cd90b0d5cf4a897a5f0
  }
 
  // static
-@@ -535,8 +589,9 @@ std::unique_ptr<views::Background> LocationBarView::CreateRoundRectBackground(
+@@ -535,8 +591,9 @@ std::unique_ptr<views::Background> LocationBarView::CreateRoundRectBackground(
      gfx::Size size,
      SkBlendMode blend_mode,
      bool antialias,
@@ -123,7 +139,7 @@ index 9251f8590b1ad0ee0db49d3e013d946162ca02a8..0c56925178915cd90b0d5cf4a897a5f0
    auto painter =
        stroke_color == SK_ColorTRANSPARENT
            ? views::Painter::CreateSolidRoundRectPainter(
-@@ -663,6 +718,9 @@ void LocationBarView::RemovedFromWidget() {
+@@ -663,6 +720,9 @@ void LocationBarView::RemovedFromWidget() {
  }
 
  void LocationBarView::OnDidChangeFocus(views::View* before, views::View* now) {
@@ -133,7 +149,7 @@ index 9251f8590b1ad0ee0db49d3e013d946162ca02a8..0c56925178915cd90b0d5cf4a897a5f0
    if (Contains(before) != Contains(now)) {
      NotifyFocusChanged();
    }
-@@ -705,7 +763,7 @@ bool LocationBarView::HasFocus() const {
+@@ -705,7 +765,7 @@ bool LocationBarView::HasFocus() const {
  }
 
  gfx::Size LocationBarView::GetMinimumSize() const {
@@ -142,7 +158,7 @@ index 9251f8590b1ad0ee0db49d3e013d946162ca02a8..0c56925178915cd90b0d5cf4a897a5f0
    if (!IsInitialized()) {
      return gfx::Size(0, height);
    }
-@@ -732,7 +790,7 @@ gfx::Size LocationBarView::GetMinimumSize() const {
+@@ -732,7 +792,7 @@ gfx::Size LocationBarView::GetMinimumSize() const {
 
  gfx::Size LocationBarView::CalculatePreferredSize(
      const views::SizeBounds& available_size) const {
@@ -151,7 +167,7 @@ index 9251f8590b1ad0ee0db49d3e013d946162ca02a8..0c56925178915cd90b0d5cf4a897a5f0
    if (!IsInitialized()) {
      return gfx::Size(0, height);
    }
-@@ -766,6 +824,36 @@ void LocationBarView::Layout(PassKey) {
+@@ -766,6 +826,47 @@ void LocationBarView::Layout(PassKey) {
      return;
    }
 
@@ -167,15 +183,26 @@ index 9251f8590b1ad0ee0db49d3e013d946162ca02a8..0c56925178915cd90b0d5cf4a897a5f0
 +        (IsMouseHovered() || IsFocusWithin()) && width() >= 230;
 +    roo_copy_link_->SetVisible(show_actions);
 +    roo_more_actions_->SetVisible(show_actions);
++    if (page_action_container_) {
++      if (auto* star =
++              page_action_container_->GetPageActionView(kActionBookmarkThisTab)) {
++        star->SetPresentationSuppressed(use_address_actions && !show_actions);
++      }
++    }
 +    auto* contents = GetWebContents();
 +    const auto& url = contents ? contents->GetVisibleURL() : GURL();
-+    show_summary = use_address_actions && url.SchemeIsHTTPOrHTTPS() &&
++    const bool show_page_title = url.SchemeIsHTTPOrHTTPS();
++    const bool is_blank = omnibox_view_->GetText().empty() ||
++                          url == GURL(chrome::kChromeUINewTabURL);
++    show_summary = use_address_actions && (show_page_title || is_blank) &&
 +        !omnibox_view_->HasFocus() &&
 +        !GetOmniboxController()->edit_model()->user_input_in_progress() &&
 +        !IsFullWebUiOmniboxReady() && !GetOmniboxController()->IsPopupOpen();
 +    if (show_summary) {
-+      std::u16string summary = base::UTF8ToUTF16(url.host());
-+      if (!contents->GetTitle().empty()) {
++      std::u16string summary = show_page_title
++                                   ? base::UTF8ToUTF16(url.host())
++                                   : l10n_util::GetStringUTF16(IDS_TOOLTIP_NEW_TAB);
++      if (show_page_title && contents && !contents->GetTitle().empty()) {
 +        summary.append(u" / ").append(contents->GetTitle());
 +      }
 +      roo_page_label_->SetText(summary);
@@ -188,7 +215,7 @@ index 9251f8590b1ad0ee0db49d3e013d946162ca02a8..0c56925178915cd90b0d5cf4a897a5f0
    selected_keyword_view_->SetVisible(false);
 
    // TODO(manukh): Move constants to layout_constants.cc.
-@@ -883,6 +971,13 @@ void LocationBarView::Layout(PassKey) {
+@@ -883,6 +984,13 @@ void LocationBarView::Layout(PassKey) {
      }
    };
 
@@ -202,7 +229,7 @@ index 9251f8590b1ad0ee0db49d3e013d946162ca02a8..0c56925178915cd90b0d5cf4a897a5f0
    if (features::IsPageActionsElevatedToolbarEnabled()) {
      if (page_action_container_ && page_action_container_->GetVisible()) {
        const bool is_capsule_active = page_action_container_->IsCapsuleActive();
-@@ -1019,6 +1114,9 @@ void LocationBarView::Layout(PassKey) {
+@@ -1019,6 +1127,9 @@ void LocationBarView::Layout(PassKey) {
      position_view(omnibox_additional_text_view_, omnibox_additional_text_width);
    }
 
@@ -212,7 +239,7 @@ index 9251f8590b1ad0ee0db49d3e013d946162ca02a8..0c56925178915cd90b0d5cf4a897a5f0
    LayoutSuperclass<View>(this);
  }
 
-@@ -1368,7 +1466,7 @@ int LocationBarView::GetMinimumTrailingWidth() const {
+@@ -1368,7 +1479,7 @@ int LocationBarView::GetMinimumTrailingWidth() const {
  }
 
  gfx::Rect LocationBarView::GetLocalBoundsWithoutEndcaps() const {
@@ -221,7 +248,7 @@ index 9251f8590b1ad0ee0db49d3e013d946162ca02a8..0c56925178915cd90b0d5cf4a897a5f0
    gfx::Rect bounds_without_endcaps(GetLocalBounds());
    bounds_without_endcaps.Inset(gfx::Insets::VH(0, border_radius));
    return bounds_without_endcaps;
-@@ -1384,10 +1482,17 @@ void LocationBarView::RefreshBackground() {
+@@ -1384,10 +1495,23 @@ void LocationBarView::RefreshBackground() {
                               ui::NativeTheme::PreferredContrast::kMore;
 
    const auto* const color_provider = GetColorProvider();
@@ -235,11 +262,17 @@ index 9251f8590b1ad0ee0db49d3e013d946162ca02a8..0c56925178915cd90b0d5cf4a897a5f0
 
 +  if (quiet_at_rest) {
 +    normal = color_provider->GetColor(kColorToolbar);
++    if (const auto* browser_view = BrowserView::GetBrowserViewForBrowser(browser_)) {
++      normal = browser_view->GetRooProfileChromeColor(true, normal);
++    }
++    const bool dark = color_utils::IsDark(normal);
++    hovered = dark ? SkColorSetRGB(0x2D, 0x2E, 0x32)
++                   : SkColorSetRGB(0xE9, 0xE9, 0xEE);
 +  }
    background_color_ = gfx::Tween::ColorValueBetween(opacity, normal, hovered);
    if (is_caret_visible) {
      // Match the background color to the popup if the Omnibox is visibly
-@@ -1423,7 +1528,13 @@ void LocationBarView::RefreshBackground() {
+@@ -1423,7 +1547,13 @@ void LocationBarView::RefreshBackground() {
      SetBackground(CreateRoundRectBackground(
          background_color_, border_color, size(),
          /*blend_mode=*/SkBlendMode::kSrcOver,
@@ -254,7 +287,7 @@ index 9251f8590b1ad0ee0db49d3e013d946162ca02a8..0c56925178915cd90b0d5cf4a897a5f0
    }
 
    // Keep the views::Textfield in sync. It needs an opaque background to
-@@ -2075,6 +2186,9 @@ bool LocationBarView::IsFullWebUiOmniboxReady() const {
+@@ -2075,6 +2205,9 @@ bool LocationBarView::IsFullWebUiOmniboxReady() const {
  }
 
  void LocationBarView::OnOmniboxHovered(bool is_hovering) {

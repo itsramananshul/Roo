@@ -61,9 +61,21 @@ The native changes are Chromium patches. They add the tile layout, group cards, 
 
 ### Native v13 measurements
 
-The prototype measures 222 DIPs for the open rail at 1920 × 1080, with 11 DIP side insets and 200 DIPs between them. The native default uses this width and honours a restored user resize. The profile row measures 32 DIPs with a 24 DIP panda and a 38 × 27 DIP switcher. Tabs use two 97 × 40 DIP pinned columns at this width, with a 6 DIP gap and 12 DIP clearance below. Group cards have a 10 DIP radius, 4 DIP padding, a 34 DIP heading, and a 10 DIP child indent. Tab and New tab rows are 35 DIPs high with a 7 DIP radius.
+Headless Chrome measured `roo-v13.html` in a 1440 × 900 viewport at 1×, with the profile tint switched off. CSS pixels map to Views DIPs. Native window captions still receive their platform inset, and explicitly enabled bookmarks bars retain their own row.
 
-The toolbar measures 43 DIPs high with a 7 DIP leading inset, 6 DIP gaps between sections, 28 DIP navigation buttons with 2 DIP gaps, a 32 DIP address field with an 8 DIP radius, 27 DIP chat buttons and a 48 DIP profile grip. The workspace uses a 4 DIP gutter and a 9 DIP radius. The native dimensions apply to New desktop chrome. Chromium supplies the caption exclusion, touch targets, collapsed rail and fullscreen layout.
+| v13 element | Computed box and spacing | Dark | Light |
+| --- | --- | --- | --- |
+| Rail | 222 wide, 11 side insets, 6 top and 16 bottom padding | `#191a1c` | `#f6f6f7` |
+| Profile row | 200 × 32, panda 24, chevron button 38 × 27 | Transparent | Transparent |
+| Pinned tile | 97 × 40, 6 gap, radius 8, favicon box 19 × 19 | `#252629` | `#ececef` |
+| Group card | 200 wide, radius 10, padding 4, gap 6 | `#222326` | `#ededf0` |
+| Group heading | 34 high, 14px at weight 650, 6 side padding | `#f2f3f8` | `#151721` |
+| Group tab, loose tab and New tab | 35 high, radius 7, 10 child indent, 24 × 24 close hit area | Selected `#36373b` | Selected `#e1e3ec` |
+| Toolbar | 43 high, 7 leading padding, 6 section gap, 28 × 28 navigation buttons | `#1d1e20` | `#ffffff` |
+| Address | 32 high, radius 8, 8 leading padding, 27 × 27 action buttons | Transparent, hover `#2d2e32` | Transparent, hover `#e9e9ee` |
+| Workspace | 4 side and bottom gutter, radius 9, 1 border | `#202124`, border `#38393e` | `#ffffff`, border `#dcdee5` |
+| Roo chat | 408 panel width in capture mode, 14 padding, 379 × 34 header and 379 × 83 composer | Composer `#292a2e` | Composer `#fafafd` |
+| New tab | 650 composer width, 80 panda, 14 gap, 16 composer radius | Composer `#292a2e` | Composer `#f4f4f7` |
 
 The inline **New tab** uses Chromium's New Tab action and menu. It sits after the last visible group or at the start of the loose list when there are no visible groups. Chromium's order is retained for deliberately interleaved loose tabs and groups, including link drops, tab dragging and keyboard traversal. Classic and the collapsed rail expose the footer button.
 

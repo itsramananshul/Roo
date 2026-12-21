@@ -1,9 +1,8 @@
 diff --git a/chrome/browser/ui/views/tabs/common/tab_group_view_layout.cc b/chrome/browser/ui/views/tabs/common/tab_group_view_layout.cc
-index c3035d48265230837c53239817aae210067a9ff4..b431ce0461889fc6459e732f1d27f26e47169e69 100644
+index c3035d48265230837c53239817aae210067a9ff4..dd9bbb14ea24949cbc307cd27b41fd8957bb2f3b 100644
 --- a/chrome/browser/ui/views/tabs/common/tab_group_view_layout.cc
 +++ b/chrome/browser/ui/views/tabs/common/tab_group_view_layout.cc
-@@ -7,6 +7,11 @@
- #include <algorithm>
+@@ -8,4 +8,9 @@
  #include <vector>
 
 +#include "chrome/browser/profiles/profile.h"
@@ -13,9 +12,7 @@ index c3035d48265230837c53239817aae210067a9ff4..b431ce0461889fc6459e732f1d27f26e
 +#include "chrome/browser/roo/core/roo_prefs.h"
  #include "chrome/browser/ui/layout_constants.h"
  #include "chrome/browser/ui/tabs/tab_style.h"
- #include "chrome/browser/ui/views/tabs/common/split_tab_view.h"
-@@ -67,8 +72,19 @@ views::ProposedLayout TabGroupViewLayout::CalculateVerticalLayout(
-     const views::SizeBounds& size_bounds) const {
+@@ -68,6 +73,17 @@ views::ProposedLayout TabGroupViewLayout::CalculateVerticalLayout(
    views::ProposedLayout layouts;
    int width = 0;
 -  int height = kGroupHeaderVerticalMargin;
@@ -34,9 +31,7 @@ index c3035d48265230837c53239817aae210067a9ff4..b431ce0461889fc6459e732f1d27f26e
 +  int height = new_card ? card_padding : kGroupHeaderVerticalMargin;
 
    gfx::Rect header_bounds;
-   gfx::Rect group_line_bounds;
-@@ -84,20 +100,24 @@ views::ProposedLayout TabGroupViewLayout::CalculateVerticalLayout(
-         GetLayoutConstant(LayoutConstant::kVerticalTabStripHorizontalPadding));
+@@ -85,10 +101,14 @@ views::ProposedLayout TabGroupViewLayout::CalculateVerticalLayout(
    }
 
 +  if (new_card) {
@@ -53,8 +48,7 @@ index c3035d48265230837c53239817aae210067a9ff4..b431ce0461889fc6459e732f1d27f26e
 +    header_bounds.set_width(size_bounds.width().value() - header_bounds.x() - card_padding);
    }
 
-   layouts.child_layouts.emplace_back(
-       tab_group_view->group_header_.get(),
+@@ -97,6 +117,6 @@ views::ProposedLayout TabGroupViewLayout::CalculateVerticalLayout(
        tab_group_view->group_header_->GetVisible(), header_bounds);
 
 -  height +=
@@ -63,16 +57,14 @@ index c3035d48265230837c53239817aae210067a9ff4..b431ce0461889fc6459e732f1d27f26e
 +            (new_card ? 0 : kGroupHeaderVerticalMargin + kTabVerticalPadding);
    width = std::max(width, header_bounds.width());
 
-   // If the tab strip is not collapsed then the group line is below and left
-@@ -127,26 +147,28 @@ views::ProposedLayout TabGroupViewLayout::CalculateVerticalLayout(
-
+@@ -128,5 +148,5 @@ views::ProposedLayout TabGroupViewLayout::CalculateVerticalLayout(
      // If the tab strip is not collapsed and not focused then the groups tabs
      // should be inset.
 -    int child_x = 0;
 +    int child_x = card_padding;
      if (tab_strip_collapse_state !=
          tabs::VerticalTabStripCollapseState::kExpanded) {
-       child_x =
+@@ -134,5 +154,7 @@ views::ProposedLayout TabGroupViewLayout::CalculateVerticalLayout(
            GetLayoutConstant(LayoutConstant::kVerticalTabStripHorizontalPadding);
      } else if (!is_focused) {
 -      child_x = TabGroupView::kTabLeadingPadding;
@@ -81,7 +73,7 @@ index c3035d48265230837c53239817aae210067a9ff4..b431ce0461889fc6459e732f1d27f26e
 +                    : TabGroupView::kTabLeadingPadding;
      }
      bounds.set_x(child_x);
-     // If width is bounded, child views should respect the width constraints
+@@ -140,12 +162,12 @@ views::ProposedLayout TabGroupViewLayout::CalculateVerticalLayout(
      // and take up the available width excluding trailing horizontal padding.
      if (size_bounds.width().is_bounded()) {
 -      bounds.set_width(size_bounds.width().value() - bounds.x());
@@ -97,9 +89,14 @@ index c3035d48265230837c53239817aae210067a9ff4..b431ce0461889fc6459e732f1d27f26e
 +  height -= tab_gap;
 
    if (!children.empty()) {
-     group_line_bounds.set_height(height - group_line_bounds.y());
-@@ -160,6 +182,8 @@ views::ProposedLayout TabGroupViewLayout::CalculateVerticalLayout(
-
+@@ -153,5 +175,5 @@ views::ProposedLayout TabGroupViewLayout::CalculateVerticalLayout(
+   }
+   const bool show_group_line =
+-      !tab_group_view->IsGroupFocused() && !tab_group_view->is_collapsed();
++      !new_card && !tab_group_view->IsGroupFocused() && !tab_group_view->is_collapsed();
+   if (tab_group_view->group_line_) {
+     layouts.child_layouts.emplace_back(tab_group_view->group_line_.get(),
+@@ -161,5 +183,7 @@ views::ProposedLayout TabGroupViewLayout::CalculateVerticalLayout(
    // Add extra padding below the group if not collapsed.
    const bool is_group_collapsed = tab_group_view->IsCollapsed();
 -  if (!is_group_collapsed) {

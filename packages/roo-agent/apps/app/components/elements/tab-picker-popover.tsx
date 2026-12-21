@@ -188,7 +188,7 @@ const TabPickerMentionPopover: FC<TabPickerMentionPopoverProps> = ({
         side={side ?? 'top'}
         align="start"
         sideOffset={8}
-        className="w-[calc(100vw-24px)] max-w-[400px] p-0"
+        className="roo-v13-mention w-[calc(100vw-24px)] max-w-[400px] p-0"
         onOpenAutoFocus={(e) => e.preventDefault()}
         onCloseAutoFocus={(e) => e.preventDefault()}
         role="dialog"

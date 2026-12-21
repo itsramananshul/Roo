@@ -1,5 +1,5 @@
 diff --git a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
-index b7cdb8f55758ada28f37ffe6b78cfe1725fbc291..2edcbf292ef651c4534cf8fd7c13497ad89de1d2 100644
+index b7cdb8f55758ada28f37ffe6b78cfe1725fbc291..6ff8dfc0909dbea36c0a7a06e8fbdece5cce5ce3 100644
 --- a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
 +++ b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
 @@ -11,18 +11,29 @@
@@ -42,7 +42,7 @@ index b7cdb8f55758ada28f37ffe6b78cfe1725fbc291..2edcbf292ef651c4534cf8fd7c13497a
  #include "ui/views/controls/button/label_button.h"
  #include "ui/views/controls/focus_ring.h"
  #include "ui/views/controls/resize_area.h"
-@@ -141,6 +154,61 @@ VerticalTabStripRegionView::VerticalTabStripRegionView(
+@@ -141,6 +154,62 @@ VerticalTabStripRegionView::VerticalTabStripRegionView(
    top_button_separator_->SetProperty(
        views::kMarginsKey, gfx::Insets::VH(0, region_horizontal_padding));
 
@@ -89,6 +89,7 @@ index b7cdb8f55758ada28f37ffe6b78cfe1725fbc291..2edcbf292ef651c4534cf8fd7c13497a
 +  profile_button->SetPreferredSize(gfx::Size(
 +      browseros::appearance::kProfileButtonWidth,
 +      browseros::appearance::kProfileButtonHeight));
++  profile_button->SetProperty(views::kElementIdentifierKey, kRooProfileMenuAnchor);
 +  profile_button->SetTooltipText(u"Switch profile");
 +  profile_button->GetViewAccessibility().SetName(u"Switch profile");
 +  profile_row->SetVisible(browser_view->GetProfile()->IsRegularProfile());
@@ -104,7 +105,7 @@ index b7cdb8f55758ada28f37ffe6b78cfe1725fbc291..2edcbf292ef651c4534cf8fd7c13497a
    bottom_button_container_ =
        AddChildView(std::make_unique<VerticalTabStripBottomContainer>(
            state_controller_, root_action_item, browser_view->browser(),
-@@ -195,6 +263,14 @@ VerticalTabStripRegionView::VerticalTabStripRegionView(
+@@ -195,6 +264,14 @@ VerticalTabStripRegionView::VerticalTabStripRegionView(
    }
 
    SetNotifyEnterExitOnChild(true);
@@ -119,7 +120,16 @@ index b7cdb8f55758ada28f37ffe6b78cfe1725fbc291..2edcbf292ef651c4534cf8fd7c13497a
    UpdateColors();
  }
 
-@@ -318,6 +394,10 @@ void VerticalTabStripRegionView::SetToolbarHeightForLayout(int toolbar_height) {
+@@ -312,12 +389,19 @@ bool VerticalTabStripRegionView::IsPositionInWindowCaption(
+   return true;
+ }
+
++DEFINE_CLASS_ELEMENT_IDENTIFIER_VALUE(VerticalTabStripRegionView,
++                                      kRooProfileMenuAnchor);
++
+ void VerticalTabStripRegionView::SetToolbarHeightForLayout(int toolbar_height) {
+   top_button_container_->SetToolbarHeightForLayout(toolbar_height);
+ }
 
  void VerticalTabStripRegionView::SetCaptionButtonWidthForLayout(
      int caption_button_width) {
@@ -130,7 +140,7 @@ index b7cdb8f55758ada28f37ffe6b78cfe1725fbc291..2edcbf292ef651c4534cf8fd7c13497a
    top_button_container_->SetCaptionButtonWidthForLayout(caption_button_width);
  }
 
-@@ -346,6 +426,12 @@ void VerticalTabStripRegionView::SetTransitionButtonOpacity(float opacity) {
+@@ -346,6 +430,12 @@ void VerticalTabStripRegionView::SetTransitionButtonOpacity(float opacity) {
    }
  }
 
@@ -143,7 +153,7 @@ index b7cdb8f55758ada28f37ffe6b78cfe1725fbc291..2edcbf292ef651c4534cf8fd7c13497a
  bool VerticalTabStripRegionView::WillWrapDueToOverflow(
      int available_width) const {
    return top_button_container_->WillWrapDueToOverflow(available_width);
-@@ -605,11 +691,9 @@ void VerticalTabStripRegionView::OnResize(int resize_amount,
+@@ -605,11 +695,9 @@ void VerticalTabStripRegionView::OnResize(int resize_amount,
    if (!new_state.collapsed) {
      new_state.uncollapsed_width =
          std::clamp(proposed_width, kUncollapsedMinWidth, kUncollapsedMaxWidth);
@@ -158,7 +168,7 @@ index b7cdb8f55758ada28f37ffe6b78cfe1725fbc291..2edcbf292ef651c4534cf8fd7c13497a
      }
      if (done_resizing) {
        // We only want to save the uncollapsed width to the state controller if
-@@ -743,11 +827,14 @@ void VerticalTabStripRegionView::OnTabStripViewSet() {
+@@ -743,11 +831,14 @@ void VerticalTabStripRegionView::OnTabStripViewSet() {
    std::optional<size_t> separator_index = GetIndexOf(top_button_separator_);
    CHECK(separator_index.has_value());
    ReorderChildView(tab_strip_view(), separator_index.value() + 1);
@@ -173,7 +183,7 @@ index b7cdb8f55758ada28f37ffe6b78cfe1725fbc291..2edcbf292ef651c4534cf8fd7c13497a
    on_animation_update_subscription_.reset();
    expand_on_hover_enabled_changed_subscription_.reset();
    omnibox_tab_helper_observation_.Reset();
-@@ -770,6 +857,7 @@ void VerticalTabStripRegionView::OnCollapseStateChanged(
+@@ -770,6 +861,7 @@ void VerticalTabStripRegionView::OnCollapseStateChanged(
 
    if (tab_strip_view()) {
      tab_strip_view()->SetCollapsedState(collapsed);
@@ -181,7 +191,7 @@ index b7cdb8f55758ada28f37ffe6b78cfe1725fbc291..2edcbf292ef651c4534cf8fd7c13497a
    }
 
    if ((state == tabs::VerticalTabStripCollapseState::kCollapsing) ||
-@@ -804,6 +892,82 @@ void VerticalTabStripRegionView::UpdateColors() {
+@@ -804,6 +896,89 @@ void VerticalTabStripRegionView::UpdateColors() {
                                          : kColorTabDividerFrameInactive);
  }
 
@@ -199,14 +209,21 @@ index b7cdb8f55758ada28f37ffe6b78cfe1725fbc291..2edcbf292ef651c4534cf8fd7c13497a
 +                          : GetLayoutConstant(LayoutConstant::kVerticalTabStripHorizontalPadding);
 +  roo_profile_row_->SetProperty(
 +      views::kMarginsKey,
-+      new_rail ? gfx::Insets::TLBR(browseros::appearance::kRailTopPadding, hpad,
-+                                 browseros::appearance::kProfileRowBottomMargin, hpad)
++      new_rail ? gfx::Insets::TLBR(
++                     browseros::appearance::kRailTopPadding +
++                         (roo_caption_width_ > 0
++                              ? browseros::appearance::kToolbarHeight
++                              : 0),
++                     hpad, browseros::appearance::kProfileRowBottomMargin, hpad)
 +               : gfx::Insets::VH(4, hpad));
 +
-+  // Keep native search and saved groups in the rail. When leading caption
-+  // buttons have reserved the top-left corner, leave the original caption-
-+  // aware controls above the profile row.
-+  if (new_rail && roo_caption_width_ == 0) {
++  // Tab search and saved groups are available from the app menu. The
++  // toolbar sidebar button controls the collapsed state.
++  const bool new_look =
++      browseros::UsesNewLook(browser_view()->GetProfile()->GetPrefs());
++  top_button_container_->SetVisible(!new_look);
++  top_button_separator_->SetVisible(!new_look);
++  if (new_look) {
 +    ReorderChildView(roo_profile_row_, 0);
 +    ReorderChildView(tab_strip_view(), 1);
 +    ReorderChildView(top_button_container_, 2);
@@ -264,7 +281,7 @@ index b7cdb8f55758ada28f37ffe6b78cfe1725fbc291..2edcbf292ef651c4534cf8fd7c13497a
  bool VerticalTabStripRegionView::IsFrameActive() const {
    return GetWidget() ? GetWidget()->ShouldPaintAsActive() : true;
  }
-@@ -822,7 +986,9 @@ gfx::Rect VerticalTabStripRegionView::GetTabStripDraggableBounds() const {
+@@ -822,7 +997,9 @@ gfx::Rect VerticalTabStripRegionView::GetTabStripDraggableBounds() const {
    gfx::Rect tab_strip_draggable_bounds = tab_strip_view()->GetBoundsInScreen();
    tab_strip_draggable_bounds.set_height(
        GetBoundsInScreen().bottom() -

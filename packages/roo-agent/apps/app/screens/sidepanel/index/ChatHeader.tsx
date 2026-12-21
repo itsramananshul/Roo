@@ -6,11 +6,15 @@ import { BRAND_MARKS } from '@/components/agents/agent-brand-marks'
 import { ChatProviderSelector } from '@/components/chat/ChatProviderSelector'
 import type { Provider } from '@/components/chat/chatComponentTypes'
 import { UpdateAvailableBadge } from '@/components/updates/UpdateAvailableBadge'
+import { panelTabIdFromUrl } from '@/lib/browser/panelTab'
 import { closeSidePanel } from '@/lib/browser/toggleSidePanel'
 import { ProviderIcon } from '@/lib/llm-providers/providerIcons'
 import type { ProviderType } from '@/lib/llm-providers/types'
 import { logError } from '@/lib/log-error'
-import { compactComposerStorage } from '@/lib/theme/appearance-storage'
+import {
+  browserLookStorage,
+  compactComposerStorage,
+} from '@/lib/theme/appearance-storage'
 import { useStoredValue } from '@/lib/theme/look-storage'
 import { cn } from '@/lib/utils'
 import { ChatModelSelector } from './ChatModelSelector'
@@ -57,7 +61,9 @@ export const ChatHeader: FC<ChatHeaderProps> = ({
   acpModel,
 }) => {
   const [compactComposer] = useStoredValue(compactComposerStorage, true)
+  const [look] = useStoredValue(browserLookStorage, 'new')
   const compact = sidePanel && compactComposer
+  const showClose = sidePanel && (compactComposer || look === 'new')
   const location = useLocation()
   const navigate = useNavigate()
   const isHistoryPage = location.pathname === '/history'
@@ -71,13 +77,13 @@ export const ChatHeader: FC<ChatHeaderProps> = ({
     <header
       className={cn(
         'relative flex items-center justify-between px-3 py-2.5',
-        compact && 'roo-panel-header',
+        compact && 'roo-panel-header roo-v13-chat-header',
         className,
       )}
     >
       <div className="flex min-w-0 flex-1 items-center gap-1.5">
         {compact ? (
-          <span className="flex items-center gap-1.5 font-semibold text-[13px]">
+          <span className="roo-v13-chat-identity flex items-center gap-1.5 font-semibold text-[13px]">
             <img
               src={PandaFace}
               alt=""
@@ -127,17 +133,15 @@ export const ChatHeader: FC<ChatHeaderProps> = ({
 
         {!compact && <ChatSearchButton />}
         <HeaderOverflowMenu showTimeline={!isHistoryPage} compact={compact} />
-        {compact && (
+        {showClose && (
           <button
             type="button"
             aria-label="Close Roo chat"
             title="Close Roo chat"
             className="grid size-6 place-items-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
             onClick={() => {
-              const tabId = Number(
-                new URLSearchParams(window.location.search).get('tabId'),
-              )
-              if (!Number.isInteger(tabId) || tabId <= 0) return
+              const tabId = panelTabIdFromUrl(window.location.href)
+              if (!tabId) return
               void chrome.tabs
                 .get(tabId)
                 .then((tab) =>

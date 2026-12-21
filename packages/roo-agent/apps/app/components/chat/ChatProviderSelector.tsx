@@ -63,8 +63,8 @@ export const ChatProviderSelector: FC<
         align={side === 'top' ? 'end' : 'start'}
         className={
           side === 'top'
-            ? 'w-[min(310px,calc(100vw-24px))] rounded-[11px] p-1'
-            : 'w-56 p-0'
+            ? 'roo-v13-popover w-[min(310px,calc(100vw-24px))] rounded-[11px] p-1'
+            : 'roo-v13-popover w-56 p-0'
         }
       >
         <Command>
