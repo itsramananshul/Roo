@@ -22,7 +22,7 @@ export const SettingsSidebarLayout: FC = () => {
   if (isMobile) {
     return (
       <RpcClientProvider>
-        <div className="relative flex min-h-screen flex-col bg-background">
+        <div className="roo-settings relative flex min-h-screen flex-col bg-background">
           <RooBackdrop />
           <header className="relative flex h-14 shrink-0 items-center gap-2 border-b px-4">
             <Button
@@ -35,8 +35,8 @@ export const SettingsSidebarLayout: FC = () => {
             </Button>
             <span className="font-semibold">Settings</span>
           </header>
-          <main className="roo-glass-content relative flex-1 overflow-y-auto">
-            <div className="mx-auto max-w-4xl px-4 py-8 sm:px-6 lg:px-8">
+          <main className="roo-settings-main roo-glass-content relative flex-1 overflow-y-auto">
+            <div className="roo-settings-content mx-auto max-w-4xl px-4 py-8 sm:px-6 lg:px-8">
               <Outlet />
             </div>
           </main>
@@ -52,13 +52,13 @@ export const SettingsSidebarLayout: FC = () => {
 
   return (
     <RpcClientProvider>
-      <div className="relative flex h-screen bg-background">
+      <div className="roo-settings relative flex h-screen bg-background">
         <RooBackdrop />
-        <div className="relative shrink-0 p-3 pr-0">
+        <div className="roo-settings-rail relative shrink-0 p-3 pr-0">
           <SettingsSidebar />
         </div>
-        <main className="roo-glass-content relative flex-1 overflow-y-auto">
-          <div className="mx-auto max-w-4xl px-4 py-8 sm:px-6 lg:px-8">
+        <main className="roo-settings-main roo-glass-content relative flex-1 overflow-y-auto">
+          <div className="roo-settings-content mx-auto max-w-4xl px-4 py-8 sm:px-6 lg:px-8">
             <Outlet />
           </div>
         </main>

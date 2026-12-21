@@ -1,5 +1,5 @@
 diff --git a/chrome/browser/ui/BUILD.gn b/chrome/browser/ui/BUILD.gn
-index 82f397571fefaff0096247d0e98c28c20db709bd..6260a2068c3ef675392fdaad5960c990f01d1f0b 100644
+index 82f397571fefaff0096247d0e98c28c20db709bd..d2a6a7077c41de0ec36012c90e0db78826cc4bd6 100644
 --- a/chrome/browser/ui/BUILD.gn
 +++ b/chrome/browser/ui/BUILD.gn
 @@ -9,6 +9,7 @@ import("//build/config/features.gni")
@@ -35,24 +35,27 @@ index 82f397571fefaff0096247d0e98c28c20db709bd..6260a2068c3ef675392fdaad5960c990
        "//chrome/browser/ui/fuzzy_search",
        "//chrome/browser/ui/interaction",
        "//chrome/browser/ui/lens",
-@@ -288,6 +293,10 @@ if (!is_android) {
+@@ -288,6 +293,12 @@ if (!is_android) {
        "//components/spellcheck/browser",
        "//components/undo",
      ]
 +    if (enable_extensions_core) {
-+      # BrowserOS Assistant actions call SidePanelService and ExtensionTabUtil.
-+      deps += [ "//chrome/browser/extensions" ]
++      deps += [
++        "//chrome/browser/extensions",
++        "//extensions/common:common_constants",
++      ]
 +    }
      if (is_mac) {
        deps += [
          ":browser_commands_mac",
-@@ -1788,6 +1797,13 @@ static_library("ui") {
+@@ -1788,6 +1799,14 @@ static_library("ui") {
        ]
      }
- 
-+    # BrowserOS commands use product routing and the shared infobar creator.
+
++    # Roo commands and Views use shared profile preferences.
 +    deps += [
 +      "//chrome/browser/roo/core",
++      "//chrome/browser/roo/core:prefs",
 +      "//chrome/browser/roo/core:product",
 +      "//chrome/browser/infobars",
 +    ]

@@ -1,0 +1,20 @@
+diff --git a/chrome/browser/ui/views/location_bar/BUILD.gn b/chrome/browser/ui/views/location_bar/BUILD.gn
+index 92ac20c403d154f021e7d612606830e6a69ee732..834021268a77fcecd3e59536bdcdc4e92fd8508a 100644
+--- a/chrome/browser/ui/views/location_bar/BUILD.gn
++++ b/chrome/browser/ui/views/location_bar/BUILD.gn
+@@ -119,6 +119,7 @@ source_set("impl") {
+       "//chrome/browser/history_embeddings",
+       "//chrome/browser/page_info",
+       "//chrome/browser/resources/omnibox_popup:resources_grit",
++      "//chrome/browser/roo/core:prefs",
+       "//chrome/browser/search_engines",
+       "//chrome/browser/sharing_hub",
+       "//chrome/browser/signin",
+@@ -186,6 +187,7 @@ source_set("impl") {
+       "//components/startup_metric_utils",
+       "//components/strings:components_strings",
+       "//components/user_education/common",
++      "//components/vector_icons",
+       "//components/zoom",
+       "//extensions:extensions_browser_resources",
+       "//extensions/browser",

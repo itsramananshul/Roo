@@ -32,8 +32,16 @@ import {
 import { getDataDir } from '../../data-dir'
 import { logger } from '../../logger'
 import type { AcpAgentDefinition } from '../agent-types'
+import {
+  AcpAgentSetupError,
+  CODEX_SIGNED_OUT_MESSAGE,
+  isCodexAgent,
+  OPENCODE_SIGNED_OUT_MESSAGE,
+  type VarlockOptions,
+} from '../host-acp/varlock'
 import { deriveAcpSessionKey } from '../storage/acp-agent-store'
 import { type AcpAgentPolicy, buildAcpAgentPolicy } from './acp-agent-policy'
+import { isOpenCodeAgent } from './mcp-tool-timeouts'
 import { ensureAcpWorkspace } from './roo-instructions'
 
 export interface AcpAgentRuntimeOptions {
@@ -50,6 +58,8 @@ export interface AcpAgentRuntimeOptions {
   cancelGraceMs?: number
   /** Start-up time before a CLI is restarted; see ACP_SETUP_STALL_MS. */
   setupStallMs?: number
+  /** Test/environment overrides for the optional varlock integration. */
+  varlock?: VarlockOptions
   createProvider?: (settings: AcpxProviderSettings) => AcpxProvider
 }
 
@@ -244,6 +254,7 @@ export class AcpAgentRuntime {
   private readonly stallTimeoutMs: number
   private readonly cancelGraceMs: number
   private readonly setupStallMs: number
+  private readonly varlock: VarlockOptions | undefined
   private readonly createProvider: (
     settings: AcpxProviderSettings,
   ) => AcpxProvider
@@ -277,6 +288,7 @@ export class AcpAgentRuntime {
     this.stallTimeoutMs = options.stallTimeoutMs ?? ACP_STALL_TIMEOUT_MS
     this.cancelGraceMs = options.cancelGraceMs ?? ACP_CANCEL_GRACE_MS
     this.setupStallMs = options.setupStallMs ?? ACP_SETUP_STALL_MS
+    this.varlock = options.varlock
     this.createProvider = options.createProvider ?? createAcpxProvider
   }
 
@@ -381,7 +393,7 @@ export class AcpAgentRuntime {
             conversationId: input.conversationId,
             error: error instanceof Error ? error.message : String(error),
           })
-          return acpUiErrorMessage(error)
+          return acpUiErrorMessage(error, input.agent)
         },
       })
       streamStarted = true
@@ -406,7 +418,8 @@ export class AcpAgentRuntime {
       })
       throw new AcpAgentPreparationError(
         error instanceof AcpAgentModelError ||
-          error instanceof AcpAgentPreparationError
+          error instanceof AcpAgentPreparationError ||
+          error instanceof AcpAgentSetupError
           ? error.message
           : undefined,
       )
@@ -510,7 +523,7 @@ export class AcpAgentRuntime {
           sendStart: false,
           onError: (error) => {
             turnError = error
-            return acpUiErrorMessage(error)
+            return acpUiErrorMessage(error, input.agent)
           },
         }),
       )
@@ -593,6 +606,7 @@ export class AcpAgentRuntime {
       browserContext: input.browserContext,
       resourcesDir: this.resourcesDir,
       rooDir: this.rooDir,
+      ...(this.varlock ? { varlock: this.varlock } : {}),
     })
     const acquired = await this.acquireSession(policy, setup)
     // Full access is the product default; the narrower modes deliberately
@@ -1485,8 +1499,14 @@ function latestUserTurn(messages: UIMessage[]): UIMessage[] {
   return []
 }
 
-function acpUiErrorMessage(error: unknown): string {
-  return error instanceof AcpxError
-    ? error.message
-    : 'The ACP agent failed to respond.'
+const AGENT_AUTH_ERROR_PATTERN =
+  /auth(?:entication)?\s*(?:required|failed)|unauthenticated|auth_required|provider authentication required/i
+
+function acpUiErrorMessage(error: unknown, agent?: AcpAgentDefinition): string {
+  const message = error instanceof AcpxError ? error.message : undefined
+  if (message && agent && AGENT_AUTH_ERROR_PATTERN.test(message)) {
+    if (isOpenCodeAgent(agent)) return OPENCODE_SIGNED_OUT_MESSAGE
+    if (isCodexAgent(agent)) return CODEX_SIGNED_OUT_MESSAGE
+  }
+  return message ?? 'The ACP agent failed to respond.'
 }

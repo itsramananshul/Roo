@@ -1,5 +1,5 @@
 diff --git a/chrome/browser/ui/toolbar/pinned_toolbar/pinned_toolbar_actions_model.cc b/chrome/browser/ui/toolbar/pinned_toolbar/pinned_toolbar_actions_model.cc
-index c2ac3ec9618c1e77a90bf89822ca0df6d4130982..d676ea7e0a81d8f4237549e0afe7305f7a5e3b32 100644
+index c2ac3ec9618c1e77a90bf89822ca0df6d4130982..c844f60b5c0758e8fd3fef755c4d3e9b2ed5efab 100644
 --- a/chrome/browser/ui/toolbar/pinned_toolbar/pinned_toolbar_actions_model.cc
 +++ b/chrome/browser/ui/toolbar/pinned_toolbar/pinned_toolbar_actions_model.cc
 @@ -16,6 +16,8 @@
@@ -14,7 +14,7 @@ index c2ac3ec9618c1e77a90bf89822ca0df6d4130982..d676ea7e0a81d8f4237549e0afe7305f
 @@ -37,8 +39,26 @@ PinnedToolbarActionsModel::PinnedToolbarActionsModel(Profile* profile)
        base::BindRepeating(&PinnedToolbarActionsModel::UpdatePinnedActionIds,
                            base::Unretained(this)));
- 
+
 +  // Observe BrowserOS visibility prefs for reactive updates.
 +  pref_change_registrar_.Add(
 +      browseros::prefs::kShowLLMChat,
@@ -36,7 +36,7 @@ index c2ac3ec9618c1e77a90bf89822ca0df6d4130982..d676ea7e0a81d8f4237549e0afe7305f
    UpdatePinnedActionIds();
 +  EnsureAlwaysPinnedActions();
  }
- 
+
  PinnedToolbarActionsModel::~PinnedToolbarActionsModel() = default;
 @@ -237,8 +257,11 @@ void PinnedToolbarActionsModel::MaybeMigrateExistingPinnedStates() {
    if (!CanUpdate()) {
@@ -51,10 +51,10 @@ index c2ac3ec9618c1e77a90bf89822ca0df6d4130982..d676ea7e0a81d8f4237549e0afe7305f
      pref_service_->SetBoolean(prefs::kPinnedChromeLabsMigrationComplete, true);
    }
    if (!pref_service_->GetBoolean(prefs::kPinnedCastMigrationComplete)) {
-@@ -257,6 +280,49 @@ void PinnedToolbarActionsModel::MaybeMigrateExistingPinnedStates() {
+@@ -257,6 +280,59 @@ void PinnedToolbarActionsModel::MaybeMigrateExistingPinnedStates() {
    }
  }
- 
+
 +void PinnedToolbarActionsModel::EnsureAlwaysPinnedActions() {
 +  // Only update if we're allowed to (not incognito/guest profiles).
 +  if (!CanUpdate()) {
@@ -70,8 +70,9 @@ index c2ac3ec9618c1e77a90bf89822ca0df6d4130982..d676ea7e0a81d8f4237549e0afe7305f
 +  }
 +
 +  const bool should_pin_agent =
-+      browseros::IsActiveBrowserOSExtension(browseros::kAgentExtensionId) &&
++      browseros::IsBrowserOSAction(kActionRooAgent) &&
 +      browseros::ShouldShowToolbarAction(kActionRooAgent, pref_service_);
++  const bool add_agent = should_pin_agent && !Contains(kActionRooAgent);
 +  UpdatePinnedState(kActionRooAgent, should_pin_agent);
 +
 +  // Pin native BrowserOS actions if:
@@ -95,13 +96,22 @@ index c2ac3ec9618c1e77a90bf89822ca0df6d4130982..d676ea7e0a81d8f4237549e0afe7305f
 +    }
 +  }
 +
++  if (add_agent) {
++    const auto chat =
++        std::ranges::find(pinned_action_ids_, kActionSidePanelShowThirdPartyLlm);
++    if (chat != pinned_action_ids_.end()) {
++      MovePinnedAction(kActionRooAgent,
++                       static_cast<int>(chat - pinned_action_ids_.begin()));
++    }
++  }
++
 +  // Note: Extension pinning is handled by ExtensionSidePanelManager
 +}
 +
  const std::vector<actions::ActionId>&
  PinnedToolbarActionsModel::PinnedActionIds() const {
    return pinned_action_ids_;
-@@ -275,3 +341,20 @@ void PinnedToolbarActionsModel::UpdatePref(
+@@ -275,3 +351,20 @@ void PinnedToolbarActionsModel::UpdatePref(
      list_of_values.Append(id_string.value());
    }
  }

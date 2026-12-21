@@ -105,10 +105,10 @@ count_cookies() {
   tmp="$BACKUP/verify-$tag"; rm -rf "$tmp"; mkdir -p "$tmp/Default"; chmod 700 "$tmp"
   cp "$PROFILE_DIR/Default/Cookies" "$tmp/Default/Cookies"
   [ -f "$PROFILE_DIR/Default/Cookies-journal" ] && cp "$PROFILE_DIR/Default/Cookies-journal" "$tmp/Default/"
-  printf '%s' '{"browseros":{"onboarding_completed":true},"roo":{"onboarding_completed":true}}' > "$tmp/Default/Preferences"
+  printf '%s' '{"browseros":{"onboarding_completed":true},"roo":{"onboarding_completed":true},"profile":{"default_content_setting_values":{"notifications":2}}}' > "$tmp/Default/Preferences"
   port=9399; while /usr/bin/nc -z 127.0.0.1 "$port" >/dev/null 2>&1; do port=$((port + 1)); done
   "$bin" --headless=new "--user-data-dir=$tmp" "--remote-debugging-port=$port" --no-first-run \
-    --disable-extensions --disable-notifications --disable-updates --disable-sync \
+    --no-default-browser-check --disable-extensions --disable-notifications --deny-permission-prompts --disable-updates --disable-sync \
     --disable-browseros-server --disable-browseros-server-updater --browseros-extensions-url=about:blank \
     --disable-roo-server --disable-roo-server-updater --roo-extensions-url=about:blank \
     >/dev/null 2>&1 &

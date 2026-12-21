@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'bun:test'
-import { existsSync, mkdtempSync, rmSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { buildServerTools } from '../../../src/api/services/mcp/server-tools'
@@ -10,8 +16,12 @@ import {
 } from '../../../src/tools/compute/check-compare'
 import {
   buildComputeProfile,
+  confinedArgv,
   parseResidentKb,
+  realDir,
   residentMemoryArgv,
+  runLimited,
+  sandboxConfinementSupported,
 } from '../../../src/tools/compute/confine'
 import { parseHelperOutput } from '../../../src/tools/compute/helper'
 import { REPLY_MARKER } from '../../../src/tools/compute/helper-source'
@@ -63,6 +73,40 @@ describe('compute confinement profile', () => {
       '(subpath "/a \\"b\\"")',
     )
   })
+
+  it.skipIf(!sandboxConfinementSupported())(
+    'allows metadata for permitted ancestors and protects adjacent files',
+    async () => {
+      const home = realDir(mkdtempSync(join(tmpdir(), 'roo-compute-sandbox-')))
+      try {
+        const runtime = join(home, 'roo', 'python')
+        const privateFile = join(home, 'private.txt')
+        mkdirSync(runtime, { recursive: true })
+        writeFileSync(privateFile, 'private fixture')
+        const profile = buildComputeProfile({
+          writable: [runtime],
+          denyReadUnder: [home],
+          network: true,
+        })
+        const run = (...argv: string[]) =>
+          runLimited({
+            argv: confinedArgv(argv, profile),
+            cwd: runtime,
+            env: {},
+            timeLimitMs: 2_000,
+          })
+
+        expect((await run('/usr/bin/stat', join(home, 'roo'))).exitCode).toBe(0)
+        expect((await run('/bin/ls', home)).exitCode).not.toBe(0)
+        expect((await run('/bin/cat', privateFile)).exitCode).not.toBe(0)
+        expect(
+          (await run('/usr/bin/touch', join(home, 'outside'))).exitCode,
+        ).not.toBe(0)
+      } finally {
+        rmSync(home, { recursive: true, force: true })
+      }
+    },
+  )
 })
 
 describe('code_check comparisons', () => {
