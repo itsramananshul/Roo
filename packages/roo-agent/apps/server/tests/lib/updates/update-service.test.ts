@@ -9,7 +9,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { createUpdatesRoutes } from '../../../src/api/routes/updates'
 import {
   downloadReleaseAsset,
@@ -466,6 +466,7 @@ describe('install', () => {
       join(updatesDir, 'Roo-0.0.170-x64-setup.exe'),
     )
     expect(call.env.ROO_UPDATE_TARGET).toBe(dir)
+    expect(call.env.ROO_UPDATE_ALLUSERS).toBeUndefined()
     expect(call.env.ROO_UPDATE_VERSION).toBe('0.0.170')
     // PATH survives (under its canonical name) for the relaunched Roo; the
     // launcher's own settings do not.
@@ -473,6 +474,31 @@ describe('install', () => {
     expect(call.env.ROO_DIR).toBeUndefined()
     expect(call.env.ROO_TRUSTED_ORIGINS).toBeUndefined()
     expect(existsSync(join(updatesDir, 'roo-install-helper.ps1'))).toBe(true)
+  })
+
+  it('marks an install under Program Files as all-users', async () => {
+    windowsRelease()
+    const dir = fakeWindowsInstall()
+    const updatesDir = mkdtempSync(join(tmpdir(), 'roo-updates-'))
+    const { service, spawned } = makeService({
+      platform: 'win32',
+      arch: 'x64',
+      installDir: dir,
+      updatesDir,
+      env: {
+        SystemRoot: 'C:\\Windows',
+        ProgramFiles: dirname(dir),
+      },
+    })
+    await service.startDownload()
+    await service.waitForDownload()
+    const result = await service.install()
+    expect(result.platform).toBe('win32')
+    expect(spawned).toHaveLength(1)
+    const [call] = spawned
+    if (!call) throw new Error('helper was not spawned')
+    expect(call.env.ROO_UPDATE_TARGET).toBe(dir)
+    expect(call.env.ROO_UPDATE_ALLUSERS).toBe('1')
   })
 
   it('starts one helper when install is called twice at once', async () => {
