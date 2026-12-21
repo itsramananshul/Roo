@@ -13,9 +13,13 @@
  *   from the install folder to exit -> run setup silently into that folder
  *   -> check the installed version -> relaunch Roo
  *
- * The setup program is Roo's per-user Inno Setup installer
- * (packaging/windows/roo.iss), which upgrades in place and rolls itself back
- * on failure. A setup program that is not Roo's is rejected before Roo is
+ * The setup program is Roo's Inno Setup installer (packaging/windows/roo.iss),
+ * which upgrades in place and rolls itself back on failure. A per-user
+ * install is updated silently with /CURRENTUSER and no elevation. An
+ * all-users install (under Program Files) is updated with /ALLUSERS, which
+ * makes Windows show its UAC prompt; if the user declines, the update fails
+ * with a message asking for the new installer to be downloaded and run as
+ * administrator. A setup program that is not Roo's is rejected before Roo is
  * asked to close. If Roo was closed and the update then fails, the installed
  * Roo is relaunched. Only the install folder's processes, the setup program
  * and the helper's own log/result files are touched; %LOCALAPPDATA%\Roo
@@ -25,6 +29,8 @@
  *
  *   ROO_UPDATE_INSTALLER    downloaded Roo-<ver>-x64-setup.exe (required)
  *   ROO_UPDATE_TARGET       install folder holding Roo.exe (required)
+ *   ROO_UPDATE_ALLUSERS     1 for an install under Program Files: run setup
+ *                           elevated with /ALLUSERS (set by installer.ts)
  *   ROO_UPDATE_VERSION      version Roo.exe must report afterwards (optional)
  *   ROO_UPDATE_LOG          log file (default: next to the installer)
  *   ROO_UPDATE_RESULT       one-line JSON result file (optional)
@@ -54,6 +60,7 @@ if ($env:ROO_UPDATE_QUIT_GRACE) { $Grace = [int]$env:ROO_UPDATE_QUIT_GRACE }
 $Product = $env:ROO_UPDATE_PRODUCT
 if (-not $Product) { $Product = 'Roo' }
 $Runner = $env:ROO_UPDATE_RUNNER
+$AllUsers = $env:ROO_UPDATE_ALLUSERS -eq '1'
 $script:Stopped = $false
 
 function Write-Log([string]$Message) {
@@ -77,7 +84,11 @@ function Write-Result([string]$Outcome, [string]$Reason) {
 function Start-Roo {
   $exe = Join-Path $Target 'Roo.exe'
   if ($Relaunch -eq '1' -and (Test-Path -LiteralPath $exe -PathType Leaf)) {
-    try { Start-Process -FilePath $exe -WorkingDirectory $Target | Out-Null }
+    try {
+      Get-ChildItem Env: | Where-Object { $_.Name -like 'ROO_UPDATE_*' } |
+        ForEach-Object { Remove-Item -LiteralPath ('Env:' + $_.Name) -ErrorAction SilentlyContinue }
+      Start-Process -FilePath $exe -WorkingDirectory $Target | Out-Null
+    }
     catch { Write-Log ('could not relaunch Roo: ' + $_.Exception.Message) }
   }
 }
@@ -157,14 +168,32 @@ try {
 
   $setupLog = Join-Path (Split-Path -Parent $Log) 'setup.log'
   $arguments = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /NOCANCEL /DIR="' + $Target + '" /LOG="' + $setupLog + '"'
+  if ($AllUsers) {
+    $arguments += ' /ALLUSERS'
+  } else {
+    $arguments += ' /CURRENTUSER'
+  }
   $exe = $Installer
   if ($Runner) {
     $exe = $Runner
     $arguments = '"' + $Installer + '" ' + $arguments
   }
-  $setup = Start-Process -FilePath $exe -ArgumentList $arguments -WindowStyle Hidden -Wait -PassThru
-  if ($setup.ExitCode -ne 0) {
-    Fail ('Setup exited with code ' + $setup.ExitCode + '; see ' + $setupLog)
+  if ($AllUsers -and -not $Runner) {
+    Write-Log 'running setup elevated (/ALLUSERS)'
+    try {
+      $setup = Start-Process -FilePath $exe -ArgumentList $arguments -Verb RunAs -Wait -PassThru
+    } catch {
+      Write-Log ('elevating setup failed: ' + $_.Exception.Message)
+      Fail ('Administrator approval was needed to update Roo in ' + $Target + '. Download the new installer from the release page and run it as administrator.')
+    }
+  } else {
+    # The test runner stands in for setup and must not trigger UAC.
+    $setup = Start-Process -FilePath $exe -ArgumentList $arguments -WindowStyle Hidden -Wait -PassThru
+  }
+  if (-not $setup -or $setup.ExitCode -ne 0) {
+    $code = 'unknown'
+    if ($setup) { $code = [string]$setup.ExitCode }
+    Fail ('Setup exited with code ' + $code + '; see ' + $setupLog)
   }
   if ($Version) {
     $got = [Diagnostics.FileVersionInfo]::GetVersionInfo((Join-Path $Target 'Roo.exe')).ProductVersion

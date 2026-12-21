@@ -174,10 +174,35 @@ BROWSER_APP="$OUTER_APP/Contents/Resources/Browser.app"
 step "Creating the Roo app bundle"
 APPLESCRIPT="$WORK/launcher.applescript"
 cat > "$APPLESCRIPT" <<'APPLESCRIPT_END'
-on run
+on queueAndLaunch(theItems)
     set here to POSIX path of (path to me)
-    do shell script "nohup " & quoted form of (here & "Contents/Resources/launch.sh") & " >/dev/null 2>&1 &"
+    set helper to quoted form of (here & "Contents/Resources/roo-open-queue")
+    set launcher to quoted form of (here & "Contents/Resources/launch.sh")
+    set joined to ""
+    repeat with anItem in theItems
+        set joined to joined & " " & quoted form of (anItem as text)
+    end repeat
+    try
+        do shell script helper & joined
+    end try
+    do shell script "nohup " & launcher & " >/dev/null 2>&1 &"
+end queueAndLaunch
+
+on run
+    queueAndLaunch({})
 end run
+
+on open location theURL
+    queueAndLaunch({theURL})
+end open location
+
+on open theFiles
+    set paths to {}
+    repeat with aFile in theFiles
+        set end of paths to (POSIX path of aFile)
+    end repeat
+    queueAndLaunch(paths)
+end open
 APPLESCRIPT_END
 osacompile -o "$OUTER_APP" "$APPLESCRIPT"
 mkdir -p "$OUTER_APP/Contents/Resources"
@@ -261,6 +286,20 @@ for key in SUEnableAutomaticChecks SUAutomaticallyUpdate SUAllowsAutomaticUpdate
     plutil -insert "$key" -bool false "$PLIST"
   fi
 done
+# Only Roo.app should be listed as a browser and in Open With. The inner
+# Browser.app declares the same web handlers; LSHandlerRank None keeps it
+# launchable by path (launch.sh uses open -a) without claiming URLs or files.
+python3 -I - "$PLIST" <<'PY'
+import plistlib, sys
+path = sys.argv[1]
+with open(path, "rb") as file:
+    plist = plistlib.load(file)
+for key in ("CFBundleDocumentTypes", "CFBundleURLTypes"):
+    for entry in plist.get(key, []):
+        entry["LSHandlerRank"] = "None"
+with open(path, "wb") as file:
+    plistlib.dump(plist, file, fmt=plistlib.FMT_XML, sort_keys=False)
+PY
 # Permission prompts, Finder info and the Get Info version line carry the
 # product name. This is the same replacement the paks make, so the two agree.
 find "$BROWSER_APP/Contents/Resources" -name InfoPlist.strings -print0 |
@@ -857,6 +896,26 @@ plutil -replace CFBundleShortVersionString -string "$ROO_VERSION" "$OUTER_PLIST"
   plutil -insert CFBundleShortVersionString -string "$ROO_VERSION" "$OUTER_PLIST"
 plutil -replace CFBundleVersion -string "$ROO_VERSION" "$OUTER_PLIST" 2>/dev/null ||
   plutil -insert CFBundleVersion -string "$ROO_VERSION" "$OUTER_PLIST"
+# Roo is a web browser: declare the web-link and browser-document handlers on
+# the outer app so macOS lists the installed Roo.app in Default web browser
+# and Open With. The AppleScript applet queues what macOS hands it here and
+# launch.sh opens it in the browser profile.
+URL_TYPES='[
+  {"CFBundleTypeRole":"Viewer","CFBundleURLName":"Web site URL","CFBundleURLSchemes":["http","https"]}
+]'
+plutil -replace CFBundleURLTypes -json "$URL_TYPES" "$OUTER_PLIST" 2>/dev/null ||
+  plutil -insert CFBundleURLTypes -json "$URL_TYPES" "$OUTER_PLIST"
+DOCUMENT_TYPES='[
+  {"CFBundleTypeRole":"Viewer","LSHandlerRank":"Alternate","LSItemContentTypes":["public.html"]},
+  {"CFBundleTypeRole":"Viewer","LSHandlerRank":"Alternate","LSItemContentTypes":["public.xhtml"]},
+  {"CFBundleTypeRole":"Viewer","LSHandlerRank":"Alternate","LSItemContentTypes":["com.apple.webarchive"]},
+  {"CFBundleTypeRole":"Viewer","LSHandlerRank":"Alternate","LSItemContentTypes":["public.svg-image"]},
+  {"CFBundleTypeRole":"Viewer","LSHandlerRank":"Alternate","LSItemContentTypes":["com.adobe.pdf"]},
+  {"CFBundleTypeRole":"Viewer","LSHandlerRank":"Alternate","LSItemContentTypes":["org.ietf.mhtml"]},
+  {"CFBundleTypeRole":"Viewer","LSHandlerRank":"Alternate","LSItemContentTypes":["public.url"]}
+]'
+plutil -replace CFBundleDocumentTypes -json "$DOCUMENT_TYPES" "$OUTER_PLIST" 2>/dev/null ||
+  plutil -insert CFBundleDocumentTypes -json "$DOCUMENT_TYPES" "$OUTER_PLIST"
 # The local server runs under this app and starts the on-device speech helper
 # (roo-transcribe) for push-to-talk; macOS refuses speech recognition and the
 # microphone to an app whose Info.plist does not say why it wants them.
@@ -897,6 +956,8 @@ plutil -replace CFBundleExecutable -string "$LAUNCHER_EXE" "$BROWSER_PLIST"
 
 cc -O2 -Wall -Wextra -Werror -mmacosx-version-min=13.0 \
   -o "$OUTER_APP/Contents/Resources/roo-server-process" "$SCRIPT_DIR/tools/server-process.c"
+cc -O2 -Wall -Wextra -Werror -fobjc-arc -framework Foundation -mmacosx-version-min=13.0 \
+  -o "$OUTER_APP/Contents/Resources/roo-open-queue" "$SCRIPT_DIR/tools/open-queue.m"
 
 step "Signing"
 # A certificate kept on this Mac (tools/signing-identity.sh) gives every build
@@ -919,6 +980,8 @@ xattr -cr "$OUTER_APP" 2>/dev/null || true
 codesign --force "${SIGN_ARGS[@]}" --identifier com.roo.server "$SERVER_BIN"
 codesign --force "${SIGN_ARGS[@]}" --identifier com.roo.server-process \
   "$OUTER_APP/Contents/Resources/roo-server-process"
+codesign --force "${SIGN_ARGS[@]}" --identifier com.roo.open-queue \
+  "$OUTER_APP/Contents/Resources/roo-open-queue"
 if [ -f "$TRANSCRIBE_BIN" ]; then
   codesign --force "${SIGN_ARGS[@]}" --identifier com.roo.transcribe "$TRANSCRIBE_BIN"
 fi

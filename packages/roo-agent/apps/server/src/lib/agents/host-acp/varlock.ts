@@ -29,8 +29,9 @@ import {
   statSync,
 } from 'node:fs'
 import { homedir } from 'node:os'
-import { basename, isAbsolute, join } from 'node:path'
+import { basename, dirname, isAbsolute, join } from 'node:path'
 import type { AcpAgentType } from '@roo/shared/schemas/agent'
+import { logger } from '../../logger'
 import { isOpenCodeAgent } from '../acp/mcp-tool-timeouts'
 import type { AcpAgentDefinition } from '../agent-types'
 import { splitCommandLine } from './parse-command'
@@ -78,12 +79,14 @@ export interface VarlockOptions {
     home: string,
     env: NodeJS.ProcessEnv,
   ) => ReadonlySet<string>
+  /** Test seam for blocking child_process calls (e.g. Windows EINVAL). */
+  spawnSync?: typeof spawnSync
 }
 
 export interface VarlockSpawnInput extends VarlockOptions {
   agentType: AcpAgentType
   /** Agent definition for custom/type detection (optional for probes). */
-  agent?: Pick<AcpAgentDefinition, 'type' | 'customConfig'>
+  agent?: Pick<AcpAgentDefinition, 'type' | 'customConfig' | 'modelId'>
   /** The resolved argv Roo would spawn without varlock. */
   argv: readonly string[]
   /** Original custom agent launch command, before resolution. */
@@ -134,6 +137,70 @@ function findOnSearchPath(
     }
   }
   return null
+}
+
+const WINDOWS_CMD_META_CHARACTERS = /([()\][%!^"`<>&|;, *?])/gu
+
+function windowsCmdArgument(value: string): string {
+  return `"${value
+    .replace(/(?=(\\+?)?)\1"/gu, '$1$1\\"')
+    .replace(/(?=(\\+?)?)\1$/gu, '$1$1')}"`.replace(
+    WINDOWS_CMD_META_CHARACTERS,
+    '^$1',
+  )
+}
+
+function envValue(env: NodeJS.ProcessEnv, name: string): string | undefined {
+  const key = Object.keys(env).find(
+    (candidate) => candidate.toLowerCase() === name.toLowerCase(),
+  )
+  return key ? env[key] : undefined
+}
+
+export interface VarlockInvocation {
+  argv: string[]
+  windowsVerbatimArguments: boolean
+}
+
+/**
+ * Builds a runnable command for the varlock CLI. On Windows the CLI is an npm
+ * `.cmd` shim, which Bun cannot spawn directly (EINVAL): run its JS entrypoint
+ * through node instead, or fall back to cmd.exe for the shim.
+ */
+export function buildVarlockInvocation(
+  binary: string,
+  args: readonly string[],
+  env: NodeJS.ProcessEnv,
+  platform: NodeJS.Platform = process.platform,
+): VarlockInvocation {
+  if (platform === 'win32' && /\.(cmd|bat)$/i.test(binary)) {
+    const cliPath = join(
+      dirname(binary),
+      'node_modules',
+      'varlock',
+      'bin',
+      'cli.js',
+    )
+    if (isNonEmptyFile(cliPath)) {
+      const node = findOnSearchPath('node', pathValue(env, platform), platform)
+      if (node) {
+        return {
+          argv: [node, cliPath, ...args],
+          windowsVerbatimArguments: false,
+        }
+      }
+    }
+    const comspec = envValue(env, 'ComSpec')?.trim() || 'cmd.exe'
+    const commandLine = [binary, ...args].map(windowsCmdArgument).join(' ')
+    return {
+      argv: [comspec, '/d', '/s', '/c', `"${commandLine}"`],
+      windowsVerbatimArguments: true,
+    }
+  }
+  return {
+    argv: [binary, ...args],
+    windowsVerbatimArguments: false,
+  }
 }
 
 function varlockSearchPath(
@@ -454,9 +521,58 @@ const OPENCODE_ENV_FALLBACKS = [
   'GOOGLE_GENERATIVE_AI_API_KEY',
 ]
 
+function mergeRecordValues(left: unknown, right: unknown): unknown {
+  if (!isRecord(left) || !isRecord(right)) return right
+  const merged: Record<string, unknown> = { ...left }
+  for (const [key, value] of Object.entries(right)) {
+    merged[key] =
+      isRecord(merged[key]) && isRecord(value)
+        ? mergeRecordValues(merged[key], value)
+        : value
+  }
+  return merged
+}
+
+function openCodeProviderId(
+  configs: readonly unknown[],
+  agent?: Pick<AcpAgentDefinition, 'type' | 'customConfig' | 'modelId'>,
+): string {
+  let modelId = agent?.modelId?.trim()
+  if (!modelId) {
+    for (const config of configs) {
+      if (isRecord(config) && typeof config.model === 'string') {
+        const value = config.model.trim()
+        if (value.includes('/')) modelId = value
+      }
+    }
+  }
+  const slash = modelId?.indexOf('/') ?? -1
+  return modelId && slash > 0 ? modelId.slice(0, slash).trim() : ''
+}
+
+function openCodeProviders(configs: readonly unknown[]): Map<string, unknown> {
+  const providers = new Map<string, unknown>()
+  for (const config of configs) {
+    if (!isRecord(config)) continue
+    for (const source of [config.providers, config.provider]) {
+      if (!isRecord(source)) continue
+      for (const [id, provider] of Object.entries(source)) {
+        providers.set(
+          id,
+          providers.has(id)
+            ? mergeRecordValues(providers.get(id), provider)
+            : provider,
+        )
+      }
+    }
+  }
+  return providers
+}
+
 function analyzeOpenCode(
   home: string,
   env: NodeJS.ProcessEnv,
+  agent?: Pick<AcpAgentDefinition, 'type' | 'customConfig' | 'modelId'>,
 ): CredentialState {
   const missingEnvKeys = new Set<string>()
   let missingFile = false
@@ -525,13 +641,20 @@ function analyzeOpenCode(
     }
   }
 
-  for (const config of configs) {
-    if (!isRecord(config)) continue
-    if (isRecord(config.providers)) {
-      for (const provider of Object.values(config.providers)) walk(provider)
-    } else if (isRecord(config.provider)) {
-      for (const provider of Object.values(config.provider)) walk(provider)
+  const providerId = openCodeProviderId(configs, agent)
+  if (!providerId) {
+    // The provider serving this model cannot be determined, so credential
+    // state is unknown: leave the spawn unchanged rather than guessing.
+    return {
+      missingEnvKeys: new Set(),
+      missingFile: false,
+      signedInWithoutVarlock: true,
     }
+  }
+
+  const providers = openCodeProviders(configs)
+  if (providers.has(providerId)) {
+    walk(providers.get(providerId))
   }
 
   const dataHome = env.XDG_DATA_HOME?.trim() || join(home, '.local', 'share')
@@ -562,27 +685,57 @@ function readSchemaKeys(home: string): Set<string> {
   return keys
 }
 
+function runVarlockSync(
+  binary: string,
+  args: readonly string[],
+  env: NodeJS.ProcessEnv,
+  home: string,
+  platform: NodeJS.Platform,
+  spawn: typeof spawnSync,
+) {
+  const invocation = buildVarlockInvocation(binary, args, env, platform)
+  return spawn(invocation.argv[0] as string, invocation.argv.slice(1), {
+    encoding: 'utf8',
+    timeout: 3_000,
+    env,
+    cwd: home,
+    stdio: ['ignore', 'pipe', 'ignore'],
+    windowsHide: true,
+    windowsVerbatimArguments: invocation.windowsVerbatimArguments,
+  })
+}
+
 function defaultProvidedKeys(
   binary: string | null,
   sessionId: string | null,
   home: string,
   env: NodeJS.ProcessEnv,
+  platform: NodeJS.Platform,
+  spawn: typeof spawnSync,
 ): Set<string> {
   const keys = readSchemaKeys(home)
   if (!binary || !sessionId) return keys
-  const result = spawnSync(
-    binary,
-    ['proxy', 'env', '--full', '--session', sessionId, '--format', 'json'],
-    {
-      encoding: 'utf8',
-      timeout: 3_000,
+  let result: ReturnType<typeof spawnSync>
+  try {
+    result = runVarlockSync(
+      binary,
+      ['proxy', 'env', '--full', '--session', sessionId, '--format', 'json'],
       env,
-      cwd: home,
-      stdio: ['ignore', 'pipe', 'ignore'],
-      windowsHide: true,
-    },
-  )
-  if (result.status !== 0 || !result.stdout) return keys
+      home,
+      platform,
+      spawn,
+    )
+  } catch {
+    return keys
+  }
+  if (
+    result.error ||
+    result.status !== 0 ||
+    typeof result.stdout !== 'string' ||
+    !result.stdout
+  ) {
+    return keys
+  }
   try {
     const parsed: unknown = JSON.parse(result.stdout)
     if (isRecord(parsed)) {
@@ -594,38 +747,60 @@ function defaultProvidedKeys(
   return keys
 }
 
+interface VarlockSessionProbe {
+  sessionId: string | null
+  /** True when the probe could not be run or read, so its result is unknown. */
+  uncertain: boolean
+}
+
 function defaultVarlockSession(
   binary: string | null,
   env: NodeJS.ProcessEnv,
   home: string,
-): string | null {
+  platform: NodeJS.Platform,
+  spawn: typeof spawnSync,
+): VarlockSessionProbe {
   const fromEnv =
     env.__VARLOCK_PROXY_SESSION_ID?.trim() ||
     env.__VARLOCK_PROXY_SESSION_UUID?.trim()
-  if (fromEnv) return fromEnv
-  if (!binary) return null
-  const result = spawnSync(binary, ['proxy', 'status', '--format', 'json'], {
-    encoding: 'utf8',
-    timeout: 3_000,
-    env,
-    cwd: home,
-    stdio: ['ignore', 'pipe', 'ignore'],
-    windowsHide: true,
-  })
-  if (result.status !== 0 || !result.stdout) return null
+  if (fromEnv) return { sessionId: fromEnv, uncertain: false }
+  if (!binary) return { sessionId: null, uncertain: true }
+  let result: ReturnType<typeof spawnSync>
   try {
-    const parsed: unknown = JSON.parse(result.stdout)
-    if (!Array.isArray(parsed)) return null
-    for (const session of parsed) {
-      if (!isRecord(session) || session.endedAt) continue
-      const id =
-        session.id ?? session.sessionId ?? session.uuid ?? session.alias
-      if (typeof id === 'string' && id.trim()) return id
-    }
+    result = runVarlockSync(
+      binary,
+      ['proxy', 'status', '--format', 'json'],
+      env,
+      home,
+      platform,
+      spawn,
+    )
   } catch {
-    // No active session.
+    return { sessionId: null, uncertain: true }
   }
-  return null
+  if (
+    result.error ||
+    result.status !== 0 ||
+    typeof result.stdout !== 'string' ||
+    !result.stdout
+  ) {
+    return { sessionId: null, uncertain: true }
+  }
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(result.stdout)
+  } catch {
+    return { sessionId: null, uncertain: true }
+  }
+  if (!Array.isArray(parsed)) return { sessionId: null, uncertain: true }
+  for (const session of parsed) {
+    if (!isRecord(session) || session.endedAt) continue
+    const id = session.id ?? session.sessionId ?? session.uuid ?? session.alias
+    if (typeof id === 'string' && id.trim()) {
+      return { sessionId: id, uncertain: false }
+    }
+  }
+  return { sessionId: null, uncertain: false }
 }
 
 function shimForProgram(
@@ -634,15 +809,22 @@ function shimForProgram(
   program: string | null,
 ): string | null {
   if (!program) return null
-  const shim = join(varlockShimDir(home), program)
-  try {
-    const stats = statSync(shim)
-    if (!stats.isFile()) return null
-    if (platform !== 'win32') accessSync(shim, constants.X_OK)
-    return shim
-  } catch {
-    return null
+  const names =
+    platform === 'win32'
+      ? [program, `${program}.cmd`, `${program}.bat`, `${program}.exe`]
+      : [program]
+  for (const name of names) {
+    const shim = join(varlockShimDir(home), name)
+    try {
+      const stats = statSync(shim)
+      if (!stats.isFile()) continue
+      if (platform !== 'win32') accessSync(shim, constants.X_OK)
+      return shim
+    } catch {
+      // Try the next extension.
+    }
   }
+  return null
 }
 
 function replaceSpawnedProgram(
@@ -672,6 +854,8 @@ interface VarlockSetup {
   binary: string | null
   sessionId: string | null
   unlocked: boolean
+  /** The status probe failed, so whether a session exists is unknown. */
+  probeUncertain: boolean
   providedKeys: ReadonlySet<string>
   shimPath: string | null
   insideProxy: boolean
@@ -711,6 +895,7 @@ function resolveVarlockSetup(
       binary: null,
       sessionId: null,
       unlocked: false,
+      probeUncertain: false,
       providedKeys: new Set<string>(),
       shimPath: null,
       insideProxy: false,
@@ -728,25 +913,47 @@ function resolveVarlockSetup(
     platform,
     programName(input.customCommand),
   )
-  const sessionId = insideProxy
-    ? (env.__VARLOCK_PROXY_SESSION_ID ??
-      env.__VARLOCK_PROXY_SESSION_UUID ??
-      null)
-    : (input.resolveVarlockSession ?? defaultVarlockSession)(binary, env, home)
+  const spawn = input.spawnSync ?? spawnSync
+  let sessionId: string | null = null
+  let probeUncertain = false
+  if (insideProxy) {
+    sessionId =
+      env.__VARLOCK_PROXY_SESSION_ID ?? env.__VARLOCK_PROXY_SESSION_UUID ?? null
+  } else if (input.resolveVarlockSession) {
+    try {
+      sessionId = input.resolveVarlockSession(binary, env, home)
+    } catch {
+      probeUncertain = true
+    }
+  } else {
+    const probe = defaultVarlockSession(binary, env, home, platform, spawn)
+    sessionId = probe.sessionId
+    probeUncertain = probe.uncertain
+  }
   const unlocked = Boolean(sessionId)
-  const providedKeys = readProvidedKeys
-    ? (input.resolveVarlockProvidedKeys ?? defaultProvidedKeys)(
-        binary,
-        unlocked ? sessionId : null,
-        home,
-        env,
-      )
-    : new Set<string>()
+  const providedKeys = !readProvidedKeys
+    ? new Set<string>()
+    : input.resolveVarlockProvidedKeys
+      ? input.resolveVarlockProvidedKeys(
+          binary,
+          unlocked ? sessionId : null,
+          home,
+          env,
+        )
+      : defaultProvidedKeys(
+          binary,
+          unlocked ? sessionId : null,
+          home,
+          env,
+          platform,
+          spawn,
+        )
   return {
     present: true,
     binary,
     sessionId,
     unlocked,
+    probeUncertain,
     providedKeys,
     shimPath,
     insideProxy,
@@ -765,17 +972,16 @@ function preferVarlockShim(
 function varlockProxyArgv(
   setup: VarlockSetup,
   argv: readonly string[],
+  env: NodeJS.ProcessEnv,
+  platform: NodeJS.Platform,
 ): string[] | null {
   if (!setup.binary || !setup.sessionId) return null
-  return [
+  return buildVarlockInvocation(
     setup.binary,
-    'proxy',
-    'run',
-    '--session',
-    setup.sessionId,
-    '--',
-    ...argv,
-  ]
+    ['proxy', 'run', '--session', setup.sessionId, '--', ...argv],
+    env,
+    platform,
+  ).argv
 }
 
 function signedOutError(opencode: boolean): AcpAgentSetupError {
@@ -803,9 +1009,10 @@ function credentialStateFor(
   codex: boolean,
   home: string,
   effectiveEnv: NodeJS.ProcessEnv,
+  agent?: Pick<AcpAgentDefinition, 'type' | 'customConfig' | 'modelId'>,
 ): CredentialState | null {
   if (codex) return analyzeCodex(home, effectiveEnv)
-  if (opencode) return analyzeOpenCode(home, effectiveEnv)
+  if (opencode) return analyzeOpenCode(home, effectiveEnv, agent)
   return null
 }
 
@@ -815,6 +1022,7 @@ function applyUnlockedVarlock(
   setup: VarlockSetup,
   needsVarlock: boolean,
 ): VarlockSpawnResult | null {
+  if (!needsVarlock) return null
   const preferShim = Boolean(setup.shimPath)
   if (preferShim) {
     const rewritten = preferVarlockShim(
@@ -825,7 +1033,12 @@ function applyUnlockedVarlock(
     if (rewritten) return { argv: rewritten, via: 'shim' }
   }
   if (needsVarlock || preferShim) {
-    const wrapped = varlockProxyArgv(setup, argv)
+    const wrapped = varlockProxyArgv(
+      setup,
+      argv,
+      input.env ?? process.env,
+      input.platform ?? process.platform,
+    )
     if (wrapped) return { argv: wrapped, via: 'varlock-proxy' }
   }
   return null
@@ -848,7 +1061,13 @@ export function applyVarlockSpawn(
   const argv = [...input.argv]
   const opencode = isOpenCodeSpawn(input)
   const codex = isCodexSpawn(input)
-  const state = credentialStateFor(opencode, codex, home, effectiveEnv)
+  const state = credentialStateFor(
+    opencode,
+    codex,
+    home,
+    effectiveEnv,
+    input.agent,
+  )
   const setup = resolveVarlockSetup(input, env, home, platform, Boolean(state))
   const missingKeys = state?.missingEnvKeys ?? new Set<string>()
   const varlockCanSupply = [...missingKeys].some((key) =>
@@ -866,12 +1085,20 @@ export function applyVarlockSpawn(
     return { argv, via: 'unchanged' }
   }
 
+  if (setup.probeUncertain) {
+    logger.warn(
+      'varlock status could not be checked; launching the agent unchanged',
+      { agentType: input.agentType, platform },
+    )
+  }
   if (setup.unlocked) {
+    if (!needsVarlock) return { argv, via: 'unchanged' }
     const launched = applyUnlockedVarlock(input, argv, setup, needsVarlock)
     if (launched) return launched
   }
 
   if (needsVarlock && !setup.unlocked) {
+    if (setup.probeUncertain) return { argv, via: 'unchanged' }
     throw new AcpAgentSetupError(VARLOCK_LOCKED_MESSAGE, 'varlock_locked')
   }
   if (state && !credentialsSatisfied) {
