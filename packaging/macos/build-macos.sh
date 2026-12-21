@@ -6,10 +6,14 @@
 #   ./build-macos.sh
 #   ./build-macos.sh ~/Downloads/BrowserOS_neo_v0.52.1.1_arm64.dmg
 #   ROO_BROWSER_APP=/path/to/Roo.app ./build-macos.sh
+#   ROO_PREBUILT_BROWSER_APP=/path/to/Browser.app ./build-macos.sh
 #
 # A source-built Roo browser already has its product resources. The fallback
 # downloads or uses the pinned upstream DMG and applies the rebranded paks and
-# bundle changes for that exact build.
+# bundle changes for that exact build. ROO_PREBUILT_BROWSER_APP reuses the
+# inner Browser.app copied out of a published Roo DMG for Chromium only, so a
+# change to the extension, server or launcher can ship without rebuilding
+# Chromium; everything else is built fresh from this checkout.
 #
 # Output: dist/Roo-<ROO_VERSION>-arm64.dmg
 
@@ -51,6 +55,13 @@ STAGE="$WORK/stage"
 DIST="$SCRIPT_DIR/dist"
 DMG_PATH="${1:-$CACHE/BrowserOS_neo_v${BROWSER_VERSION}_arm64.dmg}"
 SOURCE_APP="${ROO_BROWSER_APP:-}"
+PREBUILT_BROWSER=0
+if [ -n "${ROO_PREBUILT_BROWSER_APP:-}" ]; then
+  [ -z "${ROO_BROWSER_APP:-}" ] ||
+    fail "Set only one of ROO_BROWSER_APP and ROO_PREBUILT_BROWSER_APP."
+  SOURCE_APP="$ROO_PREBUILT_BROWSER_APP"
+  PREBUILT_BROWSER=1
+fi
 USE_COMPONENT=0
 
 step() { printf '\n==> %s\n' "$1"; }
@@ -79,6 +90,13 @@ if [ -n "$SOURCE_APP" ]; then
   [ -f "$SOURCE_APP/Contents/Info.plist" ] || fail "Invalid Roo browser app: $SOURCE_APP"
   [ "$(plutil -extract CFBundleIdentifier raw "$SOURCE_APP/Contents/Info.plist")" = "com.roo.browser.navigator" ] ||
     fail "ROO_BROWSER_APP must be a release build of Roo's Chromium."
+  if [ "$PREBUILT_BROWSER" -eq 1 ]; then
+    # A published Roo DMG's Browser.app already carries the Roo launcher as its
+    # executable and Chromium moved aside as "Roo Browser".
+    [ "$(plutil -extract CFBundleExecutable raw "$SOURCE_APP/Contents/Info.plist")" = "Roo" ] &&
+      [ -x "$SOURCE_APP/Contents/MacOS/Roo Browser" ] ||
+      fail "ROO_PREBUILT_BROWSER_APP must be the Browser.app from a packaged Roo.app (MacOS/Roo and MacOS/Roo Browser)."
+  fi
   USE_COMPONENT=1
 else
   required_assets+=(paks/resources.pak paks/chrome_100_percent.pak
@@ -786,7 +804,11 @@ step "Adding the browser launcher"
 BROWSER_PLIST="$BROWSER_APP/Contents/Info.plist"
 REAL_BROWSER_EXE="$(plutil -extract CFBundleExecutable raw "$BROWSER_PLIST")"
 LAUNCHER_EXE="Roo"
-if [ "$REAL_BROWSER_EXE" = "$LAUNCHER_EXE" ]; then
+if [ "$PREBUILT_BROWSER" -eq 1 ]; then
+  # The packaged app already moved Chromium aside; compile this checkout's
+  # launcher over the old one so it matches tools/browser-launcher.m.
+  REAL_BROWSER_EXE="Roo Browser"
+elif [ "$REAL_BROWSER_EXE" = "$LAUNCHER_EXE" ]; then
   # Roo's own Chromium names its executable "Roo" too. Move it aside so the
   # launcher can take the bundle's executable name; the framework and helpers
   # are found relative to the bundle, not by this name.
