@@ -7,7 +7,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { delimiter, join } from 'node:path'
 import type { AcpAgentDefinition } from '../../../../src/lib/agents/agent-types'
 import { KNOWN_ACP_CLIS } from '../../../../src/lib/agents/discovery/known-acp-clis'
 import {
@@ -28,10 +28,50 @@ let root: string
 let shellBin: string
 let installerBin: string
 
-function fakeCli(dir: string, name: string, script: string) {
-  const path = join(dir, name)
-  writeFileSync(path, `#!/bin/sh\n${script}\n`)
-  chmodSync(path, 0o755)
+const isWindows = process.platform === 'win32'
+
+function cliPath(dir: string, name: string): string {
+  return join(dir, isWindows ? `${name}.cmd` : name)
+}
+
+function fakeCli(
+  dir: string,
+  name: string,
+  { version, help }: { version?: string; help?: string } = {},
+) {
+  const path = cliPath(dir, name)
+  if (isWindows) {
+    writeFileSync(
+      path,
+      [
+        '@echo off',
+        ...(version ? ['if "%~1"=="--version" goto version'] : []),
+        ...(help ? ['if "%~1"=="--help" goto help'] : []),
+        'exit /b 1',
+        ':version',
+        `echo(${version ?? ''}`,
+        'exit /b 0',
+        ':help',
+        ...(help ?? '').split('\n').map((line) => `echo(${line}`),
+        'exit /b 0',
+        '',
+      ].join('\r\n'),
+    )
+    return
+  }
+  writeFileSync(
+    path,
+    [
+      '#!/bin/sh',
+      'case "$1" in',
+      ...(version ? [`  --version) printf '%s\\n' '${version}' ;;`] : []),
+      ...(help ? [`  --help) printf '%s\\n' '${help}' ;;`] : []),
+      '  *) exit 1 ;;',
+      'esac',
+      '',
+    ].join('\n'),
+    { mode: 0o755 },
+  )
 }
 
 beforeAll(() => {
@@ -40,41 +80,21 @@ beforeAll(() => {
   installerBin = join(root, 'installer bin')
   mkdirSync(shellBin)
   mkdirSync(installerBin)
-  fakeCli(shellBin, 'claude', 'echo "2.1.0 (Claude Code)"')
-  fakeCli(
-    shellBin,
-    'gemini',
-    [
-      'case "$1" in',
-      '  --version) echo "0.9.0" ;;',
-      '  --help) echo "Options:"; echo "  --experimental-acp  Start in ACP mode" ;;',
-      'esac',
-    ].join('\n'),
-  )
-  fakeCli(
-    shellBin,
-    'goose',
-    [
-      'case "$1" in',
-      '  --version) echo "goose 1.0" ;;',
-      '  --help) echo "Commands:"; echo "  session  Start a session" ;;',
-      'esac',
-    ].join('\n'),
-  )
+  fakeCli(shellBin, 'claude', { version: '2.1.0 (Claude Code)' })
+  fakeCli(shellBin, 'gemini', {
+    version: '0.9.0',
+    help: 'Options:\n  --experimental-acp  Start in ACP mode',
+  })
+  fakeCli(shellBin, 'goose', {
+    version: 'goose 1.0',
+    help: 'Commands:\n  session  Start a session',
+  })
   // Found only in an installer directory the launcher's PATH lacks.
-  fakeCli(
-    installerBin,
-    'opencode',
-    [
-      'case "$1" in',
-      '  --version) echo "\u001b[1mopencode v2.0\u001b[0m" ;;',
-      '  --help) echo "Commands:"; echo "  acp   Start an ACP server" ;;',
-      'esac',
-    ].join('\n'),
-  )
-  // Present but not executable: must be ignored.
-  writeFileSync(join(shellBin, 'codex'), 'not a program')
-  chmodSync(join(shellBin, 'codex'), 0o644)
+  fakeCli(installerBin, 'opencode', {
+    version: 'opencode v2.0',
+    help: 'Commands:\n  acp   Start an ACP server',
+  })
+  mkdirSync(cliPath(shellBin, 'codex'))
 })
 
 afterAll(() => {
@@ -83,10 +103,10 @@ afterAll(() => {
 
 function environment(): ScanEnvironment {
   return {
-    searchPath: `${shellBin}:${installerBin}`,
+    searchPath: [shellBin, installerBin].join(delimiter),
     launchPath: shellBin,
-    platform: 'linux',
-    env: { PATH: `${shellBin}:/usr/bin:/bin` },
+    platform: process.platform,
+    env: process.env,
   }
 }
 
@@ -123,16 +143,23 @@ class MemoryStore {
 }
 
 describe('findExecutable', () => {
-  it('finds executables on the PATH and skips non-executable files', () => {
-    const search = `${shellBin}:${installerBin}`
-    expect(findExecutable('claude', search, 'linux')).toBe(
-      join(shellBin, 'claude'),
+  it('finds CLI files on PATH and ignores directories and missing programs', () => {
+    const { searchPath, platform } = environment()
+    expect(findExecutable('claude', searchPath, platform)).toBe(
+      cliPath(shellBin, 'claude'),
     )
-    expect(findExecutable('opencode', search, 'linux')).toBe(
-      join(installerBin, 'opencode'),
+    expect(findExecutable('opencode', searchPath, platform)).toBe(
+      cliPath(installerBin, 'opencode'),
     )
-    expect(findExecutable('codex', search, 'linux')).toBeNull()
-    expect(findExecutable('kimi', search, 'linux')).toBeNull()
+    expect(findExecutable('codex', searchPath, platform)).toBeNull()
+    expect(findExecutable('kimi', searchPath, platform)).toBeNull()
+  })
+
+  it.skipIf(isWindows)('requires POSIX execute permission on CLI files', () => {
+    const path = join(shellBin, 'without-execute-permission')
+    writeFileSync(path, '#!/bin/sh\nexit 0\n')
+    chmodSync(path, 0o644)
+    expect(findExecutable('without-execute-permission', shellBin)).toBeNull()
   })
 })
 
@@ -157,17 +184,35 @@ describe('shimSpawnTarget', () => {
   })
 })
 
-describe.skipIf(process.platform === 'win32')('runProbeCommand', () => {
+describe('runProbeCommand', () => {
   it('returns after its timeout when a child process holds the output open', async () => {
     const started = Date.now()
-    // sh is killed at the timeout; the sleep it started keeps stdout open.
+    // The probe is killed first. Its child still owns the inherited pipes.
+    const child =
+      'console.log("child ready", process.pid); setTimeout(() => {}, 22_000)'
+    const probe = `
+      require('node:child_process').spawn(
+        process.execPath, ['-e', ${JSON.stringify(child)}],
+        { stdio: ['ignore', 'inherit', 'inherit'] }
+      )
+    `
     const result = await runProbeCommand(
-      '/bin/sh',
-      ['-c', 'sleep 30; echo late'],
+      process.execPath,
+      ['-e', probe],
       process.env,
     )
+    const childPid = Number(/child ready (\d+)/.exec(result.stdout)?.[1])
+    const elapsed = Date.now() - started
+    if (childPid > 0 && elapsed < 20_000) {
+      try {
+        process.kill(childPid, 'SIGTERM')
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error
+      }
+    }
+    expect(childPid).toBeGreaterThan(0)
     expect(result.ok).toBe(false)
-    expect(Date.now() - started).toBeLessThan(20_000)
+    expect(elapsed).toBeLessThan(20_000)
   }, 25_000)
 })
 
@@ -210,17 +255,17 @@ describe('detectInstalledClis', () => {
   it('pins a working ACP executable shadowed by an earlier PATH entry', async () => {
     const shadowBin = join(root, 'shadow-bin')
     mkdirSync(shadowBin)
-    fakeCli(shadowBin, 'opencode', 'exit 1')
-    const searchPath = `${shadowBin}:${installerBin}`
+    fakeCli(shadowBin, 'opencode')
+    const searchPath = [shadowBin, installerBin].join(delimiter)
     const [detected] = await detectInstalledClis({
       catalog: [knownCli('opencode')],
       environment: { ...environment(), searchPath, launchPath: searchPath },
     })
 
-    expect(detected.path).toBe(join(installerBin, 'opencode'))
+    expect(detected.path).toBe(cliPath(installerBin, 'opencode'))
     expect(detected.launch).toEqual({
       agentType: 'custom',
-      command: `"${join(installerBin, 'opencode')}" acp`,
+      command: `"${cliPath(installerBin, 'opencode')}" acp`,
     })
   })
 
@@ -235,7 +280,7 @@ describe('detectInstalledClis', () => {
       'opencode',
     ])
     expect(byKind.claude).toMatchObject({
-      path: join(shellBin, 'claude'),
+      path: cliPath(shellBin, 'claude'),
       version: '2.1.0 (Claude Code)',
       launch: { agentType: 'claude' },
     })
@@ -251,7 +296,7 @@ describe('detectInstalledClis', () => {
       version: 'opencode v2.0',
       launch: {
         agentType: 'custom',
-        command: `"${join(installerBin, 'opencode')}" acp`,
+        command: `"${cliPath(installerBin, 'opencode')}" acp`,
       },
     })
   })
