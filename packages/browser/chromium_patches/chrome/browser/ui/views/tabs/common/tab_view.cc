@@ -1,5 +1,5 @@
 diff --git a/chrome/browser/ui/views/tabs/common/tab_view.cc b/chrome/browser/ui/views/tabs/common/tab_view.cc
-index cc16ff231e9376213c81a219a2e9e790b8c26f23..3565d42b8868ed47c792c1dd8a6e01d0fbd3e131 100644
+index cc16ff231e9376213c81a219a2e9e790b8c26f23..8c65a21bddb832e73c2ce6faa16becbddd9f7e28 100644
 --- a/chrome/browser/ui/views/tabs/common/tab_view.cc
 +++ b/chrome/browser/ui/views/tabs/common/tab_view.cc
 @@ -17,4 +17,6 @@
@@ -21,7 +21,19 @@ index cc16ff231e9376213c81a219a2e9e790b8c26f23..3565d42b8868ed47c792c1dd8a6e01d0
 +#include "ui/views/style/typography_provider.h"
  #include "ui/views/view.h"
  #include "ui/views/view_class_properties.h"
-@@ -1165,6 +1169,11 @@ void TabView::UpdateBorder() {
+@@ -1044,4 +1048,5 @@ void TabView::OnCollapseStateChanged(
+     tabs::VerticalTabStripCollapseState state) {
+   collapsed_ = state == tabs::VerticalTabStripCollapseState::kCollapsed;
++  UpdatePinnedTileIcon();
+ }
+
+@@ -1132,4 +1137,5 @@ void TabView::UpdateTabData(const tabs::TabData& data) {
+
+   icon_->SetData(tab_data_);
++  UpdatePinnedTileIcon();
+   icon_->SetActiveState(tab->IsActivated());
+   icon_->SetAttention(TabIcon::AttentionType::kBlockedWebContents,
+@@ -1165,6 +1171,11 @@ void TabView::UpdateBorder() {
 
    if (pinned_) {
 -    if (split_) {
@@ -35,7 +47,25 @@ index cc16ff231e9376213c81a219a2e9e790b8c26f23..3565d42b8868ed47c792c1dd8a6e01d0
 +      // Split tabs outline their container. Roo tiles use a neutral fill.
        SetBorder(views::CreateEmptyBorder(gfx::Insets(GetLayoutConstant(
            LayoutConstant::kVerticalTabPinnedBorderThickness))));
-@@ -1189,4 +1198,19 @@ void TabView::UpdateColors() {
+@@ -1181,5 +1192,17 @@ void TabView::UpdateBorder() {
+ }
+
++void TabView::UpdatePinnedTileIcon() {
++  const auto* tab = GetTabInterface();
++  const auto* browser = tab ? tab->GetBrowserWindowInterface() : nullptr;
++  const auto* prefs = browser ? browser->GetProfile()->GetPrefs() : nullptr;
++  const bool use_tile = orientation_ == TabStripOrientation::kVertical &&
++                        pinned_ && !collapsed_ && !split_ &&
++                        browseros::UsesNewLook(prefs) &&
++                        prefs->GetBoolean(browseros::prefs::kAppearancePinnedTiles);
++  icon_->SetPinnedTileContents(use_tile ? tab->GetContents() : nullptr);
++}
++
+ void TabView::UpdateColors() {
++  UpdatePinnedTileIcon();
+   UpdateContrastRatioValues();
+   if (auto* theme_provider = GetThemeProvider()) {
+@@ -1189,4 +1212,19 @@ void TabView::UpdateColors() {
    TabStyle::TabColors colors = tab_styling()->CalculateTargetColors();
    title_->SetEnabledColor(colors.foreground_color);
 +  const auto* tab = GetTabInterface();

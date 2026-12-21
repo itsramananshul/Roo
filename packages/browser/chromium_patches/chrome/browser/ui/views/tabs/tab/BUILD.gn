@@ -1,0 +1,20 @@
+diff --git a/chrome/browser/ui/views/tabs/tab/BUILD.gn b/chrome/browser/ui/views/tabs/tab/BUILD.gn
+index fa8027d36afc27dc864c4f229aecae6721375a97..cb43daa24b8a4e0504120a82a678246bfc311392 100644
+--- a/chrome/browser/ui/views/tabs/tab/BUILD.gn
++++ b/chrome/browser/ui/views/tabs/tab/BUILD.gn
+@@ -50,4 +50,5 @@ source_set("impl") {
+   deps = [
+     ":tab",
++    "//cc/paint",
+     "//chrome/app/vector_icons",
+     "//chrome/browser:browser_process",
+@@ -74,6 +75,9 @@ source_set("impl") {
+     "//chrome/browser/ui/window_metadata",
+     "//chrome/common",
++    "//components/favicon/core",
++    "//components/favicon_base",
+     "//components/feature_engagement/public",
+     "//content/public/browser",
++    "//third_party/blink/public/mojom:mojom_platform",
+     "//ui/base",
+     "//ui/views",
