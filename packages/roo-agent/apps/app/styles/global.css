@@ -793,6 +793,49 @@
   --roo-composer-border: var(--border);
 }
 
+@media (forced-colors: none) {
+  :root[data-roo-look="new"] {
+    --roo-scrollbar-thumb: color-mix(
+      in srgb,
+      var(--foreground) 40%,
+      transparent
+    );
+
+    &,
+    & :where(:not(.scrollbar-hide)) {
+      scrollbar-width: thin;
+      scrollbar-color: var(--roo-scrollbar-thumb) transparent;
+
+      /* Chromium's native thin scrollbars can still draw arrow buttons. */
+      @supports selector(::-webkit-scrollbar) {
+        scrollbar-width: auto;
+        scrollbar-color: auto;
+
+        &::-webkit-scrollbar {
+          width: 8px;
+          height: 8px;
+          background: transparent;
+        }
+
+        &::-webkit-scrollbar-button {
+          display: none;
+        }
+
+        &::-webkit-scrollbar-thumb {
+          border: 1px solid transparent;
+          border-radius: 8px;
+          background: transparent;
+          background-clip: padding-box;
+        }
+
+        &:is(:hover, :focus-within)::-webkit-scrollbar-thumb {
+          background-color: var(--roo-scrollbar-thumb);
+        }
+      }
+    }
+  }
+}
+
 :root[data-roo-look="new"] .roo-home-focus-grid,
 :root[data-roo-look="new"] .roo-home-blob {
   display: none;

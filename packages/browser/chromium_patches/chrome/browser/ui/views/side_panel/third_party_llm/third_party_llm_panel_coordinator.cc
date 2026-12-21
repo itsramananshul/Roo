@@ -1,9 +1,9 @@
 diff --git a/chrome/browser/ui/views/side_panel/third_party_llm/third_party_llm_panel_coordinator.cc b/chrome/browser/ui/views/side_panel/third_party_llm/third_party_llm_panel_coordinator.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..8e3c4350c1a4ff7335973742e5f6e483aa143c64
+index 0000000000000000000000000000000000000000..19935fe483646014928cc50e55857178cad747b3
 --- /dev/null
 +++ b/chrome/browser/ui/views/side_panel/third_party_llm/third_party_llm_panel_coordinator.cc
-@@ -0,0 +1,1795 @@
+@@ -0,0 +1,1871 @@
 +// Copyright 2024 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -56,6 +56,7 @@ index 0000000000000000000000000000000000000000..8e3c4350c1a4ff7335973742e5f6e483
 +#include "chrome/browser/ui/tabs/tab_strip_model.h"
 +#include "chrome/browser/ui/views/chrome_layout_provider.h"
 +#include "chrome/browser/ui/views/side_panel/third_party_llm/third_party_llm_view.h"
++#include "chrome/common/chrome_isolated_world_ids.h"
 +#include "chrome/grit/generated_resources.h"
 +#include "components/favicon/core/favicon_service.h"
 +#include "components/favicon_base/favicon_types.h"
@@ -183,6 +184,50 @@ index 0000000000000000000000000000000000000000..8e3c4350c1a4ff7335973742e5f6e483
 +    "roo.third_party_llm.selected_provider";
 +
 +constexpr int kPanelPadding = 10;
++
++// Give only the AI panel's document the same slim scrollbar as Roo's own UI.
++// A constructed stylesheet stays attached to this document across SPA routes.
++constexpr char16_t kInstallPanelScrollbars[] = uR"JS(
++  (() => {
++    const sheet = globalThis.rooAiPanelScrollbars ??= new CSSStyleSheet();
++    if (document.adoptedStyleSheets.includes(sheet)) return;
++    sheet.replaceSync(`
++      @media (forced-colors: none) {
++        :where(*) {
++          --roo-scrollbar-thumb: color-mix(in srgb, currentColor 40%, transparent);
++          scrollbar-width: thin;
++          scrollbar-color: var(--roo-scrollbar-thumb) transparent;
++        }
++        @supports selector(::-webkit-scrollbar) {
++          :where(*) { scrollbar-width: auto; scrollbar-color: auto; }
++          :where(*)::-webkit-scrollbar {
++            width: 8px;
++            height: 8px;
++            background: transparent;
++          }
++          :where(*)::-webkit-scrollbar-button { display: none; }
++          :where(*)::-webkit-scrollbar-thumb {
++            border: 1px solid transparent;
++            border-radius: 8px;
++            background: transparent;
++            background-clip: padding-box;
++          }
++          :where(:hover, :focus-within)::-webkit-scrollbar-thumb {
++            background-color: var(--roo-scrollbar-thumb);
++          }
++        }
++      }
++    `);
++    document.adoptedStyleSheets.push(sheet);
++  })();
++)JS";
++
++constexpr char16_t kRemovePanelScrollbars[] = uR"JS(
++  if (globalThis.rooAiPanelScrollbars) {
++    document.adoptedStyleSheets = document.adoptedStyleSheets.filter(
++        sheet => sheet !== globalThis.rooAiPanelScrollbars);
++  }
++)JS";
 +constexpr int kPillRadius = 18;
 +constexpr int kCardRadius = 18;
 +constexpr int kBorderWidth = 1;
@@ -335,6 +380,15 @@ index 0000000000000000000000000000000000000000..8e3c4350c1a4ff7335973742e5f6e483
 +  browser_collection_observation_.Observe(
 +      ProfileBrowserCollection::GetForProfile(profile));
 +  profile_observation_.Observe(&profile_.get());
++
++  if (profile->GetPrefs()->FindPreference(browseros::prefs::kAppearanceLook)) {
++    appearance_pref_registrar_.Init(profile->GetPrefs());
++    appearance_pref_registrar_.Add(
++        browseros::prefs::kAppearanceLook,
++        base::BindRepeating(
++            &ThirdPartyLlmPanelCoordinator::RefreshPanelScrollbars,
++            weak_factory_.GetWeakPtr()));
++  }
 +
 +  // Load providers from preferences
 +  LoadProvidersFromPrefs();
@@ -1378,7 +1432,28 @@ index 0000000000000000000000000000000000000000..8e3c4350c1a4ff7335973742e5f6e483
 +void ThirdPartyLlmPanelCoordinator::DidFinishLoad(
 +    content::RenderFrameHost* render_frame_host,
 +    const GURL& validated_url) {
-+  // Nothing to do on page load
++  if (render_frame_host->IsInPrimaryMainFrame() &&
++      browseros::UsesNewLook(GetProfile()->GetPrefs())) {
++    RefreshPanelScrollbars();
++  }
++}
++
++void ThirdPartyLlmPanelCoordinator::RefreshPanelScrollbars() {
++  if (!owned_web_contents_) {
++    return;
++  }
++
++  auto* frame = owned_web_contents_->GetPrimaryMainFrame();
++  if (!frame->IsRenderFrameLive() ||
++      !frame->GetLastCommittedURL().SchemeIsHTTPOrHTTPS()) {
++    return;
++  }
++
++  frame->ExecuteJavaScriptInIsolatedWorld(
++      browseros::UsesNewLook(GetProfile()->GetPrefs())
++          ? kInstallPanelScrollbars
++          : kRemovePanelScrollbars,
++      base::NullCallback(), ISOLATED_WORLD_ID_CHROME_INTERNAL);
 +}
 +
 +void ThirdPartyLlmPanelCoordinator::CleanupWebContents() {
@@ -1419,6 +1494,7 @@ index 0000000000000000000000000000000000000000..8e3c4350c1a4ff7335973742e5f6e483
 +  if (profile == GetProfile()) {
 +    // Profile is being destroyed - clean up WebContents if not already done
 +    CleanupWebContents();
++    appearance_pref_registrar_.Reset();
 +  }
 +}
 +
