@@ -463,19 +463,38 @@ BROWSER_EXE="$(/usr/bin/plutil -extract CFBundleExecutable raw "$BROWSER_APP/Con
 BROWSER_BIN="$BROWSER_APP/Contents/MacOS/$BROWSER_EXE"
 FRAMEWORK_DIR="$(/bin/ls -d "$BROWSER_APP/Contents/Frameworks/"*.framework | /usr/bin/head -n 1)"
 SERVER_BIN="$HERE/server/resources/bin/roo-server"
-# Roo builds before the rename shipped the server under its BrowserOS-era name.
-LEGACY_SERVER_BIN="$HERE/server/resources/bin/browseros_server"
+SERVER_PROCESS="$HERE/roo-server-process"
 
-DATA_ROOT="$HOME/Library/Application Support/Roo"
+DATA_ROOT="${ROO_DATA_ROOT:-$HOME/Library/Application Support/Roo}"
 # The browser profile lives under Roo's own data root so it is independent of any
 # existing BrowserOS install: a fresh Mac gets a working profile, and this one
 # keeps the profile created on 2026-12-08 that already holds the owner's
 # extensions. Override with ROO_PROFILE_DIR to reuse another profile deliberately.
 PROFILE_DIR="${ROO_PROFILE_DIR:-$DATA_ROOT/profile}"
-DATA_DIR="$DATA_ROOT/data"
+mkdir -p "$PROFILE_DIR" || exit 1
+PROFILE_DIR="$(cd "$PROFILE_DIR" && pwd -P)" || exit 1
+PROFILE_STATE="$PROFILE_DIR/.roo-launcher"
+SESSION_ROOT="$PROFILE_STATE"
+if [ "$PROFILE_DIR" = "$(cd "$DATA_ROOT/profile" 2>/dev/null && pwd -P)" ]; then
+  # Keep the default profile's existing database, logs, and setup marker.
+  SESSION_ROOT="$DATA_ROOT"
+fi
+DATA_DIR="$SESSION_ROOT/data"
 EXECUTION_DIR="$DATA_DIR/execution"
-LOG_DIR="$DATA_ROOT/logs"
-mkdir -p "$PROFILE_DIR" "$DATA_DIR" "$EXECUTION_DIR" "$LOG_DIR"
+LOG_DIR="$SESSION_ROOT/logs"
+SERVER_CONFIG="$SESSION_ROOT/server.config.json"
+SERVER_STATE="$PROFILE_STATE/server.pid"
+mkdir -p -m 700 "$PROFILE_STATE" "$EXECUTION_DIR" "$LOG_DIR" || exit 1
+
+case "${1:-}" in
+  --profile-locked|--profile-busy) ;;
+  *) exec "$SERVER_PROCESS" lock "$PROFILE_STATE/launcher.lock" "$HERE/launch.sh" ;;
+esac
+
+HEADLESS_ARGS=()
+if [ "${ROO_LAUNCHER_HEADLESS:-}" = "1" ]; then
+  HEADLESS_ARGS=(--headless=new --no-default-browser-check --use-mock-keychain)
+fi
 
 exec >>"$LOG_DIR/launcher.log" 2>&1
 echo "[$(date '+%Y-%m-%d %H:%M:%S')] launch"
@@ -484,8 +503,9 @@ SERVER_PORT="${ROO_SERVER_PORT:-9216}"
 CDP_PORT="${ROO_CDP_PORT:-9311}"
 
 free_port() {
-  local base="$1" port
+  local base="$1" excluded="${2:-0}" port
   for ((port = base; port < base + 100; port++)); do
+    if [ "$port" -eq "$excluded" ]; then continue; fi
     if ! /usr/bin/nc -z 127.0.0.1 "$port" >/dev/null 2>&1; then
       echo "$port"
       return 0
@@ -494,10 +514,11 @@ free_port() {
   return 1
 }
 
-SERVER_PORT="$(free_port "$SERVER_PORT")" || { echo "No free server port."; exit 1; }
-CDP_PORT="$(free_port "$CDP_PORT")" || { echo "No free debugging port."; exit 1; }
-
 show_error() {
+  if [ "${ROO_LAUNCHER_HEADLESS:-}" = "1" ]; then
+    echo "$1" >&2
+    return
+  fi
   /usr/bin/osascript -e "display dialog \"$1\" buttons {\"OK\"} default button 1 with title \"Roo\" with icon stop" >/dev/null 2>&1 || true
 }
 
@@ -526,8 +547,24 @@ open_pending_in_running_browser() {
   fi
 }
 
+# Escape the profile path and match the end of its browser argument.
+PROFILE_PATTERN="$(printf '%s\n' "$PROFILE_DIR" | /usr/bin/sed 's/[][\\.^$*+?(){}|]/\\&/g')"
+profile_browser_running() {
+  /usr/bin/pgrep -f -- "--user-data-dir=$PROFILE_PATTERN( --|$)" >/dev/null 2>&1
+}
+
+# A duplicate launch can arrive before the first browser has taken the profile.
+if [ "$1" = "--profile-busy" ]; then
+  if [ "${ROO_LAUNCHER_HEADLESS:-}" = "1" ]; then exit 0; fi
+  for ((i = 0; i < 40; i++)); do
+    if profile_browser_running; then break; fi
+    /bin/sleep 0.25
+  done
+fi
+
 # Double-clicking Roo while it is already running focuses the existing window.
-if /usr/bin/pgrep -f "user-data-dir=$PROFILE_DIR" >/dev/null 2>&1; then
+if profile_browser_running; then
+  if [ "${ROO_LAUNCHER_HEADLESS:-}" = "1" ]; then exit 0; fi
   take_pending_urls
   if [ "${#OPEN_URLS[@]}" -gt 0 ]; then
     /usr/bin/open -a "$BROWSER_APP" "${OPEN_URLS[@]}"
@@ -536,11 +573,15 @@ if /usr/bin/pgrep -f "user-data-dir=$PROFILE_DIR" >/dev/null 2>&1; then
   fi
   exit 0
 fi
+if [ "$1" = "--profile-busy" ]; then exit 0; fi
 take_pending_urls
 
-# A server left behind by an earlier session still holds its port.
-/usr/bin/pkill -f "$SERVER_BIN" >/dev/null 2>&1 || true
-/usr/bin/pkill -f "$LEGACY_SERVER_BIN" >/dev/null 2>&1 || true
+# Only a recorded process reparented to launchd can be a previous launcher's
+# orphan. Older releases leave no record, so their servers are left alone.
+"$SERVER_PROCESS" stop "$SERVER_STATE" "$SERVER_BIN" 1
+if [ "$?" -eq 1 ]; then echo "Could not stop the previous profile server."; fi
+SERVER_PORT="$(free_port "$SERVER_PORT")" || { echo "No free server port."; exit 1; }
+CDP_PORT="$(free_port "$CDP_PORT" "$SERVER_PORT")" || { echo "No free debugging port."; exit 1; }
 
 if [ "@ROO_USE_COMPONENT@" = "1" ]; then
   BROWSER_PREFIX=roo
@@ -574,6 +615,7 @@ CHROMIUM_VERSION="$(/bin/ls "$FRAMEWORK_DIR/Versions" | /usr/bin/grep -v '^Curre
   "--${BROWSER_PREFIX}-extensions-url=about:blank" \
   ${BROWSER_LOAD_ARGS[@]+"${BROWSER_LOAD_ARGS[@]}"} \
   --no-first-run \
+  ${HEADLESS_ARGS[@]+"${HEADLESS_ARGS[@]}"} \
   ${OPEN_URLS[@]+"${OPEN_URLS[@]}"} &
 BROWSER_PID=$!
 
@@ -597,13 +639,11 @@ open_pending_in_running_browser
 ( /bin/sleep 5; open_pending_in_running_browser ) >/dev/null 2>&1 &
 
 # The sidecar config is generated on every launch so the app stays relocatable.
-cat > "$DATA_ROOT/server.config.json" <<EOF
+CONFIG_TMP="$(/usr/bin/mktemp "$SERVER_CONFIG.XXXXXX")" || exit 1
+cat > "$CONFIG_TMP" <<EOF
 {
   "ports": { "server": $SERVER_PORT, "cdp": $CDP_PORT, "proxy": $SERVER_PORT },
-  "directories": {
-    "resources": "$HERE/server/resources",
-    "execution": "$EXECUTION_DIR"
-  },
+  "directories": {},
   "flags": { "allow_remote_in_mcp": false },
   "instance": {
     "client_id": "roo",
@@ -613,6 +653,13 @@ cat > "$DATA_ROOT/server.config.json" <<EOF
   }
 }
 EOF
+if ! /usr/bin/plutil -insert directories.resources -string "$HERE/server/resources" "$CONFIG_TMP" ||
+   ! /usr/bin/plutil -insert directories.execution -string "$EXECUTION_DIR" "$CONFIG_TMP" ||
+   ! /bin/mv -f "$CONFIG_TMP" "$SERVER_CONFIG"; then
+  /bin/rm -f "$CONFIG_TMP"
+  show_error "Roo could not write the configuration for this profile."
+  exit 1
+fi
 
 # Requests from Roo's panel carry this origin; passing it keeps the server's
 # allowlist explicit whichever server build is bundled.
@@ -636,19 +683,39 @@ warm_acp_adapter() {
     /usr/bin/touch "$marker"
   fi
 }
-(
-  warm_acp_adapter claude-agent-acp '@agentclientprotocol/claude-agent-acp@^0.115.1'
-  warm_acp_adapter codex-acp '@agentclientprotocol/codex-acp@^2.13.0'
-) >/dev/null 2>&1 &
+if [ "${ROO_LAUNCHER_HEADLESS:-}" != "1" ]; then
+  (
+    warm_acp_adapter claude-agent-acp '@agentclientprotocol/claude-agent-acp@^0.115.1'
+    warm_acp_adapter codex-acp '@agentclientprotocol/codex-acp@^2.13.0'
+  ) >/dev/null 2>&1 &
+fi
 
 # ROO_DIR keeps the server's state (db/roo.sqlite, moved once from
 # db/browseros.sqlite by the server) under Roo's data root.
 start_server() {
   NODE_ENV=production ROO_DIR="$DATA_DIR" \
     ROO_TRUSTED_ORIGINS="${ROO_TRUSTED_ORIGINS:-$ROO_EXTENSION_ORIGIN}" \
-    "$SERVER_BIN" --config "$DATA_ROOT/server.config.json" >>"$LOG_DIR/server.log" 2>&1 &
+    "$SERVER_PROCESS" run "$SERVER_STATE" "$SERVER_BIN" --config "$SERVER_CONFIG" \
+    >>"$LOG_DIR/server.log" 2>&1 &
   SERVER_PID=$!
 }
+cleanup() {
+  if [ -n "${SERVER_PID:-}" ]; then
+    # The child may still be switching from the recorder to roo-server.
+    local attempt
+    for ((attempt = 0; attempt < 10; attempt++)); do
+      if ! kill -0 "$SERVER_PID" 2>/dev/null; then break; fi
+      if "$SERVER_PROCESS" stop "$SERVER_STATE" "$SERVER_BIN" "$$"; then
+        wait "$SERVER_PID" 2>/dev/null || true
+        break
+      fi
+      /bin/sleep 0.05
+    done
+  fi
+}
+trap cleanup EXIT
+trap 'exit 0' INT TERM
+
 start_server
 
 healthy=0
@@ -661,13 +728,12 @@ for ((i = 0; i < 120; i++)); do
   /bin/sleep 0.25
 done
 if [ "$healthy" -ne 1 ]; then
-  kill "$SERVER_PID" 2>/dev/null || true
   show_error "Roo could not start its local server on port $SERVER_PORT. See $LOG_DIR/server.log."
   exit 1
 fi
 
 # Open the assistant's setup page while nothing is configured.
-SETUP_MARKER="$DATA_ROOT/setup-shown"
+SETUP_MARKER="$SESSION_ROOT/setup-shown"
 needs_setup=0
 if [ ! -f "$SETUP_MARKER" ]; then
   needs_setup=1
@@ -702,21 +768,12 @@ if [ "$needs_setup" -eq 1 ]; then
   fi
 fi
 
-cleanup() {
-  if [ -n "${SERVER_PID:-}" ] && kill -0 "$SERVER_PID" 2>/dev/null; then
-    kill "$SERVER_PID" 2>/dev/null || true
-    wait "$SERVER_PID" 2>/dev/null || true
-  fi
-}
-trap cleanup EXIT
-trap 'exit 0' INT TERM
-
 # chrome://restart and Relaunch replace the browser process: a relauncher
 # starts a new browser with the same arguments, so the first PID alone does
 # not tell whether Roo is still open.
 browser_running() {
   kill -0 "$BROWSER_PID" 2>/dev/null ||
-    /usr/bin/pgrep -f "user-data-dir=$PROFILE_DIR" >/dev/null 2>&1
+    profile_browser_running
 }
 
 # Keep the server up for as long as the browser is open. If it exits, every
@@ -820,6 +877,9 @@ cc -O2 -Wall -Werror -fobjc-arc -framework AppKit -mmacosx-version-min=13.0 \
   -o "$BROWSER_APP/Contents/MacOS/$LAUNCHER_EXE" "$SCRIPT_DIR/tools/browser-launcher.m"
 plutil -replace CFBundleExecutable -string "$LAUNCHER_EXE" "$BROWSER_PLIST"
 
+cc -O2 -Wall -Wextra -Werror -mmacosx-version-min=13.0 \
+  -o "$OUTER_APP/Contents/Resources/roo-server-process" "$SCRIPT_DIR/tools/server-process.c"
+
 step "Signing"
 # A certificate kept on this Mac (tools/signing-identity.sh) gives every build
 # the same designated requirement, so macOS keeps the permissions it granted
@@ -839,6 +899,8 @@ SIGN_ARGS=(--sign "$ROO_SIGN_IDENTITY")
 [ -n "$ROO_SIGN_KEYCHAIN" ] && SIGN_ARGS+=(--keychain "$ROO_SIGN_KEYCHAIN")
 xattr -cr "$OUTER_APP" 2>/dev/null || true
 codesign --force "${SIGN_ARGS[@]}" --identifier com.roo.server "$SERVER_BIN"
+codesign --force "${SIGN_ARGS[@]}" --identifier com.roo.server-process \
+  "$OUTER_APP/Contents/Resources/roo-server-process"
 if [ -f "$TRANSCRIBE_BIN" ]; then
   codesign --force "${SIGN_ARGS[@]}" --identifier com.roo.transcribe "$TRANSCRIBE_BIN"
 fi
