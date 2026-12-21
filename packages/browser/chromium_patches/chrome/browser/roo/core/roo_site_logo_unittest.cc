@@ -1,17 +1,22 @@
 diff --git a/chrome/browser/roo/core/roo_site_logo_unittest.cc b/chrome/browser/roo/core/roo_site_logo_unittest.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..866172453d886ccc2a9b87d319bd0143d0b9ff5a
+index 0000000000000000000000000000000000000000..2c490685d82014ec3136773f79861612f25f189f
 --- /dev/null
 +++ b/chrome/browser/roo/core/roo_site_logo_unittest.cc
-@@ -0,0 +1,60 @@
+@@ -0,0 +1,87 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
 +
 +#include "chrome/browser/roo/core/roo_site_logo.h"
 +
++#include <memory>
++
 +#include "testing/gtest/include/gtest/gtest.h"
 +#include "third_party/skia/include/core/SkColor.h"
++#include "ui/base/resource/resource_scale_factor.h"
++#include "ui/gfx/image/image_skia_rep.h"
++#include "ui/gfx/image/image_skia_source.h"
 +
 +namespace browseros {
 +namespace {
@@ -46,6 +51,28 @@ index 0000000000000000000000000000000000000000..866172453d886ccc2a9b87d319bd0143
 +  const auto edge_alpha = SkColorGetA(logo.bitmap.getColor(0, 0));
 +  EXPECT_GT(edge_alpha, 0U);
 +  EXPECT_LT(edge_alpha, 255U);
++}
++
++class LazyLogoSource : public gfx::ImageSkiaSource {
++ public:
++  gfx::ImageSkiaRep GetImageForScale(float scale) override {
++    SkBitmap bitmap;
++    bitmap.allocN32Pixels(16, 16);
++    bitmap.eraseColor(SK_ColorTRANSPARENT);
++    bitmap.erase(kDarkInk, SkIRect::MakeXYWH(4, 4, 8, 8));
++    return gfx::ImageSkiaRep(bitmap, scale);
++  }
++};
++
++TEST(RooSiteLogoTest, DecodesLazyCachedFaviconsBeforeCleaning) {
++  ui::test::ScopedSetSupportedResourceScaleFactors scales({ui::k100Percent});
++  const gfx::ImageSkia image(std::make_unique<LazyLogoSource>(),
++                            gfx::Size(16, 16));
++  ASSERT_TRUE(image.image_reps().empty());
++  const auto cleaned = CleanFavicon(image, kLightInk, kDarkSurface);
++  ASSERT_FALSE(cleaned.isNull());
++  EXPECT_EQ(cleaned.GetRepresentation(1.f).GetBitmap().getColor(8, 8),
++            kLightInk);
 +}
 +
 +TEST(RooSiteLogoTest, PreservesColoredArtwork) {

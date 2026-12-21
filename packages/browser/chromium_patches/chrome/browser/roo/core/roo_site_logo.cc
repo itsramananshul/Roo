@@ -1,9 +1,9 @@
 diff --git a/chrome/browser/roo/core/roo_site_logo.cc b/chrome/browser/roo/core/roo_site_logo.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..e72cffe0ae13bf23f8465144f3bf9aaa368112fd
+index 0000000000000000000000000000000000000000..be37ea57c073ef95d8db634c677c23f4e1fe087f
 --- /dev/null
 +++ b/chrome/browser/roo/core/roo_site_logo.cc
-@@ -0,0 +1,285 @@
+@@ -0,0 +1,287 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -251,6 +251,8 @@ index 0000000000000000000000000000000000000000..e72cffe0ae13bf23f8465144f3bf9aaa
 +gfx::ImageSkia CleanFavicon(const gfx::ImageSkia& source,
 +                            SkColor foreground,
 +                            SkColor background) {
++  // Cached tab favicons can decode their image representations on first use.
++  source.EnsureRepsForSupportedScales();
 +  gfx::ImageSkia result;
 +  for (const auto& rep : source.image_reps()) {
 +    auto logo = PrepareSiteLogo(rep.GetBitmap());
