@@ -1,5 +1,6 @@
 import type { FC } from 'react'
 import { Outlet, useLocation } from 'react-router'
+import { sanitizeAcpModelPreferences } from '@/modules/chat/acp-model-preference'
 import { ChatSessionProvider } from '@/modules/chat/chat-session-context'
 import { parseAccessMode } from '@/modules/chat/chat-types'
 import { NewTabFocusGrid } from './NewTabFocusGrid'
@@ -26,6 +27,9 @@ export const NewTabLayout: FC = () => {
     <ChatSessionProvider
       key={conversationId ?? 'new'}
       origin="newtab"
+      initialAcpModelPreferences={sanitizeAcpModelPreferences(
+        location.state?.acpModelPreferences,
+      )}
       initialAccessMode={parseAccessMode(params.get('access'))}
     >
       {content}

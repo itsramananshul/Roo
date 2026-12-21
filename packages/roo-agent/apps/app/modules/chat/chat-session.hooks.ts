@@ -136,6 +136,7 @@ export interface ChatSessionOptions {
   isIntegrationsSynced?: boolean
   /** Access mode a new conversation starts in, e.g. as picked on /home. */
   initialAccessMode?: ChatAccessMode
+  initialAcpModelPreferences?: AcpModelPreferences
 }
 
 const NEWTAB_SYSTEM_PROMPT = `IMPORTANT: The user is chatting from the New Tab page. When performing browser actions, ALWAYS open content in a NEW TAB rather than navigating the current tab. The user's new tab page should remain accessible.`
@@ -316,7 +317,9 @@ export const useChatSession = (options?: ChatSessionOptions) => {
     undefined,
   )
   const [acpModelPreferences, setAcpModelPreferences] =
-    useState<AcpModelPreferences>({})
+    useState<AcpModelPreferences>(
+      () => options?.initialAcpModelPreferences ?? {},
+    )
   useEffect(
     () =>
       observeAcpModelPreferences(setAcpModelPreferences, (error) => {
