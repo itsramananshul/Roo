@@ -1,6 +1,6 @@
 import type { UIMessage } from 'ai'
 import { RotateCcw } from 'lucide-react'
-import { type FC, Fragment } from 'react'
+import type { FC } from 'react'
 import PandaFace from '@/assets/roo_panda_face.png'
 import {
   Conversation,
@@ -144,7 +144,14 @@ export const ChatMessages: FC<ChatMessagesProps> = ({
             const showPreviews = !(isLastMessage && isStreaming)
 
             return (
-              <Fragment key={message.id}>
+              <div
+                key={message.id}
+                className={
+                  look === 'new'
+                    ? 'roo-message-row flex flex-col gap-2'
+                    : 'contents'
+                }
+              >
                 <Message
                   from={message.role}
                   data-message-id={message.id}
@@ -237,11 +244,13 @@ export const ChatMessages: FC<ChatMessagesProps> = ({
                       Interrupted by a restart and not resumed
                     </span>
                   )}
-                  {message.role === 'user' && !action && (
+                  {message.role === 'user' &&
+                  (!action || action.type === 'browseros') &&
+                  messageText.trim() ? (
                     <div className="roo-message-actions">
                       <UserMessageActions message={message} />
                     </div>
-                  )}
+                  ) : null}
                 </Message>
                 {message.role === 'assistant' &&
                 (!isLastMessage || !isStreaming) ? (
@@ -253,7 +262,7 @@ export const ChatMessages: FC<ChatMessagesProps> = ({
                     />
                   </div>
                 ) : null}
-              </Fragment>
+              </div>
             )
           })}
           <SteerQueueBubbles />
