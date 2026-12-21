@@ -349,6 +349,22 @@ features:
       # Chromium 155 removed the kVerticalTabs feature gate; retain pref sync.
       - chrome/browser/ui/tabs/vertical_tab_strip_state_controller.cc
       - chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc
+      - chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
+      - chrome/browser/ui/views/frame/vertical_tab_strip_region_view.h
+      - chrome/browser/ui/views/tabs/common/BUILD.gn
+      - chrome/browser/ui/views/tabs/common/pinned_tab_container_view.cc
+      - chrome/browser/ui/views/tabs/common/tab_group_view.cc
+      - chrome/browser/ui/views/tabs/common/vertical_tab_style_views.cc
+
+  roo-appearance:
+    description: "feat: Roo appearance, omnibox and profiles"
+    files:
+      - chrome/browser/ui/views/frame/browser_view.cc
+      - chrome/browser/ui/views/frame/browser_view.h
+      - chrome/browser/ui/views/location_bar/BUILD.gn
+      - chrome/browser/ui/views/location_bar/location_bar_view.cc
+      - chrome/browser/ui/views/location_bar/location_bar_view.h
+      - chrome/browser/ui/views/toolbar/toolbar_view.h
 
   chromium-urls:
     description: "feat: chromium urls for browseros"
