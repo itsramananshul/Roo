@@ -83,7 +83,7 @@ export const ChatMessages: FC<ChatMessagesProps> = ({
                 <div key={message.id} className="roo-message-row w-full">
                   {request && (
                     <Message from="user">
-                      <MessageContent>
+                      <MessageContent className="roo-v13-user-message">
                         <MessageResponse
                           components={LOCAL_FILE_MARKDOWN_COMPONENTS}
                         >
@@ -148,7 +148,13 @@ export const ChatMessages: FC<ChatMessagesProps> = ({
                   )}
                 >
                   {message.role === 'assistant' && <RooReplyMark />}
-                  <MessageContent>
+                  <MessageContent
+                    className={
+                      message.role === 'user'
+                        ? 'roo-v13-user-message'
+                        : undefined
+                    }
+                  >
                     {action ? (
                       <UserActionMessage action={action} />
                     ) : (
