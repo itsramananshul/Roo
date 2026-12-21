@@ -378,6 +378,13 @@
   }
   body {
     @apply bg-background text-foreground;
+    overflow-x: hidden;
+  }
+
+  html,
+  #root {
+    max-width: 100%;
+    overflow-x: hidden;
   }
 }
 
@@ -794,7 +801,7 @@
 }
 
 @media (forced-colors: none) {
-  :root[data-roo-look="new"] {
+  :root[data-roo-look] {
     --roo-scrollbar-thumb: color-mix(
       in srgb,
       var(--foreground) 40%,
@@ -1613,7 +1620,8 @@
 
 :root[data-roo-look="new"] .roo-v13-mention [cmdk-list] {
   max-height: 220px;
-  scrollbar-width: thin;
+  scrollbar-width: auto;
+  scrollbar-color: auto;
 }
 
 :root[data-roo-look="new"] .roo-v13-mention [cmdk-group-heading] {

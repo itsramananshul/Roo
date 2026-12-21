@@ -18,6 +18,11 @@ ROO_STRING_REPLACEMENTS = (
     (r"(Google)(?! Play)", "Roo"),
     (r"Chromium", "Roo"),
     (r"Chrome", "Roo"),
+    # The profile menu is Title Case on every desktop; Windows otherwise
+    # picks Chromium's sentence-case strings and drifts from macOS.
+    (r"Other Roo profiles", "Other Roo Profiles"),
+    (r"Manage Roo profiles", "Manage Roo Profiles"),
+    (r"Add Roo profile", "Add Roo Profile"),
 )
 
 BROWSEROS_PRODUCT = ProductDescriptor.define(
