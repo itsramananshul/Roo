@@ -177,6 +177,22 @@ features:
       - chrome/browser/resources/settings/settings_ui/settings_ui.ts
       - chrome/browser/resources/settings/settings_vars.css
 
+  appearance-overlay-scrollbars:
+    description: "style: per-page overlay scrollbars in New look"
+    files:
+      - cc/layers/painted_scrollbar_layer_impl.cc
+      - cc/trees/layer_tree_impl.cc
+      - third_party/blink/common/web_preferences/web_preferences_mojom_traits.cc
+      - third_party/blink/public/common/web_preferences/web_preferences.h
+      - third_party/blink/public/common/web_preferences/web_preferences_mojom_traits.h
+      - third_party/blink/public/mojom/webpreferences/web_preferences.mojom
+      - third_party/blink/renderer/core/exported/web_view_impl.cc
+      - third_party/blink/renderer/core/exported/web_view_test.cc
+      - third_party/blink/renderer/core/frame/settings.json5
+      - third_party/blink/renderer/core/page/page.cc
+      - third_party/blink/renderer/core/scroll/scrollbar_theme_overlay.cc
+      - third_party/blink/renderer/core/scroll/scrollbar_theme_overlay.h
+
   # ── LAYER 4: FEATURES ─────────────────────────────────────
 
   api:

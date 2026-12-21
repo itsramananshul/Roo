@@ -1,9 +1,9 @@
 diff --git a/chrome/browser/ui/views/side_panel/third_party_llm/third_party_llm_panel_coordinator.cc b/chrome/browser/ui/views/side_panel/third_party_llm/third_party_llm_panel_coordinator.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..078be59ce183c30fa5f7024afad98525037ccbc4
+index 0000000000000000000000000000000000000000..8e3c4350c1a4ff7335973742e5f6e483aa143c64
 --- /dev/null
 +++ b/chrome/browser/ui/views/side_panel/third_party_llm/third_party_llm_panel_coordinator.cc
-@@ -0,0 +1,1778 @@
+@@ -0,0 +1,1795 @@
 +// Copyright 2024 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -1675,7 +1675,8 @@ index 0000000000000000000000000000000000000000..078be59ce183c30fa5f7024afad98525
 +}
 +
 +void ThirdPartyLlmPanelCoordinator::ShowProviderMenu() {
-+  if (!provider_selector_ || providers_.empty()) {
++  if (!provider_selector_ || providers_.empty() ||
++      (provider_menu_runner_ && provider_menu_runner_->IsRunning())) {
 +    return;
 +  }
 +
@@ -1693,8 +1694,24 @@ index 0000000000000000000000000000000000000000..078be59ce183c30fa5f7024afad98525
 +    }
 +  }
 +
++  base::RepeatingClosure on_closed;
++#if BUILDFLAG(IS_WIN)
++  if (browseros::UsesNewLook(GetProfile()->GetPrefs())) {
++    // A tooltip scheduled while hovering the pill can cover the first item
++    // after the menu opens. Restore it when the menu releases the pill.
++    provider_selector_->SetTooltipText(std::u16string());
++    on_closed = base::BindRepeating(
++        [](base::WeakPtr<ThirdPartyLlmPanelCoordinator> coordinator) {
++          if (coordinator && coordinator->provider_selector_) {
++            coordinator->provider_selector_->SetTooltipText(u"Choose AI");
++          }
++        },
++        weak_factory_.GetWeakPtr());
++  }
++#endif
 +  provider_menu_runner_ = std::make_unique<views::MenuRunner>(
-+      provider_menu_model_.get(), views::MenuRunner::NO_FLAGS);
++      provider_menu_model_.get(), views::MenuRunner::NO_FLAGS,
++      std::move(on_closed));
 +  provider_menu_runner_->RunMenuAt(
 +      provider_selector_->GetWidget(),
 +      nullptr,  // button controller
