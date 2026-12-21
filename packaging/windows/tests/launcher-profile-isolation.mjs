@@ -2,7 +2,7 @@
 // This integration test starts two headless browsers from a single staged copy.
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { mkdir, mkdtemp, readFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -56,16 +56,22 @@ const currentServerPid = text => Number([...text.matchAll(/server started, pid (
 
 async function launch(instance) {
   await mkdir(instance.dir, { recursive: true })
+  const profileDir = path.join(instance.dir, 'profile')
+  await mkdir(path.join(profileDir, 'Default'), { recursive: true })
+  await writeFile(path.join(profileDir, 'Default', 'Preferences'), JSON.stringify({
+    roo: { onboarding_completed: true },
+    profile: { default_content_setting_values: { notifications: 2 } },
+  }))
   instance.child = spawn(launcher, [], {
     windowsHide: true,
     env: {
       ...process.env,
       ROO_DATA_ROOT: instance.dir,
-      ROO_PROFILE_DIR: path.join(instance.dir, 'profile'),
+      ROO_PROFILE_DIR: profileDir,
       ROO_SERVER_PORT: String(instance.server),
       ROO_CDP_PORT: String(instance.cdp),
       ROO_NO_DIALOG: '1',
-      ROO_EXTRA_BROWSER_ARGS: '--headless=new --no-default-browser-check',
+      ROO_EXTRA_BROWSER_ARGS: '--headless=new --no-first-run --no-default-browser-check --disable-notifications --deny-permission-prompts',
     },
     stdio: 'ignore',
   })

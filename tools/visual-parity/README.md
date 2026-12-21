@@ -43,3 +43,24 @@ To generate the side-by-side review when both sets are available, set
 `ROO_PARITY_REFERENCE` to the other machine's copied output directory before
 capturing. Open `comparison.html` from the new output directory. Each column
 links to the original PNG at its captured resolution.
+
+## Test and QA browser launches
+
+Every automated, test and QA browser launch must be quiet and must never prompt
+the desktop for permissions:
+
+- Pass `--disable-notifications`, `--deny-permission-prompts`, `--no-first-run`
+  and `--no-default-browser-check` on the browser command line.
+- Seed `profile.default_content_setting_values.notifications = 2` in the
+  disposable profile's `Default/Preferences` file before the browser starts.
+- Never request notification authorization through `UNUserNotificationCenter`
+  or `requestAuthorization` under a test or QA flag.
+- Never use `open`, LaunchServices, `NSWorkspace` or another shell hand-off to
+  start a QA bundle. Execute the staged binary directly, as `capture.mjs` does
+  for both the browser and the local server.
+
+`capture.mjs` follows this policy for every capture run. Packaging launcher
+tests keep their notification-blocking flags and preference seeding inside the
+headless/test path (`ROO_LAUNCHER_HEADLESS=1`, `ROO_EXTRA_BROWSER_ARGS`, or a
+test-only profile), so ordinary production launches keep notifications
+enabled.
