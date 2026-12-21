@@ -1,9 +1,9 @@
 diff --git a/chrome/browser/roo/core/BUILD.gn b/chrome/browser/roo/core/BUILD.gn
 new file mode 100644
-index 0000000000000000000000000000000000000000..5ec80ee15800b1ebef2e8318944d2677f9316315
+index 0000000000000000000000000000000000000000..9e28e2e1c399c6e6fad8564e0b69894402966e56
 --- /dev/null
 +++ b/chrome/browser/roo/core/BUILD.gn
-@@ -0,0 +1,125 @@
+@@ -0,0 +1,126 @@
 +# Copyright 2024 The Chromium Authors
 +# Use of this source code is governed by a BSD-style license that can be
 +# found in the LICENSE file.
@@ -79,6 +79,7 @@ index 0000000000000000000000000000000000000000..5ec80ee15800b1ebef2e8318944d2677
 +  deps = [
 +    ":site_logo",
 +    "//testing/gtest",
++    "//ui/base",
 +  ]
 +}
 +

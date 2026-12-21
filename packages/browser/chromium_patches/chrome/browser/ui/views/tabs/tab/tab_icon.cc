@@ -1,5 +1,5 @@
 diff --git a/chrome/browser/ui/views/tabs/tab/tab_icon.cc b/chrome/browser/ui/views/tabs/tab/tab_icon.cc
-index 496a254fc9e4943b14e918a63eedb936e6644310..0ecdb78a5d580139b3f7a710e566db95b223b88f 100644
+index 496a254fc9e4943b14e918a63eedb936e6644310..91362961a72b94cd3a04dfd33faf600a68629501 100644
 --- a/chrome/browser/ui/views/tabs/tab/tab_icon.cc
 +++ b/chrome/browser/ui/views/tabs/tab/tab_icon.cc
 @@ -6,5 +6,18 @@
@@ -446,7 +446,7 @@ index 496a254fc9e4943b14e918a63eedb936e6644310..0ecdb78a5d580139b3f7a710e566db95
 +}
 +
  void TabIcon::UpdateThemedFavicon() {
-@@ -720,3 +1125,12 @@ void TabIcon::UpdateThemedFavicon() {
+@@ -720,3 +1125,8 @@ void TabIcon::UpdateThemedFavicon() {
 
 -  if (!GetNonDefaultFavicon() || should_themify_favicon_) {
 +  if (!site_monogram_.empty() && GetNonDefaultFavicon() &&
@@ -454,9 +454,5 @@ index 496a254fc9e4943b14e918a63eedb936e6644310..0ecdb78a5d580139b3f7a710e566db95
 +    const auto ink = GetFaviconForeground();
 +    themed_favicon_ = browseros::CleanFavicon(
 +        favicon_.Rasterize(GetColorProvider()), ink, GetFaviconBackground());
-+    if (themed_favicon_.isNull()) {
-+      themed_favicon_ =
-+          browseros::SiteMonogram(site_monogram_, ink, gfx::kFaviconSize);
-+    }
 +  } else if (!GetNonDefaultFavicon() || should_themify_favicon_) {
      themed_favicon_ = tabs::ThemeFaviconForTab(
