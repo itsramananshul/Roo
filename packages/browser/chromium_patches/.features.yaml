@@ -218,6 +218,8 @@ features:
       - chrome/browser/extensions/component_loader.cc
       - chrome/browser/extensions/component_loader.h
       - chrome/browser/extensions/standard_management_policy_provider.cc
+      - chrome/browser/roo/core/roo_action_utils.h
+      - chrome/browser/ui/views/side_panel/side_panel_toolbar_pinning_controller.cc
       - extensions/browser/extension_registrar.cc
       - extensions/browser/extension_registrar_unittest.cc
       - extensions/browser/ui_util.cc
