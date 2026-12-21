@@ -1,5 +1,5 @@
 diff --git a/chrome/browser/ui/views/frame/browser_view.cc b/chrome/browser/ui/views/frame/browser_view.cc
-index ea25c0c141ee6ee464049f39af1b349c0dd3a014..164a360f5e49326a804ed51ac03e462e89bc7a03 100644
+index ea25c0c141ee6ee464049f39af1b349c0dd3a014..f147966bd152f7d9b6b434a97937489a72f610be 100644
 --- a/chrome/browser/ui/views/frame/browser_view.cc
 +++ b/chrome/browser/ui/views/frame/browser_view.cc
 @@ -59,6 +59,8 @@
@@ -146,9 +146,9 @@ index ea25c0c141ee6ee464049f39af1b349c0dd3a014..164a360f5e49326a804ed51ac03e462e
 +              prefs->GetInteger(browseros::prefs::kAppearanceProfileIntensity),
 +              0, 60) / 100.0f;
 +          if (weight > 0.0) {
-+            const bool dark = ThemeServiceFactory::GetForProfile(view->GetProfile())
-+                                  ->GetBrowserColorScheme() ==
-+                              ThemeService::BrowserColorScheme::kDark;
++            const bool dark =
++                ThemeServiceFactory::GetForProfile(view->GetProfile())
++                    ->BrowserUsesDarkColors();
 +            tint = color_utils::AlphaBlend(
 +                SkColorSetA(rgb, SK_AlphaOPAQUE),
 +                dark ? SkColorSetRGB(0x19, 0x1A, 0x1C) : SK_ColorWHITE,
