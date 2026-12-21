@@ -294,6 +294,7 @@ export const ChatFooter: FC<ChatFooterProps> = ({
                 {contextTabs}
                 {apps}
                 {attachmentTools}
+                {workspace}
                 {memory}
               </PopoverContent>
             </Popover>
@@ -314,7 +315,7 @@ export const ChatFooter: FC<ChatFooterProps> = ({
               {!compact && memory}
             </>
           }
-          inlineTools={workspace}
+          inlineTools={compact ? undefined : workspace}
         />
       </div>
     </footer>
