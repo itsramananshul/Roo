@@ -1,5 +1,5 @@
 diff --git a/chrome/browser/ui/views/toolbar/pinned_action_toolbar_button.cc b/chrome/browser/ui/views/toolbar/pinned_action_toolbar_button.cc
-index 80dbf1e8b81ecba427928e58f012a67aafa988db..faec4663eaa5cddb93cab404f36ca5c6554f3458 100644
+index 80dbf1e8b81ecba427928e58f012a67aafa988db..17ade811947695c0a343f8459910c495386a1084 100644
 --- a/chrome/browser/ui/views/toolbar/pinned_action_toolbar_button.cc
 +++ b/chrome/browser/ui/views/toolbar/pinned_action_toolbar_button.cc
 @@ -13,13 +13,19 @@
@@ -37,7 +37,7 @@ index 80dbf1e8b81ecba427928e58f012a67aafa988db..faec4663eaa5cddb93cab404f36ca5c6
 @@ -97,6 +107,28 @@ PinnedActionToolbarButton::PinnedActionToolbarButton(
    GetViewAccessibility().SetDescription(
        std::u16string(), ax::mojom::DescriptionFrom::kAttributeExplicitlyEmpty);
- 
+
 +  // Set text from action item if available for BrowserOS actions
 +  if (auto* action_item = container_->GetActionItemFor(action_id)) {
 +    if (browseros::IsBrowserOSAction(action_id)) {
@@ -66,7 +66,7 @@ index 80dbf1e8b81ecba427928e58f012a67aafa988db..faec4663eaa5cddb93cab404f36ca5c6
 @@ -236,6 +268,30 @@ void PinnedActionToolbarButton::OnMouseReleased(const ui::MouseEvent& event) {
    skip_execution_ = false;
  }
- 
+
 +void PinnedActionToolbarButton::UpdateLabelVisibility() {
 +  if (!browseros::IsBrowserOSAction(action_id_)) {
 +    return;
@@ -97,7 +97,7 @@ index 80dbf1e8b81ecba427928e58f012a67aafa988db..faec4663eaa5cddb93cab404f36ca5c6
 @@ -248,7 +304,11 @@ void PinnedActionToolbarButton::UpdateIcon() {
                                      ? icons->touch_icon
                                      : icons->icon;
- 
+
 -  if (is_icon_visible_ && action_engaged_) {
 +  if (action_id_ == kActionSidePanelShowThirdPartyLlm) {
 +    const SkColor blue = GetColorProvider()->GetColor(kColorRooAiChatIcon);
@@ -107,10 +107,10 @@ index 80dbf1e8b81ecba427928e58f012a67aafa988db..faec4663eaa5cddb93cab404f36ca5c6
      UpdateIconsWithColors(
          icon, GetColorProvider()->GetColor(kColorToolbarActionItemEngaged),
          GetColorProvider()->GetColor(kColorToolbarActionItemEngaged),
-@@ -341,6 +401,26 @@ void PinnedActionToolbarButtonActionViewInterface::ActionItemChangedImpl(
+@@ -341,6 +401,31 @@ void PinnedActionToolbarButtonActionViewInterface::ActionItemChangedImpl(
      }
    }
- 
+
 +  // Update the text from the action item for BrowserOS actions
 +  if (browseros::IsBrowserOSAction(action_view_->GetActionId())) {
 +    // Check if labels should be shown
@@ -120,7 +120,12 @@ index 80dbf1e8b81ecba427928e58f012a67aafa988db..faec4663eaa5cddb93cab404f36ca5c6
 +          action_view_->browser()->GetProfile()->GetPrefs());
 +    }
 +
-+    if (show_labels) {
++    const bool use_panda_only =
++        action_view_->GetActionId() == kActionRooAgent &&
++        action_view_->browser() &&
++        browseros::UsesNewLook(
++            action_view_->browser()->GetProfile()->GetPrefs());
++    if (show_labels && !use_panda_only) {
 +      // Use LabelButton::SetText directly to set permanent text
 +      action_view_->views::LabelButton::SetText(action_item->GetText());
 +      // Ensure the text is visible
