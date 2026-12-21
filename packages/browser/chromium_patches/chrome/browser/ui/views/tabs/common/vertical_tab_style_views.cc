@@ -1,17 +1,15 @@
 diff --git a/chrome/browser/ui/views/tabs/common/vertical_tab_style_views.cc b/chrome/browser/ui/views/tabs/common/vertical_tab_style_views.cc
-index dd7a0a899fae671287402c2672ffd7931b773636..6ff948549f3282025fc4bd126a2aa07c3a512737 100644
+index dd7a0a899fae671287402c2672ffd7931b773636..5d0eca8de14018e44903a7cc5f8138872f51ccde 100644
 --- a/chrome/browser/ui/views/tabs/common/vertical_tab_style_views.cc
 +++ b/chrome/browser/ui/views/tabs/common/vertical_tab_style_views.cc
-@@ -3,12 +3,20 @@
- // found in the LICENSE file.
-
+@@ -5,8 +5,16 @@
  #include "chrome/browser/ui/views/tabs/common/vertical_tab_style_views.h"
-
+ 
 +#include <algorithm>
 +#include <cstdint>
  #include <optional>
  #include <string>
-
+ 
 +#include "chrome/browser/profiles/profile.h"
 +#include "chrome/browser/roo/core/roo_appearance_metrics.h"
 +#include "chrome/browser/roo/core/roo_prefs.h"
@@ -21,22 +19,14 @@ index dd7a0a899fae671287402c2672ffd7931b773636..6ff948549f3282025fc4bd126a2aa07c
 +#include "components/prefs/pref_service.h"
  #include "chrome/browser/ui/layout_constants.h"
  #include "chrome/browser/ui/views/frame/browser_frame_view.h"
- #include "chrome/browser/ui/views/tabs/common/tab_collection_node.h"
- #include "chrome/browser/ui/views/tabs/common/tab_strip_collection_controller.h"
-@@ -19,8 +27,9 @@
- #include "third_party/skia/include/core/SkPath.h"
- #include "third_party/skia/include/core/SkRRect.h"
+@@ -21,4 +29,5 @@
  #include "ui/base/theme_provider.h"
  #include "ui/gfx/canvas.h"
 +#include "ui/gfx/color_utils.h"
  #include "ui/gfx/geometry/skia_conversions.h"
  #include "ui/gfx/scoped_canvas.h"
- #include "ui/views/view_utils.h"
- #include "ui/views/widget/widget.h"
-@@ -75,8 +84,29 @@ std::optional<SkPath> VerticalTabStyleViews::GetChildClipPath(
-   return std::nullopt;
- }
-
+@@ -77,4 +86,25 @@ std::optional<SkPath> VerticalTabStyleViews::GetChildClipPath(
+ 
  void VerticalTabStyleViews::PaintTab(gfx::Canvas* canvas) const {
 +  const auto* colors = delegate_->GetView()->GetColorProvider();
 +  const auto selection = GetSelectionState();
@@ -61,13 +51,9 @@ index dd7a0a899fae671287402c2672ffd7931b773636..6ff948549f3282025fc4bd126a2aa07c
 +  const auto* prefs = browser ? browser->GetProfile()->GetPrefs() : nullptr;
    std::optional<int> active_tab_fill_id;
    const ui::ThemeProvider* const theme_provider =
-       delegate_->GetView()->GetThemeProvider();
-   if (theme_provider && theme_provider->HasCustomImage(IDR_THEME_TOOLBAR)) {
-@@ -87,8 +117,34 @@ void VerticalTabStyleViews::PaintTab(gfx::Canvas* canvas) const {
-       browser_frame_view ? browser_frame_view->GetCustomBackgroundId(
-                                BrowserFrameActiveState::kUseCurrent)
+@@ -89,4 +119,30 @@ void VerticalTabStyleViews::PaintTab(gfx::Canvas* canvas) const {
                           : std::nullopt;
-
+ 
 +  if (!active_tab_fill_id && !inactive_tab_fill_id && colors &&
 +      browseros::UsesNewLook(prefs) && !delegate_->IsSplit()) {
 +    const bool dark = color_utils::IsDark(colors->GetColor(kColorRooGroupCard));
@@ -96,12 +82,8 @@ index dd7a0a899fae671287402c2672ffd7931b773636..6ff948549f3282025fc4bd126a2aa07c
 +
    if (active_tab_fill_id.has_value() || inactive_tab_fill_id.has_value()) {
      PaintTabBackgroundWithImages(canvas, active_tab_fill_id,
-                                  inactive_tab_fill_id);
-   } else {
-@@ -218,14 +274,28 @@ TabStyle::TabSelectionState VerticalTabStyleViews::GetSelectionState() const {
-   return TabStyle::TabSelectionState::kInactive;
- }
-
+@@ -220,4 +276,12 @@ TabStyle::TabSelectionState VerticalTabStyleViews::GetSelectionState() const {
+ 
  SkScalar VerticalTabStyleViews::GetCornerRadius() const {
 +  const auto* browser = delegate_->GetBrowserWindowInterface();
 +  const auto* prefs = browser ? browser->GetProfile()->GetPrefs() : nullptr;
@@ -109,13 +91,12 @@ index dd7a0a899fae671287402c2672ffd7931b773636..6ff948549f3282025fc4bd126a2aa07c
 +    return delegate_->IsPinned() &&
 +                   prefs->GetBoolean(browseros::prefs::kAppearancePinnedTiles)
 +               ? browseros::appearance::kPinnedTileRadius
-+               : browseros::appearance::kTabRadius;
++               : 0;
 +  }
    return SkIntToScalar(
        GetLayoutConstant(LayoutConstant::kVerticalTabCornerRadius) +
-       (delegate_->IsSplit() ? delegate_->GetView()->GetInsets().height() : 0));
- }
-
+@@ -226,4 +290,10 @@ SkScalar VerticalTabStyleViews::GetCornerRadius() const {
+ 
  gfx::Insets VerticalTabStyleViews::GetContentsInsets() const {
 +  const auto* browser = delegate_->GetBrowserWindowInterface();
 +  if (!delegate_->IsPinned() && !delegate_->IsSplit() && browser &&
@@ -125,5 +106,3 @@ index dd7a0a899fae671287402c2672ffd7931b773636..6ff948549f3282025fc4bd126a2aa07c
 +  }
    return gfx::Insets::VH(
        GetLayoutConstant(LayoutConstant::kTabVerticalPadding),
-       GetLayoutConstant(LayoutConstant::kTabHorizontalPadding));
- }

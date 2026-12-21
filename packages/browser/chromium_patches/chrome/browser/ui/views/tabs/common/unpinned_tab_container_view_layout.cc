@@ -1,10 +1,9 @@
 diff --git a/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view_layout.cc b/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view_layout.cc
-index 5dd9f7ef1a654962bb86aba3003319015f4c7eec..e4dab2449c7361237b6eacadcc001081f6cfac80 100644
+index 5dd9f7ef1a654962bb86aba3003319015f4c7eec..af7e92387e2dd346eda1771ed4251042021b8dde 100644
 --- a/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view_layout.cc
 +++ b/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view_layout.cc
-@@ -8,6 +8,11 @@
- #include <vector>
-
+@@ -9,4 +9,9 @@
+ 
  #include "base/numerics/safe_conversions.h"
 +#include "chrome/browser/profiles/profile.h"
 +#include "chrome/browser/roo/core/roo_appearance_metrics.h"
@@ -13,11 +12,9 @@ index 5dd9f7ef1a654962bb86aba3003319015f4c7eec..e4dab2449c7361237b6eacadcc001081
 +#include "chrome/browser/roo/core/roo_prefs.h"
  #include "chrome/browser/ui/layout_constants.h"
  #include "chrome/browser/ui/tabs/tab_style.h"
- #include "chrome/browser/ui/views/tabs/common/tab_collection_node.h"
-@@ -224,9 +229,48 @@ views::ProposedLayout UnpinnedTabContainerViewLayout::CalculateVerticalLayout(
-   int dragged_view_bottom = 0;
+@@ -225,7 +230,46 @@ views::ProposedLayout UnpinnedTabContainerViewLayout::CalculateVerticalLayout(
    auto collapse_state = tab_container_view->GetTabStripCollapseState();
-
+ 
 +  const auto* browser_view =
 +      tab_container_view->collection_node_->GetController()->GetBrowserView();
 +  const auto* prefs = browser_view ? browser_view->GetProfile()->GetPrefs()
@@ -26,7 +23,7 @@ index 5dd9f7ef1a654962bb86aba3003319015f4c7eec..e4dab2449c7361237b6eacadcc001081
 +      collapse_state == tabs::VerticalTabStripCollapseState::kExpanded;
    const int horizontal_padding =
 -      GetLayoutConstant(LayoutConstant::kVerticalTabStripHorizontalPadding);
-+      new_rail ? browseros::appearance::kRailHorizontalPadding
++      new_rail ? 0
 +               : GetLayoutConstant(LayoutConstant::kVerticalTabStripHorizontalPadding);
 +
 +  // Keep the model order, which the native drag and keyboard code depends on.
@@ -59,13 +56,11 @@ index 5dd9f7ef1a654962bb86aba3003319015f4c7eec..e4dab2449c7361237b6eacadcc001081
 +  if (new_tab_row && !last_visible_group) {
 +    add_new_tab_row();
 +  }
-
+ 
 +  int last_gap = 0;
    for (auto* child : children) {
      int x =
-         views::AsViewClass<TabGroupView>(child) &&
-@@ -270,13 +314,20 @@ views::ProposedLayout UnpinnedTabContainerViewLayout::CalculateVerticalLayout(
-                        horizontal_padding);
+@@ -271,11 +315,18 @@ views::ProposedLayout UnpinnedTabContainerViewLayout::CalculateVerticalLayout(
      }
      layouts.child_layouts.emplace_back(child, true, bounds);
 -    height += bounds.height() + kTabVerticalPadding;
@@ -81,16 +76,14 @@ index 5dd9f7ef1a654962bb86aba3003319015f4c7eec..e4dab2449c7361237b6eacadcc001081
 +      add_new_tab_row();
 +    }
    }
-
+ 
 -  if (height > 0) {
 -    height -= kTabVerticalPadding;
 -  }
 +  height -= last_gap;
-
+ 
    if (tab_container_view->IsHandlingDrag()) {
-     dragged_view_bottom = tab_container_view->GetDraggingViewsBounds().bottom();
-@@ -353,8 +404,12 @@ gfx::Size UnpinnedTabContainerViewLayout::CalculateVerticalMinimumSize(
-       base::ClampCeil(GetLayoutConstant(LayoutConstant::kVerticalTabHeight) *
+@@ -354,6 +405,10 @@ gfx::Size UnpinnedTabContainerViewLayout::CalculateVerticalMinimumSize(
                        std::min(1.5f, static_cast<float>(num_children))) +
        (num_children > 1 ? kTabVerticalPadding : 0);
 +  const int row_height = tab_container_view->roo_new_tab_row_
@@ -101,5 +94,4 @@ index 5dd9f7ef1a654962bb86aba3003319015f4c7eec..e4dab2449c7361237b6eacadcc001081
 -                   min_height);
 +                   std::max(min_height, row_height));
  }
-
- bool UnpinnedTabContainerViewLayout::IsChildVisibleInContainer(
+ 

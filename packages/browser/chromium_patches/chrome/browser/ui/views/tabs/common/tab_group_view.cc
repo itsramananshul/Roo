@@ -1,11 +1,10 @@
 diff --git a/chrome/browser/ui/views/tabs/common/tab_group_view.cc b/chrome/browser/ui/views/tabs/common/tab_group_view.cc
-index cb782286eeb7b21a3c8d791d11285e01b5e65843..30cc181e0226e3b091370371a668d9b57e90a785 100644
+index cb782286eeb7b21a3c8d791d11285e01b5e65843..a5a510e1f9d8c39fc8e7cb0a450aef9edc904532 100644
 --- a/chrome/browser/ui/views/tabs/common/tab_group_view.cc
 +++ b/chrome/browser/ui/views/tabs/common/tab_group_view.cc
-@@ -4,7 +4,12 @@
-
+@@ -5,5 +5,10 @@
  #include "chrome/browser/ui/views/tabs/common/tab_group_view.h"
-
+ 
 +#include "chrome/browser/profiles/profile.h"
 +#include "chrome/browser/roo/core/roo_prefs.h"
  #include "chrome/browser/ui/browser_window/public/browser_window_features.h"
@@ -14,9 +13,7 @@ index cb782286eeb7b21a3c8d791d11285e01b5e65843..30cc181e0226e3b091370371a668d9b5
 +#include "ui/views/background.h"
  #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
  #include "chrome/browser/ui/tabs/tab_enums.h"
- #include "chrome/browser/ui/tabs/tab_group_data.h"
-@@ -316,6 +321,20 @@ void TabGroupView::OnDataChanged() {
-   const tabs::TabGroupData& tab_group_data =
+@@ -317,4 +322,13 @@ void TabGroupView::OnDataChanged() {
        tab_group_data_observer_->tab_group_data();
    tab_group_visual_data_ = tab_group_data.visual_data;
 +  if (orientation_ == TabStripOrientation::kVertical) {
@@ -24,15 +21,9 @@ index cb782286eeb7b21a3c8d791d11285e01b5e65843..30cc181e0226e3b091370371a668d9b5
 +        collection_node_->GetController()->GetBrowserView();
 +    const auto* prefs = browser_view ? browser_view->GetProfile()->GetPrefs()
 +                                     : nullptr;
-+    const bool use_card = browseros::UsesNewLook(prefs) &&
-+        prefs->GetBoolean(browseros::prefs::kAppearanceGroupCards);
-+    group_header_->SetUsesRooCard(use_card);
-+    SetBackground(use_card
-+                      ? views::CreateRoundedRectBackground(
-+                            kColorRooGroupCard, 10)
-+                      : nullptr);
++    group_header_->SetUsesRooCard(browseros::UsesNewLook(prefs));
++    SetBackground(nullptr);
 +  }
 +
    group_header_->OnDataChanged(tab_group_data);
-
-   // If the tab group is not collapsed update child visibility immediately. This
+ 

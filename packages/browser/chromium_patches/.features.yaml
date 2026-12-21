@@ -373,6 +373,8 @@ features:
       - chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.h
       - chrome/browser/ui/views/tabs/common/unpinned_tab_container_view_layout.cc
       - chrome/browser/ui/views/tabs/common/vertical_tab_style_views.cc
+      - chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_top_container.cc
+      - chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_top_container.h
 
   roo-appearance:
     description: "feat: Roo appearance, omnibox and profiles"
