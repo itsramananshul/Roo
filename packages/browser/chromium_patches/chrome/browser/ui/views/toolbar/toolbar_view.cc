@@ -1,5 +1,5 @@
 diff --git a/chrome/browser/ui/views/toolbar/toolbar_view.cc b/chrome/browser/ui/views/toolbar/toolbar_view.cc
-index bfc981b7ee720c039cd927c5cfc717ed72fa1bd5..e5e9095dbe73ee5166a8678a36fc3058b5345746 100644
+index bfc981b7ee720c039cd927c5cfc717ed72fa1bd5..c79118fbab4a5cb316d25a256f30a387e20a079a 100644
 --- a/chrome/browser/ui/views/toolbar/toolbar_view.cc
 +++ b/chrome/browser/ui/views/toolbar/toolbar_view.cc
 @@ -5,6 +5,7 @@
@@ -23,17 +23,18 @@ index bfc981b7ee720c039cd927c5cfc717ed72fa1bd5..e5e9095dbe73ee5166a8678a36fc3058
  #include "chrome/browser/command_updater.h"
  #include "chrome/browser/glic/browser_ui/glic_actor_nudge_controller.h"
  #include "chrome/browser/glic/browser_ui/glic_actor_task_icon_manager_factory.h"
-@@ -39,6 +42,9 @@
+@@ -39,6 +42,10 @@
  #include "chrome/browser/media/router/media_router_feature.h"
  #include "chrome/browser/performance_manager/public/user_tuning/user_tuning_utils.h"
  #include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/roo/core/roo_appearance_metrics.h"
 +#include "chrome/browser/roo/core/roo_prefs.h"
 +#include "ui/events/event.h"
 +#include "ui/views/accessibility/view_accessibility.h"
  #include "chrome/browser/profiles/profiles_state.h"
  #include "chrome/browser/themes/theme_properties.h"
  #include "chrome/browser/ui/actions/chrome_action_id.h"
-@@ -158,6 +164,8 @@
+@@ -158,6 +165,8 @@
  #include "ui/views/actions/action_view_controller.h"
  #include "ui/views/background.h"
  #include "ui/views/cascading_property.h"
@@ -42,7 +43,7 @@ index bfc981b7ee720c039cd927c5cfc717ed72fa1bd5..e5e9095dbe73ee5166a8678a36fc3058
  #include "ui/views/controls/button/label_button.h"
  #include "ui/views/controls/separator.h"
  #include "ui/views/layout/fill_layout.h"
-@@ -166,6 +174,7 @@
+@@ -166,6 +175,7 @@
  #include "ui/views/layout/proposed_layout.h"
  #include "ui/views/mouse_watcher.h"
  #include "ui/views/mouse_watcher_view_host.h"
@@ -50,7 +51,7 @@ index bfc981b7ee720c039cd927c5cfc717ed72fa1bd5..e5e9095dbe73ee5166a8678a36fc3058
  #include "ui/views/view.h"
  #include "ui/views/view_class_properties.h"
  #include "ui/views/view_utils.h"
-@@ -185,6 +194,55 @@ DEFINE_UI_CLASS_PROPERTY_KEY(bool, kActionItemUnderlineIndicatorKey, false)
+@@ -185,6 +195,56 @@ DEFINE_UI_CLASS_PROPERTY_KEY(bool, kActionItemUnderlineIndicatorKey, false)
 
  namespace {
 
@@ -58,7 +59,8 @@ index bfc981b7ee720c039cd927c5cfc717ed72fa1bd5..e5e9095dbe73ee5166a8678a36fc3058
 + public:
 +  explicit RooProfileGrip(BrowserView* browser_view)
 +      : browser_view_(browser_view) {
-+    SetPreferredSize(gfx::Size(32, 26));
++    SetPreferredSize(gfx::Size(browseros::appearance::kToolbarGripWidth,
++                               browseros::appearance::kToolbarHeight));
 +    SetFocusBehavior(FocusBehavior::NEVER);
 +  }
 +
@@ -81,7 +83,7 @@ index bfc981b7ee720c039cd927c5cfc717ed72fa1bd5..e5e9095dbe73ee5166a8678a36fc3058
 +
 +  void OnMouseReleased(const ui::MouseEvent& event) override {
 +    const int delta = event.root_location().x() - start_x_;
-+    if (std::abs(delta) >= 48) {
++    if (std::abs(delta) >= 56) {
 +      browser_view_->SwitchRooProfile(delta < 0 ? 1 : -1);
 +    }
 +  }
@@ -106,7 +108,7 @@ index bfc981b7ee720c039cd927c5cfc717ed72fa1bd5..e5e9095dbe73ee5166a8678a36fc3058
  // Gets the display mode for a given browser.
  ToolbarView::DisplayMode GetDisplayMode(BrowserWindowInterface* browser) {
    // Checked in this order because even tabbed PWAs use the CUSTOM_TAB
-@@ -409,7 +467,14 @@ void ToolbarView::Init() {
+@@ -409,7 +469,14 @@ void ToolbarView::Init() {
    // profile (only regular and incognito profiles host extensions).
    if (!browser_->GetProfile()->IsGuestSession() &&
        !features::IsWebUIExtensionsContainerEnabled()) {
@@ -122,7 +124,7 @@ index bfc981b7ee720c039cd927c5cfc717ed72fa1bd5..e5e9095dbe73ee5166a8678a36fc3058
 
      toolbar_divider = std::make_unique<ToolbarDivider>();
    }
-@@ -424,6 +489,25 @@ void ToolbarView::Init() {
+@@ -424,6 +491,29 @@ void ToolbarView::Init() {
  #endif
 
    // Always add children in order from left to right, for accessibility.
@@ -133,22 +135,26 @@ index bfc981b7ee720c039cd927c5cfc717ed72fa1bd5..e5e9095dbe73ee5166a8678a36fc3058
 +        kColorToolbarButtonIconInactive, kColorToolbarButtonIcon);
 +    sidebar_button->SetTooltipText(u"Toggle sidebar");
 +    sidebar_button->GetViewAccessibility().SetName(u"Toggle sidebar");
-+    sidebar_button->SetPreferredSize(gfx::Size(27, 27));
++    sidebar_button->SetPreferredSize(gfx::Size(
++        browseros::appearance::kNavButtonSize, browseros::appearance::kNavButtonSize));
 +    auto* added = AddChildView(std::move(sidebar_button));
 +    added->SetVisible(browseros::UsesNewLook(prefs));
 +    roo_browser_look_.Init(
 +        browseros::prefs::kAppearanceLook, prefs,
 +        base::BindRepeating(
-+            [](views::View* button, const PrefService* prefs) {
++            [](ToolbarView* toolbar, views::View* button,
++               const PrefService* prefs) {
 +              button->SetVisible(browseros::UsesNewLook(prefs));
++              toolbar->UpdateRooToolbarMetrics();
 +            },
-+            base::Unretained(added), base::Unretained(prefs)));
++            base::Unretained(this), base::Unretained(added),
++            base::Unretained(prefs)));
 +  }
 +
    if (!features::IsWebUIBackForwardButtonEnabled()) {
      back_ = AddChildView(std::make_unique<BackForwardButton>(
          BackForwardButton::Direction::kBack,
-@@ -478,6 +562,19 @@ void ToolbarView::Init() {
+@@ -478,6 +568,19 @@ void ToolbarView::Init() {
      contextual_tasks_button_ = AddChildViewAt(std::move(button), 0);
    }
 
@@ -168,7 +174,7 @@ index bfc981b7ee720c039cd927c5cfc717ed72fa1bd5..e5e9095dbe73ee5166a8678a36fc3058
    if (location_bar_view) {
      location_bar_view_ = AddChildView(std::move(location_bar_view));
      location_bar_ = location_bar_view_;
-@@ -598,6 +695,12 @@ void ToolbarView::Init() {
+@@ -598,6 +701,12 @@ void ToolbarView::Init() {
      avatar_ = AddChildView(std::make_unique<AvatarToolbarButton>(browser_));
      bool show_avatar_toolbar_button =
          AvatarToolbarButtonInterface::CanShowForProfile(browser_->GetProfile());
@@ -181,3 +187,101 @@ index bfc981b7ee720c039cd927c5cfc717ed72fa1bd5..e5e9095dbe73ee5166a8678a36fc3058
      avatar_->SetVisible(show_avatar_toolbar_button);
    }
 
+@@ -1391,6 +1500,9 @@ gfx::Size ToolbarView::CalculatePreferredSize(
+         size.SetToMin({size.width(), max_height});
+       }
+   }
++  if (UsesRooDesktopToolbarMetrics()) {
++    size.set_height(browseros::appearance::kToolbarHeight);
++  }
+   size.set_height(size.height() * size_animation_.GetCurrentValue());
+   return size;
+ }
+@@ -1429,6 +1541,9 @@ gfx::Size ToolbarView::GetMinimumSize() const {
+             default_margin + overflow_button_->GetMinimumSize().width(), 0);
+       }
+   }
++  if (UsesRooDesktopToolbarMetrics()) {
++    size.set_height(browseros::appearance::kToolbarHeight);
++  }
+   size.set_height(size.height() * size_animation_.GetCurrentValue());
+   return size;
+ }
+@@ -1666,9 +1781,57 @@ void ToolbarView::InitLayout() {
+     }
+   }
+
++  if (UsesRooDesktopToolbarMetrics()) {
++    UpdateRooToolbarMetrics();
++  }
+   LayoutCommon();
+ }
+
++bool ToolbarView::UsesRooDesktopToolbarMetrics() const {
++  return display_mode_ == DisplayMode::kNormal &&
++         GetLayoutConstant(LayoutConstant::kToolbarButtonHeight) <
++             browseros::appearance::kToolbarHeight &&
++         browseros::UsesNewLook(browser_->GetProfile()->GetPrefs());
++}
++
++void ToolbarView::UpdateRooToolbarMetrics() {
++  if (!layout_manager_) {
++    return;
++  }
++  const bool compact = UsesRooDesktopToolbarMetrics();
++  if (!compact && !roo_toolbar_metrics_applied_) {
++    return;
++  }
++  roo_toolbar_metrics_applied_ = compact;
++  const int nav_size = browseros::appearance::kNavButtonSize;
++  const auto preferred = compact ? std::make_optional(gfx::Size(nav_size, nav_size))
++                                 : std::nullopt;
++  layout_manager_->SetDefault(
++      views::kMarginsKey,
++      gfx::Insets::VH(0, compact ? browseros::appearance::kToolbarGap
++                                 : GetLayoutConstant(LayoutConstant::kToolbarIconDefaultMargin)));
++  for (views::View* nav : {static_cast<views::View*>(back_.get()),
++                           static_cast<views::View*>(forward_.get()),
++                           static_cast<views::View*>(reload_.get())}) {
++    if (nav) {
++      nav->SetPreferredSize(preferred);
++      if (compact) {
++        nav->SetProperty(views::kMarginsKey,
++                         gfx::Insets::VH(0, browseros::appearance::kNavButtonGap));
++      } else {
++        nav->ClearProperty(views::kMarginsKey);
++      }
++    }
++  }
++  if (location_bar_view_) {
++    location_bar_view_->SetProperty(
++        views::kMarginsKey,
++        gfx::Insets::VH(0, compact ? browseros::appearance::kToolbarGap
++                                   : GetLayoutConstant(LayoutConstant::kLocationBarMargin)));
++  }
++  PreferredSizeChanged();
++}
++
+ void ToolbarView::LayoutCommon() {
+   DCHECK(display_mode_ == DisplayMode::kNormal);
+
+@@ -1742,6 +1905,11 @@ void ToolbarView::LayoutCommon() {
+       interior_margin.set_right(0);
+     }
+   }
++  if (UsesRooDesktopToolbarMetrics()) {
++    interior_margin.set_left(browseros::appearance::kToolbarLeadingPadding);
++    interior_margin.set_top(0);
++    interior_margin.set_bottom(0);
++  }
+   layout_manager_->SetInteriorMargin(interior_margin);
+
+   // Extend buttons to the window edge if we're either in a maximized or
+@@ -2106,6 +2274,7 @@ void ToolbarView::OnTouchUiChanged() {
+                                       gfx::Insets::VH(0, location_bar_margin));
+     }
+
++    UpdateRooToolbarMetrics();
+     LoadImages();
+     PreferredSizeChanged();
+   }

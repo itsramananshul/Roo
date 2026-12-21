@@ -1,5 +1,5 @@
 diff --git a/chrome/browser/ui/views/location_bar/location_bar_view.cc b/chrome/browser/ui/views/location_bar/location_bar_view.cc
-index 9251f8590b1ad0ee0db49d3e013d946162ca02a8..d6a220511cb6908c2006f08ecb396da1d783c5a2 100644
+index 9251f8590b1ad0ee0db49d3e013d946162ca02a8..4d2272698d532a714149e73ce7528837a699bca0 100644
 --- a/chrome/browser/ui/views/location_bar/location_bar_view.cc
 +++ b/chrome/browser/ui/views/location_bar/location_bar_view.cc
 @@ -14,6 +14,7 @@
@@ -10,15 +10,16 @@ index 9251f8590b1ad0ee0db49d3e013d946162ca02a8..d6a220511cb6908c2006f08ecb396da1
  #include "base/trace_event/trace_event.h"
  #include "build/build_config.h"
  #include "chrome/app/vector_icons/vector_icons.h"
-@@ -24,6 +25,7 @@
+@@ -24,6 +25,8 @@
  #include "chrome/browser/command_updater.h"
  #include "chrome/browser/page_info/merchant_trust_service_factory.h"
  #include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/roo/core/roo_appearance_metrics.h"
 +#include "chrome/browser/roo/core/roo_prefs.h"
  #include "chrome/browser/search_engines/template_url_service_factory.h"
  #include "chrome/browser/themes/theme_service.h"
  #include "chrome/browser/themes/theme_service_factory.h"
-@@ -41,7 +43,9 @@
+@@ -41,7 +44,9 @@
  #include "chrome/browser/ui/lens/lens_overlay_entry_point_controller.h"
  #include "chrome/browser/ui/omnibox/ai_mode_page_action_controller.h"
  #include "chrome/browser/ui/omnibox/chrome_omnibox_client.h"
@@ -28,7 +29,7 @@ index 9251f8590b1ad0ee0db49d3e013d946162ca02a8..d6a220511cb6908c2006f08ecb396da1
  #include "chrome/browser/ui/omnibox/omnibox_controller.h"
  #include "chrome/browser/ui/omnibox/omnibox_edit_model.h"
  #include "chrome/browser/ui/omnibox/omnibox_next_features.h"
-@@ -161,6 +165,7 @@
+@@ -161,6 +166,7 @@
  #include "ui/views/style/typography.h"
  #include "ui/views/style/typography_provider.h"
  #include "ui/views/view.h"
@@ -36,10 +37,14 @@ index 9251f8590b1ad0ee0db49d3e013d946162ca02a8..d6a220511cb6908c2006f08ecb396da1
  #include "ui/views/view_class_properties.h"
  #include "ui/views/view_utils.h"
  #include "ui/views/widget/widget.h"
-@@ -509,6 +514,39 @@ void LocationBarView::Init() {
+@@ -507,7 +513,41 @@ void LocationBarView::Init() {
+   // visible when the location entry has just been initialized.
+   Update(nullptr);
 
-   hover_animation_.SetSlideDuration(base::Milliseconds(200));
-
+-  hover_animation_.SetSlideDuration(base::Milliseconds(200));
++  hover_animation_.SetSlideDuration(
++      base::Milliseconds(UsesRooAddressMetrics() ? 135 : 200));
++
 +  if (browser_ && !is_popup_mode_) {
 +    SetNotifyEnterExitOnChild(true);
 +    auto add_action = [&](int command, const gfx::VectorIcon& icon,
@@ -72,11 +77,45 @@ index 9251f8590b1ad0ee0db49d3e013d946162ca02a8..d6a220511cb6908c2006f08ecb396da1
 +    roo_page_label_->SetEnabledColor(kColorOmniboxText);
 +    roo_page_label_->SetVisible(false);
 +  }
-+
+
    RegisterOmniboxActions(browser_);
 
-   is_initialized_ = true;
-@@ -663,6 +701,9 @@ void LocationBarView::RemovedFromWidget() {
+@@ -518,8 +558,21 @@ bool LocationBarView::IsInitialized() const {
+   return is_initialized_;
+ }
+
++bool LocationBarView::UsesRooAddressMetrics() const {
++  return browser_ && !is_popup_mode_ &&
++         GetLayoutConstant(LayoutConstant::kToolbarButtonHeight) <
++             browseros::appearance::kToolbarHeight &&
++         browseros::UsesNewLook(browser_->GetProfile()->GetPrefs());
++}
++
++int LocationBarView::GetAddressHeight() const {
++  return UsesRooAddressMetrics() ? browseros::appearance::kAddressBarHeight
++                                : GetLayoutConstant(LayoutConstant::kLocationBarHeight);
++}
++
+ int LocationBarView::GetBorderRadius() const {
+-  return ComputeBorderRadius(size());
++  return UsesRooAddressMetrics() ? browseros::appearance::kAddressBarRadius
++                                : ComputeBorderRadius(size());
+ }
+
+ // static
+@@ -535,8 +588,9 @@ std::unique_ptr<views::Background> LocationBarView::CreateRoundRectBackground(
+     gfx::Size size,
+     SkBlendMode blend_mode,
+     bool antialias,
+-    bool should_border_scale) {
+-  const int radius = ComputeBorderRadius(size);
++    bool should_border_scale,
++    std::optional<int> radius_override) {
++  const int radius = radius_override.value_or(ComputeBorderRadius(size));
+   auto painter =
+       stroke_color == SK_ColorTRANSPARENT
+           ? views::Painter::CreateSolidRoundRectPainter(
+@@ -663,6 +717,9 @@ void LocationBarView::RemovedFromWidget() {
  }
 
  void LocationBarView::OnDidChangeFocus(views::View* before, views::View* now) {
@@ -86,7 +125,25 @@ index 9251f8590b1ad0ee0db49d3e013d946162ca02a8..d6a220511cb6908c2006f08ecb396da1
    if (Contains(before) != Contains(now)) {
      NotifyFocusChanged();
    }
-@@ -766,6 +807,36 @@ void LocationBarView::Layout(PassKey) {
+@@ -705,7 +762,7 @@ bool LocationBarView::HasFocus() const {
+ }
+
+ gfx::Size LocationBarView::GetMinimumSize() const {
+-  const int height = GetLayoutConstant(LayoutConstant::kLocationBarHeight);
++  const int height = GetAddressHeight();
+   if (!IsInitialized()) {
+     return gfx::Size(0, height);
+   }
+@@ -732,7 +789,7 @@ gfx::Size LocationBarView::GetMinimumSize() const {
+
+ gfx::Size LocationBarView::CalculatePreferredSize(
+     const views::SizeBounds& available_size) const {
+-  const int height = GetLayoutConstant(LayoutConstant::kLocationBarHeight);
++  const int height = GetAddressHeight();
+   if (!IsInitialized()) {
+     return gfx::Size(0, height);
+   }
+@@ -766,6 +823,36 @@ void LocationBarView::Layout(PassKey) {
      return;
    }
 
@@ -123,7 +180,7 @@ index 9251f8590b1ad0ee0db49d3e013d946162ca02a8..d6a220511cb6908c2006f08ecb396da1
    selected_keyword_view_->SetVisible(false);
 
    // TODO(manukh): Move constants to layout_constants.cc.
-@@ -883,6 +954,13 @@ void LocationBarView::Layout(PassKey) {
+@@ -883,6 +970,13 @@ void LocationBarView::Layout(PassKey) {
      }
    };
 
@@ -137,7 +194,7 @@ index 9251f8590b1ad0ee0db49d3e013d946162ca02a8..d6a220511cb6908c2006f08ecb396da1
    if (features::IsPageActionsElevatedToolbarEnabled()) {
      if (page_action_container_ && page_action_container_->GetVisible()) {
        const bool is_capsule_active = page_action_container_->IsCapsuleActive();
-@@ -1019,6 +1097,9 @@ void LocationBarView::Layout(PassKey) {
+@@ -1019,6 +1113,9 @@ void LocationBarView::Layout(PassKey) {
      position_view(omnibox_additional_text_view_, omnibox_additional_text_width);
    }
 
@@ -147,7 +204,16 @@ index 9251f8590b1ad0ee0db49d3e013d946162ca02a8..d6a220511cb6908c2006f08ecb396da1
    LayoutSuperclass<View>(this);
  }
 
-@@ -1384,10 +1465,17 @@ void LocationBarView::RefreshBackground() {
+@@ -1368,7 +1465,7 @@ int LocationBarView::GetMinimumTrailingWidth() const {
+ }
+
+ gfx::Rect LocationBarView::GetLocalBoundsWithoutEndcaps() const {
+-  const int border_radius = height() / 2;
++  const int border_radius = UsesRooAddressMetrics() ? GetBorderRadius() : height() / 2;
+   gfx::Rect bounds_without_endcaps(GetLocalBounds());
+   bounds_without_endcaps.Inset(gfx::Insets::VH(0, border_radius));
+   return bounds_without_endcaps;
+@@ -1384,10 +1481,17 @@ void LocationBarView::RefreshBackground() {
                               ui::NativeTheme::PreferredContrast::kMore;
 
    const auto* const color_provider = GetColorProvider();
@@ -165,19 +231,22 @@ index 9251f8590b1ad0ee0db49d3e013d946162ca02a8..d6a220511cb6908c2006f08ecb396da1
    background_color_ = gfx::Tween::ColorValueBetween(opacity, normal, hovered);
    if (is_caret_visible) {
      // Match the background color to the popup if the Omnibox is visibly
-@@ -1426,6 +1514,11 @@ void LocationBarView::RefreshBackground() {
-         /*antialias=*/true, /*should_border_scale=*/true));
-   }
-
+@@ -1423,7 +1527,13 @@ void LocationBarView::RefreshBackground() {
+     SetBackground(CreateRoundRectBackground(
+         background_color_, border_color, size(),
+         /*blend_mode=*/SkBlendMode::kSrcOver,
+-        /*antialias=*/true, /*should_border_scale=*/true));
++        /*antialias=*/true, /*should_border_scale=*/true,
++        GetBorderRadius()));
++  }
++
 +  if (roo_page_label_ && roo_page_label_->GetVisible()) {
 +    roo_page_label_->SetBackground(
 +        views::CreateSolidBackground(background_color_));
-+  }
-+
+   }
+
    // Keep the views::Textfield in sync. It needs an opaque background to
-   // correctly enable subpixel AA.
-   omnibox_view_->SetBackgroundColor(background_color_);
-@@ -2075,6 +2168,9 @@ bool LocationBarView::IsFullWebUiOmniboxReady() const {
+@@ -2075,6 +2185,9 @@ bool LocationBarView::IsFullWebUiOmniboxReady() const {
  }
 
  void LocationBarView::OnOmniboxHovered(bool is_hovering) {

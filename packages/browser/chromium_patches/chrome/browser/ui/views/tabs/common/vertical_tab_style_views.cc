@@ -1,12 +1,13 @@
 diff --git a/chrome/browser/ui/views/tabs/common/vertical_tab_style_views.cc b/chrome/browser/ui/views/tabs/common/vertical_tab_style_views.cc
-index dd7a0a899fae671287402c2672ffd7931b773636..86c3591cb6e89c4658b0c100ccdf444470cfb376 100644
+index dd7a0a899fae671287402c2672ffd7931b773636..4033f9c2e17024c9204fc8f3dfdc7952e9064ab3 100644
 --- a/chrome/browser/ui/views/tabs/common/vertical_tab_style_views.cc
 +++ b/chrome/browser/ui/views/tabs/common/vertical_tab_style_views.cc
-@@ -7,7 +7,12 @@
+@@ -7,7 +7,13 @@
  #include <optional>
  #include <string>
 
 +#include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/roo/core/roo_appearance_metrics.h"
 +#include "chrome/browser/roo/core/roo_prefs.h"
  #include "chrome/browser/themes/theme_properties.h"
 +#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
@@ -15,7 +16,7 @@ index dd7a0a899fae671287402c2672ffd7931b773636..86c3591cb6e89c4658b0c100ccdf4444
  #include "chrome/browser/ui/layout_constants.h"
  #include "chrome/browser/ui/views/frame/browser_frame_view.h"
  #include "chrome/browser/ui/views/tabs/common/tab_collection_node.h"
-@@ -76,6 +81,22 @@ std::optional<SkPath> VerticalTabStyleViews::GetChildClipPath(
+@@ -76,6 +82,22 @@ std::optional<SkPath> VerticalTabStyleViews::GetChildClipPath(
  }
 
  void VerticalTabStyleViews::PaintTab(gfx::Canvas* canvas) const {
@@ -38,3 +39,18 @@ index dd7a0a899fae671287402c2672ffd7931b773636..86c3591cb6e89c4658b0c100ccdf4444
    std::optional<int> active_tab_fill_id;
    const ui::ThemeProvider* const theme_provider =
        delegate_->GetView()->GetThemeProvider();
+@@ -219,6 +241,14 @@ TabStyle::TabSelectionState VerticalTabStyleViews::GetSelectionState() const {
+ }
+
+ SkScalar VerticalTabStyleViews::GetCornerRadius() const {
++  const auto* browser = delegate_->GetBrowserWindowInterface();
++  const auto* prefs = browser ? browser->GetProfile()->GetPrefs() : nullptr;
++  if (!delegate_->IsSplit() && browseros::UsesNewLook(prefs)) {
++    return delegate_->IsPinned() &&
++                   prefs->GetBoolean(browseros::prefs::kAppearancePinnedTiles)
++               ? browseros::appearance::kPinnedTileRadius
++               : browseros::appearance::kTabRadius;
++  }
+   return SkIntToScalar(
+       GetLayoutConstant(LayoutConstant::kVerticalTabCornerRadius) +
+       (delegate_->IsSplit() ? delegate_->GetView()->GetInsets().height() : 0));

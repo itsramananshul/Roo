@@ -1,5 +1,5 @@
 diff --git a/chrome/browser/ui/views/frame/browser_view.cc b/chrome/browser/ui/views/frame/browser_view.cc
-index ea25c0c141ee6ee464049f39af1b349c0dd3a014..03f325db0a754223f03c3e1e36c8e85508295729 100644
+index ea25c0c141ee6ee464049f39af1b349c0dd3a014..164a360f5e49326a804ed51ac03e462e89bc7a03 100644
 --- a/chrome/browser/ui/views/frame/browser_view.cc
 +++ b/chrome/browser/ui/views/frame/browser_view.cc
 @@ -59,6 +59,8 @@
@@ -11,7 +11,25 @@ index ea25c0c141ee6ee464049f39af1b349c0dd3a014..03f325db0a754223f03c3e1e36c8e855
  #include "chrome/browser/profiles/profile_avatar_icon_util.h"
  #include "chrome/browser/profiles/profile_manager.h"
  #include "chrome/browser/profiles/profile_window.h"
-@@ -482,6 +484,47 @@ void CheckFocusListForCycles(views::View* const start_view) {
+@@ -330,6 +332,7 @@
+ #include "ui/base/window_open_disposition.h"
+ #include "ui/base/window_open_disposition_utils.h"
+ #include "ui/color/color_id.h"
++#include "ui/color/color_provider.h"
+ #include "ui/compositor/debug_utils.h"
+ #include "ui/compositor/layer.h"
+ #include "ui/compositor/paint_recorder.h"
+@@ -339,6 +342,9 @@
+ #include "ui/events/event_utils.h"
+ #include "ui/gfx/animation/animation_runner.h"
+ #include "ui/gfx/canvas.h"
++#include "ui/gfx/animation/animation_delegate.h"
++#include "ui/gfx/animation/slide_animation.h"
++#include "ui/gfx/animation/tween.h"
+ #include "ui/gfx/color_utils.h"
+ #include "ui/gfx/geometry/outsets.h"
+ #include "ui/gfx/geometry/point.h"
+@@ -482,6 +488,47 @@ void CheckFocusListForCycles(views::View* const start_view) {
 
  #endif  // DCHECK_IS_ON()
 
@@ -32,9 +50,10 @@ index ea25c0c141ee6ee464049f39af1b349c0dd3a014..03f325db0a754223f03c3e1e36c8e855
 +  }
 +}
 +
-+bool CycleRooProfile(Profile* current, int direction) {
++std::optional<base::FilePath> GetAdjacentRooProfile(Profile* current,
++                                                    int direction) {
 +  if (!current->IsRegularProfile() || !profiles::HasProfileSwitchTargets(current)) {
-+    return false;
++    return std::nullopt;
 +  }
 +
 +  auto& storage =
@@ -47,19 +66,65 @@ index ea25c0c141ee6ee464049f39af1b349c0dd3a014..03f325db0a754223f03c3e1e36c8e855
 +  }
 +  const auto current_it = std::ranges::find(paths, current->GetPath());
 +  if (paths.size() < 2 || current_it == paths.end()) {
-+    return false;
++    return std::nullopt;
 +  }
 +  const size_t index = current_it - paths.begin();
 +  const size_t next =
 +      (index + (direction > 0 ? 1 : paths.size() - 1)) % paths.size();
-+  profiles::SwitchToProfile(paths[next], /*always_create=*/false);
-+  return true;
++  return paths[next];
 +}
 +
  bool GetGestureCommand(ui::GestureEvent* event, int* command) {
    DCHECK(command);
    *command = 0;
-@@ -1057,6 +1100,53 @@ BrowserView::BrowserView(BrowserWindowInterface* browser)
+@@ -888,6 +935,46 @@ class BrowserView::PipExclusionObserverImpl
+ ///////////////////////////////////////////////////////////////////////////////
+ // BrowserView, public:
+
++// Each receiving window owns the transition. The source contributes only two
++// paint colors, so switching never carries profile data or view state across.
++class BrowserView::RooProfileColorTransition final
++    : public gfx::AnimationDelegate {
++ public:
++  explicit RooProfileColorTransition(BrowserView& view)
++      : view_(view), animation_(this) {
++    animation_.SetSlideDuration(base::Milliseconds(275));
++    animation_.SetTweenType(gfx::Tween::FAST_OUT_SLOW_IN);
++  }
++
++  void Start(SkColor frame, SkColor toolbar) {
++    frame_start_ = frame;
++    toolbar_start_ = toolbar;
++    animation_.Reset(0.0);
++    animation_.Show();
++    view_->ScheduleRooProfileChromePaint();
++  }
++
++  SkColor Color(bool toolbar, SkColor target) const {
++    return gfx::Tween::ColorValueBetween(animation_.GetCurrentValue(),
++                                         toolbar ? toolbar_start_ : frame_start_,
++                                         target);
++  }
++
++ private:
++  void AnimationProgressed(const gfx::Animation*) override {
++    view_->ScheduleRooProfileChromePaint();
++  }
++
++  void AnimationEnded(const gfx::Animation*) override {
++    view_->ScheduleRooProfileChromePaint();
++  }
++
++  const raw_ref<BrowserView> view_;
++  gfx::SlideAnimation animation_;
++  SkColor frame_start_ = SK_ColorTRANSPARENT;
++  SkColor toolbar_start_ = SK_ColorTRANSPARENT;
++};
++
+ BrowserView::BrowserView(BrowserWindowInterface* browser)
+     : views::ClientView(nullptr, nullptr),
+       exclusive_access_context_(
+@@ -1057,6 +1144,53 @@ BrowserView::BrowserView(BrowserWindowInterface* browser)
                            base::Unretained(this), CanFullscreen()));
    UpdateFullscreenAllowedFromPolicy(CanFullscreen());
 
@@ -113,7 +178,7 @@ index ea25c0c141ee6ee464049f39af1b349c0dd3a014..03f325db0a754223f03c3e1e36c8e855
    WebUIContentsPreloadManager::GetInstance()->WarmupForBrowser(browser_.get());
 
    browser_->GetFeatures().InitPostBrowserViewConstruction(this);
-@@ -5231,6 +5321,15 @@ bool BrowserView::AcceleratorPressed(const ui::Accelerator& accelerator) {
+@@ -5231,6 +5365,15 @@ bool BrowserView::AcceleratorPressed(const ui::Accelerator& accelerator) {
      return true;
    }
 
@@ -129,7 +194,7 @@ index ea25c0c141ee6ee464049f39af1b349c0dd3a014..03f325db0a754223f03c3e1e36c8e855
    int command_id;
    // Though AcceleratorManager should not send unknown |accelerator| to us, it's
    // still possible the command cannot be executed now.
-@@ -5658,6 +5757,16 @@ void BrowserView::LoadAccelerators() {
+@@ -5658,6 +5801,16 @@ void BrowserView::LoadAccelerators() {
          accelerator, ui::AcceleratorManager::kNormalPriority, this);
    }
 
@@ -146,12 +211,72 @@ index ea25c0c141ee6ee464049f39af1b349c0dd3a014..03f325db0a754223f03c3e1e36c8e855
    // Register the Esc accelerators (both press and release) to ensure they are
    // sent to the ExclusiveAccessManager for press-and-hold fullscreen exit.
    ui::Accelerator escape_pressed(ui::VKEY_ESCAPE, ui::EF_NONE,
-@@ -5810,6 +5919,10 @@ void BrowserView::UpdateAcceleratorMetrics(const ui::Accelerator& accelerator,
+@@ -5810,6 +5963,70 @@ void BrowserView::UpdateAcceleratorMetrics(const ui::Accelerator& accelerator,
  #endif
  }
 
++void BrowserView::ScheduleRooProfileChromePaint() {
++  for (views::View* view :
++       {static_cast<views::View*>(toolbar_.get()),
++        static_cast<views::View*>(top_container_.get()),
++        static_cast<views::View*>(horizontal_tab_strip_region_view_.get()),
++        static_cast<views::View*>(vertical_tab_strip_region_view_.get()),
++        main_background_region_.get()}) {
++    if (view) {
++      view->SchedulePaint();
++    }
++  }
++}
++
++SkColor BrowserView::GetRooProfileChromeColor(bool toolbar,
++                                             SkColor target) const {
++  return roo_profile_color_transition_
++             ? roo_profile_color_transition_->Color(toolbar, target)
++             : target;
++}
++
 +bool BrowserView::SwitchRooProfile(int direction) {
-+  return CycleRooProfile(GetProfile(), direction);
++  auto target = GetAdjacentRooProfile(GetProfile(), direction);
++  if (!target) {
++    return false;
++  }
++  SwitchRooProfileTo(*target);
++  return true;
++}
++
++void BrowserView::SwitchRooProfileTo(
++    const base::FilePath& path,
++    base::OnceCallback<void(BrowserWindowInterface*)> callback) {
++  if (!GetProfile()->IsRegularProfile() || path == GetProfile()->GetPath() ||
++      !GetColorProvider() || !gfx::Animation::ShouldRenderRichAnimation()) {
++    profiles::SwitchToProfile(path, /*always_create=*/false, std::move(callback));
++    return;
++  }
++
++  const SkColor frame = GetRooProfileChromeColor(
++      false, GetColorProvider()->GetColor(ui::kColorFrameActive));
++  const SkColor toolbar = GetRooProfileChromeColor(
++      true, GetColorProvider()->GetColor(kColorToolbar));
++  profiles::SwitchToProfile(
++      path, /*always_create=*/false,
++      base::BindOnce(
++          [](SkColor frame, SkColor toolbar,
++             base::OnceCallback<void(BrowserWindowInterface*)> callback,
++             BrowserWindowInterface* browser) {
++            auto* view = browser ? BrowserView::GetBrowserViewForBrowser(browser)
++                                 : nullptr;
++            if (view && view->GetProfile()->IsRegularProfile()) {
++              if (!view->roo_profile_color_transition_) {
++                view->roo_profile_color_transition_ =
++                    std::make_unique<RooProfileColorTransition>(*view);
++              }
++              view->roo_profile_color_transition_->Start(frame, toolbar);
++            }
++            if (callback) {
++              std::move(callback).Run(browser);
++            }
++          },
++          frame, toolbar, std::move(callback)));
 +}
 +
  void BrowserView::ShowAvatarBubbleFromAvatarButton(bool is_source_accelerator) {
