@@ -84,7 +84,11 @@ function Write-Result([string]$Outcome, [string]$Reason) {
 function Start-Roo {
   $exe = Join-Path $Target 'Roo.exe'
   if ($Relaunch -eq '1' -and (Test-Path -LiteralPath $exe -PathType Leaf)) {
-    try { Start-Process -FilePath $exe -WorkingDirectory $Target | Out-Null }
+    try {
+      Get-ChildItem Env: | Where-Object { $_.Name -like 'ROO_UPDATE_*' } |
+        ForEach-Object { Remove-Item -LiteralPath ('Env:' + $_.Name) -ErrorAction SilentlyContinue }
+      Start-Process -FilePath $exe -WorkingDirectory $Target | Out-Null
+    }
     catch { Write-Log ('could not relaunch Roo: ' + $_.Exception.Message) }
   }
 }
