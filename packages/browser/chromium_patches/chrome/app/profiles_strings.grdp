@@ -1,0 +1,22 @@
+diff --git a/chrome/app/profiles_strings.grdp b/chrome/app/profiles_strings.grdp
+index e71be7d..36de7e0 100644
+--- a/chrome/app/profiles_strings.grdp
++++ b/chrome/app/profiles_strings.grdp
+@@ -248,7 +248,7 @@
+       other {Close Isolated (# windows)}
+     }
+   </message>
+-  <if expr="not use_titlecase">
++  <if expr="not use_titlecase and not is_win">
+     <message name="IDS_PROFILE_MENU_OPEN_GUEST_PROFILE" desc="The text label of the open guest profile item in the profile menu.">
+       Open Guest profile
+     </message>
+@@ -277,7 +277,7 @@
+       }
+     </message>
+   </if>
+-  <if expr="use_titlecase">
++  <if expr="use_titlecase or is_win">
+     <message name="IDS_PROFILE_MENU_OPEN_GUEST_PROFILE" desc="The text label of the open guest profile item in the profile menu.">
+       Open Guest Profile
+     </message>
