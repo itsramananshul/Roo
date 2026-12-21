@@ -1,0 +1,46 @@
+diff --git a/chrome/browser/resources/settings/settings_menu/settings_menu.html b/chrome/browser/resources/settings/settings_menu/settings_menu.html
+index 4a7bd7d746c199f242359280d4ada68862435d5a..94dcc47d976221e9eac074f9c96cc5de9de6ecad 100644
+--- a/chrome/browser/resources/settings/settings_menu/settings_menu.html
++++ b/chrome/browser/resources/settings/settings_menu/settings_menu.html
+@@ -36,6 +36,41 @@
+         margin-inline-end: 16px;
+       }
+
++      :host-context([roo-new-look]) .cr-nav-menu-item {
++        --cr-nav-menu-item-background-color-selected: var(--roo-settings-selected);
++        --cr-nav-menu-item-color: var(--roo-settings-muted);
++        --cr-nav-menu-item-color-selected: var(--roo-settings-ink);
++        --cr-nav-menu-item-icon-color: var(--roo-settings-muted);
++        --cr-nav-menu-item-icon-color-selected: var(--roo-settings-accent);
++        border-radius: 8px;
++        font-size: 13px;
++        line-height: 20px;
++        margin-inline: 7px;
++        min-height: 34px;
++        padding: 7px 10px;
++      }
++
++      :host-context([roo-new-look]) .cr-nav-menu-item:hover:not([selected]) {
++        background-color: var(--roo-settings-hover);
++        color: var(--roo-settings-ink);
++      }
++
++      :host-context([roo-new-look]) .cr-nav-menu-item:focus {
++        border-radius: 8px;
++      }
++
++      :host-context([roo-new-look]) .cr-nav-menu-item cr-icon,
++      :host-context([roo-new-look]) #extensionsLink > .cr-icon {
++        height: 16px;
++        margin-inline-end: 10px;
++        width: 16px;
++      }
++
++      :host-context([roo-new-look]) .menu-separator {
++        border-bottom: 1px solid var(--roo-settings-border);
++        margin-inline: 12px;
++      }
++
+       :host * {
+         -webkit-tap-highlight-color: transparent;
+       }

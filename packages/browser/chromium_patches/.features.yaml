@@ -167,6 +167,16 @@ features:
       - tools/metrics/histograms/metadata/sql/histograms.xml
 
       - "chrome/browser/ui/webui/settings/BUILD.gn"
+  settings-appearance:
+    description: "style: New-look Settings"
+    files:
+      - chrome/browser/resources/settings/settings.html
+      - chrome/browser/resources/settings/settings_menu/settings_menu.html
+      - chrome/browser/resources/settings/settings_page/settings_section.css
+      - chrome/browser/resources/settings/settings_ui/settings_ui.html
+      - chrome/browser/resources/settings/settings_ui/settings_ui.ts
+      - chrome/browser/resources/settings/settings_vars.css
+
   # ── LAYER 4: FEATURES ─────────────────────────────────────
 
   api:

@@ -1,0 +1,24 @@
+diff --git a/chrome/browser/resources/settings/settings_page/settings_section.css b/chrome/browser/resources/settings/settings_page/settings_section.css
+index 564722ac839cf6da880d886f50efecbf123b3cad..e19b6493d7b5d39b05fb4082017678e36553f99b 100644
+--- a/chrome/browser/resources/settings/settings_page/settings_section.css
++++ b/chrome/browser/resources/settings/settings_page/settings_section.css
+@@ -61,6 +61,19 @@
+   overflow: hidden;
+ }
+
++:host-context([roo-new-look]) #header .title {
++  font-size: 15px;
++  font-weight: 600;
++  letter-spacing: normal;
++}
++
++:host-context([roo-new-look]) #card {
++  background-color: var(--roo-settings-card);
++  border: 1px solid var(--roo-settings-border);
++  border-radius: 12px;
++  box-shadow: none;
++}
++
+ @media (forced-colors: active) {
+   /* Use border instead of box-shadow (which does not work) in Windows
+      HCM. */

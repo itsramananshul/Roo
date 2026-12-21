@@ -1,0 +1,73 @@
+diff --git a/chrome/browser/resources/settings/settings_ui/settings_ui.html b/chrome/browser/resources/settings/settings_ui/settings_ui.html
+index 385fc831447e377f0dd014b77c8c76e1c4629320..5e2284e8223617521b091df2b2dd5a9b73a6a614 100644
+--- a/chrome/browser/resources/settings/settings_ui/settings_ui.html
++++ b/chrome/browser/resources/settings/settings_ui/settings_ui.html
+@@ -64,2 +64,62 @@
+
++      :host-context([roo-new-look]) {
++        --cr-card-background-color: var(--roo-settings-card);
++        --cr-card-border-radius: 12px;
++        --cr-card-shadow: none;
++        --cr-focus-outline-color: var(--roo-settings-accent);
++        --cr-link-color: var(--roo-settings-accent);
++        --cr-primary-text-color: var(--roo-settings-ink);
++        --cr-secondary-text-color: var(--roo-settings-muted);
++        --cr-separator-color: var(--roo-settings-border);
++        --settings-menu-width: 238px;
++        background: var(--roo-settings-paper);
++        color: var(--roo-settings-ink);
++      }
++
++      :host-context([roo-new-look]) cr-toolbar {
++        --cr-toolbar-header-font-weight: 600;
++        --cr-toolbar-search-field-background: var(--roo-settings-card);
++        --cr-toolbar-search-field-border-radius: 9px;
++        --cr-toolbar-search-field-input-caret-color: var(--roo-settings-accent);
++        --cr-toolbar-search-field-input-icon-color: var(--roo-settings-muted);
++        --cr-toolbar-search-field-input-text-color: var(--roo-settings-ink);
++        --cr-toolbar-search-field-prompt-color: var(--roo-settings-muted);
++        --iron-icon-fill-color: var(--roo-settings-muted);
++        background-color: var(--roo-settings-paper);
++        border-bottom: 1px solid var(--roo-settings-border);
++        color: var(--roo-settings-ink);
++      }
++
++      :host-context([roo-new-look]) cr-toolbar:not([narrow]) [slot="product-logo"] {
++        height: 24px;
++        margin-inline-end: 8px;
++        width: 24px;
++      }
++
++      :host-context([roo-new-look]) cr-toolbar[narrow] [slot="product-logo"] {
++        display: none;
++      }
++
++      :host-context([roo-new-look]) #left {
++        box-sizing: border-box;
++        display: flex;
++        justify-content: end;
++        padding: 12px 14px;
++      }
++
++      :host-context([roo-new-look]) #left[hidden] {
++        display: none;
++      }
++
++      :host-context([roo-new-look]) #left settings-menu {
++        align-self: start;
++        background: var(--roo-settings-tile);
++        border: 1px solid var(--roo-settings-border);
++        border-radius: 12px;
++      }
++
++      :host-context([roo-new-look]) #main {
++        padding-block: 8px 24px;
++      }
++
+       /* The breakpoint of 980px was decided on by the rounded sum of
+@@ -90,2 +150,5 @@
+         show-menu="[[narrow_]]">
++      <template is="dom-if" if="[[rooNewLook_]]" restamp>
++        <img slot="product-logo" alt="" src="roo-settings-logo.png">
++      </template>
+     </cr-toolbar>

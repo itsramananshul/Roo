@@ -1,0 +1,16 @@
+diff --git a/chrome/browser/resources/settings/settings_vars.css b/chrome/browser/resources/settings/settings_vars.css
+index 9c0c3c499e330af90681bd67534ac738f58662e5..4edb3fde67e41e836f2ea16c3554375045208822 100644
+--- a/chrome/browser/resources/settings/settings_vars.css
++++ b/chrome/browser/resources/settings/settings_vars.css
+@@ -46,6 +46,11 @@ html[settings-refresh-2026] {
+   }
+ }
+
++html[roo-new-look] {
++  --cr-toggle-checked-bar-color: var(--roo-settings-switch);
++  --cr-toggle-checked-button-color: white;
++}
++
+ @media (forced-colors: active) {
+   html[settings-refresh-2026] {
+     --color-settings-radio-card-selected: Highlight;
