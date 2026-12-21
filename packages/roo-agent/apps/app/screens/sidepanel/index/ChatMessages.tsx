@@ -80,7 +80,7 @@ export const ChatMessages: FC<ChatMessagesProps> = ({
             if (isRunResumedMessage(message)) {
               const request = resumedRequestOf(message)
               return (
-                <Fragment key={message.id}>
+                <div key={message.id} className="roo-message-row w-full">
                   {request && (
                     <Message from="user">
                       <MessageContent>
@@ -100,7 +100,7 @@ export const ChatMessages: FC<ChatMessagesProps> = ({
                     Resumed after Roo restarted. The agent re-checks the page
                     before it continues.
                   </div>
-                </Fragment>
+                </div>
               )
             }
             // Likewise the server's note that continued a turn after a
@@ -221,16 +221,20 @@ export const ChatMessages: FC<ChatMessagesProps> = ({
                     </span>
                   )}
                   {message.role === 'user' && !action && (
-                    <UserMessageActions message={message} />
+                    <div className="roo-message-actions">
+                      <UserMessageActions message={message} />
+                    </div>
                   )}
                 </Message>
                 {message.role === 'assistant' &&
                 (!isLastMessage || !isStreaming) ? (
-                  <ChatMessageActions
-                    message={message}
-                    messageId={message.id}
-                    messageText={messageText}
-                  />
+                  <div className="roo-message-actions">
+                    <ChatMessageActions
+                      message={message}
+                      messageId={message.id}
+                      messageText={messageText}
+                    />
+                  </div>
                 ) : null}
               </Fragment>
             )

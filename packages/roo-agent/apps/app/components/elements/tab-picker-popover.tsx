@@ -1,6 +1,7 @@
+import { Check, Folder } from 'lucide-react'
 import type * as React from 'react'
 import type { FC, PropsWithChildren } from 'react'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
 import {
   Command,
   CommandEmpty,
@@ -15,6 +16,7 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from '@/components/ui/popover'
+import { cn } from '@/lib/utils'
 import { useAvailableTabs } from './available-tabs.hooks'
 import { TabListItem } from './tab-list-item'
 
@@ -68,6 +70,57 @@ const TabPickerMentionPopover: FC<TabPickerMentionPopoverProps> = ({
     () => new Set(selectedTabs.map((t) => t.id)),
     [selectedTabs],
   )
+  const [groups, setGroups] = useState<chrome.tabGroups.TabGroup[]>([])
+  useEffect(() => {
+    if (!isOpen || !chrome.tabGroups) return
+    let active = true
+    const refresh = () =>
+      chrome.tabGroups
+        .query({ windowId: chrome.windows.WINDOW_ID_CURRENT })
+        .then((result) => {
+          if (active) setGroups(result)
+        })
+        .catch(() => {
+          if (active) setGroups([])
+        })
+    void refresh()
+    const events = [
+      chrome.tabGroups.onCreated,
+      chrome.tabGroups.onUpdated,
+      chrome.tabGroups.onRemoved,
+    ]
+    for (const event of events) event.addListener(refresh)
+    return () => {
+      active = false
+      for (const event of events) event.removeListener(refresh)
+    }
+  }, [isOpen])
+
+  const query = filterText.trim().toLowerCase()
+  const matchedGroups = groups.flatMap((group) => {
+    const members = allTabs.filter((tab) => tab.groupId === group.id)
+    const title = group.title || 'Untitled group'
+    return members.length && title.toLowerCase().includes(query)
+      ? [{ group, members, title }]
+      : []
+  })
+  const optionCount = matchedGroups.length + tabs.length
+  const chooseOption = (index: number) => {
+    const entry = matchedGroups[index]
+    if (entry) {
+      const allSelected = entry.members.every((tab) =>
+        selectedTabIds.has(tab.id),
+      )
+      // Each queued update uses the composer's existing functional setter.
+      for (const tab of entry.members) {
+        if (allSelected || !selectedTabIds.has(tab.id)) onToggleTab(tab)
+      }
+    } else {
+      const tab = tabs[index - matchedGroups.length]
+      if (tab) onToggleTab(tab)
+    }
+  }
+  const chooseFocusedOption = useEffectEvent(chooseOption)
   const [focusedIndex, setFocusedIndex] = useState(0)
   const listRef = useRef<HTMLDivElement>(null)
 
@@ -94,7 +147,7 @@ const TabPickerMentionPopover: FC<TabPickerMentionPopoverProps> = ({
       switch (e.key) {
         case 'ArrowDown':
           e.preventDefault()
-          setFocusedIndex((prev) => (prev < tabs.length - 1 ? prev + 1 : prev))
+          setFocusedIndex((prev) => (prev < optionCount - 1 ? prev + 1 : prev))
           break
         case 'ArrowUp':
           e.preventDefault()
@@ -102,9 +155,7 @@ const TabPickerMentionPopover: FC<TabPickerMentionPopoverProps> = ({
           break
         case 'Enter':
           e.preventDefault()
-          if (tabs[focusedIndex]) {
-            onToggleTab(tabs[focusedIndex])
-          }
+          chooseFocusedOption(focusedIndex)
           break
         case 'Escape':
           e.preventDefault()
@@ -119,7 +170,7 @@ const TabPickerMentionPopover: FC<TabPickerMentionPopoverProps> = ({
 
     document.addEventListener('keydown', handleKeyDown, true)
     return () => document.removeEventListener('keydown', handleKeyDown, true)
-  }, [isOpen, tabs, focusedIndex, onToggleTab, onClose])
+  }, [isOpen, optionCount, focusedIndex, onClose])
 
   useEffect(() => {
     if (listRef.current && focusedIndex >= 0) {
@@ -190,20 +241,52 @@ const TabPickerMentionPopover: FC<TabPickerMentionPopoverProps> = ({
                 </>
               )}
             </CommandEmpty>
-            <CommandGroup>
+            {matchedGroups.length > 0 && (
+              <CommandGroup heading="Groups">
+                {matchedGroups.map(({ group, members, title }, index) => {
+                  const selected = members.every((tab) =>
+                    selectedTabIds.has(tab.id),
+                  )
+                  return (
+                    <CommandItem
+                      key={group.id}
+                      data-tab-item
+                      value={`group-${group.id}`}
+                      onSelect={() => chooseOption(index)}
+                      onMouseEnter={() => setFocusedIndex(index)}
+                      className={cn(
+                        'min-h-8 gap-2 px-2 data-[selected=true]:bg-transparent',
+                        index === focusedIndex && '!bg-accent',
+                      )}
+                    >
+                      <Folder className="size-4" />
+                      <span className="min-w-0 flex-1 truncate">{title}</span>
+                      {selected && <Check className="size-4 text-primary" />}
+                    </CommandItem>
+                  )
+                })}
+              </CommandGroup>
+            )}
+            <CommandGroup heading={tabs.length ? 'Tabs' : undefined}>
               {tabs.map((tab, index) => (
                 <CommandItem
                   key={tab.id}
                   data-tab-item
                   value={`${tab.id}`}
                   onSelect={() => onToggleTab(tab)}
-                  onMouseEnter={() => setFocusedIndex(index)}
+                  onMouseEnter={() =>
+                    setFocusedIndex(index + matchedGroups.length)
+                  }
                   className="p-0 data-[selected=true]:bg-transparent"
                 >
                   <TabListItem
                     tab={tab}
                     isSelected={selectedTabIds.has(tab.id)}
-                    className={index === focusedIndex ? 'bg-accent' : undefined}
+                    className={
+                      index + matchedGroups.length === focusedIndex
+                        ? 'bg-accent'
+                        : undefined
+                    }
                   />
                 </CommandItem>
               ))}
