@@ -44,10 +44,7 @@ export const OPENCODE_SIGNED_OUT_MESSAGE =
 export const CODEX_SIGNED_OUT_MESSAGE =
   "Codex isn't signed in: run `codex login`"
 
-export type AcpAgentSetupErrorCode =
-  | 'varlock_locked'
-  | 'agent_not_signed_in'
-  | 'codex_provider_unknown'
+export type AcpAgentSetupErrorCode = 'varlock_locked' | 'codex_provider_unknown'
 
 export class AcpAgentSetupError extends Error {
   readonly code: AcpAgentSetupErrorCode
@@ -653,9 +650,18 @@ function analyzeOpenCode(
   }
 
   const providers = openCodeProviders(configs)
-  if (providers.has(providerId)) {
-    walk(providers.get(providerId))
+  if (!providers.has(providerId)) {
+    // Built-in providers (opencode, opencode-go, github-copilot, anthropic
+    // OAuth, ...) are served by OpenCode itself and are not always listed in
+    // the user's config. Their credential state is unknown here, so leave the
+    // spawn unchanged and let OpenCode decide.
+    return {
+      missingEnvKeys: new Set(),
+      missingFile: false,
+      signedInWithoutVarlock: true,
+    }
   }
+  walk(providers.get(providerId))
 
   const dataHome = env.XDG_DATA_HOME?.trim() || join(home, '.local', 'share')
   if (hasNonEmptyAuthJson(join(dataHome, 'opencode', 'auth.json'))) {
@@ -984,13 +990,6 @@ function varlockProxyArgv(
   ).argv
 }
 
-function signedOutError(opencode: boolean): AcpAgentSetupError {
-  return new AcpAgentSetupError(
-    opencode ? OPENCODE_SIGNED_OUT_MESSAGE : CODEX_SIGNED_OUT_MESSAGE,
-    'agent_not_signed_in',
-  )
-}
-
 function isOpenCodeSpawn(input: VarlockSpawnInput): boolean {
   if (input.agent) return isOpenCodeAgent(input.agent)
   return (
@@ -1079,9 +1078,8 @@ export function applyVarlockSpawn(
     (varlockCanSupply || (Boolean(setup.shimPath) && !credentialsSatisfied))
 
   if (setup.insideProxy) {
-    if (state && !credentialsSatisfied && !varlockCanSupply) {
-      throw signedOutError(opencode)
-    }
+    // Never block an agent on a guessed sign-in state; inside the proxy the
+    // agent itself decides whether it can run.
     return { argv, via: 'unchanged' }
   }
 
@@ -1097,12 +1095,21 @@ export function applyVarlockSpawn(
     if (launched) return launched
   }
 
-  if (needsVarlock && !setup.unlocked) {
-    if (setup.probeUncertain) return { argv, via: 'unchanged' }
+  if (
+    needsVarlock &&
+    !setup.unlocked &&
+    !setup.probeUncertain &&
+    state &&
+    !credentialsSatisfied &&
+    varlockCanSupply
+  ) {
     throw new AcpAgentSetupError(VARLOCK_LOCKED_MESSAGE, 'varlock_locked')
   }
   if (state && !credentialsSatisfied) {
-    throw signedOutError(opencode)
+    logger.debug(
+      'Agent credentials look missing; launching the agent unchanged and letting it decide',
+      { agentType: input.agentType, platform },
+    )
   }
   return { argv, via: 'unchanged' }
 }

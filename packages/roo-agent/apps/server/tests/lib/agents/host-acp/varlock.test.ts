@@ -20,8 +20,6 @@ import {
   AcpAgentSetupError,
   applyVarlockSpawn,
   buildVarlockInvocation,
-  CODEX_SIGNED_OUT_MESSAGE,
-  OPENCODE_SIGNED_OUT_MESSAGE,
   VARLOCK_LOCKED_MESSAGE,
   type VarlockSpawnInput,
 } from '../../../../src/lib/agents/host-acp/varlock'
@@ -405,48 +403,81 @@ describe('applyVarlockSpawn — no varlock', () => {
     expect(result).toEqual({ argv, via: 'unchanged' })
   })
 
-  it('rejects OpenCode with no credentials with an auth-login hint', () => {
+  it('starts OpenCode unchanged when its configured provider has no credentials', () => {
     const home = tempHome()
     writeOpenCodeConfig(home, '{env:LITELLM_API_KEY}')
     const command = join(home, '.opencode/bin/opencode')
+    const argv = [command, 'acp']
 
-    try {
-      applyVarlockSpawn(
-        withoutVarlock(
-          home,
-          { PATH: '/usr/bin:/bin' },
-          {
-            agent: opencodeAgent(`${command} acp`),
-            customCommand: `${command} acp`,
-            argv: [command, 'acp'],
-          },
-        ),
-      )
-      throw new Error('expected a setup error')
-    } catch (error) {
-      expect(error).toBeInstanceOf(AcpAgentSetupError)
-      expect((error as AcpAgentSetupError).code).toBe('agent_not_signed_in')
-      expect((error as Error).message).toBe(OPENCODE_SIGNED_OUT_MESSAGE)
-    }
+    const result = applyVarlockSpawn(
+      withoutVarlock(
+        home,
+        { PATH: '/usr/bin:/bin' },
+        {
+          agent: opencodeAgent(`${command} acp`),
+          customCommand: `${command} acp`,
+          argv,
+        },
+      ),
+    )
+
+    expect(result).toEqual({ argv, via: 'unchanged' })
   })
 
-  it('rejects Codex with no sign-in or env_key with a codex-login hint', () => {
+  it('starts OpenCode with a built-in provider unchanged when no credentials are found', () => {
     const home = tempHome()
+    write(join(home, '.config/opencode/opencode.json'), JSON.stringify({}))
+    write(join(home, '.local/share/opencode/auth.json'), '{}')
+    const command = join(home, '.opencode/bin/opencode')
+    const argv = [command, 'acp']
 
-    try {
-      applyVarlockSpawn(
-        withoutVarlock(
-          home,
-          { PATH: '/usr/bin:/bin' },
-          { agentType: 'codex', argv: ['env', 'CODEX_CONFIG={}', 'bun'] },
-        ),
-      )
-      throw new Error('expected a setup error')
-    } catch (error) {
-      expect(error).toBeInstanceOf(AcpAgentSetupError)
-      expect((error as AcpAgentSetupError).code).toBe('agent_not_signed_in')
-      expect((error as Error).message).toBe(CODEX_SIGNED_OUT_MESSAGE)
-    }
+    const result = applyVarlockSpawn(
+      withoutVarlock(
+        home,
+        { PATH: '/usr/bin:/bin' },
+        {
+          agent: opencodeAgent(`${command} acp`, 'opencode/big-pickle'),
+          customCommand: `${command} acp`,
+          argv,
+        },
+      ),
+    )
+
+    expect(result).toEqual({ argv, via: 'unchanged' })
+  })
+
+  it('starts a built-in OpenCode provider unchanged even with a locked varlock', () => {
+    const home = tempHome()
+    addVarlock(home)
+    write(join(home, '.config/opencode/opencode.json'), JSON.stringify({}))
+    write(join(home, '.local/share/opencode/auth.json'), '{}')
+    const command = join(home, '.opencode/bin/opencode')
+    const argv = [command, 'acp']
+
+    const result = applyVarlockSpawn(
+      withVarlock(home, false, {
+        agent: opencodeAgent(`${command} acp`, 'opencode/big-pickle'),
+        customCommand: `${command} acp`,
+        argv,
+      }),
+    )
+
+    expect(result).toEqual({ argv, via: 'unchanged' })
+  })
+
+  it('starts Codex unchanged when no sign-in or env_key is found', () => {
+    const home = tempHome()
+    const argv = ['env', 'CODEX_CONFIG={}', 'bun']
+
+    const result = applyVarlockSpawn(
+      withoutVarlock(
+        home,
+        { PATH: '/usr/bin:/bin' },
+        { agentType: 'codex', argv },
+      ),
+    )
+
+    expect(result).toEqual({ argv, via: 'unchanged' })
   })
 })
 
