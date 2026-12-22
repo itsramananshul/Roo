@@ -3,7 +3,7 @@ index 76f8e997d61b2d606024eb72e6bcaf538265d290..f68899b16c1af1e0490ae0da518b6193
 --- a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.h
 +++ b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.h
 @@ -9,4 +9,5 @@
- 
+
  #include "base/callback_list.h"
 +#include "components/prefs/pref_change_registrar.h"
  #include "base/containers/flat_set.h"
@@ -22,10 +22,10 @@ index 76f8e997d61b2d606024eb72e6bcaf538265d290..f68899b16c1af1e0490ae0da518b6193
    int uncollapsed_width() const {
      return target_collapse_state_.uncollapsed_width;
 @@ -205,4 +209,5 @@ class VerticalTabStripRegionView final
- 
+
    void UpdateColors();
 +  void UpdateRooRail();
- 
+
    void OnAnimationProgressed(const BrowserAnimationController* controller,
 @@ -241,4 +246,6 @@ class VerticalTabStripRegionView final
    raw_ptr<VerticalTabStripTopContainer> top_button_container_ = nullptr;
@@ -36,7 +36,7 @@ index 76f8e997d61b2d606024eb72e6bcaf538265d290..f68899b16c1af1e0490ae0da518b6193
    raw_ptr<views::View> gemini_button_ = nullptr;
 @@ -269,4 +276,6 @@ class VerticalTabStripRegionView final
    tabs::VerticalTabStripState target_collapse_state_;
- 
+
 +  base::CallbackListSubscription new_tab_row_pressed_subscription_;
 +  base::CallbackListSubscription profile_collapse_subscription_;
    base::CallbackListSubscription collapsed_state_changed_subscription_;

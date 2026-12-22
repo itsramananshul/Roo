@@ -1,10 +1,4 @@
-import {
-  ClipboardList,
-  List,
-  PanelsTopLeft,
-  Plane,
-  Settings,
-} from 'lucide-react'
+import { ClipboardList, List, PanelsTopLeft, Plane } from 'lucide-react'
 import { type FC, useEffect, useState } from 'react'
 import { useNavigate, useOutletContext } from 'react-router'
 import PandaFace from '@/assets/roo_panda_face.png'
@@ -185,22 +179,9 @@ export const AgentCommandHome: FC = () => {
 
   return (
     <div
-      className={cn(
-        'relative min-h-full',
-        useV13 ? 'roo-v13-home-page' : 'px-4 py-6',
-      )}
+      className={useV13 ? 'roo-v13-home-page' : 'relative min-h-full px-4 py-6'}
     >
       {!useV13 && <RooBackdrop />}
-      <a
-        href="/app.html#/settings"
-        target="_blank"
-        rel="noopener noreferrer"
-        aria-label="Settings"
-        title="Settings"
-        className="roo-home-settings"
-      >
-        <Settings aria-hidden="true" strokeWidth={1.8} />
-      </a>
       <div
         className={cn(
           'relative mx-auto flex w-full max-w-[820px] flex-col items-center pt-[max(7vh,16px)] pb-12',
