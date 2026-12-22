@@ -19,12 +19,12 @@
 
 set -euo pipefail
 
-ROO_VERSION="0.0.198"
+ROO_VERSION="0.0.199"
 BROWSER_VERSION="0.52.1.1"
 BROWSER_DMG_URL="https://cdn.browseros.com/releases/browserclaw/${BROWSER_VERSION}/macos/BrowserOS_neo_v${BROWSER_VERSION}_arm64.dmg"
 BROWSER_DMG_SHA256="f7c00eac4291717da874a55e5cb0fe839e3432452b94932a6b087c450b9e4375"
 OLD_EXTENSION_ID="pjimfkbpehlcllblajnpfamdfjhhlgkc"
-EXTENSION_VERSION="0.0.198"
+EXTENSION_VERSION="0.0.199"
 # Both browser variants use this ID so profile settings and storage carry over.
 ROO_EXTENSION_ID="iabchgbhjfnkjmbmhcncfjmjbdiomica"
 ROO_COMPONENT_DIR="roo_assistant"
@@ -115,7 +115,7 @@ done
 # previous pin (f1db0654..., browseros-server-resources-darwin-arm64.zip) cannot
 # match. Rebuild the artifact from this checkout, copy it to assets/, and paste
 # the hash this check prints into SERVER_ZIP_SHA256.
-SERVER_ZIP_SHA256="dee24dfcef4ef78b2ef3aacbd653aa2a513ee4f69bebc50996e7ff83d6b5657a"
+SERVER_ZIP_SHA256="83c06765dc4fecf06e9daee0639b5a7b1fc4b64e09e20067ad4656b58bc49ff4"
 server_zip_hash="$(shasum -a 256 "$ASSETS/roo-server-resources-darwin-arm64.zip" | cut -d' ' -f1)"
 if [ -z "$SERVER_ZIP_SHA256" ]; then
   echo "Server artifact is not pinned yet:" >&2
