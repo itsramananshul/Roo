@@ -29,7 +29,6 @@ const NATIVE_FEATURES = [
   [BROWSER_PREFS.APPEARANCE_PROFILE_SWIPE, 'Swipe or drag to switch profiles'],
   [BROWSER_PREFS.APPEARANCE_PROFILE_SHORTCUTS, 'Keyboard profile switching'],
   [BROWSER_PREFS.APPEARANCE_PINNED_TILES, 'Pinned site tiles'],
-  [BROWSER_PREFS.APPEARANCE_GROUP_CARDS, 'Tab group cards'],
   [BROWSER_PREFS.APPEARANCE_ADDRESS_HOVER, 'Address actions on hover'],
 ] as const
 
