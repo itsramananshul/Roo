@@ -7,7 +7,6 @@
 import { spawnSync } from 'node:child_process'
 import { join } from 'node:path'
 import {
-  AcpxError,
   type AcpxProvider,
   type AcpxProviderSettings,
   createAcpxProvider,
@@ -1500,10 +1499,10 @@ function latestUserTurn(messages: UIMessage[]): UIMessage[] {
 }
 
 const AGENT_AUTH_ERROR_PATTERN =
-  /auth(?:entication)?\s*(?:required|failed)|unauthenticated|auth_required|provider authentication required/i
+  /auth(?:entication)?\s*(?:required|failed)|unauthenticated|not authenticated|auth_required|provider authentication required|not logged in|not signed in|login required|\b401\b|\blogin\b|\blog\s+in\b/i
 
 function acpUiErrorMessage(error: unknown, agent?: AcpAgentDefinition): string {
-  const message = error instanceof AcpxError ? error.message : undefined
+  const message = error instanceof Error ? error.message : undefined
   if (message && agent && AGENT_AUTH_ERROR_PATTERN.test(message)) {
     if (isOpenCodeAgent(agent)) return OPENCODE_SIGNED_OUT_MESSAGE
     if (isCodexAgent(agent)) return CODEX_SIGNED_OUT_MESSAGE

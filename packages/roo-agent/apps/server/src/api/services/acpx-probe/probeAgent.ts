@@ -268,7 +268,7 @@ function setupErrorResult(error: AcpAgentSetupError): ServerAcpxProbeResult {
 }
 
 const AUTH_ERROR_PATTERN =
-  /auth(?:entication)?\s*(?:required|failed)|unauthenticated|auth_required/i
+  /auth(?:entication)?\s*(?:required|failed)|unauthenticated|not authenticated|auth_required|not logged in|not signed in|login required|\b401\b|\blogin\b|\blog\s+in\b/i
 
 function translateProbeAuthError(
   result: ServerAcpxProbeResult,
