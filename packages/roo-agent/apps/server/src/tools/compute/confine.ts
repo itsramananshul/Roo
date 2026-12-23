@@ -22,6 +22,7 @@
 
 import { realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
+import { dirname } from 'node:path'
 import { SANDBOX_EXEC_PATH, sandboxConfinementSupported } from '../sandbox/exec'
 
 export { sandboxConfinementSupported }
@@ -65,6 +66,26 @@ export function buildComputeProfile(options: ComputeProfileOptions): string {
     const readable = [...options.writable, ...(options.readable ?? [])]
     if (readable.length > 0) {
       lines.push(`(allow file-read*\n${subpaths(readable)})`)
+    }
+    // uv validates each parent when it extracts an archive, even within an
+    // allowed directory. Pass metadata only for those exact parent paths.
+    const parents = new Set<string>()
+    for (const dir of readable) {
+      for (const root of denied) {
+        const prefix = root.endsWith('/') ? root : `${root}/`
+        let parent = dirname(dir)
+        while (parent === root || parent.startsWith(prefix)) {
+          parents.add(parent)
+          if (parent === root) break
+          parent = dirname(parent)
+        }
+      }
+    }
+    if (parents.size > 0) {
+      const literals = [...parents]
+        .map((parent) => `  (literal ${sbplString(parent)})`)
+        .join('\n')
+      lines.push(`(allow file-read-metadata\n${literals})`)
     }
   }
   return `${lines.join('\n')}\n`
