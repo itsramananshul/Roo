@@ -5,29 +5,18 @@ import { Outlet, useLocation } from 'react-router'
 import { RooBackdrop } from '@/components/layout/RooBackdrop'
 import { AppSidebar } from '@/components/sidebar/AppSidebar'
 import { Button } from '@/components/ui/button'
-import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet'
+import { Sheet, SheetContent } from '@/components/ui/sheet'
 import { useIsMobile } from '@/hooks/use-mobile'
 import { RpcClientProvider } from '@/lib/rpc/RpcClientProvider'
-import {
-  browserLookStorage,
-  newTabLayoutStorage,
-} from '@/lib/theme/appearance-storage'
-import { useStoredValue } from '@/lib/theme/look-storage'
 import { cn } from '@/lib/utils'
 import { ActiveConversationProvider } from '@/modules/conversations/active-conversation-context'
 import { ShortcutsDialog } from '@/screens/newtab/index/ShortcutsDialog'
-
-export type HomeNavigation = () => void
 
 const COLLAPSE_DELAY = 150
 
 const SidebarLayoutContent: FC = () => {
   const location = useLocation()
   const isChatPage = location.pathname === '/home/chat'
-  const [look] = useStoredValue(browserLookStorage, 'new')
-  const [centeredHome] = useStoredValue(newTabLayoutStorage, true)
-  const useHomeMenu =
-    look === 'new' && centeredHome && location.pathname === '/home'
   // The home page draws its own backdrop behind the composer.
   const showBackdrop = location.pathname !== '/home'
   const isMobile = useIsMobile()
@@ -69,30 +58,6 @@ const SidebarLayoutContent: FC = () => {
     }, COLLAPSE_DELAY)
   }, [])
 
-  if (useHomeMenu) {
-    return (
-      <RpcClientProvider>
-        <main className="roo-v13-main">
-          <Outlet context={() => setMobileOpen(true)} />
-        </main>
-        <Sheet open={mobileOpen} onOpenChange={setMobileOpen}>
-          <SheetContent side="left" className="w-72 bg-background p-2">
-            <SheetTitle className="sr-only">Roo navigation</SheetTitle>
-            <AppSidebar
-              expanded
-              onOpenShortcuts={openShortcuts}
-              onNavigate={() => setMobileOpen(false)}
-            />
-          </SheetContent>
-        </Sheet>
-        <ShortcutsDialog
-          open={shortcutsDialogOpen}
-          onOpenChange={setShortcutsDialogOpen}
-        />
-      </RpcClientProvider>
-    )
-  }
-
   if (isMobile) {
     return (
       <RpcClientProvider>
@@ -120,7 +85,7 @@ const SidebarLayoutContent: FC = () => {
               <Outlet />
             </main>
           ) : (
-            <main className="roo-glass-content relative flex-1 overflow-y-auto overflow-x-hidden">
+            <main className="roo-glass-content relative flex-1 overflow-y-auto">
               <div className="mx-auto max-w-4xl px-4 py-8 sm:px-6 lg:px-8">
                 <Outlet />
               </div>
@@ -180,7 +145,7 @@ const SidebarLayoutContent: FC = () => {
             <Outlet />
           </main>
         ) : (
-          <main className="roo-glass-content relative min-h-screen overflow-y-auto overflow-x-hidden">
+          <main className="roo-glass-content relative min-h-screen overflow-y-auto">
             <div className="mx-auto max-w-4xl px-4 py-8 sm:px-6 lg:px-8">
               <Outlet />
             </div>

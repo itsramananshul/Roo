@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -37,33 +37,6 @@ function sanitizeProfileLabel(value: string): string {
     .replace(/^-+|-+$/g, '')
 }
 
-function seedQuietProfile(profile: string): void {
-  const dir = join(profile, 'Default')
-  mkdirSync(dir, { recursive: true })
-  const file = join(dir, 'Preferences')
-  type Prefs = {
-    profile?: {
-      default_content_setting_values?: Record<string, number>
-      [key: string]: unknown
-    }
-    [key: string]: unknown
-  }
-  let prefs: Prefs = {}
-  if (existsSync(file)) {
-    try {
-      prefs = JSON.parse(readFileSync(file, 'utf8')) as Prefs
-    } catch {
-      prefs = {}
-    }
-  }
-  const profilePrefs = prefs.profile ?? {}
-  const settings = profilePrefs.default_content_setting_values ?? {}
-  settings.notifications = 2
-  profilePrefs.default_content_setting_values = settings
-  prefs.profile = profilePrefs
-  writeFileSync(file, JSON.stringify(prefs))
-}
-
 /** Honors explicit profiles but upgrades the old shared temp profile. */
 function chromiumProfile(): string {
   const configured = readEnv('ROO_USER_DATA_DIR', env)?.trim()
@@ -74,7 +47,6 @@ function chromiumProfile(): string {
     profile = defaultChromiumProfile()
   }
   mkdirSync(profile, { recursive: true })
-  seedQuietProfile(profile)
   return profile
 }
 
@@ -84,10 +56,6 @@ const chromiumArgs = [
   // which trips Chromium's "unsupported command-line flag" infobar. --test-type
   // marks this as a dev browser and suppresses that banner.
   '--test-type',
-  '--no-first-run',
-  '--no-default-browser-check',
-  '--disable-notifications',
-  '--deny-permission-prompts',
   '--show-component-extension-options',
   BROWSER_SWITCHES.DISABLE_SERVER,
   BROWSER_SWITCHES.DISABLE_EXTENSIONS,

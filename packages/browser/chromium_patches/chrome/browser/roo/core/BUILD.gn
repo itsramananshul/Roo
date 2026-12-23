@@ -1,14 +1,12 @@
 diff --git a/chrome/browser/roo/core/BUILD.gn b/chrome/browser/roo/core/BUILD.gn
 new file mode 100644
-index 0000000000000000000000000000000000000000..9e28e2e1c399c6e6fad8564e0b69894402966e56
+index 0000000000000000000000000000000000000000..7175361888f78da3c84fc07b5d7b4e1babe285c9
 --- /dev/null
 +++ b/chrome/browser/roo/core/BUILD.gn
-@@ -0,0 +1,126 @@
+@@ -0,0 +1,91 @@
 +# Copyright 2024 The Chromium Authors
 +# Use of this source code is governed by a BSD-style license that can be
 +# found in the LICENSE file.
-+
-+import("//testing/test.gni")
 +
 +# BrowserOS core constants and utilities.
 +
@@ -39,7 +37,6 @@ index 0000000000000000000000000000000000000000..9e28e2e1c399c6e6fad8564e0b698944
 +
 +source_set("prefs") {
 +  sources = [
-+    "roo_appearance_metrics.h",
 +    "roo_prefs.cc",
 +    "roo_prefs.h",
 +  ]
@@ -61,35 +58,6 @@ index 0000000000000000000000000000000000000000..9e28e2e1c399c6e6fad8564e0b698944
 +  }
 +}
 +
-+source_set("site_logo") {
-+  sources = [
-+    "roo_site_logo.cc",
-+    "roo_site_logo.h",
-+  ]
-+  public_deps = [
-+    "//skia",
-+    "//ui/gfx",
-+  ]
-+  deps = [ "//cc/paint" ]
-+}
-+
-+source_set("site_logo_test_sources") {
-+  testonly = true
-+  sources = [ "roo_site_logo_unittest.cc" ]
-+  deps = [
-+    ":site_logo",
-+    "//testing/gtest",
-+    "//ui/base",
-+  ]
-+}
-+
-+test("roo_site_logo_unittests") {
-+  deps = [
-+    ":site_logo_test_sources",
-+    "//testing/gtest:gtest_main",
-+  ]
-+}
-+
 +source_set("unit_tests") {
 +  testonly = true
 +  sources = [ "roo_prefs_unittest.cc" ]
@@ -97,7 +65,6 @@ index 0000000000000000000000000000000000000000..9e28e2e1c399c6e6fad8564e0b698944
 +  deps = [
 +    ":prefs",
 +    ":product",
-+    ":site_logo_test_sources",
 +    "//base/test:test_support",
 +    "//chrome/common:constants",
 +    "//components/bookmarks/browser",
@@ -114,8 +81,6 @@ index 0000000000000000000000000000000000000000..9e28e2e1c399c6e6fad8564e0b698944
 +}
 +
 +source_set("action_utils") {
-+  public_deps = [ "//extensions/common:common_constants" ]
-+
 +  sources = [
 +    "roo_action_utils.h",
 +  ]

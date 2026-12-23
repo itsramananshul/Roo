@@ -15,7 +15,6 @@ import { getDataDir } from '../../data-dir'
 import type { AcpAgentDefinition } from '../agent-types'
 import { DANGEROUS_ALLOW_MODE_CANDIDATES } from '../host-acp/config'
 import { resolveAcpSpawnCommand } from '../host-acp/launcher'
-import type { VarlockOptions } from '../host-acp/varlock'
 import { deriveAcpSessionKey } from '../storage/acp-agent-store'
 import { buildAcpMcpServers } from './mcp-servers'
 import {
@@ -36,8 +35,6 @@ export interface BuildAcpAgentPolicyInput {
   browserContext?: BrowserContext
   resourcesDir?: string | null
   rooDir?: string | null
-  /** Test/environment overrides for the optional varlock integration. */
-  varlock?: VarlockOptions
 }
 
 export interface AcpAgentPolicy {
@@ -68,19 +65,15 @@ export async function buildAcpAgentPolicy(
     input.agent.type === 'custom'
       ? `custom:${input.agent.id}`
       : input.agent.type
-  const customCommand =
-    input.agent.type === 'custom'
-      ? input.agent.customConfig?.command
-      : undefined
-  const spawnEnv = buildSpawnEnvironment(input.agent, instructions, accessMode)
   const launcher = resolveAcpSpawnCommand({
     agentType: input.agent.type,
-    customCommand,
+    customCommand:
+      input.agent.type === 'custom'
+        ? input.agent.customConfig?.command
+        : undefined,
     rooDir: input.rooDir,
     resourcesDir: input.resourcesDir,
-    spawnEnv,
-    agent: input.agent,
-    varlock: input.varlock,
+    spawnEnv: buildSpawnEnvironment(input.agent, instructions, accessMode),
   })
 
   return {

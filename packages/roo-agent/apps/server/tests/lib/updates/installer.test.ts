@@ -7,50 +7,10 @@
 import { describe, expect, it } from 'bun:test'
 import { EventEmitter } from 'node:events'
 import {
-  isProgramFilesInstallDir,
   logSpawnError,
   spawnDetached,
   spawnHiddenRelay,
 } from '../../../src/lib/updates/installer'
-
-describe('Windows all-users install detection', () => {
-  const env: NodeJS.ProcessEnv = {
-    ProgramFiles: 'C:\\Program Files',
-    'ProgramFiles(x86)': 'C:\\Program Files (x86)',
-    ProgramW6432: 'C:\\Program Files',
-  }
-
-  it('matches folders inside any Program Files folder', () => {
-    expect(isProgramFilesInstallDir('C:\\Program Files\\Roo', env)).toBe(true)
-    expect(isProgramFilesInstallDir('c:\\program files\\roo\\', env)).toBe(true)
-    expect(isProgramFilesInstallDir('C:\\Program Files (x86)\\Roo', env)).toBe(
-      true,
-    )
-    expect(isProgramFilesInstallDir('C:/Program Files/Roo', env)).toBe(true)
-  })
-
-  it('leaves per-user and lookalike folders per-user', () => {
-    expect(
-      isProgramFilesInstallDir(
-        'C:\\Users\\a\\AppData\\Local\\Programs\\Roo',
-        env,
-      ),
-    ).toBe(false)
-    expect(isProgramFilesInstallDir('C:\\ProgramFilesExtra\\Roo', env)).toBe(
-      false,
-    )
-    expect(isProgramFilesInstallDir('D:\\Roo', env)).toBe(false)
-    expect(isProgramFilesInstallDir('', env)).toBe(false)
-  })
-
-  it('reads environment names case-insensitively', () => {
-    expect(
-      isProgramFilesInstallDir('C:\\Program Files\\Roo', {
-        PROGRAMFILES: 'C:\\Program Files',
-      }),
-    ).toBe(true)
-  })
-})
 
 /**
  * A helper that cannot start reports it as an 'error' event. Without a

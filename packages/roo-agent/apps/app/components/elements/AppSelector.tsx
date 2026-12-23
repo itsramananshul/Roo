@@ -199,7 +199,7 @@ export const AppSelector: FC<AppSelectorProps> = ({
                       <div
                         key={server.id}
                         title={server.displayName}
-                        className="flex h-8 w-8 items-center justify-center"
+                        className="flex h-8 w-8 items-center justify-center rounded-lg border border-border bg-accent/50"
                       >
                         <McpServerIcon
                           serverName={server.managedServerName ?? ''}

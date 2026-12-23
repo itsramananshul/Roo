@@ -24,7 +24,7 @@
 import { spawn } from 'node:child_process'
 import { accessSync, constants, statSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import type { AcpAgentDefinition } from '../agent-types'
 import { splitCommandLine } from '../host-acp/parse-command'
 import {
@@ -32,7 +32,6 @@ import {
   resetLoginShellPathCache,
   resolveLoginShellPath,
 } from '../host-acp/resolve-login-path'
-import { varlockDiscoveryDirs } from '../host-acp/varlock'
 import type {
   AcpAgentStore,
   CreateAcpAgentInput,
@@ -158,25 +157,15 @@ export function resolveScanEnvironment(
   const env = options.env ?? process.env
   const platform = options.platform ?? process.platform
   const inherited = env.PATH ?? env.Path ?? ''
-  const home = options.home ?? homedir()
-  const shimPrefix = varlockDiscoveryDirs(home).join(
-    platform === 'win32' ? ';' : ':',
-  )
   if (platform === 'win32') {
-    return {
-      searchPath: prependPath(shimPrefix, inherited, platform),
-      launchPath: inherited,
-      platform,
-      env,
-    }
+    return { searchPath: inherited, launchPath: inherited, platform, env }
   }
   resetLoginShellPathCache()
   const loginPath = resolveLoginShellPath({ platform, env })
   const launchPath = loginPath ? mergePath(loginPath, inherited) : inherited
-  const searchPath = prependPath(
-    shimPrefix,
-    mergePath(launchPath, installerDirs(home).join(':')),
-    platform,
+  const searchPath = mergePath(
+    launchPath,
+    installerDirs(options.home ?? homedir()).join(':'),
   )
   return {
     searchPath,
@@ -186,33 +175,17 @@ export function resolveScanEnvironment(
   }
 }
 
-function prependPath(
-  prefix: string,
-  base: string,
-  platform: NodeJS.Platform,
-): string {
-  if (!prefix) return base
-  const delimiter = platform === 'win32' ? ';' : ':'
-  const seen = new Set<string>()
-  const merged: string[] = []
-  for (const entry of `${prefix}${delimiter}${base}`.split(delimiter)) {
-    if (!entry || seen.has(entry)) continue
-    seen.add(entry)
-    merged.push(entry)
-  }
-  return merged.join(delimiter)
-}
-
 function pathEntries(path: string, platform: NodeJS.Platform): string[] {
   const delimiter = platform === 'win32' ? ';' : ':'
   return path.split(delimiter).filter(Boolean)
 }
 
-function* findExecutables(
+/** First executable named `bin` on `searchPath`, or null. */
+export function findExecutable(
   bin: string,
   searchPath: string,
-  platform: NodeJS.Platform,
-): Generator<string> {
+  platform: NodeJS.Platform = process.platform,
+): string | null {
   const names =
     platform === 'win32'
       ? [`${bin}.exe`, `${bin}.cmd`, `${bin}.bat`, bin]
@@ -223,21 +196,13 @@ function* findExecutables(
       try {
         if (!statSync(candidate).isFile()) continue
         if (platform !== 'win32') accessSync(candidate, constants.X_OK)
-        yield candidate
+        return candidate
       } catch {
         // Not here, or not executable; keep looking.
       }
     }
   }
-}
-
-/** First executable named `bin` on `searchPath`, or null. */
-export function findExecutable(
-  bin: string,
-  searchPath: string,
-  platform: NodeJS.Platform = process.platform,
-): string | null {
-  return findExecutables(bin, searchPath, platform).next().value ?? null
+  return null
 }
 
 /**
@@ -275,7 +240,6 @@ export const runProbeCommand: RunCommandFn = (file, args, env) =>
         cwd: homedir(),
         stdio: ['ignore', 'pipe', 'pipe'],
         timeout: PROBE_COMMAND_TIMEOUT_MS,
-        killSignal: 'SIGKILL',
         windowsHide: true,
         shell: target.shell,
       })
@@ -292,9 +256,6 @@ export const runProbeCommand: RunCommandFn = (file, args, env) =>
     child.once('error', () => finish(false))
     child.once('close', (code) => finish(code === 0))
     deadline = setTimeout(() => {
-      if (child.exitCode === null && child.signalCode === null) {
-        child.kill('SIGKILL')
-      }
       child.stdout?.destroy()
       child.stderr?.destroy()
       finish(false)
@@ -360,64 +321,53 @@ export async function detectInstalledClis(
   const environment = options.environment ?? resolveScanEnvironment()
   const run = options.runCommand ?? runProbeCommand
   const catalog = options.catalog ?? KNOWN_ACP_CLIS
-  const detected = await Promise.all(
-    catalog.map((cli) => detectCli(cli, environment, run)),
+  const launchDirs = new Set(
+    pathEntries(environment.launchPath, environment.platform),
   )
-  return detected.filter((cli): cli is DetectedCli => cli !== null)
-}
 
-async function detectCli(
-  cli: KnownAcpCli,
-  environment: ScanEnvironment,
-  run: RunCommandFn,
-): Promise<DetectedCli | null> {
-  const { searchPath, launchPath, platform, env } = environment
-  let unavailable: DetectedCli | null = null
-  for (const bin of cli.bins) {
-    const defaultProgram = findExecutable(bin, launchPath, platform)
-    for (const path of findExecutables(bin, searchPath, platform)) {
-      const base = { kind: cli.kind, name: cli.name, path }
+  const located = catalog.flatMap((cli) => {
+    for (const bin of cli.bins) {
+      const path = findExecutable(
+        bin,
+        environment.searchPath,
+        environment.platform,
+      )
+      if (path) return [{ cli, bin, path }]
+    }
+    return []
+  })
+
+  return Promise.all(
+    located.map(async ({ cli, bin, path }): Promise<DetectedCli> => {
+      const version = parseVersion(
+        await run(path, ['--version'], environment.env),
+      )
+      const base = { kind: cli.kind, name: cli.name, path, version }
       if (cli.launch.type === 'builtin') {
-        return {
-          ...base,
-          version: parseVersion(await run(path, ['--version'], env)),
-          launch: { agentType: cli.launch.agentType },
-        }
+        return { ...base, launch: { agentType: cli.launch.agentType } }
       }
-      const help = await run(path, ['--help'], env)
+      const help = await run(path, ['--help'], environment.env)
       const helpText = `${help.stdout}\n${help.stderr}`
       const invocation = cli.launch.invocations.find((candidate) =>
         helpAdvertises(helpText, candidate),
       )
       if (!invocation) {
-        unavailable ??= {
+        return {
           ...base,
-          version: null,
           launch: null,
           unavailableReason: `\`${bin} --help\` lists no ACP mode`,
         }
-        continue
       }
-
-      // An earlier executable can shadow this one even if both directories
-      // are on PATH. Pin the working candidate unless it is the default.
-      const program = path === defaultProgram ? bin : quoteIfNeeded(path)
+      const program = launchDirs.has(dirname(path)) ? bin : quoteIfNeeded(path)
       return {
         ...base,
-        version: parseVersion(await run(path, ['--version'], env)),
         launch: {
           agentType: 'custom',
           command: `${program} ${invocationArgs(invocation)}`,
         },
       }
-    }
-  }
-  if (unavailable) {
-    unavailable.version = parseVersion(
-      await run(unavailable.path, ['--version'], env),
-    )
-  }
-  return unavailable
+    }),
+  )
 }
 
 function commandProgram(command: string): string | null {

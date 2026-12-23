@@ -178,7 +178,7 @@ const AgentRow: FC<AgentRowProps> = ({
         !agent.installed && 'opacity-60 hover:opacity-100',
       )}
     >
-      <div className="flex h-9 w-9 shrink-0 items-center justify-center p-1.5 text-foreground">
+      <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-white p-1.5 ring-1 ring-black/5 dark:ring-white/10">
         <Mark className="h-full w-full" />
       </div>
 

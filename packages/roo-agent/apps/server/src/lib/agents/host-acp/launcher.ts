@@ -7,14 +7,12 @@
 import { accessSync, constants, statSync } from 'node:fs'
 import { join } from 'node:path'
 import type { AcpAgentType } from '@roo/shared/schemas/agent'
-import type { AcpAgentDefinition } from '../agent-types'
 import { resolveBundledBun, withBundledBunAcpAdapterEnv } from './bundled-bun'
 import { withBundledNativeBinaryPath } from './bundled-native-binary'
 import { HOST_ACP_ADAPTER_CONFIG, type HostAcpAdapter } from './config'
 import { resolveInstalledCli } from './installed-cli'
 import { splitCommandLine } from './parse-command'
 import { mergePath, resolveLoginShellPath } from './resolve-login-path'
-import { applyVarlockSpawn, type VarlockOptions } from './varlock'
 
 export type AcpLauncherSource =
   | 'bundled-bun'
@@ -47,30 +45,9 @@ export interface ResolveAcpSpawnCommandInput {
    * Injected in tests; null keeps the CLI the adapter ships.
    */
   resolveInstalledCli?: (adapter: HostAcpAdapter) => string | null
-  /** Saved agent definition, for optional varlock/credential detection. */
-  agent?: Pick<AcpAgentDefinition, 'type' | 'customConfig'>
-  /** Test/environment overrides for the optional varlock integration. */
-  varlock?: VarlockOptions
 }
 
 export function resolveAcpSpawnCommand(
-  input: ResolveAcpSpawnCommandInput,
-): AcpLauncherResolution {
-  const resolved = resolveAcpSpawnCommandBase(input)
-  const launched = applyVarlockSpawn({
-    agentType: input.agentType,
-    agent: input.agent,
-    argv: resolved.argv,
-    customCommand: input.customCommand,
-    customEnv: input.spawnEnv,
-    env: input.env,
-    platform: input.platform,
-    ...input.varlock,
-  })
-  return { ...resolved, argv: launched.argv }
-}
-
-function resolveAcpSpawnCommandBase(
   input: ResolveAcpSpawnCommandInput,
 ): AcpLauncherResolution {
   const platform = input.platform ?? process.platform

@@ -44,7 +44,6 @@ import WhatsAppWebp from '@/assets/mcp-icons/whatsapp.webp'
 import WordPressSvg from '@/assets/mcp-icons/wordpress.svg'
 import YouTubeSvg from '@/assets/mcp-icons/youtube.svg'
 import ZendeskSvg from '@/assets/mcp-icons/zendesk.svg'
-import { LogoImage } from '@/components/elements/LogoImage'
 
 const mcpIconMap: Record<string, string> = {
   Gmail: GmailSvg,
@@ -109,11 +108,12 @@ export const McpServerIcon: FC<McpServerIconProps> = ({
 
   if (iconSrc) {
     return (
-      <LogoImage
+      <img
         src={iconSrc}
-        label={serverName}
-        size={size}
-        className={className}
+        alt={serverName}
+        width={size}
+        height={size}
+        className={`rounded-md ${className ?? ''}`}
       />
     )
   }

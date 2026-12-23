@@ -6,25 +6,21 @@
 #   ./build-macos.sh
 #   ./build-macos.sh ~/Downloads/BrowserOS_neo_v0.52.1.1_arm64.dmg
 #   ROO_BROWSER_APP=/path/to/Roo.app ./build-macos.sh
-#   ROO_PREBUILT_BROWSER_APP=/path/to/Browser.app ./build-macos.sh
 #
 # A source-built Roo browser already has its product resources. The fallback
 # downloads or uses the pinned upstream DMG and applies the rebranded paks and
-# bundle changes for that exact build. ROO_PREBUILT_BROWSER_APP reuses the
-# inner Browser.app copied out of a published Roo DMG for Chromium only, so a
-# change to the extension, server or launcher can ship without rebuilding
-# Chromium; everything else is built fresh from this checkout.
+# bundle changes for that exact build.
 #
 # Output: dist/Roo-<ROO_VERSION>-arm64.dmg
 
 set -euo pipefail
 
-ROO_VERSION="0.0.199"
+ROO_VERSION="0.0.195"
 BROWSER_VERSION="0.52.1.1"
 BROWSER_DMG_URL="https://cdn.browseros.com/releases/browserclaw/${BROWSER_VERSION}/macos/BrowserOS_neo_v${BROWSER_VERSION}_arm64.dmg"
 BROWSER_DMG_SHA256="f7c00eac4291717da874a55e5cb0fe839e3432452b94932a6b087c450b9e4375"
 OLD_EXTENSION_ID="pjimfkbpehlcllblajnpfamdfjhhlgkc"
-EXTENSION_VERSION="0.0.199"
+EXTENSION_VERSION="0.0.195"
 # Both browser variants use this ID so profile settings and storage carry over.
 ROO_EXTENSION_ID="iabchgbhjfnkjmbmhcncfjmjbdiomica"
 ROO_COMPONENT_DIR="roo_assistant"
@@ -55,13 +51,6 @@ STAGE="$WORK/stage"
 DIST="$SCRIPT_DIR/dist"
 DMG_PATH="${1:-$CACHE/BrowserOS_neo_v${BROWSER_VERSION}_arm64.dmg}"
 SOURCE_APP="${ROO_BROWSER_APP:-}"
-PREBUILT_BROWSER=0
-if [ -n "${ROO_PREBUILT_BROWSER_APP:-}" ]; then
-  [ -z "${ROO_BROWSER_APP:-}" ] ||
-    fail "Set only one of ROO_BROWSER_APP and ROO_PREBUILT_BROWSER_APP."
-  SOURCE_APP="$ROO_PREBUILT_BROWSER_APP"
-  PREBUILT_BROWSER=1
-fi
 USE_COMPONENT=0
 
 step() { printf '\n==> %s\n' "$1"; }
@@ -90,13 +79,6 @@ if [ -n "$SOURCE_APP" ]; then
   [ -f "$SOURCE_APP/Contents/Info.plist" ] || fail "Invalid Roo browser app: $SOURCE_APP"
   [ "$(plutil -extract CFBundleIdentifier raw "$SOURCE_APP/Contents/Info.plist")" = "com.roo.browser.navigator" ] ||
     fail "ROO_BROWSER_APP must be a release build of Roo's Chromium."
-  if [ "$PREBUILT_BROWSER" -eq 1 ]; then
-    # A published Roo DMG's Browser.app already carries the Roo launcher as its
-    # executable and Chromium moved aside as "Roo Browser".
-    [ "$(plutil -extract CFBundleExecutable raw "$SOURCE_APP/Contents/Info.plist")" = "Roo" ] &&
-      [ -x "$SOURCE_APP/Contents/MacOS/Roo Browser" ] ||
-      fail "ROO_PREBUILT_BROWSER_APP must be the Browser.app from a packaged Roo.app (MacOS/Roo and MacOS/Roo Browser)."
-  fi
   USE_COMPONENT=1
 else
   required_assets+=(paks/resources.pak paks/chrome_100_percent.pak
@@ -115,7 +97,7 @@ done
 # previous pin (f1db0654..., browseros-server-resources-darwin-arm64.zip) cannot
 # match. Rebuild the artifact from this checkout, copy it to assets/, and paste
 # the hash this check prints into SERVER_ZIP_SHA256.
-SERVER_ZIP_SHA256="83c06765dc4fecf06e9daee0639b5a7b1fc4b64e09e20067ad4656b58bc49ff4"
+SERVER_ZIP_SHA256="d4174dc43de93b8eadd612de1d016e08bcbfc6e2d3cda9aaebb00f69049c4f10"
 server_zip_hash="$(shasum -a 256 "$ASSETS/roo-server-resources-darwin-arm64.zip" | cut -d' ' -f1)"
 if [ -z "$SERVER_ZIP_SHA256" ]; then
   echo "Server artifact is not pinned yet:" >&2
@@ -192,35 +174,10 @@ BROWSER_APP="$OUTER_APP/Contents/Resources/Browser.app"
 step "Creating the Roo app bundle"
 APPLESCRIPT="$WORK/launcher.applescript"
 cat > "$APPLESCRIPT" <<'APPLESCRIPT_END'
-on queueAndLaunch(theItems)
-    set here to POSIX path of (path to me)
-    set helper to quoted form of (here & "Contents/Resources/roo-open-queue")
-    set launcher to quoted form of (here & "Contents/Resources/launch.sh")
-    set joined to ""
-    repeat with anItem in theItems
-        set joined to joined & " " & quoted form of (anItem as text)
-    end repeat
-    try
-        do shell script helper & joined
-    end try
-    do shell script "nohup " & launcher & " >/dev/null 2>&1 &"
-end queueAndLaunch
-
 on run
-    queueAndLaunch({})
+    set here to POSIX path of (path to me)
+    do shell script "nohup " & quoted form of (here & "Contents/Resources/launch.sh") & " >/dev/null 2>&1 &"
 end run
-
-on open location theURL
-    queueAndLaunch({theURL})
-end open location
-
-on open theFiles
-    set paths to {}
-    repeat with aFile in theFiles
-        set end of paths to (POSIX path of aFile)
-    end repeat
-    queueAndLaunch(paths)
-end open
 APPLESCRIPT_END
 osacompile -o "$OUTER_APP" "$APPLESCRIPT"
 mkdir -p "$OUTER_APP/Contents/Resources"
@@ -304,20 +261,6 @@ for key in SUEnableAutomaticChecks SUAutomaticallyUpdate SUAllowsAutomaticUpdate
     plutil -insert "$key" -bool false "$PLIST"
   fi
 done
-# Only Roo.app should be listed as a browser and in Open With. The inner
-# Browser.app declares the same web handlers; LSHandlerRank None keeps it
-# launchable by path (launch.sh uses open -a) without claiming URLs or files.
-python3 -I - "$PLIST" <<'PY'
-import plistlib, sys
-path = sys.argv[1]
-with open(path, "rb") as file:
-    plist = plistlib.load(file)
-for key in ("CFBundleDocumentTypes", "CFBundleURLTypes"):
-    for entry in plist.get(key, []):
-        entry["LSHandlerRank"] = "None"
-with open(path, "wb") as file:
-    plistlib.dump(plist, file, fmt=plistlib.FMT_XML, sort_keys=False)
-PY
 # Permission prompts, Finder info and the Get Info version line carry the
 # product name. This is the same replacement the paks make, so the two agree.
 find "$BROWSER_APP/Contents/Resources" -name InfoPlist.strings -print0 |
@@ -440,10 +383,11 @@ SERVER_BIN="$OUTER_APP/Contents/Resources/server/resources/bin/roo-server"
 [ -f "$SERVER_BIN" ] || fail "The server artifact has no resources/bin/roo-server; rebuild it from this checkout."
 chmod +x "$SERVER_BIN"
 
-# --- uv and CPython for the compute tools -----------------------------------
-# Ship CPython with the signed app. Chromium's quarantine policy applies to
-# executables downloaded by its child processes, including native Python wheels.
-# uv creates the private user environment from this signed, hash-locked base.
+# --- uv for the Python compute tools ----------------------------------------
+# The python, code_check, math and plot tools set up CPython and their
+# packages on first use with uv (hash-locked wheels, into Roo's data folder;
+# apps/server/src/tools/compute/python-runtime.ts). The server looks for uv
+# next to roo-server. Pinned release, checked against its SHA-256.
 UV_VERSION="0.13.10"
 UV_SHA256="e419bf07533bdbf48795fc793601c834dd79db57a8c49ce8e25cfe3a8639958d"
 UV_URL="https://github.com/astral-sh/uv/releases/download/$UV_VERSION/uv-aarch64-apple-darwin.tar.gz"
@@ -465,26 +409,7 @@ install -m 0755 "$UV_EXTRACT/uv-aarch64-apple-darwin/uv" "$UV_BIN"
 rm -rf "$UV_EXTRACT"
 "$UV_BIN" --version >/dev/null || fail "The bundled uv does not run."
 echo "uv $UV_VERSION added."
-
-PYTHON_VERSION="$(sed -n "s/^export const PYTHON_VERSION = '\([0-9.]*\)'$/\1/p" \
-  "$REPO_ROOT/packages/roo-agent/apps/server/src/tools/compute/python-runtime.ts")"
-[ -n "$PYTHON_VERSION" ] || fail "Unable to read the compute runtime's Python version."
-PYTHON_MINOR="${PYTHON_VERSION%.*}"
-PYTHON_DOWNLOADS="$WORK/cpython"
-ROO_BUNDLED_PYTHON_DIR="$OUTER_APP/Contents/Resources/server/resources/cpython"
-step "Adding CPython $PYTHON_VERSION for the Python tools"
-UV_NO_CONFIG=1 UV_CACHE_DIR="$CACHE/uv-cache" UV_PYTHON_INSTALL_DIR="$PYTHON_DOWNLOADS" \
-  "$UV_BIN" python install "$PYTHON_VERSION" --no-bin
-PYTHON_SOURCE="$PYTHON_DOWNLOADS/cpython-$PYTHON_VERSION-macos-aarch64-none"
-[ -x "$PYTHON_SOURCE/bin/python$PYTHON_MINOR" ] || fail "The managed Python executable was missing."
-ditto "$PYTHON_SOURCE" "$ROO_BUNDLED_PYTHON_DIR"
-ROO_BUNDLED_PYTHON="$ROO_BUNDLED_PYTHON_DIR/bin/python$PYTHON_MINOR"
-UV_NO_CONFIG=1 UV_CACHE_DIR="$CACHE/uv-cache" "$UV_BIN" pip install \
-  --python "$ROO_BUNDLED_PYTHON" --target "$ROO_BUNDLED_PYTHON_DIR/lib/python$PYTHON_MINOR/site-packages" \
-  --only-binary :all: --require-hashes \
-  -r "$REPO_ROOT/packages/roo-agent/apps/server/src/tools/compute/python-requirements.txt"
-"$ROO_BUNDLED_PYTHON" -I -c 'import matplotlib, numpy, pandas, pint, scipy, sympy'
-# --- end Python compute tools ------------------------------------------------
+# --- end uv ------------------------------------------------------------------
 
 step "Building the on-device speech helper"
 # Push-to-talk and the video/audio tools run roo-transcribe (speech, word
@@ -520,38 +445,19 @@ BROWSER_EXE="$(/usr/bin/plutil -extract CFBundleExecutable raw "$BROWSER_APP/Con
 BROWSER_BIN="$BROWSER_APP/Contents/MacOS/$BROWSER_EXE"
 FRAMEWORK_DIR="$(/bin/ls -d "$BROWSER_APP/Contents/Frameworks/"*.framework | /usr/bin/head -n 1)"
 SERVER_BIN="$HERE/server/resources/bin/roo-server"
-SERVER_PROCESS="$HERE/roo-server-process"
+# Roo builds before the rename shipped the server under its BrowserOS-era name.
+LEGACY_SERVER_BIN="$HERE/server/resources/bin/browseros_server"
 
-DATA_ROOT="${ROO_DATA_ROOT:-$HOME/Library/Application Support/Roo}"
+DATA_ROOT="$HOME/Library/Application Support/Roo"
 # The browser profile lives under Roo's own data root so it is independent of any
 # existing BrowserOS install: a fresh Mac gets a working profile, and this one
 # keeps the profile created on 2026-12-08 that already holds the owner's
 # extensions. Override with ROO_PROFILE_DIR to reuse another profile deliberately.
 PROFILE_DIR="${ROO_PROFILE_DIR:-$DATA_ROOT/profile}"
-mkdir -p "$PROFILE_DIR" || exit 1
-PROFILE_DIR="$(cd "$PROFILE_DIR" && pwd -P)" || exit 1
-PROFILE_STATE="$PROFILE_DIR/.roo-launcher"
-SESSION_ROOT="$PROFILE_STATE"
-if [ "$PROFILE_DIR" = "$(cd "$DATA_ROOT/profile" 2>/dev/null && pwd -P)" ]; then
-  # Keep the default profile's existing database, logs, and setup marker.
-  SESSION_ROOT="$DATA_ROOT"
-fi
-DATA_DIR="$SESSION_ROOT/data"
+DATA_DIR="$DATA_ROOT/data"
 EXECUTION_DIR="$DATA_DIR/execution"
-LOG_DIR="$SESSION_ROOT/logs"
-SERVER_CONFIG="$SESSION_ROOT/server.config.json"
-SERVER_STATE="$PROFILE_STATE/server.pid"
-mkdir -p -m 700 "$PROFILE_STATE" "$EXECUTION_DIR" "$LOG_DIR" || exit 1
-
-case "${1:-}" in
-  --profile-locked|--profile-busy) ;;
-  *) exec "$SERVER_PROCESS" lock "$PROFILE_STATE/launcher.lock" "$HERE/launch.sh" ;;
-esac
-
-HEADLESS_ARGS=()
-if [ "${ROO_LAUNCHER_HEADLESS:-}" = "1" ]; then
-  HEADLESS_ARGS=(--headless=new --no-default-browser-check --disable-notifications --deny-permission-prompts --use-mock-keychain)
-fi
+LOG_DIR="$DATA_ROOT/logs"
+mkdir -p "$PROFILE_DIR" "$DATA_DIR" "$EXECUTION_DIR" "$LOG_DIR"
 
 exec >>"$LOG_DIR/launcher.log" 2>&1
 echo "[$(date '+%Y-%m-%d %H:%M:%S')] launch"
@@ -560,9 +466,8 @@ SERVER_PORT="${ROO_SERVER_PORT:-9216}"
 CDP_PORT="${ROO_CDP_PORT:-9311}"
 
 free_port() {
-  local base="$1" excluded="${2:-0}" port
+  local base="$1" port
   for ((port = base; port < base + 100; port++)); do
-    if [ "$port" -eq "$excluded" ]; then continue; fi
     if ! /usr/bin/nc -z 127.0.0.1 "$port" >/dev/null 2>&1; then
       echo "$port"
       return 0
@@ -571,11 +476,10 @@ free_port() {
   return 1
 }
 
+SERVER_PORT="$(free_port "$SERVER_PORT")" || { echo "No free server port."; exit 1; }
+CDP_PORT="$(free_port "$CDP_PORT")" || { echo "No free debugging port."; exit 1; }
+
 show_error() {
-  if [ "${ROO_LAUNCHER_HEADLESS:-}" = "1" ]; then
-    echo "$1" >&2
-    return
-  fi
   /usr/bin/osascript -e "display dialog \"$1\" buttons {\"OK\"} default button 1 with title \"Roo\" with icon stop" >/dev/null 2>&1 || true
 }
 
@@ -598,31 +502,14 @@ take_pending_urls() {
 }
 # Hands queued links to the running browser, which opens them in tabs.
 open_pending_in_running_browser() {
-  if [ "${ROO_LAUNCHER_HEADLESS:-}" = "1" ]; then return 0; fi
   take_pending_urls
   if [ "${#OPEN_URLS[@]}" -gt 0 ]; then
     /usr/bin/open -a "$BROWSER_APP" "${OPEN_URLS[@]}"
   fi
 }
 
-# Escape the profile path and match the end of its browser argument.
-PROFILE_PATTERN="$(printf '%s\n' "$PROFILE_DIR" | /usr/bin/sed 's/[][\\.^$*+?(){}|]/\\&/g')"
-profile_browser_running() {
-  /usr/bin/pgrep -f -- "--user-data-dir=$PROFILE_PATTERN( --|$)" >/dev/null 2>&1
-}
-
-# A duplicate launch can arrive before the first browser has taken the profile.
-if [ "$1" = "--profile-busy" ]; then
-  if [ "${ROO_LAUNCHER_HEADLESS:-}" = "1" ]; then exit 0; fi
-  for ((i = 0; i < 40; i++)); do
-    if profile_browser_running; then break; fi
-    /bin/sleep 0.25
-  done
-fi
-
 # Double-clicking Roo while it is already running focuses the existing window.
-if profile_browser_running; then
-  if [ "${ROO_LAUNCHER_HEADLESS:-}" = "1" ]; then exit 0; fi
+if /usr/bin/pgrep -f "user-data-dir=$PROFILE_DIR" >/dev/null 2>&1; then
   take_pending_urls
   if [ "${#OPEN_URLS[@]}" -gt 0 ]; then
     /usr/bin/open -a "$BROWSER_APP" "${OPEN_URLS[@]}"
@@ -631,15 +518,11 @@ if profile_browser_running; then
   fi
   exit 0
 fi
-if [ "$1" = "--profile-busy" ]; then exit 0; fi
 take_pending_urls
 
-# Only a recorded process reparented to launchd can be a previous launcher's
-# orphan. Older releases leave no record, so their servers are left alone.
-"$SERVER_PROCESS" stop "$SERVER_STATE" "$SERVER_BIN" 1
-if [ "$?" -eq 1 ]; then echo "Could not stop the previous profile server."; fi
-SERVER_PORT="$(free_port "$SERVER_PORT")" || { echo "No free server port."; exit 1; }
-CDP_PORT="$(free_port "$CDP_PORT" "$SERVER_PORT")" || { echo "No free debugging port."; exit 1; }
+# A server left behind by an earlier session still holds its port.
+/usr/bin/pkill -f "$SERVER_BIN" >/dev/null 2>&1 || true
+/usr/bin/pkill -f "$LEGACY_SERVER_BIN" >/dev/null 2>&1 || true
 
 if [ "@ROO_USE_COMPONENT@" = "1" ]; then
   BROWSER_PREFIX=roo
@@ -655,24 +538,7 @@ fi
 # Roo opens the assistant's setup page on first run.
 if [ ! -f "$PROFILE_DIR/Default/Preferences" ]; then
   mkdir -p "$PROFILE_DIR/Default"
-  if [ "${ROO_LAUNCHER_HEADLESS:-}" = "1" ]; then
-    printf '{"%s":{"onboarding_completed":true},"profile":{"default_content_setting_values":{"notifications":2}}}' "$BROWSER_PREFIX" > "$PROFILE_DIR/Default/Preferences"
-  else
-    printf '{"%s":{"onboarding_completed":true}}' "$BROWSER_PREFIX" > "$PROFILE_DIR/Default/Preferences"
-  fi
-fi
-# Test/QA launches block notification prompts in the disposable profile too.
-if [ "${ROO_LAUNCHER_HEADLESS:-}" = "1" ] &&
-   ! /usr/bin/plutil -extract profile.default_content_setting_values.notifications raw "$PROFILE_DIR/Default/Preferences" >/dev/null 2>&1; then
-  if ! /usr/bin/plutil -extract profile.default_content_setting_values raw "$PROFILE_DIR/Default/Preferences" >/dev/null 2>&1; then
-    if ! /usr/bin/plutil -extract profile raw "$PROFILE_DIR/Default/Preferences" >/dev/null 2>&1; then
-      /usr/bin/plutil -insert profile -json '{"default_content_setting_values":{"notifications":2}}' "$PROFILE_DIR/Default/Preferences" >/dev/null 2>&1 || true
-    else
-      /usr/bin/plutil -insert profile.default_content_setting_values -json '{"notifications":2}' "$PROFILE_DIR/Default/Preferences" >/dev/null 2>&1 || true
-    fi
-  else
-    /usr/bin/plutil -insert profile.default_content_setting_values.notifications -integer 2 "$PROFILE_DIR/Default/Preferences" >/dev/null 2>&1 || true
-  fi
+  printf '{"%s":{"onboarding_completed":true}}' "$BROWSER_PREFIX" > "$PROFILE_DIR/Default/Preferences"
 fi
 
 CHROMIUM_VERSION="$(/bin/ls "$FRAMEWORK_DIR/Versions" | /usr/bin/grep -v '^Current$' | /usr/bin/head -n 1)"
@@ -690,7 +556,6 @@ CHROMIUM_VERSION="$(/bin/ls "$FRAMEWORK_DIR/Versions" | /usr/bin/grep -v '^Curre
   "--${BROWSER_PREFIX}-extensions-url=about:blank" \
   ${BROWSER_LOAD_ARGS[@]+"${BROWSER_LOAD_ARGS[@]}"} \
   --no-first-run \
-  ${HEADLESS_ARGS[@]+"${HEADLESS_ARGS[@]}"} \
   ${OPEN_URLS[@]+"${OPEN_URLS[@]}"} &
 BROWSER_PID=$!
 
@@ -714,11 +579,13 @@ open_pending_in_running_browser
 ( /bin/sleep 5; open_pending_in_running_browser ) >/dev/null 2>&1 &
 
 # The sidecar config is generated on every launch so the app stays relocatable.
-CONFIG_TMP="$(/usr/bin/mktemp "$SERVER_CONFIG.XXXXXX")" || exit 1
-cat > "$CONFIG_TMP" <<EOF
+cat > "$DATA_ROOT/server.config.json" <<EOF
 {
   "ports": { "server": $SERVER_PORT, "cdp": $CDP_PORT, "proxy": $SERVER_PORT },
-  "directories": {},
+  "directories": {
+    "resources": "$HERE/server/resources",
+    "execution": "$EXECUTION_DIR"
+  },
   "flags": { "allow_remote_in_mcp": false },
   "instance": {
     "client_id": "roo",
@@ -728,13 +595,6 @@ cat > "$CONFIG_TMP" <<EOF
   }
 }
 EOF
-if ! /usr/bin/plutil -insert directories.resources -string "$HERE/server/resources" "$CONFIG_TMP" ||
-   ! /usr/bin/plutil -insert directories.execution -string "$EXECUTION_DIR" "$CONFIG_TMP" ||
-   ! /bin/mv -f "$CONFIG_TMP" "$SERVER_CONFIG"; then
-  /bin/rm -f "$CONFIG_TMP"
-  show_error "Roo could not write the configuration for this profile."
-  exit 1
-fi
 
 # Requests from Roo's panel carry this origin; passing it keeps the server's
 # allowlist explicit whichever server build is bundled.
@@ -758,39 +618,19 @@ warm_acp_adapter() {
     /usr/bin/touch "$marker"
   fi
 }
-if [ "${ROO_LAUNCHER_HEADLESS:-}" != "1" ]; then
-  (
-    warm_acp_adapter claude-agent-acp '@agentclientprotocol/claude-agent-acp@^0.115.1'
-    warm_acp_adapter codex-acp '@agentclientprotocol/codex-acp@^2.13.0'
-  ) >/dev/null 2>&1 &
-fi
+(
+  warm_acp_adapter claude-agent-acp '@agentclientprotocol/claude-agent-acp@^0.115.1'
+  warm_acp_adapter codex-acp '@agentclientprotocol/codex-acp@^2.13.0'
+) >/dev/null 2>&1 &
 
 # ROO_DIR keeps the server's state (db/roo.sqlite, moved once from
 # db/browseros.sqlite by the server) under Roo's data root.
 start_server() {
   NODE_ENV=production ROO_DIR="$DATA_DIR" \
     ROO_TRUSTED_ORIGINS="${ROO_TRUSTED_ORIGINS:-$ROO_EXTENSION_ORIGIN}" \
-    "$SERVER_PROCESS" run "$SERVER_STATE" "$SERVER_BIN" --config "$SERVER_CONFIG" \
-    >>"$LOG_DIR/server.log" 2>&1 &
+    "$SERVER_BIN" --config "$DATA_ROOT/server.config.json" >>"$LOG_DIR/server.log" 2>&1 &
   SERVER_PID=$!
 }
-cleanup() {
-  if [ -n "${SERVER_PID:-}" ]; then
-    # The child may still be switching from the recorder to roo-server.
-    local attempt
-    for ((attempt = 0; attempt < 10; attempt++)); do
-      if ! kill -0 "$SERVER_PID" 2>/dev/null; then break; fi
-      if "$SERVER_PROCESS" stop "$SERVER_STATE" "$SERVER_BIN" "$$"; then
-        wait "$SERVER_PID" 2>/dev/null || true
-        break
-      fi
-      /bin/sleep 0.05
-    done
-  fi
-}
-trap cleanup EXIT
-trap 'exit 0' INT TERM
-
 start_server
 
 healthy=0
@@ -803,12 +643,13 @@ for ((i = 0; i < 120; i++)); do
   /bin/sleep 0.25
 done
 if [ "$healthy" -ne 1 ]; then
+  kill "$SERVER_PID" 2>/dev/null || true
   show_error "Roo could not start its local server on port $SERVER_PORT. See $LOG_DIR/server.log."
   exit 1
 fi
 
 # Open the assistant's setup page while nothing is configured.
-SETUP_MARKER="$SESSION_ROOT/setup-shown"
+SETUP_MARKER="$DATA_ROOT/setup-shown"
 needs_setup=0
 if [ ! -f "$SETUP_MARKER" ]; then
   needs_setup=1
@@ -843,12 +684,21 @@ if [ "$needs_setup" -eq 1 ]; then
   fi
 fi
 
+cleanup() {
+  if [ -n "${SERVER_PID:-}" ] && kill -0 "$SERVER_PID" 2>/dev/null; then
+    kill "$SERVER_PID" 2>/dev/null || true
+    wait "$SERVER_PID" 2>/dev/null || true
+  fi
+}
+trap cleanup EXIT
+trap 'exit 0' INT TERM
+
 # chrome://restart and Relaunch replace the browser process: a relauncher
 # starts a new browser with the same arguments, so the first PID alone does
 # not tell whether Roo is still open.
 browser_running() {
   kill -0 "$BROWSER_PID" 2>/dev/null ||
-    profile_browser_running
+    /usr/bin/pgrep -f "user-data-dir=$PROFILE_DIR" >/dev/null 2>&1
 }
 
 # Keep the server up for as long as the browser is open. If it exits, every
@@ -914,26 +764,6 @@ plutil -replace CFBundleShortVersionString -string "$ROO_VERSION" "$OUTER_PLIST"
   plutil -insert CFBundleShortVersionString -string "$ROO_VERSION" "$OUTER_PLIST"
 plutil -replace CFBundleVersion -string "$ROO_VERSION" "$OUTER_PLIST" 2>/dev/null ||
   plutil -insert CFBundleVersion -string "$ROO_VERSION" "$OUTER_PLIST"
-# Roo is a web browser: declare the web-link and browser-document handlers on
-# the outer app so macOS lists the installed Roo.app in Default web browser
-# and Open With. The AppleScript applet queues what macOS hands it here and
-# launch.sh opens it in the browser profile.
-URL_TYPES='[
-  {"CFBundleTypeRole":"Viewer","CFBundleURLName":"Web site URL","CFBundleURLSchemes":["http","https"]}
-]'
-plutil -replace CFBundleURLTypes -json "$URL_TYPES" "$OUTER_PLIST" 2>/dev/null ||
-  plutil -insert CFBundleURLTypes -json "$URL_TYPES" "$OUTER_PLIST"
-DOCUMENT_TYPES='[
-  {"CFBundleTypeRole":"Viewer","LSHandlerRank":"Alternate","LSItemContentTypes":["public.html"]},
-  {"CFBundleTypeRole":"Viewer","LSHandlerRank":"Alternate","LSItemContentTypes":["public.xhtml"]},
-  {"CFBundleTypeRole":"Viewer","LSHandlerRank":"Alternate","LSItemContentTypes":["com.apple.webarchive"]},
-  {"CFBundleTypeRole":"Viewer","LSHandlerRank":"Alternate","LSItemContentTypes":["public.svg-image"]},
-  {"CFBundleTypeRole":"Viewer","LSHandlerRank":"Alternate","LSItemContentTypes":["com.adobe.pdf"]},
-  {"CFBundleTypeRole":"Viewer","LSHandlerRank":"Alternate","LSItemContentTypes":["org.ietf.mhtml"]},
-  {"CFBundleTypeRole":"Viewer","LSHandlerRank":"Alternate","LSItemContentTypes":["public.url"]}
-]'
-plutil -replace CFBundleDocumentTypes -json "$DOCUMENT_TYPES" "$OUTER_PLIST" 2>/dev/null ||
-  plutil -insert CFBundleDocumentTypes -json "$DOCUMENT_TYPES" "$OUTER_PLIST"
 # The local server runs under this app and starts the on-device speech helper
 # (roo-transcribe) for push-to-talk; macOS refuses speech recognition and the
 # microphone to an app whose Info.plist does not say why it wants them.
@@ -956,11 +786,7 @@ step "Adding the browser launcher"
 BROWSER_PLIST="$BROWSER_APP/Contents/Info.plist"
 REAL_BROWSER_EXE="$(plutil -extract CFBundleExecutable raw "$BROWSER_PLIST")"
 LAUNCHER_EXE="Roo"
-if [ "$PREBUILT_BROWSER" -eq 1 ]; then
-  # The packaged app already moved Chromium aside; compile this checkout's
-  # launcher over the old one so it matches tools/browser-launcher.m.
-  REAL_BROWSER_EXE="Roo Browser"
-elif [ "$REAL_BROWSER_EXE" = "$LAUNCHER_EXE" ]; then
+if [ "$REAL_BROWSER_EXE" = "$LAUNCHER_EXE" ]; then
   # Roo's own Chromium names its executable "Roo" too. Move it aside so the
   # launcher can take the bundle's executable name; the framework and helpers
   # are found relative to the bundle, not by this name.
@@ -975,11 +801,6 @@ cc -O2 -Wall -Werror -fobjc-arc -framework AppKit -mmacosx-version-min=13.0 \
   -DREAL_EXECUTABLE="\"$REAL_BROWSER_EXE\"" \
   -o "$BROWSER_APP/Contents/MacOS/$LAUNCHER_EXE" "$SCRIPT_DIR/tools/browser-launcher.m"
 plutil -replace CFBundleExecutable -string "$LAUNCHER_EXE" "$BROWSER_PLIST"
-
-cc -O2 -Wall -Wextra -Werror -mmacosx-version-min=13.0 \
-  -o "$OUTER_APP/Contents/Resources/roo-server-process" "$SCRIPT_DIR/tools/server-process.c"
-cc -O2 -Wall -Wextra -Werror -fobjc-arc -framework Foundation -mmacosx-version-min=13.0 \
-  -o "$OUTER_APP/Contents/Resources/roo-open-queue" "$SCRIPT_DIR/tools/open-queue.m"
 
 step "Signing"
 # A certificate kept on this Mac (tools/signing-identity.sh) gives every build
@@ -1000,19 +821,11 @@ SIGN_ARGS=(--sign "$ROO_SIGN_IDENTITY")
 [ -n "$ROO_SIGN_KEYCHAIN" ] && SIGN_ARGS+=(--keychain "$ROO_SIGN_KEYCHAIN")
 xattr -cr "$OUTER_APP" 2>/dev/null || true
 codesign --force "${SIGN_ARGS[@]}" --identifier com.roo.server "$SERVER_BIN"
-codesign --force "${SIGN_ARGS[@]}" --identifier com.roo.server-process \
-  "$OUTER_APP/Contents/Resources/roo-server-process"
-codesign --force "${SIGN_ARGS[@]}" --identifier com.roo.open-queue \
-  "$OUTER_APP/Contents/Resources/roo-open-queue"
 if [ -f "$TRANSCRIBE_BIN" ]; then
   codesign --force "${SIGN_ARGS[@]}" --identifier com.roo.transcribe "$TRANSCRIBE_BIN"
 fi
 # uv for the Python tools (re-signed so the whole bundle carries one identity).
 codesign --force "${SIGN_ARGS[@]}" --identifier com.roo.uv "$UV_BIN"
-while IFS= read -r -d '' python_library; do
-  codesign --force "${SIGN_ARGS[@]}" "$python_library"
-done < <(find "$ROO_BUNDLED_PYTHON_DIR" -type f \( -name '*.dylib' -o -name '*.so' \) -print0)
-codesign --force "${SIGN_ARGS[@]}" --identifier com.roo.python "$ROO_BUNDLED_PYTHON"
 if [ -f "$OCR_BIN" ]; then
   codesign --force "${SIGN_ARGS[@]}" --identifier com.roo.ocr "$OCR_BIN"
 fi

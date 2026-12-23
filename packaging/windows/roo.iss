@@ -1,16 +1,12 @@
-; Inno Setup 6 script for Roo's Windows installer.
+; Inno Setup 6 script for Roo's per-user Windows installer.
 ;
 ; build-windows.ps1 compiles it with:
 ;   ISCC /DRooVersion=<x.y.z> /DRooVersionQuad=<x.y.z.0> /DStageDir=<build\stage\Roo> /DOutputDir=<dist> roo.iss
 ;
-; Default is per-user: no administrator rights, installs to
-; %LOCALAPPDATA%\Programs\Roo (Inno's {autopf} resolves to {userpf}).
-; The setup mode dialog also offers "Install for all users", which elevates
-; via UAC and installs to C:\Program Files\Roo ({commonpf}) with browser
-; registration under HKLM. Roo's own data always lives in %LOCALAPPDATA%\Roo
-; (the launcher's data root) and is kept on uninstall in either mode.
-; Silent install: Roo-<ver>-x64-setup.exe /VERYSILENT (the in-app updater
-; adds /SUPPRESSMSGBOXES /NORESTART /SP- /CURRENTUSER or /ALLUSERS).
+; Per-user: no administrator rights, installs to %LOCALAPPDATA%\Programs\Roo.
+; Roo's own data lives in %LOCALAPPDATA%\Roo (the launcher's data root) and
+; is kept on uninstall. Silent install: Roo-<ver>-x64-setup.exe /VERYSILENT
+; (the in-app updater adds /SUPPRESSMSGBOXES /NORESTART /SP-).
 
 #ifndef RooVersion
   #error Define RooVersion (ISCC /DRooVersion=x.y.z)
@@ -33,19 +29,10 @@ AppVersion={#RooVersion}
 AppVerName=Roo {#RooVersion}
 AppPublisher=Roo
 AppCopyright=Copyright 2026 Roo contributors
-; {autopf} maps to %LOCALAPPDATA%\Programs in per-user mode and to
-; C:\Program Files in all-users mode.
-DefaultDirName={autopf}\Roo
+DefaultDirName={localappdata}\Programs\Roo
 DefaultGroupName=Roo
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
-; Show Inno's standard "Install for me only (recommended) / Install for all
-; users" choice, and accept /ALLUSERS and /CURRENTUSER for silent installs
-; and the updater. Existing installs keep their mode and folder on upgrade
-; (Inno's default UsePreviousPrivileges=yes), so per-user stays per-user and
-; no second copy is installed.
-PrivilegesRequiredOverridesAllowed=dialog commandline
-UsePreviousPrivileges=yes
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0
@@ -119,39 +106,37 @@ Name: "{autoprograms}\Roo"; Filename: "{app}\Roo.exe"; WorkingDir: "{app}"; Icon
 Name: "{autodesktop}\Roo"; Filename: "{app}\Roo.exe"; WorkingDir: "{app}"; IconFilename: "{app}\roo.ico"; Tasks: desktopicon
 
 [Registry]
-; Registers Roo as a web browser, so Settings > Apps > Default apps lists it.
-; HKA writes under HKLM for an all-users install (needed by 1Password's
-; browser detection) and under HKCU for a per-user install. Windows lets only
-; the user choose the default browser; Roo's Settings > Default browser opens
-; that page. Links go through Roo.exe, which starts Roo with its server or
-; hands the link to the running browser.
-Root: HKA; Subkey: "Software\Classes\RooHTML"; ValueType: string; ValueName: ""; ValueData: "Roo HTML Document"; Flags: uninsdeletekey
-Root: HKA; Subkey: "Software\Classes\RooHTML"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""
-Root: HKA; Subkey: "Software\Classes\RooHTML\Application"; ValueType: string; ValueName: "ApplicationName"; ValueData: "Roo"
-Root: HKA; Subkey: "Software\Classes\RooHTML\Application"; ValueType: string; ValueName: "ApplicationIcon"; ValueData: "{app}\roo.ico,0"
-Root: HKA; Subkey: "Software\Classes\RooHTML\Application"; ValueType: string; ValueName: "ApplicationCompany"; ValueData: "Roo"
-Root: HKA; Subkey: "Software\Classes\RooHTML\Application"; ValueType: string; ValueName: "ApplicationDescription"; ValueData: "Roo is a browser with an AI agent that works in your signed-in tabs."
-Root: HKA; Subkey: "Software\Classes\RooHTML\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\roo.ico,0"
-Root: HKA; Subkey: "Software\Classes\RooHTML\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\Roo.exe"" --single-argument %1"
-Root: HKA; Subkey: "Software\Clients\StartMenuInternet\Roo"; ValueType: string; ValueName: ""; ValueData: "Roo"; Flags: uninsdeletekey
-Root: HKA; Subkey: "Software\Clients\StartMenuInternet\Roo\Capabilities"; ValueType: string; ValueName: "ApplicationName"; ValueData: "Roo"
-Root: HKA; Subkey: "Software\Clients\StartMenuInternet\Roo\Capabilities"; ValueType: string; ValueName: "ApplicationIcon"; ValueData: "{app}\roo.ico,0"
-Root: HKA; Subkey: "Software\Clients\StartMenuInternet\Roo\Capabilities"; ValueType: string; ValueName: "ApplicationDescription"; ValueData: "Roo is a browser with an AI agent that works in your signed-in tabs."
-Root: HKA; Subkey: "Software\Clients\StartMenuInternet\Roo\Capabilities\StartMenu"; ValueType: string; ValueName: "StartMenuInternet"; ValueData: "Roo"
-Root: HKA; Subkey: "Software\Clients\StartMenuInternet\Roo\Capabilities\URLAssociations"; ValueType: string; ValueName: "http"; ValueData: "RooHTML"
-Root: HKA; Subkey: "Software\Clients\StartMenuInternet\Roo\Capabilities\URLAssociations"; ValueType: string; ValueName: "https"; ValueData: "RooHTML"
-Root: HKA; Subkey: "Software\Clients\StartMenuInternet\Roo\Capabilities\FileAssociations"; ValueType: string; ValueName: ".htm"; ValueData: "RooHTML"
-Root: HKA; Subkey: "Software\Clients\StartMenuInternet\Roo\Capabilities\FileAssociations"; ValueType: string; ValueName: ".html"; ValueData: "RooHTML"
-Root: HKA; Subkey: "Software\Clients\StartMenuInternet\Roo\Capabilities\FileAssociations"; ValueType: string; ValueName: ".shtml"; ValueData: "RooHTML"
-Root: HKA; Subkey: "Software\Clients\StartMenuInternet\Roo\Capabilities\FileAssociations"; ValueType: string; ValueName: ".xht"; ValueData: "RooHTML"
-Root: HKA; Subkey: "Software\Clients\StartMenuInternet\Roo\Capabilities\FileAssociations"; ValueType: string; ValueName: ".xhtml"; ValueData: "RooHTML"
-Root: HKA; Subkey: "Software\Clients\StartMenuInternet\Roo\Capabilities\FileAssociations"; ValueType: string; ValueName: ".pdf"; ValueData: "RooHTML"
-Root: HKA; Subkey: "Software\Clients\StartMenuInternet\Roo\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\roo.ico,0"
-Root: HKA; Subkey: "Software\Clients\StartMenuInternet\Roo\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\Roo.exe"""
-Root: HKA; Subkey: "Software\RegisteredApplications"; ValueType: string; ValueName: "Roo"; ValueData: "Software\Clients\StartMenuInternet\Roo\Capabilities"; Flags: uninsdeletevalue
-Root: HKA; Subkey: "Software\Classes\.htm\OpenWithProgids"; ValueType: string; ValueName: "RooHTML"; ValueData: ""; Flags: uninsdeletevalue
-Root: HKA; Subkey: "Software\Classes\.html\OpenWithProgids"; ValueType: string; ValueName: "RooHTML"; ValueData: ""; Flags: uninsdeletevalue
-Root: HKA; Subkey: "Software\Classes\.pdf\OpenWithProgids"; ValueType: string; ValueName: "RooHTML"; ValueData: ""; Flags: uninsdeletevalue
+; Registers Roo as a web browser for this Windows account, so Settings > Apps >
+; Default apps lists it. Windows lets only the user choose the default browser;
+; Roo's Settings > Default browser opens that page. Links go through Roo.exe,
+; which starts Roo with its server or hands the link to the running browser.
+Root: HKCU; Subkey: "Software\Classes\RooHTML"; ValueType: string; ValueName: ""; ValueData: "Roo HTML Document"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\RooHTML"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\RooHTML\Application"; ValueType: string; ValueName: "ApplicationName"; ValueData: "Roo"
+Root: HKCU; Subkey: "Software\Classes\RooHTML\Application"; ValueType: string; ValueName: "ApplicationIcon"; ValueData: "{app}\roo.ico,0"
+Root: HKCU; Subkey: "Software\Classes\RooHTML\Application"; ValueType: string; ValueName: "ApplicationCompany"; ValueData: "Roo"
+Root: HKCU; Subkey: "Software\Classes\RooHTML\Application"; ValueType: string; ValueName: "ApplicationDescription"; ValueData: "Roo is a browser with an AI agent that works in your signed-in tabs."
+Root: HKCU; Subkey: "Software\Classes\RooHTML\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\roo.ico,0"
+Root: HKCU; Subkey: "Software\Classes\RooHTML\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\Roo.exe"" --single-argument %1"
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\Roo"; ValueType: string; ValueName: ""; ValueData: "Roo"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\Roo\Capabilities"; ValueType: string; ValueName: "ApplicationName"; ValueData: "Roo"
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\Roo\Capabilities"; ValueType: string; ValueName: "ApplicationIcon"; ValueData: "{app}\roo.ico,0"
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\Roo\Capabilities"; ValueType: string; ValueName: "ApplicationDescription"; ValueData: "Roo is a browser with an AI agent that works in your signed-in tabs."
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\Roo\Capabilities\StartMenu"; ValueType: string; ValueName: "StartMenuInternet"; ValueData: "Roo"
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\Roo\Capabilities\URLAssociations"; ValueType: string; ValueName: "http"; ValueData: "RooHTML"
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\Roo\Capabilities\URLAssociations"; ValueType: string; ValueName: "https"; ValueData: "RooHTML"
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\Roo\Capabilities\FileAssociations"; ValueType: string; ValueName: ".htm"; ValueData: "RooHTML"
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\Roo\Capabilities\FileAssociations"; ValueType: string; ValueName: ".html"; ValueData: "RooHTML"
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\Roo\Capabilities\FileAssociations"; ValueType: string; ValueName: ".shtml"; ValueData: "RooHTML"
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\Roo\Capabilities\FileAssociations"; ValueType: string; ValueName: ".xht"; ValueData: "RooHTML"
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\Roo\Capabilities\FileAssociations"; ValueType: string; ValueName: ".xhtml"; ValueData: "RooHTML"
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\Roo\Capabilities\FileAssociations"; ValueType: string; ValueName: ".pdf"; ValueData: "RooHTML"
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\Roo\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\roo.ico,0"
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\Roo\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\Roo.exe"""
+Root: HKCU; Subkey: "Software\RegisteredApplications"; ValueType: string; ValueName: "Roo"; ValueData: "Software\Clients\StartMenuInternet\Roo\Capabilities"; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Classes\.htm\OpenWithProgids"; ValueType: string; ValueName: "RooHTML"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Classes\.html\OpenWithProgids"; ValueType: string; ValueName: "RooHTML"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Classes\.pdf\OpenWithProgids"; ValueType: string; ValueName: "RooHTML"; ValueData: ""; Flags: uninsdeletevalue
 
 [Run]
 ; The browser runs its network service (and other utilities) in an app

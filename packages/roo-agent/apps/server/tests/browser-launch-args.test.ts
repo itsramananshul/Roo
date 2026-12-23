@@ -94,10 +94,6 @@ describe('spawnBrowser', () => {
     const args = await captureBrowserArgs(false)
 
     expect(args).toContain('--browseros-dock-icon=dev')
-    expect(args).toContain('--no-first-run')
-    expect(args).toContain('--no-default-browser-check')
-    expect(args).toContain('--disable-notifications')
-    expect(args).toContain('--deny-permission-prompts')
     expect(args).not.toContain('--headless=new')
   })
 
