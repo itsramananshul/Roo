@@ -1,9 +1,9 @@
 diff --git a/chrome/browser/roo/core/roo_prefs.cc b/chrome/browser/roo/core/roo_prefs.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..3e627f4073529f34942d7c8ab4f49a065690f2e2
+index 0000000000000000000000000000000000000000..3a4e54e3598a1d69fc3e1901b899d309cde65cd9
 --- /dev/null
 +++ b/chrome/browser/roo/core/roo_prefs.cc
-@@ -0,0 +1,214 @@
+@@ -0,0 +1,212 @@
 +// Copyright 2025 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -72,13 +72,16 @@ index 0000000000000000000000000000000000000000..3e627f4073529f34942d7c8ab4f49a06
 +}
 +
 +void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry) {
-+  // Registered defaults apply to fresh profiles. Explicit pin/label choices
-+  // from earlier builds and managed preferences still take precedence.
-+  registry->RegisterBooleanPref(prefs::kShowLLMChat, true);
-+  registry->RegisterBooleanPref(prefs::kShowAssistant, true);
-+  registry->RegisterBooleanPref(prefs::kShowToolbarLabels, true);
++  // Roo keeps the toolbar controls hidden until the user turns them on.
++  const bool show_toolbar_controls_by_default = false;
++
++  registry->RegisterBooleanPref(prefs::kShowLLMChat,
++                                show_toolbar_controls_by_default);
++  registry->RegisterBooleanPref(prefs::kShowAssistant,
++                                show_toolbar_controls_by_default);
++  registry->RegisterBooleanPref(prefs::kShowToolbarLabels,
++                                show_toolbar_controls_by_default);
 +  registry->RegisterBooleanPref(prefs::kVerticalTabsEnabled, true);
-+  registry->RegisterStringPref(prefs::kAppearanceLook, "new");
 +  registry->RegisterBooleanPref(prefs::kAppearancePinnedTiles, true);
 +  registry->RegisterBooleanPref(prefs::kAppearanceGroupCards, true);
 +  registry->RegisterBooleanPref(prefs::kAppearanceAddressHover, true);
@@ -110,11 +113,6 @@ index 0000000000000000000000000000000000000000..3e627f4073529f34942d7c8ab4f49a06
 +
 +bool ShouldShowToolbarLabels(PrefService* pref_service) {
 +  return pref_service->GetBoolean(prefs::kShowToolbarLabels);
-+}
-+
-+bool UsesNewLook(const PrefService* pref_service) {
-+  return pref_service && pref_service->FindPreference(prefs::kAppearanceLook) &&
-+         pref_service->GetString(prefs::kAppearanceLook) == "new";
 +}
 +
 +bool IsVerticalTabsEnabled(PrefService* pref_service) {

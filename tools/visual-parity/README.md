@@ -23,8 +23,7 @@ On macOS it accepts either the equivalent staged launcher bundle or a native
 QA bundle with `Contents/Resources/RooServer/default/resources` and the staged
 Roo extension.
 
-The script makes a disposable browser and server profile for each of the four
-Look and theme combinations. It seeds the same pinned favicons, tab groups,
+The script makes a disposable browser and server profile for each theme (light and dark) in the Classic look. It seeds the same pinned favicons, tab groups,
 article, profile names and mock model in each. Fixture pages and responses are
 served on loopback. No provider accounts or credentials are needed.
 `ROO_PARITY_OUTPUT` overrides the default output directory, which is

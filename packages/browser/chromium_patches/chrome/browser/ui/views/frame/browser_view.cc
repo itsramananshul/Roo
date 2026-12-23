@@ -1,5 +1,5 @@
 diff --git a/chrome/browser/ui/views/frame/browser_view.cc b/chrome/browser/ui/views/frame/browser_view.cc
-index ea25c0c141ee6ee464049f39af1b349c0dd3a014..5ad610e2cfaa762387d4ecd8551229c1fef71345 100644
+index ea25c0c141ee6ee464049f39af1b349c0dd3a014..12eb559766649f6b4d335d9831f240a4c20d67e7 100644
 --- a/chrome/browser/ui/views/frame/browser_view.cc
 +++ b/chrome/browser/ui/views/frame/browser_view.cc
 @@ -59,6 +59,8 @@
@@ -38,9 +38,9 @@ index ea25c0c141ee6ee464049f39af1b349c0dd3a014..5ad610e2cfaa762387d4ecd8551229c1
  #include "ui/views/accessibility/view_accessibility_utils.h"
  #include "ui/views/animation/compositor_animation_runner.h"
 @@ -482,6 +489,47 @@ void CheckFocusListForCycles(views::View* const start_view) {
-
+ 
  #endif  // DCHECK_IS_ON()
-
+ 
 +constexpr int kProfileShortcutModifiers = ui::EF_CONTROL_DOWN | ui::EF_SHIFT_DOWN;
 +
 +int ProfileShortcutDirection(const ui::Accelerator& accelerator) {
@@ -88,7 +88,7 @@ index ea25c0c141ee6ee464049f39af1b349c0dd3a014..5ad610e2cfaa762387d4ecd8551229c1
 @@ -888,6 +936,46 @@ class BrowserView::PipExclusionObserverImpl
  ///////////////////////////////////////////////////////////////////////////////
  // BrowserView, public:
-
+ 
 +// Each receiving window owns the transition. The source contributes only two
 +// paint colors, so switching never carries profile data or view state across.
 +class BrowserView::RooProfileColorTransition final
@@ -132,10 +132,10 @@ index ea25c0c141ee6ee464049f39af1b349c0dd3a014..5ad610e2cfaa762387d4ecd8551229c1
  BrowserView::BrowserView(BrowserWindowInterface* browser)
      : views::ClientView(nullptr, nullptr),
        exclusive_access_context_(
-@@ -1057,6 +1145,53 @@ BrowserView::BrowserView(BrowserWindowInterface* browser)
+@@ -1057,6 +1145,49 @@ BrowserView::BrowserView(BrowserWindowInterface* browser)
                            base::Unretained(this), CanFullscreen()));
    UpdateFullscreenAllowedFromPolicy(CanFullscreen());
-
+ 
 +  // Propagate a profile-scoped appearance change to the existing Views tree.
 +  // Reuse Chromium's color provider so Classic and New both remain tintable.
 +  auto update_appearance = base::BindRepeating(
@@ -169,11 +169,7 @@ index ea25c0c141ee6ee464049f39af1b349c0dd3a014..5ad610e2cfaa762387d4ecd8551229c1
 +        view->InvalidateLayout();
 +      },
 +      base::Unretained(this));
-+  for (const char* pref : {browseros::prefs::kAppearanceLook,
-+                           browseros::prefs::kAppearancePinnedTiles,
-+                           browseros::prefs::kAppearanceGroupCards,
-+                           browseros::prefs::kAppearanceAddressHover,
-+                           browseros::prefs::kAppearanceProfileColors,
++  for (const char* pref : {browseros::prefs::kAppearanceProfileColors,
 +                           browseros::prefs::kAppearanceProfileColor,
 +                           browseros::prefs::kAppearanceProfileIntensity,
 +                           prefs::kBrowserColorScheme}) {
@@ -184,12 +180,12 @@ index ea25c0c141ee6ee464049f39af1b349c0dd3a014..5ad610e2cfaa762387d4ecd8551229c1
 +  update_appearance.Run();
 +
    WebUIContentsPreloadManager::GetInstance()->WarmupForBrowser(browser_.get());
-
+ 
    browser_->GetFeatures().InitPostBrowserViewConstruction(this);
-@@ -5231,6 +5366,15 @@ bool BrowserView::AcceleratorPressed(const ui::Accelerator& accelerator) {
+@@ -5231,6 +5362,15 @@ bool BrowserView::AcceleratorPressed(const ui::Accelerator& accelerator) {
      return true;
    }
-
+ 
 +  if (const int direction = ProfileShortcutDirection(accelerator);
 +      direction && !accelerator.IsRepeat() &&
 +      browser_->GetType() == BrowserWindowInterface::Type::TYPE_NORMAL &&
@@ -202,10 +198,10 @@ index ea25c0c141ee6ee464049f39af1b349c0dd3a014..5ad610e2cfaa762387d4ecd8551229c1
    int command_id;
    // Though AcceleratorManager should not send unknown |accelerator| to us, it's
    // still possible the command cannot be executed now.
-@@ -5658,6 +5802,16 @@ void BrowserView::LoadAccelerators() {
+@@ -5658,6 +5798,16 @@ void BrowserView::LoadAccelerators() {
          accelerator, ui::AcceleratorManager::kNormalPriority, this);
    }
-
+ 
 +  if (!is_app_mode && GetProfile()->IsRegularProfile()) {
 +    for (auto key : {ui::VKEY_OEM_4, ui::VKEY_OEM_6}) {
 +      ui::Accelerator shortcut(key, kProfileShortcutModifiers);
@@ -219,10 +215,10 @@ index ea25c0c141ee6ee464049f39af1b349c0dd3a014..5ad610e2cfaa762387d4ecd8551229c1
    // Register the Esc accelerators (both press and release) to ensure they are
    // sent to the ExclusiveAccessManager for press-and-hold fullscreen exit.
    ui::Accelerator escape_pressed(ui::VKEY_ESCAPE, ui::EF_NONE,
-@@ -5810,6 +5964,94 @@ void BrowserView::UpdateAcceleratorMetrics(const ui::Accelerator& accelerator,
+@@ -5810,6 +5960,70 @@ void BrowserView::UpdateAcceleratorMetrics(const ui::Accelerator& accelerator,
  #endif
  }
-
+ 
 +void BrowserView::ScheduleRooProfileChromePaint() {
 +  for (views::View* view :
 +       {static_cast<views::View*>(toolbar_.get()),
@@ -238,30 +234,6 @@ index ea25c0c141ee6ee464049f39af1b349c0dd3a014..5ad610e2cfaa762387d4ecd8551229c1
 +
 +SkColor BrowserView::GetRooProfileChromeColor(bool toolbar,
 +                                             SkColor target) const {
-+  const auto* prefs = GetProfile()->GetPrefs();
-+  if (browseros::UsesNewLook(prefs) && GetProfile()->IsRegularProfile() &&
-+      ui::NativeTheme::GetInstanceForNativeUi()->preferred_contrast() !=
-+          ui::NativeTheme::PreferredContrast::kMore &&
-+      !ThemeServiceFactory::GetForProfile(GetProfile())->UsingExtensionTheme()) {
-+    const bool dark =
-+        ThemeServiceFactory::GetForProfile(GetProfile())->BrowserUsesDarkColors();
-+    if (toolbar) {
-+      target = dark ? SkColorSetRGB(0x1D, 0x1E, 0x20) : SK_ColorWHITE;
-+    } else {
-+      target = dark ? SkColorSetRGB(0x19, 0x1A, 0x1C)
-+                    : SkColorSetRGB(0xF6, 0xF6, 0xF7);
-+    }
-+    if (prefs->GetBoolean(browseros::prefs::kAppearanceProfileColors)) {
-+      const auto tint = SkColorSetA(
-+          static_cast<SkColor>(
-+              prefs->GetInteger(browseros::prefs::kAppearanceProfileColor)),
-+          SK_AlphaOPAQUE);
-+      const float intensity = std::clamp(
-+          prefs->GetInteger(browseros::prefs::kAppearanceProfileIntensity),
-+          0, 60) / 100.0f;
-+      target = color_utils::AlphaBlend(tint, target, intensity);
-+    }
-+  }
 +  return roo_profile_color_transition_
 +             ? roo_profile_color_transition_->Color(toolbar, target)
 +             : target;
