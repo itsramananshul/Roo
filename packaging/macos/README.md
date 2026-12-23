@@ -110,6 +110,9 @@ pass `ROO_PREBUILT_BROWSER_APP=/path/to/Browser.app` with the inner
 the extension, server, launcher, plist, icon, bundled Python and signing are
 still built fresh from this checkout. The browser bundle id and Chromium
 version in the resulting DMG stay the same as the published release.
+Xcode's Swift compiler can change between releases. To ship the published
+`roo-transcribe` and `roo-ocr` unchanged too, pass
+`ROO_PREBUILT_NATIVE_DIR=/path/to/Roo.app/Contents/Resources/server/resources/bin`.
 
 The default still uses the pinned upstream DMG. Its launcher loads the
 extension from the outer app's `Contents/Resources/extension`, with
