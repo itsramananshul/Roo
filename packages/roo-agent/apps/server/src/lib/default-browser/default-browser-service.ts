@@ -12,10 +12,10 @@
  * "Do you want to change your default web browser?" confirmation; nothing
  * changes until the user agrees there.
  *
- * Windows: the installer registers Roo as a browser for the user's account
- * (StartMenuInternet\Roo, ProgID RooHTML -> Roo.exe). Windows only lets the
- * user pick the default browser, so Roo opens Settings > Default apps on Roo's
- * page, where one click makes it the default.
+ * Windows: the installer registers Roo as a browser, for the user's account or
+ * for all users (StartMenuInternet\Roo, ProgID RooHTML -> Roo.exe, below HKCU
+ * or HKLM). Windows only lets the user pick the default browser, so Roo opens
+ * Settings > Default apps on Roo's page, where one click makes it the default.
  */
 
 import { spawn } from 'node:child_process'
@@ -118,6 +118,22 @@ function run(argv) {
   return 'ok';
 }
 `
+
+/**
+ * Where the installer registers Roo, and the Settings parameter that opens
+ * Roo's page for that registration: per user first, then all users.
+ * https://learn.microsoft.com/windows/apps/develop/launch/launch-default-apps-settings
+ */
+const WINDOWS_REGISTRATIONS = [
+  {
+    key: 'HKCU\\Software\\RegisteredApplications',
+    settingsParameter: 'registeredAppUser',
+  },
+  {
+    key: 'HKLM\\Software\\RegisteredApplications',
+    settingsParameter: 'registeredAppMachine',
+  },
+] as const
 
 const USER_CHOICE_KEY =
   'HKCU\\Software\\Microsoft\\Windows\\Shell\\Associations\\UrlAssociations\\https\\UserChoice'
@@ -275,8 +291,9 @@ export class DefaultBrowserService {
       return { outcome: 'asked' }
     }
     // Windows 11 opens Roo's own page; older versions open Default apps.
+    const parameter = await this.windowsSettingsParameter()
     this.launch('explorer.exe', [
-      `ms-settings:defaultapps?registeredAppUser=${ROO_WINDOWS_REGISTERED_NAME}`,
+      `ms-settings:defaultapps${parameter ? `?${parameter}=${ROO_WINDOWS_REGISTERED_NAME}` : ''}`,
     ])
     return { outcome: 'opened-settings' }
   }
@@ -306,18 +323,25 @@ export class DefaultBrowserService {
     }
   }
 
+  /** The Settings parameter for Roo's registration; null when it has none. */
+  private async windowsSettingsParameter(): Promise<string | null> {
+    for (const { key, settingsParameter } of WINDOWS_REGISTRATIONS) {
+      const { stdout } = await this.run('reg', [
+        'query',
+        key,
+        '/v',
+        ROO_WINDOWS_REGISTERED_NAME,
+      ])
+      if (parseRegValue(stdout, ROO_WINDOWS_REGISTERED_NAME) !== null) {
+        return settingsParameter
+      }
+    }
+    return null
+  }
+
   private async windowsStatus(): Promise<DefaultBrowserStatus> {
     const installDir = this.windowsInstallDir()
-    const registered = await this.run('reg', [
-      'query',
-      'HKCU\\Software\\RegisteredApplications',
-      '/v',
-      ROO_WINDOWS_REGISTERED_NAME,
-    ])
-    if (
-      !installDir ||
-      parseRegValue(registered.stdout, ROO_WINDOWS_REGISTERED_NAME) === null
-    ) {
+    if (!installDir || (await this.windowsSettingsParameter()) === null) {
       return {
         supported: false,
         isDefault: false,
