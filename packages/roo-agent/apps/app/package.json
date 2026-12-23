@@ -2,7 +2,7 @@
   "name": "@roo/app",
   "description": "Roo — AI browser assistant",
   "private": true,
-  "version": "0.0.195",
+  "version": "0.0.200",
   "type": "module",
   "scripts": {
     "dev": "bun --env-file=../../.env.development wxt",
