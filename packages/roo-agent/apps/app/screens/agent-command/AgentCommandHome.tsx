@@ -1,18 +1,13 @@
-import { ClipboardList, List, PanelsTopLeft, Plane } from 'lucide-react'
 import { type FC, useEffect, useState } from 'react'
-import { useNavigate, useOutletContext } from 'react-router'
+import { useNavigate } from 'react-router'
 import PandaFace from '@/assets/roo_panda_face.png'
 import { NoProviderNotice } from '@/components/chat/NoProviderNotice'
 import { RooBackdrop } from '@/components/layout/RooBackdrop'
-import type { HomeNavigation } from '@/components/layout/SidebarLayout'
 import { Feature } from '@/lib/browser/capabilities'
 import { createRooAction } from '@/lib/chat-actions/types'
 import { logError } from '@/lib/log-error'
 import { openSidePanelWithSearch } from '@/lib/messaging/sidepanel/openSidepanelWithSearch'
-import {
-  browserLookStorage,
-  newTabLayoutStorage,
-} from '@/lib/theme/appearance-storage'
+import { newTabLayoutStorage } from '@/lib/theme/appearance-storage'
 import { useStoredValue } from '@/lib/theme/look-storage'
 import { cn } from '@/lib/utils'
 import { useCapabilities } from '@/modules/browser/capabilities.hooks'
@@ -44,25 +39,21 @@ import {
 const HOME_SUGGESTIONS = [
   {
     label: 'Summarize my open tabs',
-    icon: List,
     prompt:
       'Look at my open tabs and summarize each one in a few bullet points.',
   },
   {
     label: 'Find cheap flights to NYC',
-    icon: Plane,
     prompt:
       'Find the cheapest round-trip flights to New York next month and list the best three options with prices and times.',
   },
   {
     label: 'Fill this form for me',
-    icon: ClipboardList,
     prompt:
       'Find the form in my most recently used tab and fill it in for me. Ask me for anything you do not know, and do not submit it.',
   },
   {
     label: 'Compare these 3 laptops',
-    icon: PanelsTopLeft,
     prompt:
       'Compare the laptops in my open tabs in a table: price, CPU, RAM, battery life and weight. Then tell me which one to buy.',
   },
@@ -70,10 +61,7 @@ const HOME_SUGGESTIONS = [
 
 export const AgentCommandHome: FC = () => {
   const navigate = useNavigate()
-  const openNavigation = useOutletContext<HomeNavigation | null>()
   const [compactHome] = useStoredValue(newTabLayoutStorage, true)
-  const [look] = useStoredValue(browserLookStorage, 'new')
-  const useV13 = look === 'new' && compactHome
   const [modelPreferences, setModelPreferences] = useState<AcpModelPreferences>(
     {},
   )
@@ -178,25 +166,18 @@ export const AgentCommandHome: FC = () => {
   }
 
   return (
-    <div
-      className={useV13 ? 'roo-v13-home-page' : 'relative min-h-full px-4 py-6'}
-    >
-      {!useV13 && <RooBackdrop />}
+    <div className="relative min-h-full px-4 py-6">
+      <RooBackdrop />
       <div
         className={cn(
           'relative mx-auto flex w-full max-w-[820px] flex-col items-center pt-[max(7vh,16px)] pb-12',
           compactHome && 'roo-centered-home',
-          useV13 && 'roo-v13-home',
         )}
       >
         <img
           src={PandaFace}
           alt="Roo"
-          className={
-            useV13
-              ? 'roo-v13-hero-panda'
-              : 'h-20 w-20 object-contain drop-shadow-[0_10px_24px_rgba(52,102,246,0.25)] dark:drop-shadow-none'
-          }
+          className="h-20 w-20 object-contain drop-shadow-[0_10px_24px_rgba(52,102,246,0.25)] dark:drop-shadow-none"
         />
         <h1
           className={cn(
@@ -211,9 +192,6 @@ export const AgentCommandHome: FC = () => {
           <ConversationInput
             variant="home"
             compactHome={compactHome}
-            v13Home={useV13}
-            needsProvider={noTarget}
-            providerRequiredForSend={sendBlocked}
             acpModel={
               selectedProvider?.kind === 'acp' && selectedProvider.agentId
                 ? {
@@ -249,7 +227,7 @@ export const AgentCommandHome: FC = () => {
                   : 'Loading providers...'
             }
           />
-          {noTarget && !useV13 && (
+          {noTarget && (
             <NoProviderNotice
               blocked={sendBlocked}
               variant="inline"
@@ -258,14 +236,8 @@ export const AgentCommandHome: FC = () => {
           )}
         </div>
 
-        <div
-          className={
-            useV13
-              ? 'roo-v13-home-suggestions'
-              : 'mt-4 flex flex-wrap justify-center gap-2'
-          }
-        >
-          {HOME_SUGGESTIONS.map(({ icon: Icon, label, prompt }) => (
+        <div className="mt-4 flex flex-wrap justify-center gap-2">
+          {HOME_SUGGESTIONS.map(({ label, prompt }) => (
             <button
               key={label}
               type="button"
@@ -277,44 +249,19 @@ export const AgentCommandHome: FC = () => {
                   selectedTabs: [],
                 })
               }
-              className={
-                useV13
-                  ? 'roo-v13-home-suggestion'
-                  : 'roo-home-suggestion roo-glass rounded-full px-4 py-2 text-[13.5px] text-foreground/80 shadow-none transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3466f6]/40 disabled:opacity-50'
-              }
+              className="roo-home-suggestion roo-glass rounded-full px-4 py-2 text-[13.5px] text-foreground/80 shadow-none transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3466f6]/40 disabled:opacity-50"
             >
-              {useV13 && <Icon aria-hidden="true" />}
               {label}
             </button>
           ))}
         </div>
 
-        {useV13 ? (
-          <details className="roo-v13-home-activity">
-            <summary>Recent sites and schedules</summary>
-            {openNavigation && (
-              <button
-                type="button"
-                className="roo-v13-activity-navigation"
-                onClick={openNavigation}
-              >
-                Open Roo navigation
-              </button>
-            )}
-            <div className="mt-3 flex flex-col gap-4 md:flex-row [&>*]:min-w-0">
-              <RecentSites />
-              <ScheduleResults />
-            </div>
-            {showImportHint && <ImportDataHint />}
-          </details>
-        ) : (
-          <div className="mt-8 flex w-full flex-col gap-4 md:flex-row [&>*]:min-w-0">
-            <RecentSites />
-            <ScheduleResults />
-          </div>
-        )}
+        <div className="mt-8 flex w-full flex-col gap-4 md:flex-row [&>*]:min-w-0">
+          <RecentSites />
+          <ScheduleResults />
+        </div>
 
-        {showImportHint && !useV13 ? (
+        {showImportHint ? (
           <div className="mt-4 w-full">
             <ImportDataHint />
           </div>

@@ -11,10 +11,7 @@ import { closeSidePanel } from '@/lib/browser/toggleSidePanel'
 import { ProviderIcon } from '@/lib/llm-providers/providerIcons'
 import type { ProviderType } from '@/lib/llm-providers/types'
 import { logError } from '@/lib/log-error'
-import {
-  browserLookStorage,
-  compactComposerStorage,
-} from '@/lib/theme/appearance-storage'
+import { compactComposerStorage } from '@/lib/theme/appearance-storage'
 import { useStoredValue } from '@/lib/theme/look-storage'
 import { cn } from '@/lib/utils'
 import { ChatModelSelector } from './ChatModelSelector'
@@ -61,9 +58,8 @@ export const ChatHeader: FC<ChatHeaderProps> = ({
   acpModel,
 }) => {
   const [compactComposer] = useStoredValue(compactComposerStorage, true)
-  const [look] = useStoredValue(browserLookStorage, 'new')
   const compact = sidePanel && compactComposer
-  const showClose = sidePanel && (compactComposer || look === 'new')
+  const showClose = sidePanel && compactComposer
   const location = useLocation()
   const navigate = useNavigate()
   const isHistoryPage = location.pathname === '/history'

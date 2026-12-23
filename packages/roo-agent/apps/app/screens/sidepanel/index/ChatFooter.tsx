@@ -1,6 +1,6 @@
 import { AtSign, Brain, Folder, Grid2X2, Plus } from 'lucide-react'
 import type { FC, FormEvent, ReactNode } from 'react'
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { AppSelector } from '@/components/elements/AppSelector'
 import { WorkspaceSelector } from '@/components/elements/workspace-selector'
 import { McpServerIcon } from '@/components/mcp/McpServerIcon'
@@ -14,11 +14,7 @@ import {
   type SelectedTextData,
   selectedTextStorage,
 } from '@/lib/selected-text/selectedTextStorage'
-import {
-  browserLookStorage,
-  compactComposerStorage,
-  tabMentionsStorage,
-} from '@/lib/theme/appearance-storage'
+import { compactComposerStorage } from '@/lib/theme/appearance-storage'
 import { useStoredValue } from '@/lib/theme/look-storage'
 import { cn } from '@/lib/utils'
 import type { ChatAccessMode } from '@/modules/chat/chat-types'
@@ -79,10 +75,6 @@ export const ChatFooter: FC<ChatFooterProps> = ({
   targetControl,
 }) => {
   const [compact] = useStoredValue(compactComposerStorage, true)
-  const [look] = useStoredValue(browserLookStorage, 'new')
-  const [mentionsEnabled] = useStoredValue(tabMentionsStorage, true)
-  const hintId = useId()
-  const showHint = compact && look === 'new' && mentionsEnabled
   const [contextOpen, setContextOpen] = useState(false)
   const { selectedFolder } = useWorkspace()
   const { servers: mcpServers } = useMcpServers()
@@ -261,11 +253,6 @@ export const ChatFooter: FC<ChatFooterProps> = ({
         />
       )}
 
-      {showHint && (
-        <p className="roo-v13-chat-hint" id={hintId}>
-          Mention tabs to add context · Type @ to mention a tab
-        </p>
-      )}
       <div
         className={cn(
           'roo-glass rounded-[24px] px-3 pt-2 pb-2.5',
@@ -273,7 +260,6 @@ export const ChatFooter: FC<ChatFooterProps> = ({
         )}
       >
         <ChatInput
-          describedBy={showHint ? hintId : undefined}
           input={input}
           status={status}
           sendDisabled={sendDisabled}
