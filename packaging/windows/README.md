@@ -208,15 +208,19 @@ Run `Roo-<version>-x64-setup.exe`. It installs for the current user by
 default and needs no administrator rights. The standard setup mode dialog
 (also the default: **Install for me only**) offers **Install for all
 users**, which asks for administrator approval (UAC) and installs for every
-Windows account. Existing installs upgrade in their existing mode without
-asking.
+Windows account. It asks on every run you start yourself; in-app updates
+never ask and keep the kind of install you have.
 - Per-user installs to `%LOCALAPPDATA%\Programs\Roo` and registers the
   browser under `HKCU`. All-users installs to `C:\Program Files\Roo` and
   registers it under `HKLM`.
+- If you already have a per-user Roo and choose **Install for all users**,
+  Setup removes the per-user copy after the new install has finished. If it
+  can't (for example, because another Windows account is signed in), it says
+  so. Setup never removes `%LOCALAPPDATA%\Roo`.
 - Adds a Start menu shortcut. A desktop shortcut is offered but unchecked.
 - Registers an uninstaller ("Roo", publisher "Roo") under Apps.
-- Silent install: `Roo-<version>-x64-setup.exe /VERYSILENT` (per-user).
-  Add `/ALLUSERS` for all users or `/CURRENTUSER` to force per-user.
+- Silent install: `Roo-<version>-x64-setup.exe /VERYSILENT
+  /SUPPRESSMSGBOXES` (per-user). Add `/ALLUSERS` for all users or `/CURRENTUSER` to force per-user.
 - Uses the same installer id as earlier Roo builds, so it upgrades them in
   place. It removes their old launcher files.
 
@@ -227,8 +231,8 @@ SmartScreen shows "Windows protected your PC". Choose **More info**, then
 ### 1Password
 
 The 1Password desktop app on Windows only connects to a browser that is
-code-signed or installed system-wide under `C:\Program Files`. To use Roo
-with 1Password:
+code-signed or installed system-wide under `C:\Program Files`. We have not
+confirmed yet that it works with Roo. To try it:
 1. Run the installer and choose **Install for all users** (accept the UAC
    prompt).
 2. In 1Password, open **Settings → Browser**, click **Add Browser**, and

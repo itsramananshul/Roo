@@ -9,8 +9,8 @@
 ; via UAC and installs to C:\Program Files\Roo ({commonpf}) with browser
 ; registration under HKLM. Roo's own data always lives in %LOCALAPPDATA%\Roo
 ; (the launcher's data root) and is kept on uninstall in either mode.
-; Silent install: Roo-<ver>-x64-setup.exe /VERYSILENT (the in-app updater
-; adds /SUPPRESSMSGBOXES /NORESTART /SP- /CURRENTUSER or /ALLUSERS).
+; Silent install: Roo-<ver>-x64-setup.exe /VERYSILENT /SUPPRESSMSGBOXES (the
+; in-app updater adds /NORESTART /SP- /CURRENTUSER or /ALLUSERS).
 
 #ifndef RooVersion
   #error Define RooVersion (ISCC /DRooVersion=x.y.z)
@@ -41,11 +41,15 @@ DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 ; Show Inno's standard "Install for me only (recommended) / Install for all
 ; users" choice, and accept /ALLUSERS and /CURRENTUSER for silent installs
-; and the updater. Existing installs keep their mode and folder on upgrade
-; (Inno's default UsePreviousPrivileges=yes), so per-user stays per-user and
-; no second copy is installed.
+; and the updater, which names the mode of the Roo it updates. Roo 0.0.195's
+; updater names none: with /SUPPRESSMSGBOXES that means "for me only", without
+; a question.
 PrivilegesRequiredOverridesAllowed=dialog commandline
-UsePreviousPrivileges=yes
+; "no": ask even when Roo is already installed. With "yes" Setup repeats the
+; earlier choice without asking, so someone whose Roo is installed only for
+; them would never be offered "Install for all users". [Code] keeps the two
+; kinds of install from ending up side by side.
+UsePreviousPrivileges=no
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0
@@ -109,6 +113,7 @@ Type: dirifempty; Name: "{app}\data"
 [Files]
 ; Used only while Setup runs (see [Code]); never installed.
 Source: "{#SourcePath}installer\stop-roo.ps1"; Flags: dontcopy
+Source: "{#SourcePath}installer\remove-per-user-roo.ps1"; Flags: dontcopy
 Source: "{#StageDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
@@ -179,6 +184,55 @@ begin
   StringChangeEx(Result, '''', '''''', True);
 end;
 
+const
+  UninstallKey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{6C1D0F5E-8A3B-4E7A-9D2F-3B7C1A5E9F42}_is1';
+
+// Looks for a Roo installed for one user only, in the registry of every user
+// who is signed in (an elevated Setup can run with another Windows account).
+// With a folder: only one that is installed in or above that folder.
+function PerUserRooFound(const Folder: String): Boolean;
+var
+  Users: TArrayOfString;
+  Dir: String;
+  I: Integer;
+begin
+  Result := False;
+  if not RegGetSubkeyNames(HKEY_USERS, '', Users) then Exit;
+  for I := 0 to GetArrayLength(Users) - 1 do
+    if RegQueryStringValue(HKEY_USERS, Users[I] + '\' + UninstallKey, 'Inno Setup: App Path', Dir) then
+      if (Folder = '') or (Pos(Lowercase(AddBackslash(Dir)), Lowercase(AddBackslash(Folder))) = 1) then
+        Result := True;
+end;
+
+// "For me only" next to an all-users Roo would add a second copy. A per-user
+// Roo that is already there can still be updated.
+function InitializeSetup: Boolean;
+begin
+  Result := IsAdminInstallMode or RegKeyExists(HKCU, UninstallKey) or not RegKeyExists(HKLM, UninstallKey);
+  if not Result then
+    SuppressibleMsgBox('Roo is already installed for all users of this computer.' + #13#10#13#10 +
+      'To update it, run Setup again and choose "Install for all users".', mbError, MB_OK, IDOK);
+end;
+
+// Runs remove-per-user-roo.ps1 as the user who started Setup; returns its exit
+// code, or -1 when it could not be started. The text is passed instead of the
+// file, because that user may not be allowed to read an elevated Setup's
+// temporary folder.
+function RunRemovePerUserRoo(const Extra: String): Integer;
+var
+  Text: AnsiString;
+  Code: Integer;
+begin
+  Result := -1;
+  ExtractTemporaryFile('remove-per-user-roo.ps1');
+  if not LoadStringFromFile(ExpandConstant('{tmp}\remove-per-user-roo.ps1'), Text) then Exit;
+  if ExecAsOriginalUser(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
+      '-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -Command "& {' + #13#10 +
+      String(Text) + #13#10 + '} -New ''' + PsAppDir('') + ''' -Key ''' + UninstallKey + '''' + Extra + '"',
+      '', SW_HIDE, ewWaitUntilTerminated, Code) then
+    Result := Code;
+end;
+
 // Runs stop-roo.ps1 against the install folder; returns its exit code, or -1
 // when PowerShell could not be started.
 function RunStopRoo(const Extra: String): Integer;
@@ -217,12 +271,37 @@ begin
   if RunStopRoo(' -Check') = 2 then
     AddMemo(Result, 'Roo is open:' + NewLine + Space +
       'Setup will close it before installing. Your tabs are restored the next time it starts.', NewLine);
+  if IsAdminInstallMode and PerUserRooFound('') then begin
+    AddMemo(Result, 'Roo is also installed for one user only:' + NewLine + Space +
+      'If it is yours, Setup removes that copy after installing. Your profile, chats and settings are kept.', NewLine);
+    if RunRemovePerUserRoo(' -Check') = 2 then
+      AddMemo(Result, 'Roo is open:' + NewLine + Space +
+        'Setup will close it after installing. Your tabs are restored the next time it starts.', NewLine);
+  end;
 end;
 
 // Close a running Roo before any file is replaced, so the user never has to.
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   Result := '';
-  if RunStopRoo('') = 1 then
+  // Removing the per-user copy later would delete the new files.
+  if IsAdminInstallMode and PerUserRooFound(ExpandConstant('{app}')) then
+    Result := 'This folder belongs to a Roo that is installed for one user only. Choose another folder.'
+  else if RunStopRoo('') = 1 then
     Result := 'Roo is still running and could not be closed. Close Roo, then click Back and Next to try again.';
+end;
+
+// ssPostInstall comes only after a complete install: when Setup is cancelled,
+// refused by Windows or fails, the per-user copy is not touched.
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  Code: Integer;
+begin
+  if (CurStep <> ssPostInstall) or not IsAdminInstallMode then Exit;
+  Code := RunRemovePerUserRoo('');
+  Log('remove-per-user-roo.ps1: ' + IntToStr(Code));
+  if (Code = 1) or ((Code <> 0) and PerUserRooFound('')) then
+    SuppressibleMsgBox('Roo is installed for all users. A copy installed for one user only is still on this computer, because Setup could not remove it.' + #13#10#13#10 +
+      'To remove it, sign in as that user and open Windows Settings, Installed apps. The profile, chats and settings are kept.',
+      mbInformation, MB_OK, IDOK);
 end;
