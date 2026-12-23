@@ -26,6 +26,7 @@
 // diagnostics, e.g. --enable-logging).
 
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -35,6 +36,7 @@ using System.Net.Sockets;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
+using System.Security.Principal;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
@@ -89,6 +91,7 @@ static class RooLauncher
             Directory.CreateDirectory(executionDir);
             Directory.CreateDirectory(logDir);
             Log("launch " + RooVersion);
+            RepairEnvironment();
             openTarget = ReadOpenTarget();
 
             // Double-clicking Roo while it is already running hands the request
@@ -252,6 +255,100 @@ static class RooLauncher
         dataDir = Path.Combine(dataRoot, "data");
         executionDir = Path.Combine(dataDir, "execution");
         logDir = Path.Combine(dataRoot, "logs");
+    }
+
+    // --- environment ---------------------------------------------------------
+    //
+    // After an in-app update the old version's update helper starts Roo, with
+    // an environment it made itself. 0.0.199 passes registry values unexpanded
+    // (ComSpec is literally "%SystemRoot%\system32\cmd.exe", so no agent
+    // starts); 0.0.195 passes a short list without the user's own variables,
+    // such as API keys. Everything Roo starts inherits its environment, so such
+    // an environment is replaced here with the one Windows gives a program
+    // started from the Start menu. Any other environment is left alone.
+    // Only variable names are logged, never values.
+
+    static readonly string[] EssentialVariables = {
+        "SystemRoot", "SystemDrive", "ComSpec", "PATH", "PATHEXT", "TEMP", "USERPROFILE", "APPDATA", "LOCALAPPDATA",
+    };
+
+    // What the update helper sets for itself.
+    static readonly string[] UpdateHelperVariables = {
+        "ROO_UPDATE_HELPER", "ROO_UPDATE_INSTALLER", "ROO_UPDATE_TARGET", "ROO_UPDATE_LOG", "ROO_UPDATE_RESULT",
+        "ROO_UPDATE_RELAUNCH", "ROO_UPDATE_VERSION", "ROO_UPDATE_ALLUSERS",
+    };
+
+    static readonly Regex VariableReference = new Regex("%([^%;=]+)%");
+
+    [DllImport("userenv.dll", SetLastError = true)]
+    static extern bool CreateEnvironmentBlock(out IntPtr block, IntPtr token, bool inherit);
+
+    [DllImport("userenv.dll")]
+    static extern bool DestroyEnvironmentBlock(IntPtr block);
+
+    static void RepairEnvironment()
+    {
+        try
+        {
+            string reason = Env("ROO_UPDATE_HELPER") != null ? "started by the update helper" : null;
+            foreach (string name in EssentialVariables)
+                if (reason == null && Env(name) == null) reason = name + " is missing";
+            bool references = false;
+            foreach (DictionaryEntry v in Environment.GetEnvironmentVariables())
+                if (VariableReference.IsMatch((string)v.Value)) references = true;
+            if (reason == null && !references) return;
+
+            Dictionary<string, string> fresh = UserEnvironment();
+            if (reason == null) reason = UnexpandedVariable(fresh);
+            if (reason == null) return;
+            foreach (KeyValuePair<string, string> v in fresh) Environment.SetEnvironmentVariable(v.Key, v.Value);
+            foreach (string name in UpdateHelperVariables) Environment.SetEnvironmentVariable(name, null);
+            Log("environment rebuilt for this user: " + reason);
+        }
+        catch (Exception e) { Log("could not check the environment: " + e.Message); }
+    }
+
+    // A value may contain "%NAME%" legitimately (Windows expands only some
+    // registry values), so it counts as damage only when Windows itself would
+    // have expanded that reference.
+    static string UnexpandedVariable(Dictionary<string, string> fresh)
+    {
+        foreach (DictionaryEntry v in Environment.GetEnvironmentVariables())
+        {
+            string expected;
+            if (!fresh.TryGetValue((string)v.Key, out expected)) continue;
+            foreach (Match m in VariableReference.Matches((string)v.Value))
+                if (fresh.ContainsKey(m.Groups[1].Value) && expected.IndexOf(m.Value, StringComparison.OrdinalIgnoreCase) < 0)
+                    return v.Key + " is not expanded";
+        }
+        return null;
+    }
+
+    // The current user's environment as Windows builds it from the registry.
+    static Dictionary<string, string> UserEnvironment()
+    {
+        // Windows takes these two from the calling process and expands the other
+        // values with them, so they have to be right first.
+        string windows = Path.GetDirectoryName(Environment.SystemDirectory);
+        if ((Env("SystemRoot") ?? "%").Contains("%")) Environment.SetEnvironmentVariable("SystemRoot", windows);
+        if ((Env("SystemDrive") ?? "%").Contains("%")) Environment.SetEnvironmentVariable("SystemDrive", windows.Substring(0, 2));
+
+        var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        IntPtr block;
+        using (WindowsIdentity user = WindowsIdentity.GetCurrent())
+            if (!CreateEnvironmentBlock(out block, user.Token, false)) throw new System.ComponentModel.Win32Exception();
+        try
+        {
+            IntPtr at = block;
+            for (string line = Marshal.PtrToStringUni(at); line.Length > 0; line = Marshal.PtrToStringUni(at))
+            {
+                int eq = line.IndexOf('=');
+                if (eq > 0) result[line.Substring(0, eq)] = line.Substring(eq + 1);
+                at = new IntPtr(at.ToInt64() + (line.Length + 1) * 2);
+            }
+        }
+        finally { DestroyEnvironmentBlock(block); }
+        return result;
     }
 
     static int Run()
