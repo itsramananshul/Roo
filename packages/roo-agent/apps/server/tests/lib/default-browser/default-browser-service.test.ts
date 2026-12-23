@@ -188,6 +188,69 @@ describe('Windows registration', () => {
   })
 })
 
+describe('Windows registration per user and for all users', () => {
+  const HKCU = 'HKCU\\Software\\RegisteredApplications'
+  const HKLM = 'HKLM\\Software\\RegisteredApplications'
+  // Answers like reg.exe; only the listed keys hold Roo's entry.
+  const service = (keys: string[]) => {
+    const { run, calls } = fakeRun((args) => {
+      if (args.some((arg) => arg.endsWith('RegisteredApplications'))) {
+        return keys.includes(args[1])
+          ? ok(
+              '    Roo    REG_SZ    Software\\Clients\\StartMenuInternet\\Roo\\Capabilities\r\n',
+            )
+          : { code: 1, stdout: '', stderr: 'ERROR: not found' }
+      }
+      return ok('    ProgId    REG_SZ    MSEdgeHTM\r\n')
+    })
+    const opened: string[] = []
+    return {
+      calls,
+      opened,
+      service: new DefaultBrowserService({
+        platform: 'win32',
+        env: { ROO_APP_INSTALL_DIR: 'C:\\Program Files\\Roo' },
+        run,
+        exists: () => true,
+        launch: (command, args) => opened.push([command, ...args].join(' ')),
+      }),
+    }
+  }
+
+  const cases: Array<[string, string[], string]> = [
+    ['only per user', [HKCU], 'registeredAppUser'],
+    ['only for all users', [HKLM], 'registeredAppMachine'],
+    ['both', [HKCU, HKLM], 'registeredAppUser'],
+  ]
+  for (const [name, keys, parameter] of cases) {
+    it(`opens Roo's page when registered: ${name}`, async () => {
+      const { service: roo, opened, calls } = service(keys)
+      expect(await roo.getStatus()).toEqual({
+        supported: true,
+        isDefault: false,
+        currentBrowser: 'Microsoft Edge',
+        method: 'system-settings',
+      })
+      expect(await roo.makeDefault()).toEqual({ outcome: 'opened-settings' })
+      expect(opened).toEqual([
+        `explorer.exe ms-settings:defaultapps?${parameter}=Roo`,
+      ])
+      // It only ever reads the registry.
+      expect(
+        calls.every((c) => c.command === 'reg' && c.args[0] === 'query'),
+      ).toBe(true)
+    })
+  }
+
+  it('is unsupported and opens nothing when registered in neither', async () => {
+    const { service: roo, opened, calls } = service([])
+    expect((await roo.getStatus()).supported).toBe(false)
+    await expect(roo.makeDefault()).rejects.toThrow('not registered')
+    expect(opened).toEqual([])
+    expect(calls.map((c) => c.args[1])).toContain(HKLM)
+  })
+})
+
 describe('Windows registry helpers', () => {
   it('reads a value from reg query output', () => {
     const out =
