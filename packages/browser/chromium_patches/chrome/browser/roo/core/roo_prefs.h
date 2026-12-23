@@ -1,9 +1,9 @@
 diff --git a/chrome/browser/roo/core/roo_prefs.h b/chrome/browser/roo/core/roo_prefs.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..dd0ca36581c25c3fc9eeae42e59018cf3dd89ac8
+index 0000000000000000000000000000000000000000..a689db1464478ae4f8d4aa3b0a5a18382e3fed7e
 --- /dev/null
 +++ b/chrome/browser/roo/core/roo_prefs.h
-@@ -0,0 +1,167 @@
+@@ -0,0 +1,164 @@
 +// Copyright 2025 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -36,8 +36,7 @@ index 0000000000000000000000000000000000000000..dd0ca36581c25c3fc9eeae42e59018cf
 +// Boolean: Show labels on BrowserOS toolbar actions (default: true)
 +inline constexpr char kShowToolbarLabels[] = "roo.show_toolbar_labels";
 +
-+// Profile-scoped presentation choices. Look never changes tab membership.
-+inline constexpr char kAppearanceLook[] = "roo.appearance.look";
++// Profile-scoped presentation choices.
 +inline constexpr char kAppearancePinnedTiles[] = "roo.appearance.pinned_tiles";
 +inline constexpr char kAppearanceGroupCards[] = "roo.appearance.group_cards";
 +inline constexpr char kAppearanceAddressHover[] = "roo.appearance.address_hover";
@@ -123,8 +122,6 @@ index 0000000000000000000000000000000000000000..dd0ca36581c25c3fc9eeae42e59018cf
 +bool ShouldShowToolbarLabels(PrefService* pref_service);
 +
 +// Check if vertical tabs should be enabled.
-+bool UsesNewLook(const PrefService* pref_service);
-+
 +bool IsVerticalTabsEnabled(PrefService* pref_service);
 +
 +// Check if saved tab groups should be shown in the bookmark bar.

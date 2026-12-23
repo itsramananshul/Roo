@@ -135,9 +135,9 @@ export const LookCard: FC = () => {
 
   return (
     <div className="rounded-xl border border-border bg-card p-6 shadow-sm transition-all hover:shadow-md">
-      <h3 className="mb-1 font-semibold text-lg">Classic backdrop</h3>
+      <h3 className="mb-1 font-semibold text-lg">Look</h3>
       <p className="mb-5 text-muted-foreground text-xs">
-        The light behind the home page and Roo panel in Classic.
+        The light behind the home page and the Roo Assistant panel.
       </p>
       <div className="space-y-5">
         <LookPicker

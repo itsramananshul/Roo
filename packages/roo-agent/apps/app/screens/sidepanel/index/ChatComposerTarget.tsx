@@ -6,8 +6,6 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from '@/components/ui/popover'
-import { browserLookStorage } from '@/lib/theme/appearance-storage'
-import { useStoredValue } from '@/lib/theme/look-storage'
 import { type ChatHeaderProps, HeaderProviderIcon } from './ChatHeader'
 import { ChatModelSelector } from './ChatModelSelector'
 
@@ -20,7 +18,6 @@ export function ChatComposerTarget({
   ChatHeaderProps,
   'providers' | 'selectedProvider' | 'onSelectProvider' | 'acpModel'
 >) {
-  const [look] = useStoredValue(browserLookStorage, 'new')
   const [open, setOpen] = useState(false)
   const [showProviders, setShowProviders] = useState(false)
   const agentOption = useRef<HTMLButtonElement>(null)
@@ -38,10 +35,7 @@ export function ChatComposerTarget({
           className="roo-composer-pill roo-chat-target-pill"
           aria-label="Choose agent and model"
         >
-          <HeaderProviderIcon
-            provider={selectedProvider}
-            useClaudeMark={look === 'new'}
-          />
+          <HeaderProviderIcon provider={selectedProvider} />
           <span className="truncate">
             {selectedProvider?.name ?? 'Choose agent'}
             {selectedProvider && modelLabel ? ` · ${modelLabel}` : ''}

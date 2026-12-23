@@ -2,7 +2,8 @@ diff --git a/chrome/browser/ui/views/profiles/profile_menu_coordinator.cc b/chro
 index 07f42e96ab8e83b9251bb8167c518a39a576608b..8a24c1559e3f91e5a1df51f484e7dbd49ee1454e 100644
 --- a/chrome/browser/ui/views/profiles/profile_menu_coordinator.cc
 +++ b/chrome/browser/ui/views/profiles/profile_menu_coordinator.cc
-@@ -5,4 +5,7 @@
+@@ -4,6 +4,9 @@
+ 
  #include "chrome/browser/ui/views/profiles/profile_menu_coordinator.h"
  
 +#include "chrome/browser/ui/views/frame/vertical_tab_strip_region_view.h"
@@ -10,7 +11,9 @@ index 07f42e96ab8e83b9251bb8167c518a39a576608b..8a24c1559e3f91e5a1df51f484e7dbd4
 +
  #include "base/check_deref.h"
  #include "chrome/browser/profiles/profile.h"
-@@ -98,12 +101,18 @@ void ProfileMenuCoordinator::ShowWithPromoResults(
+ #include "chrome/browser/signin/identity_manager_factory.h"
+@@ -97,23 +100,32 @@ void ProfileMenuCoordinator::ShowWithPromoResults(
+ #endif
  
    auto avatar_toolbar_button = GetAvatarToolbarButton();
 +  auto* sidebar_anchor =
@@ -33,7 +36,8 @@ index 07f42e96ab8e83b9251bb8167c518a39a576608b..8a24c1559e3f91e5a1df51f484e7dbd4
 +    bubble = std::make_unique<IsolatedModeMenuView>(anchor, &browser_.get());
    } else {
  #if BUILDFLAG(IS_CHROMEOS)
-@@ -112,7 +121,10 @@ void ProfileMenuCoordinator::ShowWithPromoResults(
+     // Note: on Ash, only incognito windows have a profile menu.
+     NOTREACHED() << "The profile menu is not implemented on Ash.";
  #else
      bubble = std::make_unique<ProfileMenuView>(
 -        avatar_toolbar_button, &browser_.get(), promo_info, from_avatar_promo);
@@ -45,3 +49,4 @@ index 07f42e96ab8e83b9251bb8167c518a39a576608b..8a24c1559e3f91e5a1df51f484e7dbd4
 +  }
    bubble->SetProperty(views::kElementIdentifierKey,
                        kToolbarAvatarBubbleElementId);
+ 
