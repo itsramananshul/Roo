@@ -8,14 +8,7 @@
 
 import type { ChildProcess } from 'node:child_process'
 import { spawn, spawnSync } from 'node:child_process'
-import {
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs'
-import { join } from 'node:path'
+import { rmSync } from 'node:fs'
 import {
   BROWSER_SWITCHES,
   browserSwitch,
@@ -86,33 +79,6 @@ function killOrphanedTestBrowsers(
   }
 }
 
-function seedQuietProfile(userDataDir: string): void {
-  const dir = join(userDataDir, 'Default')
-  mkdirSync(dir, { recursive: true })
-  const file = join(dir, 'Preferences')
-  type Prefs = {
-    profile?: {
-      default_content_setting_values?: Record<string, number>
-      [key: string]: unknown
-    }
-    [key: string]: unknown
-  }
-  let prefs: Prefs = {}
-  if (existsSync(file)) {
-    try {
-      prefs = JSON.parse(readFileSync(file, 'utf8')) as Prefs
-    } catch {
-      prefs = {}
-    }
-  }
-  const profilePrefs = prefs.profile ?? {}
-  const settings = profilePrefs.default_content_setting_values ?? {}
-  settings.notifications = 2
-  profilePrefs.default_content_setting_values = settings
-  prefs.profile = profilePrefs
-  writeFileSync(file, JSON.stringify(prefs))
-}
-
 export async function spawnBrowser(
   config: BrowserConfig,
 ): Promise<BrowserState> {
@@ -129,7 +95,6 @@ export async function spawnBrowser(
   }
 
   killOrphanedTestBrowsers()
-  seedQuietProfile(config.userDataDir)
 
   console.log(`Starting Roo on CDP port ${config.cdpPort}...`)
   const browserProcess = spawn(
@@ -137,8 +102,6 @@ export async function spawnBrowser(
     [
       '--no-first-run',
       '--no-default-browser-check',
-      '--disable-notifications',
-      '--deny-permission-prompts',
       '--use-mock-keychain',
       '--show-component-extension-options',
       // Match the supported dev/test launch path and keep the browser's

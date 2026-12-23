@@ -93,10 +93,6 @@ or a CLI agent (Claude Code, Codex, Gemini, OpenCode).
 Updates keep all of it. Deleting that folder resets Roo to a first run. To
 uninstall, quit Roo, delete `/Applications/Roo.app`, and delete that folder.
 
-When `ROO_PROFILE_DIR` points to a different browser profile, its server
-database, configuration, and logs live in `.roo-launcher/` inside that profile.
-Launcher locks and server process records are also stored per profile.
-
 ## Roo Assistant
 
 The staged manifest uses a fixed public key that produces the ID
@@ -107,13 +103,6 @@ Pass `ROO_BROWSER_APP=/path/to/Roo.app` to package a release build of Roo's
 Chromium. The script installs Roo Assistant as a component in
 `Browser.app/Contents/Resources/roo_assistant` and uses its `chrome.roo` API.
 It uses the source browser's own branding and resource paks.
-
-To ship an extension, server or launcher change without rebuilding Chromium,
-pass `ROO_PREBUILT_BROWSER_APP=/path/to/Browser.app` with the inner
-`Browser.app` copied out of a published Roo DMG. That browser is reused as-is;
-the extension, server, launcher, plist, icon, bundled Python and signing are
-still built fresh from this checkout. The browser bundle id and Chromium
-version in the resulting DMG stay the same as the published release.
 
 The default still uses the pinned upstream DMG. Its launcher loads the
 extension from the outer app's `Contents/Resources/extension`, with
@@ -158,10 +147,7 @@ command-line extension.
    new certificate makes macOS ask for each permission once more.
    `ROO_SIGN_IDENTITY=-` signs ad hoc instead.
 10. Wraps it in `Roo.app`, an AppleScript applet that runs `launch.sh`, and builds
-    the DMG. The outer app declares the web-link and browser-document handlers
-    (so macOS lists Roo as a browser) and forwards opened URLs and files to
-    `launch.sh`; the inner Browser.app uses `LSHandlerRank` `None` so only one
-    Roo appears in browser pickers and Open With.
+    the DMG.
 
 At runtime the launcher starts the browser with CDP on 9311 and the server on
 9216 (or the next free ports), the upstream server and updaters disabled, the

@@ -1,7 +1,7 @@
 ﻿#Requires -Version 5.1
 <#
 .SYNOPSIS
-Builds Roo for Windows x64 and its installer (per-user by default, optionally for all users).
+Builds Roo for Windows x64 and its per-user installer.
 
 .DESCRIPTION
 Packages Roo's own browser, built from source with packages/browser (see

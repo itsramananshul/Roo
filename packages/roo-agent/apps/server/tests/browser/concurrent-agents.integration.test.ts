@@ -11,13 +11,7 @@
 
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test'
 import { type ChildProcess, spawn } from 'node:child_process'
-import {
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -113,20 +107,11 @@ describe.skipIf(!BINARY)('several agents in a real browser', () => {
     })
 
     const cdpPort = await freePort()
-    mkdirSync(join(profile, 'Default'), { recursive: true })
-    writeFileSync(
-      join(profile, 'Default', 'Preferences'),
-      JSON.stringify({
-        profile: { default_content_setting_values: { notifications: 2 } },
-      }),
-    )
     browserProcess = spawn(
       BINARY as string,
       [
         '--no-first-run',
         '--no-default-browser-check',
-        '--disable-notifications',
-        '--deny-permission-prompts',
         '--use-mock-keychain',
         BROWSER_SWITCHES.DISABLE_EXTENSIONS,
         BROWSER_SWITCHES.DISABLE_SERVER,

@@ -1,9 +1,9 @@
 diff --git a/chrome/browser/ui/views/side_panel/third_party_llm/third_party_llm_panel_coordinator.h b/chrome/browser/ui/views/side_panel/third_party_llm/third_party_llm_panel_coordinator.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..f259a17d400ad70fbdea993777fba3572aea7f2b
+index 0000000000000000000000000000000000000000..638bf04b8a6e53aa6f29a2d23d04acec0008840b
 --- /dev/null
 +++ b/chrome/browser/ui/views/side_panel/third_party_llm/third_party_llm_panel_coordinator.h
-@@ -0,0 +1,318 @@
+@@ -0,0 +1,315 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -158,8 +158,6 @@ index 0000000000000000000000000000000000000000..f259a17d400ad70fbdea993777fba357
 +  void DidFinishLoad(content::RenderFrameHost* render_frame_host,
 +                     const GURL& validated_url) override;
 +
-+  void RefreshPanelScrollbars();
-+
 +  // views::ViewObserver:
 +  void OnViewIsDeleting(views::View* observed_view) override;
 +
@@ -307,7 +305,6 @@ index 0000000000000000000000000000000000000000..f259a17d400ad70fbdea993777fba357
 +      browser_collection_observation_{this};
 +  base::ScopedObservation<Profile, ProfileObserver>
 +      profile_observation_{this};
-+  PrefChangeRegistrar appearance_pref_registrar_;
 +
 +  // Menu model and runner for options menu
 +  std::unique_ptr<ui::SimpleMenuModel> menu_model_;

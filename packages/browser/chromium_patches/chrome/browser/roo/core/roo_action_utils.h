@@ -1,9 +1,9 @@
 diff --git a/chrome/browser/roo/core/roo_action_utils.h b/chrome/browser/roo/core/roo_action_utils.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..474e981ded6bc24971a561ee31bfc99ca21ce741
+index 0000000000000000000000000000000000000000..053ec749d47a183625d024ef02aa7f824cd0d7a1
 --- /dev/null
 +++ b/chrome/browser/roo/core/roo_action_utils.h
-@@ -0,0 +1,61 @@
+@@ -0,0 +1,60 @@
 +// Copyright 2025 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -20,7 +20,6 @@ index 0000000000000000000000000000000000000000..474e981ded6bc24971a561ee31bfc99c
 +#include "chrome/browser/ui/side_panel/side_panel_entry_key.h"
 +#include "chrome/browser/ui/ui_features.h"
 +#include "chrome/common/chrome_features.h"
-+#include "extensions/common/constants.h"
 +#include "ui/actions/actions.h"
 +
 +namespace browseros {
@@ -32,7 +31,7 @@ index 0000000000000000000000000000000000000000..474e981ded6bc24971a561ee31bfc99c
 +
 +inline bool IsBrowserOSAction(actions::ActionId id) {
 +  if (id == kActionRooAgent) {
-+    return extensions::kHasRooAssistantComponent;
++    return browseros::IsActiveBrowserOSExtension(browseros::kAgentExtensionId);
 +  }
 +
 +  if (kBrowserOSNativeActionIds.contains(id)) {

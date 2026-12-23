@@ -1,8 +1,7 @@
 # Roo for Windows
 
-`build-windows.ps1` builds Roo for Windows x64 and its installer,
-`dist\Roo-<version>-x64-setup.exe` (per-user by default, optionally for all
-users). Since 0.0.182 it packages Roo's own
+`build-windows.ps1` builds Roo for Windows x64 and its per-user installer,
+`dist\Roo-<version>-x64-setup.exe`. Since 0.0.182 it packages Roo's own
 browser, compiled from Chromium source with the patch series in
 `packages/browser`. The browser comes in as `chrome.7z`, the payload the
 Chromium build writes next to `mini_installer.exe`; how to build it is in
@@ -204,19 +203,11 @@ in "- Roo".
 
 ## Install
 
-Run `Roo-<version>-x64-setup.exe`. It installs for the current user by
-default and needs no administrator rights. The standard setup mode dialog
-(also the default: **Install for me only**) offers **Install for all
-users**, which asks for administrator approval (UAC) and installs for every
-Windows account. Existing installs upgrade in their existing mode without
-asking.
-- Per-user installs to `%LOCALAPPDATA%\Programs\Roo` and registers the
-  browser under `HKCU`. All-users installs to `C:\Program Files\Roo` and
-  registers it under `HKLM`.
+Run `Roo-<version>-x64-setup.exe`. It needs no administrator rights.
+- Installs to `%LOCALAPPDATA%\Programs\Roo`.
 - Adds a Start menu shortcut. A desktop shortcut is offered but unchecked.
 - Registers an uninstaller ("Roo", publisher "Roo") under Apps.
-- Silent install: `Roo-<version>-x64-setup.exe /VERYSILENT` (per-user).
-  Add `/ALLUSERS` for all users or `/CURRENTUSER` to force per-user.
+- Silent install: `Roo-<version>-x64-setup.exe /VERYSILENT`.
 - Uses the same installer id as earlier Roo builds, so it upgrades them in
   place. It removes their old launcher files.
 
@@ -224,28 +215,11 @@ The installer and the programs are not code-signed. The first time, Windows
 SmartScreen shows "Windows protected your PC". Choose **More info**, then
 **Run anyway**. Browsers may also flag the download as uncommon.
 
-### 1Password
-
-The 1Password desktop app on Windows only connects to a browser that is
-code-signed or installed system-wide under `C:\Program Files`. To use Roo
-with 1Password:
-1. Run the installer and choose **Install for all users** (accept the UAC
-   prompt).
-2. In 1Password, open **Settings → Browser**, click **Add Browser**, and
-   pick Roo.
-
-Roo's data stays in `%LOCALAPPDATA%\Roo` for your Windows account in both
-install modes, so settings and chats carry over.
-
 Updates install themselves. The in-app updater does the following:
 1. downloads `Roo-<version>-x64-setup.exe` from the GitHub release and checks
    its SHA-256;
 2. closes Roo;
-3. runs the setup program silently over the same folder: `/CURRENTUSER`
-   (no UAC) for a per-user install, or `/ALLUSERS` elevated (UAC) when Roo
-   is installed under `Program Files`. If the UAC prompt is declined, Roo
-   reopens and the Updates page says the update failed and asks for the new
-   installer to be downloaded;
+3. runs the setup program silently over the same folder;
 4. checks the new version;
 5. starts Roo again.
 

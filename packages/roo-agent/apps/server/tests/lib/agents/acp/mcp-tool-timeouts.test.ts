@@ -5,8 +5,6 @@
  */
 
 import { describe, expect, it } from 'bun:test'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 import { buildAcpAgentPolicy } from '../../../../src/lib/agents/acp/acp-agent-policy'
 import {
   isOpenCodeAgent,
@@ -53,12 +51,6 @@ async function policyFor(definition: AcpAgentDefinition) {
     // No bundled Bun: the launcher argv carries spawn env as `env K=V ...`.
     resourcesDir: null,
     rooDir: '/state/roo',
-    // Keep the optional varlock/credential check off the machine's own config.
-    varlock: {
-      env: { PATH: '/usr/bin:/bin', OPENAI_API_KEY: 'test-key' },
-      home: join(tmpdir(), 'roo-no-varlock-home'),
-      resolveLoginShellPath: () => undefined,
-    },
   })
 }
 

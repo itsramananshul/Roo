@@ -3,10 +3,8 @@
  *
  * Nothing is assumed to be installed on the user's Mac. Roo bundles `uv`
  * (packaging/macos/build-macos.sh puts it next to the server binary), and on
- * macOS packaging includes CPython and its pinned scientific stack in the
- * signed app. On first use uv creates a writable virtual environment for
- * additional packages. Standalone builds provision their scientific stack
- * and managed interpreter in Roo's data directory:
+ * first use uv downloads a standalone CPython and a pinned scientific stack
+ * into Roo's data directory:
  *
  *   <data dir>/python/
  *     cpython/            CPython builds uv manages (shared by every env)
@@ -46,10 +44,8 @@ import {
   runLimited,
   sandboxConfinementSupported,
 } from './confine'
-import requirements from './python-requirements.txt' with { type: 'text' }
 
 export const PYTHON_VERSION = '3.12.16'
-const PYTHON_MINOR = PYTHON_VERSION.split('.').slice(0, 2).join('.')
 
 /** What agents are told is preinstalled. */
 export const PREINSTALLED_PACKAGES = [
@@ -67,7 +63,28 @@ export const PREINSTALLED_PACKAGES = [
  * with --require-hashes there, so a changed file on the index fails setup.
  * Other platforms install the same exact versions without hash checking.
  */
-export const PYTHON_LOCK = requirements.trim().split('\n')
+export const PYTHON_LOCK = [
+  'contourpy==1.4.0 --hash=sha256:c76f3a5318164db7d9401132fc1b5364b784c613c93fa506e3b5e6d1bf353ec8',
+  'cycler==0.12.1 --hash=sha256:85cef7cff222d8644161529808465972e51340599459b8ac3ccbac5a854e0d30',
+  'flexcache==0.3 --hash=sha256:d43c9fea82336af6e0115e308d9d33a185390b8346a017564611f1466dcd2e32',
+  'flexparser==0.4 --hash=sha256:3738b456192dcb3e15620f324c447721023c0293f6af9955b481e91d00179846',
+  'fonttools==4.69.1 --hash=sha256:42d8b7c35023553e4adeaab89266fbcf47871675bea53111c93c030e733c3160 --hash=sha256:20e9dfac71694d9eeae48bb53c877bdf43b914794d69a769940728a1929cc835',
+  'kiwisolver==1.5.1 --hash=sha256:63fb7294b768f444eb4b068965f2662f28c2fd4161e23bd60fcf3ff27b74c046 --hash=sha256:1798e83840c3f627246104c4d8a9639c60fa068adf9ce92b61791781fa8a68c1',
+  'matplotlib==3.11.2 --hash=sha256:ef31985c4dedb5f1424e1aec6849a47dd37689cb7fa3c20b1b82187f26806261',
+  'mpmath==1.3.0 --hash=sha256:a0b2b9fe80bbcd81a6647ff13108738cfb482d481d826cc0e02f5b35e5c88d2c',
+  'numpy==2.5.5 --hash=sha256:b96e9ee49ccbdb5676359f852a4497f7a9c5df6c377d8877f5330d6fd3ff42e4 --hash=sha256:a3856a97e48ed8371c680fb04120b99fbcc29f2076ebe6dc3deb34f77947c5ca',
+  'packaging==26.4 --hash=sha256:81383611a09c1bc0b08b76e0fd5829d7c6824c65b27a6aee339da133f4233ea2',
+  'pandas==3.1.2 --hash=sha256:88f565b046befa51b6729a4c1e919302209cf4026ef0414264f01514842b0984',
+  'pillow==13.0.0 --hash=sha256:fc481f742ccda20e9ed760b8f978dff50f2a4e9bc253ac167fb0a05b0783ef52',
+  'pint==0.26.2 --hash=sha256:c94124cdb19baa1a84bb65c8bb9a620a9636b9b9cd80f32f30ad7ff795ea2eb8',
+  'platformdirs==4.14.10 --hash=sha256:07e98f10d92bf06a67da3ed7c0ddaf972b44d2325294e42e63bf7ac56eb98207',
+  'pyparsing==3.3.3 --hash=sha256:ece8c00a69cf01b45d0b1dedabb469c90d8caf996d4fda40f147627a122849a4',
+  'python-dateutil==4.0.0 --hash=sha256:a5e246f79eb80475e691bf93862cead98decd8a498cf53ba0516fcdc0f50dc1c',
+  'scipy==1.18.1 --hash=sha256:e708533e8b2ae2497d65346538a7dcc92814410b25b81432eac66de0f2af8265 --hash=sha256:7bbf207c4453ce1ad2e00b17313852b33310b83090c2311bdaf97f93c0380d12',
+  'sympy==1.14.0 --hash=sha256:e091cc3e99d2141a0ba2847328f5479b05d94a6635cb96148ccb3f34671bd8f5',
+  'typing-extensions==4.16.0 --hash=sha256:481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8',
+  'tzdata==2026.6 --hash=sha256:0a10eec6e13ef16b627fabed9a5f2ba61a62b1c67f327305f4e7e412a70b4aec',
+]
 
 export const PYTHON_SPEC_ID = createHash('sha256')
   .update(`${PYTHON_VERSION}\n${PYTHON_LOCK.join('\n')}`)
@@ -123,8 +140,6 @@ export interface PythonRuntime {
   runtimeDir: string
   envDir: string
   python: string
-  /** The signed base interpreter lives outside the writable runtime. */
-  bundledPythonDir?: string
   /** Prebuilt matplotlib cache, copied into each workspace. */
   mplConfigDir: string
   /** Set when this call performed the first-use setup. */
@@ -157,30 +172,12 @@ function envPaths(runtimeDir: string) {
   }
 }
 
-function bundledPythonDir(): string | undefined {
-  if (process.platform !== 'darwin') return undefined
-  const dir = join(dirname(process.execPath), '..', 'cpython')
-  return isExecutable(join(dir, 'bin', `python${PYTHON_MINOR}`))
-    ? realDir(dir)
-    : undefined
-}
-
-export function pythonReadableDirs(runtime: PythonRuntime): string[] {
-  const dirs = [realDir(runtime.runtimeDir)]
-  if (runtime.bundledPythonDir) dirs.push(runtime.bundledPythonDir)
-  return dirs
-}
-
-async function markerOk(
-  marker: string,
-  bundledDir: string | undefined,
-): Promise<boolean> {
+async function markerOk(marker: string): Promise<boolean> {
   try {
     const data = JSON.parse(await readFile(marker, 'utf-8')) as {
       spec?: string
-      bundledPythonDir?: string
     }
-    return data.spec === PYTHON_SPEC_ID && data.bundledPythonDir === bundledDir
+    return data.spec === PYTHON_SPEC_ID
   } catch {
     return false
   }
@@ -208,15 +205,11 @@ function uvEnv(runtimeDir: string): Record<string, string> {
  * uv's profile: network allowed (it downloads), writes only to the runtime
  * directory, reads under the home directory limited to the runtime and uv.
  */
-function uvProfile(
-  runtimeDir: string,
-  uv: string,
-  bundledDir: string | undefined,
-): string | undefined {
+function uvProfile(runtimeDir: string, uv: string): string | undefined {
   if (!sandboxConfinementSupported()) return undefined
   return buildComputeProfile({
     writable: [realDir(runtimeDir)],
-    readable: [realDir(dirname(uv)), ...(bundledDir ? [bundledDir] : [])],
+    readable: [realDir(dirname(uv))],
     denyReadUnder: readDenyRoots(false),
     network: true,
   })
@@ -228,22 +221,14 @@ async function runUv(
   args: string[],
   signal?: AbortSignal,
 ): Promise<string> {
-  const bundledDir = bundledPythonDir()
   const result = await runLimited({
-    argv: confinedArgv([uv, ...args], uvProfile(runtimeDir, uv, bundledDir)),
+    argv: confinedArgv([uv, ...args], uvProfile(runtimeDir, uv)),
     cwd: runtimeDir,
-    env: {
-      ...uvEnv(runtimeDir),
-      ...(bundledDir ? { UV_PYTHON_DOWNLOADS: 'never' } : {}),
-    },
+    env: uvEnv(runtimeDir),
     signal,
     maxOutputBytes: 256 * 1024,
-    timeLimitMs: 180_000,
   })
   if (result.aborted) throw new PythonRuntimeError('Stopped by the user.')
-  if (result.timedOut) {
-    throw new PythonRuntimeError(`uv ${args[0]} took too long to finish.`)
-  }
   if (result.exitCode !== 0) {
     const detail = (result.stderr || result.stdout).trim().split('\n')
     throw new PythonRuntimeError(
@@ -277,75 +262,50 @@ async function buildRuntime(
   }
   const started = performance.now()
   const paths = envPaths(runtimeDir)
-  const bundledDir = bundledPythonDir()
-  if (
-    !bundledDir &&
-    process.platform === 'darwin' &&
-    process.execPath.includes('.app/Contents/Resources/')
-  ) {
-    throw new PythonRuntimeError(
-      'Python is unavailable: the signed Roo app is missing its CPython runtime. Reinstall Roo from a complete Mac package.',
-    )
-  }
-  const basePython = bundledDir
-    ? join(bundledDir, 'bin', `python${PYTHON_MINOR}`)
-    : PYTHON_VERSION
   await mkdir(paths.tmpDir, { recursive: true, mode: 0o700 })
   await rm(paths.envDir, { recursive: true, force: true })
   try {
-    if (!bundledDir) {
-      await runUv(
-        uv,
-        runtimeDir,
-        ['python', 'install', PYTHON_VERSION, '--no-bin'],
-        signal,
-      )
-    }
+    await runUv(
+      uv,
+      runtimeDir,
+      ['python', 'install', PYTHON_VERSION, '--no-bin'],
+      signal,
+    )
+    await runUv(
+      uv,
+      runtimeDir,
+      ['venv', '--relocatable', '--python', PYTHON_VERSION, paths.envDir],
+      signal,
+    )
+    const lock = lockRequirements()
+    const requirements = join(
+      paths.tmpDir,
+      `requirements-${PYTHON_SPEC_ID}.txt`,
+    )
+    await writeFile(requirements, lock.text, 'utf-8')
     await runUv(
       uv,
       runtimeDir,
       [
-        'venv',
-        '--relocatable',
+        'pip',
+        'install',
         '--python',
-        basePython,
-        ...(bundledDir ? ['--system-site-packages'] : []),
-        paths.envDir,
+        paths.python,
+        '--only-binary',
+        ':all:',
+        '--compile-bytecode',
+        ...(lock.hashed ? ['--require-hashes'] : []),
+        '-r',
+        requirements,
       ],
       signal,
     )
-    if (!bundledDir) {
-      const lock = lockRequirements()
-      const requirements = join(
-        paths.tmpDir,
-        `requirements-${PYTHON_SPEC_ID}.txt`,
-      )
-      await writeFile(requirements, lock.text, 'utf-8')
-      await runUv(
-        uv,
-        runtimeDir,
-        [
-          'pip',
-          'install',
-          '--python',
-          paths.python,
-          '--only-binary',
-          ':all:',
-          '--compile-bytecode',
-          ...(lock.hashed ? ['--require-hashes'] : []),
-          '-r',
-          requirements,
-        ],
-        signal,
-      )
-    }
-    await buildFontCache(runtimeDir, paths.python, bundledDir, signal)
+    await buildFontCache(runtimeDir, paths.python, signal)
     await writeFile(
       paths.marker,
       JSON.stringify({
         spec: PYTHON_SPEC_ID,
         python: PYTHON_VERSION,
-        bundledPythonDir: bundledDir,
         createdAt: new Date().toISOString(),
       }),
       'utf-8',
@@ -359,8 +319,7 @@ async function buildRuntime(
   }
   await removeStaleEnvs(runtimeDir)
   const seconds = ((performance.now() - started) / 1000).toFixed(1)
-  const source = bundledDir ? 'configured bundled' : 'installed'
-  return `Set up Python (first use): ${source} CPython ${PYTHON_VERSION} with ${PREINSTALLED_PACKAGES.join(', ')} in ${seconds}s; later calls reuse it.`
+  return `Set up Python (first use): installed CPython ${PYTHON_VERSION} with ${PREINSTALLED_PACKAGES.join(', ')} in ${seconds}s; later calls reuse it.`
 }
 
 /**
@@ -371,7 +330,6 @@ async function buildRuntime(
 async function buildFontCache(
   runtimeDir: string,
   python: string,
-  bundledDir: string | undefined,
   signal?: AbortSignal,
 ): Promise<void> {
   const paths = envPaths(runtimeDir)
@@ -379,7 +337,6 @@ async function buildFontCache(
   const profile = sandboxConfinementSupported()
     ? buildComputeProfile({
         writable: [realDir(runtimeDir)],
-        readable: bundledDir ? [bundledDir] : [],
         denyReadUnder: readDenyRoots(false),
       })
     : undefined
@@ -397,11 +354,7 @@ async function buildFontCache(
       MPLBACKEND: 'Agg',
     },
     signal,
-    timeLimitMs: 30_000,
   })
-  if (result.timedOut) {
-    throw new PythonRuntimeError('Python timed out while checking matplotlib.')
-  }
   if (result.exitCode !== 0) {
     throw new PythonRuntimeError(
       `The new Python environment failed its import check:\n${result.stderr.trim().split('\n').slice(-10).join('\n')}`,
@@ -496,15 +449,13 @@ export async function ensurePythonRuntime(
 ): Promise<PythonRuntime> {
   const runtimeDir = pythonRuntimeDir()
   const paths = envPaths(runtimeDir)
-  const bundledDir = bundledPythonDir()
   const ready = () => ({
     runtimeDir,
     envDir: paths.envDir,
     python: paths.python,
-    bundledPythonDir: bundledDir,
     mplConfigDir: paths.mplConfigDir,
   })
-  if (existsSync(paths.python) && (await markerOk(paths.marker, bundledDir))) {
+  if (existsSync(paths.python) && (await markerOk(paths.marker))) {
     return ready()
   }
   if (signal?.aborted) throw new PythonRuntimeError('Stopped by the user.')
@@ -541,10 +492,7 @@ export function pythonSetupInProgress(): boolean {
 /** Whether the runtime is already set up (no download needed). */
 export async function pythonRuntimeReady(): Promise<boolean> {
   const paths = envPaths(pythonRuntimeDir())
-  return (
-    existsSync(paths.python) &&
-    (await markerOk(paths.marker, bundledPythonDir()))
-  )
+  return existsSync(paths.python) && (await markerOk(paths.marker))
 }
 
 /**

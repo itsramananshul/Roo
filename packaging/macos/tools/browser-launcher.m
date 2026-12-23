@@ -84,12 +84,6 @@ static int data_root(char *out, size_t size) {
   mkdir(out, 0700);
   return 1;
 #endif
-  const char *override = getenv("ROO_DATA_ROOT");
-  if (override && *override) {
-    if (strlcpy(out, override, size) >= size) return 0;
-    mkdir(out, 0700);
-    return 1;
-  }
   const char *home = getenv("HOME");
   if (!home) return 0;
   snprintf(out, size, "%s/Library/Application Support/Roo", home);

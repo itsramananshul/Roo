@@ -7,10 +7,8 @@
  * it runs from, so on macOS it writes the install helper and spawns it
  * detached (own session, no inherited stdio) so the helper outlives the
  * server it is about to quit. On Windows the helper is a PowerShell script
- * (windows-install-helper.ts) that closes Roo, runs the downloaded setup
- * program silently over the install folder (/CURRENTUSER for a per-user
- * install, /ALLUSERS elevated via UAC for an install under Program Files) and
- * relaunches Roo.
+ * (windows-install-helper.ts) that closes Roo, runs the downloaded per-user
+ * setup program silently over the install folder and relaunches Roo.
  */
 
 import { type ChildProcess, spawn } from 'node:child_process'
@@ -19,10 +17,6 @@ import { access, chmod, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { logger } from '../logger'
 import { MACOS_INSTALL_HELPER_SCRIPT } from './macos-install-helper'
-import {
-  buildWindowsRelaunchEnvironment,
-  type WindowsRegistryReader,
-} from './windows-environment'
 import { WINDOWS_INSTALL_HELPER_SCRIPT } from './windows-install-helper'
 
 export const ROO_BUNDLE_ID = 'com.roo.app'
@@ -146,46 +140,6 @@ export const spawnHiddenRelay: DetachedSpawner = (command, args, env) => {
 }
 
 /**
- * Windows environment variables that hold Program Files folders. An install
- * under one of them was made "for all users" (packaging/windows/roo.iss):
- * updating it needs administrator rights.
- */
-const WINDOWS_PROGRAM_FILES_KEYS = [
-  'ProgramFiles',
-  'ProgramW6432',
-  'ProgramFiles(x86)',
-]
-
-function normalizeWindowsPath(path: string): string {
-  return path.trim().replaceAll('/', '\\').replace(/\\+$/, '').toLowerCase()
-}
-
-/**
- * True when the Windows install folder is inside a Program Files folder.
- * The in-app updater then passes /ALLUSERS and runs the setup program
- * elevated (runas); per-user installs stay unelevated.
- */
-export function isProgramFilesInstallDir(
-  installDir: string,
-  env: NodeJS.ProcessEnv = process.env,
-): boolean {
-  const target = normalizeWindowsPath(installDir)
-  if (!target) return false
-  const byLower = new Map<string, string>()
-  for (const [key, value] of Object.entries(env)) {
-    if (typeof value === 'string') byLower.set(key.toLowerCase(), value)
-  }
-  for (const key of WINDOWS_PROGRAM_FILES_KEYS) {
-    const value = byLower.get(key.toLowerCase())
-    if (!value) continue
-    const root = normalizeWindowsPath(value)
-    if (!root) continue
-    if (target === root || target.startsWith(`${root}\\`)) return true
-  }
-  return false
-}
-
-/**
  * The folder Roo is installed in on Windows (it holds Roo.exe, the launcher),
  * or null when this server is not running from an installed Roo.
  * ROO_APP_INSTALL_DIR overrides it; otherwise it is two levels above the
@@ -206,6 +160,57 @@ export function detectWindowsInstallDir(options: {
 }
 
 /**
+ * Standard Windows variables the helper, the setup program and the relaunched
+ * Roo need. The rest of the server's environment (the launcher's ROO_* and
+ * NODE_ENV settings, any secrets) stays out; the relaunched launcher sets its
+ * own again. PATH is kept so the relaunched Roo still finds node/npx for the
+ * ACP agents.
+ */
+const WINDOWS_ENV_KEYS = [
+  'ALLUSERSPROFILE',
+  'APPDATA',
+  'COMPUTERNAME',
+  'ComSpec',
+  'CommonProgramFiles',
+  'HOMEDRIVE',
+  'HOMEPATH',
+  'LOCALAPPDATA',
+  'NUMBER_OF_PROCESSORS',
+  'OS',
+  'PATH',
+  'PATHEXT',
+  'PROCESSOR_ARCHITECTURE',
+  'ProgramData',
+  'ProgramFiles',
+  'ProgramFiles(x86)',
+  'ProgramW6432',
+  'PSModulePath',
+  'PUBLIC',
+  'SystemDrive',
+  'SystemRoot',
+  'TEMP',
+  'TMP',
+  'USERDOMAIN',
+  'USERNAME',
+  'USERPROFILE',
+  'windir',
+]
+
+/** Windows environment names are case-insensitive; a plain object is not. */
+function pickEnv(source: NodeJS.ProcessEnv, keys: string[]) {
+  const byLower = new Map<string, string>()
+  for (const [key, value] of Object.entries(source)) {
+    if (typeof value === 'string') byLower.set(key.toLowerCase(), value)
+  }
+  const picked: Record<string, string> = {}
+  for (const key of keys) {
+    const value = byLower.get(key.toLowerCase())
+    if (value !== undefined) picked[key] = value
+  }
+  return picked
+}
+
+/**
  * Writes the Windows helper and starts it hidden; returns its log path.
  *
  * The launcher stops the server with a process-tree kill once the browser
@@ -221,7 +226,6 @@ export async function startWindowsInstall(options: {
   version?: string
   spawner?: DetachedSpawner
   env?: NodeJS.ProcessEnv
-  readRegistry?: WindowsRegistryReader
 }): Promise<{ logPath: string; resultPath: string }> {
   const installDir = resolve(options.installDir)
   try {
@@ -229,29 +233,20 @@ export async function startWindowsInstall(options: {
   } catch {
     throw new InstallError(`Roo is not installed at ${installDir}`)
   }
-  const env = options.env ?? process.env
-  const allUsers = isProgramFilesInstallDir(installDir, env)
-  // An all-users install under Program Files is normally not writable by the
-  // running user: the helper launches the setup program elevated instead.
-  if (!allUsers) {
-    try {
-      await access(installDir, constants.W_OK)
-    } catch {
-      throw new InstallError(
-        `No permission to update ${installDir}. Download the new installer from the release page and run it as administrator.`,
-      )
-    }
+  try {
+    await access(installDir, constants.W_OK)
+  } catch {
+    throw new InstallError(
+      `No permission to update ${installDir}; install the update manually.`,
+    )
   }
   const scriptPath = join(options.updatesDir, WINDOWS_INSTALL_HELPER_NAME)
   const logPath = join(options.updatesDir, 'install.log')
   const resultPath = join(options.updatesDir, INSTALL_RESULT_NAME)
   await writeFile(scriptPath, WINDOWS_INSTALL_HELPER_SCRIPT)
 
-  const helperEnv: Record<string, string> = {
-    ...buildWindowsRelaunchEnvironment({
-      env,
-      readRegistry: options.readRegistry,
-    }),
+  const env: Record<string, string> = {
+    ...pickEnv(options.env ?? process.env, WINDOWS_ENV_KEYS),
     ROO_UPDATE_HELPER: scriptPath,
     ROO_UPDATE_INSTALLER: options.installerPath,
     ROO_UPDATE_TARGET: installDir,
@@ -259,9 +254,8 @@ export async function startWindowsInstall(options: {
     ROO_UPDATE_RESULT: resultPath,
     ROO_UPDATE_RELAUNCH: '1',
   }
-  if (allUsers) helperEnv.ROO_UPDATE_ALLUSERS = '1'
-  if (options.version) helperEnv.ROO_UPDATE_VERSION = options.version
-  const systemRoot = helperEnv.SystemRoot ?? 'C:\\Windows'
+  if (options.version) env.ROO_UPDATE_VERSION = options.version
+  const systemRoot = env.SystemRoot ?? 'C:\\Windows'
   const powershell = join(
     systemRoot,
     'System32',
@@ -285,7 +279,7 @@ export async function startWindowsInstall(options: {
       '-Command',
       relay,
     ],
-    helperEnv,
+    env,
   )
   return { logPath, resultPath }
 }

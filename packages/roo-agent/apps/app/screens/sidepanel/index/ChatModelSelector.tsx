@@ -1,5 +1,5 @@
-import { ChevronDown, ChevronRight, Cpu, Search } from 'lucide-react'
-import type { FC, ReactNode } from 'react'
+import { ChevronDown, Cpu, Search } from 'lucide-react'
+import type { FC } from 'react'
 import { useMemo, useState } from 'react'
 import {
   DropdownMenu,
@@ -19,9 +19,6 @@ import {
 import { filterModels } from './model-search'
 
 export interface ChatModelSelectorProps {
-  side?: 'top' | 'bottom'
-  composerOption?: boolean
-  icon?: ReactNode
   agentId: string
   /** The conversation's chosen model; undefined follows the agent default. */
   modelId?: string
@@ -41,9 +38,6 @@ export interface ChatModelSelectorProps {
  */
 export const ChatModelSelector: FC<ChatModelSelectorProps> = ({
   agentId,
-  side,
-  composerOption,
-  icon,
   modelId,
   defaultLabel,
   onModelChange,
@@ -87,43 +81,19 @@ export const ChatModelSelector: FC<ChatModelSelectorProps> = ({
       <DropdownMenuTrigger asChild>
         <button
           type="button"
-          className={
-            composerOption
-              ? 'roo-context-row roo-v13-chat-choice'
-              : side === 'top'
-                ? 'roo-home-picker'
-                : HEADER_PILL_CLASS
-          }
+          className={HEADER_PILL_CLASS}
           title={
             isUnlisted(activeModelId)
               ? `${currentLabel} (not in latest list)`
               : 'Change model for this conversation'
           }
         >
-          {composerOption ? (
-            <>
-              <span className="shrink-0">Model</span>
-              <span className="ms-auto truncate text-muted-foreground">
-                {currentLabel}
-              </span>
-              <ChevronRight className="size-3.5" />
-            </>
-          ) : (
-            <>
-              {icon ?? (
-                <Cpu className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-              )}
-              <span className={HEADER_PILL_LABEL_CLASS}>{currentLabel}</span>
-              <ChevronDown className={HEADER_PILL_CHEVRON_CLASS} />
-            </>
-          )}
+          <Cpu className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+          <span className={HEADER_PILL_LABEL_CLASS}>{currentLabel}</span>
+          <ChevronDown className={HEADER_PILL_CHEVRON_CLASS} />
         </button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent
-        side={side}
-        align={side === 'top' ? 'end' : 'start'}
-        className="roo-v13-popover w-64"
-      >
+      <DropdownMenuContent align="start" className="w-64">
         <DropdownMenuLabel>Model</DropdownMenuLabel>
         {models.length > 0 && (
           <div className="relative px-1 pb-1">

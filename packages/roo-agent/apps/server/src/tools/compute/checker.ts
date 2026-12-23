@@ -38,7 +38,7 @@ import {
   runLimited,
   sandboxConfinementSupported,
 } from './confine'
-import { ensurePythonRuntime, pythonReadableDirs } from './python-runtime'
+import { ensurePythonRuntime } from './python-runtime'
 import {
   type ComputeContext,
   type ComputeToolResult,
@@ -362,7 +362,7 @@ async function prepare(
       ],
       stdinFor,
       memoryLimitBytes,
-      readable: pythonReadableDirs(runtime),
+      readable: [realDir(runtime.runtimeDir)],
       extraEnv: { MPLBACKEND: 'Agg' },
     }
   }

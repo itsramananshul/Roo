@@ -16,7 +16,6 @@ import { parseGoalCommand } from '@/modules/chat/goal-command'
 import { useJtbdPopup } from '@/modules/jtbd-popup/jtbd-popup.hooks'
 import { AskUserCards } from './AskUserCard'
 import { buildChatErrorProps } from './Chat.helpers'
-import { ChatComposerTarget } from './ChatComposerTarget'
 import { ChatEmptyState } from './ChatEmptyState'
 import { ChatError } from './ChatError'
 import { ChatFooter } from './ChatFooter'
@@ -42,10 +41,6 @@ export const Chat = () => {
     chatError,
     canSend,
     selectedProvider,
-    providers,
-    handleSelectProvider,
-    acpModelId,
-    handleAcpModelChange,
     getActionForMessage,
     isRestoringConversation,
     isIncognito,
@@ -314,23 +309,6 @@ export const Chat = () => {
       <SteerQueueCard />
 
       <ChatFooter
-        targetControl={
-          <ChatComposerTarget
-            providers={providers}
-            selectedProvider={selectedProvider}
-            onSelectProvider={handleSelectProvider}
-            acpModel={
-              selectedProvider?.kind === 'acp' && selectedProvider.agentId
-                ? {
-                    agentId: selectedProvider.agentId,
-                    defaultLabel: selectedProvider.modelLabel,
-                    modelId: acpModelId,
-                    onModelChange: handleAcpModelChange,
-                  }
-                : undefined
-            }
-          />
-        }
         accessMode={accessMode}
         onAccessModeChange={handleAccessModeChange}
         memoryEnabled={memoryEnabled}

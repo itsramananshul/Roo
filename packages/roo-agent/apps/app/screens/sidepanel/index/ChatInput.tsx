@@ -16,10 +16,8 @@ import {
   useState,
 } from 'react'
 import { TabPickerPopover } from '@/components/elements/tab-picker-popover'
-import { tabMentionsStorage } from '@/lib/theme/appearance-storage'
-import { useStoredValue } from '@/lib/theme/look-storage'
 import { cn } from '@/lib/utils'
-import { PointAtButton, useComposerPointAt } from './PointAtButton'
+import { PointAtButton } from './PointAtButton'
 import { VoiceInputButton } from './VoiceInputButton'
 
 interface MentionState {
@@ -63,9 +61,6 @@ interface ChatInputProps {
   toolbar?: ReactNode
   /** Extra icon controls shown beside the attach, point and voice icons. */
   inlineTools?: ReactNode
-  compact?: boolean
-  describedBy?: string
-  renderContext?: (tools: ReactNode) => ReactNode
 }
 
 export interface ChatInputHandle {
@@ -93,18 +88,11 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
       onRemoveAttachment,
       toolbar,
       inlineTools,
-      compact,
-      describedBy,
-      renderContext,
     },
     ref,
   ) => {
-    // Own the in-flight page pick here so dismissing the context menu does
-    // not cancel it or discard the element the user was about to select.
-    const pointAt = useComposerPointAt({ input, onInputChange, onAddFiles })
     const textareaRef = useRef<HTMLTextAreaElement>(null)
     const fileInputRef = useRef<HTMLInputElement>(null)
-    const [typedMentionsEnabled] = useStoredValue(tabMentionsStorage, true)
     const [isDragging, setIsDragging] = useState(false)
     const [mentionState, setMentionState] = useState<MentionState>({
       isOpen: false,
@@ -252,11 +240,7 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
         const textBeforeAt = value.slice(0, cursorPosition - 1)
         const isAtWordBoundary = /(?:^|[\s\n])$/.test(textBeforeAt)
 
-        if (
-          typedMentionsEnabled &&
-          charBeforeCursor === '@' &&
-          isAtWordBoundary
-        ) {
+        if (charBeforeCursor === '@' && isAtWordBoundary) {
           const nextMentionState = {
             isOpen: true,
             filterText: '',
@@ -386,48 +370,6 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
       )
     }
 
-    const voiceTool = (
-      <VoiceInputButton
-        input={input}
-        onInputChange={onInputChange}
-        disabled={sendDisabled}
-      />
-    )
-    const contextTools = (
-      <>
-        {onAddFiles && (
-          <button
-            type="button"
-            disabled={!canAttach}
-            onClick={() => fileInputRef.current?.click()}
-            title={
-              canAttach
-                ? 'Attach files: images, PDF, Word, Excel, PowerPoint, CSV, Markdown, text, JSON, HTML'
-                : 'Attach files before sending'
-            }
-            className={
-              compact
-                ? 'roo-context-row'
-                : 'shrink-0 cursor-pointer rounded-full p-1.5 text-muted-foreground/70 transition-colors hover:bg-muted/60 hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40'
-            }
-          >
-            <Paperclip className="h-4 w-4" />
-            <span className={compact ? undefined : 'sr-only'}>
-              Attach files
-            </span>
-          </button>
-        )}
-        {onAddFiles && (
-          <PointAtButton
-            action={pointAt}
-            disabled={!canAttach}
-            labeled={compact}
-          />
-        )}
-        {inlineTools}
-      </>
-    )
-
     return (
       // The composer is also a drop target for files.
       <section
@@ -449,19 +391,6 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
           if (canAttach) addFiles(event.dataTransfer.files)
         }}
       >
-        {onAddFiles && (
-          <input
-            ref={fileInputRef}
-            type="file"
-            multiple
-            hidden
-            accept={ATTACH_ACCEPT}
-            onChange={(event) => {
-              addFiles(event.target.files)
-              event.target.value = ''
-            }}
-          />
-        )}
         {(attachments.length > 0 || isDragging) && (
           <div className="flex flex-wrap items-center gap-1.5 px-1 pb-1.5">
             {attachments.map((attachment) => (
@@ -514,7 +443,6 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
           <div className="flex items-start gap-1">
             <textarea
               ref={textareaRef}
-              aria-describedby={describedBy}
               className="field-sizing-content wrap-anywhere max-h-60 min-h-[44px] min-w-0 flex-1 resize-none overflow-hidden border-0 bg-transparent py-2 pr-1 pl-1 text-[15px] outline-none placeholder:text-muted-foreground/80"
               value={input}
               onChange={(e) => handleInputChange(e.target.value)}
@@ -530,22 +458,56 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
               rows={1}
             />
             <div className="flex shrink-0 items-center gap-0.5 pt-1">
-              {!compact && contextTools}
-              {!compact && voiceTool}
+              {onAddFiles && (
+                <>
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    multiple
+                    hidden
+                    accept={ATTACH_ACCEPT}
+                    onChange={(event) => {
+                      addFiles(event.target.files)
+                      event.target.value = ''
+                    }}
+                  />
+                  <button
+                    type="button"
+                    disabled={!canAttach}
+                    onClick={() => fileInputRef.current?.click()}
+                    title={
+                      canAttach
+                        ? 'Attach files: images, PDF, Word, Excel, PowerPoint, CSV, Markdown, text, JSON, HTML'
+                        : 'Attach files before sending'
+                    }
+                    className="shrink-0 cursor-pointer rounded-full p-1.5 text-muted-foreground/70 transition-colors hover:bg-muted/60 hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
+                  >
+                    <Paperclip className="h-4 w-4" />
+                    <span className="sr-only">Attach files</span>
+                  </button>
+                </>
+              )}
+              {onAddFiles && (
+                <PointAtButton
+                  input={input}
+                  onInputChange={onInputChange}
+                  onAddFiles={onAddFiles}
+                  disabled={!canAttach}
+                />
+              )}
+              <VoiceInputButton
+                input={input}
+                onInputChange={onInputChange}
+                disabled={sendDisabled}
+              />
+              {inlineTools}
             </div>
           </div>
-          <div
-            className={cn(
-              'flex items-center gap-2 pt-1',
-              compact && 'roo-v13-simple-tools',
-            )}
-          >
+          <div className="flex items-center gap-2 pt-1">
             <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
-              {compact && renderContext?.(contextTools)}
               {toolbar}
             </div>
             <div className="flex shrink-0 items-center gap-1">
-              {compact && voiceTool}
               {renderSendButton()}
             </div>
           </div>

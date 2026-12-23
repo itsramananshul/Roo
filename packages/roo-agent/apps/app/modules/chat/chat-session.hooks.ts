@@ -44,7 +44,6 @@ import {
 } from './acp-model-preference-storage'
 import { CHAT_PLATFORM_QUERY_KEYS } from './chat-platform-queries'
 import { useChatRefs } from './chat-refs.hooks'
-import { runRetryLastTurn } from './chat-retry'
 import { decideChatSend, drainPendingSends } from './chat-send-decision'
 import {
   didStreamingTurnFinish,
@@ -137,7 +136,6 @@ export interface ChatSessionOptions {
   isIntegrationsSynced?: boolean
   /** Access mode a new conversation starts in, e.g. as picked on /home. */
   initialAccessMode?: ChatAccessMode
-  initialAcpModelPreferences?: AcpModelPreferences
 }
 
 const NEWTAB_SYSTEM_PROMPT = `IMPORTANT: The user is chatting from the New Tab page. When performing browser actions, ALWAYS open content in a NEW TAB rather than navigating the current tab. The user's new tab page should remain accessible.`
@@ -318,9 +316,7 @@ export const useChatSession = (options?: ChatSessionOptions) => {
     undefined,
   )
   const [acpModelPreferences, setAcpModelPreferences] =
-    useState<AcpModelPreferences>(
-      () => options?.initialAcpModelPreferences ?? {},
-    )
+    useState<AcpModelPreferences>({})
   useEffect(
     () =>
       observeAcpModelPreferences(setAcpModelPreferences, (error) => {
@@ -1728,32 +1724,28 @@ export const useChatSession = (options?: ChatSessionOptions) => {
     retryingRef.current = true
     try {
       const conversation = conversationIdRef.current
-      await runRetryLastTurn({
+      const action = await handedOffSendsRef.current.retryAction(
         conversation,
-        lastUserMessageId: lastUserMessageId(messagesRef.current),
-        retryAction: (id, messageId) =>
-          handedOffSendsRef.current.retryAction(id, messageId),
-        clearError,
-        isSameConversation: (id) => conversationIdRef.current === id,
-        resend: async () => {
-          await runLocalRequest(() => regenerate())
-        },
-        showRun: async (id) => {
-          const serverUrl =
-            agentUrlRef.current ?? (await resolveAgentServerUrl())
-          const state = await fetchConversationRunState(serverUrl, id)
-          if (conversationIdRef.current !== id) return
-          if (state.status === 'running') {
-            await attachLiveRunRef.current(
-              id,
-              () => conversationIdRef.current !== id,
-            )
-            return
-          }
-          messagesRef.current = state.messages
-          setMessages(state.messages)
-        },
-      })
+        lastUserMessageId(messagesRef.current),
+      )
+      if (conversationIdRef.current !== conversation) return
+      if (action === 'resend') {
+        await runLocalRequest(() => regenerate())
+        return
+      }
+      clearError()
+      const serverUrl = agentUrlRef.current ?? (await resolveAgentServerUrl())
+      const state = await fetchConversationRunState(serverUrl, conversation)
+      if (conversationIdRef.current !== conversation) return
+      if (state.status === 'running') {
+        await attachLiveRunRef.current(
+          conversation,
+          () => conversationIdRef.current !== conversation,
+        )
+        return
+      }
+      messagesRef.current = state.messages
+      setMessages(state.messages)
     } catch (error) {
       logError(error, { operation: 'retry-last-turn' })
     } finally {

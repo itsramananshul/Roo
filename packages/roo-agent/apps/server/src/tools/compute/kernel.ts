@@ -27,14 +27,11 @@ import {
   confinedArgv,
   killGroup,
   readDenyRoots,
+  realDir,
   sandboxConfinementSupported,
 } from './confine'
 import { KERNEL_DRIVER } from './kernel-driver'
-import {
-  type PythonRuntime,
-  pythonReadableDirs,
-  seedWorkspaceCaches,
-} from './python-runtime'
+import { type PythonRuntime, seedWorkspaceCaches } from './python-runtime'
 
 export const KERNEL_IDLE_MS = 30 * 60 * 1000
 export const MAX_KERNELS = 4
@@ -108,7 +105,7 @@ export class PythonKernel {
     const profile = this.confined
       ? buildComputeProfile({
           writable: [workspace],
-          readable: pythonReadableDirs(runtime),
+          readable: [realDir(runtime.runtimeDir)],
           denyReadUnder: readDenyRoots(this.fullAccess),
         })
       : undefined

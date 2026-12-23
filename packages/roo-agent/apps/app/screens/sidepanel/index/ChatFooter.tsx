@@ -1,25 +1,14 @@
-import { AtSign, Brain, Folder, Grid2X2, Plus } from 'lucide-react'
-import type { FC, FormEvent, ReactNode } from 'react'
-import { useEffect, useId, useRef, useState } from 'react'
+import { Folder, Plus } from 'lucide-react'
+import type { FC, FormEvent } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { AppSelector } from '@/components/elements/AppSelector'
 import { WorkspaceSelector } from '@/components/elements/workspace-selector'
 import { McpServerIcon } from '@/components/mcp/McpServerIcon'
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from '@/components/ui/popover'
 import { useMcpServers } from '@/lib/mcp/mcpServerStorage'
 import {
   type SelectedTextData,
   selectedTextStorage,
 } from '@/lib/selected-text/selectedTextStorage'
-import {
-  browserLookStorage,
-  compactComposerStorage,
-  tabMentionsStorage,
-} from '@/lib/theme/appearance-storage'
-import { useStoredValue } from '@/lib/theme/look-storage'
 import { cn } from '@/lib/utils'
 import type { ChatAccessMode } from '@/modules/chat/chat-types'
 import { useGetUserMCPIntegrations } from '@/modules/mcp/user-integrations.hooks'
@@ -52,7 +41,6 @@ export interface ChatFooterProps {
   attachments?: PendingAttachment[]
   onAddFiles?: (files: File[]) => void
   onRemoveAttachment?: (id: string) => void
-  targetControl?: ReactNode
 }
 
 const FOOTER_PILL =
@@ -76,14 +64,7 @@ export const ChatFooter: FC<ChatFooterProps> = ({
   attachments,
   onAddFiles,
   onRemoveAttachment,
-  targetControl,
 }) => {
-  const [compact] = useStoredValue(compactComposerStorage, true)
-  const [look] = useStoredValue(browserLookStorage, 'new')
-  const [mentionsEnabled] = useStoredValue(tabMentionsStorage, true)
-  const hintId = useId()
-  const showHint = compact && look === 'new' && mentionsEnabled
-  const [contextOpen, setContextOpen] = useState(false)
   const { selectedFolder } = useWorkspace()
   const { servers: mcpServers } = useMcpServers()
   const { data: userMCPIntegrations } = useGetUserMCPIntegrations()
@@ -149,103 +130,8 @@ export const ChatFooter: FC<ChatFooterProps> = ({
     )?.is_authenticated
   })
 
-  const contextClass = compact
-    ? 'roo-context-row roo-v13-chat-choice'
-    : FOOTER_PILL
-  const attachedTabCount = attachedTabs.length
-  const contextTabs = (
-    <button
-      type="button"
-      onClick={() => {
-        if (compact) {
-          setContextOpen(false)
-          requestAnimationFrame(() => chatInputRef.current?.openTabMention())
-        } else {
-          chatInputRef.current?.toggleTabMention()
-        }
-      }}
-      data-tab-mention-trigger
-      aria-expanded={isTabMentionOpen}
-      aria-haspopup="dialog"
-      className={contextClass}
-      title="Attach tabs"
-    >
-      {compact ? <AtSign className="size-3.5" /> : <Plus className="size-3" />}
-      <span>
-        {attachedTabCount === 0
-          ? 'Tabs'
-          : `${attachedTabCount} ${attachedTabCount === 1 ? 'tab' : 'tabs'}`}
-      </span>
-    </button>
-  )
-  const apps = (
-    <AppSelector side="top">
-      <button type="button" className={contextClass} title="Connect apps">
-        {compact && <Grid2X2 className="size-3.5" />}
-        {!compact && connectedManagedServers.length > 0 && (
-          <span className="flex items-center -space-x-1">
-            {connectedManagedServers.slice(0, 3).map((server) => (
-              <span
-                key={server.id}
-                className="rounded-full ring-2 ring-background"
-              >
-                <McpServerIcon
-                  serverName={server.managedServerName ?? ''}
-                  size={12}
-                />
-              </span>
-            ))}
-          </span>
-        )}
-        <span>Apps</span>
-      </button>
-    </AppSelector>
-  )
-  const memory = (
-    <button
-      type="button"
-      onClick={onToggleMemory}
-      aria-pressed={memoryEnabled}
-      title={
-        memoryEnabled
-          ? 'Personal memory is on for this conversation'
-          : 'Personal memory is off for this conversation'
-      }
-      className={cn(contextClass, !memoryEnabled && 'opacity-60')}
-    >
-      {compact && <Brain className="size-3.5" />}
-      <span>Memory</span>
-    </button>
-  )
-  const workspace = (
-    <WorkspaceSelector side="top">
-      <button
-        type="button"
-        className={cn(
-          compact
-            ? 'roo-context-row roo-v13-chat-choice'
-            : 'relative shrink-0 cursor-pointer rounded-full p-1.5 text-muted-foreground/70 transition-colors hover:bg-muted/60 hover:text-foreground',
-          selectedFolder && 'text-[var(--accent-orange)]',
-        )}
-        title={
-          selectedFolder
-            ? `Workspace: ${selectedFolder.name}`
-            : 'Select workspace folder'
-        }
-      >
-        <Folder className="size-4" />
-        <span className={compact ? undefined : 'sr-only'}>
-          {selectedFolder ? `Workspace: ${selectedFolder.name}` : 'Workspace'}
-        </span>
-      </button>
-    </WorkspaceSelector>
-  )
-
   return (
-    <footer
-      className="roo-chat-footer relative px-3 pt-1 pb-3"
-      data-tab-mention-open={isTabMentionOpen || undefined}
-    >
+    <footer className="relative px-3 pt-1 pb-3">
       <ChatAttachedTabs tabs={attachedTabs} onRemoveTab={onRemoveTab} />
       {visibleSelectedText && (
         <ChatSelectedText
@@ -261,19 +147,8 @@ export const ChatFooter: FC<ChatFooterProps> = ({
         />
       )}
 
-      {showHint && (
-        <p className="roo-v13-chat-hint" id={hintId}>
-          Mention tabs to add context · Type @ to mention a tab
-        </p>
-      )}
-      <div
-        className={cn(
-          'roo-glass rounded-[24px] px-3 pt-2 pb-2.5',
-          compact && 'roo-compact-composer',
-        )}
-      >
+      <div className="roo-glass rounded-[24px] px-3 pt-2 pb-2.5">
         <ChatInput
-          describedBy={showHint ? hintId : undefined}
           input={input}
           status={status}
           sendDisabled={sendDisabled}
@@ -288,54 +163,95 @@ export const ChatFooter: FC<ChatFooterProps> = ({
           onAddFiles={onAddFiles}
           onRemoveAttachment={onRemoveAttachment}
           ref={chatInputRef}
-          compact={compact}
-          renderContext={(attachmentTools) => (
-            <Popover open={contextOpen} onOpenChange={setContextOpen}>
-              <PopoverTrigger asChild>
-                <button
-                  type="button"
-                  className="roo-context-trigger"
-                  aria-label="Add context"
-                  title="Add context"
-                >
-                  <Plus className="size-4" />
-                </button>
-              </PopoverTrigger>
-              <PopoverContent
-                side="top"
-                align="start"
-                sideOffset={8}
-                aria-label="Add context"
-                className="roo-v13-popover z-50 w-[min(245px,calc(100vw-24px))] rounded-[11px] border border-border bg-popover p-1.5 shadow-lg"
-              >
-                <p className="px-2 py-1 font-semibold text-[13px]">
-                  Add context
-                </p>
-                {contextTabs}
-                {apps}
-                {attachmentTools}
-                {workspace}
-                {memory}
-              </PopoverContent>
-            </Popover>
-          )}
           toolbar={
             <>
-              {!compact && contextTabs}
-              {!compact && apps}
-              {compact && targetControl}
+              <button
+                type="button"
+                onClick={() => chatInputRef.current?.toggleTabMention()}
+                data-tab-mention-trigger
+                data-state={isTabMentionOpen ? 'open' : 'closed'}
+                aria-expanded={isTabMentionOpen}
+                aria-haspopup="dialog"
+                className={FOOTER_PILL}
+                title="Attach tabs (@)"
+              >
+                <Plus className="h-3 w-3" />
+                <span>
+                  {attachedTabs.length > 0
+                    ? `${attachedTabs.length} tabs`
+                    : 'Tabs'}
+                </span>
+              </button>
+
+              <AppSelector side="top">
+                <button
+                  type="button"
+                  className={FOOTER_PILL}
+                  title="Connect apps"
+                >
+                  {connectedManagedServers.length > 0 ? (
+                    <span className="flex items-center -space-x-1">
+                      {connectedManagedServers.slice(0, 3).map((s) => (
+                        <span
+                          key={s.id}
+                          className="rounded-full ring-2 ring-background"
+                        >
+                          <McpServerIcon
+                            serverName={s.managedServerName ?? ''}
+                            size={12}
+                          />
+                        </span>
+                      ))}
+                    </span>
+                  ) : null}
+                  <span>Apps</span>
+                </button>
+              </AppSelector>
+
               <ChatAccessModeToggle
                 accessMode={accessMode}
                 onAccessModeChange={onAccessModeChange}
-                triggerClassName={cn(
-                  FOOTER_PILL,
-                  compact && 'roo-composer-pill',
-                )}
+                triggerClassName={FOOTER_PILL}
               />
-              {!compact && memory}
+
+              <button
+                type="button"
+                onClick={onToggleMemory}
+                aria-pressed={memoryEnabled}
+                title={
+                  memoryEnabled
+                    ? 'Personal memory is on for this conversation'
+                    : 'Personal memory is off for this conversation'
+                }
+                className={cn(FOOTER_PILL, !memoryEnabled && 'opacity-60')}
+              >
+                <span>Memory</span>
+              </button>
             </>
           }
-          inlineTools={compact ? undefined : workspace}
+          inlineTools={
+            <WorkspaceSelector side="top">
+              <button
+                type="button"
+                className={cn(
+                  'relative shrink-0 cursor-pointer rounded-full p-1.5 text-muted-foreground/70 transition-colors hover:bg-muted/60 hover:text-foreground',
+                  selectedFolder && 'text-[var(--accent-orange)]',
+                )}
+                title={
+                  selectedFolder
+                    ? `Workspace: ${selectedFolder.name}`
+                    : 'Select workspace folder'
+                }
+              >
+                <Folder className="h-4 w-4" />
+                <span className="sr-only">
+                  {selectedFolder
+                    ? `Workspace: ${selectedFolder.name}`
+                    : 'Select workspace folder'}
+                </span>
+              </button>
+            </WorkspaceSelector>
+          }
         />
       </div>
     </footer>

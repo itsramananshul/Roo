@@ -39,7 +39,6 @@ const ChatLayoutContent: FC = () => {
         onSelectProvider={handleSelectProvider}
         providers={providers}
         onNewConversation={resetConversation}
-        sidePanel
         hasMessages={messages.length > 0}
         acpModel={
           selectedProvider?.kind === 'acp' && selectedProvider.agentId

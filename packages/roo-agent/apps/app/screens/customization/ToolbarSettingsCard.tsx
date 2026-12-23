@@ -50,7 +50,6 @@ export const ToolbarSettingsCard: FC = () => {
   const [showToolbarLabels, setShowToolbarLabels] = useState(true)
   const [verticalTabsEnabled, setVerticalTabsEnabled] = useState(true)
   const [supportsVerticalTabs, setSupportsVerticalTabs] = useState(false)
-  const [showAssistant, setShowAssistant] = useState<boolean>()
   const [isLoading, setIsLoading] = useState(true)
 
   useEffect(() => {
@@ -66,12 +65,6 @@ export const ToolbarSettingsCard: FC = () => {
       }
     }
 
-    void getRooAdapter()
-      .getPref(BROWSER_PREFS.SHOW_ASSISTANT)
-      .then((pref) => {
-        if (typeof pref?.value === 'boolean') setShowAssistant(pref.value)
-      })
-      .catch(() => undefined)
     loadPrefs()
   }, [])
 
@@ -143,25 +136,6 @@ export const ToolbarSettingsCard: FC = () => {
             disabled={isLoading}
           />
         </div>
-
-        {showAssistant !== undefined && (
-          <div className="flex items-center justify-between border-border border-t pt-4">
-            <Label htmlFor="show-roo-assistant" className="font-medium text-sm">
-              Show Roo Chat Button
-            </Label>
-            <Switch
-              id="show-roo-assistant"
-              checked={showAssistant}
-              onCheckedChange={(checked) =>
-                handleToggle(
-                  BROWSER_PREFS.SHOW_ASSISTANT,
-                  checked,
-                  setShowAssistant,
-                )
-              }
-            />
-          </div>
-        )}
 
         {supportsVerticalTabs && (
           <div className="flex items-center justify-between border-border border-t pt-4">

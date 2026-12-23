@@ -120,13 +120,10 @@ On a Windows 10/11 x64 machine, follow `packaging/windows/README.md`:
 The in-app updater downloads that file to `%LOCALAPPDATA%\Roo\updates`
 (override with `ROO_UPDATES_DIR`) and starts a hidden helper
 (`src/lib/updates/windows-install-helper.ts`). The helper closes Roo, runs the
-setup program with `/VERYSILENT` over the install folder (`/CURRENTUSER` for a
-per-user install; `/ALLUSERS` elevated through UAC for an install under
-`Program Files`), checks the installed version and relaunches Roo. It refuses
-a setup program whose product name is not `Roo`. The default install is
-per-user; "Install for all users" installs to `C:\Program Files\Roo` and
-registers the browser in HKLM (what 1Password on Windows requires). Both modes
-leave the user's data folder (`%LOCALAPPDATA%\Roo`) alone.
+setup program with `/VERYSILENT` over the install folder, checks the installed
+version and relaunches Roo. It refuses a setup program whose product name is
+not `Roo`. The installer is per-user and leaves the user's data folder
+(`%LOCALAPPDATA%\Roo`) alone.
 
 ## 6. Publish the GitHub release
 

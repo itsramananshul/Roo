@@ -23,15 +23,12 @@ async function currentWebTab(): Promise<chrome.tabs.Tab | undefined> {
  * the message as a note naming it and a cropped screenshot. Clicking again,
  * or Esc on the page, cancels.
  */
-export function useComposerPointAt({
-  input,
-  onInputChange,
-  onAddFiles,
-}: {
+export const PointAtButton: FC<{
   input: string
   onInputChange: (value: string) => void
-  onAddFiles?: (files: File[]) => void
-}) {
+  onAddFiles: (files: File[]) => void
+  disabled?: boolean
+}> = ({ input, onInputChange, onAddFiles, disabled }) => {
   const { point, cancel, pointing } = usePointAt()
   // The pick can take a while; add the note to what is typed by then.
   const inputRef = useRef(input)
@@ -53,25 +50,17 @@ export function useComposerPointAt({
     }
     if (result.status !== 'picked') return
     const file = pointedCropFile(result.element)
-    if (file) onAddFiles?.([file])
+    if (file) onAddFiles([file])
     onInputChange(
       insertPointedNote(inputRef.current, pointedNote(result.element)),
     )
   }
 
-  return { pointing, toggle: () => (pointing ? void cancel() : void start()) }
-}
-
-export const PointAtButton: FC<{
-  action: ReturnType<typeof useComposerPointAt>
-  disabled?: boolean
-  labeled?: boolean
-}> = ({ action: { pointing, toggle }, disabled, labeled }) => {
   return (
     <button
       type="button"
       disabled={disabled && !pointing}
-      onClick={toggle}
+      onClick={() => (pointing ? void cancel() : void start())}
       title={
         pointing
           ? 'Click an element on the page (Esc cancels). Click here to stop.'
@@ -79,9 +68,7 @@ export const PointAtButton: FC<{
       }
       aria-pressed={pointing}
       className={cn(
-        labeled
-          ? 'roo-context-row'
-          : 'shrink-0 cursor-pointer rounded-full p-1.5 text-muted-foreground/70 transition-colors hover:bg-muted/60 hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40',
+        'shrink-0 cursor-pointer rounded-full p-1.5 text-muted-foreground/70 transition-colors hover:bg-muted/60 hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40',
         pointing && 'bg-[var(--accent-orange)]/15 text-[var(--accent-orange)]',
       )}
     >
@@ -90,8 +77,8 @@ export const PointAtButton: FC<{
       ) : (
         <Crosshair className="h-4 w-4" />
       )}
-      <span className={labeled ? undefined : 'sr-only'}>
-        {pointing ? 'Stop pointing' : 'Point at an element'}
+      <span className="sr-only">
+        {pointing ? 'Stop pointing' : 'Point at an element on the page'}
       </span>
     </button>
   )

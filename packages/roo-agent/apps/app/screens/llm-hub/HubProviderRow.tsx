@@ -1,7 +1,6 @@
 import { Globe2, Trash2 } from 'lucide-react'
 import type { FC } from 'react'
 import { useMemo } from 'react'
-import { LogoImage } from '@/components/elements/LogoImage'
 import { Button } from '@/components/ui/button'
 import { getFaviconUrl, type LlmHubProvider } from './models'
 
@@ -22,9 +21,13 @@ export const HubProviderRow: FC<HubProviderRowProps> = ({
 
   return (
     <div className="group flex w-full items-center gap-4 rounded-xl border border-border bg-card p-4 transition-all hover:border-[var(--accent-orange)] hover:shadow-md">
-      <div className="flex size-10 shrink-0 items-center justify-center">
+      <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-muted">
         {iconUrl ? (
-          <LogoImage src={iconUrl} size={24} label={provider.name} decorative />
+          <img
+            src={iconUrl}
+            alt={`${provider.name} icon`}
+            className="h-full w-full object-cover"
+          />
         ) : (
           <Globe2 className="h-5 w-5 text-muted-foreground" />
         )}

@@ -1,9 +1,9 @@
 diff --git a/chrome/browser/extensions/api/roo/roo_api.cc b/chrome/browser/extensions/api/roo/roo_api.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..45716863cb6874e05aca7df4ab4eeb21f9b91f7c
+index 0000000000000000000000000000000000000000..9a1c518065848b5e8c22f4c05e28849081c0763a
 --- /dev/null
 +++ b/chrome/browser/extensions/api/roo/roo_api.cc
-@@ -0,0 +1,407 @@
+@@ -0,0 +1,386 @@
 +// Copyright 2024 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -14,7 +14,6 @@ index 0000000000000000000000000000000000000000..45716863cb6874e05aca7df4ab4eeb21
 +#include <memory>
 +#include <optional>
 +#include <string>
-+#include <string_view>
 +#include <utility>
 +
 +#include "base/files/file_util.h"
@@ -28,8 +27,6 @@ index 0000000000000000000000000000000000000000..45716863cb6874e05aca7df4ab4eeb21
 +#include "chrome/browser/infobars/confirm_infobar_creator.h"
 +#include "chrome/browser/platform_util.h"
 +#include "chrome/browser/profiles/profile.h"
-+#include "chrome/browser/themes/theme_service.h"
-+#include "chrome/browser/themes/theme_service_factory.h"
 +#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 +#include "chrome/browser/ui/browser_window/public/profile_browser_collection.h"
 +#include "chrome/browser/ui/select_file_policy/chrome_select_file_policy.h"
@@ -37,7 +34,6 @@ index 0000000000000000000000000000000000000000..45716863cb6874e05aca7df4ab4eeb21
 +#include "chrome/browser/ui/toasts/api/toast_id.h"
 +#include "chrome/browser/ui/toasts/toast_controller.h"
 +#include "chrome/common/extensions/api/roo.h"
-+#include "chrome/common/pref_names.h"
 +#include "components/infobars/content/content_infobar_manager.h"
 +#include "components/infobars/core/infobar.h"
 +#include "components/infobars/core/infobar_delegate.h"
@@ -55,15 +51,7 @@ index 0000000000000000000000000000000000000000..45716863cb6874e05aca7df4ab4eeb21
 +
 +namespace {
 +
-+bool IsExposedPref(std::string_view name) {
-+  return name.starts_with("roo.") || name == ::prefs::kBrowserColorScheme;
-+}
-+
 +PrefService* FindPrefService(const std::string& pref_name, Profile* profile) {
-+  if (pref_name == ::prefs::kBrowserColorScheme) {
-+    return profile->GetPrefs();
-+  }
-+
 +  PrefService* local_state = g_browser_process->local_state();
 +  if (local_state && local_state->FindPreference(pref_name)) {
 +    return local_state;
@@ -102,8 +90,9 @@ index 0000000000000000000000000000000000000000..45716863cb6874e05aca7df4ab4eeb21
 +      roo::GetPref::Params::Create(args());
 +  EXTENSION_FUNCTION_VALIDATE(params);
 +
-+  if (!IsExposedPref(params->name)) {
-+    return RespondNow(Error("This preference cannot be read"));
++  // Only roo.* preferences are exposed.
++  if (!params->name.starts_with("roo.")) {
++    return RespondNow(Error("Only roo.* preferences can be read"));
 +  }
 +
 +  Profile* profile = Profile::FromBrowserContext(browser_context());
@@ -132,8 +121,9 @@ index 0000000000000000000000000000000000000000..45716863cb6874e05aca7df4ab4eeb21
 +      roo::SetPref::Params::Create(args());
 +  EXTENSION_FUNCTION_VALIDATE(params);
 +
-+  if (!IsExposedPref(params->name)) {
-+    return RespondNow(Error("This preference cannot be modified"));
++  // Security: only allow modifying roo.* prefs
++  if (!params->name.starts_with("roo.")) {
++    return RespondNow(Error("Only roo.* preferences can be modified"));
 +  }
 +
 +  Profile* profile = Profile::FromBrowserContext(browser_context());
@@ -156,18 +146,7 @@ index 0000000000000000000000000000000000000000..45716863cb6874e05aca7df4ab4eeb21
 +                            params->name));
 +  }
 +
-+  if (params->name == ::prefs::kBrowserColorScheme) {
-+    using ColorScheme = ThemeService::BrowserColorScheme;
-+    const int mode = params->value.GetInt();
-+    if (mode < static_cast<int>(ColorScheme::kSystem) ||
-+        mode > static_cast<int>(ColorScheme::kMaxValue)) {
-+      return RespondNow(Error("Unknown browser color scheme"));
-+    }
-+    ThemeServiceFactory::GetForProfile(profile)->SetBrowserColorScheme(
-+        static_cast<ColorScheme>(mode));
-+  } else {
-+    prefs->Set(params->name, params->value);
-+  }
++  prefs->Set(params->name, params->value);
 +
 +  return RespondNow(ArgumentList(roo::SetPref::Results::Create(true)));
 +}

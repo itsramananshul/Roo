@@ -65,7 +65,7 @@ static class RooLauncher
     };
 
     static string here, browserExe, serverExe, legacyServerExe, resourcesDir, uvExe;
-    static string dataRoot, profileDir, profileId, dataDir, executionDir, logDir, serverPidFile;
+    static string dataRoot, profileDir, dataDir, executionDir, logDir;
     static readonly object logLock = new object();
     static StreamWriter serverLog;
     static Process server;
@@ -95,7 +95,7 @@ static class RooLauncher
             // to the running browser, which opens a window, instead of starting
             // a second browser and server.
             bool owned;
-            instance = new Mutex(true, "Local\\Roo-Launcher-" + profileId, out owned);
+            instance = new Mutex(true, "Local\\Roo-Launcher-" + ShortHash(profileDir.ToLowerInvariant()), out owned);
             // Another launcher holds the mutex while it starts or stops Roo. Wait
             // for its browser to take the profile, or for it to exit, instead of
             // starting a browser without Roo's server and flags.
@@ -249,8 +249,6 @@ static class RooLauncher
         dataRoot = Path.GetFullPath(dataRoot).TrimEnd('\\');
         profileDir = Env("ROO_PROFILE_DIR");
         profileDir = profileDir == null ? Path.Combine(dataRoot, "profile") : Path.GetFullPath(profileDir).TrimEnd('\\');
-        profileId = ShortHash(profileDir.ToLowerInvariant());
-        serverPidFile = Path.Combine(profileDir, "RooServer-" + profileId + ".pid");
         dataDir = Path.Combine(dataRoot, "data");
         executionDir = Path.Combine(dataDir, "execution");
         logDir = Path.Combine(dataRoot, "logs");
@@ -264,7 +262,9 @@ static class RooLauncher
         try { RouteBrowserRegistrationThroughLauncher(); }
         catch (Exception e) { Log("could not check the browser registration: " + e.Message); }
 
-        StopPreviousProfileServer();
+        // A server left behind by an earlier session still holds its port.
+        KillStrayServers(serverExe);
+        KillStrayServers(legacyServerExe);
 
         serverPort = FreePort(EnvInt("ROO_SERVER_PORT", DefaultServerPort), -1);
         cdpPort = FreePort(EnvInt("ROO_CDP_PORT", DefaultCdpPort), serverPort);
@@ -439,10 +439,9 @@ static class RooLauncher
         p.OutputDataReceived += delegate (object s, DataReceivedEventArgs e) { WriteServerLog(e.Data); };
         p.ErrorDataReceived += delegate (object s, DataReceivedEventArgs e) { WriteServerLog(e.Data); };
         p.Start();
-        server = p;
-        RememberProfileServer(p);
         p.BeginOutputReadLine();
         p.BeginErrorReadLine();
+        server = p;
         Log("server started, pid " + p.Id);
     }
 
@@ -471,52 +470,20 @@ static class RooLauncher
         server = null;
     }
 
-    // A launcher crash can leave its server running. Record that process under
-    // the profile mutex so a later launch can clean up just this profile.
-    static void RememberProfileServer(Process process)
+    static void KillStrayServers(string path)
     {
-        try
+        string name = Path.GetFileNameWithoutExtension(path);
+        foreach (Process p in Process.GetProcessesByName(name))
         {
-            WriteUtf8(serverPidFile, process.Id + "\n" + process.StartTime.ToUniversalTime().Ticks + "\n");
-        }
-        catch (Exception e)
-        {
-            Log("could not record the profile server: " + e.Message);
-        }
-    }
-
-    static void StopPreviousProfileServer()
-    {
-        try
-        {
-            if (!File.Exists(serverPidFile)) return;
-            string[] identity = File.ReadAllLines(serverPidFile);
-            int pid;
-            long started;
-            if (identity.Length != 2 || !int.TryParse(identity[0], out pid) || !long.TryParse(identity[1], out started))
-                return;
-
-            using (Process previous = Process.GetProcessById(pid))
+            try
             {
-                // Windows reuses PIDs, and distinct profiles can use the same
-                // executable. Check the recorded start time as well as the path.
-                if (previous.HasExited || previous.StartTime.ToUniversalTime().Ticks != started) return;
-                string path = previous.MainModule.FileName;
-                if (!string.Equals(path, serverExe, StringComparison.OrdinalIgnoreCase) &&
-                    !string.Equals(path, legacyServerExe, StringComparison.OrdinalIgnoreCase))
-                    return;
-                Log("stopping this profile's server left from an earlier session, pid " + pid);
-                KillTree(pid);
-                previous.WaitForExit(5000);
+                if (string.Equals(p.MainModule.FileName, path, StringComparison.OrdinalIgnoreCase))
+                {
+                    Log("stopping a server left from an earlier session, pid " + p.Id);
+                    KillTree(p.Id);
+                }
             }
-        }
-        catch (ArgumentException)
-        {
-            // The previously recorded process already stopped.
-        }
-        catch (Exception e)
-        {
-            Log("could not check the previous profile server: " + e.Message);
+            catch (Exception) { }
         }
     }
 
