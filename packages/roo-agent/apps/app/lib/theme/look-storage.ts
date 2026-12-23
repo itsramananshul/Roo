@@ -1,6 +1,7 @@
 import { storage } from '@wxt-dev/storage'
 import { useEffect, useState } from 'react'
-import { browserLookStorage } from './appearance-storage'
+import { getRooAdapter } from '@/lib/browser/adapter'
+import { BROWSER_PREFS } from '@/lib/browser/prefs'
 
 /**
  * Roo's look: the light behind the home page and the Roo Assistant panel,
@@ -75,16 +76,23 @@ export const useLightLook = () =>
 
 /** Keeps <html>'s look classes in step with the saved choices. */
 export function useApplyLook(): void {
-  const [look] = useStoredValue(browserLookStorage, 'new')
   const [dark] = useDarkLook()
   const [light] = useLightLook()
   useEffect(() => {
-    const root = document.documentElement
-    root.dataset.rooLook = look
-    if (look === 'classic') {
-      applyLookClasses(root, dark, light)
-    } else {
-      root.classList.remove(...DARK_CLASSES, ...LIGHT_CLASSES)
-    }
-  }, [look, dark, light])
+    applyLookClasses(document.documentElement, dark, light)
+  }, [dark, light])
+  useEffect(() => {
+    // Older builds saved the removed New look in the native pref. Rewrite it
+    // to Classic so a prebuilt browser cannot stay on the old design. Roo's
+    // own build no longer registers the pref, where the read is unavailable.
+    const adapter = getRooAdapter()
+    void adapter
+      .getPref(BROWSER_PREFS.APPEARANCE_LOOK)
+      .then((pref) => {
+        if (pref?.value === 'new') {
+          return adapter.setPref(BROWSER_PREFS.APPEARANCE_LOOK, 'classic')
+        }
+      })
+      .catch(() => undefined)
+  }, [])
 }

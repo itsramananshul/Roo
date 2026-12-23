@@ -69,9 +69,6 @@ export interface ConversationInputProps {
   selectedProvider?: Provider | null
   onSelectProvider?: (provider: Provider) => void
   compactHome?: boolean
-  v13Home?: boolean
-  needsProvider?: boolean
-  providerRequiredForSend?: boolean
   acpModel?: ChatModelSelectorProps
   streaming: boolean
   disabled?: boolean
@@ -311,17 +308,11 @@ function HomeAgentPicker({
   selectedProvider,
   onSelectProvider,
   compact,
-  v13,
-  needsProvider,
-  providerRequiredForSend,
 }: {
   providers?: Provider[]
   selectedProvider?: Provider | null
   onSelectProvider?: (provider: Provider) => void
   compact: boolean
-  v13: boolean
-  needsProvider: boolean
-  providerRequiredForSend: boolean
 }) {
   return providers && selectedProvider && onSelectProvider ? (
     <ChatProviderSelector
@@ -335,25 +326,13 @@ function HomeAgentPicker({
         aria-label={`Choose agent or provider, ${selectedProvider.name}`}
         className={compact ? 'roo-home-picker provider-pill' : HOME_PILL}
       >
-        <TargetPillIcon provider={selectedProvider} useClaudeMark={v13} />
+        <TargetPillIcon provider={selectedProvider} />
         <span className="truncate">{selectedProvider.name}</span>
         {compact && (
           <ChevronDown className="size-[11px] shrink-0 text-muted-foreground" />
         )}
       </button>
     </ChatProviderSelector>
-  ) : v13 && needsProvider ? (
-    <a
-      href="/app.html#/settings/ai"
-      target="_blank"
-      rel="noopener noreferrer"
-      className="roo-home-picker"
-      role={providerRequiredForSend ? 'alert' : undefined}
-    >
-      <BotInputIcon />
-      <span>Connect a provider</span>
-      <ChevronDown className="size-[11px] shrink-0 text-muted-foreground" />
-    </a>
   ) : null
 }
 
@@ -374,9 +353,6 @@ function HomeComposerControls({
   attachmentsEnabled,
   sendButton,
   compact,
-  v13,
-  needsProvider,
-  providerRequiredForSend,
   acpModel,
 }: {
   providers?: Provider[]
@@ -391,9 +367,6 @@ function HomeComposerControls({
   attachmentsEnabled: boolean
   sendButton: ReactNode
   compact: boolean
-  v13: boolean
-  needsProvider: boolean
-  providerRequiredForSend: boolean
   acpModel?: ChatModelSelectorProps
 }) {
   const { selectedFolder } = useWorkspace()
@@ -403,9 +376,6 @@ function HomeComposerControls({
       selectedProvider={selectedProvider}
       onSelectProvider={onSelectProvider}
       compact={compact}
-      v13={v13}
-      needsProvider={needsProvider}
-      providerRequiredForSend={providerRequiredForSend}
     />
   )
   const extraContext = (
@@ -446,9 +416,7 @@ function HomeComposerControls({
     <div
       className={
         compact
-          ? v13
-            ? 'roo-home-controls roo-v13-composer-tools'
-            : 'roo-home-controls'
+          ? 'roo-home-controls'
           : 'flex items-center gap-2.5 px-[22px] pt-1 pb-[14px]'
       }
     >
@@ -468,7 +436,7 @@ function HomeComposerControls({
           </span>
         </button>
       </TabPickerPopover>
-      {!v13 && extraContext}
+      {extraContext}
       <button
         type="button"
         onClick={onAttachClick}
@@ -480,29 +448,7 @@ function HomeComposerControls({
         <Paperclip className="size-3.5" />
         {compact && <span>Attach</span>}
       </button>
-      {v13 ? (
-        <Popover>
-          <PopoverTrigger asChild>
-            <button
-              type="button"
-              className={HOME_PILL}
-              aria-label="More context and permissions"
-            >
-              <span aria-hidden="true">···</span>
-            </button>
-          </PopoverTrigger>
-          <PopoverContent
-            side="top"
-            align="start"
-            className="roo-v13-popover flex w-auto gap-1 p-1.5"
-          >
-            {extraContext}
-            {apps}
-          </PopoverContent>
-        </Popover>
-      ) : (
-        apps
-      )}
+      {apps}
       {compact && (
         <div className="roo-home-selectors">
           {agent}
@@ -521,10 +467,7 @@ function HomeComposerControls({
                   className="roo-home-picker"
                   aria-label={`Configured model, ${selectedProvider.modelLabel}`}
                 >
-                  <TargetPillIcon
-                    provider={selectedProvider}
-                    useClaudeMark={v13}
-                  />
+                  <TargetPillIcon provider={selectedProvider} />
                   <span className="truncate">
                     {selectedProvider.modelLabel}
                   </span>
@@ -610,9 +553,6 @@ export const ConversationInput: FC<ConversationInputProps> = ({
   selectedProvider,
   onSelectProvider,
   compactHome = false,
-  v13Home = false,
-  needsProvider = false,
-  providerRequiredForSend = false,
   acpModel,
   streaming,
   disabled,
@@ -834,22 +774,11 @@ export const ConversationInput: FC<ConversationInputProps> = ({
         <div
           className={cn(
             'flex gap-3',
-            v13Home
-              ? 'roo-v13-prompt-row'
-              : variant === 'home'
-                ? 'px-[22px] pt-4 pb-1'
-                : 'px-4 py-3',
+            variant === 'home' ? 'px-[22px] pt-4 pb-1' : 'px-4 py-3',
             isExpandedDraft ? 'items-end' : 'items-center',
           )}
         >
-          {v13Home ? (
-            <span className="roo-v13-prompt-mark" aria-hidden="true">
-              <TargetPillIcon
-                provider={selectedProvider ?? undefined}
-                useClaudeMark
-              />
-            </span>
-          ) : variant === 'home' ? null : (
+          {variant === 'home' ? null : (
             <BotInputIcon provider={selectedProvider} />
           )}
           {/* min-w-0: a long word must wrap in the box, not widen the row
@@ -920,9 +849,6 @@ export const ConversationInput: FC<ConversationInputProps> = ({
             attachDisabled={attachments.length >= 10 || isStaging || !!disabled}
             attachmentsEnabled={attachmentsEnabled}
             compact={compactHome}
-            v13={v13Home}
-            needsProvider={needsProvider}
-            providerRequiredForSend={providerRequiredForSend}
             acpModel={acpModel}
             sendButton={homeSendButton}
           />

@@ -1,9 +1,9 @@
 diff --git a/chrome/browser/ui/views/side_panel/third_party_llm/third_party_llm_panel_coordinator.h b/chrome/browser/ui/views/side_panel/third_party_llm/third_party_llm_panel_coordinator.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..f259a17d400ad70fbdea993777fba3572aea7f2b
+index 0000000000000000000000000000000000000000..b43c8442a1c79064f5d53e1f39ab7adceaaf05ef
 --- /dev/null
 +++ b/chrome/browser/ui/views/side_panel/third_party_llm/third_party_llm_panel_coordinator.h
-@@ -0,0 +1,318 @@
+@@ -0,0 +1,316 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -27,7 +27,6 @@ index 0000000000000000000000000000000000000000..f259a17d400ad70fbdea993777fba357
 +#include "chrome/browser/profiles/profile_observer.h"
 +#include "chrome/browser/ui/browser_window/public/browser_collection_observer.h"
 +#include "components/favicon/core/favicon_driver.h"
-+#include "components/prefs/pref_change_registrar.h"
 +#include "content/public/browser/media_stream_request.h"
 +#include "content/public/browser/web_contents_delegate.h"
 +#include "content/public/browser/web_contents_observer.h"
@@ -307,7 +306,6 @@ index 0000000000000000000000000000000000000000..f259a17d400ad70fbdea993777fba357
 +      browser_collection_observation_{this};
 +  base::ScopedObservation<Profile, ProfileObserver>
 +      profile_observation_{this};
-+  PrefChangeRegistrar appearance_pref_registrar_;
 +
 +  // Menu model and runner for options menu
 +  std::unique_ptr<ui::SimpleMenuModel> menu_model_;

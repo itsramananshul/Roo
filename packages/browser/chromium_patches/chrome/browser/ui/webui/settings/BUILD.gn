@@ -1,13 +1,13 @@
 diff --git a/chrome/browser/ui/webui/settings/BUILD.gn b/chrome/browser/ui/webui/settings/BUILD.gn
-index 9c9878f6450b4c14b71cdce0c401410fea83c308..a2659b058a33d05bea5941da633b7615c2af174f 100644
+index 9c9878f6450b4c14b71cdce0c401410fea83c308..8f5f63f9356425251207bd1dc08044ccbebc5c49 100644
 --- a/chrome/browser/ui/webui/settings/BUILD.gn
 +++ b/chrome/browser/ui/webui/settings/BUILD.gn
-@@ -187,2 +187,3 @@ source_set("impl") {
-     "//chrome/app:generated_resources",
-+    "//chrome/app/theme:theme_resources",
-     "//chrome/app/vector_icons",
-@@ -201,2 +202,4 @@ source_set("impl") {
+@@ -199,6 +199,8 @@ source_set("impl") {
+     "//chrome/browser/autofill",
+     "//chrome/browser/background/glic",
      "//chrome/browser/bluetooth",
 +    # The metrics handler moved with settings_ui.cc out of the aggregate UI
 +    # library; compile it here and depend on its BrowserOS metrics service.
      "//chrome/browser/browsing_data",
+     "//chrome/browser/browsing_data:constants",
+     "//chrome/browser/compose",

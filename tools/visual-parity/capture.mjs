@@ -33,7 +33,7 @@ await Promise.all([stat(browserPath), stat(serverPath)])
 const platform = windows ? 'win' : 'mac'
 const output = path.resolve(process.env.ROO_PARITY_OUTPUT ||
   (windows ? 'parity/win' : path.join(homedir(), 'src/roo-design-mockups/parity/mac')))
-const modes = ['new-dark', 'new-light', 'classic-dark', 'classic-light']
+const modes = ['classic-dark', 'classic-light']
 const runMode = process.env.ROO_PARITY_MODE
 await mkdir(output, { recursive: true })
 if (!runMode) {
@@ -76,7 +76,7 @@ if (!runMode) {
   process.exit(process.exitCode ?? 0)
 }
 assert.ok(modes.includes(runMode), 'Unexpected capture mode')
-const [look, theme] = runMode.split('-')
+const [, theme] = runMode.split('-')
 const label = value => value[0].toUpperCase() + value.slice(1)
 const scratch = await mkdtemp(path.join(tmpdir(), 'roo-parity-'))
 const profile = path.join(scratch, 'profile')
@@ -554,6 +554,76 @@ try {
     }, tab.sessionId)
   }
   const screen = await windowCapture(browser.pid)
+  const composeMainWindow = async () => {
+    const root = (await nodes('BrowserRootView'))[0]
+    const strip = (await nodes('VerticalTabStripRegionView'))[0]
+    const toolbar = (await nodes('ToolbarView'))[0]
+    const bookmarkBar = (await nodes('BookmarkBarView'))[0]
+    const content = (await nodes('ContentsWebView'))[0]
+    assert.ok(root && strip && toolbar && content, 'Main window Views are unavailable')
+    const rel = ({ bounds }) => ({
+      x: bounds.x - root.bounds.x, y: bounds.y - root.bounds.y,
+      w: bounds.width, h: bounds.height,
+    })
+    const page = await cdp('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false }, story.sessionId)
+    const parts = []
+    const addPart = async (name, buffer, rect) => {
+      const part = path.join(scratch, 'main-window-' + name + '.png')
+      await writeFile(part, buffer)
+      parts.push(part, String(rect.x), String(rect.y), String(rect.w), String(rect.h))
+    }
+    const rasterNode = async ({ node }) => {
+      const { data } = await views('DOM.captureView', { nodeId: node.nodeId })
+      return Buffer.from(data, 'base64')
+    }
+    await addPart('toolbar', await rasterNode(toolbar), rel(toolbar))
+    await addPart('strip', await rasterNode(strip), rel(strip))
+    if (bookmarkBar) await addPart('bookmark-bar', await rasterNode(bookmarkBar), rel(bookmarkBar))
+    await addPart('page', Buffer.from(page.data, 'base64'), rel(content))
+    const swift = path.join(scratch, 'compose.swift')
+    await writeFile(swift, `import Foundation
+import CoreGraphics
+import ImageIO
+let args = CommandLine.arguments
+let width = Int(args[2])!
+let height = Int(args[3])!
+let space = CGColorSpaceCreateDeviceRGB()
+let ctx = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+  space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+let firstUrl = URL(fileURLWithPath: args[4]) as CFURL
+let firstSource = CGImageSourceCreateWithURL(firstUrl, nil)!
+let firstImage = CGImageSourceCreateImageAtIndex(firstSource, 0, nil)!
+let sample = firstImage.cropping(to: CGRect(x: 3, y: 3, width: 1, height: 1))!
+var pixel = [UInt8](repeating: 0, count: 4)
+pixel.withUnsafeMutableBytes { buffer in
+  let sampleCtx = CGContext(data: buffer.baseAddress, width: 1, height: 1, bitsPerComponent: 8,
+    bytesPerRow: 4, space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+  sampleCtx.draw(sample, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+}
+ctx.setFillColor(red: CGFloat(pixel[0]) / 255, green: CGFloat(pixel[1]) / 255,
+  blue: CGFloat(pixel[2]) / 255, alpha: 1)
+ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
+var i = 4
+while i + 4 < args.count {
+  let url = URL(fileURLWithPath: args[i]) as CFURL
+  let source = CGImageSourceCreateWithURL(url, nil)!
+  let image = CGImageSourceCreateImageAtIndex(source, 0, nil)!
+  let x = Double(args[i + 1])!, y = Double(args[i + 2])!
+  let w = Double(args[i + 3])!, h = Double(args[i + 4])!
+  ctx.draw(image, in: CGRect(x: x, y: Double(height) - y - h, width: w, height: h))
+  i += 5
+}
+let output = URL(fileURLWithPath: args[1]) as CFURL
+let destination = CGImageDestinationCreateWithURL(output, "public.png" as CFString, 1, nil)!
+CGImageDestinationAddImage(destination, ctx.makeImage()!, nil)
+CGImageDestinationFinalize(destination)
+`)
+    const binary = path.join(scratch, 'compose')
+    execFileSync('/usr/bin/swiftc', [swift, '-o', binary], { timeout: 30000 })
+    const combined = path.join(scratch, 'main-window-composed.png')
+    execFileSync(binary, [combined, String(width), String(height), ...parts], { timeout: 30000 })
+    return readFile(combined)
+  }
   const record = async (mode, name, step, tab) => {
     const filename = mode + '-' + name + '.png'
     const file = path.join(output, filename)
@@ -652,14 +722,21 @@ try {
   }
 
   const mode = runMode
-  const lookToggle = '[...document.querySelectorAll("button[aria-pressed]")].find(button=>button.querySelector("strong")?.textContent===' + JSON.stringify(label(look)) + ')'
-  await press(settings, lookToggle)
   await press(settings, element('fieldset[aria-label="Theme mode"] button', label(theme)))
   await eventually('applied theme', () => evaluate(home,
-    'document.documentElement.dataset.rooLook===' + JSON.stringify(look) +
-    ' && document.documentElement.classList.contains(' + JSON.stringify(theme) + ')'))
+    'document.documentElement.classList.contains(' + JSON.stringify(theme) + ')' +
+    ' && !document.documentElement.hasAttribute("data-roo-look")'))
+  assert.equal(await evaluate(settings, `[...document.querySelectorAll("button strong")].some(el => el.textContent === "New" || el.textContent === "Classic") || document.body.innerText.includes("Neutral surfaces and compact controls")`), false, 'The removed New/Classic Look switch must not render')
 
-  await record(mode, 'main-window', openStory)
+  await record(mode, 'main-window', async () => {
+    try {
+      await openStory()
+      return await composeMainWindow()
+    } catch (error) {
+      console.error('main-window composition failed:', error.message)
+      throw error
+    }
+  })
   await record(mode, 'pinned-tiles', async () => {
     await openStory()
     return raster('VerticalTabStripRegionView')

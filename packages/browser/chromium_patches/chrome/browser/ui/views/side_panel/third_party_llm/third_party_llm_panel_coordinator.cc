@@ -1,9 +1,9 @@
 diff --git a/chrome/browser/ui/views/side_panel/third_party_llm/third_party_llm_panel_coordinator.cc b/chrome/browser/ui/views/side_panel/third_party_llm/third_party_llm_panel_coordinator.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..fceb965d533bb4f3e5b7cf44ab5f3f469cb6ddf6
+index 0000000000000000000000000000000000000000..b337f11a187b68565cba64ca3a49d2249fc13a77
 --- /dev/null
 +++ b/chrome/browser/ui/views/side_panel/third_party_llm/third_party_llm_panel_coordinator.cc
-@@ -0,0 +1,1873 @@
+@@ -0,0 +1,1824 @@
 +// Copyright 2024 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -222,12 +222,6 @@ index 0000000000000000000000000000000000000000..fceb965d533bb4f3e5b7cf44ab5f3f46
 +  })();
 +)JS";
 +
-+constexpr char16_t kRemovePanelScrollbars[] = uR"JS(
-+  if (globalThis.rooAiPanelScrollbars) {
-+    document.adoptedStyleSheets = document.adoptedStyleSheets.filter(
-+        sheet => sheet !== globalThis.rooAiPanelScrollbars);
-+  }
-+)JS";
 +constexpr int kPillRadius = 18;
 +constexpr int kCardRadius = 18;
 +constexpr int kBorderWidth = 1;
@@ -322,22 +316,18 @@ index 0000000000000000000000000000000000000000..fceb965d533bb4f3e5b7cf44ab5f3f46
 +  METADATA_HEADER(LlmProviderPill, views::LabelButton)
 +
 + public:
-+  LlmProviderPill(PressedCallback callback, bool compact)
++  explicit LlmProviderPill(PressedCallback callback)
 +      : LabelButton(std::move(callback)),
-+        radius_(compact ? 13 : kPillRadius),
-+        chevron_size_(compact ? 11 : kChevronSize),
-+        trailing_pad_(compact ? 7 : 12) {
-+    SetImageLabelSpacing(compact ? 6 : 8);
-+    if (compact) {
-+      label()->SetFontList(label()->font_list().DeriveWithSizeDelta(-2));
-+    }
++        radius_(kPillRadius),
++        chevron_size_(kChevronSize),
++        trailing_pad_(12) {
++    SetImageLabelSpacing(8);
 +    SetBackground(views::CreatePillBackground(kColorRooAiChatPillBackground,
 +                                              kBorderWidth));
 +    SetBorder(views::CreatePaddedBorder(
 +        views::CreateRoundedRectBorder(kBorderWidth, radius_,
 +                                       kColorRooAiChatPillBorder),
-+        gfx::Insets::TLBR(0, compact ? 7 : 10, 0,
-+                          chevron_size_ + trailing_pad_ + 3)));
++        gfx::Insets::TLBR(0, 10, 0, chevron_size_ + trailing_pad_ + 3)));
 +    views::InstallRoundRectHighlightPathGenerator(this, gfx::Insets(),
 +                                                  radius_);
 +  }
@@ -380,15 +370,6 @@ index 0000000000000000000000000000000000000000..fceb965d533bb4f3e5b7cf44ab5f3f46
 +  browser_collection_observation_.Observe(
 +      ProfileBrowserCollection::GetForProfile(profile));
 +  profile_observation_.Observe(&profile_.get());
-+
-+  if (profile->GetPrefs()->FindPreference(browseros::prefs::kAppearanceLook)) {
-+    appearance_pref_registrar_.Init(profile->GetPrefs());
-+    appearance_pref_registrar_.Add(
-+        browseros::prefs::kAppearanceLook,
-+        base::BindRepeating(
-+            &ThirdPartyLlmPanelCoordinator::RefreshPanelScrollbars,
-+            weak_factory_.GetWeakPtr()));
-+  }
 +
 +  // Load providers from preferences
 +  LoadProvidersFromPrefs();
@@ -454,12 +435,10 @@ index 0000000000000000000000000000000000000000..fceb965d533bb4f3e5b7cf44ab5f3f46
 +  // Stop observing any previous views to prevent dangling observations.
 +  view_observation_.RemoveAllObservations();
 +
-+  const bool compact = browseros::UsesNewLook(GetProfile()->GetPrefs());
-+  const int card_radius = compact ? 8 : kCardRadius;
++  const int card_radius = kCardRadius;
 +  auto container = std::make_unique<ThirdPartyLlmView>();
 +  container->SetBackground(
-+      views::CreateSolidBackground(compact ? kColorRooNewAiPanel
-+                                           : kColorRooAiChatBackground));
++      views::CreateSolidBackground(kColorRooAiChatBackground));
 +  container->SetLayoutManager(std::make_unique<views::FlexLayout>())
 +      ->SetOrientation(views::LayoutOrientation::kVertical)
 +      .SetCrossAxisAlignment(views::LayoutAlignment::kStretch);
@@ -468,8 +447,7 @@ index 0000000000000000000000000000000000000000..fceb965d533bb4f3e5b7cf44ab5f3f46
 +      container->AddChildView(std::make_unique<views::View>());
 +  header_container->SetLayoutManager(std::make_unique<views::BoxLayout>(
 +      views::BoxLayout::Orientation::kVertical,
-+      gfx::Insets::TLBR(compact ? 9 : 3, kPanelPadding,
-+                        compact ? 7 : 10, kPanelPadding), 4));
++      gfx::Insets::TLBR(3, kPanelPadding, 10, kPanelPadding), 4));
 +
 +  auto* header =
 +      header_container->AddChildView(std::make_unique<views::View>());
@@ -481,8 +459,7 @@ index 0000000000000000000000000000000000000000..fceb965d533bb4f3e5b7cf44ab5f3f46
 +  provider_icons_.assign(providers_.size(), ui::ImageModel());
 +  provider_selector_ = header->AddChildView(std::make_unique<LlmProviderPill>(
 +      base::BindRepeating(&ThirdPartyLlmPanelCoordinator::ShowProviderMenu,
-+                          weak_factory_.GetWeakPtr()),
-+      compact));
++                          weak_factory_.GetWeakPtr())));
 +  UpdateProviderPill();
 +  provider_selector_->SetTooltipText(u"Choose AI");
 +  provider_selector_->GetViewAccessibility().SetName(u"Choose AI");
@@ -519,41 +496,35 @@ index 0000000000000000000000000000000000000000..fceb965d533bb4f3e5b7cf44ab5f3f46
 +          .WithOrder(2));
 +  spacer->SetProperty(views::kMarginsKey, gfx::Insets());
 +
-+  if (!compact) {
-+    auto* actions = header->AddChildView(std::make_unique<views::View>());
-+    SetPillAppearance(actions, kPillRadius);
-+    actions->SetLayoutManager(std::make_unique<views::BoxLayout>(
-+        views::BoxLayout::Orientation::kHorizontal, gfx::Insets(1)));
-+    actions->AddChildView(CreateChatButton(
-+        base::BindRepeating(&ThirdPartyLlmPanelCoordinator::OnCopyContent,
-+                            weak_factory_.GetWeakPtr()),
-+        vector_icons::kContentCopyIcon, u"Copy page content",
-+        u"Copy main page content to clipboard"));
-+    actions->AddChildView(CreateChatButton(
-+        base::BindRepeating(&ThirdPartyLlmPanelCoordinator::OnScreenshotContent,
-+                            weak_factory_.GetWeakPtr()),
-+        kPhotoCameraIcon, u"Take screenshot",
-+        u"Capture visible page screenshot to clipboard"));
-+    actions->AddChildView(CreateChatButton(
-+        base::BindRepeating(&ThirdPartyLlmPanelCoordinator::OnRefreshContent,
-+                            weak_factory_.GetWeakPtr()),
-+        vector_icons::kReloadCustomIcon, u"Refresh",
-+        u"Reload default page for current provider"));
-+    actions->AddChildView(CreateChatButton(
-+        base::BindRepeating(&ThirdPartyLlmPanelCoordinator::OnOpenInNewTab,
-+                            weak_factory_.GetWeakPtr()),
-+        kOpenInNewIcon, u"Open in new tab", u"Open in new tab"));
-+  }
++  auto* actions = header->AddChildView(std::make_unique<views::View>());
++  SetPillAppearance(actions, kPillRadius);
++  actions->SetLayoutManager(std::make_unique<views::BoxLayout>(
++      views::BoxLayout::Orientation::kHorizontal, gfx::Insets(1)));
++  actions->AddChildView(CreateChatButton(
++      base::BindRepeating(&ThirdPartyLlmPanelCoordinator::OnCopyContent,
++                          weak_factory_.GetWeakPtr()),
++      vector_icons::kContentCopyIcon, u"Copy page content",
++      u"Copy main page content to clipboard"));
++  actions->AddChildView(CreateChatButton(
++      base::BindRepeating(&ThirdPartyLlmPanelCoordinator::OnScreenshotContent,
++                          weak_factory_.GetWeakPtr()),
++      kPhotoCameraIcon, u"Take screenshot",
++      u"Capture visible page screenshot to clipboard"));
++  actions->AddChildView(CreateChatButton(
++      base::BindRepeating(&ThirdPartyLlmPanelCoordinator::OnRefreshContent,
++                          weak_factory_.GetWeakPtr()),
++      vector_icons::kReloadCustomIcon, u"Refresh",
++      u"Reload default page for current provider"));
++  actions->AddChildView(CreateChatButton(
++      base::BindRepeating(&ThirdPartyLlmPanelCoordinator::OnOpenInNewTab,
++                          weak_factory_.GetWeakPtr()),
++      kOpenInNewIcon, u"Open in new tab", u"Open in new tab"));
 +
 +  menu_button_ = header->AddChildView(CreateChatButton(
 +      base::BindRepeating(&ThirdPartyLlmPanelCoordinator::ShowOptionsMenu,
 +                          weak_factory_.GetWeakPtr()),
 +      views::kMoreHorizIcon, u"More options", u"More options"));
-+  if (compact) {
-+    menu_button_->SetPreferredSize(gfx::Size(26, 26));
-+  } else {
-+    SetPillAppearance(menu_button_, kActionButtonSize / 2);
-+  }
++  SetPillAppearance(menu_button_, kActionButtonSize / 2);
 +  view_observation_.AddObservation(menu_button_);
 +
 +  copy_feedback_label_ =
@@ -568,11 +539,9 @@ index 0000000000000000000000000000000000000000..fceb965d533bb4f3e5b7cf44ab5f3f46
 +                         gfx::Insets::TLBR(0, kPanelPadding, kPanelPadding,
 +                                           kPanelPadding));
 +  web_view_->SetBackground(views::CreateRoundedRectBackground(
-+      compact ? kColorRooNewAiPaper : kColorRooAiChatCardBackground,
-+      card_radius, kBorderWidth));
++      kColorRooAiChatCardBackground, card_radius, kBorderWidth));
 +  web_view_->SetBorder(views::CreateRoundedRectBorder(
-+      kBorderWidth, card_radius, compact ? kColorRooNewAiBorder
-+                                          : kColorRooAiChatCardBorder));
++      kBorderWidth, card_radius, kColorRooAiChatCardBorder));
 +  web_view_->SetProperty(
 +      views::kFlexBehaviorKey,
 +      views::FlexSpecification(views::MinimumFlexSizeRule::kScaleToZero,
@@ -1432,8 +1401,7 @@ index 0000000000000000000000000000000000000000..fceb965d533bb4f3e5b7cf44ab5f3f46
 +void ThirdPartyLlmPanelCoordinator::DidFinishLoad(
 +    content::RenderFrameHost* render_frame_host,
 +    const GURL& validated_url) {
-+  if (render_frame_host->IsInPrimaryMainFrame() &&
-+      browseros::UsesNewLook(GetProfile()->GetPrefs())) {
++  if (render_frame_host->IsInPrimaryMainFrame()) {
 +    RefreshPanelScrollbars();
 +  }
 +}
@@ -1450,10 +1418,8 @@ index 0000000000000000000000000000000000000000..fceb965d533bb4f3e5b7cf44ab5f3f46
 +  }
 +
 +  frame->ExecuteJavaScriptInIsolatedWorld(
-+      browseros::UsesNewLook(GetProfile()->GetPrefs())
-+          ? kInstallPanelScrollbars
-+          : kRemovePanelScrollbars,
-+      base::NullCallback(), ISOLATED_WORLD_ID_CHROME_INTERNAL);
++      kInstallPanelScrollbars, base::NullCallback(),
++      ISOLATED_WORLD_ID_CHROME_INTERNAL);
 +}
 +
 +void ThirdPartyLlmPanelCoordinator::CleanupWebContents() {
@@ -1494,7 +1460,6 @@ index 0000000000000000000000000000000000000000..fceb965d533bb4f3e5b7cf44ab5f3f46
 +  if (profile == GetProfile()) {
 +    // Profile is being destroyed - clean up WebContents if not already done
 +    CleanupWebContents();
-+    appearance_pref_registrar_.Reset();
 +  }
 +}
 +
@@ -1774,22 +1739,8 @@ index 0000000000000000000000000000000000000000..fceb965d533bb4f3e5b7cf44ab5f3f46
 +    }
 +  }
 +
-+  base::RepeatingClosure on_closed;
-+  if (browseros::UsesNewLook(GetProfile()->GetPrefs())) {
-+    // A tooltip scheduled while hovering the pill can cover the first item
-+    // after the menu opens. Restore it when the menu releases the pill.
-+    provider_selector_->SetTooltipText(std::u16string());
-+    on_closed = base::BindRepeating(
-+        [](base::WeakPtr<ThirdPartyLlmPanelCoordinator> coordinator) {
-+          if (coordinator && coordinator->provider_selector_) {
-+            coordinator->provider_selector_->SetTooltipText(u"Choose AI");
-+          }
-+        },
-+        weak_factory_.GetWeakPtr());
-+  }
 +  provider_menu_runner_ = std::make_unique<views::MenuRunner>(
-+      provider_menu_model_.get(), views::MenuRunner::NO_FLAGS,
-+      std::move(on_closed));
++      provider_menu_model_.get(), views::MenuRunner::NO_FLAGS);
 +  provider_menu_runner_->RunMenuAt(
 +      provider_selector_->GetWidget(),
 +      nullptr,  // button controller
