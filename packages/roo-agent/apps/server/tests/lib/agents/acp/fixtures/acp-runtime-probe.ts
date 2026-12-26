@@ -56,6 +56,10 @@
  * `PROBE_IMAGES=1` makes the agent accept pictures; `PROBE_INCOGNITO=1` makes
  * the chat of `image` one that must not be saved.
  * `savedFiles` counts the session files left on disk.
+ * - `delete`: the agent is deleted at the first text of its turn, or after
+ *   `PROBE_DELETE_MS`, and a second turn is tried afterwards, by a client that
+ *   has not heard of it yet.
+ * - `delete-warm`: the agent is deleted while it warms up for a chat.
  * `PROBE_INIT` and `PROBE_CHILD` are passed to the agent as `FAKE_ACP_INIT`
  * and `FAKE_ACP_CHILD`; `orphans` counts the agents' child processes left. On exit the probe
  * reports which agent processes were still alive (before it kills them).
@@ -177,6 +181,7 @@ async function turn(
     abortAfterMs?: number
     abortAtText?: boolean
     abortAtStart?: boolean
+    onText?: () => void
     stop?: boolean
     limitMs?: number
     accessMode?: ChatAccessMode
@@ -235,7 +240,10 @@ async function turn(
         const next = await read.read()
         if (next.done) return true
         chunks.push(describe(next.value))
-        if (options.abortAtText && next.value.type === 'text-delta') cut()
+        if (next.value.type === 'text-delta') {
+          options.onText?.()
+          if (options.abortAtText) cut()
+        }
         if (options.abortAtStart && chunks.length === 1) cut()
       }
     })().catch(() => true),
@@ -387,6 +395,25 @@ try {
       }),
     )
     await runtime.discard(agent.id, 'c1')
+  } else if (plan === 'delete') {
+    const { promise: spoke, resolve: onText } = Promise.withResolvers<void>()
+    const running = turn('one', { onText })
+    await Promise.race([spoke, Bun.sleep(env('PROBE_DELETE_MS', 500))])
+    await runtime.deleteAgent(agent.id)
+    turns.push(await running)
+    turns.push(await turn('two'))
+  } else if (plan === 'delete-warm') {
+    const warming = runtime
+      .warm({
+        agent,
+        conversationId: 'c1',
+        browserToolLeaseToken: 'lease',
+        readOnly: false,
+      })
+      .catch(() => {})
+    await Bun.sleep(500)
+    await runtime.deleteAgent(agent.id)
+    await Promise.race([warming, Bun.sleep(5_000)])
   } else if (plan === 'watch') {
     const watchMs = env('PROBE_WATCH_MS', 2_000)
     turns.push(await turn('one', { abortAfterMs: watchMs }))

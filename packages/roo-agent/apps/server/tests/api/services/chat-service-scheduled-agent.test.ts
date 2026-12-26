@@ -160,6 +160,21 @@ describe('ChatService scheduled task on a coding agent', () => {
     expect(run.service.isAcpSession(run.conversationId)).toBe(false)
   })
 
+  it('is stopped when its agent is deleted, and keeps nothing', async () => {
+    const run = fixture()
+    const response = await run.start()
+    expect(run.service.runningAgentIds()).toEqual([AGENT_ID])
+    await run.service.stopAgentRuns(AGENT_ID)
+    await Bun.sleep(5)
+
+    // Told as a stop; a stream that only ends would have the task run again.
+    expect(await response.text()).toContain('"type":"abort"')
+    expect(run.turns[0]?.abortSignal?.aborted).toBe(true)
+    expect(run.closePage.mock.calls).toEqual([[PAGE.pageId]])
+    expect(run.discard).toHaveBeenCalledWith(AGENT_ID, run.conversationId)
+    expect(run.service.isAcpSession(run.conversationId)).toBe(false)
+  })
+
   it('answers a Stop only when the agent is gone', async () => {
     const run = fixture()
     let gone = () => {}

@@ -347,6 +347,8 @@ export class AcpAgentRuntime {
   private readonly unsaved = new UnsavedSessionStore()
   /** Records of all other chats. */
   private readonly saved: AcpSessionStore
+  /** By agent id; aborted once that agent is deleted (see deleteAgent). */
+  private readonly deletions = new Map<string, AbortController>()
   private workspaceReady?: Promise<string>
 
   // Materialize the single shared ACP workspace (CLAUDE.md / AGENTS.md) once and
@@ -380,8 +382,16 @@ export class AcpAgentRuntime {
   }
 
   async stream(
-    input: AcpAgentStreamInput,
+    request: AcpAgentStreamInput,
   ): Promise<ReadableStream<UIMessageChunk>> {
+    const deleted = this.deletion(request.agent.id).signal
+    const input: AcpAgentStreamInput = {
+      ...request,
+      // Deleting the agent stops the turn the way the user's Stop does.
+      abortSignal: request.abortSignal
+        ? AbortSignal.any([request.abortSignal, deleted])
+        : deleted,
+    }
     const sessionKey = deriveAcpSessionKey(input.agent.id, input.conversationId)
     if (this.activeTurns.has(sessionKey)) {
       throw new AcpAgentSessionBusyError()
@@ -809,11 +819,13 @@ export class AcpAgentRuntime {
       resourcesDir: this.resourcesDir,
       rooDir: this.rooDir,
     })
+    const deleted = this.deletion(input.agent.id).signal
     for (let restarts = 0; ; restarts++) {
       const acquired = await this.acquireSession(
         policy,
         input.agent,
         this.storeFor(input),
+        deleted,
         setup,
       )
       const outcome = await this.superviseSettings(
@@ -1038,10 +1050,48 @@ export class AcpAgentRuntime {
     )
   }
 
+  /**
+   * Ends all work of a deleted agent and never starts it again.
+   *
+   * Its turns end as stopped, so what they said is kept. Its processes are
+   * killed rather than asked: an agent may ignore a cancel. The saved session
+   * is not discarded through acpx, which would start the agent once more just
+   * to tell it so.
+   */
+  async deleteAgent(agentId: string): Promise<void> {
+    this.deletion(agentId).abort(
+      new DOMException('The agent was deleted', 'AbortError'),
+    )
+    const prefix = deriveAcpSessionKey(agentId, '')
+    for (const [sessionKey, setup] of this.warming) {
+      if (sessionKey.startsWith(prefix)) this.abandonSetup(sessionKey, setup)
+    }
+    const sessions = [...this.sessions].filter(([key]) =>
+      key.startsWith(prefix),
+    )
+    await Promise.all(
+      sessions.map(async ([sessionKey, session]) => {
+        this.sessions.delete(sessionKey)
+        clearIdleTimer(session)
+        await this.stopProvider(session.provider, session.pids, 'agent-delete')
+      }),
+    )
+  }
+
+  private deletion(agentId: string): AbortController {
+    let deletion = this.deletions.get(agentId)
+    if (!deletion) {
+      deletion = new AbortController()
+      this.deletions.set(agentId, deletion)
+    }
+    return deletion
+  }
+
   private async acquireSession(
     policy: AcpAgentPolicy,
     agent: AcpAgentDefinition,
     store: AcpSessionStore,
+    deleted: AbortSignal,
     setup?: PendingSetup,
   ): Promise<{ session: ActiveAcpSession; created: boolean }> {
     const fingerprint = policyFingerprint(policy)
@@ -1078,8 +1128,13 @@ export class AcpAgentRuntime {
     const { provider, pids, givenUp, hasHistory } = await this.startProvider(
       policy,
       store,
+      deleted,
       setup,
     )
+    if (deleted.aborted) {
+      await this.stopProvider(provider, pids, 'agent-delete')
+      deleted.throwIfAborted()
+    }
 
     const session: ActiveAcpSession = {
       provider,
@@ -1159,6 +1214,7 @@ export class AcpAgentRuntime {
   private async startProvider(
     policy: AcpAgentPolicy,
     store: AcpSessionStore,
+    deleted: AbortSignal,
     setup?: PendingSetup,
   ): Promise<{
     provider: AcpxProvider
@@ -1168,6 +1224,7 @@ export class AcpAgentRuntime {
   }> {
     await this.refreshSavedInstructions(policy, store)
     for (let restarts = 0; ; restarts++) {
+      deleted.throwIfAborted()
       const pids = new Set<number>()
       const givenUp = new AbortController()
       const provider = this.createProvider({
@@ -1183,7 +1240,7 @@ export class AcpAgentRuntime {
         nonInteractivePermissions: 'deny',
         mcpServers: policy.mcpServers,
         sessionOptions: policy.sessionOptions,
-        processLifecycle: trackPids(pids, givenUp.signal),
+        processLifecycle: trackPids(pids, givenUp.signal, deleted),
       })
       const preparing = provider.prepare()
       const outcome = await settleWithin(
@@ -1723,19 +1780,27 @@ function untilAborted<T>(
 }
 
 /**
+/**
  * Lifecycle hooks that keep `pids` to the agent processes still running, and
- * refuse new ones after `givenUp`: acpx would start another for the next
- * setting of an agent Roo has just ended.
+ * refuse new ones after `givenUp`, or once the agent is `deleted`: acpx would
+ * start another for the next setting of an agent Roo has just ended, or after
+ * a lost connection.
  */
 function trackPids(
   pids: Set<number>,
   givenUp: AbortSignal,
+  deleted: AbortSignal,
 ): AcpProcessLifecycle {
   return {
-    onBeforeSpawn: () => givenUp.throwIfAborted(),
+    onBeforeSpawn: () => {
+      givenUp.throwIfAborted()
+      deleted.throwIfAborted()
+    },
     onSpawned: ({ pid }) => {
       pids.add(pid)
       liveAgentPids.add(pid)
+      // Nobody waits any more for what a deleted agent starts.
+      if (deleted.aborted) killTrackedChild(pid)
       givenUp.throwIfAborted()
     },
     onExit: ({ pid }) => {
