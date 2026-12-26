@@ -65,7 +65,10 @@ export function toScheduledJob(row: ScheduledJobRow): ScheduledJob {
     scheduleInterval: orUndefined(row.scheduleInterval),
     enabled: row.enabled,
     providerId: orUndefined(row.providerId),
-    deletedProviderName: orUndefined(row.deletedProviderName ?? null),
+    // An older Roo that gave the task another one left the name standing.
+    deletedProviderName: row.providerId
+      ? undefined
+      : orUndefined(row.deletedProviderName ?? null),
     lastRunAt: toIso(row.lastRunAt),
     maxRetries: row.maxRetries,
     notifyOnFailure: row.notifyOnFailure,
