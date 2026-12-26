@@ -176,6 +176,9 @@ export interface RemoteRouteDeps {
   forward?: (request: Request) => Promise<Response>
 }
 
+/** Set by the bearer check: aborts if the calling phone is revoked. */
+type RemoteEnv = Env & { Variables: { revoked: AbortSignal } }
+
 /**
  * Roo's own extension on this computer. These routes are mounted ahead of the
  * server's blanket origin check, so they apply it themselves: on its own,
@@ -190,7 +193,10 @@ export function createRemoteRoutes(deps: RemoteRouteDeps) {
     ? new ScreenCapture(deps.browserSession)
     : null
 
-  const forwardToLocalApi = async (request: Request): Promise<Response> => {
+  const forwardToLocalApi = async (
+    request: Request,
+    revoked: AbortSignal,
+  ): Promise<Response> => {
     if (deps.forward) return deps.forward(request)
     const url = new URL(request.url)
     const targetPath = url.pathname.replace(/^\/remote\/api/, '') || '/'
@@ -209,7 +215,7 @@ export function createRemoteRoutes(deps: RemoteRouteDeps) {
       method: request.method,
       headers,
       body: body?.byteLength ? body : undefined,
-      signal: request.signal,
+      signal: AbortSignal.any([request.signal, revoked]),
     })
     const responseHeaders = new Headers()
     for (const name of ['content-type', 'cache-control']) {
@@ -239,7 +245,7 @@ export function createRemoteRoutes(deps: RemoteRouteDeps) {
   }
 
   return (
-    new Hono<Env>()
+    new Hono<RemoteEnv>()
       .get('/', (c) => {
         c.header('Cache-Control', 'no-store')
         return c.html(REMOTE_MOBILE_PAGE)
@@ -297,6 +303,7 @@ export function createRemoteRoutes(deps: RemoteRouteDeps) {
         if (!device) {
           return c.json({ error: 'Pair this device first' }, 401)
         }
+        c.set('revoked', service.revocationSignal(device.id))
         return next()
       })
       .all('/api/*', async (c) => {
@@ -316,7 +323,10 @@ export function createRemoteRoutes(deps: RemoteRouteDeps) {
           })
         }
         try {
-          return await phoneReply(path, await forwardToLocalApi(request))
+          return await phoneReply(
+            path,
+            await forwardToLocalApi(request, c.get('revoked')),
+          )
         } catch {
           return c.json({ error: 'Local assistant unavailable' }, 502)
         }
