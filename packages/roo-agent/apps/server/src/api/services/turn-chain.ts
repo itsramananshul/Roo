@@ -281,6 +281,12 @@ function recordChunk(
   ) {
     return false
   }
+  if (chunk.type === 'start-step' && outcome.heldError) {
+    // The request failed halfway through a tool call. The agent got that call
+    // back as invalid and went on by itself, so there is nothing to retry.
+    outcome.heldError = undefined
+    outcome.errored = false
+  }
   if (chunk.type === 'error') {
     outcome.errored = true
     if (options.holdError?.(chunk.errorText)) {

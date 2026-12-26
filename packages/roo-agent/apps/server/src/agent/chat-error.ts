@@ -22,7 +22,7 @@ import {
   type ChatError,
   serializeChatError,
 } from '@roo/shared/schemas/chat-error'
-import { RetryError } from 'ai'
+import { RetryError, StreamProviderError } from 'ai'
 
 export interface ChatErrorContext {
   provider?: string
@@ -99,7 +99,10 @@ function toDetails(text: string | undefined): string | undefined {
  * JSON), then the structured `data.raw`, then the message. Redacted and capped
  * like any other detail.
  */
-function upstreamDetails(error: APICallError): string | undefined {
+function upstreamDetails(
+  error: APICallError | StreamProviderError,
+): string | undefined {
+  if (!APICallError.isInstance(error)) return toDetails(error.message)
   if (error.responseBody) {
     try {
       return toDetails(JSON.stringify(JSON.parse(error.responseBody), null, 2))
@@ -126,7 +129,10 @@ function errorText(error: unknown): string {
   return String(error)
 }
 
-function retryAfterSeconds(error: APICallError): number | undefined {
+function retryAfterSeconds(
+  error: APICallError | StreamProviderError,
+): number | undefined {
+  if (!APICallError.isInstance(error)) return undefined
   const headers = error.responseHeaders
   if (!headers) return undefined
   const raw = headers['retry-after'] ?? headers['retry-after-ms']
@@ -153,14 +159,16 @@ function connectionFailed(
 }
 
 /** The SDK's message only says that reading failed; its cause says why. */
-function brokenConnectionDetails(error: APICallError): string | undefined {
+function brokenConnectionDetails(
+  error: APICallError | StreamProviderError,
+): string | undefined {
   return toDetails(
     error.cause instanceof Error ? error.cause.message : error.message,
   )
 }
 
 function fromApiCallError(
-  error: APICallError,
+  error: APICallError | StreamProviderError,
   ctx: ChatErrorContext,
 ): ChatError {
   const base = {
@@ -313,6 +321,13 @@ export function toChatError(
 
   if (APICallError.isInstance(error)) {
     return fromApiCallError(error, ctx)
+  }
+
+  // An error the provider reported inside a running reply. It carries the
+  // status the same failure would have had as an HTTP answer.
+  if (StreamProviderError.isInstance(error)) {
+    const classified = fromApiCallError(error, ctx)
+    if (classified.code !== 'unknown') return classified
   }
 
   if (LoadAPIKeyError.isInstance(error) || NoSuchModelError.isInstance(error)) {
