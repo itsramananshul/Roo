@@ -33,6 +33,9 @@ export interface OpenDbOptions {
   runMigrations?: boolean
 }
 
+/** How long a write waits for another process's write to finish. */
+const BUSY_TIMEOUT_MS = 5_000
+
 const sourceMigrationsDir = fileURLToPath(
   new URL('./migrations', import.meta.url),
 )
@@ -43,6 +46,9 @@ export function openRooDatabase(options: OpenDbOptions): DbHandle {
   mkdirSync(dirname(options.dbPath), { recursive: true })
 
   const sqlite = new BunDatabase(options.dbPath)
+  // Two Roos can share this file (a second install, or one still closing).
+  // SQLite's default is not to wait at all, so one write would fail the other.
+  sqlite.exec(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}`)
   sqlite.exec('PRAGMA journal_mode = WAL')
   sqlite.exec('PRAGMA foreign_keys = ON')
 
