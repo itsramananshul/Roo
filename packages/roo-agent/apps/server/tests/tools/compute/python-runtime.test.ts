@@ -11,6 +11,7 @@
 
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test'
 import { randomUUID } from 'node:crypto'
+import { join } from 'node:path'
 import { runCodeCheck } from '../../../src/tools/compute/checker'
 import { sandboxConfinementSupported } from '../../../src/tools/compute/confine'
 import { stopAllKernels } from '../../../src/tools/compute/kernel'
@@ -27,6 +28,7 @@ import {
   findClang,
   findJdk,
 } from '../../../src/tools/compute/toolchains'
+import { sandboxWorkspacePath } from '../../../src/tools/sandbox/workspace'
 
 const available =
   !!process.env[PYTHON_DIR_ENV] ||
@@ -763,6 +765,46 @@ describe.skipIf(!available)('math and plot (real runtime)', () => {
     expect(small).toContain('slope = 12100 ± 2.6e+02')
     expect(small).toMatch(/intercept = \S+ ± 0\.0072 /)
   }, 60_000)
+
+  it('draws steep curves whole and breaks the line only at poles', async () => {
+    // The first line after the axes in the SVG: M starts a piece, L goes on.
+    const draw = async (expr: string, range?: [number, number]) => {
+      const { text } = await runPlot(
+        { action: 'function', functions: [expr], range, format: 'svg' },
+        ctx,
+      )
+      const file = text.match(/plots\/function-\d+\.svg/)?.[0] ?? ''
+      const svg = await Bun.file(
+        join(sandboxWorkspacePath(ctx.conversationId), file),
+      ).text()
+      const line = svg.match(/<path d="([^"]*)" clip-path[^>]*#257de0/)?.[1]
+      const points = [...(line ?? '').matchAll(/[ML] (\S+) (\S+)/g)]
+      const width = points.map((point) => Number(point[1]))
+      const height = points.map((point) => Number(point[2]))
+      return {
+        pieces: line?.match(/M/g)?.length,
+        width: Math.max(...width) - Math.min(...width),
+        height: Math.max(...height) - Math.min(...height),
+      }
+    }
+    for (const [expr, range] of [
+      ['exp(-x^2)'],
+      ['exp(-20*x^2)'],
+      ['exp(x)'],
+      ['1/(1+exp(-5x))'],
+      ['Max(0, x)', [-10, 5]],
+      ['sin(x)/x'],
+    ] as [string, [number, number]?][]) {
+      const curve = await draw(expr, range)
+      expect(curve.pieces).toBe(1)
+      expect(curve.width).toBeGreaterThan(300)
+      expect(curve.height).toBeGreaterThan(200)
+      expect(curve.height).toBeLessThan(400)
+    }
+    expect((await draw('1/x')).pieces).toBe(2)
+    expect((await draw('tan(x)')).pieces).toBe(7)
+    expect((await draw('sign(x)')).pieces).toBe(2)
+  }, 120_000)
 
   it('renders an equation with mathtext', async () => {
     const result = await runPlot(
