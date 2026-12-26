@@ -30,6 +30,7 @@ import {
   type EndedRun,
   RiskyDownloads,
 } from '../../../lib/risky-downloads/risky-downloads'
+import { usersDownloadFolder } from '../../../lib/users-download-folder'
 import { shouldLogToolRegistration } from '../../../tools/registration-log-sampling'
 import type {
   ActiveConversationRun,
@@ -57,6 +58,8 @@ export interface BrowserMcpModuleDeps {
   klavis?: KlavisService
   activity?: ServerActivity
   tabGroups?: Pick<ConversationTabGroups, 'addCreatedPages'>
+  /** The server's folder inside the browser's data folder. */
+  executionDir?: string
   /** Knows which questions are open. Defaults to the process-wide broker. */
   askUser?: Pick<AskUserBroker, 'list'>
 }
@@ -431,6 +434,12 @@ export class BrowserMcpModule {
     await this.downloadGuard()?.tellCutOff(tell)
   }
 
+  /** Puts downloads of the user in place that a crash has left elsewhere. */
+  async returnLeftDownloads(): Promise<void> {
+    this.downloadGuard()
+    await downloadsOf(this.deps.browserSession)?.returnLeftDownloads()
+  }
+
   /** Undefined for a browser connection that reports no downloads. */
   private downloadGuard(): RiskyDownloads | undefined {
     const session = this.deps.browserSession
@@ -438,6 +447,10 @@ export class BrowserMcpModule {
     if (tracker) {
       session.downloadCauses.isWorking = (ownerId) =>
         typeof this.downloadRun(ownerId) === 'object'
+      const { executionDir } = this.deps
+      if (executionDir) {
+        tracker.folderOfUser = () => usersDownloadFolder(session, executionDir)
+      }
       this.riskyDownloads = new RiskyDownloads({
         session,
         tracker,

@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
-import { dirname, resolve as resolvePath } from 'node:path'
+import { basename, dirname, join, resolve as resolvePath } from 'node:path'
 import { ExclusiveLane } from '@roo/browser-core/core/exclusive-lane'
 import type { PageInfo } from '@roo/browser-core/core/pages'
 import type { BrowserSession } from '@roo/browser-core/core/session'
@@ -11,6 +11,11 @@ import type {
 } from '@roo/cdp-protocol/domains/browser'
 import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
 import { getDownloadsDir } from '../documents/read-policy'
+import {
+  forgetCaptured,
+  noteCaptured,
+  returnLeftDownloads,
+} from './capture-notes'
 import {
   type FileIdentity,
   identityOf,
@@ -33,8 +38,10 @@ import { tabHeldByOther } from './tab-guard'
  * `default` behavior leaves where and how files are saved to the browser; the
  * `download` tool briefly switches to `allow` + a private folder and switches
  * back. That is browser-wide, so a download of the user or of another agent
- * can land in the private folder too; it is moved to the browser's download
- * folder when it finishes (see putWhereItBelongs). Overrides are per CDP
+ * can land in the private folder too; it is moved to the user's download
+ * folder when it finishes (see putWhereItBelongs). So the private folder is
+ * set only for a moment after the click (captureMs): what the click starts
+ * later arrives in the user's folder and is moved from there. Overrides are per CDP
  * client and Chromium drops them when this connection closes, so the tracker
  * re-enables events after a reconnect.
  *
@@ -67,6 +74,8 @@ export interface DownloadRecord {
   held?: boolean
   /** Began while `download` saved files in its own folder: is it that call's? */
   captured?: Promise<boolean>
+  /** The folder of that `download` call. */
+  captureFolder?: string
   /** The file this download wrote, to tell it from another at its path. */
   file?: FileIdentity
   /** The user is being asked about it: see setAside(). */
@@ -134,6 +143,8 @@ export const downloadTiming = {
    * much silence.
    */
   heldAfterMs: 2_000,
+  /** How long after its click `download` keeps its own folder set. */
+  captureMs: 3_000,
 }
 
 /** Milliseconds since an in-progress download last received data, when it is stalled. */
@@ -167,10 +178,14 @@ export class DownloadTracker {
     120_000,
   )
   /** Tells whether a download is the one the running capture is for. */
-  private capturing: ((record: DownloadRecord) => Promise<boolean>) | undefined
+  private capturing:
+    | { folder: string; isMine: (record: DownloadRecord) => Promise<boolean> }
+    | undefined
   private readonly captureFolders = new Set<string>()
   /** Where ordinary downloads were saved, and how many of them. */
   private readonly ordinaryFolders = new Map<string, number>()
+  /** The folder the user has set, when the server can tell. */
+  folderOfUser: () => Promise<string | undefined> = async () => undefined
 
   constructor(
     private readonly browser: BrowserDomain,
@@ -204,7 +219,7 @@ export class DownloadTracker {
       }
       this.records.set(event.guid, record)
       this.trim()
-      record.captured = this.capturing?.(record).catch(() => false)
+      this.noteCapture(record)
       for (const listener of this.startListeners) listener(record)
       this.emit(record)
     })
@@ -222,14 +237,30 @@ export class DownloadTracker {
           const saved = this.ordinaryFolders.get(folder) ?? 0
           this.ordinaryFolders.set(folder, saved + 1)
         }
-        if (inCapture || record.aside) {
+        if (inCapture || record.captured || record.aside) {
           this.emit(record)
           record.moving = this.finishElsewhere(record, event, inCapture)
           return
         }
       }
+      if (event.state === 'canceled') this.forgetCapture(record)
       this.progress(record, event)
     })
+  }
+
+  private noteCapture(record: DownloadRecord): void {
+    if (!this.capturing) return
+    const { folder, isMine } = this.capturing
+    record.captureFolder = folder
+    noteCaptured(folder, record.guid, record.suggestedFilename)
+    record.captured = isMine(record).catch(() => false)
+    void record.captured.then((mine) => {
+      if (mine) this.forgetCapture(record)
+    })
+  }
+
+  private forgetCapture({ captureFolder, guid }: DownloadRecord): void {
+    if (captureFolder) forgetCaptured(captureFolder, guid)
   }
 
   /** Finishes a download whose file may not stay where the browser saved it. */
@@ -239,8 +270,12 @@ export class DownloadTracker {
     inCapture: boolean,
   ): Promise<void> {
     record.filePath = event.filePath
-    if (inCapture && event.filePath) {
-      record.filePath = await this.putWhereItBelongs(record, event.filePath)
+    if (event.filePath && (inCapture || record.captured)) {
+      record.filePath = await this.putWhereItBelongs(
+        record,
+        event.filePath,
+        inCapture,
+      )
     }
     if (record.aside) await this.hide(record)
     this.progress(record, { ...event, filePath: record.filePath })
@@ -265,26 +300,47 @@ export class DownloadTracker {
   }
 
   /**
-   * The user's download folder. The browser does not tell which one is set,
-   * so it is where most downloads have gone, else the usual one.
+   * The user's download folder: the one they have set, or if that cannot be
+   * told the one where most downloads have gone, else the usual one.
    */
-  private userFolder(): string {
+  private async userFolder(): Promise<string> {
     const [most] = [...this.ordinaryFolders].sort(([, a], [, b]) => b - a)
-    return most?.[0] ?? getDownloadsDir()
+    return (
+      (await this.folderOfUser().catch(() => undefined)) ??
+      most?.[0] ??
+      (await getDownloadsDir())
+    )
+  }
+
+  /** Downloads of the user that an earlier server could not put in place. */
+  async returnLeftDownloads(): Promise<void> {
+    await returnLeftDownloads(() => this.userFolder())
   }
 
   /**
-   * The path of a file that finished in the folder of a `download` call:
-   * unchanged for that call's own, else moved to the user's download folder.
+   * The path of a file that finished while a `download` call waited for its
+   * own: that one goes to the folder of the call, and no other one does.
    */
   private async putWhereItBelongs(
     record: DownloadRecord,
     filePath: string,
+    inCapture: boolean,
   ): Promise<string> {
-    if (await record.captured) return filePath
+    const mine = (await record.captured) ?? false
+    if (mine === inCapture) {
+      this.forgetCapture(record)
+      return filePath
+    }
     try {
-      const path = await moveDownload(filePath, this.userFolder())
+      const path =
+        mine && record.captureFolder
+          ? await moveFile(
+              filePath,
+              join(record.captureFolder, basename(filePath)),
+            )
+          : await moveDownload(filePath, await this.userFolder())
       record.file = identityOf(path)
+      this.forgetCapture(record)
       return path
     } catch {
       // Left where it is; its record says where that is.
@@ -323,7 +379,7 @@ export class DownloadTracker {
   /**
    * Runs `work` while downloads are saved into `downloadPath`, alone: other
    * callers queue (in order) until it finishes, and the browser default is
-   * restored before the next one starts. `isMine` says whether a download that
+   * restored before the next one starts (or earlier, with restoreDefault). `isMine` says whether a download that
    * begins meanwhile is the one `work` is after; any other one is moved to the
    * user's download folder.
    */
@@ -335,7 +391,7 @@ export class DownloadTracker {
   ): Promise<T> {
     return await this.captureLane.run(async () => {
       this.captureFolders.add(resolvePath(downloadPath))
-      this.capturing = isMine
+      this.capturing = { folder: downloadPath, isMine }
       try {
         await this.captureInto(downloadPath)
         return await work()
