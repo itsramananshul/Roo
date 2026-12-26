@@ -636,6 +636,8 @@ class TestConversationRuns {
     run = {
       conversationId,
       runId,
+      startedAt: Date.now(),
+      hasOpenToolCall: () => false,
       panelsVisible: true,
       tabGroup: { title: 'roo/test', colorKey: 'browseros' },
       signal: abortController.signal,

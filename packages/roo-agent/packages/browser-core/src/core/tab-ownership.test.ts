@@ -144,6 +144,57 @@ describe('TabOwnership', () => {
     expect(ownership.view(1, bob).kind).toBe('user')
   })
 
+  describe('a tab left over from an earlier run', () => {
+    const later = IDLE_CLAIM_EXPIRY_MS + 1
+
+    /** Alice used tab 1 at 0; her current run started at `startedAt`. */
+    function leftover(startedAt: number) {
+      const clock = { now: 0 }
+      const run = { startedAt, busy: false }
+      const ownership = new TabOwnership(() => clock.now)
+      ownership.setLivenessProbe((id) =>
+        id === alice.id
+          ? { startedAt: run.startedAt, isBusy: () => run.busy }
+          : true,
+      )
+      ownership.claim(1, alice)
+      return { clock, run, ownership }
+    }
+    const handedToBob = { ...bob, grantedTabIds: [1] }
+
+    it('goes back to the user once it was idle long enough', () => {
+      const { clock, ownership } = leftover(1)
+      expect(ownership.view(1, bob).kind).toBe('agent')
+      clock.now = later
+      expect(ownership.view(1, bob).kind).toBe('user')
+      // Bob still needs the user's hand-over; Alice may simply go on.
+      expect(ownership.checkDrive(1, bob).ok).toBe(false)
+      expect(ownership.checkDrive(1, alice).ok).toBe(true)
+      expect(ownership.checkDrive(1, handedToBob).ok).toBe(false)
+    })
+
+    it('stays with a run that has used it, however long ago', () => {
+      const { clock, ownership } = leftover(1)
+      clock.now = 2
+      ownership.touch(1, bob.id)
+      expect(ownership.get(1)?.lastUsedAt).toBe(0)
+      ownership.touch(1, alice.id)
+      clock.now = 10 * later
+      expect(ownership.view(1, bob).kind).toBe('agent')
+      expect(ownership.checkDrive(1, handedToBob).ok).toBe(false)
+    })
+
+    it('stays with a run that has a call running or a question open', () => {
+      const { clock, run, ownership } = leftover(1)
+      clock.now = later
+      run.busy = true
+      expect(ownership.view(1, bob).kind).toBe('agent')
+      expect(ownership.checkDrive(1, handedToBob).ok).toBe(false)
+      run.busy = false
+      expect(ownership.checkDrive(1, handedToBob).ok).toBe(true)
+    })
+  })
+
   it('shares one registry across proxies of a session', () => {
     const protocol = {}
     const session = { protocol }

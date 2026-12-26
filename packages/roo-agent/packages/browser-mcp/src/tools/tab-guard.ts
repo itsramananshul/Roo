@@ -86,6 +86,18 @@ export async function checkTabDrive(
     : `Page ${pageId} is the user's own tab, which agents do not drive unless the user hands it over (starts the task on it or attaches it to the message). Open your own copy with tabs action="new" and its URL from tabs list, or ask the user (ask_user kind "takeover") to do this step.`
 }
 
+/** Keeps the caller's claim on the page a call names from going idle. */
+export function noteTabUse(
+  session: BrowserSession,
+  caller: TabCaller,
+  pageId: unknown,
+): void {
+  if (typeof pageId !== 'number') return
+  const pages = session.pages as Partial<BrowserSession['pages']> | undefined
+  const tabId = pages?.getInfo?.(pageId)?.tabId
+  if (typeof tabId === 'number') tabOwnershipOf(session).touch(tabId, caller.id)
+}
+
 /**
  * True when `pageId` is a tab another agent is still working in. Callers
  * without an identity (in-process helpers) see nothing as foreign. Used by
