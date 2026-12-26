@@ -1,0 +1,188 @@
+/**
+ * @license
+ * Copyright 2026 Roo contributors
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+
+/**
+ * Runs the real AcpAgentRuntime, the real acpx and the real question broker
+ * against asking-acp-agent.ts, with a scripted user, and prints what happened
+ * as one JSON line. Its own process, because other test files replace
+ * `acpx/runtime` for the whole `bun test` run.
+ *
+ * Usage: bun permission-probe.ts, with a PermissionPlan as JSON on stdin.
+ */
+
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { createAcpxProvider } from '@roo/acpx-ai-provider'
+import type { ChatAccessMode } from '@roo/shared/schemas/agent'
+import { answerForFullAccess } from '../../../../../src/api/services/access-mode-change'
+import { AcpAgentRuntime } from '../../../../../src/lib/agents/acp/acp-agent-runtime'
+import type { AcpAgentDefinition } from '../../../../../src/lib/agents/agent-types'
+import { askUserBroker } from '../../../../../src/lib/ask-user/ask-user-broker'
+import type { Step } from './asking-acp-agent'
+
+/** What the user does with each question, in order. */
+export type UserAction = 'yes' | 'no' | 'full' | 'stop' | 'wait-then-yes'
+
+export interface PermissionPlan {
+  agent?: 'claude' | 'codex' | 'custom'
+  command?: string
+  turns: {
+    accessMode: ChatAccessMode
+    steps: Step[]
+    user?: UserAction[]
+    /** Stop after this long, whether or not a question is open. */
+    stopAfterMs?: number
+    unattended?: boolean
+  }[]
+  refusesMode?: boolean
+  stallMs?: number
+}
+
+export interface PermissionResult {
+  turns: { reply: string; questions: string[]; ms: number; ended: boolean }[]
+  /** Every line the agent logged: its start, messages and answers. */
+  agent: {
+    started?: { codexMode?: string; openCode?: string }
+    method?: string
+    mode?: string
+    capabilities?: { fs?: Record<string, boolean>; terminal?: boolean }
+    answer?: string
+  }[]
+  openQuestions: number
+}
+
+const plan = JSON.parse(await Bun.stdin.text()) as PermissionPlan
+const dir = mkdtempSync(join(tmpdir(), 'roo-permission-probe-'))
+const log = join(dir, 'agent.log')
+const runtime = new AcpAgentRuntime({
+  serverPort: 1,
+  rooDir: dir,
+  stateDir: join(dir, 'state'),
+  stallTimeoutMs: plan.stallMs ?? 60_000,
+  cancelGraceMs: 1_000,
+  createProvider: (settings) =>
+    createAcpxProvider({
+      ...settings,
+      // Never the real CLI: only what Roo would have handed it.
+      agentRegistryOverrides: {
+        [settings.agent]: [
+          process.execPath,
+          join(import.meta.dir, 'asking-acp-agent.ts'),
+        ],
+      },
+      agentProcessEnv: {
+        ...launchEnv(settings.agentRegistryOverrides?.[settings.agent]),
+        ...settings.agentProcessEnv,
+        ASKING_STEPS: JSON.stringify(plan.turns.map(({ steps }) => steps)),
+        ASKING_LOG: log,
+        ...(plan.refusesMode && { ASKING_REFUSES_MODE: '1' }),
+      },
+    }),
+})
+
+/** Variables Roo puts before the CLI's command (`env A=b npx ...`). */
+function launchEnv(command: string | string[] | undefined) {
+  const words = Array.isArray(command) ? command : []
+  return Object.fromEntries(
+    words
+      .filter((word) => /^INITIAL_AGENT_MODE=/.test(word))
+      .map((word) => word.split('=') as [string, string]),
+  )
+}
+
+const agent = {
+  id: 'asking',
+  name: 'Asking',
+  type: plan.agent ?? 'custom',
+  ...((plan.agent ?? 'custom') === 'custom' && {
+    customConfig: { command: plan.command ?? 'asking' },
+  }),
+  createdAt: 1,
+  updatedAt: 1,
+} as AcpAgentDefinition
+
+async function runTurn({
+  accessMode,
+  user = [],
+  stopAfterMs,
+  unattended,
+}: PermissionPlan['turns'][number]): Promise<PermissionResult['turns'][0]> {
+  const conversationId = 'c1'
+  let mode = accessMode
+  const stop = new AbortController()
+  const questions: string[] = []
+  const actions = [...user]
+  const seen = new Set<string>()
+  const unsubscribe = askUserBroker.subscribe((pending) => {
+    for (const { id, question } of pending) {
+      if (seen.has(id)) continue
+      seen.add(id)
+      questions.push(question)
+      const action = actions.shift()
+      const act = () => {
+        if (action === 'stop') stop.abort()
+        else if (action === 'full') {
+          mode = 'full'
+          answerForFullAccess(askUserBroker, conversationId)
+        } else if (action) {
+          askUserBroker.answer(id, { approved: action !== 'no' })
+        }
+      }
+      setTimeout(act, action === 'wait-then-yes' ? 3_000 : 20)
+    }
+  })
+  if (stopAfterMs) setTimeout(() => stop.abort(), stopAfterMs)
+  const started = Date.now()
+  let reply = ''
+  const read = (async () => {
+    const stream = await runtime.stream({
+      agent,
+      conversationId,
+      browserToolLeaseToken: 'lease',
+      readOnly: false,
+      accessMode,
+      permissions: { runId: 'run', accessMode: () => mode, unattended },
+      messages: [
+        {
+          id: crypto.randomUUID(),
+          role: 'user',
+          parts: [{ type: 'text', text: 'go' }],
+        },
+      ],
+      abortSignal: stop.signal,
+    })
+    for await (const chunk of stream) {
+      if (chunk.type === 'text-delta') reply += chunk.delta
+      if (chunk.type === 'error') reply += `error:${chunk.errorText}`
+    }
+    return true
+  })().catch((error: unknown) => {
+    reply += `failed:${error instanceof Error ? error.message : String(error)}`
+    return true
+  })
+  const ended = await Promise.race([read, Bun.sleep(20_000).then(() => false)])
+  // Whatever the agent still asks once it was stopped.
+  if (stopAfterMs) await Bun.sleep(500)
+  unsubscribe()
+  return { reply, questions, ms: Date.now() - started, ended }
+}
+
+const turns: PermissionResult['turns'] = []
+for (const turn of plan.turns) turns.push(await runTurn(turn))
+const openQuestions = askUserBroker.list().length
+await runtime.closeAllForAgent('asking')
+const result: PermissionResult = {
+  turns,
+  agent: readFileSync(log, 'utf8')
+    .trim()
+    .split('\n')
+    .map((line) => JSON.parse(line)),
+  openQuestions,
+}
+rmSync(dir, { recursive: true, force: true })
+process.stdout.write(`\nRESULT ${JSON.stringify(result)}\n`)
+process.exit(0)

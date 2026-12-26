@@ -870,3 +870,50 @@ describe('changing the access mode while a CLI agent works', () => {
     })
   })
 })
+
+describe('what a CLI agent asks during a turn', () => {
+  it('is answered by the mode the chat is in then, for the whole run', async () => {
+    const { service, turn, send } = startServer()
+    const reply = send('go', 'manual')
+    const first = await turn(0)
+    const { permissions } = first.input
+    expect(permissions?.accessMode()).toBe('manual')
+    expect(permissions?.unattended).toBe(false)
+
+    first.emit(openTool('a'))
+    await service.setAccessMode(conversationId, 'full')
+    expect(permissions?.accessMode()).toBe('full')
+    first.emit(closeTool('a'))
+    const second = await turn(1)
+    expect(second.input.permissions?.runId).toBe(permissions?.runId ?? '')
+    second.reply('done')
+    await reply
+
+    const next = send('and now', 'manual')
+    const third = await turn(2)
+    expect(third.input.permissions?.runId).not.toBe(permissions?.runId ?? '')
+    third.reply('done')
+    await next
+  })
+
+  it('brings a note typed with the answer as the next message', async () => {
+    const { turn, send } = startServer()
+    const reply = send('go', 'manual')
+    const first = await turn(0)
+    first.input.permissions?.onNote?.('use bun instead')
+    first.reply('ok')
+    const second = await turn(1)
+    expect(promptOf(second)).toContain('use bun instead')
+    second.reply('done')
+    await reply
+  })
+
+  it('has nobody to answer it in a scheduled task', async () => {
+    const { turn, send } = startServer()
+    const reply = send('go', 'manual', { isScheduledTask: true })
+    const first = await turn(0)
+    expect(first.input.permissions?.unattended).toBe(true)
+    first.reply('done')
+    await reply
+  })
+})

@@ -228,13 +228,13 @@ describe('AcpAgentRuntime', () => {
     )
 
     // The mode is part of the policy fingerprint, so the full-access process is
-    // replaced rather than reused, and the replacement is never switched into
-    // the unattended mode the narrower turn was not granted.
+    // replaced rather than reused, and the replacement, which resumes the same
+    // session, is taken out of the unattended mode.
     expect(fixture.providerSettings).toHaveLength(2)
     expect(
       fixture.providerSettings[1]?.sessionOptions.systemPrompt?.append,
     ).toContain('## Manual mode')
-    expect(acpRuntime.setModeCalls).toEqual(['bypassPermissions'])
+    expect(acpRuntime.setModeCalls).toEqual(['bypassPermissions', 'default'])
   })
 
   it('sends complete initial history and only the new turn on continuation', async () => {

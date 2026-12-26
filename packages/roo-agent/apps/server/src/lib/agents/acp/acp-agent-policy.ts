@@ -15,8 +15,8 @@ import { getDataDir } from '../../data-dir'
 import { expandHome } from '../../expand-home'
 import type { AcpAgentDefinition } from '../agent-types'
 import {
+  ASKING_MODES,
   DANGEROUS_ALLOW_MODE_CANDIDATES,
-  DEFAULT_MODE,
 } from '../host-acp/config'
 import {
   prepareAcpSpawnCommand,
@@ -25,10 +25,12 @@ import {
 import { deriveAcpSessionKey } from '../storage/acp-agent-store'
 import { buildAcpMcpServers } from './mcp-servers'
 import {
+  isOpenCodeAgent,
   mcpToolCallBudgetMs,
   mcpToolTimeoutEnv,
   mergeMcpToolTimeoutEnv,
 } from './mcp-tool-timeouts'
+import { withOpenCodeAsking } from './opencode-asking'
 import { acpWorkspaceDir, ROO_ACP_INSTRUCTIONS } from './roo-instructions'
 
 export interface BuildAcpAgentPolicyInput {
@@ -61,8 +63,8 @@ export interface AcpAgentPolicy {
   fullAccessModeCandidates: readonly string[]
   /** Whether this turn may switch the CLI into its unattended mode. */
   fullAccess: boolean
-  /** The CLI's mode once Full access has ended; unknown for a custom agent. */
-  defaultMode?: string
+  /** The CLI mode that asks before a change; unknown for a custom agent. */
+  askingMode?: string
 }
 
 export async function buildAcpAgentPolicy(
@@ -117,8 +119,8 @@ export async function buildAcpAgentPolicy(
       : {}),
     fullAccessModeCandidates: resolveFullAccessModeCandidates(input.agent),
     fullAccess: accessMode === 'full',
-    ...(input.agent.type !== 'custom'
-      ? { defaultMode: DEFAULT_MODE[input.agent.type] }
+    ...(accessMode !== 'full' && input.agent.type !== 'custom'
+      ? { askingMode: ASKING_MODES[input.agent.type] }
       : {}),
   }
 }
@@ -174,7 +176,11 @@ function buildSpawnEnvironment(
   const timeoutEnv = mcpToolTimeoutEnv(agent)
 
   if (agent.type === 'custom') {
-    const env = mergeMcpToolTimeoutEnv(timeoutEnv, agent.customConfig?.env)
+    const merged = mergeMcpToolTimeoutEnv(timeoutEnv, agent.customConfig?.env)
+    const env =
+      accessMode !== 'full' && isOpenCodeAgent(agent)
+        ? withOpenCodeAsking(merged)
+        : merged
     return Object.keys(env).length > 0 ? env : undefined
   }
 
@@ -191,11 +197,9 @@ function buildSpawnEnvironment(
     // into ~/.codex/config.toml, so without this the session would run Roo's
     // tools without the turn's lease, read-only flag and call budget.
     DISABLE_MCP_CONFIG_FILTERING: 'true',
-    // Only full access starts the CLI unattended; the narrower modes leave
-    // Codex in its own default mode.
-    ...(accessMode === 'full'
-      ? { INITIAL_AGENT_MODE: 'agent-full-access' }
-      : {}),
+    // Otherwise Codex starts in a mode of its own choice (ASKING_MODES).
+    INITIAL_AGENT_MODE:
+      accessMode === 'full' ? 'agent-full-access' : ASKING_MODES.codex,
   }
 }
 

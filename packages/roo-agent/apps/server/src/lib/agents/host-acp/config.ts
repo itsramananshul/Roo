@@ -87,9 +87,11 @@ export const DANGEROUS_ALLOW_MODE_CANDIDATES: Readonly<
 }
 
 /**
- * The mode to go back to when Full access ends, where the CLI has a fixed one.
- * Codex needs none: a changed access mode starts it in a new session.
+ * The mode of each CLI in which it asks the user before it changes anything.
+ * Neither is the CLI's own default: Claude Code may start in `auto` and Codex
+ * in `agent`, where a model of theirs answers in the user's place.
  */
-export const DEFAULT_MODE: Readonly<Partial<Record<HostAcpAdapter, string>>> = {
+export const ASKING_MODES: Readonly<Record<HostAcpAdapter, string>> = {
   claude: 'default',
+  codex: 'read-only',
 }
