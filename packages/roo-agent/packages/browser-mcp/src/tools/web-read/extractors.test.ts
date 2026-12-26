@@ -92,6 +92,45 @@ describe('main-content extraction', () => {
         ),
       ).toEqual([1])
     })
+
+    it.each([
+      ['main', '<main>', '</main>'],
+      ['article.post', '<article class="post">', '</article>'],
+      ['div.entry-content', '<div class="entry-content">', '</div>'],
+    ])(
+      'keeps an article in %s that links to a related card',
+      async (_name, open, close) => {
+        const title = (i: number) =>
+          `Harbour ferry number ${i} returns to service after repairs`
+        const cards = [2, 3, 4, 5]
+          .map(
+            (i) =>
+              `<article class="card"><h3><a href="/${i}">${title(i)}</a></h3><p>Short words on it, ${i}.</p></article>`,
+          )
+          .join('')
+        expect(
+          await read(
+            `${open}<h1>Kettles</h1>${text(1).repeat(3)}<p>Read also: <a href="/2">${title(2)}</a>.</p>${close}<section class="stories">${cards}</section>`,
+          ),
+        ).toEqual([1])
+      },
+    )
+
+    it('keeps an article that quotes one of its comments', async () => {
+      const comment = (i: number) =>
+        `<p>Comment ${i}: my own kettle has whistled every morning for years.</p>`
+      const comments = [2, 3, 4, 5]
+        .map(
+          (i) =>
+            `<li><article class="comment-body">${comment(i)}</article></li>`,
+        )
+        .join('')
+      expect(
+        await read(
+          `<main><h1>Kettles</h1>${text(1).repeat(3)}<blockquote>${comment(3)}</blockquote></main><ol class="comment-list">${comments}</ol>`,
+        ),
+      ).toEqual([1])
+    })
   })
 
   it('falls back to Readability with the same guarantees', () => {
