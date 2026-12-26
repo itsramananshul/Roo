@@ -733,6 +733,14 @@ export class ConversationRuns {
     return this.snapshot(record)
   }
 
+  /** Everything a completed run streamed; undefined for any other run. */
+  completedChunks(
+    conversationId: string,
+  ): readonly UIMessageChunk[] | undefined {
+    const record = this.runs.get(conversationId)
+    return record?.status === 'completed' ? record.chunks : undefined
+  }
+
   /** Conversations with a turn in flight, for list badges and remote views. */
   runningConversationIds(): string[] {
     return [...this.runs.values()]

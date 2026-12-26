@@ -7,6 +7,7 @@
 import type { ConversationRunSnapshot } from '../../api/services/conversation-runs'
 import type { ScheduledJobRunRow } from '../db/schema'
 import { logger } from '../logger'
+import type { RunAnswer } from './run-answer'
 import type { ScheduledJobRunStore } from './run-store'
 import type { ScheduledJobStore } from './schedule-store'
 
@@ -120,6 +121,8 @@ const occurrenceKey = (jobId: string, slot: string) => `${jobId} ${slot}`
 interface RunClaimsDeps {
   jobs: Pick<ScheduledJobStore, 'get' | 'adopt' | 'recordSkip'>
   runs: Pick<ScheduledJobRunStore, 'get' | 'upsert'>
+  /** What the agent answered in a chat that is completed. */
+  chatAnswer?: (conversationId: string) => RunAnswer | undefined
   /**
    * How the chat of a run is doing, even with nobody reading it. Undefined
    * when it has not started.
@@ -235,7 +238,8 @@ export class RunClaims {
     const orphaned =
       outcome.failed && live !== undefined && this.isWorking(live.run)
     if (!outcome.slot) {
-      if (orphaned) this.keepOrphan(slots, live.run, outcome.profileId)
+      if (orphaned || (outcome.failed && live && this.hasAnswer(live.run)))
+        this.keepOrphan(slots, live.run, outcome.profileId)
       return
     }
     const known = slots.get(outcome.slot)
@@ -350,8 +354,11 @@ export class RunClaims {
     if (!claim.slot) {
       if (this.runOf(claim.jobId)) return { state: 'busy' }
       // A run the user starts replaces a retry that is still waiting.
-      if (attempt === 1) this.finishIdle(slots, 'retrying', 'running')
-      const orphan = this.takeOrphan(slots)
+      if (attempt === 1) {
+        this.finishIdle(slots, 'retrying', 'running')
+        this.dropAnswered(slots)
+      }
+      const orphan = this.takeOrphan(slots, attempt > 1)
       return { state: 'granted', run: orphan ?? run, resumed: !!orphan }
     }
 
@@ -373,7 +380,10 @@ export class RunClaims {
         return { state: 'busy' }
       }
       this.live.delete(known.run.runId)
-      if (this.isWorking(known.run)) return this.carryOn(known, claim)
+      // Doing it again would, say, send the same mail twice.
+      if (this.isWorking(known.run) || this.hasAnswer(known.run)) {
+        return this.carryOn(known, claim)
+      }
       run.attempt = known.run.attempt + 1
     } else {
       const orphan = this.takeOrphan(slots)
@@ -428,6 +438,10 @@ export class RunClaims {
     return this.deps.chatStatus?.(run.conversationId) === 'running'
   }
 
+  private hasAnswer(run: RunIdentity): boolean {
+    return this.deps.chatAnswer?.(run.conversationId) !== undefined
+  }
+
   /**
    * Whether the agent is done, or never began. Asked anew each time, so a chat
    * that starts very late makes its run count again.
@@ -440,17 +454,28 @@ export class RunClaims {
 
   /**
    * A run that lost its worker while the agent keeps working on it. The next
-   * run of the task carries on with it instead of starting a second agent.
+   * run of the task carries on with it instead of starting a second agent. A
+   * retry also takes the answer of one that is done by now.
    */
-  private takeOrphan(slots: Map<string, Occurrence>): RunIdentity | undefined {
+  private takeOrphan(
+    slots: Map<string, Occurrence>,
+    isRetry = false,
+  ): RunIdentity | undefined {
     for (const occurrence of slots.values()) {
       if (occurrence.state !== 'lost') continue
       const { run } = occurrence
-      if (!this.isWorking(run)) continue
+      if (!this.isWorking(run) && !(isRetry && this.hasAnswer(run))) continue
       occurrence.state = 'done'
       return run
     }
     return undefined
+  }
+
+  /** The user starts the task anew, so an earlier answer is not for a retry. */
+  private dropAnswered(slots: Map<string, Occurrence>): void {
+    for (const [key, { run }] of slots) {
+      if (key === run.runId && !this.isWorking(run)) slots.delete(key)
+    }
   }
 
   /** Remembers a run started by the user, which has no occurrence of its own. */
@@ -471,6 +496,10 @@ export class RunClaims {
       if (live.jobId !== jobId || this.isWorking(live.run)) continue
       await live.reopened
       const row = await this.deps.runs.get(runId)
+      if (row && !live.slot && this.hasAnswer(live.run)) {
+        const { profileId = '' } = this.workers.get(live.workerId) ?? {}
+        this.keepOrphan(this.slotsOf(jobId), live.run, profileId)
+      }
       if (row && row.status !== 'running') this.live.delete(runId)
       else if (row && this.isOver(live)) await this.closeRow(live, row)
     }
