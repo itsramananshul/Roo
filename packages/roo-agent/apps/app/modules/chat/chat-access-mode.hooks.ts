@@ -9,6 +9,7 @@ import {
   putAccessMode,
   readAccessModePreference,
   saveAccessModePreference,
+  stricterMode,
   unknownChatMode,
   watchAccessModePreference,
   withPick,
@@ -69,6 +70,19 @@ interface OwnMode {
   mode: ChatAccessMode
   /** Picked here, and the server has not confirmed it yet. */
   unconfirmed?: boolean
+}
+
+/** A question to the server for the mode of one chat, asked before a send. */
+export interface AccessModeQuestion {
+  id: string
+  answer: Promise<{
+    /** The chat's mode in this view when it was asked. */
+    own?: OwnMode
+    /** Undefined when the server did not say. */
+    saved?: ChatAccessMode | null
+  }>
+  /** Ends the wait for the server, when it is shared with other questions. */
+  limit?: AbortSignal
 }
 
 /**
@@ -185,27 +199,60 @@ export function useChatAccessMode({
     }
   }
 
-  /** The mode to send the chat's next message with; the view shows it too. */
-  const accessModeForSend = async (id: string): Promise<ChatAccessMode> => {
+  /** Asks the server for a chat's mode, or hands it a pick made here. */
+  const askAccessMode = (
+    id: string,
+    limit?: AbortSignal,
+  ): AccessModeQuestion => {
+    sending.current = true
+    const ask = async () => {
+      await load()
+      let own = ownOf(id)
+      try {
+        const serverUrl = await resolveAgentServerUrl()
+        own = ownOf(id)
+        // A message never widens a chat's mode on the server; only a pick does.
+        if (own?.unconfirmed) {
+          await putAccessMode(serverUrl, id, own.mode, limit)
+          return { own }
+        }
+        return { own, saved: await fetchAccessMode(serverUrl, id, limit) }
+      } catch (error) {
+        logError(error, { operation: 'sync-access-mode' })
+        return { own }
+      }
+    }
+    return { id, answer: ask(), limit }
+  }
+
+  /**
+   * The mode to send the chat's next message with; the view shows it too.
+   * Try again asks for it early and passes the question on.
+   */
+  const accessModeForSend = async (
+    id: string,
+    asked?: AccessModeQuestion,
+  ): Promise<ChatAccessMode> => {
     sending.current = true
     const known = await load()
-    let saved: ChatAccessMode | null | undefined
-    try {
-      const serverUrl = await resolveAgentServerUrl()
-      const picked = ownOf(id)
-      // A message never widens a chat's mode on the server; only a pick does.
-      if (picked?.unconfirmed) await putAccessMode(serverUrl, id, picked.mode)
-      else saved = await fetchAccessMode(serverUrl, id)
-    } catch (error) {
-      logError(error, { operation: 'sync-access-mode' })
+    const question = asked?.id === id ? asked : askAccessMode(id)
+    const { own, saved } = await question.answer
+    // Picked while Try again was still looking for the message. Once the time
+    // is up it only travels with the message; the pick is saved on its own.
+    if (question === asked && !question.limit?.aborted && ownOf(id) !== own) {
+      await askAccessMode(id, question.limit).answer
     }
     // Read after the wait: a pick made meanwhile counts.
     const current = ownOf(id)
     if (current?.unconfirmed) return current.mode
-    const mode =
+    let mode =
       saved ??
       current?.mode ??
       (saved === null ? unknownChatMode(known) : assumed(id, known))
+    // Changed since it was asked: which is newer is not known.
+    if (current && current !== own) {
+      mode = stricterMode(mode, current.mode)
+    }
     if (conversationIdRef.current === id) {
       changes.current += 1
       setOwn(id, { mode })
@@ -223,6 +270,7 @@ export function useChatAccessMode({
     accessMode:
       ownModes.get(conversationId)?.mode ?? assumed(conversationId, preference),
     setAccessMode,
+    askAccessMode,
     accessModeForSend,
     onSendSettled,
   }
