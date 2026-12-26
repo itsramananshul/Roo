@@ -1,11 +1,14 @@
 import { ensureInputFocus } from '@roo/browser-core/core/input/focus'
 import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
 import { z } from 'zod/v4'
+import { startCallBudget } from './call-budget'
+import { RowCollector, rowsWereDropped } from './extract-collect'
 import {
   type ExtractedDataset,
   type ExtractPageResult,
   type ExtractSpec,
   extractInPage,
+  type ScrollPosition,
   scrollPassInPage,
 } from './extract-page'
 import {
@@ -51,6 +54,11 @@ const MAX_PREVIEW_ROWS = 50
 const SCROLL_POLL_MS = 250
 const SCROLL_QUIET_MS = 2000
 export const SCROLL_NO_GROWTH_MAX_MS = 60_000
+// A list that drops its off-screen items is read again and again on the way
+// down. Each stop waits until the page was idle for two of these in a row; the
+// data requests that the step started may keep it waiting this long at most.
+const STEP_POLL_MS = 100
+const STEP_REQUESTS_MAX_MS = 5000
 /** Request types that can carry the next batch of lazy-loaded items. */
 const DATA_REQUEST_TYPES = new Set(['Fetch', 'XHR', 'Document', 'Script'])
 
@@ -140,10 +148,6 @@ export const extract = defineTool({
       }
     }
     const { session } = await ctx.session.pages.getSession(args.page)
-    const scrollPasses = args.scroll
-      ? await scrollToLoad(session, args.scroll, ctx, args.page)
-      : 0
-
     const maxRows = args.maxRows ?? DEFAULT_MAX_ROWS
     const spec: ExtractSpec =
       args.mode === 'tables'
@@ -162,10 +166,18 @@ export const extract = defineTool({
               maxCellChars: MAX_CELL_CHARS,
             }
           : { mode: 'auto', maxRows, maxCellChars: MAX_CELL_CHARS }
-    const result = await runInPage<ExtractPageResult>(
-      session,
-      `(${extractInPage.toString()})(${JSON.stringify(spec)})`,
-    )
+    const read = () =>
+      runInPage<ExtractPageResult>(
+        session,
+        `(${extractInPage.toString()})(${JSON.stringify(spec)})`,
+      )
+    const scrolled = args.scroll
+      ? await extractScrolling(session, args.scroll, ctx, args.page, {
+          read,
+          maxRows,
+        })
+      : undefined
+    const result = scrolled?.result ?? (await read())
     if (result.error) return errorResult(`extract: ${result.error}`)
     if (result.datasets.length === 0) {
       return errorResult(
@@ -195,7 +207,14 @@ export const extract = defineTool({
       wrapUntrusted(previews.join('\n\n'), origin),
       `Saved ${args.format.toUpperCase()} to: ${paths.join(', ')}`,
     ]
-    if (scrollPasses > 0) lines.push(`Scrolled ${scrollPasses} pass(es) first.`)
+    if (scrolled) {
+      lines.push(`Scrolled ${scrolled.passes} pass(es) first.`)
+      if (scrolled.collected) {
+        lines.push(
+          `This page keeps only the items near the screen, so the rows were collected while scrolling down from the top.${STOP_NOTES[scrolled.collected]}`,
+        )
+      }
+    }
     const auto = result.datasets[0]?.fields
     if (args.mode === 'auto' && auto) {
       lines.push(
@@ -305,34 +324,107 @@ export async function watchRequests(
   }
 }
 
-/** Scrolls until the page stops growing or the pass budget is spent; returns passes made. */
-async function scrollToLoad(
+/** Why the reading on the way down ended. */
+type CollectEnd = 'end' | 'maxRows' | 'time'
+
+const STOP_NOTES: Record<CollectEnd, string> = {
+  end: '',
+  maxRows: ' It stopped at maxRows; the list goes on.',
+  time: ' It ran out of time before the end, so later rows are missing.',
+}
+
+interface ScrolledExtract {
+  result: ExtractPageResult
+  passes: number
+  /** Set when the rows had to be collected on the way down. */
+  collected?: CollectEnd
+}
+
+/**
+ * Scrolls until the page stops growing or the pass budget is spent, then reads
+ * it. A list that dropped rows on the way is read again from the top, step by
+ * step, and the reads are joined.
+ */
+async function extractScrolling(
   session: ProtocolApi,
   passes: number,
   ctx: ToolContext,
   pageId: number,
-): Promise<number> {
-  const pass = (scroll: boolean) =>
-    runInPage<{ height: number }>(
+  page: { read: () => Promise<ExtractPageResult>; maxRows: number },
+): Promise<ScrolledExtract> {
+  const pass = (move: boolean | 'top' | 'down') =>
+    runInPage<ScrollPosition>(
       session,
-      `(${scrollPassInPage.toString()})(${scroll})`,
+      `(${scrollPassInPage.toString()})(${JSON.stringify(move)})`,
     )
   // A hidden tab gets no scroll events, so the page would never load more.
   await ensureInputFocus(session)
+  const budget = startCallBudget(ctx)
   const requests = await watchRequests(ctx, pageId)
   try {
+    if ((await pass(false)).top > 0) {
+      const pending = requests?.inFlight() ?? 0
+      await pass('top')
+      await settleAfterStep(pending, requests, ctx)
+    }
+    let result = await page.read()
+    let isDropping = false
     let made = 0
-    for (let index = 0; index < passes; index++) {
+    let isGrowing = true
+    while (isGrowing && made < passes) {
       const { height } = await pass(true)
       const scrolledAt = Date.now()
       made += 1
-      if (!(await grewAfterScroll(pass, height, scrolledAt, requests, ctx))) {
-        break
+      isGrowing = await grewAfterScroll(pass, height, scrolledAt, requests, ctx)
+      const next = await page.read()
+      isDropping ||= rowsWereDropped(result.datasets, next.datasets)
+      result = next
+    }
+    if (!isDropping) return { result, passes: made }
+
+    const collector = new RowCollector()
+    // While the page still grows, reaching its end would only load more.
+    const goal = isGrowing ? (await pass(false)).height : Infinity
+    const collect = async (): Promise<CollectEnd> => {
+      let move: 'top' | 'down' = 'top'
+      let last = -1
+      for (;;) {
+        const pending = requests?.inFlight() ?? 0
+        await pass(move)
+        await settleAfterStep(pending, requests, ctx)
+        const { top, bottom, height } = await pass(false)
+        collector.add((await page.read()).datasets)
+        if (collector.isFull(page.maxRows)) return 'maxRows'
+        if (bottom >= Math.min(height, goal) - 2 || top <= last) return 'end'
+        if (budget.expired()) return 'time'
+        last = top
+        move = 'down'
       }
     }
-    return made
+    const collected = await collect()
+    collector.addUnseen(result.datasets)
+    return {
+      result: { datasets: collector.datasets(page.maxRows) },
+      passes: made,
+      collected,
+    }
   } finally {
     requests?.dispose()
+  }
+}
+
+/** Waits until the page has shown, and if need be loaded, what a step revealed. */
+async function settleAfterStep(
+  pendingBefore: number,
+  requests: RequestActivity | undefined,
+  ctx: Pick<ToolContext, 'signal'>,
+): Promise<void> {
+  const giveUpAt = Date.now() + STEP_REQUESTS_MAX_MS
+  let idle = 0
+  while (idle < 2 && Date.now() < giveUpAt) {
+    await abortableDelay(STEP_POLL_MS, ctx.signal)
+    // Requests that were open before the step (a long poll) do not count.
+    idle = (requests?.inFlight() ?? 0) > pendingBefore ? 0 : idle + 1
   }
 }
 
