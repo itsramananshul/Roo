@@ -33,6 +33,7 @@ import {
   type MouseButton,
 } from './mouse'
 import { ElementCoveredError, findCoveringElement } from './occlusion'
+import { setPickerValue } from './picker-field'
 
 export interface ClickOptions {
   button?: MouseButton | string
@@ -218,6 +219,7 @@ export class Input {
     opts: FillOptions = {},
   ): Promise<{ x: number; y: number } | undefined> {
     await scrollIntoView(session, backendNodeId)
+    if (await setPickerValue(session, backendNodeId, value)) return undefined
     const coords = await this.focusForFill(session, backendNodeId)
     await assertTakesText(session, backendNodeId)
 

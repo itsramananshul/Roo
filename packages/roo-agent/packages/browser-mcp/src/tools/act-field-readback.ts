@@ -70,16 +70,34 @@ export function formatFieldReadback(
   if (field.secret) {
     return `${name} (password) now holds ${field.length} characters.`
   }
+  if (field.picker === 'part' && !field.text) {
+    return `${name} is one part of a date or time that has no value until every part is filled.`
+  }
   const lines = [
     `${name} (${field.kind}) now contains ${field.length} characters:`,
     quote(field.text),
   ]
-  if (intended !== undefined && normalize(field.text) !== normalize(intended)) {
+  if (intended !== undefined && !holds(field, intended)) {
     lines.push(
-      `It does not match the ${intended.length}-character value you filled. Fill it again (fill replaces the whole content); do not type more into it.`,
+      field.picker
+        ? `This field cannot hold exactly ${JSON.stringify(intended)}; this is what it made of it.`
+        : `It does not match the ${intended.length}-character value you filled. Fill it again (fill replaces the whole content); do not type more into it.`,
     )
   }
   return lines.join('\n')
+}
+
+/** Whether the field holds the value that was filled. */
+function holds(field: FieldText, value: string): boolean {
+  // One part of a date ("14") never equals the whole date.
+  if (field.picker === 'part') return true
+  if (field.picker) {
+    // Written its own way: "#FF0000" as "#ff0000", "5.0" as "5".
+    const plain = (text: string) => text.trim().toLowerCase().replace(' ', 't')
+    if (plain(field.text) === plain(value)) return true
+    return value.trim() !== '' && Number(field.text) === Number(value)
+  }
+  return normalize(field.text) === normalize(value)
 }
 
 function quote(text: string): string {
