@@ -94,6 +94,23 @@ function canWait(job: ScheduledJob, slot: string): boolean {
   return scheduledSlot(job, new Date(next)) === slot
 }
 
+/** How long to wait between two looks for the server; doubles up to the max. */
+const SERVER_WAIT_MS = 250
+const SERVER_WAIT_MAX_MS = 5_000
+
+/**
+ * Resolves once the server answers. The launcher starts it after the browser,
+ * so it is never there yet when the browser starts. Each look calls an
+ * extension API for the server's address, which keeps this worker alive.
+ */
+async function serverAnswers(): Promise<void> {
+  let delayMs = SERVER_WAIT_MS
+  while ((await listScheduledJobsOrNull()) === null) {
+    await new Promise((resolve) => setTimeout(resolve, delayMs))
+    delayMs = Math.min(delayMs * 2, SERVER_WAIT_MAX_MS)
+  }
+}
+
 /** The server could not be reached, so no run row could be written. */
 class ServerUnreachableError extends Error {
   constructor() {
@@ -124,8 +141,7 @@ export const scheduledJobRuns = async () => {
   // Every read below distinguishes an unreachable server from an empty list.
   // Treating the two alike would look like "nothing is scheduled": alarms would
   // not be rebuilt on startup and schedules would quietly stop firing, with no
-  // failed run to show for it. Skipping the pass instead leaves the next
-  // startup to retry.
+  // failed run to show for it. The startup pass waits for the server first.
   const recoverOrphanedRuns = async () => {
     const loaded = await listRunsWithLiveIdsOrNull()
     if (loaded === null) return
@@ -461,6 +477,11 @@ export const scheduledJobRuns = async () => {
       // The last one can be hours away. Without this, another open profile
       // would do it by then, without the apps connected here.
       await announceRuns(missed, now)
+      // An alarm that went off before the server was up left a retry, which
+      // would do the task a second time.
+      for (const job of missed) {
+        await clearRetryAlarms(job.id).catch((error) => logError(error))
+      }
       for (const job of missed) {
         // One that was deleted meanwhile must not keep the rest from running.
         await executeScheduledJob(job.id, {
@@ -590,6 +611,7 @@ export const scheduledJobRuns = async () => {
   })
 
   const recoverAndCatchUp = async () => {
+    await serverAnswers()
     await recoverOrphanedRuns()
     await syncAlarmState()
     await runMissedJobs()
