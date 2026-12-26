@@ -14,6 +14,7 @@ import {
   createMockLanguageModel,
   shouldUseMockLLM,
 } from '../lib/clients/llm/mock-language-model'
+import { normalizeProviderAddress } from '../lib/clients/llm/provider-address'
 import {
   CODEX_SDK_BASE_URL,
   createCodexFetch,
@@ -263,7 +264,7 @@ export async function createLanguageModel(
   if (!factory) throw new Error(`Unknown provider: ${provider}`)
   return {
     model: factory({
-      ...config,
+      ...normalizeProviderAddress(config),
       headers: resolveProviderHeaders(config.headers, config.conversationId),
     })(config.model) as LanguageModel,
   }
