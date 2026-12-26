@@ -360,6 +360,7 @@ export class AcpxProvider {
       agentRegistry: createAgentRegistry({
         overrides: this.settings.agentRegistryOverrides,
       }),
+      agentProcessEnv: this.settings.agentProcessEnv,
       permissionMode: (this.settings.permissionMode ??
         DEFAULT_PERMISSION_MODE) as AcpRuntimeOptions['permissionMode'],
       nonInteractivePermissions: (this.settings.nonInteractivePermissions ??

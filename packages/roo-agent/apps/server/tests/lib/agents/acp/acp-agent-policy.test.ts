@@ -244,9 +244,11 @@ describe('buildAcpAgentPolicy', () => {
     if (!Array.isArray(override)) throw new Error('Expected custom argv')
     const rendered = renderArgv(override)
     expect(rendered).toContain('@scope/my-agent-acp')
-    // Custom env rides at the process-launch boundary.
-    expect(rendered).toContain('MY_AGENT_KEY')
-    expect(rendered).toContain('secret')
+    // Custom env goes to the process environment: a command line can be read
+    // by other programs and is saved with the session.
+    expect(rendered).not.toContain('secret')
+    expect(JSON.stringify(policy.agentProcessEnv)).toContain('MY_AGENT_KEY')
+    expect(JSON.stringify(policy.agentProcessEnv)).toContain('secret')
     expect(policy.sessionOptions).toEqual({
       model: 'gpt-x',
       systemPrompt: {

@@ -722,6 +722,7 @@ export class AcpAgentRuntime {
         sessionMode: 'persistent',
         stateDir: this.stateDir,
         agentRegistryOverrides: policy.agentRegistryOverrides,
+        agentProcessEnv: policy.agentProcessEnv,
         permissionMode: 'approve-all',
         nonInteractivePermissions: 'deny',
         mcpServers: policy.mcpServers,

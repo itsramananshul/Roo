@@ -119,7 +119,13 @@ export async function probeAcpAgent(
   }
   signal?.addEventListener('abort', onAbort, { once: true })
   try {
-    const result = await runProbe({ argv, cwd, authPolicy: 'skip', timeoutMs })
+    const result = await runProbe({
+      argv,
+      cwd,
+      authPolicy: 'skip',
+      timeoutMs,
+      env: launcher.env,
+    })
     return signal?.aborted ? cancelledResult() : normalizeProbeResult(result)
   } finally {
     signal?.removeEventListener('abort', onAbort)

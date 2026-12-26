@@ -42,6 +42,8 @@ export interface AcpAgentPolicy {
   cwd: string
   sessionKey: string
   agentRegistryOverrides: Record<string, string | string[]>
+  /** Start-up environment of the agent process. May hold keys: never log it. */
+  agentProcessEnv?: Record<string, string>
   mcpServers: AcpxMcpServerConfig[]
   sessionOptions: SessionAgentOptions
   /**
@@ -91,6 +93,7 @@ export async function buildAcpAgentPolicy(
     cwd: input.agent.workingDirectory?.trim() || workspace,
     sessionKey: deriveAcpSessionKey(input.agent.id, input.conversationId),
     agentRegistryOverrides: { [adapter]: launcher.argv },
+    ...(launcher.env ? { agentProcessEnv: launcher.env } : {}),
     mcpServers: buildAcpMcpServers({
       serverPort: input.serverPort,
       browserToolLeaseToken: input.browserToolLeaseToken,
