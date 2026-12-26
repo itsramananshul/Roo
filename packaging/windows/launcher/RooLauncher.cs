@@ -174,7 +174,7 @@ static class RooLauncher
             string[] argv = Environment.GetCommandLineArgs();
             if (argv.Length == 2 || browserSwitches.Length > 0) target = argv[argv.Length - 1];
         }
-        if (!AcceptableOpenTarget(target)) return null;
+        if (!AcceptableOpenTarget(target) && !IsRooPageFromJumpList(target)) return null;
         Log("asked to open " + (target.Length > 200 ? target.Substring(0, 200) + "..." : target));
         return target;
     }
@@ -196,6 +196,16 @@ static class RooLauncher
                 switches.Append(' ').Append(Quote(arg));
         }
         return switches.ToString();
+    }
+
+    // The jump list's Recently closed pages can be Roo's own: a page of the app,
+    // or a saved chat. Nothing else may follow, because the app acts on some
+    // addresses by itself (`?q=` sends the agent a message).
+    static bool IsRooPageFromJumpList(string target)
+    {
+        return browserSwitches.Contains("--win-jumplist-action=") &&
+            Regex.IsMatch(target, "^chrome-extension://" + ExtensionId + "/app\\.html" +
+                "(#/[a-z/-]*(\\?conversationId=[A-Za-z0-9_-]+)?)?\\z");
     }
 
     static bool AcceptableOpenTarget(string target)
