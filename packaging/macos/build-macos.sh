@@ -658,6 +658,23 @@ start_server() {
     "$SERVER_BIN" --config "$DATA_ROOT/server.config.json" >>"$LOG_DIR/server.log" 2>&1 &
   SERVER_PID=$!
 }
+cleanup() {
+  if [ -n "${SERVER_PID:-}" ] && kill -0 "$SERVER_PID" 2>/dev/null; then
+    kill "$SERVER_PID" 2>/dev/null || true
+    wait "$SERVER_PID" 2>/dev/null || true
+  fi
+}
+trap cleanup EXIT
+trap 'exit 0' INT TERM
+
+# chrome://restart and Relaunch replace the browser process: a relauncher
+# starts a new browser with the same arguments, so the first PID alone does
+# not tell whether Roo is still open.
+browser_running() {
+  kill -0 "$BROWSER_PID" 2>/dev/null ||
+    /usr/bin/pgrep -f "user-data-dir=$PROFILE_DIR" >/dev/null 2>&1
+}
+
 start_server
 
 healthy=0
@@ -697,6 +714,7 @@ if [ "$needs_setup" -eq 1 ]; then
     case "$targets" in
       *"$extension_prefix"*) extension_ready=1; break ;;
     esac
+    browser_running || exit 0
     /bin/sleep 0.25
   done
   if [ "$extension_ready" -eq 1 ]; then
@@ -706,27 +724,11 @@ if [ "$needs_setup" -eq 1 ]; then
         : > "$SETUP_MARKER"
         break
       fi
+      browser_running || exit 0
       /bin/sleep 0.25
     done
   fi
 fi
-
-cleanup() {
-  if [ -n "${SERVER_PID:-}" ] && kill -0 "$SERVER_PID" 2>/dev/null; then
-    kill "$SERVER_PID" 2>/dev/null || true
-    wait "$SERVER_PID" 2>/dev/null || true
-  fi
-}
-trap cleanup EXIT
-trap 'exit 0' INT TERM
-
-# chrome://restart and Relaunch replace the browser process: a relauncher
-# starts a new browser with the same arguments, so the first PID alone does
-# not tell whether Roo is still open.
-browser_running() {
-  kill -0 "$BROWSER_PID" 2>/dev/null ||
-    /usr/bin/pgrep -f "user-data-dir=$PROFILE_DIR" >/dev/null 2>&1
-}
 
 # Keep the server up for as long as the browser is open. If it exits, every
 # task in every tab loses its agent, so start it again; interrupted runs
