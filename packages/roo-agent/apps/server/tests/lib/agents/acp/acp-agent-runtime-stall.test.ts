@@ -31,6 +31,7 @@ interface ProbeResult {
   requests: string[]
   /** Instructions given with each session new/load. */
   systemPrompts: string[]
+  promptTexts: string[]
   /** Agent processes started, and how many were still alive at the end. */
   launches: number
   alive: number
@@ -215,5 +216,16 @@ describe('AcpAgentRuntime when the access mode changes mid-conversation', () => 
     expect(result.systemPrompts[0]).toContain('## Full access')
     expect(result.systemPrompts[1]).toContain('## Manual mode')
     expect(result.systemPrompts[1]).not.toContain('## Full access')
+  }, 60_000)
+
+  it('tells a custom agent the mode rules in the message, once per mode', async () => {
+    // OpenCode and other custom CLIs ignore `_meta.systemPrompt`.
+    const { promptTexts } = await probe('reply', 'switch-mode')
+    expect(promptTexts).toHaveLength(3)
+    expect(promptTexts[0]).toContain('## Full access')
+    expect(promptTexts[0]).toContain('one')
+    expect(promptTexts[1]).not.toContain('## Full access')
+    expect(promptTexts[2]).toContain('## Manual mode')
+    expect(promptTexts[2]).toContain('three')
   }, 60_000)
 })

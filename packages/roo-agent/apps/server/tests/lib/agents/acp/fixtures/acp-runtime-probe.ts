@@ -18,8 +18,9 @@
  * - `stop`: the first turn is aborted and its stream cancelled (Stop), and a
  *   second turn starts right away.
  * - `one`: a single turn, read to its end.
- * - `switch-mode`: a Full access turn, then a Manual turn. `systemPrompts`
- *   lists the instructions each session new/load gave the agent.
+ * - `switch-mode`: two Full access turns, then a Manual turn. `systemPrompts`
+ *   lists the instructions each session new/load gave the agent, and
+ *   `promptTexts` what each prompt said.
  * - `watch`: a single turn, aborted after `PROBE_WATCH_MS`.
  * - `stop-setup`: a single turn, stopped after 500 ms (while a hanging agent
  *   is still starting).
@@ -158,7 +159,8 @@ try {
     turns.push(await turn('two'))
   } else if (plan === 'switch-mode') {
     turns.push(await turn('one', { accessMode: 'full' }))
-    turns.push(await turn('two', { accessMode: 'manual' }))
+    turns.push(await turn('two', { accessMode: 'full' }))
+    turns.push(await turn('three', { accessMode: 'manual' }))
   } else if (plan === 'stop-setup') {
     turns.push(await turn('one', { abortAfterMs: 500, stop: true }))
   } else if (plan === 'watch') {
@@ -182,6 +184,7 @@ const requests = (existsSync(log) ? readFileSync(log, 'utf8') : '')
         method: string
         pid: number
         systemPrompt?: string
+        promptText?: string
       },
   )
 const pids = [...new Set(requests.map((request) => request.pid))]
@@ -211,6 +214,6 @@ for (const pid of pids) {
 }
 rmSync(dir, { recursive: true, force: true })
 process.stdout.write(
-  `${JSON.stringify({ turns, requests: requests.map((r) => r.method), systemPrompts: requests.filter((r) => /^session\/(new|load|resume)$/.test(r.method)).map((r) => r.systemPrompt ?? ''), launches: pids.length, alive: alive.length, orphans, error })}\n`,
+  `${JSON.stringify({ turns, requests: requests.map((r) => r.method), systemPrompts: requests.filter((r) => /^session\/(new|load|resume)$/.test(r.method)).map((r) => r.systemPrompt ?? ''), promptTexts: requests.filter((r) => r.method === 'session/prompt').map((r) => r.promptText ?? ''), launches: pids.length, alive: alive.length, orphans, error })}\n`,
 )
 process.exit(0)

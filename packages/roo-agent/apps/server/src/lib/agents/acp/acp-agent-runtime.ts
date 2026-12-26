@@ -83,6 +83,8 @@ interface ActiveAcpSession {
   provider: AcpxProvider
   policyFingerprint: string
   hasHistory: boolean
+  /** Sent with the next message; cleared once a turn has carried it. */
+  promptInstructions?: string
   idleTimer: ReturnType<typeof setTimeout> | null
   /** Live agent processes of this session, from acpx's spawn/exit hooks. */
   pids: Set<number>
@@ -372,7 +374,10 @@ export class AcpAgentRuntime {
           )
         },
         onFinish: async ({ messages, isAborted }) => {
-          if (!failed && !isAborted) session.hasHistory = true
+          if (!failed && !isAborted) {
+            session.hasHistory = true
+            session.promptInstructions = undefined
+          }
           await input.onFinish?.({ messages, isAborted })
         },
         onError: (error) => {
@@ -478,7 +483,9 @@ export class AcpAgentRuntime {
     const messages =
       resume ??
       (session.hasHistory ? latestUserTurn(input.messages) : input.messages)
-    const modelMessages = await convertHistory(messages)
+    const modelMessages = await convertHistory(
+      withInstructions(messages, session.promptInstructions),
+    )
     let turnError: unknown
     // Aborted by the stall watchdog only; Stop arrives on the turn's signal.
     const nudge = new AbortController()
@@ -670,9 +677,10 @@ export class AcpAgentRuntime {
       setup,
     )
 
-    const session = {
+    const session: ActiveAcpSession = {
       provider,
       pids,
+      promptInstructions: policy.promptInstructions,
       policyFingerprint: fingerprint,
       hasHistory,
       idleTimer: null,
@@ -1528,6 +1536,21 @@ async function convertHistory(messages: UIMessage[]): Promise<ModelMessage[]> {
     logger.warn('Continuing ACP turn without incompatible saved history')
     return convertToModelMessages(latest)
   }
+}
+
+/** Puts Roo's instructions in front of the last user message. */
+function withInstructions(
+  messages: UIMessage[],
+  instructions: string | undefined,
+): UIMessage[] {
+  const index = messages.findLastIndex((message) => message.role === 'user')
+  const target = messages[index]
+  if (!instructions || !target) return messages
+  const text = `[Instructions from Roo]\n${instructions}\n[End of instructions]\n\n`
+  return messages.with(index, {
+    ...target,
+    parts: [{ type: 'text', text }, ...target.parts],
+  })
 }
 
 function latestUserTurn(messages: UIMessage[]): UIMessage[] {
