@@ -1239,21 +1239,29 @@ export class ChatService {
   }
 
   /**
-   * An agent's history without the messages it refused and another agent has
-   * answered since, or it would do them a second time.
+   * An agent's history without the messages it refused that another agent took
+   * over and answered since, or it would do them a second time.
    */
   private withoutPassedOn(
     conversationId: string,
+    owner: string,
     own: UIMessage[],
   ): UIMessage[] {
     const all = this.fullTranscript(conversationId, own)
     const answered = new Set(
       all.slice(0, all.findLastIndex(isAnswer) + 1).map(({ id }) => id),
     )
+    // Another agent may as well have answered something else.
+    const passedOn = new Set(
+      (this.sharedHistory.get(conversationId) ?? [])
+        .filter(({ id }) => answered.has(id))
+        .filter((message) => savedBy(message) !== owner)
+        .map(({ id }) => id),
+    )
     const lastAnswer = own.findLastIndex(isAnswer)
     return own.filter(
       (message, index) =>
-        index < lastAnswer || !isRefused(message) || !answered.has(message.id),
+        index < lastAnswer || !isRefused(message) || !passedOn.has(message.id),
     )
   }
 
@@ -2440,7 +2448,11 @@ export class ChatService {
     // so one is closed here before the turn starts.
     session.agent.messages = closeUnfinishedToolParts(
       mergeUndeliveredSteers(
-        this.withoutPassedOn(request.conversationId, session.agent.messages),
+        this.withoutPassedOn(
+          request.conversationId,
+          historyOwner('browseros'),
+          session.agent.messages,
+        ),
         this.takeUndeliveredSteers(request, session.agent.messages),
       ),
     )
@@ -2835,7 +2847,7 @@ export class ChatService {
     // Instructions an earlier stopped run never delivered join the history
     // before this turn's message. In place: other closures hold this array.
     const withNotes = mergeUndeliveredSteers(
-      this.withoutPassedOn(request.conversationId, history),
+      this.withoutPassedOn(request.conversationId, agent.id, history),
       this.takeUndeliveredSteers(request, history),
     )
     history.splice(0, history.length, ...withNotes)
