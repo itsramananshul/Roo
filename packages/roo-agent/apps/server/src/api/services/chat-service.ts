@@ -169,6 +169,7 @@ import {
   planRunRecovery,
   type RunResumedMetadata,
   requestInHistory,
+  requestInProgress,
   resumeAfterRestartMessage,
   resumesInARow,
   runAbandonedMessage,
@@ -1135,15 +1136,15 @@ export class ChatService {
     const note = plan.kind === 'answered' ? undefined : plan.note
     request.messageId = note?.id ?? crypto.randomUUID()
     request.retry = note !== undefined || undefined
-    const { knows, work } = workOfOthers(
+    const { knows, work, later } = workOfOthers(
       all,
-      plan.request,
+      plan,
       own.filter((message) => message.id !== note?.id),
     )
-    if (!knows || work.length > 0) {
+    if (!knows || work.length > 0 || later.length > 0) {
       // Another agent worked on it, whose part this one is never sent. It
       // needs the pictures and documents too.
-      request.message = handOverMessage(all, plan, work)
+      request.message = handOverMessage(all, plan, work, later)
       return asked
     }
     request.message = continueMessage(plan)
@@ -1372,7 +1373,13 @@ export class ChatService {
     if (first && steers.length > 0) {
       // They become one message, which keeps the id of the first.
       this.recordDelivered(request.conversationId, [
-        { id: first.id, text: steers.join('\n\n') },
+        {
+          id: first.id,
+          text: steers.join('\n\n'),
+          ...(outcome.produced &&
+            !outcome.openEnded &&
+            !changedMode && { isNext: true }),
+        },
       ])
     }
     const goal = activeGoal(request.conversationId)
@@ -2827,15 +2834,16 @@ export class ChatService {
         return page ? [{ id: tab.id, url: page.url }] : []
       })
       const added = record.progress.messages ?? []
+      const current = requestInProgress(record)
       const requestSaved =
         (await this.saveRunMessages(record)) ||
         (await this.isRequestSaved(record))
       const request = followUpRequest(
         hydrated.request,
-        resumeAfterRestartMessage(record.userRequest, {
+        resumeAfterRestartMessage(current.text, {
           droppedCustomMcpServers: customMcpServerNames,
-          requestUnsaved: !requestSaved,
-          added: added.map((message) => message.text),
+          requestUnsaved: !requestSaved || current.isLater,
+          added: current.added,
         }),
         browserContextForResume(hydrated.request.browserContext, pages),
       )
@@ -2913,7 +2921,7 @@ export class ChatService {
             request: record.userRequest,
             ...(requestId && { requestId }),
           },
-      userText: record.userRequest,
+      userText: requestInProgress(record).text,
     })
     const last = record.progress.messages?.at(-1)?.id ?? requestId
     if (requestSaved && last) this.takesOver.set(request, last)
@@ -2986,7 +2994,10 @@ export class ChatService {
           ]
       await this.persistConversation({
         id: conversationId,
-        messages: [...history, runAbandonedMessage(reason, record.userRequest)],
+        messages: [
+          ...history,
+          runAbandonedMessage(reason, requestInProgress(record).text),
+        ],
         targetType: stored?.targetType ?? target?.type ?? 'browseros',
         origin: stored?.origin,
         agentId: stored?.agentId ?? target?.agentId,
