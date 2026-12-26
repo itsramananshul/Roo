@@ -3,7 +3,7 @@ import { parse } from 'jsonc-parser'
 import type { McpServerSpec } from '../types'
 import { jsonText } from './json-text'
 import { editEntry } from './keep'
-import { buildEntryValue, type ResolvedShapes, transformKey } from './shape'
+import { type ResolvedShapes, transformKey } from './shape'
 
 /**
  * JSON / JSONC config emitter. Only the text of the server's own entry
@@ -31,7 +31,7 @@ export function jsonAdd(
   shapes: ResolvedShapes,
 ): string {
   const key = transformKey(name, shapes.stdio)
-  return editEntry(raw, shapes, key, buildEntryValue(spec, shapes), jsonText)
+  return editEntry(raw, shapes, key, spec, jsonText)
 }
 
 export function jsonRemove(

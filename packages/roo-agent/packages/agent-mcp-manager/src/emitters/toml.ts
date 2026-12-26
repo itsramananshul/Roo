@@ -2,7 +2,7 @@ import TOML from '@iarna/toml'
 
 import type { McpServerSpec } from '../types'
 import { editEntry, readSettings } from './keep'
-import { buildEntryValue, type ResolvedShapes, transformKey } from './shape'
+import { type ResolvedShapes, transformKey } from './shape'
 import { tomlText } from './toml-text'
 
 /**
@@ -35,7 +35,7 @@ export function tomlAdd(
   const key = transformKey(name, shapes.stdio)
   // Codex expects `http_headers` (not `headers`) for the header map on
   // http entries. `HttpShape.headerField` in the catalog handles that.
-  return editEntry(raw, shapes, key, buildEntryValue(spec, shapes), tomlText)
+  return editEntry(raw, shapes, key, spec, tomlText)
 }
 
 export function tomlRemove(

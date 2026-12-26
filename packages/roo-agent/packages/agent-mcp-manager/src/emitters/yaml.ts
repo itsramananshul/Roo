@@ -2,7 +2,7 @@ import YAML from 'yaml'
 
 import type { McpServerSpec } from '../types'
 import { editEntry } from './keep'
-import { buildEntryValue, type ResolvedShapes, transformKey } from './shape'
+import { type ResolvedShapes, transformKey } from './shape'
 import { yamlText } from './yaml-text'
 
 /**
@@ -34,7 +34,7 @@ export function yamlAdd(
   shapes: ResolvedShapes,
 ): string {
   const key = transformKey(name, shapes.stdio)
-  return editEntry(raw, shapes, key, buildEntryValue(spec, shapes), yamlText)
+  return editEntry(raw, shapes, key, spec, yamlText)
 }
 
 export function yamlRemove(

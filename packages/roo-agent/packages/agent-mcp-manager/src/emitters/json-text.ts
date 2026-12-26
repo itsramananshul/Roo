@@ -1,21 +1,20 @@
 import {
-  applyEdits,
   type Edit,
   findNodeAtLocation,
-  getNodeValue,
   type Node,
   type ParseError,
   parse,
   parseTree,
 } from 'jsonc-parser'
 import {
-  changedFields,
   type Entry,
   type EntryPath,
   indentAt,
   lineBreakOf,
   lineStart,
   previousLineEnd,
+  type Span,
+  splice,
   type TextFormat,
 } from './keep'
 
@@ -33,8 +32,29 @@ export const jsonText: TextFormat = {
     if (errors.length > 0) throw new Error('not valid JSON')
     return value
   },
-  set: (raw, path, value) => applyEdits(raw, setEdits(plain(raw), path, value)),
-  remove: (raw, path) => applyEdits(raw, removeEdits(plain(raw), path)),
+  set(raw, path, value, fields) {
+    if (!fields) return edit(raw, path, (text) => setEdits(text, path, value))
+    return fields.reduce(
+      (next, field) =>
+        edit(next, path, (text, root, own) =>
+          fieldEdits(text, root, own, field, value[field]),
+        ),
+      raw,
+    )
+  },
+  remove: (raw, path) => edit(raw, path, (text) => removeEdits(text, path)),
+}
+
+function edit(
+  raw: string,
+  path: EntryPath,
+  find: (text: string, root?: Node, own?: Node) => Edit[],
+): string {
+  const text = plain(raw)
+  const root = parseTree(text)
+  const own = root && findNodeAtLocation(root, [...path])
+  const spans: Span[] = own?.parent ? [[own.parent.offset, end(own)]] : []
+  return splice(raw, find(text, root, own), spans)
 }
 
 /**
@@ -69,19 +89,26 @@ function setEdits(text: string, path: EntryPath, value: Entry): Edit[] {
     : insertEdits(text, root, root, path[0], { [path[1]]: value })
 }
 
+function fieldEdits(
+  text: string,
+  root: Node | undefined,
+  own: Node | undefined,
+  field: string,
+  value: unknown,
+): Edit[] {
+  if (!root || !own) throw new Error('no entry')
+  const node = findNodeAtLocation(own, [field])
+  return node
+    ? replaceEdits(text, root, node, value)
+    : insertEdits(text, root, own, field, value)
+}
+
 function replaceEdits(
   text: string,
   root: Node,
   own: Node,
-  value: Entry,
+  value: unknown,
 ): Edit[] {
-  const fields = changedFields(getNodeValue(own), value)
-  if (fields) {
-    return fields.flatMap((field) => {
-      const node = findNodeAtLocation(own, [field])
-      return node ? [replaceNode(node, JSON.stringify(value[field]))] : []
-    })
-  }
   const isOneLine = !text.slice(root.offset, end(root)).includes('\n')
   const content = isOneLine
     ? JSON.stringify(value)
@@ -91,11 +118,7 @@ function replaceEdits(
         indentAt(text, own.offset),
         lineBreakOf(text),
       )
-  return [replaceNode(own, content)]
-}
-
-function replaceNode(node: Node, content: string): Edit {
-  return { offset: node.offset, length: node.length, content }
+  return [{ offset: own.offset, length: own.length, content }]
 }
 
 function insertEdits(
@@ -103,7 +126,7 @@ function insertEdits(
   root: Node,
   parent: Node,
   name: string,
-  value: Entry,
+  value: unknown,
 ): Edit[] {
   if (parent.type !== 'object') throw new Error('not an object')
   const last = parent.children?.at(-1)

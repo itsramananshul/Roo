@@ -1,12 +1,14 @@
 import YAML from 'yaml'
 import {
-  changedFields,
   cutLines,
   type Entry,
   insertLines,
+  isRecord,
   lineBreakOf,
   lineEnd,
   lineStart,
+  type Span,
+  splice,
   type TextFormat,
 } from './keep'
 
@@ -19,7 +21,7 @@ export const yamlText: TextFormat = {
     return read(raw).toJS()
   },
 
-  set(raw, [block, name], value) {
+  set(raw, [block, name], value, fields) {
     const root = read(raw).contents
     if (!root) {
       return insertLines(raw, raw.length, print({ [block]: { [name]: value } }))
@@ -34,7 +36,14 @@ export const yamlText: TextFormat = {
     const map = mapOf(servers.value)
     const own = pairIn(map, name)
     if (!own) return append(raw, map, { [name]: value })
-    return replace(raw, map, own, name, value)
+    if (!fields?.every((field) => canSet(own, field, value[field]))) {
+      return replace(raw, map, own, name, value)
+    }
+    return fields.reduce((next, field) => {
+      const list = pairIn(mapOf(read(next).contents), block)?.value
+      const entry = mapOf(pairIn(mapOf(list), name)?.value)
+      return setField(next, entry, field, value[field])
+    }, raw)
   },
 
   remove(raw, [block, name]) {
@@ -43,19 +52,23 @@ export const yamlText: TextFormat = {
     const own = pairIn(map, name)
     if (!servers || !own) return raw
     if (map.flow) return cutFromBrackets(raw, map, own)
-    const [start, end] = linesOf(raw, own)
-    if (map.items.length > 1) return cutLines(raw, start, end)
-    const key = rangeOf(servers.key)
+    const lines = linesOf(raw, own)
+    const cut = cutLines(raw, lines)
+    if (map.items.length > 1) return splice(raw, [cut], [lines])
+    const [keyStart, keyEnd] = rangeOf(servers.key)
+    const colon = raw.indexOf(':', keyEnd) + 1
     const isAllOfBlock =
-      lineEnd(raw, key[1]) === start &&
-      /^\s*:\s*$/.test(raw.slice(key[1], start)) &&
+      lineEnd(raw, keyEnd) === lines[0] &&
+      /^\s*:\s*$/.test(raw.slice(keyEnd, lines[0])) &&
       // An indented comment below could join a text above the block.
-      /^\s*$|^(?:\r?\n)*\S/.test(raw.slice(end))
-    if (isAllOfBlock) return cutLines(raw, linesOf(raw, servers)[0], end)
+      /^\s*$|^(?:\r?\n)*\S/.test(raw.slice(lines[1]))
+    if (isAllOfBlock) {
+      const all: Span = [linesOf(raw, servers)[0], lines[1]]
+      return splice(raw, [cutLines(raw, all)], [[keyStart, colon], lines])
+    }
     // A comment is left. Without a value the block would no longer be a list.
-    const colon = raw.indexOf(':', key[1]) + 1
-    const without = cutLines(raw, start, end)
-    return `${without.slice(0, colon)} {}${without.slice(colon)}`
+    const empty = { offset: colon, length: 0, content: ' {}' }
+    return splice(raw, [empty, cut], [lines])
   },
 }
 
@@ -99,7 +112,7 @@ function indentOf(raw: string, pair: Pair): string {
 }
 
 /** The lines of a pair, with a comment behind its last value. */
-function linesOf(raw: string, pair: Pair): [start: number, end: number] {
+function linesOf(raw: string, pair: Pair): Span {
   const start = rangeOf(pair.key)[0] - indentOf(raw, pair).length
   let last: unknown = pair
   while (true) {
@@ -113,12 +126,35 @@ function linesOf(raw: string, pair: Pair): [start: number, end: number] {
   return [start, raw[end - 1] === '\n' ? end : lineEnd(raw, end)]
 }
 
+/** A value on one line can take the place of another; a list or map cannot. */
+function canSet(own: Pair, field: string, value: unknown): boolean {
+  if (!YAML.isMap(own.value)) return false
+  const old = pairIn(own.value, field)
+  if (!old) return true
+  return YAML.isScalar(old.value) && !Array.isArray(value) && !isRecord(value)
+}
+
+function setField(
+  raw: string,
+  entry: YAML.YAMLMap,
+  field: string,
+  value: unknown,
+): string {
+  const node = pairIn(entry, field)?.value
+  if (!node) return append(raw, entry, { [field]: value })
+  const [start, end] = rangeOf(node)
+  const content = printLike(YAML.isScalar(node) ? node.type : null, value)
+  const edit = { offset: start, length: end - start, content }
+  return splice(raw, [edit], [[start, end]])
+}
+
 function append(raw: string, map: YAML.YAMLMap, entry: Entry): string {
   const last = map.items.at(-1)
   if (map.flow) {
     const at = last ? rangeOf(last.value ?? last.key)[1] : rangeOf(map)[0] + 1
     const text = printInBrackets(entry).slice(1, -1).trim()
-    return raw.slice(0, at) + (last ? `, ${text}` : text) + raw.slice(at)
+    const content = last ? `, ${text}` : text
+    return splice(raw, [{ offset: at, length: 0, content }], [])
   }
   if (!last) throw new Error('no place for an entry')
   const block = print(entry, indentOf(raw, last))
@@ -132,49 +168,33 @@ function replace(
   name: string,
   value: Entry,
 ): string {
-  const fields = YAML.isMap(own.value)
-    ? changedFields(own.value.toJSON(), value)
-    : null
-  if (fields) {
-    const entry = mapOf(own.value)
-    const spans = fields.map((field) => {
-      const node = pairIn(entry, field)?.value
-      const [start, end] = rangeOf(node)
-      const type = YAML.isScalar(node) ? node.type : undefined
-      return { start, end, text: printLike(type, value[field]) }
-    })
-    return spans
-      .sort((a, b) => b.start - a.start)
-      .reduce((t, s) => t.slice(0, s.start) + s.text + t.slice(s.end), raw)
-  }
   if (map.flow) {
     const [start, end] = rangeOf(own.value)
-    return raw.slice(0, start) + printInBrackets(value) + raw.slice(end)
+    const content = printInBrackets(value)
+    const edit = { offset: start, length: end - start, content }
+    return splice(raw, [edit], [[start, end]])
   }
   const [start, end] = linesOf(raw, own)
   const eol = lineBreakOf(raw)
   const block = print({ [name]: value }, indentOf(raw, own)).split('\n')
   const last = raw[end - 1] === '\n' ? eol : ''
-  return raw.slice(0, start) + block.join(eol) + last + raw.slice(end)
+  const content = block.join(eol) + last
+  const edit = { offset: start, length: end - start, content }
+  return splice(raw, [edit], [[start, end]])
 }
 
 function cutFromBrackets(raw: string, map: YAML.YAMLMap, own: Pair): string {
   const at = map.items.indexOf(own)
   const spanOf = (pair: Pair) =>
     [rangeOf(pair.key)[0], rangeOf(pair.value ?? pair.key)[1]] as const
-  let [start, end] = spanOf(own)
+  const [start, end] = spanOf(own)
   const before = map.items[at - 1]
   const after = map.items[at + 1]
-  const gap = before
-    ? raw.slice(spanOf(before)[1], start)
-    : after
-      ? raw.slice(end, spanOf(after)[0])
-      : ''
-  // A comment between the entries would go with the comma.
-  if (gap.replace(',', '').trim() !== '') throw new Error('not only a comma')
-  if (before) start -= gap.length
-  else end += gap.length
-  return raw.slice(0, start) + raw.slice(end)
+  // With one comma. `splice` refuses it when a comment is in between.
+  const from = before ? spanOf(before)[1] : start
+  const to = !before && after ? spanOf(after)[0] : end
+  const cut = { offset: from, length: to - from, content: '' }
+  return splice(raw, [cut], [[start, end]])
 }
 
 function print(value: Entry, indent = ''): string {

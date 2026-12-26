@@ -81,6 +81,39 @@ export function buildEntryValue(
   return buildHttpEntry(spec, shapes.http)
 }
 
+/**
+ * What the entry becomes when the client already has one. Only the address
+ * and the tag that goes with it are ours to change. Everything else in it was
+ * added by the user or the client, such as Codex's permissions per tool.
+ */
+export function updateEntryValue(
+  current: unknown,
+  spec: McpServerSpec,
+  shapes: ResolvedShapes,
+): Record<string, unknown> {
+  const whole = buildEntryValue(spec, shapes)
+  if (typeof current !== 'object' || !current || Array.isArray(current)) {
+    return whole
+  }
+  const { stdio, http } = shapes
+  const address = buildEntryValue(spec, {
+    ...shapes,
+    stdio: { ...stdio, injects: undefined },
+    http: http && { ...http, injects: undefined },
+  })
+  const kept: Record<string, unknown> = { ...current }
+  delete kept[stdio.argsField ?? 'args']
+  const [oldAddress, ...oldFields] =
+    spec.transport === 'stdio'
+      ? [http?.urlField ?? 'url', http?.headerField ?? 'headers', http?.tagKey]
+      : [stdio.commandField ?? 'command', stdio.envField ?? 'env', stdio.tagKey]
+  if (!(oldAddress in kept)) return { ...kept, ...address }
+  // It was reached the other way before, so those fields go.
+  delete kept[oldAddress]
+  for (const field of oldFields) if (field) delete kept[field]
+  return { ...whole, ...kept, ...address }
+}
+
 function buildStdioEntry(
   spec: Extract<McpServerSpec, { transport: 'stdio' }>,
   shape: StdioShape,
