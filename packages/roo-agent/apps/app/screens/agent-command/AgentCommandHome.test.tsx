@@ -1,0 +1,145 @@
+/**
+ * @license
+ * Copyright 2026 Roo contributors
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+
+import { afterEach, beforeEach, expect, it, mock } from 'bun:test'
+import {
+  connected,
+  mountTree,
+  OPENAI,
+  resetServer,
+} from '@/modules/chat/chat-session.test-harness'
+
+/** Saves the default provider, which every send from here does first. */
+let saveDefault: () => Promise<void>
+mock.module('@/modules/llm-providers/llm-providers.hooks', () => ({
+  useLlmProviders: () => ({
+    providers: connected.providers,
+    selectedProvider: OPENAI,
+    storedDefaultTargetId: OPENAI.id,
+    setDefaultProvider: () => saveDefault(),
+    isLoading: false,
+  }),
+}))
+mock.module('@/modules/browser/capabilities.hooks', () => ({
+  useCapabilities: () => ({ supports: () => true, isLoading: false }),
+}))
+mock.module('@/screens/newtab/index/import-hint.hooks', () => ({
+  useShowImportHint: () => false,
+}))
+mock.module('@/screens/newtab/index/ImportDataHint', () => ({
+  ImportDataHint: () => null,
+}))
+mock.module('@/screens/newtab/index/RecentSites', () => ({
+  RecentSites: () => null,
+}))
+mock.module('@/screens/newtab/index/ScheduleResults', () => ({
+  ScheduleResults: () => null,
+}))
+mock.module('@/components/chat/ChatProviderSelector', () => ({
+  ChatProviderSelector: () => null,
+}))
+mock.module('@/components/elements/AppSelector', () => ({
+  AppSelector: () => null,
+}))
+mock.module('@/components/elements/tab-picker-popover', () => ({
+  TabPickerPopover: () => null,
+}))
+mock.module('@/components/elements/workspace-selector', () => ({
+  WorkspaceSelector: () => null,
+}))
+mock.module('@/modules/mcp/user-integrations.hooks', () => ({
+  useGetUserMCPIntegrations: () => ({ data: undefined }),
+}))
+mock.module('@/modules/workspace/workspace.hooks', () => ({
+  useWorkspace: () => ({ selectedFolder: null }),
+}))
+mock.module('@/screens/sidepanel/index/ChatAccessModeToggle', () => ({
+  ChatAccessModeToggle: () => null,
+}))
+
+const { createElement } = await import('react')
+const { useLocation } = await import('react-router')
+const { toast } = await import('sonner')
+const { AgentCommandHome } = await import('./AgentCommandHome')
+
+let path = ''
+function Page() {
+  const location = useLocation()
+  path = location.pathname + location.search
+  return location.pathname === '/home' ? createElement(AgentCommandHome) : null
+}
+
+let page: Awaited<ReturnType<typeof mountTree>>
+
+beforeEach(async () => {
+  await resetServer()
+  page = await mountTree(createElement(Page), '/home')
+})
+afterEach(async () => {
+  for (const each of toast.getToasts()) toast.dismiss(each.id)
+  await page.unmount()
+})
+
+const box = () => {
+  const element = document.querySelector('textarea') as HTMLTextAreaElement
+  const key = Object.keys(element).find((each) =>
+    each.startsWith('__reactProps$'),
+  )
+  return (
+    element as unknown as Record<
+      string,
+      {
+        value: string
+        readOnly: boolean
+        onChange: (event: unknown) => void
+        onKeyDown: (event: unknown) => void
+      }
+    >
+  )[key ?? '']
+}
+
+async function send(text: string) {
+  await page.run(() => box().onChange({ currentTarget: { value: text } }))
+  await page.run(() =>
+    box().onKeyDown({ key: 'Enter', nativeEvent: {}, preventDefault() {} }),
+  )
+}
+
+it('keeps the message and says so when the server does not answer', async () => {
+  saveDefault = () => Promise.reject(new TypeError('Failed to fetch'))
+  await send('my important long task')
+  expect(path).toBe('/home')
+  expect(box().value).toBe('my important long task')
+  expect(box().readOnly).toBe(false)
+  expect(toast.getToasts()).toHaveLength(1)
+
+  // The same text goes out once the server is back.
+  saveDefault = () => Promise.resolve()
+  await page.run(() =>
+    box().onKeyDown({ key: 'Enter', nativeEvent: {}, preventDefault() {} }),
+  )
+  expect(path).toStartWith('/home/chat?q=my+important+long+task')
+})
+
+it('keeps the message in the box, once, while the server hangs', async () => {
+  let answer = () => {}
+  let saves = 0
+  saveDefault = () => {
+    saves += 1
+    return new Promise((resolve) => {
+      answer = resolve
+    })
+  }
+  await send('my important long task')
+  await page.run(() =>
+    box().onKeyDown({ key: 'Enter', nativeEvent: {}, preventDefault() {} }),
+  )
+  expect(box().value).toBe('my important long task')
+  expect(box().readOnly).toBe(true)
+  expect(saves).toBe(1)
+  await page.run(() => answer())
+  expect(path).toStartWith('/home/chat?q=my+important+long+task')
+})
