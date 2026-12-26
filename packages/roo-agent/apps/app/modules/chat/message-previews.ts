@@ -62,7 +62,8 @@ const BARE_PATH = new RegExp(
   `(?:^|[\\s(\\[<"'])((?:(?:file://)?/|[a-z]:[\\\\/])[^\\s\`"'()<>\\[\\]]*?\\.(?:${EXTENSION_GROUP}))(?=$|[\\s)\\]>"'\`,;:!?]|\\.(?:\\s|$))`,
   'gim',
 )
-const MARKDOWN_IMAGE_TARGET = /!\[[^\]]*\]\(\s*<?([^)\s>]+)>?/g
+// A target in angle brackets may contain spaces and parentheses.
+const MARKDOWN_IMAGE_TARGET = /!\[[^\]]*\]\(\s*(?:<([^<>\n]+)>|([^)\s>]+))/g
 const DATA_URL =
   /data:(image\/(?:png|jpeg|jpg|gif|webp|svg\+xml)|application\/pdf);base64,[A-Za-z0-9+/=]+/g
 
@@ -148,7 +149,7 @@ export function toLocalPath(raw: string): string | null {
 export function findTextPreviewTargets(text: string): PreviewTarget[] {
   const renderedImages = new Set<string>()
   for (const match of text.matchAll(MARKDOWN_IMAGE_TARGET)) {
-    const target = match[1]
+    const target = match[1] ?? match[2]
     if (!target?.startsWith('/')) continue
     // Both spellings: the text below still has the one written in the reply.
     renderedImages.add(target)
