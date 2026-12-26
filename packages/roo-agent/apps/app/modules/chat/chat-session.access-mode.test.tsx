@@ -25,6 +25,10 @@ let refuseMode = false
 let modeHangs = (_method: string) => false
 /** Runs when a message reaches the server, before it takes the turn's mode. */
 let onTurn = async () => {}
+/** Runs once the server has the message, before it answers. */
+let beforeAnswer = async () => {}
+/** Milliseconds until the server answers that it saved a pick. */
+let savingMs = 0
 const strictness = ['full', 'auto', 'manual']
 const scripted = globalThis.fetch
 globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -38,6 +42,7 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     if (strictness.indexOf(turn.accessMode) >= strictness.indexOf(known)) {
       modes.set(turn.conversationId, turn.accessMode)
     }
+    await beforeAnswer()
   }
   const id = path.match(/^\/chat\/([^/]+)\/access-mode$/)?.[1]
   if (!id) return scripted(input, init)
@@ -52,6 +57,7 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   if (!modes.has(id)) return new Response(null, { status: 404 })
   if (request.method === 'PUT') {
     modes.set(id, (await request.json()).accessMode)
+    await Bun.sleep(savingMs)
   }
   return Response.json({ accessMode: modes.get(id) ?? null })
 }) as typeof fetch
@@ -79,6 +85,8 @@ beforeEach(async () => {
   refuseMode = false
   modeHangs = () => false
   onTurn = async () => {}
+  beforeAnswer = async () => {}
+  savingMs = 0
 })
 
 describe('the access mode of a chat', () => {
@@ -471,6 +479,66 @@ describe('the access mode of a chat', () => {
   })
 })
 
+describe('a stricter mode set elsewhere after a looser pick here', () => {
+  /** What both the view and the server are in, once all has settled. */
+  async function settled(panel: Awaited<ReturnType<typeof openChat>>) {
+    window.dispatchEvent(new window.Event('focus'))
+    await panel.settle()
+    const mode = panel.session().accessMode
+    await panel.unmount()
+    return [mode, modes.get(A)]
+  }
+
+  it('stays when another chat was opened before the pick was saved', async () => {
+    saveChat(A, 'auto')
+    saveChat(B, 'auto')
+    const panel = await openChat(A)
+    savingMs = 100
+    await panel.run((s) => {
+      void s.setAccessMode('full')
+    })
+    await panel.settle(20)
+    await panel.run((s) => s.openConversation(B))
+    await panel.settle(120)
+    modes.set(A, 'manual')
+    await panel.run((s) => s.openConversation(A))
+    expect(await settled(panel)).toEqual(['manual', 'manual'])
+  })
+
+  it('stays when the server only answered the pick with an error', async () => {
+    saveChat(A, 'auto')
+    const panel = await openChat(A)
+    refuseMode = true
+    await panel.run((s) => s.setAccessMode('full'))
+    refuseMode = false
+    modes.set(A, 'manual')
+    expect(await settled(panel)).toEqual(['manual', 'manual'])
+  })
+
+  for (const [name, change, end] of [
+    ['stays', () => modes.set(A, 'manual'), 'manual'],
+    // The server only got the message after the pick, and took its mode.
+    ['is not taken from a message sent before', () => modes, 'full'],
+  ] as const) {
+    it(`${name} while the message is on its way`, async () => {
+      saveChat(A, 'auto')
+      const panel = await openChat(A)
+      const pick = async () => {
+        void panel.session().setAccessMode('full')
+        await Bun.sleep(20)
+        expect(modes.get(A)).toBe('full')
+        change()
+      }
+      if (end === 'manual') beforeAnswer = pick
+      else onTurn = pick
+      await panel.run((s) => s.sendMessage({ text: 'hello' }))
+      await panel.settle()
+      expect(sentModes()).toEqual(['auto'])
+      expect(await settled(panel)).toEqual([end, end])
+    })
+  }
+})
+
 describe('the access mode while Try again waits for a slow server', () => {
   /** Presses Try again in a chat; unless told, its state never comes. */
   async function waitingRetry(
@@ -537,6 +605,31 @@ describe('the access mode while Try again waits for a slow server', () => {
       expect(sentModes()).toEqual(['full'])
       expect(modes.get(A)).toBe('full')
       expect(panel.session().accessMode).toBe('full')
+      await panel.unmount()
+    }, 10_000)
+  }
+
+  for (const isSaving of [false, true]) {
+    const when = isSaving ? ', looked at while the pick is saved' : ''
+    it(`keeps a stricter mode set elsewhere after a pick here${when}`, async () => {
+      const { panel, sent } = await waitingRetry('auto', 300)
+      savingMs = isSaving ? 100 : 0
+      await panel.run((s) => {
+        void s.setAccessMode('full')
+      })
+      await panel.settle(20)
+      expect(modes.get(A)).toBe('full')
+      modes.set(A, 'manual')
+      if (isSaving) window.dispatchEvent(new window.Event('focus'))
+      let ranIn: Mode | null | undefined
+      beforeAnswer = async () => {
+        ranIn = modes.get(A)
+      }
+      await sent()
+      await panel.settle()
+      expect(ranIn).toBe('manual')
+      expect(modes.get(A)).toBe('manual')
+      expect(panel.session().accessMode).toBe('manual')
       await panel.unmount()
     }, 10_000)
   }
