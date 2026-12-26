@@ -115,8 +115,9 @@ export async function renderHtmlToPdf(
     const { data } = await session.Page.printToPDF({
       landscape: options.landscape ?? false,
       printBackground: options.printBackground ?? true,
-      paperWidth: options.landscape ? paper.height : paper.width,
-      paperHeight: options.landscape ? paper.width : paper.height,
+      // Always the upright size: Chromium turns it itself for landscape.
+      paperWidth: paper.width,
+      paperHeight: paper.height,
       preferCSSPageSize: false,
     })
     return new Uint8Array(Buffer.from(data, 'base64'))
