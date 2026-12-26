@@ -41,7 +41,10 @@ import {
   observeAcpModelPreferences,
   saveAcpModelPreference,
 } from './acp-model-preference-storage'
-import { useChatAccessMode } from './chat-access-mode.hooks'
+import {
+  type AccessModeQuestion,
+  useChatAccessMode,
+} from './chat-access-mode.hooks'
 import { CHAT_PLATFORM_QUERY_KEYS } from './chat-platform-queries'
 import { useChatRefs } from './chat-refs.hooks'
 import {
@@ -441,15 +444,22 @@ export const useChatSession = (options?: ChatSessionOptions) => {
   const messagesRef = useRef<UIMessage[]>([])
   // Every chat has its own mode, which the server keeps and can change while
   // a run is going.
-  const { accessMode, setAccessMode, accessModeForSend, onSendSettled } =
-    useChatAccessMode({
-      conversationId,
-      conversationIdRef,
-      startedHereRef,
-      initialAccessMode: options?.initialAccessMode,
-    })
+  const {
+    accessMode,
+    setAccessMode,
+    askAccessMode,
+    accessModeForSend,
+    onSendSettled,
+  } = useChatAccessMode({
+    conversationId,
+    conversationIdRef,
+    startedHereRef,
+    initialAccessMode: options?.initialAccessMode,
+  })
   const accessModeForSendRef = useRef(accessModeForSend)
   accessModeForSendRef.current = accessModeForSend
+  /** Asked by Try again while it looks for the message, for its own send. */
+  const retryAccessModeRef = useRef<AccessModeQuestion>(undefined)
 
   useEffect(() => {
     const toRef = (
@@ -665,7 +675,12 @@ export const useChatSession = (options?: ChatSessionOptions) => {
         const requestConversationId = conversationIdRef.current
         const commonRequest = {
           conversationId: requestConversationId,
-          accessMode: await accessModeForSendRef.current(requestConversationId),
+          accessMode: await accessModeForSendRef.current(
+            requestConversationId,
+            trigger === 'regenerate-message'
+              ? retryAccessModeRef.current
+              : undefined,
+          ),
           memoryEnabled: memoryEnabledRef.current,
           browserContext: requestBrowserContext,
           userSystemPrompt,
@@ -1882,6 +1897,7 @@ export const useChatSession = (options?: ChatSessionOptions) => {
             agentUrlRef.current ?? (await resolveAgentServerUrl())
           // One limit for all questions: sending the message is what counts.
           const signal = AbortSignal.timeout(RETRY_CHECK_MS)
+          retryAccessModeRef.current = askAccessMode(id, signal)
           const state = await fetchConversationRunState(
             serverUrl,
             id,
@@ -1954,7 +1970,9 @@ export const useChatSession = (options?: ChatSessionOptions) => {
       logError(error, { operation: 'retry-last-turn' })
     } finally {
       retryingRef.current = false
+      retryAccessModeRef.current = undefined
       setCheckingRetryOf(undefined)
+      onSendSettled()
     }
   }
   const isCheckingRetry =

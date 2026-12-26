@@ -56,6 +56,17 @@ export function unknownChatMode(
   return preference.stricter ?? newChatMode(preference)
 }
 
+const STRICTEST_FIRST: ChatAccessMode[] = ['manual', 'auto', 'full']
+
+export function stricterMode(
+  one: ChatAccessMode,
+  other: ChatAccessMode,
+): ChatAccessMode {
+  return STRICTEST_FIRST.indexOf(one) < STRICTEST_FIRST.indexOf(other)
+    ? one
+    : other
+}
+
 export async function readAccessModePreference(): Promise<AccessModePreference> {
   return sanitize(await store.getValue())
 }
@@ -85,9 +96,10 @@ const accessModeUrl = (serverUrl: string, conversationId: string) =>
 export async function fetchAccessMode(
   serverUrl: string,
   conversationId: string,
+  limit = AbortSignal.timeout(REQUEST_TIMEOUT_MS),
 ): Promise<ChatAccessMode | null | undefined> {
   const response = await fetch(accessModeUrl(serverUrl, conversationId), {
-    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    signal: limit,
   })
   if (response.status === 404) return undefined
   if (!response.ok) throw new Error(`Access mode failed (${response.status})`)
@@ -100,6 +112,7 @@ export async function putAccessMode(
   serverUrl: string,
   conversationId: string,
   accessMode: ChatAccessMode,
+  limit = AbortSignal.timeout(REQUEST_TIMEOUT_MS),
 ): Promise<boolean> {
   const response = await fetch(accessModeUrl(serverUrl, conversationId), {
     method: 'PUT',
@@ -107,7 +120,7 @@ export async function putAccessMode(
     body: JSON.stringify({ accessMode }),
     // Survives the panel closing right after the pick.
     keepalive: true,
-    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    signal: limit,
   })
   if (response.status === 404) return false
   if (!response.ok) throw new Error(`Access mode failed (${response.status})`)

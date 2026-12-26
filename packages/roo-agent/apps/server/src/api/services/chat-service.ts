@@ -396,6 +396,19 @@ export class ChatService {
   }
 
   /**
+   * The run that already did all that Try again asks for. The client may only
+   * have lost the connection: it is shown the replies, and nothing runs again.
+   */
+  private finishedRunOf(request: HydratedChatRequest): string | undefined {
+    if (!request.retry || request.messageId === undefined) return undefined
+    const last = this.conversationRuns.getSnapshot(request.conversationId)
+    return last?.status === 'completed' &&
+      planRetry(last.messages, request).kind === 'answered'
+      ? last.runId
+      : undefined
+  }
+
+  /**
    * The mode a conversation's next step runs in: null when it has none saved
    * (a chat from an older version), undefined when it is unknown here.
    */
@@ -506,19 +519,6 @@ export class ChatService {
       this.accessModes.delete(conversationId)
     }
     return false
-  }
-
-  /**
-   * The run that already did all that Try again asks for. The client may only
-   * have lost the connection: it is shown the replies, and nothing runs again.
-   */
-  private finishedRunOf(request: HydratedChatRequest): string | undefined {
-    if (!request.retry || request.messageId === undefined) return undefined
-    const last = this.conversationRuns.getSnapshot(request.conversationId)
-    return last?.status === 'completed' &&
-      planRetry(last.messages, request).kind === 'answered'
-      ? last.runId
-      : undefined
   }
 
   private async startRun(
