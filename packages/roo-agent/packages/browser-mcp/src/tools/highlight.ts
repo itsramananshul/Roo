@@ -178,8 +178,8 @@ async function resolveTargets(
       })
       continue
     }
-    const label =
-      item.label ?? observer.lastRefs.get(item.ref)?.name ?? item.ref
+    const entry = observer.lastRefs.get(item.ref)
+    const label = item.label ?? entry?.name ?? item.ref
     try {
       const { session, backendNodeId } = await observer.resolveRef(item.ref)
       if (!scrolled) {
@@ -197,6 +197,7 @@ async function resolveTargets(
         world,
         backendNodeId,
         label,
+        entry?.frameId !== undefined,
         out,
       )
       if (spec) out.specs.push(spec)
@@ -215,6 +216,7 @@ async function elementSpec(
   world: number,
   backendNodeId: number,
   label: string,
+  inFrame: boolean,
   out: ResolvedTargets,
 ): Promise<OverlaySpec | undefined> {
   const resolved = await pageSession.DOM.resolveNode({
@@ -222,16 +224,29 @@ async function elementSpec(
     executionContextId: world,
   }).catch(() => undefined)
   const objectId = resolved?.object?.objectId
-  if (objectId) {
+  if (objectId && (!inFrame || (await canFollow(pageSession, objectId)))) {
     out.elementArgs.push({ objectId })
     return { arg: out.elementArgs.length - 1, label }
   }
-  // Same-process child frames: draw a document-anchored box from the element's quad.
+  // Frames the page's scripts cannot see into: draw a document-anchored box from the element's quad.
   const quads = await pageSession.DOM.getContentQuads({ backendNodeId })
   const quad = quads.quads?.[0] as unknown as number[] | undefined
   if (!quad) return undefined
   const { x, y, width, height } = boxFromQuad(quad, undefined)
   return { arg: null, x, y, width, height, label }
+}
+
+/** Whether the overlay can work out where an element inside a frame is on the page. */
+async function canFollow(
+  pageSession: ProtocolApi,
+  objectId: string,
+): Promise<boolean> {
+  const found = await pageSession.Runtime.callFunctionOn({
+    functionDeclaration: `function(){return !!(${PAGE_RECT_FN})(this)}`,
+    objectId,
+    returnByValue: true,
+  }).catch(() => undefined)
+  return found?.result?.value === true
 }
 
 function isValidTarget(item: Target): boolean {
@@ -263,12 +278,30 @@ async function clearOverlay(session: ProtocolApi): Promise<void> {
 }
 
 /**
+ * An element's box in the page's viewport. getBoundingClientRect alone counts
+ * from the element's own frame, so the place of every frame around it is
+ * added. Undefined when a frame is gone or belongs to another origin.
+ */
+export const PAGE_RECT_FN = `function(el){
+  var r=el.getBoundingClientRect(),left=r.left,top=r.top,width=r.width,height=r.height;
+  for(var w=el.ownerDocument.defaultView;w!==window;w=f.ownerDocument.defaultView){
+    var f=w&&w.frameElement;if(!f)return undefined;
+    var o=f.getBoundingClientRect(),s=getComputedStyle(f);
+    var sx=f.offsetWidth?o.width/f.offsetWidth:1,sy=f.offsetHeight?o.height/f.offsetHeight:1;
+    left=o.left+(f.clientLeft+(parseFloat(s.paddingLeft)||0)+left)*sx;
+    top=o.top+(f.clientTop+(parseFloat(s.paddingTop)||0)+top)*sy;
+    width*=sx;height*=sy;
+  }
+  return {left:left,top:top,width:width,height:height};
+}`
+
+/**
  * Runs in the isolated world. Draws one box per spec in a closed shadow root;
- * element boxes track getBoundingClientRect every frame, plain boxes stay
+ * element boxes track their element every frame, plain boxes stay
  * anchored to the document position they were given at.
  */
 export const OVERLAY_FN = `function(specs,color,durationMs,attr){
-  var els=Array.prototype.slice.call(arguments,4);
+  var els=Array.prototype.slice.call(arguments,4),pageRect=${PAGE_RECT_FN};
   document.querySelectorAll('['+attr+']').forEach(function(e){e.remove()});
   var host=document.createElement('roo-highlight');host.setAttribute(attr,'');
   host.style.cssText='all:initial;position:fixed;left:0;top:0;width:0;height:0;pointer-events:none;z-index:2147483647;';
@@ -293,7 +326,7 @@ export const OVERLAY_FN = `function(specs,color,durationMs,attr){
   function update(){
     if(stopped||!check())return;
     for(var i=0;i<boxes.length;i++){var x=boxes[i],r;
-      if(x.el){if(!x.el.isConnected){x.b.style.display='none';continue;}r=x.el.getBoundingClientRect();}
+      if(x.el){r=x.el.isConnected?pageRect(x.el):undefined;if(!r){x.b.style.display='none';continue;}}
       else r={left:x.dx-window.scrollX,top:x.dy-window.scrollY,width:x.s.width,height:x.s.height};
       var pad=4;x.b.style.display='block';
       x.b.style.left=(r.left-pad)+'px';x.b.style.top=(r.top-pad)+'px';
