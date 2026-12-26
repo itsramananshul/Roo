@@ -9,10 +9,13 @@ import {
   validateSetArgs,
 } from './emulate'
 import { executeTool } from './framework'
+import { tabs } from './tabs'
 
 type Call = [string, unknown]
 
-function fakeBrowser(options: { byRuleFails?: boolean } = {}) {
+function fakeBrowser(
+  options: { byRuleFails?: boolean; localeFails?: boolean } = {},
+) {
   const calls: Call[] = []
   let sessionId = 'session-1'
   const record =
@@ -32,7 +35,10 @@ function fakeBrowser(options: { byRuleFails?: boolean } = {}) {
       setGeolocationOverride: record('Emulation.setGeolocationOverride'),
       clearGeolocationOverride: record('Emulation.clearGeolocationOverride'),
       setTimezoneOverride: record('Emulation.setTimezoneOverride'),
-      setLocaleOverride: record('Emulation.setLocaleOverride'),
+      setLocaleOverride: record(
+        'Emulation.setLocaleOverride',
+        options.localeFails,
+      ),
       setEmulatedMedia: record('Emulation.setEmulatedMedia'),
       setCPUThrottlingRate: record('Emulation.setCPUThrottlingRate'),
       setUserAgentOverride: record('Emulation.setUserAgentOverride'),
@@ -57,7 +63,7 @@ function fakeBrowser(options: { byRuleFails?: boolean } = {}) {
   const browser = {
     pages: {
       getSession: async () => ({ session, sessionId }),
-      getInfo: () => ({ url: 'https://example.test' }),
+      getInfo: () => ({ pageId: 1, tabId: 101, url: 'https://example.test' }),
     },
     protocol: {
       Browser: {
@@ -280,6 +286,79 @@ describe('emulate tool', () => {
     expect(later.structuredContent).toMatchObject({
       overrides: { timezone: 'Asia/Tokyo' },
     })
+  })
+
+  it('gives a tab back to the user without its emulation', async () => {
+    for (const action of ['handoff', 'release']) {
+      const { browser, calls } = fakeBrowser()
+      const caller = { id: 'conversation:x', label: 'x', grantedTabIds: [101] }
+      const ctx = { session: browser, caller }
+      await executeTool(
+        emulate,
+        {
+          page: 1,
+          device: 'pixel-8',
+          timezone: 'Asia/Tokyo',
+          locale: 'de-DE',
+          network: 'offline',
+          cpuThrottling: 6,
+          headers: { 'X-Test': 'staging' },
+        },
+        ctx,
+      )
+      calls.length = 0
+      const back = await executeTool(tabs, { action, page: 1 }, ctx)
+      expect(back.isError).toBeFalsy()
+      expect(JSON.stringify(back.content)).toContain('emulation was reset')
+      expect(names(calls)).toContain('Emulation.clearDeviceMetricsOverride')
+      expect(calls).toContainEqual([
+        'Emulation.setTimezoneOverride',
+        { timezoneId: '' },
+      ])
+      expect(calls).toContainEqual(['Emulation.setLocaleOverride', {}])
+      expect(calls).toContainEqual([
+        'Emulation.setCPUThrottlingRate',
+        { rate: 1 },
+      ])
+      expect(calls).toContainEqual([
+        'Network.setExtraHTTPHeaders',
+        { headers: {} },
+      ])
+      expect(calls).toContainEqual([
+        'Network.overrideNetworkState',
+        {
+          offline: false,
+          latency: 0,
+          downloadThroughput: -1,
+          uploadThroughput: -1,
+        },
+      ])
+      expect(
+        calls.filter(([n]) => n === 'Emulation.setUserAgentOverride').at(-1),
+      ).toEqual(['Emulation.setUserAgentOverride', { userAgent: '' }])
+      const status = await executeTool(
+        emulate,
+        { page: 1, action: 'status' },
+        {
+          session: browser,
+        },
+      )
+      expect(status.structuredContent).toMatchObject({ overrides: {} })
+    }
+  })
+
+  it('gives a tab back clean after a set that failed halfway', async () => {
+    const { browser, calls } = fakeBrowser({ localeFails: true })
+    const caller = { id: 'conversation:x', label: 'x', grantedTabIds: [101] }
+    const ctx = { session: browser, caller }
+    const set = await executeTool(
+      emulate,
+      { page: 1, device: 'pixel-8', locale: 'de-DE' },
+      ctx,
+    )
+    expect(set.isError).toBe(true)
+    await executeTool(tabs, { action: 'handoff', page: 1 }, ctx)
+    expect(names(calls)).toContain('Emulation.clearDeviceMetricsOverride')
   })
 
   it('reports overrides lost after the session reattached', async () => {

@@ -5,6 +5,7 @@ import {
   tabOwnershipOf,
 } from '@roo/browser-core/core/tab-ownership'
 import { z } from 'zod/v4'
+import { clearPageEmulation } from './emulate'
 import {
   defineTool,
   errorResult,
@@ -348,11 +349,18 @@ async function giveBack(
       `tabs ${mark}: page ${pageId} is not yours, so there is nothing to give back.`,
     )
   }
+  const emulation = await clearPageEmulation(ctx.session, pageId)
   await releaseTabLive(ctx.session, pageId)
+  const notes = [
+    ...(emulation.cleared ? [' Its emulation was reset.'] : []),
+    ...(emulation.failed.length > 0
+      ? [` Could not reset: ${emulation.failed.join(', ')}.`]
+      : []),
+  ].join('')
   return textResult(
     mark === 'release'
-      ? `Released page ${pageId} to the user; you no longer drive it.`
-      : `Handed page ${pageId} off to the user; it stays open for them and you no longer drive it.`,
+      ? `Released page ${pageId} to the user; you no longer drive it.${notes}`
+      : `Handed page ${pageId} off to the user; it stays open for them and you no longer drive it.${notes}`,
     { page: pageId, owner: mark === 'release' ? 'user' : 'user-handoff' },
   )
 }
