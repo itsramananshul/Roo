@@ -90,6 +90,8 @@ describe('waitForLoad', () => {
 function navigationFor(options: {
   answer: 'never' | 'now'
   states?: string[]
+  /** What Page.navigate answers. */
+  result?: { errorText?: string; isDownload?: boolean }
   history?: {
     currentIndex: number
     entries: Array<{ id: number; url: string }>
@@ -100,7 +102,7 @@ function navigationFor(options: {
   const command = (name: string) => async () => {
     sent.push(name)
     if (options.answer === 'never') return new Promise(() => {})
-    return {}
+    return options.result ?? {}
   }
   const session = {
     ...page.session,
@@ -166,5 +168,40 @@ describe('Navigation: commands the browser does not answer', () => {
     const state = await nav.back({ returnAfterMs: 1_000 })
     expect(sent).toEqual(['navigateToHistoryEntry'])
     expect(state.complete).toBe(true)
+  })
+})
+
+describe('Navigation: commands that go nowhere', () => {
+  it('says when there is no page to go back or forward to', async () => {
+    const { nav, sent } = navigationFor({
+      answer: 'now',
+      history: {
+        currentIndex: 0,
+        entries: [{ id: 1, url: 'https://a.test/' }],
+      },
+    })
+    expect(await nav.forward()).toMatchObject({ noHistory: true })
+    expect(await nav.back()).toMatchObject({ noHistory: true })
+    expect(sent).toEqual([])
+  })
+
+  it('says when the page could not be loaded', async () => {
+    const { nav } = navigationFor({
+      answer: 'now',
+      result: { errorText: 'net::ERR_CONNECTION_REFUSED' },
+    })
+    expect(await nav.goto('https://down.test/')).toMatchObject({
+      failed: 'net::ERR_CONNECTION_REFUSED',
+    })
+  })
+
+  it('says when the address was a download', async () => {
+    const { nav } = navigationFor({
+      answer: 'now',
+      result: { errorText: 'net::ERR_ABORTED', isDownload: true },
+    })
+    const state = await nav.goto('https://a.test/report.zip')
+    expect(state.download).toBe(true)
+    expect(state.failed).toBeUndefined()
   })
 })

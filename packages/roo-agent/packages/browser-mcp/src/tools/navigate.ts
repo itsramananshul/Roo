@@ -50,7 +50,7 @@ export const navigate = defineTool({
     // Only an explicit incomplete LoadState means "still loading"; anything
     // else (e.g. a Navigation stand-in returning nothing) counts as arrived.
     const stillLoading = load?.complete === false
-    const where = `navigated (${args.action}) -> ${origin}`
+    const where = arrival(args.action, args.url, origin, load)
     if (load?.awaitingResponse) {
       // The browser holds every read of the page until the server answers,
       // so a snapshot now would only wait with it.
@@ -77,8 +77,32 @@ export const navigate = defineTool({
       url: origin,
       ...(stillLoading && { loading: true, readyState: load?.readyState }),
       ...(load?.dialog && { dialog: true }),
+      ...(load?.noHistory && { noHistory: true }),
+      ...(load?.failed && { failed: load.failed }),
+      ...(load?.download && { download: true }),
     })
     response.includeSnapshot(args.page)
     return undefined
   },
 })
+
+/** Where the page ended up, said plainly when it is not where it was sent. */
+function arrival(
+  action: string,
+  requested: string | undefined,
+  origin: string,
+  load: LoadState | undefined,
+): string {
+  if (load?.noHistory) {
+    return `navigate ${action}: there is no page to go ${action} to; still on ${origin}`
+  }
+  if (load?.download) {
+    return `${requested} is a file, so the browser downloads it instead of opening it (see \`downloads\`); the page is still ${origin}`
+  }
+  // ERR_ABORTED is also a server answering "no content" or a newer navigation
+  // taking over: the page stayed, or is already on its way elsewhere.
+  if (load?.failed) {
+    return `${requested} could not be loaded (${load.failed}); the page is now ${origin}`
+  }
+  return `navigated (${action}) -> ${origin}`
+}
