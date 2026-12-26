@@ -76,6 +76,17 @@ export async function startUpdateDownload(
   return (await response.json()) as UpdateStatus
 }
 
+/** Closing Roo for the install would stop the browser's running downloads. */
+export class RunningDownloadsError extends Error {
+  constructor(count: number) {
+    super(
+      count === 1
+        ? 'A download is still running and would stop. Let it finish, then install.'
+        : `${count} downloads are still running and would stop. Let them finish, then install.`,
+    )
+  }
+}
+
 export async function startUpdateInstall(
   baseUrl: string,
   options: { force?: boolean } = {},
