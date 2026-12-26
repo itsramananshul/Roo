@@ -6,6 +6,8 @@ export interface RefEntry {
   backendNodeId: number
   role: string
   name: string
+  /** The name is the element's text; the page itself gives it no accessible name. */
+  nameFromText?: boolean
   /** Occurrence index of (frameId, role, name), used for stale-node re-resolution. */
   nth: number
   frameId: FrameId | undefined
@@ -60,6 +62,7 @@ export class RefMap {
     backendNodeId: number
     role: string
     name: string
+    nameFromText?: boolean
     documentId?: DocumentId
     frameId?: FrameId
     frameSession?: string
@@ -85,6 +88,7 @@ export class RefMap {
       backendNodeId: node.backendNodeId,
       role: node.role,
       name: node.name,
+      ...(node.nameFromText && { nameFromText: true }),
       nth,
       frameId: node.frameId,
       ...(node.frameSession && { frameSession: node.frameSession }),

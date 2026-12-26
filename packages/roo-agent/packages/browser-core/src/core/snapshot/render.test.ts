@@ -207,6 +207,42 @@ describe('renderSnapshot', () => {
     ).toBe('    - button "Inner" [ref=e1]')
   })
 
+  test('names clickable boxes, items and rows after the text in them', () => {
+    const refs = new RefMap()
+    const nodes: AXNode[] = [
+      ax('1', 'RootWebArea', { children: ['2', '3', '6'] }),
+      ax('2', 'generic', { backendDOMNodeId: 21, children: ['t2'] }),
+      ax('t2', 'StaticText', { name: name(' Inbox ') }),
+      ax('3', 'listitem', { backendDOMNodeId: 22, children: ['4', 'p', '5'] }),
+      ax('4', 'ListMarker', { name: name('• '), children: ['t4'] }),
+      ax('t4', 'StaticText', { name: name('• ') }),
+      ax('p', 'paragraph', { children: ['tp'] }),
+      ax('tp', 'StaticText', { name: name('Forever') }),
+      ax('5', 'button', {
+        name: name('Undo'),
+        backendDOMNodeId: 23,
+        children: ['t5'],
+      }),
+      ax('t5', 'StaticText', { name: name('Undo') }),
+      ax('6', 'generic', { backendDOMNodeId: 24, children: ['t6'] }),
+      ax('t6', 'StaticText', { name: name('long '.repeat(50)) }),
+    ]
+    const out = renderSnapshot(nodes, {
+      refs,
+      cursorHits: new Map([21, 22, 24].map((id) => [id, ['onclick']])),
+    })
+    const lines = out.text.split('\n')
+    expect(lines.slice(0, 4)).toEqual([
+      '- generic "Inbox" [ref=e1] [cursor=pointer]',
+      '- listitem "Forever" [ref=e2] [cursor=pointer]',
+      '  - ListMarker "• "',
+      '  - paragraph',
+    ])
+    expect(refs.get('e1')).toMatchObject({ name: 'Inbox', nameFromText: true })
+    expect(refs.get('e3')).not.toHaveProperty('nameFromText')
+    expect(refs.get('e4')?.name.length).toBeLessThanOrEqual(100)
+  })
+
   test('keeps a nameless generic when it is cursor-interactive', () => {
     const nodes: AXNode[] = [
       ax('1', 'RootWebArea', { children: ['2'] }),
