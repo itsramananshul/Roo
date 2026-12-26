@@ -1,4 +1,5 @@
 import {
+  focusElement,
   getElementCenter,
   jsClick,
   scrollIntoView,
@@ -56,12 +57,20 @@ const SETTLED_MS = 100
 /** Longest wait for a popup that keeps moving. */
 const SETTLE_LIMIT_MS = 1_500
 
-/** Reads what kind of control this is, and a native select's options. */
+/**
+ * Reads what kind of control this is, and a native select's options. On a
+ * combobox input "read-only", as an attribute (Ant Design, Shoelace) or in
+ * ARIA (react-select), can just say that nobody can type in it: only opening
+ * it shows whether it has a list to choose from.
+ */
 const INSPECT_FN = `function(){
   var el=this,tag=(el.localName||'').toLowerCase();
-  var out={tag:tag,role:(el.getAttribute&&el.getAttribute('role'))||'',
+  var role=(el.getAttribute&&el.getAttribute('role'))||'';
+  var readonly=!!(el.readOnly||(el.getAttribute&&el.getAttribute('aria-readonly')==='true'));
+  var typed=tag==='input'&&role==='combobox';
+  var out={tag:tag,role:role,
     disabled:!!(el.disabled||(el.getAttribute&&el.getAttribute('aria-disabled')==='true')||(el.closest&&el.closest('fieldset[disabled]'))),
-    readonly:!!(el.readOnly||(el.getAttribute&&el.getAttribute('aria-readonly')==='true')),
+    readonly:readonly&&!typed,untypable:readonly&&typed,
     expanded:el.getAttribute?el.getAttribute('aria-expanded'):null,
     controls:el.getAttribute?(el.getAttribute('aria-controls')||el.getAttribute('aria-owns')||''):''};
   if(tag==='select'){
@@ -107,6 +116,8 @@ interface ControlInfo {
   role: string
   disabled: boolean
   readonly: boolean
+  /** A combobox input nobody can type in. */
+  untypable?: boolean
   expanded: string | null
   controls: string
   options?: SelectChoice[]
@@ -298,6 +309,20 @@ const SETTLE_FN = `function(still,limit){
   });
 }`
 
+/**
+ * Whether an element takes up room on the page. One without a size, or in a
+ * box that hides everything it holds, has nothing to click: a click at its
+ * place reaches whatever lies there.
+ */
+const HAS_ROOM_FN = `function(){
+  var big=function(el){var r=el.getBoundingClientRect();return r.width>1&&r.height>1};
+  if(!big(this)&&!Array.from(this.querySelectorAll('*')).some(big)) return false;
+  for(var el=this;el;el=el.assignedSlot||el.parentElement||el.getRootNode().host){
+    if(el!==this&&getComputedStyle(el).overflow!=='visible'&&!big(el)) return false;
+  }
+  return true;
+}`
+
 /** What the select needs from the page besides reading it. */
 export interface SelectActions {
   /** Presses a key on the focused element (Escape closes a popup it opened). */
@@ -401,6 +426,7 @@ async function selectNative(
  */
 async function openWidgetOptions(
   session: ProtocolApi,
+  input: SelectActions,
   backendNodeId: number,
   info: ControlInfo,
 ): Promise<AxOption[] | undefined> {
@@ -410,7 +436,15 @@ async function openWidgetOptions(
       ? (await readAxOptions(session, undefined)).map((o) => o.backendNodeId)
       : [],
   )
-  if (opens) await clickInSession(session, backendNodeId)
+  // react-select keeps an input without a size beside the box it draws.
+  const byKey =
+    opens &&
+    info.untypable &&
+    (await callOn(session, backendNodeId, HAS_ROOM_FN)) === false
+  if (byKey) {
+    await focusElement(session, backendNodeId)
+    await input.press('ArrowDown')
+  } else if (opens) await clickInSession(session, backendNodeId)
   for (let attempt = 1; attempt <= OPTION_POLL_ATTEMPTS; attempt++) {
     const scope = info.controls
       ? await controlledElement(session, info.controls)
@@ -458,7 +492,7 @@ async function selectWidget(
   const options =
     role === 'listbox'
       ? await readAxOptions(session, backendNodeId)
-      : await openWidgetOptions(session, backendNodeId, info)
+      : await openWidgetOptions(session, input, backendNodeId, info)
   const closePopup = async () => {
     if (opened) await input.press('Escape').catch(() => {})
   }
@@ -470,6 +504,11 @@ async function selectWidget(
     )
   }
   if (options.length === 0) {
+    // No list came: this one cannot be changed either. Without a popup,
+    // Escape would close the dialog around it.
+    if (info.untypable) {
+      return refusal('not_editable', 'act select: the control is read-only.')
+    }
     await closePopup()
     return refusal(
       'option_not_found',
