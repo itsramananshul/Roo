@@ -51,6 +51,8 @@ export function withBundledBunAcpAdapterEnv(input: {
   bunPath: string
   rooDir?: string | null
   env?: Record<string, string | undefined>
+  /** Follows Roo's own directories instead of the PATH in `env`. */
+  searchPath?: string
   platform?: NodeJS.Platform
 }): Record<string, string> {
   const platform = input.platform ?? process.platform
@@ -65,7 +67,7 @@ export function withBundledBunAcpAdapterEnv(input: {
       platform,
     }),
     dirname(input.bunPath),
-    ...(sourceEnv[pathKey] ?? '').split(delimiter),
+    ...(input.searchPath ?? sourceEnv[pathKey] ?? '').split(delimiter),
   ].filter((entry): entry is string => Boolean(entry))
 
   env[pathKey] = dedupe(pathEntries).join(delimiter)

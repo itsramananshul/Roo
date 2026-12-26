@@ -70,12 +70,20 @@ export function isAtLeastVersion(version: string, minimum: string): boolean {
   return true
 }
 
-/** Runs `<path> --version` with no stdin and bounded output and time. */
-export async function readCliVersion(path: string): Promise<string | null> {
+/**
+ * Runs `<path> --version` with no stdin and bounded output and time. A CLI can
+ * be a script (npm's starts with `#!/usr/bin/env node`), so `searchPath` is the
+ * PATH it was found on: the server's own may not have what the script needs.
+ */
+export async function readCliVersion(
+  path: string,
+  searchPath?: string,
+): Promise<string | null> {
   const target = shimSpawnTarget(path)
   const run = await runProgram(target.file, ['--version'], {
     timeoutMs: VERSION_COMMAND_TIMEOUT_MS,
     shell: target.shell,
+    path: searchPath,
   })
   const output = `${run.stdout}\n${run.stderr}`
   return run.exitCode === 0 && parseCliVersion(output) ? output.trim() : null
@@ -117,43 +125,50 @@ export function resolveWindowsShimTarget(shim: string): string | null {
   return null
 }
 
-function searchPath(
-  env: NodeJS.ProcessEnv,
-  platform: NodeJS.Platform,
-  home: string,
-  resolveLogin: typeof resolveLoginShellPath,
-): string {
-  const inherited =
-    (platform === 'win32'
-      ? env[Object.keys(env).find((key) => key.toLowerCase() === 'path') ?? '']
-      : env.PATH) ?? ''
-  if (platform === 'win32') return inherited
-  const login = resolveLogin({ platform })
+/**
+ * The PATH the user's CLI is looked up on, and has to run with: login shell,
+ * inherited, then installer directories. Undefined on Windows, where the
+ * inherited PATH is all there is.
+ */
+export function installedCliSearchPath(
+  input: Omit<ResolveInstalledCliInput, 'spec'>,
+): string | undefined {
+  const platform = input.platform ?? process.platform
+  if (platform === 'win32') return undefined
+  const inherited = (input.env ?? process.env).PATH ?? ''
+  const login = (input.resolveLoginShellPath ?? resolveLoginShellPath)({
+    platform,
+  })
   const launch = login ? mergePath(login, inherited) : inherited
-  return mergePath(launch, installerDirs(home).join(':'))
+  return mergePath(launch, installerDirs(input.home ?? homedir()).join(':'))
+}
+
+function windowsPath(env: NodeJS.ProcessEnv): string {
+  const key = Object.keys(env).find((name) => name.toLowerCase() === 'path')
+  return (key && env[key]) || ''
 }
 
 /** The user's CLI, unless the environment already names one, or null. */
 function locateCli(
   input: ResolveInstalledCliInput,
-): { path: string; versionKey: string } | null {
+): { path: string; versionKey: string; searchPath?: string } | null {
   const env = input.env ?? process.env
   if (env[input.spec.pathEnv]?.trim()) return null
   const platform = input.platform ?? process.platform
+  const searchPath = installedCliSearchPath(input)
   const path = findExecutable(
     input.spec.bin,
-    searchPath(
-      env,
-      platform,
-      input.home ?? homedir(),
-      input.resolveLoginShellPath ?? resolveLoginShellPath,
-    ),
+    searchPath ?? windowsPath(env),
     platform,
   )
   if (!path) return null
   try {
     const stats = statSync(path)
-    return { path, versionKey: `${path}:${stats.size}:${stats.mtimeMs}` }
+    return {
+      path,
+      versionKey: `${path}:${stats.size}:${stats.mtimeMs}`,
+      searchPath,
+    }
   } catch {
     return null
   }
@@ -165,7 +180,10 @@ export async function loadInstalledCliVersion(
   readVersion = readCliVersion,
 ): Promise<void> {
   const cli = locateCli(input)
-  if (cli) await versions.load(cli.versionKey, () => readVersion(cli.path))
+  if (!cli) return
+  await versions.load(cli.versionKey, () =>
+    readVersion(cli.path, cli.searchPath),
+  )
 }
 
 /**
