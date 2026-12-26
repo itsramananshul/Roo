@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'bun:test'
 import type { BrowserSession } from '@roo/browser-core/core/session'
 import { executeTool } from './framework'
-import { highlight, OVERLAY_FN } from './highlight'
+import { highlight, OVERLAY_FN, PAGE_RECT_FN } from './highlight'
 
 function fakeBrowser(options: { crossFrameRef?: string } = {}) {
   const calls: Array<[string, unknown]> = []
@@ -160,5 +160,42 @@ describe('highlight tool', () => {
         )
       ).isError,
     ).toBe(true)
+  })
+})
+
+describe('where the outline of an element goes', () => {
+  const box = (left: number, top: number, width: number, height: number) => ({
+    getBoundingClientRect: () => ({ left, top, width, height }),
+  })
+  const page = {}
+  const pageRect = new Function(
+    'window',
+    'getComputedStyle',
+    `return ${PAGE_RECT_FN}`,
+  )(page, () => ({ paddingLeft: '0px', paddingTop: '0px' }))
+  const button = (frameElement: unknown) => ({
+    ...box(8, 260, 60, 30),
+    ownerDocument: { defaultView: { frameElement } },
+  })
+
+  it('counts from the page, also for an element inside a frame', () => {
+    const frame = {
+      ...box(8, 105, 302, 462),
+      offsetWidth: 302,
+      offsetHeight: 462,
+      clientLeft: 1,
+      clientTop: 1,
+      ownerDocument: { defaultView: page },
+    }
+    expect(pageRect(button(frame))).toEqual({
+      left: 17,
+      top: 366,
+      width: 60,
+      height: 30,
+    })
+  })
+
+  it('has no place for an element in a frame it cannot see into', () => {
+    expect(pageRect(button(null))).toBeUndefined()
   })
 })
