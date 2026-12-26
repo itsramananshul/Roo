@@ -129,13 +129,13 @@ describe('Input.fill on a contenteditable editor', () => {
     const session = (await (
       input as unknown as { pageSession(): Promise<ProtocolApi> }
     ).pageSession()) as unknown as {
-      Input: { dispatchKeyEvent: (e: { type: string }) => Promise<void> }
+      Input: { dispatchKeyEvent: (e: { text?: string }) => Promise<void> }
     }
     const dispatch = session.Input.dispatchKeyEvent
     let chars = 0
     session.Input.dispatchKeyEvent = async (e) => {
       await dispatch(e)
-      if (e.type === 'char' && ++chars === 3) controller.abort()
+      if (e.text && ++chars === 3) controller.abort()
     }
     await expect(
       input.fill('e1', 'abcdefgh', { signal: controller.signal }),
