@@ -1,6 +1,6 @@
 /**
  * Whether a field only put its own formatting on a value: "(555) 123-4567" for
- * 5551234567, "1,250" for 1250. Such a field never equals what was typed, and
+ * 5551234567, "1,250.00" for 1250. Such a field never equals what was typed, and
  * filling it again changes nothing.
  *
  * Letters and digits alone do not decide it: 12.50 and 1250 have the same ones,
@@ -9,6 +9,11 @@
  * or range that lost its separator) is not formatting.
  */
 export function onlyFormatted(held: string, value: string): boolean {
+  if (sameButFormat(held, value)) return true
+  return withoutAddedZeros(held, value).some(([h, v]) => sameButFormat(h, v))
+}
+
+function sameButFormat(held: string, value: string): boolean {
   const a = split(value)
   const b = split(held)
   if (a.chars.length === 0 || a.chars.join('') !== b.chars.join('')) {
@@ -23,6 +28,45 @@ export function onlyFormatted(held: string, value: string): boolean {
     if (i === 0 || i === last) return bare(gap) === bare(now)
     return sameGap(gap, now, b, i)
   })
+}
+
+/** Longer texts are no amounts. */
+const MAX_NUMBER_CHARS = 60
+
+/**
+ * For a number whose decimals the field filled up with zeros ("12.50" for 12.5),
+ * the two texts to compare instead, one pair per zero taken away again. None
+ * when the zeros could be thousands: "1.000" and "1,000" for 1.
+ */
+function withoutAddedZeros(held: string, value: string): [string, string][] {
+  if (Math.max(held.length, value.length) > MAX_NUMBER_CHARS) return []
+  if (/\p{L}/u.test(value) || !/^\D*\d[\d.,\s]*\D*$/u.test(value)) return []
+  const parts = /^(.*\d)([.,])(\d+)(\D*)$/su.exec(held)
+  if (!parts) return []
+  const [, whole, mark, decimals, end] = parts as unknown as [
+    string,
+    string,
+    string,
+    string,
+    string,
+  ]
+  if (whole.includes(mark)) return []
+  const marked = value.includes(mark)
+  if (
+    !marked &&
+    (decimals.length === 3 || (mark === ',' && value.includes('.')))
+  )
+    return []
+  // Written the other way round, 1.250,50 follows the same rules as 1,250.50.
+  const plain = (text: string) =>
+    mark === '.' ? text : text.replace(/[.,]/g, (c) => (c === ',' ? '.' : ','))
+  const pairs: [string, string][] = []
+  for (let left = decimals; left.endsWith('0'); ) {
+    left = left.slice(0, -1)
+    const kept = left ? `${mark}${left}` : ''
+    pairs.push([plain(`${whole}${kept}${end}`), plain(value)])
+  }
+  return pairs
 }
 
 interface Pieces {
