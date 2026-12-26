@@ -99,6 +99,96 @@ describe('buildRunTimeline', () => {
     expect(turns[1]?.entries[0]?.errorText).toBe('no element')
     expect(turns[1]?.userMessage?.id).toBe('u2')
   })
+
+  it("reads Codex's calls to MCP tools like any other agent's", () => {
+    const url = 'https://shop.example/cart'
+    // Codex wraps the arguments, and its result is saved as JSON text.
+    const codexPart = (
+      toolCallId: string,
+      tool: string,
+      args: unknown,
+      result: unknown,
+    ) => ({
+      type: 'dynamic-tool',
+      toolCallId,
+      toolName: `roo: ${tool}`,
+      state: 'output-available',
+      input: { server: 'roo', tool, arguments: args },
+      output: JSON.stringify({ result, error: null }),
+    })
+    const messages = [
+      { id: 'u', role: 'user', parts: [{ type: 'text', text: 'go' }] },
+      {
+        id: 'a',
+        role: 'assistant',
+        parts: [
+          codexPart('t1', 'navigate', { url }, { content: [] }),
+          codexPart('t2', 'screenshot', null, {
+            content: [
+              { type: 'text', text: 'Saved' },
+              { type: 'image', data: PNG, mimeType: 'image/png' },
+            ],
+            structuredContent: null,
+          }),
+          codexPart(
+            't3',
+            'act',
+            { kind: 'click' },
+            {
+              content: [{ type: 'text', text: 'ok\n[cache hit] Click "Save"' }],
+            },
+          ),
+        ],
+      },
+    ] as unknown as UIMessage[]
+
+    const [turn] = buildRunTimeline(messages)
+    expect(turn.entries.map((entry) => entry.argsSummary)).toEqual([
+      `url: ${url}`,
+      '',
+      'kind: click',
+    ])
+    expect(turn.entries[1].images).toEqual([
+      { mediaType: 'image/png', src: `data:image/png;base64,${PNG}` },
+    ])
+    expect(turn.entries[2].cacheSteps).toEqual([
+      { status: 'hit', label: 'Click "Save"' },
+    ])
+    // The saved copy fills in a picture the live one no longer has.
+    const [live, answer] = structuredClone(messages)
+    Object.assign(answer.parts[1], { output: '{"result":{"content":[]}}' })
+    const [restored] = buildRunTimeline([live, answer], messages)
+    expect(restored.entries[1].images).toHaveLength(1)
+  })
+
+  it('leaves other tools with such fields and unreadable results alone', () => {
+    const input = { server: 'db1', tool: 'psql', arguments: { url: 'x' } }
+    const part = (toolCallId: string, toolName: string, output: string) => ({
+      type: 'dynamic-tool',
+      toolCallId,
+      toolName,
+      state: 'output-available',
+      input,
+      output,
+    })
+    const [turn] = buildRunTimeline([
+      {
+        id: 'a',
+        role: 'assistant',
+        parts: [
+          part('t1', 'connect', '{"result":{"content":[]}}'),
+          part('t2', 'db1: psql', '{"result":{"content":[{"type":"ima'),
+          part('t3', 'db1: psql', 'null'),
+        ],
+      },
+    ] as unknown as UIMessage[])
+    expect(turn.entries.map((entry) => entry.argsSummary)).toEqual([
+      'server: db1, tool: psql, arguments: {"url":"x"}',
+      'url: x',
+      'url: x',
+    ])
+    expect(turn.entries.flatMap((entry) => entry.images)).toEqual([])
+  })
 })
 
 describe('timeline helpers', () => {
