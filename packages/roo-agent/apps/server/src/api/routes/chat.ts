@@ -72,9 +72,11 @@ interface ChatRouteDeps {
    */
   registerStartupTask?: (task: () => Promise<void>) => void
   /**
-   * Receives the cleanup for a conversation deleted elsewhere (History), the
-   * same one DELETE /chat/:conversationId runs: it stops a live run, drops
-   * the run record and releases the session.
+   * Receives the cleanup for a conversation deleted elsewhere (History). Like
+   * DELETE /chat/:conversationId it stops a live run, drops the run record and
+   * releases the session. It also removes the files CLI agents'
+   * sessions are saved in. That route leaves them: the panel calls it when a
+   * new chat is started, and the chat it leaves stays in History.
    */
   registerConversationCleanup?: (
     cleanup: (conversationId: string) => Promise<void>,
@@ -125,7 +127,11 @@ export function createChatRoutes(deps: ChatRouteDeps): Hono<Env> {
   })
 
   deps.registerConversationCleanup?.(async (conversationId) => {
-    await service.deleteConversation(conversationId)
+    try {
+      await service.deleteConversation(conversationId)
+    } finally {
+      await deps.acpRuntime?.deleteConversation(conversationId)
+    }
   })
 
   const app = new Hono<Env>()
