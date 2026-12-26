@@ -123,8 +123,7 @@ export interface ScanResult {
 
 /**
  * Directories CLI installers commonly write to without a guarantee that the
- * shell profile (or only an interactive `.zshrc`, which `-lc` does not read)
- * puts them on PATH.
+ * shell profile puts them on PATH.
  */
 export function installerDirs(home: string): string[] {
   return [

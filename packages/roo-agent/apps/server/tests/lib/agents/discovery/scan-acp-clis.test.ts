@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test'
 import {
   chmodSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -18,11 +19,13 @@ import {
   findExecutable,
   helpAdvertises,
   parseVersion,
+  resolveScanEnvironment,
   runProbeCommand,
   type ScanEnvironment,
   scanAndAddAgents,
   shimSpawnTarget,
 } from '../../../../src/lib/agents/discovery/scan-acp-clis'
+import { resetLoginShellPathCache } from '../../../../src/lib/agents/host-acp/resolve-login-path'
 import type { CreateAcpAgentInput } from '../../../../src/lib/agents/storage/acp-agent-store'
 
 let root: string
@@ -297,6 +300,52 @@ describe('detectInstalledClis', () => {
     ])
     expect(result.added.map((item) => item.name)).toEqual(['OpenCode'])
     expect(store.agents[0]?.customConfig?.command).toBe('opencode acp')
+  })
+})
+
+describe.skipIf(process.platform === 'win32')('a CLI installed by nvm', () => {
+  it('is found, and runs on the node beside it', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'acp-scan-nvm-'))
+    const nvmBin = join(home, '.nvm/versions/node/v24.0.0/bin')
+    const saved = { HOME: process.env.HOME, ZDOTDIR: process.env.ZDOTDIR }
+    try {
+      mkdirSync(nvmBin, { recursive: true })
+      // Stands in for node: $1 is the script, $2 its first argument.
+      fakeCli(nvmBin, 'node', 'echo "$2: --acp"')
+      writeFileSync(join(nvmBin, 'nvm-cli'), '#!/usr/bin/env node\n')
+      chmodSync(join(nvmBin, 'nvm-cli'), 0o755)
+      writeFileSync(join(home, '.zshrc'), `PATH="${nvmBin}:$PATH"\n`)
+      writeFileSync(
+        join(home, '.bash_profile'),
+        `case $- in *i*) PATH="${nvmBin}:$PATH" ;; esac\n`,
+      )
+      process.env.HOME = home
+      process.env.ZDOTDIR = home
+      const detected = await detectInstalledClis({
+        environment: await resolveScanEnvironment({
+          env: {
+            PATH: '/usr/bin:/bin',
+            SHELL: existsSync('/bin/zsh') ? '/bin/zsh' : '/bin/bash',
+          },
+          home,
+        }),
+        catalog: [{ ...knownCli('gemini'), bins: ['nvm-cli'] }],
+      })
+      expect(detected).toMatchObject([
+        {
+          path: join(nvmBin, 'nvm-cli'),
+          version: '--version: --acp',
+          launch: { agentType: 'custom', command: 'nvm-cli --acp' },
+        },
+      ])
+    } finally {
+      for (const [name, value] of Object.entries(saved)) {
+        if (value === undefined) delete process.env[name]
+        else process.env[name] = value
+      }
+      resetLoginShellPathCache()
+      rmSync(home, { recursive: true, force: true })
+    }
   })
 })
 
