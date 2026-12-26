@@ -107,7 +107,9 @@ const { isServerNote } = await import(
 const { INTERRUPTED_TOOL_ERROR_TEXT, STOPPED_TOOL_ERROR_TEXT } = await import(
   '../../../src/agent/message-validation'
 )
-const { isStoppedBeforeStart } = await import('../../../src/agent/steering')
+const { latestUserTurn, unansweredReason } = await import(
+  '../../../src/agent/steering'
+)
 const { finishGoal, setGoal } = await import('../../../src/agent/goals')
 const { DbConversationStore, resolveForkAnchor } = await import(
   '../../../src/lib/conversations/conversation-store'
@@ -2541,7 +2543,9 @@ describe('an agent that is ready only after a Stop', () => {
       ])
       const marks = f.rows
         .get(id)
-        .messages.filter(isStoppedBeforeStart)
+        .messages.filter(
+          (each: UIMessage) => unansweredReason(each) === 'stoppedBeforeStart',
+        )
         .map((each: UIMessage) => each.id)
       expect(marks).toEqual([queued.id])
     })
@@ -2945,6 +2949,429 @@ describe('a message whose agent never answers', () => {
       expect(transcript(f.rows.get(id))).toEqual(both)
       expect(transcript(await f.service.getRunSnapshot(id))).toEqual(both)
       works()
+    }
+  })
+})
+
+describe('a message that got no answer, told to its agent later', () => {
+  type Fixture = ReturnType<typeof fixture>
+  type Kind = 'native' | 'acp'
+  const REFUSED = 'did not reach you before'
+  const STOPPED = 'the user stopped this before you answered'
+  const WAITING = 'before this message reached you'
+
+  /** What a running CLI agent is sent, and what a model provider is. */
+  const heard = (kind: Kind) =>
+    kind === 'native'
+      ? (prompts.at(-1) ?? '')
+      : JSON.stringify(latestUserTurn(acpPrompts.at(-1) ?? []))
+  const again = (f: Fixture) => fixture(structuredClone(f.rows))
+
+  async function refused(
+    f: Fixture,
+    id: string,
+    text: string,
+    extra: Record<string, unknown> = {},
+  ) {
+    acpOutcome = { busy: true }
+    expect(await sendTo(f, 'acp', id, text, extra)).toContain('already running')
+    acpOutcome = { text: 'done' }
+  }
+
+  /** Stops a turn after its agent wrote `written`, or nothing. */
+  async function stopped(
+    f: Fixture,
+    kind: Kind,
+    id: string,
+    text: string,
+    written?: string,
+    extra: Record<string, unknown> = {},
+  ) {
+    acpOutcome = { hold: true, text: written }
+    nativeHold = true
+    script = () => (written ? reply(written).slice(0, 2) : [])
+    const sent = sendTo(f, kind, id, text, extra)
+    await Bun.sleep(20)
+    await f.service.stop(id)
+    await sent
+    await Bun.sleep(5)
+    acpOutcome = { text: 'done' }
+    nativeHold = false
+    script = () => reply('done')
+  }
+
+  for (const restart of [false, true]) {
+    const when = restart ? ' after a restart' : ''
+    const next = (f: Fixture) => (restart ? again(f) : f)
+
+    it(`hears once${when} what it refused`, async () => {
+      let f = fixture()
+      const id = crypto.randomUUID()
+      await sendTo(f, 'acp', id, 'hello')
+      await refused(f, id, 'FIRST')
+      f = next(f)
+      await sendTo(f, 'acp', id, 'weather?')
+      expect(heard('acp')).toMatch(/did not reach you before.*FIRST.*weather/)
+      expect(count(heard('acp'), 'FIRST')).toBe(1)
+      expect(count(heard('acp'), REFUSED)).toBe(1)
+      expect(heard('acp')).not.toContain('Do not act on it')
+      // It is no news any more, and the chat shows what the user wrote.
+      await sendTo(f, 'acp', id, 'thanks')
+      expect(heard('acp')).not.toContain('FIRST')
+      expect(JSON.stringify(acpPrompts.at(-1))).not.toContain(REFUSED)
+      expect(transcript(f.rows.get(id))).toEqual([
+        'user: hello',
+        'assistant: done',
+        'user: FIRST',
+        'user: weather?',
+        'assistant: done',
+        'user: thanks',
+        'assistant: done',
+      ])
+    })
+
+    it(`hears once${when} what it refused twice in a row`, async () => {
+      let f = fixture()
+      const id = crypto.randomUUID()
+      await sendTo(f, 'acp', id, 'hello')
+      await refused(f, id, 'FIRST')
+      f = next(f)
+      await refused(f, id, 'SECOND')
+      f = next(f)
+      await sendTo(f, 'acp', id, 'weather?')
+      expect(heard('acp')).toMatch(/FIRST.*SECOND.*weather/)
+      expect(count(heard('acp'), 'FIRST')).toBe(1)
+      expect(count(heard('acp'), 'SECOND')).toBe(1)
+      expect(count(heard('acp'), REFUSED)).toBe(2)
+      await sendTo(f, 'acp', id, 'thanks')
+      expect(heard('acp')).not.toMatch(/FIRST|SECOND/)
+    })
+
+    it(`hears once${when} of a waiting message before a refused one`, async () => {
+      let f = fixture()
+      const id = crypto.randomUUID()
+      acpOutcome = { text: 'Table booked, now', hold: true }
+      const booking = sendTo(f, 'acp', id, 'BOOK-IT')
+      await Bun.sleep(20)
+      await f.service.steer(id, 'for four')
+      await f.service.stop(id)
+      await booking
+      await Bun.sleep(5)
+      f = next(f)
+      await refused(f, id, 'FIRST')
+      f = next(f)
+      await sendTo(f, 'acp', id, 'weather?')
+      expect(heard('acp')).toMatch(/for four.*FIRST.*weather/)
+      for (const once of ['for four', 'FIRST', WAITING, REFUSED]) {
+        expect(count(heard('acp'), once)).toBe(1)
+      }
+      expect(heard('acp')).not.toContain('BOOK-IT')
+      await sendTo(f, 'acp', id, 'thanks')
+      expect(heard('acp')).not.toMatch(/for four|FIRST/)
+    })
+
+    it(`is asked once${when} on Try again of what it refused`, async () => {
+      let f = fixture()
+      const id = crypto.randomUUID()
+      await sendTo(f, 'acp', id, 'hello')
+      await refused(f, id, 'FIRST')
+      await refused(f, id, 'SECOND', { messageId: 'm2' })
+      f = next(f)
+      await sendTo(f, 'acp', id, 'SECOND', { messageId: 'm2', retry: true })
+      expect(heard('acp')).toMatch(/FIRST.*SECOND/)
+      expect(count(heard('acp'), 'FIRST')).toBe(1)
+      expect(count(heard('acp'), 'SECOND')).toBe(1)
+      // What it is asked now is no message of before.
+      expect(count(heard('acp'), REFUSED)).toBe(1)
+      await sendTo(f, 'acp', id, 'thanks')
+      expect(heard('acp')).not.toMatch(/FIRST|SECOND/)
+      expect(
+        transcript(f.rows.get(id)).filter((each) => each.startsWith('user')),
+      ).toEqual(['user: hello', 'user: FIRST', 'user: SECOND', 'user: thanks'])
+    })
+
+    for (const kind of ['native', 'acp'] as const) {
+      it(`does not do${when} what was stopped before a word of ${kind}`, async () => {
+        let f = fixture()
+        const id = crypto.randomUUID()
+        await sendTo(f, kind, id, 'hello')
+        await stopped(f, kind, id, 'mail Bob')
+        f = next(f)
+        await sendTo(f, kind, id, 'weather?')
+        expect(heard(kind)).toMatch(
+          /stopped this before you answered\. Do not act on it.*mail Bob.*weather/,
+        )
+        expect(count(heard(kind), 'mail Bob')).toBe(1)
+        expect(count(heard(kind), STOPPED)).toBe(1)
+        expect(JSON.stringify(f.rows.get(id))).not.toContain(STOPPED)
+        await sendTo(f, kind, id, 'thanks')
+        // A model provider reads the whole chat each time, a CLI agent knows it.
+        expect(count(heard(kind), STOPPED)).toBe(kind === 'native' ? 1 : 0)
+        expect(
+          transcript(f.rows.get(id)).filter((each) => each.startsWith('user')),
+        ).toEqual([
+          'user: hello',
+          'user: mail Bob',
+          'user: weather?',
+          'user: thanks',
+        ])
+      })
+
+      it(`is an order again${when} on Try again for ${kind}`, async () => {
+        let f = fixture()
+        const id = crypto.randomUUID()
+        const first = { messageId: 'm1' }
+        await stopped(f, kind, id, 'mail Bob', undefined, first)
+        f = next(f)
+        await sendTo(f, kind, id, 'mail Bob', { ...first, retry: true })
+        expect(heard(kind)).not.toContain(STOPPED)
+        expect(count(heard(kind), 'mail Bob')).toBe(1)
+        await sendTo(f, kind, id, 'thanks')
+        expect(heard(kind)).not.toContain(STOPPED)
+      })
+
+      it(`names the files${when} of what was stopped to ${kind}`, async () => {
+        for (const starting of [false, true]) {
+          let f = fixture()
+          const id = crypto.randomUUID()
+          const attachments = [
+            { mediaType: 'text/plain', data: 'aGVsbG8=', name: 'plan.txt' },
+          ]
+          if (starting) {
+            slowSetup = new Promise(() => {})
+            acpOutcome = { starting: 'until aborted' }
+            void sendTo(f, kind, id, 'read this', { attachments })
+            await Bun.sleep(20)
+            await f.service.stop(id)
+            await Bun.sleep(5)
+            slowSetup = undefined
+            acpOutcome = { text: 'done' }
+          } else {
+            await stopped(f, kind, id, 'read this', undefined, { attachments })
+          }
+          f = next(f)
+          await sendTo(f, kind, id, 'go on')
+          expect(count(heard(kind), 'Files sent with it: ')).toBe(1)
+          expect(heard(kind)).toMatch(/Files sent with it: .{1,6}plan\.txt/)
+        }
+      })
+    }
+  }
+
+  for (const kind of ['native', 'acp'] as const) {
+    it(`leaves a message alone that ${kind} had begun to answer`, async () => {
+      const f = fixture()
+      const id = crypto.randomUUID()
+      await stopped(f, kind, id, 'mail Bob', 'I open the mail')
+      expect(f.rows.get(id).messages.map(unansweredReason)).toEqual(
+        f.rows.get(id).messages.map(() => undefined),
+      )
+      await sendTo(f, kind, id, 'weather?')
+      expect(heard(kind)).not.toContain(STOPPED)
+    })
+
+    it(`is not done either when "steer now" cut it off for ${kind}`, async () => {
+      for (const begun of [undefined, 'I open the mail']) {
+        const f = fixture()
+        const id = crypto.randomUUID()
+        acpOutcome = { hold: true, text: begun }
+        nativeHold = true
+        script = () => (begun ? reply(begun).slice(0, 2) : [])
+        const sent = sendTo(f, kind, id, 'mail Bob')
+        await Bun.sleep(20)
+        acpOutcome = { hold: true }
+        script = () => []
+        await f.service.steer(id, 'and Ann')
+        const [queued] = f.runs.listSteers(id)
+        if (!queued) throw new Error('not queued')
+        f.runs.steerNow(id, queued.id)
+        await Bun.sleep(20)
+        await f.service.stop(id)
+        await sent
+        await Bun.sleep(5)
+        const marks = f.rows
+          .get(id)
+          .messages.filter((each: UIMessage) => each.role === 'user')
+          .map(unansweredReason)
+        const mark = 'stoppedBeforeAnswer'
+        expect(marks).toEqual([begun ? undefined : mark, mark])
+        nativeHold = false
+        script = () => reply('done')
+        acpOutcome = { text: 'done' }
+        await sendTo(f, kind, id, 'weather?')
+        expect(count(heard(kind), STOPPED)).toBe(begun ? 1 : 2)
+      }
+    })
+
+    it(`does not mark what "steer now" cut off for ${kind}`, async () => {
+      const f = fixture()
+      const id = crypto.randomUUID()
+      acpOutcome = { hold: true }
+      nativeHold = true
+      script = () => []
+      const sent = sendTo(f, kind, id, 'mail Bob')
+      await Bun.sleep(20)
+      await f.service.steer(id, 'and Ann')
+      nativeHold = false
+      script = () => reply('done')
+      acpOutcome = { text: 'done' }
+      const [queued] = f.runs.listSteers(id)
+      if (!queued) throw new Error('not queued')
+      f.runs.steerNow(id, queued.id)
+      await sent
+      expect(JSON.stringify(f.rows.get(id))).not.toContain('stoppedBefore')
+      expect(heard(kind)).not.toContain('Do not act on it')
+    })
+  }
+
+  for (const restart of [false, true]) {
+    const when = restart ? ' after a restart' : ''
+    it(`hears once${when} of a queued message that it refused`, async () => {
+      let f = fixture()
+      const id = crypto.randomUUID()
+      let finish = () => {}
+      const until = new Promise<void>((resolve) => {
+        finish = resolve
+      })
+      acpOutcome = { text: 'booked', until }
+      const booking = sendTo(f, 'acp', id, 'BOOK-IT')
+      await Bun.sleep(20)
+      await f.service.steer(id, 'QUEUED')
+      acpOutcome = { busy: true }
+      finish()
+      await booking
+      await Bun.sleep(5)
+      acpOutcome = { text: 'done' }
+      if (restart) f = again(f)
+      await refused(f, id, 'FIRST')
+      if (restart) f = again(f)
+      await sendTo(f, 'acp', id, 'weather?')
+      expect(heard('acp')).toMatch(/QUEUED.*FIRST.*weather/)
+      for (const each of ['QUEUED', 'FIRST']) {
+        expect(count(heard('acp'), each)).toBe(1)
+      }
+      expect(count(heard('acp'), REFUSED)).toBe(2)
+      expect(heard('acp')).not.toMatch(/BOOK-IT|Do not act on it/)
+      await sendTo(f, 'acp', id, 'thanks')
+      expect(heard('acp')).not.toMatch(/QUEUED|FIRST/)
+    })
+
+    it(`hears once${when} in incognito what it refused`, async () => {
+      let f = fixture()
+      const id = crypto.randomUUID()
+      const shown: { id: string; role: string; content: string }[] = []
+      const say = async (text: string, isRefused = false, retry = false) => {
+        const messageId = `id-${text.toLowerCase()}`
+        const extra = {
+          persist: false,
+          messageId,
+          retry: retry || undefined,
+          previousConversation: [...shown],
+        }
+        if (isRefused) await refused(f, id, text, extra)
+        else await sendTo(f, 'acp', id, text, extra)
+        if (!retry) shown.push({ id: messageId, role: 'user', content: text })
+        if (!isRefused) {
+          const done = { role: 'assistant', content: 'done' }
+          shown.push({ id: crypto.randomUUID(), ...done })
+        }
+      }
+      await say('hello')
+      for (const each of ['FIRST', 'SECOND', 'THIRD']) await say(each, true)
+      if (restart) f = fixture()
+      await say('THIRD', false, true)
+      const all = JSON.stringify(acpPrompts.at(-1))
+      for (const sent of restart ? [all] : [all, heard('acp')]) {
+        expect(sent).toMatch(/FIRST.*SECOND.*THIRD/)
+        for (const each of ['FIRST', 'SECOND', 'THIRD']) {
+          expect(count(sent, each)).toBe(1)
+        }
+        expect(sent).not.toContain('Do not act on it')
+      }
+      await say('thanks')
+      expect(heard('acp')).not.toMatch(/FIRST|SECOND|THIRD/)
+      expect(f.rows.size).toBe(0)
+    })
+  }
+
+  for (const kind of ['native', 'acp'] as const) {
+    it(`leaves no note of a Try again that ${kind} could not start`, async () => {
+      const f = fixture()
+      const id = crypto.randomUUID()
+      acpOutcome = { text: 'half', error: 'boom' }
+      script = () => [
+        ...reply('half').slice(0, 2),
+        { type: 'error', error: new Error('invalid api key') },
+      ]
+      await sendTo(f, kind, id, 'FIRST', { messageId: 'm1' })
+      const before = transcript(f.rows.get(id))
+      acpOutcome = { busy: true }
+      cannotStart = true
+      await sendTo(f, kind, id, 'FIRST', { messageId: 'm1', retry: true })
+      expect(transcript(f.rows.get(id))).toEqual(before)
+      // The save names the note, since the store keeps what a save lacks.
+      expect(leftOut).toEqual([])
+      expect(f.rows.get(id).removes).toHaveLength(1)
+    })
+  }
+
+  for (const kind of ['native', 'acp'] as const) {
+    it(`is marked at whatever moment the user stops ${kind}`, async () => {
+      for (let moment = 0; moment < 80; moment++) {
+        const f = fixture()
+        const id = crypto.randomUUID()
+        f.rows.set(id, savedRow(kind, id))
+        acpOutcome = { hold: true }
+        nativeHold = true
+        script = () => []
+        const sent = sendTo(f, kind, id, 'mail Bob', { messageId: 'm1' })
+        for (let turn = 0; turn < moment; turn++) await Promise.resolve()
+        while (!(await f.service.stop(id))) await Bun.sleep(1)
+        await sent
+        await Bun.sleep(1)
+        const mail = f.rows
+          .get(id)
+          .messages.find((each: UIMessage) => each.id === 'm1')
+        expect([moment, unansweredReason(mail)]).toEqual([
+          moment,
+          expect.stringMatching(/^stopped/),
+        ])
+        // A restart would do it after all.
+        expect([moment, f.records.size]).toEqual([moment, 0])
+      }
+    })
+  }
+
+  it('says of a refused message that was then stopped that it was', async () => {
+    const f = fixture()
+    const id = crypto.randomUUID()
+    await sendTo(f, 'acp', id, 'hello')
+    await refused(f, id, 'FIRST')
+    await stopped(f, 'acp', id, 'SECOND')
+    await sendTo(f, 'acp', id, 'weather?')
+    expect(heard('acp')).toMatch(/FIRST.*SECOND.*weather/)
+    expect(count(heard('acp'), STOPPED)).toBe(2)
+    expect(heard('acp')).not.toContain(REFUSED)
+  })
+
+  it('is saved once when the chat could not be read twice', async () => {
+    for (const kind of ['native', 'acp'] as const) {
+      const f = fixture()
+      const id = crypto.randomUUID()
+      f.rows.set(id, savedRow(kind, id))
+      readFails = true
+      await sendTo(f, kind, id, 'FIRST', { messageId: 'm1' })
+      await sendTo(f, kind, id, 'FIRST', { messageId: 'm1', retry: true })
+      readFails = false
+      await sendTo(f, kind, id, 'weather?')
+      const saved = f.rows.get(id).messages.map((each: UIMessage) => each.id)
+      expect(new Set(saved).size).toBe(saved.length)
+      expect(transcript(f.rows.get(id)).slice(0, 5)).toEqual([
+        ...SAVED,
+        'user: FIRST',
+      ])
+      expect(count(transcript(f.rows.get(id)), 'FIRST')).toBe(1)
+      expect(count(heard(kind), 'FIRST')).toBeLessThan(2)
     }
   })
 })
