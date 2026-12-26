@@ -7,6 +7,7 @@ import {
   readdir,
   readFile,
   readlink,
+  realpath,
   rm,
   stat,
   symlink,
@@ -14,7 +15,11 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { BrokenConfigLinkError, ConfigNotWritableError } from '../../src/errors'
+import {
+  allowChanges,
+  BrokenConfigLinkError,
+  ConfigNotWritableError,
+} from '../../src/errors'
 import { applyPlan, readState } from '../../src/io/index'
 
 let workspaceDir: string
@@ -259,7 +264,11 @@ describe.skipIf(process.platform === 'win32')(
         const path = how === 'itself' ? file : link
         const failure = await applyPlan(planFor(path)).catch((err) => err)
         expect(failure).toBeInstanceOf(ConfigNotWritableError)
-        expect(failure.message).toContain('read-only')
+        expect(failure.message).toBe(
+          how === 'itself'
+            ? `Could not change ${file}: the file is read-only. ${allowChanges('file')}`
+            : `Could not change ${link}: it is a link to ${await realpath(file)}, which is read-only. ${allowChanges('file')} If another program manages that file, make the change there.`,
+        )
         expect(await readFile(file, 'utf8')).toBe('{}')
         expect((await stat(file)).mode & 0o777).toBe(0o444)
         expect((await readdir(workspaceDir)).sort()).toEqual([
@@ -268,6 +277,28 @@ describe.skipIf(process.platform === 'win32')(
         ])
       },
     )
+
+    test('says it is a link only of the file itself, not of a folder above', async () => {
+      const store = join(workspaceDir, 'store')
+      const folder = join(workspaceDir, 'folder')
+      const file = join(folder, 'config.json')
+      await Bun.write(join(store, 'config.json'), '{}')
+      await symlink(store, folder)
+      const refused = () => applyPlan(planFor(file)).catch((err) => err.message)
+      await chmod(file, 0o444)
+      expect(await refused()).toBe(
+        `Could not change ${file}: the file is read-only. ${allowChanges('file')}`,
+      )
+      await chmod(file, 0o644)
+      await chmod(store, 0o555)
+      try {
+        expect(await refused()).toBe(
+          `Could not change ${file}: its folder ${await realpath(store)} is read-only. ${allowChanges('folder')}`,
+        )
+      } finally {
+        await chmod(store, 0o755)
+      }
+    })
 
     test('names the file when its symlink leads to a read-only folder', async () => {
       const store = join(workspaceDir, 'store')
@@ -279,8 +310,9 @@ describe.skipIf(process.platform === 'win32')(
       try {
         const failure = await applyPlan(planFor(link)).catch((err) => err)
         expect(failure).toBeInstanceOf(ConfigNotWritableError)
-        expect(failure.message).toContain(link)
-        expect(failure.message).toContain('read-only')
+        expect(failure.message).toBe(
+          `Could not change ${link}: it is a link to ${await realpath(target)}, and the folder that file is in is read-only. ${allowChanges('folder')} If another program manages that file, make the change there.`,
+        )
         expect((await lstat(link)).isSymbolicLink()).toBe(true)
         expect(await readFile(link, 'utf8')).toBe('{}')
       } finally {
@@ -289,3 +321,15 @@ describe.skipIf(process.platform === 'win32')(
     })
   },
 )
+
+test('says how to allow changes on each system', () => {
+  expect(allowChanges('file', 'darwin')).toBe(
+    'Allow changes to this file (in Finder: Get Info), then try again.',
+  )
+  expect(allowChanges('file', 'win32')).toBe(
+    'Allow changes to this file (right-click it, choose Properties, clear "Read-only"), then try again.',
+  )
+  expect(allowChanges('folder', 'linux')).toBe(
+    'Allow changes to this folder, then try again.',
+  )
+})

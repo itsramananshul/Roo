@@ -1,3 +1,5 @@
+import { dirname } from 'node:path'
+
 import type { ConfigDamage } from './emitters/damage'
 import type { AgentId, McpTransport } from './types'
 
@@ -130,16 +132,47 @@ export class AgentNotInstalledError extends McpManagerError {
  */
 export class ConfigNotWritableError extends McpManagerError {
   readonly configPath: string
-  constructor(configPath: string, target: string, options: { cause: unknown }) {
+  constructor(
+    configPath: string,
+    { target, isLink, isFolder }: ReadOnlyPlace,
+    options: { cause: unknown },
+  ) {
+    const file = isLink ? `it is a link to ${target}, which` : 'the file'
+    const folder = isLink
+      ? `it is a link to ${target}, and the folder that file is in`
+      : `its folder ${dirname(target)}`
     super(
-      target === configPath
-        ? `Could not change ${configPath}: the file or its folder is read-only.`
-        : `Could not change ${configPath}: it is a link to ${target}, which is read-only. Make the change where that file is managed.`,
+      `Could not change ${configPath}: ${isFolder ? folder : file} is read-only. ${allowChanges(isFolder ? 'folder' : 'file')}${isLink ? MANAGED : ''}`,
       options,
     )
     this.name = 'ConfigNotWritableError'
     this.configPath = configPath
   }
+}
+
+/** A link often means that another tool puts the file there. */
+const MANAGED = ' If another program manages that file, make the change there.'
+
+export interface ReadOnlyPlace {
+  /** Where the config file really is. */
+  target: string
+  /** Whether the config file itself is a link, not just a folder above it. */
+  isLink: boolean
+  /** Whether the folder is what is read-only, not the file. */
+  isFolder: boolean
+}
+
+export function allowChanges(
+  what: 'file' | 'folder',
+  platform: NodeJS.Platform = process.platform,
+): string {
+  const where =
+    platform === 'darwin'
+      ? ' (in Finder: Get Info)'
+      : platform === 'win32'
+        ? ' (right-click it, choose Properties, clear "Read-only")'
+        : ''
+  return `Allow changes to this ${what}${where}, then try again.`
 }
 
 /**
