@@ -1,4 +1,5 @@
 import type { FileUIPart, UIMessage } from 'ai'
+import type { ChatAction } from '@/lib/chat-actions/types'
 import { resolveAgentServerUrl } from '@/modules/browser/agent-server-url.helpers'
 
 /**
@@ -214,6 +215,8 @@ export async function fetchStoredMessages(
 interface PendingSend {
   text: string
   files?: FileUIPart[]
+  /** The tabs that were attached to it. */
+  action?: ChatAction
 }
 
 const pendingSends = new Map<string, PendingSend>()
