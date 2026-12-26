@@ -59,7 +59,8 @@ if (!target.__rooAutoconsent) {
           enableCosmeticRules: true,
           enableGeneratedRules: true,
           enableHeuristicDetection: true,
-          heuristicMode: 'tier2',
+          // 'tier1' and 'tier2' click OK or Accept when no refusal is found.
+          heuristicMode: 'reject',
           detectRetries: options.detectRetries,
           logs: {
             lifecycle: false,
