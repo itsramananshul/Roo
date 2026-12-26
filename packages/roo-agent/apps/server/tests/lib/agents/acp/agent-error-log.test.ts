@@ -36,6 +36,14 @@ function agentError(): Error {
   })
 }
 
+function parseError(text: string): unknown {
+  try {
+    return JSON.parse(text)
+  } catch (error) {
+    return error
+  }
+}
+
 describe('agentErrorLog', () => {
   it('keeps the kind, the code and the name, not the words', () => {
     expect(agentErrorLog(agentError(), { agentName: 'My Agent' })).toEqual({
@@ -43,6 +51,9 @@ describe('agentErrorLog', () => {
       kind: 'AcpxError',
       code: 'RUNTIME',
       exitCode: undefined,
+      at: expect.arrayContaining([
+        expect.stringMatching(/^agent-error-log\.test\.ts:\d+:\d+$/),
+      ]),
     })
   })
 
@@ -77,10 +88,71 @@ describe('agentErrorLog', () => {
 })
 
 describe('anyErrorLog', () => {
-  it('hides what an agent said and keeps every other error', () => {
-    expect(JSON.stringify(anyErrorLog(agentError()))).not.toContain(FAKE_KEY)
-    expect(anyErrorLog(new Error('disk is full'))).toEqual({
-      error: 'disk is full',
+  it.each([
+    ['an agent error', agentError()],
+    // The chat stream turns an agent's error into one of these.
+    ['a plain error', new Error(FAKE_KEY)],
+    ['a string', FAKE_KEY],
+    ['an object', { message: FAKE_KEY }],
+    ['a text that could not be read', parseError(`{"a": ${FAKE_KEY}}`)],
+  ])('hides the words of %s', (_, error) => {
+    expect(JSON.stringify(anyErrorLog(error))).not.toContain('fake')
+  })
+
+  it('says where a plain error came from, and its code', () => {
+    const error = Object.assign(new Error(FAKE_KEY), { code: 'ENOENT' })
+    expect(anyErrorLog(error)).toEqual({
+      error: 'An error of no known kind. Its words are left out of the log.',
+      kind: 'Error',
+      code: 'ENOENT',
+      at: expect.arrayContaining([
+        expect.stringMatching(/^agent-error-log\.test\.ts:\d+:\d+$/),
+      ]),
+    })
+  })
+
+  it.each([
+    [
+      'a message that looks like a stack',
+      () => new Error(`x\n    at ${FAKE_KEY} (/a/${FAKE_KEY}.ts:1:1)`),
+    ],
+    [
+      'a message changed later',
+      () => {
+        const error = new Error(`x\n    at (/a/${FAKE_KEY}.ts:1:1)`)
+        void error.stack
+        error.message = 'y'
+        return error
+      },
+    ],
+    [
+      'a message emptied later',
+      () => {
+        const error = new Error(`x\n    at (/a/${FAKE_KEY}.ts:1:1)`)
+        void error.stack
+        error.message = ''
+        return error
+      },
+    ],
+    [
+      'a stack of its own',
+      () =>
+        Object.assign(new Error('x'), {
+          stack: `Error: x\n    at ${FAKE_KEY}:1:1\n    at f (${FAKE_KEY}:1:1)`,
+        }),
+    ],
+  ])('leaves out a key in %s', (_, make) => {
+    expect(JSON.stringify(anyErrorLog(make()))).not.toContain(FAKE_KEY)
+  })
+
+  it('keeps the words of an error of a known kind', () => {
+    const error = new TypeError('x is not a function')
+    expect(anyErrorLog(error)).toEqual({
+      error: 'x is not a function',
+      stack: error.stack,
+    })
+    expect(anyErrorLog(new RooAgentError('Unable to do it'))).toEqual({
+      error: 'Unable to do it',
     })
   })
 })
@@ -171,11 +243,40 @@ describe('a place that logs an agent error', () => {
       expect(log).not.toContain(FAKE_KEY)
     },
   )
-  it('an unhandled rejection is logged without its words or stack', () => {
-    logUnhandledRejection(agentError())
-    expect(lines.join('\n')).toContain('"code":"RUNTIME"')
-    expect(lines.join('\n')).not.toContain(FAKE_KEY)
-    logUnhandledRejection(new Error('disk is full'))
-    expect(lines.at(-1)).toContain('"error":"disk is full","stack":"')
+
+  it.each([
+    ['of an agent', agentError(), '"code":"RUNTIME"'],
+    ['of no known kind', new Error(FAKE_KEY), '"kind":"Error"'],
+  ])(
+    'a catch-all: without the words of an error %s',
+    async (_, error, kept) => {
+      logUnhandledRejection(error)
+      await new Hono()
+        .get('/', () => {
+          throw error
+        })
+        .onError(handleAppError)
+        .request('/')
+      expect(lines).toHaveLength(2)
+      for (const line of lines) {
+        expect(line).toContain(kept)
+        expect(line).toContain('"at":["agent-error-log.test.ts:')
+        expect(line).not.toContain(FAKE_KEY)
+      }
+    },
+  )
+
+  it('a catch-all: with the words and the stack of a bug', async () => {
+    const bug = new TypeError('x is not a function')
+    logUnhandledRejection(bug)
+    await new Hono()
+      .get('/', () => {
+        throw bug
+      })
+      .onError(handleAppError)
+      .request('/')
+    expect(lines).toHaveLength(2)
+    for (const line of lines)
+      expect(line).toContain('"error":"x is not a function","stack":"')
   })
 })
