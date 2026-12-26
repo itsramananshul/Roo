@@ -6,7 +6,7 @@
  * Which message of a conversation Try again is about.
  */
 
-import type { UIMessage } from 'ai'
+import { getToolName, isToolUIPart, type UIMessage } from 'ai'
 import { isBlankReply } from '../../agent/message-validation'
 import { isUndeliveredSteer } from '../../agent/steering'
 import type { ChatRequest } from '../types'
@@ -155,6 +155,36 @@ function withAdditions(
   )
 }
 
+/**
+ * What other agents did about a request, or about what was added to it, that
+ * the agent trying again was not told. `knows`: it was given the request.
+ */
+export function workOfOthers(
+  messages: readonly UIMessage[],
+  request: UIMessage,
+  own: readonly UIMessage[],
+): { knows: boolean; work: UIMessage[] } {
+  const about = new Set(withAdditions(messages, request))
+  const ownIds = new Set(own.map((message) => message.id))
+  let knows = false
+  let work: UIMessage[] = []
+  let isAbout = false
+  messages.forEach((message, index) => {
+    if (opensTurn(message)) {
+      const asked = messages[requestIndex(messages, index)]
+      isAbout = asked !== undefined && about.has(asked)
+      if (isAbout && ownIds.has(message.id)) {
+        // What came before was in its history, or in this note.
+        knows = true
+        work = []
+      }
+    } else if (isAbout && isReply(message) && !ownIds.has(message.id)) {
+      work.push(message)
+    }
+  })
+  return { knows, work }
+}
+
 export type RetryPlan =
   /** The conversation does not have the message: it is a new one. */
   | { kind: 'new' }
@@ -298,4 +328,59 @@ export function continueMessage(
   return plan.kind === 'continue'
     ? `Your reply to this earlier request was cut off by an error, and the user asked you to try again: ${asked}\n\nContinue that task from where you stopped. Do not repeat what you already said or redo steps that already succeeded. If you cannot tell whether an action went through (a submission, a message, a purchase), check before repeating it.`
     : `The user asked you to try again, because they may not have received all of your reply to this request: ${asked}\n\nIf that task is finished, do none of it again and only say briefly what the result was. If it is not, ${plan.kind === 'unsure' ? 'do it now, or ' : ''}continue from where you stopped. If you cannot tell whether an action went through (a submission, a message, a purchase), check before repeating it.`
+}
+
+/** How much of another agent's work is told; the latest part counts most. */
+const MAX_WORK_CHARS = 12_000
+const MAX_TOOL_INPUT_CHARS = 500
+
+/**
+ * The message that has an agent go on with what another one began. What tools
+ * returned is left out: it may hold text of a page, which must not reach the
+ * agent as the user's words.
+ */
+export function handOverMessage(
+  messages: readonly UIMessage[],
+  plan: Exclude<RetryPlan, { kind: 'new' | 'again' }>,
+  work: readonly UIMessage[],
+): string {
+  const [first = '', ...added] = withAdditions(messages, plan.request).map(
+    (message) => `"${requestIn(message).text.trim()}"`,
+  )
+  const done = work.flatMap(({ parts }) => parts.flatMap(describePart))
+  const told = done.join('\n')
+  return [
+    `The user asked another agent this: ${first}`,
+    ...(added.length > 0
+      ? [
+          `The user then added this, which counts where it differs: ${added.join(', then ')}`,
+        ]
+      : []),
+    plan.kind === 'continue'
+      ? 'Its reply was cut off by an error, and the user now asks you to try again.'
+      : 'It may have finished, but the user may not have received all of its reply and now asks you to try again.',
+    told
+      ? `What the other agent said and did:\n${told.length > MAX_WORK_CHARS ? `(earlier part left out)\n${told.slice(-MAX_WORK_CHARS)}` : told}`
+      : 'Nothing is known about what the other agent did.',
+    `${plan.kind === 'continue' ? 'Continue' : 'If the task is finished, do none of it again and only say briefly what the result was. If it is not, continue'} from where it stopped. Do not redo steps that already succeeded. If you cannot tell whether an action went through (a submission, a message, a purchase), check before repeating it.`,
+  ].join('\n\n')
+}
+
+function describePart(part: UIMessage['parts'][number]): string[] {
+  if (part.type === 'text') {
+    return part.text.trim() ? [`It said: ${part.text.trim()}`] : []
+  }
+  if (!isToolUIPart(part)) return []
+  const input = JSON.stringify(part.input) ?? ''
+  const shown =
+    input.length > MAX_TOOL_INPUT_CHARS
+      ? `${input.slice(0, MAX_TOOL_INPUT_CHARS)}…`
+      : input
+  const outcome =
+    part.state === 'output-available'
+      ? 'done'
+      : part.state === 'output-error'
+        ? 'failed'
+        : 'not known whether it was done'
+  return [`It used ${getToolName(part)} ${shown} (${outcome})`]
 }

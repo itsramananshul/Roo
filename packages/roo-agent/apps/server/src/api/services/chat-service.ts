@@ -137,6 +137,7 @@ import { deliverLeftoverMessages } from './follow-up-delivery'
 import { conversationOwnerId } from './mcp/tab-caller'
 import {
   continueMessage,
+  handOverMessage,
   holdsRequest,
   isReply,
   lastTurnOpener,
@@ -146,6 +147,7 @@ import {
   restOfTurn,
   type TakesOverMetadata,
   typedText,
+  workOfOthers,
 } from './retried-message'
 import {
   type AbandonReason,
@@ -393,6 +395,20 @@ export class ChatService {
       : undefined
   }
 
+  /**
+   * What a run shows until its first turn is prepared. A chat that already has
+   * the message must not look empty while Try again gets ready.
+   */
+  private knownMessages(request: HydratedChatRequest): UIMessage[] {
+    const { conversationId, messageId, retry } = request
+    if (!retry || messageId === undefined) return []
+    const messages =
+      this.conversationRuns.getSnapshot(conversationId)?.messages ?? []
+    return messages.some((message) => holdsRequest(message, messageId))
+      ? messages
+      : []
+  }
+
   private async startRun(
     request: HydratedChatRequest,
     onAdmitted?: () => void,
@@ -411,7 +427,7 @@ export class ChatService {
 
     await this.conversationRuns.start({
       conversationId: request.conversationId,
-      messages: [],
+      messages: this.knownMessages(request),
       // A resumed run is routed back to the tabs whose panel showed it (still
       // on the same page), so those panels keep following it. Routing never
       // opens a panel or pulls a tab forward.
@@ -899,8 +915,9 @@ export class ChatService {
     isAcp: boolean,
   ): Promise<{ id: string; text: string }> {
     const own = request.retry ? await this.ownHistory(request, isAcp) : []
+    const all = this.fullTranscript(request.conversationId, own)
     const plan = request.retry
-      ? planRetry(this.fullTranscript(request.conversationId, own), request)
+      ? planRetry(all, request)
       : ({ kind: 'new' } as const)
     // Without an id, the same words may be a new message that got lost.
     const byText = request.messageId === undefined
@@ -911,13 +928,6 @@ export class ChatService {
     }
     const asked = requestIn(plan.request)
     const isSame = byText || holdsRequest(plan.request, request.messageId)
-    // Another agent answered it. This one has nothing to go on from.
-    if (
-      plan.kind !== 'again' &&
-      !own.some((message) => message.id === plan.request.id)
-    ) {
-      return typed
-    }
     // In place, because internal notes are found by the request object.
     if (!isSame) {
       request.selectedText = undefined
@@ -940,6 +950,17 @@ export class ChatService {
     const note = plan.kind === 'answered' ? undefined : plan.note
     request.messageId = note?.id ?? crypto.randomUUID()
     request.retry = note !== undefined || undefined
+    const { knows, work } = workOfOthers(
+      all,
+      plan.request,
+      own.filter((message) => message.id !== note?.id),
+    )
+    if (!knows || work.length > 0) {
+      // Another agent worked on it, whose part this one is never sent. It
+      // needs the pictures and documents too.
+      request.message = handOverMessage(all, plan, work)
+      return asked
+    }
     request.message = continueMessage(plan)
     // The history holds the pictures; a document was only in the lost prompt.
     request.attachments = isSame
