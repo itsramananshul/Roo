@@ -4,6 +4,7 @@ import {
   type ActionLedger,
   type ActionLedgerEntry,
   ActionNotesLostError,
+  type ActionPlace,
 } from './action-ledger'
 import { errorResult, type ToolResult } from './framework'
 import { pageUiOf } from './page-ui-notes'
@@ -22,7 +23,9 @@ import { pageUiOf } from './page-ui-notes'
  *   origin | normalized label | fingerprint
  *
  * so sending two different emails are two keys, and retrying one is the same
- * key. Classification is best effort: anything that fails or takes too long
+ * key. A "Delete", "Reply" or "Confirm" with only the page path to go by also
+ * notes the things around it (ActionPlace), so the next card is not taken for a
+ * repeat of the last one. Classification is best effort: anything that fails or takes too long
  * counts as "not a commit action" and the act runs as it always did.
  */
 
@@ -117,6 +120,7 @@ interface ProbeResult {
   label: string
   fingerprint: string
   origin: string
+  place?: Omit<ActionPlace, 'group'>
 }
 
 /**
@@ -131,7 +135,11 @@ interface ProbeResult {
  * form/dialog around the control, skipping password and hidden inputs (a
  * CSRF token changes on every load). Outside any form or dialog it is the
  * page path plus the text of the list row or card holding the control, so
- * "Delete" on two different rows of one inbox are two actions.
+ * "Delete" on two different rows of one inbox are two actions. Without a row
+ * either, `place` says what is around a button that acts on one of many things.
+ * Another thing counts as such only if its block looks like this one's (same
+ * tag and class, also one level up) and says something else. Buttons that order
+ * or pay never get a place: a page can show the same order's button twice.
  * ES5 on purpose: it runs in whatever page the agent is on.
  */
 export const COMMIT_PROBE_FN = `function(mode){
@@ -223,12 +231,76 @@ export const COMMIT_PROBE_FN = `function(mode){
     for(var i=0;i<s.length;i++){h^=s.charCodeAt(i);h=Math.imul(h,16777619)}
     return ('0000000'+(h>>>0).toString(16)).slice(-8);
   }
+  // What a block says, without its buttons: those change while one is used.
+  function says(block){
+    var out=[],left=1500,nodes=4000;
+    (function walk(x){
+      for(var c=x.firstChild;c&&left>0&&nodes-->0;c=c.nextSibling){
+        var s='',inside=false;
+        if(c.nodeType===3)s=norm(c.nodeValue);
+        else if(c.nodeType===1){
+          var t=tag(c),role=attr(c,'role').toLowerCase();
+          if(/^(script|style|template|button|input|textarea|select)$/.test(t)||role==='button'||role==='menuitem')continue;
+          if(t==='img')s=norm(attr(c,'alt')+' '+attr(c,'src').slice(0,300));
+          if(t==='a')s=attr(c,'href').slice(0,300);
+          inside=true;
+        }
+        if(s&&s!=='#'){out.push(s);left-=s.length}
+        if(inside)walk(c);
+      }
+    })(block);
+    var text=out.join(' ');
+    return text?fnv(text,2166136261):'';
+  }
+  function looks(n){return n?tag(n)+'.'+norm(attr(n,'class')):''}
+  // Spares a large page from laying out the text of every button.
+  function hints(n,name){
+    if(attr(n,'aria-labelledby'))return true;
+    var raw=attr(n,'aria-label')+' '+attr(n,'title')+' '+(n.value||'')+' '+(n.textContent||'');
+    return raw.toLowerCase().indexOf(name.split(' ')[0])>=0;
+  }
+  function placeOf(control,label){
+    var name=norm(label).toLowerCase();
+    if(!/^(delete|reply)(?![a-z0-9])/.test(name)&&name!=='confirm')return null;
+    var root=(control.getRootNode&&control.getRootNode())||control.ownerDocument,same=[],at=-1;
+    if(!root||!root.querySelectorAll)root=control.ownerDocument;
+    var all=root.querySelectorAll('button,a[href],input,[role="button"],[role="link"],[role="menuitem"]');
+    for(var i=0;i<all.length&&i<5000;i++){
+      if(all[i]!==control&&(!hints(all[i],name)||navigates(all[i])||norm(labelOf(all[i])).toLowerCase()!==name))continue;
+      if(all[i]===control)at=same.length;
+      same.push(all[i]);
+    }
+    if(at<0){same=[control];at=0}
+    // Far more than an agent works through; keeps the note small.
+    var from=Math.max(0,at-100);
+    same=same.slice(from,from+200);
+    var holds=new Map(),k,n;
+    for(k=0;k<same.length;k++)for(n=same[k];n;n=parent(n))holds.set(n,(holds.get(n)||0)+1);
+    // The largest block with only this one of the buttons in it.
+    function thing(c){
+      for(n=c;;n=p){var p=parent(n);if(!p||holds.get(p)>1)return p?n:null}
+    }
+    var mine=thing(control),around=[],others=[],self=mine?says(mine):'',h,d=0;
+    for(n=parent(control);n&&d<15;n=parent(n),d++){
+      h=says(n);
+      if(h&&around.indexOf(h)<0)around.push(h);
+    }
+    if(self&&around.indexOf(self)<0)around.push(self);
+    for(k=0;self&&k<same.length;k++){
+      var other=same[k]===control?null:thing(same[k]);
+      if(!other||looks(other)!==looks(mine)||looks(parent(other))!==looks(parent(mine)))continue;
+      h=says(other);
+      if(h&&h!==self&&others.indexOf(h)<0)others.push(h);
+    }
+    return {around:around,self:others.length?self:'',others:others};
+  }
   function result(control,label){
     var scope=scopeOf(control),path=(typeof location!=='undefined'&&location.pathname)||'';
     var row=!scope&&control.closest?control.closest('tr,li,article,[role="row"],[role="listitem"],[role="article"]'):null;
     var basis=scope?values(scope):'path:'+path+(row?'\\nrow:'+textOf(row).slice(0,500):'');
     return {label:label.slice(0,200),fingerprint:fnv(basis,2166136261)+fnv(basis,84696351),
-      origin:(typeof location!=='undefined'&&location.origin)||''};
+      origin:(typeof location!=='undefined'&&location.origin)||'',
+      place:!scope&&!row&&placeOf(control,label)||undefined};
   }
   var el=this;
   if(el&&el.nodeType!==1)el=el.parentElement||null;
@@ -279,6 +351,7 @@ export interface CommitTarget {
   label: string
   /** Origin of the page. */
   site: string
+  place?: ActionPlace
 }
 
 export interface ProbeArgs {
@@ -318,8 +391,11 @@ export async function probeCommitTarget(
     const normalized = commitLabel(probe.label)
     if (!normalized) return undefined
     const site = originOf(session.pages.getInfo(page)?.url) ?? probe.origin
+    const group = `${site}|${normalized}|${probe.fingerprint}`
+    const { place } = probe
     return {
-      key: `${site}|${normalized}|${probe.fingerprint}`,
+      key: place?.self ? `${group}|${place.self}` : group,
+      ...(place && { place: { group, ...place } }),
       label: probe.label.replace(/\s+/g, ' ').trim().slice(0, 120),
       site,
     }
@@ -396,6 +472,7 @@ function asProbe(value: unknown): ProbeResult | null {
     label: probe.label,
     fingerprint: probe.fingerprint,
     origin: probe.origin,
+    place: probe.place as ProbeResult['place'],
   }
 }
 
@@ -566,6 +643,7 @@ export async function runLedgered<T>(
         site: target.site,
         kind: options.kind,
         startedAt: Date.now(),
+        ...(target.place && { place: target.place }),
       },
       {
         once: !options.repeat,
