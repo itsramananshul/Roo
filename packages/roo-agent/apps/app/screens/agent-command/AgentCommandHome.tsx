@@ -1,5 +1,6 @@
 import { type FC, useState } from 'react'
 import { useNavigate } from 'react-router'
+import { toast } from 'sonner'
 import PandaFace from '@/assets/roo_panda_face.png'
 import { NoProviderNotice } from '@/components/chat/NoProviderNotice'
 import { RooBackdrop } from '@/components/layout/RooBackdrop'
@@ -80,8 +81,10 @@ export const AgentCommandHome: FC = () => {
   const { preference, load, pick } = useAccessModePreference()
   const sendBlocked = sendAttemptBlocked && noTarget
 
-  /** False when the send cannot go anywhere yet: the composer keeps the draft. */
-  const handleSend = (input: ConversationInputSendInput): boolean => {
+  /** False when the send did not go anywhere: the composer keeps the draft. */
+  const handleSend = async (
+    input: ConversationInputSendInput,
+  ): Promise<boolean> => {
     if (!selectedProvider) {
       // Answer the send rather than dropping it. This used to return silently,
       // which was invisible only because a provider was always present.
@@ -94,8 +97,17 @@ export const AgentCommandHome: FC = () => {
       llmRoutingMode,
     })
     if (!target) return false
-    void dispatchSend(target, input)
-    return true
+    try {
+      await dispatchSend(target, input)
+      return true
+    } catch (error) {
+      // The local server did not answer, so there is no chat to show this in.
+      toast.error('Couldn’t send your message.', {
+        description: 'Roo’s local server didn’t answer. Try again in a moment.',
+      })
+      logError(error, { operation: 'send-from-home' })
+      return false
+    }
   }
 
   const dispatchSend = async (
