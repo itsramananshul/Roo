@@ -8,6 +8,7 @@ import {
   selectFieldContents,
 } from './field'
 import { assertTakesFiles } from './fill-target'
+import { typeFillText } from './fill-text'
 import {
   callOnElement,
   focusElement,
@@ -246,7 +247,7 @@ export class Input {
         await dispatchClick(session, coords.x, coords.y, 'left', 3, 0)
       }
     }
-    await typeText(keys, value, opts.signal)
+    await typeFillText(keys, session, backendNodeId, value, opts.signal)
     return coords
   }
 
