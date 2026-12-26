@@ -283,7 +283,8 @@ const hasEmptyFields = (row: readonly Cell[]) =>
   row.every((cell, at) =>
     at % 2 === 0
       ? cell.kind === 'label'
-      : cell.kind === 'empty' || cell.kind === 'text',
+      : // "Name | Relationship | Phone" are headings.
+        cell.kind === 'empty' || (cell.kind === 'text' && !isHeading(cell)),
   )
 
 const inTurns = (cells: readonly Cell[]): Pair[] =>

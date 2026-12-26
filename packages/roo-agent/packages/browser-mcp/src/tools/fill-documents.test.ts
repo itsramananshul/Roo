@@ -335,6 +335,24 @@ describe('documents of many people', () => {
       expect(await mistakes(parts, asked, [''], isPlain)).toEqual([])
     })
 
+  it('takes no details of an office and no heading for a name', async () => {
+    const tables = [
+      [`Office phone | ${THEIRS.phone}`, `Office email | ${THEIRS.email}`],
+      [`Office phone: | ${THEIRS.phone} | Office email: | ${THEIRS.email}`],
+      ['Name | Relationship | Phone', `Tom Baker | Brother | ${THEIRS.phone}`],
+    ]
+    for (const table of tables)
+      expect(
+        await mistakes(
+          (own) => [
+            [`First name | ${own.given}`, `Last name | ${own.family}`],
+            table,
+          ],
+          ['Full name'],
+        ),
+      ).toEqual([])
+  })
+
   it('goes on with the writer behind any other answer', async () => {
     for (const [label, value] of TOPICS)
       expect(
