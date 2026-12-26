@@ -21,6 +21,33 @@ interface RestoreServerConversationOptions {
   onMissing?: () => void
   onError: (error: unknown) => void
   onSettled: () => void
+  /** How long to wait for a server that is not up yet. */
+  startupWait?: { totalMs: number; everyMs: number }
+}
+
+/** Tabs restored at startup load before Roo's local server listens. */
+const STARTUP_WAIT = { totalMs: 20_000, everyMs: 500 }
+
+/**
+ * Fetches once the server can be reached. `fetch` throws a TypeError when
+ * nothing is listening; any answer, an error included, is final.
+ */
+async function fetchOnceServerIsUp<T>(
+  fetchOnce: () => Promise<T>,
+  isCancelled: () => boolean,
+  { totalMs, everyMs }: { totalMs: number; everyMs: number },
+): Promise<T> {
+  const giveUpAt = Date.now() + totalMs
+  for (;;) {
+    try {
+      return await fetchOnce()
+    } catch (error) {
+      if (!(error instanceof TypeError)) throw error
+      if (isCancelled() || Date.now() >= giveUpAt) throw error
+      await new Promise((resolve) => setTimeout(resolve, everyMs))
+      if (isCancelled()) throw error
+    }
+  }
 }
 
 /**
@@ -38,9 +65,14 @@ export async function restoreServerConversation({
   onMissing,
   onError,
   onSettled,
+  startupWait = STARTUP_WAIT,
 }: RestoreServerConversationOptions): Promise<void> {
   try {
-    const conversation = await fetchConversation(conversationId)
+    const conversation = await fetchOnceServerIsUp(
+      () => fetchConversation(conversationId),
+      isCancelled,
+      startupWait,
+    )
     if (isCancelled()) return
     if (conversation) await onRestore(conversation)
     else onMissing?.()
