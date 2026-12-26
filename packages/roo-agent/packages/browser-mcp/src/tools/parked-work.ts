@@ -21,6 +21,8 @@ import type { BrowserSession } from '@roo/browser-core/core/session'
  * A call that acts (a click) is what may have made the page navigate, so its
  * work is stopped then, but it is remembered: starting it over would do it a
  * second time. The repeat fails with an AbortError instead.
+ *
+ * The user's Stop ends every parked call of the run.
  */
 export const parkedWork = { idleMs: 120_000, max: 8 }
 
@@ -82,7 +84,13 @@ export class ParkedWorkStore {
     pageId: number,
     { work, extra, version }: ParkedCall<T, E>,
     acts: boolean,
+    stop?: AbortSignal,
   ) {
+    if (stop?.aborted) {
+      work.running.catch(() => {})
+      work.abort(dropped('The run was stopped.'))
+      return
+    }
     this.drop(key, 'A newer call replaced the parked one.')
     while (this.slots.size >= parkedWork.max) {
       const oldest = this.slots.keys().next().value
@@ -110,8 +118,13 @@ export class ParkedWorkStore {
       parkedWork.idleMs,
     )
     ;(timer as { unref?: () => void }).unref?.()
-    const unwatch =
-      this.pageUi?.onPageChange?.(pageId, onPageChange) ?? (() => {})
+    const unwatchPage = this.pageUi?.onPageChange?.(pageId, onPageChange)
+    const onStop = () => this.drop(key, 'The run was stopped.')
+    stop?.addEventListener('abort', onStop, { once: true })
+    const unwatch = () => {
+      unwatchPage?.()
+      stop?.removeEventListener('abort', onStop)
+    }
     this.slots.set(key, {
       work: { running, abort: work.abort },
       extra,

@@ -184,6 +184,7 @@ async function executeBrowserTool(call: BrowserToolCall): Promise<ToolResult> {
       ...call.context,
       session,
       signal,
+      stopSignal: call.run?.signal,
       // A playbook or scheduled run being recorded, or an ordinary chat run
       // learning site recipes, asks act for locators.
       captureLocators:
