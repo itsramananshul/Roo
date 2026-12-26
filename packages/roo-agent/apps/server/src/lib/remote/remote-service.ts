@@ -223,20 +223,24 @@ export class RemoteService {
     return device
   }
 
-  /** Aborts when the device is revoked; for calls that outlast their check. */
-  revocationSignal(deviceId: string): AbortSignal {
+  private openCallsOf(deviceId: string): AbortController {
     let controller = this.openCalls.get(deviceId)
     if (!controller) {
       controller = new AbortController()
       this.openCalls.set(deviceId, controller)
     }
-    return controller.signal
+    return controller
+  }
+
+  /** Aborts when the device is revoked; for calls that outlast their check. */
+  revocationSignal(deviceId: string): AbortSignal {
+    return this.openCallsOf(deviceId).signal
   }
 
   async revoke(deviceId: string): Promise<boolean> {
     const revoked = await this.store.revokeDevice(deviceId)
-    this.openCalls.get(deviceId)?.abort()
-    this.openCalls.delete(deviceId)
+    // Kept: a call whose token was checked just before asks for it only now.
+    this.openCallsOf(deviceId).abort()
     return revoked
   }
 }
