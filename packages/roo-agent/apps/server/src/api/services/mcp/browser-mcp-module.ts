@@ -88,7 +88,8 @@ export interface BrowserToolLease {
   readonly token: string
   updateBrowserContext(browserContext: BrowserContext | undefined): void
   /**
-   * Refreshes the access mode and, when given, the user's latest request.
+   * Refreshes the access mode and, when given, the user's latest request and
+   * the folder the user chose (`undefined` when there is none any more).
    * Optional so lightweight lease doubles in tests need not implement it.
    */
   updateTurn?(turn: BrowserToolLeaseTurn): void
@@ -201,7 +202,8 @@ export class BrowserMcpModule {
       updateTurn: (turn) => {
         if (this.leases.get(record.token) !== record) return
         this.applyAccessMode(record, turn.accessMode)
-        record.workspaceDir = turn.workspaceDir
+        // A change of the mode alone, mid-run, says nothing about the folder.
+        if ('workspaceDir' in turn) record.workspaceDir = turn.workspaceDir
         if (turn.userRequest !== undefined) {
           record.userRequest = turn.userRequest
         }
@@ -221,18 +223,9 @@ export class BrowserMcpModule {
   }
 
   /**
-   * The user picked another access mode, perhaps while a run is going. It
-   * holds for the pages of the step under way too: a question it was waiting
-   * on is answered by Full access.
+   * The mode can change while a run is going. It holds for the pages of the
+   * step under way too: Full access answers a question that step waits on.
    */
-  setAccessMode(conversationId: string, accessMode: ChatAccessMode): void {
-    for (const lease of this.leases.values()) {
-      if (lease.conversationId === conversationId) {
-        this.applyAccessMode(lease, accessMode)
-      }
-    }
-  }
-
   private applyAccessMode(
     lease: LeaseRecord,
     accessMode: ChatAccessMode | undefined,
