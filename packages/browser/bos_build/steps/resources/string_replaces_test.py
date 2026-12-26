@@ -3,11 +3,16 @@
 
 import tempfile
 import unittest
+import xml.etree.ElementTree as ET
 from pathlib import Path
 from types import SimpleNamespace
 from typing import cast
 
-from .string_replaces import StringReplacesModule, apply_string_replacements_impl
+from .string_replaces import (
+    StringReplacesModule,
+    apply_string_replacements_impl,
+    message_id,
+)
 from ...core.context import Context
 from ...core.step import ValidationError
 from ...lib.testing import MockBrowserOSRoot, MockChromium, make_context
@@ -101,6 +106,80 @@ class ApplyStringReplacementsTest(unittest.TestCase):
         self.assertTrue(apply_string_replacements_impl(self.ctx))
 
         self.assertEqual(other.read_text(), "<grit>Chromium</grit>\n")
+
+    def test_renamed_messages_keep_their_translations(self):
+        # Translations are found by a fingerprint of the English text, so a
+        # renamed message needs its translation under the new fingerprint.
+        self.chromium.add_file(
+            "chrome/app/chromium_strings.grd",
+            """<grit>
+  <translations>
+    <file path="resources/chromium_strings_de.xtb" lang="de" />
+  </translations>
+  <release>
+    <messages>
+      <message name="IDS_A" desc="Google Chrome">
+        Welcome to Chromium
+      </message>
+      <message name="IDS_B" desc="unchanged">
+        Task Manager
+      </message>
+      <message name="IDS_D" desc="keeps its spaces">
+        ''' It starts with Chromium. '''
+      </message>
+      <part file="settings_chromium_strings.grdp" />
+    </messages>
+  </release>
+</grit>
+""",
+        )
+        self.chromium.add_file(
+            "chrome/app/settings_chromium_strings.grdp",
+            """<grit-part>
+  <message name="IDS_C" desc="d">
+    About <ph name="PRODUCT">$1<ex>Chromium</ex></ph> Chromium
+  </message>
+</grit-part>
+""",
+        )
+        old_a = message_id("Welcome to Chromium")
+        old_c = message_id("About PRODUCT Chromium")
+        old_d = message_id("It starts with Chromium.")
+        xtb = self.chromium.add_file(
+            "chrome/app/resources/chromium_strings_de.xtb",
+            f"""<?xml version="1.0" ?>
+<translationbundle lang="de">
+<translation id="{old_a}">Willkommen bei Chromium</translation>
+<translation id="{old_c}">Info zu <ph name="PRODUCT" /> Chromium</translation>
+<translation id="{old_d}">Es startet mit Chromium.</translation>
+</translationbundle>
+""",
+        )
+
+        self.assertTrue(apply_string_replacements_impl(self.ctx))
+
+        translations = {
+            node.get("id"): "".join(node.itertext())
+            for node in ET.parse(xtb).getroot().iter("translation")
+        }
+        self.assertEqual(
+            translations.get(message_id("Welcome to Roo")),
+            "Willkommen bei Roo",
+        )
+        self.assertEqual(
+            translations.get(message_id("About PRODUCT Roo")), "Info zu  Roo"
+        )
+        self.assertEqual(
+            translations.get(message_id("It starts with Roo.")),
+            "Es startet mit Roo.",
+        )
+
+    def test_message_id_matches_grit(self):
+        # IDS_FIRST_RUN_DIALOG_WINDOW_TITLE in chromium_strings_de.xtb.
+        self.assertEqual(
+            message_id("Welcome to Chromium"), "5862307444128926510"
+        )
+
 
 class StringReplacesModuleValidateTest(unittest.TestCase):
     def test_missing_chromium_src_raises_validation_error(self):
