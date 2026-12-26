@@ -9,7 +9,15 @@
  * MCP-backed session construction is replaced.
  */
 
-import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test'
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  mock,
+  spyOn,
+} from 'bun:test'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -257,19 +265,29 @@ function fixture(
           status: 'running',
         })
       },
-      finish: async (id: string) => {
-        records.delete(id)
+      finish: async (id: string, runId: string) => {
+        if (finishFails) {
+          finishFails = false
+          throw new Error('database is locked')
+        }
+        if (records.get(id)?.runId === runId) records.delete(id)
       },
       updateProgress: async (id: string, _run: string, progress: unknown) => {
         const record = records.get(id)
         if (record) record.progress = progress
       },
       deleteSettled: async () => {},
-      listRunning: async () => [...records.values()],
+      listRunning: async () => {
+        if (recordsFail) throw new Error('database is locked')
+        return [...records.values()]
+      },
       delete: async (id: string) => {
         records.delete(id)
       },
-      get: async (id: string) => records.get(id),
+      get: async (id: string) => {
+        if (recordsFail) throw new Error('database is locked')
+        return records.get(id)
+      },
     } as never,
   })
   const native = async (
@@ -330,6 +348,10 @@ let readFails = false
 /** The same for some reads only, by their number. */
 let failsRead: (read: number) => boolean = () => false
 let reads = 0
+/** Makes reading the records of interrupted runs fail. */
+let recordsFail = false
+/** Makes removing the record of the next run that ends fail once. */
+let finishFails = false
 /** Keeps a turn from getting past its memory lookup until this settles. */
 let slowMemory: Promise<void> | undefined
 /** The same, for the next few times only. */
@@ -370,6 +392,8 @@ beforeEach(() => {
   failsRead = () => false
   reads = 0
   readsToFail = 0
+  recordsFail = false
+  finishFails = false
   cannotStart = false
   slowSetup = undefined
   slowMemory = undefined
@@ -1721,6 +1745,84 @@ describe('a restart right after the user added something', () => {
     expect(lastPrompt()).toContain('with olives')
   })
 
+  for (const kind of kinds) {
+    it(`shows each message once when one read fails, for ${kind}`, async () => {
+      for (const age of [0, 1e9]) {
+        for (let failing = 1; failing <= 8; failing++) {
+          const f = fixture()
+          const id = await busy(kind, f, 'ORDER-PIZZA')
+          if (failing % 2) f.runs.enqueueSteer(id, 'with olives', 's1')
+          reads = 0
+          failsRead = (read) => read === failing
+          const { after, recovery } = await restart(f, Date.now() + age)
+          failsRead = () => false
+          const at = `read ${failing}, age ${age}`
+          const { messages } = after.rows.get(id)
+          const asked = JSON.stringify(messages).match(
+            /"request":"ORDER-PIZZA"|"text":"ORDER-PIZZA"/g,
+          )
+          expect([at, asked?.length]).toEqual([at, 1])
+          expect([at, after.records.size]).toEqual([at, 0])
+          // A run that could not start says so in the chat.
+          if (recovery.abandoned.length > 0) {
+            expect(JSON.stringify(messages)).toContain('"runAbandoned"')
+          } else expect([at, recovery.resumed]).toEqual([at, [id]])
+        }
+      }
+    })
+
+    it(`keeps a run whose chat cannot be read, for ${kind}`, async () => {
+      const f = fixture()
+      const id = await busy(kind, f, 'ORDER-PIZZA')
+      f.runs.enqueueSteer(id, 'with olives', 's1')
+      const records = structuredClone(f.records)
+      readFails = true
+      const { after, recovery } = await restart(f)
+      expect(recovery).toEqual({ resumed: [], abandoned: [], discarded: [] })
+      expect(after.records).toEqual(records)
+      expect(prompts.length + acpPrompts.length).toBe(0)
+
+      // The next message there replaces the record, not what is in it.
+      readFails = false
+      await sendTo(after, 'acp', id, 'and a cola', { messageId: 'm2' })
+      expect(typed(after, id)).toEqual([
+        ['m1', 'user: ORDER-PIZZA'],
+        ['s1', 'user: with olives'],
+        ['m2', 'user: and a cola'],
+      ])
+    })
+  }
+
+  it('starts nothing again that was finished', async () => {
+    const f = fixture()
+    finishFails = true
+    const sent = { messageId: 'm1' }
+    await sendTo(f, 'acp', crypto.randomUUID(), 'ORDER-PIZZA', sent)
+    await Bun.sleep(20)
+    expect(f.records.size).toBe(0)
+  })
+
+  it('keeps it when the list of interrupted runs cannot be read', async () => {
+    const f = fixture()
+    const id = await busy('a CLI agent', f, 'ORDER-PIZZA')
+    f.runs.enqueueSteer(id, 'with olives', 's1')
+    recordsFail = true
+    const { after } = await restart(f)
+    const next = { messageId: 'm2' }
+    const refused = await sendTo(after, 'acp', id, 'and a cola', next)
+    expect(refused).toContain('Please try again.')
+    expect(acpPrompts).toEqual([])
+
+    recordsFail = false
+    const again = { ...next, retry: true }
+    await sendTo(after, 'acp', id, 'and a cola', again)
+    expect(typed(after, id)).toEqual([
+      ['m1', 'user: ORDER-PIZZA'],
+      ['s1', 'user: with olives'],
+      ['m2', 'user: and a cola'],
+    ])
+  })
+
   it('keeps it when the run is too old to go on', async () => {
     const f = fixture()
     const id = await busy('a CLI agent', f, 'ORDER-PIZZA')
@@ -2178,6 +2280,17 @@ describe('a saved conversation that can only sometimes be read', () => {
       acpOutcome = { busy: true }
     },
   }
+  // The waits before another try add up over the many ways to fail.
+  const sleep = Bun.sleep
+  beforeEach(() => {
+    spyOn(Bun, 'sleep').mockImplementation((ms) =>
+      sleep(ms === 10 || ms === 100 ? 0 : (ms as number)),
+    )
+  })
+  afterEach(() => {
+    mock.restore()
+  })
+
   for (const kind of ['native', 'acp'] as const) {
     for (const [end, begin] of Object.entries(ends)) {
       it(`never loses its older turns when ${kind} ${end}`, async () => {
@@ -2211,7 +2324,85 @@ describe('a saved conversation that can only sometimes be read', () => {
           expect([pattern, all.slice(0, 4)]).toEqual([pattern, SAVED])
           expect(all.slice(-2)).toEqual(['user: last', 'assistant: ok'])
         }
-      })
+      }, 20_000)
+    }
+  }
+
+  const before = {
+    answered: () => {},
+    'cut off': () => {
+      script = () => [
+        ...reply('half').slice(0, 2),
+        { type: 'error', error: new Error('invalid api key') },
+      ]
+      acpOutcome = { text: 'half', error: 'boom' }
+    },
+    failed: ends.fails,
+  }
+  const kinds = ['native', 'acp'] as const
+  for (const first of kinds) {
+    for (const next of kinds) {
+      for (const [state, begin] of Object.entries(before)) {
+        it(`never doubles a message that ${first} left ${state} when ${next} tries again`, async () => {
+          let refused = 0
+          const rounds = [1, 2, 3, 4, 5, 6].flatMap((failing) => [
+            { failing, restarted: false },
+            { failing, restarted: true },
+          ])
+          for (const { failing, restarted } of rounds) {
+            const at = `restarted: ${restarted}, read ${failing} fails`
+            let f = fixture()
+            const id = crypto.randomUUID()
+            f.rows.set(id, savedRow(first, id))
+            begin()
+            await sendTo(f, first, id, 'order it', { messageId: 'm1' })
+            await Bun.sleep(1)
+            const saved = transcript(f.rows.get(id))
+            if (restarted) f = fixture(f.rows)
+
+            script = () => reply('ordered')
+            acpOutcome = { text: 'ordered' }
+            prompts.length = 0
+            acpPrompts.length = 0
+            reads = 0
+            failsRead = (read) => read === failing
+            const again = { messageId: 'm1', retry: true }
+            const shown = await sendTo(f, next, id, 'order it', again)
+            await Bun.sleep(1)
+            const asked = () => prompts.length + acpPrompts.length
+            const own = () =>
+              transcript(f.rows.get(id)).filter(
+                (each) => each === 'user: order it',
+              )
+            expect([at, own()]).toEqual([at, ['user: order it']])
+            expect(asked()).toBeLessThanOrEqual(1)
+
+            failsRead = () => false
+            // Its finished run is still there and is shown again.
+            if (state === 'answered' && !restarted) {
+              expect([at, asked()]).toEqual([at, 0])
+              expect(transcript(f.rows.get(id))).toEqual(saved)
+              continue
+            }
+            // Either it worked, or an error says so and nothing was done.
+            if (asked() === 0) {
+              expect([at, shown]).toEqual([
+                at,
+                expect.stringContaining('Please try again.'),
+              ])
+              expect(transcript(f.rows.get(id))).toEqual(saved)
+              refused++
+              await sendTo(f, next, id, 'order it', again)
+              await Bun.sleep(1)
+            }
+            const all = transcript(f.rows.get(id))
+            expect([at, asked(), all.slice(0, 4)]).toEqual([at, 1, SAVED])
+            expect([at, own()]).toEqual([at, ['user: order it']])
+            expect(all.at(-1)).toBe('assistant: ordered')
+          }
+          expect(refused).toBeGreaterThan(0)
+        })
+      }
     }
   }
 })

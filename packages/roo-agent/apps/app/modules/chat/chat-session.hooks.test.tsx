@@ -5,6 +5,7 @@
  */
 
 import { beforeEach, describe, expect, it } from 'bun:test'
+import { parseChatErrorEnvelope } from '@roo/shared/schemas/chat-error'
 import type { UIMessage } from 'ai'
 import { createElement } from 'react'
 import { toast } from 'sonner'
@@ -805,6 +806,34 @@ describe('Try again', () => {
     ])
     await panel.unmount()
   })
+  it('shows an error when the chat cannot be read, and works after it', async () => {
+    server.answer = () => ({ status: 500, error: 'boom' })
+    const panel = await mountSession()
+    await panel.run((s) => s.sendMessage({ text: 'order it' }))
+    const unreadable = {
+      code: 'unknown',
+      title: 'Couldn’t open this chat',
+      message: 'Please try again.',
+      retryable: true,
+    }
+    server.answer = () => Response.json({ error: unreadable }, { status: 503 })
+    for (let times = 0; times < 2; times++) {
+      await panel.run((s) => s.retryLastTurn())
+      const message = panel.session().chatError?.message ?? ''
+      expect(parseChatErrorEnvelope(message)).toMatchObject(unreadable)
+      expect(shownTexts(panel.session().messages)).toEqual(['user: order it'])
+    }
+    server.answer = () => 'ordered'
+    await panel.run((s) => s.retryLastTurn())
+    expect(panel.session().chatError).toBeUndefined()
+    expect(shownTexts(panel.session().messages)).toEqual([
+      'user: order it',
+      'assistant: ordered',
+    ])
+    expect(new Set(server.turns.map((turn) => turn.messageId)).size).toBe(1)
+    await panel.unmount()
+  })
+
   it('sends the message that failed, not one that was waiting', async () => {
     let fail = () => {}
     server.answer = () =>
