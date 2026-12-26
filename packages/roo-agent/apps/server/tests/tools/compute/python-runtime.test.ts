@@ -668,6 +668,28 @@ describe.skipIf(!available)('math and plot (real runtime)', () => {
     expect(result.images).toHaveLength(1)
   }, 60_000)
 
+  it('fits data whose best intercept is zero, with the right uncertainty', async () => {
+    const fit = async (args: Record<string, unknown>) =>
+      (await runPlot({ action: 'fit', plot: false, ...args }, ctx)).text
+    expect(await fit({ x: [1, 2, 3, 4], y: [2, 4, 6, 8] })).toMatch(
+      /slope = 2 ± [\s\S]*R² = 1\.000000/,
+    )
+    expect(
+      await fit({
+        x: [0, 1, 2, 3],
+        y: [0, 1, 4, 9],
+        model: 'polynomial',
+      }),
+    ).toMatch(/a2 = 1 ± /)
+    // Textbook formula: 265 for the slope, 0.00725 for the intercept.
+    const small = await fit({
+      x: [1e-5, 2e-5, 3e-5, 4e-5],
+      y: [0.12, 0.24, 0.37, 0.48],
+    })
+    expect(small).toContain('slope = 12100 ± 2.6e+02')
+    expect(small).toMatch(/intercept = \S+ ± 0\.0072 /)
+  }, 60_000)
+
   it('renders an equation with mathtext', async () => {
     const result = await runPlot(
       { action: 'equation', latex: '\\frac{a}{b}' },
