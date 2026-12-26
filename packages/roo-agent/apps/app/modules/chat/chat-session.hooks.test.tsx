@@ -6,6 +6,7 @@
 
 import { beforeEach, describe, expect, it } from 'bun:test'
 import type { UIMessage } from 'ai'
+import { toast } from 'sonner'
 import { createAITabAction, createRooAction } from '@/lib/chat-actions/types'
 import {
   browserState,
@@ -337,6 +338,52 @@ describe('messages waiting for a working agent', () => {
       'user: and this',
       'assistant: two',
     ])
+    await panel.unmount()
+  })
+
+  it('go to the chat they were written in on Retry, not to the open one', async () => {
+    /** Presses Retry in the newest notice. */
+    const retry = () => {
+      const notice = toast.getHistory().at(-1)
+      const action = notice && 'action' in notice ? notice.action : undefined
+      if (!action || typeof action !== 'object' || !('onClick' in action)) {
+        throw new Error('no Retry')
+      }
+      action.onClick({} as never)
+    }
+    savedConversation({ id, targetType: 'browseros' }, 'old', 'answer')
+    server.answer = holdReply
+    const panel = await mountSession()
+    await panel.run((s) => s.sendMessage({ text: 'hello' }))
+    const chat = panel.session().conversationId
+    const steers = () =>
+      server.requests.filter((request) => request.endsWith('/steer'))
+    server.steerStatus = 500
+    await panel.run((s) => s.steerMessage({ text: 'and this' }))
+    await panel.run((s) => s.openConversation(id))
+    await panel.settle()
+
+    server.steerStatus = 200
+    await panel.run(retry)
+    expect(steers()).toEqual(Array(2).fill(`POST /chat/${chat}/steer`))
+    expect(server.steered).toEqual(['and this'])
+    expect(panel.session().pendingSteers).toEqual([])
+
+    // Its run is over: it is offered again, and sent once that chat is open.
+    server.steerStatus = 409
+    server.answer = () => 'ok'
+    await panel.run(retry)
+    expect(steers()).toHaveLength(3)
+    expect(server.turns).toHaveLength(1)
+    savedConversation({ id: chat, targetType: 'browseros' }, 'hello', 'hi')
+    await panel.run((s) => s.openConversation(chat))
+    await panel.settle()
+    await panel.run(retry)
+    expect(server.turns).toHaveLength(2)
+    expect(server.turns[1]).toMatchObject({
+      conversationId: chat,
+      message: 'and this',
+    })
     await panel.unmount()
   })
 
