@@ -388,7 +388,7 @@ export function planRescan(
       }
     }
   }
-  return { rescan: { verified, drifted, missing }, ops: [] }
+  return { rescan: { verified, drifted, missing, failed: [] }, ops: [] }
 }
 
 // -------------------------------------------------------------------

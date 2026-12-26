@@ -240,9 +240,24 @@ export async function rescan(
       if (!filterAgents || filterAgents.includes(id)) referencedAgents.add(id)
     }
   }
-  const state = await readState(workspaceDir, [...referencedAgents])
-  const { rescan: report } = planRescan(state, input)
-  return report
+  // One agent at a time, so a damaged or locked config costs only that agent.
+  const reports: RescanReport[] = []
+  const failed: RescanReport['failed'][number][] = []
+  for (const agent of referencedAgents) {
+    try {
+      const state = await readState(workspaceDir, [agent])
+      reports.push(planRescan(state, { agents: [agent] }).rescan)
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : String(err)
+      failed.push({ agent, reason })
+    }
+  }
+  return {
+    verified: reports.flatMap((report) => report.verified),
+    drifted: reports.flatMap((report) => report.drifted),
+    missing: reports.flatMap((report) => report.missing),
+    failed,
+  }
 }
 
 // -------------------------------------------------------------------

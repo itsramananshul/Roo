@@ -235,7 +235,7 @@ export function createStubMcpManager(
           }
         }
       }
-      return { verified, drifted, missing } as never
+      return { verified, drifted, missing, failed: [] } as never
     },
     async isInstalled(input) {
       calls.push({ method: 'isInstalled', payload: input })
