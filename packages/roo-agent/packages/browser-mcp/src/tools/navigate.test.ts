@@ -42,6 +42,18 @@ describe('navigate tells where the page really is', () => {
     expect(file).toContain('downloads it instead')
   })
 
+  it('without reading a page that did not change again', async () => {
+    const url = 'https://a.test/x'
+    for (const load of [
+      { download: true },
+      { failed: 'net::ERR_ABORTED' },
+      { noHistory: true },
+    ]) {
+      expect(await textOf(load, { url })).not.toContain('- main')
+    }
+    expect(await textOf({}, { url })).toContain('- main')
+  })
+
   it('and stays the same for a normal load', async () => {
     expect(await textOf({}, { url: 'https://a.test/' })).toContain(
       'navigated (url) -> https://a.test/',
