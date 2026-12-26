@@ -300,6 +300,141 @@ describe('what the control shows after a choice', () => {
   })
 })
 
+describe('whose options they are', () => {
+  /**
+   * A page with other lists on it and a `#c` button whose own list (`#own`)
+   * joins the page `delay` ms after a click, or is there already.
+   */
+  function pageWithLists(
+    others: string,
+    options: { delay?: number; open?: boolean; controls?: boolean },
+  ) {
+    const own =
+      '<div role="listbox" id="own"><p role="option">Open</p><p role="option">Closed</p><p role="option">Other</p></div>'
+    const { document } = parseHTML(
+      `<html><body>${others}<button id="c" role="combobox" aria-expanded="${options.open === true}" ${options.controls ? 'aria-controls="own"' : ''}>pick</button>${options.open ? own : ''}</body></html>`,
+    )
+    const ids = new Map<Element, number>()
+    const elements: Element[] = []
+    const idOf = (element: Element) => {
+      if (!ids.has(element)) ids.set(element, elements.push(element))
+      return ids.get(element) as number
+    }
+    const axNodes = (element: Element): object[] => {
+      const role =
+        element.getAttribute('role') ??
+        { select: 'combobox', option: 'option' }[element.localName] ??
+        'generic'
+      return [
+        {
+          nodeId: String(idOf(element)),
+          backendDOMNodeId: idOf(element),
+          role: { value: role },
+          name: { value: element.textContent },
+          childIds: [...element.children].map((child) => String(idOf(child))),
+        },
+        ...[...element.children].flatMap(axNodes),
+      ]
+    }
+    const clicked: string[] = []
+    const click = (element: Element) => {
+      if (element.id !== 'c') {
+        const list = element.closest('[role=listbox],select')
+        clicked.push(`${list?.id}: ${element.textContent}`)
+        return
+      }
+      setTimeout(() => {
+        document.body.insertAdjacentHTML('beforeend', own)
+      }, options.delay ?? 0)
+    }
+    const control = document.getElementById('c') as Element
+    const session = {
+      DOM: {
+        resolveNode: async (node: { backendNodeId: number }) => ({
+          object: { objectId: String(node.backendNodeId) },
+        }),
+        describeNode: async ({ objectId }: { objectId: string }) => ({
+          node: { backendNodeId: Number(objectId) },
+        }),
+        scrollIntoViewIfNeeded: async () => {},
+        // Every element is a row of its own, 10 high.
+        getContentQuads: async (node: { backendNodeId: number }) => {
+          const y = node.backendNodeId * 10
+          return { quads: [[0, y, 50, y, 50, y + 10, 0, y + 10]] }
+        },
+      },
+      Input: {
+        dispatchMouseEvent: async (event: { type: string; y: number }) => {
+          if (event.type !== 'mouseReleased') return
+          click(elements[Math.floor(event.y / 10) - 1] as Element)
+        },
+      },
+      Accessibility: {
+        getPartialAXTree: async () => ({ nodes: axNodes(control) }),
+        getFullAXTree: async () => ({ nodes: axNodes(document.body) }),
+      },
+      Runtime: {
+        evaluate: async () => {
+          const list = document.getElementById('own')
+          return { result: list ? { objectId: String(idOf(list)) } : {} }
+        },
+        releaseObject: async () => {},
+        callFunctionOn: async (call: {
+          functionDeclaration: string
+          objectId: string
+        }) => {
+          const element = elements[Number(call.objectId) - 1] as Element
+          // linkedom has no CSS.escape.
+          const fn = new Function(
+            'CSS',
+            `return (${call.functionDeclaration})`,
+          )({ escape: (id: string) => id })
+          return { result: { value: fn.call(element) } }
+        },
+      },
+    } as unknown as ProtocolApi
+    const press = async () => {}
+    return {
+      clicked,
+      select: (value: string) =>
+        selectInControl(session, { press }, idOf(control), value),
+    }
+  }
+
+  const FILTER =
+    '<div role="listbox" id="filter"><p role="option">Open</p><p role="option">Other</p></div>'
+  const COUNTRY =
+    '<select id="country"><option>France</option><option>Other</option></select>'
+
+  it('waits for the list the control names', async () => {
+    for (const others of [FILTER, COUNTRY]) {
+      for (const value of ['Other', 'Closed']) {
+        const page = pageWithLists(others, { controls: true, delay: 150 })
+        expect(await page.select(value)).toMatchObject({ ok: true })
+        expect(page.clicked).toEqual([`own: ${value}`])
+      }
+    }
+  })
+
+  it('leaves out other controls when the list is open already', async () => {
+    const page = pageWithLists(
+      `${COUNTRY}<button aria-controls="filter"></button>${FILTER}`,
+      { open: true },
+    )
+    expect(await page.select('Other')).toMatchObject({ ok: true })
+    expect(page.clicked).toEqual(['own: Other'])
+  })
+
+  it('clicks nothing when two open lists could be its own', async () => {
+    const page = pageWithLists(FILTER, { open: true })
+    expect(await page.select('Other')).toMatchObject({
+      ok: false,
+      code: 'ambiguous',
+    })
+    expect(page.clicked).toEqual([])
+  })
+})
+
 describe('a native select read back', () => {
   const native = (...labels: string[]): ShownChoice => ({ labels })
 
