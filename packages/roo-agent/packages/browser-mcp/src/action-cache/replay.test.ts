@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'bun:test'
+import type { BrowserSession } from '@roo/browser-core/core/session'
 import {
   type CachedAction,
   cacheKey,
   describeAction,
   scopeVersion,
 } from './cached-action'
+import { createCdpReplayDriver } from './cdp-driver'
 import {
   LOCATOR_FN,
   type LocatorBundle,
@@ -280,6 +282,81 @@ describe('replayActions', () => {
     expect(outcome.completed).toBe(false)
     expect(outcome.stoppedAt?.reason).toBe('needs_model')
     expect(performed).toEqual([])
+  })
+
+  /** The recorded place holds an unnamed `role` element with this text now. */
+  async function replayUnnamed(
+    recorded: Partial<LocatorBundle>,
+    live: { role: string; innerText: string; isContentEditable?: boolean },
+  ) {
+    const { driver, performed } = fakePage(ORDERS, [
+      { ...save, role: live.role, name: '', text: live.innerText },
+    ])
+    const session = {
+      Accessibility: {
+        getPartialAXTree: async () => ({
+          nodes: [{ backendDOMNodeId: 1, role: { value: live.role } }],
+        }),
+      },
+      DOM: { resolveNode: async () => ({ object: { objectId: 'o' } }) },
+      Runtime: {
+        callFunctionOn: async (call: {
+          functionDeclaration: string
+          arguments: { value: unknown }[]
+        }) => ({
+          result: {
+            value: new Function(`return (${call.functionDeclaration})`)().call(
+              { localName: 'div', ...live },
+              ...call.arguments.map((each) => each.value),
+            ),
+          },
+        }),
+        releaseObject: async () => {},
+      },
+    }
+    driver.identity = createCdpReplayDriver(
+      {
+        pages: { getSession: async () => ({ session }) },
+      } as unknown as BrowserSession,
+      1,
+    ).identity
+    await replayActions(
+      [{ kind: 'click', locator: bundle({ name: '', ...recorded }) }],
+      driver,
+      { locateAttempts: 1 },
+    )
+    return performed
+  }
+
+  it('clicks an unnamed box only while it says the recorded text', async () => {
+    const recorded = { role: 'generic', text: 'Archive' }
+    expect(
+      await replayUnnamed(recorded, {
+        role: 'generic',
+        innerText: 'Delete account',
+      }),
+    ).toEqual([])
+    expect(
+      await replayUnnamed(recorded, {
+        role: 'generic',
+        innerText: ' Archive\n',
+      }),
+    ).toEqual(['click:1'])
+  })
+
+  it('does not compare the text of a field, which is its value', async () => {
+    expect(
+      await replayUnnamed(
+        { role: 'generic', text: 'old note' },
+        { role: 'generic', innerText: 'new note', isContentEditable: true },
+      ),
+    ).toEqual(['click:1'])
+    expect(
+      await replayUnnamed(
+        { role: 'combobox', text: 'Red' },
+        { role: 'combobox', innerText: 'Blue' },
+      ),
+    ).toEqual(['click:1'])
   })
 
   it('heals a missing target once through the model and updates the cache', async () => {
