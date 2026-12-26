@@ -130,6 +130,9 @@ function createBedrockFactory(
   }
   return createAmazonBedrock({
     ...(config.headers && { headers: config.headers }),
+    // An empty key stops the SDK from using AWS_BEARER_TOKEN_BEDROCK, which it
+    // would prefer over the access keys entered in Roo.
+    apiKey: '',
     region: config.region,
     accessKeyId: config.accessKeyId,
     secretAccessKey: config.secretAccessKey,
