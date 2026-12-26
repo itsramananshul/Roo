@@ -121,6 +121,17 @@ describe('tabular helpers', () => {
     expect(neutralizeFormula('@SUM(A1)')).toBe(`'@SUM(A1)`)
     expect(neutralizeFormula('-12.5')).toBe('-12.5')
     expect(neutralizeFormula('-cmd')).toBe(`'-cmd`)
+    for (const plain of [
+      '-€45.10',
+      '-1 200,00',
+      '+12.5%',
+      '+44 20 7946 0958',
+    ]) {
+      expect(neutralizeFormula(plain)).toBe(plain)
+    }
+    for (const live of ['+1-555-0100', "-2+cmd|' /C calc'!A0", '+SUM(A1)']) {
+      expect(neutralizeFormula(live)).toBe(`'${live}`)
+    }
     expect(toCsv(undefined, [['=1+1']])).toBe('=1+1\r\n')
     expect(toCsv(undefined, [['=1+1']], { neutralizeFormulas: true })).toBe(
       `'=1+1\r\n`,

