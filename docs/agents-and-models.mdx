@@ -59,7 +59,8 @@ any agent its own working directory.
   it searches the PATH Roo started with for `.exe`, `.cmd` and `.bat` files. Quit and reopen
   Roo after installing a CLI on Windows.
 - **ACP support.** For CLIs without built-in entries, Roo uses `--help` to pick the ACP
-  flag or subcommand. It reports a CLI whose help offers no ACP mode and skips it. The
+  flag or subcommand. Cursor Agent’s `--help` leaves its subcommand out, so Roo also runs
+  `cursor-agent acp --help`. Roo reports a CLI whose help offers no ACP mode and skips it. The
   scan runs only `--version` and `--help` and leaves existing agents in place.
 - **Model refresh.** Roo refreshes every agent’s model list and checks
   [providers that publish one](model-providers.mdx#keeping-model-lists-current). Other
