@@ -550,3 +550,8 @@ features:
     files:
       - chrome/browser/extensions/external_registry_loader_win.cc
       - chrome/browser/extensions/external_provider_impl_unittest.cc
+
+  windows-launcher:
+    description: "fix: open Roo through Roo.exe on Windows"
+    files:
+      - chrome/installer/util/shell_util.cc
