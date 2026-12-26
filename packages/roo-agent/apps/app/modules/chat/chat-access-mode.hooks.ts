@@ -89,6 +89,15 @@ export interface AccessModeQuestion {
   limit?: AbortSignal
 }
 
+/** Whether a pick made the chat stricter than all it replaces. */
+function isStricterPick({ mode, replaces }: OwnMode): boolean {
+  const before = [...(replaces ?? [])].filter((each) => each !== mode)
+  return (
+    before.length > 0 &&
+    before.every((each) => stricterMode(mode, each) === mode)
+  )
+}
+
 /** Waits for `work`, but no longer than until `limit`. */
 function withinLimit(work: Promise<void>, limit?: AbortSignal): Promise<void> {
   if (!limit) return work
@@ -144,7 +153,9 @@ export function useChatAccessMode({
     undefined,
   )
   /** Picks that were handed to the server, with the save while it runs. */
-  const saves = useRef(new WeakMap<OwnMode, Promise<void> | 'ended'>())
+  const saves = useRef(
+    new WeakMap<OwnMode, { running?: Promise<void>; askedAgain?: boolean }>(),
+  )
 
   const refreshRef = useRef(async () => {})
   const refresh = useCallback(() => refreshRef.current(), [])
@@ -187,15 +198,31 @@ export function useChatAccessMode({
     }
   }
 
-  /** The same, never twice at once, and without failing. */
+  /**
+   * The same without failing. While a save runs, a looser pick is not sent
+   * again: it could undo a stricter mode set since. A stricter pick is, because
+   * the agent must not go on in the looser mode when the first save hangs.
+   */
   const savePick = (id: string, picked: OwnMode): Promise<void> => {
     const earlier = saves.current.get(picked)
-    if (earlier && earlier !== 'ended') return earlier
-    const saving = sendPick(id, picked, earlier === 'ended')
-      .catch((error) => logError(error, { operation: 'sync-access-mode' }))
-      .finally(() => saves.current.set(picked, 'ended'))
-    saves.current.set(picked, saving)
-    return saving
+    if (earlier?.running && !isStricterPick(picked)) {
+      earlier.askedAgain = true
+      return earlier.running
+    }
+    const save: { running?: Promise<void>; askedAgain?: boolean } = {}
+    save.running = sendPick(id, picked, earlier !== undefined)
+      .catch((error) => {
+        logError(error, { operation: 'sync-access-mode' })
+        return true
+      })
+      .then((hasFailed) => {
+        save.running = undefined
+        if (hasFailed && save.askedAgain && ownOf(id) === picked) {
+          void savePick(id, picked)
+        }
+      })
+    saves.current.set(picked, save)
+    return save.running
   }
 
   /** Reads the chat's mode from the server, or hands it a pick made here. */
