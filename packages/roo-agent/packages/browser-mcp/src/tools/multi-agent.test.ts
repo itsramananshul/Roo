@@ -658,15 +658,15 @@ describe('site permissions with several agents', () => {
       { session: browser.session, caller: a },
     )
     expect(reset.isError).toBeFalsy()
-    const after = browser.permissionCalls.slice(2)
-    expect(after).toEqual([
-      {
-        op: 'set',
-        permission: { name: 'camera' },
-        setting: 'prompt',
-        origin: 'https://meet-a.example',
-      },
-    ])
+    // Everything is cleared (never set to "prompt", which would hide the
+    // user's own choice for the site), then b's override is set again.
+    const bGrant = {
+      op: 'set',
+      permission: { name: 'camera' },
+      setting: 'granted',
+      origin: 'https://meet-b.example',
+    }
+    expect(browser.permissionCalls.slice(2)).toEqual([{ op: 'reset' }, bGrant])
     // Once nobody else holds overrides, reset clears everything as before.
     await executeTool(
       site_permissions,
@@ -674,5 +674,53 @@ describe('site permissions with several agents', () => {
       { session: browser.session, caller: b },
     )
     expect(browser.permissionCalls.at(-1)).toEqual({ op: 'reset' })
+  })
+  it("takes one override back without hiding the user's own choice", async () => {
+    const browser = createMultiAgentBrowser()
+    const set = (caller: TabCaller, setting: string) =>
+      executeTool(
+        site_permissions,
+        {
+          action: 'set',
+          origin: 'https://meet.example',
+          permission: 'camera',
+          setting,
+        },
+        { session: browser.session, caller },
+      )
+    await set(agent('b'), 'grant')
+    await set(agent('a'), 'deny')
+    // a's deny goes, and b's grant for the same site applies again.
+    const back = await set(agent('a'), 'prompt')
+    expect(text(back)).toContain("another agent's still applies (granted)")
+    expect(browser.permissionCalls.slice(2)).toEqual([
+      { op: 'reset' },
+      {
+        op: 'set',
+        permission: { name: 'camera' },
+        setting: 'granted',
+        origin: 'https://meet.example',
+      },
+    ])
+    await set(agent('b'), 'prompt')
+    expect(browser.permissionCalls.at(-1)).toEqual({ op: 'reset' })
+  })
+  it('does not bring back overrides from before a browser restart', async () => {
+    const browser = createMultiAgentBrowser()
+    let epoch = 0
+    Object.assign(browser.session, { connectionEpoch: () => epoch })
+    const call = (caller: TabCaller, args: Record<string, unknown>) =>
+      executeTool(site_permissions, args, { session: browser.session, caller })
+    const grant = {
+      action: 'set',
+      origin: 'https://meet.example',
+      permission: 'camera',
+      setting: 'grant',
+    }
+    await call(agent('a'), grant)
+    epoch = 1
+    await call(agent('b'), { ...grant, origin: 'https://other.example' })
+    await call(agent('b'), { action: 'reset' })
+    expect(browser.permissionCalls.slice(2)).toEqual([{ op: 'reset' }])
   })
 })
