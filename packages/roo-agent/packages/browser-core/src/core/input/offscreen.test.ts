@@ -83,3 +83,18 @@ describe('drag between elements a screen apart', () => {
     ])
   })
 })
+
+describe('scroll over an element', () => {
+  it('brings an off-screen element into view so the wheel reaches it', async () => {
+    const page = fakePage({ 1: { top: 3000, height: 300 } })
+    await page.input.scroll('down', 3, 'e1')
+    expect(page.log).toEqual(['mouseWheel node 1'])
+  })
+
+  it('uses the visible part of an element taller than the window', async () => {
+    const page = fakePage({ 1: { top: 100, height: 9000 } })
+    await page.input.scroll('down', 3, 'e1')
+    expect(page.log).toEqual(['mouseWheel node 1'])
+    expect(page.scrolled()).toBe(0)
+  })
+})
