@@ -420,7 +420,7 @@ func sfTranscribe(url: URL, requested: Locale, words wantWords: Bool) async {
     fail(
       "model_not_installed",
       "The on-device dictation model for \(bcp47(requested)) isn't installed. Turn on Dictation for this language in System Settings → Keyboard.",
-      extra: ["locale": bcp47(recognizer.locale)])
+      extra: ["engine": "sf-speech", "locale": bcp47(recognizer.locale)])
   }
   let status = await sfRequestAuthorization()
   guard status == .authorized else {
