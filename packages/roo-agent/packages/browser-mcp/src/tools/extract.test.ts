@@ -734,6 +734,118 @@ describe('extract tool', () => {
     expect(text).toMatch(/not in fields: td_2[.,]/)
   })
 
+  describe('with scroll', () => {
+    const ROW = 40
+    const VIEW = 200
+    /** A list of `total` items that loads 20 more whenever it is at its end. */
+    function scrollingSession(options: {
+      total: number
+      keepsAll?: boolean
+      top?: number
+      text?: (n: number) => string
+    }): BrowserSession {
+      const { total, keepsAll, text = (n) => `Item ${n}` } = options
+      let loaded = Math.min(total, options.top ? total : 20)
+      let top = options.top ?? 0
+      const scroller = {
+        clientHeight: VIEW,
+        get scrollHeight() {
+          return loaded * ROW
+        },
+        get scrollTop() {
+          return top
+        },
+        set scrollTop(value: number) {
+          top = Math.max(0, Math.min(value, loaded * ROW - VIEW))
+          if (top === loaded * ROW - VIEW) loaded = Math.min(total, loaded + 20)
+        },
+        scrollTo(to: { top: number }) {
+          this.scrollTop = to.top
+        },
+      }
+      const evaluate = async ({ expression }: { expression: string }) => {
+        const first = keepsAll ? 0 : Math.max(0, Math.floor(top / ROW) - 2)
+        const last = keepsAll
+          ? loaded
+          : Math.min(loaded, first + VIEW / ROW + 4)
+        const rows = Array.from({ length: last - first }, (_, i) => first + i)
+          .map(
+            (n) => `<div class="row" data-n="${n}"><b>${text(n + 1)}</b></div>`,
+          )
+          .join('')
+        const { document } = parseHTML(
+          `<html><body><div class="list">${rows}</div></body></html>`,
+        )
+        for (const row of document.querySelectorAll('.row')) {
+          Object.assign(row, {
+            getBoundingClientRect: () => ({
+              top: Number(row.getAttribute('data-n')) * ROW,
+              height: ROW,
+            }),
+          })
+        }
+        Object.defineProperty(document, 'scrollingElement', { value: scroller })
+        const run = new Function('document', 'window', `return ${expression}`)
+        return { result: { value: run(document, { innerHeight: VIEW }) } }
+      }
+      return {
+        pages: {
+          getSession: async () => ({ session: { Runtime: { evaluate } } }),
+          getInfo: () => ({ url: 'https://shop.example/list' }),
+        },
+      } as unknown as BrowserSession
+    }
+
+    const extractList = async (session: BrowserSession, args = {}) => {
+      const result = await executeTool(
+        extract,
+        { page: 1, scroll: 10, ...args },
+        { session },
+      )
+      const { paths } = result.structuredContent as { paths: string[] }
+      const records: Array<{ b: string }> = JSON.parse(
+        readFileSync(paths[0], 'utf8'),
+      )
+      const text = result.content
+        .map((item) => ('text' in item ? item.text : ''))
+        .join('\n')
+      return { items: records.map(({ b }) => b), text }
+    }
+    const itemsTo = (total: number) =>
+      Array.from({ length: total }, (_, i) => `Item ${i + 1}`)
+
+    it('keeps the items that the page removes while it scrolls', async () => {
+      const { items, text } = await extractList(scrollingSession({ total: 60 }))
+      expect(items).toEqual(itemsTo(60))
+      expect(text).toContain('(60 rows')
+      expect(text).toContain('collected while scrolling')
+    }, 20_000)
+
+    it('starts at the top when the page was scrolled already', async () => {
+      const session = scrollingSession({ total: 30, top: 30 * ROW - VIEW })
+      expect((await extractList(session)).items).toEqual(itemsTo(30))
+    }, 20_000)
+
+    it('says so when it stops at maxRows', async () => {
+      const session = scrollingSession({ total: 60 })
+      const { items, text } = await extractList(session, { maxRows: 25 })
+      expect(items).toEqual(itemsTo(25))
+      expect(text).toContain('It stopped at maxRows; the list goes on.')
+    }, 20_000)
+
+    it('reads a page that keeps its items once, also when they change', async () => {
+      let reads = 0
+      const session = scrollingSession({
+        total: 30,
+        keepsAll: true,
+        text: (n) => `Item ${n} at ${Math.floor(reads++ / 1000)}:${reads}`,
+      })
+      const { items, text } = await extractList(session)
+      expect(items).toHaveLength(30)
+      expect(text).not.toContain('collected while scrolling')
+    }, 20_000)
+  })
+
   it('requires itemSelector and fields for records mode', async () => {
     const result = await executeTool(
       extract,
