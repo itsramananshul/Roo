@@ -88,7 +88,8 @@ export interface RunAbandonedMetadata {
 
 const MAX_QUOTED_REQUEST = 500
 
-function quoteRequest(userRequest: string): string {
+/** What the user asked, short enough to quote in a note to the agent. */
+export function quoteRequest(userRequest: string): string {
   const text = userRequest.trim()
   return text.length > MAX_QUOTED_REQUEST
     ? `${text.slice(0, MAX_QUOTED_REQUEST)}…`
