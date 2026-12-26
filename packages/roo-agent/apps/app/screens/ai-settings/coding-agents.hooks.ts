@@ -25,7 +25,8 @@ export function useCodingAgents(): CodingAgentsController {
       // Nothing to unselect by hand: an agent is a row in the same table the
       // default points into, so deleting it takes the default with it.
     } catch (error) {
-      setPageError(error instanceof Error ? error.message : String(error))
+      const reason = error instanceof Error ? error.message : String(error)
+      setPageError(`Couldn’t delete "${agent.name}": ${reason}`)
     } finally {
       setDeletingAgentId(null)
     }

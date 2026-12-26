@@ -1,10 +1,20 @@
-import type { FC } from 'react'
+import { type FC, useState } from 'react'
 import { AdapterIcon } from '@/components/agents/AdapterIcon'
 import {
   agentBrandKey,
   BRAND_MARKS,
 } from '@/components/agents/agent-brand-marks'
 import { InlineErrorAlert } from '@/components/agents/PageAlerts'
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog'
 import { ProviderIcon } from '@/lib/llm-providers/providerIcons'
 import type { LlmProviderConfig } from '@/lib/llm-providers/types'
 import type { AcpAgent } from '@/modules/agents/acp-agent-types'
@@ -51,6 +61,19 @@ export const ConfiguredTargetsList: FC<ConfiguredTargetsListProps> = ({
 }) => {
   const { agents, pageError, dismissPageError, deletingAgentId, handleDelete } =
     coding
+  const [agentToDelete, setAgentToDelete] = useState<AcpAgent | null>(null)
+  // Separate from the agent, so its name stays in the text while the dialog
+  // fades out. A second click on Delete in that time does nothing.
+  const [isConfirmingDelete, setIsConfirmingDelete] = useState(false)
+
+  const askToDelete = (agent: AcpAgent) => {
+    setAgentToDelete(agent)
+    setIsConfirmingDelete(true)
+  }
+
+  const confirmDelete = () => {
+    if (agentToDelete && isConfirmingDelete) void handleDelete(agentToDelete)
+  }
 
   return (
     <div className="space-y-3">
@@ -91,7 +114,7 @@ export const ConfiguredTargetsList: FC<ConfiguredTargetsListProps> = ({
             agent,
             isDeleting: deletingAgentId === agent.id,
             onSelectAgent,
-            onDeleteAgent: handleDelete,
+            onDeleteAgent: askToDelete,
             onEditAgent,
           })
 
@@ -116,6 +139,27 @@ export const ConfiguredTargetsList: FC<ConfiguredTargetsListProps> = ({
           )
         })}
       </div>
+
+      <AlertDialog
+        open={isConfirmingDelete}
+        onOpenChange={setIsConfirmingDelete}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete Agent</AlertDialogTitle>
+            <AlertDialogDescription>
+              Are you sure you want to delete "{agentToDelete?.name}"? Its
+              settings will be lost. This action cannot be undone.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction onClick={confirmDelete}>
+              Delete
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   )
 }
