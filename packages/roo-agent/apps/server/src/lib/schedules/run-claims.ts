@@ -25,6 +25,12 @@ const INTERRUPTED_MESSAGE =
   'Interrupted: the browser closed or restarted during this run'
 const UNREPORTED_MESSAGE = 'This run failed, but its error could not be saved'
 
+/** Written by the server when the profile that knew the reason was gone. */
+export const GUESSED_ERRORS: readonly string[] = [
+  INTERRUPTED_MESSAGE,
+  UNREPORTED_MESSAGE,
+]
+
 /** One background worker of one open browser profile. */
 export interface WorkerIdentity {
   /** Stable for a browser profile. */
@@ -226,6 +232,8 @@ export class RunClaims {
 
   /** Records how a granted run ended. */
   settle(outcome: RunOutcome): void {
+    // It comes late, and the run goes on in the profile that took it over.
+    if (this.isHeldByAnother(outcome.runId, outcome.profileId)) return
     const live = this.live.get(outcome.runId)
     this.live.delete(outcome.runId)
     const slots = this.slotsOf(outcome.jobId)
@@ -257,6 +265,13 @@ export class RunClaims {
       state: retrying ? 'retrying' : 'done',
       retryAt: this.now() + (outcome.retryInMinutes ?? 0) * 60_000,
     })
+  }
+
+  /** Whether a different profile than the given one is doing the run now. */
+  isHeldByAnother(runId: string, profileId: string): boolean {
+    const live = this.live.get(runId)
+    const holder = live && this.workers.get(live.workerId)
+    return holder !== undefined && holder.profileId !== profileId
   }
 
   /** Runs whose worker is connected, or was a moment ago. */

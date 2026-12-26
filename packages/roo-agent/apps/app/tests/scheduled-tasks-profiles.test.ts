@@ -109,6 +109,12 @@ class Profile {
   /** Refuses the profile's new requests; it still counts as open. */
   offline = (on: boolean) => this.ask<null>('offline', on ? 'yes' : 'no')
   breakChats = () => this.ask<null>('breakChats')
+  /** Cut off from the server, which takes the profile for closed. */
+  cutOff = async () => {
+    await this.offline(true)
+    await this.breakChats()
+    await this.ask<null>('breakPanels')
+  }
   /** Answers when the run ends, or at once when it was not started. */
   runNow = () =>
     this.ask<{ success: boolean; error?: string }>('runNow', JOB_ID)
@@ -732,6 +738,34 @@ describe('a run whose end could not be reported', () => {
     await a.fireNext('retry')
     await runsBecome('completed')
     expect((await runs())[0]?.result).toBe('the report')
+    expect(await chats()).toHaveLength(1)
+  })
+
+  it('keeps the result of the profile that took the run over', async () => {
+    await saveJob(hourly)
+    const [a, b] = [await Profile.open('a'), await Profile.open('b')]
+    await a.fireDue()
+    await chatCount(1)
+    await runsBecome('running')
+    await a.cutOff()
+    await until(async () => (await a.alarms()).join().includes('report'))
+    await runsBecome('failed')
+    await advance(60, a, b)
+    await b.fireDue()
+    await runsBecome('running')
+    // First while the other one is at it, then when it is done.
+    await a.offline(false)
+    await a.fireNext('report')
+    await settle()
+    expect(await statuses()).toEqual(['running'])
+    await endChat(0)
+    await runsBecome('completed')
+    await settle()
+    expect(await runs()).toHaveLength(1)
+    expect((await runs())[0]).toMatchObject({
+      status: 'completed',
+      result: 'the report',
+    })
     expect(await chats()).toHaveLength(1)
   })
 })

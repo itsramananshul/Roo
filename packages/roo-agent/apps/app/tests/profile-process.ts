@@ -114,12 +114,25 @@ Object.assign(globalThis, { chrome: fakeChrome, browser: fakeChrome })
 let offline = false
 const openChats = new Set<AbortController>()
 const plainFetch = globalThis.fetch
+/** The connection by which the server sees that the profile is open. */
+const openPanels = new Set<AbortController>()
+const fetchPanels = (input: string | URL | Request, init?: RequestInit) => {
+  const connection = new AbortController()
+  openPanels.add(connection)
+  const signals = [connection.signal, init?.signal].filter((each) => !!each)
+  return plainFetch(input, { ...init, signal: AbortSignal.any(signals) })
+}
+const breakPanels = () => {
+  for (const panel of openPanels) panel.abort(new TypeError('network error'))
+  openPanels.clear()
+}
 globalThis.fetch = (async (
   input: string | URL | Request,
   init?: RequestInit,
 ) => {
   if (offline) throw new TypeError('Failed to fetch')
   const url = String(input instanceof Request ? input.url : input)
+  if (/\/chat\/panels(\?|$)/.test(url)) return fetchPanels(input, init)
   if (!/\/chat(\/[^/]+\/stream)?$/.test(url)) return plainFetch(input, init)
   const connection = new AbortController()
   openChats.add(connection)
@@ -189,6 +202,7 @@ process.on(
     if (message.op === 'advance') clockAheadMs += Number(message.name) * 60_000
     if (message.op === 'offline') offline = message.name === 'yes'
     if (message.op === 'breakChats') breakChats()
+    if (message.op === 'breakPanels') breakPanels()
     if (message.op === 'runNow') {
       result = await fromPage('runScheduledJob', { jobId: message.name })
     }

@@ -385,6 +385,8 @@ export const scheduledJobRuns = async () => {
     const claim = await claimRun(job, { attempt, trigger, dueAt })
     if (!claim) return
     const { identity, resume } = claim
+    // It goes on, so what this profile last said about it no longer counts.
+    unsentReports.delete(identity.runId)
 
     const jobRun: ScheduledJobRun = {
       id: identity.runId,
