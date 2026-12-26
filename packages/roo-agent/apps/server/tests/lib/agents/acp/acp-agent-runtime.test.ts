@@ -1055,6 +1055,79 @@ describe('AcpAgentRuntime', () => {
     ])
   })
 
+  it('lets a running reply finish when its agent is edited, then starts it again', async () => {
+    const reply = Promise.withResolvers<void>()
+    const closing = Promise.withResolvers<void>()
+    const acpRuntime = new RecordingAcpRuntime({
+      turns: [[{ type: 'text_delta', text: 'whole reply', stream: 'output' }]],
+      holdUntil: { 0: reply.promise },
+    })
+    acpRuntime.closeHook = () => closing.promise
+    const fixture = await runtimeFixture({ runtime: acpRuntime })
+    const input = (messages: UIMessage[]) => ({
+      agent: fixture.agent,
+      conversationId: 'conversation-edited',
+      browserToolLeaseToken: BROWSER_TOOL_LEASE_TOKEN,
+      readOnly: false,
+      messages,
+    })
+    const first = textMessage('user-1', 'user', 'long job')
+    const running = collect(await fixture.runtime.stream(input([first])))
+    while (acpRuntime.startTurnCalls.length === 0) await Bun.sleep(1)
+
+    // Saving the edit does not wait for the reply.
+    await fixture.runtime.closeAllForAgent(fixture.agent.id, {
+      discardPersistentState: true,
+      letTurnsFinish: true,
+    })
+    expect(acpRuntime.closeCalls).toEqual([])
+
+    reply.resolve()
+    expect(await running).toContainEqual(
+      expect.objectContaining({ type: 'text-delta', delta: 'whole reply' }),
+    )
+    expect(acpRuntime.closeCalls).toEqual([
+      { reason: 'agent-update', discardPersistentState: true },
+    ])
+
+    // The next message waits for the old process, then gets a new one that is
+    // given the conversation.
+    const next = fixture.runtime.stream(
+      input([
+        first,
+        textMessage('assistant-1', 'assistant', 'whole reply'),
+        textMessage('user-2', 'user', 'and now'),
+      ]),
+    )
+    await Bun.sleep(20)
+    expect(fixture.providerSettings).toHaveLength(1)
+    closing.resolve()
+    await collect(await next)
+    expect(fixture.providerSettings).toHaveLength(2)
+    expect(acpRuntime.startTurnCalls[1]?.text).toContain('long job')
+    expect(acpRuntime.closeCalls).toHaveLength(1)
+  })
+
+  it('closes the idle sessions of an edited agent right away', async () => {
+    const fixture = await runtimeFixture({})
+    await collect(
+      await fixture.runtime.stream({
+        agent: fixture.agent,
+        conversationId: 'conversation-idle',
+        browserToolLeaseToken: BROWSER_TOOL_LEASE_TOKEN,
+        readOnly: false,
+        messages: [textMessage('user-1', 'user', 'hello')],
+      }),
+    )
+    expect(
+      await fixture.runtime.closeAllForAgent(fixture.agent.id, {
+        discardPersistentState: true,
+        letTurnsFinish: true,
+      }),
+    ).toBe(1)
+    expect(fixture.acpRuntime.closeCalls).toHaveLength(1)
+  })
+
   it('closes idle providers without discarding resumable state', async () => {
     const fixture = await runtimeFixture({ idleTimeoutMs: 5 })
     await collect(
@@ -1266,6 +1339,8 @@ interface RecordingAcpRuntimeOptions {
    * signal aborts, ending as cancelled, like acpx after an ACP cancel.
    */
   holdUntilAborted?: number[]
+  /** Turns, by index, that only start to answer once the promise resolves. */
+  holdUntil?: Record<number, Promise<void>>
 }
 
 class RecordingAcpRuntime implements AcpRuntime {
@@ -1325,15 +1400,22 @@ class RecordingAcpRuntime implements AcpRuntime {
         closeStream: async () => {},
       }
     }
+    const held = this.options.holdUntil?.[turnIndex]
     return {
       requestId: `request-${this.turnIndex}`,
       promptStarted: Promise.resolve(),
-      events: iterate(events),
-      result: Promise.resolve<AcpRuntimeTurnResult>(
-        this.options.results?.[turnIndex] ?? {
-          status: 'completed',
-          stopReason: 'end_turn',
-        },
+      events: held
+        ? (async function* () {
+            await held
+            yield* events
+          })()
+        : iterate(events),
+      result: Promise.resolve(held).then(
+        (): AcpRuntimeTurnResult =>
+          this.options.results?.[turnIndex] ?? {
+            status: 'completed',
+            stopReason: 'end_turn',
+          },
       ),
       cancel: async () => {},
       closeStream: async () => {},
