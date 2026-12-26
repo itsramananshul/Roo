@@ -1,6 +1,7 @@
 import { chatErrorMessage } from '@roo/shared/schemas/chat-error'
 import { createParser, type EventSourceMessage } from 'eventsource-parser'
 import { getAgentServerUrl } from '@/lib/browser/helpers'
+import { logError } from '@/lib/log-error'
 import { mcpServerStorage } from '@/lib/mcp/mcpServerStorage'
 import { buildChatRequestBody } from '@/lib/messaging/server/buildChatRequestBody'
 import { personalizationStorage } from '../personalization/personalizationStorage'
@@ -61,8 +62,69 @@ interface StreamParseState {
   receivedFinish: boolean
 }
 
+/** Wait before asking again to stop a run the server has not started yet. */
+const STOP_RETRY_MS = 250
+
+/**
+ * Runs one chat turn and collects its answer. Aborting `request.signal` stops
+ * the run on the server. Closing the response alone would not: it is only a
+ * view of the run, and the agent would work on with nobody able to stop it.
+ */
 export async function getChatServerResponse(
   request: ChatServerRequest,
+): Promise<ChatServerResponse> {
+  const { signal } = request
+  signal?.throwIfAborted()
+  const conversationId = request.conversationId ?? crypto.randomUUID()
+  const connection = new AbortController()
+  let ended = false
+  const stop = async () => {
+    try {
+      await stopServerRun(conversationId, () => ended)
+    } catch (error) {
+      logError(error, { message: 'Could not stop a scheduled run' })
+    } finally {
+      connection.abort(signal?.reason)
+    }
+  }
+  signal?.addEventListener('abort', stop, { once: true })
+  try {
+    return await requestChat({
+      ...request,
+      conversationId,
+      signal: connection.signal,
+    })
+  } finally {
+    ended = true
+    signal?.removeEventListener('abort', stop)
+  }
+}
+
+/**
+ * Asks until the run is stopped or its request has ended: a stop that
+ * overtakes the request finds no run yet, and the agent would still start.
+ */
+async function stopServerRun(
+  conversationId: string,
+  ended: () => boolean,
+): Promise<void> {
+  const agentServerUrl = await getAgentServerUrl()
+  while (!ended()) {
+    const response = await fetch(
+      `${agentServerUrl}/chat/${conversationId}/stop`,
+      { method: 'POST' },
+    )
+    if (!response.ok) {
+      throw new Error(`Stop failed: ${response.status} ${response.statusText}`)
+    }
+    const { stopped } = (await response.json()) as { stopped: boolean }
+    if (stopped) return
+    await new Promise((resolve) => setTimeout(resolve, STOP_RETRY_MS))
+  }
+}
+
+async function requestChat(
+  request: ChatServerRequest & { conversationId: string },
 ): Promise<ChatServerResponse> {
   const agentServerUrl = await getAgentServerUrl()
   // No provider lookup here any more. The server holds the list and the
@@ -70,7 +132,7 @@ export async function getChatServerResponse(
   // it. That also removes the guard this path needed when it did the lookup
   // itself: an unreachable list could not be told apart from an empty one, so
   // a job risked running on the built-in provider with the wrong credentials.
-  const conversationId = request.conversationId ?? crypto.randomUUID()
+  const { conversationId } = request
   const personalization = await personalizationStorage.getValue()
 
   const mcpServers = (await mcpServerStorage.getValue()) ?? []
