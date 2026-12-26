@@ -1,6 +1,7 @@
 import type { FileUIPart, UIMessage } from 'ai'
 import type { ChatAction } from '@/lib/chat-actions/types'
 import { resolveAgentServerUrl } from '@/modules/browser/agent-server-url.helpers'
+import { partsOf } from './message-parts'
 
 /**
  * Branching conversations from the panel.
@@ -109,7 +110,7 @@ export function buildForkHint(
 
 /** The attachments a user message carried, to resend with it. */
 export function messageFiles(message: UIMessage): FileUIPart[] {
-  return message.parts.filter(
+  return partsOf(message).filter(
     (part): part is FileUIPart => part.type === 'file',
   )
 }

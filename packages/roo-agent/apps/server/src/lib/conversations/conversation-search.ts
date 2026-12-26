@@ -13,6 +13,7 @@
  */
 
 import type { UIMessage } from 'ai'
+import { partsOf } from '../../agent/message-validation'
 
 export interface ConversationSearchHit {
   conversationId: string
@@ -58,7 +59,7 @@ export function escapeLikePattern(term: string): string {
 
 /** The human-readable text of a message: its text parts, in order. */
 export function extractMessageText(message: UIMessage): string {
-  return message.parts
+  return partsOf(message)
     .map((part) => (part.type === 'text' ? part.text : ''))
     .filter(Boolean)
     .join('\n')

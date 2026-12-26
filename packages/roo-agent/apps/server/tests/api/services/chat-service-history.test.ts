@@ -3432,3 +3432,175 @@ describe('a restart after another agent took over', () => {
     })
   }
 })
+
+describe('a chat with messages of an older version', () => {
+  /** What `parts` can be there, or what its entries can look like. */
+  const SHAPES: Record<string, unknown> = {
+    'no parts': undefined,
+    'null parts': null,
+    'parts that are no list': 'old words',
+    'an empty entry': [null],
+    'an entry without a type': [{ text: 'old words' }],
+    'a text without text': [{ type: 'text' }],
+    'a file without an address': [{ type: 'file', mimeType: 'image/png' }],
+    'a call without an id': [{ type: 'tool-invocation', toolInvocation: {} }],
+  }
+  const old = (role: 'user' | 'assistant', shape: string): UIMessage =>
+    ({
+      id: `old-${role}-${crypto.randomUUID()}`,
+      role,
+      content: `old words of the ${role}`,
+      ...(SHAPES[shape] !== undefined && { parts: SHAPES[shape] }),
+    }) as never
+  const row = (kind: 'native' | 'acp', id: string, shape: string) => ({
+    ...savedRow(kind, id),
+    messages: [
+      old('user', shape),
+      old('assistant', shape),
+      message('user', 'plan my trip'),
+      message('assistant', 'Plan'),
+      old('user', shape),
+      old('assistant', shape),
+    ],
+  })
+  /** Messages as they were saved, whoever they are marked to belong to. */
+  const asSaved = (messages: UIMessage[]) =>
+    messages.map(({ metadata: _, ...each }) => each)
+  const told = (kind: 'native' | 'acp') =>
+    kind === 'native'
+      ? (prompts.at(-1) ?? '')
+      : JSON.stringify(acpPrompts.at(-1) ?? '')
+  const works = () => {
+    nativeHold = false
+    script = () => reply('done')
+    acpOutcome = { text: 'done' }
+  }
+  const holds = () => {
+    nativeHold = true
+    script = () => []
+    acpOutcome = { hold: true }
+  }
+
+  for (const shape of Object.keys(SHAPES)) {
+    for (const owner of ['native', 'acp'] as const) {
+      for (const next of ['native', 'acp'] as const) {
+        it(`goes on after ${shape} (${owner}, then ${next})`, async () => {
+          const f = fixture()
+          const id = crypto.randomUUID()
+          const saved = row(owner, id, shape)
+          f.rows.set(id, structuredClone(saved))
+          const unchanged = () =>
+            expect(asSaved(f.rows.get(id).messages.slice(0, 6))).toEqual(
+              asSaved(saved.messages),
+            )
+
+          works()
+          await sendTo(f, next, id, 'FIRST', { messageId: 'm1' })
+          expect(told(next)).toContain('FIRST')
+          expect(
+            transcript({ messages: f.rows.get(id).messages.slice(6) }),
+          ).toEqual(['user: FIRST', 'assistant: done'])
+          unchanged()
+
+          holds()
+          const stopped = sendTo(f, next, id, 'SECOND', { messageId: 'm2' })
+          await Bun.sleep(10)
+          await f.service.stop(id)
+          await stopped
+          unchanged()
+
+          works()
+          script = () => [{ type: 'error', error: new Error('no such key') }]
+          acpOutcome = { error: 'boom' }
+          await sendTo(f, next, id, 'THIRD', { messageId: 'm3' })
+          works()
+          await sendTo(f, next, id, 'THIRD', { messageId: 'm3', retry: true })
+          expect(told(next)).toContain('THIRD')
+          unchanged()
+
+          // Back to the first one.
+          await sendTo(f, owner, id, 'FOURTH', { messageId: 'm4' })
+          expect(told(owner)).toContain('FOURTH')
+          unchanged()
+          expect(
+            transcript({ messages: f.rows.get(id).messages.slice(6) }).filter(
+              (each) => each.startsWith('user'),
+            ),
+          ).toEqual([
+            'user: FIRST',
+            'user: SECOND',
+            'user: THIRD',
+            'user: FOURTH',
+          ])
+        })
+      }
+    }
+
+    for (const kind of ['native', 'acp'] as const) {
+      it(`goes on after a restart with ${shape} (${kind})`, async () => {
+        const before = fixture()
+        const id = crypto.randomUUID()
+        const saved = row(kind, id, shape)
+        before.rows.set(id, structuredClone(saved))
+        holds()
+        const cut = sendTo(before, kind, id, 'BOOK-IT', { messageId: 'm1' })
+        await Bun.sleep(20)
+        for (const ok of [true, false]) {
+          const f = fixture(
+            structuredClone(before.rows),
+            structuredClone(before.records),
+          )
+          works()
+          const recovery = await f.service.resumeInterruptedRuns(
+            async (stored) =>
+              ok
+                ? { ok: true, request: stored as never }
+                : { ok: false, reason: 'provider-unavailable' as never },
+          )
+          await Bun.sleep(20)
+          expect(recovery.resumed).toEqual(ok ? [id] : [])
+          if (ok) expect(told(kind)).toContain('BOOK-IT')
+          const { messages } = f.rows.get(id)
+          expect(asSaved(messages.slice(0, 6))).toEqual(asSaved(saved.messages))
+          expect(messages.length).toBeGreaterThan(7)
+        }
+        await before.service.stop(id)
+        await cut
+      })
+
+      it(`does not do again what has a reply with ${shape} (${kind})`, async () => {
+        const f = fixture()
+        const id = crypto.randomUUID()
+        const messages = [message('user', 'BOOK-IT'), old('assistant', shape)]
+        f.rows.set(id, { ...savedRow(kind, id), messages })
+        works()
+        await sendTo(f, kind, id, 'BOOK-IT', {
+          messageId: messages[0]?.id,
+          retry: true,
+        })
+        expect(told(kind)).toContain('do none of it again')
+        expect(asSaved(f.rows.get(id).messages.slice(0, 2))).toEqual(
+          asSaved(messages),
+        )
+      })
+    }
+  }
+
+  for (const kind of ['native', 'acp'] as const) {
+    it(`tries an old message again with its own words (${kind})`, async () => {
+      const f = fixture()
+      const id = crypto.randomUUID()
+      const asked = old('user', 'no parts')
+      f.rows.set(id, { ...savedRow(kind, id), messages: [asked] })
+      works()
+      await sendTo(f, kind, id, 'as the panel shows it', {
+        messageId: asked.id,
+        retry: true,
+      })
+      expect(transcript(f.rows.get(id))).toEqual([
+        'user: old words of the user',
+        'assistant: done',
+      ])
+    })
+  }
+})
