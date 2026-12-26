@@ -14,6 +14,7 @@
 
 import JSZip from 'jszip'
 import { decodeXmlEntities, normalizeWhitespace } from './text'
+import { type DateStyles, dateText, parseDateStyles } from './xlsx-dates'
 import { formulaReader } from './xlsx-formulas'
 
 export interface OfficeText {
@@ -50,13 +51,17 @@ export async function extractXlsx(bytes: Uint8Array): Promise<OfficeText> {
   const zip = await JSZip.loadAsync(bytes)
   const sharedXml = await zip.file('xl/sharedStrings.xml')?.async('string')
   const sharedStrings = sharedXml ? parseSharedStrings(sharedXml) : []
+  const dates = parseDateStyles(
+    await zip.file('xl/styles.xml')?.async('string'),
+    await zip.file('xl/workbook.xml')?.async('string'),
+  )
   const sheets = await listSheets(zip)
   const parts: string[] = []
   const formulas = new Set<string>()
   for (const sheet of sheets) {
     const xml = await zip.file(sheet.path)?.async('string')
     if (!xml) continue
-    const rows = parseWorksheet(xml, sharedStrings, formulas)
+    const rows = parseWorksheet(xml, sharedStrings, dates, formulas)
     const csv = rows.map((row) => row.map(csvCell).join(',')).join('\n')
     parts.push(`--- Sheet: ${sheet.name} ---\n${csv}`)
   }
@@ -144,6 +149,7 @@ const MAX_COLUMNS = 200
 function parseWorksheet(
   xml: string,
   sharedStrings: string[],
+  dates: DateStyles,
   formulas: Set<string>,
 ): string[][] {
   const rows: string[][] = []
@@ -167,7 +173,7 @@ function parseWorksheet(
         cells[position] = formula
         formulas.add(formula)
       } else {
-        cells[position] = cellValue(attributes, body, sharedStrings)
+        cells[position] = cellValue(attributes, body, sharedStrings, dates)
       }
     }
     if (cells.some((value) => value.trim().length > 0)) rows.push(cells)
@@ -184,18 +190,28 @@ function hasResult(attributes: string, body: string): boolean {
   return /\bt="str"/.test(attributes) && /<v\s*\/>|<v>/.test(body)
 }
 
-/** Display text of one `<c>` cell: shared string, inline string, boolean or raw value. */
+/**
+ * Display text of one `<c>` cell: shared string, inline string, boolean, date
+ * or raw value.
+ */
 function cellValue(
   attributes: string,
   body: string,
   sharedStrings: readonly string[],
+  dates: DateStyles,
 ): string {
   const type = /\bt="([^"]*)"/.exec(attributes)?.[1]
   const raw = /<v>([\s\S]*?)<\/v>/.exec(body)?.[1]
   if (type === 's') return sharedStrings[Number(raw ?? -1)] ?? ''
   if (type === 'inlineStr') return runText(body)
   if (type === 'b') return raw === '1' ? 'TRUE' : raw === '0' ? 'FALSE' : ''
-  return raw === undefined ? '' : decodeXmlEntities(raw)
+  if (raw === undefined) return ''
+  if (type === undefined || type === 'n') {
+    const style = Number(/\bs="(\d+)"/.exec(attributes)?.[1] ?? 0)
+    const date = dateText(raw, style, dates)
+    if (date !== undefined) return date
+  }
+  return decodeXmlEntities(raw)
 }
 
 function csvCell(value: string): string {

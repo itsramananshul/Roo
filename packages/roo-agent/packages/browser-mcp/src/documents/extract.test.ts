@@ -133,6 +133,111 @@ describe('extractDocument: text formats', () => {
     expect(result.text).toContain('--- Sheet: Notes ---\n,checked')
   })
 
+  it('reads XLSX dates as dates, not as day counts', async () => {
+    const workbook = new ExcelJS.Workbook()
+    const sheet = workbook.addWorksheet('Bills')
+    sheet.addRow([
+      new Date('2026-12-24T00:00:00Z'),
+      new Date('2026-12-24T15:30:00Z'),
+      46380,
+      0.25,
+      0.75,
+      1.5,
+    ])
+    sheet.getCell('B1').numFmt = 'dd/mm/yyyy hh:mm'
+    sheet.getCell('C1').numFmt = '#,##0.00 "days"'
+    sheet.getCell('D1').numFmt = '0%'
+    sheet.getCell('E1').numFmt = 'h:mm AM/PM'
+    sheet.getCell('F1').numFmt = '[h]:mm'
+    const bytes = new Uint8Array(await workbook.xlsx.writeBuffer())
+    const result = await extractDocument({ bytes, name: 'bills.xlsx' })
+    expect(result.text).toContain(
+      '\n2026-12-24,2026-12-24 15:30,46380,0.25,18:00,1.5',
+    )
+  })
+
+  /** A workbook whose cells have these [value, number format] pairs in column A. */
+  async function numbersXlsx(
+    cells: Array<[value: number, format: string]>,
+    { from1904 = false, dxfs = '' } = {},
+  ): Promise<string> {
+    const zip = new JSZip()
+    zip.file(
+      'xl/workbook.xml',
+      `<workbook><workbookPr${from1904 ? ' date1904="1"' : ''}/></workbook>`,
+    )
+    zip.file(
+      'xl/styles.xml',
+      `<styleSheet><numFmts>${cells.map(([, format], index) => `<numFmt numFmtId="${164 + index}" formatCode="${format}"/>`).join('')}</numFmts><cellXfs>${cells.map((_, index) => `<xf numFmtId="${164 + index}"/>`).join('')}</cellXfs>${dxfs}</styleSheet>`,
+    )
+    zip.file(
+      'xl/worksheets/sheet1.xml',
+      `<worksheet><sheetData>${cells.map(([value], index) => `<row r="${index + 1}"><c r="A${index + 1}" s="${index}"><v>${value}</v></c></row>`).join('')}</sheetData></worksheet>`,
+    )
+    const bytes = await zip.generateAsync({ type: 'uint8array' })
+    const result = await extractDocument({ bytes, name: 'times.xlsx' })
+    return result.text.replace(/^.*\n/, '')
+  }
+
+  it('keeps the seconds of an XLSX time and their fractions', async () => {
+    const seconds = (value: number) => value / 86_400
+    expect(
+      await numbersXlsx([
+        [seconds(59.98), 'mm:ss.00;@'],
+        [seconds(60.02), 'mm:ss.00;@'],
+        [seconds(83.456), 'mm:ss.000'],
+        [seconds(9.58), 'm:ss.00'],
+        [seconds(300), 'mm:ss;@'],
+        [seconds(307), 'mm:ss;@'],
+        [46380 + seconds(55_800), 'dd/mm/yyyy hh:mm:ss'],
+        [46380 + seconds(55_800.25), 'dd/mm/yyyy hh:mm'],
+      ]),
+    ).toBe(
+      [
+        '00:00:59.98',
+        '00:01:00.02',
+        '00:01:23.456',
+        '00:00:09.58',
+        '00:05:00',
+        '00:05:07',
+        '2026-12-24 15:30:00',
+        '2026-12-24 15:30:00.25',
+      ].join('\n'),
+    )
+  })
+
+  it('does not read an XLSX amount by a conditional date format', async () => {
+    expect(
+      await numbersXlsx([[46380, '#,##0.00 &quot;€&quot;']], {
+        dxfs: '<dxfs><dxf><numFmt numFmtId="164" formatCode="yyyy-mm-dd"/></dxf></dxfs>',
+      }),
+    ).toBe('46380')
+  })
+
+  it('reads XLSX dates at the ends of the calendar and long durations', async () => {
+    const day = 'yyyy-mm-dd'
+    expect(
+      await numbersXlsx([
+        [0, day],
+        [1, day],
+        [61, day],
+        [2958465, day],
+        [2958466, day],
+        [9999999, day],
+        [26.25 / 24, 'h:mm'],
+      ]),
+    ).toBe('0\n1900-01-01\n1900-03-01\n9999-12-31\n2958466\n9999999\n26:15')
+    expect(
+      await numbersXlsx(
+        [
+          [0, day],
+          [0.5, 'h:mm'],
+        ],
+        { from1904: true },
+      ),
+    ).toBe('1904-01-01\n12:00')
+  })
+
   it('shows an XLSX formula that has no saved result', async () => {
     const workbook = new ExcelJS.Workbook()
     const sheet = workbook.addWorksheet('Sum')
