@@ -13,6 +13,7 @@ import {
   type CaptureOutcome,
 } from '../../../src/lib/browsing-memory/browsing-capture'
 import {
+  forgetExcludedPages,
   parseMarkedSnippet,
   dbBrowsingMemoryStore as store,
 } from '../../../src/lib/browsing-memory/browsing-store'
@@ -198,6 +199,22 @@ describe('browsing memory retention and deletion', () => {
     await page('https://c.example/4', 'C4', 'x words')
     expect(await store.deleteAll()).toBe(1)
     expect(await store.search({ query: 'words', now: NOW })).toEqual([])
+  })
+
+  it('forgets pages an older version kept from sites on the list', async () => {
+    useTempDb()
+    await store.updateSettings({
+      excludedDomains: ['gov', 'bücher.de'],
+      pausedHosts: ['paused.example'],
+    })
+    await page('https://bücher.de/konto', 'Konto', 'x words')
+    await page('https://www.bücher.de/korb', 'Korb', 'x words')
+    await page('https://paused.example/1', 'Paused', 'x words')
+    await page('https://a.example/1', 'A1', 'x words')
+
+    expect(await forgetExcludedPages()).toBe(2)
+    const left = await store.search({ query: 'words', now: NOW })
+    expect(left.map((hit) => hit.title).sort()).toEqual(['A1', 'Paused'])
   })
 })
 

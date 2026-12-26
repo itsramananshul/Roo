@@ -124,11 +124,8 @@ export function createBrowsingMemoryRoutes(deps: BrowsingMemoryRouteDeps = {}) {
       const patch = c.req.valid('json')
       const before = await store.getSettings()
       const next = await store.updateSettings(patch)
-      // A newly excluded domain should not keep what was already indexed.
-      const added = next.excludedDomains.filter(
-        (domain) => !before.excludedDomains.includes(domain),
-      )
-      await store.deleteHosts(added)
+      // An excluded domain should not keep what was already indexed.
+      await store.deleteHosts(next.excludedDomains)
       if (next.retentionDays < before.retentionDays) {
         await store.purgeExpired()
       }
