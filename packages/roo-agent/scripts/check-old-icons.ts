@@ -1,4 +1,6 @@
 import { spawnSync } from 'node:child_process'
+import { lstatSync } from 'node:fs'
+import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 /**
@@ -47,20 +49,47 @@ const OLD_ICON_IDS = new Set([
 ])
 
 const root = fileURLToPath(new URL('../../..', import.meta.url))
-const listing = spawnSync('git', ['ls-files', '--stage', '-z'], {
-  cwd: root,
-  encoding: 'utf8',
-  maxBuffer: 64 * 1024 * 1024,
-})
-if (listing.status !== 0 || !listing.stdout) {
-  console.error(`Could not list the files to check: ${listing.stderr}`)
+
+function git(args: string[], input?: string): string {
+  const result = spawnSync('git', args, {
+    cwd: root,
+    encoding: 'utf8',
+    input,
+    maxBuffer: 64 * 1024 * 1024,
+  })
+  if (result.status !== 0 || !result.stdout) {
+    console.error(`Could not check the icons: ${result.stderr}`)
+    process.exit(1)
+  }
+  return result.stdout
+}
+
+// The files on disk count, not the committed ones: a build also uses changes
+// that are not committed yet.
+const files = git([
+  'ls-files',
+  '-z',
+  '--cached',
+  '--others',
+  '--exclude-standard',
+])
+  .split('\0')
+  .filter(
+    (file) =>
+      file && lstatSync(join(root, file), { throwIfNoEntry: false })?.isFile(),
+  )
+const ids = git(
+  ['hash-object', '--no-filters', '--stdin-paths'],
+  files.join('\n'),
+)
+  .trimEnd()
+  .split('\n')
+if (ids.length !== files.length) {
+  console.error(`Checked ${ids.length} of ${files.length} files for old icons`)
   process.exit(1)
 }
 
-const found = listing.stdout
-  .split('\0')
-  .filter((line) => OLD_ICON_IDS.has(line.split(' ')[1] ?? ''))
-  .map((line) => line.slice(line.indexOf('\t') + 1))
+const found = files.filter((_, index) => OLD_ICON_IDS.has(ids[index]))
 if (found.length > 0) {
   console.error('These files hold the old icon. Use the panda instead:')
   for (const file of found) console.error(`  ${file}`)
