@@ -43,6 +43,11 @@ export interface KnownAcpCli {
    * up through an adapter package (e.g. `npx -y …/codex-acp`).
    */
   adapterHints?: readonly string[]
+  /**
+   * Other ways a saved custom command can name the same CLI: its package for
+   * `npx` and the like, or another command name it installs.
+   */
+  savedAs?: readonly string[]
 }
 
 export const KNOWN_ACP_CLIS: readonly KnownAcpCli[] = [
@@ -64,6 +69,7 @@ export const KNOWN_ACP_CLIS: readonly KnownAcpCli[] = [
     kind: 'opencode',
     name: 'OpenCode',
     bins: ['opencode'],
+    savedAs: ['opencode-ai'],
     launch: {
       type: 'custom',
       invocations: [{ kind: 'subcommand', name: 'acp' }],
@@ -73,6 +79,7 @@ export const KNOWN_ACP_CLIS: readonly KnownAcpCli[] = [
     kind: 'gemini',
     name: 'Gemini CLI',
     bins: ['gemini'],
+    savedAs: ['@google/gemini-cli'],
     launch: {
       type: 'custom',
       invocations: [
@@ -85,6 +92,7 @@ export const KNOWN_ACP_CLIS: readonly KnownAcpCli[] = [
     kind: 'qwen',
     name: 'Qwen Code',
     bins: ['qwen'],
+    savedAs: ['@qwen-code/qwen-code'],
     launch: {
       type: 'custom',
       invocations: [
@@ -106,6 +114,7 @@ export const KNOWN_ACP_CLIS: readonly KnownAcpCli[] = [
     kind: 'cursor',
     name: 'Cursor Agent',
     bins: ['cursor-agent'],
+    savedAs: ['agent acp'],
     launch: {
       type: 'custom',
       invocations: [
@@ -118,6 +127,7 @@ export const KNOWN_ACP_CLIS: readonly KnownAcpCli[] = [
     kind: 'kimi',
     name: 'Kimi CLI',
     bins: ['kimi'],
+    savedAs: ['@moonshot-ai/kimi-code', 'kimi-cli'],
     launch: {
       type: 'custom',
       invocations: [
@@ -130,6 +140,7 @@ export const KNOWN_ACP_CLIS: readonly KnownAcpCli[] = [
     kind: 'auggie',
     name: 'Auggie',
     bins: ['auggie'],
+    savedAs: ['@augmentcode/auggie'],
     launch: {
       type: 'custom',
       invocations: [{ kind: 'flag', flag: '--acp' }],
@@ -139,6 +150,7 @@ export const KNOWN_ACP_CLIS: readonly KnownAcpCli[] = [
     kind: 'hermes',
     name: 'Hermes',
     bins: ['hermes'],
+    savedAs: ['hermes-acp'],
     launch: {
       type: 'custom',
       invocations: [{ kind: 'subcommand', name: 'acp' }],

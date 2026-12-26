@@ -365,25 +365,80 @@ export async function detectInstalledClis(
   )
 }
 
-function commandProgram(command: string): string | null {
+const ENV_ASSIGNMENT = /^[A-Za-z_]\w*=/
+
+/** Programs that download and run the package named in their arguments. */
+const PACKAGE_RUNNERS = ['npx', 'pnpx', 'bunx', 'uvx']
+
+/** Package managers that do the same through a subcommand. */
+const PACKAGE_RUNNER_SUBCOMMANDS = new Map<string, readonly string[]>([
+  ['npm', ['exec', 'x']],
+  ['pnpm', ['dlx', 'exec']],
+  ['yarn', ['dlx', 'exec']],
+  ['bun', ['x']],
+])
+
+/** Options whose value is the next word, not the program to run. */
+const ENV_VALUE_OPTIONS = ['-u', '--unset', '-C', '--chdir', '-P']
+const RUNNER_VALUE_OPTIONS = ['-p', '--package', '--from']
+
+function skipOptions(words: string[], valueOptions: readonly string[]) {
+  let index = 0
+  while (words[index]?.startsWith('-')) {
+    index += valueOptions.includes(words[index] ?? '') ? 2 : 1
+  }
+  return words.slice(index)
+}
+
+/**
+ * The words of a saved command from the program it really runs, looking through
+ * `env` and package runners: `env A=1 npx -y opencode-ai@latest acp` gives
+ * `opencode-ai acp`. Empty when the command names no program.
+ */
+function effectiveCommand(command: string): string[] {
+  let words: string[]
   try {
-    const program = splitCommandLine(command)[0]
-    if (!program) return null
-    // Saved commands may hold POSIX or Windows paths whatever the host is.
-    const name = program.split(/[\\/]/).pop() ?? program
-    return name.replace(/\.(exe|cmd|bat)$/i, '').toLowerCase()
+    words = splitCommandLine(command)
   } catch {
-    return null
+    return []
+  }
+  for (;;) {
+    while (ENV_ASSIGNMENT.test(words[0] ?? '')) words = words.slice(1)
+    const [program, ...args] = words
+    if (!program) return []
+    // Saved commands may hold POSIX or Windows paths whatever the host is.
+    const name = (program.split(/[\\/]/).pop() ?? program)
+      .replace(/\.(exe|cmd|bat)$/i, '')
+      .toLowerCase()
+    if (name === 'env') {
+      words = skipOptions(args, ENV_VALUE_OPTIONS)
+      continue
+    }
+    const viaSubcommand = PACKAGE_RUNNER_SUBCOMMANDS.get(name)?.includes(
+      args[0] ?? '',
+    )
+    if (!viaSubcommand && !PACKAGE_RUNNERS.includes(name)) {
+      return [name, ...args]
+    }
+    const [spec, ...rest] = skipOptions(
+      viaSubcommand ? args.slice(1) : args,
+      RUNNER_VALUE_OPTIONS,
+    )
+    // `@scope/name@version` without the version.
+    return spec ? [spec.replace(/(.)@[^/]*$/, '$1'), ...rest] : []
   }
 }
 
 /**
  * The saved agent that already runs this CLI: a built-in agent of the same
- * type, or a custom agent whose command runs the same binary or its adapter
- * package, or that carries its brand icon.
+ * type, or a custom agent whose command runs the same binary, its package or
+ * its adapter package, or that carries its brand icon.
  */
 export function findConfiguredAgent(
-  cli: Pick<KnownAcpCli, 'kind' | 'bins' | 'launch' | 'adapterHints'>,
+  cli: Pick<
+    KnownAcpCli,
+    'kind' | 'bins' | 'launch' | 'adapterHints' | 'savedAs'
+  >,
   agents: readonly AcpAgentDefinition[],
 ): AcpAgentDefinition | undefined {
   return agents.find((agent) => {
@@ -393,8 +448,11 @@ export function findConfiguredAgent(
     if (agent.type !== 'custom' || !agent.customConfig) return false
     const { command, icon } = agent.customConfig
     if (icon === cli.kind) return true
-    const program = commandProgram(command)
-    if (program && cli.bins.includes(program)) return true
+    const words = effectiveCommand(command)
+    if (cli.bins.includes(words[0] ?? '')) return true
+    // Compared word by word, as a name can be two of them (`agent acp`).
+    const saved = `${words.join(' ')} `
+    if (cli.savedAs?.some((name) => saved.startsWith(`${name} `))) return true
     return (cli.adapterHints ?? []).some((hint) => command.includes(hint))
   })
 }
