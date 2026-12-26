@@ -13,8 +13,8 @@
  */
 
 import { TIMEOUTS } from '@roo/shared/constants/timeouts'
-import type { LLMConfig } from '@roo/shared/schemas/llm'
-import { generateObject } from 'ai'
+import { LLM_PROVIDERS, type LLMConfig } from '@roo/shared/schemas/llm'
+import { generateObject, streamObject } from 'ai'
 import { z } from 'zod'
 import { resolveLLMConfig } from '../clients/llm/config'
 import { createLLMProvider } from '../clients/llm/provider'
@@ -201,9 +201,10 @@ function toLlmConfig(row: ProviderRow): LLMConfig {
  * selected LLM provider wins; a selected coding agent falls back to the first
  * LLM provider, the same rule /refine-prompt uses.
  */
-async function resolveMemoryProvider(
-  rooId?: string,
-): Promise<ReturnType<typeof createLLMProvider> | null> {
+async function resolveMemoryProvider(rooId?: string): Promise<{
+  model: ReturnType<typeof createLLMProvider>
+  streamOnly: boolean
+} | null> {
   let row = await dbProviderStore.getDefaultWithCredentials()
   if (row?.kind !== 'llm') {
     const [firstLlm] = await dbProviderStore.listLlm()
@@ -217,25 +218,39 @@ async function resolveMemoryProvider(
     { ...toLlmConfig(row), model: row.modelId },
     rooId,
   )
-  return createLLMProvider(resolved)
+  return {
+    model: createLLMProvider(resolved),
+    // The ChatGPT sign-in endpoint only ever answers with an event stream.
+    streamOnly: resolved.provider === LLM_PROVIDERS.CHATGPT_PRO,
+  }
 }
 
-const defaultExtractor: MemoryExtractor = async (input) => {
+async function extractWithProvider(
+  input: MemoryLearnInput,
+  rooId?: string,
+): Promise<MemoryExtraction | null> {
   try {
     // Lazy so a fork with no LLM provider simply never learns, without
     // failing the turn or paying a provider lookup per run.
-    const model = await resolveMemoryProvider()
-    if (!model) return null
+    const provider = await resolveMemoryProvider(rooId)
+    if (!provider) return null
 
-    const { object } = await generateObject({
-      model,
+    const request = {
+      model: provider.model,
       schema: MemoryExtractionSchema,
       system: EXTRACTION_SYSTEM_PROMPT,
       prompt: buildExtractionPrompt(input),
       temperature: 0,
       abortSignal: AbortSignal.timeout(TIMEOUTS.MEMORY_EXTRACTION),
-    })
-    return object
+    }
+    if (provider.streamOnly) {
+      // A failure also rejects `object`, so the catch below reports it.
+      const result = streamObject({ ...request, onError: () => {} })
+      // The answer is only received while its stream is being read.
+      await Array.fromAsync(result.partialObjectStream)
+      return await result.object
+    }
+    return (await generateObject(request)).object
   } catch (error) {
     logger.debug('Memory extraction skipped', {
       message: error instanceof Error ? error.message : String(error),
@@ -411,8 +426,9 @@ export class MemoryService {
       const before = await this.store.getSettings()
       if (!before.notesEnabled && !before.historyEnabled) return
 
-      const extractor = this.deps.extract ?? defaultExtractor
-      const extraction = await extractor(input)
+      const extraction = this.deps.extract
+        ? await this.deps.extract(input)
+        : await extractWithProvider(input, this.deps.rooId)
       if (!extraction) return
 
       // The model call can take a while; a switch the user turned off meanwhile
