@@ -88,7 +88,7 @@ or a CLI agent (Claude Code, Codex, Gemini, OpenCode).
   data/       server state (db/roo.sqlite: conversations, providers, memory)
   logs/       launcher.log, server.log
   server.config.json
-  old-logs-cleared   logs of 0.0.200 and earlier still to be cleared; empty once all are
+  old-logs-cleared   logs of 0.0.200 and earlier still to be cleared, or "all cleared"
 ```
 
 Updates keep all of it. Deleting that folder resets Roo to a first run. To

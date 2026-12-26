@@ -75,6 +75,13 @@ class P { static void Main() {
     Set-Old $old
     [void](Start-Roo '')
     Check 'old logs are cleared only once' ((Get-Old $old).Count -eq $old.Count) ((Get-Old $old) -join ', ')
+    # An empty marker is one that was cut off while it was written, not "done".
+    [IO.File]::WriteAllText("$root\data\old-logs-cleared", '')
+    [void](Start-Roo '')
+    Check 'an empty marker does not mean cleared' ((Get-Old $old).Count -eq 0) ((Get-Old $old) -join ', ')
+    $marker = [IO.File]::ReadAllText("$root\data\old-logs-cleared").Trim()
+    Check 'the marker says so once all are cleared' ($marker -eq 'all cleared') $marker
+    Set-Old $old
     # A folder that is a link: nothing is deleted where it leads.
     Remove-Item "$root\data\old-logs-cleared"
     Move-Item "$root\data\logs" "$root\data\away"

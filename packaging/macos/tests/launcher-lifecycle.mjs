@@ -6,7 +6,7 @@
 // screen and no real Roo is touched.
 import assert from 'node:assert/strict'
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
+import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -971,12 +971,48 @@ const cases = {
       assert.match(readFileSync(path.join(away, name), 'utf8'), /^OLD/)
     assert.ok(!existsSync(other))
     assert.match(readFileSync(path.join(away, 'launcher.log'), 'utf8'), /left server\.log alone, as .*logs is a link/)
-    assert.equal(readFileSync(path.join(roo.data, 'old-logs-cleared'), 'utf8'), '')
+    assert.equal(readFileSync(path.join(roo.data, 'old-logs-cleared'), 'utf8'), 'all cleared\n')
+  },
+  async 'the old logs are cleared when their marker is empty'(roo) {
+    const marker = path.join(roo.data, 'old-logs-cleared')
+    const log = path.join(roo.data, 'data/execution/roo-server.log')
+    mkdirSync(path.dirname(log), { recursive: true })
+    writeFileSync(log, 'OLD')
+    writeFileSync(marker, '')
+    roo.open()
+    await roo.started()
+    assert.ok(!existsSync(log))
+    assert.equal(readFileSync(marker, 'utf8'), 'all cleared\n')
+    assert.deepEqual(readdirSync(roo.data).filter(name => name.startsWith('old-logs-cleared.')), [])
+  },
+  async 'the marker of the old logs is never written through a link'(roo) {
+    const marker = path.join(roo.data, 'old-logs-cleared')
+    const log = path.join(roo.data, 'data/execution/roo-server.log')
+    const mine = path.join(roo.data, 'mine')
+    mkdirSync(path.dirname(log), { recursive: true })
+    mkdirSync(mine)
+    for (const [i, text] of ['MINE', 'all cleared\n', undefined].entries()) {
+      const target = text === undefined ? mine : path.join(mine, String(i))
+      if (text !== undefined) writeFileSync(target, text)
+      rmSync(marker, { force: true })
+      symlinkSync(target, marker)
+      writeFileSync(log, 'OLD')
+      roo.open()
+      await until('the server', () => roo.servedPorts().length > i)
+      assert.ok(!existsSync(log))
+      if (text !== undefined) assert.equal(readFileSync(target, 'utf8'), text)
+      assert.ok(lstatSync(marker).isFile())
+      assert.equal(readFileSync(marker, 'utf8'), 'all cleared\n')
+      await roo.quitBrowser()
+      await until('the server to stop', () => roo.alive('server').length === 0, 8000)
+      await until('the launcher to finish', () => !roo.launchers.some(child => isAlive(child.pid)))
+    }
+    assert.deepEqual(readdirSync(mine), ['0', '1'])
   },
   async 'the old logs wait while another profile uses them'(roo) {
     const marker = path.join(roo.data, 'old-logs-cleared')
     const log = path.join(roo.data, 'logs/server.log')
-    writeFileSync(marker, '')
+    writeFileSync(marker, 'all cleared\n')
     roo.open({ ROO_PROFILE_DIR: path.join(roo.data, 'profile2') })
     await roo.started()
     rmSync(marker)
@@ -990,7 +1026,7 @@ const cases = {
     roo.open()
     await until('the third server', () => roo.servedPorts().length === 3)
     assert.doesNotMatch(readFileSync(log, 'utf8'), /OLD/)
-    assert.equal(readFileSync(marker, 'utf8'), '')
+    assert.equal(readFileSync(marker, 'utf8'), 'all cleared\n')
   },
 }
 // From before the first launch has started its browser until after its server is up.

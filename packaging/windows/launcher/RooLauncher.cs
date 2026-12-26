@@ -19,7 +19,7 @@
 //   data\      server state (ROO_DIR)
 //   logs\      launcher.log, server.log
 //   server.config.json
-//   old-logs-cleared   logs of 0.0.200 and earlier still to be cleared; empty once all are
+//   old-logs-cleared   logs of 0.0.200 and earlier still to be cleared, or "all cleared"
 //
 // Other overrides, as in launch.sh: ROO_SERVER_PORT, ROO_CDP_PORT,
 // ROO_TRUSTED_ORIGINS. ROO_NO_DIALOG=1 logs errors instead of showing a dialog,
@@ -1396,9 +1396,11 @@ static class RooLauncher
 
     // Logs of 0.0.200 and earlier can hold text an agent printed. Each is cleared
     // once, while neither Roo nor its server runs. The marker names those still to
-    // be cleared, so the next start tries only them again. Nothing is deleted in a
-    // folder that is a link: what it leads to may not be Roo's. Keep this equal to
-    // the part of launch.sh that does the same (build-macos.sh).
+    // be cleared, so the next start tries only them again, or says "all cleared".
+    // One that is empty or a link says nothing, and it is replaced as a whole:
+    // never half written, never through a link. Nothing is deleted in a folder that
+    // is a link: what it leads to may not be Roo's. Keep this equal to the part of
+    // launch.sh that does the same (build-macos.sh).
     static void ClearOldLogs()
     {
         string marker = Path.Combine(dataRoot, "old-logs-cleared");
@@ -1411,9 +1413,14 @@ static class RooLauncher
         {
             try
             {
-                if (!File.Exists(marker)) File.WriteAllLines(marker, names);
-                var due = new List<string>(File.ReadAllLines(marker));
-                if (due.Count == 0) return;
+                var due = new List<string>();
+                if (File.Exists(marker) && !IsLink(marker)) due.AddRange(File.ReadAllLines(marker));
+                if (due.Contains("all cleared")) return;
+                if (due.Count == 0)
+                {
+                    due.AddRange(names);
+                    ReplaceFile(marker, due);
+                }
                 var left = new List<string>();
                 foreach (string name in names)
                 {
@@ -1421,7 +1428,7 @@ static class RooLauncher
                     string folder = name == "launcher.log" || name == "server.log" ? logDir : executionDir;
                     try
                     {
-                        if ((File.GetAttributes(folder) & FileAttributes.ReparsePoint) != 0)
+                        if (IsLink(folder))
                         {
                             report += "; left " + name + " alone, as " + folder + " is a link";
                             continue;
@@ -1434,11 +1441,28 @@ static class RooLauncher
                         report += "; could not clear " + name + ": " + e.Message;
                     }
                 }
-                File.WriteAllLines(marker, left.ToArray());
+                if (left.Count == 0) left.Add("all cleared");
+                ReplaceFile(marker, left);
             }
             catch (Exception e) { report = "could not clear the logs of earlier versions: " + e.Message; }
         }
         Log(report);
+    }
+
+    static bool IsLink(string path)
+    {
+        return (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0;
+    }
+
+    // Deleting a link leaves what it leads to alone. If this is cut off, the file
+    // is missing or whole, never half written.
+    static void ReplaceFile(string path, List<string> lines)
+    {
+        string fresh = path + ".new";
+        File.Delete(fresh);
+        File.WriteAllLines(fresh, lines.ToArray());
+        File.Delete(path);
+        File.Move(fresh, path);
     }
 
     static void ShowError(string message)
