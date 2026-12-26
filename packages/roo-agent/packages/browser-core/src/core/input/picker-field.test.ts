@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test'
 import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
+import { actingFor, currentActor } from '../actor'
 import { setPickerValue } from './picker-field'
 
 /** An `<input>` as the page-side setter sees it; the browser's own value rules are `accepts`. */
@@ -10,6 +11,7 @@ function fakeInput(
   page: { readOnly?: boolean; disabled?: boolean; liftsOnFocus?: boolean } = {},
 ) {
   const events: string[] = []
+  const byAgent: boolean[] = []
   class HTMLInputElement {
     stored = ''
     get value() {
@@ -29,7 +31,10 @@ function fakeInput(
         if (page.liftsOnFocus) this.readOnly = false
       },
       getRootNode: () => ({}),
-      dispatchEvent: (event: { type: string }) => events.push(event.type),
+      dispatchEvent: (event: { type: string }) => {
+        events.push(event.type)
+        byAgent.push(currentActor()?.acting === true)
+      },
       ownerDocument: {
         createElement: () => make(),
         defaultView: {
@@ -65,6 +70,7 @@ function fakeInput(
     }) as unknown as ProtocolApi
   return {
     events,
+    byAgent,
     input,
     fill: (value: string) => setPickerValue(session(input), 1, value),
     fillSegment: (value: string) => setPickerValue(session(segment), 1, value),
@@ -79,6 +85,12 @@ describe('setPickerValue', () => {
     expect(await slider.fill('55')).toBe(1)
     expect(slider.input.value).toBe('55')
     expect(slider.events).toEqual(['input', 'change'])
+  })
+
+  it('counts as something the agent does in the page', async () => {
+    const slider = fakeInput('range', '20')
+    await actingFor({ id: 'agent', acting: false }, () => slider.fill('55'))
+    expect(slider.byAgent).toEqual([true, true])
   })
 
   it('sets the whole date when a segment is given a complete one', async () => {

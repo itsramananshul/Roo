@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'bun:test'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { actingFor, currentActor } from '@roo/browser-core/core/actor'
 import ExcelJS from 'exceljs'
 import { parseHTML } from 'linkedom'
 import { getToolOutputDir } from '../tool-output-dir'
@@ -653,6 +654,25 @@ describe('fill_from_document tool', () => {
       result.content[0]?.type === 'text' ? result.content[0].text : ''
     expect(text).toContain('dry run, nothing changed')
     expect(text).toContain('UNTRUSTED_PAGE_CONTENT')
+  })
+
+  it('counts what it sets in the page as done by the agent', async () => {
+    const browser = createFakeBrowser(site, hooks)
+    const page = browser.open('https://forms.test/apply')
+    const doc = browser.pages.get(page)?.document as Document
+    const changed = new Map<string, boolean>()
+    doc.addEventListener('change', (event) => {
+      const { id } = event.target as Element
+      changed.set(id, currentActor()?.acting === true)
+    })
+    await actingFor({ id: 'agent', acting: false }, () =>
+      executeTool(
+        fill_from_document,
+        { page, text: CV, dryRun: false },
+        { session: browser.session },
+      ),
+    )
+    expect([changed.get('dob'), changed.get('country')]).toEqual([true, true])
   })
 
   it('applies the plan, reads it back, never fills secrets and never submits', async () => {

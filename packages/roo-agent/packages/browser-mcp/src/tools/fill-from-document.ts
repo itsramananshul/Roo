@@ -1,3 +1,4 @@
+import { actingOnPage } from '@roo/browser-core/core/actor'
 import type { BrowserSession } from '@roo/browser-core/core/session'
 import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
 import { z } from 'zod/v4'
@@ -590,11 +591,14 @@ async function applyEntry(
 ): Promise<void> {
   const value = entry.value ?? ''
   const handle = form.handles[raw.element]
+  const setInPage = (
+    set: typeof setNativeValueInPage | typeof selectValueInPage,
+  ) => actingOnPage(() => callOn(session, handle, set.toString(), [value]))
   switch (raw.kind) {
     case 'text':
     case 'contenteditable': {
       if (NATIVE_SET_TYPES.has(raw.inputType)) {
-        await callOn(session, handle, setNativeValueInPage.toString(), [value])
+        await setInPage(setNativeValueInPage)
         return
       }
       const single = value.replace(/[\r\n]+/g, ' ')
@@ -602,15 +606,10 @@ async function applyEntry(
       return
     }
     case 'textarea':
-      await callOn(session, handle, setNativeValueInPage.toString(), [value])
+      await setInPage(setNativeValueInPage)
       return
     case 'select': {
-      const selected = await callOn(
-        session,
-        handle,
-        selectValueInPage.toString(),
-        [value],
-      )
+      const selected = await setInPage(selectValueInPage)
       if (selected?.value === null)
         throw new Error(`option "${value}" is not in the list any more`)
       return

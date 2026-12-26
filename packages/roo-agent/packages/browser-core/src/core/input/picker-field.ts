@@ -1,4 +1,5 @@
 import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
+import { actingOnPage } from '../actor'
 import { fieldTakingText, GONE } from './fill-target'
 import { ensureInputFocus } from './focus'
 import { callOnElement } from './geometry'
@@ -68,7 +69,10 @@ export async function setPickerValue(
   if (typeof check !== 'string') return undefined
   if (check !== 'set') throw new Error(check)
   const field = await fieldTakingText(session, backendNodeId)
-  if (!(await callOnElement(session, field, SET_PICKER_FN, [value]))) {
+  const isSet = await actingOnPage(() =>
+    callOnElement(session, field, SET_PICKER_FN, [value]),
+  )
+  if (!isSet) {
     throw new Error(GONE)
   }
   return field

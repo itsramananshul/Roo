@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test'
 import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
+import { actingFor, currentActor } from '../actor'
 import type { Observer } from '../observer/observer'
 import type { PageManager } from '../pages'
 import { Input } from './input'
@@ -24,7 +25,7 @@ class FakePaste {
  * with a paste: the editor takes it, or the page cancels it.
  */
 function focusedEditor(opts: { selector: string; paste?: 'blocked' }) {
-  const state = { text: '', pastes: 0 }
+  const state = { text: '', pastes: 0, byAgent: false }
   const editor = {
     get textContent() {
       return state.text
@@ -42,6 +43,7 @@ function focusedEditor(opts: { selector: string; paste?: 'blocked' }) {
     },
     dispatchEvent: (paste: FakePaste) => {
       state.pastes++
+      state.byAgent = currentActor()?.acting === true
       if (opts.paste !== 'blocked') state.text += paste.text
       return false
     },
@@ -86,6 +88,16 @@ describe('typeText in a code editor', () => {
       expect(state.text).toBe(CODE)
     })
   }
+
+  it('counts as something the agent does in the page', async () => {
+    const { state, session } = focusedEditor({
+      selector: '.cm-editor .cm-content',
+    })
+    await actingFor({ id: 'agent', acting: false }, () =>
+      typeText(session, CODE),
+    )
+    expect(state).toMatchObject({ pastes: 1, byAgent: true })
+  })
 
   it('types when the page blocks pasting', async () => {
     const { state, session } = focusedEditor({

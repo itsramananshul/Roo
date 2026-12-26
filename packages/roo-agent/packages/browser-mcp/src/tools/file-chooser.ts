@@ -1,3 +1,4 @@
+import { actingOnPage } from '@roo/browser-core/core/actor'
 import type {
   FileChooserRequest,
   PageUiTracker,
@@ -246,12 +247,15 @@ async function dispatchCancel(
   try {
     const { session: pageSession } = await session.pages.getSession(pageId)
     const { object } = await pageSession.DOM.resolveNode({ backendNodeId })
-    if (!object.objectId) return
-    await pageSession.Runtime.callFunctionOn({
-      objectId: object.objectId,
-      functionDeclaration:
-        "function(){this.dispatchEvent(new Event('cancel',{bubbles:true}))}",
-    })
+    const { objectId } = object
+    if (!objectId) return
+    await actingOnPage(() =>
+      pageSession.Runtime.callFunctionOn({
+        objectId,
+        functionDeclaration:
+          "function(){this.dispatchEvent(new Event('cancel',{bubbles:true}))}",
+      }),
+    )
   } catch {
     // The input may be gone already; cancel is best effort.
   }

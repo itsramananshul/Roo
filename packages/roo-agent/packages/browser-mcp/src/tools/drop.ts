@@ -1,4 +1,5 @@
 import { stat } from 'node:fs/promises'
+import { actingOnPage } from '@roo/browser-core/core/actor'
 import { getElementCenter } from '@roo/browser-core/core/input/geometry'
 import type { DragDataItem } from '@roo/cdp-protocol/domains/input'
 import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
@@ -422,17 +423,19 @@ async function syntheticDrop(
         backendNodeId: described.node.backendNodeId,
       })
     }
-    const dispatched = await session.Runtime.callFunctionOn({
-      functionDeclaration: DISPATCH_SYNTHETIC,
-      objectId: target,
-      arguments: [
-        inputId ? { objectId: inputId } : { value: null },
-        { value: items },
-        { value: point.x },
-        { value: point.y },
-      ],
-      returnByValue: true,
-    })
+    const dispatched = await actingOnPage(() =>
+      session.Runtime.callFunctionOn({
+        functionDeclaration: DISPATCH_SYNTHETIC,
+        objectId: target,
+        arguments: [
+          inputId ? { objectId: inputId } : { value: null },
+          { value: items },
+          { value: point.x },
+          { value: point.y },
+        ],
+        returnByValue: true,
+      }),
+    )
     if (dispatched.exceptionDetails) {
       throw new Error(
         dispatched.exceptionDetails.exception?.description ??

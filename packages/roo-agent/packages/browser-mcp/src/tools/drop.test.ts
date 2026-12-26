@@ -2,6 +2,7 @@ import { afterAll, describe, expect, it } from 'bun:test'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { actingFor, currentActor } from '@roo/browser-core/core/actor'
 import type { BrowserSession } from '@roo/browser-core/core/session'
 import { dataItems, drop } from './drop'
 import { executeTool } from './framework'
@@ -89,6 +90,7 @@ function fakeBrowser(options: FakeOptions = {}) {
         }
         if (fn.includes('new DataTransfer')) {
           calls.push('synthetic drop')
+          if (currentActor()?.acting) calls.push('by the agent')
           return {
             result: { value: { files: 1, types: ['Files'], handled: true } },
           }
@@ -370,6 +372,18 @@ describe('drop tool', () => {
       via: 'synthetic',
       received: { files: 1, handled: true },
     })
+  })
+
+  it('counts a synthetic drop as something the agent does in the page', async () => {
+    const { browser, calls } = fakeBrowser({ nativeFiles: false })
+    await actingFor({ id: 'agent', acting: false }, () =>
+      executeTool(
+        drop,
+        { page: 1, ref: 'e4', files: [file] },
+        { session: browser },
+      ),
+    )
+    expect(calls).toContain('by the agent')
   })
 
   it('cancels the native drag when the target does not accept it', async () => {
