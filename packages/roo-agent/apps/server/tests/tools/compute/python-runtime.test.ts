@@ -574,6 +574,33 @@ describe.skipIf(!available)('math and plot (real runtime)', () => {
     expect(await more('y*sin(2) = 1', 'y')).toBe(false)
   }, 60_000)
 
+  it('says so too when another equation uses the angle', async () => {
+    const more = async (expr: string) =>
+      (await runMath({ action: 'solve', expr }, ctx)).text.includes(
+        'there are more',
+      )
+    const periodic = [
+      'F = m*g*sin(a); m = 2; g = 9.8; F = 5; b = pi/2 - a',
+      'sin(x)=y; y=0.5; z=2x',
+      'h = L*(1-cos(a)); L = 2; h = 0.1; s = L*a',
+      'F = m*g*sin(a*pi/180); m = 2; g = 9.8; F = 5; b = 90 - a',
+      'sin(x) = y; y = 0.3; z = x^2',
+      // Answered right before the others were, and has to stay so.
+      'n1*sin(a) = n2*sin(b); n1 = 1; n2 = 1.5; a = 0.5; d = 2*b',
+      // Both unknowns in the sine move on.
+      'sin(x+y) = c; c = 0.4; x = y',
+    ]
+    const once = [
+      'x = v*t; v = 3e8; t = 1e-9; y = cos(k*x); k = 1e12',
+      'F = m*g*sin(a); m = 2; g = 9.8; a = 0.3; b = pi/2 - a',
+      'h = L*(1-cos(a)); L = 2; s = 0.64; s = L*a',
+    ]
+    const wrong: string[] = []
+    for (const expr of periodic) if (!(await more(expr))) wrong.push(expr)
+    for (const expr of once) if (await more(expr)) wrong.push(expr)
+    expect(wrong).toEqual([])
+  }, 60_000)
+
   it('does not keep an answer back to look for more solutions', async () => {
     // Solved in under a second; looking for more takes over half a minute.
     const solved = await runMath(
