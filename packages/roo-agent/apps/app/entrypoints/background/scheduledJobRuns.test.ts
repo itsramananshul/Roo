@@ -10,6 +10,7 @@ import type { RunIdentity } from '@/modules/schedules/schedules.api'
 let jobs: ScheduledJob[] = []
 const runs = new Map<string, ScheduledJobRun>()
 let chats = 0
+let serverUp = true
 let failSaving: (run: ScheduledJobRun) => boolean = () => false
 const createdAlarms: string[] = []
 
@@ -26,12 +27,11 @@ mock.module('@/modules/schedules/schedules.api', () => ({
   }),
   announceScheduledRuns: async () => {},
   reportScheduledRunOutcome: async () => {},
-  listRunsWithLiveIdsOrNull: async () => ({
-    runs: [...runs.values()],
-    liveRunIds: [],
-  }),
-  listScheduledJobsOrNull: async () => jobs,
-  listScheduledJobRunsOrNull: async () => [...runs.values()],
+  listRunsWithLiveIdsOrNull: async () =>
+    serverUp ? { runs: [...runs.values()], liveRunIds: [] } : null,
+  listScheduledJobsOrNull: async () => (serverUp ? jobs : null),
+  listScheduledJobRunsOrNull: async () =>
+    serverUp ? [...runs.values()] : null,
   putScheduledJob: async () => {},
   putScheduledJobRun: async (run: ScheduledJobRun) => {
     if (failSaving(run)) throw new Error('Failed to save run (500)')
@@ -55,20 +55,23 @@ mock.module('./scheduleNotifications', () => ({
 type AlarmListener = (alarm: { name: string }) => Promise<void>
 const listeners: AlarmListener[] = []
 const clearedAlarms: string[] = []
+const startupListeners: Array<() => Promise<void>> = []
 ;(globalThis as unknown as { chrome: unknown }).chrome = {
   alarms: {
     create: async (name: string) => {
       createdAlarms.push(name)
     },
     get: async () => undefined,
-    getAll: async () => [],
+    getAll: async () => createdAlarms.map((name) => ({ name })),
     clear: async (name: string) => {
       clearedAlarms.push(name)
     },
     onAlarm: { addListener: (fn: AlarmListener) => listeners.push(fn) },
   },
   runtime: {
-    onStartup: { addListener: () => {} },
+    onStartup: {
+      addListener: (fn: () => Promise<void>) => startupListeners.push(fn),
+    },
     onInstalled: { addListener: () => {} },
   },
 }
@@ -148,5 +151,47 @@ describe('a scheduled alarm', () => {
     expect(chats).toBe(0)
     // A paused task keeps its alarm for when it is resumed.
     expect(clearedAlarms).toEqual(['scheduled-job-gone'])
+  })
+})
+
+describe('the start of the browser', () => {
+  beforeEach(() => {
+    runs.clear()
+    createdAlarms.length = 0
+    clearedAlarms.length = 0
+    chats = 0
+    serverUp = false
+  })
+
+  it('catches up once the server, which starts after it, answers', async () => {
+    jobs = [job('h', { scheduleTime: '00:00' })]
+    runs.set('cut', {
+      id: 'cut',
+      jobId: 'other',
+      status: 'running',
+      startedAt: new Date(0).toISOString(),
+    })
+    const started = startupListeners[0]?.()
+    await Bun.sleep(50)
+    expect(createdAlarms).toEqual([])
+
+    serverUp = true
+    await started
+    expect(createdAlarms).toEqual(['scheduled-job-h'])
+    expect(runs.get('cut')?.status).toBe('failed')
+    expect(chats).toBe(1)
+  })
+
+  it('drops the retry of an alarm that found no server when it catches up', async () => {
+    jobs = [job('i', { scheduleTime: '00:00' })]
+    const started = startupListeners[0]?.()
+    await fire('i')
+    const retry = createdAlarms.find((name) => name.includes('retry'))
+    expect(retry).toBeDefined()
+
+    serverUp = true
+    await started
+    expect(chats).toBe(1)
+    expect(clearedAlarms).toContain(retry ?? '')
   })
 })
