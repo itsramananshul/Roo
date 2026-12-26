@@ -6,13 +6,27 @@
 
 import type { UIMessage } from 'ai'
 import type { InferInsertModel, InferSelectModel } from 'drizzle-orm'
-import { index, integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'
+import {
+  customType,
+  index,
+  integer,
+  sqliteTable,
+  text,
+} from 'drizzle-orm/sqlite-core'
+import { readStoredMessages } from '../damaged/stored-messages'
+
+/** A JSON text, read in a way that survives damage inside it. */
+const storedMessages = customType<{ data: UIMessage[]; driverData: string }>({
+  dataType: () => 'text',
+  toDriver: (messages) => JSON.stringify(messages),
+  fromDriver: readStoredMessages,
+})
 
 export const conversations = sqliteTable(
   'conversations',
   {
     id: text('id').primaryKey(),
-    messages: text('messages', { mode: 'json' }).$type<UIMessage[]>().notNull(),
+    messages: storedMessages('messages').notNull(),
     lastUserMessage: text('last_user_message'),
     origin: text('origin'),
     targetType: text('target_type', {
