@@ -18,6 +18,7 @@ const REFRESH_ALARM = 'roo.diagnostics.refresh'
 type Product = 'browseros' | 'browseros-neo'
 interface NativeVersions {
   getVersionNumber?: (callback: (value: string) => void) => void
+  getRooVersionNumber?: (callback: (value: string) => void) => void
   getBrowserosVersionNumber?: (callback: (value: string) => void) => void
 }
 interface ServerDetails {
@@ -64,12 +65,24 @@ export async function collectBrowserDiagnostics(
   product: Product,
   resolveServerUrl: () => Promise<string>,
 ): Promise<DiagnosticsSnapshot> {
-  const api = (chrome as unknown as { browserOS?: NativeVersions }).browserOS
+  // chrome.roo in Roo's own browser build, chrome.browserOS in the prebuilt one.
+  const { roo: rooApi, browserOS } = chrome as unknown as {
+    roo?: NativeVersions
+    browserOS?: NativeVersions
+  }
+  const api = rooApi ?? browserOS
   const safe = <T>(task: () => Promise<T>) =>
     within(task, 2000).catch(() => null)
   const [roo, chromium, platform, cpu, memory, server, reporter] =
     await Promise.all([
-      safe(() => nativeVersion(api, 'getBrowserosVersionNumber')),
+      safe(() =>
+        nativeVersion(
+          api,
+          api?.getRooVersionNumber
+            ? 'getRooVersionNumber'
+            : 'getBrowserosVersionNumber',
+        ),
+      ),
       safe(() => nativeVersion(api, 'getVersionNumber')),
       safe(() => chrome.runtime.getPlatformInfo()),
       safe(() => chrome.system.cpu.getInfo()),

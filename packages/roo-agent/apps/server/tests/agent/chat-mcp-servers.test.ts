@@ -1,0 +1,389 @@
+/**
+ * @license
+ * Copyright 2026 Roo contributors
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ *
+ * An open chat and its MCP servers: a real ChatService, SessionStore and
+ * AiSdkAgent, talking to small local MCP servers and a scripted model server.
+ * It lives in the agent group for the reason given in chat-model-steer.test.ts.
+ */
+
+import { afterEach, describe, expect, it, mock, spyOn } from 'bun:test'
+import * as aiModule from 'ai'
+import * as aiSdkAgentModule from '../../src/agent/ai-sdk-agent'
+import { SessionStore } from '../../src/agent/session-store'
+import { ChatService } from '../../src/api/services/chat-service'
+import { ConversationRuns } from '../../src/api/services/conversation-runs'
+
+const isolated =
+  typeof aiSdkAgentModule.createAgentPrepareStep === 'function' &&
+  !('mock' in aiModule.createAgentUIStream)
+
+const cleanups: (() => unknown)[] = []
+afterEach(async () => {
+  for (const cleanup of cleanups.splice(0)) await cleanup()
+})
+
+function serve(
+  fetch: (request: Request) => Response | Promise<Response>,
+  port = 0,
+) {
+  const server = Bun.serve({
+    port,
+    hostname: '127.0.0.1',
+    idleTimeout: 0,
+    fetch,
+  })
+  cleanups.push(() => server.stop(true))
+  return server
+}
+
+/** A streamable HTTP MCP server with the given tools. */
+function mcpServer(
+  tools: string[],
+  onCall: (name: string, args: Record<string, unknown>) => void = () => {},
+) {
+  return async (request: Request): Promise<Response> => {
+    if (request.method !== 'POST') return new Response(null, { status: 405 })
+    const { id, method, params } = (await request.json()) as {
+      id?: number
+      method: string
+      params: { name: string; arguments: Record<string, unknown> }
+    }
+    if (id === undefined) return new Response(null, { status: 202 })
+    const reply = (result: unknown) =>
+      Response.json({ jsonrpc: '2.0', id, result })
+    if (method === 'initialize') {
+      return reply({
+        protocolVersion: '2025-03-26',
+        capabilities: { tools: {} },
+        serverInfo: { name: 'test', version: '1' },
+      })
+    }
+    if (method === 'tools/list') {
+      return reply({
+        tools: tools.map((name) => ({
+          name,
+          inputSchema: { type: 'object', properties: {} },
+        })),
+      })
+    }
+    if (method === 'tools/call') {
+      onCall(params.name, params.arguments)
+      return reply({
+        content: [
+          { type: 'text', text: 'done' },
+          { type: 'image', data: 'iVBORw0KGgo=', mimeType: 'image/png' },
+        ],
+      })
+    }
+    return Response.json({
+      jsonrpc: '2.0',
+      id,
+      error: { code: -32601, message: 'Method not found' },
+    })
+  }
+}
+
+interface ModelRequest {
+  tools: { type: string; name?: string }[]
+  input: unknown[]
+}
+
+/** Answers "ok", or runs the step a message asks for before that. */
+function modelServer(bodies: ModelRequest[]) {
+  let count = 0
+  return async (request: Request): Promise<Response> => {
+    const body = (await request.json()) as ModelRequest
+    bodies.push(body)
+    const id = `r${++count}`
+    const last = JSON.stringify(body.input.at(-1))
+    const item = last.includes('READ PAGE')
+      ? {
+          type: 'function_call',
+          id: `fc_${id}`,
+          call_id: `call_${id}`,
+          name: 'read',
+          arguments: '{"page":77}',
+          status: 'completed',
+        }
+      : last.includes('LOOK')
+        ? {
+            type: 'computer_call',
+            id: `cu_${id}`,
+            call_id: `call_${id}`,
+            status: 'completed',
+            actions: [{ type: 'screenshot' }],
+            pending_safety_checks: [],
+          }
+        : {
+            type: 'message',
+            id: `msg_${id}`,
+            role: 'assistant',
+            content: [{ type: 'output_text', text: 'ok', annotations: [] }],
+          }
+    const events: Record<string, unknown>[] = [
+      { type: 'response.created', response: { id, created_at: 1, model: 'm' } },
+      {
+        type: 'response.output_item.added',
+        output_index: 0,
+        item: { ...item, ...(item.type === 'message' && { content: [] }) },
+      },
+      ...(item.type === 'message'
+        ? [
+            {
+              type: 'response.output_text.delta',
+              item_id: item.id,
+              output_index: 0,
+              content_index: 0,
+              delta: 'ok',
+            },
+          ]
+        : []),
+      { type: 'response.output_item.done', output_index: 0, item },
+      {
+        type: 'response.completed',
+        response: { id, usage: { input_tokens: 1, output_tokens: 1 } },
+      },
+    ]
+    return new Response(
+      events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(''),
+      { headers: { 'content-type': 'text/event-stream' } },
+    )
+  }
+}
+
+/** One chat whose user has tab 5 open and these custom MCP servers set up. */
+function openChat(urls: string[] = []) {
+  const bodies: ModelRequest[] = []
+  const model = serve(modelServer(bodies))
+  const browserCalls: { name: string; args: Record<string, unknown> }[] = []
+  const browserTools = serve(
+    mcpServer(['read', 'computer'], (name, args) => {
+      browserCalls.push({ name, args })
+    }),
+  )
+  const create = spyOn(aiSdkAgentModule.AiSdkAgent, 'create')
+  cleanups.push(() => create.mockRestore())
+
+  const conversationId = crypto.randomUUID()
+  const sessions = new SessionStore()
+  cleanups.push(() => sessions.delete(conversationId))
+  const service = new ChatService({
+    sessionStore: sessions,
+    conversationStore: { get: async () => null, save: async () => {} } as never,
+    browser: {
+      resolveTabIds: mock(
+        async (ids: number[]) => new Map(ids.map((id) => [id, id])),
+      ),
+      listPages: mock(async () => []),
+    } as never,
+    browserMcp: {
+      createLease: mock(() => ({
+        token: 'lease',
+        updateBrowserContext: () => {},
+        revoke: () => {},
+      })),
+    } as never,
+    serverPort: browserTools.port as number,
+    conversationRuns: new ConversationRuns(),
+    memory: {
+      retrieve: mock(async () => undefined),
+      learn: mock(async () => {}),
+    } as never,
+  })
+  return {
+    browserCalls,
+    builds: () => create.mock.calls.length,
+    /** Sends a message; returns its duration and what the model was sent. */
+    send: async (message: string, change: Record<string, unknown> = {}) => {
+      const started = performance.now()
+      const response = await service.processMessage(
+        {
+          target: { type: 'browseros', providerId: 'p' },
+          conversationId,
+          message,
+          provider: 'openai',
+          model: 'gpt-5.6',
+          apiKey: 'fake',
+          baseUrl: `http://127.0.0.1:${model.port}`,
+          contextWindowSize: 200_000,
+          persist: true,
+          memoryEnabled: false,
+          mode: 'agent',
+          accessMode: 'full',
+          isScheduledTask: false,
+          browserContext: {
+            activeTab: { id: 5, url: 'https://example.com', title: 'Mine' },
+            customMcpServers: urls.map((url, i) => ({ name: `s${i}`, url })),
+          },
+          ...change,
+        } as never,
+        new AbortController().signal,
+      )
+      const reply = await response.text()
+      expect(reply).not.toContain('errorText')
+      const body = bodies.at(-1) as ModelRequest
+      return {
+        ms: performance.now() - started,
+        tools: body.tools.map((tool) => tool.name ?? tool.type),
+        prompt: JSON.stringify(body.input.at(-1)),
+        body: JSON.stringify(body),
+      }
+    },
+  }
+}
+
+const userOnTab = (id: number) => ({
+  browserContext: { activeTab: { id, url: 'https://example.org' } },
+})
+
+describe.skipIf(!isolated)('rebuilding an open chat', () => {
+  it('keeps the page the agent was working on', async () => {
+    const chat = openChat()
+    await chat.send('READ PAGE')
+    expect(chat.browserCalls).toEqual([{ name: 'read', args: { page: 77 } }])
+
+    await chat.send('LOOK', { accessMode: 'auto' })
+
+    expect(chat.builds()).toBe(2)
+    expect(chat.browserCalls.at(-1)).toEqual({
+      name: 'computer',
+      args: { page: 77, action: 'screenshot' },
+    })
+  })
+
+  it('keeps that page when it is rebuilt again before the page is used', async () => {
+    const chat = openChat()
+    await chat.send('READ PAGE')
+    await chat.send('hello', { ...userOnTab(9), accessMode: 'auto' })
+    await chat.send('LOOK', userOnTab(9))
+
+    expect(chat.builds()).toBe(3)
+    expect(chat.browserCalls.at(-1)?.args.page).toBe(77)
+  })
+
+  it('keeps a page used only through the computer tool', async () => {
+    const chat = openChat()
+    await chat.send('LOOK')
+    expect(chat.browserCalls.at(-1)?.args.page).toBe(5)
+
+    await chat.send('LOOK', { ...userOnTab(9), accessMode: 'auto' })
+
+    expect(chat.builds()).toBe(2)
+    expect(chat.browserCalls.at(-1)?.args.page).toBe(5)
+  })
+
+  it("starts on the user's current tab when no page was used yet", async () => {
+    const chat = openChat()
+    await chat.send('hello')
+    await chat.send('LOOK', { ...userOnTab(9), accessMode: 'auto' })
+
+    expect(chat.builds()).toBe(2)
+    expect(chat.browserCalls.at(-1)?.args.page).toBe(9)
+  })
+
+  it('stops sending an earlier picture to a model that cannot see it', async () => {
+    const chat = openChat()
+    const picture = Buffer.from('a picture').toString('base64')
+    const attachments = [
+      { name: 'cat.png', mediaType: 'image/png', data: picture },
+    ]
+    const first = await chat.send('what is this?', { attachments })
+    expect(first.body).toContain(picture)
+
+    const text = { model: 'gpt-5', supportsImages: false }
+    expect((await chat.send('and now?', text)).body).not.toContain(picture)
+    expect((await chat.send('and again?')).body).toContain(picture)
+  })
+})
+
+/** A port nothing listens on, for a server that starts later. */
+async function freePort(): Promise<number> {
+  const probe = Bun.serve({ port: 0, fetch: () => new Response() })
+  const { port } = probe
+  await probe.stop(true)
+  return port as number
+}
+
+describe.skipIf(!isolated)('a custom MCP server missing from a chat', () => {
+  it('is used from the first message after it starts', async () => {
+    const port = await freePort()
+    const url = `http://127.0.0.1:${port}/mcp`
+    const chat = openChat([url])
+    expect((await chat.send('one')).tools).not.toContain('find_note')
+    await chat.send('two')
+    await chat.send('three')
+    expect(chat.builds()).toBe(1)
+
+    serve(mcpServer(['find_note']), port)
+    const after = await chat.send('four')
+    expect(after.tools).toContain('find_note')
+    expect(after.prompt).toContain(
+      `The following app integrations were connected: ${url}.`,
+    )
+    expect(chat.builds()).toBe(2)
+
+    const later = await chat.send('five')
+    expect(later.tools).toContain('find_note')
+    expect(later.prompt).not.toContain('app integrations')
+    expect(chat.builds()).toBe(2)
+  })
+
+  it('is used once its address stops answering with an error page', async () => {
+    let online = false
+    const answer = mcpServer(['find_note'])
+    const server = serve((request) =>
+      online ? answer(request) : new Response('offline', { status: 404 }),
+    )
+    const chat = openChat([`http://127.0.0.1:${server.port}/mcp`])
+    await chat.send('one')
+    await chat.send('two')
+    expect(chat.builds()).toBe(1)
+
+    online = true
+    expect((await chat.send('three')).tools).toContain('find_note')
+  })
+
+  it('does not rebuild the chat while it asks for a sign-in', async () => {
+    const server = serve(() => new Response(null, { status: 401 }))
+    const chat = openChat([`http://127.0.0.1:${server.port}/mcp`])
+    for (const message of ['one', 'two', 'three', 'four']) {
+      expect((await chat.send(message)).ms).toBeLessThan(1_000)
+    }
+    expect(chat.builds()).toBe(1)
+  })
+
+  it('holds up at most one message when it accepts but never answers', async () => {
+    let hanging = false
+    let posts = 0
+    const server = serve((request) => {
+      if (!hanging) return new Response(null, { status: 401 })
+      if (request.method !== 'POST') return new Response('hello')
+      posts++
+      return new Promise<Response>(() => {})
+    })
+    const port = await freePort()
+    const chat = openChat([
+      `http://127.0.0.1:${server.port}/mcp`,
+      `http://127.0.0.1:${port}/mcp`,
+    ])
+    await chat.send('one')
+    hanging = true
+    expect((await chat.send('two')).ms).toBeLessThan(2_000)
+    for (const message of ['three', 'four', 'five']) {
+      expect((await chat.send(message)).ms).toBeLessThan(500)
+    }
+    expect(chat.builds()).toBe(1)
+    // One check at a time, however many messages are sent.
+    expect(posts).toBe(1)
+
+    // Another server coming back does not wait for this one again.
+    serve(mcpServer(['find_note']), port)
+    const back = await chat.send('six')
+    expect(back.tools).toContain('find_note')
+    expect(back.ms).toBeLessThan(1_000)
+    await chat.send('seven')
+    expect(chat.builds()).toBe(2)
+  })
+})

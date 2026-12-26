@@ -107,6 +107,16 @@ export const SecretsCard: FC = () => {
             onCheckedChange={(enabled) => setEnabled.mutate(enabled)}
           />
         </div>
+        {setEnabled.error && (
+          <p className="text-destructive text-sm">
+            Could not change the setting: {setEnabled.error.message}
+          </p>
+        )}
+        {deleteKey.error && (
+          <p className="text-destructive text-sm">
+            Could not remove the key: {deleteKey.error.message}
+          </p>
+        )}
 
         {totp?.enabled && (
           <>
@@ -213,6 +223,11 @@ export const SecretsCard: FC = () => {
           {sessionsError && (
             <p className="text-destructive text-sm">
               Could not load saved sessions: {sessionsError.message}
+            </p>
+          )}
+          {deleteSession.error && (
+            <p className="text-destructive text-sm">
+              Could not delete the session: {deleteSession.error.message}
             </p>
           )}
           {sessions && sessions.length === 0 && (

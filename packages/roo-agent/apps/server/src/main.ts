@@ -12,6 +12,7 @@ import { EXIT_CODES } from '@roo/shared/constants/exit-codes'
 import { readEnv } from '@roo/shared/env/roo-env'
 import { createHttpServer } from './api/server'
 import type { ServerConfig } from './config'
+import { endAllAgentProcesses } from './lib/agents/acp/acp-agent-runtime'
 import { forgetExcludedPages } from './lib/browsing-memory/browsing-store'
 import {
   cleanOldSessions,
@@ -131,6 +132,8 @@ export class Application {
   stop(reason?: string): void {
     logger.info('Shutting down server...', { reason })
     removeServerConfigSync()
+
+    endAllAgentProcesses()
 
     // Immediate exit keeps the port free; signal exits stay non-zero so Chromium restarts us.
     const code =

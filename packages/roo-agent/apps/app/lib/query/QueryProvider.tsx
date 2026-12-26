@@ -1,5 +1,4 @@
 import { createAsyncStoragePersister } from '@tanstack/query-async-storage-persister'
-import { QueryClient } from '@tanstack/react-query'
 import {
   type AsyncStorage,
   PersistQueryClientProvider,
@@ -7,14 +6,9 @@ import {
 import { del, get, set } from 'idb-keyval'
 import { type FC, type ReactNode, useEffect } from 'react'
 import { listenForInvalidations } from './invalidate-everywhere'
+import { createQueryClient } from './query-client'
 
-const queryClient = new QueryClient({
-  defaultOptions: {
-    queries: {
-      gcTime: 1000 * 60 * 60 * 24, // 24 hours
-    },
-  },
-})
+const queryClient = createQueryClient()
 
 const idbStorage: AsyncStorage<string> = {
   getItem: (key: string) => get<string>(key).then((v) => v ?? null),

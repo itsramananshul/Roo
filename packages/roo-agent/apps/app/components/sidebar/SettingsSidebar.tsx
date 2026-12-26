@@ -35,7 +35,7 @@ type NavItem = SettingsNavSection['items'][number] & {
 
 type NavSection = { label: string; items: NavItem[] }
 
-const settingsSections: NavSection[] = [
+export const settingsSections: NavSection[] = [
   {
     label: 'AI',
     items: [
@@ -58,7 +58,8 @@ const settingsSections: NavSection[] = [
         to: '/settings/voice',
         icon: Mic,
         tone: 'text-[#f97316] dark:text-[#fb923c]',
-        keywords: 'voice input microphone speech transcription dictation',
+        keywords:
+          'voice input microphone speech transcription dictation hold-to-talk shortcut hotkey language',
       },
     ],
   },
@@ -70,14 +71,15 @@ const settingsSections: NavSection[] = [
         to: '/settings/memory',
         icon: Brain,
         tone: 'text-[#8b5cf6] dark:text-[#a78bfa]',
-        keywords: 'remember notes',
+        keywords:
+          'remember notes browsing memory pages two-factor 2fa codes saved sessions',
       },
       {
         name: 'Playbooks',
         to: '/settings/playbooks',
         icon: BookOpen,
         tone: 'text-[#10b981] dark:text-[#34d399]',
-        keywords: 'saved runs replay',
+        keywords: 'saved runs replay record skills sites',
       },
     ],
   },
@@ -89,14 +91,14 @@ const settingsSections: NavSection[] = [
         to: '/settings/remote',
         icon: Smartphone,
         tone: 'text-[#14b8a6] dark:text-[#2dd4bf]',
-        keywords: 'remote mobile pair phone',
+        keywords: 'remote access mobile pair pairing code phone devices',
       },
       {
         name: 'Roo as MCP server',
         to: '/settings/mcp',
         icon: Server,
         tone: 'text-[#64748b] dark:text-[#94a3b8]',
-        keywords: 'mcp server tools',
+        keywords: 'mcp server tools url port restart connect agents',
       },
     ],
   },
@@ -108,7 +110,8 @@ const settingsSections: NavSection[] = [
         to: '/settings/customization',
         icon: Palette,
         tone: 'text-[#ec4899] dark:text-[#f472b6]',
-        keywords: 'look theme dark light toolbar customize customization',
+        keywords:
+          'look theme dark light mode glow toolbar button labels vertical tabs messages customize customization',
       },
       {
         name: 'Import',
@@ -116,7 +119,7 @@ const settingsSections: NavSection[] = [
         icon: Download,
         tone: 'text-[#f59e0b] dark:text-[#fbbf24]',
         keywords:
-          'import another browser chrome edge brave bookmarks passwords history',
+          'import another browser chrome safari edge brave comet opera bookmarks passwords history',
       },
       {
         name: 'Default browser',

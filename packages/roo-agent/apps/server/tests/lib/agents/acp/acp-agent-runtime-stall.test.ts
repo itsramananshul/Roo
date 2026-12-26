@@ -29,11 +29,16 @@ import {
 interface ProbeResult {
   turns: Array<{ ended: boolean; ms: number; chunks: string[] }>
   requests: string[]
+  /** Instructions given with each session new/load. */
+  systemPrompts: string[]
+  promptTexts: string[]
   /** Agent processes started, and how many were still alive at the end. */
   launches: number
   alive: number
   /** Child processes of the agents still running at the end. */
   orphans: number
+  /** Calls of the Windows stand-in for taskkill. */
+  taskkills: string[]
   error?: string
 }
 
@@ -201,5 +206,50 @@ describe('AcpAgentRuntime with an agent CLI that hangs while starting', () => {
     ])
     expect(result.launches).toBe(3)
     expect(result.alive).toBe(0)
+  }, 60_000)
+})
+
+describe.skipIf(process.platform === 'win32')(
+  'AcpAgentRuntime stopping an agent on Windows',
+  () => {
+    it.each([
+      ['ignores the cancel', 'stuck', 'stop', { PROBE_GRACE_MS: '500' }],
+      ['hangs while starting', 'reply', 'stop-setup', { PROBE_INIT: 'hang' }],
+    ])(
+      'ends the whole process tree of one that %s',
+      async (_, scenario, plan, env) => {
+        const result = await probe(scenario, plan, {
+          ...(env as Record<string, string>),
+          PROBE_WINDOWS: '1',
+        })
+        expect(result.taskkills[0]).toBe('/T /F /PID <agent>')
+        expect(result.taskkills).not.toContain('/T /F /PID <other>')
+        expect(result.turns[0]?.ended).toBe(true)
+      },
+      60_000,
+    )
+  },
+)
+
+describe('AcpAgentRuntime when the access mode changes mid-conversation', () => {
+  it('resumes the agent with the new mode rules, not the ones it started with', async () => {
+    const result = await probe('reply', 'switch-mode')
+    expect(result.error).toBeUndefined()
+    expect(result.requests).toContain('session/load')
+    expect(result.systemPrompts).toHaveLength(2)
+    expect(result.systemPrompts[0]).toContain('## Full access')
+    expect(result.systemPrompts[1]).toContain('## Manual mode')
+    expect(result.systemPrompts[1]).not.toContain('## Full access')
+  }, 60_000)
+
+  it('tells a custom agent the mode rules in the message, once per mode', async () => {
+    // OpenCode and other custom CLIs ignore `_meta.systemPrompt`.
+    const { promptTexts } = await probe('reply', 'switch-mode')
+    expect(promptTexts).toHaveLength(3)
+    expect(promptTexts[0]).toContain('## Full access')
+    expect(promptTexts[0]).toContain('one')
+    expect(promptTexts[1]).not.toContain('## Full access')
+    expect(promptTexts[2]).toContain('## Manual mode')
+    expect(promptTexts[2]).toContain('three')
   }, 60_000)
 })

@@ -1,6 +1,7 @@
 import type { CachedAction, DemoRecordingRoutes, Playbook } from '@roo/server'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { hc } from 'hono/client'
+import { serverError } from '@/lib/server-error'
 import { useAgentServerUrl } from '@/modules/browser/agent-server-url.hooks'
 
 /**
@@ -28,16 +29,6 @@ function client(baseUrl: string) {
   return hc<DemoRecordingRoutes>(`${baseUrl}/demo-recording`)
 }
 
-async function requestError(response: {
-  status: number
-  json: () => Promise<unknown>
-}): Promise<Error> {
-  const body = (await response.json().catch(() => ({}))) as { error?: string }
-  return new Error(
-    body.error ?? `Request failed with status ${response.status}`,
-  )
-}
-
 /** Web tabs the user can record in, most recently used first. */
 export async function listRecordableTabs(): Promise<chrome.tabs.Tab[]> {
   const tabs = await chrome.tabs.query({})
@@ -52,7 +43,7 @@ export function useStartDemoRecording() {
     mutationFn: async (tabId: number) => {
       if (!baseUrl) throw new Error('The agent server is not available yet.')
       const response = await client(baseUrl).start.$post({ json: { tabId } })
-      if (!response.ok) throw await requestError(response)
+      if (!response.ok) throw await serverError(response)
       const body = (await response.json()) as {
         recordingId: string
         startUrl: string
@@ -76,7 +67,7 @@ export function useDemoRecordingSteps(recordingId: string | null) {
       const response = await client(baseUrl as string)[':recordingId'].$get({
         param: { recordingId: recordingId as string },
       })
-      if (!response.ok) throw await requestError(response)
+      if (!response.ok) throw await serverError(response)
       return ((await response.json()) as { steps: DemoStep[] }).steps
     },
     enabled: Boolean(baseUrl && recordingId),
@@ -92,7 +83,7 @@ export function useStopDemoRecording() {
       const response = await client(baseUrl)[':recordingId'].stop.$post({
         param: { recordingId },
       })
-      if (!response.ok) throw await requestError(response)
+      if (!response.ok) throw await serverError(response)
       return (await response.json()) as { startUrl: string; steps: DemoStep[] }
     },
   })
@@ -109,7 +100,7 @@ export function useSaveDemonstration() {
     }) => {
       if (!baseUrl) throw new Error('The agent server is not available yet.')
       const response = await client(baseUrl).save.$post({ json: input })
-      if (!response.ok) throw await requestError(response)
+      if (!response.ok) throw await serverError(response)
       return (await response.json()) as Playbook
     },
     onSuccess: () => {

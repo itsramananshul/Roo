@@ -38,6 +38,8 @@ export interface RawFormField {
   disabled: boolean
   readOnly: boolean
   value: string
+  /** Full length of the value when `value` holds only its start. */
+  valueLength?: number
   options?: RawFormOption[]
   pattern?: string
   maxLength?: number
@@ -76,6 +78,12 @@ export function readFormInPage(spec: FormReadSpec): FormReadResult & {
     (value ?? '').replace(/\s+/g, ' ').trim()
   const clip = (value: string, max = 200) =>
     value.length > max ? `${value.slice(0, max - 1)}…` : value
+
+  /** The value for the plan: long texts are cut, with their full length kept. */
+  const setValue = (field: RawFormField, value: string) => {
+    field.value = clip(value, 2000)
+    if (field.value !== value) field.valueLength = value.length
+  }
 
   const layoutOf = (doc: Document) => {
     const body = doc.body as HTMLElement | null
@@ -389,7 +397,7 @@ export function readFormInPage(spec: FormReadSpec): FormReadResult & {
     if (type === 'checkbox') return readCheckbox(element, doc, frame, layout)
     // An <input role=combobox> is an autocomplete text box: typed into.
     const field = base(element, frame, layout, 'text', type)
-    field.value = clip((element as HTMLInputElement).value ?? '', 2000)
+    setValue(field, (element as HTMLInputElement).value ?? '')
     fields.push(field)
   }
 
@@ -491,7 +499,7 @@ export function readFormInPage(spec: FormReadSpec): FormReadResult & {
         'contenteditable',
         'contenteditable',
       )
-      field.value = clip(squash(element.textContent), 2000)
+      setValue(field, squash(element.textContent))
       fields.push(field)
     }
   }
@@ -517,7 +525,7 @@ export function readFormInPage(spec: FormReadSpec): FormReadResult & {
       else if (tag === 'select') readSelect(element, frame, layout)
       else if (tag === 'textarea') {
         const field = base(element, frame, layout, 'textarea', 'textarea')
-        field.value = clip((element as HTMLTextAreaElement).value ?? '', 2000)
+        setValue(field, (element as HTMLTextAreaElement).value ?? '')
         fields.push(field)
       } else readRoleControl(element, doc, frame, layout)
     }

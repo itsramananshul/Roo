@@ -127,6 +127,8 @@ describe('timeline helpers', () => {
     expect(formatDuration(420)).toBe('420 ms')
     expect(formatDuration(2_340)).toBe('2.3 s')
     expect(formatDuration(125_000)).toBe('2m 5s')
+    expect(formatDuration(59_970)).toBe('1m 0s')
+    expect(formatDuration(119_700)).toBe('2m 0s')
   })
 })
 

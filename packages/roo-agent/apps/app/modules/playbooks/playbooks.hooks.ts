@@ -1,6 +1,8 @@
 import type { Playbook, PlaybookKind, PlaybookRoutes } from '@roo/server'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { hc } from 'hono/client'
+import { toast } from 'sonner'
+import { serverError } from '@/lib/server-error'
 import { useAgentServerUrl } from '@/modules/browser/agent-server-url.hooks'
 import type { ForkAnchorHint } from '@/modules/chat/conversation-branch'
 
@@ -15,16 +17,6 @@ const PLAYBOOK_QUERY_KEYS = {
 
 function playbookClient(baseUrl: string) {
   return hc<PlaybookRoutes>(`${baseUrl}/playbooks`)
-}
-
-async function requestError(response: {
-  status: number
-  json: () => Promise<unknown>
-}): Promise<Error> {
-  const body = (await response.json().catch(() => ({}))) as { error?: string }
-  return new Error(
-    body.error ?? `Request failed with status ${response.status}`,
-  )
 }
 
 export interface UpdatePlaybookPatch {
@@ -50,7 +42,7 @@ export function usePlaybooks() {
       const response = await playbookClient(baseUrl as string).index.$get({
         query: {},
       })
-      if (!response.ok) throw await requestError(response)
+      if (!response.ok) throw await serverError(response)
       const body = (await response.json()) as { playbooks: Playbook[] }
       return body.playbooks
     },
@@ -73,7 +65,7 @@ export function usePlaybooks() {
       const response = await playbookClient(baseUrl as string)[
         ':playbookId'
       ].$patch({ param: { playbookId: id }, json: patch })
-      if (!response.ok) throw await requestError(response)
+      if (!response.ok) throw await serverError(response)
       return (await response.json()) as Playbook
     },
     onSuccess: () => invalidate(),
@@ -84,10 +76,16 @@ export function usePlaybooks() {
       const response = await playbookClient(baseUrl as string)[
         ':playbookId'
       ].$delete({ param: { playbookId: id } })
-      if (!response.ok) throw await requestError(response)
+      if (!response.ok) throw await serverError(response)
       return id
     },
     onSuccess: () => invalidate(),
+    // Here rather than on mutate(), whose callbacks are dropped for all but the
+    // latest call and once the page is left.
+    onError: (error) =>
+      toast.error('Could not delete the playbook', {
+        description: error.message,
+      }),
   })
 
   return {
@@ -116,7 +114,7 @@ export function useSavePlaybookFromConversation() {
       const response = await playbookClient(baseUrl)['from-conversation'].$post(
         { json: input },
       )
-      if (!response.ok) throw await requestError(response)
+      if (!response.ok) throw await serverError(response)
       return (await response.json()) as Playbook
     },
     onSuccess: () => {

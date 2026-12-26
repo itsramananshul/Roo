@@ -18,18 +18,31 @@
  * - `stop`: the first turn is aborted and its stream cancelled (Stop), and a
  *   second turn starts right away.
  * - `one`: a single turn, read to its end.
+ * - `switch-mode`: two Full access turns, then a Manual turn. `systemPrompts`
+ *   lists the instructions each session new/load gave the agent, and
+ *   `promptTexts` what each prompt said.
  * - `watch`: a single turn, aborted after `PROBE_WATCH_MS`.
  * - `stop-setup`: a single turn, stopped after 500 ms (while a hanging agent
  *   is still starting).
  * `PROBE_INIT` and `PROBE_CHILD` are passed to the agent as `FAKE_ACP_INIT`
  * and `FAKE_ACP_CHILD`; `orphans` counts the agents' child processes left. On exit the probe
  * reports which agent processes were still alive (before it kills them).
+ * `PROBE_WINDOWS` makes the runtime believe it is on Windows from the moment a
+ * turn is stopped, with a stand-in `taskkill` first on PATH: `taskkills` lists
+ * what it was called with, and it ends only the pid it was given.
  */
 
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createAcpxProvider } from '@roo/acpx-ai-provider'
+import type { ChatAccessMode } from '@roo/shared/schemas/agent'
 import type { UIMessage, UIMessageChunk } from 'ai'
 import { AcpAgentRuntime } from '../../../../../src/lib/agents/acp/acp-agent-runtime'
 import type { AcpAgentDefinition } from '../../../../../src/lib/agents/agent-types'
@@ -39,6 +52,15 @@ const env = (name: string, fallback: number) =>
   Number(process.env[name] ?? fallback)
 const dir = mkdtempSync(join(tmpdir(), 'roo-acp-probe-'))
 const log = join(dir, 'agent.log')
+const taskkillLog = join(dir, 'taskkill.log')
+if (process.env.PROBE_WINDOWS) {
+  writeFileSync(
+    join(dir, 'taskkill'),
+    `#!/bin/sh\necho "$@" >> '${taskkillLog}'\nkill -9 "$4"\n`,
+    { mode: 0o755 },
+  )
+  process.env.PATH = `${dir}:${process.env.PATH}`
+}
 const runtime = new AcpAgentRuntime({
   serverPort: 1,
   rooDir: dir,
@@ -85,7 +107,12 @@ function describe(chunk: UIMessageChunk): string {
 
 async function turn(
   text: string,
-  options: { abortAfterMs?: number; stop?: boolean; limitMs?: number } = {},
+  options: {
+    abortAfterMs?: number
+    stop?: boolean
+    limitMs?: number
+    accessMode?: ChatAccessMode
+  } = {},
 ): Promise<TurnReport> {
   const controller = new AbortController()
   const started = Date.now()
@@ -99,6 +126,9 @@ async function turn(
   let stopped: Promise<unknown> | undefined
   if (options.abortAfterMs !== undefined) {
     setTimeout(() => {
+      if (process.env.PROBE_WINDOWS) {
+        Object.defineProperty(process, 'platform', { value: 'win32' })
+      }
       controller.abort()
       if (options.stop) stopped = reader?.cancel('stop')
     }, options.abortAfterMs)
@@ -110,6 +140,7 @@ async function turn(
       conversationId: 'c1',
       browserToolLeaseToken: 'lease',
       readOnly: false,
+      accessMode: options.accessMode,
       messages: [message],
       abortSignal: controller.signal,
     })
@@ -147,6 +178,10 @@ try {
   } else if (plan === 'stop') {
     turns.push(await turn('one', { abortAfterMs: 300, stop: true }))
     turns.push(await turn('two'))
+  } else if (plan === 'switch-mode') {
+    turns.push(await turn('one', { accessMode: 'full' }))
+    turns.push(await turn('two', { accessMode: 'full' }))
+    turns.push(await turn('three', { accessMode: 'manual' }))
   } else if (plan === 'stop-setup') {
     turns.push(await turn('one', { abortAfterMs: 500, stop: true }))
   } else if (plan === 'watch') {
@@ -164,7 +199,15 @@ const requests = (existsSync(log) ? readFileSync(log, 'utf8') : '')
   .trim()
   .split('\n')
   .filter(Boolean)
-  .map((line) => JSON.parse(line) as { method: string; pid: number })
+  .map(
+    (line) =>
+      JSON.parse(line) as {
+        method: string
+        pid: number
+        systemPrompt?: string
+        promptText?: string
+      },
+  )
 const pids = [...new Set(requests.map((request) => request.pid))]
 const alive = pids.filter((pid) => {
   try {
@@ -175,23 +218,39 @@ const alive = pids.filter((pid) => {
   }
 })
 const childTag = process.env.PROBE_CHILD
-const orphans = childTag
-  ? Bun.spawnSync(['pgrep', '-f', `sleep ${childTag}`])
-      .stdout.toString()
-      .trim()
-      .split('\n')
-      .filter(Boolean).length
-  : 0
-if (childTag) Bun.spawnSync(['pkill', '-f', `sleep ${childTag}`])
-for (const pid of pids) {
+const childLog = `${log}.children`
+// Only the children the fake agents reported, and only while that pid still is
+// such a child: never by name, which would reach other processes.
+const orphanPids = (existsSync(childLog) ? readFileSync(childLog, 'utf8') : '')
+  .trim()
+  .split('\n')
+  .filter(Boolean)
+  .map(Number)
+  .filter(
+    (pid) =>
+      Bun.spawnSync(['ps', '-o', 'command=', '-p', String(pid)])
+        .stdout.toString()
+        .trim() === `sleep ${childTag}`,
+  )
+const orphans = orphanPids.length
+for (const pid of [...pids, ...orphanPids]) {
   try {
     process.kill(pid, 'SIGKILL')
   } catch {
     // Already gone.
   }
 }
+const taskkills = (
+  existsSync(taskkillLog) ? readFileSync(taskkillLog, 'utf8') : ''
+)
+  .split('\n')
+  .filter(Boolean)
+  .map((call) => {
+    const pid = Number(call.split(' ').at(-1))
+    return call.replace(String(pid), pids.includes(pid) ? '<agent>' : '<other>')
+  })
 rmSync(dir, { recursive: true, force: true })
 process.stdout.write(
-  `${JSON.stringify({ turns, requests: requests.map((r) => r.method), launches: pids.length, alive: alive.length, orphans, error })}\n`,
+  `${JSON.stringify({ turns, requests: requests.map((r) => r.method), systemPrompts: requests.filter((r) => /^session\/(new|load|resume)$/.test(r.method)).map((r) => r.systemPrompt ?? ''), promptTexts: requests.filter((r) => r.method === 'session/prompt').map((r) => r.promptText ?? ''), launches: pids.length, alive: alive.length, orphans, taskkills, error })}\n`,
 )
 process.exit(0)

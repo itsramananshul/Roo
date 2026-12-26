@@ -169,6 +169,11 @@ export const MemoryPage: FC = () => {
               }
             />
           </div>
+          {updateSettings.error && (
+            <p className="text-destructive text-sm">
+              Could not change the setting: {updateSettings.error.message}
+            </p>
+          )}
         </CardContent>
       </Card>
 
@@ -272,6 +277,11 @@ export const MemoryPage: FC = () => {
         </div>
         {updateNote.error && (
           <p className="text-destructive text-sm">{updateNote.error.message}</p>
+        )}
+        {deleteNote.error && (
+          <p className="text-destructive text-sm">
+            Could not delete the note: {deleteNote.error.message}
+          </p>
         )}
 
         {isLoading ? (

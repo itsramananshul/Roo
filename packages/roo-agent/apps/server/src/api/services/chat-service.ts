@@ -22,7 +22,7 @@ import {
   type UIMessage,
   type UIMessageChunk,
 } from 'ai'
-import { AiSdkAgent } from '../../agent/ai-sdk-agent'
+import { AiSdkAgent, type AiSdkAgentConfig } from '../../agent/ai-sdk-agent'
 import {
   formatAttachmentsForPrompt,
   prepareAttachments,
@@ -42,6 +42,7 @@ import {
   pauseGoal,
   setGoal,
 } from '../../agent/goals'
+import { McpServerRetry } from '../../agent/mcp-server-retry'
 import {
   closeUnfinishedToolParts,
   dropEmptyTextParts,
@@ -50,7 +51,10 @@ import {
   sanitizeMessagesForToolset,
   stripReasoningParts,
 } from '../../agent/message-validation'
-import { plainEarlierReplies } from '../../agent/replayed-history'
+import {
+  needsPlainToolCallIds,
+  plainEarlierReplies,
+} from '../../agent/replayed-history'
 import {
   type AgentSession,
   type SessionStore,
@@ -64,7 +68,10 @@ import {
   withUndeliveredPromptText,
 } from '../../agent/steering'
 import type { ResolvedAgentConfig } from '../../agent/types'
-import { beginScheduledActionCache } from '../../lib/action-cache/action-cache-recorder'
+import {
+  actionCacheRecorder,
+  beginScheduledActionCache,
+} from '../../lib/action-cache/action-cache-recorder'
 import { siteRecipeRecorder } from '../../lib/action-cache/site-recipes'
 import {
   AcpAgentPreparationError,
@@ -233,6 +240,11 @@ export class ChatService {
     HydratedChatRequest,
     InternalNote
   >()
+  /**
+   * Requests of turns the server started itself. Their message is a queued
+   * instruction or a goal reminder, not the text of a scheduled task.
+   */
+  private readonly followUps = new WeakSet<HydratedChatRequest>()
   /** Set once the startup resume has handled the interrupted runs. */
   private recoveryDone = false
   /** Recorded runs by conversation, with the progress last written. */
@@ -339,6 +351,9 @@ export class ChatService {
         onAdmitted?.()
         // Recorded before any model work, so a restart from here on finds it.
         this.beginRunState(request, isAcp, runId, resumption)
+        // What a playbook or scheduled task does is recorded per request. A
+        // resumed run saw only the end of its task, so it records nothing.
+        if (!resumption) actionCacheRecorder.start(request.conversationId)
         // An ordinary chat run learns site recipes, native and ACP alike
         // (lib/action-cache/site-recipes.ts); a scheduled run has its own
         // cache, and an incognito or memory-off run keeps nothing.
@@ -361,6 +376,7 @@ export class ChatService {
         if (admittedRunId) {
           this.finishRunState(request.conversationId, admittedRunId)
         }
+        this.finishRecording(request.conversationId, status === 'completed')
         // Only a run that completed saves what it learned about a site.
         void siteRecipeRecorder
           .finish(request.conversationId, status === 'completed')
@@ -406,13 +422,30 @@ export class ChatService {
     // The undelivered instruction becomes the next turn's user message, so the
     // agent continues from what the user actually asked, not from the prompt
     // that started the previous turn.
-    await this.startRun(
-      followUpRequest(
-        request,
-        messages.join('\n\n'),
-        await refreshBrowserContext(this.deps.browser, request.browserContext),
-      ),
+    const next = followUpRequest(
+      request,
+      messages.join('\n\n'),
+      await refreshBrowserContext(this.deps.browser, request.browserContext),
     )
+    this.followUps.add(next)
+    await this.startRun(next)
+  }
+
+  /**
+   * Ends what was recorded for the request in progress. Its steps are kept
+   * only when `finished`; a turn that left the task open says so itself.
+   */
+  private finishRecording(conversationId: string, finished: boolean): void {
+    const recording = actionCacheRecorder.current(conversationId)
+    if (!recording) return
+    void actionCacheRecorder
+      .finish(recording, finished && !recording.unfinished)
+      .catch((error) =>
+        logger.warn('Recorded steps could not be saved', {
+          conversationId,
+          error: error instanceof Error ? error.message : String(error),
+        }),
+      )
   }
 
   /**
@@ -551,6 +584,7 @@ export class ChatService {
     // has been retried, for the transient-error retry below.
     let current = request
     let retries = 0
+    let goalBefore = getGoal(request.conversationId)
     return chainTurnStreams(
       first,
       (ended) => {
@@ -558,7 +592,7 @@ export class ChatService {
         // An interrupted turn is neither a failure nor worth retrying: any
         // error it held back belongs to the turn the user replaced.
         const outcome: TurnOutcome = interrupted
-          ? { produced: ended.produced, errored: false }
+          ? { produced: ended.produced, errored: false, openEnded: true }
           : ended
         interrupted = false
         if (outcome.heldError) {
@@ -592,17 +626,36 @@ export class ChatService {
         }
         retries = 0
         iterations += 1
-        const message = this.nextTurnMessage(
+        const following = this.nextTurnMessage(
           request,
           isAcp,
           abortSignal,
           outcome,
           iterations,
         )
-        if (message === undefined) return undefined
-        return this.startNextTurn(request, message, startTurn, (next) => {
-          current = next
-        })
+        const recording = actionCacheRecorder.current(request.conversationId)
+        const goal = getGoal(request.conversationId)
+        if (recording) {
+          recording.unfinished =
+            outcome.openEnded === true ||
+            goal?.status === 'active' ||
+            (goal?.status === 'blocked' && goal !== goalBefore)
+        }
+        if (!following) return undefined
+        if (following.fromUser) {
+          // The user's next request: not part of the task before it.
+          this.finishRecording(request.conversationId, true)
+          actionCacheRecorder.start(request.conversationId)
+          goalBefore = goal
+        }
+        return this.startNextTurn(
+          request,
+          following.message,
+          startTurn,
+          (next) => {
+            current = next
+          },
+        )
       },
       (error) => (error instanceof Error ? error.message : String(error)),
       {
@@ -696,18 +749,19 @@ export class ChatService {
       message,
       await refreshBrowserContext(this.deps.browser, request.browserContext),
     )
+    this.followUps.add(next)
     onRequest?.(next)
     return await startTurn(next)
   }
 
-  /** The next turn's user message, or undefined when the run is done. */
+  /** The next turn's message, or undefined when the run is done. */
   private nextTurnMessage(
     request: HydratedChatRequest,
     isAcp: boolean,
     abortSignal: AbortSignal,
     outcome: TurnOutcome,
     iterations: number,
-  ): string | undefined {
+  ): { message: string; fromUser: boolean } | undefined {
     if (abortSignal.aborted) return undefined
     if (isAcp) this.settleAcpGoalFromText(request)
     // A failed turn is not retried on its own. Anything still queued stays on
@@ -728,7 +782,12 @@ export class ChatService {
         return undefined
       }
     }
-    return [...steers, ...(goal ? [GOAL_CONTINUE_MESSAGE] : [])].join('\n\n')
+    return {
+      message: [...steers, ...(goal ? [GOAL_CONTINUE_MESSAGE] : [])].join(
+        '\n\n',
+      ),
+      fromUser: steers.length > 0,
+    }
   }
 
   /**
@@ -937,6 +996,22 @@ export class ChatService {
       !!prior &&
       !isDeepStrictEqual(prior.modelConfig, sessionModelConfig(agentConfig))
 
+    // An agent reads the tools of a custom MCP server once, when it is built,
+    // so one that did not connect then is looked for again on each message.
+    const customMcpUrls = new Set(
+      request.browserContext?.customMcpServers?.map((server) => server.url),
+    )
+    const missingMcpServers =
+      session?.agent.missingMcpServers?.filter((url) =>
+        customMcpUrls.has(url),
+      ) ?? []
+    let connectableMcpServers: string[] = []
+    if (session && missingMcpServers.length > 0) {
+      session.mcpServerRetry ??= new McpServerRetry()
+      connectableMcpServers =
+        await session.mcpServerRetry.findConnectable(missingMcpServers)
+    }
+
     // One rebuild reflects every change, because rebuildSession reads the
     // current agentConfig, mcpServerKey, and request.
     if (
@@ -944,7 +1019,8 @@ export class ChatService {
       (mcpChanged ||
         workspaceChanged ||
         accessModeChanged ||
-        modelConfigChanged)
+        modelConfigChanged ||
+        connectableMcpServers.length > 0)
     ) {
       logger.info('Rebuilding session for mid-conversation input changes', {
         conversationId: request.conversationId,
@@ -952,12 +1028,14 @@ export class ChatService {
         workspaceChanged,
         accessModeChanged,
         modelConfigChanged,
+        connectableMcpServerCount: connectableMcpServers.length,
       })
       session = await this.rebuildSession(
         session,
         request,
         agentConfig,
         mcpServerKey,
+        missingMcpServers.filter((url) => !connectableMcpServers.includes(url)),
       )
     }
 
@@ -966,6 +1044,12 @@ export class ChatService {
     // changes several inputs still tells the model about each of them.
     if (mcpChanged && prior) {
       contextChanges.push(describeMcpChange(prior.mcpServerKey, mcpServerKey))
+    }
+    const connectedMcpServers = connectableMcpServers.filter(
+      (url) => !session?.agent.missingMcpServers.includes(url),
+    )
+    if (connectedMcpServers.length > 0) {
+      contextChanges.push(describeMcpChange('', connectedMcpServers.join(',')))
     }
     if (workspaceChanged && prior) {
       contextChanges.push(
@@ -1132,7 +1216,12 @@ export class ChatService {
 
     // A scheduled run records its browser actions into the action cache, or
     // is told to replay the ones an earlier run recorded (lib/action-cache).
-    if (request.isScheduledTask) {
+    if (
+      request.isScheduledTask &&
+      !abortSignal.aborted &&
+      !this.followUps.has(request) &&
+      !this.internalNotes.has(request)
+    ) {
       const replayHint = await beginScheduledActionCache(
         request.conversationId,
         request.message,
@@ -1203,6 +1292,10 @@ export class ChatService {
           toolNames.has('computer') &&
           computerUseFlavor(agentConfig.provider, agentConfig.model) !==
             undefined,
+        plainToolCallIds: needsPlainToolCallIds(
+          agentConfig.provider,
+          agentConfig.model,
+        ),
       }),
       toolNames,
     )
@@ -2205,6 +2298,7 @@ export class ChatService {
     request: ChatRequest,
     agentConfig: ResolvedAgentConfig,
     mcpServerKey: string,
+    skipMcpServers: string[],
   ): Promise<AgentSession> {
     const previousMessages = session.agent.messages
     // The old capability stops authorizing calls before the replacement agent
@@ -2229,13 +2323,16 @@ export class ChatService {
       agentConfig,
       browserContext,
       outputFileAccess,
+      { lastUsedPageId: session.agent.lastUsedPageId, skipMcpServers },
     )
+    session.mcpServerRetry?.rebuilt(agent.missingMcpServers)
     const newSession: AgentSession = {
       agent,
       browserToolLease,
       scheduledPageId: session.scheduledPageId,
       browserContext,
       mcpServerKey,
+      mcpServerRetry: session.mcpServerRetry,
       workingDir: request.userWorkingDir,
       accessMode: agentConfig.accessMode ?? 'full',
       modelConfig: sessionModelConfig(agentConfig),
@@ -2254,6 +2351,7 @@ export class ChatService {
     agentConfig: ResolvedAgentConfig,
     browserContext: BrowserContext | undefined,
     outputFileAccess: BrowserOutputFileAccess,
+    replacing: Pick<AiSdkAgentConfig, 'lastUsedPageId' | 'skipMcpServers'> = {},
   ): Promise<{ agent: AiSdkAgent; browserToolLease: BrowserToolLease }> {
     const browserToolLease = this.deps.browserMcp.createLease({
       conversationId: agentConfig.conversationId,
@@ -2272,31 +2370,35 @@ export class ChatService {
         rooId: this.deps.rooId,
         aiSdkDevtoolsEnabled: this.deps.aiSdkDevtoolsEnabled,
         outputFileAccess,
+        ...replacing,
         // Steering queue for this conversation. The agent drains it at each
         // model step, so a message typed mid-run reaches the model immediately.
         // The drained text is also recorded on the session so it can be merged
         // into durable history when the turn ends. While a "steer now" is
         // landing it drains nothing: the queue is the next turn's message,
         // and folding it into the interrupted turn would leave it unanswered.
-        drainSteers: () => {
-          const texts = this.conversationRuns.takeSteers(
-            agentConfig.conversationId,
-          )
-          const live = this.deps.sessionStore.get(agentConfig.conversationId)
-          if (live && texts.length > 0) {
-            live.steered ??= []
-            live.steered.push(...texts)
-          }
-          // Only the new ones: the SDK carries earlier steps' prompts forward,
-          // so returning the whole set would repeat each instruction.
-          return texts
-        },
+        drainSteers: () => this.drainSteers(agentConfig.conversationId),
       })
       return { agent, browserToolLease }
     } catch (error) {
       browserToolLease.revoke()
       throw error
     }
+  }
+
+  private drainSteers(conversationId: string): string[] {
+    const texts = this.conversationRuns.takeSteers(conversationId)
+    if (texts.length > 0) {
+      const live = this.deps.sessionStore.get(conversationId)
+      if (live) {
+        live.steered ??= []
+        live.steered.push(...texts)
+      }
+      actionCacheRecorder.mixIn(conversationId)
+    }
+    // Only the new ones: the SDK carries earlier steps' prompts forward,
+    // so returning the whole set would repeat each instruction.
+    return texts
   }
 
   private buildMcpServerKey(browserContext?: BrowserContext): string {
@@ -2373,6 +2475,8 @@ function applyRequestGoal(request: HydratedChatRequest): void {
   if (request.goal === null) {
     clearGoal(request.conversationId)
   } else if (typeof request.goal === 'string' && request.goal.length > 0) {
-    setGoal(request.conversationId, request.goal)
+    setGoal(request.conversationId, request.goal, {
+      persist: shouldPersist(request),
+    })
   }
 }

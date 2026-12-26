@@ -23,6 +23,14 @@ describe('mapTopSitesToRecentSites', () => {
     expect(site.name).toBe('Bad')
   })
 
+  it('names a site whose page has no title by its host', () => {
+    const [site] = mapTopSitesToRecentSites(
+      [{ url: 'http://nas.local:8080/', title: '' }],
+      5,
+    )
+    expect(site.name).toBe('nas.local:8080')
+  })
+
   it('returns at most max entries', () => {
     const sites = Array.from({ length: 8 }, (_, i) => ({
       url: `https://site${i}.com`,

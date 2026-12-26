@@ -6,6 +6,7 @@
 
 import { spawnSync } from 'node:child_process'
 import { join } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 import {
   AcpxError,
   type AcpxProvider,
@@ -82,6 +83,8 @@ interface ActiveAcpSession {
   provider: AcpxProvider
   policyFingerprint: string
   hasHistory: boolean
+  /** Sent with the next message; cleared once a turn has carried it. */
+  promptInstructions?: string
   idleTimer: ReturnType<typeof setTimeout> | null
   /** Live agent processes of this session, from acpx's spawn/exit hooks. */
   pids: Set<number>
@@ -199,6 +202,11 @@ export const ACP_SETUP_UNRESPONSIVE_MESSAGE =
   'The agent did not finish starting, even after Roo restarted it. Check that the agent CLI works and is signed in, then send a message to try again.'
 
 const KILL_GRACE_MS = 2_000
+/** How long quitting waits for agents to end before killing them. */
+const QUIT_GRACE_MS = 1_000
+
+/** Agent processes of every runtime, including ones still starting. */
+const liveAgentPids = new Set<number>()
 
 export class AcpAgentSessionBusyError extends Error {
   constructor() {
@@ -371,7 +379,10 @@ export class AcpAgentRuntime {
           )
         },
         onFinish: async ({ messages, isAborted }) => {
-          if (!failed && !isAborted) session.hasHistory = true
+          if (!failed && !isAborted) {
+            session.hasHistory = true
+            session.promptInstructions = undefined
+          }
           await input.onFinish?.({ messages, isAborted })
         },
         onError: (error) => {
@@ -477,7 +488,9 @@ export class AcpAgentRuntime {
     const messages =
       resume ??
       (session.hasHistory ? latestUserTurn(input.messages) : input.messages)
-    const modelMessages = await convertHistory(messages)
+    const modelMessages = await convertHistory(
+      withInstructions(messages, session.promptInstructions),
+    )
     let turnError: unknown
     // Aborted by the stall watchdog only; Stop arrives on the turn's signal.
     const nudge = new AbortController()
@@ -669,9 +682,10 @@ export class AcpAgentRuntime {
       setup,
     )
 
-    const session = {
+    const session: ActiveAcpSession = {
       provider,
       pids,
+      promptInstructions: policy.promptInstructions,
       policyFingerprint: fingerprint,
       hasHistory,
       idleTimer: null,
@@ -698,6 +712,7 @@ export class AcpAgentRuntime {
     pids: Set<number>
     hasHistory: boolean
   }> {
+    await this.refreshSavedInstructions(policy)
     for (let restarts = 0; ; restarts++) {
       const pids = new Set<number>()
       const provider = this.createProvider({
@@ -758,6 +773,30 @@ export class AcpAgentRuntime {
   }
 
   /**
+   * Gives a saved session this policy's instructions before it is resumed.
+   *
+   * acpx resumes a session with the options stored when it was created and
+   * ignores the new ones, so an agent resumed after the access mode changed
+   * was told the old mode's rules (Full access in a Manual turn).
+   */
+  private async refreshSavedInstructions(
+    policy: AcpAgentPolicy,
+  ): Promise<void> {
+    const store = createFileSessionStore({ stateDir: this.stateDir })
+    const record = await store.load(policy.sessionKey)
+    const saved = record?.acpx?.session_options
+    const systemPrompt = policy.sessionOptions.systemPrompt
+    if (!record || isDeepStrictEqual(saved?.system_prompt, systemPrompt)) return
+    await store.save({
+      ...record,
+      acpx: {
+        ...record.acpx,
+        session_options: { ...saved, system_prompt: systemPrompt },
+      },
+    })
+  }
+
+  /**
    * Closes a provider whose CLI may be hung: its processes are killed first,
    * since acpx's close waits on a process that never answers.
    */
@@ -766,7 +805,7 @@ export class AcpAgentRuntime {
     pids: Set<number>,
     reason: string,
   ): Promise<void> {
-    for (const pid of pids) killOwnChild(pid)
+    for (const pid of pids) killTrackedChild(pid)
     await boundedBy(
       provider.close(reason).catch(() => {}),
       this.cancelGraceMs,
@@ -859,7 +898,10 @@ export class AcpAgentRuntime {
       }
     }
     let killed = false
-    for (const pid of pids) killed = killOwnChild(pid) || killed
+    for (const pid of pids) {
+      const kill = session.pids.has(pid) ? killTrackedChild : killOwnChild
+      killed = kill(pid) || killed
+    }
     logger.warn('Restarting an ACP agent that ignored a cancel', {
       sessionKey,
       killed,
@@ -1169,9 +1211,11 @@ function trackPids(pids: Set<number>): AcpProcessLifecycle {
   return {
     onSpawned: ({ pid }) => {
       pids.add(pid)
+      liveAgentPids.add(pid)
     },
     onExit: ({ pid }) => {
       pids.delete(pid)
+      liveAgentPids.delete(pid)
     },
   }
 }
@@ -1227,6 +1271,22 @@ function boundedBy(promise: Promise<unknown>, ms: number): Promise<void> {
 }
 
 /**
+ * Ends an agent process acpx reported at spawn and has not reported as gone.
+ * Windows has no `ps` for the parent check in `killOwnChild`, and a pid that
+ * is still tracked does not need it.
+ */
+export function killTrackedChild(
+  pid: number,
+  platform: NodeJS.Platform = process.platform,
+  run: RunCommand = runQuietly,
+): boolean {
+  if (platform !== 'win32') return killOwnChild(pid)
+  // Waits for taskkill: closing the provider first would end the parent and
+  // leave taskkill no tree to follow.
+  return run('taskkill', ['/T', '/F', '/PID', String(pid)]).status === 0
+}
+
+/**
  * Ends a process this server started, by pid, with the processes it started
  * in turn: an agent CLI may run its real work in a child (`opencode acp`
  * starts `opencode serve`), which would otherwise outlive it. The parent
@@ -1248,6 +1308,63 @@ function killOwnChild(pid: number): boolean {
   }, KILL_GRACE_MS)
   force.unref?.()
   return true
+}
+
+type RunCommand = (command: string, args: string[]) => { status: number | null }
+
+const runQuietly: RunCommand = (command, args) =>
+  spawnSync(command, args, {
+    stdio: 'ignore',
+    timeout: 5_000,
+    windowsHide: true,
+  })
+
+/**
+ * Ends every agent before the server exits. Most CLIs leave when their input
+ * closes, but one that does not would keep working, unseen, after Roo quit.
+ * Synchronous, because the server exits right after; the browser allows it
+ * five seconds.
+ */
+export function endAllAgentProcesses(
+  agents: readonly number[] = [...liveAgentPids],
+  platform: NodeJS.Platform = process.platform,
+  run: RunCommand = runQuietly,
+): void {
+  if (agents.length === 0) return
+  if (platform === 'win32') {
+    run('taskkill', [
+      '/T',
+      '/F',
+      ...agents.flatMap((pid) => ['/PID', String(pid)]),
+    ])
+    return
+  }
+  const pids = agents
+    .filter(isOwnChild)
+    .flatMap((pid) => [pid, ...descendantsOf(pid)])
+  for (const pid of pids) signalQuietly(pid, 'SIGTERM')
+  const deadline = Date.now() + QUIT_GRACE_MS
+  let left = stillRunning(pids)
+  while (left.length > 0 && Date.now() < deadline) {
+    Bun.sleepSync(50)
+    left = stillRunning(left)
+  }
+  for (const pid of left) signalQuietly(pid, 'SIGKILL')
+}
+
+/** The pids that are running; one that ended but was not reaped is not. */
+function stillRunning(pids: readonly number[]): number[] {
+  if (pids.length === 0) return []
+  const listing =
+    spawnSync('/bin/ps', ['-o', 'pid=,stat=', '-p', pids.join(',')], {
+      encoding: 'utf-8',
+      timeout: 2_000,
+    }).stdout ?? ''
+  return listing
+    .split('\n')
+    .map((line) => line.trim().split(/\s+/))
+    .filter(([pid, stat]) => pid && stat && !stat.startsWith('Z'))
+    .map(([pid]) => Number(pid))
 }
 
 function signalQuietly(pid: number, signal: NodeJS.Signals): void {
@@ -1475,6 +1592,21 @@ async function convertHistory(messages: UIMessage[]): Promise<ModelMessage[]> {
     logger.warn('Continuing ACP turn without incompatible saved history')
     return convertToModelMessages(latest)
   }
+}
+
+/** Puts Roo's instructions in front of the last user message. */
+function withInstructions(
+  messages: UIMessage[],
+  instructions: string | undefined,
+): UIMessage[] {
+  const index = messages.findLastIndex((message) => message.role === 'user')
+  const target = messages[index]
+  if (!instructions || !target) return messages
+  const text = `[Instructions from Roo]\n${instructions}\n[End of instructions]\n\n`
+  return messages.with(index, {
+    ...target,
+    parts: [{ type: 'text', text }, ...target.parts],
+  })
 }
 
 function latestUserTurn(messages: UIMessage[]): UIMessage[] {

@@ -170,6 +170,16 @@ describe('getEmitter: TOML family (codex)', () => {
     const after = getEmitter(codex).remove(raw, 'gh')
     expect(after).not.toContain('[mcp_servers')
   })
+
+  test('codex edits a config.toml saved with a byte order mark', () => {
+    // Windows Notepad and PowerShell write one, and Codex reads the file.
+    const raw = '\uFEFFmodel = "gpt"\r\n[mcp_servers.gh]\r\ncommand = "x"\r\n'
+    expect(getEmitter(codex).read(raw)).toEqual(['gh'])
+    const added = getEmitter(codex).add(raw, 'roo', HTTP_SPEC)
+    expect(getEmitter(codex).read(added).sort()).toEqual(['gh', 'roo'])
+    expect(added).toContain('model = "gpt"')
+    expect(getEmitter(codex).remove(raw, 'gh')).not.toContain('[mcp_servers')
+  })
 })
 
 describe('getEmitter: project-scope override', () => {

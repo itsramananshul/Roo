@@ -27,6 +27,10 @@ import { STOPPED_TOOL_ERROR_TEXT } from '../../src/agent/message-validation'
 import { sessionModelConfig } from '../../src/agent/session-store'
 import { ChatService } from '../../src/api/services/chat-service'
 import { ConversationRuns } from '../../src/api/services/conversation-runs'
+import {
+  actionCacheRecorder,
+  scheduleScope,
+} from '../../src/lib/action-cache/action-cache-recorder'
 
 type Prompt = LanguageModelV3CallOptions['prompt']
 
@@ -102,6 +106,7 @@ function fixture(options: {
   /** How many parts a held call sends before it holds; 1 by default. */
   holdAfter?: number
   history?: UIMessage[]
+  scheduled?: boolean
 }) {
   const conversationId = crypto.randomUUID()
   const runs = new ConversationRuns()
@@ -260,7 +265,7 @@ function fixture(options: {
         persist: false,
         memoryEnabled: false,
         mode: 'agent',
-        isScheduledTask: false,
+        isScheduledTask: options.scheduled ?? false,
       } as never,
       new AbortController().signal,
     )
@@ -551,6 +556,25 @@ describe.skipIf(!isolated)('model-path steer now', () => {
       ),
     ).toBe(false)
     expect(promptTexts(second).at(-1)).toContain('do this instead')
+  })
+})
+
+describe.skipIf(!isolated)('model-path scheduled task', () => {
+  it('keeps the steps of its own text when a message is steered in', async () => {
+    const f = fixture({
+      scheduled: true,
+      script: (call) => (call === 0 ? toolParts() : textParts('ok')),
+      onTool: () => {
+        f.runs.enqueueSteer(f.conversationId, 'and delete that mail')
+        f.runs.interruptTurn(f.conversationId)
+      },
+    })
+    await f.send('check my inbox')
+
+    expect(f.prompts).toHaveLength(2)
+    expect(actionCacheRecorder.scheduledScope(f.conversationId)).toEqual(
+      scheduleScope('check my inbox'),
+    )
   })
 })
 

@@ -1701,7 +1701,7 @@ export const useChatSession = (options?: ChatSessionOptions) => {
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ goal: text }),
+          body: JSON.stringify({ goal: text, persist: persistRef.current }),
         },
       )
       if (!response.ok) return false

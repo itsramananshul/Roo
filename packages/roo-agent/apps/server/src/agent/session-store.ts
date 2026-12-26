@@ -4,6 +4,7 @@ import type { UIMessage } from 'ai'
 import type { BrowserToolLease } from '../api/services/mcp/browser-mcp-module'
 import { logger } from '../lib/logger'
 import type { AiSdkAgent } from './ai-sdk-agent'
+import type { McpServerRetry } from './mcp-server-retry'
 import type { ResolvedAgentConfig } from './types'
 
 /** The settings `AiSdkAgent.create` fixes into the model client. */
@@ -62,6 +63,8 @@ export interface AgentSession {
   browserContext?: BrowserContext
   /** MCP server names used when the session was created, for change detection. */
   mcpServerKey?: string
+  /** Looks for the custom MCP servers this chat is missing. */
+  mcpServerRetry?: McpServerRetry
   /** Workspace directory when the session was created, for change detection. */
   workingDir?: string
   /**

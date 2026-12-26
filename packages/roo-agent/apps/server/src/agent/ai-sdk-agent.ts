@@ -70,6 +70,10 @@ export interface AiSdkAgentConfig {
   rooId?: string
   aiSdkDevtoolsEnabled?: boolean
   outputFileAccess?: BrowserOutputFileAccess
+  /** The page the replaced agent last used; unset when it used none. */
+  lastUsedPageId?: number
+  /** URLs of custom MCP servers known not to connect; not tried again here. */
+  skipMcpServers?: readonly string[]
   /**
    * Mid-run instructions the user typed while this turn was already running.
    * Called once per model step; returns only instructions not handed over
@@ -221,11 +225,19 @@ export class AiSdkAgent {
     private _mcpClients: Array<{ close(): Promise<void> }>,
     private conversationId: string,
     private _toolNames: Set<string>,
+    private currentPage: CurrentPage,
+    /** URLs of the custom MCP servers this agent has no tools of. */
+    readonly missingMcpServers: readonly string[],
   ) {}
 
   /** Tool names registered on this agent — used to sanitize messages during session rebuilds. */
   get toolNames(): Set<string> {
     return this._toolNames
+  }
+
+  /** The page the agent last used, for the agent that replaces this one. */
+  get lastUsedPageId(): number | undefined {
+    return this.currentPage.lastUsed
   }
 
   static async create(config: AiSdkAgentConfig): Promise<AiSdkAgent> {
@@ -283,10 +295,13 @@ export class AiSdkAgent {
       // The page the agent last worked on, for a provider computer tool.
       const currentPage = new CurrentPage(
         config.browserContext?.activeTab?.pageId,
+        config.lastUsedPageId,
       )
+      const browserTools = currentPage.track(internalMcp.tools)
 
       const customSpecs = await buildMcpServerSpecs({
         browserContext: config.browserContext,
+        skipMcpServers: config.skipMcpServers,
       })
       const customMcp = await createMcpClients(customSpecs)
       connectedMcpClients.push(...customMcp.clients)
@@ -362,7 +377,7 @@ export class AiSdkAgent {
           ? config.resolvedConfig.workingDir
           : undefined
       const tools = {
-        ...currentPage.track(internalMcp.tools),
+        ...browserTools,
         ...externalMcpTools,
         ...filesystemTools,
         // Overrides the /mcp sandbox_* tools: this set knows the access mode.
@@ -378,7 +393,7 @@ export class AiSdkAgent {
         ...buildComputerUseToolSet({
           provider: config.resolvedConfig.provider,
           model: config.resolvedConfig.model,
-          run: mcpComputerRunner(internalMcp.tools.computer),
+          run: mcpComputerRunner(browserTools.computer),
           currentPage,
         }),
       }
@@ -492,6 +507,8 @@ export class AiSdkAgent {
         connectedMcpClients,
         config.resolvedConfig.conversationId,
         new Set(Object.keys(agentTools)),
+        currentPage,
+        [...(config.skipMcpServers ?? []), ...customMcp.unavailable],
       )
       clientsTransferred = true
       return result

@@ -24,7 +24,10 @@ import {
   type ToolDefinition,
   type ToolResult,
 } from '@roo/browser-mcp/tools/framework'
-import { actionCacheRecorder } from '../../../lib/action-cache/action-cache-recorder'
+import {
+  actionCacheRecorder,
+  type RequestRecording,
+} from '../../../lib/action-cache/action-cache-recorder'
 import { siteRecipeRecorder } from '../../../lib/action-cache/site-recipes'
 import { getActionLedger } from '../../../lib/action-ledger/action-ledger-store'
 import { logger } from '../../../lib/logger'
@@ -57,6 +60,8 @@ export interface BrowserToolCall {
   readOnly: boolean
   source: string
   trace: BrowserToolPageTrace
+  /** Recording of the request that made this call; a later one gets none. */
+  recording?: RequestRecording
   tabGroups: Pick<ConversationTabGroups, 'addCreatedPages'>
 }
 
@@ -96,11 +101,12 @@ const EFFECTS: readonly NamedToolEffect[] = [
 
 /** Dispatches one browser tool through the ordered server-owned pipeline. */
 export async function dispatchBrowserTool(
-  input: Omit<BrowserToolCall, 'trace'>,
+  input: Omit<BrowserToolCall, 'trace' | 'recording'>,
 ): Promise<ToolResult> {
   const call: BrowserToolCall = {
     ...input,
     trace: { created: new Set() },
+    recording: actionCacheRecorder.current(input.lease?.conversationId),
   }
   const startedAt = performance.now()
   const durationMs = () => Math.round(performance.now() - startedAt)
@@ -180,7 +186,7 @@ async function executeBrowserTool(call: BrowserToolCall): Promise<ToolResult> {
       // A playbook or scheduled run being recorded, or an ordinary chat run
       // learning site recipes, asks act for locators.
       captureLocators:
-        actionCacheRecorder.isRecording(call.lease?.conversationId) ||
+        call.recording?.isRecording ||
         siteRecipeRecorder.isActive(call.lease?.conversationId),
       // Commit actions (order, pay, send...) are written down on disk before
       // they run, keyed by caller, so a step retried after a crash or a

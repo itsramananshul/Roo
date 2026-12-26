@@ -72,6 +72,11 @@ export const RemotePage = () => {
               onCheckedChange={(next) => setEnabled.mutate(next)}
             />
           </div>
+          {setEnabled.error && (
+            <p className="text-destructive text-sm">
+              Could not change remote access: {setEnabled.error.message}
+            </p>
+          )}
           {enabled && status?.lanUrls.length ? (
             <div className="space-y-1">
               <p className="text-muted-foreground text-xs">Address</p>
@@ -150,6 +155,11 @@ export const RemotePage = () => {
           </CardDescription>
         </CardHeader>
         <CardContent>
+          {revoke.error && (
+            <p className="mb-3 text-destructive text-sm">
+              Could not revoke the device: {revoke.error.message}
+            </p>
+          )}
           {isLoading ? (
             <p className="text-muted-foreground text-sm">Loading devices…</p>
           ) : status?.devices.length ? (

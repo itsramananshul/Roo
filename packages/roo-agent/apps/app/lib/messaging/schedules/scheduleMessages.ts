@@ -8,7 +8,7 @@ interface CancelScheduledJobRunData {
   runId: string
 }
 
-interface RunScheduledJobResponse {
+export interface RunScheduledJobResponse {
   success: boolean
   error?: string
 }

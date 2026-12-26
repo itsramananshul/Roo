@@ -4,8 +4,10 @@ import type { FC } from 'react'
 import { useEffect, useRef, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { toast } from 'sonner'
-import { z } from 'zod/v3'
-import { ChatProviderSelector } from '@/components/chat/ChatProviderSelector'
+import {
+  ChatProviderSelector,
+  ProviderOptionIcon,
+} from '@/components/chat/ChatProviderSelector'
 import type { Provider } from '@/components/chat/chatComponentTypes'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -35,9 +37,6 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { Textarea } from '@/components/ui/textarea'
-import { resolveChatProvider } from '@/lib/llm-providers/provider-runtime'
-import { ProviderIcon } from '@/lib/llm-providers/providerIcons'
-import type { ProviderType } from '@/lib/llm-providers/types'
 import { logError } from '@/lib/log-error'
 import { refinePrompt } from '@/lib/schedules/refine-prompt'
 import {
@@ -48,49 +47,16 @@ import { useAcpAgents } from '@/modules/agents/agents.hooks'
 import { toProviderOption } from '@/modules/chat/chat-session-request'
 import { buildSidepanelChatTargets } from '@/modules/chat/sidepanel-chat-targets'
 import { useLlmProviders } from '@/modules/llm-providers/llm-providers.hooks'
+import {
+  jobProviderIdToSave,
+  refineProviderId,
+  shownJobTarget,
+} from '@/modules/schedules/job-target'
+import {
+  type ScheduledTaskFormValues,
+  scheduledTaskFormSchema,
+} from './scheduled-task-form'
 import type { ScheduledJob } from './types'
-
-const formSchema = z
-  .object({
-    name: z
-      .string()
-      .min(1, 'Name is required')
-      .max(100, 'Name must be 100 characters or less'),
-    query: z.string().min(1, 'Prompt is required'),
-    scheduleType: z.enum(['daily', 'hourly', 'minutes']),
-    scheduleTime: z.string().optional(),
-    scheduleInterval: z.number().int().min(1).max(60).optional(),
-    providerId: z.string().optional(),
-    enabled: z.boolean(),
-    // Matches the server bound in routes/scheduled-jobs.ts.
-    maxRetries: z
-      .number({ invalid_type_error: 'Enter a number' })
-      .int()
-      .min(0, 'Cannot be negative')
-      .max(10, 'At most 10 retries'),
-    notifyOnFailure: z.boolean(),
-  })
-  .superRefine((data, ctx) => {
-    if (data.scheduleType === 'daily' && !data.scheduleTime) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        message: 'Time is required for daily schedule',
-        path: ['scheduleTime'],
-      })
-    }
-    if (
-      (data.scheduleType === 'hourly' || data.scheduleType === 'minutes') &&
-      (!data.scheduleInterval || data.scheduleInterval < 1)
-    ) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        message: 'Interval must be at least 1',
-        path: ['scheduleInterval'],
-      })
-    }
-  })
-
-type FormValues = z.infer<typeof formSchema>
 
 export interface NewScheduledTaskDialogProps {
   open: boolean
@@ -107,17 +73,23 @@ export const NewScheduledTaskDialog: FC<NewScheduledTaskDialogProps> = ({
   initialValues,
   onSave,
 }) => {
-  const isEditing = !!initialValues
-  const { providers, defaultProviderId } = useLlmProviders()
-  const { agents } = useAcpAgents()
+  // A suggested task arrives filled in but without an id: it does not exist yet.
+  const isEditing = !!initialValues?.id
+  const {
+    providers,
+    storedDefaultTargetId,
+    isLoading: providersLoading,
+    isUnavailable: providersUnavailable,
+  } = useLlmProviders()
+  const { agents, settled: agentsLoaded } = useAcpAgents()
   // A scheduled job can target a coding agent as readily as an llm provider
   // now that both are rows of one table, so the picker offers both. While they
   // were separate tables the job's provider reference could only ever name an
   // llm one, which is why this dialog listed those alone.
   const chatTargets = buildSidepanelChatTargets({ providers, agents })
 
-  const form = useForm<FormValues>({
-    resolver: zodResolver(formSchema),
+  const form = useForm<ScheduledTaskFormValues>({
+    resolver: zodResolver(scheduledTaskFormSchema),
     defaultValues: {
       name: '',
       query: '',
@@ -173,31 +145,12 @@ export const NewScheduledTaskDialog: FC<NewScheduledTaskDialogProps> = ({
     }
   }, [open, initialValues, form])
 
-  const resolvedProvider: Provider | null = (() => {
-    const chosen = chatTargets.find(
-      (target) => target.id === selectedProviderId,
-    )
-    if (chosen) return toProviderOption(chosen)
-
-    const found = resolveChatProvider(providers, defaultProviderId)
-    if (found) {
-      return {
-        kind: 'llm' as const,
-        id: found.id,
-        name: found.name,
-        type: found.type,
-      }
-    }
-    const fallback = resolveChatProvider(providers)
-    if (fallback)
-      return {
-        kind: 'llm' as const,
-        id: fallback.id,
-        name: fallback.name,
-        type: fallback.type,
-      }
-    return null
-  })()
+  const shownTarget = shownJobTarget({
+    targets: chatTargets,
+    chosenId: selectedProviderId,
+    defaultId: storedDefaultTargetId,
+  })
+  const resolvedProvider = shownTarget ? toProviderOption(shownTarget) : null
 
   const providerOptions: Provider[] = chatTargets.map(toProviderOption)
 
@@ -232,13 +185,19 @@ export const NewScheduledTaskDialog: FC<NewScheduledTaskDialogProps> = ({
       const refined = await refinePrompt({
         prompt: currentQuery,
         name: currentName || 'Untitled Task',
-        providerId: form.getValues('providerId'),
+        providerId: refineProviderId({
+          targets: chatTargets,
+          chosenId: form.getValues('providerId'),
+          defaultId: storedDefaultTargetId,
+        }),
       })
       if (requestId !== refineRequestIdRef.current) return
       setQueryWithUndo(refined)
-    } catch {
+    } catch (error) {
       if (requestId !== refineRequestIdRef.current) return
-      toast.error('Failed to rewrite prompt. Please try again.')
+      toast.error('Failed to rewrite prompt. Please try again.', {
+        description: error instanceof Error ? error.message : undefined,
+      })
       originalPromptRef.current = null
     } finally {
       if (requestId === refineRequestIdRef.current) {
@@ -254,21 +213,21 @@ export const NewScheduledTaskDialog: FC<NewScheduledTaskDialogProps> = ({
     }
   }
 
-  const onSubmit = async (values: FormValues) => {
-    // Either kind, so an id that names an agent is stored as readily as one
-    // that names a provider.
-    const provider = chatTargets.find(
-      (target) => target.id === values.providerId,
-    )
+  const onSubmit = async (values: ScheduledTaskFormValues) => {
     const data = {
-      name: values.name.trim(),
-      query: values.query.trim(),
+      name: values.name,
+      query: values.query,
       scheduleType: values.scheduleType,
       scheduleTime:
         values.scheduleType === 'daily' ? values.scheduleTime : undefined,
       scheduleInterval:
         values.scheduleType !== 'daily' ? values.scheduleInterval : undefined,
-      providerId: provider?.id,
+      providerId: jobProviderIdToSave({
+        targets: chatTargets,
+        chosenId: values.providerId,
+        defaultId: storedDefaultTargetId,
+        loaded: !providersLoading && !providersUnavailable && agentsLoaded,
+      }),
       enabled: values.enabled,
       maxRetries: values.maxRetries,
       notifyOnFailure: values.notifyOnFailure,
@@ -374,7 +333,7 @@ export const NewScheduledTaskDialog: FC<NewScheduledTaskDialogProps> = ({
               )}
             />
 
-            {providers.length > 0 && resolvedProvider && (
+            {resolvedProvider && (
               <FormItem>
                 <FormLabel>AI Provider</FormLabel>
                 <ChatProviderSelector
@@ -391,10 +350,7 @@ export const NewScheduledTaskDialog: FC<NewScheduledTaskDialogProps> = ({
                   >
                     <span className="flex items-center gap-2">
                       <span className="text-muted-foreground">
-                        <ProviderIcon
-                          type={resolvedProvider.type as ProviderType}
-                          size={16}
-                        />
+                        <ProviderOptionIcon provider={resolvedProvider} />
                       </span>
                       {resolvedProvider.name}
                     </span>

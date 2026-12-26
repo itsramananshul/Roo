@@ -1,7 +1,10 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useEffect } from 'react'
 import { createQuery } from 'react-query-kit'
-import { sendScheduleMessage } from '@/lib/messaging/schedules/scheduleMessages'
+import {
+  type RunScheduledJobResponse,
+  sendScheduleMessage,
+} from '@/lib/messaging/schedules/scheduleMessages'
 import { createAlarmFromJob } from '@/lib/schedules/createAlarmFromJob'
 import { clearRetryAlarms } from '@/lib/schedules/retry'
 import type {
@@ -16,6 +19,14 @@ import {
   putScheduledJob,
 } from './schedules.api'
 import { watchScheduleRevision } from './schedules.revision'
+
+/** The background answers with its failure; a caller needs it thrown. */
+async function orThrow(
+  response: Promise<RunScheduledJobResponse>,
+): Promise<void> {
+  const { success, error } = await response
+  if (!success) throw new Error(error)
+}
 
 const getAlarmName = (jobId: string) => `scheduled-job-${jobId}`
 
@@ -66,7 +77,8 @@ export interface UseScheduledJobsReturn {
     updates: Omit<ScheduledJob, 'id' | 'createdAt' | 'updatedAt'>,
   ) => Promise<void>
   toggleJob: (id: string, enabled: boolean) => Promise<void>
-  runJob: (id: string) => Promise<unknown>
+  /** Settles when the run ends; rejects when it could not be started. */
+  runJob: (id: string) => Promise<void>
 }
 
 export function useScheduledJobs(): UseScheduledJobsReturn {
@@ -93,10 +105,11 @@ export function useScheduledJobs(): UseScheduledJobsReturn {
 
   const removeMutation = useMutation({
     mutationFn: async (id: string) => {
+      // Runs are removed with the job by the cascade on the row. The alarms go
+      // last: a task that could not be deleted has to keep running.
+      await deleteScheduledJob(id)
       await chrome.alarms.clear(getAlarmName(id))
       await clearRetryAlarms(id)
-      // Runs are removed with the job by the cascade on the row.
-      await deleteScheduledJob(id)
     },
     onSuccess: () => {
       invalidate()
@@ -142,14 +155,16 @@ export function useScheduledJobs(): UseScheduledJobsReturn {
       if (!existing) return
       await save({ ...existing, enabled, updatedAt: new Date().toISOString() })
     },
-    runJob: (id) => sendScheduleMessage('runScheduledJob', { jobId: id }),
+    runJob: (id) =>
+      orThrow(sendScheduleMessage('runScheduledJob', { jobId: id })),
   }
 }
 
 export interface UseScheduledJobRunsReturn {
   jobRuns: ScheduledJobRun[]
   isUnavailable: boolean
-  cancelJobRun: (runId: string) => Promise<unknown>
+  /** Rejects when the run could not be stopped. */
+  cancelJobRun: (runId: string) => Promise<void>
 }
 
 export function useScheduledJobRuns(): UseScheduledJobRunsReturn {
@@ -160,6 +175,6 @@ export function useScheduledJobRuns(): UseScheduledJobRunsReturn {
     jobRuns: runsQuery.data ?? [],
     isUnavailable: runsQuery.isError,
     cancelJobRun: (runId) =>
-      sendScheduleMessage('cancelScheduledJobRun', { runId }),
+      orThrow(sendScheduleMessage('cancelScheduledJobRun', { runId })),
   }
 }
