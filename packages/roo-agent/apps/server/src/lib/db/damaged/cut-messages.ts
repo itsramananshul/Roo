@@ -12,9 +12,14 @@ const MAX_PASSES = 20
 /** How a stored message begins; parts inside a message can begin so as well. */
 const MESSAGE_START = /\{"(?:id|role|parts|metadata)":/g
 
+const ROLES: readonly unknown[] = ['user', 'assistant', 'system']
+
 interface StoredMessage {
+  id?: unknown
   role: string
-  parts: Array<{ type?: unknown; text?: unknown }>
+  /** Messages of an older version have none, or something else here. */
+  parts?: unknown
+  content?: unknown
 }
 
 /** The complete messages in the readable bytes of a chat, in order. */
@@ -39,8 +44,11 @@ export function wholeMessages(bytes: Uint8Array): StoredMessage[] {
 /** The last thing the user wrote, as History shows it. */
 export function lastUserText(messages: StoredMessage[]): string | null {
   const last = messages.findLast((message) => message.role === 'user')
-  const text = last?.parts
-    .map((part) => (typeof part.text === 'string' ? part.text : ''))
+  const parts = Array.isArray(last?.parts)
+    ? last.parts
+    : [{ text: last?.content }]
+  const text = parts
+    .map((part) => (typeof part?.text === 'string' ? part.text : ''))
     .join(' ')
     .trim()
   return text ? text.slice(0, 200) : null
@@ -69,10 +77,21 @@ function parseMessage(json: string): StoredMessage | null {
   if (json.includes('\uFFFD')) return null
   try {
     const value = JSON.parse(json) as Partial<StoredMessage>
-    return typeof value.role === 'string' && Array.isArray(value.parts)
-      ? (value as StoredMessage)
-      : null
+    return isWholeMessage(value) ? value : null
   } catch {
     return null
   }
+}
+
+/**
+ * Without `parts` it has to look more like a message: inside a broken one there
+ * can be other things with a role, like the button of a page.
+ */
+function isWholeMessage(value: Partial<StoredMessage>): value is StoredMessage {
+  if (Array.isArray(value.parts)) return typeof value.role === 'string'
+  return (
+    typeof value.id === 'string' &&
+    ROLES.includes(value.role) &&
+    ('content' in value || 'parts' in value)
+  )
 }
