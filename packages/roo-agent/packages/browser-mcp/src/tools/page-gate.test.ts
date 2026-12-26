@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'bun:test'
 import type { BrowserSession } from '@roo/browser-core/core/session'
 import { z } from 'zod/v4'
-import { defineTool, executeTool, textResult } from './framework'
+import { defineTool, executeTool, pageHoldGuard, textResult } from './framework'
 import { navigate } from './navigate'
 import {
   createBrowserOutputFileAccess,
@@ -1205,6 +1205,70 @@ describe('page gate', () => {
       })
       expect(result.isError, JSON.stringify(args)).toBeUndefined()
       expect(asked).toEqual([])
+    }
+  })
+
+  it('checks a call handed back on a busy page again when it is repeated', async () => {
+    const saved = { ...pageHoldGuard }
+    Object.assign(pageHoldGuard, { busyProbeAfterMs: 10, busyGraceMs: 60 })
+    try {
+      for (const movesOn of [false, true]) {
+        const browser = fakeBrowser()
+        Object.assign(browser.session, {
+          pageUi: {
+            supported: true,
+            pendingDialog: () => undefined,
+            pendingNavigation: () => undefined,
+            onDialog: () => () => {},
+            onPageChange: () => () => {},
+          },
+        })
+        Object.assign(browser.session.pages, {
+          getAttachedSession: () => ({
+            Runtime: { evaluate: () => new Promise(() => {}) },
+          }),
+        })
+        let runs = 0
+        let finish = () => {}
+        const click = defineTool({
+          name: 'click',
+          description: '',
+          input: z.object({ page: z.number() }),
+          handler: async () => {
+            runs += 1
+            await new Promise<void>((resolve) => {
+              finish = resolve
+            })
+            return textResult('what the click showed')
+          },
+        })
+        const { gate, asked } = fakeGate()
+        const call = () =>
+          executeTool(
+            click,
+            { page: 1 },
+            { session: browser.session, pageGate: gate },
+          )
+
+        expect((await call()).structuredContent).toMatchObject({
+          unresponsive: true,
+        })
+        if (movesOn) browser.follow(1, FILE_A)
+        finish()
+        const repeat = textOf(await call())
+
+        expect(runs).toBe(1)
+        expect(asked).toEqual(movesOn ? [FILE_A] : [])
+        if (movesOn) {
+          expect(repeat).toContain(`no to ${FILE_A}`)
+          expect(repeat).not.toContain('what the click showed')
+        } else {
+          expect(repeat).toContain('what the click showed')
+          expect(repeat).toContain('did not run it again')
+        }
+      }
+    } finally {
+      Object.assign(pageHoldGuard, saved)
     }
   })
 })
