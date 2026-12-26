@@ -16,9 +16,14 @@ type Handler = (params: unknown, sessionId: string) => void
 /** A browser with real histories, where a file page's links can be held. */
 function fakeBrowser(first = WEB) {
   const pages = new Map<number, { history: string[]; index: number }>()
+  /** What the tab reports while a page is on its way, by page. */
+  const reported = new Map<number, string>()
+  /** Addresses that download a file instead of showing a page. */
+  const files = new Set<string>()
   const frames = new Map<string, string[]>()
   const loads: string[] = []
   const reads: string[] = []
+  const clicks: string[] = []
   const paused = new Map<string, (go: boolean) => void>()
   const handlers = new Set<Handler>()
   let holding = false
@@ -47,7 +52,7 @@ function fakeBrowser(first = WEB) {
           pageId,
           targetId: `target-${pageId}`,
           tabId: 100 + pageId,
-          url: urlOf(pageId),
+          url: reported.get(pageId) ?? urlOf(pageId),
           title: '',
         }
       : undefined
@@ -81,6 +86,28 @@ function fakeBrowser(first = WEB) {
       },
     },
   })
+  const rawCommand = async (
+    method: string,
+    params: Record<string, unknown> = {},
+    sessionId?: string,
+  ): Promise<unknown> => {
+    const pageId = Number(
+      (sessionId ?? String(params.targetId ?? '')).split('-')[1],
+    )
+    if (method === 'Target.getTargetInfo') {
+      return { targetInfo: info(pageId) }
+    }
+    if (method === 'Page.getNavigationHistory') {
+      return await pageApi(pageId).Page.getNavigationHistory()
+    }
+    if (method === 'Browser.createTab') return open(String(params.url))
+    if (method === 'Page.navigate') return load(pageId, String(params.url))
+    if (method === 'Runtime.evaluate') {
+      reads.push(urlOf(pageId))
+      return `text of ${urlOf(pageId)}`
+    }
+    return {}
+  }
   const protocol = {
     Target: {
       attachToTarget: async () => ({ sessionId: 'watch' }),
@@ -122,9 +149,15 @@ function fakeBrowser(first = WEB) {
         url: urlOf(pageId),
       }),
       newPage: async (url: string) => open(url),
+      // Private in the real class, but there all the same.
+      cdp: { rawSend: rawCommand },
     },
     nav: (pageId: number) => ({
-      goto: async (url: string) => load(pageId, url),
+      goto: async (url: string) => {
+        if (files.has(url)) return { complete: true, download: true }
+        load(pageId, url)
+        return { complete: true }
+      },
       reload: async () => loads.push(urlOf(pageId)),
       back: async () => {
         const page = pages.get(pageId)
@@ -137,25 +170,20 @@ function fakeBrowser(first = WEB) {
         return { text: `text of ${urlOf(pageId)}`, refs: new Map() }
       },
     }),
-    cdp: async (
-      method: string,
-      params: Record<string, unknown> = {},
-      sessionId?: string,
-    ) => {
-      const pageId = Number(
-        (sessionId ?? String(params.targetId ?? '')).split('-')[1],
-      )
-      if (method === 'Target.getTargetInfo') {
-        return { targetInfo: { url: urlOf(pageId) } }
-      }
-      if (method === 'Browser.createTab') return open(String(params.url))
-      if (method === 'Page.navigate') return load(pageId, String(params.url))
-      if (method === 'Runtime.evaluate') {
-        reads.push(urlOf(pageId))
-        return `text of ${urlOf(pageId)}`
-      }
-      return {}
+    input: (pageId: number) => ({
+      click: async () => clicks.push(urlOf(pageId)),
+      scroll: async () => {},
+    }),
+    screenshot: async (pageId: number) => {
+      reads.push(urlOf(pageId))
+      return `picture of ${urlOf(pageId)}`
     },
+    connection: {
+      // The socket itself, which a script must not get.
+      ws: { send: () => reads.push('socket') },
+      rawSend: rawCommand,
+    },
+    cdp: rawCommand,
   } as unknown as BrowserSession
 
   open(first)
@@ -164,42 +192,60 @@ function fakeBrowser(first = WEB) {
     session,
     loads,
     reads,
+    clicks,
     frames,
+    files,
+    reported,
+    goBack(pageId: number) {
+      const page = pages.get(pageId)
+      if (page) page.index -= 1
+    },
     open,
     urlOf,
     detachedWatches: () => detached,
     /** What a link, script or redirect in the page does. */
-    follow(pageId: number, url: string) {
+    follow(pageId: number, url: string, frameId = `target-${pageId}`) {
       if (!holding || !url.startsWith('file:')) return load(pageId, url)
       const requestId = `request-${paused.size}`
       paused.set(requestId, (go) => {
         if (go) load(pageId, url)
       })
       for (const handler of handlers) {
-        handler({ requestId, request: { url } }, 'watch')
+        handler({ requestId, request: { url }, frameId }, 'watch')
       }
     },
   }
 }
 
-/** Guards every file: address and Roo's page; `yes` lists what is allowed. */
+const SETTINGS = 'chrome://settings/'
+
+/**
+ * Guards every file: address and Roo's page, and changes in the browser's
+ * settings; `yes` lists what is allowed. Scripts are, unless told otherwise.
+ */
 function fakeGate(yes: string[] = []) {
   const asked: string[] = []
+  const embedded: (string | undefined)[] = []
   const gate: PageGate = {
-    guards: (url) => url.startsWith('file:') || url.startsWith('chrome:'),
-    admit: async (url) => {
+    guards: (url, purpose) =>
+      url === SETTINGS
+        ? purpose === 'change'
+        : url.startsWith('file:') || url.startsWith('chrome:'),
+    admit: async (url, options) => {
+      if (options?.embeddedIn) embedded.push(options.embeddedIn)
       if (!asked.includes(url)) asked.push(url)
       if (!yes.includes(url)) throw new PageGateRefusal(`no to ${url}`)
       return undefined
     },
   }
-  return { gate, asked }
+  return { gate, asked, embedded }
 }
 
 const readPage = defineTool({
   name: 'read',
   description: '',
   input: z.object({ page: z.number() }),
+  annotations: { readOnlyHint: true },
   handler: async (args, ctx) => {
     const { text } = await ctx.session.observe(args.page).snapshot()
     return textResult(text)
@@ -290,6 +336,7 @@ describe('page gate', () => {
     for (const [def, args] of [
       [readPage, { page: 1 }],
       [run, { code: 'return await browser.observe(1).snapshot()' }],
+      [run, { code: 'return await browser.screenshot(1)' }],
       [
         run,
         {
@@ -387,5 +434,193 @@ describe('page gate', () => {
     )
     expect(textOf(result)).toContain('no to file:///private/key')
     expect(browser.reads).toEqual([])
+  })
+
+  it('judges a page by what it still shows while it goes elsewhere', async () => {
+    const look = defineTool({
+      name: 'screenshot',
+      description: '',
+      input: z.object({ page: z.number() }),
+      handler: async (args, ctx) =>
+        textResult(String(await ctx.session.screenshot(args.page))),
+    })
+    // Sent to a slow site: the tab reports the site, its history the file.
+    const leaving = fakeBrowser(FILE_A)
+    leaving.reported.set(1, WEB)
+    // Sent back to a slow site: the other way round.
+    const goingBack = fakeBrowser(WEB)
+    goingBack.follow(1, FILE_A)
+    goingBack.goBack(1)
+    goingBack.reported.set(1, FILE_A)
+
+    for (const browser of [leaving, goingBack]) {
+      for (const [def, args] of [
+        [look, { page: 1 }],
+        [run, { code: 'return await browser.screenshot(1)' }],
+        [
+          run,
+          {
+            code: `return await browser.cdp('Runtime.evaluate', {}, 'session-1')`,
+          },
+        ],
+      ] as const) {
+        const { gate, asked } = fakeGate()
+        const result = await executeTool(def, args, {
+          session: browser.session,
+          pageGate: gate,
+        })
+        expect(textOf(result)).toContain(`no to ${FILE_A}`)
+        expect(asked).toEqual([FILE_A])
+      }
+      expect(browser.reads).toEqual([])
+    }
+  })
+
+  it('withholds what was read when the page moves to a file meanwhile', async () => {
+    const browser = fakeBrowser()
+    const slowRead = defineTool({
+      name: 'video',
+      description: '',
+      input: z.object({ page: z.number() }),
+      handler: async (args) => {
+        browser.follow(args.page, FILE_A)
+        return textResult('secret picture')
+      },
+    })
+    const result = await executeTool(
+      slowRead,
+      { page: 1 },
+      { session: browser.session, pageGate: fakeGate().gate },
+    )
+    expect(result.isError).toBe(true)
+    expect(textOf(result)).not.toContain('secret picture')
+  })
+
+  it('looks at the page again after the user has thought about it', async () => {
+    const browser = fakeBrowser(FILE_A)
+    const { gate } = fakeGate([FILE_A])
+    const result = await executeTool(
+      readPage,
+      { page: 1 },
+      {
+        session: browser.session,
+        pageGate: {
+          ...gate,
+          admit: async (url, options) => {
+            if (url === FILE_A) browser.follow(1, FILE_B)
+            return await gate.admit(url, options)
+          },
+        },
+      },
+    )
+    expect(textOf(result)).toContain(`no to ${FILE_B}`)
+    expect(browser.reads).toEqual([])
+  })
+
+  it('gives scripts no way to the connection behind the checks', async () => {
+    const browser = fakeBrowser(FILE_A)
+    const ctx = { session: browser.session, pageGate: fakeGate().gate }
+    for (const code of [
+      `return await browser.pages.cdp.rawSend('Runtime.evaluate', {}, 'session-1')`,
+      `return await Object.getOwnPropertyDescriptor(browser.pages, 'cdp').value.rawSend('Runtime.evaluate', {}, 'session-1')`,
+      `return browser.connection.ws.send('{}')`,
+      `return await browser.connection.rawSend('Runtime.evaluate', {}, 'session-1')`,
+    ]) {
+      const result = await executeTool(run, { code }, ctx)
+      expect(result.isError, code).toBe(true)
+    }
+    expect(browser.reads).toEqual([])
+  })
+
+  it('names the page around a frame that loads while a call runs', async () => {
+    const browser = fakeBrowser(FILE_A)
+    const reload = defineTool({
+      name: 'act',
+      description: '',
+      input: z.object({ page: z.number() }),
+      handler: async (args) => {
+        browser.follow(args.page, FILE_B, 'frame-7')
+        return textResult('reloaded')
+      },
+    })
+    const { gate, embedded } = fakeGate([FILE_A, FILE_B])
+    await executeTool(
+      reload,
+      { page: 1 },
+      { session: browser.session, pageGate: gate },
+    )
+    expect(embedded).toEqual([FILE_A])
+  })
+
+  it('does not ask about the page a tab stays on during a download', async () => {
+    const browser = fakeBrowser('chrome://newtab/')
+    const file = 'https://example.com/file.zip'
+    browser.files.add(file)
+    const { gate, asked } = fakeGate()
+    const result = await executeTool(
+      navigate,
+      { page: 1, url: file },
+      { session: browser.session, pageGate: gate },
+    )
+    expect(asked).toEqual([])
+    expect(result.isError).toBeUndefined()
+    expect(textOf(result)).toContain('downloads it instead')
+    expect(browser.reads).toEqual([])
+  })
+
+  it("asks before a change in the browser's settings, not before a look", async () => {
+    const act = defineTool({
+      name: 'act',
+      description: '',
+      input: z.object({ page: z.number(), kind: z.string() }),
+      handler: async (args, ctx) => {
+        await ctx.session.input(args.page).click('e1')
+        return textResult('clicked')
+      },
+    })
+    const evaluate = defineTool({
+      name: 'evaluate',
+      description: '',
+      input: z.object({ page: z.number() }),
+      handler: async () => textResult('ran'),
+    })
+    const browser = fakeBrowser(SETTINGS)
+    for (const [def, args] of [
+      [act, { page: 1, kind: 'click' }],
+      [act, { page: 1, kind: 'press' }],
+      [evaluate, { page: 1 }],
+      [run, { code: `await browser.input(1).click('e1')` }],
+      [
+        run,
+        {
+          code: `const { session } = await browser.pages.getSession(1); await session.Runtime.evaluate({ expression: '1' })`,
+        },
+      ],
+      [navigate, { page: 1, url: 'javascript:void 0' }],
+    ] as const) {
+      const result = await executeTool(def, args, {
+        session: browser.session,
+        pageGate: fakeGate().gate,
+      })
+      expect(textOf(result), JSON.stringify(args)).toContain(
+        `no to ${SETTINGS}`,
+      )
+    }
+    expect(browser.clicks).toEqual([])
+
+    for (const [def, args] of [
+      [readPage, { page: 1 }],
+      [navigate, { page: 1, action: 'reload' }],
+      [run, { code: 'await browser.input(1).scroll()' }],
+      [run, { code: 'return await browser.observe(1).snapshot()' }],
+    ] as const) {
+      const { gate, asked } = fakeGate()
+      const result = await executeTool(def, args, {
+        session: browser.session,
+        pageGate: gate,
+      })
+      expect(result.isError, JSON.stringify(args)).toBeUndefined()
+      expect(asked).toEqual([])
+    }
   })
 })

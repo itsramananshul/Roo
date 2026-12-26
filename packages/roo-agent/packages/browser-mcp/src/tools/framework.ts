@@ -784,6 +784,7 @@ async function runTool(
   for (const note of gated?.notes ?? []) {
     response.text(`The user allowed it and added a note: ${note}`)
   }
+  for (const remark of gated?.remarks ?? []) response.text(remark)
   // The auto-included snapshot or diff reads the page too.
   const built = await raceHold(
     def,
@@ -793,6 +794,9 @@ async function runTool(
     undefined,
     'readback',
   )
+  // The page may have moved on while that was read.
+  const moved = await gated?.recheck()
+  if (moved) throw new PageGateRefusal(moved)
   throwIfAborted(ctx.signal)
   if ('held' in built) {
     // Keep what the call did; say why the page readback is missing.

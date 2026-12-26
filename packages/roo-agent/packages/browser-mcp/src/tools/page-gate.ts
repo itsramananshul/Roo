@@ -3,6 +3,7 @@ import { tabOwnershipOf } from '@roo/browser-core/core/tab-ownership'
 import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
 import type { ToolContext, ToolDefinition } from './framework'
 import { pageUiOf } from './page-ui-notes'
+import { drivesPage } from './tab-guard'
 
 /**
  * Asking the user before a call opens or reads Roo's own pages or a local
@@ -13,22 +14,30 @@ import { pageUiOf } from './page-ui-notes'
  *   1. begin():  the address and the page a call names are checked before the
  *      tool runs;
  *   2. session:  the BrowserSession the tool gets checks every address it
- *      opens and every page it reads, so `run` scripts, playbooks and
- *      multi-page tools are covered too;
+ *      opens and every page it reads, so playbooks and multi-page tools are
+ *      covered too;
  *   3. watch:    while a call works on a local file, a link, script or
  *      redirect that leads to another file is held until the user answers;
  *   4. settle(): a page (or popup) that still ended up on such an address is
  *      put back, and the call's output withheld, unless the user says yes.
  *
+ * A page is judged by what it shows and by where it is going: a tab sent to a
+ * slow site keeps showing the old page, and pictures of it, until the site
+ * answers.
+ *
+ * The browser's settings and extensions pages (chrome://...) may be opened and
+ * read freely, but a call that clicks, types or runs a script in one asks.
+ *
  * Callers without a gate (Full access, external MCP clients, in-process
  * helpers) skip all of it.
  */
 export interface PageGate {
-  /** Whether opening or reading `url` can need the user's yes. */
-  guards(url: string): boolean
+  /** Whether doing this with the page at `url` can need the user's yes. */
+  guards(url: string, purpose?: PagePurpose): boolean
   /**
-   * Resolves once `url` may be opened, asking the user if needed; the result
-   * is the note they added to their yes. Throws PageGateRefusal otherwise.
+   * Resolves once `url` may be opened (or changed), asking the user if needed;
+   * the result is the note they added to their yes. Throws PageGateRefusal
+   * otherwise.
    */
   admit(
     url: string,
@@ -36,10 +45,18 @@ export interface PageGate {
   ): Promise<string | undefined>
 }
 
-export interface PageGateAdmitOptions {
+/** Opening and reading a page, or also clicking, typing or scripting in it. */
+export type PagePurpose = 'open' | 'change'
+
+export interface PageGateWaitOptions {
   signal?: AbortSignal
   /** Stop waiting for the answer after this long (the question stays open). */
   budgetMs?: number
+}
+
+export interface PageGateAdmitOptions extends PageGateWaitOptions {
+  /** Defaults to 'open'. */
+  purpose?: PagePurpose
   /** The page that shows `url` in a frame. */
   embeddedIn?: string
 }
@@ -65,6 +82,42 @@ const NEVER_READS: ReadonlySet<string> = new Set([
 /** Tools whose `url` is data or a file with its own read rules. */
 const URL_IS_NOT_OPENED: ReadonlySet<string> = new Set(['drop', 'audio'])
 
+/** Tools whose code runs inside Roo's server. */
+const RUNS_CODE: ReadonlySet<string> = new Set(['run'])
+
+/** `act` kinds and `computer` actions that only look around in a page. */
+const LOOKS_AROUND: ReadonlySet<unknown> = new Set([
+  'hover',
+  'hover_at',
+  'scroll',
+  'screenshot',
+  'zoom',
+  'mouse_move',
+  'wait',
+  'cursor_position',
+])
+
+/** The same for a script's `browser.input(page)`. */
+const INPUT_LOOKS_AROUND: ReadonlySet<string> = new Set([
+  'hover',
+  'hoverAt',
+  'hoverBackendNode',
+  'readField',
+  'readFocusedField',
+  'scroll',
+  'scrollLegacy',
+])
+
+/** Raw commands that change nothing in a page. */
+const RAW_READS =
+  /^(?:Accessibility\.|DOMSnapshot\.|Target\.|\w+\.(?:enable|disable|get|describe|capture|print|query))/
+
+/** An address that runs a script in the page that is showing. */
+const SCRIPT_ADDRESS = /^[\s\p{Cc}]*javascript:/iu
+
+/** What the browser shows when it cannot make sense of an address. */
+const NEW_TAB_PAGE = /^chrome:\/\/(?:newtab|new-tab-page)\b/i
+
 /** Raw commands that leave, close or only describe a target. */
 const HOUSEKEEPING: ReadonlySet<string> = new Set([
   'Page.close',
@@ -80,6 +133,9 @@ const HOUSEKEEPING: ReadonlySet<string> = new Set([
 /** A click can return shortly before the navigation it caused starts. */
 const LATE_NAVIGATION_MS = 300
 
+/** How long a page may take to say which frames it shows. */
+const FRAMES_ANSWER_MS = 3_000
+
 interface FrameTree {
   frame: { url: string }
   childFrames?: FrameTree[]
@@ -88,6 +144,8 @@ interface FrameTree {
 interface PausedRequest {
   requestId: string
   request: { url: string }
+  /** The frame that loads it; a tab's main frame has the target's id. */
+  frameId?: string
 }
 
 interface WatchConnection extends ProtocolApi {
@@ -106,14 +164,23 @@ export class GatedCall {
   readonly session: BrowserSession
   /** What the user wrote next to a yes, for the call's result. */
   readonly notes: string[] = []
+  /** What the caller should know about where its pages ended up. */
+  readonly remarks: string[] = []
   private readonly startedAt = Date.now()
   private readonly readsPages: boolean
+  /** What this call does with the pages it works on. */
+  private readonly purpose: PagePurpose
   private readonly popupCursor: number | undefined
   /**
-   * Pages this call read, opened or navigated, with the address each had
+   * Pages this call read, opened or navigated, with the addresses each had
    * before; settle() looks at where they are now.
    */
-  private readonly touched = new Map<number, string | undefined>()
+  private readonly touched = new Map<number, readonly string[]>()
+  /** Addresses those pages have shown since, however briefly. */
+  private readonly shown = new Map<number, Set<string>>()
+  /** Pages this call opened. */
+  private readonly opened = new Set<number>()
+  private readonly unsubscribe: (() => void)[] = []
   private readonly watched = new Map<number, Promise<() => Promise<void>>>()
   private readonly decisions = new Set<Promise<void>>()
   private refusal: string | undefined
@@ -128,6 +195,7 @@ export class GatedCall {
     >,
   ) {
     this.readsPages = !NEVER_READS.has(def.name)
+    this.purpose = changesPage(def, args) ? 'change' : 'open'
     this.popupCursor = pageUiOf(ctx.session)?.popupCursor?.()
     this.session = this.gatedSession()
   }
@@ -155,14 +223,30 @@ export class GatedCall {
     if (this.watched.size > 0 && !this.def.annotations?.readOnlyHint) {
       await Bun.sleep(LATE_NAVIGATION_MS)
     }
+    return await this.recheck()
+  }
+
+  /** settle() without the pause, for what was read after it. */
+  async recheck(): Promise<string | undefined> {
     while (this.decisions.size > 0) await Promise.all(this.decisions)
     for (const [pageId, before] of this.touched) {
-      const url = await this.currentUrl(pageId)
-      if (url === undefined || !this.gate.guards(url)) continue
-      await this.keepOr(url, async () => {
-        // A tab that already showed it stays; it was only not read.
-        if (url !== before) await this.leave(pageId)
-      })
+      const now = await this.addresses(pageId)
+      for (const url of new Set([...now, ...(this.shown.get(pageId) ?? [])])) {
+        // A page it was on already was asked about if the call read it. If it
+        // did not, the tab only stayed there: its new address was a download,
+        // or the server sent no page.
+        if (before.includes(url) || !this.gate.guards(url)) continue
+        if (this.opened.has(pageId) && NEW_TAB_PAGE.test(url)) {
+          await this.leave(pageId).catch(() => {})
+          this.remarks.push(
+            `The browser could not open that address in page ${pageId}, so the page is empty.`,
+          )
+          break
+        }
+        await this.keepOr(url, async () => {
+          if (now.includes(url)) await this.leave(pageId)
+        })
+      }
     }
     for (const popup of this.newPopups()) {
       await this.keepOr(popup.url, async () => {
@@ -176,6 +260,7 @@ export class GatedCall {
   }
 
   async dispose(): Promise<void> {
+    for (const stop of this.unsubscribe.splice(0)) stop()
     const watches = [...this.watched.values()]
     this.watched.clear()
     await Promise.all(
@@ -183,46 +268,118 @@ export class GatedCall {
     )
   }
 
-  private async admit(url: string, embeddedIn?: string): Promise<void> {
-    if (!this.gate.guards(url)) return
+  private waitOptions() {
     const { signal, callBudgetMs } = this.ctx
-    const note = await this.gate.admit(url, {
+    return {
       signal,
       ...(callBudgetMs !== undefined && {
         budgetMs: Math.max(0, callBudgetMs - (Date.now() - this.startedAt)),
       }),
-      ...(embeddedIn !== undefined && { embeddedIn }),
-    })
-    if (note) this.notes.push(note)
-  }
-
-  /** Allows work on `pageId` as it is now: its address, and its file frames. */
-  private async admitPage(pageId: number): Promise<void> {
-    const url = await this.touch(pageId)
-    if (url === undefined || !this.gate.guards(url)) return
-    await this.admit(url)
-    await this.watch(pageId)
-    // A local file may show other local files in frames.
-    const { session } = await this.ctx.session.pages.getSession(pageId, {
-      allowUnresponsive: true,
-    })
-    const tree = await session.Page.getFrameTree().catch(() => undefined)
-    for (const frame of childFrameUrls(tree?.frameTree as FrameTree)) {
-      await this.admit(frame, url)
     }
   }
 
-  /** Notes that this call works on `pageId`; returns its address now. */
-  private async touch(pageId: number): Promise<string | undefined> {
-    const url = await this.currentUrl(pageId)
-    if (!this.touched.has(pageId)) this.touched.set(pageId, url)
-    return url
+  private note(note: string | undefined): void {
+    if (note) this.notes.push(note)
   }
 
-  private async currentUrl(pageId: number): Promise<string | undefined> {
+  private async admit(
+    url: string,
+    options: Pick<PageGateAdmitOptions, 'embeddedIn' | 'purpose'> = {},
+  ): Promise<void> {
+    if (!this.gate.guards(url, options.purpose)) return
+    this.note(await this.gate.admit(url, { ...this.waitOptions(), ...options }))
+  }
+
+  /** Allows work on `pageId` as it is now: its address, and its file frames. */
+  private async admitPage(
+    pageId: number,
+    purpose: PagePurpose = this.purpose,
+  ): Promise<void> {
+    const allowed = new Set<string>()
+    let addresses = await this.touch(pageId)
+    // The page can move on while the user thinks about the question.
+    for (;;) {
+      const open = addresses.filter(
+        (url) => !allowed.has(url) && this.gate.guards(url, purpose),
+      )
+      if (open.length === 0) break
+      for (const url of open) {
+        await this.admit(url, { purpose })
+        allowed.add(url)
+      }
+      addresses = await this.addresses(pageId)
+    }
+    if (!addresses.some((url) => this.gate.guards(url))) return
+    await this.watch(pageId)
+    await this.admitFrames(pageId, addresses)
+  }
+
+  /** A local file may show other local files in frames. */
+  private async admitFrames(
+    pageId: number,
+    addresses: readonly string[],
+  ): Promise<void> {
+    const { session } = await this.ctx.session.pages.getSession(pageId, {
+      allowUnresponsive: true,
+    })
+    const tree = await within(FRAMES_ANSWER_MS, session.Page.getFrameTree())
+    if (tree === 'late') {
+      throw new PageGateRefusal(
+        `Page ${pageId} is still loading, and Roo cannot tell yet whether it shows other files on this computer, so it was not read. Try again once it has loaded.`,
+      )
+    }
+    const top = tree?.frameTree as FrameTree | undefined
+    const embeddedIn = top?.frame.url ?? addresses[0]
+    for (const url of childFrameUrls(top)) await this.admit(url, { embeddedIn })
+  }
+
+  /** Notes that this call works on `pageId`; returns its addresses now. */
+  private async touch(pageId: number): Promise<string[]> {
+    const addresses = await this.addresses(pageId)
+    if (!this.touched.has(pageId)) {
+      this.touched.set(pageId, addresses)
+      this.followPage(pageId)
+    }
+    return addresses
+  }
+
+  /**
+   * Where the page is going and what it shows until it gets there. The tab
+   * reports one of the two and its history the other; which is which depends
+   * on how the navigation was started.
+   */
+  private async addresses(pageId: number): Promise<string[]> {
     const { pages } = this.ctx.session
     const info = (await pages.refresh?.(pageId)) ?? pages.getInfo(pageId)
-    return info?.url
+    if (!info) return []
+    const inHistory = await this.historyUrl(pageId).catch(() => undefined)
+    return [...new Set([info.url, ...(inHistory ? [inHistory] : [])])]
+  }
+
+  private async historyUrl(pageId: number): Promise<string | undefined> {
+    const { session } = await this.ctx.session.pages.getSession(pageId, {
+      allowUnresponsive: true,
+    })
+    const { currentIndex, entries } = await session.Page.getNavigationHistory()
+    return entries[currentIndex]?.url
+  }
+
+  /** Remembers every page the tab shows until the call ends. */
+  private followPage(pageId: number): void {
+    const shown = new Set<string>()
+    const stop = pageUiOf(this.ctx.session)?.onPageEvent?.(
+      pageId,
+      'Page.frameNavigated',
+      (params) => {
+        const { frame } = params as {
+          frame?: { url?: string; parentId?: string }
+        }
+        if (frame?.url && !frame.parentId) shown.add(frame.url)
+      },
+    )
+    if (!stop) return
+    this.shown.set(pageId, shown)
+    this.unsubscribe.push(stop)
   }
 
   /** Admits `url`, or undoes what opened it and records why. */
@@ -309,7 +466,10 @@ export class GatedCall {
       'Fetch.requestPaused',
       (params, from) => {
         if (from !== sessionId) return
-        const decision = this.decide(session, params as PausedRequest)
+        const paused = params as PausedRequest
+        const inFrame =
+          paused.frameId !== undefined && paused.frameId !== targetId
+        const decision = this.decide(session, paused, inFrame ? pageId : null)
         this.decisions.add(decision)
         void decision.finally(() => this.decisions.delete(decision))
       },
@@ -323,12 +483,17 @@ export class GatedCall {
     }
   }
 
+  /** `framedBy` is the page whose frame asks, null for the page itself. */
   private async decide(
     session: ProtocolApi,
     { requestId, request }: PausedRequest,
+    framedBy: number | null,
   ): Promise<void> {
     try {
-      await this.admit(request.url)
+      const page = framedBy === null ? [] : await this.addresses(framedBy)
+      // On its way elsewhere, it is not certain which page the frame is in.
+      const embeddedIn = page.length === 1 ? page[0] : undefined
+      await this.admit(request.url, { embeddedIn })
       await session.Fetch.continueRequest({ requestId })
     } catch (error) {
       if (error instanceof PageGateRefusal) this.refusal ??= error.message
@@ -342,24 +507,62 @@ export class GatedCall {
 
   private gatedSession(): BrowserSession {
     const base = this.ctx.session
-    const script = this.def.name === 'run'
+    const script = RUNS_CODE.has(this.def.name)
     const read = (pageId: number) =>
       this.readsPages ? this.admitPage(pageId) : Promise.resolve()
+    // A script reaches every property of what it is given, private ones too,
+    // so it gets views that show methods and plain values only. Built-in tools
+    // key per-browser state by the objects behind the session.
+    const view = script ? methodsOnly : overlay
     const pages =
       typeof base.pages === 'object' && base.pages !== null
         ? this.gatedPages(base.pages, read, script)
         : base.pages
     const overrides: Record<string, unknown> = {
       pages,
-      observe: (pageId: number) =>
-        checkedMethods(base.observe(pageId), () => read(pageId)),
-      input: (pageId: number) =>
-        checkedMethods(base.input(pageId), () => read(pageId)),
+      observe: (pageId: number) => {
+        const observer = base.observe(pageId)
+        if (!script) return checkedMethods(observer, () => read(pageId))
+        return checkedMethods(
+          methodsOnly(observer, {
+            // Both hand out the page's own connection.
+            resolveRef: async (ref: string) => {
+              const element = await observer.resolveRef(ref)
+              return {
+                ...element,
+                session: this.gatedApi(element.session, { pageId }),
+              }
+            },
+            frameSession: async (frameId: string | undefined) =>
+              this.gatedApi(await observer.frameSession(frameId), { pageId }),
+          }),
+          () => read(pageId),
+        )
+      },
+      input: (pageId: number) => {
+        const input = base.input(pageId)
+        if (!script) return checkedMethods(input, () => read(pageId))
+        return checkedMethods(methodsOnly(input), (method) =>
+          this.admitPage(
+            pageId,
+            INPUT_LOOKS_AROUND.has(method) ? 'open' : 'change',
+          ),
+        )
+      },
       nav: (pageId: number) =>
-        checkedMethods(base.nav(pageId), async (method, args) => {
+        checkedMethods(view(base.nav(pageId), {}), async (method, args) => {
+          if (method === 'goto') {
+            const url = String(args[0])
+            if (SCRIPT_ADDRESS.test(url)) {
+              await this.admitPage(pageId, 'change')
+              return
+            }
+            await this.touch(pageId)
+            await this.admit(url)
+            return
+          }
           await this.touch(pageId)
-          if (method === 'goto') await this.admit(String(args[0]))
-          else if (method === 'reload') await read(pageId)
+          if (method === 'reload') await read(pageId)
           else await this.admitHistoryStep(pageId, method === 'back' ? -1 : 1)
         }),
       screenshot: async (...args: Parameters<BrowserSession['screenshot']>) => {
@@ -373,24 +576,22 @@ export class GatedCall {
         return await base.screenshotForTarget(...args)
       },
       cdp: async (method: string, params?: Params, sessionId?: string) => {
-        await this.admitRaw(method, params, sessionId)
+        await this.admitRaw(method, params, { sessionId })
         return await base.cdp(method, params, sessionId)
       },
       cdpJson: async (method: string, json: string, sessionId?: string) => {
-        await this.admitRaw(method, parseParams(json), sessionId)
+        await this.admitRaw(method, parseParams(json), { sessionId })
         return await base.cdpJson(method, json, sessionId)
       },
       cdpJsonForPage: async (pageId: number, method: string, json: string) => {
         await this.touch(pageId)
-        if (!HOUSEKEEPING.has(method)) await read(pageId)
-        await this.admitRaw(method, parseParams(json))
+        await this.admitRaw(method, parseParams(json), { pageId })
         return await base.cdpJsonForPage(pageId, method, json)
       },
     }
     if (script) {
-      // Only scripts get these wrapped: built-in tools key per-browser state
-      // by the `protocol` object (tab-ownership.ts), and a wrapper would
-      // split it.
+      const { windows } = base
+      if (windows) overrides.windows = methodsOnly(windows)
       for (const property of ['protocol', 'connection'] as const) {
         const connection = (base as unknown as Record<string, unknown>)[
           property
@@ -400,7 +601,7 @@ export class GatedCall {
         }
       }
     }
-    return overlay(base, overrides)
+    return view(base, overrides)
   }
 
   private gatedPages(
@@ -408,11 +609,12 @@ export class GatedCall {
     read: (pageId: number) => Promise<void>,
     script: boolean,
   ): BrowserSession['pages'] {
-    return overlay(base, {
+    const overrides: Record<string, unknown> = {
       newPage: async (...args: Parameters<typeof base.newPage>) => {
         await this.admit(args[0])
         const pageId = await base.newPage(...args)
-        this.touched.set(pageId, undefined)
+        this.touched.set(pageId, [])
+        if (!this.gate.guards(args[0])) this.opened.add(pageId)
         return pageId
       },
       getSession: async (...args: Parameters<typeof base.getSession>) => {
@@ -421,15 +623,17 @@ export class GatedCall {
         if (!script) return page
         return {
           ...page,
-          session: this.gatedApi(page.session, page.sessionId),
+          session: this.gatedApi(page.session, { pageId: args[0] }),
         }
       },
-      ...(script && {
-        getAttachedSession: (pageId: number) => {
-          const session = base.getAttachedSession(pageId)
-          return session && this.gatedApi(session, undefined, pageId)
-        },
-      }),
+    }
+    if (!script) return overlay(base, overrides)
+    return methodsOnly(base, {
+      ...overrides,
+      getAttachedSession: (pageId: number) => {
+        const session = base.getAttachedSession(pageId)
+        return session && this.gatedApi(session, { pageId })
+      },
     })
   }
 
@@ -442,38 +646,73 @@ export class GatedCall {
     if (entry) await this.admit(entry.url)
   }
 
-  /** The checks for a raw protocol command, on the browser or one session. */
+  /** The checks for a raw protocol command, on the browser or one page. */
   private async admitRaw(
     method: string,
     params: Params = {},
-    sessionId?: string,
+    on: { sessionId?: string; pageId?: number } = {},
   ): Promise<void> {
-    if (typeof params.url === 'string') await this.admit(params.url)
-    if (method === 'Page.navigateToHistoryEntry' && sessionId) {
-      const history = (await this.ctx.session.cdp(
-        'Page.getNavigationHistory',
-        {},
-        sessionId,
-      )) as { entries: { id: number; url: string }[] }
-      const entry = history.entries.find((e) => e.id === params.entryId)
-      if (entry) await this.admit(entry.url)
+    const { url, targetId } = params
+    const purpose = RAW_READS.test(method) ? 'open' : 'change'
+    const script = typeof url === 'string' && SCRIPT_ADDRESS.test(url)
+    if (typeof url === 'string') await this.admit(url)
+    if (method === 'Page.navigateToHistoryEntry') {
+      await this.admitHistoryEntry(params.entryId, on)
     }
-    if (HOUSEKEEPING.has(method)) return
-    if (typeof params.targetId === 'string') {
-      await this.admitTarget({ targetId: params.targetId })
+    if (HOUSEKEEPING.has(method) && !script) return
+    if (typeof targetId === 'string') {
+      await this.admitTarget({ targetId }, undefined, purpose)
     }
+    if (on.pageId !== undefined) await this.admitPage(on.pageId, purpose)
     // Target.sendMessageToTarget names its session in the parameters.
-    const session = sessionId ?? params.sessionId
-    if (typeof session === 'string') await this.admitTarget({}, session)
+    const session = on.sessionId ?? params.sessionId
+    if (typeof session === 'string') {
+      await this.admitTarget({}, session, purpose)
+    }
   }
 
-  private async admitTarget(params: Params, sessionId?: string): Promise<void> {
-    const { targetInfo } = (await this.ctx.session.cdp(
+  private async admitHistoryEntry(
+    entryId: unknown,
+    { pageId, sessionId }: { sessionId?: string; pageId?: number },
+  ): Promise<void> {
+    const browser = this.ctx.session
+    const session =
+      sessionId ??
+      (pageId === undefined
+        ? undefined
+        : (await browser.pages.getSession(pageId, { allowUnresponsive: true }))
+            .sessionId)
+    if (session === undefined) return
+    const history = (await browser.cdp(
+      'Page.getNavigationHistory',
+      {},
+      session,
+    )) as { entries?: { id: number; url: string }[] }
+    const entry = history.entries?.find((e) => e.id === entryId)
+    if (entry) await this.admit(entry.url)
+  }
+
+  /** Allows work on a target a script names, or on the one of its session. */
+  private async admitTarget(
+    params: Params,
+    sessionId: string | undefined,
+    purpose: PagePurpose,
+  ): Promise<void> {
+    const browser = this.ctx.session
+    const { targetInfo } = (await browser.cdp(
       'Target.getTargetInfo',
       params,
       sessionId,
-    )) as { targetInfo?: { url?: string } }
-    if (targetInfo?.url) await this.admit(targetInfo.url)
+    )) as { targetInfo?: { url?: string; targetId?: string } }
+    if (targetInfo?.url) await this.admit(targetInfo.url, { purpose })
+    if (!targetInfo?.targetId) return
+    // As a page it is judged by what it shows as well.
+    const { pages } = browser
+    const { targetId } = targetInfo
+    const find = async () =>
+      (await pages.list()).find((page) => page.targetId === targetId)
+    const page = pages.getInfoByTarget?.(targetId) ?? (await find())
+    if (page) await this.admitPage(page.pageId, purpose)
   }
 
   /** `run`'s view of the browser connection: every command is checked. */
@@ -482,44 +721,98 @@ export class GatedCall {
       session(sessionId: string): ProtocolApi
       rawSend: AnyFunction
       rawSendJson: AnyFunction
+      isConnected: AnyFunction
+      connectionEpoch: AnyFunction
+      onSessionEvent: AnyFunction
     }
-    return this.gatedApi(connection as ProtocolApi, undefined, undefined, {
-      session: (sessionId: string) =>
-        this.gatedApi(raw.session(sessionId), sessionId),
-      rawSend: async (method: string, params?: Params, sessionId?: string) => {
-        await this.admitRaw(method, params, sessionId)
-        return await raw.rawSend(method, params, sessionId)
+    return this.gatedApi(
+      connection as ProtocolApi,
+      {},
+      {
+        session: (sessionId: string) =>
+          this.gatedApi(raw.session(sessionId), { sessionId }),
+        rawSend: async (
+          method: string,
+          params?: Params,
+          sessionId?: string,
+        ) => {
+          await this.admitRaw(method, params, { sessionId })
+          return await raw.rawSend(method, params, sessionId)
+        },
+        rawSendJson: async (
+          method: string,
+          json: string,
+          sessionId?: string,
+        ) => {
+          await this.admitRaw(method, parseParams(json), { sessionId })
+          return await raw.rawSendJson(method, json, sessionId)
+        },
+        isConnected: () => raw.isConnected(),
+        connectionEpoch: () => raw.connectionEpoch(),
+        onSessionEvent: (...args: unknown[]) => raw.onSessionEvent(...args),
       },
-      rawSendJson: async (method: string, json: string, sessionId?: string) => {
-        await this.admitRaw(method, parseParams(json), sessionId)
-        return await raw.rawSendJson(method, json, sessionId)
+    )
+  }
+
+  /** The protocol's domains with every command checked, and nothing else. */
+  private gatedApi(
+    api: ProtocolApi,
+    on: { sessionId?: string; pageId?: number },
+    overrides: Record<string, unknown> = {},
+  ): ProtocolApi {
+    return new Proxy(Object.create(null) as ProtocolApi, {
+      get: (_, domain) => {
+        if (typeof domain !== 'string') return undefined
+        if (Object.hasOwn(overrides, domain)) return overrides[domain]
+        // Domains are capitalised; the connection's own socket is not one.
+        if (!/^[A-Z]/.test(domain)) return undefined
+        const commands = Reflect.get(api, domain, api)
+        if (!commands || typeof commands !== 'object') return undefined
+        return checkedMethods(commands, (command, args) =>
+          this.admitRaw(
+            `${domain}.${command}`,
+            args[0] as Params | undefined,
+            on,
+          ),
+        )
       },
     })
   }
+}
 
-  private gatedApi(
-    api: ProtocolApi,
-    sessionId?: string,
-    pageId?: number,
-    overrides: Record<string, unknown> = {},
-  ): ProtocolApi {
-    return new Proxy(api, {
-      get: (target, domain) => {
-        if (typeof domain === 'string' && domain in overrides) {
-          return overrides[domain]
-        }
-        const value = Reflect.get(target, domain, target)
-        if (typeof value === 'function') return value.bind(target)
-        if (!value || typeof value !== 'object') return value
-        return checkedMethods(value, async (command, args) => {
-          const method = `${String(domain)}.${command}`
-          if (pageId !== undefined && !HOUSEKEEPING.has(method)) {
-            await this.admitPage(pageId)
-          }
-          await this.admitRaw(method, args[0] as Params | undefined, sessionId)
-        })
-      },
-    })
+/** Whether the call clicks, types or runs a script in the page it names. */
+function changesPage(
+  def: Pick<ToolDefinition, 'name' | 'annotations'>,
+  args: Params,
+): boolean {
+  // A script's commands are judged one by one, and a navigation by address.
+  if (RUNS_CODE.has(def.name) || def.name === 'navigate') return false
+  if (def.name === 'console') return args.action === 'logpoint'
+  if (!drivesPage(def, args)) return false
+  const how =
+    def.name === 'act'
+      ? args.kind
+      : def.name === 'computer'
+        ? args.action
+        : undefined
+  return !LOOKS_AROUND.has(how)
+}
+
+/** `work`, undefined if it fails, or 'late' once `ms` have passed. */
+async function within<T>(
+  ms: number,
+  work: Promise<T>,
+): Promise<T | 'late' | undefined> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    return await Promise.race([
+      work.catch(() => undefined),
+      new Promise<'late'>((resolve) => {
+        timer = setTimeout(() => resolve('late'), ms)
+      }),
+    ])
+  } finally {
+    clearTimeout(timer)
   }
 }
 
@@ -535,6 +828,27 @@ function overlay<T extends object>(
       }
       const value = Reflect.get(target, property, target)
       return typeof value === 'function' ? value.bind(target) : value
+    },
+  })
+}
+
+/**
+ * A view of `target` for a script: its methods and plain values. The objects
+ * it is built from stay hidden, and so does `target` itself.
+ */
+function methodsOnly<T extends object>(
+  target: T,
+  overrides: Record<string, unknown> = {},
+): T {
+  return new Proxy(Object.create(null) as T, {
+    get(_, property) {
+      if (typeof property === 'string' && Object.hasOwn(overrides, property)) {
+        return overrides[property]
+      }
+      if (property === 'constructor') return undefined
+      const value = Reflect.get(target, property, target)
+      if (typeof value === 'function') return value.bind(target)
+      return typeof value === 'object' ? undefined : value
     },
   })
 }
