@@ -23,3 +23,36 @@ export async function assertTakesFiles(
     )
   }
 }
+
+const TYPED_FIELD_FN = `function(){
+  if(this.localName==='input'||this.localName==='textarea') return !this.matches(':disabled');
+  return !!this.isContentEditable;
+}`
+
+/**
+ * Whether the element itself can take the keyboard for typing. False for a
+ * stand-in that opens an editor when clicked, a disabled field included: pages
+ * lay something over one to notice the click.
+ */
+export async function isTypedField(
+  session: ProtocolApi,
+  backendNodeId: number,
+): Promise<boolean> {
+  return (await callOnElement(session, backendNodeId, TYPED_FIELD_FN)) === true
+}
+
+// <body> is the active element when nothing is, and contains every field, so an
+// active element around this one only counts when it is the editor it is in.
+const HOLDS_FOCUS_FN = `function(){
+  var active=this.getRootNode().activeElement;
+  if(!active) return false;
+  return active===this||this.contains(active)||(!!active.isContentEditable&&active.contains(this));
+}`
+
+/** Whether the element, or something inside it, is its document's active element. */
+export async function holdsFocus(
+  session: ProtocolApi,
+  backendNodeId: number,
+): Promise<boolean> {
+  return (await callOnElement(session, backendNodeId, HOLDS_FOCUS_FN)) === true
+}
