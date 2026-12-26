@@ -68,6 +68,15 @@ describe('toScheduledJob', () => {
     expect(job.providerId).toBeUndefined()
     expect(job.scheduleInterval).toBeUndefined()
   })
+
+  it('says a provider was deleted only while the task has no other one', () => {
+    const lost = { deletedProviderName: 'My Claude' }
+    expect(toScheduledJob(jobRow(lost)).deletedProviderName).toBe('My Claude')
+    expect(
+      toScheduledJob(jobRow({ ...lost, providerId: 'other' }))
+        .deletedProviderName,
+    ).toBeUndefined()
+  })
 })
 
 describe('toScheduledJobPayload', () => {

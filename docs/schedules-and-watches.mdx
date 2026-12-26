@@ -67,6 +67,10 @@ issues.
 - Tasks always run in [Full access](access-modes.mdx): Roo usually doesn’t ask before it clicks, sends
   or changes things. On a Mac it still asks before it deletes something in another app, unless the
   task says so.
+- If you delete the agent or model a task runs on, the task stays but does not run. Its
+  card says so, and each missed run is listed as failed with that reason. Edit the task and
+  choose another one. A task that never had one of its own goes on with your next default;
+  if nothing is left, it waits like the others.
 - An unreachable local server counts as a failed attempt and is retried like any other.
   If the final retry fails and notifications are on, the **Scheduled task failed**
   notification shows the task name, error and number of attempts.

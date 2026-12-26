@@ -7,6 +7,11 @@ export interface ScheduledJob {
   scheduleInterval?: number
   enabled: boolean
   providerId?: string
+  /**
+   * The agent or model the task was set to run on, when that was deleted. Such
+   * a task does not run until another one is chosen. Set by the server only.
+   */
+  deletedProviderName?: string
   createdAt: string
   updatedAt: string
   lastRunAt?: string
