@@ -431,3 +431,24 @@ describe.skipIf(!isolated)('a custom MCP server missing from a chat', () => {
     expect(chat.builds()).toBe(2)
   })
 })
+
+describe.skipIf(!isolated)('a custom MCP server that stops working', () => {
+  it('does not hold up a chat that closes its connection', async () => {
+    let asleep = false
+    const answer = mcpServer(['find_note'])
+    const server = serve(async (request) => {
+      if (request.method === 'DELETE') return new Promise<Response>(() => {})
+      if (asleep) return new Response('offline', { status: 503 })
+      const response = await answer(request)
+      response.headers.set('mcp-session-id', 'abc')
+      return response
+    })
+    const chat = openChat([`http://127.0.0.1:${server.port}/mcp`])
+    expect((await chat.send('one')).tools).toContain('find_note')
+
+    asleep = true
+    const after = await chat.send('two', { accessMode: 'auto' })
+    expect(chat.builds()).toBe(2)
+    expect(after.tools).not.toContain('find_note')
+  }, 15_000)
+})
