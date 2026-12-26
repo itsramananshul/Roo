@@ -11,7 +11,12 @@ import {
   type ToolContext,
   textResult,
 } from './framework'
-import { checkTabDrive, openerTabId, releaseTabLive } from './tab-guard'
+import {
+  checkTabDrive,
+  claimOwnPopups,
+  openerTabId,
+  releaseTabLive,
+} from './tab-guard'
 
 export const tabs = defineTool({
   name: 'tabs',
@@ -73,6 +78,7 @@ export const tabs = defineTool({
         const pages = await ctx.session.pages.list()
         const ownership = tabOwnershipOf(ctx.session)
         ownership.retainOnly(pages.map((p) => p.tabId))
+        claimOwnPopups(ctx.session, ctx.caller)
         const owners = pages.map((p) => ownership.view(p.tabId, ctx.caller))
         const lines = pages.map((p, i) =>
           formatPageLine(p, ctx.caller ? owners[i] : undefined),

@@ -24,6 +24,7 @@ import {
   claimingSession,
   drivesPage,
   noteTabUse,
+  watchOwnPopups,
 } from './tab-guard'
 
 export type ToolInputSchema = ZodObject<ZodRawShape>
@@ -562,6 +563,7 @@ export async function executeTool(
     if (refusal) return errorResult(`${def.name}: ${refusal}`)
   }
   noteTabUse(session, caller, args.page)
+  const claimPopups = await watchOwnPopups(session, caller, def.name, args.page)
   try {
     return await runTool(def, args, {
       ...ctx,
@@ -570,6 +572,7 @@ export async function executeTool(
   } finally {
     // Again now: the call itself may have been a long one.
     noteTabUse(session, caller, args.page)
+    await claimPopups?.()
   }
 }
 

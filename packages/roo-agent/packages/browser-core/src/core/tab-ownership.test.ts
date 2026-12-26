@@ -81,14 +81,18 @@ describe('TabOwnership', () => {
     expect(ownership.checkDrive(4, alice).ok).toBe(true)
   })
 
-  it('lets popups inherit their opener owner', () => {
+  it('tells a tab the caller opened from one the user handed over', () => {
     const ownership = new TabOwnership()
     ownership.claim(1, alice)
-    expect(ownership.checkDrive(2, alice, 1)).toEqual({
-      ok: true,
-      claimed: true,
-    })
-    expect(ownership.checkDrive(9, bob, 1).ok).toBe(false)
+    ownership.checkDrive(2, { ...alice, grantedTabIds: [2] })
+    expect(ownership.openedBy(1, alice)).toBe(true)
+    expect(ownership.openedBy(1, bob)).toBe(false)
+    // Also in later turns, which no longer grant it.
+    expect(ownership.openedBy(2, alice)).toBe(false)
+    // The user started a turn on the agent's own tab.
+    expect(ownership.openedBy(1, { ...alice, grantedTabIds: [1] })).toBe(false)
+    ownership.mark(1, alice, 'released')
+    expect(ownership.openedBy(1, alice)).toBe(false)
   })
 
   it('lets a caller show only the tabs it works in, without claiming', () => {

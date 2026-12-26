@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'bun:test'
+import { describe, expect, it, setSystemTime } from 'bun:test'
 import type { CdpConnection } from './connection'
 import { PageUiTracker } from './page-ui'
 
@@ -152,6 +152,25 @@ describe('PageUiTracker', () => {
       userGesture: true,
     })
     expect(tracker.popupsSince(tracker.popupCursor())).toEqual([])
+  })
+
+  it('does not take a tab opened later for a popup that was blocked', () => {
+    const cdp = fakeConnection()
+    const tracker = new PageUiTracker(cdp.connection)
+    tracker.bindPage(1, 'S1', 'T1')
+    const url = 'https://ads.test/'
+    cdp.emitSession(
+      'Page.windowOpen',
+      { url, windowName: '', windowFeatures: [], userGesture: true },
+      'S1',
+    )
+    setSystemTime(Date.now() + 60_000)
+    cdp.emitRoot('Target.targetCreated', {
+      targetInfo: { targetId: 'T9', type: 'page', url },
+    })
+    setSystemTime()
+    expect(tracker.recentPopups()).toHaveLength(1)
+    expect(tracker.recentPopups()[0]?.targetId).toBeUndefined()
   })
 
   it('records opener-only popups (noopener links still carry openerId)', () => {
