@@ -256,6 +256,14 @@ const NAVIGATION_GUARD_EXEMPT: ReadonlySet<string> = new Set([
 ])
 
 /**
+ * Tools that wait for a slow server themselves once they have clicked. A
+ * download link is a navigation until the server answers with the file, and
+ * handing the call back would lose the file and click again on the repeat.
+ * Only a navigation from before the call holds them.
+ */
+const OWN_NAVIGATION_EXEMPT: ReadonlySet<string> = new Set(['download'])
+
+/**
  * Tools whose own work may keep the page's main thread busy on purpose (the
  * agent's script, a site's WebMCP tool, a performance trace).
  */
@@ -312,7 +320,7 @@ function busyProbe(
 function watchPageHold(
   session: BrowserSession,
   pageId: number,
-  watch: { navigation: boolean; busy: boolean },
+  watch: { navigation: boolean; ownNavigation: boolean; busy: boolean },
 ): { held: Promise<PageHold>; dispose: () => void } {
   const tracker = pageUiOf(session)
   if (!tracker) return { held: new Promise(() => {}), dispose: () => {} }
@@ -335,6 +343,7 @@ function watchPageHold(
         : undefined
       if (
         navigation &&
+        (watch.ownNavigation || navigation.startedAt < startedAt) &&
         now - Math.max(startedAt, navigation.startedAt) >= navigationGraceMs
       ) {
         resolve({ kind: 'navigation', navigation })
@@ -447,6 +456,7 @@ async function raceHold<T>(
       ? undefined
       : watchPageHold(ctx.session, page, {
           navigation: watchNavigation,
+          ownNavigation: !OWN_NAVIGATION_EXEMPT.has(def.name),
           busy: watchNavigation && !BUSY_GUARD_EXEMPT.has(def.name),
         })
   let started: StartedWork<T> | undefined = parking?.resumed

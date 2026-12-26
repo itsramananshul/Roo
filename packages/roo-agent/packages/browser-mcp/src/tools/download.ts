@@ -71,13 +71,16 @@ export const download = defineTool({
         dir,
         async () => {
           cursor = tracker.cursor()
-          await ctx.session.input(args.page).click(args.ref)
-          const begun = await tracker.waitForStart(
+          const start = tracker.waitForStart(
             cursor,
             boundedByBudget(DOWNLOAD_START_CHECK_IN_MS, budget),
             ctx.signal,
             fromThisPage,
           )
+          // The click itself may only return once the server has answered, so
+          // it must not hold up the check-in.
+          const click = ctx.session.input(args.page).click(args.ref)
+          const begun = await Promise.race([start, click.then(() => start)])
           if (begun) {
             await tracker.waitForFolder(
               begun.guid,
