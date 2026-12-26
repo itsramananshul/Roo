@@ -45,6 +45,32 @@ function kids(el, ctx) {
   return r;
 }
 
+// '\\v' marks where a line starts or ends: one line break in the end, however
+// many blocks meet there (resolveLines), and a space inside a table cell.
+var LINE = /^(block|flow-root|flex|grid|list-item|-webkit-box|table|table-caption|table-row|table-(row|header|footer)-group)$/;
+
+// Text of an element without markdown of its own, kept apart from its
+// neighbours the way the page shows it.
+function box(el, t) {
+  var d = getComputedStyle(el).display;
+  if (d === 'table-cell') return t + ' ';
+  return LINE.test(d) ? '\\v' + t + '\\v' : t;
+}
+
+function oneLine(t) {
+  return t.replace(/[ \\v]+/g, function(m) { return m.indexOf('\\v') < 0 ? m : ' '; });
+}
+
+function resolveLines(t) {
+  return t.replace(/[ \\v]+/g, function(m, at) {
+    var last = m.lastIndexOf('\\v');
+    if (last < 0) return m;
+    // A nested list item keeps its indent.
+    var item = /^(- |1\\. )/.test(t.substr(at + m.length, 3));
+    return '\\v' + (item ? m.slice(last + 1) : '');
+  }).replace(/\\n\\v|\\v\\n/g, '\\n').replace(/\\v/g, '\\n');
+}
+
 function fmtTable(tableEl, ctx) {
   var rows = [];
   var sepAfter = 0;
@@ -58,7 +84,7 @@ function fmtTable(tableEl, ctx) {
       var tag = c.tagName;
       if (tag === 'TH' || tag === 'TD') {
         var txt = walk(c, cellCtx).trim()
-          .replace(/\\n+/g, ' ').replace(/ {2,}/g, ' ').replace(/\\|/g, '\\\\|');
+          .replace(/[\\n\\v]+/g, ' ').replace(/ {2,}/g, ' ').replace(/\\|/g, '\\\\|');
         cells.push(txt);
         if (tag === 'TH') isHeader = true;
       }
@@ -117,7 +143,7 @@ function walk(node, ctx) {
   switch (T) {
     case 'H1': case 'H2': case 'H3': case 'H4': case 'H5': case 'H6':
       if (o.viewport && outOfView(el)) return '';
-      t = kids(el, ctx).trim();
+      t = oneLine(kids(el, ctx).trim());
       if (!t) return '';
       var lvl = T.charCodeAt(1) - 48;
       return '\\n\\n' + '#'.repeat(lvl) + ' ' + t + '\\n\\n';
@@ -128,15 +154,16 @@ function walk(node, ctx) {
       return t ? '\\n\\n' + t + '\\n\\n' : '';
 
     case 'A':
-      t = kids(el, ctx).trim().replace(/\\n+/g, ' ');
+      var inside = kids(el, ctx);
+      t = oneLine(inside.trim()).replace(/\\n+/g, ' ');
       if (!t) {
         var img = el.querySelector('img');
         if (img) t = img.alt || '';
       }
       if (!t) return '';
-      if (!o.links) return t;
       var href = el.href;
-      if (!href || href.startsWith('javascript:')) return t;
+      if (!o.links || !href || href.startsWith('javascript:'))
+        return inside.indexOf('\\v') < 0 ? box(el, t) : '\\v' + t + '\\v';
       return '[' + t + '](' + href + ')';
 
     case 'IMG':
@@ -176,7 +203,7 @@ function walk(node, ctx) {
 
     case 'BLOCKQUOTE':
       if (o.viewport && outOfView(el)) return '';
-      t = kids(el, ctx).trim();
+      t = resolveLines(kids(el, ctx)).trim();
       if (!t) return '';
       return '\\n\\n' + t.split('\\n').map(function(l) { return '> ' + l; }).join('\\n') + '\\n\\n';
 
@@ -204,7 +231,7 @@ function walk(node, ctx) {
 
     case 'TABLE':
       if (o.viewport && outOfView(el)) return '';
-      if (ctx.td > 0) return kids(el, ctx);
+      if (ctx.td > 0) return box(el, kids(el, ctx));
       return fmtTable(el, ctx);
 
     case 'BR': return '\\n';
@@ -229,10 +256,10 @@ function walk(node, ctx) {
       return '';
 
     default:
-      return kids(el, ctx);
+      return box(el, kids(el, ctx));
   }
 }
 
 var md = walk(root, {pre: false, ld: 0, lt: 'ul', td: 0});
-return md.replace(/\\n{3,}/g, '\\n\\n').trim();
+return resolveLines(md).replace(/\\n{3,}/g, '\\n\\n').trim();
 })`
