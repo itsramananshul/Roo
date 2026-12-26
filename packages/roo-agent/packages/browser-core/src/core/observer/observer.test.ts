@@ -79,8 +79,9 @@ function stubObserverHarness(state: StubState): Observer {
     },
     DOM: {
       getOuterHTML: async () => ({ outerHTML: state.markup ?? '' }),
-      resolveNode: async () => {
-        throw new Error('No node with given id')
+      resolveNode: async ({ backendNodeId }: { backendNodeId: number }) => {
+        if (backendNodeId !== 99) throw new Error('No node with given id')
+        return { object: { objectId: 'document' } }
       },
       describeNode: async () => ({
         node: { contentDocument: { frameId: 'child' } },
@@ -98,6 +99,8 @@ function stubObserverHarness(state: StubState): Observer {
     },
     Runtime: {
       evaluate: async () => ({ result: { value: [] } }),
+      // The text of the document's style rules.
+      callFunctionOn: async () => ({ result: { value: '' } }),
     },
   } as unknown as ProtocolApi
 
