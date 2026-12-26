@@ -1107,6 +1107,42 @@ def _floats(values, name):
         raise UserError('%s must be a list of numbers' % name)
 
 
+# The places between two samples where a curve is torn, at a pole or a step, and
+# whether it grows without end anywhere. Between two points of a connected curve
+# the difference disappears as they come closer; at a tear it stays or grows.
+def _find_tears(values, xs, ys):
+    import numpy as np
+    finite = ys[np.isfinite(ys)]
+    if finite.size < 2:
+        return np.array([], dtype=int), bool(np.isinf(ys).any())
+    low, high = np.percentile(finite, [5, 95])
+    jumps = np.abs(np.diff(ys))
+    size = np.maximum(np.abs(ys[:-1]), np.abs(ys[1:]))
+    # Smaller differences are rounding, or too small to see.
+    at = np.flatnonzero(np.isfinite(jumps) & (jumps > 1e-6 * (high - low) + 1e-9 * size + 1e-12))
+    a, b, fa, fb = xs[at], xs[at + 1], ys[at], ys[at + 1]
+    for _ in range(40):
+        # Not the exact middle, where 1/x and sin(x)/x have no value.
+        middle = a + (b - a) * 0.4871
+        fm = values(middle)
+        left = np.abs(fm - fa) >= np.abs(fb - fm)
+        a, fa = np.where(left, a, middle), np.where(left, fa, fm)
+        b, fb = np.where(left, middle, b), np.where(left, fm, fb)
+    after = np.nan_to_num(np.abs(fb - fa), nan=np.inf)
+    # A pole with the same sign on both sides, such as 1/x^2, is not a tear.
+    peak = int(np.nanargmax(np.where(np.isfinite(ys), np.abs(ys), np.nan)))
+    lo, hi = xs[max(peak - 1, 0)], xs[min(peak + 1, len(xs) - 1)]
+    top = abs(ys[peak])
+    for _ in range(20):
+        near = np.linspace(lo, hi, 9)
+        heights = np.nan_to_num(np.abs(values(near)), nan=0)
+        best = int(heights.argmax())
+        lo, hi = near[max(best - 1, 0)], near[min(best + 1, 8)]
+        top = max(top, heights[best])
+    endless = np.isinf(ys).any() or (after > 10 * jumps[at]).any() or top > 10 * abs(ys[peak])
+    return at[after > 0.2 * jumps[at]], bool(endless)
+
+
 def op_plot_function(req):
     import numpy as np
     sympy = _sympy()[0]
@@ -1123,23 +1159,26 @@ def op_plot_function(req):
     xs = np.linspace(lo, hi, int(req.get('samples') or 800))
     fig, ax = plt.subplots()
     labels = req.get('labels') or []
+    poles = False
     for index, text in enumerate(exprs):
         expr = _parse(text, [var_name])
         extra = expr.free_symbols - {var}
         if extra:
             raise UserError('%s has other free symbols (%s); substitute numbers first' % (text, ', '.join(s.name for s in extra)))
         f = sympy.lambdify(var, expr, modules=['numpy'])
-        with np.errstate(all='ignore'):
-            ys = np.asarray(f(xs), dtype=complex) * np.ones_like(xs)
-        ys = np.where(np.abs(ys.imag) < 1e-12, ys.real, np.nan)
+
+        def values(at):
+            with np.errstate(all='ignore'):
+                found = np.asarray(f(at), dtype=complex) + np.zeros_like(at)
+            return np.where(np.abs(found.imag) < 1e-12, found.real, np.nan)
+
+        ys = values(xs)
         # Break the line at poles instead of drawing a vertical spike.
-        jumps = np.abs(np.diff(ys))
-        finite = jumps[np.isfinite(jumps)]
-        if finite.size:
-            cutoff = np.nanmedian(finite) * 1000 + 1e-12
-            ys[1:][jumps > cutoff] = np.nan
+        with np.errstate(all='ignore'):
+            tears, endless = _find_tears(values, xs, ys)
+        poles = poles or endless
         label = labels[index] if index < len(labels) else '$%s$' % sympy.latex(expr)
-        ax.plot(xs, ys, label=label)
+        ax.plot(np.insert(xs, tears + 1, xs[tears]), np.insert(ys, tears + 1, np.nan), label=label)
     if req.get('ylim'):
         ax.set_ylim(*[float(v) for v in req['ylim']])
     else:
@@ -1151,7 +1190,7 @@ def op_plot_function(req):
             # central part of the values instead of the full range.
             lo_y, hi_y = np.percentile(allv, [5, 95])
             full_lo, full_hi = float(allv.min()), float(allv.max())
-            if hi_y > lo_y and full_hi - full_lo > 4 * (hi_y - lo_y):
+            if poles and hi_y > lo_y and full_hi - full_lo > 4 * (hi_y - lo_y):
                 span = hi_y - lo_y
                 ax.set_ylim(max(full_lo, lo_y - span / 2), min(full_hi, hi_y + span / 2))
     ax.axhline(0, color='#999999', linewidth=0.8)
