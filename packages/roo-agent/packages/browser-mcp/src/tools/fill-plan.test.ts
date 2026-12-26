@@ -1223,6 +1223,16 @@ Prof Barbara Liskov, phone +1 555 000 2222`
       'Book a doctor',
       "Book a doctor's appointment",
       'Volunteer as a teacher',
+      'Contact a real estate agent',
+      'Connect with an agent',
+      'Message landlord',
+      'Schedule an appointment with a doctor',
+      'Schedule an appointment with your doctor',
+      'Book a free consultation with one of our tax lawyers',
+      'Arrange a viewing with the agent',
+      'Request a call back from an agent',
+      'Doctor appointment',
+      'Pet adoption',
       'Pet insurance',
       'Kids club booking',
       'Your manager will see this',
@@ -1242,6 +1252,16 @@ Prof Barbara Liskov, phone +1 555 000 2222`
       'Agent',
       'Information about your doctor',
       'Contact your landlord',
+      "Contact a real estate agent's details",
+      'Get the name of a doctor',
+      'Get the phone number of the agent',
+      'Contact information for the doctor',
+      'Schedule an appointment with a doctor: doctor details',
+      'Add a real estate agent',
+      'Doctor',
+      "Doctor's details",
+      'Doctor appointment contact person',
+      'Refer a doctor',
       'Contact details of the doctor',
       'Contact the doctor details',
       'Contact person (landlord)',
@@ -1257,6 +1277,29 @@ Prof Barbara Liskov, phone +1 555 000 2222`
         undefined,
         undefined,
       ])
+    }
+  })
+
+  it('keep the own details out of the fields of an agent or a doctor', () => {
+    for (const [section, role] of [
+      ['Contact a real estate agent', 'Agent'],
+      ['Schedule an appointment with a doctor', 'Doctor'],
+    ]) {
+      const fields = ['Name', `${role}'s name`, `${role} phone`, 'Email'].map(
+        (label) => ({ label, section }),
+      )
+      expect(filled(fields, me)).toEqual([
+        'Ada Lovelace',
+        undefined,
+        undefined,
+        'ada@example.com',
+      ])
+      // Nor the details of the agent into the own fields.
+      expect(
+        filled(fields, {
+          [role]: { name: 'Bob Ray', phone: '+1 555 000 9999' },
+        }),
+      ).toEqual([undefined, 'Bob Ray', '+1 555 000 9999', undefined])
     }
   })
 
