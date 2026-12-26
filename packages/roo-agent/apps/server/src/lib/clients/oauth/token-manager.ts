@@ -421,8 +421,14 @@ export class OAuthTokenManager {
         provider,
         status: response.status,
       })
-      this.store.deleteTokens(this.rooId, provider)
       const providerName = providerConfig.name
+      // A busy or broken sign-in server says nothing about the saved sign-in.
+      if (response.status === 429 || response.status >= 500) {
+        throw new Error(
+          `${providerName} could not renew the sign-in right now (status ${response.status}). Try again in a moment.`,
+        )
+      }
+      this.store.deleteTokens(this.rooId, provider)
       throw new Error(`${providerName} session expired. Please re-login.`)
     }
 
