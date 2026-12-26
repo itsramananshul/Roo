@@ -68,7 +68,10 @@ export function parseAppearance(saved: unknown): Appearance {
   }
 }
 
-/** Puts the mode and both looks on <html>, where global.css reads them. */
+/**
+ * Puts the mode and both looks on <html>, where global.css reads them. The
+ * browser reads color-scheme for what it draws itself, such as scrollbars.
+ */
 export function applyAppearance(
   root: HTMLElement,
   appearance: Appearance,
@@ -84,6 +87,7 @@ export function applyAppearance(
     `roo-dark-${appearance.darkLook}`,
     `roo-light-${appearance.lightLook}`,
   )
+  root.style.colorScheme = mode
 }
 
 /**

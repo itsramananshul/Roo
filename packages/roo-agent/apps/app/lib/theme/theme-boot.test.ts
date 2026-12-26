@@ -61,6 +61,17 @@ describe('theme-boot', () => {
     expect(pageClasses()).toContain('dark')
   })
 
+  it('tells the browser the mode, so it draws matching scrollbars', async () => {
+    remembered = '{"theme":"dark","darkLook":"glow","lightLook":"glow"}'
+    await boot()
+    expect(document.documentElement.style.colorScheme).toBe('dark')
+    // Light in Roo stays light in a browser whose own Mode is Dark.
+    browserIsDark = true
+    remembered = '{"theme":"light","darkLook":"glow","lightLook":"glow"}'
+    await boot()
+    expect(document.documentElement.style.colorScheme).toBe('light')
+  })
+
   it('reads the saved choice on the first page after an update', async () => {
     saved = { theme: 'dark', darkLook: 'neutral' }
     await boot()
