@@ -784,6 +784,27 @@ describe('runMacApps refusals', () => {
     expect(result.text).toContain('Nothing was done')
   })
 
+  it('says what covers an element instead of claiming a click', async () => {
+    const { ctx, refOf } = await withTree()
+    const covered = { ...ctx }
+    covered.run = async () => ({
+      ok: true,
+      value: {
+        error: 'covered',
+        at: { x: 440, y: 250 },
+        now: { role: 'AXButton', title: 'Send' },
+        app: { pid: 7, name: 'Mail', bundleId: 'com.apple.mail' },
+      },
+    })
+    const result = await runMacApps(
+      input({ action: 'click', ref: refOf('Button "Cancel"') }),
+      covered,
+    )
+    expect(result.isError).toBe(true)
+    expect(result.text).toContain('Button "Send" in Mail is at 440,250 instead')
+    expect(result.text).toContain('Nothing was clicked')
+  })
+
   it('returns the exact permission steps', async () => {
     const denied = fakeRunner(
       () => ({ ok: false, kind: 'accessibility' }) as ScriptOutcome,
