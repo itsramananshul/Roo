@@ -97,6 +97,20 @@ export function isPathInside(root: string, candidate: string): boolean {
   )
 }
 
+/**
+ * True for a Windows path on a network share other than the one that holds
+ * the output folder. Looking such a path up makes Windows connect to that
+ * computer, so it is refused before realpath.
+ */
+export function isOtherShare(path: string, outputRoot: string): boolean {
+  const { root } = win32.parse(win32.resolve(path))
+  return (
+    root.startsWith('\\\\') &&
+    root.toLowerCase() !==
+      win32.parse(win32.resolve(outputRoot)).root.toLowerCase()
+  )
+}
+
 async function canonical(path: string): Promise<string> {
   return await realpath(path).catch(() => resolve(path))
 }

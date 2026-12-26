@@ -15,7 +15,8 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { createFilesRoutes, isOtherShare } from '../../../src/api/routes/files'
+import { isOtherShare } from '@roo/browser-mcp/documents/read-policy'
+import { createFilesRoutes } from '../../../src/api/routes/files'
 
 let root = ''
 let outputDir = ''

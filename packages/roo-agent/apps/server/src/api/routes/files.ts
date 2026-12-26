@@ -30,10 +30,10 @@ import {
   join,
   relative,
   resolve,
-  win32,
 } from 'node:path'
 import { zValidator } from '@hono/zod-validator'
 import { mediaTypeForName } from '@roo/browser-mcp/documents/formats'
+import { isOtherShare } from '@roo/browser-mcp/documents/read-policy'
 import { Hono } from 'hono'
 import { z } from 'zod'
 import { getToolOutputDir } from '../../lib/data-dir'
@@ -96,20 +96,6 @@ function isInside(root: string, candidate: string): boolean {
     !rel.startsWith('../') &&
     !rel.startsWith('..\\') &&
     !isAbsolute(rel)
-  )
-}
-
-/**
- * True for a Windows path on a network share other than the one that holds
- * the output folder. Looking such a path up makes Windows connect to that
- * computer, so it is refused before realpath.
- */
-export function isOtherShare(path: string, outputRoot: string): boolean {
-  const { root } = win32.parse(win32.resolve(path))
-  return (
-    root.startsWith('\\\\') &&
-    root.toLowerCase() !==
-      win32.parse(win32.resolve(outputRoot)).root.toLowerCase()
   )
 }
 
