@@ -1,6 +1,7 @@
 import { isUtf8 } from 'node:buffer'
 import { constants } from 'node:fs'
 import { open, stat } from 'node:fs/promises'
+import { join } from 'node:path'
 import { decodeText } from '@roo/browser-mcp/documents/text'
 import { type Tool, tool } from 'ai'
 import { z } from 'zod/v4'
@@ -15,6 +16,7 @@ import {
   toModelOutput,
   truncateLine,
   walkFiles,
+  workspacePrefix,
 } from './utils'
 
 const TOOL_NAME = 'filesystem_grep'
@@ -198,7 +200,7 @@ function formatMatches(matches: GrepMatch[], context: number): string {
 export function createGrepTool(cwd: string): Tool {
   return tool({
     description:
-      'Search file contents using a regular expression. Returns matching lines with file paths and line numbers. Searches recursively, skipping binary files and common build directories (node_modules, .git, dist, etc.).',
+      'Search file contents using a regular expression. Returns matching lines with file paths, relative to the selected workspace, and line numbers. Searches recursively, skipping binary files and common build directories (node_modules, .git, dist, etc.).',
     inputSchema: z.object({
       pattern: z
         .string()
@@ -305,15 +307,19 @@ export function createGrepTool(cwd: string): Tool {
           totalMatchCount = fileMatches.filter((m) => m.isMatch).length
           if (notUtf8.has(searchPath)) notEditable.push(relPath)
         } else {
-          const isCovered = (relPath: string) =>
-            !isBinaryPath(relPath) && (globMatcher?.match(relPath) ?? true)
-          const files = walkFiles(searchPath, searchPath, (relPath) => {
-            if (isCovered(relPath)) unopened.push(relPath)
+          const prefix = await workspacePrefix(cwd, searchPath)
+          const isCovered = (path: string) =>
+            !isBinaryPath(path) &&
+            (!globMatcher ||
+              globMatcher.match(path) ||
+              globMatcher.match(join(prefix, path)))
+          const files = walkFiles(searchPath, searchPath, (path) => {
+            if (isCovered(path)) unopened.push(join(prefix, path))
           })
           for await (const file of files) {
             if (signal?.aborted) break
-            const relPath = file.path
-            if (!isCovered(relPath)) continue
+            if (!isCovered(file.path)) continue
+            const relPath = join(prefix, file.path)
 
             const content = await readGrepFileContent(
               file.realPath,
