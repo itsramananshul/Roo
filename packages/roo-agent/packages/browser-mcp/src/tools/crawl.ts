@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { chmod, readFile, writeFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
+import { ensureInputFocus } from '@roo/browser-core/core/input/focus'
 import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
 import { z } from 'zod/v4'
 import { resolveReadableDocumentPath } from '../documents/read-policy'
@@ -1099,6 +1100,8 @@ class CrawlRunner {
         )
         if (!clicked) break
       } else {
+        // A hidden tab gets no scroll events, so the page would never load more.
+        await ensureInputFocus(await this.session(worker.page))
         await this.evaluate(
           worker.page,
           `(${scrollPassInPage.toString()})(true)`,

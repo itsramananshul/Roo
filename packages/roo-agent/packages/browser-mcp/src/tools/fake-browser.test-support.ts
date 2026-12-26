@@ -30,6 +30,8 @@ export interface FakePage {
   status: number
   document: Document
   window: Window & typeof globalThis
+  /** Focus emulation is on: the background page counts as shown. */
+  shown?: boolean
   /** How far the page is scrolled; not at all when absent. */
   scroll?: { x: number; y: number }
 }
@@ -236,6 +238,11 @@ export function createFakeBrowser(
       },
       releaseObjectGroup: async () => ({}),
       releaseObject: async () => ({}),
+    },
+    Emulation: {
+      setFocusEmulationEnabled: async (params: { enabled: boolean }) => {
+        page.shown = params.enabled
+      },
     },
     Page: {
       getLayoutMetrics: async () => ({
