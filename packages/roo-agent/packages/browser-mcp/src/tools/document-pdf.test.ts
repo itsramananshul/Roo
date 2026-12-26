@@ -47,4 +47,33 @@ describe('renderHtmlToPdf', () => {
       { landscape: false, paperWidth: 8.5, paperHeight: 11 },
     ])
   })
+
+  it('waits for a document that a script is still holding up', async () => {
+    // A page whose parser waits for an online script: the rest of the
+    // document, the image included, does not exist yet.
+    const page = Object.assign(new EventTarget(), {
+      readyState: 'loading',
+      images: [] as unknown[],
+      fonts: { ready: Promise.resolve() },
+    })
+    const { ctx, printed } = fakeTab((expression) =>
+      new Function('document', `return ${expression}`)(page),
+    )
+    const done = renderHtmlToPdf(ctx, '<script src="slow.js"></script>', {
+      paperSize: 'a4',
+    })
+    await Bun.sleep(20)
+    expect(printed).toHaveLength(0)
+
+    const image = Object.assign(new EventTarget(), { complete: false })
+    page.images.push(image)
+    page.readyState = 'complete'
+    page.dispatchEvent(new Event('readystatechange'))
+    await Bun.sleep(20)
+    expect(printed).toHaveLength(0)
+
+    image.dispatchEvent(new Event('load'))
+    await done
+    expect(printed).toHaveLength(1)
+  })
 })

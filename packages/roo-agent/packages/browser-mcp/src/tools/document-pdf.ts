@@ -51,25 +51,32 @@ ${trimmed}
 }
 
 /**
- * Waits for web fonts and in-flight images before printing. Chromium prints
- * whatever has loaded at the moment of the call, so a logo that is still
- * fetching would otherwise be a blank box in the PDF. Capped because an
- * unreachable image host must not stall the tool.
+ * Waits for the whole document, web fonts and in-flight images before
+ * printing. Chromium prints whatever has loaded at the moment of the call, so
+ * a logo that is still fetching would otherwise be a blank box in the PDF, and
+ * everything after a script that is still fetching would be missing. Capped
+ * because an unreachable host must not stall the tool.
  */
 async function waitForRender(session: ProtocolApi): Promise<void> {
   const settled = session.Runtime.evaluate({
-    expression: `new Promise((resolve) => {
+    expression: `(async () => {
+      if (document.readyState !== 'complete') {
+        await new Promise((done) => {
+          document.addEventListener('readystatechange', () => {
+            // The page's own load handlers run right after 'complete'.
+            if (document.readyState === 'complete') setTimeout(done, 0)
+          })
+        })
+      }
       const pending = [...document.images]
         .filter((image) => !image.complete)
         .map((image) => new Promise((done) => {
           image.addEventListener('load', done, { once: true })
           image.addEventListener('error', done, { once: true })
         }))
-      Promise.all([document.fonts.ready, ...pending]).then(
-        () => resolve(true),
-        () => resolve(true),
-      )
-    })`,
+      await Promise.all([document.fonts.ready, ...pending]).catch(() => {})
+      return true
+    })()`,
     awaitPromise: true,
     returnByValue: true,
   })
