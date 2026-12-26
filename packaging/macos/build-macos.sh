@@ -634,16 +634,25 @@ CDP_PORT="$(free_port "$CDP_PORT")" || { echo "No free debugging port."; exit 1;
 # Logs of 0.0.200 and earlier can hold text an agent printed. Each is cleared
 # once, here, where this profile's server does not run, and only while no other
 # profile's does, as they share these files. The marker names those still to be
-# cleared, so the next start tries only them again. Nothing is deleted in a
-# folder that is a link: what it leads to may not be Roo's. Keep this equal to
-# ClearOldLogs in RooLauncher.cs.
+# cleared, so the next start tries only them again, or says "all cleared". One
+# that is empty or a link says nothing, and it is replaced as a whole: never
+# half written, never through a link. Nothing is deleted in a folder that is a
+# link: what it leads to may not be Roo's. Keep this equal to ClearOldLogs in
+# RooLauncher.cs.
 OLD_LOGS_CLEARED="$DATA_ROOT/old-logs-cleared"
 OLD_LOGS=(launcher.log server.log roo-server.log roo-server.log.old browseros-server.log browseros-server.log.old)
-if { [ ! -e "$OLD_LOGS_CLEARED" ] || [ -s "$OLD_LOGS_CLEARED" ]; } &&
+save_old_logs_marker() {
+  local new
+  new="$(/usr/bin/mktemp "$OLD_LOGS_CLEARED.XXXXXX")" || return 1
+  printf '%s\n' "$@" > "$new" && /bin/mv -fh "$new" "$OLD_LOGS_CLEARED" && return
+  /bin/rm -f "$new"
+  return 1
+}
+if { [ -L "$OLD_LOGS_CLEARED" ] || ! /usr/bin/grep -qx "all cleared" "$OLD_LOGS_CLEARED" 2>/dev/null; } &&
   ! /usr/bin/pgrep -f "$(escape_pattern "$SERVER_BIN")|$(escape_pattern "$LEGACY_SERVER_BIN")" >/dev/null 2>&1; then
-  [ -e "$OLD_LOGS_CLEARED" ] || printf '%s\n' "${OLD_LOGS[@]}" > "$OLD_LOGS_CLEARED"
-  if [ -w "$OLD_LOGS_CLEARED" ]; then
-    OLD_LOGS_LEFT=""
+  if { [ ! -L "$OLD_LOGS_CLEARED" ] && [ -s "$OLD_LOGS_CLEARED" ]; } ||
+    save_old_logs_marker "${OLD_LOGS[@]}"; then
+    OLD_LOGS_LEFT=()
     OLD_LOGS_REPORT="cleared the logs of earlier versions"
     for name in "${OLD_LOGS[@]}"; do
       /usr/bin/grep -Fxq -- "$name" "$OLD_LOGS_CLEARED" || continue
@@ -654,11 +663,11 @@ if { [ ! -e "$OLD_LOGS_CLEARED" ] || [ -s "$OLD_LOGS_CLEARED" ]; } &&
       if [ -L "$folder" ]; then
         OLD_LOGS_REPORT+="; left $name alone, as $folder is a link"
       elif ! reason="$(/bin/rm -f "$folder/$name" 2>&1)"; then
-        OLD_LOGS_LEFT+="$name"$'\n'
+        OLD_LOGS_LEFT+=("$name")
         OLD_LOGS_REPORT+="; could not clear $name: $reason"
       fi
     done
-    printf '%s' "$OLD_LOGS_LEFT" > "$OLD_LOGS_CLEARED"
+    save_old_logs_marker "${OLD_LOGS_LEFT[@]-all cleared}"
     # This script was still writing to the removed launcher.log.
     exec >>"$LOG_DIR/launcher.log" 2>&1
     echo "[$(date '+%Y-%m-%d %H:%M:%S')] $OLD_LOGS_REPORT"
