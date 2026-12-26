@@ -78,8 +78,10 @@ export class PageWatchRunner {
     if (this.ticking) return result
     this.ticking = true
     try {
+      const watches = await this.store.list()
+      // Read after the list, so a check that just finished is not in the future.
       const now = (this.options.now ?? Date.now)()
-      const due = selectDueWatches(await this.store.list(), now)
+      const due = selectDueWatches(watches, now)
       for (const watch of due) {
         if (this.stopped) break
         const check = checkWatch(watch, {

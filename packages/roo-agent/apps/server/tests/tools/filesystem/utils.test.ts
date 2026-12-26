@@ -1,5 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
-import { mkdir, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import {
+  chmod,
+  mkdir,
+  realpath,
+  rm,
+  symlink,
+  writeFile,
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
 import { getToolOutputDir } from '../../../src/lib/data-dir'
@@ -248,6 +255,65 @@ describe('walkFiles', () => {
     }
     expect(files.length).toBe(0)
   })
+
+  it.skipIf(process.platform === 'win32')(
+    'does not report files that vanish or become links during the walk',
+    async () => {
+      const outside = `${tmpDir}-outside.txt`
+      await writeFile(outside, 'secret')
+      await chmod(outside, 0)
+      const names = ['one.txt', 'two.txt', 'three.txt']
+      for (const name of names) await writeFile(join(tmpDir, name), '')
+
+      const reported: string[] = []
+      const walk = walkFiles(tmpDir, tmpDir, (path) => reported.push(path))
+      try {
+        // The folder is already listed when the first file comes back.
+        const first = (await walk.next()).value?.path
+        const [gone, swapped] = names.filter((name) => name !== first)
+        await rm(join(tmpDir, gone))
+        await rm(join(tmpDir, swapped))
+        await symlink(outside, join(tmpDir, swapped))
+
+        expect((await walk.next()).done).toBe(true)
+        expect(reported).toEqual([])
+      } finally {
+        await rm(outside, { force: true })
+      }
+    },
+  )
+
+  it.skipIf(process.platform === 'win32')(
+    'reports nothing from a folder replaced by a link during the walk',
+    async () => {
+      const outside = `${tmpDir}-outside`
+      await mkdir(outside)
+      const folders = ['one', 'two', 'three']
+      for (const name of ['here.txt', 'other.txt']) {
+        await writeFile(join(outside, name), 'secret')
+        await chmod(join(outside, name), 0)
+      }
+      for (const folder of folders) {
+        await mkdir(join(tmpDir, folder))
+        await writeFile(join(tmpDir, folder, 'here.txt'), '')
+      }
+
+      const reported: string[] = []
+      const walk = walkFiles(tmpDir, tmpDir, (path) => reported.push(path))
+      try {
+        const first = (await walk.next()).value?.path ?? ''
+        for (const folder of folders) {
+          if (first.startsWith(folder)) continue
+          await rm(join(tmpDir, folder), { recursive: true })
+          await symlink(outside, join(tmpDir, folder))
+        }
+        expect((await walk.next()).done).toBe(true)
+        expect(reported).toEqual([])
+      } finally {
+        await rm(outside, { recursive: true, force: true })
+      }
+    },
+  )
 
   it('returns canonical read paths for workspace symlinks', async () => {
     await mkdir(join(tmpDir, 'target'), { recursive: true })

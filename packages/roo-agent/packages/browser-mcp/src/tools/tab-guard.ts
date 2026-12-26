@@ -1,4 +1,6 @@
 import { forgetInputFocus } from '@roo/browser-core/core/input/focus'
+import type { PopupRecord } from '@roo/browser-core/core/page-ui'
+import type { PageInfo } from '@roo/browser-core/core/pages'
 import type { BrowserSession } from '@roo/browser-core/core/session'
 import {
   type TabCaller,
@@ -13,9 +15,10 @@ import { pageUiOf } from './page-ui-notes'
  * identity (a conversation run, an ACP CLI, an external MCP session) goes
  * through the same rules:
  *
- *   1. before a page-changing tool runs, the target tab must be the caller's,
- *      handed over by the user, or a popup of one of its tabs;
- *   2. tabs the call opens are claimed for the caller as they are created;
+ *   1. before a page-changing tool runs, the target tab must be the caller's
+ *      or handed over by the user;
+ *   2. tabs the call opens are claimed for the caller as they are created, and
+ *      so are popups its actions open (but not tabs the user opens);
  *   3. a tab the caller drives is kept "live" even in the background.
  */
 
@@ -50,8 +53,7 @@ export function drivesPage(
 }
 
 /**
- * Checks (and, for handed-over tabs and popups, records) the caller's right
- * to drive `pageId`. Returns a model-facing refusal, or null when allowed.
+ * Checks (and, for a handed-over tab, records) the caller's right to drive `pageId`. Returns a model-facing refusal, or null when allowed.
  */
 export async function checkTabDrive(
   session: BrowserSession,
@@ -64,12 +66,9 @@ export async function checkTabDrive(
   // Unknown pages fail inside the tool with its usual message; a registry
   // without tab ids (a test double) has nothing to own.
   if (!info || typeof info.tabId !== 'number') return null
-  const ownership = tabOwnershipOf(session)
-  const decision = ownership.checkDrive(
-    info.tabId,
-    caller,
-    openerTabId(session, info.targetId),
-  )
+  // One the caller's action opened may only just have been listed.
+  claimOwnPopups(session, caller)
+  const decision = tabOwnershipOf(session).checkDrive(info.tabId, caller)
   if (decision.ok) {
     // Cached per CDP session, so this is free after the first call; a
     // re-attached session gets the override again.
@@ -84,6 +83,26 @@ export async function checkTabDrive(
   return handedOff
     ? `Page ${pageId} was handed off to the user and is theirs now. To keep working, open a new tab with tabs action="new", or ask the user (ask_user) to hand it back by attaching it to their message.`
     : `Page ${pageId} is the user's own tab, which agents do not drive unless the user hands it over (starts the task on it or attaches it to the message). Open your own copy with tabs action="new" and its URL from tabs list, or ask the user (ask_user kind "takeover") to do this step.`
+}
+
+/**
+ * Keeps the caller's claims on the pages a call names (`page` or `pages`) from
+ * going idle. Pages a `run` script reaches are noted as it reaches them
+ * (server browser-tool-dispatch.ts).
+ */
+export function noteTabUse(
+  session: BrowserSession,
+  caller: TabCaller,
+  args: Record<string, unknown>,
+): void {
+  const pages = session.pages as Partial<BrowserSession['pages']> | undefined
+  const named = Array.isArray(args.pages) ? args.pages : [args.page]
+  for (const pageId of named) {
+    if (typeof pageId !== 'number') continue
+    const tabId = pages?.getInfo?.(pageId)?.tabId
+    if (typeof tabId !== 'number') continue
+    tabOwnershipOf(session).touch(tabId, caller.id)
+  }
 }
 
 /**
@@ -126,6 +145,42 @@ export function otherAgentRefusal(
   return `${tool}: page ${pageId} is in use by another agent${claim ? ` (${claim.label})` : ''}. Agents never touch each other's tabs; work in your own pages (tabs action="new").`
 }
 
+/** What to do about a user tab the user asked to have closed. */
+export const CLOSE_APPROVAL_HINT =
+  'If the user asked you to close it, ask once with ask_user kind "approval" and close_pages listing every page to close; after they approve, close'
+
+/**
+ * Closing a window or a tab group closes every tab in it, so it takes the same
+ * right as closing those tabs one by one (tabs close): the user's own tabs
+ * need their approval, which this uses up. `tabIds` are the tabs inside that
+ * the browser reported; `unlisted` counts those it did not name (tabs list
+ * leaves out extension and DevTools pages), which nobody could have approved.
+ * Returns a model-facing refusal, or null when the caller may close it.
+ */
+export function refuseClosingUserTabs(
+  session: BrowserSession,
+  caller: TabCaller,
+  what: string,
+  tabIds: readonly number[],
+  pages: readonly PageInfo[],
+  unlisted = 0,
+): string | null {
+  claimOwnPopups(session, caller)
+  const ownership = tabOwnershipOf(session)
+  const kept = tabIds.filter((tabId) => !ownership.mayClose(tabId, caller))
+  const keptPages = pages.filter((page) => kept.includes(page.tabId))
+  const hidden = kept.length - keptPages.length + unlisted
+  const own = 'Otherwise close only your own pages with tabs action="close".'
+  if (hidden > 0) {
+    return `${what} also holds ${hidden} tab(s) that are not in tabs list, such as an extension's page. They may be the user's, so leave it open. ${own}`
+  }
+  if (keptPages.length > 0) {
+    return `${what} holds the user's own page(s) ${keptPages.map((page) => page.pageId).join(', ')}. ${CLOSE_APPROVAL_HINT} it again. ${own}`
+  }
+  for (const tabId of tabIds) ownership.takeCloseGrant(tabId, caller)
+  return null
+}
+
 /** The tab that opened the popup `targetId`, when it was recorded as one. */
 export function openerTabId(
   session: BrowserSession,
@@ -136,6 +191,151 @@ export function openerTabId(
     .find((record) => record.targetId === targetId)
   if (popup?.openerPageId === undefined) return undefined
   return session.pages.getInfo(popup.openerPageId)?.tabId
+}
+
+/**
+ * Tools that act in the page they name, and so can make it open a popup. The
+ * server's own ones (server-tools.ts) belong here too.
+ */
+const PAGE_ACTION_TOOLS = new Set([
+  'act',
+  'clipboard',
+  'computer',
+  'consent_dismiss',
+  'dialog',
+  'download',
+  'drop',
+  'evaluate',
+  'file_chooser',
+  'fill_from_document',
+  'navigate',
+  'playbook_replay',
+  'totp_fill',
+  'upload',
+  'webmcp',
+])
+
+/** Their actions that only look at the page or wait. */
+const LOOKING_ACTIONS = new Set([
+  ...READING_ACTIONS,
+  'cursor_position',
+  'read',
+  'screenshot',
+  'wait',
+  'zoom',
+])
+
+/**
+ * Watches one call for popups its own actions open and records them as the
+ * caller's (`PopupRecord.openedBy`). Every other popup is the user's: in a tab
+ * the user handed over, the user clicks links too, also while a call there is
+ * still waiting (a download, a slow script). So there a popup counts only when
+ * it opened while the caller acted in that tab or just after: at the start of
+ * the call, or at a click or script the server noted during it
+ * (browser-tool-dispatch.ts). In a tab the caller opened itself the whole call
+ * counts. Returns what to call when the call is over.
+ */
+export async function watchOwnPopups(
+  session: BrowserSession,
+  caller: TabCaller,
+  tool: string,
+  args: Record<string, unknown>,
+): Promise<(() => Promise<void>) | undefined> {
+  const tracker = pageUiOf(session)
+  if (!tracker) return undefined
+  claimOwnPopups(session, caller)
+  const pageId = typeof args.page === 'number' ? args.page : undefined
+  const acts =
+    pageId === undefined ? tool === 'run' : PAGE_ACTION_TOOLS.has(tool)
+  if (!acts) return undefined
+  // Without it a popup is never matched to its tab.
+  await tracker.ensureTargetDiscovery?.().catch(() => {})
+  const cursor = tracker.popupCursor?.()
+  const ownership = tabOwnershipOf(session)
+  const tabOf = (id: number) => session.pages.getInfo?.(id)?.tabId
+  // Now, as the page may be closed by the end of the call.
+  const named = pageId === undefined ? undefined : tabOf(pageId)
+  if (named !== undefined && !LOOKING_ACTIONS.has(String(args.action))) {
+    ownership.startAction(named, caller.id)()
+  }
+  return async () => {
+    const own =
+      cursor === undefined
+        ? []
+        : tracker.popupsSince(cursor).filter((popup) => {
+            const { openerPageId } = popup
+            if (openerPageId === undefined) return false
+            if (pageId !== undefined && openerPageId !== pageId) return false
+            const opener = named ?? tabOf(openerPageId)
+            if (opener === undefined) return false
+            return (
+              ownership.openedBy(opener, caller) ||
+              (mayWorkIn(session, caller, opener) &&
+                ownership.actedAt(opener, caller.id, popup.at))
+            )
+          })
+    for (const popup of own) popup.openedBy = caller.id
+    if (named !== undefined && ownership.openedBy(named, caller)) {
+      ownership.startAction(named, caller.id)()
+    }
+    if (own.length === 0) return
+    await session.pages.list().catch(() => {})
+    claimOwnPopups(session, caller)
+  }
+}
+
+/** Whether `tabId` is the caller's or one the user handed to it. */
+function mayWorkIn(
+  session: BrowserSession,
+  caller: TabCaller,
+  tabId: number,
+): boolean {
+  const { kind } = tabOwnershipOf(session).view(tabId, caller)
+  if (kind === 'you') return true
+  return kind === 'user' && (caller.grantedTabIds?.includes(tabId) ?? false)
+}
+
+/**
+ * Claims the popups `caller`'s own actions opened, once their tabs are listed.
+ * Without this such a popup read as the user's own tab, and the agent could
+ * not use or close it any more once the tab that opened it was gone.
+ */
+export function claimOwnPopups(
+  session: BrowserSession,
+  caller: TabCaller | undefined,
+): void {
+  if (!caller) return
+  const ownership = tabOwnershipOf(session)
+  for (const popup of pageUiOf(session)?.recentPopups?.() ?? []) {
+    if (!popup.openedBy && isLatePopup(session, caller, popup)) {
+      popup.openedBy = caller.id
+    }
+    if (popup.openedBy !== caller.id || !popup.targetId) continue
+    const tabId = session.pages.getInfoByTarget?.(popup.targetId)?.tabId
+    // One that was claimed before may have been given back since.
+    if (typeof tabId === 'number' && !ownership.get(tabId)) {
+      ownership.claim(tabId, caller)
+    }
+  }
+}
+
+/**
+ * A popup that followed the caller's last action in a tab it opened itself.
+ * Not in a handed-over tab: there it may just as well be the user's click.
+ */
+function isLatePopup(
+  session: BrowserSession,
+  caller: TabCaller,
+  popup: PopupRecord,
+): boolean {
+  if (popup.openerPageId === undefined) return false
+  const opener = session.pages.getInfo?.(popup.openerPageId)?.tabId
+  if (typeof opener !== 'number') return false
+  const ownership = tabOwnershipOf(session)
+  return (
+    ownership.openedBy(opener, caller) &&
+    ownership.actedAt(opener, caller.id, popup.at)
+  )
 }
 
 /**

@@ -15,7 +15,8 @@
  * the same plan, so a dry run and the later `apply` agree.
  */
 
-import { parseInvoiceText } from '../documents/invoice'
+import { parseAmount, parseInvoiceText } from '../documents/invoice'
+import { sameChoice, showsChoice } from './fill-choices'
 import {
   type Concept,
   conceptFromAutocomplete,
@@ -25,6 +26,24 @@ import {
   normalizeLabel,
   parseBoolean,
 } from './fill-concepts'
+import { mayGoOn } from './fill-number-signs'
+import { type NumberStyle, numberStyleOf } from './fill-numbers'
+import {
+  type About,
+  aboutOf,
+  type FieldAbout,
+  fieldsAbout,
+  isCompany,
+  isNameLike,
+  sameSubject,
+} from './fill-subjects'
+import {
+  isSomebodyElses,
+  KEY_VALUE_LINE,
+  leadingName,
+  otherPeopleParts,
+} from './fill-text-people'
+import { hasUnclearAmounts, hasUnclearAmountsInText } from './fill-thousands'
 import {
   adaptTextValue,
   type ChoiceOption,
@@ -43,6 +62,14 @@ export interface Fact {
   confidence: number
   /** Where it came from: "data", "text", "row", "derived from name", ... */
   origin: string
+  /** A JSON number: "." can only be its decimal point. */
+  plainNumber?: true
+  /** How the source wrote a number that `value` holds as a plain one. */
+  written?: string
+  /** The next line of the text, when a number may go on there. */
+  next?: string
+  /** Its text has amounts that may have three decimals: "€12.500". */
+  unclearAmounts?: true
 }
 
 export interface FormOption extends ChoiceOption {
@@ -97,6 +124,7 @@ export interface PlanEntry {
 
 const round = (value: number) => Math.round(value * 100) / 100
 const DERIVED = 'derived from '
+const INVOICE_ORIGIN = 'invoice parser'
 
 // ---------------------------------------------------------------------------
 // Facts
@@ -139,7 +167,15 @@ export function factsFromData(
     return facts
   }
   const value = String(data).trim()
-  if (prefix && value) facts.push({ key: prefix, value, confidence: 1, origin })
+  if (prefix && value) {
+    facts.push({
+      key: prefix,
+      value,
+      confidence: 1,
+      origin,
+      ...(typeof data === 'number' && { plainNumber: true as const }),
+    })
+  }
   return facts
 }
 
@@ -199,12 +235,9 @@ export function factsFromCsvRow(text: string, row: number): Fact[] {
   })
 }
 
-const KEY_VALUE_LINE =
-  /^\s*([A-Za-z][A-Za-z0-9 .'&/()#_-]{0,48}?)\s*[:：|\t]\s*(.+?)\s*$/
-const EMAIL = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i
-const PHONE = /(?:\+|\b)\d[\d\s().-]{6,}\d\b/
+const EMAIL = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi
+const PHONE = /(?:\+|\b)\d[\d\s().-]{6,}\d\b/g
 const URL_PATTERN = /\bhttps?:\/\/[^\s<>()]+|\b(?:www\.)[^\s<>()]+/gi
-const NAME_LINE = /^[A-Z][a-zA-Z'’-]+(?:\s+[A-Z][a-zA-Z'’.-]*){1,3}$/
 const BLOCK_HEADING =
   /^\s*(bill(?:ed)?\s+to|ship(?:ped)?\s+to|sold\s+to|address|mailing address|home address|customer)\s*:?\s*$/i
 
@@ -213,7 +246,22 @@ type AddFact = (
   value: string,
   confidence: number,
   origin?: string,
+  more?: Pick<Fact, 'written' | 'next'>,
 ) => void
+
+const PAGE_LINE = /^(?:page|seite) \d+(?: ?(?:\/|of|von) ?\d+)?$/i
+
+/** The next line with text, if the number at the end of `value` may go on there. */
+function continuation(
+  lines: readonly string[],
+  from: number,
+  value: string,
+): string | undefined {
+  let at = from + 1
+  while (at < lines.length && (!lines[at] || PAGE_LINE.test(lines[at]))) at += 1
+  const next = lines[at]?.slice(0, 60)
+  return next && mayGoOn(value, next) ? next : undefined
+}
 
 /** Unlabelled lines after `from`, up to the next blank or labelled line. */
 function followingLines(
@@ -248,9 +296,23 @@ function blockFacts(
 }
 
 /** Labelled lines ("Postcode: NW1 6XE") and heading blocks. */
-function labelledFacts(lines: readonly string[], add: AddFact): void {
+function labelledFacts(
+  lines: readonly string[],
+  parts: ReadonlyArray<string | undefined>,
+  addFact: AddFact,
+): void {
   for (let index = 0; index < lines.length; index++) {
     const line = lines[index]
+    const part = parts[index]
+    // "Phone: ..." under "Emergency contact" is that person's phone.
+    const add: AddFact = (key, value, confidence, origin, extra) =>
+      addFact(
+        part && aboutOf(key).people.length === 0 ? `${part} ${key}` : key,
+        value,
+        confidence,
+        origin,
+        extra,
+      )
     const heading = BLOCK_HEADING.exec(line)
     if (heading) {
       blockFacts(heading[1], followingLines(lines, index, 5), add)
@@ -264,21 +326,35 @@ function labelledFacts(lines: readonly string[], add: AddFact): void {
       conceptFromText(key)?.concept === 'street-address'
         ? followingLines(lines, index, 4)
         : []
-    add(key, [match[2], ...more].join(', '), 0.9)
+    const next = continuation(lines, index, match[2])
+    add(key, [match[2], ...more].join(', '), 0.9, undefined, { next })
   }
 }
 
-/** Contact details recognised by shape, and a CV's leading name line. */
-function patternFacts(lines: readonly string[], add: AddFact): void {
-  const all = lines.join('\n')
-  const email = EMAIL.exec(all)?.[0]
+/**
+ * Contact details recognised by shape, and a CV's leading name line. Those
+ * of somebody else ("Referee email: ...") are left out.
+ */
+function patternFacts(
+  lines: readonly string[],
+  parts: ReadonlyArray<string | undefined>,
+  add: AddFact,
+): void {
+  const first = lines.findIndex(Boolean)
+  function* own(pattern: RegExp, only?: RegExp): Generator<string> {
+    for (const [index, line] of lines.entries()) {
+      if (parts[index] !== undefined || (only && !only.test(line))) continue
+      for (const { index: start, 0: text } of line.matchAll(pattern)) {
+        const end = start + text.length
+        if (!isSomebodyElses(line, start, end, index === first)) yield text
+      }
+    }
+  }
+  const [email] = own(EMAIL)
   if (email) add('email', email, 0.85, 'text (email pattern)')
-  const phoneLine = lines.find(
-    (line) => /\b(?:phone|tel|mobile|cell)\b/i.test(line) && PHONE.test(line),
-  )
-  const phone = PHONE.exec(phoneLine ?? '')?.[0]
+  const [phone] = own(PHONE, /\b(?:phone|tel|mobile|cell)\b/i)
   if (phone) add('phone', phone, 0.85, 'text (phone pattern)')
-  for (const url of all.match(URL_PATTERN) ?? []) {
+  for (const url of own(URL_PATTERN)) {
     const clean = url.replace(/[.,;]+$/, '')
     const kind = /linkedin\.com/i.test(clean)
       ? 'linkedin'
@@ -287,35 +363,46 @@ function patternFacts(lines: readonly string[], add: AddFact): void {
         : 'website'
     add(kind, clean, kind === 'website' ? 0.6 : 0.85, 'text (URL)')
   }
-  const firstLine = lines.find(Boolean)
+  const name = leadingName(
+    lines.map((line, index) => (parts[index] === undefined ? line : undefined)),
+  )
   if (
-    firstLine &&
-    NAME_LINE.test(firstLine) &&
-    !KEY_VALUE_LINE.test(firstLine) &&
-    !/\b(invoice|resume|curriculum|cv|receipt|statement|quote)\b/i.test(
-      firstLine,
-    )
+    name &&
+    !/\b(invoice|resume|curriculum|cv|receipt|statement|quote)\b/i.test(name)
   ) {
-    add('name', firstLine, 0.8, 'text (first line)')
+    add('name', name, 0.8, 'text (first line)')
   }
+}
+
+/** At most five spaces between thousands, or a long row of numbers takes ages. */
+const DECIMAL_AMOUNT =
+  /(?<![\w.,-])\d[\d.,'’]*(?:\s(?=\d{3}(?!\d))[\d.,'’]*){0,5}[.,]\d{1,2}(?![\w-])/g
+
+/** How an amount with decimals is written in a text, if only in one way. */
+function writtenAmount(text: string, amount: number): string | undefined {
+  const found = new Set(
+    (text.match(DECIMAL_AMOUNT) ?? []).filter(
+      (token) => parseAmount(token) === amount,
+    ),
+  )
+  return found.size === 1 ? [...found][0] : undefined
 }
 
 /** Invoice fields through the same parser as document_parse_invoice. */
 function invoiceFacts(text: string, add: AddFact): void {
   if (!/\binvoice\b/i.test(text)) return
   const invoice = parseInvoiceText(text)
-  const origin = 'invoice parser'
+  const origin = INVOICE_ORIGIN
   const date = (value: { iso?: string; raw: string } | undefined) =>
     value ? (value.iso ?? value.raw) : ''
   add('invoice number', invoice.invoiceNumber ?? '', 0.85, origin)
   add('invoice date', date(invoice.issueDate), 0.85, origin)
   add('due date', date(invoice.dueDate), 0.85, origin)
-  add(
-    'total',
-    invoice.total === undefined ? '' : String(invoice.total),
-    0.85,
-    origin,
-  )
+  const { total } = invoice
+  if (total !== undefined)
+    add('total', String(total), 0.85, origin, {
+      written: writtenAmount(text, total),
+    })
   add('currency', invoice.currency?.code ?? '', 0.85, origin)
   add('vendor', invoice.vendor ?? '', 0.7, origin)
 }
@@ -333,28 +420,45 @@ export function factsFromText(text: string): Fact[] {
     .replace(/\r\n?/g, '\n')
     .split('\n')
     .map((line) => line.replace(/\u00a0/g, ' ').trim())
-  const add: AddFact = (key, value, confidence, origin = 'text') => {
+  const add: AddFact = (key, value, confidence, origin = 'text', more) => {
     const clean = value.trim()
     if (!clean) return
     const label = normalizeLabel(key)
     if (facts.some((fact) => normalizeLabel(fact.key) === label)) return
-    facts.push({ key, value: clean, confidence, origin })
+    facts.push({
+      key,
+      value: clean,
+      confidence,
+      origin,
+      ...(more?.written && { written: more.written }),
+      ...(more?.next && { next: more.next }),
+    })
   }
-  labelledFacts(lines, add)
-  patternFacts(lines, add)
+  const parts = otherPeopleParts(lines)
+  labelledFacts(lines, parts, add)
+  patternFacts(lines, parts, add)
   invoiceFacts(text, add)
-  return facts
+  // The lines of a table are no facts, but show what its total may mean.
+  return hasUnclearAmountsInText(lines)
+    ? facts.map((fact) => ({ ...fact, unclearAmounts: true as const }))
+    : facts
 }
 
 /** Concept of a fact: its leaf key first ("address.city" -> city), then the whole path. */
 export function factConcept(key: string): Concept | undefined {
   const auto = conceptFromAutocomplete(key)
   if (auto && /^[a-z0-9-]+$/.test(key.trim())) return auto
-  const leaf = key.split('.').pop() ?? key
-  return (
-    conceptFromText(leaf)?.concept ??
-    conceptFromText(key.replace(/\./g, ' '))?.concept
-  )
+  const leaf = conceptFromText(key.split('.').pop() ?? key)?.concept
+  const whole = conceptFromText(key.replace(/\./g, ' '))?.concept
+  // "company.name" is the company's name.
+  if (leaf === 'name' && whole === 'organization') return whole
+  return leaf ?? whole
+}
+
+/** Whether a fact is about the person filling the form. */
+function isOwn(fact: Fact): boolean {
+  const about = aboutOf(fact.key, true)
+  return about.people.length + about.things.length === 0
 }
 
 interface ConceptFact extends Fact {
@@ -391,7 +495,8 @@ const NAME_PARTICLES = new Set([
 
 /**
  * Splits a full name into given and family parts. "Doe, Jane" is family-first;
- * otherwise the last word (with any particles before it) is the family name.
+ * so are Chinese, Japanese and Korean names in their own script; otherwise the
+ * last word (with any particles before it) is the family name.
  * Middle initials ("Q.") are dropped; middle names stay with the given name.
  */
 export function splitPersonName(
@@ -405,6 +510,10 @@ export function splitPersonName(
   }
   const words = full.trim().split(/\s+/).filter(Boolean)
   if (words.length < 2) return undefined
+  // "山田 太郎", "김 민준": the family name comes first.
+  if (/[\p{Script=Han}\p{Script=Hangul}]/u.test(full)) {
+    return { family: words[0], given: words.slice(1).join(' ') }
+  }
   let start = words.length - 1
   while (start > 1 && NAME_PARTICLES.has(words[start - 1].toLowerCase()))
     start -= 1
@@ -414,10 +523,13 @@ export function splitPersonName(
   return { given: given.join(' '), family: words.slice(start).join(' ') }
 }
 
-export function deriveFacts(facts: readonly Fact[]): ConceptFact[] {
+export function deriveFacts(
+  facts: readonly Fact[],
+  dateOrder?: DateOrder,
+): ConceptFact[] {
   const byConcept = new Map<Concept, ConceptFact>()
   for (const fact of facts) {
-    const concept = factConcept(fact.key)
+    const concept = isOwn(fact) ? factConcept(fact.key) : undefined
     if (!concept) continue
     const existing = byConcept.get(concept)
     if (!existing || fact.confidence > existing.confidence) {
@@ -474,7 +586,7 @@ export function deriveFacts(facts: readonly Fact[]): ConceptFact[] {
 
   const bday = byConcept.get('bday')
   if (bday) {
-    const parsed = parseDate(bday.value)
+    const parsed = parseDate(bday.value, dateOrder)
     if (parsed && !parsed.ambiguous) {
       derive('bday-day', String(parsed.day), bday, 1)
       derive('bday-month', String(parsed.month), bday, 1)
@@ -528,6 +640,17 @@ export function fieldConcept(field: FormField): FieldConcept | undefined {
     }
   }
 
+  // "Name" under "Company details", or in a box called "company_name".
+  if (
+    normalizeLabel(field.label) === 'name' &&
+    (isCompany(field) ||
+      [field.name, field.htmlId].some(
+        (text) => conceptFromText(text)?.concept === 'organization',
+      ))
+  ) {
+    return { concept: 'organization', confidence: 0.85, via: 'company name' }
+  }
+
   const sources: Array<[string, number, string]> = [
     [field.label, 0.92, 'label'],
     [field.name, 0.85, 'name'],
@@ -566,6 +689,10 @@ export interface FillPlanOptions {
   overrides?: ReadonlyArray<{ field: string; value: string }>
   /** Fields the plan includes even when hidden (default: visible only). */
   includeHidden?: boolean
+  /** Internal: how the source writes decimals, when its values show it. */
+  numberStyle?: NumberStyle
+  /** Internal: some of its amounts may have three decimals. */
+  unclearAmounts?: boolean
   /** Internal: set by buildFillPlan when the form has separate city/postcode fields. */
   splitAddress?: boolean
 }
@@ -591,9 +718,13 @@ function sameField(field: FormField, reference: string): boolean {
   )
 }
 
-/** Finds the fact a field should take: a same-label fact first, then by concept. */
+/**
+ * Finds the fact a field should take: a same-label fact first, then by
+ * concept. Only facts about the same person as the field are considered.
+ */
 function findFact(
   field: FormField,
+  about: About,
   concept: FieldConcept | undefined,
   facts: readonly Fact[],
   derived: readonly ConceptFact[],
@@ -601,34 +732,68 @@ function findFact(
   const labels = [field.label, field.name, field.htmlId]
     .map(normalizeLabel)
     .filter(Boolean)
-  const direct = facts.find((fact) => {
-    const key = normalizeLabel(fact.key.split('.').pop() ?? fact.key)
-    return labels.includes(key) || labels.includes(normalizeLabel(fact.key))
-  })
+  const ownField = about.people.length + about.things.length === 0
+  const leaf = (fact: Fact) => fact.key.split('.').pop() ?? fact.key
+  const candidates = facts.filter((fact) =>
+    sameSubject(about, aboutOf(fact.key, true), concept !== undefined),
+  )
+  // "Name" can ask for a person's or a company's name; so can "company.name".
+  const otherName = (fact: Fact) => {
+    const kinds = [concept?.concept, factConcept(fact.key)]
+    return kinds.includes('name') && kinds.includes('organization')
+  }
+  const direct =
+    facts.find(
+      (fact) =>
+        labels.includes(normalizeLabel(fact.key)) &&
+        !otherName(fact) &&
+        // Read like the label it equals, not like a path.
+        sameSubject(about, aboutOf(fact.key), true),
+    ) ??
+    candidates.find(
+      (fact) => labels.includes(normalizeLabel(leaf(fact))) && !otherName(fact),
+    )
   if (direct) {
     return { fact: direct, confidence: 0.95, concept: concept?.concept }
   }
   if (concept) {
-    const fact = derived.find((item) => item.concept === concept.concept)
+    const fact = ownField
+      ? derived.find((item) => item.concept === concept.concept)
+      : candidates.find((item) => factConcept(item.key) === concept.concept)
     if (fact)
       return { fact, confidence: concept.confidence, concept: concept.concept }
+    // {"emergency contact": "Grace Hopper"} gives the name, nothing else.
+    const named =
+      !ownField && concept.concept === 'name'
+        ? candidates.find(
+            (item) =>
+              aboutOf(item.key, true).bare && isNameLike(item.value.trim()),
+          )
+        : undefined
+    return named && { fact: named, confidence: 0.6, concept: 'name' }
   }
   // Loose: every word of a short fact key appears in the field label.
-  if (!concept) {
-    const label = ` ${labels[0] ?? ''} `
-    const loose = facts.find((fact) => {
-      const words = normalizeLabel(fact.key)
-        .split(' ')
-        .filter((word) => word.length > 2)
-      return (
-        words.length > 0 &&
-        words.length <= 3 &&
-        words.every((word) => label.includes(` ${word} `))
-      )
-    })
-    if (loose) return { fact: loose, confidence: 0.6 }
-  }
-  return undefined
+  const label = ` ${labels[0] ?? ''} `
+  const loose = candidates.find((fact) => {
+    const words = normalizeLabel(fact.key)
+      .split(' ')
+      .filter((word) => word.length > 2)
+    // A name alone does not answer "Relationship to emergency contact".
+    const other = aboutOf(fact.key, true)
+    if (
+      other.people.length > 0 &&
+      other.bare &&
+      !about.bare &&
+      isNameLike(fact.value)
+    )
+      return false
+    return (
+      words.length > 0 &&
+      words.length <= 3 &&
+      words.every((word) => label.includes(` ${word} `))
+    )
+  })
+  return loose && { fact: loose, confidence: 0.6 }
 }
 
 type EntryBase = Pick<
@@ -664,8 +829,8 @@ function checkboxEntry(
   let wanted = parseBoolean(value)
   if (wanted === undefined && field.group) {
     // A set of boxes ("Skills": JS / Go): check the ones the fact lists.
-    const listed = value.split(/[,;/]|\band\b/).map(normalizeLabel)
-    wanted = listed.includes(normalizeLabel(field.label))
+    const listed = value.split(/[,;/]|\band\b/)
+    wanted = listed.some((item) => sameChoice(item, field.label))
   }
   if (wanted === undefined)
     return skipEntry(base, `"${value}" is not yes/no`, common)
@@ -729,6 +894,7 @@ function choiceEntry(
 
 function entryFor(
   field: FormField,
+  about: About,
   facts: readonly Fact[],
   derived: readonly ConceptFact[],
   options: FillPlanOptions,
@@ -765,7 +931,7 @@ function entryFor(
         confidence: 1,
         concept: concept?.concept,
       }
-    : findFact(field, concept, facts, derived)
+    : findFact(field, about, concept, facts, derived)
   if (!found) {
     return skipEntry(
       base,
@@ -784,7 +950,7 @@ function entryFor(
   let value = fact.value
   const street =
     found.concept === 'street-address' || found.concept === 'address-line1'
-  if (street && options.splitAddress && /[,\n;]/.test(value)) {
+  if (street && options.splitAddress && isOwn(fact) && /[,\n;]/.test(value)) {
     const line1 = derived.find((item) => item.concept === 'address-line1')
     if (line1 && line1.value !== value) value = line1.value
   }
@@ -806,7 +972,31 @@ function entryFor(
       options.dateOrder,
     )
   }
-  const adapted = adaptTextValue(value, found.concept, field, options.dateOrder)
+  const numeric = field.inputType === 'number' || field.inputType === 'range'
+  if (numeric && fact.next) {
+    return skipEntry(
+      base,
+      `"${value}" may go on in the next line ("${fact.next}"); pass the plain number as an override`,
+      common,
+    )
+  }
+  // JSON numbers, the invoice parser and overrides write plain numbers.
+  const plain =
+    fact.plainNumber ||
+    fact.origin === 'override' ||
+    fact.origin === INVOICE_ORIGIN
+  const adapted = adaptTextValue(
+    value,
+    found.concept,
+    field,
+    options.dateOrder,
+    {
+      plain,
+      source: options.numberStyle,
+      unclear: options.unclearAmounts,
+      labels: [field.label, fact.key],
+    },
+  )
   if (adapted.error) return skipEntry(base, adapted.error, common)
   return {
     ...base,
@@ -825,17 +1015,41 @@ export function buildFillPlan(
   facts: readonly Fact[],
   options: FillPlanOptions = {},
 ): FillPlan {
-  const derived = deriveFacts(facts)
+  const derived = deriveFacts(facts, options.dateOrder)
   const considered = fields.filter(
     (field) => options.includeHidden || field.visible,
   )
+  const abouts = fieldsAbout(considered)
+  const aboutField = (id: string): FieldAbout =>
+    abouts.get(id) ?? { people: [], things: [], bare: false }
+  const isOwnField = (id: string) =>
+    aboutField(id).people.length + aboutField(id).things.length === 0
   const concepts = new Set(
-    considered.map((field) => fieldConcept(field)?.concept).filter(Boolean),
+    considered
+      .filter((field) => isOwnField(field.id))
+      .map((field) => fieldConcept(field)?.concept)
+      .filter(Boolean),
   )
   const splitAddress =
     concepts.has('address-level2') || concepts.has('postal-code')
+  // Numbers that a program wrote show its style, not that of the source.
+  const written = facts.flatMap((fact) =>
+    fact.written
+      ? { key: fact.key, value: fact.written }
+      : fact.plainNumber || fact.origin === INVOICE_ORIGIN
+        ? []
+        : { key: fact.key, value: fact.value },
+  )
+  const numberStyle = numberStyleOf(written)
+  const unclearAmounts =
+    facts.some((fact) => fact.unclearAmounts) || hasUnclearAmounts(written)
   const entries = considered.map((field) =>
-    entryFor(field, facts, derived, { ...options, splitAddress }),
+    entryFor(field, aboutField(field.id), facts, derived, {
+      ...options,
+      numberStyle,
+      unclearAmounts,
+      splitAddress,
+    }),
   )
 
   const used = new Set(
@@ -843,19 +1057,15 @@ export function buildFillPlan(
       .map((entry) => entry.source?.replace(/ \(derived\)$/, ''))
       .filter(Boolean),
   )
-  const usedConcepts = new Set(
-    entries.map((entry) => entry.concept).filter(Boolean),
+  const filledConcepts = new Set(
+    entries
+      .filter((entry) => entry.action !== 'skip' && isOwnField(entry.field))
+      .map((entry) => entry.concept),
   )
   const unusedFacts = facts.filter((fact) => {
     if (used.has(fact.key)) return false
-    const concept = factConcept(fact.key)
-    return !(
-      concept &&
-      usedConcepts.has(concept) &&
-      entries.some(
-        (entry) => entry.concept === concept && entry.action !== 'skip',
-      )
-    )
+    const concept = isOwn(fact) ? factConcept(fact.key) : undefined
+    return !(concept && filledConcepts.has(concept))
   })
   const empty = (entry: PlanEntry) =>
     entry.current === '' ||
@@ -893,12 +1103,11 @@ function readBackStatus(
   if (entry.action === 'select') {
     const label =
       field.options?.find((item) => item.value === actual)?.label ?? actual
-    const wanted = normalizeLabel(entry.display ?? expected)
+    const wanted = entry.display ?? expected
     const ok =
       actual === expected ||
-      normalizeLabel(label) === wanted ||
-      (field.kind === 'custom-select' &&
-        normalizeLabel(actual).includes(wanted))
+      sameChoice(label, wanted) ||
+      (field.kind === 'custom-select' && showsChoice(actual, wanted))
     return { status: ok ? 'ok' : 'mismatch', actual: label }
   }
   const squash = (text: string) => text.replace(/\s+/g, ' ').trim()

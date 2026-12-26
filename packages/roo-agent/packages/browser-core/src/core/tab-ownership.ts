@@ -6,7 +6,8 @@
  * click in the user's own tabs or in a tab another run is working in. This
  * registry records a claim per Chrome tab id (stable across renderer swaps):
  *
- *   - a caller claims every tab it opens (and popups its own tabs open);
+ *   - a caller claims every tab it opens, popups its own actions open included
+ *     (browser-mcp tab-guard.ts tells those from tabs the user opens);
  *   - the user hands a tab over by starting a run on it or attaching it to the
  *     message (`grantedTabIds` on the caller);
  *   - `release` gives a tab back to the user, `handoff` gives it back with a
@@ -46,6 +47,8 @@ export interface TabClaim {
   lastUsedAt: number
   /** Set for a caller that was only just given its handle (TabCaller.newHandle). */
   handle?: string
+  /** Set when the user handed the tab over, so the user may be in it too. */
+  handedOver?: true
   /** Set when the owner gave the tab back; the tab is the user's again. */
   mark?: TabMark
   markedAt?: number
@@ -66,13 +69,36 @@ export type DriveDecision =
   | { ok: false; reason: 'other-agent'; claim: TabClaim }
   | { ok: false; reason: 'user-tab'; claim?: TabClaim }
 
+/** A conversation's run that is going on now, as the liveness probe sees it. */
+export interface OwnerRun {
+  startedAt: number
+  /** True while a tool call of the run is running or its question is open. */
+  isBusy(): boolean
+}
+
 /**
  * How long a claim held by a caller without a liveness probe (an external MCP
  * session) stays authoritative after its last tool call. Those clients never
  * say goodbye, and a dead client must not lock a tab forever. Conversation
- * owners are probed directly instead.
+ * owners are probed instead; for them it only applies to a tab left over from
+ * an earlier run (see `isLive`).
  */
 export const IDLE_CLAIM_EXPIRY_MS = 30 * 60_000
+
+/**
+ * How long after an action the page may still open a popup for it (it asks its
+ * server first). Chromium lets a click open one for as long.
+ */
+export const LATE_POPUP_MS = 5_000
+
+/** A time a caller acted in a tab, with LATE_POPUP_MS after it. */
+interface ActionSpan {
+  callerId: string
+  from: number
+  until: number
+  /** Actions in it that are still going on. */
+  running: number
+}
 
 export class TabOwnership {
   private readonly claims = new Map<number, TabClaim>()
@@ -81,16 +107,22 @@ export class TabOwnership {
    * `close_pages`), per tab: the caller allowed to close it. One close each.
    */
   private readonly closeGrants = new Map<number, string>()
-  private liveness: ((ownerId: string) => boolean | undefined) | undefined
+  /** When agents acted in each tab's page, oldest first. */
+  private readonly actions = new Map<number, ActionSpan[]>()
+  private liveness:
+    | ((ownerId: string) => OwnerRun | boolean | undefined)
+    | undefined
 
   constructor(private readonly now: () => number = Date.now) {}
 
   /**
    * Installs the server's probe for owner liveness (for example "this
    * conversation has a running run"). Returning undefined falls back to the
-   * idle expiry.
+   * idle expiry; returning the run lets a tab from an earlier run go idle.
    */
-  setLivenessProbe(probe: (ownerId: string) => boolean | undefined): void {
+  setLivenessProbe(
+    probe: (ownerId: string) => OwnerRun | boolean | undefined,
+  ): void {
     this.liveness = probe
   }
 
@@ -125,12 +157,29 @@ export class TabOwnership {
     }
   }
 
-  /** True while the owner should still be treated as working in its tabs. */
+  /**
+   * True while the owner should still be treated as working in its tabs.
+   *
+   * A tab the owner's current run has used stays its own for that whole run,
+   * however long the run thinks, works elsewhere or waits for the user. Only a
+   * tab left over from an earlier run goes idle, and not while the run has a
+   * tool call or a question open, which may be about that very tab.
+   */
   isLive(claim: TabClaim): boolean {
     if (claim.mark) return false
-    const probed = this.liveness?.(claim.ownerId)
-    if (probed !== undefined) return probed
-    return this.now() - claim.lastUsedAt < IDLE_CLAIM_EXPIRY_MS
+    const run = this.liveness?.(claim.ownerId)
+    if (typeof run === 'boolean') return run
+    if (this.now() - claim.lastUsedAt < IDLE_CLAIM_EXPIRY_MS) return true
+    if (!run) return false
+    return claim.lastUsedAt >= run.startedAt || run.isBusy()
+  }
+
+  /** Notes that `caller` used a tab it owns, also when it only read it. */
+  touch(tabId: number, callerId: string): void {
+    const claim = this.claims.get(tabId)
+    if (claim && !claim.mark && claim.ownerId === callerId) {
+      claim.lastUsedAt = this.now()
+    }
   }
 
   /** How `caller` should see the tab in listings. */
@@ -169,14 +218,52 @@ export class TabOwnership {
   }
 
   /**
-   * Decides whether `caller` may change `tabId`, claiming it when the user
-   * handed it over. `openerTabId` lets a popup inherit its opener's owner.
+   * Notes that `caller` starts acting in the tab's page (a click, typing).
+   * Returns what to call once that is done.
    */
-  checkDrive(
-    tabId: number,
-    caller: TabCaller,
-    openerTabId?: number,
-  ): DriveDecision {
+  startAction(tabId: number, callerId: string): () => void {
+    const at = this.now()
+    const spans = this.actions.get(tabId) ?? []
+    this.actions.set(tabId, spans)
+    const last = spans.findLast((span) => span.callerId === callerId)
+    const span =
+      last && (last.running > 0 || at <= last.until)
+        ? last
+        : { callerId, from: at, until: at, running: 0 }
+    if (span !== last) spans.push(span)
+    span.running++
+    return () => {
+      span.running--
+      span.until = this.now() + LATE_POPUP_MS
+    }
+  }
+
+  /** Whether `caller` was acting in the tab's page at `at`, or just before. */
+  actedAt(tabId: number, callerId: string, at: number): boolean {
+    return (this.actions.get(tabId) ?? []).some(
+      (span) =>
+        span.callerId === callerId &&
+        at >= span.from &&
+        (span.running > 0 || at <= span.until),
+    )
+  }
+
+  /** Whether `caller` opened `tabId` itself and the user never handed it over. */
+  openedBy(tabId: number, caller: TabCaller): boolean {
+    const claim = this.claims.get(tabId)
+    return (
+      claim?.ownerId === caller.id &&
+      !claim.mark &&
+      !claim.handedOver &&
+      !caller.grantedTabIds?.includes(tabId)
+    )
+  }
+
+  /**
+   * Decides whether `caller` may change `tabId`, claiming it when the user
+   * handed it over.
+   */
+  checkDrive(tabId: number, caller: TabCaller): DriveDecision {
     const claim = this.claims.get(tabId)
     if (claim && !claim.mark && claim.ownerId === caller.id) {
       claim.lastUsedAt = this.now()
@@ -185,14 +272,8 @@ export class TabOwnership {
     const heldByOther = claim && !claim.mark && this.isLive(claim)
     if (heldByOther) return { ok: false, reason: 'other-agent', claim }
 
-    const granted = caller.grantedTabIds?.includes(tabId) ?? false
-    const inherited =
-      !claim &&
-      openerTabId !== undefined &&
-      this.claims.get(openerTabId)?.ownerId === caller.id &&
-      !this.claims.get(openerTabId)?.mark
-    if (granted || inherited) {
-      this.claim(tabId, caller)
+    if (caller.grantedTabIds?.includes(tabId)) {
+      this.claim(tabId, caller).handedOver = true
       return { ok: true, claimed: true }
     }
     return { ok: false, reason: 'user-tab', ...(claim && { claim }) }
@@ -250,6 +331,21 @@ export class TabOwnership {
     for (const tabId of tabIds) this.closeGrants.set(tabId, callerId)
   }
 
+  /**
+   * Whether `caller` may close `tabId`: its own tab, one the user handed over,
+   * or one the user approved closing. Uses up nothing, so a tool that closes
+   * several tabs at once can check them all first.
+   */
+  mayClose(tabId: number, caller: TabCaller): boolean {
+    const claim = this.claims.get(tabId)
+    if (claim && !claim.mark && claim.ownerId === caller.id) return true
+    if (this.heldByOther(tabId, caller)) return false
+    return (
+      this.closeGrants.get(tabId) === caller.id ||
+      (caller.grantedTabIds?.includes(tabId) ?? false)
+    )
+  }
+
   /** Uses up `caller`'s approval to close `tabId`; false when it has none. */
   takeCloseGrant(tabId: number, caller: TabCaller): boolean {
     if (this.closeGrants.get(tabId) !== caller.id) return false
@@ -261,6 +357,7 @@ export class TabOwnership {
   forget(tabId: number): void {
     this.claims.delete(tabId)
     this.closeGrants.delete(tabId)
+    this.actions.delete(tabId)
   }
 
   /** Drops claims for tabs that no longer exist. */
@@ -271,6 +368,9 @@ export class TabOwnership {
     }
     for (const tabId of this.closeGrants.keys()) {
       if (!live.has(tabId)) this.closeGrants.delete(tabId)
+    }
+    for (const tabId of this.actions.keys()) {
+      if (!live.has(tabId)) this.actions.delete(tabId)
     }
   }
 }

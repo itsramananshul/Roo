@@ -1,7 +1,12 @@
 import type { BrowserSession } from '@roo/browser-core/core/session'
 import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
-import type { ActionLedger, ActionLedgerEntry } from './action-ledger'
-import { errorResult, type ToolResult } from './framework'
+import {
+  type ActionLedger,
+  type ActionLedgerEntry,
+  ActionNotesLostError,
+  type ActionPlace,
+} from './action-ledger'
+import { errorResult, type ToolResult, throwIfAborted } from './framework'
 import { pageUiOf } from './page-ui-notes'
 
 /**
@@ -18,7 +23,9 @@ import { pageUiOf } from './page-ui-notes'
  *   origin | normalized label | fingerprint
  *
  * so sending two different emails are two keys, and retrying one is the same
- * key. Classification is best effort: anything that fails or takes too long
+ * key. A "Delete", "Reply" or "Confirm" with only the page path to go by also
+ * notes the things around it (ActionPlace), so the next card is not taken for a
+ * repeat of the last one. Classification is best effort: anything that fails or takes too long
  * counts as "not a commit action" and the act runs as it always did.
  */
 
@@ -113,6 +120,7 @@ interface ProbeResult {
   label: string
   fingerprint: string
   origin: string
+  place?: Omit<ActionPlace, 'group'>
 }
 
 /**
@@ -127,7 +135,11 @@ interface ProbeResult {
  * form/dialog around the control, skipping password and hidden inputs (a
  * CSRF token changes on every load). Outside any form or dialog it is the
  * page path plus the text of the list row or card holding the control, so
- * "Delete" on two different rows of one inbox are two actions.
+ * "Delete" on two different rows of one inbox are two actions. Without a row
+ * either, `place` says what is around a button that acts on one of many things.
+ * Another thing counts as such only if its block looks like this one's (same
+ * tag and class, also one level up) and says something else. Buttons that order
+ * or pay never get a place: a page can show the same order's button twice.
  * ES5 on purpose: it runs in whatever page the agent is on.
  */
 export const COMMIT_PROBE_FN = `function(mode){
@@ -219,12 +231,76 @@ export const COMMIT_PROBE_FN = `function(mode){
     for(var i=0;i<s.length;i++){h^=s.charCodeAt(i);h=Math.imul(h,16777619)}
     return ('0000000'+(h>>>0).toString(16)).slice(-8);
   }
+  // What a block says, without its buttons: those change while one is used.
+  function says(block){
+    var out=[],left=1500,nodes=4000;
+    (function walk(x){
+      for(var c=x.firstChild;c&&left>0&&nodes-->0;c=c.nextSibling){
+        var s='',inside=false;
+        if(c.nodeType===3)s=norm(c.nodeValue);
+        else if(c.nodeType===1){
+          var t=tag(c),role=attr(c,'role').toLowerCase();
+          if(/^(script|style|template|button|input|textarea|select)$/.test(t)||role==='button'||role==='menuitem')continue;
+          if(t==='img')s=norm(attr(c,'alt')+' '+attr(c,'src').slice(0,300));
+          if(t==='a')s=attr(c,'href').slice(0,300);
+          inside=true;
+        }
+        if(s&&s!=='#'){out.push(s);left-=s.length}
+        if(inside)walk(c);
+      }
+    })(block);
+    var text=out.join(' ');
+    return text?fnv(text,2166136261):'';
+  }
+  function looks(n){return n?tag(n)+'.'+norm(attr(n,'class')):''}
+  // Spares a large page from laying out the text of every button.
+  function hints(n,name){
+    if(attr(n,'aria-labelledby'))return true;
+    var raw=attr(n,'aria-label')+' '+attr(n,'title')+' '+(n.value||'')+' '+(n.textContent||'');
+    return raw.toLowerCase().indexOf(name.split(' ')[0])>=0;
+  }
+  function placeOf(control,label){
+    var name=norm(label).toLowerCase();
+    if(!/^(delete|reply)(?![a-z0-9])/.test(name)&&name!=='confirm')return null;
+    var root=(control.getRootNode&&control.getRootNode())||control.ownerDocument,same=[],at=-1;
+    if(!root||!root.querySelectorAll)root=control.ownerDocument;
+    var all=root.querySelectorAll('button,a[href],input,[role="button"],[role="link"],[role="menuitem"]');
+    for(var i=0;i<all.length&&i<5000;i++){
+      if(all[i]!==control&&(!hints(all[i],name)||navigates(all[i])||norm(labelOf(all[i])).toLowerCase()!==name))continue;
+      if(all[i]===control)at=same.length;
+      same.push(all[i]);
+    }
+    if(at<0){same=[control];at=0}
+    // Far more than an agent works through; keeps the note small.
+    var from=Math.max(0,at-100);
+    same=same.slice(from,from+200);
+    var holds=new Map(),k,n;
+    for(k=0;k<same.length;k++)for(n=same[k];n;n=parent(n))holds.set(n,(holds.get(n)||0)+1);
+    // The largest block with only this one of the buttons in it.
+    function thing(c){
+      for(n=c;;n=p){var p=parent(n);if(!p||holds.get(p)>1)return p?n:null}
+    }
+    var mine=thing(control),around=[],others=[],self=mine?says(mine):'',h,d=0;
+    for(n=parent(control);n&&d<15;n=parent(n),d++){
+      h=says(n);
+      if(h&&around.indexOf(h)<0)around.push(h);
+    }
+    if(self&&around.indexOf(self)<0)around.push(self);
+    for(k=0;self&&k<same.length;k++){
+      var other=same[k]===control?null:thing(same[k]);
+      if(!other||looks(other)!==looks(mine)||looks(parent(other))!==looks(parent(mine)))continue;
+      h=says(other);
+      if(h&&h!==self&&others.indexOf(h)<0)others.push(h);
+    }
+    return {around:around,self:others.length?self:'',others:others};
+  }
   function result(control,label){
     var scope=scopeOf(control),path=(typeof location!=='undefined'&&location.pathname)||'';
     var row=!scope&&control.closest?control.closest('tr,li,article,[role="row"],[role="listitem"],[role="article"]'):null;
     var basis=scope?values(scope):'path:'+path+(row?'\\nrow:'+textOf(row).slice(0,500):'');
     return {label:label.slice(0,200),fingerprint:fnv(basis,2166136261)+fnv(basis,84696351),
-      origin:(typeof location!=='undefined'&&location.origin)||''};
+      origin:(typeof location!=='undefined'&&location.origin)||'',
+      place:!scope&&!row&&placeOf(control,label)||undefined};
   }
   var el=this;
   if(el&&el.nodeType!==1)el=el.parentElement||null;
@@ -275,6 +351,7 @@ export interface CommitTarget {
   label: string
   /** Origin of the page. */
   site: string
+  place?: ActionPlace
 }
 
 export interface ProbeArgs {
@@ -314,8 +391,11 @@ export async function probeCommitTarget(
     const normalized = commitLabel(probe.label)
     if (!normalized) return undefined
     const site = originOf(session.pages.getInfo(page)?.url) ?? probe.origin
+    const group = `${site}|${normalized}|${probe.fingerprint}`
+    const { place } = probe
     return {
-      key: `${site}|${normalized}|${probe.fingerprint}`,
+      key: place?.self ? `${group}|${place.self}` : group,
+      ...(place && { place: { group, ...place } }),
       label: probe.label.replace(/\s+/g, ' ').trim().slice(0, 120),
       site,
     }
@@ -392,6 +472,7 @@ function asProbe(value: unknown): ProbeResult | null {
     label: probe.label,
     fingerprint: probe.fingerprint,
     origin: probe.origin,
+    place: probe.place as ProbeResult['place'],
   }
 }
 
@@ -422,6 +503,18 @@ async function withTimeout<T>(work: Promise<T>): Promise<T | null> {
 
 /** Structured code of a refused repeat. */
 export const REPEAT_COMMIT_CODE = 'repeat_commit_action'
+/** Structured code when notes were lost, so a repeat cannot be told. */
+export const ACTION_NOTES_LOST_CODE = 'action_notes_lost'
+/** Structured code when the action could not be written down first. */
+export const ACTION_NOT_NOTED_CODE = 'action_not_noted'
+/** Structured code when the access mode became stricter before the input. */
+export const ACCESS_MODE_CHANGED_CODE = 'access_mode_changed'
+
+/** Who can be asked: nobody in a scheduled run, never in Full access. */
+export interface Attendance {
+  attended?: boolean
+  fullAccess?: boolean
+}
 
 /**
  * The refusal for a repeat of a commit action this caller already started:
@@ -430,20 +523,14 @@ export const REPEAT_COMMIT_CODE = 'repeat_commit_action'
 export function repeatRefusal(
   kind: string,
   entry: ActionLedgerEntry,
-  attended: boolean | undefined,
+  user: Attendance,
   now = Date.now(),
 ): ToolResult {
   const completed = entry.status === 'done'
   const when = formatWhen(entry.startedAt, now)
-  const unsure =
-    attended === false
-      ? 'If you cannot tell, stop and report this step as blocked: nobody is watching this run to ask.'
-      : 'If you cannot tell, ask the user with the ask_user tool.'
   const text = [
     `act ${kind} was not run: this looks like a repeat of "${entry.label}" on ${entry.site}, which this task already started at ${when} and ${completed ? 'completed' : 'never confirmed'}.`,
-    'Check the real site first for whether it went through (for example the orders page, the sent folder, or a confirmation message).',
-    'If it did not go through, call act again with repeat: true.',
-    unsure,
+    ...checkFirst(user),
   ].join(' ')
   return {
     ...errorResult(text),
@@ -455,6 +542,92 @@ export function repeatRefusal(
       status: completed ? 'completed' : 'unconfirmed',
     },
   }
+}
+
+function checkFirst({ attended, fullAccess }: Attendance): string[] {
+  return [
+    'Check the real site first for whether it went through (for example the orders page, the sent folder, or a confirmation message).',
+    'If it did not go through, call act again with repeat: true.',
+    fullAccess
+      ? 'If you cannot tell, do not risk doing it twice: go on with the rest of the work and say so clearly at the end.'
+      : attended === false
+        ? 'If you cannot tell, stop and report this step as blocked: nobody is watching this run to ask.'
+        : 'If you cannot tell, ask the user with the ask_user tool.',
+  ]
+}
+
+/** The refusal when the ledger could not say, or not write, what it must. */
+function unnotedRefusal(
+  kind: string,
+  target: CommitTarget,
+  user: Attendance,
+  error: unknown,
+): ToolResult {
+  const lost = error instanceof ActionNotesLostError
+  const text = lost
+    ? [
+        `act ${kind} was not run: some of Roo's notes of earlier actions are damaged or cannot be read, so it cannot tell whether this task already did "${target.label}" on ${target.site}.`,
+        ...checkFirst(user),
+      ]
+    : [
+        `act ${kind} was not run: Roo could not write down "${target.label}" on ${target.site} first, and without that note a retry could do it twice.`,
+        'Nothing was clicked or sent. Try again in a moment.',
+        user.attended === false
+          ? 'If it keeps failing, stop and report this step as blocked: nobody is watching this run to ask, and repeat: true does not help.'
+          : 'If it keeps failing, tell the user with the ask_user tool that Roo cannot save files in its data folder (the disk may be full) and ask whether to do this step anyway. Only if they say yes, call act again with repeat: true.',
+      ]
+  return {
+    ...errorResult(text.join(' ')),
+    structuredContent: {
+      code: lost ? ACTION_NOTES_LOST_CODE : ACTION_NOT_NOTED_CODE,
+      label: target.label,
+      site: target.site,
+    },
+  }
+}
+
+/** The refusal when the tab went away while the action waited for its note. */
+export function tabClosedRefusal(
+  kind: string,
+  target: CommitTarget,
+): ToolResult {
+  return errorResult(
+    `act ${kind} was not run: the tab was closed before "${target.label}" on ${target.site} was reached. Nothing was clicked or sent.`,
+  )
+}
+
+/** The refusal when the user made the access mode stricter meanwhile. */
+export function stricterModeRefusal(
+  kind: string,
+  target: CommitTarget,
+  mode: string,
+  attended: boolean | undefined,
+): ToolResult {
+  const text = [
+    `act ${kind} was not run: the user changed the access mode to ${mode} before "${target.label}" on ${target.site} was reached.`,
+    'Nothing was clicked or sent.',
+    attended === false
+      ? 'Stop and report this step as blocked: nobody is watching this run to ask.'
+      : 'Ask the user with the ask_user tool whether to do this step. Only if they say yes, call act again.',
+  ].join(' ')
+  return {
+    ...errorResult(text),
+    structuredContent: {
+      code: ACCESS_MODE_CHANGED_CODE,
+      label: target.label,
+      site: target.site,
+    },
+  }
+}
+
+/** For the model, when an action ran whose note is not on disk. */
+function unsavedNotice(target: CommitTarget): string {
+  return `Roo could not save its note of "${target.label}" on ${target.site} (its data folder cannot be written to; the disk may be full). Go on with the work. Say at the end that the note could not be saved.`
+}
+
+/** For the model, when an action ran although it may have been done before. */
+function notesLostNotice(target: CommitTarget): string {
+  return `Some of Roo's older notes are damaged or cannot be read, so it cannot tell whether "${target.label}" on ${target.site} was already done in an earlier session. Before you do it again, check the real site for whether it went through (for example the orders page, the sent folder, or a confirmation message).`
 }
 
 function formatWhen(startedAt: number, now: number): string {
@@ -485,52 +658,113 @@ export function failedBeforeDispatch(error: unknown): boolean {
 
 /**
  * Runs `work` (one act action) under the ledger:
- *   repeat found and not `repeat` → refusal, `work` never runs
- *   otherwise → note "started" → work → "done" / "unknown" / removed
- * `work` reports whether it ran (`ran: false` for a validation error or a
- * page that refused the act before any input). Ledger failures never fail
- * the action.
+ *   repeat found, and not `repeat` → refusal
+ *   notes lost, and not `repeat` → refusal; in Full access the work runs
+ *   "started" could not be written → refusal; in Full access, and with
+ *     `repeat` when a user is there to say yes, it is kept in memory instead,
+ *     the work runs
+ *   otherwise → work → "done" / "unknown" / removed
+ * When the work ran without all its notes, `notice` says so for the model.
+ * `work` never runs after a refusal. It awaits `lastLook` right before the
+ * input, because writing the note may have taken seconds: after Stop, and when
+ * `calledOff` has a refusal by then, that throws and the note is taken back. It reports whether it ran (`ran: false`
+ * for a validation error or a page that refused the act before any input). An
+ * outcome that cannot be written leaves "started", which refuses a repeat too.
  */
 export async function runLedgered<T>(
   ledger: ActionLedger,
   callerId: string,
   target: CommitTarget,
-  options: { kind: string; repeat?: boolean; attended?: boolean },
-  work: () => Promise<{ value: T; ran: boolean | 'unconfirmed' }>,
-): Promise<{ refused: ToolResult } | { value: T }> {
-  if (!options.repeat) {
-    const prior = await ledger.find(callerId, target.key).catch(() => undefined)
-    if (prior) {
-      return { refused: repeatRefusal(options.kind, prior, options.attended) }
+  options: Attendance & {
+    kind: string
+    repeat?: boolean
+    signal?: AbortSignal
+    calledOff?: () => Promise<ToolResult | undefined>
+  },
+  work: (
+    lastLook: () => Promise<void>,
+  ) => Promise<{ value: T; ran: boolean | 'unconfirmed' }>,
+): Promise<{ refused: ToolResult } | { value: T; notice?: string }> {
+  const notices: string[] = []
+  // A repeat replaces the note of the first time, which did run.
+  const earlier = options.repeat
+    ? await ledger.find(callerId, target.key).catch(() => undefined)
+    : undefined
+  try {
+    const prior = await ledger.start(
+      {
+        callerId,
+        key: target.key,
+        label: target.label,
+        site: target.site,
+        kind: options.kind,
+        startedAt: Date.now(),
+        ...(target.place && { place: target.place }),
+      },
+      {
+        once: !options.repeat,
+        orInMemory:
+          options.fullAccess || (options.repeat && options.attended !== false),
+        ...(options.fullAccess && {
+          onNotesLost: () => notices.push(notesLostNotice(target)),
+        }),
+        signal: options.signal,
+      },
+    )
+    if (prior === 'in-memory') {
+      notices.push(unsavedNotice(target))
+    } else if (prior) {
+      return { refused: repeatRefusal(options.kind, prior, options) }
     }
+  } catch (error) {
+    throwIfAborted(options.signal)
+    return { refused: unnotedRefusal(options.kind, target, options, error) }
   }
-  await ledger
-    .start({
-      callerId,
-      key: target.key,
-      label: target.label,
-      site: target.site,
-      kind: options.kind,
-      startedAt: Date.now(),
-    })
-    .catch(() => {})
+  const notice = notices.length > 0 ? notices.join('\n') : undefined
+  let looked = false
+  let refused: ToolResult | undefined
+  const lastLook = async () => {
+    refused = await options.calledOff?.()
+    throwIfAborted(options.signal)
+    if (refused) throw new Error('Called off.')
+    looked = true
+  }
   let outcome: { value: T; ran: boolean | 'unconfirmed' }
   try {
-    outcome = await work()
+    outcome = await work(lastLook)
   } catch (error) {
-    await (failedBeforeDispatch(error)
-      ? ledger.discard(callerId, target.key)
+    const neverRan = !looked || failedBeforeDispatch(error)
+    await (neverRan
+      ? takeBack(ledger, callerId, target.key, earlier)
       : ledger.settle(callerId, target.key, 'unknown')
     ).catch(() => {})
+    if (refused) return { refused }
+    if (notice && error instanceof Error && !neverRan) {
+      error.message += `\n${notice}`
+    }
     throw error
   }
   await (outcome.ran === false
-    ? ledger.discard(callerId, target.key)
+    ? takeBack(ledger, callerId, target.key, earlier)
     : ledger.settle(
         callerId,
         target.key,
         outcome.ran === true ? 'done' : 'unknown',
       )
   ).catch(() => {})
-  return { value: outcome.value }
+  return { value: outcome.value, notice }
+}
+
+/** Removes the note of an action that never ran; an `earlier` one returns. */
+async function takeBack(
+  ledger: ActionLedger,
+  callerId: string,
+  key: string,
+  earlier: ActionLedgerEntry | undefined,
+): Promise<void> {
+  if (!earlier) return ledger.discard(callerId, key)
+  await ledger.start(earlier, { orInMemory: true })
+  if (earlier.status !== 'started') {
+    await ledger.settle(callerId, key, earlier.status)
+  }
 }

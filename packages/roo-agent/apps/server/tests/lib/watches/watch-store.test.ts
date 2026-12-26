@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { closeDb, initializeDb } from '../../../src/lib/db'
 import { compareSnapshot } from '../../../src/lib/watches/watch-checker'
+import { PageWatchRunner } from '../../../src/lib/watches/watch-runner'
 import {
   MAX_CHECKS_PER_WATCH,
   dbPageWatchStore as store,
@@ -112,6 +113,78 @@ describe('dbPageWatchStore', () => {
     const checks = await store.listChecks(watch.id, 1000)
     expect(checks).toHaveLength(MAX_CHECKS_PER_WATCH)
     expect(checks[0].checkedAt).toBe(1000 + MAX_CHECKS_PER_WATCH + 4)
+  })
+
+  test('keeps changes found after the computer clock was set back', async () => {
+    useTempDb()
+    const { id } = await store.create({
+      name: 'Pricing',
+      url: 'https://example.com/',
+      intervalMinutes: 1,
+    })
+    const minute = 60_000
+    let clock = 10_000 * minute
+    let text = ''
+    const runner = new PageWatchRunner({
+      store,
+      now: () => clock,
+      readText: async () => text,
+    })
+    // More history than is kept, all of it while the clock was ahead.
+    for (let i = 0; i < MAX_CHECKS_PER_WATCH + 10; i++) {
+      clock += minute
+      text = `version ${i}`
+      await runner.tick()
+    }
+    expect(await store.listChecks(id)).toHaveLength(MAX_CHECKS_PER_WATCH)
+
+    clock = 5_000 * minute
+    text = 'after the clock change'
+    await runner.tick()
+    clock += minute
+    text = 'and once more'
+    await runner.tick()
+
+    const checks = await store.listChecks(id, 1000)
+    expect(checks).toHaveLength(MAX_CHECKS_PER_WATCH)
+    expect(checks.slice(0, 2).map((check) => check.checkedAt)).toEqual([
+      5_001 * minute,
+      5_000 * minute,
+    ])
+    const changes = await store.listChangesSince(4_999 * minute)
+    expect(changes.slice(-2).map((change) => change.checkedAt)).toEqual([
+      5_000 * minute,
+      5_001 * minute,
+    ])
+  })
+
+  test('lists the changes added after the given row of each watch', async () => {
+    useTempDb()
+    const first = await createWatch()
+    const second = await createWatch()
+    const added = async (rows: Record<string, number>) =>
+      (await store.listChangesAfter(rows)).map((change) => change.checkedAt)
+    const check = async (id: string, content: string, at: number) =>
+      store.recordCheck(id, compareSnapshot(await mustGet(id), content, at))
+
+    expect(await store.newestCheckRows()).toEqual({})
+    await check(first.id, 'a', 9000)
+    await check(first.id, 'b', 9001)
+    await check(second.id, 'a', 9002)
+    await check(second.id, 'b', 9003)
+    const rows = await store.newestCheckRows()
+    expect(rows).toEqual({ [first.id]: 2, [second.id]: 4 })
+    expect(await added({})).toEqual([9001, 9003])
+    expect(await added({ [second.id]: 4 })).toEqual([9001])
+    expect(await added(rows)).toEqual([])
+
+    // The clock was set back, and a watch with the highest rows was deleted.
+    await store.remove(second.id)
+    await check(first.id, 'c', 5000)
+    expect(await store.newestCheckRows()).toEqual({ [first.id]: 3 })
+    expect(await added(rows)).toEqual([5000])
+    await check(first.id, 'd', 4000)
+    expect(await added(rows)).toEqual([5000, 4000])
   })
 
   test('changing the url resets the snapshot', async () => {

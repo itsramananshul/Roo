@@ -2,6 +2,7 @@ import { describe, expect, it } from 'bun:test'
 import {
   describeOwner,
   IDLE_CLAIM_EXPIRY_MS,
+  LATE_POPUP_MS,
   TabOwnership,
   tabOwnershipOf,
 } from './tab-ownership'
@@ -81,14 +82,18 @@ describe('TabOwnership', () => {
     expect(ownership.checkDrive(4, alice).ok).toBe(true)
   })
 
-  it('lets popups inherit their opener owner', () => {
+  it('tells a tab the caller opened from one the user handed over', () => {
     const ownership = new TabOwnership()
     ownership.claim(1, alice)
-    expect(ownership.checkDrive(2, alice, 1)).toEqual({
-      ok: true,
-      claimed: true,
-    })
-    expect(ownership.checkDrive(9, bob, 1).ok).toBe(false)
+    ownership.checkDrive(2, { ...alice, grantedTabIds: [2] })
+    expect(ownership.openedBy(1, alice)).toBe(true)
+    expect(ownership.openedBy(1, bob)).toBe(false)
+    // Also in later turns, which no longer grant it.
+    expect(ownership.openedBy(2, alice)).toBe(false)
+    // The user started a turn on the agent's own tab.
+    expect(ownership.openedBy(1, { ...alice, grantedTabIds: [1] })).toBe(false)
+    ownership.mark(1, alice, 'released')
+    expect(ownership.openedBy(1, alice)).toBe(false)
   })
 
   it('lets a caller show only the tabs it works in, without claiming', () => {
@@ -142,6 +147,81 @@ describe('TabOwnership', () => {
     expect(ownership.view(1, bob).kind).toBe('agent')
     now = IDLE_CLAIM_EXPIRY_MS + 1
     expect(ownership.view(1, bob).kind).toBe('user')
+  })
+
+  describe('a tab left over from an earlier run', () => {
+    const later = IDLE_CLAIM_EXPIRY_MS + 1
+
+    /** Alice used tab 1 at 0; her current run started at `startedAt`. */
+    function leftover(startedAt: number) {
+      const clock = { now: 0 }
+      const run = { startedAt, busy: false }
+      const ownership = new TabOwnership(() => clock.now)
+      ownership.setLivenessProbe((id) =>
+        id === alice.id
+          ? { startedAt: run.startedAt, isBusy: () => run.busy }
+          : true,
+      )
+      ownership.claim(1, alice)
+      return { clock, run, ownership }
+    }
+    const handedToBob = { ...bob, grantedTabIds: [1] }
+
+    it('goes back to the user once it was idle long enough', () => {
+      const { clock, ownership } = leftover(1)
+      expect(ownership.view(1, bob).kind).toBe('agent')
+      clock.now = later
+      expect(ownership.view(1, bob).kind).toBe('user')
+      // Bob still needs the user's hand-over; Alice may simply go on.
+      expect(ownership.checkDrive(1, bob).ok).toBe(false)
+      expect(ownership.checkDrive(1, alice).ok).toBe(true)
+      expect(ownership.checkDrive(1, handedToBob).ok).toBe(false)
+    })
+
+    it('stays with a run that has used it, however long ago', () => {
+      const { clock, ownership } = leftover(1)
+      clock.now = 2
+      ownership.touch(1, bob.id)
+      expect(ownership.get(1)?.lastUsedAt).toBe(0)
+      ownership.touch(1, alice.id)
+      clock.now = 10 * later
+      expect(ownership.view(1, bob).kind).toBe('agent')
+      expect(ownership.checkDrive(1, handedToBob).ok).toBe(false)
+    })
+
+    it('stays with a run that has a call running or a question open', () => {
+      const { clock, run, ownership } = leftover(1)
+      clock.now = later
+      run.busy = true
+      expect(ownership.view(1, bob).kind).toBe('agent')
+      expect(ownership.checkDrive(1, handedToBob).ok).toBe(false)
+      run.busy = false
+      expect(ownership.checkDrive(1, handedToBob).ok).toBe(true)
+    })
+  })
+
+  it('knows when an agent acted in a tab', () => {
+    let now = 1_000
+    const ownership = new TabOwnership(() => now)
+    const acted = (at: number) => ownership.actedAt(1, alice.id, at)
+    // A click that first waits a while for its element.
+    const done = ownership.startAction(1, alice.id)
+    now += 60_000
+    expect(acted(now)).toBe(true)
+    done()
+    const end = now
+    // A script much later.
+    now += 60_000
+    ownership.startAction(1, alice.id)()
+    expect([
+      acted(999),
+      acted(1_000),
+      acted(end + LATE_POPUP_MS),
+      acted(end + LATE_POPUP_MS + 1),
+      acted(now),
+    ]).toEqual([false, true, true, false, true])
+    expect(ownership.actedAt(1, bob.id, now)).toBe(false)
+    expect(ownership.actedAt(2, alice.id, now)).toBe(false)
   })
 
   it('shares one registry across proxies of a session', () => {

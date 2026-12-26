@@ -11,7 +11,13 @@ import {
   type ToolContext,
   textResult,
 } from './framework'
-import { checkTabDrive, openerTabId, releaseTabLive } from './tab-guard'
+import {
+  CLOSE_APPROVAL_HINT,
+  checkTabDrive,
+  claimOwnPopups,
+  openerTabId,
+  releaseTabLive,
+} from './tab-guard'
 
 export const tabs = defineTool({
   name: 'tabs',
@@ -73,6 +79,7 @@ export const tabs = defineTool({
         const pages = await ctx.session.pages.list()
         const ownership = tabOwnershipOf(ctx.session)
         ownership.retainOnly(pages.map((p) => p.tabId))
+        claimOwnPopups(ctx.session, ctx.caller)
         const owners = pages.map((p) => ownership.view(p.tabId, ctx.caller))
         const lines = pages.map((p, i) =>
           formatPageLine(p, ctx.caller ? owners[i] : undefined),
@@ -156,9 +163,6 @@ export const tabs = defineTool({
   },
 })
 
-const CLOSE_APPROVAL_HINT =
-  ' If the user asked you to close it, ask once with ask_user kind "approval" and close_pages listing every page to close; after they approve, close them with tabs action="close".'
-
 /**
  * `close`: closes each page the caller may close: its own (or handed-over)
  * pages, and user tabs the user approved closing through ask_user
@@ -182,7 +186,7 @@ async function closePages(ctx: ToolContext, ids: number[]) {
         if (refusal) {
           refused.push(
             refusal.includes("user's own tab")
-              ? `${refusal}${CLOSE_APPROVAL_HINT}`
+              ? `${refusal} ${CLOSE_APPROVAL_HINT} them with tabs action="close".`
               : refusal,
           )
           continue

@@ -15,6 +15,7 @@
  * way they would against a real browser.
  */
 
+import { EXCLUDED_URL_PREFIXES } from '@roo/browser-core/core/connection'
 import type { PendingDialog, PopupRecord } from '@roo/browser-core/core/page-ui'
 import type { BrowserSession } from '@roo/browser-core/core/session'
 
@@ -57,7 +58,10 @@ export interface MultiAgentBrowser {
   downloadBehavior: Array<Record<string, unknown>>
   /** Downloads that finished, with the folder Chromium saved each into. */
   savedDownloads: Array<{ guid: string; pageId: number; filePath: string }>
-  /** Opens a tab as the user would (unowned). */
+  /**
+   * Opens a tab as the user would (unowned). An extension's page counts in its
+   * window and group, but `pages.list` leaves it out.
+   */
   openUserTab(url: string, windowId?: number): number
   /** A page opens a JavaScript dialog. */
   openDialog(pageId: number, message: string): void
@@ -67,6 +71,9 @@ export interface MultiAgentBrowser {
   startDownload(pageId: number, filename: string): string
   closedWindows: number[]
 }
+
+const isExcluded = (url: string) =>
+  EXCLUDED_URL_PREFIXES.some((prefix) => url.startsWith(prefix))
 
 const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 0))
 
@@ -141,6 +148,9 @@ export function createMultiAgentBrowser(): MultiAgentBrowser {
     if (expression === 'document.hasFocus()') return true
     if (expression.includes('isSecureContext')) return true
     if (expression === 'location.origin') return new URL(tab.url).origin
+    if (expression.includes('document.readyState')) {
+      return { readyState: 'complete', url: tab.url }
+    }
     if (expression.includes('navigator.permissions.query')) return 'granted'
     if (expression.startsWith('navigator.clipboard.writeText(')) {
       const json = expression.slice(
@@ -216,6 +226,20 @@ export function createMultiAgentBrowser(): MultiAgentBrowser {
     return guid
   }
 
+  const openPopup = (openerPageId: number, url: string) => {
+    const opener = requireTab(openerPageId)
+    const tab = addTab(url, opener.windowId)
+    popups.push({
+      seq: popupSeq++,
+      at: Date.now(),
+      openerPageId,
+      openerTargetId: opener.targetId,
+      targetId: tab.targetId,
+      url,
+    })
+    return tab.pageId
+  }
+
   const pageUi = {
     supported: true,
     pendingDialogs: () => [...dialogs.values()],
@@ -265,6 +289,7 @@ export function createMultiAgentBrowser(): MultiAgentBrowser {
     list: async () => {
       await tick()
       return [...tabs.values()]
+        .filter((tab) => !isExcluded(tab.url))
         .map((tab) => ({ ...tab, isActive: tab.pageId === frontPage }))
         .sort((a, b) => a.pageId - b.pageId)
     },
@@ -328,7 +353,16 @@ export function createMultiAgentBrowser(): MultiAgentBrowser {
         isActive: windowId === tabs.get(frontPage ?? -1)?.windowId,
       }))
     },
-    create: async () => ({ windowId: 99, windowType: 'normal', tabCount: 0 }),
+    // Chromium opens a new window with one tab in it, in front.
+    create: async () => {
+      const { tabId } = addTab('chrome://newtab/', 99)
+      return {
+        windowId: 99,
+        windowType: 'normal',
+        tabCount: 1,
+        activeTabId: tabId,
+      }
+    },
     close: async (windowId: number) => {
       closedWindows.push(windowId)
       for (const tab of [...tabs.values()]) {
@@ -382,6 +416,13 @@ export function createMultiAgentBrowser(): MultiAgentBrowser {
     }
   }
 
+  /** A ref or key `popup:<url>` stands for one that opens that tab. */
+  const openNamedPopup = async (pageId: number, name: string) => {
+    await tick()
+    requireTab(pageId)
+    if (name.startsWith('popup:')) openPopup(pageId, name.slice(6))
+  }
+
   const session = {
     protocol,
     connectionEpoch: () => 0,
@@ -407,12 +448,13 @@ export function createMultiAgentBrowser(): MultiAgentBrowser {
     }),
     input: (pageId: number) => ({
       click: async (ref: string) => {
-        await tick()
-        requireTab(pageId)
+        await openNamedPopup(pageId, ref)
         if (ref.startsWith('download:')) {
           startDownload(pageId, ref.slice('download:'.length))
         }
       },
+      fill: (ref: string) => openNamedPopup(pageId, ref),
+      press: (key: string) => openNamedPopup(pageId, key),
       focus: async () => {},
       handleDialog: async () => {
         await tick()
@@ -446,19 +488,7 @@ export function createMultiAgentBrowser(): MultiAgentBrowser {
       dialogs.set(pageId, dialog)
       for (const listener of dialogListeners.get(pageId) ?? []) listener(dialog)
     },
-    openPopup: (openerPageId, url) => {
-      const opener = requireTab(openerPageId)
-      const tab = addTab(url, opener.windowId)
-      popups.push({
-        seq: popupSeq++,
-        at: Date.now(),
-        openerPageId,
-        openerTargetId: opener.targetId,
-        targetId: tab.targetId,
-        url,
-      } as PopupRecord)
-      return tab.pageId
-    },
+    openPopup,
     startDownload,
   }
 }

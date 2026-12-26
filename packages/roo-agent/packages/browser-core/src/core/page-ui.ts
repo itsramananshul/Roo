@@ -58,6 +58,11 @@ export interface PopupRecord {
   url: string
   /** From Page.windowOpen; absent when only targetCreated was seen. */
   userGesture?: boolean
+  /**
+   * The agent whose own action opened it (a TabCaller id, set by browser-mcp
+   * tab-guard.ts). Absent for a popup the user opened.
+   */
+  openedBy?: string
 }
 
 /**
@@ -74,6 +79,13 @@ export interface PendingNavigation {
 type SessionEventSource = Required<Pick<CdpConnection, 'onSessionEvent'>>
 
 const MAX_POPUPS = 50
+
+/**
+ * How long after Page.windowOpen its new target may still be reported. A popup
+ * the browser blocked never gets one, and a tab the user opens at the same
+ * address later on must not be taken for it.
+ */
+const POPUP_TARGET_WAIT_MS = 10_000
 
 export class PageUiTracker {
   private readonly pageBySession = new Map<SessionId, number>()
@@ -363,6 +375,7 @@ export class PageUiTracker {
       .find(
         (popup) =>
           popup.targetId === undefined &&
+          Date.now() - popup.at < POPUP_TARGET_WAIT_MS &&
           (openerPageId === undefined || popup.openerPageId === openerPageId) &&
           sameUrlish(popup.url, url),
       )

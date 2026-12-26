@@ -3,8 +3,8 @@ import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
 import { z } from 'zod/v4'
 import { loadDocument } from './document-read'
 import {
+  FIND_OPTION_SOURCE,
   type FormReadResult,
-  findOptionInPage,
   type RawFormField,
   readFormForCdp,
   readFormInPage,
@@ -655,7 +655,7 @@ async function applyEntry(
       const option = await callOn(
         session,
         handle,
-        findOptionInPage.toString(),
+        FIND_OPTION_SOURCE,
         [entry.display ?? value],
         false,
       )

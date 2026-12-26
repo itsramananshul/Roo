@@ -17,6 +17,10 @@ import { tabs } from '@roo/browser-mcp/tools/tabs'
 import type { ChatAccessMode } from '@roo/shared/schemas/agent'
 import type { BrowserContext } from '@roo/shared/schemas/browser-context'
 import { z } from 'zod/v4'
+import {
+  type AskUserBroker,
+  askUserBroker,
+} from '../../../lib/ask-user/ask-user-broker'
 import { logger } from '../../../lib/logger'
 import { shouldLogToolRegistration } from '../../../tools/registration-log-sampling'
 import type { ConversationRuns } from '../conversation-runs'
@@ -37,6 +41,8 @@ export interface BrowserMcpModuleDeps {
   klavis?: KlavisService
   activity?: ServerActivity
   tabGroups?: Pick<ConversationTabGroups, 'addCreatedPages'>
+  /** Knows which questions are open. Defaults to the process-wide broker. */
+  askUser?: Pick<AskUserBroker, 'list'>
 }
 
 export interface BrowserToolLeaseInput {
@@ -45,7 +51,7 @@ export interface BrowserToolLeaseInput {
   outputFileAccess: BrowserOutputFileAccess
   browserContext?: BrowserContext
   source?: string
-  /** ACP leases only: gates mode-dependent server tools such as mac_apps. */
+  /** The chat's mode; an ACP lease gets a changed one through `updateTurn`. */
   accessMode?: ChatAccessMode
   /** ACP leases only: the user's latest message, for destructive consent. */
   userRequest?: string
@@ -79,6 +85,8 @@ export interface CreateBrowserMcpServerInput {
   /** The client's per-call ceiling minus a margin (lib/mcp-call-budget.ts). */
   toolCallBudgetMs?: number
 }
+
+const STRICTEST_FIRST: readonly ChatAccessMode[] = ['manual', 'auto', 'full']
 
 interface LeaseRecord extends BrowserToolLeaseInput {
   token: string
@@ -120,6 +128,8 @@ export class InvalidBrowserToolLeaseError extends Error {
 export class BrowserMcpModule {
   private readonly leases = new Map<string, LeaseRecord>()
   private readonly tabGroups: Pick<ConversationTabGroups, 'addCreatedPages'>
+  /** Leased calls running now, per conversation. */
+  private readonly openCalls = new Map<string, number>()
 
   constructor(private readonly deps: BrowserMcpModuleDeps) {
     this.tabGroups =
@@ -128,9 +138,16 @@ export class BrowserMcpModule {
     // agents while one of its runs is live (tab-ownership.ts).
     tabOwnershipOf(deps.browserSession).setLivenessProbe((ownerId) => {
       const conversationId = conversationIdOfOwner(ownerId)
-      return conversationId === undefined
-        ? undefined
-        : Boolean(deps.conversationRuns.activeRun(conversationId))
+      if (conversationId === undefined) return undefined
+      const run = deps.conversationRuns.activeRun(conversationId)
+      if (!run) return false
+      return {
+        startedAt: run.startedAt,
+        isBusy: () =>
+          this.openCalls.has(conversationId) ||
+          run.hasOpenToolCall() ||
+          (deps.askUser ?? askUserBroker).list(conversationId).length > 0,
+      }
     })
   }
 
@@ -183,7 +200,9 @@ export class BrowserMcpModule {
           conversationId: lease?.conversationId,
           getBrowserContext: () => lease?.browserContext,
           toolCallBudgetMs: input.toolCallBudgetMs,
-          getAccessMode: () => lease?.accessMode,
+          // Roo's own agent has mode-dependent tools such as mac_apps already.
+          getAccessMode: () =>
+            lease?.source === 'acp' ? lease.accessMode : undefined,
           getUserRequest: () => lease?.userRequest,
         },
         readOnly,
@@ -250,6 +269,7 @@ export class BrowserMcpModule {
     const run = lease
       ? this.deps.conversationRuns.activeRun(lease.conversationId)
       : undefined
+    const modeAtCall = lease?.accessMode
     const leasedContext: ToolContext = lease
       ? {
           ...context,
@@ -260,17 +280,42 @@ export class BrowserMcpModule {
             browserContext: lease.browserContext,
           }),
           ...(run && { attended: run.panelsVisible }),
+          ...(modeAtCall && {
+            fullAccess: modeAtCall === 'full',
+            stricterAccessMode: () => {
+              const now = lease.accessMode ?? modeAtCall
+              return STRICTEST_FIRST.indexOf(now) <
+                STRICTEST_FIRST.indexOf(modeAtCall)
+                ? now
+                : undefined
+            },
+          }),
         }
       : context
-    return await dispatchBrowserTool({
-      tool,
-      args,
-      context: leasedContext,
-      lease,
-      run,
-      readOnly,
-      source,
-      tabGroups: this.tabGroups,
-    })
+    const done = lease && this.countCall(lease.conversationId)
+    try {
+      return await dispatchBrowserTool({
+        tool,
+        args,
+        context: leasedContext,
+        lease,
+        run,
+        readOnly,
+        source,
+        tabGroups: this.tabGroups,
+      })
+    } finally {
+      done?.()
+    }
+  }
+
+  private countCall(conversationId: string): () => void {
+    const { openCalls } = this
+    openCalls.set(conversationId, (openCalls.get(conversationId) ?? 0) + 1)
+    return () => {
+      const left = (openCalls.get(conversationId) ?? 1) - 1
+      if (left > 0) openCalls.set(conversationId, left)
+      else openCalls.delete(conversationId)
+    }
   }
 }

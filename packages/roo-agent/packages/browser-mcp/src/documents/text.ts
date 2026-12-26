@@ -6,13 +6,25 @@
  * Plain-text helpers shared by the document extractors.
  */
 
-/** Decodes bytes as text, honoring UTF-8 and UTF-16 byte-order marks. */
+import { isUtf8 } from 'node:buffer'
+import { decodeWesternText } from './western-text'
+
+/**
+ * Decodes bytes as text, honoring UTF-8 and UTF-16 byte-order marks. Bytes
+ * that are not UTF-8 are read as Windows-1252, which is what Excel's plain CSV
+ * and older Windows files use, if the text clearly fits it. Otherwise every
+ * byte that is not UTF-8 stays visible as a gap.
+ */
 export function decodeText(bytes: Uint8Array): string {
   if (bytes[0] === 0xff && bytes[1] === 0xfe) {
     return new TextDecoder('utf-16le').decode(bytes.subarray(2))
   }
   if (bytes[0] === 0xfe && bytes[1] === 0xff) {
     return new TextDecoder('utf-16be').decode(bytes.subarray(2))
+  }
+  if (!isUtf8(bytes)) {
+    const western = decodeWesternText(bytes)
+    if (western !== null) return western
   }
   const text = new TextDecoder('utf-8', { fatal: false }).decode(bytes)
   return text.charCodeAt(0) === 0xfeff ? text.slice(1) : text

@@ -4,10 +4,20 @@
  *
  *   act ─► classify target (act-commit-guard.ts)
  *          │ commit action?
- *          ├─► find(caller, key) ── found ─► refuse, unless repeat: true
- *          ├─► start(entry)            "started", written before the input
+ *          ├─► start(entry, once)      "started", written before the input
+ *          │     ├─ already noted ─► refuse, unless repeat: true
+ *          │     ├─ notes lost ────► refuse, unless repeat: true
+ *          │     │                   (Full access: go on and say so)
+ *          │     └─ not saved ─────► refuse: a retry could do it twice
+ *          │                         (Full access, or the user said yes: keep
+ *          │                         it in memory, go on)
  *          ├─► run the action
  *          └─► settle(done | unknown), or discard when it provably never ran
+ *
+ * Writing a note can take seconds (another Roo is saving), so the last look
+ * right before the input decides: after Stop, on a tab closed meanwhile, or in
+ * an access mode that became stricter, the action does not run and its note is
+ * taken back.
  *
  * A retry can come after a failure, a crash or a server restart (runs resume),
  * so the server passes a ledger that persists to disk (apps/server
@@ -21,6 +31,21 @@
  * call failed after the input may have been dispatched.
  */
 export type ActionLedgerStatus = 'started' | 'done' | 'unknown'
+
+/**
+ * Where a "Delete", "Reply" or "Confirm" button was, when the page address and
+ * the label do not say which thing it is for. Texts are kept as hashes.
+ */
+export interface ActionPlace {
+  /** The key without the thing: same page, same label. */
+  group: string
+  /** The blocks around the button, from the inside out. */
+  around: string[]
+  /** Its own thing in a list of things that each have this button, or ''. */
+  self: string
+  /** The other things of that list. */
+  others: string[]
+}
 
 export interface ActionLedgerEntry {
   /** Owner of the note (`conversation:<id>`, `mcp:<session>`); notes never cross callers. */
@@ -38,20 +63,61 @@ export interface ActionLedgerEntry {
   startedAt: number
   /** Epoch ms of the last status change. */
   updatedAt: number
+  /** Only for a button whose key alone cannot tell two things apart. */
+  place?: ActionPlace
 }
 
 export type ActionLedgerStart = Omit<ActionLedgerEntry, 'status' | 'updatedAt'>
 
+export interface ActionLedgerStartOptions {
+  once?: boolean
+  orInMemory?: boolean
+  /**
+   * Called instead of throwing ActionNotesLostError: the fresh note is then
+   * written although an earlier one may have been lost.
+   */
+  onNotesLost?: () => void
+  /** Stop: ends a wait to write the note, which is then not written. */
+  signal?: AbortSignal
+}
+
+/**
+ * Notes were lost (a damaged file), so an action without a note may still have
+ * been done. Thrown instead of answering "no note".
+ */
+export class ActionNotesLostError extends Error {
+  override name = 'ActionNotesLostError'
+}
+
 /**
  * Where commit actions are written down. Implementations must tolerate being
- * called concurrently; act awaits each call but never fails an action because
- * the ledger did (it catches and carries on).
+ * called concurrently. act runs an action only after `start` wrote it down;
+ * a failure to record how it ended never fails the action.
  */
 export interface ActionLedger {
-  /** The live (unexpired) note for this caller and key, if any. */
-  find(callerId: string, key: string): Promise<ActionLedgerEntry | undefined>
-  /** Writes a fresh `started` note, replacing any earlier one for the key. */
-  start(entry: ActionLedgerStart): Promise<void>
+  /**
+   * The live (unexpired) note for this caller and key, if any. Throws
+   * ActionNotesLostError when there is none but notes were lost. With `place`,
+   * also a note of the same button on what may be the same thing.
+   */
+  find(
+    callerId: string,
+    key: string,
+    place?: ActionPlace,
+  ): Promise<ActionLedgerEntry | undefined>
+  /**
+   * Writes a fresh `started` note, replacing any earlier one for the key.
+   * With `once`, an earlier live note is returned instead and nothing is
+   * written; checking and writing are one step, so of two calls at the same
+   * moment one gets the other's note. Throws ActionNotesLostError as `find`
+   * does, unless `onNotesLost` is given, and when the note was not written;
+   * with `orInMemory` it is then kept until this process ends or saving works
+   * again, and the answer is 'in-memory'.
+   */
+  start(
+    entry: ActionLedgerStart,
+    options?: ActionLedgerStartOptions,
+  ): Promise<ActionLedgerEntry | 'in-memory' | undefined>
   /** Records how the action ended. A note that is gone stays gone. */
   settle(
     callerId: string,
@@ -71,6 +137,8 @@ export interface MemoryActionLedgerOptions {
   ttlMs?: number
   maxEntries?: number
   now?: () => number
+  /** When notes were lost, if they were; matters for one `ttlMs`. */
+  notesLostAt?: number
 }
 
 /**
@@ -83,6 +151,7 @@ export class MemoryActionLedger implements ActionLedger {
   private readonly ttlMs: number
   private readonly maxEntries: number
   private readonly now: () => number
+  private readonly lostAt: number | undefined
 
   constructor(
     initial: Iterable<ActionLedgerEntry> = [],
@@ -91,6 +160,7 @@ export class MemoryActionLedger implements ActionLedger {
     this.ttlMs = options.ttlMs ?? ACTION_LEDGER_TTL_MS
     this.maxEntries = options.maxEntries ?? ACTION_LEDGER_MAX_ENTRIES
     this.now = options.now ?? Date.now
+    this.lostAt = options.notesLostAt
     for (const entry of initial) {
       this.notes.set(noteId(entry.callerId, entry.key), { ...entry })
     }
@@ -100,13 +170,19 @@ export class MemoryActionLedger implements ActionLedger {
   async find(
     callerId: string,
     key: string,
+    place?: ActionPlace,
   ): Promise<ActionLedgerEntry | undefined> {
-    const entry = this.notes.get(noteId(callerId, key))
-    if (!entry || this.expired(entry)) return undefined
-    return { ...entry }
+    return this.lookUp(callerId, key, place)
   }
 
-  async start(entry: ActionLedgerStart): Promise<void> {
+  async start(
+    entry: ActionLedgerStart,
+    { once = false, onNotesLost }: ActionLedgerStartOptions = {},
+  ): Promise<ActionLedgerEntry | undefined> {
+    const prior = once
+      ? this.lookUp(entry.callerId, entry.key, entry.place, onNotesLost)
+      : undefined
+    if (prior) return prior
     const id = noteId(entry.callerId, entry.key)
     // Re-inserting moves the note to the end, so the size cap drops the oldest.
     this.notes.delete(id)
@@ -116,6 +192,7 @@ export class MemoryActionLedger implements ActionLedger {
       updatedAt: entry.startedAt,
     })
     this.prune()
+    return undefined
   }
 
   async settle(
@@ -139,6 +216,44 @@ export class MemoryActionLedger implements ActionLedger {
     return [...this.notes.values()].map((entry) => ({ ...entry }))
   }
 
+  /** When notes were lost, while the lost ones would still be live. */
+  notesLostAt(): number | undefined {
+    if (this.lostAt === undefined) return undefined
+    return this.now() - this.lostAt > this.ttlMs ? undefined : this.lostAt
+  }
+
+  private lookUp(
+    callerId: string,
+    key: string,
+    place?: ActionPlace,
+    onNotesLost?: () => void,
+  ): ActionLedgerEntry | undefined {
+    const entry = this.notes.get(noteId(callerId, key))
+    if (entry && !this.expired(entry)) return { ...entry }
+    const similar = place && this.maybeSameThing(callerId, place)
+    if (similar) return { ...similar }
+    if (this.notesLostAt() !== undefined) {
+      if (!onNotesLost) {
+        throw new ActionNotesLostError('Notes of earlier actions were lost.')
+      }
+      onNotesLost()
+    }
+    return undefined
+  }
+
+  private maybeSameThing(
+    callerId: string,
+    place: ActionPlace,
+  ): ActionLedgerEntry | undefined {
+    for (const note of this.notes.values()) {
+      if (note.callerId !== callerId || this.expired(note)) continue
+      // A note without a place has the group itself as its key.
+      if ((note.place?.group ?? note.key) !== place.group) continue
+      if (!note.place || !areTwoThings(place, note.place)) return note
+    }
+    return undefined
+  }
+
   private expired(entry: ActionLedgerEntry): boolean {
     return this.now() - entry.startedAt > this.ttlMs
   }
@@ -155,6 +270,19 @@ export class MemoryActionLedger implements ActionLedger {
       this.notes.delete(id)
     }
   }
+}
+
+/**
+ * Whether two buttons certainly belong to two things: a page showed both at
+ * the same moment. A text that merely changed proves nothing, because after a
+ * failed attempt the same thing can look different.
+ */
+function areTwoThings(a: ActionPlace, b: ActionPlace): boolean {
+  if (a.around.includes(b.self) || b.around.includes(a.self)) return false
+  return (
+    a.around.some((block) => b.others.includes(block)) ||
+    b.around.some((block) => a.others.includes(block))
+  )
 }
 
 function noteId(callerId: string, key: string): string {
@@ -179,6 +307,20 @@ export function isActionLedgerEntry(
     typeof entry.startedAt === 'number' &&
     Number.isFinite(entry.startedAt) &&
     typeof entry.updatedAt === 'number' &&
-    Number.isFinite(entry.updatedAt)
+    Number.isFinite(entry.updatedAt) &&
+    (entry.place === undefined || isActionPlace(entry.place))
+  )
+}
+
+function isActionPlace(value: unknown): value is ActionPlace {
+  if (typeof value !== 'object' || value === null) return false
+  const place = value as Record<string, unknown>
+  const areTexts = (list: unknown) =>
+    Array.isArray(list) && list.every((item) => typeof item === 'string')
+  return (
+    typeof place.group === 'string' &&
+    typeof place.self === 'string' &&
+    areTexts(place.around) &&
+    areTexts(place.others)
   )
 }

@@ -1,18 +1,29 @@
 import type { BrowserSession } from '@roo/browser-core/core/session'
 import { z } from 'zod/v4'
 import { captureLocator, type LocatorBundle } from '../action-cache/locator'
+import type { ToolResponse } from '../response'
 import { type ActUiOutcome, runWithBrowserUi } from './act-browser-ui'
-import { probeCommitTarget, runLedgered } from './act-commit-guard'
+import {
+  probeCommitTarget,
+  runLedgered,
+  stricterModeRefusal,
+  tabClosedRefusal,
+} from './act-commit-guard'
 import { fieldReadback } from './act-field-readback'
+import { takeActTurn } from './act-queue'
 import type { DiffDetail } from './diff-format'
 import {
   defineTool,
   errorResult,
+  type ToolContext,
   type ToolResult,
   textResult,
 } from './framework'
 import { latestMarks, type PageMark, pageMarksKey } from './marks-store'
 import { type SelectOutcome, selectInControl } from './select-widget'
+
+/** The act `diff` arg: how much of the change to report back. */
+type DiffArg = 'none' | 'summary' | 'full' | number
 
 type InputApi = ReturnType<BrowserSession['input']>
 
@@ -130,68 +141,103 @@ export const act = defineTool({
           },
     )
     if ('content' in resolved) return resolved
-    const input = ctx.session.input(args.page)
-    // With a ledger (the server passes one), a click or key press that would
-    // commit something (order, pay, send...) is written down first and a
-    // repeat of one is refused; see act-commit-guard.ts and action-ledger.ts.
-    const commit = ctx.actionLedger
-      ? await probeCommitTarget(ctx.session, args.page, resolved)
-      : undefined
-    // Read the target's locator before acting: a click may navigate away.
-    const locators = ctx.captureLocators
-      ? await captureActLocators(ctx.session, args.page, resolved)
-      : undefined
-
-    // Dialogs, file choosers, popups and downloads the action opens are
-    // browser UI the diff cannot show; see act-browser-ui.ts.
-    const perform = () =>
-      runWithBrowserUi(ctx.session, args.page, args.kind, () =>
-        runKind(resolved, input, {
-          session: ctx.session,
-          page: args.page,
-          signal: ctx.signal,
-        }),
-      )
-    let outcome: ActUiOutcome<ToolResult | undefined>
-    if (commit && ctx.actionLedger) {
-      const ledgered = await runLedgered(
-        ctx.actionLedger,
-        ctx.caller?.id ?? LOCAL_CALLER_ID,
-        commit,
-        { kind: args.kind, repeat: args.repeat, attended: ctx.attended },
-        async () => {
-          const value = await perform()
-          return { value, ran: dispatchedBy(value) }
-        },
-      )
-      if ('refused' in ledgered) return ledgered.refused
-      outcome = ledgered.value
-    } else {
-      outcome = await perform()
-    }
-    if (outcome.status === 'blocked') {
-      return errorResult(`act ${args.kind} was not run. ${outcome.note}`)
-    }
-    if (outcome.status === 'done' && outcome.value) return outcome.value
-
-    response.data({
-      kind: args.kind,
-      ...outcome.data,
-      ...(locators && { locators }),
-    })
-    // A pending dialog freezes the page, so only a finished act reads its field back.
-    const readback =
-      outcome.status === 'done' ? await fieldReadback(resolved, input) : []
-    const allNotes = [...outcome.notes, ...readback]
-    const notes = allNotes.length ? `\n${allNotes.join('\n')}` : ''
-    // A pending dialog freezes the page, so a diff readback would only hang.
-    const detail = resolveDiffDetail(args.diff)
-    if (detail !== 'none' && outcome.status === 'done') {
-      response.includeDiff(args.page, { includeStructured: true, detail })
-    }
-    return textResult(`ok (${args.kind})${notes}`)
+    // Acts sent together on one page take turns; see act-queue.ts.
+    return takeActTurn(pageMarksKey(ctx.session, args.page), ctx.signal, () =>
+      actOnPage(args, resolved, ctx, response),
+    )
   },
 })
+
+/** Performs one act and describes what it did. */
+async function actOnPage(
+  args: ActArgs & { page: number; diff?: DiffArg },
+  resolved: ActArgs,
+  ctx: ToolContext,
+  response: ToolResponse,
+): Promise<ToolResult> {
+  const input = ctx.session.input(args.page)
+  // With a ledger (the server passes one), a click or key press that would
+  // commit something (order, pay, send...) is written down first and a
+  // repeat of one is refused; see act-commit-guard.ts and action-ledger.ts.
+  const commit = ctx.actionLedger
+    ? await probeCommitTarget(ctx.session, args.page, resolved)
+    : undefined
+  // Read the target's locator before acting: a click may navigate away.
+  const locators = ctx.captureLocators
+    ? await captureActLocators(ctx.session, args.page, resolved)
+    : undefined
+
+  // Dialogs, file choosers, popups and downloads the action opens are
+  // browser UI the diff cannot show; see act-browser-ui.ts.
+  const perform = (lastLook?: () => Promise<void>) =>
+    runWithBrowserUi(ctx.session, args.page, args.kind, async () => {
+      await lastLook?.()
+      return runKind(resolved, input, {
+        session: ctx.session,
+        page: args.page,
+        signal: ctx.signal,
+      })
+    })
+  let outcome: ActUiOutcome<ToolResult | undefined>
+  let ledgerNotice: string | undefined
+  if (commit && ctx.actionLedger) {
+    const ledgered = await runLedgered(
+      ctx.actionLedger,
+      ctx.caller?.id ?? LOCAL_CALLER_ID,
+      commit,
+      {
+        kind: args.kind,
+        repeat: args.repeat,
+        attended: ctx.attended,
+        fullAccess: ctx.fullAccess,
+        signal: ctx.signal,
+        calledOff: async () => {
+          if (!(await ctx.session.pages.refresh(args.page))) {
+            return tabClosedRefusal(args.kind, commit)
+          }
+          const mode = ctx.stricterAccessMode?.()
+          return mode
+            ? stricterModeRefusal(args.kind, commit, mode, ctx.attended)
+            : undefined
+        },
+      },
+      async (lastLook) => {
+        const value = await perform(lastLook)
+        return { value, ran: dispatchedBy(value) }
+      },
+    )
+    if ('refused' in ledgered) return ledgered.refused
+    outcome = ledgered.value
+    ledgerNotice = ledgered.notice
+  } else {
+    outcome = await perform()
+  }
+  if (outcome.status === 'blocked') {
+    return errorResult(`act ${args.kind} was not run. ${outcome.note}`)
+  }
+  if (outcome.status === 'done' && outcome.value) return outcome.value
+
+  response.data({
+    kind: args.kind,
+    ...outcome.data,
+    ...(locators && { locators }),
+  })
+  // A pending dialog freezes the page, so only a finished act reads its field back.
+  const readback =
+    outcome.status === 'done' ? await fieldReadback(resolved, input) : []
+  const allNotes = [
+    ...outcome.notes,
+    ...readback,
+    ...(ledgerNotice ? [ledgerNotice] : []),
+  ]
+  const notes = allNotes.length ? `\n${allNotes.join('\n')}` : ''
+  // A pending dialog freezes the page, so a diff readback would only hang.
+  const detail = resolveDiffDetail(args.diff)
+  if (detail !== 'none' && outcome.status === 'done') {
+    response.includeDiff(args.page, { includeStructured: true, detail })
+  }
+  return textResult(`ok (${args.kind})${notes}`)
+}
 
 /** Ledger owner for in-process calls that carry no caller. */
 const LOCAL_CALLER_ID = 'local'
@@ -243,9 +289,7 @@ async function captureActLocators(
 }
 
 /** Maps the act `diff` arg to a diff detail, or 'none' to skip the readback entirely (#2700). */
-function resolveDiffDetail(
-  diff: 'none' | 'summary' | 'full' | number | undefined,
-): DiffDetail | 'none' {
+function resolveDiffDetail(diff: DiffArg | undefined): DiffDetail | 'none' {
   if (diff === undefined || diff === 'full') return 'full'
   if (diff === 'none' || diff === 'summary') return diff
   return { maxChars: Math.max(0, Math.floor(diff)) }

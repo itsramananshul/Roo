@@ -45,6 +45,9 @@ export function isWatchDue(
 ): boolean {
   if (!watch.enabled) return false
   if (watch.lastCheckedAt == null) return true
+  // A check in the future means the clock was set back since; waiting for that
+  // time to come round again could pause the watch for days.
+  if (watch.lastCheckedAt > now) return true
   return now - watch.lastCheckedAt >= watch.intervalMinutes * 60_000
 }
 

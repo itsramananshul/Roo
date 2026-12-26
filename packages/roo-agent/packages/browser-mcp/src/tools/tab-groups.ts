@@ -7,7 +7,12 @@ import {
   type ToolResult,
   textResult,
 } from './framework'
-import { otherAgentRefusal, pageHeldByOther, tabHeldByOther } from './tab-guard'
+import {
+  otherAgentRefusal,
+  pageHeldByOther,
+  refuseClosingUserTabs,
+  tabHeldByOther,
+} from './tab-guard'
 
 const TAB_GROUP_COLORS = [
   'grey',
@@ -27,10 +32,11 @@ interface TabGroupWithPages extends Omit<TabGroup, 'tabIds'> {
 
 /**
  * Grouping, ungrouping or closing moves or kills tabs, so a caller may not do
- * it to a tab another agent is working in (another run's own group included).
+ * it to a tab another agent is working in (another run's own group included),
+ * and closes the user's own tabs only with their approval.
  * Reading the list is always allowed.
  */
-async function refuseForeignTabs(
+async function refuseTabs(
   args: { action: string; pages?: number[]; groupId?: string },
   ctx: ToolContext,
 ): Promise<ToolResult | undefined> {
@@ -54,10 +60,20 @@ async function refuseForeignTabs(
   const foreignTab = group?.tabIds.find((tabId) =>
     tabHeldByOther(ctx.session, ctx.caller, tabId),
   )
-  if (foreignTab === undefined) return undefined
-  return errorResult(
-    `tab_groups ${args.action}: group ${args.groupId} holds tabs another agent is working in. Group your own pages in a group of your own.`,
+  if (foreignTab !== undefined) {
+    return errorResult(
+      `tab_groups ${args.action}: group ${args.groupId} holds tabs another agent is working in. Group your own pages in a group of your own.`,
+    )
+  }
+  if (args.action !== 'close' || !group) return undefined
+  const refusal = refuseClosingUserTabs(
+    ctx.session,
+    ctx.caller,
+    `group ${args.groupId}`,
+    group.tabIds,
+    await ctx.session.pages.list(),
   )
+  return refusal ? errorResult(`tab_groups close: ${refusal}`) : undefined
 }
 
 function formatGroup(group: TabGroupWithPages): string {
@@ -134,7 +150,7 @@ export const tab_groups = defineTool({
       return { ...rest, pageIds: await toPageIds(tabIds) }
     }
 
-    const refusal = await refuseForeignTabs(args, ctx)
+    const refusal = await refuseTabs(args, ctx)
     if (refusal) return refusal
 
     switch (args.action) {

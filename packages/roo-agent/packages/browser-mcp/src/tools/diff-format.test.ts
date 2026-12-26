@@ -78,7 +78,10 @@ describe('formatDiffResult', () => {
       'https://example.com/current',
     )
 
-    expect(result.text).toBe('no change since last snapshot')
+    expect(result.text).toContain('no change since last snapshot')
+    // Only what snapshots hold is compared; the agent must not take this for
+    // "nothing happened" when the page answered in plain text.
+    expect(result.text).toContain('plain text is not compared')
     expect(result.structured).toEqual({ changed: false })
   })
 

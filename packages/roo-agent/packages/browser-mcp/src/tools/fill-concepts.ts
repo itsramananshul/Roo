@@ -223,6 +223,7 @@ export const CONCEPTS: Readonly<Record<Concept, ConceptSpec>> = {
       'city',
       'town',
       'city town',
+      'city name',
       'locality',
       'suburb',
       'ort',
@@ -238,6 +239,7 @@ export const CONCEPTS: Readonly<Record<Concept, ConceptSpec>> = {
       'region',
       'county',
       'state province',
+      'state name',
       'state province region',
       'prefecture',
       'state region',
@@ -459,9 +461,14 @@ const SENSITIVE_AUTOCOMPLETE =
 const SENSITIVE_LABEL =
   /\b(?:password|passwort|passcode|passphrase|card number|card no|credit card|debit card|cc number|ccnum|cvv|cvc|cvv2|csc|security code|card verification|expiry|expiration|exp date|exp month|exp year|card holder|cardholder|name on card|one time code|otp|verification code|captcha)\b/
 
+/** Where Latin letters or digits meet another script: "Email|アドレス", "3|日". */
+const SCRIPT_CHANGE =
+  /(?<=[\p{Script=Latin}\p{N}])(?=(?!\p{Script=Latin})\p{L})|(?<=(?!\p{Script=Latin})[\p{L}\p{M}])(?=[\p{Script=Latin}\p{N}])/gu
+
 /**
  * Lowercases, splits camelCase / snake_case / kebab-case, and strips
  * punctuation so "billing-zipCode*" and "Billing ZIP code" compare equal.
+ * Letters of every script stay.
  */
 export function normalizeLabel(raw: string): string {
   return raw
@@ -472,9 +479,12 @@ export function normalizeLabel(raw: string): string {
     .replace(/\((?:required|optional)\)/g, ' ')
     .replace(/#/g, ' number ')
     .replace(/\bno\./g, 'no ')
-    .replace(/[^a-z0-9]+/g, ' ')
+    .replace(/[\uFE00-\uFE0F\u20E3]/g, '')
+    .replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ')
+    .replace(SCRIPT_CHANGE, ' ')
     .replace(/\s+/g, ' ')
     .trim()
+    .normalize('NFC')
 }
 
 export interface ConceptMatch {
@@ -500,15 +510,18 @@ export function conceptFromAutocomplete(
   return undefined
 }
 
+interface TextConcept {
+  concept: Concept
+  exact: boolean
+  phrase: string
+}
+
 /**
  * Best concept for one piece of text. An exact phrase beats containment, and
  * among equals the longer phrase wins, so "last name" outranks "name" and
  * "email address" outranks "address".
  */
-export function conceptFromText(
-  text: string,
-): { concept: Concept; exact: boolean; phrase: string } | undefined {
-  const normalized = normalizeLabel(text)
+function bestConcept(normalized: string): TextConcept | undefined {
   if (!normalized) return undefined
   const padded = ` ${normalized} `
   let best:
@@ -534,6 +547,48 @@ export function conceptFromText(
   return (
     best && { concept: best.concept, exact: best.exact, phrase: best.phrase }
   )
+}
+
+/** Details a company has of its own, next to its name. */
+const COMPANY_DETAILS: ReadonlySet<Concept> = new Set([
+  'url',
+  'linkedin',
+  'github',
+  'email',
+  'tel',
+  'street-address',
+  'address-line1',
+  'address-line2',
+  'address-level2',
+  'address-level1',
+  'postal-code',
+  'country',
+])
+const COMPANY_WORD =
+  /\b(?:compan(?:y|ys|ies)|organi[sz]ations?|employers?|firma)\b/g
+/** "Company size" asks for neither the name nor any other known detail. */
+const COMPANY_FACT =
+  /\b(?:size|type|registration|number|id|code|description|industry|sector|logo|revenue|turnover|status|year|date|founded|employees|contact)\b/
+
+export function isCompanyDetail(concept: Concept): boolean {
+  return COMPANY_DETAILS.has(concept)
+}
+
+/**
+ * The concept a label, field name or data key asks for. "Company website"
+ * asks for a website, not for the company's name (whose website it is, see
+ * fill-subjects.ts).
+ */
+export function conceptFromText(text: string): TextConcept | undefined {
+  const normalized = normalizeLabel(text)
+  const best = bestConcept(normalized)
+  if (best?.concept !== 'organization' || best.phrase.endsWith('name'))
+    return best
+  const rest = normalized.replace(COMPANY_WORD, ' ').replace(/\s+/g, ' ').trim()
+  const detail = bestConcept(rest)
+  if (detail && COMPANY_DETAILS.has(detail.concept))
+    return { ...detail, exact: false }
+  return COMPANY_FACT.test(rest) ? undefined : best
 }
 
 export function isSensitiveAutocomplete(autocomplete: string): boolean {

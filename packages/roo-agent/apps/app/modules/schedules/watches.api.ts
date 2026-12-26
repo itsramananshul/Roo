@@ -33,7 +33,12 @@ export interface PageWatchCheck {
   error: string | null
 }
 
+/** Per watch, the row number of a check; it goes up with every check added. */
+export type PageWatchRows = Record<string, number>
+
 export interface PageWatchChange {
+  /** Compare this, not `checkedAt`: the computer clock may have been changed. */
+  row: number
   checkId: string
   watchId: string
   name: string
@@ -120,9 +125,20 @@ export async function checkPageWatchNow(id: string): Promise<CheckNowResult> {
   })
 }
 
-/** Changed checks after `since`, plus the server time to pass as the next `since`. */
+/**
+ * The changes to page watches after the given rows, or after a time, in the
+ * order they were found. An answer holds a limited number of them.
+ */
+export type PageWatchChangesQuery = { after: PageWatchRows } | { since: number }
+
+export interface PageWatchChangesAnswer {
+  changes: PageWatchChange[]
+  /** The newest check of every watch, whether or not the page had changed. */
+  newestRows: PageWatchRows
+}
+
 export async function listPageWatchChanges(
-  since: number,
-): Promise<{ changes: PageWatchChange[]; now: number }> {
-  return request(`/changes?since=${Math.max(0, Math.floor(since))}`)
+  query: PageWatchChangesQuery,
+): Promise<PageWatchChangesAnswer> {
+  return request('/changes', { method: 'POST', body: JSON.stringify(query) })
 }

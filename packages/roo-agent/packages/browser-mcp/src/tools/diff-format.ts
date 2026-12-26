@@ -9,6 +9,13 @@ import { wrapUntrusted } from './trust-boundary'
 const MAX_INLINE_DIFF_TOKENS = 10_000
 const MAX_INLINE_EXCERPT_TOKENS = 5_000
 
+/**
+ * Snapshots hold controls, headings and structure, not plain text, so a page
+ * that answered a click with a sentence ("Saved", "Wrong password") has no diff.
+ */
+const NO_CHANGE_TEXT =
+  'no change since last snapshot in controls or structure (plain text is not compared; use read to see it)'
+
 export interface FormattedDiff {
   text: string
   structured?: Record<string, unknown>
@@ -30,7 +37,7 @@ export async function formatDiffResult(
 ): Promise<FormattedDiff> {
   if (!diff.changed) {
     return {
-      text: 'no change since last snapshot',
+      text: NO_CHANGE_TEXT,
       structured: { changed: false },
     }
   }

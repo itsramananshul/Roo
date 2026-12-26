@@ -22,6 +22,7 @@ import {
 } from 'node:fs/promises'
 import { dirname, join, parse, relative } from 'node:path'
 import { getDataDir } from '../../lib/data-dir'
+import { encodeForFile } from '../filesystem/file-encoding'
 import {
   assertStorableName,
   resolveWorkspacePathFromRoot,
@@ -71,8 +72,7 @@ export async function sandboxWrite(
   append: boolean,
   resolvePath?: SandboxPathResolver,
 ): Promise<string> {
-  const bytes = Buffer.byteLength(content, 'utf-8')
-  if (bytes > MAX_SANDBOX_WRITE_BYTES) {
+  if (Buffer.byteLength(content, 'utf-8') > MAX_SANDBOX_WRITE_BYTES) {
     throw new Error(
       `Content is larger than ${MAX_SANDBOX_WRITE_BYTES / 1024 / 1024} MB.`,
     )
@@ -82,10 +82,14 @@ export async function sandboxWrite(
     : await resolveWorkspaceWritePath(root, path)
   assertStorableName(parse(resolved).root, resolved)
   await mkdir(dirname(resolved), { recursive: true })
-  if (append) await appendFile(resolved, content, 'utf-8')
-  else await writeFile(resolved, content, 'utf-8')
+  const { bytes, note } = await encodeForFile(resolved, content, {
+    append,
+    shownPath: path,
+  })
+  if (append) await appendFile(resolved, bytes)
+  else await writeFile(resolved, bytes)
   const shown = resolvePath ? resolved : relative(root, resolved) || path
-  return `${append ? 'Appended' : 'Wrote'} ${bytes} bytes to ${shown}`
+  return `${append ? 'Appended' : 'Wrote'} ${bytes.byteLength} bytes to ${shown}${note}`
 }
 
 export async function sandboxRead(

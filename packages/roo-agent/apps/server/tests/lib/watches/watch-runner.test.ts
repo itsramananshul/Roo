@@ -73,6 +73,24 @@ describe('PageWatchRunner', () => {
     expect(recorded[1]?.outcome.ok).toBe(true)
   })
 
+  it('does not repeat a check that finished as the tick began', async () => {
+    const rows = [watch('a')]
+    const { store, recorded } = memoryStore(rows)
+    let clock = 1_000
+    // Check now finishes while the tick is reading the list.
+    store.list = async () => {
+      clock += 5
+      return rows.map((row) => ({ ...row, lastCheckedAt: clock }))
+    }
+    const runner = new PageWatchRunner({
+      store,
+      now: () => clock,
+      readText: async () => 'text',
+    })
+    expect((await runner.tick()).checked).toEqual([])
+    expect(recorded).toEqual([])
+  })
+
   it('does not record an error for a load ended by stopping the runner', async () => {
     const { store, recorded } = memoryStore([watch('hung')])
     const runner = new PageWatchRunner({

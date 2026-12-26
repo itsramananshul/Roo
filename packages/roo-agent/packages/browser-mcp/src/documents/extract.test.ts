@@ -13,6 +13,7 @@ import {
   layoutOcrLines,
   ocrEngineForPlatform,
 } from './ocr'
+import { decodeText } from './text'
 
 const isMac = process.platform === 'darwin'
 let workDir = ''
@@ -280,3 +281,140 @@ describe.if(!isMac && process.platform !== 'win32')(
     })
   },
 )
+
+describe('decodeText', () => {
+  it('reads accents in files saved in the older Windows encoding', () => {
+    // What Excel's "CSV (Comma delimited)" and older Notepad files contain.
+    const ansi = Buffer.from('Zo\xeb;Orl\xe9ans;10 \x80', 'latin1')
+    expect(decodeText(ansi)).toBe('Zoë;Orléans;10 €')
+  })
+
+  it('reads a French capital before a no-break space', () => {
+    // On their own these two bytes would also be one rare UTF-8 letter.
+    const ansi = Buffer.from('Zo\xeb\r\nCAF\xc9\xa0! TR\xc8S\xa0?', 'latin1')
+    expect(decodeText(ansi)).toBe('Zoë\r\nCAFÉ\xa0! TRÈS\xa0?')
+  })
+
+  // Bytes are written as Latin-1; every letter that is not UTF-8 is a gap.
+  const visibleGaps = (text: string) => text.replace(/[\x80-\xff]/g, '\ufffd')
+
+  it.each([
+    ['old Mac, French', 'caf\x8e'],
+    ['old Mac, German', '\x9fber Gr\x9fn'],
+    ['old Mac, Spanish', 'coraz\x97n'],
+    ['old Mac, English quotes', 'Don\xd5t say \xd2never\xd3'],
+    ['DOS, Spanish', 'ni\xa4o'],
+    ['DOS, Italian', 'La citt\x85 vecchia'],
+    ['Polish', 'Prosz\xea wys\xb3a\xe6'],
+    ['Polish, ISO', '\xa3\xf3d\xbc'],
+    ['Czech', '\xfap\xecl \xef\xe1belsk\xe9'],
+    ['Croatian', '\xe8a\xb9a'],
+    ['Romanian', 'Cas\xe3 nou\xe3'],
+    ['Russian', '\xd1\xf7\xb8\xf2'],
+  ])('leaves gaps instead of wrong letters: %s', (_name, text) => {
+    expect(decodeText(Buffer.from(text, 'latin1'))).toBe(visibleGaps(text))
+  })
+
+  it.each([
+    ['old Mac, ohm', 'R1 = 10 \xbd'],
+    ['old Mac, floor', '1\xbc piso'],
+    ['old Mac, division', '8\xd64 = 2'],
+    ['old Mac, bullet', '\xa51 first step'],
+    ['old Mac, trademark', 'Amazon\xaa, Office 1\xaa'],
+    ['old Mac, dash between capitals', 'NASA\xd1ESA'],
+    ['old Mac, footnote', 'see note\xe0 on page 1'],
+    ['old Mac, unit', '5 kg\xe1m'],
+    ['old Mac, dots', '\xc9 and 1 more'],
+    ['old Mac, difference', '\xc6t = 5 ms'],
+    ['old Mac, Spanish days', '30 d\x92as, 500 \xbd, 4\xbc'],
+    ['old Mac, Spanish word without a sign', 'pa\x92s, Par\x92s, m\x92as'],
+    ['old Mac, Czech', 'Klepnut\x92m'],
+    ['old Mac, Slovak', 're\xe4tartovan\x92m'],
+    ['DOS, Danish capitals', 'L\x92S'],
+    ['DOS, Finnish', '\x84iti ja tytt\x94'],
+    ['Windows, unclear apostrophe', 'It\x92s \xbd'],
+    ['DOS, micrograms', '5 \xe6g, 5 \xe6l, 1 \xe6s, \xe6sec'],
+    ['DOS, floor', '1\xa7 1'],
+    ['DOS, division', 'a\xf6b, total\xf6count, 5 \xf6 1'],
+    ['DOS, at most', 'x \xf3 5, size\xf3limit'],
+    ['DOS, range', 'min\xf3x\xf3max'],
+    ['DOS, degrees before a word', '5 \xf8left, \xf8version'],
+    ['DOS, torque', '25 N\xfam, 18 lb\xfaft'],
+    ['old Mac, roughly', '\xc5text, \xd6version'],
+    ['DOS, number sign', 'N\xf8 12'],
+    ['DOS, cubic', '5 cm\xfc'],
+    ['DOS, yen and cent', '\xbe100, 5\xbd'],
+    ['DOS, angle', 'cos\xe9 = 0.5'],
+    ['Windows, nothing but signs', '20 \xb0C, \xbd cup, \xa9 2024'],
+  ])('leaves gaps instead of wrong signs: %s', (_name, text) => {
+    expect(decodeText(Buffer.from(text, 'latin1'))).toBe(visibleGaps(text))
+  })
+
+  it('reads signs next to a word with a clear accent', () => {
+    const text =
+      'Gr\xf6\xdfe: 5 m\xb2, 20 \xb0C, \xbd l, \xa7 5, 3 \xd7 4, CAF\xc9'
+    expect(decodeText(Buffer.from(text, 'latin1'))).toBe(text)
+  })
+
+  it('reads signs in English with an apostrophe inside a word', () => {
+    const text = Buffer.from('Don\x92t add \xbd cup at 20 \xb0C', 'latin1')
+    expect(decodeText(text)).toBe('Don’t add ½ cup at 20 °C')
+  })
+
+  it('checks a long file to its end', () => {
+    const french = 'd\xe9j\xe0 vu\n'.repeat(20_000)
+    const mixed = `${french}wys\xb3a\xe6\n`
+    expect(decodeText(Buffer.from(french, 'latin1'))).toBe(french)
+    expect(decodeText(Buffer.from(mixed, 'latin1'))).toBe(visibleGaps(mixed))
+  })
+
+  it.each([
+    ['French', 'L’œuvre du siècle\xa0: «\xa0déjà vu\xa0», 20\xa0€'],
+    ['German', '„Größe“ und Übermaß – schön…'],
+    ['Spanish', '¿Dónde está el niño? ¡Allí, señor!'],
+    ['Portuguese', 'Não há solução à vista, avó'],
+    ['Italian', 'Perché la città è così'],
+    ['Nordic', 'Blåbærsyltetøj, smörgås, hyvää päivää'],
+    ['English', 'Don’t say “never” – 5‰ of Roo™ is naïve…'],
+  ])('reads older Windows files in %s', (_name, text) => {
+    const signs: Record<string, number> = {
+      '€': 0x80,
+      '„': 0x84,
+      '…': 0x85,
+      '‰': 0x89,
+      '’': 0x92,
+      '“': 0x93,
+      '”': 0x94,
+      '–': 0x96,
+      '™': 0x99,
+      œ: 0x9c,
+    }
+    const bytes = [...text].map((char) => signs[char] ?? char.charCodeAt(0))
+    expect(decodeText(Buffer.from(bytes))).toBe(text)
+  })
+
+  it('keeps UTF-8 that was cut inside its only accent', () => {
+    for (const text of ['un caf\u00e9', '\u20ac', 'say \u201c', '\u65e5']) {
+      const cut = Buffer.from(text).subarray(0, -1)
+      expect(decodeText(cut)).toBe(`${text.slice(0, -1)}\ufffd`)
+    }
+    // A Windows file may end in an accent just as well.
+    expect(decodeText(Buffer.from('un caf\xe9', 'latin1'))).toBe('un café')
+  })
+
+  it('still reads UTF-8 with a damaged byte as UTF-8', () => {
+    const damaged = Buffer.concat([Buffer.from('Zoë '), Buffer.from([0xff])])
+    expect(decodeText(damaged)).toBe('Zoë \ufffd')
+    const marked = Buffer.from([0xef, 0xbb, 0xbf, 0x61, 0xff])
+    expect(decodeText(marked)).toBe('a\ufffd')
+  })
+
+  it('keeps UTF-8 that contains the replacement character itself', () => {
+    const text = 'lost: \ufffd'
+    expect(decodeText(Buffer.from(text))).toBe(text)
+    expect(decodeText(Buffer.from(`\ufeff${text}`))).toBe(text)
+    // Also when the file was cut in the middle of another character.
+    const cut = Buffer.concat([Buffer.from(text), Buffer.from([0xc3])])
+    expect(decodeText(cut)).toBe(`${text}\ufffd`)
+  })
+})

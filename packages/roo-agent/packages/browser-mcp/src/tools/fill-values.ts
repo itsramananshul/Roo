@@ -6,7 +6,13 @@
  * the clock or the page.
  */
 
-import { parseAmount } from '../documents/invoice'
+import {
+  mayBeChoice,
+  plainText,
+  sameChoice,
+  startsAlike,
+  valueCounts,
+} from './fill-choices'
 import {
   type Concept,
   canonicalSex,
@@ -15,6 +21,7 @@ import {
   resolveCountry,
   resolveRegion,
 } from './fill-concepts'
+import { type NumberHints, readNumber } from './fill-numbers'
 
 export type DateOrder = 'dmy' | 'mdy' | 'ymd'
 
@@ -200,6 +207,9 @@ export interface FieldShape {
   label: string
   pattern?: string
   maxLength?: number
+  /** Limits of a number box. */
+  min?: number
+  max?: number
 }
 
 export interface AdaptedValue {
@@ -242,6 +252,8 @@ export function adaptTextValue(
   concept: Concept | undefined,
   field: FieldShape,
   dateOrder?: DateOrder,
+  /** How the source writes numbers, for a number box. */
+  numbers: Pick<NumberHints, 'plain' | 'source' | 'labels' | 'unclear'> = {},
 ): AdaptedValue {
   const value = raw.replace(/\s+/g, ' ').trim()
   const type = field.inputType
@@ -250,11 +262,18 @@ export function adaptTextValue(
     return adaptDateText(value, field, dateOrder)
   }
   if (type === 'number' || type === 'range') {
-    const amount = parseAmount(value)
-    if (amount === undefined) {
-      return { value, confidence: 0, error: `"${value}" is not a number` }
-    }
-    return { value: String(amount), confidence: 0.95 }
+    // The dashes and spaces of a phone number are not signs or separators.
+    if (concept === 'tel' && /\d/.test(value))
+      return { value: value.replace(/\D/g, ''), confidence: 0.9 }
+    const read = readNumber(value, {
+      ...numbers,
+      min: field.min,
+      max: field.max,
+      placeholder: field.placeholder,
+    })
+    return 'error' in read
+      ? { value, confidence: 0, error: read.error }
+      : { value: read.value, confidence: 0.95 }
   }
   if (type === 'email' || concept === 'email') {
     const email = /[^\s<>()@,;:"]+@[^\s<>()@,;:"]+\.[a-z]{2,}/i.exec(value)?.[0]
@@ -388,16 +407,23 @@ export function matchOption(
       !option.disabled &&
       !(option.value === '' && PLACEHOLDER_OPTION.test(option.label.trim())),
   )
+  if (!plainText(raw)) return undefined
+  if (concept === 'bday-day' || concept === 'bday-month') {
+    const part = matchDatePart(raw, usable, concept)
+    if (part !== 'other list') return part
+  }
+  // The label is what the user sees, so it beats the value behind it.
+  const byValue = usable.filter((option) => valueCounts(raw, option.label))
+  const plain = (text: string) => plainText(text) === plainText(raw)
+  const exact =
+    usable.find((option) => plain(option.label)) ??
+    byValue.find((option) => plain(option.value)) ??
+    usable.find((option) => sameChoice(option.label, raw)) ??
+    byValue.find((option) => sameChoice(option.value, raw))
+  if (exact) return { option: exact, confidence: 1, via: 'exact option' }
+
   const key = normalizeLabel(raw)
   if (!key) return undefined
-  const norm = (text: string) => normalizeLabel(text)
-
-  const exact = usable.filter(
-    (option) => norm(option.value) === key || norm(option.label) === key,
-  )
-  if (exact.length >= 1) {
-    return { option: exact[0], confidence: 1, via: 'exact option' }
-  }
 
   const aliasMatch = (
     resolve: (text: string) => string | undefined,
@@ -433,26 +459,12 @@ export function matchOption(
       return { option: hits[0], confidence: 0.95, via: 'gender alias' }
     }
   }
-  if (concept === 'bday-month') {
-    const parsed = MONTHS[key] ?? Number(key)
-    const hits = usable.filter((option) => {
-      const label = norm(option.label)
-      return (
-        Number(option.value) === parsed ||
-        MONTHS[label] === parsed ||
-        Number(label) === parsed
-      )
-    })
-    if (parsed && hits.length >= 1) {
-      return { option: hits[0], confidence: 0.95, via: 'month' }
-    }
-  }
   const asBool = parseBoolean(raw)
   if (asBool !== undefined) {
     const hits = usable.filter(
       (option) =>
         parseBoolean(option.label) === asBool ||
-        parseBoolean(option.value) === asBool,
+        (byValue.includes(option) && parseBoolean(option.value) === asBool),
     )
     if (hits.length === 1) {
       return { option: hits[0], confidence: 0.9, via: 'yes/no' }
@@ -470,18 +482,120 @@ export function matchOption(
     }
   }
 
-  const prefix = usable.filter(
-    (option) =>
-      norm(option.label).startsWith(key) || key.startsWith(norm(option.label)),
+  return matchPart(raw, usable, concept)
+}
+
+/** The day or month an option's text shows: "03", "3rd", "3日", "Apr", "04 - April". */
+function datePartOf(text: string, concept: 'bday-day' | 'bday-month') {
+  const plain = plainText(text)
+  if (concept === 'bday-month') {
+    for (const word of normalizeLabel(plain).split(' '))
+      if (MONTHS[word]) return MONTHS[word]
+  }
+  const number = /^(\d{1,2})(?!\d)/.exec(plain)?.[1]
+  return number === undefined ? undefined : Number(number)
+}
+
+/**
+ * The option for a day or a month. What the list shows decides; the values
+ * behind it may count from 0 (April = "3"), so they are only used for options
+ * whose text says nothing ("Januar"), with the list's own way of counting.
+ */
+function matchDatePart(
+  raw: string,
+  usable: readonly ChoiceOption[],
+  concept: 'bday-day' | 'bday-month',
+): OptionMatch | undefined | 'other list' {
+  const wanted = datePartOf(raw, concept)
+  if (!wanted) return 'other list'
+  const found = (option: ChoiceOption | undefined) =>
+    option && {
+      option,
+      confidence: 0.95,
+      via: concept === 'bday-day' ? 'day' : 'month',
+    }
+  const parts = usable.map((option) => ({
+    option,
+    shown: datePartOf(option.label, concept),
+    value: /^\d{1,2}$/.test(option.value.trim())
+      ? Number(option.value)
+      : undefined,
+  }))
+  const shown = parts.find((part) => part.shown === wanted)
+  if (shown) return found(shown.option)
+  const silent = parts.filter(
+    (part) => part.shown === undefined && part.value !== undefined,
   )
-  const prefixHits = prefix.filter((option) => norm(option.label).length > 0)
+  if (silent.length === 0) {
+    return parts.some((part) => part.shown !== undefined)
+      ? undefined
+      : 'other list'
+  }
+  const known = parts.find(
+    (part) => part.shown !== undefined && part.value !== undefined,
+  )
+  const values = parts.map((part) => part.value)
+  const last = concept === 'bday-day' ? 31 : 12
+  const offset =
+    known?.shown !== undefined && known.value !== undefined
+      ? known.shown - known.value
+      : values.includes(0) && !values.includes(last)
+        ? 1
+        : 0
+  return found(silent.find((part) => part.value === wanted - offset)?.option)
+}
+
+/** The only option whose text starts with, or holds, what was asked for. */
+function matchPart(
+  raw: string,
+  usable: readonly ChoiceOption[],
+  concept: Concept | undefined,
+): OptionMatch | undefined {
+  // Lower case first: "JavaScript" is one word, not "Java Script".
+  const norm = (text: string) => normalizeLabel(plainText(text))
+  const key = norm(raw)
+  if (!key) return undefined
+  const month = MONTHS[key]
+  if (month) {
+    // "Sept" for "September".
+    const hits = usable.filter((option) => MONTHS[norm(option.label)] === month)
+    if (hits.length === 1) {
+      return { option: hits[0], confidence: 0.9, via: 'month' }
+    }
+  }
+
+  // Part of the text matches: never another country or region ("Guinea" is
+  // not "Equatorial Guinea"), another sign or another number.
+  const resolve =
+    concept === 'country' || concept === 'nationality'
+      ? resolveCountry
+      : concept === 'address-level1'
+        ? resolveRegion
+        : undefined
+  const near = usable.filter(
+    (option) =>
+      mayBeChoice(raw, option.label) &&
+      !(resolve?.(raw) && resolve(option.label)),
+  )
+  if (/^\d+$/.test(key)) {
+    // "1人", "1名": a number with its unit, written without a space.
+    const hits = near.filter((option) =>
+      /^\d+ (?!\p{Script=Latin})\p{L}{1,2}$/u.test(norm(option.label)),
+    )
+    if (hits.length === 1) {
+      return { option: hits[0], confidence: 0.95, via: 'number' }
+    }
+  }
+  const prefixHits = near.filter((option) => startsAlike(raw, option.label))
   if (prefixHits.length === 1) {
     return { option: prefixHits[0], confidence: 0.7, via: 'prefix' }
   }
-  const contains = usable.filter((option) => {
+  const contains = near.filter((option) => {
     const label = norm(option.label)
     return (
       label.length > 2 &&
+      // One letter says nothing: "C" is not "Objective C".
+      !/^\p{L}$/u.test(key) &&
       (` ${label} `.includes(` ${key} `) || ` ${key} `.includes(` ${label} `))
     )
   })

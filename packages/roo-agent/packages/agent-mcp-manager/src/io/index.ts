@@ -16,6 +16,7 @@ import {
   atomicWriteFile,
   readFileWithExistence,
 } from '../_internal/atomic-write'
+import { keepEncoding } from '../_internal/config-encoding'
 import { readManifest } from '../_internal/manifest'
 import { anyExists, pathExists } from '../_internal/paths'
 import { resolveAgentMcpConfigPath, resolveInstallCheckPaths } from '../agents'
@@ -140,7 +141,7 @@ async function writeOp(
   op: Extract<FsOp, { kind: 'writeFile' }>,
 ): Promise<void> {
   if (op.ensureDir) await fsp.mkdir(path.dirname(op.path), { recursive: true })
-  await atomicWriteFile(op.path, op.content)
+  await atomicWriteFile(op.path, await keepEncoding(op.path, op.content))
 }
 
 async function removeOp(

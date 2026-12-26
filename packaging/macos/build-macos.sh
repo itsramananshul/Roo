@@ -991,7 +991,58 @@ To uninstall, quit Roo and delete Roo.app and that folder.
 README_END
 
 OUT_DMG="$DIST/Roo-${ROO_VERSION}-arm64.dmg"
-hdiutil create -volname "Roo" -srcfolder "$DMG_ROOT" -ov -format UDZO "$OUT_DMG" >/dev/null
+# "hdiutil create -srcfolder" would open a disk named Roo on the desktop while it
+# copies. So fill an empty image at a mount point of its own that Finder doesn't
+# show, and compress that.
+DMG_DRAFT="$WORK/dmg-draft.dmg"
+DMG_MNT="$WORK/dmg-mnt"
+close_draft() {
+  for _ in 1 2 3 4 5; do
+    hdiutil detach "$DMG_MNT" -quiet >/dev/null 2>&1 && return 0
+    mount | grep -qF " on $DMG_MNT (" || return 0
+    sleep 1
+  done
+  return 1
+}
+close_all() {
+  close_draft || true
+  if declare -F detach >/dev/null; then detach; fi
+}
+close_draft || fail "$DMG_MNT is still in use"
+DMG_FINISHED="$WORK/dmg-finished.dmg"
+rm -rf "$DMG_DRAFT" "$DMG_FINISHED" "$DMG_MNT"
+mkdir -p "$DMG_MNT"
+trap close_all EXIT
+DMG_MB=$(($(du -sk "$DMG_ROOT" | cut -f1) * 112 / 102400 + 16))
+hdiutil create -volname "Roo" -size "${DMG_MB}m" -fs APFS "$DMG_DRAFT" >/dev/null
+hdiutil attach "$DMG_DRAFT" -nobrowse -noautoopen -mountpoint "$DMG_MNT" >/dev/null
+ditto "$DMG_ROOT" "$DMG_MNT"
+rm -rf "$DMG_MNT/.fseventsd" "$DMG_MNT/.Trashes" "$DMG_MNT/.Spotlight-V100"
+# ditto can report success although a file is missing, for example when the
+# image is full. So compare every file, mode and link with the originals.
+list_files() {
+  # Folders macOS itself may add to a disk don't count.
+  local skip=(-path ./.fseventsd -o -path ./.Trashes -o -path ./.Spotlight-V100)
+  (
+    cd "$1" &&
+      find . \( "${skip[@]}" \) -prune -o -mindepth 1 -exec stat -f '%Sp %N -> %Y' {} + &&
+      find . \( "${skip[@]}" \) -prune -o -type f -exec shasum -a 256 {} +
+  ) | LC_ALL=C sort
+}
+same_files() {
+  list_files "$1" >"$WORK/dmg-files-1.txt" && list_files "$2" >"$WORK/dmg-files-2.txt" &&
+    diff "$WORK/dmg-files-1.txt" "$WORK/dmg-files-2.txt" >&2
+}
+same_files "$OUTER_APP" "$DMG_MNT/Roo.app" || fail "The app in the disk image is not complete."
+same_files "$DMG_ROOT" "$DMG_MNT" || fail "The disk image is not complete."
+codesign --verify --deep --strict "$DMG_MNT/Roo.app" || fail "The signature of the app in the disk image is not valid."
+rm -f "$WORK/dmg-files-1.txt" "$WORK/dmg-files-2.txt"
+close_draft || fail "$DMG_MNT is still in use"
+hdiutil convert "$DMG_DRAFT" -format UDZO -o "$DMG_FINISHED" >/dev/null
+hdiutil verify -quiet "$DMG_FINISHED" || fail "The disk image is damaged."
+# Only a complete installer gets the final name, so a failed build leaves the last good one.
+mv -f "$DMG_FINISHED" "$OUT_DMG"
+rm -rf "$DMG_DRAFT" "$DMG_MNT"
 
 if declare -F detach >/dev/null; then detach; fi
 trap - EXIT

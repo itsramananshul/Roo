@@ -277,6 +277,48 @@ describe('ChatService activity tracking', () => {
   })
 })
 
+describe('ChatService access mode', () => {
+  it('gives the tools of its own agent the mode the chat is in', async () => {
+    const fakeAgent = createFakeAgent()
+    agentToReturn = fakeAgent
+    streamResponseHandler = async ({ onFinish, uiMessages }) => {
+      await onFinish({ messages: uiMessages ?? fakeAgent.messages })
+      return new Response('ok')
+    }
+    const browserMcp = createBrowserMcpStub()
+    const service = new ChatService({
+      sessionStore: createSessionStore() as never,
+      klavis: createKlavisStub() as never,
+      browser: {
+        resolveTabIds: mock(async () => new Map<number, number>()),
+        closePage: mock(async () => {}),
+      } as never,
+      browserMcp: browserMcp as never,
+      serverPort: 32123,
+    })
+    for (const accessMode of ['manual', 'full', 'auto'] as const) {
+      const response = await service.processMessage(
+        {
+          target: ROO_TARGET,
+          persist: false,
+          conversationId: crypto.randomUUID(),
+          message: 'hello',
+          isScheduledTask: false,
+          accessMode,
+          mode: 'agent',
+          origin: 'sidepanel',
+        } as never,
+        new AbortController().signal,
+      )
+      await response.text()
+      const [input] = browserMcp.createLease.mock.calls.at(-1) as unknown as [
+        { accessMode?: string },
+      ]
+      expect(input.accessMode).toBe(accessMode)
+    }
+  })
+})
+
 describe('ChatService scheduled task page lifecycle', () => {
   it('creates and cleans up a background page without creating a window', async () => {
     const fakeAgent = createFakeAgent()

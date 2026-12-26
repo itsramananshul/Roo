@@ -28,6 +28,7 @@ interface ReadbackArgs {
   kind: string
   ref?: string
   value?: string
+  clear?: boolean
   fields?: { ref: string; value: string }[]
 }
 
@@ -46,7 +47,9 @@ export async function fieldReadback(
     const lines: string[] = []
     for (const field of fields) {
       const read = await bounded(() => input.readField(field.ref))
-      if (read) lines.push(formatFieldReadback(field.ref, read, field.value))
+      // With clear:false the value joins the old text, so it never equals it.
+      const intended = args.clear === false ? undefined : field.value
+      if (read) lines.push(formatFieldReadback(field.ref, read, intended))
     }
     return lines
   }

@@ -263,3 +263,39 @@ describe('waitExpression', () => {
     ).toBe(false)
   })
 })
+
+describe('wait for a selector', () => {
+  it('says a selector is invalid instead of waiting for it', async () => {
+    // The browser throws on a selector it cannot parse, in a frame too.
+    const document = {
+      createDocumentFragment: () => ({
+        querySelector: () => {
+          throw new Error('not a valid selector')
+        },
+      }),
+      querySelector: () => {
+        throw new Error('not a valid selector')
+      },
+      querySelectorAll: () => [],
+    }
+    const page = {
+      Runtime: {
+        evaluate: async ({ expression }: { expression: string }) => ({
+          result: {
+            value: new Function('document', `return ${expression}`)(document),
+          },
+        }),
+      },
+    }
+    const session = {
+      pages: { getSession: async () => ({ session: page }) },
+    } as unknown as BrowserSession
+    const result = await executeTool(
+      wait,
+      { page: 1, for: 'selector', value: '#[', timeout: 300 },
+      { session },
+    )
+    expect(result.isError).toBe(true)
+    expect(textOf(result)).toContain('not a valid CSS selector')
+  })
+})

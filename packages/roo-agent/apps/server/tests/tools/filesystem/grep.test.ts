@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
-import { mkdir, rm, symlink, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { createGrepTool } from '../../../src/tools/filesystem/grep'
@@ -51,6 +51,28 @@ async function createTestFiles() {
     join(tmpDir, 'readme.md'),
     '# Project\nThis is a project with foo and bar',
   )
+}
+
+/** Makes a file unreadable, as another program holding it open does on Windows. */
+async function lockFile(path: string): Promise<() => Promise<void>> {
+  if (process.platform !== 'win32') {
+    await chmod(path, 0)
+    return async () => await chmod(path, 0o600)
+  }
+  const holder = Bun.spawn(
+    [
+      'powershell.exe',
+      '-NoProfile',
+      '-Command',
+      `$f=[IO.File]::Open('${path}','Open','ReadWrite','None'); 'held'; Start-Sleep 15`,
+    ],
+    { stdout: 'pipe', windowsHide: true },
+  )
+  await holder.stdout.getReader().read()
+  return async () => {
+    holder.kill()
+    await holder.exited
+  }
 }
 
 describe('filesystem_grep', () => {
@@ -123,6 +145,82 @@ describe('filesystem_grep', () => {
     const result = await exec({ pattern: '[invalid(' })
     expect(result.isError).toBe(true)
     expect(result.text).toContain('Invalid regex')
+  })
+
+  it('names the files it could not open', async () => {
+    await writeFile(join(tmpDir, 'free.txt'), 'needle')
+    const locked = join(tmpDir, 'locked.txt')
+    await writeFile(locked, 'needle')
+    const unlock = await lockFile(locked)
+    try {
+      const found = await exec({ pattern: 'needle' })
+      expect(found.text).toContain('free.txt:1:needle')
+      expect(found.text).toContain(
+        '(Not searched, could not be opened: locked.txt.)',
+      )
+      const none = await exec({ pattern: 'absent' })
+      expect(none.text).toStartWith('No matches found.')
+      expect(none.text).toContain('locked.txt')
+    } finally {
+      await unlock()
+    }
+  }, 20_000)
+
+  it.skipIf(process.platform === 'win32')(
+    'names no link whose target it cannot prove to be inside',
+    async () => {
+      const outside = `${tmpDir}-outside`
+      await mkdir(join(outside, 'closed'), { recursive: true })
+      await writeFile(join(outside, 'secret.txt'), 'needle')
+      await writeFile(join(outside, 'open.txt'), 'needle')
+      await writeFile(join(outside, 'closed', 'deep.txt'), 'needle')
+      await symlink(join(outside, 'secret.txt'), join(tmpDir, 'locked-link'))
+      await symlink(join(outside, 'open.txt'), join(tmpDir, 'open-link'))
+      await symlink(join(outside, 'closed/deep.txt'), join(tmpDir, 'deep-link'))
+      await symlink(join(outside, 'missing.txt'), join(tmpDir, 'dead-link'))
+      await symlink(join(tmpDir, 'loop-link'), join(tmpDir, 'loop-link'))
+      await chmod(join(outside, 'secret.txt'), 0)
+      await chmod(join(outside, 'closed'), 0)
+      try {
+        const result = await exec({ pattern: 'needle' })
+        expect(result.text).toBe('No matches found.')
+      } finally {
+        await chmod(join(outside, 'closed'), 0o700)
+        await rm(outside, { recursive: true, force: true })
+      }
+    },
+  )
+
+  it.skipIf(process.platform === 'win32')(
+    'names only unopened files that the search was meant to cover',
+    async () => {
+      for (const name of ['locked.txt', 'locked.md', 'locked.png']) {
+        await writeFile(join(tmpDir, name), 'needle')
+        await chmod(join(tmpDir, name), 0)
+      }
+      const filtered = await exec({ pattern: 'needle', glob: '*.txt' })
+      expect(filtered.text).toEndWith('could not be opened: locked.txt.)')
+      const all = await exec({ pattern: 'needle' })
+      expect(all.text).toContain('locked.md')
+      expect(all.text).not.toContain('locked.png')
+    },
+  )
+
+  it('finds accents in files that are not UTF-8 and says they cannot be edited', async () => {
+    await writeFile(
+      join(tmpDir, 'ansi.csv'),
+      Buffer.from('prix du caf\xe9', 'latin1'),
+    )
+    await writeFile(join(tmpDir, 'utf8.txt'), 'un café')
+    const note = '(Not UTF-8 text, so filesystem_edit cannot change: ansi.csv.)'
+    const both = await exec({ pattern: 'café' })
+    expect(both.text).toContain('ansi.csv:1:prix du café')
+    expect(both.text).toContain('utf8.txt:1:un café')
+    expect(both.text).toEndWith(note)
+    expect((await exec({ pattern: 'café', path: 'ansi.csv' })).text).toBe(
+      `ansi.csv:1:prix du café\n\n${note}`,
+    )
+    expect((await exec({ pattern: 'un caf' })).text).not.toContain('UTF-8')
   })
 
   it('skips binary files', async () => {

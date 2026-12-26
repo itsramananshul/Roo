@@ -42,6 +42,11 @@ describe('due-watch selection', () => {
     expect(isWatchDue(watch({ enabled: false }), 0)).toBe(false)
   })
 
+  it('keeps checking after the computer clock was set back', () => {
+    const w = watch({ lastCheckedAt: 400 * MIN, intervalMinutes: 5 })
+    expect(isWatchDue(w, 100 * MIN)).toBe(true)
+  })
+
   it('waits for the interval to elapse', () => {
     const w = watch({ lastCheckedAt: 1_000, intervalMinutes: 5 })
     expect(isWatchDue(w, 1_000 + 5 * MIN - 1)).toBe(false)

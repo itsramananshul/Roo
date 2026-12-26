@@ -114,14 +114,55 @@ describe('watch routes', () => {
     expect(checks.checks).toHaveLength(2)
 
     const changes = await (
-      await routes.request(`/changes?since=${since}`)
+      await routes.request('/changes', json('POST', { since }))
     ).json()
     expect(changes.changes).toHaveLength(1)
     expect(changes.changes[0]).toMatchObject({ watchId: watch.id })
-    expect(typeof changes.now).toBe('number')
 
     expect(
       (await routes.request('/missing/check-now', { method: 'POST' })).status,
     ).toBe(404)
+  })
+
+  it('reports changes added since the last answer, whatever the clock says', async () => {
+    let text = 'Price: $10'
+    const routes = setup(() => text)
+    const { watch } = await (
+      await routes.request('/', json('POST', { url: 'https://example.com' }))
+    ).json()
+    const checkNow = () =>
+      routes.request(`/${watch.id}/check-now`, { method: 'POST' })
+    const changes = async (query: unknown) =>
+      (await routes.request('/changes', json('POST', query))).json()
+    expect(await changes({ after: {} })).toEqual({
+      changes: [],
+      newestRows: {},
+    })
+
+    await checkNow()
+    text = 'Price: $12'
+    await checkNow()
+    const before = await changes({ since: 0 })
+    expect(before.changes).toHaveLength(1)
+
+    // The clock was set back since: the new check is dated before the last one.
+    const now = Date.now
+    Date.now = () => now() - 3 * 24 * 60 * 60_000
+    try {
+      text = 'Price: $14'
+      await checkNow()
+    } finally {
+      Date.now = now
+    }
+    const { changes: added, newestRows } = await changes({
+      after: before.newestRows,
+    })
+    expect(added).toHaveLength(1)
+    expect(added[0].diff).toContain('+Price: $14')
+    expect(newestRows).toEqual({ [watch.id]: added[0].row })
+    expect((await changes({ after: newestRows })).changes).toEqual([])
+    expect(
+      (await routes.request('/changes', json('POST', { after: 3 }))).status,
+    ).toBe(400)
   })
 })

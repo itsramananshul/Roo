@@ -1,5 +1,7 @@
+import { isUtf8 } from 'node:buffer'
 import { constants } from 'node:fs'
 import { open, stat } from 'node:fs/promises'
+import { decodeText } from '@roo/browser-mcp/documents/text'
 import { type Tool, tool } from 'ai'
 import { z } from 'zod/v4'
 import {
@@ -16,6 +18,15 @@ import {
 
 const TOOL_NAME = 'filesystem_grep'
 
+/** The file is over the size limit; it is named in the result. */
+const TOO_LARGE = Symbol('too large')
+/** The file could not be opened or read; it is named in the result. */
+const UNREADABLE = Symbol('unreadable')
+/** How many skipped files are named before the rest are only counted. */
+const MAX_SKIPPED_NAMES = 5
+/** A file deleted meanwhile, or a link put in its place: nothing to report. */
+const NOT_A_FILE_CODES = new Set(['ENOENT', 'ELOOP'])
+
 interface GrepMatch {
   file: string
   lineNum: number
@@ -27,42 +38,33 @@ const GREP_FILE_OPEN_FLAGS =
   constants.O_RDONLY |
   (typeof constants.O_NOFOLLOW === 'number' ? constants.O_NOFOLLOW : 0)
 
-/** A file over the size limit, told apart from one that cannot be read. */
-const TOO_LARGE = Symbol('too large')
-
-/** Files named in the "not searched" note; the rest are counted. */
-const MAX_SKIPPED_NAMES = 5
-
 /**
- * Says which files were not searched, so that "no matches" is not taken to
- * mean the text is nowhere.
+ * Reads grep input from a descriptor so final-component symlinks are rejected.
+ * Files in another encoding than UTF-8 are decoded and added to `notUtf8`.
  */
-function skippedNote(skipped: string[]): string {
-  if (skipped.length === 0) return ''
-  const names = skipped.slice(0, MAX_SKIPPED_NAMES).join(', ')
-  const more = skipped.length - MAX_SKIPPED_NAMES
-  return `\n\n(Not searched, larger than ${MAX_GREP_FILE_SIZE / 1024 / 1024} MB: ${names}${more > 0 ? ` and ${more} more` : ''}.)`
-}
-
-/** Reads grep input from a descriptor so final-component symlinks are rejected. */
 async function readGrepFileContent(
   filePath: string,
   maxBytes: number,
-): Promise<string | typeof TOO_LARGE | null> {
+  notUtf8: Set<string>,
+): Promise<string | typeof TOO_LARGE | typeof UNREADABLE | null> {
   let handle: Awaited<ReturnType<typeof open>>
   try {
     handle = await open(filePath, GREP_FILE_OPEN_FLAGS)
-  } catch {
-    return null
+  } catch (error) {
+    const { code } = error as NodeJS.ErrnoException
+    return NOT_A_FILE_CODES.has(code ?? '') ? null : UNREADABLE
   }
 
   try {
     const fileStat = await handle.stat()
     if (!fileStat.isFile()) return null
     if (fileStat.size > maxBytes) return TOO_LARGE
-    return await handle.readFile({ encoding: 'utf-8' })
+    const bytes = await handle.readFile()
+    if (isUtf8(bytes)) return bytes.toString('utf-8')
+    notUtf8.add(filePath)
+    return decodeText(bytes)
   } catch {
-    return null
+    return UNREADABLE
   } finally {
     await handle.close()
   }
@@ -70,6 +72,21 @@ async function readGrepFileContent(
 
 function withoutCarriageReturn(line: string): string {
   return line.endsWith('\r') ? line.slice(0, -1) : line
+}
+
+/** Names files left out of a search, so "no matches" is not misread. */
+function skippedNote(
+  skipped: string[],
+  reason = `larger than ${MAX_GREP_FILE_SIZE / 1024 / 1024} MB`,
+): string {
+  return fileNote(`Not searched, ${reason}`, skipped)
+}
+
+function fileNote(what: string, files: string[]): string {
+  if (files.length === 0) return ''
+  const named = files.slice(0, MAX_SKIPPED_NAMES).join(', ')
+  const more = files.length - MAX_SKIPPED_NAMES
+  return `\n\n(${what}: ${named}${more > 0 ? ` and ${more} more` : ''}.)`
 }
 
 function searchFileLines(
@@ -212,15 +229,19 @@ export function createGrepTool(cwd: string): Tool {
           }
         }
         const allMatches: GrepMatch[] = []
-        const skipped: string[] = []
         let totalMatchCount = 0
+        const skipped: string[] = []
+        const unopened: string[] = []
+        const notUtf8 = new Set<string>()
+        const notEditable: string[] = []
 
         if (pathStat.isFile()) {
           const content = await readGrepFileContent(
             searchPath,
             MAX_GREP_FILE_SIZE,
+            notUtf8,
           )
-          if (content === null || content === TOO_LARGE) {
+          if (typeof content !== 'string') {
             return {
               text: `Unable to read file: ${params.path || searchPath}`,
               isError: true,
@@ -237,19 +258,29 @@ export function createGrepTool(cwd: string): Tool {
           )
           allMatches.push(...fileMatches)
           totalMatchCount = fileMatches.filter((m) => m.isMatch).length
+          if (notUtf8.has(searchPath)) notEditable.push(relPath)
         } else {
-          for await (const file of walkFiles(searchPath, searchPath)) {
+          const isCovered = (relPath: string) =>
+            !isBinaryPath(relPath) && (globMatcher?.match(relPath) ?? true)
+          const files = walkFiles(searchPath, searchPath, (relPath) => {
+            if (isCovered(relPath)) unopened.push(relPath)
+          })
+          for await (const file of files) {
             const relPath = file.path
-            if (isBinaryPath(relPath)) continue
-            if (globMatcher && !globMatcher.match(relPath)) continue
+            if (!isCovered(relPath)) continue
 
             const content = await readGrepFileContent(
               file.realPath,
               MAX_GREP_FILE_SIZE,
+              notUtf8,
             )
             if (content === null) continue
             if (content === TOO_LARGE) {
               skipped.push(relPath)
+              continue
+            }
+            if (content === UNREADABLE) {
+              unopened.push(relPath)
               continue
             }
 
@@ -266,14 +297,19 @@ export function createGrepTool(cwd: string): Tool {
             )
             const matchCount = fileMatches.filter((m) => m.isMatch).length
             totalMatchCount += matchCount
+            if (matchCount > 0 && notUtf8.has(file.realPath)) {
+              notEditable.push(relPath)
+            }
             allMatches.push(...fileMatches)
 
             if (totalMatchCount >= limit) break
           }
         }
 
+        const notes =
+          skippedNote(skipped) + skippedNote(unopened, 'could not be opened')
         if (allMatches.length === 0) {
-          return { text: `No matches found.${skippedNote(skipped)}` }
+          return { text: `No matches found.${notes}` }
         }
 
         let result = formatMatches(allMatches, context)
@@ -281,7 +317,11 @@ export function createGrepTool(cwd: string): Tool {
           result += `\n\n(Showing first ${limit} matches. Use limit=${limit * 2} to see more.)`
         }
 
-        return { text: result + skippedNote(skipped) }
+        result += fileNote(
+          'Not UTF-8 text, so filesystem_edit cannot change',
+          notEditable,
+        )
+        return { text: result + notes }
       }),
     toModelOutput,
   })

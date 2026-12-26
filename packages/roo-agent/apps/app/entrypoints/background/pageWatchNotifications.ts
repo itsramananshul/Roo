@@ -4,7 +4,7 @@ import {
   INITIAL_WATCH_POLL_STATE,
   planWatchNotifications,
   type WatchPollState,
-  watchChangesSince,
+  watchChangesQuery,
 } from '@/modules/schedules/watch-notifications'
 import { listPageWatchChanges } from '@/modules/schedules/watches.api'
 import { summarizeDiff } from '@/modules/schedules/watches.helpers'
@@ -19,17 +19,23 @@ import {
  *
  * The server checks watches on its own (lib/watches/watch-runner.ts); this
  * side only asks it, once a minute on a chrome.alarm, which checks changed
- * since the last poll. The cursor is the server's clock, re-read with a short
- * overlap and de-duplicated by check id (a check can be saved just after the
- * query that should have seen it), and persisted so a suspended or restarted
- * worker neither re-announces old changes nor skips new ones. On the very
- * first poll there is no cursor yet, so it starts from now instead of
- * replaying history. Which changes notify (one per watch per 15 minutes, one
- * grouped notification when several watches changed) is decided in
- * modules/schedules/watch-notifications.ts.
+ * since the last poll. The last check handled of each watch is persisted, so a
+ * suspended or restarted worker neither re-announces old changes nor skips new
+ * ones. The very first poll starts from now instead of replaying history.
+ * Which changes are new, and which of them notify (one per watch per 15
+ * minutes, one grouped notification when several watches changed), is decided
+ * in modules/schedules/watch-notifications.ts.
+ *
+ * Chrome runs alarms by the computer clock. After the clock is set back, no
+ * alarm of this extension goes off until it reaches the old time again or the
+ * browser restarts, not even a new alarm. So a timer in the worker, which does
+ * not depend on the clock, polls whenever the alarm stays away. (The ask_user
+ * stream keeps the worker running while the server is up.) The alarm is saved
+ * with its old time, so it is also replaced, for after a restart.
  */
 
 const POLL_ALARM = 'page-watches-poll'
+const POLL_PERIOD_MS = 60_000
 /** The server's per-request cap (MAX_CHANGES_PER_POLL in watch-store.ts). */
 const CHANGES_PAGE_SIZE = 50
 
@@ -58,14 +64,14 @@ async function pollChanges(): Promise<void> {
   polling = true
   try {
     const state = await loadPollState()
-    const { changes, now } = await listPageWatchChanges(
-      watchChangesSince(state, Date.now()),
+    const answer = await listPageWatchChanges(
+      watchChangesQuery(state, Date.now()),
     )
+    const now = Date.now()
     const { notification, next } = planWatchNotifications({
       state,
-      changes,
-      serverNow: now,
-      localNow: Date.now(),
+      answer,
+      localNow: now,
       pageSize: CHANGES_PAGE_SIZE,
     })
     // Saved first: a notification that fails to show is not worth a repeat.
@@ -86,21 +92,35 @@ async function pollChanges(): Promise<void> {
     }
   } catch (error) {
     // The server is often not up yet right after browser start; the next
-    // minute's poll retries with the same cursor.
+    // minute's poll asks for the same changes again.
     if (!(error instanceof TypeError)) logError(error)
   } finally {
     polling = false
   }
 }
 
+/** Creates the alarm when it is missing or due later than it can be. */
+async function ensurePollAlarm(): Promise<void> {
+  const existing = await chrome.alarms.get(POLL_ALARM)
+  if (existing && existing.scheduledTime <= Date.now() + POLL_PERIOD_MS) return
+  await chrome.alarms.create(POLL_ALARM, {
+    periodInMinutes: POLL_PERIOD_MS / 60_000,
+  })
+}
+
 export function pageWatchNotifications(): void {
   registerScheduleNotificationClicks()
+  // performance.now() goes on evenly when the clock is changed.
+  let lastAlarmAt = performance.now()
   chrome.alarms.onAlarm.addListener((alarm) => {
-    if (alarm.name === POLL_ALARM) void pollChanges()
+    if (alarm.name !== POLL_ALARM) return
+    lastAlarmAt = performance.now()
+    void pollChanges()
   })
-  void chrome.alarms.get(POLL_ALARM).then((existing) => {
-    if (!existing) {
-      void chrome.alarms.create(POLL_ALARM, { periodInMinutes: 1 })
-    }
-  })
+  void ensurePollAlarm()
+  setInterval(() => {
+    if (performance.now() - lastAlarmAt < 1.5 * POLL_PERIOD_MS) return
+    void ensurePollAlarm()
+    void pollChanges()
+  }, POLL_PERIOD_MS)
 }

@@ -4,7 +4,6 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { websocket } from 'hono/bun'
 import { initializeOAuth, shutdownOAuth } from '../lib/clients/oauth'
 import { getDataDir } from '../lib/data-dir'
 import { getDb } from '../lib/db'
@@ -14,6 +13,7 @@ import { dbRemoteStore } from '../lib/remote/remote-store'
 import { reserveWatchLoopbackPort } from '../lib/watches/watch-input'
 import { PageWatchRunner } from '../lib/watches/watch-runner'
 import { LanListeners } from './lan-listeners'
+import { listen } from './listen'
 import { createApiRoutes } from './routes'
 import {
   FileConnectedAppsStore,
@@ -104,21 +104,16 @@ export async function createHttpServer(config: HttpServerConfig) {
 
   await assertPortAvailable(port)
 
-  const serve = (hostname: string) =>
-    Bun.serve({
-      fetch: (request, server) => app.fetch(request, { server }),
-      port,
-      hostname,
-      idleTimeout: 0,
-      websocket,
-    })
-  const server = serve(host)
+  const server = listen(app, { port, hostname: host, longDictation: true })
 
   logger.info('Consolidated HTTP Server started', { port, host })
 
   // A server bound to every interface already reaches the LAN.
   if (host === '127.0.0.1' || host === 'localhost') {
-    const lan = new LanListeners({ port, listen: serve })
+    const lan = new LanListeners({
+      port,
+      listen: (hostname) => listen(app, { port, hostname }),
+    })
     lanListeners = lan
     unsubscribeRemote = onRemoteEnabled((enabled) => lan.sync(enabled))
     void dbRemoteStore

@@ -19,7 +19,13 @@ import {
 } from './failure-recovery'
 import { formatDialogNote, pageUiOf, quotePageText } from './page-ui-notes'
 import { parkedWorkOf, parkKey, type StartedWork } from './parked-work'
-import { checkTabDrive, claimingSession, drivesPage } from './tab-guard'
+import {
+  checkTabDrive,
+  claimingSession,
+  drivesPage,
+  noteTabUse,
+  watchOwnPopups,
+} from './tab-guard'
 
 export type ToolInputSchema = ZodObject<ZodRawShape>
 export type ToolOutputSchema = ZodObject<ZodRawShape>
@@ -53,6 +59,16 @@ export interface ToolContext {
    * the user cannot be answered. Undefined: unknown, assume attended.
    */
   attended?: boolean
+  /**
+   * True when the chat is in Full access at the moment of this call: the
+   * agent finishes without asking the user. Undefined: unknown, assume not.
+   */
+  fullAccess?: boolean
+  /**
+   * The chat's access mode now, when the user made it stricter since this call
+   * began: a commit action that has not run yet then asks first.
+   */
+  stricterAccessMode?: () => string | undefined
   /**
    * Where `act` writes down commit actions (place order, pay, send...) before
    * running them, so a retried step cannot do one twice; see action-ledger.ts.
@@ -550,13 +566,32 @@ export async function executeTool(
   }
 
   const args = parsed.data as Record<string, unknown>
-  if (ctx.caller) {
-    if (typeof args.page === 'number' && drivesPage(def, args)) {
-      const refusal = await checkTabDrive(ctx.session, ctx.caller, args.page)
-      if (refusal) return errorResult(`${def.name}: ${refusal}`)
-    }
-    ctx = { ...ctx, session: claimingSession(ctx.session, ctx.caller) }
+  const { session, caller } = ctx
+  if (!caller) return await runTool(def, args, ctx)
+  if (typeof args.page === 'number' && drivesPage(def, args)) {
+    const refusal = await checkTabDrive(session, caller, args.page)
+    if (refusal) return errorResult(`${def.name}: ${refusal}`)
   }
+  noteTabUse(session, caller, args)
+  const claimPopups = await watchOwnPopups(session, caller, def.name, args)
+  try {
+    return await runTool(def, args, {
+      ...ctx,
+      session: claimingSession(session, caller),
+    })
+  } finally {
+    // Again now: the call itself may have been a long one.
+    noteTabUse(session, caller, args)
+    await claimPopups?.()
+  }
+}
+
+/** Runs an admitted call and builds its reply. */
+async function runTool(
+  def: ToolDefinition,
+  args: Record<string, unknown>,
+  ctx: ToolContext,
+): Promise<ToolResult> {
   const midSolve = handoffBlocksCall(ctx.session, def.name, args)
   if (midSolve) return errorResult(`${def.name}: ${midSolve}`)
 
@@ -619,7 +654,7 @@ export async function executeTool(
   }
   const result = built.value
 
-  const pageId = (parsed.data as Record<string, unknown>).page
+  const pageId = args.page
   return typeof pageId === 'number' ? withTabId(ctx, pageId, result) : result
 }
 
