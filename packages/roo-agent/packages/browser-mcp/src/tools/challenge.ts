@@ -76,6 +76,9 @@ const FRAME_RULES: ReadonlyArray<{
 ]
 
 const MARKER_RULES: Record<string, ChallengeProvider> = {
+  // The full-page check loads this script in every language. Ordinary pages
+  // behind Cloudflare load other scripts from /cdn-cgi/challenge-platform/.
+  'script[src*="/orchestrate/chl_page/"]': 'Cloudflare challenge page',
   '#challenge-form': 'Cloudflare challenge page',
   '#challenge-running': 'Cloudflare challenge page',
   '#cf-challenge-running': 'Cloudflare challenge page',
@@ -93,6 +96,7 @@ const CLOUDFLARE_TEXT = [
   /checking if the site connection is secure/i,
   /needs to review the security of your connection before proceeding/i,
   /checking your browser before accessing/i,
+  /performing security verification/i,
 ]
 
 /** Pure: decides from collected page signals whether a challenge is showing. */
