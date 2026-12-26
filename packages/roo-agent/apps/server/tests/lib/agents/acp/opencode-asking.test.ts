@@ -186,6 +186,62 @@ describe('the plugin in OpenCode 1', () => {
     expect(decide1(lifted, 'edit', 'a.ts', 'plan')).toBe('deny')
   })
 
+  it('names no tool that the user did not name', async () => {
+    // OpenCode lets a sub-agent start more of them if "task" is named.
+    const now = await settled({ permission: { '*': 'allow', skill: 'ask' } })
+    expect(Object.keys(now.permission ?? {})).not.toContain('task')
+    expect(Object.keys(now.permission ?? {})).toContain('skill')
+    expect(decide1(now, 'skill')).toBe('ask')
+  })
+
+  it.each([
+    ['with the reason', false],
+    ['also when that way is gone', true],
+  ])('refuses what a sub-agent asks, %s', async (_name, gone) => {
+    const { env } = await asking()
+    const { plugin, options } = await pluginOf(env.OPENCODE_CONFIG_CONTENT)
+    const refused: unknown[] = []
+    const { event } = await plugin.server(
+      {
+        client: {
+          session: {
+            get: async ({ path }: { path: { id: string } }) => ({
+              data: path.id === 'sub' ? { parentID: 'main' } : {},
+            }),
+          },
+          postSessionIdPermissionsPermissionId: async (input: unknown) =>
+            refused.push(input),
+          _client: {
+            post: async (input: { body: unknown }) => {
+              if (gone) return { error: 'not found' }
+              refused.push(input)
+              return {}
+            },
+          },
+        },
+      },
+      options,
+    )
+    const ask = (id: string, sessionID: string) =>
+      event({
+        event: { type: 'permission.asked', properties: { id, sessionID } },
+      })
+    await ask('p1', 'main')
+    expect(refused).toEqual([])
+    await ask('p2', 'sub')
+    expect(refused).toMatchObject([
+      gone
+        ? { path: { permissionID: 'p2' }, body: { response: 'reject' } }
+        : {
+            path: { requestID: 'p2' },
+            body: {
+              reply: 'reject',
+              message: expect.stringContaining('main agent'),
+            },
+          },
+    ])
+  })
+
   it("asks for tool servers Roo adds, also one named like Roo's", async () => {
     const now = await settled({ permission: { '*': 'allow' } }, [
       'calendar',
