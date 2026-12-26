@@ -20,6 +20,7 @@ import {
 } from '../../lib/transcription/screen-text'
 import { installVideoSpeechTranscriber } from '../../lib/transcription/video-speech'
 import { UpdateService } from '../../lib/updates/update-service'
+import { requireLoopbackHost } from '../middleware/require-loopback-host'
 import { requireLoopbackPeer } from '../middleware/require-loopback-peer'
 import { requireTrustedOrigin } from '../middleware/require-trusted-origin'
 import { ConversationRuns } from '../services/conversation-runs'
@@ -146,6 +147,7 @@ export function createApiRoutes(deps: CreateApiRoutesDeps): Hono<Env> {
   // Everything below answers only this computer, even while phone control
   // also serves the app on the LAN addresses.
   app.use('/*', requireLoopbackPeer())
+  app.use('/*', requireLoopbackHost())
   app.use('/*', requireTrustedOrigin())
 
   // System and runtime routes behind the trusted-origin check.

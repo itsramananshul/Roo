@@ -371,4 +371,35 @@ describe('createApiRoutes', () => {
       expect([who, result]).toEqual([who, { status: 403, quits: 0 }])
     }
   })
+
+  // DNS rebinding: a web page points its own host name at 127.0.0.1. Its GETs
+  // are then same-origin, so they carry no Origin, but Host still names it.
+  it('answers only requests addressed to this computer', async () => {
+    const app = createTestApp()
+    const server = Bun.serve({
+      port: 0,
+      hostname: '127.0.0.1',
+      fetch: (request, bunServer) => app.fetch(request, { server: bunServer }),
+    })
+    const get = async (path: string, host: string) => {
+      const response = await fetch(`http://127.0.0.1:${server.port}${path}`, {
+        headers: { Host: host },
+      })
+      await response.body?.cancel()
+      return response.status
+    }
+    try {
+      for (const path of ['/chat/runs', '/system/health']) {
+        expect(await get(path, `rebound.example:${server.port}`)).toBe(403)
+        for (const host of ['127.0.0.1', 'localhost', '[::1]']) {
+          expect(await get(path, `${host}:${server.port}`)).toBe(200)
+        }
+      }
+      // MCP clients in a container reach this computer by another name, and
+      // the endpoint has its own refusal for browsers.
+      expect(await get('/mcp', 'host.docker.internal')).not.toBe(403)
+    } finally {
+      server.stop(true)
+    }
+  })
 })
