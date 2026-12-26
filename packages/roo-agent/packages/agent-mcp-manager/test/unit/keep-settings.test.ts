@@ -5,6 +5,7 @@ import { join } from 'node:path'
 
 import {
   CATALOG,
+  claudeCode,
   codex,
   goose,
   opencode,
@@ -12,6 +13,7 @@ import {
 } from '../../src/_catalog/client-configs'
 import { disconnect, link } from '../../src/api'
 import { getEmitter } from '../../src/emitters/index'
+import { splice } from '../../src/emitters/keep'
 import type { AgentId, McpServerSpec } from '../../src/types'
 
 const PORT_A = 'http://127.0.0.1:9100/mcp'
@@ -288,6 +290,143 @@ describe('YAML settings', () => {
   })
 })
 
+describe('what the user or the program added to the entry stays', () => {
+  const SWITCHED_OFF = [
+    '# Switched off for now:',
+    '# [mcp_servers.github]',
+    '# command = "gh"',
+  ]
+  const cases = [
+    [
+      codex,
+      lines(
+        '[mcp_servers.Roo] # own',
+        `url = "${PORT_A}" # address`,
+        'enabled = false',
+        'startup_timeout_sec = 10.0',
+        '# ask first',
+        'disabled_tools = [ "a", # one',
+        '  "b" ]',
+        '',
+        ...SWITCHED_OFF,
+        '',
+        '[mcp_servers.Roo.tools.click]',
+        'approval_mode = "approve"',
+        '',
+        '[mcp_servers.b]',
+        'command = "b"',
+        '[mcp_servers.Roo.tools."a b"]',
+        'approval_mode = "ask"',
+      ),
+    ],
+    [
+      opencode,
+      lines(
+        '{ "mcp": {',
+        '  "Roo": {',
+        '    "type": "remote", "enabled": false, // off',
+        `    "url": "${PORT_A}",`,
+        '    "timeout":   5000',
+        '  } } }',
+      ),
+    ],
+    [
+      zed,
+      `{\n  "context_servers": {\n    "Roo": { "url": "${PORT_A}", "tools": { "a": [1,2] } }\n  }\n}\n`,
+    ],
+    [
+      claudeCode,
+      `{"mcpServers":{"Roo":{"type":"http","url":"${PORT_A}","headers":{"X":"1"}}}}`,
+    ],
+    [
+      goose,
+      lines(
+        'extensions:',
+        '  roo:',
+        '    enabled: false # off',
+        `    url:   '${PORT_A}'`,
+        '    # slow',
+        '    timeout: 300',
+        '    type: http',
+        '    available_tools: [ a,  b ]',
+      ),
+    ],
+  ] as const
+
+  for (const [client, raw] of cases) {
+    test(`${client.id}: a start changes the address or nothing`, () => {
+      const emitter = getEmitter(client)
+      expect(emitter.add(raw, 'Roo', http(PORT_A))).toBe(raw)
+      expect(emitter.add(raw, 'Roo', http(PORT_B))).toBe(
+        raw.replace(PORT_A, PORT_B),
+      )
+    })
+  }
+
+  test('codex: disconnecting takes the tables, not the comments', () => {
+    const raw = lines(
+      'model = "x"',
+      '',
+      '[mcp_servers.Roo]',
+      `url = "${PORT_A}"`,
+      '',
+      ...SWITCHED_OFF,
+      '',
+      '[mcp_servers.Roo.tools.click]',
+      'approval_mode = "approve"',
+      '',
+      '# end',
+    )
+    expect(getEmitter(codex).remove(raw, 'Roo')).toBe(
+      lines('model = "x"', '', ...SWITCHED_OFF, '', '# end'),
+    )
+  })
+
+  test('codex: comments stay when the entry has to be written anew', () => {
+    const raw = lines(
+      '[mcp_servers.Roo]',
+      'command = "old"',
+      ...SWITCHED_OFF,
+      '[mcp_servers.Roo.tools.click]',
+      'approval_mode = "approve"',
+    )
+    const out = getEmitter(codex).add(raw, 'Roo', http(PORT_A))
+    expect(out).toContain(lines(...SWITCHED_OFF))
+    expect(out).toContain('approval_mode = "approve"')
+    expect(out).not.toContain('"old"')
+  })
+
+  test('claude-code: a missing type is added, the rest stays', () => {
+    const raw = `{\n  "mcpServers": {\n    "Roo": {\n      "url": "${PORT_A}", // own\n      "x":  1 // two\n    }\n  }\n}\n`
+    expect(getEmitter(claudeCode).add(raw, 'Roo', http(PORT_A))).toBe(
+      raw.replace('1 // two\n', '1, // two\n      "type": "http"\n'),
+    )
+  })
+
+  test('goose: a missing type is added, the rest stays', () => {
+    const raw = `extensions:\n  roo:\n    url: ${PORT_A} # own\n    x:   1\nz: 1\n`
+    expect(getEmitter(goose).add(raw, 'Roo', http(PORT_A))).toBe(
+      raw.replace('x:   1\n', 'x:   1\n    type: http\n'),
+    )
+  })
+})
+
+describe('only the entry can be cut', () => {
+  const text = 'a, # note\nROO, b'
+  const cut = (offset: number, length: number) =>
+    splice(text, [{ offset, length, content: '' }], [[10, 13]])
+
+  test('blanks and commas may go with it', () => {
+    expect(cut(9, 6)).toBe('a, # noteb')
+  })
+
+  test('a comment or another setting may not', () => {
+    expect(() => cut(3, 10)).toThrow()
+    expect(() => cut(10, 6)).toThrow()
+    expect(() => cut(0, 1)).toThrow()
+  })
+})
+
 describe('a file that cannot be changed safely is left alone', () => {
   const cases = [
     [opencode, 'cut off', '{\n  "mcp": {\n    "x": {"key": "SECRET"}\n'],
@@ -300,6 +439,8 @@ describe('a file that cannot be changed safely is left alone', () => {
     [goose, 'broken', 'a: "SECRET\nb: [\n'],
     [goose, 'unknown name', 'a: *SECRET\n'],
     [goose, 'two documents', 'a: SECRET\n---\nb: 1\n'],
+    [goose, 'could not be disconnected', 'extensions: &SECRET\n'],
+    [goose, 'no value', 'extensions: null # SECRET\n'],
     [goose, 'block is a list', 'extensions:\n  - SECRET\n'],
   ] as const
 

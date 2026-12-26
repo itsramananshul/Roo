@@ -1,13 +1,15 @@
 import TOML from '@iarna/toml'
 import {
-  changedFields,
   cutLines,
   type Entry,
   type EntryPath,
   insertLines,
+  isRecord,
   lineEnd,
   lineStart,
   previousLineEnd,
+  type Span,
+  splice,
   type TextFormat,
 } from './keep'
 
@@ -19,47 +21,46 @@ import {
 export const tomlText: TextFormat = {
   parse: (text) => TOML.parse(text),
 
-  set(text, path, value) {
-    const own = statementsOf(text).filter((s) => isPartOf(s, path))
-    if (own.length === 0) return append(text, path, value)
-    const fields = new Map<string, Span>()
-    for (const { path: at, value: span } of own) {
-      if (span) fields.set(at.slice(path.length).join('.'), span)
-    }
-    const changed = changedFields(
-      Object.fromEntries(
-        [...fields].map(([name, span]) => [name, readValue(text, span)]),
-      ),
-      value,
-    )
-    if (!changed) return append(this.remove(text, path), path, value)
-    return changed
-      .map((name) => ({ span: fields.get(name) as Span, to: value[name] }))
-      .sort((a, b) => b.span[0] - a.span[0])
-      .reduce(
-        (t, { span, to }) =>
-          t.slice(0, span[0]) + JSON.stringify(to) + t.slice(span[1]),
-        text,
-      )
+  set(text, path, value, fields) {
+    const own = ownStatements(text, path)
+    const edits = fields?.flatMap((name) => {
+      const span = own.find(
+        (s) => s.path.length === 3 && s.path[2] === name,
+      )?.value
+      if (!span || isRecord(value[name])) return []
+      const [offset, end] = span
+      const content = JSON.stringify(value[name])
+      return [{ offset, length: end - offset, content }]
+    })
+    return fields && edits?.length === fields.length
+      ? splice(text, edits, linesOf(own))
+      : append(this.remove(text, path), path, value)
   },
 
   remove(text, path) {
-    // Statements next to each other go together, with what is between them.
+    const own = linesOf(ownStatements(text, path))
+    // With the blank lines between them, but not with what else is there.
     const runs: Span[] = []
-    let isOpen = false
-    for (const statement of statementsOf(text)) {
-      const isOwn = isPartOf(statement, path)
+    for (const [start, end] of own) {
       const run = runs.at(-1)
-      if (isOwn && isOpen && run) run[1] = statement.lines[1]
-      else if (isOwn) runs.push([...statement.lines])
-      isOpen = isOwn
+      if (run && text.slice(run[1], start).trim() === '') run[1] = end
+      else runs.push([start, end])
     }
-    // From the last to the first, so that the positions before stay right.
-    return runs.reduceRight(
-      (t, [start, end]) => cutLines(t, withBlankLine(t, start), end),
-      text,
+    const edits = runs.map(([start, end]) =>
+      cutLines(text, [withBlankLine(text, start), end]),
     )
+    return splice(text, edits, own)
   },
+}
+
+function ownStatements(text: string, [block, name]: EntryPath): Statement[] {
+  return statementsOf(text).filter(
+    ({ path }) => path[0] === block && path[1] === name,
+  )
+}
+
+function linesOf(statements: Statement[]): Span[] {
+  return statements.map(({ lines }) => lines)
 }
 
 function append(text: string, path: EntryPath, value: Entry): string {
@@ -74,22 +75,12 @@ function withBlankLine(text: string, start: number): number {
   return before < start && lineStart(text, before) === before ? before : start
 }
 
-type Span = [start: number, end: number]
-
 interface Statement {
   /** With the names of the table it stands in. */
   path: string[]
   lines: Span
   /** Missing for the head of a table. */
   value?: Span
-}
-
-function isPartOf({ path }: Statement, [block, name]: EntryPath): boolean {
-  return path[0] === block && path[1] === name
-}
-
-function readValue(text: string, span: Span): unknown {
-  return TOML.parse(`value = ${text.slice(...span)}`).value
 }
 
 const SPACE = /[ \t]*/y
