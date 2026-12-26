@@ -95,6 +95,7 @@ import {
 import {
   DbRunStateStore,
   EMPTY_RUN_PROGRESS,
+  type RunMessage,
   type RunProgress,
   type RunStateRecord,
   type RunStateStore,
@@ -290,10 +291,19 @@ export class ChatService {
   private readonly followUps = new WeakSet<HydratedChatRequest>()
   /** Set once the startup resume has handled the interrupted runs. */
   private recoveryDone = false
-  /** Recorded runs by conversation, with the progress last written. */
+  /**
+   * Runs a restart can resume, by conversation, with the progress last written.
+   * An incognito run has no entry, so nothing about it is written.
+   */
   private readonly recordedRuns = new Map<
     string,
-    { runId: string; progress?: string; steps?: number }
+    {
+      runId: string
+      progress: RunProgress
+      steps?: number
+      /** What the user added to the run and the agent was given. */
+      delivered: RunMessage[]
+    }
   >()
 
   constructor(private deps: ChatServiceDeps) {
@@ -594,14 +604,21 @@ export class ChatService {
           steer,
         )
       },
+      // On disk before the sender is told that it was accepted.
+      onQueueChange: () => this.recordRunMessages(request.conversationId),
       // A message queued too late for the run's last turn starts a follow-up
       // run when the run ended on its own. A stop or a failure must not
       // restart the agent, so those messages are kept in the history, marked
       // as never delivered, instead of being dropped.
       onSettled: (status, leftovers, entries) => {
-        if (admittedRunId) {
-          this.finishRunState(request.conversationId, admittedRunId)
+        const finishRunState = () => {
+          if (admittedRunId) {
+            this.finishRunState(request.conversationId, admittedRunId)
+          }
         }
+        // What starts a follow-up run stays recorded until that run is.
+        const followsUp = status === 'completed' && leftovers.length > 0
+        if (!followsUp) finishRunState()
         this.finishRecording(request.conversationId, status === 'completed')
         this.accessModeChanges.delete(request.conversationId)
         // Only a run that completed saves what it learned about a site.
@@ -614,7 +631,8 @@ export class ChatService {
         if (leftovers.length === 0) return
         void deliverLeftoverMessages({
           completed: status === 'completed',
-          startFollowUp: () => this.startFollowUp(request, isAcp, leftovers),
+          startFollowUp: () =>
+            this.startFollowUp(request, isAcp, leftovers, entries[0]?.id),
           queueOnLiveRun: () =>
             leftovers.every(
               (message) =>
@@ -630,6 +648,8 @@ export class ChatService {
               conversationId: request.conversationId,
               error: error instanceof Error ? error.message : String(error),
             }),
+        }).finally(() => {
+          if (followsUp) finishRunState()
         })
       },
     })
@@ -651,6 +671,7 @@ export class ChatService {
     request: HydratedChatRequest,
     isAcp: boolean,
     messages: readonly string[],
+    messageId: string | undefined,
   ): Promise<void> {
     if (
       this.conversationRuns.getSnapshot(request.conversationId)?.status ===
@@ -670,6 +691,7 @@ export class ChatService {
       messages.join('\n\n'),
       await refreshBrowserContext(this.deps.browser, request.browserContext),
     )
+    next.messageId = messageId
     this.followUps.add(next)
     this.goOnFromLastTurn(next, isAcp)
     await this.startRun(next)
@@ -921,6 +943,7 @@ export class ChatService {
           startTurn,
           (next) => {
             current = next
+            next.messageId = following.messageId
             if (following.metadata) {
               this.internalNotes.set(next, {
                 metadata: following.metadata,
@@ -1249,7 +1272,12 @@ export class ChatService {
     iterations: number,
     changedMode?: ChatAccessMode,
   ):
-    | { message: string; fromUser: boolean; metadata?: InternalNoteMetadata }
+    | {
+        message: string
+        fromUser: boolean
+        messageId?: string
+        metadata?: InternalNoteMetadata
+      }
     | undefined {
     if (abortSignal.aborted) return undefined
     if (isAcp) this.settleAcpGoalFromText(request)
@@ -1257,7 +1285,14 @@ export class ChatService {
     // the run and is kept as undelivered when the run settles as failed.
     if (outcome.errored) return undefined
     // At a turn boundary; this also completes a pending "steer now".
+    const [first] = this.conversationRuns.listSteers(request.conversationId)
     const steers = this.conversationRuns.takeTurnSteers(request.conversationId)
+    if (first && steers.length > 0) {
+      // They become one message, which keeps the id of the first.
+      this.recordDelivered(request.conversationId, [
+        { id: first.id, text: steers.join('\n\n') },
+      ])
+    }
     const goal = activeGoal(request.conversationId)
     if (steers.length === 0 && changedMode) {
       return {
@@ -1287,6 +1322,7 @@ export class ChatService {
         '\n\n',
       ),
       fromUser: steers.length > 0,
+      messageId: steers.length > 0 ? first?.id : undefined,
     }
   }
 
@@ -1963,11 +1999,11 @@ export class ChatService {
           const steered = session.steered?.splice(0) ?? []
           // One reply answers them all, so each takes over the one before it.
           let earlier = wrappedUserMessageId
-          const addition = (text: string): UIMessage => {
+          const addition = ({ id, text }: RunMessage): UIMessage => {
             const takesOver = earlier
-            earlier = crypto.randomUUID()
+            earlier = id
             return {
-              id: earlier,
+              id,
               role: 'user',
               metadata: { takesOver } satisfies TakesOverMetadata,
               parts: [{ type: 'text', text }],
@@ -2385,10 +2421,10 @@ export class ChatService {
     // non-scheduled runs are recorded. Scheduled runs keep their own history.
     if (!shouldPersist(request)) return
     const progress = resumption?.progress ?? initialRunProgress(request)
-    this.recordedRuns.set(request.conversationId, {
-      runId,
-      progress: JSON.stringify(progress),
-    })
+    const recorded = { runId, progress, delivered: progress.messages ?? [] }
+    this.recordedRuns.set(request.conversationId, recorded)
+    // Something may have been queued while the run was being prepared.
+    recorded.progress = this.withRunMessages(request.conversationId, progress)
     const names = resumption?.customMcpServerNames ?? []
     void this.getRunStates()
       .begin({
@@ -2402,7 +2438,7 @@ export class ChatService {
           messageId: resumption?.requestId ?? asked.id,
           ...(names.length > 0 && { [STORED_CUSTOM_MCP_NAMES_KEY]: names }),
         },
-        progress,
+        progress: recorded.progress,
         resumeCount: resumption?.resumeCount ?? 0,
         startedAt: resumption?.startedAt ?? Date.now(),
       })
@@ -2444,21 +2480,60 @@ export class ChatService {
         return url ? [{ id, url }] : []
       })
     recorded.steps = (recorded.steps ?? 0) + 1
-    const progress: RunProgress = {
+    const tabs = await this.ownedRunTabs(conversationId, pages)
+    const progress = this.withRunMessages(conversationId, {
       saved: true,
       requestSaved: true,
-      tabs: await this.ownedRunTabs(conversationId, pages),
+      tabs,
       ...(panelTabs.length > 0 && { panelTabs }),
       stepsSinceResume: recorded.steps,
       lastStepAt: Date.now(),
-    }
+    })
     // Written every step: the step count and time are what let a long task
     // survive any number of restarts (see planRunRecovery).
-    const serialized = JSON.stringify(progress)
-    recorded.progress = serialized
+    recorded.progress = progress
     await this.getRunStates()
       .updateProgress(conversationId, recorded.runId, progress)
       .catch(() => undefined)
+  }
+
+  /** Progress with all that the user added to the run so far. */
+  private withRunMessages(
+    conversationId: string,
+    progress: RunProgress,
+  ): RunProgress {
+    const { messages: _earlier, ...rest } = progress
+    const messages = [
+      ...(this.recordedRuns.get(conversationId)?.delivered ?? []),
+      ...this.conversationRuns
+        .listSteers(conversationId)
+        .map(({ id, text }) => ({ id, text })),
+    ]
+    return messages.length > 0 ? { ...rest, messages } : rest
+  }
+
+  /** Records what the user added to a run, so that a restart keeps it. */
+  private recordRunMessages(conversationId: string): void {
+    const recorded = this.recordedRuns.get(conversationId)
+    if (!recorded) return
+    recorded.progress = this.withRunMessages(conversationId, recorded.progress)
+    void this.getRunStates()
+      .updateProgress(conversationId, recorded.runId, recorded.progress)
+      .catch((error) =>
+        logger.warn('Failed to record a message for the run', {
+          conversationId,
+          error: error instanceof Error ? error.message : String(error),
+        }),
+      )
+  }
+
+  /** Moves messages from the queue to what the agent is given now. */
+  private recordDelivered(
+    conversationId: string,
+    messages: readonly RunMessage[],
+  ): void {
+    this.recordedRuns.get(conversationId)?.delivered.push(...messages)
+    this.recordRunMessages(conversationId)
   }
 
   /** The tabs a conversation's runs own now, with their current URLs. */
@@ -2634,6 +2709,9 @@ export class ChatService {
         conversationId: record.conversationId,
         reason,
       })
+      const saved = await this.saveRunMessages(record)
+      // Only the record has them then, so it stays for the next start.
+      if (!saved && record.progress.messages?.length) return
       await this.getRunStates()
         .finish(record.conversationId, record.runId)
         .catch(() => undefined)
@@ -2673,14 +2751,19 @@ export class ChatService {
         const page = matchSavedTab(tab, pages)
         return page ? [{ id: tab.id, url: page.url }] : []
       })
+      const added = record.progress.messages ?? []
+      const requestSaved =
+        (await this.saveRunMessages(record)) ||
+        (await this.isRequestSaved(record))
       const request = followUpRequest(
         hydrated.request,
         resumeAfterRestartMessage(record.userRequest, {
           droppedCustomMcpServers: customMcpServerNames,
+          requestUnsaved: !requestSaved,
+          added: added.map((message) => message.text),
         }),
         browserContextForResume(hydrated.request.browserContext, pages),
       )
-      const requestSaved = await this.isRequestSaved(record)
       const requestId =
         typeof record.request.messageId === 'string'
           ? record.request.messageId
@@ -2698,7 +2781,8 @@ export class ChatService {
             },
         userText: record.userRequest,
       })
-      if (requestSaved && requestId) this.takesOver.set(request, requestId)
+      const last = added.at(-1)?.id ?? requestId
+      if (requestSaved && last) this.takesOver.set(request, last)
       try {
         await hydrateGoal(record.conversationId)
         const mode = await this.savedAccessMode(record.conversationId)
@@ -2717,10 +2801,12 @@ export class ChatService {
           requestId,
           progress: {
             saved:
+              requestSaved ||
               record.progress.saved ||
               existing.get(record.conversationId) === true,
             // An existing conversation may hold only earlier turns.
             requestSaved,
+            ...(added.length > 0 && { messages: added }),
             tabs,
             ...(panelTabs.length > 0 && { panelTabs }),
             // Resuming counts as activity, so a long task resumed now is
@@ -2744,6 +2830,47 @@ export class ChatService {
       }
     }
     return result
+  }
+
+  /**
+   * Puts what the user added to an interrupted run in the saved chat, where it
+   * may not be yet, before anything else is done with the run. True when the
+   * chat has it all, the run's request included.
+   */
+  private async saveRunMessages(record: RunStateRecord): Promise<boolean> {
+    if (!record.progress.messages?.length) return false
+    const { conversationId } = record
+    const target = record.request.target as
+      | { type?: SaveConversationInput['targetType']; agentId?: string }
+      | undefined
+    try {
+      const stored = await this.getConversationStore().get(conversationId)
+      const { targetType = 'browseros', agentId } = target?.type
+        ? { targetType: target.type, agentId: target.agentId }
+        : (stored ?? {})
+      const missing = missingRunMessages(record, stored?.messages ?? [])
+      if (missing.length === 0) return true
+      const own = stored
+        ? ownMessages(stored, historyOwner(targetType, agentId))
+        : []
+      await this.persistConversation({
+        id: conversationId,
+        messages: [...own, ...missing],
+        targetType,
+        origin: stored?.origin,
+        agentId,
+        providerId: stored?.providerId,
+        modelId: stored?.modelId,
+      })
+      const saved = await this.getConversationStore().get(conversationId)
+      return missingRunMessages(record, saved?.messages ?? []).length === 0
+    } catch (error) {
+      logger.warn('Failed to save the messages of an interrupted run', {
+        conversationId,
+        error: error instanceof Error ? error.message : String(error),
+      })
+      return false
+    }
   }
 
   /** Leaves a visible note in a conversation whose run was not resumed. */
@@ -3047,12 +3174,16 @@ export class ChatService {
   }
 
   private drainSteers(conversationId: string): string[] {
+    const queued = this.conversationRuns
+      .listSteers(conversationId)
+      .map(({ id, text }) => ({ id, text }))
     const texts = this.conversationRuns.takeSteers(conversationId)
     if (texts.length > 0) {
+      this.recordDelivered(conversationId, queued)
       const live = this.deps.sessionStore.get(conversationId)
       if (live) {
         live.steered ??= []
-        live.steered.push(...texts)
+        live.steered.push(...queued)
       }
       actionCacheRecorder.mixIn(conversationId)
     }
@@ -3077,6 +3208,40 @@ const RUN_RESUMED_METADATA: RunResumedMetadata = { runResumed: true }
 const TURN_CONTINUED_METADATA: TurnContinuedMetadata = { turnContinued: true }
 const ACCESS_MODE_CHANGED_METADATA: AccessModeChangedMetadata = {
   accessModeChanged: true,
+}
+
+/** What an interrupted run was asked that the chat's messages do not hold. */
+function missingRunMessages(
+  { request, userRequest, progress }: RunStateRecord,
+  messages: readonly UIMessage[],
+): UIMessage[] {
+  const asked: UIMessage[] = []
+  let earlier: string | undefined
+  const { messageId } = request
+  if (typeof messageId === 'string') {
+    earlier = messageId
+    if (!requestInHistory(progress)) {
+      asked.push({
+        id: messageId,
+        role: 'user',
+        parts: [{ type: 'text', text: userRequest }],
+      })
+    }
+  }
+  for (const { id, text } of progress.messages ?? []) {
+    asked.push({
+      id,
+      role: 'user',
+      ...(earlier && {
+        metadata: { takesOver: earlier } satisfies TakesOverMetadata,
+      }),
+      parts: [{ type: 'text', text }],
+    })
+    earlier = id
+  }
+  return asked.filter(
+    ({ id }) => !messages.some((message) => holdsRequest(message, id)),
+  )
 }
 
 /** Carries an intentional HTTP result through the run's stream factory. */

@@ -196,10 +196,11 @@ function fixture(options: {
         prepareMessages: (messages) => messages,
         // Same contract as ChatService.createRooAgent's drain.
         drainSteers: () => {
+          const queued = runs.listSteers(conversationId)
           const texts = runs.takeSteers(conversationId)
           if (texts.length > 0) {
             session.steered ??= []
-            session.steered.push(...texts)
+            session.steered.push(...queued)
           }
           return texts
         },

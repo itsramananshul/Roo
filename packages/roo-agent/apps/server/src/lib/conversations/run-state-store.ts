@@ -34,6 +34,13 @@ export interface RunTab {
 }
 
 /** What a run did so far that a resume needs to know. */
+/** Something the user sent while a run was going. */
+export interface RunMessage {
+  /** The id it has, or will have, in the chat. */
+  id: string
+  text: string
+}
+
 export interface RunProgress {
   /** The conversation was saved at least once during this run. */
   saved: boolean
@@ -58,6 +65,11 @@ export interface RunProgress {
    * Rows from before it was recorded fall back to `saved`.
    */
   requestSaved?: boolean
+  /**
+   * What the user added since the run first started, handed to the agent or
+   * still queued. The chat may not hold it yet, so a restart reads it here.
+   */
+  messages?: RunMessage[]
 }
 
 export const EMPTY_RUN_PROGRESS: RunProgress = { saved: false, tabs: [] }
@@ -310,18 +322,36 @@ function toRunTabs(value: unknown): RunTab[] {
     : []
 }
 
+function toRunMessages(value: unknown): RunMessage[] {
+  return Array.isArray(value)
+    ? value.filter(
+        (message): message is RunMessage =>
+          typeof message?.id === 'string' && typeof message.text === 'string',
+      )
+    : []
+}
+
 function toProgress(value: unknown): RunProgress {
   if (!value || typeof value !== 'object') return EMPTY_RUN_PROGRESS
-  const { saved, tabs, panelTabs, stepsSinceResume, lastStepAt, requestSaved } =
-    value as {
-      saved?: unknown
-      tabs?: unknown
-      panelTabs?: unknown
-      stepsSinceResume?: unknown
-      lastStepAt?: unknown
-      requestSaved?: unknown
-    }
+  const {
+    saved,
+    tabs,
+    panelTabs,
+    stepsSinceResume,
+    lastStepAt,
+    requestSaved,
+    messages,
+  } = value as {
+    saved?: unknown
+    tabs?: unknown
+    panelTabs?: unknown
+    stepsSinceResume?: unknown
+    lastStepAt?: unknown
+    requestSaved?: unknown
+    messages?: unknown
+  }
   const panels = toRunTabs(panelTabs)
+  const added = toRunMessages(messages)
   // Every field written is read back: the step count and time are what keep
   // a long task resuming across restarts (see planRunRecovery).
   return {
@@ -334,6 +364,7 @@ function toProgress(value: unknown): RunProgress {
       }),
     ...(Number.isFinite(lastStepAt) && { lastStepAt: lastStepAt as number }),
     ...(typeof requestSaved === 'boolean' && { requestSaved }),
+    ...(added.length > 0 && { messages: added }),
   }
 }
 
