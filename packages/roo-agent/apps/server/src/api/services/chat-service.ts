@@ -1766,8 +1766,9 @@ export class ChatService {
 
         // An incognito turn never reaches SQLite. Unlike on the LLM path above,
         // a turn that failed before any reply is saved too: a CLI agent takes
-        // two user messages in a row, and what the user typed is not lost.
-        if (shouldPersist(request) && !isAborted) {
+        // two user messages in a row, and what the user typed is not lost. So
+        // is a turn cut short by "steer now", before the next one ends.
+        if (shouldPersist(request)) {
           await this.persistConversation({
             id: request.conversationId,
             messages: history,
@@ -1777,7 +1778,7 @@ export class ChatService {
             modelId: streamInput.agent.modelId,
           })
 
-          if (memory && endsWithAssistantReply(history)) {
+          if (memory && !isAborted && endsWithAssistantReply(history)) {
             const assistantMessage = lastAssistantText(history)
             if (assistantMessage) {
               void this.getMemory().learn({
