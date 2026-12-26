@@ -41,6 +41,7 @@ import {
   clearGoal,
   finishGoal,
   GOAL_CONTINUE_MESSAGE,
+  GOAL_MANUAL_RULE,
   getGoal,
   goalOutcomeFromText,
   hydrateGoal,
@@ -1289,6 +1290,8 @@ export class ChatService {
    * the run began, so a goal set mid-run takes effect) adds a continuation.
    * Only `goal_complete`, `goal_blocked`, a stop, a failed turn, or an empty
    * goal turn (which would otherwise spin forever at zero cost) ends a goal.
+   * In Manual mode the run ends with each turn, so the user can answer; the
+   * goal stays active and their next message goes on with it.
    *
    * Each turn runs under its own abort controller combined with the run's
    * signal. "Steer now" aborts that turn controller only: for a native turn
@@ -1899,7 +1902,11 @@ export class ChatService {
         },
       ])
     }
-    const goal = activeGoal(request.conversationId)
+    // Manual mode waits for the user's go-ahead, so nothing is sent for them.
+    const mode =
+      this.accessModes.get(request.conversationId) ?? request.accessMode
+    const goal =
+      mode === 'manual' ? undefined : activeGoal(request.conversationId)
     if (steers.length === 0 && changedMode) {
       return {
         message: [
@@ -2874,7 +2881,7 @@ export class ChatService {
     // and the agent reports the terminal state in its final text.
     const activeGoalText = activeGoal(request.conversationId)?.text
     const promptText = activeGoalText
-      ? `${promptBase}\n\n<goal>\n${activeGoalText}\n\nKeep working on this goal until it is achieved and verified. Do not end the turn with a plan, a progress update, or a partial result. When the outcome exists and you have checked it, end your final message with "GOAL_COMPLETE: <one line summary>". If something only the user can resolve stops you, end with "GOAL_BLOCKED: <exactly what you need>".\n</goal>`
+      ? `${promptBase}\n\n<goal>\n${activeGoalText}\n\nKeep working on this goal until it is achieved and verified. Do not end the turn with a plan, a progress update, or a partial result. When the outcome exists and you have checked it, end your final message with "GOAL_COMPLETE: <one line summary>". If something only the user can resolve stops you, end with "GOAL_BLOCKED: <exactly what you need>".${request.accessMode === 'manual' ? `\n\n${GOAL_MANUAL_RULE}` : ''}\n</goal>`
       : promptBase
     // Stopped while it was prepared: the chat may already hold later messages.
     abortSignal.throwIfAborted()

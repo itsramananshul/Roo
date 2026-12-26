@@ -13,6 +13,7 @@
  */
 
 import { describe, expect, it } from 'bun:test'
+import { GOAL_MANUAL_RULE } from '../../src/agent/goals'
 import {
   type BuildSystemPromptOptions,
   buildSystemPrompt,
@@ -487,5 +488,16 @@ describe('removed-tool guard', () => {
     ]) {
       expect(prompt).not.toContain(removed)
     }
+  })
+})
+
+describe('goal', () => {
+  it('lets the agent wait for a go-ahead in Manual mode only', () => {
+    const goal = 'empty my inbox'
+    const manual = buildSystemPrompt({ goal, accessMode: 'manual' })
+    expect(manual).toContain(GOAL_MANUAL_RULE)
+    const full = buildSystemPrompt({ goal, accessMode: 'full' })
+    expect(full).toContain('do not stop without calling one of them.\n</goal>')
+    expect(full).not.toContain(GOAL_MANUAL_RULE)
   })
 })
