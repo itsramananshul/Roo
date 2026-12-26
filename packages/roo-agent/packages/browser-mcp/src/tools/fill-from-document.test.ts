@@ -288,6 +288,45 @@ describe('value normalization', () => {
       country: 'USA',
     })
   })
+
+  it('does not take a US state for a foreign country', () => {
+    expect(parseAddress('12 Oak St, Denver, CO')).toEqual({
+      line1: '12 Oak St',
+      city: 'Denver',
+      region: 'CO',
+    })
+    for (const [address, region] of [
+      ['123 Main St, San Francisco, CA', 'CA'],
+      ['PO Box 12, Wilmington, DE', 'DE'],
+      ['1 Peachtree St, Apt 4, Atlanta, Georgia', 'Georgia'],
+      ['4500 Oak Ave, Indianapolis 46201, IN', 'IN'],
+    ]) {
+      const parsed = parseAddress(address)
+      expect([parsed.region, parsed.country]).toEqual([region, undefined])
+    }
+    expect(parseAddress('Atlanta, Georgia').country).toBeUndefined()
+    for (const [address, country] of [
+      ['Unter den Linden 5, 10117 Berlin, DE', 'DE'],
+      ['Hauptstr. 5a, Berlin, DE', 'DE'],
+      ['Damrak 1, 1012 LG Amsterdam, NL', 'NL'],
+      ['12 MG Road, Bangalore 560001, IN', 'IN'],
+      ['12 Rue de Rivoli, Paris, FR', 'FR'],
+    ]) {
+      const parsed = parseAddress(address)
+      expect([parsed.country, parsed.region]).toEqual([country, undefined])
+    }
+  })
+
+  it('leaves the country alone for "Denver, CO" on a form', () => {
+    const fields = fieldsOf(
+      '<html><body><label>State <input></label><label>Country <select><option value="">Choose</option><option value="US">United States</option><option value="CO">Colombia</option></select></label></body></html>',
+    )
+    const plan = buildFillPlan(
+      fields,
+      factsFromText('John Smith\nAddress: 12 Oak St, Denver, CO\n'),
+    )
+    expect(plan.entries.map((item) => item.value)).toEqual(['CO', undefined])
+  })
 })
 
 describe('facts', () => {
