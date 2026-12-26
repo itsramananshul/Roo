@@ -14,6 +14,7 @@
  * - `silent`: nothing at all; a `session/cancel` ends it as `cancelled`.
  * - `stuck`: one text chunk, then nothing, and `session/cancel` is ignored.
  * - `exit`: one text chunk, then the process exits with code 3.
+ * - `limit:N`: an error for a prompt longer than N characters, else `reply`.
  * - `tool`: opens a tool call and stays silent while it "runs"; a cancel
  *   ends it as `cancelled`.
  * `FAKE_ACP_INIT=hang` never answers `initialize` (a CLI stuck at start-up,
@@ -83,7 +84,16 @@ function prompt(id: number | string, params: Record<string, unknown>): void {
   const scenario =
     scenarios[Math.min(prompts - 1, scenarios.length - 1)] ?? 'reply'
   const turn = `turn ${prompts}`
-  switch (scenario) {
+  const [name, limit] = scenario.split(':')
+  const blocks = params.prompt as { text?: string }[]
+  const length = blocks.reduce((sum, { text = '' }) => sum + text.length, 0)
+  if (name === 'limit' && length > Number(limit)) {
+    const error = { code: -32603, message: 'Internal error' }
+    send({ jsonrpc: '2.0', id, error })
+    return
+  }
+  switch (name) {
+    case 'limit':
     case 'reply':
       say(sessionId, `${turn}: done`)
       send({ jsonrpc: '2.0', id, result: { stopReason: 'end_turn' } })

@@ -36,6 +36,7 @@ import type { AcpAgentDefinition } from '../agent-types'
 import { deriveAcpSessionKey } from '../storage/acp-agent-store'
 import { type AcpAgentPolicy, buildAcpAgentPolicy } from './acp-agent-policy'
 import { ensureAcpWorkspace } from './roo-instructions'
+import { shortenHistory } from './shorten-history'
 import {
   agentErrorLog,
   describeStartFailure,
@@ -134,8 +135,12 @@ function abandon(setup: PendingSetup): void {
 interface AcpTurnContext {
   input: AcpAgentStreamInput
   sessionKey: string
+  /** What a session that does not have the chat yet is given. */
+  chat: UIMessage[]
   session: () => ActiveAcpSession
   prepare: () => Promise<void>
+  /** Makes the next session a new one, without what this one was sent. */
+  startOver: () => Promise<void>
   recover: (error: unknown) => Promise<void>
   canRecover: (error: unknown) => boolean
 }
@@ -213,6 +218,15 @@ export const ACP_SETUP_UNRESPONSIVE_MESSAGE =
   'The agent did not finish starting, even after Roo restarted it. Check that the agent CLI works and is signed in, then send a message to try again.'
 
 const KILL_GRACE_MS = 2_000
+
+/**
+ * How much of the earlier chat, in characters, is sent again after the agent
+ * failed to answer when it was given all of it. Each further failure in a row
+ * allows a quarter of that. The chat, or one message in it, may be what the
+ * agent refuses, and would otherwise be refused with every later message too.
+ */
+const RESENT_CHAT_CHARS = 200_000
+
 /** How long quitting waits for agents to end before killing them. */
 const QUIT_GRACE_MS = 1_000
 
@@ -276,6 +290,8 @@ export class AcpAgentRuntime {
    * two runtimes never hold the same acpx record at once.
    */
   private readonly evicting = new Map<string, Promise<void>>()
+  /** Turns in a row that gave the agent the chat and got no answer. */
+  private readonly unansweredChats = new Map<string, number>()
   private workspaceReady?: Promise<string>
 
   // Materialize the single shared ACP workspace (CLAUDE.md / AGENTS.md) once and
@@ -339,6 +355,7 @@ export class AcpAgentRuntime {
         createdSession ||= begun.created
         input.abortSignal?.throwIfAborted()
       }
+      const startOver = () => this.resetSession(sessionKey)
       const canRecover = (error: unknown) =>
         !recovered && !input.abortSignal?.aborted && isResumeFailure(error)
       const recover = async (error: unknown) => {
@@ -348,7 +365,7 @@ export class AcpAgentRuntime {
           agentId: input.agent.id,
           conversationId: input.conversationId,
         })
-        await this.resetSession(sessionKey)
+        await startOver()
         await prepare()
         session.hasHistory = false
       }
@@ -383,8 +400,10 @@ export class AcpAgentRuntime {
             {
               input,
               sessionKey,
+              chat: this.chatFor(sessionKey, input.messages),
               session: () => session,
               prepare,
+              startOver,
               recover,
               canRecover,
             },
@@ -441,14 +460,46 @@ export class AcpAgentRuntime {
     }
   }
 
+  private chatFor(sessionKey: string, messages: UIMessage[]): UIMessage[] {
+    const failures = this.unansweredChats.get(sessionKey)
+    return failures
+      ? shortenHistory(messages, RESENT_CHAT_CHARS / 4 ** (failures - 1))
+      : messages
+  }
+
   /**
-   * Runs the turn's prompt, retrying a pre-output resume failure and resuming
-   * an agent that stalled (see ACP_STALL_TIMEOUT_MS). True when the turn
-   * failed.
+   * Runs the turn's prompt. True when the turn failed.
+   *
+   * An agent that failed without any output on the prompt that gave it the
+   * chat may have refused that prompt, and then does not have the chat. The
+   * next message goes to a new session and carries the chat again.
    */
   private async runAttempts(
     turn: AcpTurnContext,
     writer: UIMessageStreamWriter<UIMessage>,
+  ): Promise<boolean> {
+    const { input, sessionKey } = turn
+    const progress = { gaveChat: false, answered: false }
+    const failed = await this.attemptUntilDone(turn, writer, progress)
+    if (progress.answered || (!failed && !input.abortSignal?.aborted)) {
+      this.unansweredChats.delete(sessionKey)
+    } else if (failed && progress.gaveChat) {
+      const failures = this.unansweredChats.get(sessionKey) ?? 0
+      this.unansweredChats.set(sessionKey, failures + 1)
+      // Closing may wait on an agent that hangs.
+      await boundedBy(turn.startOver(), this.cancelGraceMs)
+    }
+    return failed
+  }
+
+  /**
+   * Prompts the agent, retrying a pre-output resume failure and resuming an
+   * agent that stalled (see ACP_STALL_TIMEOUT_MS). True when the turn failed.
+   */
+  private async attemptUntilDone(
+    turn: AcpTurnContext,
+    writer: UIMessageStreamWriter<UIMessage>,
+    progress: { gaveChat: boolean; answered: boolean },
   ): Promise<boolean> {
     const { input } = turn
     // Set after a stalled step: the next attempt resumes the agent.
@@ -456,7 +507,12 @@ export class AcpAgentRuntime {
     let stalls = 0
     while (true) {
       input.abortSignal?.throwIfAborted()
+      if (!turn.session().hasHistory) progress.gaveChat = true
       const { attempt, turnError } = await this.runAttempt(turn, writer, resume)
+      if (attempt.produced) {
+        progress.answered = true
+        turn.session().hasHistory = true
+      }
       if (attempt.outcome === 'retry') {
         await turn.recover(turnError)
         continue
@@ -483,7 +539,7 @@ export class AcpAgentRuntime {
         await turn.prepare().catch(turn.recover)
       }
       resume = [
-        ...(turn.session().hasHistory ? [] : input.messages),
+        ...(turn.session().hasHistory ? [] : turn.chat),
         {
           id: crypto.randomUUID(),
           role: 'user',
@@ -502,7 +558,7 @@ export class AcpAgentRuntime {
     const session = turn.session()
     const messages =
       resume ??
-      (session.hasHistory ? latestUserTurn(input.messages) : input.messages)
+      (session.hasHistory ? latestUserTurn(input.messages) : turn.chat)
     const modelMessages = await convertHistory(
       withInstructions(messages, session.promptInstructions),
     )
