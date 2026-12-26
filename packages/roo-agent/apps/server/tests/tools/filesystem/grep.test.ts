@@ -182,6 +182,16 @@ describe('filesystem_grep', () => {
     expect(result.text).toContain('$42.00')
   })
 
+  it('matches the end of a line in files with Windows line endings', async () => {
+    await writeFile(join(tmpDir, 'crlf.txt'), 'foo = 1\r\nend\r\nlast')
+    for (const pattern of ['foo = 1$', '^end$']) {
+      const single = await exec({ pattern, path: 'crlf.txt' })
+      const folder = await exec({ pattern })
+      expect(single.text).toMatch(/^crlf\.txt:\d:[^\r]+$/)
+      expect(folder.text).toBe(single.text)
+    }
+  })
+
   it('truncates long matching lines', async () => {
     const longLine = 'x'.repeat(1000)
     await writeFile(join(tmpDir, 'long.txt'), longLine)

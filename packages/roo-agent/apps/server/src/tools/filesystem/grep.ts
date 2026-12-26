@@ -219,7 +219,7 @@ export function createGrepTool(cwd: string): Tool {
               isError: true,
             }
           }
-          const lines = content.split('\n')
+          const lines = content.split(/\r?\n/)
           const relPath = params.path || searchPath
           const fileMatches = searchFileLines(
             relPath,
@@ -246,7 +246,7 @@ export function createGrepTool(cwd: string): Tool {
               continue
             }
 
-            const lines = content.split('\n')
+            const lines = content.split(/\r?\n/)
             const remaining = limit - totalMatchCount
             if (remaining <= 0) break
 
