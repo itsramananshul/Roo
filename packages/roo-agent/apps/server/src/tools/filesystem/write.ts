@@ -28,8 +28,8 @@ export function createWriteTool(
       path: z.string().describe('File path relative to the selected workspace'),
       content: z.string().describe('Complete file content to write'),
     }),
-    execute: (params, options) =>
-      runFilesystemWrite(TOOL_NAME, cwd, options?.abortSignal, async () => {
+    execute: (params, call) =>
+      runFilesystemWrite(TOOL_NAME, cwd, call?.abortSignal, async () => {
         const resolved = await resolveWorkspaceWritePath(cwd, params.path)
         await makeFolderWithoutLinks(dirname(resolved))
         const { bytes, note } = await encodeForFile(resolved, params.content, {
