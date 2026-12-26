@@ -7,6 +7,8 @@ export interface PushToTalkSignal {
   /** Increments per signal so two identical phases in a row still notify. */
   seq: number
   at: number
+  /** The panel was closed before this hold, which opens it. */
+  opensPanel?: boolean
 }
 
 /** Older than this, a pending `down` is stale and a fresh panel ignores it. */

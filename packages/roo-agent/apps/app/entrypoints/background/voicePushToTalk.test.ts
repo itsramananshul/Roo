@@ -100,6 +100,17 @@ it('leaves the panel open when the key was let go after the focus moved', async 
   expect(closed).toBe(0)
 })
 
+it('leaves a panel open that the user opened during the wait', async () => {
+  const down = send('down')
+  await pass(100)
+  panelOpen = true
+  await pass(150)
+  await down
+  await send('cancel')
+  expect(relayed).toEqual(['down', 'cancel'])
+  expect(closed).toBe(0)
+})
+
 it('starts at once in a panel that is already open', async () => {
   panelOpen = true
   expect(await send('down')).toEqual({ panel: 'open' })

@@ -20,7 +20,7 @@ import {
   pushToTalkTransition,
   watchWindowBlur,
 } from './pushToTalk'
-import { closePanelOfHold } from './pushToTalkHold'
+import { closePanelOfHold, keyThatEndedHold } from './pushToTalkHold'
 import {
   PENDING_PRESS_MAX_AGE_MS,
   type PushToTalkSignal,
@@ -154,6 +154,8 @@ export function usePushToTalk({
   const machineRef = useRef<PushToTalkState>(IDLE)
   const settingsRef = useRef(settings)
   settingsRef.current = settings
+  /** The user's settings once read; until then `settings` holds the defaults. */
+  const loadedSettingsRef = useRef<VoiceSettings | null>(null)
   const onTranscriptRef = useRef(onTranscript)
   onTranscriptRef.current = onTranscript
   const chatIdRef = useRef(chatId)
@@ -167,10 +169,16 @@ export function usePushToTalk({
   const nextId = useRef(0)
 
   useEffect(() => {
-    void readVoiceSettings().then(setSettings)
-    return voiceSettingsStorage.watch((next) =>
-      setSettings(withVoiceDefaults(next)),
-    )
+    const load = (next: VoiceSettings) => {
+      loadedSettingsRef.current = next
+      setSettings(next)
+    }
+    readVoiceSettings()
+      .then(load)
+      .catch((error) =>
+        logError(error, { message: 'Could not read the voice settings' }),
+      )
+    return voiceSettingsStorage.watch((next) => load(withVoiceDefaults(next)))
   }, [])
 
   const resetLive = () => {
@@ -187,9 +195,8 @@ export function usePushToTalk({
       setInterim('')
       setStartedAt(Date.now())
       setPhase('starting')
-      const engine = createVoiceEngine(settingsRef.current)
-      const session = engine
-        .start({
+      const start = (chosen: VoiceSettings) =>
+        createVoiceEngine(chosen).start({
           onPhase: (next) => {
             if (isCurrent()) setPhase(next)
           },
@@ -206,14 +213,24 @@ export function usePushToTalk({
             if (isCurrent()) dispatch({ type: 'micLost' })
           },
         })
-        .catch((error: unknown) => {
-          if (isCurrent()) {
-            reportVoiceError(error)
-            dispatch({ type: 'ended' })
-            resetLive()
-          }
-          return null
-        })
+      // Never record with the defaults: the audio could go to an engine the
+      // user did not choose. A press that ends before the settings are read
+      // records nothing.
+      const loaded = loadedSettingsRef.current
+      const session = (
+        loaded
+          ? start(loaded)
+          : readVoiceSettings().then((chosen) =>
+              isCurrent() ? start(chosen) : null,
+            )
+      ).catch((error: unknown) => {
+        if (isCurrent()) {
+          reportVoiceError(error)
+          dispatch({ type: 'ended' })
+          resetLive()
+        }
+        return null
+      })
       sessionRef.current = { id, session, spokenIn: chatIdRef.current }
       return
     }
@@ -263,16 +280,17 @@ export function usePushToTalk({
       .finally(() => setTranscribing((count) => count - 1))
   }
 
+  /** The tab whose panel the hold going on has opened, if it opened one. */
+  const openedForTabRef = useRef<number | null>(null)
   const dispatch = (event: PushToTalkEvent) => {
     const { state, effect } = pushToTalkTransition(machineRef.current, event)
     machineRef.current = state
+    if (state.mode !== 'hotkey') openedForTabRef.current = null
     setMachine(state)
     perform(effect)
   }
   const dispatchRef = useRef(dispatch)
   dispatchRef.current = dispatch
-  /** The tab whose panel the hold going on has opened, if it opened one. */
-  const openedForTabRef = useRef<number | null>(null)
 
   // Hotkey while this document (side panel or settings page) has focus.
   useEffect(() => {
@@ -296,10 +314,10 @@ export function usePushToTalk({
         // The press began on the page, so the tracker here doesn't know it:
         // another key means typing all the same. It was meant for the page,
         // which gets the focus back if this hold took it away.
-        event.preventDefault()
-        dispatchRef.current({ type: 'hotkeyInterrupt' })
         const tabId = openedForTabRef.current
-        if (tabId !== null) void closePanelOfHold(tabId)
+        dispatchRef.current({ type: 'hotkeyInterrupt' })
+        if (tabId !== null) event.preventDefault()
+        void closePanelOfHold(tabId)
       }
       if (swallow && tracker.isActive && tracker.isComboKey(event.code)) {
         event.preventDefault()
@@ -396,51 +414,47 @@ export function usePushToTalk({
       }
     }
     const unwatch = pushToTalkSignalStorage.watch(apply)
-    void resolvePanelTabId().then(async (resolved) => {
-      if (disposed) return
-      tabId = resolved
-      const [pending, stored] = await Promise.all([
-        pushToTalkSignalStorage.getValue(),
-        readVoiceSettings(),
-      ])
-      if (disposed) return
-      // Recording may start below, before the settings read on mount are
-      // rendered: without this it would use the default engine and language.
-      settingsRef.current = stored
-      const { shortcut } = stored
-      // The first key that ended the hold while this panel was loading: the
-      // release, or a character typed with it.
-      const tracker = new HotkeyTracker(shortcut)
-      const ending = takeEarlyKeys().find(
-        (event) =>
-          showsShortcutReleased(event, shortcut) ||
-          (event.type === 'keydown' &&
-            !event.repeat &&
-            !tracker.isComboKey(event.code)),
+    resolvePanelTabId()
+      .then(async (resolved) => {
+        if (disposed) return
+        tabId = resolved
+        const [pending, stored] = await Promise.all([
+          pushToTalkSignalStorage.getValue(),
+          readVoiceSettings(),
+        ])
+        if (disposed) return
+        // Recording may start below, before the settings read on mount are
+        // rendered.
+        settingsRef.current = stored
+        loadedSettingsRef.current = stored
+        const { shortcut } = stored
+        const ending = keyThatEndedHold(takeEarlyKeys(), shortcut)
+        // With a lower seq, a newer signal came in meanwhile and was applied.
+        if (pending?.tabId !== tabId || pending.seq <= lastSeq) return
+        const isRecent = Date.now() - pending.at < PENDING_PRESS_MAX_AGE_MS
+        const starts = isRecent && !ending
+        const openedForTab = pending.opensPanel ? tabId : null
+        if (starts && pending.phase === 'down') {
+          apply(pending)
+          openedForTabRef.current = openedForTab
+          return
+        }
+        lastSeq = pending.seq
+        if (pending.phase !== 'blur') return
+        markBlurHandled()
+        if (isRecent && ending === 'typing') {
+          void closePanelOfHold(openedForTab)
+        }
+        if (starts && document.hasFocus()) {
+          // Opened by the press and took focus from the page, key still held.
+          openedForTabRef.current = openedForTab
+          dispatchRef.current({ type: 'hotkeyDown', at: Date.now() })
+          endWhenReleased(shortcut)
+        }
+      })
+      .catch((error) =>
+        logError(error, { message: 'Could not take up the hold on the page' }),
       )
-      if (!pending || pending.tabId !== tabId) return
-      // A newer signal came in meanwhile and has been applied.
-      if (pending.seq <= lastSeq) return
-      const starts =
-        Date.now() - pending.at < PENDING_PRESS_MAX_AGE_MS && !ending
-      if (starts && pending.phase === 'down') {
-        apply(pending)
-        openedForTabRef.current = tabId
-        return
-      }
-      lastSeq = pending.seq
-      if (pending.phase !== 'blur') return
-      markBlurHandled()
-      if (ending && !showsShortcutReleased(ending, shortcut)) {
-        void closePanelOfHold(tabId)
-      }
-      if (starts && document.hasFocus()) {
-        // Opened by the press and took focus from the page, key still held.
-        openedForTabRef.current = tabId
-        dispatchRef.current({ type: 'hotkeyDown', at: Date.now() })
-        endWhenReleased(shortcut)
-      }
-    })
     return () => {
       disposed = true
       stopChecking()
