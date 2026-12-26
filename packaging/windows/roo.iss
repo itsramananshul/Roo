@@ -18,6 +18,12 @@
 #ifndef RooVersionQuad
   #define RooVersionQuad RooVersion + ".0"
 #endif
+; build-windows.ps1 defines RestoresTabs when the packed browser can do it.
+#ifdef RestoresTabs
+  #define TabsText " Your tabs are restored the next time it starts."
+#else
+  #define TabsText ""
+#endif
 #ifndef StageDir
   #error Define StageDir, the staged app folder (build\stage\Roo)
 #endif
@@ -270,13 +276,13 @@ begin
   AddMemo(Result, MemoTasksInfo, NewLine);
   if RunStopRoo(' -Check') = 2 then
     AddMemo(Result, 'Roo is open:' + NewLine + Space +
-      'Setup will close it before installing. Your tabs are restored the next time it starts.', NewLine);
+      'Setup will close it before installing.{#TabsText}', NewLine);
   if IsAdminInstallMode and PerUserRooFound('') then begin
     AddMemo(Result, 'Roo is also installed for one user only:' + NewLine + Space +
       'If it is yours, Setup removes that copy after installing. Your profile, chats and settings are kept.', NewLine);
     if RunRemovePerUserRoo(' -Check') = 2 then
       AddMemo(Result, 'Roo is open:' + NewLine + Space +
-        'Setup will close it after installing. Your tabs are restored the next time it starts.', NewLine);
+        'Setup will close it after installing.{#TabsText}', NewLine);
   end;
 end;
 

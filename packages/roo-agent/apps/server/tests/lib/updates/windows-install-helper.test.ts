@@ -97,6 +97,25 @@ function spawnHelper(
   )
 }
 
+/** Runs the helper without blocking this process; resolves when it exits. */
+function runHelperAsync(paths: ReturnType<typeof setup>) {
+  writeFileSync(scriptPath, WINDOWS_INSTALL_HELPER_SCRIPT)
+  const helper = spawn(
+    join(system32, 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
+    [
+      '-NoProfile',
+      '-NonInteractive',
+      '-ExecutionPolicy',
+      'Bypass',
+      '-File',
+      scriptPath,
+    ],
+    { stdio: 'ignore', windowsHide: true, env: helperEnv(paths) },
+  )
+  started.push(helper)
+  return new Promise((resolve) => helper.once('exit', resolve))
+}
+
 function runHelper(
   paths: ReturnType<typeof setup>,
   extra: Record<string, string> = {},
@@ -138,6 +157,54 @@ describe.skipIf(!isWindows)('Windows install helper', () => {
     expect(args).toContain(`/DIR="${paths.target}"`)
     // The downloaded setup program is removed once it has run.
     expect(existsSync(paths.installer)).toBe(false)
+  }, 60_000)
+
+  it('quits the browser as a whole and asks for its tabs back once', async () => {
+    const paths = setup('tabs')
+    const profile = join(paths.dir, 'Pröfil mit Leerzeichen')
+    mkdirSync(profile)
+    let child: ChildProcess | undefined
+    const commands: string[] = []
+    // The browser's DevTools port, as far as the helper uses it.
+    const devtools = Bun.serve({
+      hostname: '127.0.0.1',
+      port: 0,
+      fetch(request, server) {
+        if (server.upgrade(request)) return
+        return Response.json({
+          webSocketDebuggerUrl: `ws://127.0.0.1:${server.port}/browser`,
+        })
+      },
+      websocket: {
+        message(_socket, message) {
+          commands.push(JSON.parse(String(message)).method)
+          child?.kill()
+        },
+      },
+    })
+    // A command prompt that waits for input; the rest is only a comment.
+    const fakeBrowser = join(paths.target, 'RooNav.exe')
+    copyFileSync(join(system32, 'cmd.exe'), fakeBrowser)
+    child = spawn(
+      fakeBrowser,
+      [
+        '/d',
+        '/k',
+        'rem',
+        `"--user-data-dir=${profile}"`,
+        `--remote-debugging-port=${devtools.port}`,
+      ],
+      { stdio: 'pipe', windowsHide: true, windowsVerbatimArguments: true },
+    )
+    started.push(child)
+
+    await runHelperAsync(paths)
+    devtools.stop(true)
+    expect(commands).toEqual(['Browser.close'])
+    expect(readFileSync(join(paths.dir, 'install.log'), 'utf8')).not.toContain(
+      'did not quit',
+    )
+    expect(existsSync(join(profile, 'restore-tabs-once'))).toBe(true)
   }, 60_000)
 
   it('updates an all-users install with /ALLUSERS', () => {
@@ -185,21 +252,7 @@ describe.skipIf(!isWindows)('Windows install helper', () => {
       paths.runner,
       `@echo off\r\necho run>> "${paths.argsFile}"\r\n"${join(system32, 'PING.EXE')}" -n 6 127.0.0.1 >nul\r\nexit /b 0\r\n`,
     )
-    writeFileSync(scriptPath, WINDOWS_INSTALL_HELPER_SCRIPT)
-    const first = spawn(
-      join(system32, 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
-      [
-        '-NoProfile',
-        '-NonInteractive',
-        '-ExecutionPolicy',
-        'Bypass',
-        '-File',
-        scriptPath,
-      ],
-      { stdio: 'ignore', windowsHide: true, env: helperEnv(paths) },
-    )
-    started.push(first)
-    const finished = new Promise((resolve) => first.once('exit', resolve))
+    const finished = runHelperAsync(paths)
     while (!existsSync(paths.argsFile)) await Bun.sleep(50)
 
     const second = spawnHelper(paths)
