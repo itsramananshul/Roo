@@ -59,6 +59,18 @@ describe('findTextPreviewTargets', () => {
     ).toEqual([])
   })
 
+  it('skips them when the reply put the path in angle brackets', () => {
+    expect(
+      findTextPreviewTargets(
+        [
+          '![a](</Users/me/a b.png>) saved at `/Users/me/a b.png`',
+          '![c](</Users/me/chart (1).png> "Chart") at `/Users/me/chart (1).png`',
+          '![d](</Users/me/d.png>) at /Users/me/d.png',
+        ].join('\n'),
+      ),
+    ).toEqual([])
+  })
+
   it('previews images the Markdown renderer refuses to show', () => {
     const png = 'data:image/png;base64,iVBORw0KGgo='
     const targets = findTextPreviewTargets(
