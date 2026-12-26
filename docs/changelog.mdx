@@ -3,6 +3,67 @@ title: "Changelog"
 description: "What's new in Roo."
 ---
 
+## 0.0.201 · Dec 26, 2026
+
+Several hundred fixes across Roo, clearer questions before the agent changes something, and
+a light and dark mode that reaches every page.
+
+**Good to know before you update**
+- In **Auto** and **Manual**, Roo now asks before more things: changing files, running
+  commands, uploading a file from your computer, running its own scripts on a page and
+  keeping a download that could be harmful. A yes counts until the agent's current run ends.
+  **Full access** keeps working without asking.
+- The same goes for Claude Code, Codex, OpenCode and other coding agents. An OpenCode that is
+  too old to ask doesn't start in Auto or Manual; update it or use Full access.
+- Scheduled tasks always run in Full access; the task window says so. A task set to a coding
+  agent now really runs on that agent, and an overdue one may start when you open Roo.
+- When you update from 0.0.200 on Windows, Roo may not bring back every window. Later updates
+  bring your tabs back.
+
+**Look**
+- **System**, **Light** and **Dark** now cover the side panel, Roo's pages, the toolbar and
+  websites. **System** follows your computer. Roo stays light until you choose.
+- **Labs** is now called **What Roo can do**.
+
+**Browser**
+- The **Default browser** page shows right away when Roo has become your default browser.
+- After an update, Roo opens the tabs you had.
+- Clicking, typing, filling, dragging and choosing from lists work on many more websites, and
+  Roo refuses to click when the page has changed under it.
+- **Stop** ends page scripts, shell commands and an agent's background work.
+- Forms get the right details in the right boxes: names, dates, phone numbers, amounts and
+  addresses in more styles.
+
+**Chats**
+- **Try again** also works after a wrong key, a lost connection or a reply that broke off, and
+  doesn't do finished work twice.
+- Messages are saved the moment you send them. A damaged chat or database is kept, Roo saves
+  what it can read, and tells you where the old file is.
+- Long chats keep more of what was said, and switching to another agent passes the chat on.
+- Pictures from the internet no longer load by themselves in a chat.
+
+**Agents and models**
+- Roo says why an agent didn't start or how to sign in, instead of "Internal error".
+- Agents no longer freeze Roo or keep running after their chat was closed.
+- Roo asks before it deletes an agent.
+- Fixed sign-ins that ended too early, and model settings for OpenAI, Azure, Bedrock,
+  OpenRouter and Ollama.
+
+**Scheduled tasks**
+- A run is skipped while the last one is still going, missed runs are made up once, and tasks
+  keep running after an update.
+- When a task has a question, you see it and can answer within a day.
+
+**Documents and math**
+- Better reading of Excel dates and amounts, PDF forms, Word lists, and files with accents or
+  Windows line endings.
+- More equations are solved, and Roo says when it can't list every solution.
+
+**Known limits**
+- Rules in Codex's own settings can allow a command before Roo is asked.
+- Agent settings files that are read-only stay as they are. Roo tells you how to allow changes.
+- Models with **Supports Images** turned off don't get screenshots.
+
 ## 0.0.200 · Dec 23, 2026
 
 Roo is back to how it looked and worked in 0.0.195, with four changes. The redesign from
