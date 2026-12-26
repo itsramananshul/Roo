@@ -331,6 +331,23 @@ describe('BrowsingMemoryCapturer', () => {
     }
   })
 
+  it('remembers a page again when it was deleted and then revisited', async () => {
+    useTempDb()
+    const { instance, nextOutcome } = capturer(fakeReader(article))
+    const first = nextOutcome()
+    await instance.submit({ tabId: 1, url: 'https://example.com/a' })
+    await first
+    const [hit] = await store.search({ query: 'anemones', now: NOW })
+    await store.deletePage(hit.id)
+
+    const second = nextOutcome()
+    expect(
+      await instance.submit({ tabId: 1, url: 'https://example.com/a' }),
+    ).toEqual({ status: 'queued' })
+    await second
+    expect(await store.countPages()).toBe(1)
+  })
+
   it('drops a previously indexed page that now shows a password field', async () => {
     useTempDb()
     await store.updateSettings({ enabled: true })
