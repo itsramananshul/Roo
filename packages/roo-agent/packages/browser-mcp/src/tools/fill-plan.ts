@@ -16,6 +16,7 @@
  */
 
 import { parseAmount, parseInvoiceText } from '../documents/invoice'
+import { factSide, factsForSide, fieldSide } from './fill-address-sides'
 import { sameChoice, showsChoice } from './fill-choices'
 import {
   type Concept,
@@ -431,7 +432,14 @@ export function factsFromText(text: string): Fact[] {
     const clean = value.trim()
     if (!clean) return
     const label = normalizeLabel(key)
-    if (facts.some((fact) => normalizeLabel(fact.key) === label)) return
+    const side = factSide({ key, origin })
+    const known = facts.some((fact) => {
+      if (normalizeLabel(fact.key) !== label) return false
+      // "Bill to" and "Ship to" are two addresses.
+      const other = factSide(fact)
+      return !side || !other || side === other
+    })
+    if (known) return
     facts.push({
       key,
       value: clean,
@@ -1022,7 +1030,14 @@ export function buildFillPlan(
   facts: readonly Fact[],
   options: FillPlanOptions = {},
 ): FillPlan {
-  const derived = deriveFacts(facts, options.dateOrder)
+  const sided = new Map(
+    ([undefined, 'shipping', 'billing'] as const).map((side) => {
+      const own = factsForSide(side, facts, (fact) =>
+        isOwn(fact) ? factConcept(fact.key) : undefined,
+      )
+      return [side, { own, derived: deriveFacts(own, options.dateOrder) }]
+    }),
+  )
   const considered = fields.filter(
     (field) => options.includeHidden || field.visible,
   )
@@ -1050,14 +1065,15 @@ export function buildFillPlan(
   const numberStyle = numberStyleOf(written)
   const unclearAmounts =
     facts.some((fact) => fact.unclearAmounts) || hasUnclearAmounts(written)
-  const entries = considered.map((field) =>
-    entryFor(field, aboutField(field.id), facts, derived, {
+  const entries = considered.map((field) => {
+    const { own = facts, derived = [] } = sided.get(fieldSide(field)) ?? {}
+    return entryFor(field, aboutField(field.id), own, derived, {
       ...options,
       numberStyle,
       unclearAmounts,
       splitAddress,
-    }),
-  )
+    })
+  })
 
   const used = new Set(
     entries
