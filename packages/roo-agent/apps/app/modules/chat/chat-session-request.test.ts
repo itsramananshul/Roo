@@ -69,6 +69,19 @@ describe('chat request preparation', () => {
     expect('provider' in request.body).toBe(false)
   })
 
+  it('tells the server not to save an incognito chat, for both target kinds', () => {
+    for (const target of [llmTarget, acpTarget]) {
+      const request = buildSidepanelPreparedSendMessagesRequest({
+        agentServerUrl: 'http://127.0.0.1:5151',
+        target,
+        fallbackProvider,
+        ...commonRequestInput(),
+        persist: false,
+      })
+      expect(request.body).toMatchObject({ persist: false })
+    }
+  })
+
   it('carries the chosen access mode for both target kinds', () => {
     const llm = buildSidepanelPreparedSendMessagesRequest({
       agentServerUrl: 'http://127.0.0.1:5151',
