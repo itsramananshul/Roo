@@ -20,9 +20,10 @@ import {
   stat,
   writeFile,
 } from 'node:fs/promises'
-import { dirname, join, relative } from 'node:path'
+import { dirname, join, parse, relative } from 'node:path'
 import { getDataDir } from '../../lib/data-dir'
 import {
+  assertStorableName,
   resolveWorkspacePathFromRoot,
   resolveWorkspaceWritePath,
 } from '../filesystem/path-boundary'
@@ -79,6 +80,7 @@ export async function sandboxWrite(
   const resolved = resolvePath
     ? await resolvePath(root, path)
     : await resolveWorkspaceWritePath(root, path)
+  assertStorableName(parse(resolved).root, resolved)
   await mkdir(dirname(resolved), { recursive: true })
   if (append) await appendFile(resolved, content, 'utf-8')
   else await writeFile(resolved, content, 'utf-8')

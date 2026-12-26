@@ -108,7 +108,7 @@ export async function resolveWorkspacePathFromRoot(
  * the write itself succeeds: NUL discards the text, `name:x` is a hidden
  * stream of `name`, and other programs drop a trailing dot or space.
  */
-function assertStorableName(root: string, candidate: string): void {
+export function assertStorableName(root: string, candidate: string): void {
   if (process.platform !== 'win32') return
   for (const name of relative(root, candidate).split(/[\\/]/)) {
     if (/:|[. ]$|^nul$/i.test(name)) {
