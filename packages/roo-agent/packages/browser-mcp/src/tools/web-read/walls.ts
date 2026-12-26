@@ -33,8 +33,9 @@ const WALL_RULES: readonly WallRule[] = [
   {
     id: 'recaptcha',
     kind: 'captcha',
+    // size=invisible is only the badge in the corner: nobody has to solve it.
     selector:
-      'iframe[src*="/recaptcha/"][src*="anchor"], iframe[title="reCAPTCHA"]',
+      'iframe[src*="/recaptcha/"][src*="anchor"]:not([src*="size=invisible"]), iframe[title="reCAPTCHA"]:not([src*="size=invisible"])',
     maxTextLength: 4_000,
   },
   {

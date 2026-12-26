@@ -415,6 +415,16 @@ describe('wall detection', () => {
     ).toBeNull()
   })
 
+  it('tells a reCAPTCHA to solve from the invisible badge', () => {
+    const page = (size: string) =>
+      wallsOf(
+        'https://x.test/contact',
+        `<h1>Contact us</h1><iframe title="reCAPTCHA" src="https://www.google.com/recaptcha/api2/anchor?ar=1&amp;k=x&amp;size=${size}"></iframe>`,
+      ).blocked
+    expect(page('invisible')).toBeNull()
+    expect(page('normal')).toBe('captcha')
+  })
+
   it('still flags sign-in pages', () => {
     const password = '<form><input name="u"><input type="password"></form>'
     const terms = 'By going on you accept our terms. '.repeat(30)
