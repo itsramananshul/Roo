@@ -220,7 +220,7 @@ export const ChatMessages: FC<ChatMessagesProps> = ({
                       Interrupted by a restart and not resumed
                     </span>
                   )}
-                  {message.role === 'user' && !action && (
+                  {message.role === 'user' && action?.type !== 'ai-tab' && (
                     <UserMessageActions message={message} />
                   )}
                 </Message>
