@@ -3,8 +3,10 @@ import relativeTime from 'dayjs/plugin/relativeTime'
 import { Play, Plus, Square } from 'lucide-react'
 import { type FC, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router'
+import { toast } from 'sonner'
 import { RunResultDialog } from '@/components/ai-elements/run-result-dialog'
 import { Switch } from '@/components/ui/switch'
+import { logError } from '@/lib/log-error'
 import type {
   ScheduledJob,
   ScheduledJobRun,
@@ -70,14 +72,37 @@ export const ScheduleResults: FC = () => {
   const openSchedules = () => navigate('/scheduled')
 
   const handleCancelRun = async (runId: string) => {
-    await cancelJobRun(runId)
+    try {
+      await cancelJobRun(runId)
+    } catch (error) {
+      toast.error('Couldn’t stop the scheduled task.')
+      logError(error, { message: 'Failed to stop a scheduled task run' })
+    }
+  }
+
+  const handleRun = async (jobId: string) => {
+    try {
+      await runJob(jobId)
+    } catch (error) {
+      toast.error('Couldn’t run the scheduled task. Please try again.')
+      logError(error, { message: 'Failed to run a scheduled task' })
+    }
+  }
+
+  const handleToggle = async (jobId: string, enabled: boolean) => {
+    try {
+      await toggleJob(jobId, enabled)
+    } catch (error) {
+      toast.error('Couldn’t update the scheduled task. Please try again.')
+      logError(error, { message: 'Failed to toggle a scheduled task' })
+    }
   }
 
   // runJob resolves only when the new run ends, so the dialog closes first
   // instead of minutes later, under whatever the user is doing by then.
   const handleRetryRun = async (jobId: string) => {
     setViewingRunId(null)
-    await runJob(jobId)
+    await handleRun(jobId)
   }
 
   return (
@@ -156,7 +181,7 @@ export const ScheduleResults: FC = () => {
                 ) : (
                   <button
                     type="button"
-                    onClick={() => runJob(job.id)}
+                    onClick={() => handleRun(job.id)}
                     className="grid size-7 shrink-0 place-items-center rounded-full text-muted-foreground opacity-0 hover:bg-muted hover:text-foreground focus-visible:opacity-100 group-hover:opacity-100"
                     aria-label={`Run ${job.name} now`}
                     title="Run now"
@@ -166,7 +191,7 @@ export const ScheduleResults: FC = () => {
                 )}
                 <Switch
                   checked={job.enabled}
-                  onCheckedChange={(enabled) => toggleJob(job.id, enabled)}
+                  onCheckedChange={(enabled) => handleToggle(job.id, enabled)}
                   aria-label={`${job.enabled ? 'Pause' : 'Resume'} ${job.name}`}
                 />
               </li>
