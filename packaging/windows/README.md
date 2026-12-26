@@ -266,6 +266,10 @@ says which one (`installer\versions.iss`). It renames the installed folders to
 deletes the mark `roo-previous-N.complete`. That one step switches to the new
 version. Nothing is deleted before it.
 
+Both versions are on the disk for a while, so an update needs free space for the
+new one (about 700 MB) and a reserve of 100 MB. Setup checks this before it closes
+Roo, and the updater in the app checks it before it downloads.
+
 | Cut off | On the disk | Complete version | Starting Roo | Running Setup again |
 | --- | --- | --- | --- | --- |
 | while Setup prepares | `roo-previous-N` with copies, no mark | the old one, in its place | starts it | deletes the copies, updates |

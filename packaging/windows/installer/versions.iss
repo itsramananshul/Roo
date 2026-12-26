@@ -30,6 +30,8 @@ const
   Mark = '.complete';
   FileList = 'roo-files.txt'; // "<size> <path>" lines, then "end"
   NewFileList = 'new-files.txt';
+  Megabyte = 1048576;
+  ReserveBytes = 104857600; // the updater in the app keeps the same (disk-space.ts)
   MOVEFILE_REPLACE_EXISTING = 1;
   MOVEFILE_WRITE_THROUGH = 8;
   GENERIC_WRITE = $40000000;
@@ -515,6 +517,72 @@ begin
     RooFiles.Free;
     Folders.Free;
   end;
+end;
+
+function FolderBytes(const Folder: String): Int64;
+var
+  Found: TFindRec;
+  Size: Int64;
+begin
+  Result := 0;
+  if FindFirst(Folder + '\*', Found) then try
+    repeat
+      if (Found.Name = '.') or (Found.Name = '..') or (Found.Attributes and FILE_ATTRIBUTE_REPARSE_POINT <> 0) then Continue;
+      if Found.Attributes and FILE_ATTRIBUTE_DIRECTORY <> 0 then Result := Result + FolderBytes(Folder + '\' + Found.Name)
+      else if FileSize64(Folder + '\' + Found.Name, Size) then Result := Result + Size;
+    until not FindNext(Found);
+  finally
+    FindClose(Found);
+  end;
+end;
+
+// What Setup deletes before it copies anything: the rest of an earlier update.
+function LeftoverBytes(const App: String): Int64;
+var
+  Found: TFindRec;
+  Kept, Name: String;
+  I: Integer;
+begin
+  Result := 0;
+  Kept := MarkedPrevious(App);
+  if FindFirst(App + '\roo-*', Found) then try
+    repeat
+      if (Found.Attributes and FILE_ATTRIBUTE_DIRECTORY <> 0) and (App + '\' + Found.Name <> Kept) and
+          ((Pos('roo-previous-', Found.Name) = 1) or (Pos('roo-old-', Found.Name) = 1)) then
+        Result := Result + FolderBytes(App + '\' + Found.Name);
+    until not FindNext(Found);
+  finally
+    FindClose(Found);
+  end;
+  if Kept = '' then Exit;
+  // An unfinished new version stands in the place of each moved folder.
+  for I := 0 to PartCount - 1 do begin
+    Name := '\' + RooPart(I);
+    if DirExists(Kept + Name) or DirExists(Kept + Name + '-none') then Result := Result + FolderBytes(App + Name);
+  end;
+end;
+
+// The new version is copied while the installed one is still there. Returns a
+// message when the disk has no room for it. Changes nothing.
+function MissingSpace(const App: String): String;
+var
+  Lines: TArrayOfString;
+  Needed, Free, Total: Int64;
+  I: Integer;
+begin
+  Result := '';
+  if not LoadFileList(ExpandConstant('{tmp}\') + FileList, Lines) then Exit;
+  if not GetSpaceOnDisk64(ExtractFileDrive(App), Free, Total) then Exit;
+  Needed := ReserveBytes;
+  for I := 0 to GetArrayLength(Lines) - 2 do
+    Needed := Needed + StrToInt64(Copy(Lines[I], 1, Pos(' ', Lines[I]) - 1));
+  if Free < Needed then Free := Free + LeftoverBytes(App);
+  if Free >= Needed then Exit;
+  Needed := (Needed + Megabyte - 1) div Megabyte;
+  Free := Free div Megabyte;
+  Result := 'Not enough free space on drive ' + ExtractFileDrive(App) + '. Roo needs ' + IntToStr(Needed) +
+    ' MB, and ' + IntToStr(Free) + ' MB is free. Free up another ' + IntToStr(Needed - Free) +
+    ' MB, then click Back and Next to try again.';
 end;
 
 // Runs before the switch: each new file must be there with its full size (a virus
