@@ -165,3 +165,38 @@ describe('Input.fill on a contenteditable editor', () => {
     expect(state.text.includes(NEW)).toBe(false)
   })
 })
+
+describe('Input.scroll without an element', () => {
+  // A 1000x600 page on a screen at 200%: layoutViewport is in screen pixels,
+  // mouse events are in page pixels.
+  function scaledPage() {
+    const wheels: Array<{ x: number; y: number }> = []
+    const session = {
+      Page: {
+        getLayoutMetrics: async () => ({
+          layoutViewport: { clientWidth: 2000, clientHeight: 1200 },
+          cssLayoutViewport: { clientWidth: 1000, clientHeight: 600 },
+        }),
+      },
+      Runtime: { evaluate: async () => ({ result: {} }) },
+      Input: {
+        dispatchMouseEvent: async (e: { type: string; x: number; y: number }) =>
+          e.type === 'mouseWheel' && wheels.push({ x: e.x, y: e.y }),
+      },
+    } as unknown as ProtocolApi
+    const pages = {
+      getSession: async () => ({ session }),
+    } as unknown as PageManager
+    return { wheels, input: new Input({} as Observer, pages, 1) }
+  }
+
+  it('turns the wheel over the middle of the page on a scaled screen', async () => {
+    const { wheels, input } = scaledPage()
+    await input.scroll('down', 3)
+    await input.scrollLegacy('down', 3)
+    expect(wheels).toEqual([
+      { x: 500, y: 300 },
+      { x: 500, y: 300 },
+    ])
+  })
+})
