@@ -5,6 +5,8 @@ import { Switch } from '@/components/ui/switch'
 import { getRooAdapter } from '@/lib/browser/adapter'
 import { Capabilities, Feature } from '@/lib/browser/capabilities'
 import { BROWSER_PREFS } from '@/lib/browser/prefs'
+import { usePageShown } from '@/lib/use-page-shown'
+
 export type ToolbarSettingsState = {
   showLlmChat: boolean
   showToolbarLabels: boolean
@@ -52,21 +54,24 @@ export const ToolbarSettingsCard: FC = () => {
   const [supportsVerticalTabs, setSupportsVerticalTabs] = useState(false)
   const [isLoading, setIsLoading] = useState(true)
 
-  useEffect(() => {
-    const loadPrefs = async () => {
-      try {
-        const state = await loadToolbarSettingsState()
-        setShowLlmChat(state.showLlmChat)
-        setShowToolbarLabels(state.showToolbarLabels)
-        setVerticalTabsEnabled(state.verticalTabsEnabled)
-        setSupportsVerticalTabs(state.supportsVerticalTabs)
-      } finally {
-        setIsLoading(false)
-      }
+  const loadPrefs = async () => {
+    try {
+      const state = await loadToolbarSettingsState()
+      setShowLlmChat(state.showLlmChat)
+      setShowToolbarLabels(state.showToolbarLabels)
+      setVerticalTabsEnabled(state.verticalTabsEnabled)
+      setSupportsVerticalTabs(state.supportsVerticalTabs)
+    } finally {
+      setIsLoading(false)
     }
+  }
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: read once on mount
+  useEffect(() => {
     loadPrefs()
   }, [])
+  // The browser's own menus and other tabs change these too.
+  usePageShown(loadPrefs)
 
   const handleToggle = async (
     prefKey: string,

@@ -4,6 +4,7 @@ import {
   type LlmHubProvider,
   loadProviders,
 } from '@/lib/llm-hub/storage'
+import { usePageShown } from '@/lib/use-page-shown'
 
 /** @public */
 export interface UseLlmHubProvidersReturn {
@@ -38,19 +39,13 @@ export function useLlmHubProviders(): UseLlmHubProvidersReturn {
   const [isLoading, setIsLoading] = useState(true)
 
   useEffect(() => {
-    const load = async () => {
-      setIsLoading(true)
-      try {
-        const data = await loadProviders()
-        setProviders(data)
-      } catch {
-        setProviders([])
-      } finally {
-        setIsLoading(false)
-      }
-    }
-    load()
+    loadProviders()
+      .then(setProviders)
+      .finally(() => setIsLoading(false))
   }, [])
+  usePageShown(() => {
+    loadProviders().then(setProviders)
+  })
 
   const saveProvider = async (
     provider: LlmHubProvider,
