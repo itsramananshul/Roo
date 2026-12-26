@@ -26,7 +26,7 @@ import {
   normalizeLabel,
   parseBoolean,
 } from './fill-concepts'
-import { type NumberStyle, numberStyleOf } from './fill-numbers'
+import { isMoneyLabel, numberStyleOf, type SourceStyle } from './fill-numbers'
 import {
   type About,
   aboutOf,
@@ -696,7 +696,7 @@ export interface FillPlanOptions {
   /** Fields the plan includes even when hidden (default: visible only). */
   includeHidden?: boolean
   /** Internal: how the source writes decimals, when its values show it. */
-  numberStyle?: NumberStyle
+  numberStyle?: SourceStyle
   /** Internal: set by buildFillPlan when the form has separate city/postcode fields. */
   splitAddress?: boolean
 }
@@ -986,7 +986,11 @@ function entryFor(
     found.concept,
     field,
     options.dateOrder,
-    plain ? 'point' : options.numberStyle,
+    {
+      plain,
+      source: options.numberStyle,
+      money: isMoneyLabel(field.label) || isMoneyLabel(fact.key),
+    },
   )
   if (adapted.error) return skipEntry(base, adapted.error, common)
   return {
@@ -1023,9 +1027,7 @@ export function buildFillPlan(
   )
   const splitAddress =
     concepts.has('address-level2') || concepts.has('postal-code')
-  const numberStyle = numberStyleOf(
-    facts.filter((fact) => !fact.plainNumber).map((fact) => fact.value),
-  )
+  const numberStyle = numberStyleOf(facts.filter((fact) => !fact.plainNumber))
   const entries = considered.map((field) =>
     entryFor(field, aboutField(field.id), facts, derived, {
       ...options,

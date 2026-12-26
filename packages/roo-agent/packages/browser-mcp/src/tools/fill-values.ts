@@ -21,7 +21,7 @@ import {
   resolveCountry,
   resolveRegion,
 } from './fill-concepts'
-import { type NumberStyle, readNumber } from './fill-numbers'
+import { type NumberHints, readNumber } from './fill-numbers'
 
 export type DateOrder = 'dmy' | 'mdy' | 'ymd'
 
@@ -252,7 +252,8 @@ export function adaptTextValue(
   concept: Concept | undefined,
   field: FieldShape,
   dateOrder?: DateOrder,
-  numberStyle?: NumberStyle,
+  /** How the source writes numbers, for a number box. */
+  numbers: Pick<NumberHints, 'plain' | 'source' | 'money'> = {},
 ): AdaptedValue {
   const value = raw.replace(/\s+/g, ' ').trim()
   const type = field.inputType
@@ -265,7 +266,7 @@ export function adaptTextValue(
     if (concept === 'tel' && /\d/.test(value))
       return { value: value.replace(/\D/g, ''), confidence: 0.9 }
     const read = readNumber(value, {
-      ...(numberStyle && { style: numberStyle }),
+      ...numbers,
       min: field.min,
       max: field.max,
       placeholder: field.placeholder,

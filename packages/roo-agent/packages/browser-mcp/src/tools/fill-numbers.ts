@@ -7,11 +7,24 @@
  * refused instead of guessed; so is a text that holds more than one number.
  */
 
+import { normalizeLabel } from './fill-concepts'
+
 /** Which character a source uses as its decimal mark. */
 export type NumberStyle = 'point' | 'comma'
 
+/** The style the source's own numbers prove. */
+export interface SourceStyle {
+  style: NumberStyle
+  /** Shown by an amount of money, not only by a weight or a grade. */
+  money: boolean
+}
+
 export interface NumberHints {
-  style?: NumberStyle
+  /** The value was written by a program: "." can only be a decimal point. */
+  plain?: boolean
+  source?: SourceStyle
+  /** The number is an amount of money, whatever the value itself shows. */
+  money?: boolean
   /** Limits and example of the box: only one reading may fit them. */
   min?: number
   max?: number
@@ -27,6 +40,19 @@ const COMMA_GROUPS = /[$£¥₹]|\b(?:usd|gbp|jpy|inr|cad|aud|nzd|sgd|hkd)/i
 /** A currency code or short name standing right before a number. */
 const CURRENCY_CODE =
   /(?:^|[^\p{L}])(?:eur|usd|gbp|jpy|inr|cad|aud|nzd|sgd|hkd|chf|sek|nok|dkk|pln|czk|cny|brl|mxn|zar|rs|kr|fr)\.?$/iu
+const CURRENCY =
+  /\p{Sc}|(?<!\p{L})(?:eur|euros?|usd|gbp|jpy|inr|cad|aud|nzd|sgd|hkd|chf|sek|nok|dkk|pln|czk|cny|brl|mxn|zar|rs|kr|fr|dollars?|pounds?)(?!\p{L})/iu
+const MONEY_LABEL =
+  /\b(?:salary|wages?|gehalt|lohn|income|einkommen|amount|betrag|price|preis|costs?|kosten|fees?|gebuhr|summe|balance|budget|rent|miete|pay|payment|bonus|revenue|turnover|umsatz|hourly rate|daily rate)\b|^(?:(?:grand|sub|invoice) )?total(?: due)?$/
+const MEASURE_LABEL =
+  /\b(?:weight|gewicht|height|grosse|hohe|length|lange|width|breite|depth|tiefe|distance|entfernung|area|flache|volume|temperature|percent|percentage|prozent|interest rate|zinssatz)\b/
+const GRADE_LABEL = /\b(?:grade|gpa|score|marks?|note|schnitt)\b/
+/** Values that hold "." or "," for other reasons than being a number. */
+const NO_AMOUNT_LABEL =
+  /\b(?:phone|telephone|telefon|tel|fax|mobile|time|uhrzeit|zeit|hours?|stunden|date|datum|version|room|raum|zimmer|section|chapter|id|number|nummer|no|code)\b/
+const CLOCK_TIME = /\b(?:uhr|am|pm|o'clock)\b/i
+const MEASURE_UNIT =
+  /^\s?(?:%|°|(?:kg|g|mg|lbs?|km|cm|mm|m|m²|m2|sqm|miles?|ft|l|ml|litres?|liters?|kwh|gb|mb|years?|jahre?|percent|prozent)(?![\p{L}\d]))/iu
 const MULTIPLIER =
   /^(?:\s?(?:thousand|million|billion|tausend|mio|mrd|lakh|crore)\b|(?:k|m|bn)\b|\s?[百千万萬億亿兆백천만억])/i
 
@@ -102,13 +128,23 @@ function fittingReading(
   return alike.length === 1 ? alike[0] : undefined
 }
 
+/** Whether a label asks for an amount of money. */
+export function isMoneyLabel(label: string): boolean {
+  const text = normalizeLabel(label).replace(/ß/g, 'ss')
+  return (
+    MONEY_LABEL.test(text) &&
+    !NO_AMOUNT_LABEL.test(text) &&
+    !GRADE_LABEL.test(text) &&
+    !MEASURE_LABEL.test(text)
+  )
+}
+
 /** The value for a number box, or why there is none. */
 export function readNumber(raw: string, hints: NumberHints = {}): ReadNumber {
   const text = raw.replace(/\s+/g, ' ').replace(/−/g, '-').trim()
   // Plain digits stay as they are: IDs keep every digit and leading zero.
   if (/^-?\d+$/.test(text)) return { value: text }
-  if (hints.style === 'point' && /^-?\d*\.\d+$/.test(text))
-    return { value: text }
+  if (hints.plain && /^-?\d*\.\d+$/.test(text)) return { value: text }
   if (/^\d{3,}(?: \d{2,}){2,}$/.test(text)) {
     return { value: text.replace(/ /g, '') }
   }
@@ -140,34 +176,61 @@ export function readNumber(raw: string, hints: NumberHints = {}): ReadNumber {
     return { error: `"${raw}" is not one plain number` }
   }
   const mark = match[0].includes(',') ? ',' : '.'
-  if (hints.style)
-    return signed(hints.style === styleOfMark(mark) ? decimal : grouped)
   if (mark === ',' && COMMA_GROUPS.test(text)) return signed(grouped)
   const fitting = fittingReading([decimal, grouped], hints)
   if (fitting) return signed(fitting)
+  const { source } = hints
+  if (source && source.style !== styleOfMark(mark)) return signed(grouped)
+  // Few people write 45 as "45.000", or cents with three digits. So 45.500
+  // only becomes a small amount when another amount of money is written alike.
+  const euros = CURRENCY.test(text) && !COMMA_GROUPS.test(text)
+  const money = hints.money || CURRENCY.test(text)
+  if (source && !decimal.endsWith('.000') && !euros && (source.money || !money))
+    return signed(decimal)
   return {
     error: `"${raw}" could be ${Number(decimal)} or ${grouped}; pass the plain number as an override`,
   }
 }
 
+/** What a value says about the style of its source, by its label and unit. */
+function evidenceOf(label: string, value: string): SourceStyle | undefined {
+  const tokens = [...value.matchAll(TOKEN)]
+  if (tokens.length !== 1) return undefined
+  const [match] = tokens
+  const before = value.slice(0, match.index).trim()
+  // "Python 3.12" is no amount.
+  if (!/^[-(]?\p{Sc}?$/u.test(before) && !CURRENCY_CODE.test(before))
+    return undefined
+  const text = normalizeLabel(label).replace(/ß/g, 'ss')
+  if (NO_AMOUNT_LABEL.test(text) || CLOCK_TIME.test(value)) return undefined
+  const { style, grouped } = readToken(match[0])
+  if (!style) {
+    return grouped && value.includes(',') && COMMA_GROUPS.test(value)
+      ? { style: 'point', money: true }
+      : undefined
+  }
+  if (CURRENCY.test(value) || isMoneyLabel(label)) return { style, money: true }
+  const measure =
+    MEASURE_LABEL.test(text) ||
+    MEASURE_UNIT.test(value.slice(match.index + match[0].length)) ||
+    // "1.234,50" is a number whatever it counts.
+    (match[0].includes('.') && match[0].includes(',')) ||
+    // A grade of 3.9 is written that way in many places, 2,5 is not.
+    (style === 'comma' && GRADE_LABEL.test(text))
+  return measure ? { style, money: false } : undefined
+}
+
 /**
- * The style the source's own numbers prove ("2,5" or "1.234,50" means a
- * decimal comma), or undefined when none does or they disagree.
+ * The style the source's own amounts and measures prove ("72,5 kg" or
+ * "1.234,50" means a decimal comma), or undefined when none does or they
+ * disagree. Phone numbers, times, dates, versions and rooms prove nothing.
  */
 export function numberStyleOf(
-  values: readonly string[],
-): NumberStyle | undefined {
-  const styles = new Set<NumberStyle>()
-  for (const value of values) {
-    const tokens = [...value.matchAll(TOKEN)]
-    if (tokens.length !== 1) continue
-    const before = value.slice(0, tokens[0].index).trim()
-    // "Python 3.12" is no amount.
-    if (!/^[-(]?\p{Sc}?$/u.test(before) && !CURRENCY_CODE.test(before)) continue
-    const { style, grouped } = readToken(tokens[0][0])
-    if (style) styles.add(style)
-    else if (grouped && value.includes(',') && COMMA_GROUPS.test(value))
-      styles.add('point')
-  }
-  return styles.size === 1 ? [...styles][0] : undefined
+  facts: ReadonlyArray<{ key: string; value: string }>,
+): SourceStyle | undefined {
+  const found = facts.flatMap((fact) => evidenceOf(fact.key, fact.value) ?? [])
+  const [first] = found
+  if (!first || found.some((item) => item.style !== first.style))
+    return undefined
+  return { style: first.style, money: found.some((item) => item.money) }
 }

@@ -284,6 +284,54 @@ describe('number boxes', () => {
     expect(filled({ amount: 'x' }, '3.875')).toBe('3.875')
   })
 
+  it('take only clear amounts and measures as a sign of the number style', () => {
+    const salary = (
+      data: Record<string, unknown>,
+      overrides: Partial<FormField> = {},
+    ) =>
+      buildFillPlan(
+        [field({ inputType: 'number', label: 'Salary', ...overrides })],
+        factsFromData(data),
+      ).entries[0].value
+    for (const data of [
+      { phone: '0171.1234567', salary: '45.000' },
+      { 'start time': '9.30 Uhr', salary: '45.000 €' },
+      { gpa: '3.9', salary: '45.000 €' },
+      { gpa: '3.9', salary: '45.500' },
+      { 'total score': '3.9', salary: '45.500' },
+      { room: '2.14', salary: '45.000 €' },
+      { version: '1.5', salary: '45.000 EUR' },
+      { opening: 'Fr 9.30 Uhr', salary: '45.500' },
+      { 'total hours': '7.5', salary: '45.500' },
+      { date: '03.04', salary: '45.000' },
+      { a: '2.5', salary: '45.500' },
+      // A height says little about how the salary was written.
+      { height: '1.75 m', salary: '45.500' },
+      { height: '1.75', salary: '45.500 €' },
+      { price: '$19.99', salary: '45.500 €' },
+      { price: '$19.99', salary: '45.000' },
+    ]) {
+      expect([data, salary(data)]).toEqual([data, undefined])
+    }
+    for (const data of [
+      { weight: '72,5 kg', salary: '45.000' },
+      { height: '1,75', salary: '45.000 €' },
+      { bonus: '1.200,50 €', salary: '45.000' },
+      { 'hourly rate': '€ 12,50', gpa: '3.9', salary: '45.000 €' },
+      { height: '1,75 m', salary: '$45,000' },
+      { height: '1.75 m', salary: '45,000' },
+    ]) {
+      expect([data, salary(data)]).toEqual([data, '45000'])
+    }
+    // What the box allows beats what another value hints at.
+    expect(salary({ fee: '$19.99', salary: '45.500' }, { min: 1000 })).toBe(
+      '45500',
+    )
+    expect(salary({ weight: '72.5 kg', gpa: '3.875' }, { label: 'GPA' })).toBe(
+      '3.875',
+    )
+  })
+
   it('read the limits of the box from the page', () => {
     const { document } = parseHTML(
       '<body><input type="number" name="gpa" min="0" max="4.0"><input name="a"></body>',
