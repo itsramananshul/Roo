@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, jest } from 'bun:test'
+import appConfig from '../../wxt.config'
 import { reportComputerMode } from './computer-mode'
 
 const scope = globalThis as unknown as Record<string, unknown>
@@ -13,6 +14,11 @@ afterEach(() => {
 })
 
 describe('computer-mode', () => {
+  it('has the permission its hidden page needs', () => {
+    const { permissions } = appConfig.manifest as { permissions: string[] }
+    expect(permissions).toContain('offscreen')
+  })
+
   it('writes the computer’s mode at once and only when it changes', () => {
     jest.useFakeTimers()
     const query = { matches: true }
