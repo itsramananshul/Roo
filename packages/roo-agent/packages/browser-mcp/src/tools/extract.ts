@@ -200,6 +200,12 @@ export const extract = defineTool({
       lines.push(
         `Detected itemSelector: ${result.datasets[0].source}\nfields: ${JSON.stringify(auto)}`,
       )
+      const missing = result.datasets[0].header.filter((name) => !auto[name])
+      if (missing.length > 0) {
+        lines.push(
+          `No selector finds these columns in every row, so they are not in fields: ${missing.join(', ')}. Their values are in the saved file.`,
+        )
+      }
     }
 
     return textResult(lines.join('\n\n'), {

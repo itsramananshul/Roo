@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import type { BrowserSession } from '@roo/browser-core/core/session'
 import ExcelJS from 'exceljs'
 import { parseHTML } from 'linkedom'
+import { inferSchemaInPage, type SchemaInference } from './crawl-page'
 import { extract, grewAfterScroll } from './extract'
 import {
   type ExtractPageResult,
@@ -67,6 +68,16 @@ const FIXTURE = `<!doctype html><html><body>
   <div role="row"><span role="gridcell">Linus</span><span role="gridcell">28</span></div>
 </div>
 </body></html>`
+
+/** The second column is the first, the second or the last cell of its row. */
+const IRREGULAR_ROWS = [
+  '<td rowspan="3">North</td><td>Q1</td><td>10</td><td>a</td>',
+  '<td>Q2</td><td colspan="2">20</td>',
+  '<td colspan="3">Q3</td>',
+  '<td>South</td><td>Q4</td><td>40</td><td>b</td>',
+  '<td colspan="2">Q5</td><td>50</td><td>c</td>',
+  '<td>West</td><td colspan="3">Q6</td>',
+]
 
 /**
  * Runs the serialized in-page function the same way the tool does over CDP:
@@ -255,7 +266,15 @@ describe('extractInPage', () => {
         },
         html,
       )
-      return { records, again: again.datasets[0] }
+      // What the crawl tool makes of the same page.
+      const { candidates } = runSerialized<SchemaInference>(
+        `(${inferSchemaInPage.toString()})((${extractInPage.toString()}), { sampleSize: 20, maxCellChars: 100 })`,
+        html,
+      )
+      const crawled = Object.fromEntries(
+        candidates.map(({ name, samples }) => [name, samples]),
+      )
+      return { records, again: again.datasets[0], crawled }
     }
 
     it('keeps every cell of plain rows', () => {
@@ -314,7 +333,7 @@ describe('extractInPage', () => {
     })
 
     it('puts the cells after a merged cell in their own column', () => {
-      const { records } = autoRows(
+      const { records, again } = autoRows(
         '<td rowspan="2">North</td><td>Q1</td><td>100</td>',
         '<td>Q2</td><td>120</td>',
         '<td>South</td><td>Q1</td><td>90</td>',
@@ -326,6 +345,80 @@ describe('extractInPage', () => {
         ['South', 'Q1', '90'],
         ['Total', '', '310'],
       ])
+      // No selector finds the first column in every row. A cell may stay
+      // empty, but it never holds a value of another column.
+      expect(again.rows).toEqual([
+        ['North', 'Q1', '100'],
+        ['', 'Q2', '120'],
+        ['South', 'Q1', '90'],
+        ['', '', '310'],
+      ])
+    })
+
+    it('returns fields that work when every row has a merged cell', () => {
+      const { records, again, crawled } = autoRows(
+        '<td colspan="2" class="name">Item 1</td><td class="price">$10</td>',
+        '<td colspan="2" class="name">Item 2</td><td class="price">$20</td>',
+        '<td colspan="2" class="name">Item 3</td><td class="price">$30</td>',
+      )
+      expect(records.header).toEqual(['name', 'price'])
+      expect(records.rows[1]).toEqual(['Item 2', '$20'])
+      expect(again.rows).toEqual(records.rows)
+      expect(crawled).toEqual({
+        name: ['Item 1', 'Item 2', 'Item 3'],
+        price: ['$10', '$20', '$30'],
+      })
+    })
+
+    it.each([
+      ['with classes', ' class="quarter"', ' class="sales"'],
+      ['without classes', '', ''],
+    ])('returns fields that work beside a tall cell, %s', (_, q, s) => {
+      const { records, again, crawled } = autoRows(
+        `<td rowspan="4">North</td><td${q}>Q1</td><td${s}>10</td>`,
+        `<td${q}>Q2</td><td${s}>20</td>`,
+        `<td${q}>Q3</td><td${s}>30</td>`,
+        `<td${q}>Q4</td><td${s}>40</td>`,
+      )
+      expect(records.rows).toEqual([
+        ['Q1', '10'],
+        ['Q2', '20'],
+        ['Q3', '30'],
+        ['Q4', '40'],
+      ])
+      expect(again.rows).toEqual(records.rows)
+      expect(Object.values(crawled)).toEqual([
+        ['Q1', 'Q2', 'Q3', 'Q4'],
+        ['10', '20', '30', '40'],
+      ])
+    })
+
+    it('returns fields that work in rows that start with an empty merged cell', () => {
+      const story = (n: number) =>
+        `<td colspan="2"></td><td class="subtext"><span class="score">${n} points</span> by <a class="user" href="/u${n}">user${n}</a></td>`
+      const { records, again, crawled } = autoRows(story(1), story(2), story(3))
+      expect(records.header).toEqual(['subtext', 'score', 'user', 'user_link'])
+      expect(again.rows).toEqual(records.rows)
+      expect(crawled).toMatchObject({
+        score: ['1 points', '2 points', '3 points'],
+        user: ['user1', 'user2', 'user3'],
+      })
+    })
+
+    it('leaves out a field when no selector finds its cells', () => {
+      const { records, again, crawled } = autoRows(...IRREGULAR_ROWS)
+      const quarters = records.rows.map((row) => row[1])
+      expect(quarters).toEqual(['Q1', 'Q2', 'Q3', 'Q4', '', 'Q6'])
+      expect(again.header).not.toContain(records.header[1])
+      expect(crawled).not.toHaveProperty(records.header[1])
+    })
+
+    it('tells the cells of a table inside an item apart', () => {
+      const card = (n: number) =>
+        `<td><table><tr><td class="price">$${n}</td></tr><tr><td class="stock">${n} left</td></tr><tr><td class="info">Weight</td><td class="info">${n} kg</td></tr></table></td>`
+      const { records, again } = autoRows(card(1), card(2), card(3))
+      expect(records.rows[1]).toEqual(['$2', '2 left', 'Weight', '2 kg'])
+      expect(again.rows).toEqual(records.rows)
     })
   })
 
@@ -350,11 +443,11 @@ describe('extract tool', () => {
 
   // The page session evaluates expressions against the fixture DOM, standing
   // in for CDP Runtime.evaluate.
-  function fixtureSession(): BrowserSession {
+  function fixtureSession(html = FIXTURE): BrowserSession {
     const pageSession = {
       Runtime: {
         evaluate: async ({ expression }: { expression: string }) => ({
-          result: { value: runSerialized(expression) },
+          result: { value: runSerialized(expression, html) },
         }),
       },
     }
@@ -408,6 +501,24 @@ describe('extract tool', () => {
       'People',
     ])
     expect(workbook.getWorksheet('People')?.getCell('A3').value).toBe('Linus')
+  })
+
+  it('says which columns the returned fields do not cover', async () => {
+    const rows = IRREGULAR_ROWS.map((row) => `<tr>${row}</tr>`).join('')
+    const result = await executeTool(
+      extract,
+      { page: 1 },
+      {
+        session: fixtureSession(
+          `<html><body><table>${rows}</table></body></html>`,
+        ),
+      },
+    )
+    const text = result.content
+      .map((item) => ('text' in item ? item.text : ''))
+      .join('\n')
+    expect(text).toContain('| North | Q1 | 10 | a |')
+    expect(text).toMatch(/not in fields: td_2[.,]/)
   })
 
   it('requires itemSelector and fields for records mode', async () => {
