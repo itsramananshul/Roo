@@ -17,7 +17,13 @@
  */
 
 import type { BrowserContext } from '@roo/shared/schemas/browser-context'
-import { readUIMessageStream, type UIMessage, type UIMessageChunk } from 'ai'
+import {
+  createUIMessageStream,
+  readUIMessageStream,
+  type UIMessage,
+  type UIMessageChunk,
+  type UIMessageStreamWriter,
+} from 'ai'
 import type { RunStateRecord } from '../../lib/conversations/run-state-store'
 import type { HydratedChatRequest } from '../types'
 
@@ -412,7 +418,7 @@ export function checkpointSteps(
   stream: ReadableStream<UIMessageChunk>,
   checkpoint: (assistant: UIMessage) => Promise<void>,
 ): ReadableStream<UIMessageChunk> {
-  const chunks: UIMessageChunk[] = []
+  const reply = trackAssistantMessage()
   let scheduled = false
   let chain: Promise<void> = Promise.resolve()
   const schedule = () => {
@@ -421,7 +427,7 @@ export function checkpointSteps(
     chain = chain
       .then(async () => {
         scheduled = false
-        const assistant = await buildAssistantMessage(chunks.slice())
+        const assistant = await reply.snapshot()
         if (assistant) await checkpoint(assistant)
       })
       .catch(() => {
@@ -432,12 +438,82 @@ export function checkpointSteps(
   return stream.pipeThrough(
     new TransformStream<UIMessageChunk, UIMessageChunk>({
       transform(chunk, controller) {
-        chunks.push(chunk)
+        reply.push(chunk)
         controller.enqueue(chunk)
         if (CHECKPOINT_CHUNKS.has(chunk.type)) schedule()
       },
     }),
   )
+}
+
+/**
+ * Builds a turn's assistant message piece by piece and copies it only when
+ * asked. Replaying the whole turn for every checkpoint copied the message
+ * once per piece, which blocked the server for seconds in a long run.
+ *
+ * `snapshot` returns what `buildAssistantMessage` would for the chunks pushed
+ * so far. One snapshot at a time.
+ */
+function trackAssistantMessage() {
+  const chunks: UIMessageChunk[] = []
+  let id = ''
+  let writer: UIMessageStreamWriter | undefined
+  let deliver: ((message: UIMessage | undefined) => void) | undefined
+  let failed: Promise<UIMessage | undefined> | undefined
+  // A piece that does not fit the message ends the tracking. What came before
+  // it is still progress, so it is rebuilt from the pieces, once.
+  const fail = () => {
+    failed ??= buildAssistantMessage(chunks)
+    void failed.then((message) => deliver?.(message))
+  }
+
+  const stream = createUIMessageStream({
+    generateId: () => id,
+    execute: (options) => {
+      writer = options.writer
+      // Open for as long as the turn may send pieces.
+      return new Promise<void>(() => {})
+    },
+    onStepEnd: ({ responseMessage }) =>
+      deliver?.(withoutTrailingStepStart(responseMessage)),
+    onError: () => {
+      fail()
+      return ''
+    },
+  })
+  void stream.pipeTo(new WritableStream()).catch(fail)
+
+  return {
+    push(chunk: UIMessageChunk) {
+      if (failed) return
+      chunks.push(chunk)
+      // An error chunk ends the turn; what came before it is still progress.
+      // Steps are marked by `snapshot`, which is what copies the message.
+      if (chunk.type === 'error' || chunk.type === 'finish-step') return
+      if (chunk.type === 'start') {
+        // Without an id the message would get a new one.
+        id = chunk.messageId ?? id
+        writer?.write({ ...chunk, messageId: id })
+        return
+      }
+      // A copy, because a data part is kept as is and updated later.
+      writer?.write({ ...chunk })
+    },
+    snapshot(): Promise<UIMessage | undefined> {
+      if (failed) return failed
+      return new Promise((resolve) => {
+        deliver = resolve
+        writer?.write({ type: 'finish-step' })
+      })
+    },
+  }
+}
+
+/** A step that has only just started holds no progress yet. */
+function withoutTrailingStepStart(message: UIMessage): UIMessage | undefined {
+  const parts = [...message.parts]
+  while (parts.at(-1)?.type === 'step-start') parts.pop()
+  return parts.length > 0 ? { ...message, parts } : undefined
 }
 
 /** The assistant message the given chunks describe, as a client would build it. */

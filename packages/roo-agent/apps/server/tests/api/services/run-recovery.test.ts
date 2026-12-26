@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { afterEach, describe, expect, it } from 'bun:test'
+import { afterEach, describe, expect, it, spyOn } from 'bun:test'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -294,6 +294,90 @@ describe('checkpointSteps', () => {
     expect(texts(saved[1])).toEqual(['one', 'two', 'three'])
   })
 
+  it('saves the same reply as a client builds, whatever it is made of', async () => {
+    const turn: UIMessageChunk[] = [
+      { type: 'start', messageId: 'm3', messageMetadata: { a: 1 } },
+      { type: 'start-step' },
+      { type: 'reasoning-start', id: 'r' },
+      { type: 'reasoning-delta', id: 'r', delta: 'hm' },
+      { type: 'text-start', id: 't' },
+      { type: 'text-delta', id: 't', delta: 'par' },
+      ...toolCall('c1', { content: [{ type: 'text', text: 'page' }] }),
+      { type: 'text-delta', id: 't', delta: 'tial' },
+      { type: 'text-end', id: 't' },
+      { type: 'reasoning-end', id: 'r' },
+      { type: 'finish-step' },
+      { type: 'start' },
+      { type: 'start-step' },
+      { type: 'data-note', id: 'n', data: 'first' },
+      { type: 'tool-input-start', toolCallId: 'c2', toolName: 'act' },
+      { type: 'tool-input-delta', toolCallId: 'c2', inputTextDelta: '{"a":' },
+      { type: 'tool-input-delta', toolCallId: 'c2', inputTextDelta: '2' },
+      ...toolCall('c3', 'other'),
+      { type: 'data-note', id: 'n', data: 'second' },
+      {
+        type: 'tool-input-available',
+        toolCallId: 'c2',
+        toolName: 'act',
+        input: { a: 2 },
+      },
+      { type: 'tool-output-error', toolCallId: 'c2', errorText: 'no' },
+      { type: 'error', errorText: 'boom' },
+      { type: 'finish-step' },
+      { type: 'finish', messageMetadata: { b: 2 } },
+    ]
+    const before = structuredClone(turn)
+    const saved = await savedAfterEachPiece(turn)
+
+    expect(turn).toEqual(before)
+    expect(saved.length).toBe(5)
+    for (const { count, message } of saved) {
+      expect(message).toEqual(
+        (await buildAssistantMessage(
+          structuredClone(before.slice(0, count)),
+        )) as UIMessage,
+      )
+    }
+  })
+
+  it('keeps saving what came before a piece that does not fit', async () => {
+    const saved = await savedAfterEachPiece([
+      { type: 'start', messageId: 'm4' },
+      ...toolCall('c1', 'one'),
+      { type: 'text-start', id: 't' },
+      { type: 'text-delta', id: 't', delta: 'kept' },
+      { type: 'text-delta', id: 'missing', delta: 'x' },
+      ...toolCall('c2', 'two'),
+      { type: 'finish-step' },
+    ])
+
+    expect(saved.length).toBe(3)
+    expect(texts(saved[1]?.message)).toEqual(['kept'])
+    expect(saved[2]?.message).toEqual(saved[1]?.message as UIMessage)
+  })
+
+  it('does not copy the reply for every piece of a long run', async () => {
+    const steps = 20
+    const turn: UIMessageChunk[] = [{ type: 'start', messageId: 'm5' }]
+    for (let step = 0; step < steps; step++) {
+      turn.push({ type: 'start-step' }, { type: 'text-start', id: `t${step}` })
+      for (let piece = 0; piece < 30; piece++) {
+        turn.push({ type: 'text-delta', id: `t${step}`, delta: 'word ' })
+      }
+      turn.push({ type: 'text-end', id: `t${step}` })
+      turn.push(...toolCall(`c${step}`, 'result'), { type: 'finish-step' })
+    }
+    const copy = spyOn(globalThis, 'structuredClone')
+    try {
+      const saved = await savedAfterEachPiece(turn)
+      expect(saved.length).toBe(steps * 2)
+      // A few per save, not one per piece so far (over 12,000 here).
+      expect(copy.mock.calls.length).toBeLessThanOrEqual(saved.length * 3)
+    } finally {
+      copy.mockRestore()
+    }
+  })
+
   it('keeps the progress before an error chunk', async () => {
     const message = await buildAssistantMessage([
       { type: 'start', messageId: 'm2' },
@@ -306,6 +390,34 @@ describe('checkpointSteps', () => {
     expect(await buildAssistantMessage([])).toBeUndefined()
   })
 })
+
+function toolCall(toolCallId: string, output: unknown): UIMessageChunk[] {
+  const call = { toolCallId, toolName: 'read', dynamic: true }
+  return [
+    { type: 'tool-input-start', ...call },
+    { type: 'tool-input-available', ...call, input: { page: 1 } },
+    { type: 'tool-output-available', toolCallId, dynamic: true, output },
+  ]
+}
+
+/** Sends a turn slowly enough that every checkpoint is saved by itself. */
+async function savedAfterEachPiece(turn: UIMessageChunk[]) {
+  const saved: { count: number; message: UIMessage }[] = []
+  let count = 0
+  const input = new TransformStream<UIMessageChunk, UIMessageChunk>()
+  const writer = input.writable.getWriter()
+  const reader = checkpointSteps(input.readable, async (message) => {
+    saved.push({ count, message })
+  }).getReader()
+  for (const chunk of turn) {
+    count++
+    void writer.write(chunk)
+    await reader.read()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+  }
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  return saved
+}
 
 function texts(message: UIMessage | undefined): string[] {
   return (message?.parts ?? []).flatMap((part) =>
