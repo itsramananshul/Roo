@@ -120,6 +120,7 @@ import {
   type RunStateStore,
   type RunTab,
 } from '../../lib/conversations/run-state-store'
+import { expandHome } from '../../lib/expand-home'
 import { logger } from '../../lib/logger'
 import { MemoryService } from '../../lib/memory/memory-service'
 import { codeApproval } from '../../tools/compute/code-approval'
@@ -4113,8 +4114,10 @@ export class ChatService {
       message?: string
     },
     browserContext: BrowserContext | undefined,
-    workspaceDir: string | undefined,
+    workingDirectory: string | undefined,
   ): BrowserToolLease {
+    // The page rules compare it with real paths.
+    const workspaceDir = workingDirectory && expandHome(workingDirectory)
     // A conversation keeps one token until it is deleted, whichever agent is
     // picked. The runtime keeps the process of an agent the user switched away
     // from, and that process only knows the token it was started with: a new
