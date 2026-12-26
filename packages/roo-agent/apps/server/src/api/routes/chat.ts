@@ -7,6 +7,7 @@ import { z } from 'zod'
 import { clearGoal, hydrateGoal, setGoal } from '../../agent/goals'
 import { SessionStore } from '../../agent/session-store'
 import type { AcpAgentRuntime } from '../../lib/agents/acp/acp-agent-runtime'
+import { agentErrorLog } from '../../lib/agents/acp/start-failure'
 import { SERVER_CREDENTIALED_PROVIDERS } from '../../lib/clients/llm/config'
 import { logger } from '../../lib/logger'
 import { dbProviderStore } from '../../lib/providers/provider-store'
@@ -211,7 +212,7 @@ export function createChatRoutes(deps: ChatRouteDeps): Hono<Env> {
       } catch (error) {
         logger.debug('ACP warm failed', {
           conversationId: parsed.data.conversationId,
-          error: error instanceof Error ? error.message : String(error),
+          ...agentErrorLog(error),
         })
         return c.json({ warmed: false })
       }
