@@ -35,13 +35,16 @@ A small helper script takes over:
 
 1. While Roo is still open, it mounts the DMG and checks the new `Roo.app`: bundle id
    `com.roo.app`, its launcher, and `codesign --verify --deep --strict`.
-2. It checks the permissions and the free space, deletes the old `Roo.app.previous`, copies
+2. It checks the permissions and the free space, deletes an old `Roo.app.previous`, copies
    the new app to `Roo.app.new` in the same folder, verifies the copy, and clears its
    download quarantine flag. If anything fails up to here, Roo keeps running.
 3. It asks Roo to quit, giving it up to 60 seconds before forcing it.
 4. It exchanges the old app and the new one in a single step, and keeps the old one as
    `Roo.app.previous`. On a disk that can't do that, it renames them one after the other.
 5. It opens Roo on the new version with the tabs that were open, whatever **On startup** says.
+6. Once the new version has been running for 10 seconds, it deletes `Roo.app.previous`.
+   Otherwise macOS could open links with the old version. If the new version doesn't start,
+   the old one stays.
 
 After an update, macOS may ask once whether Roo's browser may use its keychain entry. Choose
 **Always Allow**, or saved sign-ins and cookies stay locked.
@@ -49,8 +52,9 @@ After an update, macOS may ask once whether Roo's browser may use its keychain e
 If anything fails after Roo was asked to quit, the helper puts the old version back and opens
 it, also with its tabs. Settings → Updates then reports the failed attempt.
 
-To roll back by hand: quit Roo, delete `Roo.app`, and rename `Roo.app.previous` to
-`Roo.app`.
+To go back by hand: quit Roo and install the older version from its
+[GitHub release](https://github.com/itsramananshul/Roo/releases). If the new version didn't
+start, `Roo.app.previous` is still there: delete `Roo.app` and rename it to `Roo.app`.
 
 ### Windows
 

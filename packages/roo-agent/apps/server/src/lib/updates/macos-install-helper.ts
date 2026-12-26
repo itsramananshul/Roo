@@ -8,11 +8,17 @@
  * server (which lives inside that bundle) to be gone first.
  *
  *   while Roo is open:  mount DMG -> verify new Roo.app -> check permissions
- *                       and free space -> remove the old <bundle>.previous ->
+ *                       and free space -> remove an old <bundle>.previous ->
  *                       ditto to <bundle>.new -> verify -> unmount
  *   then:               quit Roo (browser first, then anything left in the
  *                       bundle) -> exchange <bundle> and <bundle>.new in one
  *                       step -> keep the old one as <bundle>.previous -> open Roo
+ *   once it runs:       remove <bundle>.previous
+ *
+ * The old app has to go: macOS registers every app it finds, and a link opened
+ * with the browser inside <bundle>.previous starts it without Roo's profile and
+ * server. Unregistering it is not enough, the next scan of the folder adds it
+ * again. A neighbour with one of these names that is not Roo is left alone.
  *
  * Nobody may be left without Roo. Everything that takes long or is likely to
  * fail (a bad DMG, a full disk, a broken copy, missing permissions) happens
@@ -45,6 +51,8 @@
  *   ROO_UPDATE_RESULT       one-line JSON result file (optional)
  *   ROO_UPDATE_RELAUNCH     1 to `open` the app afterwards (default 1)
  *   ROO_UPDATE_QUIT_GRACE   seconds to wait for a clean quit (default 60)
+ *   ROO_UPDATE_SETTLE       seconds the new browser must run before the old app
+ *                           is removed (default 10)
  *   ROO_UPDATE_DITTO        copy command (default /usr/bin/ditto; tests only)
  */
 
@@ -58,6 +66,7 @@ LOG="\${ROO_UPDATE_LOG:-\${DMG%.dmg}.install.log}"
 RESULT="\${ROO_UPDATE_RESULT:-}"
 RELAUNCH="\${ROO_UPDATE_RELAUNCH:-1}"
 QUIT_GRACE="\${ROO_UPDATE_QUIT_GRACE:-60}"
+SETTLE="\${ROO_UPDATE_SETTLE:-10}"
 DITTO="\${ROO_UPDATE_DITTO:-/usr/bin/ditto}"
 
 log() { printf '[%s] %s\\n' "$(/bin/date '+%Y-%m-%d %H:%M:%S')" "$*" >>"$LOG"; }
@@ -110,12 +119,15 @@ claim() {
     /bin/rm -f "$CLAIM"
   done
 }
+
+is_roo() {
+  [ -d "$1" ] && [ ! -L "$1" ] && [ -f "$1/Contents/Info.plist" ] &&
+    [ "$(/usr/bin/plutil -extract CFBundleIdentifier raw "$1/Contents/Info.plist" 2>/dev/null)" = "$BUNDLE_ID" ]
+}
+
 bundle_ok() {
   local app="$1"
-  [ -f "$app/Contents/Info.plist" ] || return 1
-  local id
-  id="$(/usr/bin/plutil -extract CFBundleIdentifier raw "$app/Contents/Info.plist" 2>/dev/null)" || return 1
-  [ "$id" = "$BUNDLE_ID" ] || return 1
+  is_roo "$app" || return 1
   [ -x "$app/Contents/Resources/launch.sh" ] || return 1
   [ -d "$app/Contents/MacOS" ] || return 1
   # The bundle's code signature must be intact: any file changed after the
@@ -133,9 +145,10 @@ bundle_ok() {
 # lock, the first argument after the lines of its zsh script.
 # The paths reach awk through the environment: passed with -v they would sit
 # on awk's own command line, and awk would find (and later kill) itself.
-# Prints the pid, a space and the command line.
+# Prints the pid, a space and the command line of what runs from the app or its
+# backup, or only from the app given as the second argument.
 app_processes() {
-  processes | ROO_APP="$TARGET" ROO_PART="$1" ROO_SELF="$$" /usr/bin/awk '
+  processes | ROO_APP="\${2:-$TARGET}" ROO_OLD="\${2:-$BACKUP}" ROO_PART="$1" ROO_SELF="$$" /usr/bin/awk '
     function runs(path,  at, before) {
       at = index($0, path)
       if (at < 2) return at
@@ -145,9 +158,9 @@ app_processes() {
     { pid = $1; sub(/^[ \\t]*[0-9]+[ \\t]+/, "")
       if (pid != ENVIRON["ROO_SELF"] &&
           (runs(ENVIRON["ROO_APP"] "/" ENVIRON["ROO_PART"]) ||
-           runs(ENVIRON["ROO_APP"] ".previous/" ENVIRON["ROO_PART"]))) print pid " " $0 }'
+           runs(ENVIRON["ROO_OLD"] "/" ENVIRON["ROO_PART"]))) print pid " " $0 }'
 }
-bundle_pids() { app_processes "$1" | /usr/bin/awk '{ print $1 }'; }
+bundle_pids() { app_processes "$@" | /usr/bin/awk '{ print $1 }'; }
 
 wait_until_gone() {
   local part="$1" seconds="$2" i
@@ -188,6 +201,56 @@ mark_tabs() {
 }
 
 # --- Leaving a working Roo behind ------------------------------------------
+LSREGISTER=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+
+# A free name next to the app, or one that an earlier update left a Roo at.
+neighbour() {
+  local name="$TARGET.$1" i
+  for i in 2 3 4 5 6 7 8 9; do
+    if is_roo "$name" || { [ ! -e "$name" ] && [ ! -L "$name" ]; }; then break; fi
+    name="$TARGET.$1-$i"
+  done
+  printf '%s' "$name"
+}
+
+# Info.plist goes last, so that the rest of an interrupted removal is still
+# known to be Roo's.
+remove_roo() {
+  is_roo "$1" || return 0
+  "$LSREGISTER" -u "$1/Contents/Resources/Browser.app" >/dev/null 2>&1 || true
+  "$LSREGISTER" -u "$1" >/dev/null 2>&1 || true
+  /usr/bin/find "$1/Contents" -mindepth 1 -maxdepth 1 ! -name Info.plist -exec /bin/rm -rf {} + 2>>"$LOG"
+  /bin/rm -rf "$1" 2>>"$LOG"
+}
+
+new_app_runs() {
+  local end=$((SECONDS + SETTLE * 6)) since=""
+  while [ "$SECONDS" -lt "$end" ]; do
+    if [ -n "$(bundle_pids "$BROWSER_PART" "$TARGET")" ]; then
+      since="\${since:-$SECONDS}"
+      [ $((SECONDS - since)) -lt "$SETTLE" ] || return 0
+    else
+      since=""
+    fi
+    /bin/sleep 0.5
+  done
+  return 1
+}
+
+# The old app is needed until the new one has shown that it starts.
+remove_previous() {
+  [ "$RELAUNCH" = "1" ] && is_roo "$BACKUP" || return 0
+  if ! new_app_runs; then
+    log "the new app has not started; keeping the previous one at $BACKUP"
+  elif [ -n "$(bundle_pids Contents/ "$BACKUP")" ]; then
+    log "the previous app is in use; keeping it at $BACKUP"
+  elif remove_roo "$BACKUP"; then
+    log "previous app removed"
+  else
+    log "could not remove the previous app at $BACKUP"
+  fi
+}
+
 launchable() { [ -x "$1/Contents/Resources/launch.sh" ]; }
 
 app_id() { /usr/bin/stat -f %d:%i "$1" 2>/dev/null; }
@@ -198,7 +261,7 @@ restore_app() {
   launchable "$TARGET" && return 0
   [ -d "$BACKUP" ] || return 0
   if [ -e "$TARGET" ]; then
-    /bin/rm -rf "$STAGED"
+    remove_roo "$STAGED"
     /bin/mv "$TARGET" "$STAGED"
   fi
   if [ ! -e "$TARGET" ] && /bin/mv "$BACKUP" "$TARGET"; then
@@ -216,11 +279,11 @@ finish_install() {
   # The copy keeps the old bundle path and id, so macOS keeps showing the old
   # icon from its cache (the Dock kept 0.0.187's tiled panda after 0.0.190).
   # A newer date and a forced re-registration make it read the new icon.
-  local bundle lsregister=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+  local bundle
   for bundle in "$TARGET" "$TARGET/Contents/Resources/Browser.app"; do
     [ -d "$bundle" ] || continue
     /usr/bin/touch "$bundle" >/dev/null 2>&1 || true
-    [ -x "$lsregister" ] && "$lsregister" -f "$bundle" >/dev/null 2>&1 || true
+    "$LSREGISTER" -f "$bundle" >/dev/null 2>&1 || true
   done
   log "new app installed at $TARGET"
   /bin/rm -f "$DMG"
@@ -273,8 +336,10 @@ if ! claim; then
   exit 0
 fi
 
+BACKUP=""
 STAGED=""
 NEW_ID=""
+INSTALLED=0
 CLOSING=0
 MARKED=0
 ALLOW_OPEN="\${0%/*}/open-allowed"
@@ -283,7 +348,7 @@ ALLOW_OPEN="\${0%/*}/open-allowed"
 [ -z "$RESULT" ] || /bin/rm -f "$RESULT"
 
 on_exit() {
-  local status="$?"
+  local status="\${1:-$?}"
   trap : TERM INT HUP
   detach_dmg
   # An app is missing only if an earlier update was cut off.
@@ -293,6 +358,7 @@ on_exit() {
   # What is on the disk counts, not how far the script got.
   if new_app_in_place; then
     status=0
+    INSTALLED=1
     finish_install
     write_result ok "installed"
     log "install complete"
@@ -300,12 +366,20 @@ on_exit() {
     write_result failed "$REASON"
   fi
   [ "$CLOSING" = "0" ] || reopen
-  [ -z "$STAGED" ] || /bin/rm -rf "$STAGED"
+  [ -z "$STAGED" ] || remove_roo "$STAGED"
+  [ "$INSTALLED" = "0" ] || remove_previous
   [ "$(/usr/bin/readlink "$CLAIM")" != "$$" ] || /bin/rm -f "$CLAIM"
   exit "$status"
 }
 trap on_exit EXIT
-trap 'fail "the update was interrupted"' TERM INT HUP
+# Not through exit: when on_exit has just begun, that would skip the rest of it.
+interrupted() {
+  REASON="the update was interrupted"
+  log "$REASON"
+  trap - EXIT
+  on_exit 1
+}
+trap interrupted TERM INT HUP
 
 # --- Validate inputs -------------------------------------------------------
 [ -n "$DMG" ] && [ -f "$DMG" ] || fail "DMG not found: $DMG"
@@ -319,7 +393,7 @@ esac
 case "$TARGET" in
   *"/Library/Application Support/"*) fail "refusing a target inside Application Support: $TARGET" ;;
 esac
-BACKUP="$TARGET.previous"
+BACKUP="$(neighbour previous)"
 # Only the backup is there when an earlier update was cut off between two
 # renames; Roo may even be running from it.
 [ -d "$TARGET" ] || [ -d "$BACKUP" ] || fail "target app does not exist: $TARGET"
@@ -360,10 +434,12 @@ if [ "$available" -lt $((needed + 102400)) ]; then
 fi
 
 if [ -d "$TARGET" ] && [ -e "$BACKUP" ]; then
-  /bin/rm -rf "$BACKUP" 2>>"$LOG" || fail "could not remove the old backup $BACKUP; delete it and try again"
+  remove_roo "$BACKUP" || fail "could not remove the old backup $BACKUP; delete it and try again"
 fi
-STAGED="$TARGET.new"
-/bin/rm -rf "$STAGED" 2>>"$LOG" || fail "could not remove $STAGED; delete it and try again"
+STAGED="$(neighbour new)"
+remove_roo "$STAGED" || fail "could not remove $STAGED; delete it and try again"
+# Info.plist first, so that a copy that is cut off is known to be Roo's.
+/bin/mkdir -p "$STAGED/Contents" && /bin/cp "$NEW_APP/Contents/Info.plist" "$STAGED/Contents/" 2>>"$LOG" || fail "copying the new app failed"
 "$DITTO" "$NEW_APP" "$STAGED" >>"$LOG" 2>&1 || fail "copying the new app failed"
 bundle_ok "$STAGED" || fail "the copied app failed verification"
 /usr/bin/xattr -dr com.apple.quarantine "$STAGED" >/dev/null 2>&1 || true
