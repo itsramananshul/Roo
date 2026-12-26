@@ -8,6 +8,7 @@ const mutation = (message?: string) => ({
   error: message ? new Error(message) : null,
 })
 
+let damagedFiles: string[] | undefined
 mock.module('@/modules/memory/memory.hooks', () => ({
   useMemory: () => ({
     settings: { notesEnabled: true, historyEnabled: true },
@@ -22,7 +23,9 @@ mock.module('@/modules/memory/memory.hooks', () => ({
   }),
 }))
 mock.module('@/modules/secrets/secrets.hooks', () => ({
-  useTotpSettings: () => ({ data: { enabled: true, entries: [] } }),
+  useTotpSettings: () => ({
+    data: { enabled: true, entries: [], damagedFiles },
+  }),
   useSavedSessions: () => ({ data: [] }),
   useSecretsMutations: () => ({
     setEnabled: mutation('switch refused'),
@@ -48,4 +51,15 @@ it('says which memory or secret could not be changed', () => {
   ]) {
     expect(page).toContain(message)
   }
+})
+
+it('says where a damaged file with two-factor keys is kept', () => {
+  const render = () => renderToStaticMarkup(createElement(MemoryPage))
+  expect(render()).not.toContain('damaged')
+  damagedFiles = ['C:\\Roo\\vault\\totp.json.corrupt-1']
+  const page = render()
+  damagedFiles = undefined
+  expect(page).toContain('The file with your two-factor keys was damaged')
+  expect(page).toContain('C:\\Roo\\vault\\totp.json.corrupt-1')
+  expect(page).toContain('add your keys again')
 })
