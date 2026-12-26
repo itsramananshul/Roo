@@ -330,6 +330,41 @@ export class HotkeyTracker {
 }
 
 /**
+ * Whether an event proves that a combo is not held (any more): one of its keys
+ * is let go, or a modifier it needs isn't down. For a hold that began where
+ * this document could not see it. Mouse events carry the modifiers as well.
+ */
+export function showsShortcutReleased(
+  event: Omit<KeyLike, 'code'> & {
+    type: string
+    code?: string
+    getModifierState?: (key: string) => boolean
+  },
+  shortcut: VoiceShortcut,
+): boolean {
+  const { type, code } = event
+  if (
+    type === 'keyup' &&
+    code &&
+    shortcut.some((token) => tokenMatches(token, code))
+  ) {
+    return true
+  }
+  // Windows can report right Alt, and Ctrl+Alt, as AltGr instead.
+  const altGraph = event.getModifierState?.('AltGraph') === true
+  const down: Record<ModifierToken, boolean> = {
+    Control: event.ctrlKey || altGraph,
+    Alt: event.altKey || altGraph,
+    Shift: event.shiftKey,
+    Meta: event.metaKey,
+  }
+  return shortcut.some((token) => {
+    const family = isModifierToken(token) ? token : modifierOf(token)
+    return family !== undefined && !down[family]
+  })
+}
+
+/**
  * Captures a combo from live key presses for the settings recorder: the combo
  * is the largest set of keys held at once, committed when they are all
  * released. Escape alone cancels.

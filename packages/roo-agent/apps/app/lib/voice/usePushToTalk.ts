@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { resolvePanelTabId } from '@/lib/browser/panelTab'
 import { logError } from '@/lib/log-error'
+import { takeEarlyKeys } from './earlyKeys'
 import { createBrowserSpeechEngine } from './engines/browserSpeechEngine'
 import { createRecorderEngine } from './engines/recorderEngine'
 import {
@@ -24,7 +25,12 @@ import {
   type PushToTalkSignal,
   pushToTalkSignalStorage,
 } from './pushToTalkSignal'
-import { HotkeyTracker, hasNonModifierKey } from './shortcut'
+import {
+  HotkeyTracker,
+  hasNonModifierKey,
+  showsShortcutReleased,
+  type VoiceShortcut,
+} from './shortcut'
 import { isLocalTranscriptionAvailable } from './transcriptionClient'
 import {
   DEFAULT_VOICE_SETTINGS,
@@ -318,9 +324,38 @@ export function usePushToTalk({
     let tabId: number | undefined
     let lastSeq = -1
     let disposed = false
+    let stopChecking = () => {}
     // Nothing follows a `blur` from the page, so it would stay pending and
     // start another recording when this panel or its message box reopens.
     const markBlurHandled = () => void pushToTalkSignalStorage.setValue(null)
+    // The key may have been let go after the page lost the focus and before
+    // this document saw any key. No keyup comes then, so the first key or mouse
+    // event that shows it is up ends the hold. As after any release nobody saw,
+    // the text is kept but not sent.
+    const endWhenReleased = (shortcut: VoiceShortcut) => {
+      stopChecking()
+      const hold = machineRef.current
+      if (hold.mode !== 'hotkey') return
+      const tracker = new HotkeyTracker(shortcut)
+      const check = (event: KeyboardEvent | PointerEvent) => {
+        if (machineRef.current !== hold) {
+          stopChecking()
+        } else if (showsShortcutReleased(event, shortcut)) {
+          stopChecking()
+          const seen =
+            event.type === 'keyup' &&
+            tracker.isComboKey((event as KeyboardEvent).code)
+          dispatchRef.current(
+            seen ? { type: 'hotkeyUp', at: Date.now() } : { type: 'blur' },
+          )
+        }
+      }
+      const types = ['keydown', 'keyup', 'pointermove'] as const
+      for (const type of types) window.addEventListener(type, check, true)
+      stopChecking = () => {
+        for (const type of types) window.removeEventListener(type, check, true)
+      }
+    }
     const apply = (signal: PushToTalkSignal | null) => {
       if (!signal || signal.tabId !== tabId || signal.seq === lastSeq) return
       lastSeq = signal.seq
@@ -336,32 +371,43 @@ export function usePushToTalk({
         markBlurHandled()
         // Focus here means this panel took it mid-hold; the key's release
         // arrives as a keyup in this document instead.
-        if (!document.hasFocus()) dispatchRef.current({ type: 'blur' })
+        if (document.hasFocus()) endWhenReleased(settingsRef.current.shortcut)
+        else dispatchRef.current({ type: 'blur' })
       }
     }
     const unwatch = pushToTalkSignalStorage.watch(apply)
     void resolvePanelTabId().then(async (resolved) => {
       if (disposed) return
       tabId = resolved
-      const pending = await pushToTalkSignalStorage.getValue()
-      if (disposed || !pending || pending.tabId !== tabId) return
+      const [pending, { shortcut }] = await Promise.all([
+        pushToTalkSignalStorage.getValue(),
+        readVoiceSettings(),
+      ])
+      if (disposed) return
+      const letGoWhileLoading = takeEarlyKeys().some((event) =>
+        showsShortcutReleased(event, shortcut),
+      )
+      if (!pending || pending.tabId !== tabId) return
       // A newer signal came in meanwhile and has been applied.
       if (pending.seq <= lastSeq) return
-      const fresh = Date.now() - pending.at < PENDING_PRESS_MAX_AGE_MS
-      if (fresh && pending.phase === 'down') {
+      const starts =
+        Date.now() - pending.at < PENDING_PRESS_MAX_AGE_MS && !letGoWhileLoading
+      if (starts && pending.phase === 'down') {
         apply(pending)
         return
       }
       lastSeq = pending.seq
       if (pending.phase !== 'blur') return
       markBlurHandled()
-      if (fresh && document.hasFocus()) {
+      if (starts && document.hasFocus()) {
         // Opened by the press and took focus from the page, key still held.
         dispatchRef.current({ type: 'hotkeyDown', at: Date.now() })
+        endWhenReleased(shortcut)
       }
     })
     return () => {
       disposed = true
+      stopChecking()
       unwatch()
     }
   }, [listenToPageHotkey])
