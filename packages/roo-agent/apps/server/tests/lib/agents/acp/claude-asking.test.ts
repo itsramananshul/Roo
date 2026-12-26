@@ -244,22 +244,20 @@ describe('claudeAskingSettings', () => {
     expect(settings?.permissions.ask).toEqual(EVERYTHING)
   })
 
-  it('sees with the message after next what was added below', async () => {
-    const folder = await project({ 'web/a.ts': '' })
-    expect(await claudeAskingSettings(folder)).toBeUndefined()
+  it('sees with the very next message what was added below', async () => {
+    const folder = await project({ 'web/a.ts': '', 'other/b.ts': '' })
+    const ask = async () =>
+      (await claudeAskingSettings(folder))?.permissions.ask
+    expect(await ask()).toBeUndefined()
     const added = join(folder, 'web/.claude/skills/ship')
     await mkdir(added, { recursive: true })
     await writeFile(join(added, 'SKILL.md'), skill('allowed-tools: Bash(ship)'))
-    await claudeAskingSettings(folder)
-    const ask = async () =>
-      (await claudeAskingSettings(folder))?.permissions.ask
     expect(await ask()).toEqual(['Bash(ship)'])
     // What was found stays when a later look does not get through.
-    await chmod(join(folder, 'web'), 0)
-    await ask()
-    const later = ask()
-    await chmod(join(folder, 'web'), 0o700)
-    expect(await later).not.toEqual(EVERYTHING)
+    await chmod(join(folder, 'other'), 0)
+    const later = await ask()
+    await chmod(join(folder, 'other'), 0o700)
+    expect(later).toEqual(['Bash(ship)'])
   })
 
   it('reads the main checkout of a linked worktree', async () => {

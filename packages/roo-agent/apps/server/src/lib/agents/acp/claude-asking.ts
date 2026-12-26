@@ -77,7 +77,7 @@ export async function claudeAskingSettings(
   const folders = (await projectFolders(cwd)).map((dir) => join(dir, '.claude'))
   if (personal) folders.push(personal)
   const [below] = await Promise.all([
-    lastSkillsBelow(cwd),
+    currentSkillsBelow(cwd),
     ...[...new Set(folders)].map((dir) => readFolder(dir, allowed)),
   ])
   if (below) await readHeads(below, allowed)
@@ -283,25 +283,25 @@ async function homeFolders(): Promise<string[]> {
   return [home, await realpath(home).catch(() => home)]
 }
 
-const looked = new Map<string, Promise<string[] | undefined>>()
+/** What the last look that got through found, by the folder it began in. */
+const lastFound = new Map<string, string[]>()
 
 /**
  * The skills below `cwd`, which Claude Code loads once it works on files
  * there; undefined when that cannot be said.
  *
- * Looking takes over a second in a very big project, so only the first
- * message there waits for it. Each later one gets what the look before found
- * and starts the next.
+ * Each message waits for a look of its own: a skill may have come since the
+ * one before. When a busy computer does not get through this time, the last
+ * answer counts. Going back and forth between that and "everything" would
+ * start Claude Code again with each message.
  */
-async function lastSkillsBelow(cwd: string): Promise<string[] | undefined> {
+async function currentSkillsBelow(cwd: string): Promise<string[] | undefined> {
   const start = await realpath(resolve(cwd)).catch(() => undefined)
   if (!start) return []
-  const last = looked.get(start)
-  // A busy computer may not get through this time. Going back and forth
-  // between two answers would start Claude Code again with each message.
-  const next = skillsBelow(start).then(async (found) => found ?? (await last))
-  looked.set(start, next)
-  return last ?? next
+  const found = await skillsBelow(start)
+  if (!found) return lastFound.get(start)
+  lastFound.set(start, found)
+  return found
 }
 
 /** Looks at no link, so it never leaves the folder. */
