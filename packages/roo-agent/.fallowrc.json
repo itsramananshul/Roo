@@ -11,6 +11,7 @@
     "apps/app/entrypoints/auth.content/index.ts",
     "apps/app/entrypoints/glow.content/index.ts",
     "apps/app/entrypoints/selection.content.ts",
+    "apps/app/entrypoints/theme-boot.ts",
     "scripts/run-bun-test.ts",
     "scripts/dev/inspect-ui.ts",
     "scripts/patch-windows-exe.ts"
@@ -24,7 +25,11 @@
     "picocolors",
     "@roo/cdp-protocol"
   ],
-  "ignoreUnresolvedImports": ["@/assets/**", "@/styles/global.css"],
+  "ignoreUnresolvedImports": [
+    "@/assets/**",
+    "@/styles/global.css",
+    "/theme-boot.js"
+  ],
   "ignorePatterns": [
     "**/*.d.ts",
     "**/dist/**",
