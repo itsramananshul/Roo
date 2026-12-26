@@ -222,6 +222,11 @@ export function tokenize(text: string): string[] {
   return normalized ? normalized.split(' ') : []
 }
 
+/** Tokens of a text on the page, with "PayPal" as pay, pal and paypal. */
+function tokenizeBothWays(text: string): string[] {
+  return [...new Set([...tokenize(text), ...tokenize(text.toLowerCase())])]
+}
+
 function groupOf(token: string): number | undefined {
   const direct = GROUP_OF.get(token)
   if (direct !== undefined) return direct
@@ -324,7 +329,7 @@ interface Field {
 function fieldsOf(candidate: FindCandidate): Field[] {
   const attrs = candidate.attributes ?? {}
   const field = (texts: Array<string | undefined>, weight: number): Field => ({
-    tokens: texts.flatMap((text) => (text ? tokenize(text) : [])),
+    tokens: texts.flatMap((text) => (text ? tokenizeBothWays(text) : [])),
     weight,
   })
   return [
@@ -425,11 +430,14 @@ export function rankCandidates(
   limit: number,
 ): ScoredCandidate[] {
   const parsed = parseQuery(query)
+  // The page may write "Paypal" where the query says "PayPal".
+  const unsplit = parseQuery(query.toLowerCase())
   return candidates
-    .map((candidate) => ({
-      ...candidate,
-      ...scoreCandidate(parsed, candidate),
-    }))
+    .map((candidate) => {
+      const split = scoreCandidate(parsed, candidate)
+      const whole = scoreCandidate(unsplit, candidate)
+      return { ...candidate, ...(whole.score > split.score ? whole : split) }
+    })
     .filter((candidate) => candidate.score > 0)
     .sort((a, b) => b.score - a.score || a.order - b.order)
     .slice(0, limit)
