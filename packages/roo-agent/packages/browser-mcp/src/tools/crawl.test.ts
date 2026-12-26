@@ -854,6 +854,95 @@ describe('crawl tool', () => {
     expect(textOf(result)).toContain('sign-in page (/login)')
   })
 
+  describe('when the start page redirects to www', () => {
+    const start = 'https://r.test/shop'
+    const www = 'https://www.r.test'
+    const next = (path: string) =>
+      `<div class="pagination"><a class="next" href="${path}">Next</a></div>`
+    const cards = (from: number) =>
+      [0, 1, 2]
+        .map((i) => product(from + i, `Item ${from + i}`, `$${from + i}`, '4'))
+        .join('')
+    const robots = (body: string) => ({ body, contentType: 'text/plain' })
+    const shop: FakeSite = {
+      [start]: { body: '', redirect: `${www}/shop` },
+      [`${www}/shop`]: `<main id="results">${cards(1)}</main>${next('/shop?page=2')}`,
+      [`${www}/shop?page=2`]: `<main id="results">${cards(4)}</main>${next('/shop?page=3')}`,
+      [`${www}/shop?page=3`]: `<main id="results">${cards(7)}</main>`,
+    }
+    const run = async (site: FakeSite, args: Record<string, unknown>) => {
+      const browser = createFakeBrowser(site)
+      const result = await executeTool(crawl, args, {
+        session: browser.session,
+      })
+      return { browser, data: result.structuredContent as Structured }
+    }
+
+    it('follows the next links there, also after a resume', async () => {
+      const args = { url: start, target: 'products: name, price' }
+      const whole = await run(shop, args)
+      expect(whole.data.stopReason).toBe('complete')
+      expect(whole.data.items).toBe(9)
+
+      const first = await run(shop, { ...args, maxPages: 1 })
+      expect(first.data.items).toBe(3)
+      const rest = await run(shop, { ...args, resume: true })
+      expect(rest.data.items).toBe(9)
+    })
+
+    it('still leaves out other sites', async () => {
+      const { browser, data } = await run(
+        {
+          ...shop,
+          [`${www}/shop?page=2`]: `<main id="results">${cards(4)}</main>${next('https://other.test/shop?page=3')}`,
+        },
+        { url: start, target: 'products: name, price', key: 'name' },
+      )
+      expect(data.items).toBe(6)
+      expect(browser.visits).not.toContain('https://other.test/shop?page=3')
+    })
+
+    it('obeys the robots.txt of the site it ended on, also after a resume', async () => {
+      const site = {
+        ...shop,
+        [`${www}/robots.txt`]: robots('User-agent: *\nDisallow: /*page=3'),
+      }
+      const args = { url: start, fields: ['name', 'price'], concurrency: 1 }
+      const { browser, data } = await run(site, args)
+      expect(data.items).toBe(6)
+      expect(data.robotsBlocked).toBe(1)
+      expect(browser.visits).not.toContain(`${www}/shop?page=3`)
+
+      await run(site, { ...args, maxPages: 1 })
+      const rest = await run(site, { ...args, resume: true })
+      expect(rest.data.items).toBe(6)
+      expect(rest.browser.visits).not.toContain(`${www}/shop?page=3`)
+    })
+
+    it('uses the sitemap there', async () => {
+      const page = (title: string) =>
+        `<html><body><h1>${title}</h1></body></html>`
+      const { browser, data } = await run(
+        {
+          'https://r.test/robots.txt': {
+            body: '',
+            redirect: `${www}/robots.txt`,
+          },
+          [`${www}/robots.txt`]: robots('User-agent: *\nDisallow:\n'),
+          'https://r.test/docs/': { body: '', redirect: `${www}/docs/` },
+          [`${www}/docs/`]: page('Docs'),
+          [`${www}/sitemap.xml`]: `<urlset><url><loc>${www}/docs/a</loc></url><url><loc>${www}/docs/b</loc></url><url><loc>${www}/blog</loc></url></urlset>`,
+          [`${www}/docs/a`]: page('A'),
+          [`${www}/docs/b`]: page('B'),
+        },
+        { url: 'https://r.test/docs/', mode: 'sitemap' },
+      )
+      expect(data.stopReason).toBe('complete')
+      expect(data.items).toBe(2)
+      expect(browser.visits).not.toContain(`${www}/blog`)
+    })
+  })
+
   it('reads ordinary pages with /auth/ or /login in their address', async () => {
     const page = (title: string) =>
       `<html><head><title>${title}</title></head><body><h1>${title}</h1></body></html>`
