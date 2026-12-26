@@ -965,12 +965,33 @@ def _fit_model(model, degree):
     raise UserError('unknown model %s' % model)
 
 
-def _initial_guess(model, x, y, degree):
+# Models that are sums of coefficient * known column have an exact solution.
+# curve_fit estimates derivatives with steps in proportion to each coefficient,
+# so a coefficient of about zero gave it no usable uncertainty.
+def _least_squares(model, x, y, sigma, degree):
     import numpy as np
-    if model in ('linear', 'polynomial', 'proportional'):
-        deg = 1 if model != 'polynomial' else degree
-        coeffs = np.polyfit(x, y, deg)
-        return list(coeffs) if model != 'proportional' else [coeffs[0]]
+    if model == 'proportional':
+        columns = x[:, None]
+    elif model == 'logarithmic':
+        columns = np.column_stack([np.ones(len(x)), np.log(x)])
+    else:
+        columns = np.vander(x, (degree if model == 'polynomial' else 1) + 1)
+    weights = 1 / sigma if sigma is not None else np.ones(len(x))
+    columns = columns * weights[:, None]
+    scale = np.sqrt(np.sum(columns ** 2, axis=0))
+    scale[scale == 0] = 1
+    u, s, vt = np.linalg.svd(columns / scale, full_matrices=False)
+    if s[-1] <= s[0] * len(x) * np.finfo(float).eps:
+        raise UserError('these x values do not determine a %s fit; it needs more different x values' % model)
+    params = vt.T @ ((u.T @ (y * weights)) / s) / scale
+    cov = (vt.T / s ** 2) @ vt / np.outer(scale, scale)
+    if sigma is None:
+        cov = cov * np.sum((y - columns @ params) ** 2) / (len(x) - len(params))
+    return params, cov
+
+
+def _initial_guess(model, x, y):
+    import numpy as np
     if model == 'exponential':
         if np.all(y > 0):
             b, ln_a = np.polyfit(x, np.log(y), 1)
@@ -980,11 +1001,6 @@ def _initial_guess(model, x, y, degree):
         if np.all(x > 0) and np.all(y > 0):
             b, ln_a = np.polyfit(np.log(x), np.log(y), 1)
             return [math.exp(ln_a), b]
-        return [1.0, 1.0]
-    if model == 'logarithmic':
-        if np.all(x > 0):
-            b, a = np.polyfit(np.log(x), y, 1)
-            return [a, b]
     return [1.0, 1.0]
 
 
@@ -1033,11 +1049,14 @@ def op_fit(req):
         sigma = np.asarray(_floats(req['yErr'], 'yErr'))
         if len(sigma) != len(y) or np.any(sigma <= 0):
             raise UserError('yErr needs one positive uncertainty per point')
-    p0 = _initial_guess(model, x, y, degree)
-    try:
-        params, cov = optimize.curve_fit(f, x, y, p0=p0, sigma=sigma, absolute_sigma=sigma is not None, maxfev=20000)
-    except Exception as error:
-        raise UserError('the %s fit did not converge: %s' % (model, error))
+    if model in ('exponential', 'power'):
+        p0 = _initial_guess(model, x, y)
+        try:
+            params, cov = optimize.curve_fit(f, x, y, p0=p0, sigma=sigma, absolute_sigma=sigma is not None, maxfev=20000)
+        except Exception as error:
+            raise UserError('the %s fit did not converge: %s' % (model, error))
+    else:
+        params, cov = _least_squares(model, x, y, sigma, degree)
     errors = np.sqrt(np.clip(np.diag(cov), 0, None)) if np.all(np.isfinite(cov)) else [float('nan')] * len(params)
     fitted = f(x, *params)
     residuals = y - fitted
