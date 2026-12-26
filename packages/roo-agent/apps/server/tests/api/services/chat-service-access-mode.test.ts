@@ -32,6 +32,8 @@ const AGENT_ID = '4a815af8-7555-4d65-b789-3be98f567a2d'
 
 interface Turn {
   input: AcpAgentStreamInput
+  /** The mode its tool calls saw when it started. */
+  leaseMode: ChatAccessMode | undefined
   emit: (chunk: UIMessageChunk) => void
   /** Ends the turn with this reply. */
   reply: (text: string) => void
@@ -63,6 +65,7 @@ function startServer() {
   const runtime = {
     async stream(input: AcpAgentStreamInput) {
       const messageId = crypto.randomUUID()
+      const leaseMode = leaseModes.get(input.conversationId)
       return createUIMessageStream<UIMessage>({
         originalMessages: input.messages,
         generateId: () => messageId,
@@ -74,6 +77,7 @@ function startServer() {
             )
             turns.push({
               input,
+              leaseMode,
               emit: (chunk) => writer.write(chunk),
               reply: resolve,
             })
@@ -577,8 +581,7 @@ describe('changing the access mode while a CLI agent works', () => {
       await server.service.setAccessMode(conversationId, 'manual')
     }
     const done = server.send('audit the page', 'full')
-    await server.turn(0)
-    expect(server.leaseModes.get(conversationId)).toBe('manual')
+    expect((await server.turn(0)).leaseMode).toBe('manual')
     const second = await server.turn(1)
     expect(second.input.accessMode).toBe('manual')
     second.reply('done')
