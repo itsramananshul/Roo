@@ -28,6 +28,14 @@ import {
 } from './fill-concepts'
 import { type NumberStyle, numberStyleOf } from './fill-numbers'
 import {
+  type About,
+  aboutOf,
+  type FieldAbout,
+  fieldsAbout,
+  isNameLike,
+  sameSubject,
+} from './fill-subjects'
+import {
   adaptTextValue,
   type ChoiceOption,
   type DateOrder,
@@ -260,10 +268,69 @@ function blockFacts(
   }
 }
 
+/** Headings that end a part about other people, next to "Anything:" and capitals. */
+const NEW_PART =
+  /^(?:about me|personal|applicant|my|contact|education|experience|employment|work|career|skills|languages|projects|interests|hobbies|profile|summary|publications|awards|certificates|certifications|training|address|notes)\b/i
+
+/**
+ * The heading each line stands under when that is another person's part of
+ * the text ("Emergency contact", "Referees"). Such a part ends at an empty
+ * line or a new heading; a list of referees only at a new heading.
+ */
+function otherPeopleParts(
+  lines: readonly string[],
+): ReadonlyArray<string | undefined> {
+  let part: { title: string; list: boolean; filled: boolean } | undefined
+  return lines.map((line, index) => {
+    if (!line) {
+      if (part?.filled && !part.list) part = undefined
+      return undefined
+    }
+    const title = line.replace(/\s*:$/, '')
+    const heading =
+      title.length <= 60 && !/@/.test(title) && !KEY_VALUE_LINE.test(line)
+    const about = aboutOf(title)
+    if (
+      heading &&
+      about.people.length > 0 &&
+      (about.bare || title !== line) &&
+      lines.slice(index + 1).some(Boolean)
+    ) {
+      const list =
+        about.number === undefined && /\b(?:referees|references)\b/i.test(title)
+      part = { title, list, filled: false }
+      return title
+    }
+    if (
+      heading &&
+      (title !== line ||
+        NEW_PART.test(title) ||
+        /^[A-Z][A-Z &]{3,}$/.test(title))
+    ) {
+      part = undefined
+    }
+    if (part) part.filled = true
+    return part?.title
+  })
+}
+
 /** Labelled lines ("Postcode: NW1 6XE") and heading blocks. */
-function labelledFacts(lines: readonly string[], add: AddFact): void {
+function labelledFacts(
+  lines: readonly string[],
+  parts: ReadonlyArray<string | undefined>,
+  addFact: AddFact,
+): void {
   for (let index = 0; index < lines.length; index++) {
     const line = lines[index]
+    const part = parts[index]
+    // "Phone: ..." under "Emergency contact" is that person's phone.
+    const add: AddFact = (key, value, confidence, origin) =>
+      addFact(
+        part && aboutOf(key).people.length === 0 ? `${part} ${key}` : key,
+        value,
+        confidence,
+        origin,
+      )
     const heading = BLOCK_HEADING.exec(line)
     if (heading) {
       blockFacts(heading[1], followingLines(lines, index, 5), add)
@@ -281,8 +348,21 @@ function labelledFacts(lines: readonly string[], add: AddFact): void {
   }
 }
 
-/** Contact details recognised by shape, and a CV's leading name line. */
-function patternFacts(lines: readonly string[], add: AddFact): void {
+/**
+ * Contact details recognised by shape, and a CV's leading name line. Lines
+ * about somebody else ("Referee email: ...") are left out.
+ */
+function patternFacts(
+  allLines: readonly string[],
+  parts: ReadonlyArray<string | undefined>,
+  add: AddFact,
+): void {
+  const lines = allLines.filter(
+    (line, index) =>
+      parts[index] === undefined &&
+      aboutOf(line.replace(/\S*(?:@|:\/\/|www\.)\S*/g, ' ')).people.length ===
+        0,
+  )
   const all = lines.join('\n')
   const email = EMAIL.exec(all)?.[0]
   if (email) add('email', email, 0.85, 'text (email pattern)')
@@ -353,8 +433,9 @@ export function factsFromText(text: string): Fact[] {
     if (facts.some((fact) => normalizeLabel(fact.key) === label)) return
     facts.push({ key, value: clean, confidence, origin })
   }
-  labelledFacts(lines, add)
-  patternFacts(lines, add)
+  const parts = otherPeopleParts(lines)
+  labelledFacts(lines, parts, add)
+  patternFacts(lines, parts, add)
   invoiceFacts(text, add)
   return facts
 }
@@ -368,6 +449,12 @@ export function factConcept(key: string): Concept | undefined {
     conceptFromText(leaf)?.concept ??
     conceptFromText(key.replace(/\./g, ' '))?.concept
   )
+}
+
+/** Whether a fact is about the person filling the form. */
+function isOwn(fact: Fact): boolean {
+  const about = aboutOf(fact.key, true)
+  return about.people.length + about.things.length === 0
 }
 
 interface ConceptFact extends Fact {
@@ -433,7 +520,7 @@ export function deriveFacts(
 ): ConceptFact[] {
   const byConcept = new Map<Concept, ConceptFact>()
   for (const fact of facts) {
-    const concept = factConcept(fact.key)
+    const concept = isOwn(fact) ? factConcept(fact.key) : undefined
     if (!concept) continue
     const existing = byConcept.get(concept)
     if (!existing || fact.confidence > existing.confidence) {
@@ -609,9 +696,13 @@ function sameField(field: FormField, reference: string): boolean {
   )
 }
 
-/** Finds the fact a field should take: a same-label fact first, then by concept. */
+/**
+ * Finds the fact a field should take: a same-label fact first, then by
+ * concept. Only facts about the same person as the field are considered.
+ */
 function findFact(
   field: FormField,
+  about: About,
   concept: FieldConcept | undefined,
   facts: readonly Fact[],
   derived: readonly ConceptFact[],
@@ -619,34 +710,59 @@ function findFact(
   const labels = [field.label, field.name, field.htmlId]
     .map(normalizeLabel)
     .filter(Boolean)
-  const direct = facts.find((fact) => {
-    const key = normalizeLabel(fact.key.split('.').pop() ?? fact.key)
-    return labels.includes(key) || labels.includes(normalizeLabel(fact.key))
-  })
+  const ownField = about.people.length + about.things.length === 0
+  const leaf = (fact: Fact) => fact.key.split('.').pop() ?? fact.key
+  const candidates = facts.filter((fact) =>
+    sameSubject(about, aboutOf(fact.key, true), concept !== undefined),
+  )
+  const direct =
+    facts.find(
+      (fact) =>
+        labels.includes(normalizeLabel(fact.key)) &&
+        // Read like the label it equals, not like a path.
+        sameSubject(about, aboutOf(fact.key), true),
+    ) ?? candidates.find((fact) => labels.includes(normalizeLabel(leaf(fact))))
   if (direct) {
     return { fact: direct, confidence: 0.95, concept: concept?.concept }
   }
   if (concept) {
-    const fact = derived.find((item) => item.concept === concept.concept)
+    const fact = ownField
+      ? derived.find((item) => item.concept === concept.concept)
+      : candidates.find((item) => factConcept(item.key) === concept.concept)
     if (fact)
       return { fact, confidence: concept.confidence, concept: concept.concept }
+    // {"emergency contact": "Grace Hopper"} gives the name, nothing else.
+    const named =
+      !ownField && concept.concept === 'name'
+        ? candidates.find(
+            (item) =>
+              aboutOf(item.key, true).bare && isNameLike(item.value.trim()),
+          )
+        : undefined
+    return named && { fact: named, confidence: 0.6, concept: 'name' }
   }
   // Loose: every word of a short fact key appears in the field label.
-  if (!concept) {
-    const label = ` ${labels[0] ?? ''} `
-    const loose = facts.find((fact) => {
-      const words = normalizeLabel(fact.key)
-        .split(' ')
-        .filter((word) => word.length > 2)
-      return (
-        words.length > 0 &&
-        words.length <= 3 &&
-        words.every((word) => label.includes(` ${word} `))
-      )
-    })
-    if (loose) return { fact: loose, confidence: 0.6 }
-  }
-  return undefined
+  const label = ` ${labels[0] ?? ''} `
+  const loose = candidates.find((fact) => {
+    const words = normalizeLabel(fact.key)
+      .split(' ')
+      .filter((word) => word.length > 2)
+    // A name alone does not answer "Relationship to emergency contact".
+    const other = aboutOf(fact.key, true)
+    if (
+      other.people.length > 0 &&
+      other.bare &&
+      !about.bare &&
+      isNameLike(fact.value)
+    )
+      return false
+    return (
+      words.length > 0 &&
+      words.length <= 3 &&
+      words.every((word) => label.includes(` ${word} `))
+    )
+  })
+  return loose && { fact: loose, confidence: 0.6 }
 }
 
 type EntryBase = Pick<
@@ -747,6 +863,7 @@ function choiceEntry(
 
 function entryFor(
   field: FormField,
+  about: About,
   facts: readonly Fact[],
   derived: readonly ConceptFact[],
   options: FillPlanOptions,
@@ -783,7 +900,7 @@ function entryFor(
         confidence: 1,
         concept: concept?.concept,
       }
-    : findFact(field, concept, facts, derived)
+    : findFact(field, about, concept, facts, derived)
   if (!found) {
     return skipEntry(
       base,
@@ -802,7 +919,7 @@ function entryFor(
   let value = fact.value
   const street =
     found.concept === 'street-address' || found.concept === 'address-line1'
-  if (street && options.splitAddress && /[,\n;]/.test(value)) {
+  if (street && options.splitAddress && isOwn(fact) && /[,\n;]/.test(value)) {
     const line1 = derived.find((item) => item.concept === 'address-line1')
     if (line1 && line1.value !== value) value = line1.value
   }
@@ -858,8 +975,16 @@ export function buildFillPlan(
   const considered = fields.filter(
     (field) => options.includeHidden || field.visible,
   )
+  const abouts = fieldsAbout(considered)
+  const aboutField = (id: string): FieldAbout =>
+    abouts.get(id) ?? { people: [], things: [], bare: false }
+  const isOwnField = (id: string) =>
+    aboutField(id).people.length + aboutField(id).things.length === 0
   const concepts = new Set(
-    considered.map((field) => fieldConcept(field)?.concept).filter(Boolean),
+    considered
+      .filter((field) => isOwnField(field.id))
+      .map((field) => fieldConcept(field)?.concept)
+      .filter(Boolean),
   )
   const splitAddress =
     concepts.has('address-level2') || concepts.has('postal-code')
@@ -867,7 +992,11 @@ export function buildFillPlan(
     facts.filter((fact) => !fact.plainNumber).map((fact) => fact.value),
   )
   const entries = considered.map((field) =>
-    entryFor(field, facts, derived, { ...options, numberStyle, splitAddress }),
+    entryFor(field, aboutField(field.id), facts, derived, {
+      ...options,
+      numberStyle,
+      splitAddress,
+    }),
   )
 
   const used = new Set(
@@ -875,19 +1004,15 @@ export function buildFillPlan(
       .map((entry) => entry.source?.replace(/ \(derived\)$/, ''))
       .filter(Boolean),
   )
-  const usedConcepts = new Set(
-    entries.map((entry) => entry.concept).filter(Boolean),
+  const filledConcepts = new Set(
+    entries
+      .filter((entry) => entry.action !== 'skip' && isOwnField(entry.field))
+      .map((entry) => entry.concept),
   )
   const unusedFacts = facts.filter((fact) => {
     if (used.has(fact.key)) return false
-    const concept = factConcept(fact.key)
-    return !(
-      concept &&
-      usedConcepts.has(concept) &&
-      entries.some(
-        (entry) => entry.concept === concept && entry.action !== 'skip',
-      )
-    )
+    const concept = isOwn(fact) ? factConcept(fact.key) : undefined
+    return !(concept && filledConcepts.has(concept))
   })
   const empty = (entry: PlanEntry) =>
     entry.current === '' ||
