@@ -27,10 +27,16 @@ const MAX_DATA_CHARS = 1_000_000
 const DRAG_OPERATIONS_ALL = 1 | 2 | 16
 /** Lets the page's drag handlers run before the probe is read. */
 const SETTLE_MS = 50
+/** A drag held still keeps sending dragover; a layer may open under it. */
+const MAX_DRAG_OVERS = 8
 
 interface DropProbe {
-  dragover: boolean
+  /** Dragovers the page saw. */
+  overs: number
+  /** Whether the latest dragover was accepted. */
   accepted: boolean
+  /** Dragovers in a row on the same element. */
+  steady: number
   drop: boolean
   files: number
   types: string[]
@@ -118,8 +124,9 @@ export const drop = defineTool({
         files,
         items,
         {
-          dragover: true,
+          overs: 0,
           accepted: synthetic.handled,
+          steady: 0,
           drop: true,
           files: synthetic.files,
           types: synthetic.types,
@@ -205,8 +212,10 @@ async function objectIdFor(
 
 const INSTALL_PROBE = `function(key){
   var w=this.ownerDocument.defaultView;
-  var rec={dragover:false,accepted:false,drop:false,files:0,types:[]};
-  function over(e){rec.dragover=true;if(e.defaultPrevented)rec.accepted=true;}
+  var rec={overs:0,accepted:false,steady:0,drop:false,files:0,types:[]};
+  var last=null;
+  function over(e){var t=e.composedPath()[0];rec.overs++;rec.accepted=e.defaultPrevented;
+    rec.steady=t===last?rec.steady+1:1;last=t;}
   function dropped(e){rec.drop=true;try{var dt=e.dataTransfer;
     rec.files=dt&&dt.files?dt.files.length:0;rec.types=dt?Array.prototype.slice.call(dt.types):[];}catch(_){}}
   w.addEventListener('dragover',over,false);
@@ -219,7 +228,7 @@ const INSTALL_PROBE = `function(key){
 const READ_PROBE = `function(key){
   var w=this.ownerDocument.defaultView;var rec=w[key];
   if(!rec)return null;rec.remove();delete w[key];
-  return {dragover:rec.dragover,accepted:rec.accepted,drop:rec.drop,files:rec.files,types:rec.types};
+  return {overs:rec.overs,accepted:rec.accepted,steady:rec.steady,drop:rec.drop,files:rec.files,types:rec.types};
 }`
 
 async function nativeDrop(
@@ -244,10 +253,24 @@ async function nativeDrop(
   let probe: DropProbe | null = null
   try {
     await session.Input.dispatchDragEvent({ type: 'dragEnter', ...point, data })
-    await session.Input.dispatchDragEvent({ type: 'dragOver', ...point, data })
-    await abortableDelay(SETTLE_MS, signal)
-    const peek = await readProbe(session, target, key, false)
-    if (peek?.accepted) {
+    // One dragOver is not enough: the browser spends it on dragenter/dragleave
+    // when the page opened a drop layer under the pointer.
+    let overs = 0
+    let accepted = false
+    for (let i = 0; i < MAX_DRAG_OVERS; i++) {
+      await session.Input.dispatchDragEvent({
+        type: 'dragOver',
+        ...point,
+        data,
+      })
+      await abortableDelay(SETTLE_MS, signal)
+      const peek = await readProbe(session, target, key, false)
+      // No new dragover means the element changed; its answer is still open.
+      accepted = !!peek?.accepted && peek.overs > overs
+      if (accepted && peek && peek.steady >= 2) break
+      overs = peek?.overs ?? 0
+    }
+    if (accepted) {
       await session.Input.dispatchDragEvent({ type: 'drop', ...point, data })
       await abortableDelay(SETTLE_MS, signal)
     } else {
@@ -263,8 +286,9 @@ async function nativeDrop(
   }
   return (
     probe ?? {
-      dragover: false,
+      overs: 0,
       accepted: false,
+      steady: 0,
       drop: false,
       files: 0,
       types: [],
@@ -281,7 +305,7 @@ async function readProbe(
   const result = await session.Runtime.callFunctionOn({
     functionDeclaration: remove
       ? READ_PROBE
-      : 'function(key){var r=this.ownerDocument.defaultView[key];return r?{dragover:r.dragover,accepted:r.accepted,drop:r.drop,files:r.files,types:r.types}:null}',
+      : 'function(key){var r=this.ownerDocument.defaultView[key];return r?{overs:r.overs,accepted:r.accepted,steady:r.steady,drop:r.drop,files:r.files,types:r.types}:null}',
     objectId: target,
     arguments: [{ value: key }],
     returnByValue: true,
