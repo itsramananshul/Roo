@@ -195,7 +195,7 @@ export const extract = defineTool({
     )
     const origin = ctx.session.pages.getInfo(args.page)?.url ?? 'unknown'
     const previewRows = args.previewRows ?? DEFAULT_PREVIEW_ROWS
-    const previews = result.datasets.map((dataset) => {
+    const pageText = result.datasets.map((dataset) => {
       const title = `${dataset.name} (${dataset.rows.length}${
         dataset.totalRows > dataset.rows.length
           ? ` of ${dataset.totalRows}, capped by maxRows`
@@ -203,8 +203,22 @@ export const extract = defineTool({
       } rows, ${dataset.header.length} columns) from ${dataset.source}`
       return `${title}\n${previewTable(dataset.header, dataset.rows, previewRows)}`
     })
+    // The detected selector and column names are built from the page's own ids
+    // and class names, so they stay inside the untrusted markers.
+    const auto = result.datasets[0]?.fields
+    if (args.mode === 'auto' && auto) {
+      pageText.push(
+        `Detected itemSelector: ${result.datasets[0].source}\nfields: ${JSON.stringify(auto)}`,
+      )
+      const missing = result.datasets[0].header.filter((name) => !auto[name])
+      if (missing.length > 0) {
+        pageText.push(
+          `No selector finds these columns in every row, so they are not in fields: ${missing.join(', ')}. Their values are in the saved file.`,
+        )
+      }
+    }
     const lines = [
-      wrapUntrusted(previews.join('\n\n'), origin),
+      wrapUntrusted(pageText.join('\n\n'), origin),
       `Saved ${args.format.toUpperCase()} to: ${paths.join(', ')}`,
     ]
     if (scrolled) {
@@ -212,18 +226,6 @@ export const extract = defineTool({
       if (scrolled.collected) {
         lines.push(
           `This page keeps only the items near the screen, so the rows were collected while scrolling down from the top.${STOP_NOTES[scrolled.collected]}`,
-        )
-      }
-    }
-    const auto = result.datasets[0]?.fields
-    if (args.mode === 'auto' && auto) {
-      lines.push(
-        `Detected itemSelector: ${result.datasets[0].source}\nfields: ${JSON.stringify(auto)}`,
-      )
-      const missing = result.datasets[0].header.filter((name) => !auto[name])
-      if (missing.length > 0) {
-        lines.push(
-          `No selector finds these columns in every row, so they are not in fields: ${missing.join(', ')}. Their values are in the saved file.`,
         )
       }
     }
