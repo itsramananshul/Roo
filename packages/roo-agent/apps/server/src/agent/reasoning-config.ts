@@ -206,8 +206,15 @@ export function buildAgentReasoningConfig(
         ? { providerOptions: { [provider]: { reasoningEffort: effort } } }
         : {}
 
-    // OpenRouter enables reasoning at model-construction time (factory
-    // extraBody). openai-compatible providers auto-surface reasoning_content.
+    case LLM_PROVIDERS.OPENROUTER:
+      // Replaces the empty `reasoning` the factory's extraBody sends. OpenRouter
+      // takes every level the catalog lists and maps it for each model. Unset
+      // leaves the model's own default.
+      return effort
+        ? { providerOptions: { openrouter: { reasoning: { effort } } } }
+        : {}
+
+    // openai-compatible providers auto-surface reasoning_content.
     default:
       return {}
   }
