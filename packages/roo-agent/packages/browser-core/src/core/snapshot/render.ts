@@ -1,14 +1,19 @@
 import type { AXNode } from './ax-types'
 import { HIDDEN_VALUE_TEXT, isHiddenValue } from './hidden-values'
 import type { DocumentId, FrameId, RefMap } from './refs'
-import { INTERACTIVE_ROLES, ROOT_ROLES, SKIP_ROLES, VALUE_ROLES } from './roles'
-
-const IFRAME_ROLES: ReadonlySet<string> = new Set(['Iframe', 'iframe'])
+import {
+  IFRAME_ROLES,
+  INTERACTIVE_ROLES,
+  POSSIBLE_FRAME_ROLES,
+  ROOT_ROLES,
+  SKIP_ROLES,
+  VALUE_ROLES,
+} from './roles'
 
 const MAX_TEXT_NAME_CHARS = 100
 
 export interface IframeStitch {
-  /** The iframe element, used to resolve its child frameId for stitching. */
+  /** The element that is, or may be, a frame; used to look up its child frameId. */
   backendNodeId: number
   /** Index of the `- iframe` line within this render's output, for splicing child content. */
   lineIndex: number
@@ -49,6 +54,15 @@ export function renderSnapshot(
     node.backendDOMNodeId !== undefined &&
     (opts.cursorHits?.has(node.backendDOMNodeId) ?? false)
 
+  const stitchBelowLastLine = (node: AXNode, depth: number): void => {
+    if (node.backendDOMNodeId === undefined) return
+    iframes.push({
+      backendNodeId: node.backendDOMNodeId,
+      lineIndex: lines.length - 1,
+      depth,
+    })
+  }
+
   const visit = (nodeId: string, depth: number): void => {
     const node = byId.get(nodeId)
     if (!node) return
@@ -65,13 +79,7 @@ export function renderSnapshot(
       let line = `${'  '.repeat(base + depth)}- iframe`
       if (name) line += ` ${JSON.stringify(name)}`
       lines.push(line)
-      if (node.backendDOMNodeId !== undefined) {
-        iframes.push({
-          backendNodeId: node.backendDOMNodeId,
-          lineIndex: lines.length - 1,
-          depth: base + depth,
-        })
-      }
+      stitchBelowLastLine(node, base + depth)
       return
     }
 
@@ -89,7 +97,11 @@ export function renderSnapshot(
         opts,
       ),
     )
-    for (const childId of node.childIds ?? []) visit(childId, depth + 1)
+    const childIds = (node.childIds ?? []).filter((id) => byId.has(id))
+    if (childIds.length === 0 && POSSIBLE_FRAME_ROLES.has(role as string)) {
+      stitchBelowLastLine(node, base + depth)
+    }
+    for (const childId of childIds) visit(childId, depth + 1)
   }
 
   for (const rootId of entryNodeIds(nodes)) visit(rootId, 0)
