@@ -994,6 +994,24 @@ export class ChatService {
           actionCacheRecorder.start(request.conversationId)
           goalBefore = goal
         }
+        // A Stop must not wait for the agent to be ready: by then the chat may
+        // have gone on, and the message would land behind newer ones.
+        let kept: Promise<void> | undefined
+        const keep = () => {
+          const { messageId } = following
+          if (!following.fromUser || kept) return
+          let unstarted = current
+          if (unstarted.messageId !== messageId) {
+            // Stopped before the turn had a request of its own.
+            unstarted = {
+              ...followUpRequest(request, following.message, undefined),
+              messageId,
+            } as HydratedChatRequest
+            this.goOnFromLastTurn(unstarted, isAcp)
+          }
+          kept = this.keepUnstartedMessage(unstarted, isAcp, updateMessages)
+        }
+        abortSignal.addEventListener('abort', keep, { once: true })
         return this.startNextTurn(
           request,
           following.message,
@@ -1018,12 +1036,13 @@ export class ChatService {
                 .join('\n\n')
             }
           },
-        ).catch(async (error) => {
-          if (following.fromUser) {
-            await this.keepUnstartedMessage(current, isAcp, updateMessages)
-          }
-          throw error
-        })
+        )
+          .catch(async (error) => {
+            keep()
+            await kept
+            throw error
+          })
+          .finally(() => abortSignal.removeEventListener('abort', keep))
       },
       (error) => (error instanceof Error ? error.message : String(error)),
       {
@@ -1722,6 +1741,7 @@ export class ChatService {
       session.mcpServerRetry ??= new McpServerRetry()
       connectableMcpServers =
         await session.mcpServerRetry.findConnectable(missingMcpServers)
+      abortSignal.throwIfAborted()
     }
 
     // One rebuild reflects every change, because rebuildSession reads the
@@ -1748,6 +1768,7 @@ export class ChatService {
         agentConfig,
         mcpServerKey,
         missingMcpServers.filter((url) => !connectableMcpServers.includes(url)),
+        abortSignal,
       )
     }
 
@@ -1833,6 +1854,15 @@ export class ChatService {
         browserContext,
         outputFileAccess,
       )
+      if (abortSignal.aborted) {
+        // Stopped meanwhile: the chat may already have gone on without it.
+        browserToolLease.revoke()
+        await agent.dispose()
+        if (scheduledPageId !== undefined) {
+          this.closeScheduledPage(scheduledPageId, request.conversationId)
+        }
+        abortSignal.throwIfAborted()
+      }
       session = {
         agent,
         browserToolLease,
@@ -1860,7 +1890,11 @@ export class ChatService {
           messageCount: request.previousConversation.length,
         })
       }
+      // A stopped run may have rebuilt its session meanwhile.
+      const late = sessionStore.get(request.conversationId)
       sessionStore.set(request.conversationId, session)
+      late?.browserToolLease.revoke()
+      await late?.agent.dispose()
     }
 
     const messageContext = request.isScheduledTask
@@ -1933,6 +1967,9 @@ export class ChatService {
       contextChanges.length > 0
         ? `${contextChanges.map((c) => `[Context: ${c}]`).join('\n')}\n\n`
         : ''
+
+    // Stopped while it was prepared: the chat may already hold later messages.
+    abortSignal.throwIfAborted()
 
     // Persist the *raw* user text in session.agent.messages so it
     // round-trips clean to the client's useChat state and to any
@@ -2182,9 +2219,12 @@ export class ChatService {
         },
       )
     } catch (error) {
-      retried.undo()
-      session.agent.messages = historyBeforeTurn
-      updateMessages(historyBeforeTurn)
+      // After a Stop the chat may have gone on, so nothing is taken back.
+      if (!abortSignal.aborted) {
+        retried.undo()
+        session.agent.messages = historyBeforeTurn
+        updateMessages(historyBeforeTurn)
+      }
       throw error
     }
   }
@@ -2309,6 +2349,8 @@ export class ChatService {
     const promptText = activeGoalText
       ? `${promptBase}\n\n<goal>\n${activeGoalText}\n\nKeep working on this goal until it is achieved and verified. Do not end the turn with a plan, a progress update, or a partial result. When the outcome exists and you have checked it, end your final message with "GOAL_COMPLETE: <one line summary>". If something only the user can resolve stops you, end with "GOAL_BLOCKED: <exactly what you need>".\n</goal>`
       : promptBase
+    // Stopped while it was prepared: the chat may already hold later messages.
+    abortSignal.throwIfAborted()
     // Instructions an earlier stopped run never delivered join the history
     // before this turn's message. In place: other closures hold this array.
     for (const note of this.takeUndeliveredSteers(request.conversationId)) {
@@ -2447,9 +2489,12 @@ export class ChatService {
         },
       )
     } catch (error) {
-      retried.undo()
-      history.splice(0, history.length, ...historyBeforeTurn)
-      updateMessages(history)
+      // After a Stop the chat may have gone on, so nothing is taken back.
+      if (!abortSignal.aborted) {
+        retried.undo()
+        history.splice(0, history.length, ...historyBeforeTurn)
+        updateMessages(history)
+      }
       if (error instanceof AcpAgentSessionBusyError) {
         throw new ChatRequestError(
           Response.json(
@@ -3211,6 +3256,7 @@ export class ChatService {
     agentConfig: ResolvedAgentConfig,
     mcpServerKey: string,
     skipMcpServers: string[],
+    abortSignal: AbortSignal,
   ): Promise<AgentSession> {
     const previousMessages = session.agent.messages
     // The old capability stops authorizing calls before the replacement agent
@@ -3237,6 +3283,15 @@ export class ChatService {
       outputFileAccess,
       { lastUsedPageId: session.agent.lastUsedPageId, skipMcpServers },
     )
+    if (
+      abortSignal.aborted &&
+      this.deps.sessionStore.has(request.conversationId)
+    ) {
+      // Stopped meanwhile, and the chat went on with a session of its own.
+      browserToolLease.revoke()
+      await agent.dispose()
+      abortSignal.throwIfAborted()
+    }
     session.mcpServerRetry?.rebuilt(agent.missingMcpServers)
     const newSession: AgentSession = {
       agent,
@@ -3254,7 +3309,9 @@ export class ChatService {
     if (isDeepStrictEqual(session.modelConfig, newSession.modelConfig)) {
       newSession.ownReplies = session.ownReplies
     }
+    // Kept after a Stop too: it may be the only copy of an incognito chat.
     this.deps.sessionStore.set(request.conversationId, newSession)
+    abortSignal.throwIfAborted()
     return newSession
   }
 

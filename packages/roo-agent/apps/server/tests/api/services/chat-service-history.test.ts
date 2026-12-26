@@ -2161,3 +2161,134 @@ describe('a saved conversation that can only sometimes be read', () => {
     }
   }
 })
+
+describe('an agent that is ready only after a Stop', () => {
+  /** A promise and what settles it. */
+  function gate() {
+    let open = () => {}
+    const opened = new Promise<void>((resolve) => {
+      open = resolve
+    })
+    return { opened, open }
+  }
+  const users = (f: ReturnType<typeof fixture>, id: string) =>
+    transcript(f.rows.get(id)).filter((each) => each.startsWith('user'))
+
+  for (const next of ['native', 'acp'] as const) {
+    it(`leaves the chat alone that went on with ${next}`, async () => {
+      const f = fixture()
+      const id = crypto.randomUUID()
+      f.rows.set(id, savedRow('native', id))
+      const setup = gate()
+      slowSetup = setup.opened
+      const first = sendTo(f, 'native', id, 'first')
+      await Bun.sleep(5)
+      await f.service.stop(id)
+      slowSetup = undefined
+      await sendTo(f, next, id, 'second')
+      const before = transcript(f.rows.get(id))
+      setup.open()
+      await first
+      await Bun.sleep(5)
+      expect(transcript(f.rows.get(id))).toEqual(before)
+
+      await sendTo(f, next, id, 'third')
+      expect(users(f, id).slice(-2)).toEqual(['user: second', 'user: third'])
+      expect(transcript(f.rows.get(id)).slice(0, 4)).toEqual(SAVED)
+    })
+  }
+
+  it('does not replace a session that was built meanwhile', async () => {
+    const f = fixture()
+    const id = crypto.randomUUID()
+    await f.native(id, 'zero')
+    const setup = gate()
+    slowSetup = setup.opened
+    // Another model needs a new session.
+    const first = sendTo(f, 'native', id, 'first', { model: 'gpt-5-mini' })
+    await Bun.sleep(5)
+    await f.service.stop(id)
+    slowSetup = undefined
+    await f.native(id, 'second')
+    const session = sessionOf(f, id)
+    setup.open()
+    await first
+    expect(sessionOf(f, id)).toBe(session)
+    await f.native(id, 'third')
+    expect(users(f, id)).toEqual(['user: zero', 'user: second', 'user: third'])
+  })
+
+  it('keeps an incognito chat when it was still being rebuilt', async () => {
+    const f = fixture()
+    const id = crypto.randomUUID()
+    await f.native(id, 'zero', { persist: false })
+    const setup = gate()
+    slowSetup = setup.opened
+    const extra = { persist: false, model: 'gpt-5-mini' }
+    const first = sendTo(f, 'native', id, 'first', extra)
+    await Bun.sleep(5)
+    await f.service.stop(id)
+    slowSetup = undefined
+    setup.open()
+    await first
+    await f.native(id, 'second', extra)
+    expect(prompts.at(-1)).toContain('zero')
+    expect(f.rows.size).toBe(0)
+  })
+
+  for (const kind of ['native', 'acp'] as const) {
+    it(`does so too for ${kind} that still looks up memory`, async () => {
+      const f = fixture()
+      const id = crypto.randomUUID()
+      f.rows.set(id, savedRow(kind, id))
+      const lookup = gate()
+      slowMemory = lookup.opened
+      const first = sendTo(f, kind, id, 'first', { memoryEnabled: true })
+      await Bun.sleep(5)
+      await f.service.stop(id)
+      slowMemory = undefined
+      await sendTo(f, kind, id, 'second')
+      const before = transcript(f.rows.get(id))
+      lookup.open()
+      await first
+      await Bun.sleep(5)
+      expect(transcript(f.rows.get(id))).toEqual(before)
+      expect(before.slice(0, 4)).toEqual(SAVED)
+      expect(before.at(-2)).toBe('user: second')
+    })
+
+    it(`keeps a queued message in its place for ${kind}`, async () => {
+      const f = fixture()
+      const id = crypto.randomUUID()
+      const answer = gate()
+      acpOutcome = { text: 'one', until: answer.opened }
+      nativeHold = kind === 'native'
+      script = () => (nativeHold ? reply('one').slice(0, 2) : reply('ok'))
+      const run = sendTo(f, kind, id, 'first', { memoryEnabled: true })
+      await Bun.sleep(5)
+      const lookup = gate()
+      slowMemory = lookup.opened
+      await f.service.steer(id, 'queued')
+      const [queued] = f.runs.listSteers(id)
+      if (!queued) throw new Error('not queued')
+      nativeHold = false
+      if (kind === 'native') f.runs.steerNow(id, queued.id)
+      else answer.open()
+      await Bun.sleep(5)
+      await f.service.stop(id)
+      await run
+      slowMemory = undefined
+      acpOutcome = { text: 'done' }
+      await sendTo(f, kind, id, 'second')
+      lookup.open()
+      await Bun.sleep(5)
+      await sendTo(f, kind, id, 'third')
+      expect(users(f, id)).toEqual([
+        'user: first',
+        'user: queued',
+        'user: second',
+        'user: third',
+      ])
+    })
+  }
+})
