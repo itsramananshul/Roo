@@ -45,9 +45,9 @@ Object.assign(globalThis, {
 mock.module('@/modules/browser/agent-server-url.hooks', () => ({
   useAgentServerUrl: () => ({ baseUrl: 'http://roo' }),
 }))
-let theme = 'light'
+let mode = 'light'
 mock.module('@/components/theme-provider', () => ({
-  useTheme: () => ({ theme, setTheme: () => {} }),
+  useTheme: () => ({ theme: 'system', mode, setTheme: () => {} }),
 }))
 
 const { act, createElement, Fragment } = await import('react')
@@ -227,8 +227,8 @@ describe('DatabaseNoticeToast', () => {
     expect(told).toEqual([{ keys: [['database-notice', 'http://roo']] }])
   })
 
-  it("follows Roo's own theme, not the computer's", async () => {
-    for (theme of ['dark', 'light']) {
+  it('has the mode on screen, also when Roo is set to System', async () => {
+    for (mode of ['dark', 'light']) {
       await open()
       await answer()
       await frame()
@@ -236,7 +236,7 @@ describe('DatabaseNoticeToast', () => {
         document
           .querySelector('[data-sonner-toaster]')
           ?.getAttribute('data-sonner-theme'),
-      ).toBe(theme)
+      ).toBe(mode)
     }
   })
 })

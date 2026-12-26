@@ -12,11 +12,11 @@ import { useTheme } from '@/components/theme-provider'
  * @public
  */
 const Toaster = ({ ...props }: ToasterProps) => {
-  const { theme = 'system' } = useTheme()
+  const { mode = 'system' } = useTheme()
 
   return (
     <Sonner
-      theme={theme}
+      theme={mode}
       className="toaster group"
       closeButton
       icons={{
