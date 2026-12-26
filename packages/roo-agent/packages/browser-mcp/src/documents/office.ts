@@ -13,7 +13,8 @@
  */
 
 import JSZip from 'jszip'
-import { decodeXmlEntities, normalizeWhitespace } from './text'
+import { layOutTables, normalizeTables } from './tables'
+import { decodeXmlEntities } from './text'
 import { type DateStyles, dateText, parseDateStyles } from './xlsx-dates'
 import { formulaReader } from './xlsx-formulas'
 
@@ -41,7 +42,7 @@ export async function extractPptx(bytes: Uint8Array): Promise<OfficeText> {
   for (const [index, path] of slides.entries()) {
     const xml = await zip.file(path)?.async('string')
     if (!xml) continue
-    const text = drawingXmlToText(xml)
+    const text = markupToText(xml)
     parts.push(`--- Slide ${index + 1} ---\n${text}`)
   }
   return { text: parts.join('\n\n'), parts: slides.length }
@@ -218,31 +219,44 @@ function csvCell(value: string): string {
   return /[",\n\r]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value
 }
 
-/** WordprocessingML to text: paragraphs become lines, table cells tab-separated. */
+/** WordprocessingML to text. */
 function wordXmlToText(xml: string): string {
-  const text = xml
-    .replace(/<w:tab\b[^>]*\/>/g, '\t')
-    .replace(/<w:(?:br|cr)\b[^>]*\/>/g, '\n')
-    .replace(/<\/w:p>/g, '\n')
-    .replace(/<\/w:tc>/g, '\t')
-    .replace(/<\/w:tr>/g, '\n')
-    .replace(/<w:instrText\b[\s\S]*?<\/w:instrText>/g, '')
-    .replace(/<[^>]+>/g, '')
-  return normalizeWhitespace(
-    decodeXmlEntities(text)
-      .split('\n')
-      .map((line) => line.replace(/\t+$/, ''))
-      .join('\n'),
+  return markupToText(
+    xml
+      .replace(/<w:instrText\b[\s\S]*?<\/w:instrText>/g, '')
+      // Where a paragraph has its tab stops, not a tab in its text.
+      .replace(/<w:tabs>[\s\S]*?<\/w:tabs>/g, '')
+      .replace(/<w:tab\b[^>]*\/>/g, '\t')
+      .replace(/<w:cr\b[^>]*\/>/g, '\n')
+      .replace(
+        /<w:tc\b[^>]*>(?:\s*(?:<w:tcPr\s*\/>|<w:tcPr\b[^>]*>([\s\S]*?)<\/w:tcPr>))?/g,
+        (_cell, properties = '') => {
+          const span = /<w:gridSpan\b[^>]*w:val="(\d+)"/.exec(properties)?.[1]
+          return `<td colspan="${span ?? 1}">`
+        },
+      ),
   )
 }
 
-/** DrawingML (slides) to text: each `<a:p>` becomes a line. */
-function drawingXmlToText(xml: string): string {
-  const text = xml
-    .replace(/<a:br\b[^>]*\/>/g, '\n')
-    .replace(/<\/a:p>/g, '\n')
-    .replace(/<\/a:tc>/g, '\t')
-    .replace(/<\/a:tr>/g, '\n')
-    .replace(/<[^>]+>/g, '')
-  return normalizeWhitespace(decodeXmlEntities(text))
+/**
+ * The text of the markup that Word (`w:`) and slides (`a:`) lay out alike: a
+ * line for each paragraph and table row, an empty line after a table. A cell
+ * that belongs to a merged one is there, but empty.
+ */
+function markupToText(xml: string): string {
+  return normalizeTables(
+    decodeXmlEntities(
+      layOutTables(
+        xml
+          .replace(/<(\/?)[wa]:tbl(?=[\s>])[^>]*>/g, '<$1table>')
+          .replace(/<(\/?)[wa]:tr(?=[\s>])[^>]*>/g, '<$1tr>')
+          .replace(/<(\/?)[wa]:tc(?=[\s>])[^>]*>/g, '<$1td>'),
+        (part) =>
+          part
+            .replace(/<[wa]:br\b[^>]*\/>/g, '\n')
+            .replace(/<[wa]:p\b[^>]*\/>|<\/[wa]:p>/g, '\n')
+            .replace(/<[^>]+>/g, ''),
+      ),
+    ),
+  )
 }
