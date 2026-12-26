@@ -180,7 +180,7 @@ export async function jsClick(
   )
 }
 
-async function resolveObjectId(
+export async function resolveObjectId(
   session: ProtocolApi,
   backendNodeId: number,
 ): Promise<string> {

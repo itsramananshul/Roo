@@ -1,7 +1,8 @@
 import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
 import { pasteIntoCodeEditor } from './code-editor'
+import { enterText } from './enter-text'
 import { readFieldText, readFocusedFieldText } from './field'
-import { callOnElement } from './geometry'
+import { callOnElement, resolveObjectId } from './geometry'
 import { modifierBitmask, pressKeysFor } from './keyboard'
 
 /**
@@ -40,6 +41,22 @@ export async function typeFillText(
     signal?.throwIfAborted()
     if (i > 0) await lineBreak(keys)
     await type(line)
+  }
+}
+
+/** Fills a password field; see enter-text.ts for why not with the keyboard. */
+export async function enterPassword(
+  session: ProtocolApi,
+  backendNodeId: number,
+  value: string,
+  replace: boolean,
+): Promise<void> {
+  const field = await resolveObjectId(session, backendNodeId)
+  const text = asOneLine(value)
+  if ((await enterText(session, field, text, { replace })) === 'no focus') {
+    throw new Error(
+      'the page took the keyboard away from this password field, so the password was not filled completely. Take a new snapshot and look at what is in the way.',
+    )
   }
 }
 

@@ -3,6 +3,27 @@ import { pageWithFrame } from './focus-fight.test-support'
 
 const values = (fields: { value: string }[]) => fields.map((f) => f.value)
 
+describe('filling a password while a frame takes the keyboard', () => {
+  it('gives the frame nothing and the field all of it', async () => {
+    const { frame, fields, input } = pageWithFrame({
+      type: 'password',
+      steals: true,
+    })
+    await input.fill('e1', 'Fake-1 pass')
+    expect(frame.got).toBe('')
+    expect(values(fields)).toEqual(['Fake-1 pass'])
+  })
+
+  it('replaces the old password, or adds to it with clear:false', async () => {
+    const { fields, input } = pageWithFrame({ type: 'password' })
+    await input.fill('e1', 'old')
+    await input.fill('e1', 'new')
+    expect(values(fields)).toEqual(['new'])
+    await input.fill('e1', 'er', { clear: false })
+    expect(values(fields)).toEqual(['newer'])
+  })
+})
+
 describe('filling a code', () => {
   const anySite = () => {}
 

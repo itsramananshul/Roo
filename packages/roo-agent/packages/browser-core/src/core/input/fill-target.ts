@@ -41,6 +41,18 @@ export async function isTypedField(
   return (await callOnElement(session, backendNodeId, TYPED_FIELD_FN)) === true
 }
 
+export async function isPasswordField(
+  session: ProtocolApi,
+  backendNodeId: number,
+): Promise<boolean> {
+  const password = await callOnElement(
+    session,
+    backendNodeId,
+    "function(){return this.localName==='input'&&this.type==='password'}",
+  )
+  return password === true
+}
+
 // <body> is the active element when nothing is, and contains every field, so an
 // active element around this one only counts when it is the editor it is in.
 const HOLDS_FOCUS_FN = `function(){

@@ -16,9 +16,10 @@ import {
   assertTakesFiles,
   fieldTakingText,
   holdsFocus,
+  isPasswordField,
   isTypedField,
 } from './fill-target'
-import { typeFillText } from './fill-text'
+import { enterPassword, typeFillText } from './fill-text'
 import { ensureInputFocus } from './focus'
 import { type FocusedNode, focusedNode } from './focused-node'
 import {
@@ -276,6 +277,12 @@ export class Input {
     const late = await setPickerValue(session, backendNodeId, value)
     if (late !== undefined) {
       if (late !== backendNodeId) onReplaced?.(late)
+      return coords
+    }
+
+    if (value && (await isPasswordField(session, backendNodeId))) {
+      opts.signal?.throwIfAborted()
+      await enterPassword(session, backendNodeId, value, opts.clear !== false)
       return coords
     }
 
