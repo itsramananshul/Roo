@@ -7,7 +7,7 @@ import {
   type ToolContext,
   throwIfAborted,
 } from '../framework'
-import { ownFile } from '../own-file'
+import { type OwnFile, ownFile } from '../own-file'
 import { guardedFetch, readText } from '../stall-guard'
 import { pageFetch, waitForSettle } from '../web-read/page-access'
 import {
@@ -47,7 +47,6 @@ import {
   type RecordStopResult,
   readTextTrackExpression,
   recordingStatusExpression,
-  releaseFileExpression,
   releasePcmExpression,
   startRecordingExpression,
   stopRecordingExpression,
@@ -66,7 +65,8 @@ import { openMutedTab } from './workspace'
  *   then the audio, recognized on this machine
  *     file URL / Blob           -> fetched with the page's session, decoded
  *                                  by Web Audio faster than real time
- *                                  (Roo's own files are read from disk)
+ *                                  (Roo's own files are read from disk and
+ *                                  decoded in a blank tab, never in the page)
  *     MediaSource / HLS / other -> recorded while the element plays muted
  *                                  (real time divided by `speed`)
  *
@@ -83,7 +83,7 @@ export const TRANSCRIPT_LIMITS = {
   MAX_RECORD_SECONDS: 20 * 60,
   /** Target media seconds per recognized segment (one timestamp each). */
   SEGMENT_SECONDS: 30,
-  /** Bytes of one of Roo's own files handed to the page per evaluate. */
+  /** Bytes of one of Roo's own files handed to a blank tab per evaluate. */
   PUSH_BYTES: 3 * 1024 * 1024,
   /** Samples pulled from the page per evaluate (one minute, ~2.6 MB base64). */
   PULL_SAMPLES: PCM_SAMPLE_RATE * 60,
@@ -373,7 +373,7 @@ export const SPEECH_PCM: PcmFormat = {
   channels: 1,
 }
 
-/** Hands the page a file from disk, a part at a time. */
+/** Hands a blank tab a file from disk, a part at a time. */
 async function pushFile(
   session: ProtocolApi,
   path: string,
@@ -396,37 +396,55 @@ async function pushFile(
   }
 }
 
-/** Decodes [from, to) of a media file in `session`'s page. */
+export interface Decoding {
+  result: DecodeResult
+  audio?: CapturedAudio
+}
+
+/**
+ * Decodes [from, to) of a file of Roo's own in a blank tab that only Roo
+ * knows. The page that named the file must not get it: its scripts could
+ * read it, and it may be any website.
+ */
+export async function decodeOwnFile(
+  ctx: ToolContext,
+  file: OwnFile,
+  from: number,
+  to: number | null,
+  format?: PcmFormat,
+): Promise<Decoding> {
+  if (file.size > TRANSCRIPT_LIMITS.MAX_DECODE_BYTES) {
+    return { result: { ok: false, bytes: file.size, error: 'too large' } }
+  }
+  return inBackgroundTab(ctx, 'about:blank', 'load', async (tab) => {
+    await pushFile(tab, file.path, ctx.signal)
+    return decodeIn(tab, null, from, to, ctx.signal, format)
+  })
+}
+
+/**
+ * Decodes [from, to) of a media file in `session`'s page, which fetches
+ * `url`, or holds the file already when that is null (pushFile).
+ */
 export async function decodeIn(
   session: ProtocolApi,
-  url: string,
+  url: string | null,
   from: number,
   to: number | null,
   signal?: AbortSignal,
   format: PcmFormat = SPEECH_PCM,
-): Promise<{ result: DecodeResult; audio?: CapturedAudio }> {
-  const own = await ownFile(url)
-  if (own && own.size > TRANSCRIPT_LIMITS.MAX_DECODE_BYTES) {
-    return { result: { ok: false, bytes: own.size, error: 'too large' } }
-  }
-  let result: DecodeResult
-  try {
-    if (own) await pushFile(session, own.path, signal)
-    result = await evalPage<DecodeResult>(
-      session,
-      decodeAudioExpression({
-        url,
-        from,
-        to,
-        maxBytes: TRANSCRIPT_LIMITS.MAX_DECODE_BYTES,
-        sampleRate: format.sampleRate,
-        channels: format.channels,
-        pushed: own !== undefined,
-      }),
-    )
-  } finally {
-    if (own) await evalPage(session, releaseFileExpression()).catch(() => {})
-  }
+): Promise<Decoding> {
+  const result = await evalPage<DecodeResult>(
+    session,
+    decodeAudioExpression({
+      url,
+      from,
+      to,
+      maxBytes: TRANSCRIPT_LIMITS.MAX_DECODE_BYTES,
+      sampleRate: format.sampleRate,
+      channels: format.channels,
+    }),
+  )
   if (!result.ok || !result.samples) return { result }
   const pcm = await pullPcm(session, result.samples, signal)
   // The audio track may end before the video does (or before `to`): reaching
@@ -460,7 +478,10 @@ async function decodeAudio(
   notes: string[],
   format: PcmFormat,
 ): Promise<CapturedAudio | undefined> {
-  const first = await decodeIn(session, item.src, from, to, ctx.signal, format)
+  const own = await ownFile(item.src)
+  const first = own
+    ? await decodeOwnFile(ctx, own, from, to, format)
+    : await decodeIn(session, item.src, from, to, ctx.signal, format)
   if (first.audio) return first.audio
   let failure = first.result
   if (failure.fetchFailed && /^https?:/i.test(item.src)) {

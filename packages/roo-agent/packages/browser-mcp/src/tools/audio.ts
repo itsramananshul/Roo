@@ -12,6 +12,7 @@ import {
   type ToolResult,
 } from './framework'
 import { noteOutputSource } from './output-file'
+import { ownFile } from './own-file'
 import { guardedFetch, readBody } from './stall-guard'
 import { wrapUntrusted } from './trust-boundary'
 import { pcmTimeline, videoSpeechTranscriber } from './video/audio'
@@ -27,6 +28,7 @@ import { PCM_SAMPLE_RATE } from './video/page-scripts'
 import {
   type CapturedAudio,
   decodeIn,
+  decodeOwnFile,
   inBackgroundTab,
   recognizeCaptured,
   TRANSCRIPT_LIMITS,
@@ -274,9 +276,12 @@ async function decodeUrl(
   const end = to === undefined ? limit : Math.min(to, limit)
   let failure: string
   try {
-    const decoded = await inBackgroundTab(ctx, url, 'load', (session) =>
-      decodeIn(session, url, from, end, ctx.signal),
-    )
+    const own = await ownFile(url)
+    const decoded = own
+      ? await decodeOwnFile(ctx, own, from, end)
+      : await inBackgroundTab(ctx, url, 'load', (session) =>
+          decodeIn(session, url, from, end, ctx.signal),
+        )
     if (decoded.audio) {
       return {
         captured: decoded.audio,

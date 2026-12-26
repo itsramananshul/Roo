@@ -447,7 +447,10 @@ export interface DecodeResult {
   fetchFailed?: boolean
 }
 
-/** Hands the page one part of a file, for decodeAudioExpression to read. */
+/**
+ * Hands the page one part of a file, for decodeAudioExpression to read. The
+ * page's own scripts can read it too: only for a blank tab Roo opened.
+ */
 export function pushFileExpression(base64: string, first: boolean): string {
   return `(() => {
     const binary = atob(${JSON.stringify(base64)});
@@ -459,10 +462,6 @@ export function pushFileExpression(base64: string, first: boolean): string {
   })()`
 }
 
-export function releaseFileExpression(): string {
-  return `(() => { delete window[${FILE_KEY}]; return true; })()`
-}
-
 /**
  * Fetches a media file with the page's session and decodes its audio
  * faster than real time with Web Audio. An OfflineAudioContext at 16 kHz
@@ -470,7 +469,8 @@ export function releaseFileExpression(): string {
  * and the [from, to) range is kept as 16-bit PCM on the window until pulled.
  */
 export function decodeAudioExpression(input: {
-  url: string
+  /** null reads what pushFileExpression handed over instead. */
+  url: string | null
   from: number
   to: number | null
   maxBytes: number
@@ -478,13 +478,12 @@ export function decodeAudioExpression(input: {
   sampleRate?: number
   /** 1 mixes to mono (default); 2 keeps stereo, interleaved. */
   channels?: 1 | 2
-  /** Reads what pushFileExpression handed over instead of fetching `url`. */
-  pushed?: boolean
 }): string {
   const rate = input.sampleRate ?? PCM_SAMPLE_RATE
-  const source = input.pushed
-    ? `new Response(new Blob(window[${FILE_KEY}]))`
-    : `await fetch(${JSON.stringify(input.url)}, { credentials: 'include' })`
+  const source =
+    input.url === null
+      ? `new Response(new Blob((window[${FILE_KEY}] || []).splice(0)))`
+      : `await fetch(${JSON.stringify(input.url)}, { credentials: 'include' })`
   const outChannels = input.channels ?? 1
   return `(async () => {
     let response;

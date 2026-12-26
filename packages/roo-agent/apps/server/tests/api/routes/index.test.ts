@@ -7,6 +7,8 @@ import { describe, expect, it, mock } from 'bun:test'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { getToolOutputDir } from '@roo/browser-mcp/tool-output-dir'
+import { ownFile } from '@roo/browser-mcp/tools/own-file'
 import { APP_KEY_HEADER } from '@roo/shared/constants/app-key'
 import { Hono } from 'hono'
 import { KlavisService } from '../../../src/api/services/klavis'
@@ -402,6 +404,27 @@ describe('createApiRoutes', () => {
       expect(await get('/mcp', 'host.docker.internal')).not.toBe(403)
     } finally {
       server.stop(true)
+    }
+  })
+
+  it('tells the tools which address serves its own files', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'own-file-route-'))
+    const previous = process.env.ROO_DIR
+    process.env.ROO_DIR = dir
+    try {
+      createTestApp()
+      const path = join(await getToolOutputDir(), 'made.pdf')
+      writeFileSync(path, 'made')
+      const query = `/files/raw?path=${encodeURIComponent(path)}`
+      expect(await ownFile(`http://127.0.0.1:32123${query}`)).toEqual({
+        path,
+        size: 4,
+      })
+      expect(await ownFile(`http://127.0.0.1:32124${query}`)).toBeUndefined()
+    } finally {
+      if (previous === undefined) delete process.env.ROO_DIR
+      else process.env.ROO_DIR = previous
+      rmSync(dir, { recursive: true, force: true })
     }
   })
 
