@@ -4,8 +4,10 @@
  *
  *   act ─► classify target (act-commit-guard.ts)
  *          │ commit action?
- *          ├─► find(caller, key) ── found ─► refuse, unless repeat: true
- *          ├─► start(entry)            "started", written before the input
+ *          ├─► start(entry, once)      "started", written before the input
+ *          │     ├─ already noted ─► refuse, unless repeat: true
+ *          │     ├─ notes lost ────► refuse, unless repeat: true
+ *          │     └─ not saved ─────► refuse: a retry could do it twice
  *          ├─► run the action
  *          └─► settle(done | unknown), or discard when it provably never ran
  *
@@ -43,15 +45,34 @@ export interface ActionLedgerEntry {
 export type ActionLedgerStart = Omit<ActionLedgerEntry, 'status' | 'updatedAt'>
 
 /**
+ * Notes were lost (a damaged file), so an action without a note may still have
+ * been done. Thrown instead of answering "no note".
+ */
+export class ActionNotesLostError extends Error {
+  override name = 'ActionNotesLostError'
+}
+
+/**
  * Where commit actions are written down. Implementations must tolerate being
- * called concurrently; act awaits each call but never fails an action because
- * the ledger did (it catches and carries on).
+ * called concurrently. act runs an action only after `start` wrote it down;
+ * a failure to record how it ended never fails the action.
  */
 export interface ActionLedger {
-  /** The live (unexpired) note for this caller and key, if any. */
+  /**
+   * The live (unexpired) note for this caller and key, if any. Throws
+   * ActionNotesLostError when there is none but notes were lost.
+   */
   find(callerId: string, key: string): Promise<ActionLedgerEntry | undefined>
-  /** Writes a fresh `started` note, replacing any earlier one for the key. */
-  start(entry: ActionLedgerStart): Promise<void>
+  /**
+   * Writes a fresh `started` note, replacing any earlier one for the key.
+   * With `once`, an earlier live note is returned instead and nothing is
+   * written; checking and writing are one step, so of two calls at the same
+   * moment one gets the other's note. Throws when the note was not written.
+   */
+  start(
+    entry: ActionLedgerStart,
+    options?: { once?: boolean },
+  ): Promise<ActionLedgerEntry | undefined>
   /** Records how the action ended. A note that is gone stays gone. */
   settle(
     callerId: string,
@@ -71,6 +92,8 @@ export interface MemoryActionLedgerOptions {
   ttlMs?: number
   maxEntries?: number
   now?: () => number
+  /** When notes were lost, if they were; matters for one `ttlMs`. */
+  notesLostAt?: number
 }
 
 /**
@@ -83,6 +106,7 @@ export class MemoryActionLedger implements ActionLedger {
   private readonly ttlMs: number
   private readonly maxEntries: number
   private readonly now: () => number
+  private readonly lostAt: number | undefined
 
   constructor(
     initial: Iterable<ActionLedgerEntry> = [],
@@ -91,6 +115,7 @@ export class MemoryActionLedger implements ActionLedger {
     this.ttlMs = options.ttlMs ?? ACTION_LEDGER_TTL_MS
     this.maxEntries = options.maxEntries ?? ACTION_LEDGER_MAX_ENTRIES
     this.now = options.now ?? Date.now
+    this.lostAt = options.notesLostAt
     for (const entry of initial) {
       this.notes.set(noteId(entry.callerId, entry.key), { ...entry })
     }
@@ -101,12 +126,15 @@ export class MemoryActionLedger implements ActionLedger {
     callerId: string,
     key: string,
   ): Promise<ActionLedgerEntry | undefined> {
-    const entry = this.notes.get(noteId(callerId, key))
-    if (!entry || this.expired(entry)) return undefined
-    return { ...entry }
+    return this.lookUp(callerId, key)
   }
 
-  async start(entry: ActionLedgerStart): Promise<void> {
+  async start(
+    entry: ActionLedgerStart,
+    { once = false }: { once?: boolean } = {},
+  ): Promise<ActionLedgerEntry | undefined> {
+    const prior = once ? this.lookUp(entry.callerId, entry.key) : undefined
+    if (prior) return prior
     const id = noteId(entry.callerId, entry.key)
     // Re-inserting moves the note to the end, so the size cap drops the oldest.
     this.notes.delete(id)
@@ -116,6 +144,7 @@ export class MemoryActionLedger implements ActionLedger {
       updatedAt: entry.startedAt,
     })
     this.prune()
+    return undefined
   }
 
   async settle(
@@ -137,6 +166,21 @@ export class MemoryActionLedger implements ActionLedger {
   entries(): ActionLedgerEntry[] {
     this.prune()
     return [...this.notes.values()].map((entry) => ({ ...entry }))
+  }
+
+  /** When notes were lost, while the lost ones would still be live. */
+  notesLostAt(): number | undefined {
+    if (this.lostAt === undefined) return undefined
+    return this.now() - this.lostAt > this.ttlMs ? undefined : this.lostAt
+  }
+
+  private lookUp(callerId: string, key: string): ActionLedgerEntry | undefined {
+    const entry = this.notes.get(noteId(callerId, key))
+    if (entry && !this.expired(entry)) return { ...entry }
+    if (this.notesLostAt() !== undefined) {
+      throw new ActionNotesLostError('Notes of earlier actions were lost.')
+    }
+    return undefined
   }
 
   private expired(entry: ActionLedgerEntry): boolean {
