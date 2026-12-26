@@ -601,6 +601,8 @@ static class RooLauncher
         // ROO_DIR keeps the server's state (db\roo.sqlite) under Roo's data root.
         psi.EnvironmentVariables["ROO_DIR"] = dataDir;
         psi.EnvironmentVariables.Remove("BROWSEROS_DIR");
+        // With this the server moves connected apps to this session's port.
+        psi.EnvironmentVariables["ROO_MCP_PUBLIC_URL"] = "http://127.0.0.1:" + serverPort + "/mcp";
         // Requests from Roo's panel carry this origin.
         string trusted = Env("ROO_TRUSTED_ORIGINS");
         psi.EnvironmentVariables["ROO_TRUSTED_ORIGINS"] = trusted ?? ("chrome-extension://" + ExtensionId);

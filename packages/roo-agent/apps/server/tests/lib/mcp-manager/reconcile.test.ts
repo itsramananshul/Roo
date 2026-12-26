@@ -32,6 +32,8 @@ async function withTempMcpEnv<T>(
     ROO_DIR: process.env.ROO_DIR,
     CLAUDE_CONFIG_DIR: process.env.CLAUDE_CONFIG_DIR,
     HOME: process.env.HOME,
+    USERPROFILE: process.env.USERPROFILE,
+    XDG_CONFIG_HOME: process.env.XDG_CONFIG_HOME,
   }
   const rooDir = join(root, 'roo')
   const claudeConfigDir = join(root, 'claude-config')
@@ -43,6 +45,8 @@ async function withTempMcpEnv<T>(
     process.env.ROO_DIR = rooDir
     process.env.CLAUDE_CONFIG_DIR = claudeConfigDir
     process.env.HOME = homeDir
+    process.env.USERPROFILE = homeDir
+    process.env.XDG_CONFIG_HOME = join(homeDir, '.config')
     resetMcpManagerForTesting()
     return await run({ claudeConfigPath })
   } finally {
@@ -56,6 +60,8 @@ function restoreEnv(previous: {
   ROO_DIR?: string
   CLAUDE_CONFIG_DIR?: string
   HOME?: string
+  USERPROFILE?: string
+  XDG_CONFIG_HOME?: string
 }): void {
   for (const [key, value] of Object.entries(previous)) {
     if (value === undefined) {
@@ -289,6 +295,32 @@ describe('selfHealMcpLinks', () => {
       })
     },
   )
+
+  it('repairs the file Roo was connected through, not a newer one', async () => {
+    await withTempMcpEnv(async () => {
+      const dir = join(process.env.HOME as string, '.config', 'opencode')
+      await mkdir(dir, { recursive: true })
+      await writeFile(join(dir, 'opencode.jsonc'), '{}')
+      await installInto('opencode', 'http://127.0.0.1:9100/mcp')
+      expect(await readFile(join(dir, 'opencode.jsonc'), 'utf8')).toContain(
+        '9100',
+      )
+      // OpenCode's catalog entry prefers this file once it is there.
+      await writeFile(join(dir, 'opencode.json'), '{"model":"fake"}')
+
+      const result = await selfHealMcpLinks({
+        currentUrl: 'http://127.0.0.1:9105/mcp',
+      })
+
+      expect(result.affectedAgents).toEqual(['opencode'])
+      expect(await readFile(join(dir, 'opencode.jsonc'), 'utf8')).toContain(
+        '9105',
+      )
+      expect(await readFile(join(dir, 'opencode.json'), 'utf8')).toBe(
+        '{"model":"fake"}',
+      )
+    })
+  })
 
   it('still cleans up when no url is provided, skipping the reconcile', async () => {
     const stub = createStubMcpManager()

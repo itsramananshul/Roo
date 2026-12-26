@@ -100,12 +100,11 @@ export class Application {
     // Boot self-heal for the MCP integration. First drops Roo
     // from any agent no longer in the curated surface, then repairs
     // every remaining agent's Roo MCP URL against the proxy URL
-    // external clients actually reach. The agent server's own
-    // `serverPort` is NOT that URL: in production the browser proxies
-    // `/mcp` from a separately-configured proxy port. The URL repair
-    // only runs when the launching process passes the public URL via
-    // `ROO_MCP_PUBLIC_URL`; otherwise we'd rewrite every agent
-    // config with the wrong port. The non-curated cleanup needs no URL
+    // external clients actually reach. Only the launching process knows
+    // that URL, because the proxy port can differ from the agent server's
+    // own `serverPort`. Roo's launchers pass it via `ROO_MCP_PUBLIC_URL`;
+    // without it the URL repair is skipped, otherwise we'd rewrite every
+    // agent config with the wrong port. The non-curated cleanup needs no URL
     // and always runs. The UI's install flow records the correct URL
     // per click; this is the boot-time recovery path.
     const publicMcpUrl = readEnv('ROO_MCP_PUBLIC_URL')

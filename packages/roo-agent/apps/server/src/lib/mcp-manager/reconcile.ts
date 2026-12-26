@@ -112,12 +112,13 @@ async function relinkCurated(
   )
 
   const affected: McpAgentId[] = []
-  for (const { serverName, agent } of targets) {
+  for (const { serverName, agent, configPath } of targets) {
     const spec = rebuildSpec(serverName, input.currentUrl)
     try {
       await mgr.link({
         server: { name: serverName, spec },
         agent,
+        configPath,
         allowOverwrite: true,
       })
       affected.push(agent)

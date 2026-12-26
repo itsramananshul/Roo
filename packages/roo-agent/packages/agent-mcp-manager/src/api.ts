@@ -235,31 +235,41 @@ export async function rescan(
 ): Promise<RescanReport> {
   const manifestState = await readState(workspaceDir)
   const filterAgents = input?.agents
-  const referencedAgents = new Set<AgentId>()
+  // Read the file each link was written to. The default path can change
+  // later, when the user adds a file that comes first in the catalog.
+  const linkedPaths = new Map<AgentId, Set<string>>()
   for (const server of Object.values(manifestState.manifest.servers)) {
-    for (const agent of Object.keys(server.links)) {
+    for (const [agent, link] of Object.entries(server.links)) {
       const id = agent as AgentId
-      if (!filterAgents || filterAgents.includes(id)) referencedAgents.add(id)
+      if (!link || (filterAgents && !filterAgents.includes(id))) continue
+      const paths = linkedPaths.get(id) ?? new Set<string>()
+      linkedPaths.set(id, paths.add(link.configPath))
     }
   }
-  // One agent at a time, so a damaged or locked config costs only that agent.
-  const reports: RescanReport[] = []
+  // One file at a time, so a damaged or locked config costs only that agent.
+  const verified: RescanReport['verified'][number][] = []
+  const drifted: RescanReport['drifted'][number][] = []
+  const missing: RescanReport['missing'][number][] = []
   const failed: RescanReport['failed'][number][] = []
-  for (const agent of referencedAgents) {
-    try {
-      const state = await readState(workspaceDir, [agent])
-      reports.push(planRescan(state, { agents: [agent] }).rescan)
-    } catch (err) {
-      const reason = err instanceof Error ? err.message : String(err)
-      failed.push({ agent, reason })
+  for (const [agent, paths] of linkedPaths) {
+    for (const configPath of paths) {
+      const inThisFile = (item: { configPath: string }) =>
+        item.configPath === configPath
+      try {
+        const state = await readState(workspaceDir, [agent], {
+          overrides: { [agent]: configPath },
+        })
+        const { rescan: report } = planRescan(state, { agents: [agent] })
+        verified.push(...report.verified.filter(inThisFile))
+        drifted.push(...report.drifted.filter(inThisFile))
+        missing.push(...report.missing.filter(inThisFile))
+      } catch (err) {
+        const reason = err instanceof Error ? err.message : String(err)
+        failed.push({ agent, reason })
+      }
     }
   }
-  return {
-    verified: reports.flatMap((report) => report.verified),
-    drifted: reports.flatMap((report) => report.drifted),
-    missing: reports.flatMap((report) => report.missing),
-    failed,
-  }
+  return { verified, drifted, missing, failed }
 }
 
 // -------------------------------------------------------------------

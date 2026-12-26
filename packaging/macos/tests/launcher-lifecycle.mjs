@@ -38,6 +38,7 @@ if (role === 'browser' && !process.env.RELAUNCHED) {
   }
 }
 const ports = role === 'server' && JSON.parse(readFileSync(args[args.indexOf('--config') + 1], 'utf8')).ports
+if (role === 'server') appendFileSync(process.env.FAKE_LOG, 'address ' + process.pid + ' ' + process.env.ROO_MCP_PUBLIC_URL + '\n')
 const port = role === 'browser' ? Number(option('--remote-debugging-port')) : ports.server
 // Like the real server, it ends when the browser does not answer it.
 if (role === 'server' && process.env.SERVER_NEEDS_BROWSER) {
@@ -265,6 +266,14 @@ const cases = {
     process.kill(browser, 'SIGTERM')
     await delay(5000)
     assert.deepEqual(roo.alive('server'), [server])
+  },
+  async 'the server learns the address of the port Roo moved to'(roo) {
+    const other = createServer().listen(roo.ports.server, '127.0.0.1')
+    try {
+      roo.open()
+      await until('Roo to start', () => roo.healthy(roo.ports.server + 1))
+      assert.deepEqual(roo.events('address').map(event => event.text), [`http://127.0.0.1:${roo.ports.server + 1}/mcp`])
+    } finally { other.close() }
   },
   async 'opening Roo again while it runs only focuses it'(roo) {
     roo.open()
