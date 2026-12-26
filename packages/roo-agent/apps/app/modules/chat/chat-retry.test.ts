@@ -7,6 +7,7 @@
 import { describe, expect, it } from 'bun:test'
 import type { UIMessage } from 'ai'
 import {
+  lacksAnswer,
   lastRequest,
   retryStep,
   runRetryLastTurn,
@@ -204,6 +205,54 @@ describe('messages of an older version', () => {
       expect(messageFiles(asked)).toEqual([])
       const answered = [asked, old('assistant', parts)]
       expect(withRetriedTurn(answered).slice(0, 2)).toEqual(answered)
+    }
+  })
+})
+
+describe('lacksAnswer', () => {
+  const asked = said('p1', 'user', 'book a table')
+  const reply = said('r', 'assistant', 'Booked')
+  const cut = said('r', 'assistant', 'Looking', { replyCutOff: true })
+  const undelivered = said('n', 'user', 'near me', { undeliveredSteer: true })
+  const notice = said('w', 'assistant', 'Not saved', { rooNotice: true })
+  const abandoned = said('a', 'assistant', 'Not resumed', {
+    runAbandoned: 'too_old',
+  })
+  const goOn = said('g', 'user', 'go on', { turnContinued: true })
+  const blank: UIMessage = {
+    id: 'blank',
+    role: 'assistant',
+    parts: [{ type: 'step-start' }],
+  }
+
+  it('is true without a reply, or with one that broke off', () => {
+    for (const after of [
+      [],
+      [blank],
+      [undelivered],
+      [notice],
+      [abandoned],
+      [cut],
+      [cut, notice],
+      [cut, undelivered],
+      [cut, goOn],
+      [reply, said('p2', 'user', 'and a taxi')],
+    ]) {
+      expect(lacksAnswer([asked, ...after])).toBe(true)
+    }
+  })
+
+  it('is false with a complete reply, or without a request', () => {
+    for (const messages of [
+      [],
+      [notice],
+      [reply],
+      [asked, reply],
+      [asked, reply, notice],
+      [asked, reply, undelivered],
+      [asked, cut, goOn, reply],
+    ]) {
+      expect(lacksAnswer(messages)).toBe(false)
     }
   })
 })

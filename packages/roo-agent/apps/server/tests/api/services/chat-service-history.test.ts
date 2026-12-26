@@ -1494,7 +1494,7 @@ describe('Try again of a message that something else followed', () => {
     acpOutcome = { text: 'mail sent' }
     await (await f.acp(id, 'SEND-MAIL', again)).text()
     expect(JSON.stringify(acpPrompts.at(-1)?.at(-1)?.parts)).toContain(
-      'earlier request was cut off by an error, and the user asked you to try again: \\"SEND-MAIL',
+      'earlier request was cut off, and the user asked you to try again: \\"SEND-MAIL',
     )
   })
 })
@@ -3288,6 +3288,60 @@ describe('a message that got no answer, told to its agent later', () => {
       )
       await sendTo(f, kind, id, 'weather?')
       expect(heard(kind)).not.toContain(STOPPED)
+    })
+
+    for (const restart of [false, true]) {
+      it(`goes on${restart ? ' after a restart' : ''} from what ${kind} had begun to answer on Try again`, async () => {
+        let f = fixture()
+        const id = crypto.randomUUID()
+        const asked = { messageId: 'm1' }
+        await stopped(f, kind, id, 'mail Bob', 'I open the mail', asked)
+        expect(f.rows.get(id).messages.at(-1).metadata?.replyCutOff).toBe(true)
+        if (restart) f = again(f)
+        await sendTo(f, kind, id, 'mail Bob', { ...asked, retry: true })
+        expect(heard(kind)).toMatch(
+          /previous reply was cut off, .*Continue the task from where you stopped/,
+        )
+        expect(f.rows.get(id).messages.at(-2).metadata).toMatchObject({
+          turnContinued: true,
+          triedAgain: true,
+        })
+        expect(transcript(f.rows.get(id))).toEqual([
+          'user: mail Bob',
+          'assistant: I open the mail',
+          expect.stringMatching(/^user: .*cut off/),
+          'assistant: done',
+        ])
+        expect(f.rows.get(id).messages.at(-1).metadata?.replyCutOff).toBe(
+          undefined,
+        )
+      })
+    }
+
+    it(`leaves a finished reply alone when ${kind} is stopped after it`, async () => {
+      const f = fixture()
+      const id = crypto.randomUUID()
+      acpOutcome = { text: 'Booked' }
+      script = () => reply('Booked')
+      let begin = () => {}
+      slowMemory = new Promise((resolve) => {
+        begin = resolve
+      })
+      const sent = sendTo(f, kind, id, 'book it', { memoryEnabled: true })
+      await Bun.sleep(20)
+      f.runs.enqueueSteer(id, 'mail Bob', 's1')
+      // The next turn is still being prepared when the user stops.
+      slowMemory = new Promise(() => {})
+      begin()
+      await Bun.sleep(20)
+      expect(transcript(f.rows.get(id))).toContain('assistant: Booked')
+      await f.service.stop(id)
+      await sent
+      await Bun.sleep(5)
+      const messages: UIMessage[] = f.rows.get(id).messages
+      expect(messages.map((each) => each.metadata)).not.toContainEqual(
+        expect.objectContaining({ replyCutOff: true }),
+      )
     })
 
     it(`is not done either when "steer now" cut it off for ${kind}`, async () => {

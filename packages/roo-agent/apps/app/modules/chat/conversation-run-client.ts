@@ -17,6 +17,12 @@ export interface ConversationRunState {
   incognito?: boolean
 }
 
+class RunStateError extends Error {
+  constructor(readonly status: number) {
+    super(`Failed to load active conversation (${status})`)
+  }
+}
+
 export async function fetchConversationRunState(
   serverUrl: string,
   conversationId: string,
@@ -28,13 +34,36 @@ export async function fetchConversationRunState(
     { cache: 'no-store', ...(signal && { signal }) },
   )
   if (!response.ok) {
-    throw new Error(`Failed to load active conversation (${response.status})`)
+    throw new RunStateError(response.status)
   }
   const value: unknown = await response.json()
   if (!isConversationRunState(value)) {
     throw new Error('Invalid active conversation state')
   }
   return value
+}
+
+/**
+ * The same, telling a conversation without a run (undefined) from one that
+ * cannot be told about now: the server does not answer, or it has yet to
+ * resume the run after a restart.
+ */
+export async function askConversationRunState(
+  serverUrl: string,
+  conversationId: string,
+  signal: AbortSignal,
+): Promise<ConversationRunState | 'unknown' | undefined> {
+  try {
+    return await fetchConversationRunState(
+      serverUrl,
+      conversationId,
+      fetch,
+      signal,
+    )
+  } catch (error) {
+    const isGone = error instanceof RunStateError && error.status === 404
+    return isGone ? undefined : 'unknown'
+  }
 }
 
 export function conversationReconnectUrl(

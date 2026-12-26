@@ -19,10 +19,10 @@ import { quoteRequest, withoutHalfSigns } from './run-recovery'
 
 /** What the agent is told when its reply broke off and the user tries again. */
 export const CONTINUE_AFTER_FAILURE_MESSAGE =
-  'Your previous reply was cut off by an error, and the user asked you to try again. Continue the task from where you stopped. Do not repeat what you already said or redo steps that already succeeded. If you cannot tell whether an action went through (a submission, a message, a purchase), check before repeating it.'
+  'Your previous reply was cut off, and the user asked you to try again. Continue the task from where you stopped. Do not repeat what you already said or redo steps that already succeeded. If you cannot tell whether an action went through (a submission, a message, a purchase), check before repeating it.'
 
-/** Message metadata on a reply whose turn failed before it was finished. */
-export interface ReplyCutOffMetadata {
+/** Message metadata on a reply whose turn failed or was stopped halfway. */
+interface ReplyCutOffMetadata {
   replyCutOff: true
 }
 
@@ -348,6 +348,19 @@ function asksToCheck(
   return !reply || !isBrokenReply(reply)
 }
 
+/** Marks the reply of the turn that a message opened. False without one. */
+export function markCutOff(messages: UIMessage[], openedBy: string): boolean {
+  const start = messages.findIndex((message) => message.id === openedBy)
+  const reply = start < 0 ? undefined : messages.slice(start).findLast(isReply)
+  if (!reply) return false
+  // In place: a model provider's own replies are known by the object.
+  reply.metadata = {
+    ...(reply.metadata as object | undefined),
+    replyCutOff: true,
+  } satisfies ReplyCutOffMetadata
+  return true
+}
+
 function isBrokenReply(message: UIMessage): boolean {
   const metadata = message.metadata as Record<string, unknown> | undefined
   return metadata?.replyCutOff === true || metadata?.runAbandoned !== undefined
@@ -366,7 +379,7 @@ export function continueMessage(
       ? first
       : `${first}\n\nThe user then added this, which counts where it differs: ${added.join(', then ')}`
   return plan.kind === 'continue'
-    ? `Your reply to this earlier request was cut off by an error, and the user asked you to try again: ${asked}\n\nIf that task was finished since, do none of it again and only say briefly what the result was. If it was not, continue it from where you stopped. Do not repeat what you already said or redo steps that already succeeded. If you cannot tell whether an action went through (a submission, a message, a purchase), check before repeating it.`
+    ? `Your reply to this earlier request was cut off, and the user asked you to try again: ${asked}\n\nIf that task was finished since, do none of it again and only say briefly what the result was. If it was not, continue it from where you stopped. Do not repeat what you already said or redo steps that already succeeded. If you cannot tell whether an action went through (a submission, a message, a purchase), check before repeating it.`
     : `The user asked you to try again, because they may not have received all of your reply to this request: ${asked}\n\nIf that task is finished, do none of it again and only say briefly what the result was. If it is not, ${plan.kind === 'unsure' ? 'do it now, or ' : ''}continue from where you stopped. If you cannot tell whether an action went through (a submission, a message, a purchase), check before repeating it.`
 }
 
@@ -409,7 +422,7 @@ export function handOverMessage(
         ]
       : []),
     plan.kind === 'continue'
-      ? 'The reply was cut off by an error, and the user now asks you to try again.'
+      ? 'The reply was cut off, and the user now asks you to try again.'
       : 'It may be finished, but the user may not have received all of the reply and now asks you to try again.',
     ...(told ? [`What another agent said and did:\n${told}`] : []),
     ...(!told && !knows

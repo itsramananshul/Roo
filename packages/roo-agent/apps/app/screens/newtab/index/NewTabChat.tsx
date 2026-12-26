@@ -10,7 +10,7 @@ import { useActiveConversation } from '@/modules/conversations/active-conversati
 import { conversationTitle } from '@/modules/conversations/history-list'
 import { AskUserCards } from '@/screens/sidepanel/index/AskUserCard'
 import { ChatEmptyState } from '@/screens/sidepanel/index/ChatEmptyState'
-import { ChatError } from '@/screens/sidepanel/index/ChatError'
+import { ChatError, UnansweredTurn } from '@/screens/sidepanel/index/ChatError'
 import { ChatFooter } from '@/screens/sidepanel/index/ChatFooter'
 import { ChatHeader } from '@/screens/sidepanel/index/ChatHeader'
 import { ChatMessages } from '@/screens/sidepanel/index/ChatMessages'
@@ -28,6 +28,7 @@ export const NewTabChat: FC = () => {
     status,
     agentUrlError,
     chatError,
+    isUnanswered,
     canSend,
     getActionForMessage,
     isRestoringConversation,
@@ -216,6 +217,9 @@ export const NewTabChat: FC = () => {
             }}
             providerType={selectedProvider?.type}
           />
+        )}
+        {isUnanswered && (
+          <UnansweredTurn onRetry={() => void retryLastTurn()} />
         )}
         {noTarget && (
           <NoProviderNotice blocked={sendBlocked} variant="inline" />

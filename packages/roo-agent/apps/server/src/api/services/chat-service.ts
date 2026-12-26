@@ -172,8 +172,8 @@ import {
   isReply,
   isServerNote,
   lastTurnOpener,
+  markCutOff,
   planRetry,
-  type ReplyCutOffMetadata,
   requestIn,
   restOfTurn,
   type TakesOverMetadata,
@@ -379,6 +379,10 @@ export class ChatService {
   private readonly runTargets = new Map<string, ChatRequest['target']>()
   /** Conversations whose turn in progress has begun its answer. */
   private readonly answering = new Set<string>()
+  /** Conversations whose last turn has not come to its own end. */
+  private readonly unfinishedTurns = new Set<string>()
+  /** By conversation, the turn that was stopped before it wrote its reply. */
+  private readonly cutOffTurns = new Map<string, string>()
   /** Marked messages of a stopped turn, which may still write its history. */
   private readonly stoppedMessages = new Map<string, UIMessage[]>()
   /** The save of each conversation that was asked for last. */
@@ -735,6 +739,7 @@ export class ChatService {
         onAdmitted?.()
         this.deletedConversations.delete(request.conversationId)
         this.stoppedMessages.delete(request.conversationId)
+        this.cutOffTurns.delete(request.conversationId)
         await this.keepInterruptedRun(request, resumption)
         const asked = await this.resolveRetry(request, isAcp)
         // A follow-up or resumed run brings the mode of the request it goes on
@@ -808,9 +813,7 @@ export class ChatService {
         void siteRecipeRecorder
           .finish(request.conversationId, status === 'completed')
           .catch(() => undefined)
-        if (status === 'failed' && openedBy) {
-          this.markReplyCutOff(request, isAcp, openedBy, publish)
-        }
+        this.settleReply(request, isAcp, status, openedBy, publish)
         // One that could not even start is noted by who resumed it.
         if (status === 'failed' && isStarted && resumption) {
           this.noteFailedResume(request, isAcp, publish)
@@ -1366,6 +1369,7 @@ export class ChatService {
         updateMessages,
       )
       liveTurn = turn
+      this.unfinishedTurns.add(request.conversationId)
       // Changed while this turn was being prepared in the old mode.
       if (this.accessModes.get(request.conversationId) !== mode) {
         applyAccessMode()
@@ -1392,6 +1396,9 @@ export class ChatService {
         const outcome: TurnOutcome = interrupted
           ? { produced: ended.produced, errored: false, openEnded: true }
           : ended
+        if (!interrupted && !ended.errored && !abortSignal.aborted) {
+          this.unfinishedTurns.delete(request.conversationId)
+        }
         interrupted = false
         const changedMode = accessModeChanged
           ? this.accessModes.get(request.conversationId)
@@ -1636,7 +1643,7 @@ export class ChatService {
     }
     this.takesOver.set(request, asked.id)
     this.internalNotes.set(request, {
-      metadata: TURN_CONTINUED_METADATA,
+      metadata: { ...TURN_CONTINUED_METADATA, triedAgain: true },
       userText: asked.text,
     })
     // A note that got no answer is replaced, like a message would be.
@@ -1752,31 +1759,54 @@ export class ChatService {
       : this.deps.sessionStore.get(conversationId)?.agent.messages
   }
 
+  /** Marks the last reply of a run that ended before that reply did. */
+  private settleReply(
+    request: HydratedChatRequest,
+    isAcp: boolean,
+    status: string,
+    openedBy: string | undefined,
+    publish: ((messages: UIMessage[]) => boolean) | undefined,
+  ): void {
+    const { conversationId } = request
+    // Stopped after the last word of a reply, that reply is complete.
+    const isStopped =
+      status === 'aborted' && this.unfinishedTurns.has(conversationId)
+    this.unfinishedTurns.delete(conversationId)
+    if (!openedBy || (status !== 'failed' && !isStopped)) return
+    const isMarked = this.markReplyCutOff(request, isAcp, openedBy, publish)
+    if (!isMarked && isStopped) this.cutOffTurns.set(conversationId, openedBy)
+  }
+
   /**
-   * Marks the reply of a failed turn, so that Try again goes on from it, also
-   * after a restart, instead of taking it for a finished one.
+   * Marks the reply of a turn that failed or was stopped, so that Try again
+   * goes on from it, also after a restart, instead of taking it for a finished
+   * one.
    */
   private markReplyCutOff(
     request: HydratedChatRequest,
     isAcp: boolean,
     openedBy: string,
     publish: ((messages: UIMessage[]) => boolean) | undefined,
-  ): void {
+  ): boolean {
     const history = this.liveHistory(request, isAcp)
-    if (!history) return
-    const start = history.findIndex((message) => message.id === openedBy)
-    const reply = start < 0 ? undefined : history.slice(start).findLast(isReply)
-    if (!reply) return
-    // In place: a model provider's own replies are known by the object.
-    reply.metadata = {
-      ...(reply.metadata as object | undefined),
-      replyCutOff: true,
-    } satisfies ReplyCutOffMetadata
+    if (!history || !markCutOff(history, openedBy)) return false
     publish?.(history)
     const saved = this.savedAs.get(request.conversationId)
     if (saved && shouldPersist(request)) {
       void this.persistConversation({ ...saved, messages: [...history] })
     }
+    return true
+  }
+
+  /** The same for a reply that its turn writes only after it was stopped. */
+  private markLateReply(
+    conversationId: string,
+    openedBy: string,
+    history: UIMessage[],
+  ): void {
+    if (this.cutOffTurns.get(conversationId) !== openedBy) return
+    this.cutOffTurns.delete(conversationId)
+    markCutOff(history, openedBy)
   }
 
   /**
@@ -2778,6 +2808,11 @@ export class ChatService {
               ...(this.undeliveredSteers.get(request.conversationId) ?? []),
             ],
           )
+          this.markLateReply(
+            request.conversationId,
+            wrappedUserMessageId,
+            session.agent.messages,
+          )
           const known = new Set(messagesBeforeTurn)
           session.ownReplies ??= new WeakSet()
           for (const message of session.agent.messages) {
@@ -2873,6 +2908,8 @@ export class ChatService {
     this.latestSaves.delete(conversationId)
     this.unsaved.delete(conversationId)
     this.answering.delete(conversationId)
+    this.unfinishedTurns.delete(conversationId)
+    this.cutOffTurns.delete(conversationId)
     this.stoppedMessages.delete(conversationId)
     this.accessModes.delete(conversationId)
     this.unreadModes.delete(conversationId)
@@ -3085,6 +3122,7 @@ export class ChatService {
             (message) => !existingIds.has(message.id) && !isBlankReply(message),
           ),
         )
+        this.markLateReply(request.conversationId, messageId, history)
         // A stop can settle the run before this callback lands; keep the
         // instructions it never delivered after the partial reply.
         const pending = new Set(

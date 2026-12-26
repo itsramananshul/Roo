@@ -67,10 +67,12 @@ export interface RunResumedMetadata {
 
 /**
  * Message metadata on the internal note that continues a turn cut off by a
- * transient provider error (turn-chain.ts RESUME_AFTER_ERROR_MESSAGE).
+ * transient provider error (turn-chain.ts RESUME_AFTER_ERROR_MESSAGE), or one
+ * that the user tries again.
  */
 export interface TurnContinuedMetadata {
   turnContinued: true
+  triedAgain?: true
 }
 
 /**
