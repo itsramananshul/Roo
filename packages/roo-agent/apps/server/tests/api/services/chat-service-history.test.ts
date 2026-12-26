@@ -9,7 +9,7 @@
  * MCP-backed session construction is replaced.
  */
 
-import { beforeEach, describe, expect, it, mock } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test'
 import type { LanguageModelV3StreamPart } from '@ai-sdk/provider'
 import { createUIMessageStream, ToolLoopAgent, type UIMessage } from 'ai'
 import { MockLanguageModelV3 } from 'ai/test'
@@ -17,12 +17,15 @@ import {
   AcpAgentSessionBusyError,
   type AcpAgentStreamInput,
 } from '../../../src/lib/agents/acp/acp-agent-runtime'
+import type { SaveConversationInput } from '../../../src/lib/conversations/conversation-store'
 
 type Script = () => LanguageModelV3StreamPart[]
 
 let script: Script = () => reply('ok')
 /** Makes a model provider's turn fail while it is being set up. */
 let cannotStart = false
+/** Keeps a model provider's session from being built until this settles. */
+let slowSetup: Promise<void> | undefined
 /** What the model was sent for each reply, in order. */
 const prompts: string[] = []
 /** Keeps a model provider's reply going until its turn is aborted. */
@@ -39,6 +42,7 @@ mock.module('../../../src/agent/ai-sdk-agent', () => ({
       resolvedConfig: (typeof builtWith)[number]
       drainSteers: () => string[]
     }) => {
+      await slowSetup
       nextStep = input.drainSteers
       builtWith.push(input.resolvedConfig)
       const toolLoopAgent = new ToolLoopAgent({
@@ -205,16 +209,29 @@ function fixture(
     } as never,
     conversationStore: {
       get: async (id: string) => {
-        if (readFails) throw new Error('database is locked')
+        reads += 1
+        if (readFails || failsRead(reads)) {
+          throw new Error('database is locked')
+        }
         return structuredClone(rows.get(id)) ?? null
       },
-      save: async (input: { id: string }) => {
+      save: async (input: SaveConversationInput) => {
+        const kept = new Set([
+          ...input.messages.map((each) => each.id),
+          ...(input.removes ?? []),
+        ])
+        for (const each of rows.get(input.id)?.messages ?? []) {
+          if (!kept.has(each.id)) leftOut.push(each)
+        }
         rows.set(input.id, structuredClone(input))
         return input
       },
     } as never,
     memory: {
-      retrieve: async () => undefined,
+      retrieve: async () => {
+        await slowMemory
+        return undefined
+      },
       learn: async () => {},
     } as never,
     runStates: {
@@ -290,8 +307,15 @@ function sessionOf(f: ReturnType<typeof fixture>, id: string) {
 /** What a CLI agent was handed for each turn, in order. */
 const acpPrompts: UIMessage[][] = []
 
+/** Saved messages that a save dropped without naming them. */
+const leftOut: UIMessage[] = []
 /** Makes reading a saved conversation fail. */
 let readFails = false
+/** The same for some reads only, by their number. */
+let failsRead: (read: number) => boolean = () => false
+let reads = 0
+/** Keeps a turn from getting past its memory lookup until this settles. */
+let slowMemory: Promise<void> | undefined
 let acpOutcome: {
   text?: string
   error?: string
@@ -312,6 +336,10 @@ function transcript(row: { messages: UIMessage[] } | undefined): string[] {
   )
 }
 
+afterEach(() => {
+  expect(leftOut.splice(0)).toEqual([])
+})
+
 beforeEach(() => {
   script = () => reply('ok')
   acpOutcome = { text: 'done' }
@@ -319,7 +347,11 @@ beforeEach(() => {
   prompts.length = 0
   acpPrompts.length = 0
   readFails = false
+  failsRead = () => false
+  reads = 0
   cannotStart = false
+  slowSetup = undefined
+  slowMemory = undefined
   nativeHold = false
 })
 
@@ -2043,5 +2075,89 @@ describe('the state of a run whose first turn is being prepared', () => {
       const sent = await going
       if (typeof sent !== 'string') await sent.text()
     })
+  }
+})
+
+/** Sends a message and gives the whole reply, or '' when it was refused. */
+async function sendTo(
+  f: ReturnType<typeof fixture>,
+  kind: 'native' | 'acp',
+  id: string,
+  text: string,
+  extra: Record<string, unknown> = {},
+): Promise<string> {
+  try {
+    const reply = await f[kind](id, text, extra)
+    return typeof reply === 'string' ? reply : await reply.text()
+  } catch {
+    return ''
+  }
+}
+
+const savedRow = (kind: 'native' | 'acp', id: string) => ({
+  id,
+  targetType: kind === 'native' ? 'browseros' : 'claude',
+  ...(kind === 'acp' && { agentId: AGENT_ID }),
+  messages: [
+    message('user', 'plan my trip'),
+    message('assistant', 'Plan'),
+    message('user', 'and the hotel?'),
+    message('assistant', 'Booked'),
+  ],
+})
+const SAVED = [
+  'user: plan my trip',
+  'assistant: Plan',
+  'user: and the hotel?',
+  'assistant: Booked',
+]
+
+describe('a saved conversation that can only sometimes be read', () => {
+  const ends = {
+    answers: () => {},
+    fails: () => {
+      script = () => [{ type: 'error', error: new Error('invalid api key') }]
+      acpOutcome = { error: 'boom' }
+    },
+    'cannot start': () => {
+      cannotStart = true
+      acpOutcome = { busy: true }
+    },
+  }
+  for (const kind of ['native', 'acp'] as const) {
+    for (const [end, begin] of Object.entries(ends)) {
+      it(`never loses its older turns when ${kind} ${end}`, async () => {
+        // Every way in which the first seven reads can fail.
+        for (let pattern = 1; pattern < 128; pattern++) {
+          const f = fixture()
+          const id = crypto.randomUUID()
+          const row = savedRow(kind, id)
+          f.rows.set(id, row)
+          const previousConversation = row.messages.map((each) => ({
+            id: each.id,
+            role: each.role,
+            content: each.parts[0]?.type === 'text' ? each.parts[0].text : '',
+          }))
+          const extra = pattern % 2 ? { previousConversation } : {}
+          begin()
+          reads = 0
+          failsRead = (read) => ((pattern >> (read - 1)) & 1) === 1
+          await sendTo(f, kind, id, 'new', extra)
+          await Bun.sleep(0)
+          const after = transcript(f.rows.get(id)).slice(0, 4)
+          expect([pattern, after]).toEqual([pattern, SAVED])
+
+          script = () => reply('ok')
+          acpOutcome = { text: 'ok' }
+          cannotStart = false
+          await sendTo(f, kind, id, 'next', extra)
+          failsRead = () => false
+          await sendTo(f, kind, id, 'last', extra)
+          const all = transcript(f.rows.get(id))
+          expect([pattern, all.slice(0, 4)]).toEqual([pattern, SAVED])
+          expect(all.slice(-2)).toEqual(['user: last', 'assistant: ok'])
+        }
+      })
+    }
   }
 })

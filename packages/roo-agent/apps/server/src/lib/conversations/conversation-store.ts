@@ -10,6 +10,10 @@ import {
 } from '@roo/shared/schemas/agent'
 import type { UIMessage } from 'ai'
 import { desc, eq, or, type SQL, sql } from 'drizzle-orm'
+import {
+  historyOwner,
+  withSavedBy,
+} from '../../api/services/conversation-owners'
 import { getDb, type RooDatabase } from '../db'
 import {
   type ConversationRow,
@@ -58,6 +62,11 @@ export interface ConversationDetail extends ConversationSummary {
 export interface SaveConversationInput {
   id: string
   messages: UIMessage[]
+  /**
+   * Ids of saved messages that `messages` leaves out on purpose. Any other
+   * saved message that is missing there stays in the chat.
+   */
+  removes?: readonly string[]
   targetType: ConversationTargetType
   origin?: string
   agentId?: string
@@ -72,6 +81,10 @@ export interface SaveConversationInput {
 export interface ConversationStore {
   list(): Promise<ConversationSummary[]>
   get(id: string): Promise<ConversationDetail | null>
+  /**
+   * Saves a chat, and never drops a saved message that the caller did not name
+   * in `removes`: a caller that lacks one may just have failed to read it.
+   */
   save(input: SaveConversationInput): Promise<ConversationSummary>
   /**
    * Insert only when the conversation is absent; returns null if a row already
@@ -217,7 +230,7 @@ export class DbConversationStore implements ConversationStore {
   }
 
   async save(input: SaveConversationInput): Promise<ConversationSummary> {
-    return this.withWriteLock(async () => this.upsert(input, input.messages))
+    return this.withWriteLock(async () => this.upsert(input))
   }
 
   async insertIfAbsent(
@@ -230,7 +243,7 @@ export class DbConversationStore implements ConversationStore {
         .where(eq(conversations.id, input.id))
         .get()
       if (existing) return null
-      return this.upsert(input, input.messages)
+      return this.upsert(input)
     })
   }
 
@@ -392,10 +405,7 @@ export class DbConversationStore implements ConversationStore {
     )
   }
 
-  private upsert(
-    input: SaveConversationInput,
-    messages: UIMessage[],
-  ): ConversationSummary {
+  private upsert(input: SaveConversationInput): ConversationSummary {
     const now = Date.now()
     const existing =
       this.db
@@ -403,6 +413,9 @@ export class DbConversationStore implements ConversationStore {
         .from(conversations)
         .where(eq(conversations.id, input.id))
         .get() ?? null
+    const messages = existing
+      ? withUnnamedMessages(existing, input)
+      : input.messages
     const row: ConversationRow = {
       id: input.id,
       messages,
@@ -496,6 +509,44 @@ function withMessageIds(messages: UIMessage[]): UIMessage[] {
   return messages.map((message, index) =>
     message.id ? message : { ...message, id: `saved-${index}` },
   )
+}
+
+/**
+ * The messages to save, plus each saved one that they lack and that was not
+ * named as removed, right behind the message it followed.
+ */
+function withUnnamedMessages(
+  existing: ConversationRow,
+  input: SaveConversationInput,
+): UIMessage[] {
+  const isKnown = new Set([
+    ...input.messages.map((message) => message.id),
+    ...(input.removes ?? []),
+  ])
+  const stored = {
+    messages: withMessageIds(existing.messages),
+    targetType: existing.targetType,
+    agentId: existing.agentId ?? undefined,
+  }
+  if (stored.messages.every(({ id }) => isKnown.has(id))) return input.messages
+  logger.warn('Kept saved messages that a save left out', {
+    conversationId: input.id,
+  })
+  const changesOwner =
+    historyOwner(stored.targetType, stored.agentId) !==
+    historyOwner(input.targetType, input.agentId)
+  const messages = [...input.messages]
+  let next = 0
+  for (const message of changesOwner ? withSavedBy(stored) : stored.messages) {
+    if (isKnown.has(message.id)) {
+      const index = messages.findIndex(({ id }) => id === message.id)
+      if (index >= 0) next = index + 1
+    } else {
+      messages.splice(next, 0, message)
+      next += 1
+    }
+  }
+  return messages
 }
 
 function isInternalNote(message: UIMessage): boolean {
