@@ -1,5 +1,6 @@
 import { unwrapRooToolCall } from '@roo/shared/mcp/agent-tool-call'
 import type { UIMessage } from 'ai'
+import { partsOf } from '@/modules/chat/message-parts'
 import { mergeDuplicateToolParts } from '@/modules/chat/tool-part-merge'
 
 export type ToolInvocationState =
@@ -86,7 +87,7 @@ export const getMessageSegments = (
   }
 
   // Older saved ACP chats hold each tool call twice; show it once.
-  const parts = mergeDuplicateToolParts(message.parts)
+  const parts = mergeDuplicateToolParts(partsOf(message))
   for (let i = 0; i < parts.length; i++) {
     const part = parts[i]
 

@@ -66,4 +66,9 @@ describe('getMessageSegments', () => {
     ])
     expect(workingHost(batch.tools)).toBe('shop.example')
   })
+
+  test('shows a message of an older version, without parts, as empty', () => {
+    const message = { id: 'old', role: 'assistant' } as unknown as UIMessage
+    expect(getMessageSegments(message, true, false)).toEqual([])
+  })
 })

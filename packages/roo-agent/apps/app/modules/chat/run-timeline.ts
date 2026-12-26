@@ -2,6 +2,7 @@ import { STOPPED_TOOL_ERROR_TEXT } from '@roo/shared/constants/tool-results'
 import type { UIMessage } from 'ai'
 import type { ExecutionStepRecord } from '@/lib/execution-history/types'
 import { messagePlainText } from './conversation-branch'
+import { partsOf } from './message-parts'
 import { mergeDuplicateToolParts } from './tool-part-merge'
 
 /**
@@ -291,7 +292,7 @@ export function buildRunTimeline(
 ): TimelineTurn[] {
   const storedImages = new Map<string, TimelineImage[]>()
   for (const message of storedMessages) {
-    for (const part of message.parts) {
+    for (const part of partsOf(message)) {
       if (!isToolPart(part)) continue
       const tool = part as unknown as ToolLikePart
       const images = extractToolImages(tool.output)
@@ -313,7 +314,7 @@ export function buildRunTimeline(
       continue
     }
     if (message.role !== 'assistant') continue
-    for (const part of mergeDuplicateToolParts(message.parts)) {
+    for (const part of mergeDuplicateToolParts(partsOf(message))) {
       if (!isToolPart(part)) continue
       const tool = part as unknown as ToolLikePart
       const toolName = toolNameOf(tool)

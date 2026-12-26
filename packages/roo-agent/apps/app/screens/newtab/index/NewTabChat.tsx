@@ -164,7 +164,7 @@ export const NewTabChat: FC = () => {
                         message.role === 'user' &&
                         !isAccessModeChangedMessage(message),
                     )
-                    ?.parts.filter((part) => part.type === 'text')
+                    ?.parts?.filter((part) => part.type === 'text')
                     .map((part) => part.text)
                     .join(' ') ?? '',
                 )}
