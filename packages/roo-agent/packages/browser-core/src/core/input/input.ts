@@ -8,7 +8,12 @@ import {
   readFocusedFieldText,
   selectFieldContents,
 } from './field'
-import { assertTakesFiles, holdsFocus, isTypedField } from './fill-target'
+import {
+  assertTakesFiles,
+  assertTakesText,
+  holdsFocus,
+  isTypedField,
+} from './fill-target'
 import { typeFillText } from './fill-text'
 import { ensureInputFocus } from './focus'
 import {
@@ -216,6 +221,7 @@ export class Input {
   ): Promise<{ x: number; y: number } | undefined> {
     await scrollIntoView(session, backendNodeId)
     const coords = await this.focusForFill(session, backendNodeId)
+    await assertTakesText(session, backendNodeId)
 
     const keys = await this.pageSession()
     if (opts.clear !== false) {
