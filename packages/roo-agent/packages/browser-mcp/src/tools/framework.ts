@@ -563,7 +563,7 @@ export async function executeTool(
     if (refusal) return errorResult(`${def.name}: ${refusal}`)
   }
   noteTabUse(session, caller, args)
-  const claimPopups = await watchOwnPopups(session, caller, def.name, args.page)
+  const claimPopups = await watchOwnPopups(session, caller, def.name, args)
   try {
     return await runTool(def, args, {
       ...ctx,
