@@ -149,6 +149,8 @@ export const server = {
   requests: [] as string[],
   /** What was handed to a live run, in order. */
   steered: [] as string[],
+  /** The status it answers such a message with. */
+  steerStatus: 200,
   /** Saved conversations by id. */
   saved: new Map<string, Record<string, unknown>>(),
   /** Finished or live runs by conversation id, as `/state` reports them. */
@@ -174,6 +176,7 @@ export async function resetServer() {
   server.turns.length = 0
   server.requests.length = 0
   server.steered.length = 0
+  server.steerStatus = 200
   server.saved.clear()
   server.runs.clear()
   server.answer = () => 'ok'
@@ -285,6 +288,9 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   if (state) return Response.json(state)
   if (path.endsWith('/steer')) {
     if (server.refuseSteer) return new Response(null, { status: 500 })
+    if (server.steerStatus !== 200) {
+      return Response.json({ error: 'refused' }, { status: server.steerStatus })
+    }
     server.steered.push(((await request.json()) as SentTurn).message)
     return Response.json({ steer: null })
   }
