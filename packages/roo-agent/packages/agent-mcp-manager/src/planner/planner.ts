@@ -78,7 +78,12 @@ export function planLink(
     throw new ForeignEntryError(name, input.agent, agentFile.configPath)
   }
 
-  const nextRaw = emitter.add(agentFile.rawContent, name, input.server.spec)
+  const nextRaw = emitter.add(
+    agentFile.rawContent,
+    name,
+    input.server.spec,
+    input.switchOn,
+  )
   const nextEntry: ManifestServerEntry = {
     name,
     // Last-write-wins on the spec: consumers who need to keep multiple

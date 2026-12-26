@@ -60,13 +60,14 @@ export function editEntry(
   name: string,
   spec: McpServerSpec | undefined,
   format: TextFormat,
+  switchOn?: boolean,
 ): string {
   const path: EntryPath = [shapes.topLevelKey, name]
   // Notepad and Windows PowerShell can start a file with a byte order mark.
   const mark = raw.startsWith('\uFEFF') ? '\uFEFF' : ''
   const text = raw.slice(mark.length)
   const current = entryOf(readSettings(shapes, text, format.parse), path)
-  const value = spec && updateEntryValue(current, spec, shapes)
+  const value = spec && updateEntryValue(current, spec, shapes, switchOn)
   if (isDeepStrictEqual(current, value)) return raw
   try {
     const next = change(text, path, value, format)

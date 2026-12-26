@@ -6,10 +6,12 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import {
+  type AgentId,
   type AgentInfo,
   ForeignEntryError,
+  resolveAgentMcpConfigPath,
   ServerNotFoundError,
 } from '@roo/agent-mcp-manager'
 import {
@@ -17,9 +19,11 @@ import {
   installInto,
   listAgents,
   resetMcpManagerForTesting,
+  selfHealMcpLinks,
   setMcpManagerForTesting,
   uninstallFrom,
 } from '../../../src/lib/mcp-manager'
+import { CURATED_AGENTS } from '../../../src/lib/mcp-manager/service'
 import { callsOf, createStubMcpManager } from '../../_helpers/stub-mcp-manager'
 
 let stubAgents: AgentInfo[] = []
@@ -305,6 +309,89 @@ describe('installInto', () => {
       installInto('not-a-real-agent', 'http://127.0.0.1:9100/mcp'),
     ).rejects.toMatchObject({ agent: 'not-a-real-agent' })
   })
+})
+
+describe('an entry that is there but switched off', () => {
+  const URL = 'http://127.0.0.1:9100/mcp'
+  const jsonEntry = (block: string, fields: string) =>
+    `{\n  // mine\n  "${block}": {\n    "other": { "enabled": false, "disabled": true },\n    "roo": { ${fields}, "timeout":  5 } // roo\n  }\n}\n`
+  const programs: [AgentId, off: string, on: string, raw: string][] = [
+    [
+      'codex',
+      'enabled = false # off',
+      'enabled = true # off',
+      `# mine\n[mcp_servers.other]\nenabled = false\n\n[mcp_servers.roo]\nurl = "${URL}"\nenabled = false # off\n\n[mcp_servers.roo.tools.click]\nenabled = false\n`,
+    ],
+    [
+      'opencode',
+      '"enabled": false, "url"',
+      '"enabled": true, "url"',
+      jsonEntry('mcp', `"type": "remote", "enabled": false, "url": "${URL}"`),
+    ],
+    [
+      'zed',
+      '"enabled": false, "url"',
+      '"enabled": true, "url"',
+      jsonEntry('context_servers', `"enabled": false, "url": "${URL}"`),
+    ],
+    [
+      'antigravity',
+      '"disabled": true, "serverUrl"',
+      '"disabled": false, "serverUrl"',
+      jsonEntry('mcpServers', `"disabled": true, "serverUrl": "${URL}"`),
+    ],
+    // These three keep "off" outside the entry, but it may be there by hand.
+    ...(
+      [
+        ['claude-code', 'mcpServers'],
+        ['cursor', 'mcpServers'],
+        ['vscode', 'servers'],
+      ] as const
+    ).map(([id, block]): [AgentId, string, string, string] => [
+      id,
+      '"disabled": true, "url"',
+      '"disabled": false, "url"',
+      jsonEntry(block, `"type": "http", "disabled": true, "url": "${URL}"`),
+    ]),
+  ]
+  const names = ['HOME', 'USERPROFILE', 'APPDATA', 'XDG_CONFIG_HOME'] as const
+  const before = new Map(names.map((name) => [name, process.env[name]]))
+
+  afterEach(() => {
+    for (const [name, value] of before) {
+      if (value === undefined) delete process.env[name]
+      else process.env[name] = value
+    }
+  })
+
+  it('covers every program on the page', () => {
+    expect(programs.map(([id]) => id).sort()).toEqual(
+      [...CURATED_AGENTS].sort(),
+    )
+  })
+
+  it.each(programs)(
+    '%s: Connect switches it on, a start does not',
+    async (id, off, on, raw) => {
+      await withTempMcpEnv(async ({ claudeConfigPath }) => {
+        const root = dirname(dirname(claudeConfigPath))
+        for (const name of names) process.env[name] = join(root, 'home')
+        const file = await resolveAgentMcpConfigPath(id)
+        if (!file.startsWith(root)) throw new Error('not the test home')
+        await mkdir(dirname(file), { recursive: true })
+        await writeFile(file, raw)
+
+        await installInto(id, URL)
+        expect(await readFile(file, 'utf8')).toBe(raw.replace(off, on))
+
+        await writeFile(file, raw)
+        const next = 'http://127.0.0.1:9777/mcp'
+        const result = await selfHealMcpLinks({ currentUrl: next })
+        expect(result.affectedAgents).toEqual([id])
+        expect(await readFile(file, 'utf8')).toBe(raw.replace(URL, next))
+      })
+    },
+  )
 })
 
 describe('uninstallFrom', () => {

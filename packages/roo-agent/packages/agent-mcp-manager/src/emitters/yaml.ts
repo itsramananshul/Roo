@@ -32,9 +32,10 @@ export function yamlAdd(
   name: string,
   spec: McpServerSpec,
   shapes: ResolvedShapes,
+  switchOn?: boolean,
 ): string {
   const key = transformKey(name, shapes.stdio)
-  return editEntry(raw, shapes, key, spec, yamlText)
+  return editEntry(raw, shapes, key, spec, yamlText, switchOn)
 }
 
 export function yamlRemove(
