@@ -1303,6 +1303,8 @@ Prof Barbara Liskov, phone +1 555 000 2222`
       'Doctor',
       "Doctor's details",
       'Doctor appointment contact person',
+      'Doctor visits',
+      'Doctor visit',
       'Refer a doctor',
       'Contact details of the doctor',
       'Contact the doctor details',
