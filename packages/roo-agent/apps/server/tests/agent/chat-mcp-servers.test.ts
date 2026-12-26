@@ -9,6 +9,7 @@
  */
 
 import { afterEach, describe, expect, it, mock, spyOn } from 'bun:test'
+import type { UIMessage } from 'ai'
 import * as aiModule from 'ai'
 import * as aiSdkAgentModule from '../../src/agent/ai-sdk-agent'
 import { SessionStore } from '../../src/agent/session-store'
@@ -154,7 +155,8 @@ function modelServer(bodies: ModelRequest[]) {
 }
 
 /** One chat whose user has tab 5 open and these custom MCP servers set up. */
-function openChat(urls: string[] = []) {
+function openChat(urls: string[] = [], earlier: UIMessage[] = []) {
+  let messages = earlier
   const bodies: ModelRequest[] = []
   const model = serve(modelServer(bodies))
   const browserCalls: { name: string; args: Record<string, unknown> }[] = []
@@ -172,9 +174,12 @@ function openChat(urls: string[] = []) {
   const service = new ChatService({
     sessionStore: sessions,
     conversationStore: {
-      get: async () => null,
+      get: async () =>
+        messages.length > 0 ? { targetType: 'browseros', messages } : null,
       getAccessMode: async () => undefined,
-      save: async () => {},
+      save: async (input: { messages: UIMessage[] }) => {
+        messages = structuredClone(input.messages)
+      },
     } as never,
     runStates: {
       get: async () => undefined,
@@ -205,6 +210,7 @@ function openChat(urls: string[] = []) {
   })
   return {
     browserCalls,
+    saved: () => messages,
     builds: () => create.mock.calls.length,
     /** Sends a message; returns its duration and what the model was sent. */
     send: async (message: string, change: Record<string, unknown> = {}) => {
@@ -307,6 +313,32 @@ describe.skipIf(!isolated)('rebuilding an open chat', () => {
     const text = { model: 'gpt-5', supportsImages: false }
     expect((await chat.send('and now?', text)).body).not.toContain(picture)
     expect((await chat.send('and again?')).body).toContain(picture)
+  })
+
+  it('still has an attached document on later messages', async () => {
+    const chat = openChat()
+    const clause = 'CLAUSE 7: the rent is 950'
+    const attachments = [
+      {
+        name: 'contract.txt',
+        mediaType: 'text/plain',
+        data: Buffer.from(clause).toString('base64'),
+      },
+    ]
+    const first = await chat.send('read this', { attachments })
+    expect(first.body.split(clause)).toHaveLength(2)
+
+    const second = await chat.send('and what is clause 7?')
+    expect(second.body.split(clause)).toHaveLength(2)
+    expect(second.body).toContain('contract.txt')
+    expect(second.prompt).not.toContain(clause)
+
+    // The saved chat brings it back after a restart; it shows what was typed.
+    const saved = chat.saved()
+    expect(JSON.stringify(saved[0]?.parts)).not.toContain(clause)
+    const reopened = openChat([], saved)
+    const third = await reopened.send('and clause 8?')
+    expect(third.body.split(clause)).toHaveLength(2)
   })
 })
 
