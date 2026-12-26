@@ -4,6 +4,7 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 
 let serverUp = true
+let runResult: { success: boolean; error?: string } = { success: true }
 const alarms = new Set<string>()
 
 mock.module('./schedules.api', () => ({
@@ -18,7 +19,7 @@ mock.module('./schedules.revision', () => ({
   watchScheduleRevision: () => () => {},
 }))
 mock.module('@/lib/messaging/schedules/scheduleMessages', () => ({
-  sendScheduleMessage: async () => ({ success: true }),
+  sendScheduleMessage: async () => runResult,
 }))
 mock.module('@/lib/schedules/retry', () => ({
   clearRetryAlarms: async () => {},
@@ -30,7 +31,9 @@ globalThis.chrome = {
   alarms: { clear: async (name: string) => alarms.delete(name) },
 } as unknown as typeof chrome
 
-const { useScheduledJobs } = await import('./schedules.hooks')
+const { useScheduledJobs, useScheduledJobRuns } = await import(
+  './schedules.hooks'
+)
 
 /** The value a hook returns; its actions need no mounted component. */
 function read<T>(hook: () => T): T {
@@ -51,6 +54,7 @@ function read<T>(hook: () => T): T {
 
 beforeEach(() => {
   serverUp = true
+  runResult = { success: true }
   alarms.clear()
   alarms.add('scheduled-job-1')
 })
@@ -65,4 +69,14 @@ it('keeps the alarm of a task that could not be deleted', async () => {
 it('clears the alarm of a deleted task', async () => {
   await read(useScheduledJobs).removeJob('1')
   expect(alarms.size).toBe(0)
+})
+
+it('rejects when a run could not be started or cancelled', async () => {
+  runResult = { success: false, error: 'Cannot reach the Roo server' }
+  await expect(read(useScheduledJobs).runJob('1')).rejects.toThrow(
+    'Cannot reach the Roo server',
+  )
+  await expect(read(useScheduledJobRuns).cancelJobRun('run-1')).rejects.toThrow(
+    'Cannot reach the Roo server',
+  )
 })
