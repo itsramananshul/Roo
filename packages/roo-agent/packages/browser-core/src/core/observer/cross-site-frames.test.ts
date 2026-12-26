@@ -117,4 +117,15 @@ describe('frames from another site', () => {
 
     await expect(observer.resolveRef(ref)).rejects.toThrow(/Stale ref/)
   })
+
+  test('refs in the frame stay the same when the frame shows a new button', async () => {
+    const { observer, frame } = await pageWithCrossSiteFrame()
+    const ref = refOf((await observer.snapshot()).text, 'No thanks')
+
+    frame.nodes = tree(button('Clear', 12), ...frame.nodes.slice(1))
+    const after = await observer.snapshot()
+
+    expect(refOf(after.text, 'No thanks')).toBe(ref)
+    expect((await observer.resolveRef(ref)).backendNodeId).toBe(11)
+  })
 })
