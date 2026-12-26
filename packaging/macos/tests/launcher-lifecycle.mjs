@@ -5,8 +5,8 @@
 // are replaced by scripts that only write down the call, so nothing appears on
 // screen and no real Roo is touched.
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
-import { chmodSync, mkdirSync, mkdtempSync, existsSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { execFileSync, spawn } from 'node:child_process'
+import { chmodSync, mkdirSync, mkdtempSync, existsSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -15,7 +15,7 @@ import { fileURLToPath } from 'node:url'
 
 const EXTENSION_ID = 'iabchgbhjfnkjmbmhcncfjmjbdiomica'
 const FAKE = String.raw`
-import { appendFileSync, existsSync, linkSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 const [role, , ...args] = process.argv.slice(2)
 const note = text => appendFileSync(process.env.FAKE_LOG, role + ' ' + process.pid + ' ' + text + '\n')
@@ -27,19 +27,16 @@ if (role === 'server' && process.env.SERVER_FAILS_UNTIL && !existsSync(process.e
 // Like Chromium, a second browser on the same profile hands over to the first.
 if (role === 'browser' && !process.env.RELAUNCHED) {
   const lock = option('--user-data-dir') + '/SingletonLock'
-  const mine = lock + '.' + process.pid
-  writeFileSync(mine, String(process.pid))
   for (;;) {
-    try { linkSync(mine, lock); rmSync(mine); break } catch {}
-    try { process.kill(Number(readFileSync(lock, 'utf8')), 0) } catch { rmSync(lock, { force: true }); continue }
-    rmSync(mine)
+    try { symlinkSync('host-' + process.pid, lock); break } catch {}
+    try { process.kill(Number(readlinkSync(lock).split('-').pop()), 0) } catch { rmSync(lock, { force: true }); continue }
     note('handed over')
     process.exit(0)
   }
 }
 const ports = role === 'server' && JSON.parse(readFileSync(args[args.indexOf('--config') + 1], 'utf8')).ports
 if (role === 'server') appendFileSync(process.env.FAKE_LOG, 'address ' + process.pid + ' ' + process.env.ROO_MCP_PUBLIC_URL + '\n')
-const port = role === 'browser' ? Number(option('--remote-debugging-port')) : ports.server
+const port = role === 'browser' ? Number(option('--remote-debugging-port') ?? 0) : ports.server
 // Like the real server, it ends when the browser does not answer it.
 if (role === 'server' && process.env.SERVER_NEEDS_BROWSER) {
   const check = async () => {
@@ -64,6 +61,8 @@ createServer((request, response) => {
   response.end(process.env.NO_EXTENSION ? '[{"id":"1"}]' : '[{"id":"1","url":"chrome-extension://${EXTENSION_ID}/"}]')
 }).on('error', () => { note('port busy ' + port); process.exit(1) })
   .listen(port, '127.0.0.1', () => note('up ' + port))
+if (role === 'browser' && args.includes('--no-startup-window')) note('no window')
+if (role === 'browser' && !args.includes('--disable-roo-server')) note('own server')
 for (const url of args.filter(arg => role === 'browser' && /^https?:/.test(arg))) note('given ' + url)
 `
 
@@ -151,6 +150,36 @@ class Roo {
         ROO_SERVER_PORT: String(this.ports.server),
         ROO_CDP_PORT: String(this.ports.cdp),
         ...env,
+      },
+    })
+    this.launchers.push(child)
+    return child
+  }
+
+  // Puts the real browser launcher in front of the stand-in browser and starts
+  // it the way an installed web app does.
+  openWebApp() {
+    const folder = path.join(this.resources, 'Browser.app/Contents/MacOS')
+    const open = path.join(this.root, 'stubs/open-roo')
+    if (!existsSync(open)) {
+      this.script(open, `echo "open-roo $*" >> "${this.calls}"
+[ "$1" = --env ] || exit 1
+/usr/bin/env "$2" "$3/Contents/Resources/launch.sh" >/dev/null 2>&1 &`)
+      renameSync(path.join(folder, 'Roo'), path.join(folder, 'Roo Browser'))
+      execFileSync('/usr/bin/cc', ['-Wall', '-Werror', '-fobjc-arc', '-framework', 'AppKit',
+        '-DREAL_EXECUTABLE="Roo Browser"', `-DOPEN_TOOL="${open}"`, '-o', path.join(folder, 'Roo'),
+        fileURLToPath(new URL('../tools/browser-launcher.m', import.meta.url))])
+    }
+    const child = spawn(path.join(folder, 'Roo'), [`--user-data-dir=${this.data}/profile`, '--no-startup-window'], {
+      detached: true,
+      stdio: 'ignore',
+      env: {
+        PATH: '/usr/bin:/bin:/usr/sbin:/sbin',
+        HOME: path.join(this.root, 'home'),
+        FAKE_LOG: this.log,
+        ROO_SERVER_PORT: String(this.ports.server),
+        ROO_CDP_PORT: String(this.ports.cdp),
+        ROO_LAUNCHER_SKIP_EVENTS: '1',
       },
     })
     this.launchers.push(child)
@@ -284,6 +313,31 @@ const cases = {
     await delay(2500)
     assert.equal(roo.alive('server').length, 1)
     assert.equal(roo.events('server').length, 1)
+  },
+  async 'a web app opened while Roo is closed starts Roo with its server'(roo) {
+    mkdirSync(path.join(roo.data, 'profile'))
+    const webApp = roo.openWebApp()
+    await until('the browser', () => roo.alive('browser').length > 0)
+    // A web app gives up when what it started ends before the browser is up.
+    assert.ok(isAlive(webApp.pid), 'the launcher ended before the browser was up')
+    await roo.started()
+    await until('the launcher to finish', () => !isAlive(webApp.pid))
+    assert.equal(webApp.exitCode, 0)
+    const browser = roo.events('browser').map(event => event.text)
+    assert.ok(browser.includes('no window'))
+    assert.ok(!browser.includes('own server'))
+    // A second web app finds the running browser.
+    const second = roo.openWebApp()
+    await until('the second launcher to finish', () => !isAlive(second.pid))
+    assert.equal(readFileSync(roo.calls, 'utf8').split('\n').filter(line => line.startsWith('open-roo')).length, 1)
+    assert.equal(roo.alive('browser').length, 1)
+    assert.equal(roo.alive('server').length, 1)
+    // The next normal start opens a window again.
+    await roo.quitBrowser()
+    await until('the server to stop', () => roo.alive('server').length === 0)
+    roo.open()
+    await until('the second server', () => roo.servedPorts().length === 2)
+    assert.equal(roo.events('browser').filter(event => event.text === 'no window').length, 1)
   },
   async 'reopening Roo twice while it closes starts it once'(roo) {
     const first = roo.open({ SERVER_STOP_MS: '1500' })

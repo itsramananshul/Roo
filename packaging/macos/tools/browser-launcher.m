@@ -12,6 +12,10 @@
  * This launcher sits in front of the real browser executable:
  *   - started with --user-data-dir (launch.sh, or the browser relaunching
  *     itself), it execs the real executable with the same arguments;
+ *   - started by an installed web app while Roo is closed (Roo's own profile
+ *     and --no-startup-window, but none of launch.sh's settings), it opens
+ *     Roo.app and stays until that browser is up: the web app connects to the
+ *     browser on the profile, and gives up if the one it started ends sooner;
  *   - started without it, it collects the links and files macOS asked it to
  *     open (a clicked link arrives as an Apple Event, not as an argument),
  *     leaves them in a queue file for launch.sh, and opens Roo.app, which
@@ -32,11 +36,14 @@
 #include <fcntl.h>
 #include <limits.h>
 #include <mach-o/dyld.h>
+#include <signal.h>
+#include <spawn.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/file.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -48,6 +55,10 @@
 /* How long a bare start waits for macOS to say what it should open. */
 #define OPEN_EVENT_WAIT_SECONDS 2.0
 #define MAX_QUEUED_URL_LENGTH 8192
+/* As long as a web app waits for the browser. */
+#define BROWSER_WAIT_SECONDS 60.0
+/* The only argument while waiting for a web app's browser, see main. */
+#define WAIT_ARGUMENT "--roo-start-for-web-app"
 
 /* Overridable so the redirect can be tested without opening an app. */
 #ifndef OPEN_TOOL
@@ -60,6 +71,13 @@ static int has_user_data_dir(int argc, char **argv) {
         strcmp(argv[i], "--user-data-dir") == 0) {
       return 1;
     }
+  }
+  return 0;
+}
+
+static int has_switch(int argc, char **argv, const char *name) {
+  for (int i = 1; i < argc; i++) {
+    if (strcmp(argv[i], name) == 0) return 1;
   }
   return 0;
 }
@@ -89,6 +107,46 @@ static int data_root(char *out, size_t size) {
   snprintf(out, size, "%s/Library/Application Support/Roo", home);
   mkdir(out, 0700);
   return 1;
+}
+
+/* True for the way an installed web app starts the browser. launch.sh always
+   turns the browser's own server off, so its starts never match. */
+static int started_by_web_app(int argc, char **argv) {
+  if (!has_switch(argc, argv, "--no-startup-window") ||
+      has_switch(argc, argv, "--disable-roo-server") ||
+      has_switch(argc, argv, "--disable-browseros-server")) {
+    return 0;
+  }
+  char root[PATH_MAX], path[PATH_MAX], profile[PATH_MAX], given[PATH_MAX];
+  if (!data_root(root, sizeof root)) return 0;
+  snprintf(path, sizeof path, "%s/profile", root);
+  if (!realpath(path, profile)) return 0;
+  for (int i = 1; i < argc; i++) {
+    if (strncmp(argv[i], "--user-data-dir=", 16) == 0) {
+      return realpath(argv[i] + 16, given) && strcmp(given, profile) == 0;
+    }
+  }
+  return 0;
+}
+
+/* True when a running browser holds Roo's profile. A web app looks for it the
+   same way: the lock is a link to "<host>-<pid>". */
+static BOOL browser_has_profile(void) {
+  char root[PATH_MAX], lock[PATH_MAX], owner[PATH_MAX];
+  if (!data_root(root, sizeof root)) return NO;
+  snprintf(lock, sizeof lock, "%s/profile/SingletonLock", root);
+  ssize_t length = readlink(lock, owner, sizeof owner - 1);
+  if (length <= 0) return NO;
+  owner[length] = '\0';
+  char *dash = strrchr(owner, '-');
+  pid_t pid = dash ? atoi(dash + 1) : 0;
+  if (pid <= 0 || kill(pid, 0) != 0) return NO;
+  if (getenv("ROO_LAUNCHER_SKIP_EVENTS")) return YES;
+  /* A lock left by a crash can name a process that is something else now. */
+  NSRunningApplication *app =
+      [NSRunningApplication runningApplicationWithProcessIdentifier:pid];
+  return app && !app.terminated &&
+         [app.bundleIdentifier isEqualToString:NSBundle.mainBundle.bundleIdentifier];
 }
 
 /* True when another bare start redirected a moment ago; records this one. */
@@ -216,6 +274,59 @@ static NSArray<NSURL *> *collect_open_requests(void) {
   }
 }
 
+static void wait_a_moment(NSApplication *app, NSTimeInterval seconds) {
+  if (!app) {
+    usleep((useconds_t)(seconds * USEC_PER_SEC));
+    return;
+  }
+  NSDate *end = [NSDate dateWithTimeIntervalSinceNow:seconds];
+  NSEvent *event;
+  while ((event = [app nextEventMatchingMask:NSEventMaskAny
+                                   untilDate:end
+                                      inMode:NSDefaultRunLoopMode
+                                     dequeue:YES])) {
+    [app sendEvent:event];
+  }
+}
+
+/* Opens Roo.app for a web app and returns once its browser is up. */
+static int start_for_web_app(char *roo_app) {
+  if (browser_has_profile()) return 0;
+  /* The web app opens its own window, so Roo starts without one. */
+  char *open_argv[] = {OPEN_TOOL, "--env", "ROO_NO_STARTUP_WINDOW=1", roo_app,
+                       NULL};
+  extern char **environ;
+  pid_t pid;
+  int status;
+  if (posix_spawn(&pid, OPEN_TOOL, NULL, NULL, open_argv, environ) != 0 ||
+      waitpid(pid, &status, 0) != pid || status != 0) {
+    fprintf(stderr, "roo launcher: cannot open Roo\n");
+    return 1;
+  }
+
+  NSApplication *app = nil;
+  RooOpenRequests *requests = [[RooOpenRequests alloc] init];
+  if (!getenv("ROO_LAUNCHER_SKIP_EVENTS")) {
+    app = [NSApplication sharedApplication];
+    [app setActivationPolicy:NSApplicationActivationPolicyProhibited];
+    app.delegate = requests;
+    [app finishLaunching];
+  }
+  NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:BROWSER_WAIT_SECONDS];
+  BOOL up = NO;
+  while (!up && deadline.timeIntervalSinceNow > 0) {
+    @autoreleasepool {
+      up = browser_has_profile();
+      /* Once more after it is up, so the web app has seen it too. */
+      wait_a_moment(app, up ? 1.0 : 0.1);
+      /* macOS may take this process for the browser and send it a link. */
+      queue_urls(requests.urls);
+      [requests.urls removeAllObjects];
+    }
+  }
+  return up ? 0 : 1;
+}
+
 int main(int argc, char **argv) {
   char raw[PATH_MAX];
   uint32_t size = sizeof raw;
@@ -231,7 +342,9 @@ int main(int argc, char **argv) {
   parent(dir); /* .../Browser.app/Contents/MacOS */
   snprintf(real, sizeof real, "%s/%s", dir, REAL_EXECUTABLE);
 
-  if (!has_user_data_dir(argc, argv)) {
+  int for_web_app = argc == 2 && strcmp(argv[1], WAIT_ARGUMENT) == 0;
+  if (for_web_app || started_by_web_app(argc, argv) ||
+      !has_user_data_dir(argc, argv)) {
     /* MacOS -> Contents -> Browser.app -> Resources -> Contents -> Roo.app */
     char outer[PATH_MAX];
     strlcpy(outer, dir, sizeof outer);
@@ -242,6 +355,15 @@ int main(int argc, char **argv) {
     snprintf(launch_script, sizeof launch_script,
              "%s/Contents/Resources/launch.sh", outer);
     if (ok && ends_with(outer, ".app") && stat(launch_script, &st) == 0) {
+      if (for_web_app) return start_for_web_app(outer);
+      if (has_user_data_dir(argc, argv)) {
+        /* launch.sh takes any process with the profile in its arguments for the
+           running browser, so wait without them. */
+        char *wait_argv[] = {self, WAIT_ARGUMENT, NULL};
+        execv(self, wait_argv);
+        fprintf(stderr, "roo launcher: cannot restart: %s\n", strerror(errno));
+        return 1;
+      }
       // ROO_LAUNCHER_SKIP_EVENTS: tests start the launcher outside
       // LaunchServices, where no open event ever comes.
       if (!getenv("ROO_LAUNCHER_SKIP_EVENTS")) queue_urls(collect_open_requests());
