@@ -183,6 +183,9 @@ export function usePushToTalk({
             dispatch({ type: 'ended' })
             resetLive()
           },
+          onMicLost: () => {
+            if (isCurrent()) dispatch({ type: 'micLost' })
+          },
         })
         .catch((error: unknown) => {
           if (isCurrent()) {

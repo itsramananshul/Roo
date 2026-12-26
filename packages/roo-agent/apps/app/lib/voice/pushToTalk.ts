@@ -36,6 +36,8 @@ export type PushToTalkEvent =
   | { type: 'hotkeyInterrupt' }
   /** The window lost focus while a key or button was held. */
   | { type: 'blur' }
+  /** The microphone went away; what was said until then is kept. */
+  | { type: 'micLost' }
   /** The engine finished on its own (error, silence, or the panel closing). */
   | { type: 'ended' }
 
@@ -103,6 +105,9 @@ export function pushToTalkTransition(
         return { state: IDLE, effect: { kind: 'stop', hold: false } }
       }
       return stay
+    case 'micLost':
+      if (state.mode === 'idle') return stay
+      return { state: IDLE, effect: { kind: 'stop', hold: false } }
     case 'ended':
       return { state: IDLE, effect: null }
   }
