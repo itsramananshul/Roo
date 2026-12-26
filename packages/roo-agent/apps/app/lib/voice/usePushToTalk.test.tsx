@@ -161,3 +161,69 @@ describe('a hold on the page that this panel took the focus from', () => {
     expect(started).toBe(1)
   })
 })
+
+/** A key or mouse event as the browser sends it, with only Alt up or down. */
+const input = (type: string, altKey: boolean, code?: string) =>
+  Object.assign(new dom.window.Event(type), {
+    code,
+    altKey,
+    ctrlKey: false,
+    shiftKey: false,
+    metaKey: false,
+  }) as unknown as KeyboardEvent
+const send = async (event: KeyboardEvent) => {
+  await act(async () => {
+    window.dispatchEvent(event)
+  })
+  await settle()
+}
+
+describe('a key that opened the panel and was let go meanwhile', () => {
+  afterEach(() => {
+    window.rooTakeEarlyKeys = undefined
+  })
+
+  it('records nothing if the loading panel saw it', async () => {
+    window.rooTakeEarlyKeys = () => [input('keyup', false, 'AltRight')]
+    stored = signal('blur')
+    await openMessageBox()
+
+    expect({ started, mode }).toEqual({ started: 0, mode: 'idle' })
+  })
+
+  it('stops recording at the first sign that it is up', async () => {
+    stored = signal('blur')
+    await openMessageBox()
+    await send(input('pointermove', true))
+    expect(mode).toBe('hotkey')
+    await send(input('pointermove', false))
+
+    expect(mode).toBe('idle')
+    expect(transcripts).toEqual([{ text: 'spoken words', hold: false }])
+  })
+
+  it('leaves a later recording alone', async () => {
+    stored = signal('blur')
+    await openMessageBox()
+    await act(async () => window.dispatchEvent(new dom.window.Event('blur')))
+    await relay(signal('down'))
+    await send(input('pointermove', false))
+
+    expect({ started, mode }).toEqual({ started: 2, mode: 'hotkey' })
+  })
+})
+
+it('the first script of the panel notes keys until they are taken', async () => {
+  const script = await Bun.file(
+    `${import.meta.dir}/../../public/early-keys.js`,
+  ).text()
+  // It holds a timer of ten seconds, which must not keep the test open.
+  new Function('window', 'setTimeout', script)(window, () => {})
+  const release = input('keyup', false, 'AltRight')
+  window.dispatchEvent(release)
+
+  expect(window.rooTakeEarlyKeys?.()).toEqual([release])
+  window.dispatchEvent(release)
+  expect(window.rooTakeEarlyKeys?.()).toEqual([])
+  window.rooTakeEarlyKeys = undefined
+})
