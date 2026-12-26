@@ -38,6 +38,10 @@ import {
  * all start one, and the real file name is only known by then. The file may
  * already be arriving while the user is asked, so a no deletes it. Tools wait
  * for the answer (report, refusal) before the agent gets a result.
+ *
+ * The browser may hold a file behind a warning of its own. Keeping a file
+ * also releases it there (tracker.release), but only when the user said yes
+ * or it surely is the agent's: never the user's own, and never after a no.
  */
 
 /** The conversation run a download belongs to. */
@@ -75,10 +79,17 @@ interface Verdict {
   message: string
 }
 
+/** The agent a download belongs to. */
+interface Owner {
+  id: string
+  /** Its script was running, but the tab is not known to be the agent's. */
+  guessed?: boolean
+}
+
 /** One risky download by an agent, until its outcome has been reported. */
 interface Case {
   /** Undefined: it turned out to be the user's own. */
-  ownerId: Promise<string | undefined>
+  owner: Promise<Owner | undefined>
   verdict: Promise<Verdict | undefined>
 }
 
@@ -112,6 +123,9 @@ export class RiskyDownloads {
     this.broker = deps.broker ?? askUserBroker
     deps.tracker.onStart((record) => {
       if (mayBeHarmful(record.suggestedFilename)) this.open(record)
+    })
+    deps.tracker.onHeld((record) => {
+      if (!mayBeHarmful(record.suggestedFilename)) void this.freeHeld(record)
     })
   }
 
@@ -154,7 +168,7 @@ export class RiskyDownloads {
   async report(ownerId: string, options: WaitOptions): Promise<string[]> {
     const messages: string[] = []
     for (const [guid, entry] of [...this.cases]) {
-      if ((await entry.ownerId) !== ownerId) continue
+      if ((await entry.owner)?.id !== ownerId) continue
       const message = await this.outcome(guid, entry, options)
       if (message) messages.push(message.text)
     }
@@ -195,18 +209,29 @@ export class RiskyDownloads {
   }
 
   private open(record: DownloadRecord): void {
-    const ownerId = this.ownerOf(record)
-    const verdict = ownerId.then((owner) =>
-      owner === undefined ? undefined : this.decide(record, owner),
-    )
-    this.cases.set(record.guid, { ownerId, verdict })
-    void ownerId.then((owner) => {
-      if (owner === undefined) this.cases.delete(record.guid)
+    const owner = this.ownerOf(record)
+    const verdict = owner.then((found) => found && this.decide(record, found))
+    this.cases.set(record.guid, { owner, verdict })
+    void owner.then((found) => {
+      if (!found) this.cases.delete(record.guid)
     })
   }
 
+  /**
+   * A file with a harmless name that the browser holds all the same, such as
+   * one fetched over an insecure connection. Where nothing is asked, the
+   * agent's download goes on and the user is told; in Auto and Manual the
+   * browser's own warning keeps waiting for the user.
+   */
+  private async freeHeld(record: DownloadRecord): Promise<void> {
+    const owner = await this.ownerOf(record)
+    const run = owner && !owner.guessed && this.deps.runOf(owner.id)
+    if (!run || (run !== 'outside' && run.accessMode !== 'full')) return
+    if (await this.deps.tracker.release(record.guid)) this.open(record)
+  }
+
   /** The agent whose tab `record` came from; undefined for the user's own. */
-  private async ownerOf(record: DownloadRecord): Promise<string | undefined> {
+  private async ownerOf(record: DownloadRecord): Promise<Owner | undefined> {
     const ownership = tabOwnershipOf(this.deps.session)
     const script = this.scripts.at(-1)
     for (const wait of OWNER_RETRY_MS) {
@@ -215,9 +240,9 @@ export class RiskyDownloads {
         .map((tabId) => ownership.get(tabId))
         .find((held) => held !== undefined)
       if (claim?.mark) return undefined
-      if (claim && this.deps.runOf(claim.ownerId)) return claim.ownerId
+      if (claim && this.deps.runOf(claim.ownerId)) return { id: claim.ownerId }
     }
-    return script?.ownerId
+    return script && { id: script.ownerId, guessed: true }
   }
 
   /**
@@ -249,20 +274,20 @@ export class RiskyDownloads {
 
   private async decide(
     record: DownloadRecord,
-    ownerId: string,
+    owner: Owner,
   ): Promise<Verdict | undefined> {
     const name = shownFilename(record.suggestedFilename)
-    const run = this.deps.runOf(ownerId)
+    const run = this.deps.runOf(owner.id)
     if (run === undefined) return undefined
     if (run === 'outside') {
-      this.deps.tracker.release(record.guid)
+      if (!owner.guessed) void this.deps.tracker.release(record.guid)
       return {
         kept: true,
         message: `${quote(name)} may be harmful. Tell the user so, and that they should only open it if they trust where it came from.`,
       }
     }
     if (run.accessMode === 'full') {
-      this.deps.tracker.release(record.guid)
+      if (!owner.guessed) void this.deps.tracker.release(record.guid)
       const told = run.tell(
         `**Be careful:** ${code(name)} may be harmful. Roo is downloading it because this chat has Full access. Only open it if you trust where it came from.`,
       )
@@ -283,7 +308,7 @@ export class RiskyDownloads {
 
     const answer = await this.ask(record, name, run)
     if (answer?.kind === 'approval' && answer.approved) {
-      this.deps.tracker.release(record.guid)
+      void this.deps.tracker.release(record.guid)
       return {
         kept: true,
         message: `The user was told that ${quote(name)} may be harmful and still wants it.${note(answer)}`,

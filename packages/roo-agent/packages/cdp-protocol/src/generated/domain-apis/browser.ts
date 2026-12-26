@@ -49,6 +49,8 @@ import type {
   GetWindowForTargetResult,
   GetWindowsResult,
   GrantPermissionsParams,
+  KeepDownloadParams,
+  KeepDownloadResult,
   LoadProfileParams,
   LoadProfileResult,
   MoveTabGroupParams,
@@ -139,6 +141,7 @@ export interface BrowserApi {
   setGlobalPrivacyControl(
     params: SetGlobalPrivacyControlParams,
   ): Promise<SetGlobalPrivacyControlResult>
+  keepDownload(params: KeepDownloadParams): Promise<KeepDownloadResult>
 
   // ── Events ──
 
