@@ -149,7 +149,15 @@ process.stdin.on('data', (chunk: string) => {
     if (logPath) {
       appendFileSync(
         logPath,
-        `${JSON.stringify({ method: message.method, pid: process.pid })}\n`,
+        `${JSON.stringify({
+          method: message.method,
+          pid: process.pid,
+          systemPrompt: (
+            message.params?._meta as
+              | { systemPrompt?: { append?: string } }
+              | undefined
+          )?.systemPrompt?.append,
+        })}\n`,
       )
     }
     const params = message.params ?? {}
