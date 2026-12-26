@@ -26,6 +26,7 @@ import {
   normalizeLabel,
   parseBoolean,
 } from './fill-concepts'
+import { type NumberStyle, numberStyleOf } from './fill-numbers'
 import {
   adaptTextValue,
   type ChoiceOption,
@@ -44,6 +45,8 @@ export interface Fact {
   confidence: number
   /** Where it came from: "data", "text", "row", "derived from name", ... */
   origin: string
+  /** A JSON number: "." can only be its decimal point. */
+  plainNumber?: true
 }
 
 export interface FormOption extends ChoiceOption {
@@ -98,6 +101,7 @@ export interface PlanEntry {
 
 const round = (value: number) => Math.round(value * 100) / 100
 const DERIVED = 'derived from '
+const INVOICE_ORIGIN = 'invoice parser'
 
 // ---------------------------------------------------------------------------
 // Facts
@@ -140,7 +144,15 @@ export function factsFromData(
     return facts
   }
   const value = String(data).trim()
-  if (prefix && value) facts.push({ key: prefix, value, confidence: 1, origin })
+  if (prefix && value) {
+    facts.push({
+      key: prefix,
+      value,
+      confidence: 1,
+      origin,
+      ...(typeof data === 'number' && { plainNumber: true as const }),
+    })
+  }
   return facts
 }
 
@@ -305,7 +317,7 @@ function patternFacts(lines: readonly string[], add: AddFact): void {
 function invoiceFacts(text: string, add: AddFact): void {
   if (!/\binvoice\b/i.test(text)) return
   const invoice = parseInvoiceText(text)
-  const origin = 'invoice parser'
+  const origin = INVOICE_ORIGIN
   const date = (value: { iso?: string; raw: string } | undefined) =>
     value ? (value.iso ?? value.raw) : ''
   add('invoice number', invoice.invoiceNumber ?? '', 0.85, origin)
@@ -567,6 +579,8 @@ export interface FillPlanOptions {
   overrides?: ReadonlyArray<{ field: string; value: string }>
   /** Fields the plan includes even when hidden (default: visible only). */
   includeHidden?: boolean
+  /** Internal: how the source writes decimals, when its values show it. */
+  numberStyle?: NumberStyle
   /** Internal: set by buildFillPlan when the form has separate city/postcode fields. */
   splitAddress?: boolean
 }
@@ -807,7 +821,18 @@ function entryFor(
       options.dateOrder,
     )
   }
-  const adapted = adaptTextValue(value, found.concept, field, options.dateOrder)
+  // JSON numbers, the invoice parser and overrides write plain numbers.
+  const plain =
+    fact.plainNumber ||
+    fact.origin === 'override' ||
+    fact.origin === INVOICE_ORIGIN
+  const adapted = adaptTextValue(
+    value,
+    found.concept,
+    field,
+    options.dateOrder,
+    plain ? 'point' : options.numberStyle,
+  )
   if (adapted.error) return skipEntry(base, adapted.error, common)
   return {
     ...base,
@@ -835,8 +860,11 @@ export function buildFillPlan(
   )
   const splitAddress =
     concepts.has('address-level2') || concepts.has('postal-code')
+  const numberStyle = numberStyleOf(
+    facts.filter((fact) => !fact.plainNumber).map((fact) => fact.value),
+  )
   const entries = considered.map((field) =>
-    entryFor(field, facts, derived, { ...options, splitAddress }),
+    entryFor(field, facts, derived, { ...options, numberStyle, splitAddress }),
   )
 
   const used = new Set(
