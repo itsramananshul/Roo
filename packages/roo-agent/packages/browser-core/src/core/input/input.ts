@@ -15,6 +15,7 @@ import {
   getInputValue,
   isPointOnScreen,
   jsClick,
+  pointOnScreen,
   scrollIntoView,
 } from './geometry'
 import { clearField, pressCombo, typeText } from './keyboard'
@@ -448,7 +449,7 @@ export class Input {
 
     if (ref) {
       const { session, backendNodeId } = await this.observer.resolveRef(ref)
-      const { x, y } = await getElementCenter(session, backendNodeId)
+      const { x, y } = await pointOnScreen(session, backendNodeId)
       await dispatchScroll(session, x, y, deltaX, deltaY)
       return
     }
@@ -476,7 +477,7 @@ export class Input {
       let x: number
       let y: number
       if (backendNodeId !== undefined) {
-        const center = await getElementCenter(session, backendNodeId)
+        const center = await pointOnScreen(session, backendNodeId)
         x = center.x
         y = center.y
       } else {
