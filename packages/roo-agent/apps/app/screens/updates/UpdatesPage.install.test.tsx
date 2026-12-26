@@ -1,0 +1,184 @@
+/**
+ * The real updates page and hook over a scripted agent server: what a person
+ * sees between pressing Install and Roo closing.
+ */
+import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test'
+import { parseHTML } from 'linkedom'
+import { act, createElement } from 'react'
+
+const dom = parseHTML('<!doctype html><html><body></body></html>')
+let downloads: { state: string; paused: boolean }[] = []
+Object.assign(globalThis, {
+  window: Object.assign(dom.window, { event: undefined }),
+  document: dom.document,
+  HTMLElement: dom.HTMLElement,
+  HTMLIFrameElement: dom.HTMLIFrameElement ?? class {},
+  Node: dom.Node,
+  IS_REACT_ACT_ENVIRONMENT: true,
+  chrome: {
+    downloads: {
+      search: async (query: Record<string, unknown>) =>
+        downloads.filter((item) =>
+          Object.entries(query).every(
+            ([key, value]) => item[key as keyof typeof item] === value,
+          ),
+        ),
+    },
+  },
+})
+
+mock.module('@/modules/browser/agent-server-url.hooks', () => ({
+  useAgentServerUrl: () => ({
+    baseUrl: 'http://127.0.0.1:1',
+    isLoading: false,
+    error: null,
+  }),
+}))
+mock.module('@/lib/updates/update-notice-storage', () => ({
+  updateNoticeStorage: { setValue: async () => {} },
+}))
+
+let busy = false
+let lastResult: { result: string; reason: string; at: string } | null = null
+/** Every request that starts an install, as its query. */
+let installs: string[] = []
+
+globalThis.fetch = (async (input: string) => {
+  const url = new URL(input)
+  if (url.pathname === '/updates/install') {
+    installs.push(url.search)
+    return busy && !url.search
+      ? Response.json(
+          { error: 'Roo is busy with a task. Let it finish, then install.' },
+          { status: 409 },
+        )
+      : Response.json({ started: true, platform: 'darwin' })
+  }
+  return Response.json({
+    current: '0.0.200',
+    latest: '0.0.201',
+    available: true,
+    asset: { name: 'Roo-0.0.201-arm64.dmg', size: 1 },
+    download: { phase: 'ready', version: '0.0.201', received: 1, total: 1 },
+    install: { supported: true, lastResult },
+  })
+}) as unknown as typeof fetch
+
+// Loaded only now: without a window the query library never polls.
+const { QueryClient, QueryClientProvider } = await import(
+  '@tanstack/react-query'
+)
+const { createRoot } = await import('react-dom/client')
+const { UpdatesPage } = await import('./UpdatesPage')
+
+let unmount = async () => {}
+const text = () => dom.document.body.textContent ?? ''
+const button = (label: string) =>
+  [...dom.document.querySelectorAll('button')].find((item) =>
+    item.textContent?.includes(label),
+  )
+
+async function until(what: string, check: () => boolean, ms = 1000) {
+  for (const end = Date.now() + ms; Date.now() < end; ) {
+    if (check()) return
+    await act(() => Bun.sleep(20))
+  }
+  throw new Error(`No ${what} in: ${text()}`)
+}
+
+async function press(label: string) {
+  await until(label, () => Boolean(button(label)))
+  await act(async () => {
+    button(label)?.dispatchEvent(
+      new dom.window.Event('click', { bubbles: true }),
+    )
+  })
+}
+
+beforeEach(async () => {
+  downloads = []
+  busy = false
+  lastResult = null
+  installs = []
+  const container = dom.document.createElement('div')
+  dom.document.body.appendChild(container)
+  const root = createRoot(container as unknown as Element)
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  })
+  await act(async () =>
+    root.render(
+      createElement(
+        QueryClientProvider,
+        { client },
+        createElement(UpdatesPage),
+      ),
+    ),
+  )
+  unmount = async () => {
+    await act(async () => root.unmount())
+    client.clear()
+    container.remove()
+  }
+})
+
+afterEach(() => unmount())
+
+describe('installing from the updates page', () => {
+  it('notices by itself that an install failed while Roo stayed open', async () => {
+    await press('Install and restart')
+    await until('progress', () => text().includes('Installing…'))
+    expect(button('Install and restart')).toBeUndefined()
+    lastResult = {
+      result: 'failed',
+      reason: 'not enough free space',
+      at: new Date().toISOString(),
+    }
+    await until('reason', () => text().includes('not enough free space'), 4000)
+    expect(text()).not.toContain('Installing…')
+    expect(button('Install and restart')).toBeDefined()
+  })
+
+  it('says that a running download would stop before it installs', async () => {
+    downloads = [{ state: 'in_progress', paused: false }]
+    await press('Install and restart')
+    await until('warning', () =>
+      text().includes(
+        'A download is still running and would stop. Let it finish, then install.',
+      ),
+    )
+    expect(installs).toEqual([])
+    await press('Install anyway')
+    await until('progress', () => text().includes('Installing…'))
+    expect(installs).toEqual([''])
+  })
+
+  it('still asks about a busy agent after the downloads were accepted', async () => {
+    downloads = [
+      { state: 'in_progress', paused: false },
+      { state: 'in_progress', paused: false },
+    ]
+    busy = true
+    await press('Install and restart')
+    await until('warning', () =>
+      text().includes(
+        '2 downloads are still running and would stop. Let them finish, then install.',
+      ),
+    )
+    await press('Install anyway')
+    await until('busy', () => text().includes('Roo is busy with a task.'))
+    expect(installs).toEqual([''])
+    await press('Install anyway')
+    await until('progress', () => text().includes('Installing…'))
+    expect(installs).toEqual(['', '?force=1'])
+  })
+
+  it('does not hold the update for finished or paused downloads', async () => {
+    downloads = [
+      { state: 'complete', paused: false },
+      { state: 'in_progress', paused: true },
+    ]
+    await press('Install and restart')
+    await until('progress', () => text().includes('Installing…'))
+  })
+})

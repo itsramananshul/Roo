@@ -19,7 +19,7 @@ import {
   CardTitle,
 } from '@/components/ui/card'
 import { Progress } from '@/components/ui/progress'
-import type { UpdateStatus } from '@/lib/updates/updates'
+import { RunningDownloadsError, type UpdateStatus } from '@/lib/updates/updates'
 import { useUpdates } from '@/modules/updates/updates.hooks'
 
 const formatBytes = (bytes: number) =>
@@ -195,6 +195,7 @@ const ReleaseCard: FC<ReleaseCardProps> = ({
 }) => {
   const phase = status.download.phase
   const busyError = install.error?.message.includes('busy')
+  const downloadsError = install.error instanceof RunningDownloadsError
   const percent =
     status.download.total > 0
       ? Math.round((status.download.received / status.download.total) * 100)
@@ -283,10 +284,13 @@ const ReleaseCard: FC<ReleaseCardProps> = ({
               <Download />
               {readyForLatest ? 'Install and restart' : 'Download & install'}
             </Button>
-            {busyError && (
+            {(busyError || downloadsError) && (
               <Button
                 variant="outline"
-                onClick={() => install.mutate({ force: true })}
+                // Accepting that downloads stop says nothing about a busy agent.
+                onClick={() =>
+                  install.mutate({ stopDownloads: true, force: busyError })
+                }
               >
                 Install anyway
               </Button>
