@@ -1,0 +1,90 @@
+/**
+ * @license
+ * Copyright 2026 Roo contributors
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+
+import type { UIMessage } from 'ai'
+
+type Part = UIMessage['parts'][number]
+
+/** Names no current tool, so no tool tries to read the old step as its own. */
+const EARLIER_COMPUTER_TOOL = 'earlier_computer_step'
+const SCREENSHOT_LEFT_OUT =
+  'The screenshot from this step is no longer available. Take a new one to see the page.'
+
+/**
+ * Rewrites, for the model prompt only, replies the current model connection
+ * did not write itself: from before a model or key change, or from a saved
+ * chat, which does not say which account wrote it.
+ *
+ * Provider metadata goes: it names items stored in the other account, and the
+ * provider rejects the whole prompt when it cannot find one. So does the
+ * screenshot of a provider's own `computer` tool: any other tool would send it
+ * as hundreds of thousands of characters of text. A step of Roo's generic
+ * `computer` tool stays unless the current model has its provider's own
+ * (`nativeComputer`), which rejects input in another shape.
+ */
+export function plainEarlierReplies(
+  messages: UIMessage[],
+  options: {
+    isOwnReply: (message: UIMessage) => boolean
+    nativeComputer: boolean
+  },
+): UIMessage[] {
+  return messages.map((message) => {
+    if (message.role !== 'assistant' || options.isOwnReply(message)) {
+      return message
+    }
+    return {
+      ...message,
+      parts: message.parts.map((part) => {
+        const plain = withoutProviderMetadata(part)
+        const isNativeStep = part.type === 'tool-computer'
+        const isGenericStep =
+          part.type === 'dynamic-tool' && part.toolName === 'computer'
+        return isNativeStep || (isGenericStep && options.nativeComputer)
+          ? plainComputerStep(plain)
+          : plain
+      }),
+    }
+  })
+}
+
+function withoutProviderMetadata(part: Part): Part {
+  const {
+    providerMetadata: _text,
+    callProviderMetadata: _call,
+    resultProviderMetadata: _result,
+    ...rest
+  } = part as Part & Record<string, unknown>
+  return rest as Part
+}
+
+function plainComputerStep(part: Part): Part {
+  const step = part as Part & Record<string, unknown>
+  return {
+    ...step,
+    type: 'dynamic-tool',
+    toolName: EARLIER_COMPUTER_TOOL,
+    ...(step.state === 'output-available' && {
+      output: [stepText(step.output), SCREENSHOT_LEFT_OUT]
+        .filter(Boolean)
+        .join('\n'),
+    }),
+  } as Part
+}
+
+/** What the step said, from Claude's result shape or an MCP result. */
+function stepText(output: unknown): string {
+  const { text, content } = (output ?? {}) as {
+    text?: unknown
+    content?: unknown
+  }
+  if (typeof text === 'string') return text
+  if (!Array.isArray(content)) return ''
+  return content
+    .map((item: { text?: unknown } | null) => item?.text)
+    .filter((value) => typeof value === 'string')
+    .join('\n')
+}

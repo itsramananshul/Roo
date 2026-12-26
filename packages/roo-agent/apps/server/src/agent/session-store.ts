@@ -1,5 +1,6 @@
 import type { BrowserOutputFileAccess } from '@roo/browser-mcp/output-file'
 import type { BrowserContext } from '@roo/shared/schemas/browser-context'
+import type { UIMessage } from 'ai'
 import type { BrowserToolLease } from '../api/services/mcp/browser-mcp-module'
 import { logger } from '../lib/logger'
 import type { AiSdkAgent } from './ai-sdk-agent'
@@ -76,6 +77,11 @@ export interface AgentSession {
    * rebuild. Holds credentials: compare it, never log it.
    */
   modelConfig: SessionModelConfig
+  /**
+   * Replies written over the current model connection. Any other reply is
+   * replayed without that connection's ids (see plainEarlierReplies).
+   */
+  ownReplies?: WeakSet<UIMessage>
   /** Browser-generated output paths returned during this conversation. */
   outputFileAccess?: BrowserOutputFileAccess
   /**

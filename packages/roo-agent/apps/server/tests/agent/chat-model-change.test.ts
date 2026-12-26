@@ -32,6 +32,7 @@ const isolated =
   typeof aiSdkAgentModule.createAgentPrepareStep === 'function' &&
   !('mock' in aiModule.createAgentUIStream)
 
+const SCREENSHOT = `iVBOR${'A'.repeat(50_000)}`
 const NATIVE_MODEL = 'gpt-5.6'
 const GENERIC_MODEL = 'gpt-5'
 
@@ -264,6 +265,62 @@ function openChat(history: UIMessage[] = []) {
 const partTypes = (messages: UIMessage[]) =>
   messages.flatMap((message) => message.parts.map((part) => part.type))
 
+function historyWith(part: Record<string, unknown>): UIMessage[] {
+  return [
+    { id: 'u1', role: 'user', parts: [{ type: 'text', text: 'look' }] },
+    {
+      id: 'a1',
+      role: 'assistant',
+      parts: [
+        { type: 'step-start' },
+        {
+          toolCallId: 'call_old',
+          state: 'output-available',
+          ...part,
+        } as never,
+        { type: 'step-start' },
+        { type: 'text', text: 'I looked.' },
+      ],
+    },
+  ]
+}
+
+const OPENAI_STEP = {
+  type: 'tool-computer',
+  input: {
+    status: 'completed',
+    actions: [{ type: 'screenshot' }],
+    pendingSafetyChecks: [],
+  },
+  output: {
+    output: {
+      type: 'computer_screenshot',
+      imageUrl: `data:image/png;base64,${SCREENSHOT}`,
+    },
+  },
+  callProviderMetadata: { openai: { itemId: 'cu_A_1' } },
+}
+const ANTHROPIC_STEP = {
+  type: 'tool-computer',
+  input: { action: 'left_click', coordinate: [1, 2] },
+  output: {
+    text: 'Clicked the button',
+    image: { type: 'image', data: SCREENSHOT, mimeType: 'image/png' },
+    isError: false,
+  },
+}
+const GENERIC_STEP = {
+  type: 'dynamic-tool',
+  toolName: 'computer',
+  input: { page: 1, action: 'screenshot' },
+  output: {
+    content: [
+      { type: 'text', text: 'Took a screenshot' },
+      { type: 'image', data: SCREENSHOT, mimeType: 'image/png' },
+    ],
+  },
+}
+
 describe.skipIf(!isolated)('changing the model of an open chat', () => {
   it('keeps every saved step when a smaller window drops its tool', async () => {
     const chat = openChat()
@@ -282,5 +339,66 @@ describe.skipIf(!isolated)('changing the model of an open chat', () => {
 
     await chat.send('and now', { contextWindowSize: 200_000 })
     expect(JSON.stringify(chat.bodies.at(-1)?.input)).toContain('write_note')
+  })
+
+  for (const [name, step, model] of [
+    ['OpenAI screenshots to the generic tool', OPENAI_STEP, GENERIC_MODEL],
+    ['Claude screenshots to the generic tool', ANTHROPIC_STEP, GENERIC_MODEL],
+    ['Claude screenshots to the OpenAI tool', ANTHROPIC_STEP, NATIVE_MODEL],
+    ['generic screenshots to the OpenAI tool', GENERIC_STEP, NATIVE_MODEL],
+  ] as const) {
+    it(`never sends ${name} as text`, async () => {
+      const history = historyWith(step)
+      const chat = openChat(history)
+
+      const reply = await chat.send('go on', { model })
+
+      expect(reply).not.toContain('errorText')
+      expect(chat.bodies).toHaveLength(1)
+      expect(JSON.stringify(chat.bodies[0])).not.toContain(SCREENSHOT)
+      const { text, content } = step.output as {
+        text?: string
+        content?: { text?: string }[]
+      }
+      const note = text ?? content?.[0]?.text
+      if (note) expect(JSON.stringify(chat.bodies[0])).toContain(note)
+      expect(chat.saved().slice(0, 2)).toEqual(history)
+    })
+  }
+
+  it('leaves out the old account ids once the key changes', async () => {
+    const chat = openChat()
+    await chat.send('hello')
+    await chat.send('still here')
+    expect(chat.bodies[1]?.input.some((i) => i.type === 'item_reference')).toBe(
+      true,
+    )
+
+    const reply = await chat.send('and now', { apiKey: 'fake-B' })
+
+    expect(reply).not.toContain('errorText')
+    expect(
+      chat.bodies[2]?.input.filter((i) => i.type === 'item_reference'),
+    ).toEqual([])
+    expect(JSON.stringify(chat.bodies[2])).toContain('an answer')
+
+    // The new account's own replies can be referenced again.
+    expect(await chat.send('more', { apiKey: 'fake-B' })).not.toContain(
+      'errorText',
+    )
+    expect(
+      chat.bodies[3]?.input.filter((i) => i.type === 'item_reference'),
+    ).toHaveLength(1)
+  })
+
+  it('leaves out ids of a chat reopened with another key', async () => {
+    const first = openChat()
+    await first.send('hello')
+    const reopened = openChat(first.saved())
+
+    const reply = await reopened.send('and now', { apiKey: 'fake-B' })
+
+    expect(reply).not.toContain('errorText')
+    expect(JSON.stringify(reopened.bodies[0])).toContain('an answer')
   })
 })
