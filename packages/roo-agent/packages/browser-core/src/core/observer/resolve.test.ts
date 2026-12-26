@@ -3,7 +3,11 @@ import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
 import type { AXNode } from '../snapshot/ax-types'
 import { type RefEntry, RefMap } from '../snapshot/refs'
 import { renderSnapshot } from '../snapshot/render'
+import { fetchMarkup } from './ax-tree'
 import { resolveRefEntry } from './resolve'
+
+/** The node of the document itself. */
+const DOCUMENT = 1
 
 // Stubs the minimal CDP surface resolveRefEntry uses, so both tiers are exercised without a
 // browser. (End-to-end staleness against a live DOM is covered by the
@@ -12,6 +16,8 @@ function stubSession(opts: {
   live: Set<number>
   axTree?: AXNode[]
   markup?: string
+  /** The text of the page's style rules. */
+  styles?: string
   releases?: string[]
   /** Nodes taken out of the page that the browser has not cleaned up yet. */
   detached?: Set<number>
@@ -20,18 +26,21 @@ function stubSession(opts: {
     DOM: {
       getOuterHTML: async () => ({ outerHTML: opts.markup ?? '' }),
       resolveNode: async ({ backendNodeId }: { backendNodeId: number }) =>
-        opts.live.has(backendNodeId)
+        opts.live.has(backendNodeId) || backendNodeId === DOCUMENT
           ? { object: { objectId: `obj-${backendNodeId}` } }
           : Promise.reject(new Error('No node with given id')),
     },
     Accessibility: {
-      getRootAXNode: async () => ({ node: { backendDOMNodeId: 1 } }),
+      getRootAXNode: async () => ({ node: { backendDOMNodeId: DOCUMENT } }),
       getFullAXTree: async () => ({ nodes: opts.axTree ?? [] }),
     },
     Runtime: {
       callFunctionOn: async ({ objectId }: { objectId: string }) => ({
         result: {
-          value: !opts.detached?.has(Number(objectId.replace('obj-', ''))),
+          value:
+            objectId === `obj-${DOCUMENT}`
+              ? (opts.styles ?? '')
+              : !opts.detached?.has(Number(objectId.replace('obj-', ''))),
         },
       }),
       releaseObject: async ({ objectId }: { objectId: string }) => {
@@ -89,10 +98,15 @@ function pageOf(list: Row[], firstId: number) {
 }
 
 /** The ref of the button in row `index` of a snapshot of that page. */
-function refInSnapshot(list: Row[], index: number): RefEntry {
+async function refInSnapshot(
+  list: Row[],
+  index: number,
+  styles?: string,
+): Promise<RefEntry> {
   const refs = new RefMap()
   const { tree, markup } = pageOf(list, 10)
-  renderSnapshot(tree, { refs, markup })
+  const session = stubSession({ live: new Set(), markup, styles })
+  renderSnapshot(tree, { refs, markup: await fetchMarkup(session) })
   const found = ['e1', 'e2', 'e3', 'e4', 'e5', 'e6']
     .map((ref) => refs.get(ref))
     .find((entry) => entry?.backendNodeId === 10 + index)
@@ -116,7 +130,7 @@ describe('resolveRefEntry', () => {
     describe(`after a redraw, old nodes ${cleanedUp ? 'gone' : 'still in memory'}`, () => {
       const old = [10, 11, 12]
       /** Uses the ref once the page shows `now`, in new nodes from 20 up. */
-      const use = (entry: RefEntry, now: Row[]) => {
+      const use = (entry: RefEntry, now: Row[], styles?: string) => {
         const { tree, markup } = pageOf(now, 20)
         return resolveRefEntry(
           stubSession({
@@ -124,13 +138,14 @@ describe('resolveRefEntry', () => {
             detached: new Set(old),
             axTree: tree,
             markup,
+            styles,
           }),
           entry,
         )
       }
 
       test('finds the same button when the page shows the same', async () => {
-        const entry = refInSnapshot(rows('Ann', 'Bob', 'Cara'), 1)
+        const entry = await refInSnapshot(rows('Ann', 'Bob', 'Cara'), 1)
         const resolved = await use(entry, rows('Ann', 'Bob', 'Cara'))
         expect(resolved.backendNodeId).toBe(21)
         expect(entry.backendNodeId).toBe(21)
@@ -142,7 +157,7 @@ describe('resolveRefEntry', () => {
           rows('Dan', 'Ann', 'Bob', 'Cara'),
           rows('Cara', 'Bob', 'Ann'),
         ]) {
-          const entry = refInSnapshot(rows('Ann', 'Bob', 'Cara'), 1)
+          const entry = await refInSnapshot(rows('Ann', 'Bob', 'Cara'), 1)
           await expect(use(entry, now)).rejects.toThrow(/Stale ref/)
         }
       })
@@ -160,19 +175,41 @@ describe('resolveRefEntry', () => {
             '<svg><circle fill="blue"/></svg>',
           ],
           ['<i title="Ann"></i>', '<i title="Bob"></i>'],
-          // Drawn by script, so the markup says nothing about the picture.
-          ['<canvas width="9"></canvas>', '<canvas width="9"></canvas>'],
         ] as const) {
-          const entry = refInSnapshot(photo(was), 0)
+          const entry = await refInSnapshot(photo(was), 0)
           await expect(use(entry, photo(now))).rejects.toThrow(/Stale ref/)
         }
+      })
+
+      test('refuses when the markup does not hold all the page shows', async () => {
+        for (const look of [
+          '<canvas width="9"></canvas>',
+          '<iframe title="Message body"></iframe>',
+          '<IFRAME>',
+          '<frame src="/mail">',
+          '<object data="/mail"></object>',
+          '<embed src="/mail">',
+          '<video autoplay></video>',
+        ]) {
+          const same = [{ text: '', button: 'Delete', look }]
+          const entry = await refInSnapshot(same, 0)
+          await expect(use(entry, same)).rejects.toThrow(/Stale ref/)
+        }
+      })
+
+      test('refuses when only a style rule tells the things apart', async () => {
+        const list = [{ text: '', button: 'Delete' }]
+        const entry = await refInSnapshot(list, 0, '#photo{background:url(1)}')
+        await expect(
+          use(entry, list, '#photo{background:url(2)}'),
+        ).rejects.toThrow(/Stale ref/)
       })
 
       test('refuses when a box was ticked meanwhile', async () => {
         const list = (checked: boolean) => [
           { text: 'Express', button: 'Pay', checked },
         ]
-        const entry = refInSnapshot(list(false), 0)
+        const entry = await refInSnapshot(list(false), 0)
         await expect(use(entry, list(true))).rejects.toThrow(/Stale ref/)
       })
 
@@ -181,7 +218,7 @@ describe('resolveRefEntry', () => {
           text: 'John Smith',
           button: 'Delete',
         }))
-        const entry = refInSnapshot(list, 1)
+        const entry = await refInSnapshot(list, 1)
         await expect(use(entry, list)).rejects.toThrow(/Stale ref/)
       })
     })
