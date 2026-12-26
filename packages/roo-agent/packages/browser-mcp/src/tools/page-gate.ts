@@ -819,8 +819,18 @@ export class GatedCall {
       pages,
       observe: (pageId: number) => {
         const observer = base.observe(pageId)
+        /** Answers at once, so it cannot wait for the page's check itself. */
+        const ownFrameSession = (frameId: string) => {
+          const own = observer.ownFrameSession(frameId)
+          if (!own) return undefined
+          if (script) return this.gatedApi(own, { pageId })
+          return sends ? this.sending(own, pageId) : own
+        }
         if (!script && !sends) {
-          return checkedMethods(observer, () => read(pageId))
+          return overlay(
+            checkedMethods(observer, () => read(pageId)),
+            { ownFrameSession },
+          )
         }
         if (!script) {
           const files = overlay(observer, {
@@ -835,11 +845,15 @@ export class GatedCall {
             frameSession: async (frameId: string | undefined) =>
               this.sending(await observer.frameSession(frameId), pageId),
           })
-          return checkedMethods(files, () => read(pageId))
+          return overlay(
+            checkedMethods(files, () => read(pageId)),
+            { ownFrameSession },
+          )
         }
         return checkedMethods(
           methodsOnly(observer, {
-            // Both hand out the page's own connection.
+            // All three hand out a connection to the page or a frame in it.
+            ownFrameSession,
             resolveRef: async (ref: string) => {
               const element = await observer.resolveRef(ref)
               return {
@@ -917,6 +931,10 @@ export class GatedCall {
           if (method === 'reload') await read(pageId)
           else await this.admitHistoryStep(pageId, method === 'back' ? -1 : 1)
         }),
+      runFirstInCrossOriginFrames: async (pageId: number, source: string) => {
+        await (script ? this.admitPage(pageId, 'change') : read(pageId))
+        return await base.runFirstInCrossOriginFrames(pageId, source)
+      },
       screenshot: async (...args: Parameters<BrowserSession['screenshot']>) => {
         await read(args[0])
         return await base.screenshot(...args)
