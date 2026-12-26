@@ -31,6 +31,7 @@ import {
 } from './lib/installation-id'
 import { logger } from './lib/logger'
 import { selfHealMcpLinks } from './lib/mcp-manager'
+import { printError } from './lib/output-guard'
 import { isPortInUseError } from './lib/port-binding'
 import {
   removePrivateFileLeftovers,
@@ -208,7 +209,7 @@ export class Application {
       fs.mkdirSync(resolvedDir, { recursive: true })
       logger.setLogFile(resolvedDir)
     } catch (error) {
-      console.warn(
+      printError(
         `Failed to configure log directory ${resolvedDir}: ${
           error instanceof Error ? error.message : String(error)
         }`,
@@ -223,12 +224,12 @@ export class Application {
   ): never {
     const errorMsg = error instanceof Error ? error.message : String(error)
     logger.error(`Failed to start ${serverName}`, { port, error: errorMsg })
-    console.error(
+    printError(
       `[FATAL] Failed to start ${serverName} on port ${port}: ${errorMsg}`,
     )
 
     if (isPortInUseError(error)) {
-      console.error(
+      printError(
         `[FATAL] Port ${port} is already in use. Chromium should try a different port.`,
       )
       process.exit(EXIT_CODES.PORT_CONFLICT)

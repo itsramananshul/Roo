@@ -43,6 +43,7 @@ import { partsOf } from '../../../agent/message-validation'
 import { latestUserTurn } from '../../../agent/steering'
 import { getDataDir } from '../../data-dir'
 import { logger } from '../../logger'
+import { guardOutput } from '../../output-guard'
 import type { AcpAgentDefinition } from '../agent-types'
 import { deriveAcpSessionKey } from '../storage/acp-agent-store'
 import { type AcpAgentPolicy, buildAcpAgentPolicy } from './acp-agent-policy'
@@ -367,6 +368,7 @@ export class AcpAgentRuntime {
   }
 
   constructor(options: AcpAgentRuntimeOptions) {
+    guardOutput()
     this.serverPort = options.serverPort
     this.resourcesDir = options.resourcesDir ?? null
     this.rooDir = options.rooDir ?? getDataDir()
