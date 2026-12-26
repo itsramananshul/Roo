@@ -127,6 +127,10 @@ describe('act text-entry readback', () => {
     expect(clamped).toContain('made of "55"')
     expect(clamped).not.toContain('Fill it again')
     expect(await readback('part', '', '14')).toContain('every part')
+    // A text field that became a date field afterwards and dropped the text.
+    const dropped = await readback('whole', '', '4 March')
+    expect(dropped).toContain('Fill it again')
+    expect(dropped).not.toContain('slider')
   })
 
   it('reads back the focused field after type', async () => {
