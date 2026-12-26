@@ -57,6 +57,9 @@ cache, with no model call:
 - Steps that type a secret, or a value that was never stored, stop for the agent or for you
   (**model**).
 
+Steps are saved when the task is complete. A run that you stop, that fails, or that ends with a
+question to you saves nothing, and steps saved earlier stay as they were.
+
 The run timeline shows the status of each step. Editing a playbook's steps clears its cache,
 and the next run records a fresh one.
 
