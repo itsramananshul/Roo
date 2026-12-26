@@ -352,8 +352,9 @@ function patternFacts(
   }
 }
 
+/** At most five spaces between thousands, or a long row of numbers takes ages. */
 const DECIMAL_AMOUNT =
-  /(?<![\w.,-])\d(?:[\d.,'’]|\s(?=\d{3}(?!\d)))*[.,]\d{1,2}(?![\w-])/g
+  /(?<![\w.,-])\d[\d.,'’]*(?:\s(?=\d{3}(?!\d))[\d.,'’]*){0,5}[.,]\d{1,2}(?![\w-])/g
 
 /** How an amount with decimals is written in a text, if only in one way. */
 function writtenAmount(text: string, amount: number): string | undefined {
