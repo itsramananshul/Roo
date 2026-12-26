@@ -578,6 +578,37 @@ describe('a CLI agent turn that failed before any reply', () => {
   })
 })
 
+describe('deleting the agent that is working', () => {
+  it('stops its runs, keeps what it said, and leaves the others alone', async () => {
+    const f = fixture()
+    const [own, other] = [crypto.randomUUID(), crypto.randomUUID()]
+    acpOutcome = { text: 'Table booked, now the', hold: true }
+    const response = await f.acp(own, 'book a table and a taxi')
+    await f.runs.start({
+      conversationId: other,
+      messages: [],
+      createStream: () => new ReadableStream({ start() {} }),
+    })
+    await Bun.sleep(20)
+    expect(f.service.runningAgentIds()).toEqual([AGENT_ID])
+    expect(await f.service.steer(own, 'for four')).toBe(true)
+
+    await f.service.stopAgentRuns('another-agent')
+    expect(f.service.runningAgentIds()).toEqual([AGENT_ID])
+    await f.service.stopAgentRuns(AGENT_ID)
+    await response.text().catch(() => '')
+    await Bun.sleep(20)
+
+    expect(f.service.runningAgentIds()).toEqual([])
+    expect(f.service.runningConversationIds()).toEqual([other])
+    expect(transcript(f.rows.get(own))).toEqual([
+      'user: book a table and a taxi',
+      'assistant: Table booked, now the',
+      'user: for four',
+    ])
+  })
+})
+
 describe('the state of a run', () => {
   it('names the agent it ran on, for a panel that reconnects to it', async () => {
     const f = fixture()

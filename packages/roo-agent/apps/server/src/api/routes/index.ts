@@ -86,6 +86,8 @@ export function createApiRoutes(deps: CreateApiRoutesDeps): Hono<Env> {
   let cleanUpConversation:
     | ((conversationId: string) => Promise<void>)
     | undefined
+  // Deleting an agent ends the chats it is working in.
+  let stopAgentRuns: ((agentId: string) => Promise<void>) | undefined
   // One deep module owns every browser-tool lease and execution effect;
   // both /chat and /mcp must share it for loopback calls to recover context.
   const browserMcp = new BrowserMcpModule({
@@ -100,9 +102,10 @@ export function createApiRoutes(deps: CreateApiRoutesDeps): Hono<Env> {
     createAgentRoutes({
       resourcesDir,
       onDelete: (agentId) =>
-        acpRuntime.closeAllForAgent(agentId, {
-          discardPersistentState: true,
-        }),
+        Promise.all([
+          stopAgentRuns?.(agentId),
+          acpRuntime.deleteAgent(agentId),
+        ]),
       onUpdate: (agentId) =>
         acpRuntime.closeAllForAgent(agentId, {
           discardPersistentState: true,
@@ -176,6 +179,9 @@ export function createApiRoutes(deps: CreateApiRoutesDeps): Hono<Env> {
       registerStartupTask: deps.registerStartupTask,
       registerConversationCleanup: (cleanup) => {
         cleanUpConversation = cleanup
+      },
+      registerAgentStop: (stop) => {
+        stopAgentRuns = stop
       },
     }),
   )

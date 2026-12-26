@@ -24,6 +24,9 @@
  * - `watch`: a single turn, aborted after `PROBE_WATCH_MS`.
  * - `stop-setup`: a single turn, stopped after 500 ms (while a hanging agent
  *   is still starting).
+ * - `delete`: the agent is deleted after 500 ms of its turn, and a second turn
+ *   is tried afterwards, by a client that has not heard of it yet.
+ * - `delete-warm`: the agent is deleted while it warms up for a chat.
  * `PROBE_INIT` and `PROBE_CHILD` are passed to the agent as `FAKE_ACP_INIT`
  * and `FAKE_ACP_CHILD`; `orphans` counts the agents' child processes left. On exit the probe
  * reports which agent processes were still alive (before it kills them).
@@ -184,6 +187,24 @@ try {
     turns.push(await turn('three', { accessMode: 'manual' }))
   } else if (plan === 'stop-setup') {
     turns.push(await turn('one', { abortAfterMs: 500, stop: true }))
+  } else if (plan === 'delete') {
+    const running = turn('one')
+    await Bun.sleep(500)
+    await runtime.deleteAgent(agent.id)
+    turns.push(await running)
+    turns.push(await turn('two'))
+  } else if (plan === 'delete-warm') {
+    const warming = runtime
+      .warm({
+        agent,
+        conversationId: 'c1',
+        browserToolLeaseToken: 'lease',
+        readOnly: false,
+      })
+      .catch(() => {})
+    await Bun.sleep(500)
+    await runtime.deleteAgent(agent.id)
+    await Promise.race([warming, Bun.sleep(5_000)])
   } else if (plan === 'watch') {
     const watchMs = env('PROBE_WATCH_MS', 2_000)
     turns.push(await turn('one', { abortAfterMs: watchMs }))

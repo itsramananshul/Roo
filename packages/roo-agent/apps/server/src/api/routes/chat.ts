@@ -74,6 +74,8 @@ interface ChatRouteDeps {
   registerConversationCleanup?: (
     cleanup: (conversationId: string) => Promise<void>,
   ) => void
+  /** Receives what ends the runs of an agent that was deleted. */
+  registerAgentStop?: (stop: (agentId: string) => Promise<void>) => void
 }
 
 /**
@@ -122,6 +124,8 @@ export function createChatRoutes(deps: ChatRouteDeps): Hono<Env> {
   deps.registerConversationCleanup?.(async (conversationId) => {
     await service.deleteSession(conversationId)
   })
+
+  deps.registerAgentStop?.((agentId) => service.stopAgentRuns(agentId))
 
   const app = new Hono<Env>()
   app.post('/', zValidator('json', ChatRequestSchema), async (c) => {
@@ -197,7 +201,10 @@ export function createChatRoutes(deps: ChatRouteDeps): Hono<Env> {
     // Read-only projection for the conversation list: a turn may belong to a
     // panel that is closed, so the list polls this instead of every `/state`.
     c.header('Cache-Control', 'no-store')
-    return c.json({ conversationIds: service.runningConversationIds() })
+    return c.json({
+      conversationIds: service.runningConversationIds(),
+      agentIds: service.runningAgentIds(),
+    })
   })
   app.delete('/panels/:tabId', (c) => {
     if (!isTrustedAppRequest(c)) return c.json({ error: 'Forbidden' }, 403)
