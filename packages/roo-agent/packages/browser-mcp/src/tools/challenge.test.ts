@@ -148,6 +148,28 @@ describe('detectChallenge', () => {
     )
   })
 
+  it('flags the current Cloudflare page by its text', () => {
+    expect(
+      detectChallenge(
+        page({
+          title: 'Just a moment...',
+          text: 'shop.test\nPerforming security verification\nThis website uses a security service to protect against malicious bots. This page is displayed while the website verifies you are not a bot.',
+        }),
+      )?.provider,
+    ).toBe('Cloudflare challenge page')
+  })
+
+  it('flags the Cloudflare page in any language by its script', async () => {
+    const script = (path: string) =>
+      `<h1>shop.test</h1><p>Sicherheitsüberprüfung wird durchgeführt</p><script src="/cdn-cgi/challenge-platform/${path}"></script>`
+    const interstitial = script('h/g/orchestrate/chl_page/v1?ray=a7010d22')
+    expect((await probeHtml(interstitial))?.provider).toBe(
+      'Cloudflare challenge page',
+    )
+    // Bot management adds this one to ordinary pages.
+    expect(await probeHtml(script('scripts/jsd/main.js'))).toBeNull()
+  })
+
   it('does not flag pages that merely talk about verification', () => {
     expect(
       detectChallenge(
