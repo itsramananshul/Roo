@@ -417,6 +417,8 @@ export const useChatSession = (options?: ChatSessionOptions) => {
   const viewGenerationRef = useRef(0)
   /** The conversation the user is opening, until its history has loaded. */
   const openingConversationRef = useRef<string | undefined>(undefined)
+  /** The shown conversation, if it was deleted while another one loads. */
+  const deletedWhileOpeningRef = useRef<string | undefined>(undefined)
   /** The run this view resumed and is following, as `conversation:run`. */
   const followedRunRef = useRef<string | undefined>(undefined)
   const owningTab = () => {
@@ -1181,6 +1183,10 @@ export const useChatSession = (options?: ChatSessionOptions) => {
           openingConversationRef.current = undefined
         setRestoredConversationId(conversationIdParam)
         if (options?.origin !== 'newtab') setSearchParams({}, { replace: true })
+        const deleted = deletedWhileOpeningRef.current
+        deletedWhileOpeningRef.current = undefined
+        // The other one did not load, so the deleted one is still shown.
+        if (deleted) leaveDeletedConversation(deleted)
       },
     })
     return () => {
@@ -1989,8 +1995,12 @@ export const useChatSession = (options?: ChatSessionOptions) => {
    * opened another conversation, so this looks at what is shown now.
    */
   const leaveDeletedConversation = (id: string) => {
-    if (openingConversationRef.current !== undefined) return
-    if (conversationIdRef.current === id) resetConversationRef.current()
+    if (conversationIdRef.current !== id) return
+    if (openingConversationRef.current !== undefined) {
+      deletedWhileOpeningRef.current = id
+      return
+    }
+    resetConversationRef.current()
   }
 
   return {
