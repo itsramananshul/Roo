@@ -236,7 +236,7 @@ describe('act with marks', () => {
           state.url = 'https://app.example/home'
           state.documentId = 'doc-2'
         },
-      }) as ReturnType<BrowserSession['input']>
+      }) as unknown as ReturnType<BrowserSession['input']>
     const [first, second] = await Promise.all(
       [7, 3].map((mark) =>
         executeTool(
