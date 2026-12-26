@@ -43,6 +43,9 @@ export interface RawFormField {
   options?: RawFormOption[]
   pattern?: string
   maxLength?: number
+  /** Limits of a number box. */
+  min?: number
+  max?: number
   sensitive?: string
   section: string
   frame: string
@@ -236,6 +239,14 @@ export function readFormInPage(spec: FormReadSpec): FormReadResult & {
     const label = clip(labelFor(element))
     const input = element as HTMLInputElement
     const maxLength = Number(element.getAttribute('maxlength'))
+    const limit = (name: 'min' | 'max') => {
+      const text = squash(element.getAttribute(name))
+      return (type === 'number' || type === 'range') &&
+        text !== '' &&
+        Number.isFinite(Number(text))
+        ? { [name]: Number(text) }
+        : {}
+    }
     elements.push(element)
     return {
       kind,
@@ -259,6 +270,8 @@ export function readFormInPage(spec: FormReadSpec): FormReadResult & {
         pattern: element.getAttribute('pattern') ?? undefined,
       }),
       ...(maxLength > 0 && { maxLength }),
+      ...limit('min'),
+      ...limit('max'),
       ...(sensitiveOf(element, type) && {
         sensitive: sensitiveOf(element, type),
       }),

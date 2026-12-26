@@ -6,7 +6,6 @@
  * the clock or the page.
  */
 
-import { parseAmount } from '../documents/invoice'
 import {
   mayBeChoice,
   plainText,
@@ -22,6 +21,7 @@ import {
   resolveCountry,
   resolveRegion,
 } from './fill-concepts'
+import { type NumberStyle, readNumber } from './fill-numbers'
 
 export type DateOrder = 'dmy' | 'mdy' | 'ymd'
 
@@ -207,6 +207,9 @@ export interface FieldShape {
   label: string
   pattern?: string
   maxLength?: number
+  /** Limits of a number box. */
+  min?: number
+  max?: number
 }
 
 export interface AdaptedValue {
@@ -249,6 +252,7 @@ export function adaptTextValue(
   concept: Concept | undefined,
   field: FieldShape,
   dateOrder?: DateOrder,
+  numberStyle?: NumberStyle,
 ): AdaptedValue {
   const value = raw.replace(/\s+/g, ' ').trim()
   const type = field.inputType
@@ -257,11 +261,18 @@ export function adaptTextValue(
     return adaptDateText(value, field, dateOrder)
   }
   if (type === 'number' || type === 'range') {
-    const amount = parseAmount(value)
-    if (amount === undefined) {
-      return { value, confidence: 0, error: `"${value}" is not a number` }
-    }
-    return { value: String(amount), confidence: 0.95 }
+    // The dashes and spaces of a phone number are not signs or separators.
+    if (concept === 'tel' && /\d/.test(value))
+      return { value: value.replace(/\D/g, ''), confidence: 0.9 }
+    const read = readNumber(value, {
+      ...(numberStyle && { style: numberStyle }),
+      min: field.min,
+      max: field.max,
+      placeholder: field.placeholder,
+    })
+    return 'error' in read
+      ? { value, confidence: 0, error: read.error }
+      : { value: read.value, confidence: 0.95 }
   }
   if (type === 'email' || concept === 'email') {
     const email = /[^\s<>()@,;:"]+@[^\s<>()@,;:"]+\.[a-z]{2,}/i.exec(value)?.[0]
