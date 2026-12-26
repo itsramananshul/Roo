@@ -126,7 +126,7 @@ const RAW_READS =
 const SCRIPT_ADDRESS = /^[\s\p{Cc}]*javascript:/iu
 
 /** What the browser shows when it cannot make sense of an address. */
-const NEW_TAB_PAGE = /^chrome:\/\/(?:newtab|new-tab-page)\b/i
+const NEW_TAB_PAGE = /^(?:chrome|about):[\\/]*(?:newtab|new-tab-page)\b/i
 
 /** Raw commands that leave, close or only describe a target. */
 const HOUSEKEEPING: ReadonlySet<string> = new Set([
@@ -185,7 +185,7 @@ export class GatedCall {
   private readonly shown = new Map<number, Set<string>>()
   /** Pages this call worked on, so that what they frame matters. */
   private readonly read = new Set<number>()
-  /** Pages this call opened. */
+  /** Pages this call opened at an address other than the new tab page. */
   private readonly opened = new Set<number>()
   private readonly unsubscribe: (() => void)[] = []
   private readonly watched = new Map<number, Promise<() => Promise<void>>>()
@@ -245,7 +245,7 @@ export class GatedCall {
         // A page it was on already was asked about if the call read it. If it
         // did not, the tab only stayed there: its new address was a download,
         // or the server sent no page.
-        if (before.includes(url) || !this.gate.guards(url)) continue
+        if (before.includes(url)) continue
         if (this.opened.has(pageId) && NEW_TAB_PAGE.test(url)) {
           await this.leave(pageId).catch(() => {})
           this.remarks.push(
@@ -253,6 +253,7 @@ export class GatedCall {
           )
           break
         }
+        if (!this.gate.guards(url)) continue
         await this.keepOr(url, async () => {
           if (now.includes(url)) await this.leave(pageId)
         })
@@ -649,7 +650,9 @@ export class GatedCall {
         await this.admit(args[0])
         const pageId = await base.newPage(...args)
         this.touched.set(pageId, [])
-        if (!this.gate.guards(args[0])) this.opened.add(pageId)
+        if (!this.gate.guards(args[0]) && !NEW_TAB_PAGE.test(args[0])) {
+          this.opened.add(pageId)
+        }
         return pageId
       },
       getSession: async (...args: Parameters<typeof base.getSession>) => {

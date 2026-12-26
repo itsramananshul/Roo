@@ -87,7 +87,8 @@ describe('PageAccess', () => {
     const request = await answer(true)
     expect(request?.question).toContain('settings')
     await first
-    await gate().admit('chrome://newtab/')
+    await gate().admit('chrome://roo/settings')
+    await gate().admit('chrome://newtab/', { purpose: 'change' })
     expect(broker.list()).toEqual([])
   })
 

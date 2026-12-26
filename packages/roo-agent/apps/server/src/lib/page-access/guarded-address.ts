@@ -12,8 +12,9 @@ import { isRooExtensionOrigin } from '../../api/utils/cors'
 /**
  * The addresses an agent opens only after the user's yes in Auto and Manual
  * mode: Roo's own pages, where every setting can be changed, and files on
- * this computer. The browser's own pages (chrome://settings, extensions and
- * the like) open freely, but are changed only after a yes.
+ * this computer. Roo's new tab page and the browser's own pages
+ * (chrome://settings, extensions and the like) open freely, but are changed
+ * only after a yes.
  */
 export type GuardedAddress =
   | { kind: 'own-page' | 'browser-page'; key: string; shown: string }
@@ -41,6 +42,18 @@ const OWN_CHROME_HOSTS: ReadonlySet<string> = new Set([
   'new-tab-page',
 ])
 
+/**
+ * Where Roo's new tab page and its tour of features are in the app. The app
+ * shows its settings and chats under the same page, further along after the #.
+ */
+const START_PAGES: ReadonlySet<string> = new Set([
+  '',
+  '#',
+  '#/',
+  '#/home',
+  '#/features',
+])
+
 /** `C:\file` and `\\server\file`, which Chromium opens as files on Windows. */
 const WINDOWS_DRIVE = /^[a-z][:|][\\/]/i
 const WINDOWS_SHARE = /^(?:\\\\|\/\/)/
@@ -60,6 +73,7 @@ export function guardedAddress(
     const name = scheme[1].toLowerCase()
     const shown = `${name}://${rest}`
     if (isOwnPage(name, rest)) {
+      if (purpose === 'open' && isStartPage(name, rest)) return null
       return { kind: 'own-page', key: OWN_PAGES_KEY, shown }
     }
     return name === 'chrome' && purpose === 'change'
@@ -107,6 +121,19 @@ function isOwnPage(scheme: string, rest: string): boolean {
   return scheme === 'chrome'
     ? OWN_CHROME_HOSTS.has(host)
     : isRooExtensionOrigin(`chrome-extension://${host}`)
+}
+
+/** Only what is known to hold no settings, keys or chats counts as one. */
+function isStartPage(scheme: string, rest: string): boolean {
+  const url = parse(`https://${rest}`)
+  if (!url || scheme === 'devtools') return false
+  const path =
+    scheme === 'chrome-extension'
+      ? '/app.html'
+      : url.hostname === 'roo'
+        ? '/home'
+        : '/'
+  return url.pathname === path && !url.search && START_PAGES.has(url.hash)
 }
 
 function fileAddress(url: URL): GuardedAddress {

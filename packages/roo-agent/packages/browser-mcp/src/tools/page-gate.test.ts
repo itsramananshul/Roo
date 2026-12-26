@@ -20,6 +20,8 @@ function fakeBrowser(first = WEB) {
   const reported = new Map<number, string>()
   /** Addresses that download a file instead of showing a page. */
   const files = new Set<string>()
+  /** Where the browser ends up instead, for addresses it cannot open. */
+  const landsOn = new Map<string, string>()
   /** Frames in a page's own process, by the page's (or frame's) address. */
   const frames = new Map<string, string[]>()
   /** Frames with a process of their own, which a page's tree leaves out. */
@@ -183,7 +185,7 @@ function fakeBrowser(first = WEB) {
         session: pageApi(pageId),
         url: urlOf(pageId),
       }),
-      newPage: async (url: string) => open(url),
+      newPage: async (url: string) => open(landsOn.get(url) ?? url),
       // Private in the real class, but there all the same.
       cdp: { rawSend: rawCommand },
     },
@@ -234,6 +236,7 @@ function fakeBrowser(first = WEB) {
     separateFrames,
     busy,
     files,
+    landsOn,
     reported,
     goBack(pageId: number) {
       const page = pages.get(pageId)
@@ -257,17 +260,20 @@ function fakeBrowser(first = WEB) {
 }
 
 const SETTINGS = 'chrome://settings/'
+const NEW_TAB = 'chrome://newtab/'
+const ROO_SETTINGS = 'chrome://roo/settings'
 
 /**
- * Guards every file: address and Roo's page, and changes in the browser's
- * settings; `yes` lists what is allowed. Scripts are, unless told otherwise.
+ * Guards every file: address and Roo's settings, and changes in the browser's
+ * settings and the new tab page; `yes` lists what is allowed. Scripts are,
+ * unless told otherwise.
  */
 function fakeGate(yes: string[] = [], { code = true } = {}) {
   const asked: string[] = []
   const embedded: (string | undefined)[] = []
   const gate: PageGate = {
     guards: (url, purpose) =>
-      url === SETTINGS
+      url === SETTINGS || url === NEW_TAB
         ? purpose === 'change'
         : url.startsWith('file:') || url.startsWith('chrome:'),
     admit: async (url, options) => {
@@ -452,7 +458,7 @@ describe('page gate', () => {
       description: '',
       input: z.object({ page: z.number() }),
       handler: async (args) => {
-        browser.follow(args.page, 'chrome://newtab')
+        browser.follow(args.page, ROO_SETTINGS)
         return textResult('secret output')
       },
     })
@@ -807,7 +813,7 @@ describe('page gate', () => {
   })
 
   it('does not ask about the page a tab stays on during a download', async () => {
-    const browser = fakeBrowser('chrome://newtab/')
+    const browser = fakeBrowser(FILE_A)
     const file = 'https://example.com/file.zip'
     browser.files.add(file)
     const { gate, asked } = fakeGate()
@@ -820,6 +826,27 @@ describe('page gate', () => {
     expect(result.isError).toBeUndefined()
     expect(textOf(result)).toContain('downloads it instead')
     expect(browser.reads).toEqual([])
+  })
+
+  it('says so when the browser shows a new tab page instead', async () => {
+    const browser = fakeBrowser()
+    browser.landsOn.set('/docs/a.html', NEW_TAB)
+    const { gate, asked } = fakeGate()
+    const ctx = { session: browser.session, pageGate: gate }
+    const failed = await executeTool(
+      tabs,
+      { action: 'new', url: '/docs/a.html' },
+      ctx,
+    )
+    expect(textOf(failed)).toContain('could not open that address')
+
+    for (const url of [NEW_TAB, 'about:newtab']) {
+      browser.landsOn.set(url, NEW_TAB)
+      const wanted = await executeTool(tabs, { action: 'new', url }, ctx)
+      expect(wanted.isError, url).toBeUndefined()
+      expect(textOf(wanted), url).not.toContain('could not open')
+    }
+    expect(asked).toEqual([])
   })
 
   it("asks before a change in the browser's settings, not before a look", async () => {
