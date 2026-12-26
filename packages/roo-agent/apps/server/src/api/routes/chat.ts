@@ -121,7 +121,7 @@ export function createChatRoutes(deps: ChatRouteDeps): Hono<Env> {
   })
 
   deps.registerConversationCleanup?.(async (conversationId) => {
-    await service.deleteSession(conversationId)
+    await service.deleteConversation(conversationId)
   })
 
   const app = new Hono<Env>()
