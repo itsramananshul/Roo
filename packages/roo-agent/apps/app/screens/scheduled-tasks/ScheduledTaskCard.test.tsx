@@ -33,10 +33,10 @@ const job: ScheduledJob = {
   updatedAt: '2026-01-01T00:00:00.000Z',
 }
 const noop = () => {}
-const card = () =>
+const card = (overrides: Partial<ScheduledJob> = {}) =>
   renderToStaticMarkup(
     createElement(ScheduledTaskCard, {
-      job,
+      job: { ...job, ...overrides },
       onEdit: noop,
       onDelete: noop,
       onToggle: noop,
@@ -68,4 +68,17 @@ it('does not call it unavailable before both lists have loaded', () => {
   agents.settled = true
   providers = { data: undefined, isSuccess: false }
   expect(card()).not.toContain('Provider unavailable')
+})
+
+it('says that its agent was deleted and another must be chosen', () => {
+  const html = card({ providerId: undefined, deletedProviderName: 'My Claude' })
+  expect(html).toContain(
+    '&quot;My Claude&quot; was deleted. This task won’t run until you edit it and choose another agent or model.',
+  )
+})
+
+it('does not warn about a task that follows the default', () => {
+  const html = card({ providerId: undefined })
+  expect(html).not.toContain('was deleted')
+  expect(html).not.toContain('Provider unavailable')
 })

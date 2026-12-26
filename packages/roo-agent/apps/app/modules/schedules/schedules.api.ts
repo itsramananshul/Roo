@@ -5,6 +5,7 @@ import type {
   ScheduledJobRun,
 } from '@/lib/schedules/scheduleTypes'
 import { browserProfileId, type ThisWorker } from '@/lib/schedules/thisWorker'
+import { serverError } from '@/lib/server-error'
 import { resolveAgentServerUrl } from '@/modules/browser/agent-server-url.helpers'
 import {
   type ScheduledJobRow,
@@ -51,7 +52,7 @@ export async function putScheduledJob(job: ScheduledJob): Promise<void> {
     json: toScheduledJobPayload(job),
   })
   if (!response.ok) {
-    throw new Error(`Failed to save scheduled job (${response.status})`)
+    throw await serverError(response)
   }
   await bumpScheduleRevision()
 }

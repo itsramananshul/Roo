@@ -4,6 +4,7 @@ import { and, asc, eq, sql } from 'drizzle-orm'
 import { getDb, type RooDatabase } from '../../db'
 import { type ProviderRow, providers } from '../../db/schema'
 import { logger } from '../../logger'
+import { deleteProviderRow } from '../../providers/delete-provider-row'
 import type {
   AcpAgentDefinition,
   AcpAgentType,
@@ -158,11 +159,7 @@ export class DbAcpAgentStore implements AcpAgentStore {
 
   async delete(id: string): Promise<boolean> {
     return this.withWriteLock(async () => {
-      if (!(await this.get(id))) return false
-      this.db
-        .delete(providers)
-        .where(and(isAgent, eq(providers.id, id)))
-        .run()
+      if (!deleteProviderRow(this.db, id, 'acp')) return false
       logger.info('ACP agent deleted', { agentId: id })
       return true
     })

@@ -95,9 +95,8 @@ export const ScheduledTaskCard: FC<ScheduledTaskCardProps> = ({
     ({ id }) => id === job.providerId,
   )
   const providerInfo = target ? toProviderOption(target) : null
-  // Named a provider that is no longer there. The run would fall back to the
-  // selected provider, which is not what this job was set up to use, so it is
-  // worth saying rather than leaving the row looking ordinary.
+  // Named a provider that is no longer there, and the list of tasks has not
+  // caught up with that yet (see deletedProviderName).
   const providerMissing =
     Boolean(job.providerId) &&
     providerInfo === null &&
@@ -163,6 +162,15 @@ export const ScheduledTaskCard: FC<ScheduledTaskCardProps> = ({
               </>
             )}
           </div>
+          {job.deletedProviderName && (
+            <p className="mt-2 flex items-start gap-1 text-[var(--accent-orange)] text-xs">
+              <AlertTriangle aria-hidden className="mt-0.5 size-3 shrink-0" />
+              <span className="min-w-0 [overflow-wrap:anywhere]">
+                "{job.deletedProviderName}" was deleted. This task won’t run
+                until you edit it and choose another agent or model.
+              </span>
+            </p>
+          )}
         </div>
 
         <div className="flex shrink-0 items-center gap-2">
