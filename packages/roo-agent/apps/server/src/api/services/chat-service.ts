@@ -338,6 +338,8 @@ export class ChatService {
    * whole row, so these are put back around them.
    */
   private readonly sharedHistory = new Map<string, UIMessage[]>()
+  /** Saved messages that Try again took out, until a save without them. */
+  private readonly removedMessages = new Map<string, ReadonlySet<string>>()
   /** What each conversation's latest run went to, for a view that joins it. */
   private readonly runTargets = new Map<string, ChatRequest['target']>()
   /** How each conversation was last saved, without its messages. */
@@ -1305,9 +1307,11 @@ export class ChatService {
       messages.filter((message) => !dropped.has(message.id))
     const shared = this.sharedHistory.get(conversationId)
     if (shared) this.sharedHistory.set(conversationId, others(shared))
+    this.removedMessages.set(conversationId, dropped)
     return {
       history: others(history),
       undo: () => {
+        this.removedMessages.delete(conversationId)
         if (shared) this.sharedHistory.set(conversationId, shared)
       },
     }
@@ -1680,7 +1684,6 @@ export class ChatService {
       rooId: this.deps.rooId,
     }
 
-    let isNewSession = false
     const contextChanges: string[] = []
 
     const mcpServerKey = this.buildMcpServerKey(request.browserContext)
@@ -1767,7 +1770,9 @@ export class ChatService {
     }
 
     if (!session) {
-      isNewSession = true
+      // Read before anything is built. A session that is kept without its saved
+      // history would count as an empty chat, and be saved as one.
+      const savedHistory = await this.savedOwnHistory(request)
       let scheduledPageId: number | undefined
       let browserContext = await resolveBrowserContextPageIds(
         this.deps.browser,
@@ -1839,31 +1844,23 @@ export class ChatService {
         modelConfig: sessionModelConfig(agentConfig),
         outputFileAccess,
       }
-      sessionStore.set(request.conversationId, session)
-    }
-
-    if (isNewSession) {
-      if (shouldPersist(request)) {
-        const stored = await this.getConversationStore().get(
-          request.conversationId,
-        )
-        // Only reuse what this target saved; a conversationId shared with an
-        // ACP agent must not bleed its history into the Roo agent.
-        const own = stored ? ownMessages(stored, historyOwner('browseros')) : []
-        if (own.length > 0) {
-          session.agent.messages = own
-          logger.info('Hydrated conversation history from database', {
-            conversationId: request.conversationId,
-            messageCount: own.length,
-          })
-        }
-      } else if (request.previousConversation?.length) {
+      if (savedHistory.length > 0) {
+        session.agent.messages = savedHistory
+        logger.info('Hydrated conversation history from database', {
+          conversationId: request.conversationId,
+          messageCount: savedHistory.length,
+        })
+      } else if (
+        !shouldPersist(request) &&
+        request.previousConversation?.length
+      ) {
         session.agent.messages.push(...this.clientHistory(request))
         logger.info('Injected previous conversation history', {
           conversationId: request.conversationId,
           messageCount: request.previousConversation.length,
         })
       }
+      sessionStore.set(request.conversationId, session)
     }
 
     const messageContext = request.isScheduledTask
@@ -2201,6 +2198,7 @@ export class ChatService {
     this.undeliveredSteers.delete(conversationId)
     this.historyOwners.delete(conversationId)
     this.sharedHistory.delete(conversationId)
+    this.removedMessages.delete(conversationId)
     this.runTargets.delete(conversationId)
     this.acpTurnStarts.delete(conversationId)
     this.savedAs.delete(conversationId)
@@ -3140,12 +3138,17 @@ export class ChatService {
     }
     const { messages: _messages, ...savedAs } = input
     this.savedAs.set(input.id, savedAs)
+    const removed = this.removedMessages.get(input.id)
     try {
       await this.getConversationStore().save({
         ...input,
         messages: this.fullTranscript(input.id, input.messages),
+        ...(removed && { removes: [...removed] }),
         accessMode: this.accessModes.get(input.id) ?? input.accessMode,
       })
+      if (this.removedMessages.get(input.id) === removed) {
+        this.removedMessages.delete(input.id)
+      }
     } catch (error) {
       logger.warn('Failed to persist conversation history', {
         conversationId: input.id,
@@ -3174,8 +3177,23 @@ export class ChatService {
         conversationId: request.conversationId,
         error: error instanceof Error ? error.message : String(error),
       })
+      // This history lacks what is saved, so the next save reads that first.
+      this.historyOwners.delete(request.conversationId)
     }
     return [...this.clientHistory(request)]
+  }
+
+  /**
+   * What a model provider's own history in this chat is. Throws when it cannot
+   * be read. Only what model providers saved: a conversationId shared with an
+   * ACP agent must not bleed its history into the Roo agent.
+   */
+  private async savedOwnHistory(
+    request: HydratedRooChatRequest,
+  ): Promise<UIMessage[]> {
+    if (!shouldPersist(request)) return []
+    const stored = await this.getConversationStore().get(request.conversationId)
+    return stored ? ownMessages(stored, historyOwner('browseros')) : []
   }
 
   private closeScheduledPage(pageId: number, conversationId: string): void {
