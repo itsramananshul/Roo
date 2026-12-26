@@ -17,6 +17,7 @@
  */
 
 import { existsSync, readFileSync } from 'node:fs'
+import { readdir, rm } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { logger } from '../logger'
@@ -26,6 +27,7 @@ import {
   parseSha256Digest,
 } from './asset-download'
 import {
+  isInstallerName,
   type ReleaseAssetInfo,
   selectReleaseAsset,
   toUpdateTarget,
@@ -443,6 +445,7 @@ export class UpdateService {
       }
       return this.buildStatus(check)
     }
+    await this.removeOldDownloads(asset.name)
     await this.requireDiskSpace(asset.size)
     // Another call can have started the download in the meantime.
     if (this.downloading) return this.buildStatus(check)
@@ -482,6 +485,21 @@ export class UpdateService {
         this.downloading = null
       })
     return this.buildStatus(check)
+  }
+
+  /** Deletes the installers of earlier updates, finished or not. */
+  private async removeOldDownloads(keep: string): Promise<void> {
+    const names = await readdir(this.updatesDir).catch(() => [])
+    for (const name of names) {
+      if (!isInstallerName(name) || name.startsWith(keep)) continue
+      await rm(join(this.updatesDir, name), { force: true }).catch(
+        (error: unknown) =>
+          logger.warn('Could not delete an old download', {
+            name,
+            error: error instanceof Error ? error.message : String(error),
+          }),
+      )
+    }
   }
 
   /** Windows: refuses before anything is downloaded or Roo is closed. */
