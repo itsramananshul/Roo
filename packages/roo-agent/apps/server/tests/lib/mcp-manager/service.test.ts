@@ -568,6 +568,21 @@ describe.skipIf(process.platform === 'win32')(
       })
     })
 
+    it('names the dead link when its folder is one', async () => {
+      await withTempMcpEnv(async ({ claudeConfigPath }) => {
+        const folder = dirname(claudeConfigPath)
+        await rm(folder, { recursive: true })
+        await symlink(`${folder}-away`, folder)
+        const error = await installInto('claude-code', url).then(
+          () => undefined,
+          (err) => err,
+        )
+        const { message, status } = humaniseInstallError(error)
+        expect(status).toBe(409)
+        expect(message).toContain(`${folder} is a link to ${folder}-away`)
+      })
+    })
+
     it('does not hold up the clean-up at start, which tries it again', async () => {
       await withTempMcpEnv(async ({ claudeConfigPath }) => {
         const dir = dirname(claudeConfigPath)

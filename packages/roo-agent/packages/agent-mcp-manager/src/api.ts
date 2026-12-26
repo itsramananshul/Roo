@@ -66,8 +66,9 @@ async function applyAndTidy(state: State, plan: Plan): Promise<void> {
 }
 
 /**
- * Taking an entry out of a file that is away would only forget it: the entry
- * is still there when its drive is connected again.
+ * A file behind a link that leads nowhere is not one that is missing. Its entry
+ * is still there when its drive is connected again, so taking it out now would
+ * only forget it, and connecting must say which link it is.
  */
 async function refuseFilesAway(state: State): Promise<void> {
   for (const file of state.agents) {
@@ -102,6 +103,7 @@ export async function link(
       ? { [input.agent]: input.configPath }
       : undefined,
   })
+  await refuseFilesAway(state)
   const plan = planLink(state, input, nowIso())
   await applyAndTidy(state, plan)
   return {

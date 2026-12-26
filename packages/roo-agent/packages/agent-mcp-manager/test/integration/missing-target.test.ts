@@ -4,6 +4,7 @@ import {
   lstat,
   mkdir,
   mkdtemp,
+  readdir,
   readFile,
   rename,
   rm,
@@ -81,6 +82,21 @@ describe.skipIf(process.platform === 'win32').each([
     const result = await api.disconnect({ serverName: 'roo', agent: 'cursor' })
     expect(result.unlinked).toBe(true)
     expect(await api.listLinks()).toEqual([])
+  })
+
+  test('connecting names the dead link and makes nothing new', async () => {
+    const input = {
+      server: ROO,
+      agent: 'cursor',
+      configPath: at(file),
+    } as const
+    const failure = await api.link(input).then(
+      () => undefined,
+      (err) => err,
+    )
+    expect(failure).toBeInstanceOf(BrokenConfigLinkError)
+    expect(failure.message).toContain(at(to))
+    expect(await readdir(root)).not.toContain('drive')
   })
 
   test('is no error for a server that was never connected', async () => {
