@@ -6,7 +6,8 @@
  * click in the user's own tabs or in a tab another run is working in. This
  * registry records a claim per Chrome tab id (stable across renderer swaps):
  *
- *   - a caller claims every tab it opens (and popups its own tabs open);
+ *   - a caller claims every tab it opens, popups its own actions open included
+ *     (browser-mcp tab-guard.ts tells those from tabs the user opens);
  *   - the user hands a tab over by starting a run on it or attaching it to the
  *     message (`grantedTabIds` on the caller);
  *   - `release` gives a tab back to the user, `handoff` gives it back with a
@@ -46,6 +47,10 @@ export interface TabClaim {
   lastUsedAt: number
   /** Set for a caller that was only just given its handle (TabCaller.newHandle). */
   handle?: string
+  /** Set when the user handed the tab over, so the user may be in it too. */
+  handedOver?: true
+  /** When the owner last finished acting in the tab's page. */
+  actedAt?: number
   /** Set when the owner gave the tab back; the tab is the user's again. */
   mark?: TabMark
   markedAt?: number
@@ -197,15 +202,28 @@ export class TabOwnership {
     return best?.tabId
   }
 
+  /** Notes that `caller` just acted in the page of a tab it owns. */
+  noteAction(tabId: number, callerId: string): void {
+    const claim = this.claims.get(tabId)
+    if (claim?.ownerId === callerId) claim.actedAt = this.now()
+  }
+
+  /** Whether `caller` opened `tabId` itself and the user never handed it over. */
+  openedBy(tabId: number, caller: TabCaller): boolean {
+    const claim = this.claims.get(tabId)
+    return (
+      claim?.ownerId === caller.id &&
+      !claim.mark &&
+      !claim.handedOver &&
+      !caller.grantedTabIds?.includes(tabId)
+    )
+  }
+
   /**
    * Decides whether `caller` may change `tabId`, claiming it when the user
-   * handed it over. `openerTabId` lets a popup inherit its opener's owner.
+   * handed it over.
    */
-  checkDrive(
-    tabId: number,
-    caller: TabCaller,
-    openerTabId?: number,
-  ): DriveDecision {
+  checkDrive(tabId: number, caller: TabCaller): DriveDecision {
     const claim = this.claims.get(tabId)
     if (claim && !claim.mark && claim.ownerId === caller.id) {
       claim.lastUsedAt = this.now()
@@ -214,14 +232,8 @@ export class TabOwnership {
     const heldByOther = claim && !claim.mark && this.isLive(claim)
     if (heldByOther) return { ok: false, reason: 'other-agent', claim }
 
-    const granted = caller.grantedTabIds?.includes(tabId) ?? false
-    const inherited =
-      !claim &&
-      openerTabId !== undefined &&
-      this.claims.get(openerTabId)?.ownerId === caller.id &&
-      !this.claims.get(openerTabId)?.mark
-    if (granted || inherited) {
-      this.claim(tabId, caller)
+    if (caller.grantedTabIds?.includes(tabId)) {
+      this.claim(tabId, caller).handedOver = true
       return { ok: true, claimed: true }
     }
     return { ok: false, reason: 'user-tab', ...(claim && { claim }) }

@@ -5,11 +5,19 @@
  * server passes them to executeTool.
  */
 
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  setSystemTime,
+} from 'bun:test'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { TabCaller } from '@roo/browser-core/core/tab-ownership'
+import { act } from './act'
 import { clipboard } from './clipboard'
 import { dialog } from './dialog'
 import { download } from './download'
@@ -352,6 +360,128 @@ describe('dialogs and popups with several agents', () => {
     expect((listed.structuredContent as { popups: unknown[] }).popups).toEqual([
       { page: popupA, url: 'https://a.example/popup', opener: pageA },
     ])
+  })
+})
+
+describe('tabs that open from a tab an agent works in', () => {
+  const click = async (
+    browser: MultiAgentBrowser,
+    caller: TabCaller,
+    page: number,
+    ref: string,
+  ) => {
+    const result = await executeTool(
+      act,
+      { page, kind: 'click', ref, diff: 'none' },
+      { session: browser.session, caller },
+    )
+    expect(result.isError).toBeFalsy()
+    return Math.max(...browser.tabs.keys())
+  }
+  const ownerOf = async (
+    browser: MultiAgentBrowser,
+    caller: TabCaller,
+    page: number,
+  ) => {
+    const listed = await executeTool(
+      tabs,
+      { action: 'list' },
+      { session: browser.session, caller },
+    )
+    const line = text(listed)
+      .split('\n')
+      .find((entry) => entry.startsWith(`[${page}]`))
+    return line?.match(/\[owner: (.*)\]$/)?.[1]
+  }
+  const close = (browser: MultiAgentBrowser, caller: TabCaller, page: number) =>
+    executeTool(
+      tabs,
+      { action: 'close', page },
+      { session: browser.session, caller },
+    )
+
+  afterEach(() => {
+    setSystemTime()
+  })
+
+  it("stay the agent's when its click opened them, also once the opener is gone", async () => {
+    const browser = createMultiAgentBrowser()
+    const a = agent('a')
+    const page = await openOwn(browser, a, 'https://a.example')
+    const listed = await click(browser, a, page, 'popup:https://a.example/1')
+    const unlisted = await click(browser, a, page, 'popup:https://a.example/2')
+    expect(await ownerOf(browser, a, listed)).toBe('yours')
+    expect(await ownerOf(browser, agent('b'), listed)).toContain('another')
+    expect((await close(browser, a, page)).isError).toBeFalsy()
+    for (const left of [listed, unlisted]) {
+      expect((await close(browser, a, left)).isError).toBeFalsy()
+    }
+  })
+
+  it("are the agent's when its click in a handed-over tab opened them", async () => {
+    const browser = createMultiAgentBrowser()
+    const mail = browser.openUserTab('https://mail.example')
+    const tabId = browser.tabs.get(mail)?.tabId as number
+    const a = agent('a', { grantedTabIds: [tabId] })
+    const popup = await click(browser, a, mail, 'popup:https://mail.example/1')
+    expect(await ownerOf(browser, a, popup)).toBe('yours')
+  })
+
+  it("are the user's when the user opened them from a handed-over tab", async () => {
+    const browser = createMultiAgentBrowser()
+    const mail = browser.openUserTab('https://mail.example')
+    const tabId = browser.tabs.get(mail)?.tabId as number
+    // This turn hands the tab over; the next one only finds it claimed.
+    await click(browser, agent('a', { grantedTabIds: [tabId] }), mail, 'e1')
+    const a = agent('a')
+    await click(browser, a, mail, 'e2')
+    const link = browser.openPopup(mail, 'https://news.example')
+
+    expect(await ownerOf(browser, a, link)).toBe('user')
+    for (const refused of [
+      await close(browser, a, link),
+      await executeTool(
+        popups,
+        { action: 'close', page: link },
+        { session: browser.session, caller: a },
+      ),
+      await executeTool(
+        act,
+        { page: link, kind: 'click', ref: 'e1' },
+        { session: browser.session, caller: a },
+      ),
+    ]) {
+      expect(refused.isError).toBe(true)
+      expect(text(refused)).toContain("user's own tab")
+    }
+    await close(browser, a, mail)
+    expect(await ownerOf(browser, a, link)).toBe('user')
+    expect(browser.tabs.has(link)).toBe(true)
+  })
+
+  it("are the user's when nothing the agent did can have opened them", async () => {
+    const browser = createMultiAgentBrowser()
+    const a = agent('a')
+    const untouched = await openOwn(browser, a, 'https://a.example')
+    const early = browser.openPopup(untouched, 'https://a.example/1')
+    expect(await ownerOf(browser, a, early)).toBe('user')
+    await click(browser, a, untouched, 'e1')
+    setSystemTime(Date.now() + 60_000)
+    const later = browser.openPopup(untouched, 'https://a.example/2')
+    expect(await ownerOf(browser, a, later)).toBe('user')
+  })
+
+  it("are the agent's when its own tab opens them just after its click", async () => {
+    const browser = createMultiAgentBrowser()
+    const a = agent('a')
+    const page = await openOwn(browser, a, 'https://shop.example')
+    await click(browser, a, page, 'e1')
+    const checkout = browser.openPopup(page, 'https://pay.example')
+    // Even when the agent goes on in the first tab before it looks.
+    setSystemTime(Date.now() + 60_000)
+    await click(browser, a, page, 'e2')
+    expect((await close(browser, a, page)).isError).toBeFalsy()
+    expect(await ownerOf(browser, a, checkout)).toBe('yours')
   })
 })
 

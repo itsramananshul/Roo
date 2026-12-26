@@ -216,6 +216,20 @@ export function createMultiAgentBrowser(): MultiAgentBrowser {
     return guid
   }
 
+  const openPopup = (openerPageId: number, url: string) => {
+    const opener = requireTab(openerPageId)
+    const tab = addTab(url, opener.windowId)
+    popups.push({
+      seq: popupSeq++,
+      at: Date.now(),
+      openerPageId,
+      openerTargetId: opener.targetId,
+      targetId: tab.targetId,
+      url,
+    })
+    return tab.pageId
+  }
+
   const pageUi = {
     supported: true,
     pendingDialogs: () => [...dialogs.values()],
@@ -412,6 +426,9 @@ export function createMultiAgentBrowser(): MultiAgentBrowser {
         if (ref.startsWith('download:')) {
           startDownload(pageId, ref.slice('download:'.length))
         }
+        if (ref.startsWith('popup:')) {
+          openPopup(pageId, ref.slice('popup:'.length))
+        }
       },
       focus: async () => {},
       handleDialog: async () => {
@@ -446,19 +463,7 @@ export function createMultiAgentBrowser(): MultiAgentBrowser {
       dialogs.set(pageId, dialog)
       for (const listener of dialogListeners.get(pageId) ?? []) listener(dialog)
     },
-    openPopup: (openerPageId, url) => {
-      const opener = requireTab(openerPageId)
-      const tab = addTab(url, opener.windowId)
-      popups.push({
-        seq: popupSeq++,
-        at: Date.now(),
-        openerPageId,
-        openerTargetId: opener.targetId,
-        targetId: tab.targetId,
-        url,
-      } as PopupRecord)
-      return tab.pageId
-    },
+    openPopup,
     startDownload,
   }
 }
