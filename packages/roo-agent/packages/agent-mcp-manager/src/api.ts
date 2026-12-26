@@ -54,6 +54,8 @@ export interface LinkInputAPI {
   projectRoot?: string
   configPath?: string
   allowOverwrite?: boolean
+  /** The user asked for it: turn on an entry that is switched off. */
+  switchOn?: boolean
 }
 
 export async function link(

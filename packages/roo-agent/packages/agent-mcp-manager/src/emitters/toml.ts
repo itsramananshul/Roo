@@ -31,11 +31,12 @@ export function tomlAdd(
   name: string,
   spec: McpServerSpec,
   shapes: ResolvedShapes,
+  switchOn?: boolean,
 ): string {
   const key = transformKey(name, shapes.stdio)
   // Codex expects `http_headers` (not `headers`) for the header map on
   // http entries. `HttpShape.headerField` in the catalog handles that.
-  return editEntry(raw, shapes, key, spec, tomlText)
+  return editEntry(raw, shapes, key, spec, tomlText, switchOn)
 }
 
 export function tomlRemove(

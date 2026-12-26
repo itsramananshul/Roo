@@ -183,11 +183,14 @@ async function linkInto(
 
   // `link` upserts the manifest spec and writes the agent config in a
   // single call; `allowOverwrite` replaces a matching foreign entry so
-  // a URL drift is caught even outside the boot-time reconciler.
+  // a URL drift is caught even outside the boot-time reconciler. The user
+  // pressed Connect, so an entry that is switched off goes on; a start never
+  // does that.
   await mgr.link({
     server: { name: serverName, spec },
     agent: agentId,
     allowOverwrite: true,
+    switchOn: true,
   })
   logger.info('Installed Roo MCP into agent', {
     agent: agentId,

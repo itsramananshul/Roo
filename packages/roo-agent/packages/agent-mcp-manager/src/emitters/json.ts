@@ -29,9 +29,10 @@ export function jsonAdd(
   name: string,
   spec: McpServerSpec,
   shapes: ResolvedShapes,
+  switchOn?: boolean,
 ): string {
   const key = transformKey(name, shapes.stdio)
-  return editEntry(raw, shapes, key, spec, jsonText)
+  return editEntry(raw, shapes, key, spec, jsonText, switchOn)
 }
 
 export function jsonRemove(

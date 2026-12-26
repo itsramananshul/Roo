@@ -85,11 +85,13 @@ export function buildEntryValue(
  * What the entry becomes when the client already has one. Only the address
  * and the tag that goes with it are ours to change. Everything else in it was
  * added by the user or the client, such as Codex's permissions per tool.
+ * `switchOn` is for when the user asks for it: an entry that is off goes on.
  */
 export function updateEntryValue(
   current: unknown,
   spec: McpServerSpec,
   shapes: ResolvedShapes,
+  switchOn = false,
 ): Record<string, unknown> {
   const whole = buildEntryValue(spec, shapes)
   if (typeof current !== 'object' || !current || Array.isArray(current)) {
@@ -102,6 +104,8 @@ export function updateEntryValue(
     http: http && { ...http, injects: undefined },
   })
   const kept: Record<string, unknown> = { ...current }
+  if (switchOn && kept.enabled === false) kept.enabled = true
+  if (switchOn && kept.disabled === true) kept.disabled = false
   delete kept[stdio.argsField ?? 'args']
   const [oldAddress, ...oldFields] =
     spec.transport === 'stdio'

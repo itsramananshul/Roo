@@ -95,6 +95,8 @@ export interface LinkInput {
   scope?: AgentScope
   /** Bypass the foreign-entry safety check. Default false. */
   allowOverwrite?: boolean
+  /** The user asked for it: turn on an entry that is switched off. */
+  switchOn?: boolean
 }
 
 export interface UnlinkInput {
