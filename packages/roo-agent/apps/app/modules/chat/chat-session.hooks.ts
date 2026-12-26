@@ -567,6 +567,7 @@ export const useChatSession = (options?: ChatSessionOptions) => {
             enabledMcpServers: enabledMcpServersRef.current,
             customMcpServers: enabledCustomServersRef.current,
           }),
+          persist: persistRef.current,
           acpModelIdOverride: acpModelId,
         })
         if (!request) return
