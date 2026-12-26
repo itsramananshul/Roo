@@ -16,6 +16,7 @@ import { ensureSandboxWorkspace } from '../sandbox/workspace'
 import {
   acquireKernel,
   existingKernel,
+  forgetKernel,
   KernelDiedError,
   type KernelReply,
   type PythonKernel,
@@ -182,7 +183,7 @@ async function finish(
     return await formatReply(outcome.reply, workspace, notes)
   } catch (error) {
     if (error instanceof KernelDiedError) {
-      stopKernel(kernel.conversationId)
+      forgetKernel(kernel)
       return fail([...notes, error.message].join('\n\n'))
     }
     throw error
