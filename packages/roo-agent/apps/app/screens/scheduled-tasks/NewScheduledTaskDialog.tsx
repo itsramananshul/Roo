@@ -328,6 +328,10 @@ export const NewScheduledTaskDialog: FC<NewScheduledTaskDialogProps> = ({
                       The instruction that will be sent to the agent
                     </FormDescription>
                   )}
+                  <p className="text-muted-foreground text-sm">
+                    Tasks run in Full access. Roo usually won’t ask before it
+                    clicks, sends or changes things.
+                  </p>
                   <FormMessage />
                 </FormItem>
               )}
