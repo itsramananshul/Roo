@@ -172,8 +172,10 @@ Filename: "{app}\Roo.exe"; Description: "{cm:LaunchProgram,Roo}"; Flags: nowait 
 
 [UninstallRun]
 ; Stop Roo (launcher, browser, server) before its files are removed.
-; PsAppDir escapes the folder for the single-quoted PowerShell string.
-Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -Command ""$d = '{code:PsAppDir}\'; Get-Process | Where-Object {{ $_.Path -and $_.Path.StartsWith($d, [StringComparison]::OrdinalIgnoreCase) } | Stop-Process -Force -ErrorAction SilentlyContinue"""; Flags: runhidden waituntilterminated; RunOnceId: "StopRoo"
+; PsAppDir escapes the folder for the single-quoted PowerShell string. The
+; uninstaller itself runs from that folder too: stopping it would make Windows
+; report a failed uninstall (exit code -1).
+Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -Command ""$d = '{code:PsAppDir}\'; Get-Process | Where-Object {{ $_.Path -and $_.Path.StartsWith($d, [StringComparison]::OrdinalIgnoreCase) -and $_.Name -notlike 'unins*' } | Stop-Process -Force -ErrorAction SilentlyContinue"""; Flags: runhidden waituntilterminated; RunOnceId: "StopRoo"
 
 [Code]
 // {app} for use inside a single-quoted PowerShell string, where an apostrophe
