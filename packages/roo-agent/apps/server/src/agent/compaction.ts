@@ -13,6 +13,7 @@ import {
 } from 'ai'
 import { logger } from '../lib/logger'
 import { stripBinaryContent } from './compaction/content'
+import { cutForWeight, textWeight } from './compaction/text-weight'
 import {
   CHARS_PER_TOKEN,
   estimateTokens,
@@ -248,15 +249,15 @@ export function trimToolResultsToFit(
   budget: number,
   overhead: number,
 ): ModelMessage[] {
-  let excessChars =
+  let excess =
     (estimateTotalTokens(messages, overhead) - budget) * CHARS_PER_TOKEN
-  if (excessChars <= 0) return messages
+  if (excess <= 0) return messages
 
   const texts: Array<{
     message: number
     part: number
     item: number
-    length: number
+    text: string
   }> = []
   messages.forEach((message, m) => {
     if (m === 0 || message.role !== 'tool') return
@@ -268,7 +269,7 @@ export function trimToolResultsToFit(
           message: m,
           part: p,
           item: -1,
-          length: output.value.length,
+          text: output.value,
         })
       } else if (output.type === 'content') {
         output.value.forEach((item, i) => {
@@ -277,13 +278,14 @@ export function trimToolResultsToFit(
               message: m,
               part: p,
               item: i,
-              length: item.text.length,
+              text: item.text,
             })
         })
       }
     })
   })
-  texts.sort((a, b) => b.length - a.length)
+  const weights = new Map(texts.map((entry) => [entry, textWeight(entry.text)]))
+  texts.sort((a, b) => (weights.get(b) ?? 0) - (weights.get(a) ?? 0))
 
   const result = messages.map((message) =>
     message.role === 'tool'
@@ -291,12 +293,13 @@ export function trimToolResultsToFit(
       : message,
   ) as ModelMessage[]
   for (const text of texts) {
-    if (excessChars <= 0) break
-    const cut = Math.min(
-      Math.ceil(excessChars) + TRIM_NOTE_CHARS,
-      text.length - MIN_TRIMMED_RESULT_CHARS,
+    if (excess <= 0) break
+    const { cut, freed } = cutForWeight(
+      text.text,
+      excess + TRIM_NOTE_CHARS,
+      text.text.length - MIN_TRIMMED_RESULT_CHARS,
     )
-    if (cut <= TRIM_NOTE_CHARS) continue
+    if (freed <= TRIM_NOTE_CHARS) continue
     const trim = (value: string) =>
       `${value.slice(0, value.length - cut)}\n[${cut} characters cut to fit this model's context window. Use find or read on part of the page for the rest.]`
     const part = (result[text.message] as ToolModelMessage).content[
@@ -315,7 +318,7 @@ export function trimToolResultsToFit(
         ),
       }
     }
-    excessChars -= cut - TRIM_NOTE_CHARS
+    excess -= freed - TRIM_NOTE_CHARS
   }
   return result
 }
