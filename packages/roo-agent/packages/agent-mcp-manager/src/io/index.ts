@@ -15,6 +15,7 @@ import * as path from 'node:path'
 import {
   atomicWriteFile,
   readFileWithExistence,
+  refuseReadOnly,
 } from '../_internal/atomic-write'
 import { keepEncoding } from '../_internal/config-encoding'
 import { readManifest } from '../_internal/manifest'
@@ -118,6 +119,10 @@ export interface ApplyPlanResult {
 export async function applyPlan(plan: Plan): Promise<ApplyPlanResult> {
   const writtenPaths: string[] = []
   const removedPaths: string[] = []
+  // A file that cannot be written must not leave the ones before it changed.
+  for (const op of plan.ops) {
+    if (op.kind === 'writeFile') await refuseReadOnly(op.path)
+  }
   // Writes first, then removes. Manifest write typically lands last
   // because the planner produces ops in that order; we do not re-sort
   // to avoid confusing consumers who inspect a plan and depend on the

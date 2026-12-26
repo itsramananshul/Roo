@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import {
+  chmod,
   lstat,
   mkdir,
   mkdtemp,
@@ -13,7 +14,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { type BoundApi, bind } from '../../src/api'
-import { BrokenConfigLinkError } from '../../src/errors'
+import { BrokenConfigLinkError, ConfigNotWritableError } from '../../src/errors'
 import type { McpServer } from '../../src/types'
 
 const ROO: McpServer = {
@@ -86,5 +87,39 @@ describe.skipIf(process.platform === 'win32').each([
     const input = { serverName: 'other', agent: 'cursor' } as const
     expect((await api.disconnect(input)).unlinked).toBe(false)
     expect((await api.unlink(input)).removed).toBe(false)
+  })
+})
+
+describe.skipIf(process.platform === 'win32').each([
+  ['manifest', 'ws/manifest.json', 0o444],
+  ['folder', 'ws', 0o555],
+])("while Roo's own %s is read-only", (_, locked, mode) => {
+  const file = () => at('drive', 'cursor', 'mcp.json')
+  const roo = () => ({
+    server: ROO,
+    agent: 'cursor' as const,
+    configPath: file(),
+  })
+
+  test('connecting and disconnecting change nothing', async () => {
+    await api.link({ ...roo(), server: { ...ROO, name: 'first' } })
+    const before = await readFile(file(), 'utf8')
+    await chmod(at(locked), mode)
+    try {
+      for (const change of [
+        () => api.link(roo()),
+        () => api.disconnect({ serverName: 'first', agent: 'cursor' }),
+      ]) {
+        const failure = await change().then(
+          () => undefined,
+          (err) => err,
+        )
+        expect(failure).toBeInstanceOf(ConfigNotWritableError)
+        expect(failure.message).toContain('manifest.json')
+        expect(await readFile(file(), 'utf8')).toBe(before)
+      }
+    } finally {
+      await chmod(at(locked), 0o755)
+    }
   })
 })
