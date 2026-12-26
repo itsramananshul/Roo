@@ -68,6 +68,29 @@ export async function isVerifiedDownload(
   }
 }
 
+/**
+ * Renames a finished download. On Windows a virus scanner or the search
+ * indexer often opens a new file for a moment, and the rename then fails with
+ * one of these codes; that must not throw away the whole download.
+ */
+export async function renameWhenFree(
+  from: string,
+  to: string,
+  options: { renameImpl?: typeof rename; delayMs?: number } = {},
+): Promise<void> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await (options.renameImpl ?? rename)(from, to)
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code ?? ''
+      if (attempt >= 40 || !['EBUSY', 'EPERM', 'EACCES'].includes(code)) {
+        throw error
+      }
+      await new Promise((retry) => setTimeout(retry, options.delayMs ?? 250))
+    }
+  }
+}
+
 export interface DownloadProgress {
   received: number
   total: number
@@ -183,6 +206,6 @@ export async function downloadReleaseAsset(options: {
       'Downloaded file does not match the SHA-256 digest GitHub published.',
     )
   }
-  await rename(partPath, finalPath)
+  await renameWhenFree(partPath, finalPath)
   return { path: finalPath, sha256, digestVerified: true }
 }
