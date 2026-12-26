@@ -43,7 +43,9 @@ export function createRecorderEngine(options: {
       // Unplugging the mic or another app taking it ends the track.
       const [track] = stream.getAudioTracks()
       track?.addEventListener('ended', () => {
-        if (recorder.state !== 'inactive') recorder.stop()
+        if (recorder.state === 'inactive') return
+        recorder.stop()
+        handlers.onMicLost?.()
       })
 
       const stopped = new Promise<void>((resolve) => {
