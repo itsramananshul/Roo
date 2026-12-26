@@ -113,6 +113,21 @@ export async function pointOnScreen(
   return (await visible()) ?? getElementCenter(session, backendNodeId)
 }
 
+/**
+ * Where to click an element: its centre, or the centre of the part on screen
+ * when it is so large (a long document in an editor) that its own centre is
+ * outside the window, where a click reaches nothing.
+ */
+export async function getClickPoint(
+  session: ProtocolApi,
+  backendNodeId: number,
+): Promise<{ x: number; y: number }> {
+  const center = await getElementCenter(session, backendNodeId)
+  if (await isPointOnScreen(session, center)) return center
+  const visible = await visibleCenter(session, backendNodeId).catch(() => null)
+  return visible ?? center
+}
+
 export async function scrollIntoView(
   session: ProtocolApi,
   backendNodeId: number,
