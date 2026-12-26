@@ -188,6 +188,30 @@ function normalizeToolMessageForModel(
   return [normalizedToolMessage, mediaMessage]
 }
 
+function isImagePart(part: UserMessagePart): part is UserMediaPart {
+  return (
+    part.type === 'image' ||
+    (part.type === 'file' && !!part.mediaType?.startsWith('image/'))
+  )
+}
+
+/** Names the pictures of a user message for a model that cannot see them. */
+function describeUserImages(message: UserModelMessage): UserModelMessage {
+  if (typeof message.content === 'string' || !message.content.some(isImagePart))
+    return message
+  return {
+    ...message,
+    content: message.content.map((part) => {
+      if (!isImagePart(part)) return part
+      const name = 'filename' in part && part.filename
+      return {
+        type: 'text',
+        text: `[Image${name ? `: ${name}` : ''}. The current model cannot see images.]`,
+      }
+    }),
+  }
+}
+
 // opencode handles this at message serialization time for providers that do not
 // reliably support media inside tool results. Roo uses the same boundary:
 // normalize model messages before the next step, not inside the screenshot tool.
@@ -195,7 +219,7 @@ export function normalizeMessagesForModel(
   messages: ModelMessage[],
   options: MessageNormalizationOptions,
 ): ModelMessage[] {
-  if (options.supportsMediaInToolResults) {
+  if (options.supportsMediaInToolResults && options.supportsImages) {
     return messages
   }
 
@@ -203,6 +227,12 @@ export function normalizeMessagesForModel(
   const normalized: ModelMessage[] = []
 
   for (const message of messages) {
+    if (message.role === 'user' && !options.supportsImages) {
+      const described = describeUserImages(message)
+      if (described !== message) changed = true
+      normalized.push(described)
+      continue
+    }
     if (message.role !== 'tool') {
       normalized.push(message)
       continue

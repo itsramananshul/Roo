@@ -196,6 +196,63 @@ describe('normalizeMessagesForModel', () => {
     expect(out).toHaveLength(1)
     expect(out[0].role).toBe('tool')
   })
+
+  test('when the model has no vision, attached pictures become a note', () => {
+    const history: ModelMessage[] = [
+      {
+        role: 'user',
+        content: [
+          { type: 'text', text: 'what is this?' },
+          {
+            type: 'file',
+            data: BASE64,
+            mediaType: 'image/png',
+            filename: 'cat.png',
+          },
+        ],
+      },
+      { role: 'user', content: 'and now?' },
+    ]
+
+    for (const supportsMediaInToolResults of [true, false]) {
+      const out = normalizeMessagesForModel(history, {
+        supportsImages: false,
+        supportsMediaInToolResults,
+      })
+      expect(JSON.stringify(out)).not.toContain(BASE64)
+      expect(out[0].content).toEqual([
+        { type: 'text', text: 'what is this?' },
+        {
+          type: 'text',
+          text: '[Image: cat.png. The current model cannot see images.]',
+        },
+      ])
+      expect(out[1]).toBe(history[1])
+
+      expect(
+        normalizeMessagesForModel(history, {
+          supportsImages: true,
+          supportsMediaInToolResults,
+        }),
+      ).toBe(history)
+    }
+  })
+
+  test('when the model has no vision, no tool result carries a picture', () => {
+    const out = normalizeMessagesForModel(
+      [
+        screenshotToolMessage({
+          type: 'file',
+          data: { type: 'data', data: BASE64 },
+          mediaType: 'image/jpeg',
+        }),
+      ],
+      { supportsImages: false, supportsMediaInToolResults: true },
+    )
+
+    expect(out).toHaveLength(1)
+    expect(JSON.stringify(out)).not.toContain(BASE64)
+  })
 })
 
 function assistantReasoningPartCount(message: ModelMessage): number {
