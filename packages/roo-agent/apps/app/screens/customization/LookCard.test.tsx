@@ -35,6 +35,7 @@ const replaced = [
   'chrome',
   'browser',
   'defineUnlistedScript',
+  'navigator',
   'IS_REACT_ACT_ENVIRONMENT',
 ]
 const before = new Map(replaced.map((name) => [name, scope[name]]))
@@ -62,6 +63,16 @@ const reportComputer = () => {
 }
 
 const later = () => new Promise((resolve) => setTimeout(resolve, 1))
+
+/** Web Locks: one task at a time, in the order they were asked for. */
+let lastTask: Promise<unknown> = Promise.resolve()
+const locks = {
+  request: (_name: string, task: () => Promise<unknown>) => {
+    const result = lastTask.then(task)
+    lastTask = result.catch(() => {})
+    return result
+  },
+}
 
 /** What another Roo page's write looks like from here. */
 async function writeStorage(values: Record<string, unknown>) {
@@ -163,6 +174,7 @@ function setUpPage() {
   }
   scope.chrome = scope.browser = extensionApi
   scope.defineUnlistedScript = (main: () => void) => main
+  scope.navigator = { locks }
   scope.IS_REACT_ACT_ENVIRONMENT = true
 }
 

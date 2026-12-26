@@ -4,8 +4,8 @@ import {
   DARK_QUERY,
   hasAppearance,
   parseAppearance,
-  recallAppearance,
   recallComputerIsDark,
+  recallForOpening,
   resolveMode,
 } from '@/lib/theme/appearance'
 
@@ -24,7 +24,7 @@ export default defineUnlistedScript(() => {
       resolveMode(appearance.theme, browserIsDark, recallComputerIsDark()) ??
         (browserIsDark ? 'dark' : 'light'),
     )
-  const remembered = recallAppearance()
+  const remembered = recallForOpening(browserIsDark)
   if (remembered) {
     apply(remembered)
     return
@@ -40,7 +40,7 @@ export default defineUnlistedScript(() => {
     // By now the user may have chosen, here or in another window. Anything
     // already on this page or remembered is newer than this answer.
     if (hasAppearance(root)) return
-    apply(recallAppearance() ?? parseAppearance(saved))
+    apply(recallForOpening(browserIsDark) ?? parseAppearance(saved))
   }
   void showSaved()
 })

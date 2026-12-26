@@ -101,7 +101,7 @@ export function hasAppearance(root: HTMLElement): boolean {
  */
 const REMEMBERED_KEY = 'roo-appearance'
 
-export function recallAppearance(): Appearance | null {
+function recallAppearance(): Appearance | null {
   try {
     const saved = localStorage.getItem(REMEMBERED_KEY)
     return saved ? parseAppearance(JSON.parse(saved)) : null
@@ -115,6 +115,43 @@ export function rememberAppearance(appearance: Appearance): void {
     localStorage.setItem(REMEMBERED_KEY, JSON.stringify(appearance))
   } catch {
     // Without the copy the next page only starts a moment later.
+  }
+}
+
+/** Set while Roo and the browser share one mode (see saved-appearance). */
+const MODE_IS_SHARED_KEY = 'roo-mode-is-shared'
+
+export function rememberModeIsShared(isShared: boolean): void {
+  try {
+    if (isShared) localStorage.setItem(MODE_IS_SHARED_KEY, 'true')
+    else localStorage.removeItem(MODE_IS_SHARED_KEY)
+  } catch {
+    // Without it a page can only start a moment in the earlier mode.
+  }
+}
+
+/**
+ * What a page opens with. When the mode is shared and the browser shows
+ * another one than remembered, it was changed in the browser's settings while
+ * no Roo page was open. So start with the browser's; the saved choice follows.
+ */
+export function recallForOpening(browserIsDark: boolean): Appearance | null {
+  const appearance = recallAppearance()
+  if (!appearance || !recallModeIsShared()) return appearance
+  const mode = resolveMode(
+    appearance.theme,
+    browserIsDark,
+    recallComputerIsDark(),
+  )
+  const browserMode = browserIsDark ? 'dark' : 'light'
+  return mode === browserMode ? appearance : { ...appearance, theme: null }
+}
+
+function recallModeIsShared(): boolean {
+  try {
+    return localStorage.getItem(MODE_IS_SHARED_KEY) === 'true'
+  } catch {
+    return false
   }
 }
 

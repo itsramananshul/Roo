@@ -60,6 +60,8 @@ export const BROWSER_PREFS = {
   SHOW_TOOLBAR_LABELS: 'browseros.show_toolbar_labels',
   VERTICAL_TABS_ENABLED: 'browseros.vertical_tabs_enabled',
   ONBOARDING_COMPLETED: 'browseros.onboarding_completed',
+  /** Chromium's own Mode (Settings > Appearance): 0 System, 1 Light, 2 Dark. */
+  COLOR_SCHEME: 'browser.theme.color_scheme2',
 } as const
 
 export type BrowserPrefName = (typeof BROWSER_PREFS)[keyof typeof BROWSER_PREFS]
