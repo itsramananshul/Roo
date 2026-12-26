@@ -260,10 +260,14 @@ export function createGrepTool(cwd: string): Tool {
           totalMatchCount = fileMatches.filter((m) => m.isMatch).length
           if (notUtf8.has(searchPath)) notEditable.push(relPath)
         } else {
-          for await (const file of walkFiles(searchPath, searchPath)) {
+          const isCovered = (relPath: string) =>
+            !isBinaryPath(relPath) && (globMatcher?.match(relPath) ?? true)
+          const files = walkFiles(searchPath, searchPath, (relPath) => {
+            if (isCovered(relPath)) unopened.push(relPath)
+          })
+          for await (const file of files) {
             const relPath = file.path
-            if (isBinaryPath(relPath)) continue
-            if (globMatcher && !globMatcher.match(relPath)) continue
+            if (!isCovered(relPath)) continue
 
             const content = await readGrepFileContent(
               file.realPath,

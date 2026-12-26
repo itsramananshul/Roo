@@ -1,5 +1,5 @@
 import type { Dirent } from 'node:fs'
-import { readdir, realpath } from 'node:fs/promises'
+import { lstat, readdir, realpath } from 'node:fs/promises'
 import { join, relative } from 'node:path'
 import { TOOL_LIMITS } from '@roo/shared/constants/limits'
 import { logger } from '../../lib/logger'
@@ -231,10 +231,14 @@ export interface WalkFileEntry {
   realPath: string
 }
 
-/** Walks visible files while preserving both display and canonical read paths. */
+/**
+ * Walks visible files while preserving both display and canonical read paths.
+ * macOS cannot resolve a file it may not read; `onUnreadable` hears of those.
+ */
 export async function* walkFiles(
   dir: string,
   baseDir: string,
+  onUnreadable?: (path: string) => void,
   boundaryRoot?: string,
 ): AsyncGenerator<WalkFileEntry> {
   const root = boundaryRoot ?? (await realpath(baseDir))
@@ -249,16 +253,31 @@ export async function* walkFiles(
     const fullPath = join(dir, entry.name as string)
     if (entry.isDirectory()) {
       if (IGNORED_DIRS.has(entry.name as string)) continue
-      yield* walkFiles(fullPath, baseDir, root)
+      yield* walkFiles(fullPath, baseDir, onUnreadable, root)
     } else if (entry.isFile() || entry.isSymbolicLink()) {
       const canonical = await realpath(fullPath).catch(() => null)
-      if (!canonical || !isPathInside(root, canonical)) continue
+      if (!canonical) {
+        // Links stay unreported: where they lead is unknown, maybe outside.
+        if (onUnreadable && (await isRegularFile(fullPath))) {
+          onUnreadable(relative(baseDir, fullPath))
+        }
+        continue
+      }
+      if (!isPathInside(root, canonical)) continue
       yield {
         path: relative(baseDir, fullPath),
         realPath: canonical,
       }
     }
   }
+}
+
+/** False for links, and for files that are gone by now. */
+async function isRegularFile(path: string): Promise<boolean> {
+  return await lstat(path).then(
+    (info) => info.isFile(),
+    () => false,
+  )
 }
 
 export function toModelOutput({
