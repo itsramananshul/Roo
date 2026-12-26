@@ -168,7 +168,13 @@ export function createPlaybookReplayTool(
       let target: (RecordingScope & { label: string }) | undefined
       if (args.name) {
         const found = await playbooks.findByName(args.name, 'skill')
-        if (!found) return errorResult(`No playbook named "${args.name}".`)
+        // Replay acts at once, so a name that is only close must not pick the
+        // task: playbook_run names the match and lets the caller decide.
+        if (found?.match !== 'exact') {
+          return errorResult(
+            `No skill named exactly "${args.name}", so nothing was replayed. Get the steps with playbook_run and carry them out yourself.`,
+          )
+        }
         target = {
           ...playbookScope(found.playbook.id, found.playbook.steps),
           label: `playbook "${found.playbook.name}"`,
