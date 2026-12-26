@@ -30,6 +30,7 @@ import {
 } from '@roo/browser-mcp/documents/extract'
 import { normalizeMediaType } from '@roo/browser-mcp/documents/formats'
 import { setDocumentReadScope } from '@roo/browser-mcp/documents/read-policy'
+import { withLineBreaks } from '@roo/browser-mcp/documents/tables'
 import {
   type BrowserOutputFileAccess,
   withBrowserOutputFileAccess,
@@ -151,7 +152,7 @@ export async function prepareAttachments(
     const limit = Math.min(MAX_DOCUMENT_CHARS, remaining)
     const details = documentDetails(extracted)
     const body = await inlineDocument(
-      documentText(extracted),
+      withLineBreaks(documentText(extracted)),
       limit,
       details,
       options.outputFileAccess,

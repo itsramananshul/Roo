@@ -58,27 +58,3 @@ export function normalizeWhitespace(value: string): string {
     .replace(/\n{3,}/g, '\n\n')
     .trim()
 }
-
-/** Readable text from HTML: scripts and styles dropped, block ends become newlines. */
-export function htmlToText(html: string): string {
-  const withoutCode = html
-    .replace(/<!--[\s\S]*?-->/g, ' ')
-    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
-    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
-    .replace(/<noscript[\s\S]*?<\/noscript>/gi, ' ')
-  const withBreaks = withoutCode
-    .replace(/<(?:br|hr)\b[^>]*>/gi, '\n')
-    .replace(
-      /<\/(?:p|div|li|tr|h[1-6]|section|article|header|footer|blockquote|pre|table)>/gi,
-      '\n',
-    )
-    .replace(/<\/t[dh]>/gi, '\t')
-    .replace(/<li\b[^>]*>/gi, '- ')
-    .replace(/<[^>]+>/g, ' ')
-  return normalizeWhitespace(
-    decodeXmlEntities(withBreaks)
-      .split('\n')
-      .map((line) => line.replace(/[  ]{2,}/g, ' ').trim())
-      .join('\n'),
-  )
-}
