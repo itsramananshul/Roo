@@ -194,6 +194,9 @@ export const BrowsingMemoryCard: FC = () => {
         {update.error && (
           <p className="text-destructive text-xs">{update.error.message}</p>
         )}
+        {pause.error && (
+          <p className="text-destructive text-xs">{pause.error.message}</p>
+        )}
         {deleteAll.error && (
           <p className="text-destructive text-xs">{deleteAll.error.message}</p>
         )}
