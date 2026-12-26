@@ -43,6 +43,7 @@ mock.module('@/lib/llm-providers/providerTemplates', () => ({
 }))
 
 const oauthStatusHooksMock = {
+  isNewSignIn: () => false,
   useOAuthStatus: () => ({
     status: null,
     isPolling: false,
