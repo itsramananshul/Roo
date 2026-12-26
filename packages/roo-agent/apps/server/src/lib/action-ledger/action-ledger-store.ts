@@ -7,16 +7,19 @@
  * (place order, pay, send...) so a step retried after a failure, a crash or a
  * restart cannot do it twice (see @roo/browser-mcp tools/action-ledger.ts).
  *
- * Notes live in one JSON file in the data directory, loaded on first use and
- * rewritten after every change. A write goes to a temp file renamed over the
- * old one, so a crash mid-write leaves the previous file whole. Notes expire
- * after ACTION_LEDGER_TTL_MS (24 hours). A file that cannot be parsed is set
- * aside and the ledger starts empty: the feature degrades to "no notes", it
- * never blocks the server or an action.
+ * Notes live in one JSON file in the data directory, which every open Roo on
+ * that folder shares: each change locks the file, reads it again and replaces
+ * it whole, and a "started" note is on the disk before the action runs. Notes
+ * expire after ACTION_LEDGER_TTL_MS (24 hours).
+ *
+ * A damaged file must not read as "nothing was done": a copy is set aside, the
+ * notes that can still be read are kept, and until the lost ones would have
+ * expired every action without a note is in doubt (ActionNotesLostError).
  */
 
-import { readFile, rename } from 'node:fs/promises'
-import { join } from 'node:path'
+import { randomUUID } from 'node:crypto'
+import { copyFile, open, readFile, stat } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
 import {
   type ActionLedger,
   type ActionLedgerEntry,
@@ -27,6 +30,7 @@ import {
   type MemoryActionLedgerOptions,
 } from '@roo/browser-mcp/tools/action-ledger'
 import { getDataDir } from '../data-dir'
+import { withFileLock } from '../file-lock'
 import { logger } from '../logger'
 import { writePrivateFile } from '../vault/secret-vault'
 
@@ -36,14 +40,17 @@ const FILE_VERSION = 1
 interface LedgerFile {
   version: number
   entries: ActionLedgerEntry[]
+  /** Set after notes were lost: when the damaged file was last written. */
+  notesLostAt?: number
+}
+
+interface ReadLedger {
+  memory: MemoryActionLedger
+  damaged: boolean
 }
 
 /** A ledger persisted to `path`; see the module comment. */
 export class FileActionLedger implements ActionLedger {
-  private loaded: Promise<MemoryActionLedger> | undefined
-  /** Writes run one after another so an older snapshot never lands last. */
-  private writes: Promise<void> = Promise.resolve()
-
   constructor(
     private readonly path: string,
     private readonly options: MemoryActionLedgerOptions = {},
@@ -53,94 +60,134 @@ export class FileActionLedger implements ActionLedger {
     callerId: string,
     key: string,
   ): Promise<ActionLedgerEntry | undefined> {
-    return (await this.memory()).find(callerId, key)
+    const { memory } = await this.read()
+    return memory.find(callerId, key)
   }
 
-  async start(entry: ActionLedgerStart): Promise<void> {
-    const memory = await this.memory()
-    await memory.start(entry)
-    await this.persist(memory)
+  start(
+    entry: ActionLedgerStart,
+    options: { once?: boolean } = {},
+  ): Promise<ActionLedgerEntry | undefined> {
+    return withFileLock(this.path, async () => {
+      const ledger = await this.read()
+      const prior = await ledger.memory.start(entry, options)
+      if (prior) return prior
+      await this.write(ledger)
+      // The action follows at once: a power cut must not lose its note.
+      await syncToDisk(this.path)
+      return undefined
+    })
   }
 
-  async settle(
+  settle(
     callerId: string,
     key: string,
     status: Exclude<ActionLedgerStatus, 'started'>,
   ): Promise<void> {
-    const memory = await this.memory()
-    await memory.settle(callerId, key, status)
-    await this.persist(memory)
+    return this.change((memory) => memory.settle(callerId, key, status))
   }
 
-  async discard(callerId: string, key: string): Promise<void> {
-    const memory = await this.memory()
-    await memory.discard(callerId, key)
-    await this.persist(memory)
+  discard(callerId: string, key: string): Promise<void> {
+    return this.change((memory) => memory.discard(callerId, key))
   }
 
-  private memory(): Promise<MemoryActionLedger> {
-    this.loaded ??= this.load()
-    return this.loaded
+  /** Records how an action ended. What is not saved leaves it "started". */
+  private async change(
+    edit: (memory: MemoryActionLedger) => Promise<void>,
+  ): Promise<void> {
+    try {
+      await withFileLock(this.path, async () => {
+        const ledger = await this.read()
+        await edit(ledger.memory)
+        await this.write(ledger)
+      })
+    } catch (error) {
+      logger.warn('Action ledger could not be saved', {
+        error: error instanceof Error ? error.message : String(error),
+      })
+    }
   }
 
-  private async load(): Promise<MemoryActionLedger> {
+  private async read(): Promise<ReadLedger> {
     let text: string
     try {
       text = await readFile(this.path, 'utf-8')
-    } catch {
-      // No file yet (or unreadable): nothing has been written down.
-      return new MemoryActionLedger([], this.options)
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+      // No file yet: nothing has been written down.
+      return {
+        memory: new MemoryActionLedger([], this.options),
+        damaged: false,
+      }
     }
-    const entries = parseLedgerFile(text)
-    if (!entries) {
-      logger.warn('Action ledger file is unreadable; starting empty', {
-        path: this.path,
-      })
-      // Keep the bad file for inspection instead of overwriting it blind.
-      await rename(this.path, `${this.path}.corrupt-${Date.now()}`).catch(
-        () => {},
-      )
-      return new MemoryActionLedger([], this.options)
+    const file = parseLedgerFile(text)
+    // No lost note is newer than the file it was in.
+    const notesLostAt = file.damaged
+      ? Math.min((await stat(this.path)).mtimeMs, Date.now())
+      : file.notesLostAt
+    return {
+      memory: new MemoryActionLedger(file.entries, {
+        ...this.options,
+        notesLostAt,
+      }),
+      damaged: file.damaged,
     }
-    return new MemoryActionLedger(entries, this.options)
   }
 
-  /**
-   * Writes the current notes. A failed write is logged, not thrown: the
-   * in-memory notes still guard this process, and the act must not fail
-   * because the disk did.
-   */
-  private persist(memory: MemoryActionLedger): Promise<void> {
-    this.writes = this.writes.then(async () => {
-      const file: LedgerFile = {
-        version: FILE_VERSION,
-        entries: memory.entries(),
-      }
-      try {
-        await writePrivateFile(this.path, `${JSON.stringify(file)}\n`)
-      } catch (error) {
-        logger.warn('Action ledger could not be saved', {
-          error: error instanceof Error ? error.message : String(error),
-        })
-      }
-    })
-    return this.writes
+  /** Replaces the file. Only while it is locked. */
+  private async write({ memory, damaged }: ReadLedger): Promise<void> {
+    if (damaged) {
+      logger.warn('Action ledger file is damaged; keeping a copy', {
+        path: this.path,
+      })
+      // Copied, not moved: with no file, everything would read as not done.
+      await copyFile(this.path, `${this.path}.corrupt-${randomUUID()}`)
+    }
+    const notesLostAt = memory.notesLostAt()
+    const file: LedgerFile = {
+      version: FILE_VERSION,
+      entries: memory.entries(),
+      ...(notesLostAt !== undefined && { notesLostAt }),
+    }
+    await writePrivateFile(this.path, `${JSON.stringify(file)}\n`)
   }
 }
 
-/** The entries of a ledger file, or undefined when it is not one. */
-export function parseLedgerFile(text: string): ActionLedgerEntry[] | undefined {
-  let parsed: unknown
+/** Returns once the file, and on other systems its name, is on the disk. */
+async function syncToDisk(path: string): Promise<void> {
+  // Windows flushes only through a writable handle and has none for folders.
+  const targets: [path: string, flags: string][] = [[path, 'r+']]
+  if (process.platform !== 'win32') targets.push([dirname(path), 'r'])
+  for (const [target, flags] of targets) {
+    const handle = await open(target, flags)
+    try {
+      await handle.sync()
+    } finally {
+      await handle.close()
+    }
+  }
+}
+
+/** The notes of a ledger file that can be read, and whether any cannot. */
+export function parseLedgerFile(text: string): {
+  entries: ActionLedgerEntry[]
+  damaged: boolean
+  notesLostAt?: number
+} {
+  let parsed: Partial<LedgerFile> | null
   try {
     parsed = JSON.parse(text)
   } catch {
-    return undefined
+    return { entries: [], damaged: true }
   }
-  if (typeof parsed !== 'object' || parsed === null) return undefined
-  const entries = (parsed as Partial<LedgerFile>).entries
-  if (!Array.isArray(entries)) return undefined
+  if (!Array.isArray(parsed?.entries)) return { entries: [], damaged: true }
   // One malformed note is dropped; the rest still guard their actions.
-  return entries.filter(isActionLedgerEntry)
+  const entries = parsed.entries.filter(isActionLedgerEntry)
+  const { notesLostAt } = parsed
+  const damaged =
+    entries.length < parsed.entries.length ||
+    (notesLostAt !== undefined && !Number.isFinite(notesLostAt))
+  return { entries, damaged, ...(!damaged && { notesLostAt }) }
 }
 
 export function actionLedgerPath(base = getDataDir()): string {

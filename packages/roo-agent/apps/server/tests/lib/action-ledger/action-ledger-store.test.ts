@@ -91,16 +91,13 @@ describe('FileActionLedger', () => {
     expect(keys).toEqual(['new'])
   })
 
-  it('starts empty from a corrupt file and sets it aside', async () => {
+  it('sets a corrupt file aside and keeps working', async () => {
     const path = tempPath()
     writeFileSync(path, '{"version":1,"entries":[{"key":')
     const ledger = new FileActionLedger(path)
-    expect(await ledger.find('conversation:c1', 'k1')).toBeUndefined()
+    await ledger.start(note('k1', Date.now()))
     const names = readdirSync(join(path, '..'))
     expect(names.some((name) => name.includes('.corrupt-'))).toBe(true)
-
-    // And it keeps working.
-    await ledger.start(note('k1', Date.now()))
     expect(
       await new FileActionLedger(path).find('conversation:c1', 'k1'),
     ).toBeDefined()
@@ -112,9 +109,9 @@ describe('FileActionLedger', () => {
       parseLedgerFile(
         JSON.stringify({ version: 1, entries: [good, { key: 'bad' }] }),
       ),
-    ).toEqual([good])
-    expect(parseLedgerFile('[]')).toBeUndefined()
-    expect(parseLedgerFile('not json')).toBeUndefined()
+    ).toEqual({ entries: [good], damaged: true })
+    expect(parseLedgerFile('[]')).toEqual({ entries: [], damaged: true })
+    expect(parseLedgerFile('not json')).toEqual({ entries: [], damaged: true })
   })
 
   it('serializes concurrent writes so the last change wins', async () => {
