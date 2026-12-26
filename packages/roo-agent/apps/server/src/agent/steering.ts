@@ -124,6 +124,15 @@ export function promptTextForUndeliveredSteer(text: string): string {
 }
 
 /**
+ * The undelivered entries at the end of a history, which the next message has
+ * to bring along: a running CLI agent is sent nothing but the newest message.
+ */
+export function untoldSteers(history: UIMessage[]): UIMessage[] {
+  const last = history.findLastIndex((message) => !isUndeliveredSteer(message))
+  return history.slice(last + 1)
+}
+
+/**
  * Rewrites undelivered entries into their prompt form; everything else is
  * returned untouched. The caller restores the raw text by id afterwards.
  */

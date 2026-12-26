@@ -518,18 +518,25 @@ describe('a conversation whose agent was deleted', () => {
     expect(f.rows.get(id).messages[1].parts).toHaveLength(3)
   })
 
-  /** The agent is deleted while a message still waits under "Up next". */
-  async function deletedWithWaitingMessage() {
-    const f = fixture()
-    const id = crypto.randomUUID()
+  async function stopWithWaitingMessage(
+    f: ReturnType<typeof fixture>,
+    id: string,
+  ) {
     acpOutcome = { text: 'Table booked, now the', hold: true }
     const response = await f.acp(id, 'book a table and a taxi')
     await Bun.sleep(20)
     await f.service.steer(id, 'for four')
-    deletedAgents.add(AGENT_ID)
     await f.service.stopAgentRuns(AGENT_ID)
     await response.text().catch(() => '')
     await Bun.sleep(20)
+  }
+
+  /** The agent is deleted while a message still waits under "Up next". */
+  async function deletedWithWaitingMessage() {
+    const f = fixture()
+    const id = crypto.randomUUID()
+    await stopWithWaitingMessage(f, id)
+    deletedAgents.add(AGENT_ID)
     acpOutcome = { text: 'ok' }
     return { f, id }
   }
@@ -571,6 +578,49 @@ describe('a conversation whose agent was deleted', () => {
       expectToldOnceAsNotDelivered(prompts.at(-1))
     })
   }
+
+  // A CLI agent that is still running is sent only the newest message.
+  const newest = () =>
+    JSON.stringify((JSON.parse(acpPrompts.at(-1) ?? '[]') as unknown[]).at(-1))
+
+  it('tells an agent that was in the chat before about a waiting message', async () => {
+    const f = fixture()
+    const id = crypto.randomUUID()
+    await (await f.acp(id, 'hello', onOtherAgent)).text()
+    await stopWithWaitingMessage(f, id)
+    deletedAgents.add(AGENT_ID)
+
+    // Refused, so it was not told yet.
+    acpOutcome = { busy: true }
+    await f.acp(id, 'go on', onOtherAgent).catch(() => undefined)
+    acpOutcome = { text: 'ok' }
+    await (await f.acp(id, 'go on', onOtherAgent)).text()
+    expectToldOnceAsNotDelivered(newest())
+    expectToldOnceAsNotDelivered(acpPrompts.at(-1))
+    expect(newest().indexOf('for four')).toBeLessThan(newest().indexOf('go on'))
+
+    await (await f.acp(id, 'thanks', onOtherAgent)).text()
+    expect(newest()).not.toContain('for four')
+    expect(transcript(f.rows.get(id))).toEqual([
+      'user: hello',
+      'assistant: done',
+      ...waitingSaved,
+      'user: thanks',
+      'assistant: ok',
+    ])
+  })
+
+  it('tells the stopped agent itself about a waiting message', async () => {
+    const f = fixture()
+    const id = crypto.randomUUID()
+    await stopWithWaitingMessage(f, id)
+
+    acpOutcome = { text: 'ok' }
+    await (await f.acp(id, 'go on')).text()
+    expect(newest()).toMatch(/\[Not delivered:[^\]]*\]\\nfor four/)
+    expect(newest()).not.toContain('Earlier in this chat')
+    expect(acpPrompts.at(-1)?.split('for four')).toHaveLength(2)
+  })
 
   it('does not pass on what Roo wrote itself as words of the user', async () => {
     const f = fixture()

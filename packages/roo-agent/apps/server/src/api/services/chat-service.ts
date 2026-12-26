@@ -67,6 +67,7 @@ import {
   isUndeliveredSteer,
   mergeUndeliveredSteers,
   undeliveredSteerMessage,
+  untoldSteers,
   withUndeliveredPromptText,
 } from '../../agent/steering'
 import type { ResolvedAgentConfig } from '../../agent/types'
@@ -1815,6 +1816,7 @@ export class ChatService {
         ...files,
       ],
     }
+    const untold = untoldSteers(history)
     history.push(visibleUserMessage)
     this.acpMessages.set(historyKey, history)
     this.acpConversationAgents.set(request.conversationId, agent.id)
@@ -1824,11 +1826,19 @@ export class ChatService {
       request.conversationId,
       agent.id,
       history,
-      withUndeliveredPromptText(history).map((message) =>
+      withUndeliveredPromptText(
+        history.filter((message) => !untold.includes(message)),
+      ).map((message) =>
         message.id === messageId
           ? {
               ...message,
-              parts: [{ type: 'text' as const, text: promptText }, ...files],
+              parts: [
+                ...withUndeliveredPromptText(untold).flatMap(
+                  (note) => note.parts,
+                ),
+                { type: 'text' as const, text: promptText },
+                ...files,
+              ],
             }
           : message,
       ),

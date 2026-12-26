@@ -269,17 +269,18 @@ describe('ACP steering', () => {
     expect(textOf(note)).toBe('only the 2024 ones')
     expect(note?.metadata).toEqual({ undeliveredSteer: true })
 
-    // The next turn tells the agent it never saw that message.
+    // The next turn tells the agent it never saw that message, in the newest
+    // one: a running agent is sent no other.
     const next = await f.service.processMessage(
       request(id, 'start over'),
       new AbortController().signal,
     )
     const nextDone = readAll(next)
     const turn = await f.nextTurn(1)
-    const prompt = turn.input.messages.find(
-      (message) => message.id === queued.id,
-    )
-    expect(textOf(prompt)).toContain('Not delivered')
+    const prompt = textOf(turn.input.messages.at(-1))
+    expect(prompt).toContain('Not delivered')
+    expect(prompt).toContain('only the 2024 ones')
+    expect(prompt).toContain('start over')
     turn.reply('ok')
     await nextDone
   })
