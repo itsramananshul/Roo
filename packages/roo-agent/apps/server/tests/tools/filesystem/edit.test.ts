@@ -41,6 +41,18 @@ describe('filesystem_edit', () => {
     expect(content).toBe('const x = 1\nconst y = 42\nconst z = 3')
   })
 
+  it('refuses an empty old_string instead of searching forever', async () => {
+    await writeFile(join(tmpDir, 'test.ts'), 'const x = 1')
+    const result = await exec({
+      path: 'test.ts',
+      old_string: '',
+      new_string: 'y',
+    })
+    expect(result.isError).toBe(true)
+    expect(result.text).toContain('old_string is empty')
+    expect(await readFile(join(tmpDir, 'test.ts'), 'utf-8')).toBe('const x = 1')
+  })
+
   it('errors when old_string not found', async () => {
     await writeFile(join(tmpDir, 'test.ts'), 'const x = 1')
     const result = await exec({
