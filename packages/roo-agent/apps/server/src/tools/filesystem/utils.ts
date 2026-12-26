@@ -70,6 +70,14 @@ export function truncateHead(
   }
 }
 
+/** The end of `line` in at most `maxBytes`, starting at a whole character. */
+function lineTail(line: string, maxBytes: number): string {
+  const bytes = Buffer.from(line, 'utf-8')
+  let start = Math.max(0, bytes.length - maxBytes)
+  while (start < bytes.length && (bytes[start] & 0xc0) === 0x80) start++
+  return `[start of this line cut] ${bytes.subarray(start).toString('utf-8')}`
+}
+
 export function truncateTail(
   content: string,
   maxLines = MAX_LINES,
@@ -83,6 +91,11 @@ export function truncateTail(
   for (let i = lines.length - 1; i >= 0; i--) {
     const lineBytes = Buffer.byteLength(lines[i], 'utf-8') + 1
     if (kept.length >= maxLines || bytes + lineBytes > maxBytes) {
+      // One line longer than the whole limit (minified JSON, a long list):
+      // show its end, or the caller would get no output at all.
+      if (kept.length < maxLines && !kept.some(Boolean)) {
+        kept.push(lineTail(lines[i], maxBytes - bytes))
+      }
       return {
         content: kept.reverse().join('\n'),
         truncated: true,

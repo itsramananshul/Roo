@@ -72,6 +72,16 @@ describe('truncateTail', () => {
     expect(result.content).not.toContain('line 0')
   })
 
+  it('shows the end of a single line longer than the limit', () => {
+    for (const ending of ['', '\n']) {
+      const result = truncateTail(`${'é'.repeat(100)}END${ending}`, 10, 50)
+      expect(result.truncated).toBe(true)
+      expect(result.content).toStartWith('[start of this line cut] é')
+      expect(result.content.trimEnd()).toEndWith('éEND')
+      expect(result.content).not.toContain('\uFFFD')
+    }
+  })
+
   it('handles empty content', () => {
     const result = truncateTail('')
     expect(result.truncated).toBe(false)
