@@ -50,6 +50,7 @@ import { CHAT_PLATFORM_QUERY_KEYS } from './chat-platform-queries'
 import { useChatRefs } from './chat-refs.hooks'
 import {
   hasLastRequest,
+  lacksAnswer,
   lastRequest,
   retryStep,
   runRetryLastTurn,
@@ -112,6 +113,7 @@ import {
 } from './steer-display'
 import type { PendingSteer } from './steer-queue.hooks'
 import { stripImageToolOutputs } from './tool-output-strip'
+import { useUnansweredTurn } from './unanswered-turn.hooks'
 
 const getLastMessageText = (messages: UIMessage[]) => {
   const lastMessage = messages[messages.length - 1]
@@ -611,6 +613,8 @@ export const useChatSession = (options?: ChatSessionOptions) => {
   const retryStoppedRef = useRef(false)
   /** The chat in which Try again is finding out what became of the message. */
   const [checkingRetryOf, setCheckingRetryOf] = useState<string>()
+  /** The chat whose last turn was stopped here. */
+  const [stoppedChat, setStoppedChat] = useState<string>()
   /** Whether the shown error is a lost connection, not a refusal or failure. */
   const lostConnectionRef = useRef(false)
   const attachLiveRunRef = useRef<
@@ -832,7 +836,8 @@ export const useChatSession = (options?: ChatSessionOptions) => {
   const statusRef = useRef(status)
   statusRef.current = status
   useEffect(() => {
-    if (status !== 'submitted') onSendSettled()
+    if (status === 'submitted') setStoppedChat(undefined)
+    else onSendSettled()
   }, [status, onSendSettled])
 
   const detachView = useCallback(async () => {
@@ -882,6 +887,7 @@ export const useChatSession = (options?: ChatSessionOptions) => {
       )
       return
     }
+    setStoppedChat(stoppedConversationId)
     // The server has kept any undelivered message and paused the goal by now.
     void settleRunViewRef.current()
   }, [detachView])
@@ -2004,7 +2010,12 @@ export const useChatSession = (options?: ChatSessionOptions) => {
           const saved = await fetchServerConversation(id, signal).catch(
             () => null,
           )
-          if (!saved || !savedAnswer(shown, saved.messages)) return 'resend'
+          if (
+            !saved ||
+            !savedAnswer(shown, saved.messages) ||
+            lacksAnswer(saved.messages)
+          )
+            return 'resend'
           transcript = saved.messages
           return 'show-run'
         },
@@ -2057,6 +2068,22 @@ export const useChatSession = (options?: ChatSessionOptions) => {
   }
   const isCheckingRetry =
     checkingRetryOf === conversationId && status !== 'streaming'
+  const isUnanswered = useUnansweredTurn({
+    conversationId,
+    messages,
+    isIdle:
+      status === 'ready' &&
+      !isCheckingRetry &&
+      !chatError &&
+      canSend &&
+      pendingSteers.length === 0 &&
+      !runningConversations.some(
+        (run) => run.conversationId === conversationId,
+      ),
+    wasStopped: stoppedChat === conversationId,
+    resolveServerUrl: async () =>
+      agentUrlRef.current ?? (await resolveAgentServerUrl()),
+  })
 
   const resetConversation = () => {
     resetConversationState()
@@ -2114,6 +2141,7 @@ export const useChatSession = (options?: ChatSessionOptions) => {
     },
     agentUrlError,
     chatError: isCheckingRetry ? undefined : chatError,
+    isUnanswered,
     retryLastTurn,
     handleSelectProvider,
     getActionForMessage,

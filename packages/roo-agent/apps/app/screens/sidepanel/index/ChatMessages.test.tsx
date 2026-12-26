@@ -53,10 +53,11 @@ mock.module('./ToolBatch', () => ({ ToolBatch: nothing }))
 
 const { ChatMessages } = await import('./ChatMessages')
 
-function render(action?: ChatAction) {
+function render(action?: ChatAction, metadata?: unknown) {
   const message: UIMessage = {
     id: 'u1',
     role: 'user',
+    metadata,
     parts: [{ type: 'text', text: 'Summarize this page' }],
   }
   return renderToStaticMarkup(
@@ -91,5 +92,13 @@ describe('ChatMessages', () => {
     )
     expect(html).toContain('Group tabs')
     expect(html).not.toContain('edit and resend')
+  })
+
+  it('blames the model provider only for what it cut off itself', () => {
+    const note = { turnContinued: true }
+    expect(render(undefined, note)).toContain('temporary model provider error')
+    const again = render(undefined, { ...note, triedAgain: true })
+    expect(again).toContain('Continued from where it stopped.')
+    expect(again).not.toContain('error')
   })
 })

@@ -155,6 +155,20 @@ function formatErrorDetails(details: string): string {
   }
 }
 
+export const TryAgainButton: FC<{ onClick?: () => void }> = ({ onClick }) => (
+  <Button variant="outline" size="sm" onClick={onClick} className="mt-1 gap-2">
+    <RefreshCw className="h-3.5 w-3.5" />
+    Try again
+  </Button>
+)
+
+/** Try again where an error would have it, for a turn that has none. */
+export const UnansweredTurn: FC<{ onRetry: () => void }> = ({ onRetry }) => (
+  <div className="mx-4 flex flex-col items-center p-4">
+    <TryAgainButton onClick={onRetry} />
+  </div>
+)
+
 export const ChatError: FC<ChatErrorProps> = ({ error, onRetry }) => {
   const [copiedDetails, setCopiedDetails] = useState(false)
   const view = buildView(error.message)
@@ -214,17 +228,7 @@ export const ChatError: FC<ChatErrorProps> = ({ error, onRetry }) => {
           </pre>
         </div>
       )}
-      {canRetry && (
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={onRetry}
-          className="mt-1 gap-2"
-        >
-          <RefreshCw className="h-3.5 w-3.5" />
-          Try again
-        </Button>
-      )}
+      {canRetry && <TryAgainButton onClick={onRetry} />}
     </div>
   )
 }

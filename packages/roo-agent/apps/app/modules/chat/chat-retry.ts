@@ -147,7 +147,7 @@ export function withRetriedTurn(messages: UIMessage[]): UIMessage[] {
       {
         id: crypto.randomUUID(),
         role: 'user',
-        metadata: { turnContinued: true },
+        metadata: { turnContinued: true, triedAgain: true },
         parts: [{ type: 'text', text: 'Try again' }],
       },
     ]
@@ -190,4 +190,27 @@ export async function runRetryLastTurn(
     return
   }
   await input.showRun(input.conversation)
+}
+
+/**
+ * Whether the last request has no complete answer: none at all, or one that
+ * broke off. A message Roo itself added to the chat is no answer.
+ */
+export function lacksAnswer(messages: readonly Message[]): boolean {
+  if (!lastRequest(messages)) return false
+  const last = messages.findLast(
+    (message) =>
+      !isUndeliveredSteerMessage(message) && !hasMark(message, 'rooNotice'),
+  )
+  return (
+    !last ||
+    !isReply(last) ||
+    hasMark(last, 'replyCutOff') ||
+    isRunAbandonedMessage(last)
+  )
+}
+
+function hasMark(message: Message, name: string): boolean {
+  const metadata = message.metadata as Record<string, unknown> | undefined
+  return metadata?.[name] === true
 }

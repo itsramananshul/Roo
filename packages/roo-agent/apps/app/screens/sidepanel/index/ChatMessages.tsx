@@ -21,6 +21,7 @@ import {
   isAccessModeChangedMessage,
   isRunAbandonedMessage,
   isRunResumedMessage,
+  isTriedAgainMessage,
   isTurnContinuedMessage,
   resumedRequestOf,
 } from '@/modules/chat/run-resume'
@@ -195,7 +196,7 @@ const ChatMessage: FC<ChatMessageProps> = memo(function ChatMessage({
     )
   }
   // Likewise the server's note that continued a turn after a
-  // temporary model provider error.
+  // temporary model provider error, or after Try again.
   if (isTurnContinuedMessage(message)) {
     return (
       <div
@@ -203,7 +204,9 @@ const ChatMessage: FC<ChatMessageProps> = memo(function ChatMessage({
         className="flex items-center justify-center gap-1.5 py-1 text-[11px] text-muted-foreground"
       >
         <RotateCcw className="h-3 w-3" />
-        Continued after a temporary model provider error.
+        {isTriedAgainMessage(message)
+          ? 'Continued from where it stopped.'
+          : 'Continued after a temporary model provider error.'}
       </div>
     )
   }

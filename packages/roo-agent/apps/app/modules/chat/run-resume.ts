@@ -34,6 +34,11 @@ export function isTurnContinuedMessage(message: {
   )
 }
 
+/** Whether that message is there because the user pressed Try again. */
+export function isTriedAgainMessage(message: { metadata?: unknown }): boolean {
+  return metadataFlag(message, 'triedAgain') === true
+}
+
 /**
  * The internal user message that continued a run in the access mode the user
  * picked meanwhile. The menu shows the mode, so the note is not shown.

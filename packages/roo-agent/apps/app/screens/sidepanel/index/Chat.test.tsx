@@ -184,6 +184,35 @@ describe('the side panel composer', () => {
     }
   })
 
+  it('offers Try again below a turn that was stopped', async () => {
+    const button = () =>
+      [...document.querySelectorAll('button')].find(
+        (each) => each.textContent === 'Try again',
+      )
+    server.answer = holdReply
+    await panel.run(() => footer.onInputChange('hello'))
+    await panel.run(submit)
+    expect(button()).toBeUndefined()
+    server.stop = (conversationId) => {
+      const id = server.turns[0]?.messageId
+      const parts = [{ type: 'text', text: 'hello' }]
+      server.runs.set(conversationId, {
+        conversationId,
+        runId: 'r1',
+        status: 'aborted',
+        messages: [{ id, role: 'user', parts }],
+      })
+    }
+    await panel.run(() => footer.onStop())
+    expect(button()).toBeDefined()
+
+    await panel.run(() => {
+      button()?.dispatchEvent(new window.Event('click', { bubbles: true }))
+    })
+    expect(server.turns.map((turn) => turn.retry)).toEqual([undefined, true])
+    expect(button()).toBeUndefined()
+  })
+
   it('keeps the draft while the user looks at the history', async () => {
     await panel.run(() => footer.onInputChange('half a thought'))
     await panel.run(() => footer.onToggleTab(TAB))
