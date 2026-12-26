@@ -106,6 +106,7 @@ export function createApiRoutes(deps: CreateApiRoutesDeps): Hono<Env> {
       onUpdate: (agentId) =>
         acpRuntime.closeAllForAgent(agentId, {
           discardPersistentState: true,
+          letTurnsFinish: true,
         }),
     })
 

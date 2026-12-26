@@ -294,6 +294,14 @@ export class AcpAgentRuntime {
   ) => AcpxProvider
   private readonly sessions = new Map<string, ActiveAcpSession>()
   private readonly activeTurns = new Set<string>()
+  /**
+   * Running turns whose agent was edited since they started, by session key,
+   * with the options to close their session with once the turn ends.
+   */
+  private readonly closeAfterTurn = new Map<
+    string,
+    { discardPersistentState?: boolean }
+  >()
   /** Session keys currently being prepared by `warm`, so a turn can await them. */
   private readonly warming = new Map<string, PendingSetup>()
   /**
@@ -467,7 +475,7 @@ export class AcpAgentRuntime {
       })
       streamStarted = true
       return releaseOnEnd(stream, () => {
-        this.activeTurns.delete(sessionKey)
+        this.endTurn(sessionKey)
         const active = this.sessions.get(sessionKey)
         if (active) this.scheduleIdleClose(sessionKey, active)
         this.evictIdleSessions()
@@ -494,7 +502,7 @@ export class AcpAgentRuntime {
         isOwnError ? error.message : describeStartFailure(error, startContext),
       )
     } finally {
-      if (!streamStarted) this.activeTurns.delete(sessionKey)
+      if (!streamStarted) this.endTurn(sessionKey)
     }
   }
 
@@ -785,13 +793,29 @@ export class AcpAgentRuntime {
     return true
   }
 
+  /**
+   * Closes the agent's sessions. With `letTurnsFinish`, one that is running a
+   * turn is closed when that turn ends, so its reply is not cut off.
+   */
   async closeAllForAgent(
     agentId: string,
-    options: { discardPersistentState?: boolean } = {},
+    {
+      letTurnsFinish = false,
+      ...options
+    }: { discardPersistentState?: boolean; letTurnsFinish?: boolean } = {},
   ): Promise<number> {
     const prefix = `acp:${agentId}:`
-    const sessionKeys = [...this.sessions.keys()].filter((key) =>
-      key.startsWith(prefix),
+    const running = new Set<string>()
+    if (letTurnsFinish) {
+      // Not from `sessions`: a turn whose agent is still starting has none.
+      for (const sessionKey of this.activeTurns) {
+        if (!sessionKey.startsWith(prefix)) continue
+        running.add(sessionKey)
+        this.closeAfterTurn.set(sessionKey, options)
+      }
+    }
+    const sessionKeys = [...this.sessions.keys()].filter(
+      (key) => key.startsWith(prefix) && !running.has(key),
     )
     await Promise.all(
       sessionKeys.map(async (sessionKey) => {
@@ -829,9 +853,10 @@ export class AcpAgentRuntime {
       clearIdleTimer(existing)
       await existing.provider.close(refused ? 'account' : 'policy-change')
     }
+    // First, because a closing session still writes its record.
+    await this.evicting.get(policy.sessionKey)
     if (!policy.fullAccess) await this.forgetUnattendedMode(policy.sessionKey)
 
-    await this.evicting.get(policy.sessionKey)
     const { provider, pids, hasHistory } = await this.startProvider(
       policy,
       setup,
@@ -998,25 +1023,44 @@ export class AcpAgentRuntime {
     )
     const excess = idle.length - this.maxIdleSessions
     for (const sessionKey of idle.slice(0, Math.max(0, excess))) {
-      const session = this.sessions.get(sessionKey)
-      if (!session) continue
-      this.sessions.delete(sessionKey)
-      clearIdleTimer(session)
-      const closing = session.provider
-        .close('evicted')
-        .catch((error) => {
-          logger.warn('Failed to close evicted ACP session', {
-            sessionKey,
-            ...agentErrorLog(error),
-          })
-        })
-        .finally(() => {
-          if (this.evicting.get(sessionKey) === closing) {
-            this.evicting.delete(sessionKey)
-          }
-        })
-      this.evicting.set(sessionKey, closing)
+      this.closeInBackground(sessionKey, 'evicted')
     }
+  }
+
+  /** Frees the conversation for its next turn. */
+  private endTurn(sessionKey: string): void {
+    this.activeTurns.delete(sessionKey)
+    const options = this.closeAfterTurn.get(sessionKey)
+    if (!options) return
+    this.closeAfterTurn.delete(sessionKey)
+    this.closeInBackground(sessionKey, 'agent-update', options)
+  }
+
+  /** Closes a session; the conversation's next message waits for the end. */
+  private closeInBackground(
+    sessionKey: string,
+    reason: string,
+    options: { discardPersistentState?: boolean } = {},
+  ): void {
+    const session = this.sessions.get(sessionKey)
+    if (!session) return
+    this.sessions.delete(sessionKey)
+    clearIdleTimer(session)
+    const closing = session.provider
+      .close(reason, options)
+      .catch((error) => {
+        logger.warn('Failed to close ACP session', {
+          sessionKey,
+          reason,
+          ...agentErrorLog(error),
+        })
+      })
+      .finally(() => {
+        if (this.evicting.get(sessionKey) === closing) {
+          this.evicting.delete(sessionKey)
+        }
+      })
+    this.evicting.set(sessionKey, closing)
   }
 
   /** Has a fresh process resume the saved session its agent lost. */
