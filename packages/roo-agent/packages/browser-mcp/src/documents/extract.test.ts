@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import ExcelJS from 'exceljs'
 import JSZip from 'jszip'
 import { PDFDocument, StandardFonts } from 'pdf-lib'
+import { parseCsv } from '../tools/fill-plan'
 import { extractDocument, UnsupportedDocumentError } from './extract'
 import { readImageDimensions } from './image'
 import {
@@ -130,6 +131,51 @@ describe('extractDocument: text formats', () => {
       '--- Sheet: Costs ---\nItem,,Amount\n"Paper, A4",,12.5',
     )
     expect(result.text).toContain('--- Sheet: Notes ---\n,checked')
+  })
+
+  it('shows an XLSX formula that has no saved result', async () => {
+    const workbook = new ExcelJS.Workbook()
+    const sheet = workbook.addWorksheet('Sum')
+    sheet.addRow([2, { formula: 'IF(A1<3,A1*2,0)' }])
+    sheet.addRow([3, { formula: 'A2*2', result: 6 }])
+    const bytes = new Uint8Array(await workbook.xlsx.writeBuffer())
+    const result = await extractDocument({ bytes, name: 'sum.xlsx' })
+    expect(result.text).toContain('\n2,"=IF(A1<3,A1*2,0)"\n3,6')
+  })
+
+  /** A workbook with one sheet that holds these `<row>` elements. */
+  async function sheetXlsx(rows: string): Promise<Uint8Array> {
+    const zip = new JSZip()
+    zip.file(
+      'xl/worksheets/sheet1.xml',
+      `<worksheet><sheetData>${rows}</sheetData></worksheet>`,
+    )
+    return await zip.generateAsync({ type: 'uint8array' })
+  }
+
+  it('takes an empty XLSX value for no result, except an empty text', async () => {
+    const bytes = await sheetXlsx(
+      '<row r="1"><c r="A1"><f>B2*C2</f><v></v></c><c r="B1"><f>B3</f><v/></c><c r="C1" t="str"><f>IF(1,"","x")</f><v></v></c><c r="D1"><f>1+1</f><v>2</v></c></row>',
+    )
+    const result = await extractDocument({ bytes, name: 'x.xlsx' })
+    expect(result.text).toBe('--- Sheet: Sheet1 ---\n=B2*C2,=B3,,2')
+    expect([...(result.formulas ?? [])]).toEqual(['=B2*C2', '=B3'])
+  })
+
+  it('shows a filled-down XLSX formula for each cell it stands in', async () => {
+    const bytes = await sheetXlsx(
+      `<row r="2"><c r="D2"><f t="shared" ref="D2:E3" si="0">B2*$C$1+SUM(A:A)+LOG10(Tax!B2)&amp;"B2"&amp;'B2'!Z9</f></c><c r="E2"><f t="shared" si="0"/></c></row><row r="3"><c r="D3"><f t="shared" si="0"></f><v></v></c><c r="E3"><f t="shared" si="0"/><v>7</v></c></row>`,
+    )
+    const result = await extractDocument({ bytes, name: 'x.xlsx' })
+    const rows = parseCsv(result.text)
+    expect(rows[1]?.slice(3)).toEqual([
+      `=B2*$C$1+SUM(A:A)+LOG10(Tax!B2)&"B2"&'B2'!Z9`,
+      `=C2*$C$1+SUM(B:B)+LOG10(Tax!C2)&"B2"&'B2'!AA9`,
+    ])
+    expect(rows[2]?.slice(3)).toEqual([
+      `=B3*$C$1+SUM(A:A)+LOG10(Tax!B3)&"B2"&'B2'!Z10`,
+      '7',
+    ])
   })
 
   it('reads PPTX slides in order', async () => {

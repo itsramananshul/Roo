@@ -304,7 +304,8 @@ async function factsFromFile(
     return { facts: factsFromCsvRow(text, row ?? 1), notes }
   }
   if (document.format === 'xlsx') {
-    return { facts: factsFromCsvRow(sheetCsv(text, sheet), row ?? 1), notes }
+    const csv = sheetCsv(text, sheet)
+    return { facts: factsFromCsvRow(csv, row ?? 1, document.formulas), notes }
   }
   if (document.format === 'json') {
     let parsed: unknown
