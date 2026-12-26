@@ -67,11 +67,13 @@ function setup(options: { keep?: (guid: string) => boolean } = {}) {
         calls.push('cancel')
         progress('canceled', 0)
       },
-    },
-    rawSend: async (method: string, params: { guid: string }) => {
-      calls.push(method)
-      if (!options.keep) throw new Error(`'${method}' wasn't found`)
-      return { kept: options.keep(params.guid) }
+      keepDownload: async ({ guid }: { guid: string }) => {
+        calls.push('keep')
+        // What a browser from before the command answers.
+        if (!options.keep)
+          throw new Error("'Browser.keepDownload' wasn't found")
+        return { kept: options.keep(guid) }
+      },
     },
   }
   const session = {
@@ -89,7 +91,6 @@ function setup(options: { keep?: (guid: string) => boolean } = {}) {
     protocol.Browser as never,
     () => 0,
     () => undefined,
-    protocol.rawSend as never,
   )
   return { session, tracker, begin, progress, complete, calls, path }
 }
@@ -125,7 +126,7 @@ describe('a download the browser holds behind its own warning', () => {
     fixture.progress('inProgress', 10)
     fixture.tracker.release('g')
     await Bun.sleep(5)
-    expect(fixture.calls).toEqual(['Browser.keepDownload'])
+    expect(fixture.calls).toEqual(['keep'])
     fixture.complete()
     await Bun.sleep(40)
     expect(fixture.tracker.get('g')).toMatchObject({ state: 'completed' })
@@ -158,6 +159,27 @@ describe('a download the browser holds behind its own warning', () => {
     )
     expect(textOf(result)).toContain('Keep')
     expect(textOf(result)).toContain('`download`')
+  })
+
+  it('is never released unasked, after a no, or once it is over', async () => {
+    const unasked = setup({ keep: () => true })
+    const held: string[] = []
+    unasked.tracker.onHeld((record) => held.push(record.guid))
+    unasked.begin()
+    unasked.progress('inProgress', 10)
+    await Bun.sleep(40)
+    expect(held).toEqual(['g'])
+    expect(unasked.calls).toEqual([])
+    await unasked.tracker.discard('g')
+    await unasked.tracker.release('g')
+    expect(unasked.calls).toEqual(['cancel'])
+
+    const finished = setup({ keep: () => true })
+    finished.begin()
+    finished.complete()
+    expect(await finished.tracker.release('g')).toBe(false)
+    expect(await finished.tracker.release('unknown')).toBe(false)
+    expect(finished.calls).toEqual([])
   })
 
   it('does not take a slow transfer for a held one', async () => {

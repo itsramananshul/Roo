@@ -492,6 +492,14 @@ export interface SetGlobalPrivacyControlResult {
   gpc: boolean
 }
 
+export interface KeepDownloadParams {
+  guid: string
+}
+
+export interface KeepDownloadResult {
+  kept: boolean
+}
+
 // ══ Events ══
 
 export interface DownloadWillBeginEvent {

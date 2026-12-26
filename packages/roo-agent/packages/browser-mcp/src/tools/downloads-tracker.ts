@@ -51,6 +51,8 @@ export interface DownloadRecord {
    * and Roo cannot release it (see DownloadTracker.release).
    */
   held?: boolean
+  /** Set by release(): nothing else may take it past the browser's warning. */
+  mayKeep?: boolean
   finishedAt?: number
   seq: number
   /** Frame that started it (a tab's main frame id is its target id). */
@@ -76,7 +78,7 @@ export type DownloadFilter = (record: DownloadRecord) => boolean
 
 type BrowserDomain = Pick<
   ProtocolApi['Browser'],
-  'setDownloadBehavior' | 'cancelDownload' | 'on'
+  'setDownloadBehavior' | 'cancelDownload' | 'keepDownload' | 'on'
 >
 
 const MAX_RECORDS = 100
@@ -113,12 +115,11 @@ export function stalledForMs(
   return record.held || idle >= downloadTiming.stallCheckInMs ? idle : undefined
 }
 
-/** Sends a browser command the protocol types do not know yet. */
-type RawSend = (method: string, params: { guid: string }) => Promise<unknown>
-
 export class DownloadTracker {
   private readonly records = new Map<string, DownloadRecord>()
   private readonly startListeners = new Set<(record: DownloadRecord) => void>()
+  private readonly heldListeners = new Set<(record: DownloadRecord) => void>()
+  private readonly heldTimers = new Map<string, ReturnType<typeof setTimeout>>()
   private readonly listeners = new Set<(record: DownloadRecord) => void>()
   private nextSeq = 1
   private enabledEpoch = -1
@@ -143,7 +144,6 @@ export class DownloadTracker {
     /** The address of the page a frame id belongs to, when known. */
     private readonly pageOf: (frameId: string) => string | undefined = () =>
       undefined,
-    private readonly rawSend?: RawSend,
   ) {
     browser.on('downloadWillBegin', (event: DownloadWillBeginEvent) => {
       const record: DownloadRecord = {
@@ -185,6 +185,7 @@ export class DownloadTracker {
       record.totalBytes = event.totalBytes ?? record.totalBytes
       if (event.filePath) record.filePath = event.filePath
       if (event.state !== 'inProgress') record.finishedAt = Date.now()
+      this.watchHeld(record)
       this.emit(record)
     })
   }
@@ -255,12 +256,21 @@ export class DownloadTracker {
   }
 
   /**
+   * Calls `listener` when the browser seems to hold a download that nobody
+   * has released: all bytes are in, but it does not finish.
+   */
+  onHeld(listener: (record: DownloadRecord) => void): void {
+    this.heldListeners.add(listener)
+  }
+
+  /**
    * Leaves nothing of a download behind: cancels it, or deletes the file if
    * it finished first. False when the file could not be removed.
    */
   async discard(guid: string): Promise<boolean> {
     const record = this.records.get(guid)
     if (!record) return false
+    record.mayKeep = false
     if (record.state === 'inProgress') {
       await this.cancel(guid).catch(() => {})
       record.held = false
@@ -282,45 +292,50 @@ export class DownloadTracker {
   /**
    * Lets a download that may be kept past the browser's own warning. The
    * browser holds some files (by type, or fetched over an insecure
-   * connection) until someone presses Keep in its download list.
-   * `Browser.keepDownload` does that; browsers without it leave the record
-   * `held`, so waits return at once and say so.
+   * connection) until someone presses Keep in its download list, and
+   * `Browser.keepDownload` does the same. Browsers without it leave the
+   * record `held`, so waits return at once and say so. True when the browser
+   * was holding the download and let it go.
    */
-  release(guid: string): void {
-    void this.releaseWhenHeld(guid).catch(() => {})
+  async release(guid: string): Promise<boolean> {
+    const record = this.records.get(guid)
+    if (!record) return false
+    record.mayKeep = true
+    // The browser may not have decided before the first progress event.
+    await this.waitForFolder(guid)
+    this.watchHeld(record)
+    return await this.keep(record)
   }
 
-  private async releaseWhenHeld(guid: string): Promise<void> {
-    await this.waitForFolder(guid)
-    await this.keep(guid)
-    // The browser may only decide to hold the file once it is all there.
-    let timer: ReturnType<typeof setTimeout> | undefined
-    const check = (record: DownloadRecord) => {
-      if (record.guid !== guid) return
-      clearTimeout(timer)
-      if (record.state !== 'inProgress') {
-        this.listeners.delete(check)
+  private async keep(record: DownloadRecord): Promise<boolean> {
+    if (!record.mayKeep || record.state !== 'inProgress') return false
+    try {
+      const { kept } = await this.browser.keepDownload({ guid: record.guid })
+      return kept
+    } catch {
+      // An older browser: "'Browser.keepDownload' wasn't found".
+      return false
+    }
+  }
+
+  /** Nothing reports a hold; it shows as silence once all bytes are in. */
+  private watchHeld(record: DownloadRecord): void {
+    clearTimeout(this.heldTimers.get(record.guid))
+    this.heldTimers.delete(record.guid)
+    if (record.state !== 'inProgress' || !record.totalBytes) return
+    if (record.receivedBytes < record.totalBytes) return
+    const timer = setTimeout(async () => {
+      this.heldTimers.delete(record.guid)
+      if (!record.mayKeep) {
+        for (const listener of this.heldListeners) listener(record)
         return
       }
-      if (!record.totalBytes || record.receivedBytes < record.totalBytes) return
-      timer = setTimeout(async () => {
-        this.listeners.delete(check)
-        if ((await this.keep(guid)) || record.state !== 'inProgress') return
-        record.held = true
-        this.emit(record)
-      }, downloadTiming.heldAfterMs)
-    }
-    this.listeners.add(check)
-    const current = this.records.get(guid)
-    if (current) check(current)
-  }
-
-  /** True when the browser was holding the download and has released it. */
-  private async keep(guid: string): Promise<boolean> {
-    const result = await this.rawSend?.('Browser.keepDownload', {
-      guid,
-    }).catch(() => undefined)
-    return (result as { kept?: boolean } | undefined)?.kept === true
+      // It may only have been held after release() asked.
+      if ((await this.keep(record)) || record.state !== 'inProgress') return
+      record.held = true
+      this.emit(record)
+    }, downloadTiming.heldAfterMs)
+    this.heldTimers.set(record.guid, timer)
   }
 
   cursor(): number {
@@ -551,7 +566,6 @@ export function downloadsOf(
         : 0,
     (frameId) => frameOriginTab(session, frameId)?.tabId,
     (frameId) => frameOriginTab(session, frameId)?.url,
-    (protocol as { rawSend?: RawSend }).rawSend?.bind(protocol),
   )
   trackers.set(protocol, tracker)
   return tracker

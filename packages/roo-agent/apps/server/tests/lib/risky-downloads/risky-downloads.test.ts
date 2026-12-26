@@ -10,7 +10,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { BrowserSession } from '@roo/browser-core/core/session'
 import { tabOwnershipOf } from '@roo/browser-core/core/tab-ownership'
-import { DownloadTracker } from '@roo/browser-mcp/tools/downloads-tracker'
+import {
+  DownloadTracker,
+  downloadTiming,
+} from '@roo/browser-mcp/tools/downloads-tracker'
 import { AskUserBroker } from '../../../src/lib/ask-user/ask-user-broker'
 import {
   type DownloadRun,
@@ -28,16 +31,22 @@ const OUTSIDE_TAB = 3
 const USER_TAB = 9
 
 let dir: string
+const heldAfterMs = downloadTiming.heldAfterMs
 beforeEach(() => {
+  downloadTiming.heldAfterMs = 20
   dir = mkdtempSync(join(tmpdir(), 'roo-risky-'))
 })
-afterEach(() => rmSync(dir, { recursive: true, force: true }))
+afterEach(() => {
+  downloadTiming.heldAfterMs = heldAfterMs
+  rmSync(dir, { recursive: true, force: true })
+})
 
 function setup(options: Partial<DownloadRun> = {}) {
   const handlers = new Map<string, Handler>()
   const fire = (event: string, payload: Record<string, unknown>) =>
     handlers.get(event)?.(payload)
   const cancelled: string[] = []
+  const kept: string[] = []
   const tracker = new DownloadTracker(
     {
       on: (event: string, handler: Handler) => handlers.set(event, handler),
@@ -45,6 +54,10 @@ function setup(options: Partial<DownloadRun> = {}) {
       cancelDownload: async ({ guid }: { guid: string }) => {
         cancelled.push(guid)
         fire('downloadProgress', { guid, state: 'canceled' })
+      },
+      keepDownload: async ({ guid }: { guid: string }) => {
+        kept.push(guid)
+        return { kept: true }
       },
     } as never,
     () => 0,
@@ -130,13 +143,31 @@ function setup(options: Partial<DownloadRun> = {}) {
         filePath: path,
       })
     }
-    return { guid, path, finish }
+    /** All bytes are in, but the browser holds it behind its own warning. */
+    const hold = () =>
+      fire('downloadProgress', {
+        guid,
+        state: 'inProgress',
+        receivedBytes: 8,
+        totalBytes: 8,
+      })
+    return { guid, path, finish, hold }
   }
   const answer = async (approved: boolean, text?: string) => {
     while (broker.list().length === 0) await Bun.sleep(5)
     broker.answer(broker.list()[0].id, { approved, text })
   }
-  return { answer, asked, broker, cancelled, guard, start, stop, told }
+  return {
+    answer,
+    asked,
+    broker,
+    cancelled,
+    guard,
+    kept,
+    start,
+    stop,
+    told,
+  }
 }
 
 describe('Auto and Manual', () => {
@@ -361,5 +392,72 @@ describe('whose download it is', () => {
     )
     expect(existsSync(file.path)).toBe(true)
     expect(t.asked).toEqual([])
+  })
+})
+
+describe("the browser's own warning", () => {
+  it('is passed in Auto and Manual only after a yes', async () => {
+    for (const accessMode of ['auto', 'manual'] as const) {
+      const t = setup({ accessMode })
+      const file = t.start('setup.exe', AGENT_TAB)
+      file.hold()
+      const report = t.guard.report(AGENT, {})
+      await Bun.sleep(60)
+      expect(t.kept).toEqual([])
+      await t.answer(true)
+      await report
+      await Bun.sleep(5)
+      expect(t.kept).toContain(file.guid)
+    }
+  })
+
+  it('is never passed after a no, a Stop or with nobody there', async () => {
+    const no = setup()
+    no.start('setup.exe', AGENT_TAB).hold()
+    const report = no.guard.report(AGENT, {})
+    await no.answer(false)
+    await report
+
+    const stopped = setup()
+    stopped.start('setup.exe', AGENT_TAB).hold()
+    while (stopped.broker.list().length === 0) await Bun.sleep(5)
+    stopped.stop.abort()
+
+    const unattended = setup({ attended: false })
+    unattended.start('setup.exe', AGENT_TAB).hold()
+
+    await Bun.sleep(60)
+    for (const t of [no, stopped, unattended]) {
+      expect(t.kept).toEqual([])
+      expect(t.cancelled).toHaveLength(1)
+    }
+  })
+
+  it('is passed in Full access, for a harmless name too', async () => {
+    const t = setup({ accessMode: 'full' })
+    const program = t.start('setup.exe', AGENT_TAB)
+    program.hold()
+    const photo = t.start('photo.png', AGENT_TAB)
+    photo.hold()
+    await Bun.sleep(60)
+    expect(t.kept).toContain(program.guid)
+    expect(t.kept).toContain(photo.guid)
+    // The browser was holding the picture, so the user hears about it.
+    expect(t.told).toHaveLength(2)
+    expect(t.asked).toEqual([])
+  })
+
+  it("is left alone for the user's own and for unknown downloads", async () => {
+    const t = setup({ accessMode: 'full' })
+    for (const name of ['setup.exe', 'photo.png']) {
+      t.start(name, USER_TAB).hold()
+      t.start(name, 'somewhere').hold()
+    }
+    await t.guard.whileScriptRuns(AGENT, async () => {
+      t.start('tool.exe', USER_TAB).hold()
+    })
+    await Bun.sleep(900)
+    expect(t.kept).toEqual([])
+    expect(t.cancelled).toEqual([])
   })
 })
