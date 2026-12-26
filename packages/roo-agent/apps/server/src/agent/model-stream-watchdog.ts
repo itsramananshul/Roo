@@ -19,20 +19,36 @@ export const MODEL_STREAM_STALL_MS = 10 * 60_000
 export const MODEL_STREAM_SILENT_RETRIES = 2
 
 /**
- * The error a stalled request ends with. Its wording says "timed out" so the
- * turn chain treats it as transient and retries the turn, or resumes it when
- * the model had already produced output.
+ * The error a reply that stalls midway ends with. Its wording says "timed out"
+ * so the turn chain treats it as transient and resumes the reply.
  */
 export class ModelStreamStallError extends Error {
   constructor(stallMs: number) {
-    const minutes = Math.round(stallMs / 60_000)
-    const span =
-      minutes >= 1
-        ? `${minutes} minute${minutes === 1 ? '' : 's'}`
-        : `${stallMs} ms`
-    super(`The model request timed out: the provider sent nothing for ${span}.`)
+    super(
+      `The model request timed out: the provider sent nothing for ${spanOf(stallMs)}.`,
+    )
     this.name = 'ModelStreamStallError'
   }
+}
+
+/**
+ * The error when the re-sent requests stayed silent too. It is not worded as
+ * transient: each request already had its full time, and the turn chain trying
+ * them all again would keep the user waiting for hours.
+ */
+class ModelStreamSilentError extends Error {
+  constructor(stallMs: number, requests: number) {
+    super(
+      `The model did not answer: it sent nothing for ${spanOf(stallMs)}, ${requests} times in a row.`,
+    )
+    this.name = 'ModelStreamSilentError'
+  }
+}
+
+function spanOf(ms: number): string {
+  const minutes = Math.round(ms / 60_000)
+  if (minutes < 1) return `${ms} ms`
+  return `${minutes} minute${minutes === 1 ? '' : 's'}`
 }
 
 interface WatchdogOptions {
@@ -52,9 +68,10 @@ const PREAMBLE = new Set<StreamPart['type']>([
 
 /**
  * Recovers a model request that goes silent. Before any output the request is
- * sent again (up to `retries` times); after output, or when the retries are
- * spent, the stream ends with a ModelStreamStallError that the turn chain
- * retries or resumes. Stop (the caller's abort signal) is never delayed.
+ * sent again (up to `retries` times) and then ends with a
+ * ModelStreamSilentError. After output the stream ends with a
+ * ModelStreamStallError, which the turn chain resumes. Stop (the caller's abort
+ * signal) is never delayed.
  */
 export function modelStreamWatchdog(
   options: WatchdogOptions = {},
@@ -108,7 +125,9 @@ async function watchStream(
       const attempt = await open()
       if (attempt) return attempt
       outer?.throwIfAborted()
-      if (retried >= retries) throw new ModelStreamStallError(stallMs)
+      if (retried >= retries) {
+        throw new ModelStreamSilentError(stallMs, retried + 1)
+      }
       retried++
     }
   }
@@ -129,7 +148,12 @@ async function watchStream(
       return false
     }
     if (produced || retried >= retries) {
-      fail(controller, new ModelStreamStallError(stallMs))
+      fail(
+        controller,
+        produced
+          ? new ModelStreamStallError(stallMs)
+          : new ModelStreamSilentError(stallMs, retried + 1),
+      )
       return false
     }
     retried++
