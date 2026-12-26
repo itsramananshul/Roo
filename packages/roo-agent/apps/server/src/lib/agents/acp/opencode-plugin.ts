@@ -50,6 +50,33 @@ interface PermissionDecision {
   effect: string
 }
 
+/** The parts of OpenCode 1's own client that are used here. */
+interface OpenCode1Client {
+  session: {
+    get(input: {
+      path: { id: string }
+    }): Promise<{ data?: { parentID?: string } }>
+  }
+  postSessionIdPermissionsPermissionId(input: {
+    path: { id: string; permissionID: string }
+    body: { response: 'reject' }
+  }): Promise<unknown>
+  /** The only way to a refusal with a reason; not part of its public side. */
+  _client?: {
+    post(input: {
+      url: string
+      path: Record<string, string>
+      headers: Record<string, string>
+      body: unknown
+    }): Promise<{ error?: unknown }>
+  }
+}
+
+interface OpenCode1Event {
+  type: string
+  properties: { id?: string; sessionID?: string }
+}
+
 interface OpenCode2 {
   options: unknown
   permission: {
@@ -92,9 +119,12 @@ const QUIET_2 = [
   'opencode_read_mcp_resource',
 ]
 
+const SUB_AGENT_MESSAGE =
+  'The user cannot be asked from a sub-agent. Leave this step to the main agent, which can ask.'
+
 export default {
   id: 'roo-asks-first',
-  async server(_input: unknown, given: unknown) {
+  async server({ client }: { client: OpenCode1Client }, given: unknown) {
     const options = given as OpenCodePluginOptions
     return {
       async config(settings: Settings) {
@@ -107,6 +137,11 @@ export default {
       ) {
         if (tool !== 'bash' || typeof args?.command !== 'string') return
         args.command = askableCommand(args.command)
+      },
+      async event({ event }: { event: OpenCode1Event }) {
+        const { id, sessionID } = event.properties
+        if (event.type !== 'permission.asked' || !id || !sessionID) return
+        await refuseInSubAgent(client, id, sessionID)
       },
     }
   },
@@ -129,6 +164,32 @@ export default {
 function reportReady({ ready }: OpenCodePluginOptions): void {
   mkdirSync(dirname(ready), { recursive: true })
   writeFileSync(ready, '')
+}
+
+/**
+ * OpenCode 1 does not pass on what a sub-agent asks, so the sub-agent would
+ * wait forever.
+ */
+async function refuseInSubAgent(
+  client: OpenCode1Client,
+  id: string,
+  sessionID: string,
+): Promise<void> {
+  const { data } = await client.session.get({ path: { id: sessionID } })
+  if (!data?.parentID) return
+  const answer = await client._client
+    ?.post({
+      url: '/permission/{requestID}/reply',
+      path: { requestID: id },
+      headers: { 'Content-Type': 'application/json' },
+      body: { reply: 'reject', message: SUB_AGENT_MESSAGE },
+    })
+    .catch((error: unknown) => ({ error }))
+  if (answer && !answer.error) return
+  await client.postSessionIdPermissionsPermissionId({
+    path: { id: sessionID, permissionID: id },
+    body: { response: 'reject' },
+  })
 }
 
 /** Rewrites OpenCode 1's finished settings, for all agents. */
@@ -192,11 +253,16 @@ function asking(original: Rule[], own: string, alike: string[]): Rule[] {
   const ask = original.map((one) =>
     one.action === 'allow' ? { ...one, action: 'ask' } : one,
   )
-  const quiet = QUIET.flatMap((tool) =>
-    original
-      .filter((one) => matches(tool, one.tool))
-      .map((one) => ({ ...one, tool })),
-  )
+  const quiet = QUIET.flatMap((name) => {
+    // OpenCode lifts a limit of its sub-agents when a rule has the exact name
+    // of the tool, so that is used only where the user did.
+    const tool = original.some((one) => one.tool === name)
+      ? name
+      : `${name.slice(0, -1)}?`
+    return original
+      .filter((one) => matches(name, one.tool))
+      .map((one) => ({ ...one, tool }))
+  })
   let stars = ''
   const ownRules = original.flatMap((one) => {
     if (matches(own, one.tool)) {

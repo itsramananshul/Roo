@@ -90,6 +90,7 @@ interface Plugin {
       call: { tool: string },
       output: { args: unknown },
     ): Promise<void>
+    event(input: { event: unknown }): Promise<void>
   }>
   setup(context: unknown): Promise<void>
 }
