@@ -10,7 +10,8 @@
  * service never asks acpx to queue a hidden extra turn.
  */
 
-import { afterEach, describe, expect, it, mock } from 'bun:test'
+import { afterEach, describe, expect, it, mock, spyOn } from 'bun:test'
+import { AcpxError } from '@roo/acpx-ai-provider'
 import { createUIMessageStream, type UIMessage, type UIMessageChunk } from 'ai'
 import {
   clearGoal,
@@ -23,6 +24,7 @@ import { latestUserTurn } from '../../../src/agent/steering'
 import { ChatService } from '../../../src/api/services/chat-service'
 import { ConversationRuns } from '../../../src/api/services/conversation-runs'
 import type { AcpAgentStreamInput } from '../../../src/lib/agents/acp/acp-agent-runtime'
+import { logger } from '../../../src/lib/logger'
 
 const AGENT_ID = '4a815af8-7555-4d65-b789-3be98f567a2d'
 
@@ -261,6 +263,44 @@ describe('ACP steering', () => {
       'assistant',
     ])
     expect(textOf(history[2])).toBe('check the header too')
+  })
+
+  it('logs a follow-up that did not start without the words of the agent', async () => {
+    const key = 'fake-key-0123456789'
+    const f = fixture()
+    const id = newConversation()
+    const lines: string[] = []
+    const warn = spyOn(logger, 'warn').mockImplementation((...entry) => {
+      lines.push(JSON.stringify(entry))
+    })
+    // A message that arrives after the last turn becomes a run of its own.
+    const take = f.runs.takeTurnSteers.bind(f.runs)
+    const taking = spyOn(f.runs, 'takeTurnSteers').mockImplementation(() => {
+      taking.mockRestore()
+      const taken = take(id)
+      f.runs.enqueueSteer(id, 'one more thing')
+      f.runtime.stream = async () => {
+        throw new AcpxError(`bad key ${key}`, { code: 'RUNTIME' })
+      }
+      return taken
+    })
+    try {
+      const response = await f.service.processMessage(
+        request(id, 'audit the page'),
+        new AbortController().signal,
+      )
+      const done = readAll(response)
+      const first = await f.nextTurn(0)
+      await first.started
+      first.reply('page audited')
+      await done
+      for (let i = 0; i < 100 && lines.length === 0; i++) await Bun.sleep(5)
+    } finally {
+      warn.mockRestore()
+    }
+    const line = lines.find((l) => l.includes('Follow-up turn failed to start'))
+    expect(line).toContain('"code":"RUNTIME"')
+    expect(lines.join('\n')).not.toContain(key)
   })
 
   it('Stop ends the run without running the queued message and keeps it as undelivered', async () => {
