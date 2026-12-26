@@ -120,6 +120,7 @@ const ACTS_ELSEWHERE = commands({
 
 /** A script left behind for the later pages of a tab. */
 const STAYS = commands({
+  Debugger: 'setBreakpointByUrl',
   Page: 'addScriptToEvaluateOnLoad addScriptToEvaluateOnNewDocument',
 })
 
