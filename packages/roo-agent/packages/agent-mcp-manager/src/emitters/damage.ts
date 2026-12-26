@@ -2,6 +2,8 @@
 export interface ConfigDamage {
   line: number
   kind: string
+  /** The file is fine as far as known; only our reader cannot take it. */
+  unsupported?: true
 }
 
 export function damageAt(

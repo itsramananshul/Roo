@@ -20,6 +20,7 @@ import {
   AgentNotInstalledError,
   AgentNotSupportedError,
   ConfigDamagedError,
+  ConfigNotReadableError,
   ForeignEntryError,
   InvalidServerSpecError,
   UnsupportedTransportError,
@@ -401,6 +402,9 @@ export function planRescan(
 function emitterFor(file: AgentFileState): EmitterIO {
   const emitter = getEmitter(getCatalogEntry(file.agent), file.scope)
   const damage = emitter.damage(file.rawContent)
+  if (damage?.unsupported) {
+    throw new ConfigNotReadableError(file.configPath, damage)
+  }
   if (damage) throw new ConfigDamagedError(file.configPath, damage)
   return emitter
 }

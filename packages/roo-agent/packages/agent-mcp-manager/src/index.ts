@@ -47,6 +47,7 @@ export {
   AgentNotSupportedError,
   BrokenConfigLinkError,
   ConfigDamagedError,
+  ConfigNotReadableError,
   ConfigNotWritableError,
   ForeignEntryError,
   InvalidServerSpecError,

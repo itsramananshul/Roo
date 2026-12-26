@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { bind } from '../../src/api'
-import { ConfigDamagedError } from '../../src/errors'
+import { ConfigDamagedError, ConfigNotReadableError } from '../../src/errors'
 import type { AgentId } from '../../src/types'
 
 const SERVER = {
@@ -62,6 +62,23 @@ describe('a damaged config', () => {
         'FAKEKEY',
       )
       expect(cause).toBeUndefined()
+    }
+  })
+
+  test.each([
+    ['numbers and text', 'a = 1\nb = [1, "FAKEKEY"]\n', 2],
+    ['tables and text', 'a = [{ k = "FAKEKEY" }, "b"]\n', 1],
+  ])('TOML with a list of %s is not called damaged', async (_, text, line) => {
+    const { configPath, failures } = await failuresOn(
+      'codex',
+      'config.toml',
+      text,
+    )
+    for (const failure of failures) {
+      expect(failure).toBeInstanceOf(ConfigNotReadableError)
+      expect((failure as Error).message).toBe(
+        `Roo can't change ${configPath}: line ${line} has a list that mixes different kinds of values, and Roo can't read those. Nothing was changed.`,
+      )
     }
   })
 
