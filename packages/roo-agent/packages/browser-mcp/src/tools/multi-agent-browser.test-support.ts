@@ -498,6 +498,10 @@ export function createMultiAgentBrowser(): MultiAgentBrowser {
         }
       },
       fill: (ref: string) => openNamedPopup(pageId, ref),
+      fillCode: async (ref: string) => {
+        await openNamedPopup(pageId, ref)
+        return 'filled'
+      },
       originOf: async () => new URL(tabs.get(pageId)?.url ?? '').origin,
       press: (key: string) => openNamedPopup(pageId, key),
       focus: async () => {},
