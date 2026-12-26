@@ -13,6 +13,7 @@
 
 import { dirname } from 'node:path'
 
+import { refuseMissingTarget } from './_internal/atomic-write'
 import { anyExists, pathExists } from './_internal/paths'
 import { removeStaleCopies } from './_internal/stale-copies'
 import {
@@ -61,6 +62,16 @@ async function applyAndTidy(state: State, plan: Plan): Promise<void> {
     const emitter = getEmitter(getCatalogEntry(file.agent), file.scope)
     if (!file.rawContent.trim() || emitter.damage(file.rawContent)) continue
     await removeStaleCopies(file.configPath)
+  }
+}
+
+/**
+ * Taking an entry out of a file that is away would only forget it: the entry
+ * is still there when its drive is connected again.
+ */
+async function refuseFilesAway(state: State): Promise<void> {
+  for (const file of state.agents) {
+    if (!file.exists) await refuseMissingTarget(file.configPath)
   }
 }
 
@@ -129,6 +140,7 @@ export async function unlink(
     overrides: configPath ? { [input.agent]: configPath } : undefined,
   })
   const plan = planUnlink(state, input)
+  if (plan.removed) await refuseFilesAway(state)
   await applyAndTidy(state, plan)
   return {
     serverName: plan.serverName,
@@ -165,6 +177,7 @@ export async function disconnect(
       : undefined,
   })
   const plan = planDisconnect(state, input)
+  if (plan.unlinked) await refuseFilesAway(state)
   await applyAndTidy(state, plan)
   return {
     agent: plan.agent,
@@ -201,6 +214,7 @@ export async function remove(
   }
   const state = await readState(workspaceDir, linkedAgents, { overrides })
   const plan = planRemove(state, input)
+  if (plan.unlinkedAgents.length > 0) await refuseFilesAway(state)
   await applyAndTidy(state, plan)
   return {
     serverName: plan.serverName,

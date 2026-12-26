@@ -120,7 +120,7 @@ Every error extends `McpManagerError`. `instanceof` checks are safe across modul
 | `AgentNotInstalledError` | `link` | Neither the agent's config file nor its parent directory exists on disk. The agent has either not been installed or has been installed but never launched. Fields: `.agent`, `.configPath`, `.parentDir`. Precheck with `isInstalled({agents})` to avoid the throw. |
 | `ConfigDamagedError` | any verb that edits | The config file cannot be read completely. Nothing was written. Fields: `.configPath`, `.line`. The message never quotes the file. |
 | `ConfigNotReadableError` | any verb that edits | The config file is valid but written in a way that cannot be edited, such as a TOML list of mixed types or an `mcp` block kept in another file. Nothing was written. Fields: `.configPath`, `.line`. |
-| `BrokenConfigLinkError` | any verb that writes | The config file is a link to a missing file, such as one on a drive that is not connected. Nothing was written and the link stays. Field: `.configPath`. |
+| `BrokenConfigLinkError` | any verb that writes or takes an entry out | The config file, or a folder above it, is a link to something missing, such as a drive that is not connected. Nothing was written; the link and the manifest record stay. Try again once the drive is back or the dead link is deleted. Field: `.configPath`. |
 | `ConfigNotWritableError` | any verb that writes | The config file, or the folder its symlink leads to, is read-only. Nothing was written. Field: `.configPath`. |
 
 Note: v0.0.3's `ServerNotFoundError` no longer applies to `link`, since the server is passed in on every call.

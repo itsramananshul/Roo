@@ -4,7 +4,15 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  rename,
+  rm,
+  symlink,
+  writeFile,
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import {
@@ -25,6 +33,7 @@ import {
   setMcpManagerForTesting,
   uninstallFrom,
 } from '../../../src/lib/mcp-manager'
+import { getMcpManager } from '../../../src/lib/mcp-manager/manager'
 import { CURATED_AGENTS } from '../../../src/lib/mcp-manager/service'
 import { callsOf, createStubMcpManager } from '../../_helpers/stub-mcp-manager'
 
@@ -526,3 +535,65 @@ describe('cleanupNonCuratedLinks', () => {
     expect(callsOf(stub, 'disconnect')).toHaveLength(0)
   })
 })
+
+describe.skipIf(process.platform === 'win32')(
+  'an agent config on a drive that is not connected',
+  () => {
+    const url = 'http://127.0.0.1:9100/mcp'
+
+    it('stays connected until the drive is back', async () => {
+      await withTempMcpEnv(async ({ claudeConfigPath }) => {
+        const drive = join(dirname(claudeConfigPath), 'drive')
+        await mkdir(drive)
+        await writeFile(join(drive, 'claude.json'), '{}')
+        await symlink(join(drive, 'claude.json'), claudeConfigPath)
+        await installInto('claude-code', url)
+        await rename(drive, `${drive}-away`)
+
+        const error = await uninstallFrom('claude-code').then(
+          () => undefined,
+          (err) => err,
+        )
+        const { message, status } = humaniseInstallError(error)
+        expect(status).toBe(409)
+        expect(message).toContain('connect it and try again')
+        const rows = await listAgents({ detect: stubDetect })
+        expect(rows.map((row) => [row.id, row.linked])).toEqual([
+          ['claude-code', true],
+        ])
+
+        await rename(`${drive}-away`, drive)
+        expect(await uninstallFrom('claude-code')).toEqual({ success: true })
+        expect(await listAgents({ detect: stubDetect })).toEqual([])
+      })
+    })
+
+    it('does not hold up the clean-up at start, which tries it again', async () => {
+      await withTempMcpEnv(async ({ claudeConfigPath }) => {
+        const dir = dirname(claudeConfigPath)
+        const drive = join(dir, 'drive')
+        await mkdir(drive)
+        await writeFile(join(drive, 'gemini.json'), '{}')
+        await symlink(join(drive, 'gemini.json'), join(dir, 'gemini.json'))
+        await writeFile(join(dir, 'windsurf.json'), '{}')
+        const server = {
+          name: 'roo',
+          spec: { transport: 'http', url },
+        } as const
+        for (const agent of ['gemini', 'windsurf'] as const) {
+          const configPath = join(dir, `${agent}.json`)
+          await getMcpManager().link({ server, agent, configPath })
+        }
+        await rename(drive, `${drive}-away`)
+
+        expect(await cleanupNonCuratedLinks()).toEqual(['windsurf'])
+        expect(await cleanupNonCuratedLinks()).toEqual([])
+        await rename(`${drive}-away`, drive)
+        expect(await cleanupNonCuratedLinks()).toEqual(['gemini'])
+        expect(
+          await readFile(join(drive, 'gemini.json'), 'utf8'),
+        ).not.toContain('roo')
+      })
+    })
+  },
+)

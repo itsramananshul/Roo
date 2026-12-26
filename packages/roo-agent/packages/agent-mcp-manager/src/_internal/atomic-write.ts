@@ -63,9 +63,26 @@ async function resolveLinks(file: string): Promise<string> {
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err
   }
-  const target = await fsp.readlink(file).catch(() => undefined)
-  if (target !== undefined) throw new BrokenConfigLinkError(file, target)
+  await refuseMissingTarget(file)
   return file
+}
+
+/**
+ * Throws when the missing `file` is behind a link, its own or one of a folder
+ * above it, that leads nowhere.
+ */
+export async function refuseMissingTarget(file: string): Promise<void> {
+  // The nearest thing that is there: a link to nothing, or a real folder.
+  let nearest = file
+  while (!(await fsp.lstat(nearest).catch(() => undefined))) {
+    if (nearest === path.dirname(nearest)) return
+    nearest = path.dirname(nearest)
+  }
+  if (await fsp.stat(nearest).catch(() => undefined)) return
+  const target = await fsp.readlink(nearest).catch(() => undefined)
+  if (target !== undefined) {
+    throw new BrokenConfigLinkError(file, nearest, target)
+  }
 }
 
 /**

@@ -143,14 +143,16 @@ export class ConfigNotWritableError extends McpManagerError {
 }
 
 /**
- * Raised when an agent's config file is a link to a missing file, such as one
- * on a drive that is not connected. Nothing was written; the link stays.
+ * Raised when an agent's config file, or a folder above it, is a link to
+ * something missing, such as a drive that is not connected. Nothing was
+ * written, and Roo's record of the connection stays, so that it can be taken
+ * out once the drive is back or the dead link is deleted.
  */
 export class BrokenConfigLinkError extends McpManagerError {
   readonly configPath: string
-  constructor(configPath: string, target: string) {
+  constructor(configPath: string, link: string, target: string) {
     super(
-      `Could not change ${configPath}: it is a link to ${target}, and the file it leads to is missing. If that file is on a drive that is not connected, connect it and try again. Nothing was changed.`,
+      `Could not change ${configPath}: ${link === configPath ? 'it' : link} is a link to ${target}, which is missing. If that is on a drive that is not connected, connect it and try again. If it is gone for good, delete the link first. Nothing was changed.`,
     )
     this.name = 'BrokenConfigLinkError'
     this.configPath = configPath
