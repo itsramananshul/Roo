@@ -453,10 +453,9 @@ function recipeResult(
     lines.push(
       `All ${actions.length} steps done. Snapshot the page to check it shows what this request needs, then continue.`,
     )
-  } else if (stopped?.reason === 'dialog') {
-    lines.push(
-      dialogLine(stopped, actions.length, `recipe="${recipe.id}" and `),
-    )
+  } else if (stopped?.reason === 'dialog' || stopped?.reason === 'refused') {
+    const target = `recipe="${recipe.id}" and `
+    lines.push(goOnLine(stopped, actions.length, target))
   } else if (stopped) {
     const step = stopped.index + 1
     const what = describeStopped(stopped)
