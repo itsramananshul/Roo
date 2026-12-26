@@ -2,7 +2,7 @@
   "version": "6",
   "dialect": "sqlite",
   "id": "51fcfe21-a43e-40c8-bc29-c47cc2fcf53d",
-  "prevId": "1ed20f54-fd26-4a72-94e7-c0713a25ef24",
+  "prevId": "b738e6b4-bdbd-4897-bd7d-dc9e81878879",
   "tables": {
     "action_cache_entries": {
       "name": "action_cache_entries",
@@ -428,6 +428,13 @@
         "pinned_at": {
           "name": "pinned_at",
           "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "access_mode": {
+          "name": "access_mode",
+          "type": "text",
           "primaryKey": false,
           "notNull": false,
           "autoincrement": false
