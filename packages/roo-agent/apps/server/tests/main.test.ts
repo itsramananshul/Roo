@@ -94,6 +94,17 @@ describe('Application.start', () => {
     expect(loggerWarn).toHaveBeenCalledTimes(1)
   })
 
+  it('does not wait for the removal of leftover temporary copies', async () => {
+    const { Application, createHttpServer, removePrivateFileLeftovers } =
+      await setupApplicationTest()
+    removePrivateFileLeftovers.mockImplementation(() => new Promise(() => {}))
+
+    await new Application(config).start()
+
+    expect(removePrivateFileLeftovers).toHaveBeenCalledTimes(1)
+    expect(createHttpServer).toHaveBeenCalledTimes(1)
+  })
+
   it('uses installation.json identity instead of sidecar config identity', async () => {
     const { Application, identityInitialize, installationId } =
       await setupApplicationTest()
@@ -118,6 +129,7 @@ async function setupApplicationTest() {
   const dbModule = await import('../src/lib/db')
   const identityModule = await import('../src/lib/identity')
   const installationIdModule = await import('../src/lib/installation-id')
+  const leftovers = await import('../src/lib/private-file-leftovers')
   const loggerModule = await import('../src/lib/logger')
 
   const createHttpServer = spyOn(apiServer, 'createHttpServer')
@@ -133,6 +145,11 @@ async function setupApplicationTest() {
   spyOn(rooDir, 'ensureDataDir').mockImplementation(async () => {})
   spyOn(rooDir, 'writeServerConfig').mockImplementation(async () => {})
   spyOn(rooDir, 'removeServerConfigSync').mockImplementation(() => {})
+
+  const removePrivateFileLeftovers = spyOn(
+    leftovers,
+    'removePrivateFileLeftovers',
+  ).mockImplementation(async () => {})
 
   const initializeDb = spyOn(dbModule, 'initializeDb').mockImplementation(
     () =>
@@ -182,5 +199,6 @@ async function setupApplicationTest() {
     initializeDb,
     identityInitialize,
     installationId,
+    removePrivateFileLeftovers,
   }
 }

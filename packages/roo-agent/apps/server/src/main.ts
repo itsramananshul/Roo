@@ -29,6 +29,7 @@ import { loadOrCreateInstallationId } from './lib/installation-id'
 import { logger } from './lib/logger'
 import { selfHealMcpLinks } from './lib/mcp-manager'
 import { isPortInUseError } from './lib/port-binding'
+import { removePrivateFileLeftovers } from './lib/private-file-leftovers'
 import { VERSION } from './version'
 
 export class Application {
@@ -147,6 +148,8 @@ export class Application {
     this.configureLogDirectory()
     migrateLegacyDataDir()
     await ensureDataDir()
+    // Not awaited: tidying up must not hold up the start.
+    void removePrivateFileLeftovers()
     await cleanOldSessions()
 
     initializeDb({
