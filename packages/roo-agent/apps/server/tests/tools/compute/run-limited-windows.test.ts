@@ -26,6 +26,23 @@ describe('runLimited on Windows', () => {
     })
     expect(result.stdout.trim()).toBe('console')
   })
+
+  // Bun gives a process's peak in KiB up to 1.3 and in bytes from 1.4.
+  it.if(isWindows)('reports memory in bytes on every Bun version', async () => {
+    const result = await runLimited({
+      argv: [
+        process.execPath,
+        '-e',
+        'globalThis.kept = Buffer.alloc(200 * 1024 * 1024, 1)',
+      ],
+      cwd: tmpdir(),
+      env: {},
+      memoryLimitBytes: 64 * 1024 * 1024,
+    })
+    expect(result.maxRssBytes).toBeGreaterThan(200 * 1024 * 1024)
+    expect(result.maxRssBytes).toBeLessThan(2 * 1024 * 1024 * 1024)
+    expect(result.memoryExceeded).toBe(true)
+  })
 })
 
 describe('directPython', () => {
