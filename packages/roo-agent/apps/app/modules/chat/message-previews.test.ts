@@ -51,6 +51,25 @@ describe('findTextPreviewTargets', () => {
     expect(targets[0]?.delimiter).toBe('\t')
   })
 
+  it('skips them when the reply encoded the name', () => {
+    expect(
+      findTextPreviewTargets(
+        '![a](/Users/me/a%20b.png) ![b](/Users/me/100%25.png) in `/Users/me/a b.png`',
+      ),
+    ).toEqual([])
+  })
+
+  it('previews images the Markdown renderer refuses to show', () => {
+    const png = 'data:image/png;base64,iVBORw0KGgo='
+    const targets = findTextPreviewTargets(
+      `![a](file:///Users/me/a%20b.png) and ![b](${png})`,
+    )
+    expect(targets.map((t) => t.source)).toEqual([
+      { type: 'path', path: '/Users/me/a b.png' },
+      { type: 'url', url: png },
+    ])
+  })
+
   it('previews inline data URLs once', () => {
     const url = 'data:image/png;base64,iVBORw0KGgo='
     const targets = findTextPreviewTargets(`${url} and again ${url}`)
@@ -131,6 +150,7 @@ describe('local URLs', () => {
 
   it('normalizes file URLs and refuses non-absolute paths', () => {
     expect(toLocalPath('file:///tmp/a%20b.csv')).toBe('/tmp/a b.csv')
+    expect(toLocalPath('file:///tmp\\out\\a.csv')).toBe('/tmp/out/a.csv')
     expect(toLocalPath('tmp/a.csv')).toBeNull()
     expect(toLocalPath('//host/share.csv')).toBeNull()
   })

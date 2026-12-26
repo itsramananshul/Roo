@@ -114,7 +114,8 @@ export function toLocalPath(raw: string): string | null {
   if (path.toLowerCase().startsWith('file://')) {
     path = path.slice('file://'.length)
     try {
-      path = decodeURIComponent(path)
+      // Folders in a URL are separated by forward slashes only.
+      path = decodeURIComponent(path).replaceAll('\\', '/')
     } catch {
       return null
     }
@@ -127,14 +128,16 @@ export function toLocalPath(raw: string): string | null {
 
 /**
  * Preview targets mentioned in assistant text. Paths already rendered as a
- * Markdown image are skipped (the Markdown renderer shows those), so a chart
- * is not displayed twice.
+ * Markdown image are skipped, so a chart is not displayed twice. The Markdown
+ * renderer shows only `/path` images; it blocks file:// and data: ones, which
+ * therefore keep their preview.
  */
 export function findTextPreviewTargets(text: string): PreviewTarget[] {
   const renderedImages = new Set<string>()
   for (const match of text.matchAll(MARKDOWN_IMAGE_TARGET)) {
     const target = match[1]
-    if (!target) continue
+    if (!target?.startsWith('/')) continue
+    // Both spellings: the text below still has the one written in the reply.
     renderedImages.add(target)
     const local = toLocalPath(decodeTarget(target))
     if (local) renderedImages.add(local)
@@ -174,7 +177,7 @@ export function findTextPreviewTargets(text: string): PreviewTarget[] {
 
   for (const match of text.matchAll(DATA_URL)) {
     const url = match[0]
-    if (url.length > MAX_DATA_URL_CHARS || renderedImages.has(url)) continue
+    if (url.length > MAX_DATA_URL_CHARS) continue
     const mediaType = match[1] ?? ''
     add({
       key: `data:${url.length}:${url.slice(-32)}`,
