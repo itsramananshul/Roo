@@ -15,7 +15,7 @@
  *
  * When replay stops for good (a stored-secret step, a failed heal), the
  * conversation goes back to recording from that step, so whatever the model
- * does next is written into the cache for the following run.
+ * does next replaces the old steps once the request is complete.
  */
 
 import type { CachedAction } from '@roo/browser-mcp/action-cache/cached-action'
@@ -156,6 +156,10 @@ export function createPlaybookReplayTool(
           conversationId: scope.conversationId,
         })
       }
+      // Of the request this call belongs to, never of a later one.
+      const recording = ctx.signal?.aborted
+        ? undefined
+        : recorder.current(scope.conversationId)
       let target: (RecordingScope & { label: string }) | undefined
       if (args.name) {
         const found = await playbooks.findByName(args.name, 'skill')
@@ -176,23 +180,22 @@ export function createPlaybookReplayTool(
 
       const entries = await cache.entries(target.scope, target.version)
       if (entries.length === 0) {
-        if (scope.conversationId) {
-          recorder.begin(scope.conversationId, target)
-        }
+        const recorded = recording?.begin(target)
+          ? '; this run is being recorded, so the next run can replay it'
+          : ''
         return textResult(
-          `No cached actions for ${target.label} yet. Do the task step by step with the browser tools; this run is being recorded, so the next run can replay it.`,
+          `No cached actions for ${target.label} yet. Do the task step by step with the browser tools${recorded}.`,
           { replay: { scope: target.scope, status: 'no_cache', steps: [] } },
         )
       }
-      // Replay drives the page itself; it is not recorded as model steps.
-      if (scope.conversationId) recorder.stop(scope.conversationId)
-
       const startAt = (args.resumeFrom ?? 1) - 1
       if (startAt >= entries.length) {
         return errorResult(
           `resumeFrom ${args.resumeFrom} is past the last cached step (${entries.length}).`,
         )
       }
+      // Replay drives the page itself; it is not recorded as model steps.
+      recording?.replay(target.scope, startAt)
       let healUsed = false
       const driver = createCdpReplayDriver(ctx.session, args.page, ctx.signal)
       const outcome = await replayActions(
@@ -231,11 +234,14 @@ export function createPlaybookReplayTool(
           await cache.markStatus(target.scope, step.index, 'hit')
         }
       }
-      if (!outcome.completed && outcome.stoppedAt && scope.conversationId) {
-        const stoppedAt = outcome.stoppedAt.index
-        // A step the model must do (no heal, a secret) is recorded in place.
-        if (outcome.stoppedAt.reason !== 'needs_model' || healUsed) {
-          recorder.resumeAt(scope.conversationId, target, stoppedAt)
+      // A replay the user cut short stops as well, but nobody continues it.
+      if (outcome.stoppedAt && !ctx.signal?.aborted) {
+        const { index, reason } = outcome.stoppedAt
+        if (reason !== 'needs_model' || healUsed) {
+          recording?.resumeAt(target, index, {
+            // Only this one is followed by "call playbook_replay again".
+            oneStep: reason === 'needs_value',
+          })
         }
       }
       return replayResult(target.label, target.scope, entries.length, outcome, {
@@ -453,7 +459,7 @@ function replayResult(
   }
   if (outcome.completed) {
     lines.push(
-      `All ${total} cached steps done. Check the page shows the expected result.`,
+      `All ${total} cached steps done. Check the page shows the expected result. If the task asks for more than these steps did, do the rest yourself.`,
     )
     return textResult(lines.join('\n'), structured)
   }

@@ -3,8 +3,13 @@
  * Copyright 2026 Roo contributors
  */
 
-import { describe, expect, it } from 'bun:test'
+import { afterAll, describe, expect, it } from 'bun:test'
+import { mkdtempSync } from 'node:fs'
+import { rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import type { BrowserSession } from '@roo/browser-core/core/session'
+import type { CachedAction } from '@roo/browser-mcp/action-cache/cached-action'
 import type { LocatorBundle } from '@roo/browser-mcp/action-cache/locator'
 import { executeTool } from '@roo/browser-mcp/tools/framework'
 import {
@@ -14,8 +19,12 @@ import {
   playbookScope,
   redactCachedAction,
 } from '../../../src/lib/action-cache/action-cache-recorder'
-import { createMemoryActionCacheStore } from '../../../src/lib/action-cache/action-cache-store'
+import {
+  createMemoryActionCacheStore,
+  dbActionCacheStore,
+} from '../../../src/lib/action-cache/action-cache-store'
 import { createPlaybookReplayTool } from '../../../src/lib/action-cache/replay-tool'
+import { closeDb, initializeDb } from '../../../src/lib/db'
 
 const URL_PATTERN = 'https://app.example/settings'
 
@@ -156,25 +165,30 @@ describe('redactCachedAction', () => {
 })
 
 describe('ActionCacheRecorder', () => {
-  it('records a run step by step, replacing the old cache on the first step', async () => {
+  it('replaces the old cache with the steps of a complete run', async () => {
     const store = createMemoryActionCacheStore()
     const scope = playbookScope('pb-1', '1. Save')
     await store.replaceScope(scope.scope, scope.version, [
       { kind: 'press', key: 'Escape' },
     ])
     const recorder = new ActionCacheRecorder(store)
-    recorder.begin('c1', scope)
+    const recording = recorder.start('c1')
+    recording.begin(scope)
     expect(recorder.isRecording('c1')).toBe(true)
 
     expect(
-      await recorder.observe(
-        'c1',
+      recording.observe(
         actCall({ kind: 'click', ref: 'e1' }, { e1: locator() }),
       ),
     ).toEqual([0])
-    expect(
-      await recorder.observe('c1', actCall({ kind: 'press', key: 'Enter' })),
-    ).toEqual([1])
+    expect(recording.observe(actCall({ kind: 'press', key: 'Enter' }))).toEqual(
+      [1],
+    )
+    const before = await store.entries(scope.scope, scope.version)
+    expect(before.map((entry) => entry.instruction)).toEqual(['Press Escape'])
+
+    await recorder.finish(recording, true)
+    expect(recorder.isRecording('c1')).toBe(false)
     const entries = await store.entries(scope.scope, scope.version)
     expect(entries.map((entry) => entry.instruction)).toEqual([
       'Click button "Save"',
@@ -187,41 +201,79 @@ describe('ActionCacheRecorder', () => {
     const store = createMemoryActionCacheStore()
     const scope = playbookScope('pb-2', 'steps')
     const recorder = new ActionCacheRecorder(store)
-    recorder.begin('c2', scope)
-    await recorder.observe(
-      'c2',
-      actCall({ kind: 'click', ref: 'e1' }, { e1: locator() }),
-    )
+    const recording = recorder.start('c2')
+    recording.begin(scope)
+    recording.observe(actCall({ kind: 'click', ref: 'e1' }, { e1: locator() }))
     expect(
-      await recorder.observe('c2', actCall({ kind: 'drag_at', startX: 1 })),
+      recording.observe(actCall({ kind: 'drag_at', startX: 1 })),
     ).toBeNull()
     expect(recorder.isRecording('c2')).toBe(false)
+    await recorder.finish(recording, true)
     expect(await store.entries(scope.scope, scope.version)).toEqual([])
   })
 
-  it('abandons when the run acts on a second page', async () => {
+  it('abandons when the run acts on a second page', () => {
     const store = createMemoryActionCacheStore()
     const recorder = new ActionCacheRecorder(store)
-    recorder.begin('c3', playbookScope('pb-3', 's'))
-    await recorder.observe('c3', actCall({ kind: 'press', key: 'Tab' }))
-    await recorder.observe('c3', {
+    const recording = recorder.start('c3')
+    recording.begin(playbookScope('pb-3', 's'))
+    recording.observe(actCall({ kind: 'press', key: 'Tab' }))
+    recording.observe({
       ...actCall({ kind: 'press', key: 'Tab' }),
       args: { page: 9, kind: 'press', key: 'Tab' },
     })
     expect(recorder.isRecording('c3')).toBe(false)
   })
 
-  it('records nothing for failed calls', async () => {
+  it('records nothing for failed calls', () => {
     const recorder = new ActionCacheRecorder(createMemoryActionCacheStore())
-    recorder.begin('c4', playbookScope('pb-4', 's'))
+    const recording = recorder.start('c4')
+    recording.begin(playbookScope('pb-4', 's'))
     expect(
-      await recorder.observe('c4', {
+      recording.observe({
         ...actCall({ kind: 'press', key: 'Tab' }),
         isError: true,
       }),
     ).toBeNull()
     expect(recorder.isRecording('c4')).toBe(true)
   })
+})
+
+describe('writing recorded steps', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'roo-action-cache-'))
+  afterAll(async () => {
+    closeDb()
+    await rm(dir, { recursive: true, force: true })
+  })
+  const press = (...keys: string[]): CachedAction[] =>
+    keys.map((key) => ({ kind: 'press', key }))
+
+  for (const kind of ['database', 'memory']) {
+    it(`replaces from a step on, or that step only (${kind})`, async () => {
+      if (kind === 'database') initializeDb({ dbPath: join(dir, 'roo.sqlite') })
+      const store =
+        kind === 'database'
+          ? dbActionCacheStore
+          : createMemoryActionCacheStore()
+      const keys = async (version = 'v') =>
+        (await store.entries('s', version)).map((entry) => entry.action.key)
+
+      await store.replaceScope('s', 'v', press('A', 'B', 'C', 'D'))
+      await store.replaceScope('other', 'v', press('O'))
+      await store.writeSteps('s', 'v', 1, press('X'), { keepRest: true })
+      expect(await keys()).toEqual(['A', 'X', 'C', 'D'])
+      await store.writeSteps('s', 'v', 2, press('Y'))
+      expect(await keys()).toEqual(['A', 'X', 'Y'])
+      expect(await store.entries('other', 'v')).toHaveLength(1)
+
+      // The steps before are gone, or are those of the edited playbook.
+      await store.writeSteps('s', 'v', 5, press('Z'))
+      expect(await keys()).toEqual(['A', 'X', 'Y'])
+      await store.replaceScope('s', 'v2', press('N'))
+      await store.writeSteps('s', 'v', 0, press('Z'))
+      expect(await keys('v2')).toEqual(['N'])
+    })
+  }
 })
 
 describe('cache invalidation', () => {
@@ -264,6 +316,8 @@ describe('scheduled runs', () => {
   it('records a first run and tells a later run to replay', async () => {
     const store = createMemoryActionCacheStore()
     const recorder = new ActionCacheRecorder(store)
+    const recording = recorder.start('run-1')
+    recorder.start('run-2')
     expect(
       await beginScheduledActionCache('run-1', 'Check my inbox', {
         store,
@@ -271,7 +325,8 @@ describe('scheduled runs', () => {
       }),
     ).toBeUndefined()
     expect(recorder.isRecording('run-1')).toBe(true)
-    await recorder.observe('run-1', actCall({ kind: 'press', key: 'Enter' }))
+    recording.observe(actCall({ kind: 'press', key: 'Enter' }))
+    await recorder.finish(recording, true)
 
     const hint = await beginScheduledActionCache('run-2', 'Check my inbox', {
       store,
@@ -291,6 +346,7 @@ describe('playbook_replay', () => {
   it('starts recording when a playbook has no cache yet', async () => {
     const store = createMemoryActionCacheStore()
     const recorder = new ActionCacheRecorder(store)
+    recorder.start('c9')
     const tool = createPlaybookReplayTool(
       { conversationId: 'c9' },
       {

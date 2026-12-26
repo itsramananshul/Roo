@@ -9,6 +9,7 @@ import { rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
+  actionCacheRecorder,
   playbookScope,
   type RecordingScope,
   scheduleScope,
@@ -79,5 +80,25 @@ describe('recorded steps of something the user deleted', () => {
     expect(await kept(dinner)).toBe(1)
     await dbScheduledJobStore.remove('b')
     expect(await kept(dinner)).toBe(0)
+  })
+
+  it('are not written by a run that was still going', async () => {
+    const scope = scheduleScope('Order lunch')
+    await dbScheduledJobStore.upsert(job('a', 'Order lunch'))
+    const recorder = actionCacheRecorder
+    const recording = recorder.start('run')
+    recording.begin(scope)
+    const type = (text: string) =>
+      recording.observe({
+        toolName: 'act',
+        args: { page: 1, kind: 'type', text },
+        structured: {},
+        isError: false,
+      })
+    type('12 Elm Street')
+    await dbScheduledJobStore.remove('a')
+    type('Springfield')
+    await recorder.finish(recording, true)
+    expect(await kept(scope)).toBe(0)
   })
 })
