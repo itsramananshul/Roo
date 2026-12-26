@@ -13,10 +13,18 @@ import { RooAgentError } from './roo-agent-error'
  * error that quotes them.
  */
 
-/** How much of the agents' words is remembered. The newest always is. */
-const MAX_REMEMBERED_CHARS = 1_000_000
-/** How much of one text is cut into parts, which is slow for a huge one. */
-const MAX_CUT_CHARS = 50_000
+/** How many errors are remembered, and how many characters of one and of all. */
+const MAX_ERRORS = 200
+const MAX_CHARS_PER_ERROR = 20_000
+const MAX_CHARS = 100_000
+/** How many texts and other values of one error are looked at. */
+const MAX_VALUES_PER_ERROR = 500
+/** The longest message and stack of an error that are compared with it. */
+const MAX_COMPARED_CHARS = 5_000
+/** An error that quotes an agent follows within seconds. */
+const QUOTED_WITHIN_MS = 60_000
+/** Roo's own errors hold a few others at most. */
+const MAX_CHAIN = 20
 
 /** What the errors of the libraries, the system and the agents carry. */
 export interface ErrorPart {
@@ -27,22 +35,64 @@ export interface ErrorPart {
   data?: unknown
   acp?: unknown
   cause?: unknown
+  /** The errors in an AggregateError. */
+  errors?: unknown
 }
 
 const marked = new WeakSet<object>()
-/** What agents said, oldest first, with its telling parts once needed. */
-const words = new Map<string, string[] | undefined>()
-let wordChars = 0
+/** What agents said, one entry for each error, oldest first. */
+const memory: { said: string; parts: string[]; at: number }[] = []
+/** When the newest words were said that are not, or no longer, remembered. */
+let forgottenAt = 0
 
 /** Marks an error of an agent, with its causes, and remembers its words. */
 export function markAgentError(error: unknown): void {
-  for (const part of errorChain(error)) {
-    // Roo's or the platform's own words, such as those of a stop.
-    if (part instanceof DOMException || part instanceof RooAgentError) continue
-    marked.add(part)
-    remember([part.message, part])
+  const { texts, complete } = textsOf(error)
+  const now = Date.now()
+  if (!complete) forgottenAt = now
+  if (texts.length === 0) return
+  const said = `\n${texts.join('\n')}\n`
+  const known = memory.findIndex((entry) => entry.said === said)
+  if (known >= 0) memory.splice(known, 1)
+  memory.push({ said, parts: tellingParts(said), at: now })
+  let chars = memory.reduce((sum, entry) => sum + entry.said.length, 0)
+  while (chars > MAX_CHARS || memory.length > MAX_ERRORS) {
+    const oldest = memory.shift()
+    if (!oldest) return
+    chars -= oldest.said.length
+    forgottenAt = Math.max(forgottenAt, oldest.at)
   }
-  if (typeof error === 'string') remember(error)
+}
+
+/** The texts in an error, which it marks on the way, up to a fixed amount. */
+function textsOf(error: unknown): { texts: string[]; complete: boolean } {
+  const texts: string[] = []
+  const values: unknown[] = [error]
+  let chars = 0
+  for (let i = 0; i < values.length; i++) {
+    const value = values[i]
+    if (i >= MAX_VALUES_PER_ERROR) return { texts, complete: false }
+    if (typeof value === 'string') {
+      chars += value.length + 1
+      if (chars > MAX_CHARS_PER_ERROR) return { texts, complete: false }
+      if (value) texts.push(value)
+      continue
+    }
+    if (!value || typeof value !== 'object' || marked.has(value)) continue
+    const { message, cause, errors } = value as ErrorPart
+    values.push(cause, errors)
+    // Roo's or the platform's own words, such as those of a stop.
+    if (value instanceof DOMException || value instanceof RooAgentError)
+      continue
+    marked.add(value)
+    const isList = Array.isArray(value)
+    const names = isList ? [] : Object.keys(value)
+    if ((isList ? value : names).length > MAX_VALUES_PER_ERROR) {
+      return { texts, complete: false }
+    }
+    values.push(message, ...names.filter(isTelling), ...Object.values(value))
+  }
+  return { texts, complete: true }
 }
 
 /** The same object, whose calls mark what they fail with. */
@@ -68,16 +118,29 @@ function fail(error: unknown): never {
   throw error
 }
 
-/** Whether an error is an agent's, was caused by one, or quotes one. */
+/** Whether an error is an agent's, holds one, or holds too many to look at. */
 export function isMarked(error: unknown): boolean {
-  if (errorChain(error).some((part) => marked.has(part))) return true
-  if (!(error instanceof Error)) return false
-  if (quotesAgent(String(error.message))) return true
+  const chain = errorChain(error)
+  return chain.length >= MAX_CHAIN || chain.some((part) => marked.has(part))
+}
+
+/**
+ * Whether an error may quote an agent. An error too long to compare quickly
+ * may, and so may any just after an agent said more than is remembered.
+ */
+export function mayQuoteAgent(error: Error): boolean {
+  const age = Date.now() - forgottenAt
+  // Below 0 when the computer's clock was set back.
+  if (age >= 0 && age < QUOTED_WITHIN_MS) return true
+  const message = String(error.message)
   // The steps are names in Roo's code, which an agent's own stack can share.
   const steps = stackSteps(error)
-  return steps === undefined
-    ? quotesAgent(String(error.stack))
-    : quotesAgent(steps, (word) => /\d/.test(word))
+  const stack = steps ?? String(error.stack)
+  if (message.length + stack.length > MAX_COMPARED_CHARS) return true
+  return (
+    quotesAgent(message) ||
+    quotesAgent(stack, steps === undefined ? undefined : hasDigit)
+  )
 }
 
 /**
@@ -94,59 +157,37 @@ export function stackSteps({ message, stack }: Error): string | undefined {
     : undefined
 }
 
-/** An error and its causes. */
+/** An error, with its causes and the errors it collects. */
 export function errorChain(error: unknown): ErrorPart[] {
-  const chain: ErrorPart[] = []
-  let current = error
-  while (current && typeof current === 'object' && chain.length < 5) {
-    chain.push(current as ErrorPart)
-    current = (current as ErrorPart).cause
+  const chain = new Set<ErrorPart>()
+  const left = [error]
+  while (left.length > 0 && chain.size < MAX_CHAIN) {
+    const part = left.shift() as ErrorPart | undefined
+    if (!part || typeof part !== 'object' || chain.has(part)) continue
+    chain.add(part)
+    left.push(part.cause)
+    if (Array.isArray(part.errors))
+      left.push(...part.errors.slice(0, MAX_CHAIN))
   }
-  return chain
-}
-
-/** Remembers every text in a value. */
-function remember(value: unknown): void {
-  try {
-    JSON.stringify(value, (key, part) => {
-      if (isTelling(key)) rememberText(key)
-      if (typeof part === 'string') rememberText(part)
-      return part
-    })
-  } catch {
-    // A value that contains itself: the texts up to there are remembered.
-  }
-}
-
-function rememberText(text: string): void {
-  if (words.delete(text)) wordChars -= text.length
-  words.set(text, undefined)
-  wordChars += text.length
-  for (const oldest of words.keys()) {
-    if (wordChars <= MAX_REMEMBERED_CHARS || oldest === text) return
-    words.delete(oldest)
-    wordChars -= oldest.length
-  }
+  return [...chain]
 }
 
 /** Whether a text is one an agent said, or shares a telling part with one. */
 function quotesAgent(text: string, counts = (_: string) => true): boolean {
-  if (words.has(text)) return true
+  if (!text) return false
   const own = tellingWords(text).filter(counts)
-  for (const [said, known] of words) {
-    if (own.some((word) => said.includes(word))) return true
-    const parts = known ?? tellingParts(said)
-    if (!known) words.set(said, parts)
-    if (parts.some((part) => text.includes(part) && counts(part))) return true
-  }
-  return false
+  return memory.some(
+    ({ said, parts }) =>
+      said.includes(`\n${text}\n`) ||
+      own.some((word) => said.includes(word)) ||
+      parts.some((part) => text.includes(part) && counts(part)),
+  )
 }
 
 /** The lines and words of what an agent said that another text can hold. */
 function tellingParts(said: string): string[] {
-  const text = said.slice(0, MAX_CUT_CHARS)
-  const lines = text.split('\n').map((line) => line.trim())
-  return [...new Set([...lines.filter(isTelling), ...tellingWords(text)])]
+  const lines = said.split('\n').map((line) => line.trim())
+  return [...new Set([...lines.filter(isTelling), ...tellingWords(said)])]
 }
 
 function tellingWords(text: string): string[] {
@@ -155,5 +196,9 @@ function tellingWords(text: string): string[] {
 
 /** Whether a text says where it is from: long, or like a key. */
 function isTelling(text: string): boolean {
-  return text.length >= 16 || (text.length >= 8 && /\d/.test(text))
+  return text.length >= 16 || (text.length >= 8 && hasDigit(text))
+}
+
+function hasDigit(text: string): boolean {
+  return /\d/.test(text)
 }
