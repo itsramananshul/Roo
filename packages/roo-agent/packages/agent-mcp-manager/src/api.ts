@@ -14,7 +14,13 @@
 import { dirname } from 'node:path'
 
 import { anyExists, pathExists } from './_internal/paths'
-import { resolveAgentMcpConfigPath, resolveInstallCheckPaths } from './agents'
+import { removeStaleCopies } from './_internal/stale-copies'
+import {
+  getCatalogEntry,
+  resolveAgentMcpConfigPath,
+  resolveInstallCheckPaths,
+} from './agents'
+import { getEmitter } from './emitters/index'
 import { UnresolvedConfigPathError } from './errors'
 import { applyPlan, readState } from './io/index'
 import {
@@ -27,8 +33,10 @@ import {
 import type {
   DisconnectPlanSummary,
   LinkPlanSummary,
+  Plan,
   RemovePlanSummary,
   RescanReport,
+  State,
   UnlinkPlanSummary,
 } from './planner/types'
 import type {
@@ -40,6 +48,20 @@ import type {
 
 function nowIso(): string {
   return new Date().toISOString()
+}
+
+/**
+ * Apply `plan`, then clear out what an earlier, killed write left next to the
+ * same files. Not where the config was missing, empty or damaged: a copy may
+ * then be the only whole one left.
+ */
+async function applyAndTidy(state: State, plan: Plan): Promise<void> {
+  await applyPlan(plan)
+  for (const file of state.agents) {
+    const emitter = getEmitter(getCatalogEntry(file.agent), file.scope)
+    if (!file.rawContent.trim() || emitter.damage(file.rawContent)) continue
+    await removeStaleCopies(file.configPath)
+  }
 }
 
 export interface LinkInputAPI {
@@ -70,7 +92,7 @@ export async function link(
       : undefined,
   })
   const plan = planLink(state, input, nowIso())
-  await applyPlan(plan)
+  await applyAndTidy(state, plan)
   return {
     serverName: plan.serverName,
     agent: plan.agent,
@@ -107,7 +129,7 @@ export async function unlink(
     overrides: configPath ? { [input.agent]: configPath } : undefined,
   })
   const plan = planUnlink(state, input)
-  await applyPlan(plan)
+  await applyAndTidy(state, plan)
   return {
     serverName: plan.serverName,
     agent: plan.agent,
@@ -143,7 +165,7 @@ export async function disconnect(
       : undefined,
   })
   const plan = planDisconnect(state, input)
-  await applyPlan(plan)
+  await applyAndTidy(state, plan)
   return {
     agent: plan.agent,
     serverName: plan.serverName,
@@ -179,7 +201,7 @@ export async function remove(
   }
   const state = await readState(workspaceDir, linkedAgents, { overrides })
   const plan = planRemove(state, input)
-  await applyPlan(plan)
+  await applyAndTidy(state, plan)
   return {
     serverName: plan.serverName,
     unlinkedAgents: plan.unlinkedAgents,
