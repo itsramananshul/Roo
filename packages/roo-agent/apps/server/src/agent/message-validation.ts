@@ -112,10 +112,54 @@ export function stripReasoningParts(messages: UIMessage[]): UIMessage[] {
   return messages
     .map((message) => {
       const readable = partsOf(message)
-      const parts = readable.filter((part) => part.type !== 'reasoning')
+      const parts = withoutReasoning(readable)
       return parts.length === readable.length ? message : { ...message, parts }
     })
     .filter(hasMessageContent)
+}
+
+/** Where message parts keep what a provider said about them. */
+const PROVIDER_DATA_FIELDS = [
+  'providerMetadata',
+  'callProviderMetadata',
+  'resultProviderMetadata',
+  'providerOptions',
+]
+
+/**
+ * The parts without `reasoning`. What follows reasoning in the same step also
+ * loses the id OpenAI and Azure gave it: with the id it is sent as a reference
+ * to the stored item, which they refuse when its reasoning is not in the
+ * prompt. Without the id it is sent in full.
+ */
+export function withoutReasoning<T extends { type: string }>(parts: T[]): T[] {
+  let reasoningRemoved = false
+  const kept: T[] = []
+  for (const part of parts) {
+    if (part.type === 'reasoning') {
+      reasoningRemoved = true
+      continue
+    }
+    if (part.type === 'step-start') reasoningRemoved = false
+    kept.push(reasoningRemoved ? withoutStoredItemId(part) : part)
+  }
+  return kept
+}
+
+function withoutStoredItemId<T extends object>(part: T): T {
+  const result = { ...part } as Record<string, unknown>
+  for (const field of PROVIDER_DATA_FIELDS) {
+    const data = result[field] as
+      | Record<string, Record<string, unknown> | undefined>
+      | undefined
+    for (const provider of ['openai', 'azure']) {
+      const entry = data?.[provider]
+      if (entry?.itemId === undefined) continue
+      const { itemId: _stored, ...rest } = entry
+      result[field] = { ...(result[field] as object), [provider]: rest }
+    }
+  }
+  return result as T
 }
 
 /**
