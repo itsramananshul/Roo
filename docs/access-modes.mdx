@@ -74,8 +74,16 @@ address, a link, a script, a redirect or a tab that is already open.
 - Nothing happens until you say yes. After a no, or without an answer, it does not happen and
   the agent is told so.
 - A yes to a file covers that file, and a yes to Roo's own pages covers all of them, until the
-  agent has finished its reply. Your next message starts afresh.
+  agent has finished its reply. After that it asks again. A message you send while the agent is
+  still working joins the same reply, so a yes still counts there.
+- If the address leads to another file through a link (an alias made with `ln -s`, for example), the
+  question names the file it leads to.
 - A file shown in a frame of another page counts as a file of its own, and gets its own question.
+- A web page on your computer can also show other files: pictures, styles, scripts, sound. Roo
+  holds those back and asks about all of them in one question that names them (a very long list
+  takes more than one). After a no the page opens without them. A page you saved from the web keeps
+  its files in a folder next to it (`Recipe.html` and `Recipe_files`); those belong to the page and
+  need no question of their own.
 - Files you attached and files in the folder you picked for the agent open without a question.
 - The new tab page and the browser's own settings and extensions pages (`chrome://settings`,
   `chrome://extensions`) open and can be read without a question. Roo asks before the agent clicks, types or runs a
@@ -89,7 +97,8 @@ A website can read every file it is given. So in **Auto** and **Manual**, Roo as
 agent uploads a file from your computer, picks it in a file dialog or drops it on a page. The
 question names the files and the website, once for all the files of one step (a very long list
 takes more than one). A yes covers those files on that website until the agent has finished its
-reply; a yes to opening a file is not a yes to uploading it.
+reply; a yes to opening a file is not a yes to uploading it. If you allow a link to a file, the
+website gets the file the question named, even if the link leads somewhere else by then.
 
 An upload field can belong to another website than the page around it. The question then names
 both, for example "to upload.example, inside garden-shop.example", and a yes counts for
@@ -100,7 +109,9 @@ These need no question:
 
 - files you attached to the chat. Large pictures are made smaller when you attach them, so Roo
   does not recognise the original and asks;
-- files the agent made or downloaded itself since your last message.
+- files the agent made or downloaded itself for this reply. A copy, picture or PDF that one of
+  Roo's tools makes from a file of yours is still yours, so Roo asks before it is uploaded. Text
+  the agent types out again on its own is not recognised.
 
 Files in the folder you picked for the agent do get the question: picking it lets the agent
 work with them on your computer, not send them away. That includes a file of yours that the
