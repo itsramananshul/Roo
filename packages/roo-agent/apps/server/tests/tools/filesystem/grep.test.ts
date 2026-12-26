@@ -166,6 +166,46 @@ describe('filesystem_grep', () => {
     }
   }, 20_000)
 
+  it.skipIf(process.platform === 'win32')(
+    'names no link whose target it cannot prove to be inside',
+    async () => {
+      const outside = `${tmpDir}-outside`
+      await mkdir(join(outside, 'closed'), { recursive: true })
+      await writeFile(join(outside, 'secret.txt'), 'needle')
+      await writeFile(join(outside, 'open.txt'), 'needle')
+      await writeFile(join(outside, 'closed', 'deep.txt'), 'needle')
+      await symlink(join(outside, 'secret.txt'), join(tmpDir, 'locked-link'))
+      await symlink(join(outside, 'open.txt'), join(tmpDir, 'open-link'))
+      await symlink(join(outside, 'closed/deep.txt'), join(tmpDir, 'deep-link'))
+      await symlink(join(outside, 'missing.txt'), join(tmpDir, 'dead-link'))
+      await symlink(join(tmpDir, 'loop-link'), join(tmpDir, 'loop-link'))
+      await chmod(join(outside, 'secret.txt'), 0)
+      await chmod(join(outside, 'closed'), 0)
+      try {
+        const result = await exec({ pattern: 'needle' })
+        expect(result.text).toBe('No matches found.')
+      } finally {
+        await chmod(join(outside, 'closed'), 0o700)
+        await rm(outside, { recursive: true, force: true })
+      }
+    },
+  )
+
+  it.skipIf(process.platform === 'win32')(
+    'names only unopened files that the search was meant to cover',
+    async () => {
+      for (const name of ['locked.txt', 'locked.md', 'locked.png']) {
+        await writeFile(join(tmpDir, name), 'needle')
+        await chmod(join(tmpDir, name), 0)
+      }
+      const filtered = await exec({ pattern: 'needle', glob: '*.txt' })
+      expect(filtered.text).toEndWith('could not be opened: locked.txt.)')
+      const all = await exec({ pattern: 'needle' })
+      expect(all.text).toContain('locked.md')
+      expect(all.text).not.toContain('locked.png')
+    },
+  )
+
   it('finds accents in files that are not UTF-8 and says they cannot be edited', async () => {
     await writeFile(
       join(tmpDir, 'ansi.csv'),
