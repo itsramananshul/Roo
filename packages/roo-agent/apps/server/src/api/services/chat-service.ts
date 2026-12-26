@@ -18,6 +18,7 @@ import {
   type ChatAccessMode,
   ChatAccessModeSchema,
 } from '@roo/shared/schemas/agent'
+import type { ChatError } from '@roo/shared/schemas/chat-error'
 import {
   createAgentUIStream,
   createUIMessageStream,
@@ -356,6 +357,15 @@ export class ChatService {
   private readonly removedMessages = new Map<string, ReadonlySet<string>>()
   /** What each conversation's latest run went to, for a view that joins it. */
   private readonly runTargets = new Map<string, ChatRequest['target']>()
+  /** The save of each conversation that was asked for last. */
+  private readonly latestSaves = new Map<string, symbol>()
+  /**
+   * Conversations with an interrupted run that the start had to leave alone;
+   * undefined when it could not even read which there are.
+   */
+  private leftRuns: Set<string> | undefined = new Set()
+  /** Conversations whose record of an interrupted run may be replaced. */
+  private readonly settledRecords = new Set<string>()
   /** How each conversation was last saved, without its messages. */
   private readonly savedAs = new Map<
     string,
@@ -619,6 +629,7 @@ export class ChatService {
         admittedRunId = runId
         onAdmitted?.()
         this.deletedConversations.delete(request.conversationId)
+        await this.keepInterruptedRun(request, resumption)
         const asked = await this.resolveRetry(request, isAcp)
         // A follow-up or resumed run brings the mode of the request it goes on
         // from; what is recorded for a restart is the mode it runs in.
@@ -880,7 +891,9 @@ export class ChatService {
     updateMessages: UpdateMessages,
   ): Promise<void> {
     if (!this.isTyped(request)) return
-    const own = await this.readOwnHistory(request, isAcp)
+    const own = await insist(() => this.ownHistory(request, isAcp)).catch(
+      () => undefined,
+    )
     if (!own) return
     const isKnown = this.fullTranscript(request.conversationId, own).some(
       ({ id }) => id === request.messageId,
@@ -918,7 +931,9 @@ export class ChatService {
     added: readonly UIMessage[],
     publish: ((messages: UIMessage[]) => boolean) | undefined,
   ): Promise<void> {
-    const own = await this.readOwnHistory(request, isAcp)
+    const own = await insist(() => this.ownHistory(request, isAcp)).catch(
+      () => undefined,
+    )
     // Saving without knowing what is there could erase it.
     if (!own) return
     // A message with only a document has nothing the chat can show.
@@ -1341,33 +1356,44 @@ export class ChatService {
     return asked
   }
 
-  /** The messages the request's agent has, or will load for its next turn. */
+  /**
+   * The messages the request's agent has, or will load for its next turn.
+   * Throws when they cannot be read: taken for an empty chat, Try again would
+   * send the message twice and have its work done again.
+   */
   private async ownHistory(
     request: HydratedChatRequest,
     isAcp: boolean,
   ): Promise<UIMessage[]> {
-    return (await this.readOwnHistory(request, isAcp)) ?? []
-  }
-
-  /** The same, or undefined when the saved chat cannot be read. */
-  private async readOwnHistory(
-    request: HydratedChatRequest,
-    isAcp: boolean,
-  ): Promise<UIMessage[] | undefined> {
     const { conversationId, target } = request
     const agentId = target.type === 'browseros' ? undefined : target.agentId
     const owner = historyOwner(target.type, agentId)
-    if (shouldPersist(request)) {
-      await this.readSharedHistory(conversationId, owner)
+    if (
+      shouldPersist(request) &&
+      !(await this.readSharedHistory(conversationId, owner))
+    ) {
+      throw unreadableChatError()
     }
     const live = this.liveHistory(request, isAcp)
     if (live) return live
     if (!shouldPersist(request)) return this.clientHistory(request)
+    return await this.savedMessagesOf(conversationId, owner)
+  }
+
+  /** What an agent saved in a chat. Throws when that cannot be read. */
+  private async savedMessagesOf(
+    conversationId: string,
+    owner: string,
+  ): Promise<UIMessage[]> {
     try {
       const stored = await this.getConversationStore().get(conversationId)
       return stored ? ownMessages(stored, owner) : []
-    } catch {
-      return undefined
+    } catch (error) {
+      logger.warn('Failed to read the saved conversation', {
+        conversationId,
+        error: error instanceof Error ? error.message : String(error),
+      })
+      throw unreadableChatError()
     }
   }
 
@@ -2417,6 +2443,7 @@ export class ChatService {
     this.runTargets.delete(conversationId)
     this.acpTurnStarts.delete(conversationId)
     this.savedAs.delete(conversationId)
+    this.latestSaves.delete(conversationId)
     this.accessModes.delete(conversationId)
     this.recordedRuns.delete(conversationId)
     // A deleted conversation must not be resumed after a restart.
@@ -2779,9 +2806,14 @@ export class ChatService {
     if (this.recordedRuns.get(conversationId)?.runId === runId) {
       this.recordedRuns.delete(conversationId)
     }
-    void this.getRunStates()
-      .finish(conversationId, runId)
-      .catch(() => undefined)
+    // A record left behind would have the task done again after a restart.
+    void insist(() => this.getRunStates().finish(conversationId, runId)).catch(
+      (error) =>
+        logger.warn('Failed to remove the record of a settled run', {
+          conversationId,
+          error: error instanceof Error ? error.message : String(error),
+        }),
+    )
   }
 
   /**
@@ -2918,6 +2950,38 @@ export class ChatService {
   }
 
   /**
+   * Before a run replaces the record of one that a restart interrupted and
+   * that was not resumed, as when it could not be read then, saves what only
+   * that record has: the messages the user sent.
+   */
+  private async keepInterruptedRun(
+    request: HydratedChatRequest,
+    resumption: RunResumption | undefined,
+  ): Promise<void> {
+    const { conversationId } = request
+    if (!shouldPersist(request)) return
+    if (!resumption && !this.settledRecords.has(conversationId)) {
+      const isLeft = this.leftRuns?.has(conversationId) ?? true
+      if (this.recoveryDone && !isLeft) return
+      let record: RunStateRecord | undefined
+      let kept = false
+      try {
+        record = await insist(() => this.getRunStates().get(conversationId))
+        kept =
+          record?.status !== 'running' ||
+          (await this.saveRunMessages(record, true))
+      } catch (error) {
+        logger.warn('Failed to read an interrupted run', {
+          conversationId,
+          error: error instanceof Error ? error.message : String(error),
+        })
+      }
+      if (!kept && (isLeft || record)) throw unreadableChatError()
+    }
+    this.settledRecords.add(conversationId)
+  }
+
+  /**
    * Whether the conversation is still saved: false once it was deleted,
    * undefined when the store cannot be read.
    */
@@ -2934,15 +2998,15 @@ export class ChatService {
   /**
    * Whether the saved conversation has the message an interrupted run works
    * on. Not only a finished step saves it: so does a turn that "steer now" cut
-   * short, or one that failed before this try.
+   * short, or one that failed before this try. Throws when that cannot be read.
    */
   private async isRequestSaved(record: RunStateRecord): Promise<boolean> {
     if (requestInHistory(record.progress)) return true
     const id = record.request.messageId
     if (typeof id !== 'string') return false
-    const stored = await this.getConversationStore()
-      .get(record.conversationId)
-      .catch(() => null)
+    const stored = await insist(() =>
+      this.getConversationStore().get(record.conversationId),
+    )
     return (
       stored?.messages.some((message) => holdsRequest(message, id)) ?? false
     )
@@ -2983,35 +3047,42 @@ export class ChatService {
     return record?.status === 'running'
   }
 
-  private async recoverInterruptedRuns(
-    hydrate: RunRequestHydrator,
-    now: number,
-  ): Promise<RunRecoveryResult> {
-    const result: RunRecoveryResult = {
-      resumed: [],
-      abandoned: [],
-      discarded: [],
-    }
-    let records: RunStateRecord[]
-    try {
-      // Rows of settled runs from before they were deleted on settle.
-      await this.getRunStates().deleteSettled()
-      records = await this.getRunStates().listRunning()
-    } catch (error) {
-      logger.warn('Failed to read interrupted runs', {
-        error: error instanceof Error ? error.message : String(error),
-      })
-      return result
-    }
-    // A conversation that was saved during the run and is gone now was
-    // deleted: it must not come back as a resumed run or an abandon note. One
-    // never saved was interrupted before its first step and is kept.
-    const existing = new Map<string, boolean | undefined>()
+  /**
+   * Nothing is known then of what the chat has, so the run is not touched: its
+   * record waits for the next start, or for the next message there.
+   */
+  private leaveRun(record: RunStateRecord, error: unknown): void {
+    this.leftRuns?.add(record.conversationId)
+    logger.warn('Leaving an interrupted run for later', {
+      conversationId: record.conversationId,
+      error: error instanceof Error ? error.message : String(error),
+    })
+  }
+
+  /**
+   * A conversation that was saved during the run and is gone now was
+   * deleted: it must not come back as a resumed run or an abandon note. One
+   * never saved was interrupted before its first step and is kept.
+   */
+  private async runsOfKnownChats(
+    records: readonly RunStateRecord[],
+    result: RunRecoveryResult,
+  ): Promise<{ live: RunStateRecord[]; existing: Map<string, boolean> }> {
+    const existing = new Map<string, boolean>()
     const live: RunStateRecord[] = []
     for (const record of records) {
-      const exists = await this.conversationExists(record.conversationId)
+      let exists: boolean
+      try {
+        const stored = await insist(() =>
+          this.getConversationStore().get(record.conversationId),
+        )
+        exists = Boolean(stored)
+      } catch (error) {
+        this.leaveRun(record, error)
+        continue
+      }
       existing.set(record.conversationId, exists)
-      if (exists === false && record.progress.saved) {
+      if (!exists && record.progress.saved) {
         result.discarded.push(record.conversationId)
         logger.info('Dropping an interrupted run of a deleted conversation', {
           conversationId: record.conversationId,
@@ -3023,6 +3094,33 @@ export class ChatService {
       }
       live.push(record)
     }
+    return { live, existing }
+  }
+
+  private async recoverInterruptedRuns(
+    hydrate: RunRequestHydrator,
+    now: number,
+  ): Promise<RunRecoveryResult> {
+    const result: RunRecoveryResult = {
+      resumed: [],
+      abandoned: [],
+      discarded: [],
+    }
+    let records: RunStateRecord[]
+    try {
+      records = await insist(async () => {
+        // Rows of settled runs from before they were deleted on settle.
+        await this.getRunStates().deleteSettled()
+        return this.getRunStates().listRunning()
+      })
+    } catch (error) {
+      this.leftRuns = undefined
+      logger.warn('Failed to read interrupted runs', {
+        error: error instanceof Error ? error.message : String(error),
+      })
+      return result
+    }
+    const { live, existing } = await this.runsOfKnownChats(records, result)
     const plan = planRunRecovery(live, now)
     const abandon = async (record: RunStateRecord, reason: AbandonReason) => {
       result.abandoned.push({ conversationId: record.conversationId, reason })
@@ -3032,11 +3130,18 @@ export class ChatService {
       })
       const saved = await this.saveRunMessages(record)
       // Only the record has them then, so it stays for the next start.
-      if (!saved && record.progress.messages?.length) return
-      await this.getRunStates()
-        .finish(record.conversationId, record.runId)
-        .catch(() => undefined)
-      await this.noteAbandonedRun(record.conversationId, reason, record)
+      if (!saved && record.progress.messages?.length) {
+        this.leaveRun(record, 'Its messages could not be saved')
+        return
+      }
+      // The same goes for a request that the note could not be saved with.
+      if (!(await this.noteAbandonedRun(record, reason))) {
+        this.leaveRun(record, 'Its note could not be saved')
+        return
+      }
+      await insist(() =>
+        this.getRunStates().finish(record.conversationId, record.runId),
+      ).catch(() => undefined)
     }
     for (const { record, reason } of plan.abandon) await abandon(record, reason)
 
@@ -3075,9 +3180,15 @@ export class ChatService {
       const added = record.progress.messages ?? []
       const current = requestInProgress(record)
       const handOver = storedHandOver(record.request)
-      const requestSaved =
-        (await this.saveRunMessages(record)) ||
-        (await this.isRequestSaved(record))
+      let requestSaved: boolean
+      try {
+        requestSaved =
+          (await this.saveRunMessages(record)) ||
+          (await this.isRequestSaved(record))
+      } catch (error) {
+        this.leaveRun(record, error)
+        continue
+      }
       const request = followUpRequest(
         hydrated.request,
         resumeAfterRestartMessage(current.text, {
@@ -3174,16 +3285,24 @@ export class ChatService {
   /**
    * Puts what the user added to an interrupted run in the saved chat, where it
    * may not be yet, before anything else is done with the run. True when the
-   * chat has it all, the run's request included.
+   * chat has it all, the run's request included. With nothing added, that
+   * request is only saved if `alone`: the note of a resume carries it.
    */
-  private async saveRunMessages(record: RunStateRecord): Promise<boolean> {
-    if (!record.progress.messages?.length) return false
+  private async saveRunMessages(
+    record: RunStateRecord,
+    alone = false,
+  ): Promise<boolean> {
+    if (!record.progress.messages?.length && !alone) return false
     const { conversationId } = record
     const target = record.request.target as
       | { type?: SaveConversationInput['targetType']; agentId?: string }
       | undefined
     try {
-      const stored = await this.getConversationStore().get(conversationId)
+      const stored = await insist(() =>
+        this.getConversationStore().get(conversationId),
+      )
+      // Deleted since, so it must not come back.
+      if (!stored && record.progress.saved) return true
       const { targetType = 'browseros', agentId } = target?.type
         ? { targetType: target.type, agentId: target.agentId }
         : (stored ?? {})
@@ -3201,7 +3320,9 @@ export class ChatService {
         providerId: stored?.providerId,
         modelId: stored?.modelId,
       })
-      const saved = await this.getConversationStore().get(conversationId)
+      const saved = await insist(() =>
+        this.getConversationStore().get(conversationId),
+      )
       return missingRunMessages(record, saved?.messages ?? []).length === 0
     } catch (error) {
       logger.warn('Failed to save the messages of an interrupted run', {
@@ -3212,33 +3333,39 @@ export class ChatService {
     }
   }
 
-  /** Leaves a visible note in a conversation whose run was not resumed. */
+  /**
+   * Leaves a visible note in a conversation whose run was not resumed, after
+   * its request. False when that could not be saved.
+   */
   private async noteAbandonedRun(
-    conversationId: string,
-    reason: AbandonReason,
     record: RunStateRecord,
-  ): Promise<void> {
+    reason: AbandonReason,
+  ): Promise<boolean> {
+    const { conversationId } = record
     try {
-      const stored = await this.getConversationStore().get(conversationId)
+      const stored = await insist(() =>
+        this.getConversationStore().get(conversationId),
+      )
       const interrupted = recordedAccessMode(record)
       const target = record.request.target as
         | { type?: SaveConversationInput['targetType']; agentId?: string }
         | undefined
       // A run interrupted before its first step was never saved; its request
       // is kept with the note so the conversation still shows what was asked.
-      const history = stored
-        ? closeUnfinishedToolParts(stored.messages)
-        : [
-            {
-              id: crypto.randomUUID(),
-              role: 'user' as const,
-              parts: [{ type: 'text' as const, text: record.userRequest }],
-            },
-          ]
-      await this.persistConversation({
+      const history = stored ? closeUnfinishedToolParts(stored.messages) : []
+      const missing = missingRunMessages(record, history)
+      if (!stored && missing.length === 0) {
+        missing.push({
+          id: crypto.randomUUID(),
+          role: 'user',
+          parts: [{ type: 'text', text: record.userRequest }],
+        })
+      }
+      return await this.persistConversation({
         id: conversationId,
         messages: [
           ...history,
+          ...missing,
           runAbandonedMessage(reason, requestInProgress(record).text),
         ],
         targetType: stored?.targetType ?? target?.type ?? 'browseros',
@@ -3256,6 +3383,7 @@ export class ChatService {
         conversationId,
         error: error instanceof Error ? error.message : String(error),
       })
+      return false
     }
   }
 
@@ -3355,19 +3483,36 @@ export class ChatService {
     return lease
   }
 
-  // Best-effort: a persistence failure must not fail an already-streamed turn.
+  /**
+   * Best-effort: a persistence failure must not fail an already-streamed turn.
+   * It is tried again shortly after, because no later save may come. Returns
+   * whether it was saved.
+   */
   private async persistConversation(
     input: SaveConversationInput,
-  ): Promise<void> {
+  ): Promise<boolean> {
+    const save = Symbol()
+    this.latestSaves.set(input.id, save)
+    for (const wait of SHORT_WAITS_MS) {
+      if (await this.trySave(input)) return true
+      await Bun.sleep(wait)
+      // A newer save has more, and a chat deleted since must not come back.
+      if (this.latestSaves.get(input.id) !== save) return false
+    }
+    return await this.trySave(input)
+  }
+
+  private async trySave(input: SaveConversationInput): Promise<boolean> {
     const owner = historyOwner(input.targetType, input.agentId)
     if (
       this.historyOwners.get(input.id) !== owner &&
       !(await this.readSharedHistory(input.id, owner))
     ) {
       // Saving now could erase what is there; the next save has this turn too.
-      return
+      return false
     }
-    if (this.deletedConversations.has(input.id)) return
+    // Nothing is left to save then.
+    if (this.deletedConversations.has(input.id)) return true
     const { messages: _messages, ...savedAs } = input
     this.savedAs.set(input.id, savedAs)
     const removed = this.removedMessages.get(input.id)
@@ -3381,11 +3526,13 @@ export class ChatService {
       if (this.removedMessages.get(input.id) === removed) {
         this.removedMessages.delete(input.id)
       }
+      return true
     } catch (error) {
       logger.warn('Failed to persist conversation history', {
         conversationId: input.id,
         error: error instanceof Error ? error.message : String(error),
       })
+      return false
     }
   }
 
@@ -3428,8 +3575,10 @@ export class ChatService {
     request: HydratedRooChatRequest,
   ): Promise<UIMessage[]> {
     if (!shouldPersist(request)) return []
-    const stored = await this.getConversationStore().get(request.conversationId)
-    return stored ? ownMessages(stored, historyOwner('browseros')) : []
+    return await this.savedMessagesOf(
+      request.conversationId,
+      historyOwner('browseros'),
+    )
   }
 
   private closeScheduledPage(pageId: number, conversationId: string): void {
@@ -3621,10 +3770,43 @@ function missingRunMessages(
 
 /** Carries an intentional HTTP result through the run's stream factory. */
 class ChatRequestError extends Error {
-  constructor(readonly response: Response) {
-    super(`Chat request failed with status ${response.status}`)
+  constructor(
+    readonly response: Response,
+    message = `Chat request failed with status ${response.status}`,
+  ) {
+    super(message)
     this.name = 'ChatRequestError'
   }
+}
+
+/** Tells the user that nothing was started, so Try again is safe. */
+function unreadableChatError(): ChatRequestError {
+  const error: ChatError = {
+    code: 'unknown',
+    title: 'Couldn’t open this chat',
+    message:
+      'Roo couldn’t read what is saved in this chat, so nothing was sent to the agent. Your messages are safe. Please try again.',
+    retryable: true,
+  }
+  return new ChatRequestError(
+    Response.json({ error }, { status: 503 }),
+    error.message,
+  )
+}
+
+/** Before a read or save that failed is tried again. */
+const SHORT_WAITS_MS = [10, 100]
+
+/** For what nobody can press Try again for, as at a start of the server. */
+async function insist<T>(attempt: () => Promise<T>): Promise<T> {
+  for (const wait of SHORT_WAITS_MS) {
+    try {
+      return await attempt()
+    } catch {
+      await Bun.sleep(wait)
+    }
+  }
+  return await attempt()
 }
 
 /** The files of a saved message, as a request brings them. */
