@@ -63,6 +63,9 @@ mock.module('../../../src/agent/ai-sdk-agent', () => ({
 
 const { ChatService } = await import('../../../src/api/services/chat-service')
 const { SessionStore } = await import('../../../src/agent/session-store')
+const { ConversationRuns } = await import(
+  '../../../src/api/services/conversation-runs'
+)
 const { finishGoal, setGoal } = await import('../../../src/agent/goals')
 const { resolveForkAnchor } = await import(
   '../../../src/lib/conversations/conversation-store'
@@ -102,8 +105,10 @@ function message(role: 'user' | 'assistant', text: string): UIMessage {
 function fixture() {
   // biome-ignore lint/suspicious/noExplicitAny: rows are inspected loosely
   const rows = new Map<string, any>()
+  const runs = new ConversationRuns()
   const service = new ChatService({
     sessionStore: new SessionStore(),
+    conversationRuns: runs,
     browser: {
       resolveTabIds: async () => new Map<number, number>(),
       listPages: async () => [],
@@ -224,7 +229,7 @@ function fixture() {
       } as never,
       new AbortController().signal,
     )
-  return { rows, service, native, acp }
+  return { rows, runs, service, native, acp }
 }
 
 /** Makes reading a saved conversation fail. */
@@ -553,5 +558,27 @@ describe('a CLI agent turn that failed before any reply', () => {
       'user: book a table',
       'user: for four',
     ])
+  })
+})
+
+describe('a CLI agent turn cut short by "steer now"', () => {
+  it('is saved while the next turn is still going', async () => {
+    const f = fixture()
+    const id = crypto.randomUUID()
+    acpOutcome = { text: 'Here is half', hold: true }
+    const response = await f.acp(id, 'write an essay')
+    await Bun.sleep(20)
+    f.runs.enqueueSteer(id, 'make it short')
+    acpOutcome = { hold: true }
+    expect(f.runs.interruptTurn(id)).toBe('interrupted')
+    await Bun.sleep(20)
+
+    expect((await f.service.getRunSnapshot(id))?.status).toBe('running')
+    expect(transcript(f.rows.get(id))).toEqual([
+      'user: write an essay',
+      'assistant: Here is half',
+    ])
+    await f.service.stop(id)
+    await response.text().catch(() => '')
   })
 })
