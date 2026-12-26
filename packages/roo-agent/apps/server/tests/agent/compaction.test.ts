@@ -309,6 +309,17 @@ describe('trimToolResultsToFit', () => {
     expect(toolText(trimmed[2])).toContain('cut to fit')
   })
 
+  it('cuts no more of a Chinese result than needed', () => {
+    const messages: ModelMessage[] = [
+      userMsg('总结网页'),
+      assistantToolCall('read', {}),
+      toolResult('read', repeat('页', 6_000)),
+    ]
+    const trimmed = trimToolResultsToFit(messages, 4_000, 0)
+    expect(estimateTotalTokens(trimmed, 0)).toBeLessThanOrEqual(4_000)
+    expect(estimateTotalTokens(trimmed, 0)).toBeGreaterThan(3_900)
+  })
+
   it('never trims the opening message or below a readable minimum', () => {
     const messages = [
       userMsg(repeat('u', 6_000)),
@@ -684,6 +695,32 @@ describe('createCompactionPrepareStep: context retention', () => {
     expect(messages[3]).toEqual(userMsg('Never open the billing page'))
   })
 
+  it('compacts the history of a long run on Chinese pages before the next message', async () => {
+    const messages: ModelMessage[] = [userMsg('读这些网页')]
+    for (let i = 0; i < 14; i++) {
+      messages.push({
+        role: 'assistant',
+        content: [
+          {
+            type: 'tool-call',
+            toolCallId: `call_${i}`,
+            toolName: 'read',
+            input: {},
+          },
+        ],
+      })
+      messages.push(toolResult('read', repeat('页', 20_000), `call_${i}`))
+    }
+    messages.push(assistantMsg('完成'), userMsg('你好?'))
+
+    const result = await prepareStep({ messages, steps: NO_STEPS })
+
+    // At 0.7 tokens per character the pages alone took 196,000.
+    const characters = JSON.stringify(result.messages).length
+    expect(characters * 0.7).toBeLessThan(140_000)
+    expect(result.messages.at(-1)).toEqual(userMsg('你好?'))
+  })
+
   it('keeps the task a turn goes on from', async () => {
     const messages = await runLongTurn(
       [
@@ -719,6 +756,13 @@ describe('estimateTokens', () => {
   it('estimates text messages as chars/3', () => {
     const msgs = [userMsg('a'.repeat(300))]
     expect(estimateTokens(msgs)).toBe(100)
+  })
+
+  it('counts other scripts as denser than Latin text', () => {
+    expect(estimateTokens([userMsg(repeat('页', 300))])).toBe(300)
+    expect(estimateTokens([userMsg(repeat('म', 300))])).toBe(300)
+    expect(estimateTokens([userMsg(repeat('я', 300))])).toBe(150)
+    expect(estimateTokens([userMsg(repeat('é', 300))])).toBe(100)
   })
 
   it('estimates tool result text', () => {

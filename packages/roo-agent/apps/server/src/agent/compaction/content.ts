@@ -7,6 +7,7 @@ import type {
   UserContent,
   UserModelMessage,
 } from 'ai'
+import { textWeight } from './text-weight'
 
 export type ToolResultOutput = ToolResultPart['output']
 type ToolResultContentPart = Extract<
@@ -97,10 +98,13 @@ export function estimateToolResultOutput(output: ToolResultOutput): {
   switch (output.type) {
     case 'text':
     case 'error-text':
-      return { chars: output.value.length, images: 0 }
+      return { chars: textWeight(output.value), images: 0 }
     case 'json':
     case 'error-json':
-      return { chars: safeJsonStringify(output.value).length, images: 0 }
+      return {
+        chars: textWeight(safeJsonStringify(output.value)),
+        images: 0,
+      }
     case 'execution-denied':
       return { chars: formatExecutionDenied(output.reason).length, images: 0 }
     case 'content': {
@@ -109,7 +113,7 @@ export function estimateToolResultOutput(output: ToolResultOutput): {
       for (const part of output.value) {
         switch (part.type) {
           case 'text':
-            chars += part.text.length
+            chars += textWeight(part.text)
             break
           case 'file':
           case 'image-data':
