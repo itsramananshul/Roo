@@ -202,6 +202,11 @@ export const ACP_SETUP_UNRESPONSIVE_MESSAGE =
   'The agent did not finish starting, even after Roo restarted it. Check that the agent CLI works and is signed in, then send a message to try again.'
 
 const KILL_GRACE_MS = 2_000
+/** How long quitting waits for agents to end before killing them. */
+const QUIT_GRACE_MS = 1_000
+
+/** Agent processes of every runtime, including ones still starting. */
+const liveAgentPids = new Set<number>()
 
 export class AcpAgentSessionBusyError extends Error {
   constructor() {
@@ -1206,9 +1211,11 @@ function trackPids(pids: Set<number>): AcpProcessLifecycle {
   return {
     onSpawned: ({ pid }) => {
       pids.add(pid)
+      liveAgentPids.add(pid)
     },
     onExit: ({ pid }) => {
       pids.delete(pid)
+      liveAgentPids.delete(pid)
     },
   }
 }
@@ -1271,15 +1278,7 @@ function boundedBy(promise: Promise<unknown>, ms: number): Promise<void> {
 export function killTrackedChild(
   pid: number,
   platform: NodeJS.Platform = process.platform,
-  run: (command: string, args: string[]) => { status: number | null } = (
-    command,
-    args,
-  ) =>
-    spawnSync(command, args, {
-      stdio: 'ignore',
-      timeout: 5_000,
-      windowsHide: true,
-    }),
+  run: RunCommand = runQuietly,
 ): boolean {
   if (platform !== 'win32') return killOwnChild(pid)
   // Waits for taskkill: closing the provider first would end the parent and
@@ -1309,6 +1308,63 @@ function killOwnChild(pid: number): boolean {
   }, KILL_GRACE_MS)
   force.unref?.()
   return true
+}
+
+type RunCommand = (command: string, args: string[]) => { status: number | null }
+
+const runQuietly: RunCommand = (command, args) =>
+  spawnSync(command, args, {
+    stdio: 'ignore',
+    timeout: 5_000,
+    windowsHide: true,
+  })
+
+/**
+ * Ends every agent before the server exits. Most CLIs leave when their input
+ * closes, but one that does not would keep working, unseen, after Roo quit.
+ * Synchronous, because the server exits right after; the browser allows it
+ * five seconds.
+ */
+export function endAllAgentProcesses(
+  agents: readonly number[] = [...liveAgentPids],
+  platform: NodeJS.Platform = process.platform,
+  run: RunCommand = runQuietly,
+): void {
+  if (agents.length === 0) return
+  if (platform === 'win32') {
+    run('taskkill', [
+      '/T',
+      '/F',
+      ...agents.flatMap((pid) => ['/PID', String(pid)]),
+    ])
+    return
+  }
+  const pids = agents
+    .filter(isOwnChild)
+    .flatMap((pid) => [pid, ...descendantsOf(pid)])
+  for (const pid of pids) signalQuietly(pid, 'SIGTERM')
+  const deadline = Date.now() + QUIT_GRACE_MS
+  let left = stillRunning(pids)
+  while (left.length > 0 && Date.now() < deadline) {
+    Bun.sleepSync(50)
+    left = stillRunning(left)
+  }
+  for (const pid of left) signalQuietly(pid, 'SIGKILL')
+}
+
+/** The pids that are running; one that ended but was not reaped is not. */
+function stillRunning(pids: readonly number[]): number[] {
+  if (pids.length === 0) return []
+  const listing =
+    spawnSync('/bin/ps', ['-o', 'pid=,stat=', '-p', pids.join(',')], {
+      encoding: 'utf-8',
+      timeout: 2_000,
+    }).stdout ?? ''
+  return listing
+    .split('\n')
+    .map((line) => line.trim().split(/\s+/))
+    .filter(([pid, stat]) => pid && stat && !stat.startsWith('Z'))
+    .map(([pid]) => Number(pid))
 }
 
 function signalQuietly(pid: number, signal: NodeJS.Signals): void {
