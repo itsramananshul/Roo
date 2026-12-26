@@ -12,7 +12,12 @@
  * every message it receives, written to `ASKING_LOG` as one JSON line.
  */
 
-import { appendFileSync, existsSync, readFileSync } from 'node:fs'
+import {
+  appendFileSync,
+  existsSync,
+  readFileSync,
+  writeFileSync,
+} from 'node:fs'
 import { type ClaudeCall, claudeDecides } from './claude-rules'
 import { pluginOf } from './opencode-host'
 
@@ -29,6 +34,8 @@ export type Step =
   | { ask: AskStep[] }
   /** Uses a tool as Claude Code does: asks only if its rules say so. */
   | { claude: ClaudeCall }
+  /** Changes something: asks first only in a mode in which the CLI asks. */
+  | { change: string }
   /** Asks once the prompt was cancelled and has ended. */
   | { askAfterStop: AskStep }
   /** The process ends: now, or soon after the prompt has ended. */
@@ -56,6 +63,14 @@ const starts = existsSync(logPath)
 let requests = 0
 /** Folder and settings of the session, as the client opened it. */
 let session: { cwd: string; settings?: Record<string, unknown> } = { cwd: '' }
+/**
+ * The CLI's own permission mode. As in Claude Code a resumed session goes on
+ * in the mode of its last prompt, and the mode a session starts in need not
+ * ask: only `ASKING_MODES_ASK` do.
+ */
+let cliMode = 'own'
+const modeFile = `${logPath}.mode`
+const modesThatAsk = (process.env.ASKING_MODES_ASK ?? '').split(',')
 const answers = new Map<number, (answer: string) => void>()
 let stop: () => void = () => {}
 
@@ -125,6 +140,18 @@ async function useTool(sessionId: string, call: ClaudeCall): Promise<string> {
   })
 }
 
+async function change(sessionId: string, command: string): Promise<string> {
+  if (!modesThatAsk.includes(cliMode)) return `unasked in ${cliMode}`
+  return ask(sessionId, {
+    toolCall: {
+      name: 'Bash',
+      title: command,
+      kind: 'execute',
+      rawInput: { command },
+    },
+  })
+}
+
 async function prompt(id: number | string, sessionId: string): Promise<void> {
   const steps = script[Math.min(prompts, script.length) - 1] ?? []
   let stopped = false
@@ -141,11 +168,13 @@ async function prompt(id: number | string, sessionId: string): Promise<void> {
         update(sessionId, { sessionUpdate: 'tool_call', ...step.report })
       if (step.lateMs) setTimeout(show, step.lateMs)
       else show()
-    } else if ('ask' in step || 'claude' in step) {
+    } else if ('ask' in step || 'claude' in step || 'change' in step) {
       const got =
         'ask' in step
           ? await Promise.all(step.ask.map((one) => ask(sessionId, one)))
-          : [await useTool(sessionId, step.claude)]
+          : 'claude' in step
+            ? [await useTool(sessionId, step.claude)]
+            : [await change(sessionId, step.change)]
       for (const text of got) {
         update(sessionId, {
           sessionUpdate: 'agent_message_chunk',
@@ -202,6 +231,9 @@ process.stdin.on('data', async (chunk: string) => {
         cwd: message.params.cwd,
         settings: message.params._meta?.claudeCode?.options?.settings,
       }
+      if (message.method !== 'session/new' && existsSync(modeFile)) {
+        cliMode = readFileSync(modeFile, 'utf8')
+      }
       await loadPlugin()
     }
     log({
@@ -212,6 +244,7 @@ process.stdin.on('data', async (chunk: string) => {
     })
     if (message.method === 'session/prompt') {
       prompts += 1
+      writeFileSync(modeFile, cliMode)
       void prompt(message.id, message.params.sessionId)
     } else if (message.method === 'session/cancel') {
       stop()
@@ -228,6 +261,7 @@ process.stdin.on('data', async (chunk: string) => {
         error: { code: -32602, message: 'Unknown mode or session' },
       })
     } else if (message.id !== undefined) {
+      if (message.method === 'session/set_mode') cliMode = message.params.modeId
       send({ jsonrpc: '2.0', id: message.id, result: result(message.method) })
     }
   }

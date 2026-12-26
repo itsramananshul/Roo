@@ -283,6 +283,99 @@ describe('how a CLI agent is started in Auto and Manual', () => {
   }, 60_000)
 })
 
+describe('a chat whose access mode changes again and again', () => {
+  type Turn = PermissionPlan['turns'][number]
+  let changes = 0
+  const turn = (
+    accessMode: Turn['accessMode'],
+    more: Partial<Turn> = {},
+  ): Turn => ({
+    accessMode,
+    // A new one each time: a yes counts for the same command again.
+    steps: [{ change: `npm run step-${changes++}` }],
+    ...(accessMode !== 'full' && { user: ['yes'] }),
+    ...more,
+  })
+  // Only in these does the CLI ask. The mode it starts in is not one of them.
+  const AGENTS = {
+    claude: { agent: 'claude', modesThatAsk: ['default'] },
+    codex: { agent: 'codex', modesThatAsk: ['read-only'] },
+    // Its asking mode is unknown to Roo, so it must be the one it starts in.
+    custom: {
+      agent: 'custom',
+      modesThatAsk: ['own'],
+      fullAccessModes: ['unattended'],
+    },
+  } satisfies Record<string, Partial<PermissionPlan>>
+
+  /** Every change asked about in Auto and Manual, none in Full access. */
+  function expectAskedOutsideFullAccess(
+    result: PermissionResult,
+    turns: Turn[],
+  ): void {
+    expect(
+      result.turns.map(({ questions, reply, ended }) => ({
+        asked: questions.length,
+        answer: /unasked in/.test(reply) ? 'unasked' : reply,
+        ended,
+      })),
+    ).toEqual(
+      turns.map(({ accessMode, user }) => ({
+        asked: accessMode === 'full' ? 0 : 1,
+        answer:
+          accessMode === 'full'
+            ? 'unasked'
+            : user?.[0] === 'stop'
+              ? ''
+              : '[once]',
+        ended: true,
+      })),
+    )
+    expect(result.openQuestions).toBe(0)
+  }
+
+  for (const [name, agent] of Object.entries(AGENTS)) {
+    it(`asks in Auto and Manual and never in Full access: ${name}`, async () => {
+      const turns = (['full', 'auto', 'manual', 'full', 'manual'] as const).map(
+        (mode) => turn(mode),
+      )
+      expectAskedOutsideFullAccess(await probe({ ...agent, turns }), turns)
+    }, 60_000)
+
+    it(`also after a restart, and after a pause: ${name}`, async () => {
+      const turns = [
+        turn('full'),
+        turn('auto', { after: 'restart' }),
+        turn('manual', { after: 'restart' }),
+        turn('full', { after: 'restart' }),
+        turn('full', { after: 'idle-close' }),
+        turn('manual', { after: 'idle-close' }),
+      ]
+      expectAskedOutsideFullAccess(await probe({ ...agent, turns }), turns)
+    }, 60_000)
+
+    it(`also after Stop and Try again: ${name}`, async () => {
+      const turns = [
+        turn('full'),
+        turn('auto', { user: ['stop'] }),
+        turn('auto', { after: 'stop' }),
+        turn('manual', { user: ['stop'] }),
+        turn('manual', { after: 'stop' }),
+        turn('full'),
+        turn('manual', { user: ['stop'], after: 'restart' }),
+        turn('manual', { after: 'restart' }),
+      ]
+      expectAskedOutsideFullAccess(await probe({ ...agent, turns }), turns)
+    }, 60_000)
+  }
+
+  it('asks again after a yes that came from switching to Full access', async () => {
+    const turns = [turn('auto', { user: ['full'] }), turn('manual')]
+    const result = await probe({ ...AGENTS.claude, turns })
+    expectAskedOutsideFullAccess(result, turns)
+  }, 60_000)
+})
+
 describe('OpenCode, which asks only with a plugin', () => {
   type Turn = PermissionPlan['turns'][number]
   const openCode = (
