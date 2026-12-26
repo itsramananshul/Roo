@@ -213,6 +213,7 @@ const UNSTORED_REQUEST_FIELDS = [
   'selectedText',
   'selectedTextSource',
   'goal',
+  'retry',
 ] as const
 
 /**

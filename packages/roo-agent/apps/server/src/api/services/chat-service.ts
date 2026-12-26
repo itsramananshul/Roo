@@ -64,6 +64,7 @@ import {
 import {
   endsWithAssistantReply,
   insertSteerMessages,
+  isUndeliveredSteer,
   mergeUndeliveredSteers,
   undeliveredSteerMessage,
   withUndeliveredPromptText,
@@ -746,12 +747,42 @@ export class ChatService {
     const messages = session?.agent.messages
     const last = messages?.at(-1)
     if (!session || !messages || last?.role !== 'user') return false
-    const text = last.parts
-      .map((part) => (part.type === 'text' ? part.text : ''))
-      .join('')
-    if (text !== request.message) return false
+    if (typedText(last) !== request.message) return false
     session.agent.messages = messages.slice(0, -1)
     return true
+  }
+
+  /**
+   * What the agent's history is without the message Try again sends anew: the
+   * one that is still unanswered at its end, if it is the same. Notes that the
+   * failed run never delivered stay. `undo` is for a turn that cannot start
+   * after all, which must leave the message where it was.
+   */
+  private withoutRetriedMessage(
+    request: HydratedChatRequest,
+    history: UIMessage[],
+  ): { history: UIMessage[]; undo: () => void } {
+    const unchanged = { history, undo: () => {} }
+    if (!request.retry) return unchanged
+    // Once only: a transient error runs this same request again by itself.
+    request.retry = undefined
+    const { conversationId } = request
+    const last = this.fullTranscript(conversationId, history).findLast(
+      (message) => !isUndeliveredSteer(message),
+    )
+    if (last?.role !== 'user' || typedText(last) !== request.message) {
+      return unchanged
+    }
+    const others = (messages: UIMessage[]) =>
+      messages.filter((message) => message.id !== last.id)
+    const shared = this.sharedHistory.get(conversationId)
+    if (shared) this.sharedHistory.set(conversationId, others(shared))
+    return {
+      history: others(history),
+      undo: () => {
+        if (shared) this.sharedHistory.set(conversationId, shared)
+      },
+    }
   }
 
   private async startNextTurn(
@@ -1335,7 +1366,10 @@ export class ChatService {
         this.takeUndeliveredSteers(request.conversationId),
       ),
     )
-    const messagesBeforeTurn = [...session.agent.messages]
+    const historyBeforeTurn = session.agent.messages
+    const retried = this.withoutRetriedMessage(request, historyBeforeTurn)
+    const messagesBeforeTurn = retried.history
+    session.agent.messages = [...messagesBeforeTurn]
     // A turn owns its steers. Clearing here means a steer delivered in an
     // earlier turn is never replayed into this one on a reused session.
     session.steered = []
@@ -1552,8 +1586,9 @@ export class ChatService {
         },
       )
     } catch (error) {
-      session.agent.messages = messagesBeforeTurn
-      updateMessages(messagesBeforeTurn)
+      retried.undo()
+      session.agent.messages = historyBeforeTurn
+      updateMessages(historyBeforeTurn)
       throw error
     }
   }
@@ -1679,7 +1714,9 @@ export class ChatService {
     for (const note of this.takeUndeliveredSteers(request.conversationId)) {
       if (!history.some((message) => message.id === note.id)) history.push(note)
     }
-    const priorHistoryLength = history.length
+    const historyBeforeTurn = [...history]
+    const retried = this.withoutRetriedMessage(request, historyBeforeTurn)
+    history.splice(0, history.length, ...retried.history)
     const messageId = crypto.randomUUID()
     // Images travel as attachments; documents were already folded into the
     // prompt text, so sending them as binaries would only waste tokens.
@@ -1811,7 +1848,8 @@ export class ChatService {
         },
       )
     } catch (error) {
-      history.length = priorHistoryLength
+      retried.undo()
+      history.splice(0, history.length, ...historyBeforeTurn)
       updateMessages(history)
       if (error instanceof AcpAgentSessionBusyError) {
         throw new ChatRequestError(
@@ -2522,6 +2560,13 @@ class ChatRequestError extends Error {
     super(`Chat request failed with status ${response.status}`)
     this.name = 'ChatRequestError'
   }
+}
+
+/** The text of a user message exactly as it was sent. */
+function typedText(message: UIMessage): string {
+  return message.parts
+    .map((part) => (part.type === 'text' ? part.text : ''))
+    .join('')
 }
 
 /** The latest assistant prose, which is what memory extraction reads. */

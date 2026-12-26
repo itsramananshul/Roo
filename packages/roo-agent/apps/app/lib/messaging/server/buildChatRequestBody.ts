@@ -75,6 +75,8 @@ export interface ChatRequestBodyParams {
   previousConversation?: ChatHistoryEntry[] | string
   /** Whether the conversation is written to the local database. */
   persist?: boolean
+  /** The last message again, after its turn failed (Try again). */
+  retry?: boolean
   declinedApps?: string[]
   selectedText?: string
   selectedTextSource?: {
@@ -98,6 +100,7 @@ export const buildChatRequestBody = ({
   supportsImages,
   previousConversation,
   persist,
+  retry,
   declinedApps,
   selectedText,
   selectedTextSource,
@@ -127,6 +130,7 @@ export const buildChatRequestBody = ({
   supportsReasoning: provider ? resolvesSupportsReasoning(provider) : undefined,
   previousConversation,
   persist,
+  retry,
   declinedApps: declinedApps?.length ? declinedApps : undefined,
   selectedText,
   selectedTextSource,

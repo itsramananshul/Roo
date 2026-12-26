@@ -57,6 +57,7 @@ describe('chat request preparation', () => {
       supportsImages: undefined,
       previousConversation: commonRequestInput().previousConversation,
       persist: undefined,
+      retry: undefined,
       declinedApps: ['gmail'],
       selectedText: 'selected text',
       selectedTextSource: commonRequestInput().selectedTextSource,
@@ -80,6 +81,19 @@ describe('chat request preparation', () => {
         persist: false,
       })
       expect(request.body).toMatchObject({ persist: false })
+    }
+  })
+
+  it('marks a retried message, for both target kinds', () => {
+    for (const target of [llmTarget, acpTarget]) {
+      const request = buildSidepanelPreparedSendMessagesRequest({
+        agentServerUrl: 'http://127.0.0.1:5151',
+        target,
+        fallbackProvider,
+        ...commonRequestInput(),
+        retry: true,
+      })
+      expect(request.body).toMatchObject({ retry: true })
     }
   })
 

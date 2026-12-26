@@ -313,6 +313,7 @@ export function followUpRequest(
     selectedText: undefined,
     selectedTextSource: undefined,
     goal: undefined,
+    retry: undefined,
     browserContext,
   } as HydratedChatRequest
 }
