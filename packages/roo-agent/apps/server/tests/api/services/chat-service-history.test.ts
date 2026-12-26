@@ -17,6 +17,8 @@ import { MockLanguageModelV3 } from 'ai/test'
 type Script = () => LanguageModelV3StreamPart[]
 
 let script: Script = () => reply('ok')
+/** What the model was sent for each reply, in order. */
+const prompts: string[] = []
 /** The config each agent session was built with, in order. */
 const builtWith: Array<{ apiKey?: string; model?: string; provider?: string }> =
   []
@@ -38,7 +40,8 @@ mock.module('../../../src/agent/ai-sdk-agent', () => ({
         dispose: async () => {},
         toolLoopAgent: new ToolLoopAgent({
           model: new MockLanguageModelV3({
-            doStream: async () => {
+            doStream: async ({ prompt }) => {
+              prompts.push(JSON.stringify(prompt))
               const parts = script()
               return {
                 stream: new ReadableStream<LanguageModelV3StreamPart>({
@@ -170,7 +173,10 @@ function fixture() {
       close: async () => true,
     } as never,
     conversationStore: {
-      get: async (id: string) => structuredClone(rows.get(id)) ?? null,
+      get: async (id: string) => {
+        if (readFails) throw new Error('database is locked')
+        return structuredClone(rows.get(id)) ?? null
+      },
       save: async (input: { id: string }) => {
         rows.set(input.id, structuredClone(input))
         return input
@@ -229,6 +235,8 @@ function fixture() {
   return { rows, service, native, acp }
 }
 
+/** Makes reading a saved conversation fail. */
+let readFails = false
 let acpOutcome: { text?: string; error?: string; hold?: boolean } = {}
 
 /** `role: text` for each saved message. */
@@ -245,6 +253,8 @@ beforeEach(() => {
   script = () => reply('ok')
   acpOutcome = { text: 'done' }
   builtWith.length = 0
+  prompts.length = 0
+  readFails = false
 })
 
 describe('replies of a model provider', () => {
@@ -294,5 +304,220 @@ describe('replies of a model provider', () => {
       occurrence: 0,
     })
     expect(last).toBe(messages[5].id)
+  })
+})
+
+describe('a conversation sent to from another agent', () => {
+  it('keeps the CLI agent history when a model provider answers in it', async () => {
+    const f = fixture()
+    const id = crypto.randomUUID()
+    f.rows.set(id, {
+      id,
+      targetType: 'claude',
+      agentId: AGENT_ID,
+      messages: [message('user', 'plan my trip'), message('assistant', 'Plan')],
+    })
+
+    await f.native(id, 'and the hotel?')
+    await f.native(id, 'thanks')
+
+    expect(transcript(f.rows.get(id))).toEqual([
+      'user: plan my trip',
+      'assistant: Plan',
+      'user: and the hotel?',
+      'assistant: ok',
+      'user: thanks',
+      'assistant: ok',
+    ])
+  })
+
+  it('keeps the model provider history when a CLI agent answers in it', async () => {
+    const f = fixture()
+    const id = crypto.randomUUID()
+    f.rows.set(id, {
+      id,
+      targetType: 'browseros',
+      messages: [message('user', 'plan my trip'), message('assistant', 'Plan')],
+    })
+
+    await (await f.acp(id, 'and the hotel?')).text()
+
+    expect(transcript(f.rows.get(id))).toEqual([
+      'user: plan my trip',
+      'assistant: Plan',
+      'user: and the hotel?',
+      'assistant: done',
+    ])
+  })
+})
+
+/** A Claude Code chat in which it read a file. */
+function claudeRow(id: string) {
+  return {
+    id,
+    targetType: 'claude',
+    agentId: AGENT_ID,
+    messages: [
+      message('user', 'read my notes'),
+      {
+        id: 'claude-reply',
+        role: 'assistant',
+        parts: [
+          { type: 'step-start' },
+          {
+            type: 'dynamic-tool',
+            toolName: 'Read /tmp/my notes.txt',
+            toolCallId: 'toolu_1',
+            state: 'output-available',
+            input: { path: '/tmp/my notes.txt' },
+            output: 'milk',
+            providerExecuted: true,
+          },
+          { type: 'text', text: 'Milk' },
+        ],
+      },
+    ],
+  }
+}
+
+describe('a conversation continued on another agent and opened again', () => {
+  it('sends the model provider only its own part and still shows all', async () => {
+    const f = fixture()
+    const id = crypto.randomUUID()
+    f.rows.set(id, claudeRow(id))
+
+    await f.native(id, 'and the eggs?')
+    await f.service.deleteSession(id)
+    await f.native(id, 'thanks')
+
+    expect(prompts).toHaveLength(2)
+    expect(prompts[1]).toContain('and the eggs?')
+    expect(prompts[1]).not.toContain('toolu_1')
+    expect(prompts[1]).not.toContain('read my notes')
+    const all = [
+      'user: read my notes',
+      'assistant: Milk',
+      'user: and the eggs?',
+      'assistant: ok',
+      'user: thanks',
+      'assistant: ok',
+    ]
+    expect(transcript(f.rows.get(id))).toEqual(all)
+    expect(transcript(await f.service.getRunSnapshot(id))).toEqual(all)
+    expect(f.rows.get(id).messages[1].parts).toHaveLength(3)
+  })
+
+  it('gives the first agent its own part back', async () => {
+    const f = fixture()
+    const id = crypto.randomUUID()
+    await f.native(id, 'one')
+    await (await f.acp(id, 'two')).text()
+    await f.service.deleteSession(id)
+    await f.native(id, 'three')
+
+    expect(prompts.at(-1)).toContain('one')
+    expect(prompts.at(-1)).not.toContain('two')
+    expect(transcript(f.rows.get(id))).toEqual([
+      'user: one',
+      'assistant: ok',
+      'user: two',
+      'assistant: done',
+      'user: three',
+      'assistant: ok',
+    ])
+  })
+})
+
+describe('a saved conversation that cannot be read', () => {
+  it('is not overwritten, and gets the turn once it can be read', async () => {
+    const f = fixture()
+    const id = crypto.randomUUID()
+    f.rows.set(id, claudeRow(id))
+    f.rows.get(id).agentId = 'another-agent'
+
+    readFails = true
+    await (await f.acp(id, 'and the eggs?')).text()
+    expect(transcript(f.rows.get(id))).toEqual([
+      'user: read my notes',
+      'assistant: Milk',
+    ])
+
+    readFails = false
+    await (await f.acp(id, 'thanks')).text()
+    expect(transcript(f.rows.get(id))).toEqual([
+      'user: read my notes',
+      'assistant: Milk',
+      'user: and the eggs?',
+      'assistant: done',
+      'user: thanks',
+      'assistant: done',
+    ])
+  })
+
+  it('keeps its older turns when the same agent continues it', async () => {
+    const f = fixture()
+    const id = crypto.randomUUID()
+    f.rows.set(id, claudeRow(id))
+
+    readFails = true
+    await (await f.acp(id, 'and the eggs?')).text()
+    readFails = false
+    await (await f.acp(id, 'thanks')).text()
+
+    expect(transcript(f.rows.get(id))).toEqual([
+      'user: read my notes',
+      'assistant: Milk',
+      'user: and the eggs?',
+      'assistant: done',
+      'user: thanks',
+      'assistant: done',
+    ])
+  })
+
+  it('keeps its older turns when a model provider continues it', async () => {
+    const f = fixture()
+    const id = crypto.randomUUID()
+    f.rows.set(id, {
+      id,
+      targetType: 'browseros',
+      messages: [message('user', 'plan my trip'), message('assistant', 'Plan')],
+    })
+
+    readFails = true
+    await f.native(id, 'and the hotel?').catch(() => '')
+    readFails = false
+    await f.native(id, 'thanks')
+
+    expect(transcript(f.rows.get(id))).toEqual([
+      'user: plan my trip',
+      'assistant: Plan',
+      'user: thanks',
+      'assistant: ok',
+    ])
+  })
+})
+
+describe('a conversation passed back and forth between agents', () => {
+  it('keeps every turn once and in order, on disk and in the panel', async () => {
+    const f = fixture()
+    const id = crypto.randomUUID()
+    await f.native(id, 'one')
+    await (await f.acp(id, 'two')).text()
+    await f.native(id, 'three')
+    await (await f.acp(id, 'four')).text()
+
+    const expected = [
+      'user: one',
+      'assistant: ok',
+      'user: two',
+      'assistant: done',
+      'user: three',
+      'assistant: ok',
+      'user: four',
+      'assistant: done',
+    ]
+    expect(transcript(f.rows.get(id))).toEqual(expected)
+    const snapshot = await f.service.getRunSnapshot(id)
+    expect(transcript(snapshot)).toEqual(expected)
   })
 })
