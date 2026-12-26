@@ -197,6 +197,32 @@ describe('renderSnapshot', () => {
     expect(out.iframes).toEqual([{ backendNodeId: 8, lineIndex: 1, depth: 0 }])
   })
 
+  test('stitches frames that carry another role, but not boxes with content', () => {
+    const nodes: AXNode[] = [
+      ax('1', 'RootWebArea', { children: ['2', '3', '4', '5'] }),
+      ax('2', 'IframePresentational', {
+        name: name('Card number'),
+        backendDOMNodeId: 8,
+      }),
+      ax('3', 'dialog', { name: name('Sign in'), backendDOMNodeId: 9 }),
+      ax('4', 'PluginObject', { backendDOMNodeId: 10 }),
+      ax('5', 'dialog', { backendDOMNodeId: 11, children: ['6'] }),
+      ax('6', 'button', { name: name('OK'), backendDOMNodeId: 12 }),
+    ]
+    const out = renderSnapshot(nodes, { refs: new RefMap() })
+
+    expect(out.text).toBe(
+      [
+        '- iframe "Card number"',
+        '- dialog "Sign in"',
+        '- PluginObject',
+        '- dialog',
+        '  - button "OK" [ref=e1]',
+      ].join('\n'),
+    )
+    expect(out.iframes.map((frame) => frame.backendNodeId)).toEqual([8, 9, 10])
+  })
+
   test('honours baseDepth for spliced child frames', () => {
     const nodes: AXNode[] = [
       ax('1', 'RootWebArea', { children: ['2'] }),

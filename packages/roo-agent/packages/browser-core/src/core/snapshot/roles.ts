@@ -41,3 +41,36 @@ export const VALUE_ROLES: ReadonlySet<string> = new Set([
   'combobox',
   'spinbutton',
 ])
+
+export const IFRAME_ROLES: ReadonlySet<string> = new Set([
+  'Iframe',
+  'iframe',
+  // <iframe role="presentation"> or role="none"
+  'IframePresentational',
+])
+
+/**
+ * Roles a frame can have in place of an iframe role: the page's own, as in
+ * <iframe role="dialog">, or that of <object> and <embed>. The accessibility
+ * tree shows such a frame as an element with nothing in it.
+ */
+export const POSSIBLE_FRAME_ROLES: ReadonlySet<string> = new Set([
+  'PluginObject',
+  'EmbeddedObject',
+  'alertdialog',
+  'application',
+  'article',
+  'banner',
+  'complementary',
+  'contentinfo',
+  'dialog',
+  'document',
+  'figure',
+  'form',
+  'group',
+  'main',
+  'navigation',
+  'region',
+  'search',
+  'tabpanel',
+])
