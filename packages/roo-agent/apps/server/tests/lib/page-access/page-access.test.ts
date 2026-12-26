@@ -21,6 +21,7 @@ import {
   PageAccess,
   type PageAccessTurn,
 } from '../../../src/lib/page-access/page-access'
+import { buildFilesystemToolSet } from '../../../src/tools/filesystem/build-toolset'
 import { sandboxWorkspacePath } from '../../../src/tools/sandbox/workspace'
 
 const SETTINGS =
@@ -349,9 +350,28 @@ describe('PageAccess', () => {
       ).rejects.toThrow(/not answered yet/)
     })
 
-    it("asks nothing for files in the agent's folders", async () => {
-      await free({ workspaceDir: root }, file('in.txt'))
+    it('asks for what was in the work folder, also after a change', async () => {
+      const outputFiles = createBrowserOutputFileAccess()
+      const turn = { workspaceDir: root, outputFiles }
+      const write = async (path: string, content: string) => {
+        const tool = buildFilesystemToolSet(root, {
+          onFileCreated: (created) => outputFiles.record(created),
+        }).filesystem_write
+        await tool.execute?.({ path, content }, {} as never)
+        return join(root, path)
+      }
+      const notes = file('notes.txt')
+      await gate(turn).admit(pathToFileURL(notes).href)
+      for (const path of [notes, await write('notes.txt', 'changed')]) {
+        await expect(free(turn, path)).rejects.toThrow(/not answered yet/)
+      }
+      const made = await write('new/summary.txt', 'made')
+      await free(turn, made)
+      await write('new/summary.txt', 'made again')
+      await free(turn, made)
+    })
 
+    it("asks nothing for files in the agent's own folder", async () => {
       const before = process.env.ROO_DIR
       process.env.ROO_DIR = root
       try {

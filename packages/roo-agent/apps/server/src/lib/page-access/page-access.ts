@@ -36,8 +36,9 @@ import { type GuardedAddress, guardedAddress } from './guarded-address'
  *
  * The agent's own scripts (the `run` tool) are asked about in the same way,
  * once for all of them. So are files handed to a page, once per file and
- * website: a yes to opening a file is no yes to sending it somewhere. Files
- * the user attached and files the agent made in this run go without.
+ * website: a yes to opening a file is no yes to sending it somewhere, and
+ * neither is choosing the folder it is in. Files the user attached and files
+ * the agent made in this run go without.
  *
  * An answer holds until the run ends: a task that needs a page several times
  * asks once, and the next message starts afresh. Switching to Full access
@@ -192,7 +193,6 @@ export class PageAccess {
     if (
       this.attached.has(openingKey(file)) ||
       this.attached.has(openingKey(path)) ||
-      (await isInside(turn.workspaceDir, { path })) ||
       (await isAttachedFile(turn.outputFiles, path))
     ) {
       return true
