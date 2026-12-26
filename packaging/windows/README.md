@@ -258,6 +258,28 @@ Updates install themselves. The in-app updater does the following:
 4. checks the new version;
 5. starts Roo again.
 
+### When an update is cut off
+
+Setup keeps one complete version of Roo on the disk at every moment, and a mark
+says which one (`installer\versions.iss`). It renames the installed folders to
+`roo-previous-N`, copies the new version, checks every file, and only then
+deletes the mark `roo-previous-N.complete`. That one step switches to the new
+version. Nothing is deleted before it.
+
+| Cut off | On the disk | Complete version | Starting Roo | Running Setup again |
+| --- | --- | --- | --- | --- |
+| while Setup prepares | `roo-previous-N` with copies, no mark | the old one, in its place | starts it | deletes the copies, updates |
+| while the old folders are renamed | mark; some folders in `roo-previous-N`, the others in their place | the old one | renames them back, starts it | the same, then updates |
+| while the new version is copied or checked | mark; all old folders in `roo-previous-N`, an unfinished version in their place | the old one | moves the unfinished one to `roo-old-N`, renames the old one back, starts it | the same, then updates |
+| while the old version is put back | as before, with some folders back already | the old one | continues | continues, then updates |
+| after the mark is gone | the new version in its place, `roo-previous-N` | the new one | starts it | updates; deletes `roo-previous-N` |
+| while `roo-previous-N` is deleted | the new version in its place, part of `roo-old-N` | the new one | starts it | updates; deletes `roo-old-N` |
+
+Without the mark `roo-previous-N` is never used again, whole or not. If another
+program still has a file in it open, it stays until the next Setup. Roo.exe only
+renames; Setup and the uninstaller delete. In an all-users install Roo.exe may
+not change the folder, so it asks to run the installer again.
+
 ## Where Roo keeps its data
 
 Everything Roo writes lives in `%LOCALAPPDATA%\Roo`:
