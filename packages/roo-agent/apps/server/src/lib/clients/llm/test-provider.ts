@@ -25,7 +25,11 @@ export interface ProviderTestResult {
 
 const TEST_PROMPT = "Respond with exactly: 'ok'"
 
-/** A test nobody is waiting for any more is dropped after this long. */
+/**
+ * Upper limit for a test nobody is waiting for any more. A connection that
+ * stays completely silent ends sooner: Bun's fetch closes it after about six
+ * minutes, so a model that takes longer than that to load is still cut off.
+ */
 const ABANDONED_TEST_MS = 10 * 60_000
 
 export async function testProviderConnection(
