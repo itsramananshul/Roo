@@ -176,7 +176,8 @@ export function readNumber(raw: string, hints: NumberHints = {}): ReadNumber {
     return { error: `"${raw}" is not one plain number` }
   }
   const negative =
-    /^\(.*\)$/.test(text) || /^- ?|(?:^|\s)-(?=[^\s\p{L}]*$)/u.test(before)
+    /^\(.*\)$/.test(text) ||
+    /^- ?|(?:^|\s|\p{Sc})-(?=[^\s\p{L}]*$)/u.test(before)
   const signed = (value: string) => ({
     // Drop "1234.50" to "1234.5"; digits past a double's reach stay.
     value: `${negative ? '-' : ''}${value.length <= 15 ? String(Number(value)) : value}`,
