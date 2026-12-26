@@ -24,27 +24,21 @@ import {
 } from '@/components/ui/form'
 import { Input } from '@/components/ui/input'
 import { logError } from '@/lib/log-error'
-import type { LlmHubProvider } from './models'
+import { type LlmHubProvider, toHubUrl } from './models'
 
 const formSchema = z.object({
   name: z
     .string()
+    .trim()
     .min(1, 'Provider name is required')
     .max(50, 'Name must be 50 characters or less'),
   url: z
     .string()
+    .trim()
     .min(1, 'URL is required')
-    .refine(
-      (val) => {
-        try {
-          new URL(val.startsWith('http') ? val : `https://${val}`)
-          return true
-        } catch {
-          return false
-        }
-      },
-      { message: 'Please enter a valid URL' },
-    ),
+    .refine((value) => toHubUrl(value) !== null, {
+      message: 'Please enter a valid URL',
+    }),
 })
 
 type FormValues = z.infer<typeof formSchema>
@@ -80,17 +74,12 @@ export const AddHubProviderDialog: FC<AddHubProviderDialogProps> = ({
   }, [open, initialValues, form])
 
   const onSubmit = async (values: FormValues) => {
-    let url = values.url.trim()
-    if (!url.startsWith('http://') && !url.startsWith('https://')) {
-      url = `https://${url}`
-    }
-    if (url.endsWith('/')) {
-      url = url.slice(0, -1)
-    }
+    const url = toHubUrl(values.url)
+    if (!url) return
 
     // A failed save keeps the dialog and what was typed in it.
     try {
-      await onSave({ name: values.name.trim(), url })
+      await onSave({ name: values.name, url })
     } catch (error) {
       toast.error('Couldn’t save the provider. Please try again.')
       logError(error, { message: 'Failed to save a chat hub provider' })
