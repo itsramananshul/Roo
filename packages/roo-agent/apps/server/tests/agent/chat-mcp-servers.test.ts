@@ -257,7 +257,8 @@ describe.skipIf(!isolated)('rebuilding an open chat', () => {
     const chat = openChat()
     await chat.send('READ PAGE')
     await chat.send('hello', { ...userOnTab(9), accessMode: 'auto' })
-    await chat.send('LOOK', userOnTab(9))
+    // A stricter mode, because a message never loosens it again.
+    await chat.send('LOOK', { ...userOnTab(9), accessMode: 'manual' })
 
     expect(chat.builds()).toBe(3)
     expect(chat.browserCalls.at(-1)?.args.page).toBe(77)
