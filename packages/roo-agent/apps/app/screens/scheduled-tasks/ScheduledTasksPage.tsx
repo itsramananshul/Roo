@@ -17,6 +17,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { logError } from '@/lib/log-error'
 import { runErrorText } from '@/lib/schedules/runError'
 import type { ScheduledJobRun } from '@/lib/schedules/scheduleTypes'
+import { failureReason } from '@/lib/server-error'
 import { useAcpAgents } from '@/modules/agents/agents.hooks'
 import { useLlmProviders } from '@/modules/llm-providers/llm-providers.hooks'
 import {
@@ -152,7 +153,7 @@ export const ScheduledTasksPage: FC = () => {
       await toggleJob(jobId, enabled)
     } catch (error) {
       toast.error('Couldn’t update the scheduled task', {
-        description: error instanceof Error ? error.message : undefined,
+        description: failureReason(error),
       })
       logError(error, { message: 'Failed to toggle a scheduled task' })
     }

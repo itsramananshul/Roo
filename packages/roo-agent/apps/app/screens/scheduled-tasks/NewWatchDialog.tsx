@@ -22,6 +22,7 @@ import {
   FormMessage,
 } from '@/components/ui/form'
 import { Input } from '@/components/ui/input'
+import { failureReason } from '@/lib/server-error'
 import type { NewPageWatch } from '@/modules/schedules/watches.api'
 
 /** Mirrors the server's bounds in lib/watches/watch-input.ts. */
@@ -89,8 +90,7 @@ export const NewWatchDialog: FC<NewWatchDialogProps> = ({
       onOpenChange(false)
     } catch (error) {
       form.setError('root', {
-        message:
-          error instanceof Error ? error.message : 'Could not save the watch',
+        message: failureReason(error) ?? 'Could not save the watch',
       })
     }
   }
