@@ -63,6 +63,31 @@ describe('dbScheduledJobStore.adopt', () => {
   })
 })
 
+describe('dbScheduledJobStore.setDaysRun', () => {
+  test('keeps the days of a job until its time changes', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'roo-jobs-test-'))
+    try {
+      initializeDb({ dbPath: join(dir, 'db', 'roo.sqlite') })
+      const daysRun = [{ day: '2026-06-10', at: 5 }]
+      const daily = { ...baseJob(), scheduleTime: '14:00' }
+      const { updatedAt } = await dbScheduledJobStore.upsert(daily)
+      await Bun.sleep(5)
+      await dbScheduledJobStore.setDaysRun(JOB_ID, daysRun)
+      expect(await dbScheduledJobStore.get(JOB_ID)).toMatchObject({
+        daysRun,
+        updatedAt,
+      })
+      await dbScheduledJobStore.upsert({ ...daily, lastRunAt: 5, name: 'New' })
+      expect((await dbScheduledJobStore.get(JOB_ID))?.daysRun).toEqual(daysRun)
+      await dbScheduledJobStore.upsert({ ...daily, scheduleTime: '16:00' })
+      expect((await dbScheduledJobStore.get(JOB_ID))?.daysRun).toBeNull()
+    } finally {
+      closeDb()
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+})
+
 describe('dbScheduledJobRunStore', () => {
   const tempDirs: string[] = []
 

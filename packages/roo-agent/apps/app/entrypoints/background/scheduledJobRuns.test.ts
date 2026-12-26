@@ -18,6 +18,18 @@ const createdAlarms: string[] = []
 mock.module('@/lib/schedules/thisWorker', () => ({
   thisWorker: async () => ({ profileId: 'p', workerId: 'w', ownSetup: false }),
 }))
+const stored = new Map<string, unknown>()
+mock.module('@wxt-dev/storage', () => ({
+  storage: {
+    getItem: async (key: string) => stored.get(key) ?? null,
+    setItem: async (key: string, value: unknown) => {
+      stored.set(key, value)
+    },
+    removeItem: async (key: string) => {
+      stored.delete(key)
+    },
+  },
+}))
 mock.module('@/modules/schedules/schedules.api', () => ({
   claimScheduledRun: async (_jobId: string, run: RunIdentity) => ({
     state: 'granted',

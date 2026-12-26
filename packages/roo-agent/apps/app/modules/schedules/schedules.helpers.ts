@@ -20,6 +20,7 @@ export interface ScheduledJobRow {
   notifyOnFailure?: boolean
   homeProfileId?: string | null
   homeSince?: number | null
+  daysRun?: Array<{ day: string; at: number }> | null
   createdAt: number
   updatedAt: number
 }
@@ -69,6 +70,7 @@ export function toScheduledJob(row: ScheduledJobRow): ScheduledJob {
     notifyOnFailure: row.notifyOnFailure,
     homeProfileId: orUndefined(row.homeProfileId ?? null),
     homeSince: toIso(row.homeSince ?? null),
+    daysRun: orUndefined(row.daysRun ?? null),
     // Not nullable in the database, so these always convert.
     createdAt: new Date(row.createdAt).toISOString(),
     updatedAt: new Date(row.updatedAt).toISOString(),

@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from 'bun:test'
 import type {
+  DayRun,
   ScheduledJobRow,
   ScheduledJobRunRow,
 } from '../../../src/lib/db/schema'
@@ -14,14 +15,21 @@ let skippedAt: number | undefined
 const workingChats = new Set<string>()
 const stoppedChats: string[] = []
 const endedChats = new Map<string, 'completed' | 'failed'>()
+let daysRun: DayRun[] | null = null
 const rows = new Map<string, ScheduledJobRunRow>()
+
+const job = () =>
+  ({ id: JOB, homeProfileId: home, homeSince, daysRun }) as ScheduledJobRow
 
 function setUp({ sinceStart = 60 * 60_000 } = {}) {
   now = 0
   const claims = new RunClaims({
     jobs: {
-      get: async () =>
-        ({ id: JOB, homeProfileId: home, homeSince }) as ScheduledJobRow,
+      get: async () => job(),
+      list: async () => [job()],
+      setDaysRun: async (_id, days) => {
+        daysRun = days
+      },
       adopt: async (_id, profileId) => {
         home ??= profileId
       },
@@ -87,7 +95,67 @@ beforeEach(() => {
   workingChats.clear()
   endedChats.clear()
   stoppedChats.length = 0
+  daysRun = null
   rows.clear()
+})
+
+describe('the local days of a daily job', () => {
+  const HOUR = 60 * 60_000
+  const on = (day: string, overrides: Partial<RunClaim> = {}) =>
+    claim('a', { slot: `daily-1400-${day}`, day, ...overrides })
+
+  it('have one run each, also after a restart', async () => {
+    expect((await setUp().claim(on('2026-06-10'))).state).toBe('granted')
+    const restarted = setUp()
+    expect((await restarted.claim(on('2026-06-10'))).state).toBe('done')
+    const before = on('2026-06-09')
+    expect((await restarted.claim(before)).state).toBe('granted')
+    restarted.settle(before)
+    expect((await restarted.claim(on('2026-06-11'))).state).toBe('granted')
+    expect(daysRun?.map(({ day }) => day)).toEqual([
+      '2026-06-10',
+      '2026-06-09',
+      '2026-06-11',
+    ])
+  })
+
+  it('leave room for the retry and the take-over of a run', async () => {
+    await setUp().claim(on('2026-06-10'))
+    const retry = on('2026-06-10', { attempt: 2 })
+    expect((await setUp().claim(retry)).state).toBe('granted')
+    const again = on('2026-06-10', { again: true })
+    expect((await setUp().claim(again)).state).toBe('granted')
+    expect(daysRun).toHaveLength(1)
+  })
+
+  it('come again when the clock was set back by days', async () => {
+    const claims = setUp({ sinceStart: 48 * HOUR })
+    const ahead = on('2026-06-12')
+    await claims.claim(ahead)
+    claims.settle({ ...ahead, slot: 'daily-1400-2026-06-12' })
+    now = HOUR
+    await claims.forgetFutureRuns()
+    now = 48 * HOUR
+    expect((await claims.claim(on('2026-06-12'))).state).toBe('granted')
+  })
+
+  it('do not come again when it was set back by an hour', async () => {
+    const claims = setUp({ sinceStart: 48 * HOUR })
+    await claims.claim(on('2026-06-12'))
+    now = 47 * HOUR
+    await claims.forgetFutureRuns()
+    const restarted = setUp({ sinceStart: 48 * HOUR })
+    expect((await restarted.claim(on('2026-06-12'))).state).toBe('done')
+  })
+
+  it('count for a job set up while the clock was ahead', async () => {
+    home = 'a'
+    homeSince = 100 * HOUR
+    const slotStart = 40 * HOUR
+    const claims = setUp({ sinceStart: 40 * HOUR })
+    const answer = await claims.claim(on('2026-06-10', { slotStart }))
+    expect(answer.state).toBe('granted')
+  })
 })
 
 describe('scheduled run claims', () => {
@@ -729,5 +797,42 @@ describe('stopping a run', () => {
     } as never)
     expect(await claims.stopRun(run.runId)).toBe(false)
     expect(rows.get(run.runId)?.status).toBe('completed')
+  })
+})
+
+describe('days and a run that is still going', () => {
+  const days = (day: string) => ({ slot: `daily-${day}`, day })
+  const working = async () => {
+    const claims = setUp()
+    open(claims, 'a')
+    const run = claim('a', days('2026-03-01'))
+    await claims.claim(run)
+    workingChats.add(run.conversationId)
+    return { claims, run }
+  }
+
+  it('counts a skipped day, also under another time', async () => {
+    const { claims } = await working()
+    const next = claim('a', days('2026-03-02'))
+    expect((await claims.claim(next)).state).toBe('skipped')
+    expect(daysRun?.map(({ day }) => day)).toEqual(['2026-03-01', '2026-03-02'])
+  })
+
+  it('notes a day without a run and leaves the working run alone', async () => {
+    const { claims, run } = await working()
+    claims.settle({ ...run, failed: true })
+    const note = claim('a', { ...days('2026-03-02'), noteOnly: true })
+    expect(await claims.claim(note)).toMatchObject({
+      state: 'granted',
+      run: { runId: note.runId },
+      resumed: false,
+    })
+    expect((await claims.claim({ ...note, runId: 'other' })).state).toBe('done')
+    expect(claims.liveRunIds()).toEqual([])
+    // The next real run still carries on with the agent at work.
+    expect(await claims.claim(claim('a', days('2026-03-03')))).toMatchObject({
+      run: { runId: run.runId },
+      resumed: true,
+    })
   })
 })

@@ -328,6 +328,11 @@ const currentMigrationHistory = [
     hash: 'abd7139be784bcd179e1b79a98771ad8dd020fd56fee852ad4dc390c984297cb',
     createdAt: 1798266141353,
   },
+  {
+    tag: '0026_scheduled_job_days',
+    hash: '7489c11ac4e41edf6428c18f2b740c6cd22204ab46f9f7deba9ee0966bb0082b',
+    createdAt: 1798273275228,
+  },
 ]
 
 // TODO(nikhil): Remove this fallback once Windows/Linux packaging always includes Drizzle migrations.
@@ -383,6 +388,7 @@ const currentSchemaStatements = [
       notify_on_failure integer DEFAULT true NOT NULL,
       home_profile_id text,
       home_since integer,
+      days_run text,
       created_at integer NOT NULL,
       updated_at integer NOT NULL,
       FOREIGN KEY (provider_id) REFERENCES providers(id) ON UPDATE no action ON DELETE set null
@@ -772,6 +778,8 @@ const currentColumnBackfills: ReadonlyArray<{
   // 0024
   { table: 'scheduled_jobs', column: 'home_profile_id', definition: 'text' },
   { table: 'scheduled_jobs', column: 'home_since', definition: 'integer' },
+  // 0026
+  { table: 'scheduled_jobs', column: 'days_run', definition: 'text' },
 ]
 
 /**

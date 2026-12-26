@@ -20,6 +20,7 @@ const RETRY_ALARM_PREFIX = 'scheduled-retry:'
 
 /** Minutes to wait before attempt n+1 after attempt n failed: 1, 5, 15, 30, 60… */
 const BACKOFF_MINUTES = [1, 5, 15, 30, 60] as const
+export const LONGEST_RETRY_MINUTES = 60
 
 export function retryDelayMinutes(failedAttempt: number): number {
   const index = Math.max(0, failedAttempt - 1)
@@ -56,6 +57,8 @@ export interface RetryPolicy {
    * count as the same occurrence. Absent for a run the user started.
    */
   dueAt?: number
+  /** Which occurrence that was; absent while the job cannot be read. */
+  slot?: string
 }
 
 export interface RetryAlarm extends RetryPolicy {
@@ -65,7 +68,7 @@ export interface RetryAlarm extends RetryPolicy {
 
 /**
  * `scheduled-retry:<attempt>:<jobId>`, or with a policy
- * `scheduled-retry:<attempt>.<maxRetries>.<0|1>[.<dueAt>]:<jobId>`.
+ * `scheduled-retry:<attempt>.<maxRetries>.<0|1>[.<dueAt>[.<slot>]]:<jobId>`.
  */
 export function retryAlarmName(
   jobId: string,
@@ -79,6 +82,7 @@ export function retryAlarmName(
           policy.maxRetries,
           policy.notifyOnFailure ? 1 : 0,
           ...(policy.dueAt === undefined ? [] : [policy.dueAt]),
+          ...(policy.dueAt === undefined || !policy.slot ? [] : [policy.slot]),
         ].join('.')
       : `${attempt}`
   return `${RETRY_ALARM_PREFIX}${encoded}:${jobId}`
@@ -89,7 +93,7 @@ export function parseRetryAlarm(name: string): RetryAlarm | null {
   const rest = name.slice(RETRY_ALARM_PREFIX.length)
   const separator = rest.indexOf(':')
   if (separator <= 0) return null
-  const [attemptPart, maxPart, notifyPart, duePart] = rest
+  const [attemptPart, maxPart, notifyPart, duePart, slot] = rest
     .slice(0, separator)
     .split('.')
   const attempt = Number(attemptPart)
@@ -108,6 +112,7 @@ export function parseRetryAlarm(name: string): RetryAlarm | null {
       maxRetries,
       notifyOnFailure: notifyPart === '1',
       ...(duePart && { dueAt: Number(duePart) }),
+      ...(slot && { slot }),
     }
   }
   return { jobId, attempt }

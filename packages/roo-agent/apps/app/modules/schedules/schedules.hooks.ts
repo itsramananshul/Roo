@@ -5,7 +5,10 @@ import {
   type RunScheduledJobResponse,
   sendScheduleMessage,
 } from '@/lib/messaging/schedules/scheduleMessages'
-import { createAlarmFromJob } from '@/lib/schedules/createAlarmFromJob'
+import {
+  clearJobAlarm,
+  createAlarmFromJob,
+} from '@/lib/schedules/createAlarmFromJob'
 import { clearRetryAlarms } from '@/lib/schedules/retry'
 import type {
   ScheduledJob,
@@ -33,8 +36,6 @@ const homeHere = async () => ({
   homeProfileId: await browserProfileId(),
   homeSince: new Date().toISOString(),
 })
-
-const getAlarmName = (jobId: string) => `scheduled-job-${jobId}`
 
 export const useScheduledJobsQuery = createQuery<ScheduledJob[]>({
   queryKey: ['scheduled-jobs'],
@@ -101,7 +102,7 @@ export function useScheduledJobs(): UseScheduledJobsReturn {
       await putScheduledJob(job)
       // The alarm is the thing that actually makes a schedule fire, so it is
       // rebuilt from the saved job rather than the requested one.
-      await chrome.alarms.clear(getAlarmName(job.id))
+      await clearJobAlarm(job.id)
       if (job.enabled) await createAlarmFromJob(job)
       // A pending retry of a job the user just paused would run anyway.
       else await clearRetryAlarms(job.id)
@@ -114,7 +115,7 @@ export function useScheduledJobs(): UseScheduledJobsReturn {
       // Runs are removed with the job by the cascade on the row. The alarms go
       // last: a task that could not be deleted has to keep running.
       await deleteScheduledJob(id)
-      await chrome.alarms.clear(getAlarmName(id))
+      await clearJobAlarm(id)
       await clearRetryAlarms(id)
     },
     onSuccess: () => {

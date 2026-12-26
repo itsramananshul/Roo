@@ -1,0 +1,1 @@
+ALTER TABLE `scheduled_jobs` ADD `days_run` text;
