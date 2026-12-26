@@ -137,7 +137,8 @@ export function parseMarkedSnippet(marked: string): {
   let snippet = ''
   const highlights: Array<[number, number]> = []
   let openAt: number | null = null
-  for (const char of marked) {
+  // Collapsed first, so the ranges fit the text they are returned with.
+  for (const char of marked.replace(/\s+/g, ' ').trim()) {
     if (char === MATCH_OPEN) {
       openAt = snippet.length
     } else if (char === MATCH_CLOSE) {
@@ -149,7 +150,7 @@ export function parseMarkedSnippet(marked: string): {
       snippet += char
     }
   }
-  return { snippet: snippet.replace(/\s+/g, ' ').trim(), highlights }
+  return { snippet, highlights }
 }
 
 /** Collapses whitespace runs and strips the control characters snippet markup relies on. */
