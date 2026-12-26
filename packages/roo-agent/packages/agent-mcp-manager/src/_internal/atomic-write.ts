@@ -41,7 +41,7 @@ export async function atomicWriteFile(
       // ignore
     }
     if (READ_ONLY_CODES.has((err as NodeJS.ErrnoException).code ?? '')) {
-      throw new ConfigNotWritableError(file, target, { cause: err })
+      throw await notWritable(file, target, true, err)
     }
     throw err
   }
@@ -55,12 +55,27 @@ export async function refuseReadOnly(file: string): Promise<string> {
   const target = await resolveLinks(file)
   // Writing replaces the file, which a read-only one would not stop.
   for (const place of [target, path.dirname(target)]) {
-    await fsp.access(place, fsp.constants.W_OK).catch((cause) => {
+    await fsp.access(place, fsp.constants.W_OK).catch(async (cause) => {
       if (!['EACCES', 'EPERM', 'EROFS'].includes(cause.code)) return
-      throw new ConfigNotWritableError(file, target, { cause })
+      throw await notWritable(file, target, place !== target, cause)
     })
   }
   return target
+}
+
+async function notWritable(
+  file: string,
+  target: string,
+  isFolder: boolean,
+  cause: unknown,
+): Promise<ConfigNotWritableError> {
+  const info = await fsp.lstat(file).catch(() => undefined)
+  const isLink = info?.isSymbolicLink() ?? false
+  return new ConfigNotWritableError(
+    file,
+    { target, isLink, isFolder },
+    { cause },
+  )
 }
 
 /**
