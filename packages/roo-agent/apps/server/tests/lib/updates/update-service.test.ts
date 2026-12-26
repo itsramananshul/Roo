@@ -14,6 +14,7 @@ import { createUpdatesRoutes } from '../../../src/api/routes/updates'
 import {
   downloadReleaseAsset,
   parseSha256Digest,
+  renameWhenFree,
 } from '../../../src/lib/updates/asset-download'
 import { resolveUpdateRepo } from '../../../src/lib/updates/github-releases'
 import {
@@ -332,6 +333,29 @@ describe('download', () => {
   it('refuses plain-http download URLs in production mode', async () => {
     const { service } = makeService({ allowLoopbackHttp: false })
     await expect(service.startDownload()).rejects.toThrow('non-HTTPS')
+  })
+
+  it('waits for another program to let go of the finished file', async () => {
+    const failing = (code: string, times: number) => {
+      let calls = 0
+      const renameImpl = async () => {
+        calls++
+        if (calls <= times) throw Object.assign(new Error(code), { code })
+      }
+      return { renameImpl, delayMs: 0, calls: () => calls }
+    }
+    const busy = failing('EBUSY', 3)
+    await renameWhenFree('a.part', 'a', busy)
+    expect(busy.calls()).toBe(4)
+
+    const missing = failing('ENOENT', 1)
+    await expect(renameWhenFree('a.part', 'a', missing)).rejects.toThrow(
+      'ENOENT',
+    )
+    expect(missing.calls()).toBe(1)
+
+    const never = failing('EPERM', Number.POSITIVE_INFINITY)
+    await expect(renameWhenFree('a.part', 'a', never)).rejects.toThrow('EPERM')
   })
 
   it('parses GitHub digests', () => {
