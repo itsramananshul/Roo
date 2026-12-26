@@ -25,17 +25,24 @@
 import { createHash } from 'node:crypto'
 import { accessSync, constants, existsSync } from 'node:fs'
 import {
-  cp,
+  lstat,
   mkdir,
   readdir,
   readFile,
   rm,
-  stat,
   writeFile,
 } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, join, win32 } from 'node:path'
 import { getDataDir } from '../../lib/data-dir'
+import {
+  makeFolderWithoutLinks,
+  writeWithoutLinks,
+} from '../filesystem/no-links'
+import {
+  OutsideWorkspaceError,
+  resolveWorkspaceWritePathFromRoot,
+} from '../filesystem/path-boundary'
 import {
   buildComputeProfile,
   confinedArgv,
@@ -614,17 +621,40 @@ async function copyWorkspaceCaches(
   workspace: string,
   runtime: PythonRuntime,
 ): Promise<string> {
-  const target = join(workspace, '.cache', 'matplotlib')
-  await mkdir(target, { recursive: true })
-  await mkdir(join(workspace, '.tmp'), { recursive: true })
+  await makeWorkspaceFolder(workspace, '.tmp')
+  const config = join('.cache', 'matplotlib')
+  const target = await makeWorkspaceFolder(workspace, config)
+  if (!target) return join(workspace, config)
   const files = await readdir(runtime.mplConfigDir).catch(() => [] as string[])
   for (const name of files.filter((file) => file.startsWith('fontlist'))) {
     const dest = join(target, name)
-    const exists = await stat(dest).then(
+    const exists = await lstat(dest).then(
       () => true,
       () => false,
     )
-    if (!exists) await cp(join(runtime.mplConfigDir, name), dest)
+    if (!exists) {
+      const cache = await readFile(join(runtime.mplConfigDir, name))
+      await writeWithoutLinks(dest, cache)
+    }
   }
   return target
+}
+
+/**
+ * Creates a folder in the workspace and returns its real path, or null when
+ * code there made it a link to somewhere else. Python cannot write to such a
+ * folder either, but it runs without one.
+ */
+async function makeWorkspaceFolder(
+  workspace: string,
+  path: string,
+): Promise<string | null> {
+  try {
+    const folder = await resolveWorkspaceWritePathFromRoot(workspace, path)
+    await makeFolderWithoutLinks(folder)
+    return folder
+  } catch (error) {
+    if (error instanceof OutsideWorkspaceError) return null
+    throw error
+  }
 }

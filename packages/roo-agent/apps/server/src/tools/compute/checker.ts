@@ -16,10 +16,17 @@
  */
 
 import { randomUUID } from 'node:crypto'
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { readFile, rm } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { z } from 'zod/v4'
-import { resolveWorkspacePathFromRoot } from '../filesystem/path-boundary'
+import {
+  makeFolderWithoutLinks,
+  writeWithoutLinks,
+} from '../filesystem/no-links'
+import {
+  resolveWorkspacePathFromRoot,
+  resolveWorkspaceWritePathFromRoot,
+} from '../filesystem/path-boundary'
 import { sandboxPathResolver } from '../sandbox/operations'
 import { ensureSandboxWorkspace } from '../sandbox/workspace'
 import {
@@ -366,9 +373,9 @@ async function prepare(
   if (language === 'python') {
     const runtime = await ensurePythonRuntime(ctx.signal)
     if (runtime.setupNote) notes.push(runtime.setupNote)
-    await writeFile(source, code, 'utf-8')
+    await writeWithoutLinks(source, code)
     const harness = join(dir, 'harness.py')
-    if (args.function) await writeFile(harness, PYTHON_HARNESS, 'utf-8')
+    if (args.function) await writeWithoutLinks(harness, PYTHON_HARNESS)
     const python = await directPython(runtime)
     return {
       argv: () => [
@@ -391,9 +398,9 @@ async function prepare(
     const bun = findBun()
     if (!bun) return fail(missingToolchain(language))
     const body = args.function ? `${code}${jsFooter(args.function)}` : code
-    await writeFile(source, body, 'utf-8')
+    await writeWithoutLinks(source, body)
     const harness = join(dir, 'harness.mjs')
-    if (args.function) await writeFile(harness, JS_HARNESS, 'utf-8')
+    if (args.function) await writeWithoutLinks(harness, JS_HARNESS)
     return {
       argv: () => [bun, '--no-install', args.function ? harness : source],
       stdinFor,
@@ -413,7 +420,7 @@ async function prepare(
   if (language === 'c' || language === 'cpp') {
     const clang = findClang()
     if (!clang) return fail(missingToolchain(language))
-    await writeFile(source, code, 'utf-8')
+    await writeWithoutLinks(source, code)
     const binary = join(dir, 'solution')
     const compiler = language === 'c' ? clang.cc : clang.cxx
     const std = language === 'c' ? '-std=c17' : '-std=c++20'
@@ -438,7 +445,7 @@ async function prepare(
 
   const jdk = findJdk()
   if (!jdk) return fail(missingToolchain('java'))
-  await writeFile(source, code, 'utf-8')
+  await writeWithoutLinks(source, code)
   const jdkReadable = [realDir(jdk.home)]
   const result = await compile(
     [jdk.javac, '-encoding', 'UTF-8', '-d', dir, source],
@@ -656,9 +663,11 @@ export async function runCodeCheck(
           : `Test ${misfit + 1} has args/expected; set \`function\` for function tests, or use stdin/expected_stdout.`,
       )
     }
-    dir = join(workspace, '.check', randomUUID())
-    await mkdir(dir, { recursive: true })
-    await mkdir(join(dir, '.tmp'), { recursive: true })
+    dir = await resolveWorkspaceWritePathFromRoot(
+      workspace,
+      join('.check', randomUUID()),
+    )
+    await makeFolderWithoutLinks(join(dir, '.tmp'))
     const notes: string[] = []
     const rounded = args.tests.flatMap((test, index) =>
       hasRoundedInteger([test.args, test.expected]) ? [index + 1] : [],
