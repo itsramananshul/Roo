@@ -282,7 +282,8 @@ async function search(
     options.since ?? 0,
     retentionCutoff(settings.retentionDays, now),
   )
-  const site = options.site ? normalizeDomainEntry(options.site) : null
+  const typedSite = options.site ? normalizeDomainEntry(options.site) : null
+  const site = typedSite ? toUrlHost(typedSite) : null
   const siteFilter = site
     ? sql`AND (p.host = ${site} OR p.host LIKE ${`%.${site}`})`
     : sql``
