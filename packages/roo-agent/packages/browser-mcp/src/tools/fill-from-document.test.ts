@@ -743,7 +743,15 @@ describe('fill_from_document tool', () => {
           {
             name: 'Order',
             header: ['First', 'Quantity', 'Full name', 'City', 'Total amount'],
-            rows: [['Ada', 3, '=A2&" Lovelace"', 'London', '=B2*2']],
+            rows: [
+              [
+                'Ada',
+                3,
+                { formula: 'A2&" Lovelace"' },
+                'London',
+                { formula: 'B2*2' },
+              ],
+            ],
           },
         ],
       },

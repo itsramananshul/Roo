@@ -13,6 +13,7 @@ const MAX_SHEETS = 50
 const MAX_ROWS = 100_000
 
 const cellInput = z.union([z.string(), z.number(), z.boolean(), z.null()])
+const formulaInput = z.object({ formula: z.string().min(1) }).strict()
 
 const sheetInput = z
   .object({
@@ -22,10 +23,10 @@ const sheetInput = z
       .optional()
       .describe('Header row, shown bold and frozen.'),
     rows: z
-      .array(z.array(cellInput))
+      .array(z.array(z.union([cellInput, formulaInput])))
       .max(MAX_ROWS)
       .describe(
-        'Data rows. Numbers and booleans stay typed; a string starting with "=" is a formula, e.g. "=SUM(B2:B9)".',
+        'Data rows. Numbers and booleans stay typed; strings are always plain text. Write a formula as {"formula": "SUM(B2:B9)"}, never with text copied from a page.',
       ),
     widths: z
       .array(z.number().positive().max(255))
@@ -47,7 +48,7 @@ function fileName(path: string): string {
 export const document_xlsx = defineTool({
   name: 'document_xlsx',
   description:
-    'Create an Excel (.xlsx) workbook and save it as a file, returning its path. One or more sheets, each with an optional bold, frozen header row, typed cells, column widths and formulas (strings starting with "="). For a single plain table that other tools will read, document_csv is simpler.',
+    'Create an Excel (.xlsx) workbook and save it as a file, returning its path. One or more sheets, each with an optional bold, frozen header row, typed cells, column widths and formulas (cells written as {"formula": "SUM(B2:B9)"}). For a single plain table that other tools will read, document_csv is simpler.',
   input: z
     .object({
       sheets: z.array(sheetInput).min(1).max(MAX_SHEETS),
@@ -70,7 +71,6 @@ export const document_xlsx = defineTool({
         rows: sheet.rows as CellValue[][],
         widths: sheet.widths,
         freezeHeader: sheet.freezeHeader,
-        formulas: true,
       })),
     )
     const path = await writeNamedToolOutputFile({
@@ -79,8 +79,14 @@ export const document_xlsx = defineTool({
       content: bytes,
     })
     const rows = args.sheets.reduce((sum, sheet) => sum + sheet.rows.length, 0)
+    const keptAsText = args.sheets
+      .flatMap((sheet) => sheet.rows.flat())
+      .filter((cell) => typeof cell === 'string' && cell.startsWith('=')).length
+    const note = keptAsText
+      ? `\n${keptAsText} cell(s) starting with "=" were saved as text. If you wrote them as formulas, create the file again with {"formula": "..."} cells.`
+      : ''
     return textResult(
-      `Saved the workbook (${args.sheets.length} sheet(s), ${rows} rows, ${bytes.length} bytes) to: ${path}`,
+      `Saved the workbook (${args.sheets.length} sheet(s), ${rows} rows, ${bytes.length} bytes) to: ${path}${note}`,
       {
         filename: fileName(path),
         path,

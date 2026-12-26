@@ -77,7 +77,7 @@ It shows a plan first, never submits, and never fills passwords, card numbers or
 |---|---|---|
 | `document_pdf` | PDF | HTML the agent writes, with its own CSS; paper size, orientation, backgrounds. Rendered in a throwaway background tab |
 | `document_docx` | Word | Markdown (headings, nested lists, pipe tables, code, quotes, bold/italic/links) and/or structured blocks, including page breaks |
-| `document_xlsx` | Excel | One or more sheets with a bold frozen header row, typed cells, column widths and `=` formulas |
+| `document_xlsx` | Excel | One or more sheets with a bold frozen header row, typed cells, column widths and formulas; copied text that starts with `=` stays text |
 | `document_csv` | CSV | Header plus rows (RFC 4180, UTF-8) |
 | `document_pptx` | PowerPoint | Deck title and subtitle, one slide per entry with bullets, speaker notes (16:9) |
 | `pdf` | PDF | The page the browser is on, printed as-is |

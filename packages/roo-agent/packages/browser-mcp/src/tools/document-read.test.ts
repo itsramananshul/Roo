@@ -191,7 +191,7 @@ describe('document_parse_invoice', () => {
             rows: [
               ['Invoice No', 'INV-77'],
               ['Subtotal', 100],
-              ['Total due', '=B2*1.2'],
+              ['Total due', { formula: 'B2*1.2' }],
             ],
           },
         ],
