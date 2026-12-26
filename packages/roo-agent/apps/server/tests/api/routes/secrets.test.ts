@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'bun:test'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createSecretsRoutes } from '../../../src/api/routes/secrets'
@@ -24,6 +24,7 @@ function app() {
   const totp = new TotpStore(dir, vault)
   const states = new StorageStateStore(dir, vault)
   return {
+    dir,
     routes: createSecretsRoutes({
       totp: () => totp,
       storageStates: () => states,
@@ -66,6 +67,55 @@ describe('/secrets', () => {
 
     const removed = await routes.request(`/totp/${id}`, { method: 'DELETE' })
     expect((await removed.json()).entries).toEqual([])
+  })
+
+  it('says where a damaged key file is until the user deletes it', async () => {
+    const { routes, dir } = app()
+    const settings = async () => (await routes.request('/totp')).json()
+    const path = join(dir, 'totp.json')
+    const text = '{"enabled": true, "entr'
+    writeFileSync(path, text)
+    expect(await settings()).toEqual({
+      enabled: false,
+      entries: [],
+      damagedFiles: [path],
+    })
+
+    const on = await routes.request('/totp/settings', {
+      ...json({ enabled: true }),
+      method: 'PUT',
+    })
+    const { damagedFiles } = await on.json()
+    expect(damagedFiles).toHaveLength(1)
+    expect(damagedFiles[0]).toStartWith(`${path}.corrupt-`)
+    expect(readFileSync(damagedFiles[0], 'utf8')).toBe(text)
+    expect(await settings()).toEqual({
+      enabled: true,
+      entries: [],
+      damagedFiles,
+    })
+
+    rmSync(damagedFiles[0])
+    expect(await settings()).toEqual({ enabled: true, entries: [] })
+  })
+
+  it('says what to do when the file with the encryption key is damaged', async () => {
+    const { routes, dir } = app()
+    const path = join(dir, 'vault.key')
+    writeFileSync(path, 'too short')
+    const add = () =>
+      routes.request('/totp', json({ site: 'github.com', key: KEY }))
+    const refused = await add()
+    expect(refused.status).toBe(400)
+    const { error } = await refused.json()
+    expect(error).toContain('is damaged')
+    expect(error).toContain(path)
+    expect(error).toContain('move the file away')
+    expect(readFileSync(path, 'utf8')).toBe('too short')
+
+    // What the message advises works without a restart.
+    rmSync(path)
+    expect((await add()).status).toBe(201)
   })
 
   it('rejects a bad setup key with a readable error', async () => {

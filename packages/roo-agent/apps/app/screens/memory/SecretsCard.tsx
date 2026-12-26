@@ -3,6 +3,7 @@ import { KeyRound, Trash2 } from 'lucide-react'
 import type { FC } from 'react'
 import { useForm } from 'react-hook-form'
 import { z } from 'zod/v3'
+import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import {
   Card,
@@ -91,6 +92,27 @@ export const SecretsCard: FC = () => {
           <p className="text-destructive text-sm">
             Could not load two-factor settings: {totpError.message}
           </p>
+        )}
+        {totp?.damagedFiles && (
+          <Alert variant="destructive">
+            <AlertDescription>
+              <p>
+                The file with your two-factor keys was damaged, so Roo could not
+                read the keys in it. Nothing was deleted. The damaged file is
+                kept here:
+              </p>
+              {totp.damagedFiles.map((path) => (
+                <p key={path} className="break-all font-mono text-xs">
+                  {path}
+                </p>
+              ))}
+              <p>
+                Turn on two-factor codes and add your keys again. When you no
+                longer need the damaged file, delete it and this message goes
+                away.
+              </p>
+            </AlertDescription>
+          </Alert>
         )}
         <div className="flex items-center justify-between gap-4">
           <div>

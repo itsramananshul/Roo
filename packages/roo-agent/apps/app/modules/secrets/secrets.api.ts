@@ -20,6 +20,8 @@ export interface TotpEntry {
 export interface TotpSettings {
   enabled: boolean
   entries: TotpEntry[]
+  /** Damaged key files the server found, which are kept for the user. */
+  damagedFiles?: string[]
 }
 
 export interface SavedSession {

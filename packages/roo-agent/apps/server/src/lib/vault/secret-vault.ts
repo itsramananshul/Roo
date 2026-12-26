@@ -157,7 +157,9 @@ export function fileKeyProvider(dir: string): VaultKeyProvider {
     try {
       const key = Buffer.from((await readFile(path, 'utf8')).trim(), 'base64')
       if (key.length === KEY_BYTES) return key
-      throw new Error('The vault key file is damaged.')
+      throw new Error(
+        `The file with Roo's encryption key (${path}) is damaged. Nothing was changed, but saved keys and sign-ins cannot be opened and new ones cannot be saved. If you have a backup of the file, put it back. If not, move the file away and save again: Roo then makes a new key. After that, add your two-factor keys and sign-ins again.`,
+      )
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
       return undefined
