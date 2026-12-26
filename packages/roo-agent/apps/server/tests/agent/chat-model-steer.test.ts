@@ -260,15 +260,15 @@ function fixture(options: {
     await service.stop(conversationId)
   }
   liveRuns.add(stopRun)
-  const send = async (message: string) => {
+  const send = async (message: string, extra: object = {}) => {
     const guard = setTimeout(() => void stopRun(), RUN_GUARD_MS)
     try {
-      return await sendOnce(message)
+      return await sendOnce(message, extra)
     } finally {
       clearTimeout(guard)
     }
   }
-  const sendOnce = async (message: string) => {
+  const sendOnce = async (message: string, extra: object) => {
     const response = await service.processMessage(
       {
         target: { type: 'browseros' },
@@ -281,6 +281,7 @@ function fixture(options: {
         memoryEnabled: false,
         mode: 'agent',
         isScheduledTask: options.scheduled ?? false,
+        ...extra,
       } as never,
       new AbortController().signal,
     )
@@ -319,6 +320,28 @@ afterEach(async () => {
 })
 
 describe.skipIf(!isolated)('model-path steering', () => {
+  it('sends the selected text again when the provider fails after the first thoughts', async () => {
+    const { agent, prompts, send } = fixture({
+      script: (call) =>
+        call === 0
+          ? [
+              { type: 'reasoning-start', id: 'r' },
+              { type: 'reasoning-delta', id: 'r', delta: 'Let me see.' },
+              { type: 'error', error: new Error('Overloaded') },
+            ]
+          : textParts('4,212 euros'),
+    })
+
+    await send('What is the total?', { selectedText: 'TOTAL DUE 4,212' })
+
+    expect(prompts).toHaveLength(2)
+    expect(promptTexts(prompts[1]).join()).toContain('TOTAL DUE 4,212')
+    expect(agent.messages.map((message) => message.role)).toEqual([
+      'user',
+      'assistant',
+    ])
+  })
+
   it('puts a steer after the latest message of the current turn, exactly once, in the prompt and in history', async () => {
     let conversationId = ''
     let runs!: ConversationRuns

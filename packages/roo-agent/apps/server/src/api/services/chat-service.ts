@@ -1556,15 +1556,20 @@ export class ChatService {
   /**
    * Takes the user message a failed, output-free turn left at the end of the
    * native session's history, so re-running that turn does not add it twice.
+   * Thoughts the turn had before it failed go too: they are no answer yet.
    * False when the history does not end on exactly that message.
    */
   private dropUnansweredUserMessage(request: HydratedChatRequest): boolean {
     const session = this.deps.sessionStore.get(request.conversationId)
     const messages = session?.agent.messages
-    const last = messages?.at(-1)
-    if (!session || !messages || last?.role !== 'user') return false
+    if (!session || !messages) return false
+    const index = messages.findLastIndex(
+      (message) => message.role !== 'assistant' || isAnswer(message),
+    )
+    const last = messages[index]
+    if (last?.role !== 'user') return false
     if (typedText(last) !== request.message) return false
-    session.agent.messages = messages.slice(0, -1)
+    session.agent.messages = messages.slice(0, index)
     return true
   }
 
