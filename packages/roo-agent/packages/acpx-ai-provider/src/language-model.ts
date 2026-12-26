@@ -96,6 +96,7 @@ export class AcpxLanguageModel implements LanguageModelV2 {
       onAvailableCommands: (commands) => {
         this.providerInstance.recordAvailableCommands(sessionKey, commands)
       },
+      holdUntaggedText: this.modelId === 'codex',
     })
 
     let stream = createTranslatingStream(turn, translator)
@@ -129,12 +130,13 @@ function createTranslatingStream(
           for (const part of translator.translate(event))
             controller.enqueue(part)
         }
-        const result = await turn.result
+        const result = translator.resolveFailure(await turn.result)
         for (const part of translator.flush()) controller.enqueue(part)
         for (const part of translator.errorPartIfFailed(result))
           controller.enqueue(part)
         controller.enqueue(translator.finish({ result }))
       } catch (err) {
+        for (const part of translator.flush()) controller.enqueue(part)
         controller.enqueue({
           type: 'error',
           error: err instanceof Error ? err : new Error(String(err)),

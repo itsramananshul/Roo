@@ -687,6 +687,72 @@ describe('AcpAgentRuntime', () => {
     }
   })
 
+  it('does not save or remember a Codex usage limit as its reply', async () => {
+    // codex-acp sends the failure as text first, then as the turn's error.
+    const limit = "You've hit your usage limit. Try again at 3:00 PM."
+    const fixture = await runtimeFixture({
+      adapter: 'codex',
+      runtime: new RecordingAcpRuntime({
+        turns: [
+          [{ type: 'text_delta', text: `${limit}\n\n`, stream: 'output' }],
+        ],
+        results: [{ status: 'failed', error: { message: limit } }],
+      }),
+    })
+    const saves: UIMessage[][] = []
+    const learned: string[] = []
+    const service = new ChatService({
+      sessionStore: {
+        get: () => undefined,
+        set: () => {},
+        remove: () => false,
+        delete: async () => false,
+        count: () => 0,
+      } as never,
+      browser: { resolveTabIds: async () => new Map() } as never,
+      browserMcp: {
+        createLease: () => ({
+          token: BROWSER_TOOL_LEASE_TOKEN,
+          updateBrowserContext: () => {},
+          revoke: () => {},
+        }),
+      } as never,
+      serverPort: 9100,
+      acpAgentStore: { get: async () => fixture.agent },
+      acpRuntime: fixture.runtime,
+      conversationStore: {
+        get: async () => null,
+        save: async (input: { messages: UIMessage[] }) => {
+          saves.push(structuredClone(input.messages))
+        },
+      } as never,
+      memory: {
+        retrieve: async () => ({ candidates: [], notes: [], summaries: [] }),
+        learn: async (input: { assistantMessage: string }) => {
+          learned.push(input.assistantMessage)
+        },
+      } as never,
+    })
+    const response = await service.processMessage(
+      {
+        target: { type: 'codex', agentId: fixture.agent.id },
+        conversationId: crypto.randomUUID(),
+        message: 'Book me a table',
+        isScheduledTask: false,
+        mode: 'agent',
+        origin: 'sidepanel',
+      },
+      new AbortController().signal,
+    )
+    const body = await response.text()
+    await fixture.runtime.closeAllForAgent(fixture.agent.id)
+
+    expect(body.split(limit)).toHaveLength(2)
+    expect(body).toContain(JSON.stringify({ type: 'error', errorText: limit }))
+    expect(saves.at(-1)?.map((message) => message.role)).toEqual(['user'])
+    expect(learned).toEqual([])
+  })
+
   it('uses Codex config and falls back across full-access mode ids', async () => {
     const acpRuntime = new RecordingAcpRuntime({
       rejectedModes: ['agent-full-access'],

@@ -13,6 +13,10 @@ import { fromRuntimeError } from './errors'
 
 type TextStream = 'output' | 'thought'
 type BlockKind = TextStream | null
+type TextDeltaEvent = Extract<AcpRuntimeEvent, { type: 'text_delta' }>
+
+/** JSON-RPC's text for an error that does not say what went wrong. */
+const UNEXPLAINED_ERROR = 'Internal error'
 
 interface ToolCallState {
   blockId: string
@@ -43,6 +47,13 @@ export interface EventTranslatorOptions {
    * throw or block.
    */
   onAvailableCommands?: (commands: AcpRuntimeAvailableCommand[]) => void
+  /**
+   * For Codex. Its adapter reports a failed turn (a usage limit, a refused
+   * model) twice: as message text without a message ID, then as the turn's
+   * error. Codex's own replies always have an ID, so text without one is held
+   * until the turn goes on or ends, and left out when it is the failure.
+   */
+  holdUntaggedText?: boolean
 }
 
 export interface FinishOptions {
@@ -75,8 +86,9 @@ const STOP_REASON_MAP: Record<string, LanguageModelV2FinishReason> = {
  *  1. Call `translate(event)` for each runtime event, enqueuing the
  *     returned parts.
  *  2. After the runtime turn ends (via `turn.events` iterator
- *     completion), call `flush()` to close any open block and then
- *     `finish(result)` to emit the terminal `finish` part.
+ *     completion), pass the result through `resolveFailure(result)`, call
+ *     `flush()` to close any open block and then `finish(result)` to emit
+ *     the terminal `finish` part.
  */
 export class EventTranslator {
   private readonly generateId: () => string
@@ -84,6 +96,8 @@ export class EventTranslator {
   private readonly onAvailableCommands?: (
     commands: AcpRuntimeAvailableCommand[],
   ) => void
+  private readonly holdUntaggedText: boolean
+  private heldText: TextDeltaEvent | undefined
   private currentBlock: BlockKind = null
   private currentBlockId: string | null = null
   private currentMessageId: string | null = null
@@ -94,14 +108,21 @@ export class EventTranslator {
     this.generateId = opts.generateId
     this.onUsageUpdate = opts.onUsageUpdate
     this.onAvailableCommands = opts.onAvailableCommands
+    this.holdUntaggedText = opts.holdUntaggedText ?? false
   }
 
   translate(event: AcpRuntimeEvent): LanguageModelV2StreamPart[] {
     switch (event.type) {
-      case 'text_delta':
-        return this.handleTextDelta(event)
+      case 'text_delta': {
+        const parts = this.releaseHeldText()
+        if (this.isFailureCandidate(event)) this.heldText = event
+        else parts.push(...this.handleTextDelta(event))
+        return parts
+      }
       case 'tool_call':
-        return this.handleToolCall(event)
+        // A failed turn may still close its open steps after the failure text.
+        if (event.tag === 'tool_call_update') return this.handleToolCall(event)
+        return [...this.releaseHeldText(), ...this.handleToolCall(event)]
       case 'status':
         return this.handleStatus(event)
       case 'error':
@@ -111,8 +132,21 @@ export class EventTranslator {
     }
   }
 
+  /**
+   * Drops held text that is the turn's failure, so it is only reported as the
+   * error. An error that does not say what went wrong takes the text over.
+   */
+  resolveFailure(result: AcpRuntimeTurnResult): AcpRuntimeTurnResult {
+    if (result.status !== 'failed' || !this.heldText) return result
+    const reason = this.heldText.text.trim()
+    const message = result.error.message.trim()
+    if (message !== reason && message !== UNEXPLAINED_ERROR) return result
+    this.heldText = undefined
+    return { ...result, error: { ...result.error, message: reason } }
+  }
+
   flush(): LanguageModelV2StreamPart[] {
-    const parts: LanguageModelV2StreamPart[] = []
+    const parts = this.releaseHeldText()
     parts.push(...this.closeCurrentBlock())
     for (const [, state] of this.toolCalls) {
       if (!state.inputClosed) {
@@ -174,9 +208,22 @@ export class EventTranslator {
     }
   }
 
-  private handleTextDelta(
-    event: Extract<AcpRuntimeEvent, { type: 'text_delta' }>,
-  ): LanguageModelV2StreamPart[] {
+  private isFailureCandidate(event: TextDeltaEvent): boolean {
+    return (
+      this.holdUntaggedText &&
+      !event.messageId &&
+      event.stream !== 'thought' &&
+      event.text.trim() !== ''
+    )
+  }
+
+  private releaseHeldText(): LanguageModelV2StreamPart[] {
+    const held = this.heldText
+    this.heldText = undefined
+    return held ? this.handleTextDelta(held) : []
+  }
+
+  private handleTextDelta(event: TextDeltaEvent): LanguageModelV2StreamPart[] {
     const target: TextStream = event.stream === 'thought' ? 'thought' : 'output'
     const parts: LanguageModelV2StreamPart[] = []
 
