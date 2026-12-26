@@ -420,8 +420,12 @@ function shortened(entries: string[]): string {
 function withoutMiddle(text: string, limit: number): string {
   if (text.length <= limit) return text
   const kept = `${text.slice(0, limit / 2)}\n(part left out)\n${text.slice(-limit / 2)}`
-  // The cut may have gone through an emoji.
-  return kept.replace(/\p{Surrogate}/gu, '\uFFFD')
+  return withoutHalfSigns(kept)
+}
+
+/** A cut may have gone through an emoji; some providers refuse the half. */
+function withoutHalfSigns(text: string): string {
+  return text.replace(/\p{Surrogate}/gu, '\uFFFD')
 }
 
 function describePart(part: UIMessage['parts'][number]): string[] {
@@ -432,7 +436,7 @@ function describePart(part: UIMessage['parts'][number]): string[] {
   const input = JSON.stringify(part.input) ?? ''
   const shown =
     input.length > MAX_TOOL_INPUT_CHARS
-      ? `${input.slice(0, MAX_TOOL_INPUT_CHARS)}…`
+      ? `${withoutHalfSigns(input.slice(0, MAX_TOOL_INPUT_CHARS))}…`
       : input
   return [`It used ${getToolName(part)} ${shown} (${toolOutcome(part)})`]
 }
