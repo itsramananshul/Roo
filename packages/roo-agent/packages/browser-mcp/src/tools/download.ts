@@ -10,6 +10,7 @@ import {
   type DownloadRecord,
   type DownloadTracker,
   downloadsOf,
+  downloadTiming,
   formatDownload,
   stalledForMs,
   stallNote,
@@ -63,7 +64,8 @@ export const download = defineTool({
     // only in force while this call needs it, and only one call (of any agent
     // run) holds it at a time; the others queue. The folder stays set from
     // the click until Chromium has fixed where the download goes (its first
-    // progress event). Then the lane is free for other runs while
+    // progress event), or for a few seconds if none begins, so that downloads
+    // of the user stay out of it. Then the lane is free for other runs while
     // this call waits for the transfer. Only the first download from this page
     // that this agent caused counts as this click's; the tracker puts every
     // file where it belongs.
@@ -81,6 +83,7 @@ export const download = defineTool({
     }
     let cursor = 0
     let started: DownloadRecord | null
+    let captureEnds: ReturnType<typeof setTimeout> | undefined
     try {
       started = await tracker.withCapture(
         dir,
@@ -95,8 +98,15 @@ export const download = defineTool({
           // The click itself may only return once the server has answered, so
           // it must not hold up the check-in.
           const click = ctx.session.input(args.page).click(args.ref)
+          // Not once it has returned: on a slow site the user's own downloads
+          // would go into this folder all that time.
+          captureEnds = setTimeout(
+            () => void tracker.restoreDefault().catch(() => {}),
+            downloadTiming.captureMs,
+          )
           const begun = await Promise.race([start, click.then(() => start)])
           if (begun) {
+            clearTimeout(captureEnds)
             await tracker.waitForFolder(
               begun.guid,
               ctx.signal,
@@ -117,6 +127,8 @@ export const download = defineTool({
         )
       }
       throw error
+    } finally {
+      clearTimeout(captureEnds)
     }
     const outcome = {
       started,

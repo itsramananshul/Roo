@@ -109,7 +109,9 @@ export function createApiRoutes(deps: CreateApiRoutesDeps): Hono<Env> {
     conversationRuns,
     klavis,
     activity,
+    executionDir: config.executionDir,
   })
+  deps.registerStartupTask?.(() => browserMcp.returnLeftDownloads())
   const resolvedAgentRoutes =
     agentRoutes ??
     createAgentRoutes({
