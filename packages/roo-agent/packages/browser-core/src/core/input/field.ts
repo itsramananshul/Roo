@@ -18,6 +18,8 @@ export interface FieldText {
   /** Character count of the field's text (also set for a password). */
   length: number
   secret: boolean
+  /** A slider, colour, date or time: it keeps the value in its own form. */
+  picker?: 'whole' | 'part'
 }
 
 /**
@@ -41,6 +43,9 @@ const FIELD_OF_FN = `function fieldOf(el){
 
 const READ_FIELD_FN = `function(){
   ${FIELD_OF_FN}
+  var root=this.getRootNode&&this.getRootNode(),host=root&&root.host;
+  var picker=this.localName==='input'?this:host&&host.localName==='input'?host:null;
+  if(picker&&/^(range|color|date|month|week|time|datetime-local)$/.test(picker.type)) return {kind:'input',text:picker.value,length:picker.value.length,secret:false,picker:picker===this?'whole':'part'};
   var f=fieldOf(this);
   if(!f) return null;
   if(f.tagName==='TEXTAREA') return {kind:'textarea',text:f.value,length:f.value.length,secret:false};
