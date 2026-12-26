@@ -6,7 +6,7 @@
 // screen and no real Roo is touched.
 import assert from 'node:assert/strict'
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -933,13 +933,17 @@ const cases = {
     await roo.started()
     chmodSync(file('data/execution'), 0o700)
     assert.deepEqual(old.filter(holdsOld), old.slice(2))
+    // The reason is in the new log, not lost with the one it replaced.
+    assert.match(readFileSync(file('logs/launcher.log'), 'utf8'), /could not clear roo-server\.log: .*Permission denied/)
     await roo.quitBrowser()
     await until('the server to stop', () => roo.alive('server').length === 0, 8000)
     await until('the launcher to finish', () => !roo.launchers.some(child => isAlive(child.pid)))
 
+    // Only what is left is tried again: a log that was cleared stays from then on.
+    fill(old.slice(0, 2))
     roo.open()
     await roo.started()
-    assert.deepEqual(old.filter(holdsOld), [])
+    assert.deepEqual(old.filter(holdsOld), old.slice(0, 2))
     assert.deepEqual(kept.filter(holdsOld), kept)
     assert.match(readFileSync(file('logs/launcher.log'), 'utf8'), /cleared the logs/)
     await roo.quitBrowser()
@@ -950,6 +954,24 @@ const cases = {
     roo.open()
     await roo.started()
     assert.deepEqual(old.filter(holdsOld), old)
+  },
+  async 'the old logs stay where a link leads, and the rest is cleared'(roo) {
+    const away = path.join(roo.data, 'away')
+    const logs = path.join(roo.data, 'logs')
+    const other = path.join(roo.data, 'data/execution/roo-server.log')
+    rmSync(logs, { recursive: true, force: true })
+    mkdirSync(away, { recursive: true })
+    mkdirSync(path.dirname(other), { recursive: true })
+    symlinkSync(away, logs)
+    for (const file of [path.join(away, 'launcher.log'), path.join(away, 'server.log'), other])
+      writeFileSync(file, 'OLD')
+    roo.open()
+    await roo.started()
+    for (const name of ['launcher.log', 'server.log'])
+      assert.match(readFileSync(path.join(away, name), 'utf8'), /^OLD/)
+    assert.ok(!existsSync(other))
+    assert.match(readFileSync(path.join(away, 'launcher.log'), 'utf8'), /left server\.log alone, as .*logs is a link/)
+    assert.equal(readFileSync(path.join(roo.data, 'old-logs-cleared'), 'utf8'), '')
   },
   async 'the old logs wait while another profile uses them'(roo) {
     const marker = path.join(roo.data, 'old-logs-cleared')
@@ -968,7 +990,7 @@ const cases = {
     roo.open()
     await until('the third server', () => roo.servedPorts().length === 3)
     assert.doesNotMatch(readFileSync(log, 'utf8'), /OLD/)
-    assert.ok(existsSync(marker))
+    assert.equal(readFileSync(marker, 'utf8'), '')
   },
 }
 // From before the first launch has started its browser until after its server is up.

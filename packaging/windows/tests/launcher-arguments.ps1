@@ -67,12 +67,22 @@ class P { static void Main() {
     $held = [IO.File]::Open("$root\data\logs\server.log", 'Open', 'Read', 'ReadWrite')
     try { [void](Start-Roo '') } finally { $held.Dispose() }
     Check 'a log in use is tried again on the next start' ((Get-Old $old) -contains 'logs\server.log') ((Get-Old $old) -join ', ')
+    # Only what is left is tried again: a log that was cleared stays from then on.
+    Set-Old 'logs\launcher.log', 'data\execution\roo-server.log'
     [void](Start-Roo '')
-    Check 'old logs are cleared' ((Get-Old $old).Count -eq 0) ((Get-Old $old) -join ', ')
+    Check 'the log is cleared then, and no other' (((Get-Old $old) -join ', ') -eq 'logs\launcher.log, data\execution\roo-server.log') ((Get-Old $old) -join ', ')
     Check 'other files are kept' ((Get-Old $kept).Count -eq $kept.Count) ((Get-Old $kept) -join ', ')
     Set-Old $old
     [void](Start-Roo '')
     Check 'old logs are cleared only once' ((Get-Old $old).Count -eq $old.Count) ((Get-Old $old) -join ', ')
+    # A folder that is a link: nothing is deleted where it leads.
+    Remove-Item "$root\data\old-logs-cleared"
+    Move-Item "$root\data\logs" "$root\data\away"
+    New-Item -ItemType Junction -Path "$root\data\logs" -Target "$root\data\away" | Out-Null
+    [void](Start-Roo '')
+    Check 'old logs stay where a link leads' (((Get-Old $old) -join ', ') -eq 'logs\launcher.log, logs\server.log') ((Get-Old $old) -join ', ')
+    [IO.Directory]::Delete("$root\data\logs")
+    Move-Item "$root\data\away" "$root\data\logs"
 
     $common = "--user-data-dir=`"$root\data\profile`" --profile-directory=`"Profile 2`""
     foreach ($running in $false, $true) {
