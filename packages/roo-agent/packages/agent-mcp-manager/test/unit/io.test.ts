@@ -248,6 +248,27 @@ describe.skipIf(process.platform === 'win32')(
       ])
     })
 
+    test.each(['itself', 'through a link'])(
+      'refuses a read-only file in a writable folder, %s',
+      async (how) => {
+        const file = join(workspaceDir, 'config.json')
+        const link = join(workspaceDir, 'link.json')
+        await Bun.write(file, '{}')
+        await symlink(file, link)
+        await chmod(file, 0o444)
+        const path = how === 'itself' ? file : link
+        const failure = await applyPlan(planFor(path)).catch((err) => err)
+        expect(failure).toBeInstanceOf(ConfigNotWritableError)
+        expect(failure.message).toContain('read-only')
+        expect(await readFile(file, 'utf8')).toBe('{}')
+        expect((await stat(file)).mode & 0o777).toBe(0o444)
+        expect((await readdir(workspaceDir)).sort()).toEqual([
+          'config.json',
+          'link.json',
+        ])
+      },
+    )
+
     test('names the file when its symlink leads to a read-only folder', async () => {
       const store = join(workspaceDir, 'store')
       const target = join(store, 'config.json')
