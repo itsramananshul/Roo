@@ -131,6 +131,8 @@ function openChat(options: {
   })
 
   const conversationId = crypto.randomUUID()
+  /** What the tool call under way is told about the mode. */
+  const leaseModes: (ChatAccessMode | undefined)[] = []
   const service = new ChatService({
     sessionStore: new SessionStore(),
     browser: {
@@ -141,6 +143,8 @@ function openChat(options: {
       createLease: mock(() => ({
         token: 'lease',
         updateBrowserContext: () => {},
+        updateTurn: ({ accessMode }: { accessMode?: ChatAccessMode }) =>
+          leaseModes.push(accessMode),
         revoke: () => {},
       })),
     } as never,
@@ -153,6 +157,7 @@ function openChat(options: {
   })
   return {
     conversationId,
+    leaseModes,
     modelCalls,
     clicked,
     pick: (mode: ChatAccessMode) => service.setAccessMode(conversationId, mode),
@@ -209,6 +214,23 @@ describe.skipIf(!isolated)('changing the access mode while Roo works', () => {
     const saved = await chat.saved()
     expect(saved?.accessMode).toBe('manual')
     expect(saved?.lastUserMessage).toBe('send the form')
+  })
+
+  it('tells the click under way about every pick', async () => {
+    const chat = openChat({
+      script: (call) => (call === 0 ? clicks(1) : answer),
+      onClick: async () => {
+        await chat.pick('manual')
+        expect(chat.leaseModes).toEqual(['manual'])
+        await chat.pick('full')
+        expect(chat.leaseModes).toEqual(['manual', 'full'])
+        await chat.pick('auto')
+      },
+    })
+    await chat.send('send the form', 'full')
+    expect(chat.leaseModes).toEqual(['manual', 'full', 'auto'])
+    expect(chat.clicked.map((click) => click.mode)).toEqual(['full'])
+    expect(chat.modelCalls.map((call) => call.mode)).toEqual(['full', 'auto'])
   })
 
   it('waits for every click the agent made in one step', async () => {
