@@ -27,12 +27,12 @@ interface Helper {
 /** Tests the long lines of one search in a process that can be ended. */
 export class LongLineSearch implements Disposable {
   private helper: Helper | null = null
-  private slowTimeLeft = SLOW_TOTAL_MS
 
   constructor(
     private readonly regex: RegExp,
     private readonly signal?: AbortSignal,
     private readonly fileTimeoutMs = FILE_TIMEOUT_MS,
+    private slowTimeLeft = SLOW_TOTAL_MS,
   ) {}
 
   /** Which of `lines` match; null when that took too long or was stopped. */
@@ -59,7 +59,8 @@ export class LongLineSearch implements Disposable {
     })
     if (!answer) this[Symbol.dispose]()
     const took = performance.now() - startedAt
-    if (took > SLOW_FILE_MS) this.slowTimeLeft -= took
+    // With little time left the timer ends a file before it counts as slow.
+    if (!answer || took > SLOW_FILE_MS) this.slowTimeLeft -= took
     return answer
   }
 
