@@ -132,15 +132,6 @@ export function createTranscribeRoutes(deps: TranscribeRouteDeps = {}) {
           400,
         )
       }
-      if (audio.size > MAX_TRANSCRIPTION_AUDIO_BYTES) {
-        return c.json(
-          {
-            code: 'too_large',
-            error: 'That recording is too long to transcribe in one go.',
-          },
-          413,
-        )
-      }
 
       const localEngine = LOCAL_ENGINES[optionalField(body?.engine) ?? '']
       if (localEngine) {
@@ -162,6 +153,17 @@ export function createTranscribeRoutes(deps: TranscribeRouteDeps = {}) {
           })
           return c.json(failure.body, failure.status)
         }
+      }
+
+      // The limit is the providers'; nothing is uploaded for a local engine.
+      if (audio.size > MAX_TRANSCRIPTION_AUDIO_BYTES) {
+        return c.json(
+          {
+            code: 'too_large',
+            error: 'That recording is too long to transcribe in one go.',
+          },
+          413,
+        )
       }
 
       const target = await resolveTranscriptionTarget(store, {
