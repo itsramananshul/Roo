@@ -16,7 +16,9 @@ import type { PageWatchChange } from './watches.api'
  *
  * Clock set back: changes found before that carry times still to come, so
  * every poll returns them until the clock gets there. The first poll after it
- * announces what is new as usual; later polls only mark them as seen.
+ * announces what is new as usual; later polls only mark them as seen. Changes
+ * found after it can carry times before the cursor, so a poll also asks for
+ * everything added since the last row the previous one saw.
  */
 
 /** Re-read window before the cursor; far longer than a check's save takes. */
@@ -27,6 +29,8 @@ export const WATCH_NOTIFY_INTERVAL_MS = 15 * 60_000
 export interface WatchPollState {
   /** Server clock the next poll reads from; null before the first poll. */
   cursor: number | null
+  /** Last check row at that poll; missing in states saved by older versions. */
+  lastRow?: number
   /** The last poll filled a page: resume at the cursor, without overlap. */
   paging: boolean
   /** checkId -> checkedAt of changes already handled inside the overlap. */
@@ -62,6 +66,17 @@ function isDatedAhead(change: PageWatchChange, serverNow: number): boolean {
   return change.checkedAt > serverNow + WATCH_CHANGE_OVERLAP_MS
 }
 
+/** Whether `a` was found after `b`, also when the clock was set back between. */
+function isNewer(
+  a: PageWatchChange,
+  b: PageWatchChange,
+  serverNow: number,
+): boolean {
+  const aheadA = isDatedAhead(a, serverNow)
+  if (aheadA !== isDatedAhead(b, serverNow)) return !aheadA
+  return a.checkedAt >= b.checkedAt
+}
+
 /** A notification in the future was shown before the clock was set back. */
 function notifiedRecently(at: number | undefined, localNow: number): boolean {
   return (
@@ -76,11 +91,13 @@ export function planWatchNotifications(input: {
   changes: readonly PageWatchChange[]
   /** `now` from the server's answer. */
   serverNow: number
+  /** `lastRow` from the server's answer. */
+  lastRow: number
   /** Local clock, for the per-watch rate limit. */
   localNow: number
   pageSize: number
 }): { notification: WatchNotification | null; next: WatchPollState } {
-  const { state, changes, serverNow, localNow, pageSize } = input
+  const { state, changes, serverNow, lastRow, localNow, pageSize } = input
   const firstPoll = state.cursor === null
   const fresh = changes.filter((change) => !(change.checkId in state.seen))
   const clockJustSetBack = state.cursor !== null && state.cursor > serverNow
@@ -97,7 +114,7 @@ export function planWatchNotifications(input: {
         continue
       }
       const current = latestByWatch.get(change.watchId)
-      if (!current || change.checkedAt >= current.checkedAt) {
+      if (!current || isNewer(change, current, serverNow)) {
         latestByWatch.set(change.watchId, change)
       }
     }
@@ -136,6 +153,6 @@ export function planWatchNotifications(input: {
 
   return {
     notification,
-    next: { cursor, paging, seen, lastNotifiedAt },
+    next: { cursor, lastRow, paging, seen, lastNotifiedAt },
   }
 }

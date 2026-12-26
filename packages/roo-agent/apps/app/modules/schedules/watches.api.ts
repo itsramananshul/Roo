@@ -120,9 +120,16 @@ export async function checkPageWatchNow(id: string): Promise<CheckNowResult> {
   })
 }
 
-/** Changed checks after `since`, plus the server time to pass as the next `since`. */
+/**
+ * Changed checks after `since`, and those added after row `after`, plus the
+ * server time and last row to pass as the next `since` and `after`.
+ */
 export async function listPageWatchChanges(
   since: number,
-): Promise<{ changes: PageWatchChange[]; now: number }> {
-  return request(`/changes?since=${Math.max(0, Math.floor(since))}`)
+  after?: number,
+): Promise<{ changes: PageWatchChange[]; now: number; lastRow: number }> {
+  const query = `since=${Math.max(0, Math.floor(since))}`
+  return request(
+    `/changes?${query}${after === undefined ? '' : `&after=${after}`}`,
+  )
 }

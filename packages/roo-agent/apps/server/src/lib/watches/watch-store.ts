@@ -18,7 +18,7 @@
  * every minute keeps its change history instead of filling it with no-ops.
  */
 
-import { and, asc, desc, eq, gt, inArray, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, gt, inArray, or, sql } from 'drizzle-orm'
 import { getDb } from '../db'
 import {
   type PageWatchCheckRow,
@@ -30,10 +30,11 @@ import { capText, MAX_CONTENT_CHARS } from './text-diff'
 
 export const MAX_CHECKS_PER_WATCH = 50
 /**
- * Newest first by when the row was added, not by `checkedAt`: after the
- * computer clock is set back, new checks carry earlier times than old ones.
+ * The order checks were added in, which `checkedAt` is not: after the computer
+ * clock is set back, new checks carry earlier times than old ones.
  */
-const NEWEST_CHECK_FIRST = desc(sql`${pageWatchChecks}.rowid`)
+const CHECK_ROW = sql<number>`${pageWatchChecks}.rowid`
+const NEWEST_CHECK_FIRST = desc(CHECK_ROW)
 /** Changes returned per /watches/changes poll. */
 export const MAX_CHANGES_PER_POLL = 50
 
@@ -85,8 +86,14 @@ export interface PageWatchStore {
   ): Promise<PageWatchCheckRow | null>
   /** Newest first. */
   listChecks(watchId: string, limit?: number): Promise<PageWatchCheckRow[]>
-  /** Changed checks after `since` (epoch ms), oldest first. */
-  listChangesSince(since: number): Promise<PageWatchChange[]>
+  /**
+   * Changed checks after `since` (epoch ms), oldest first. With `after` (from
+   * lastCheckRow) also those added after that row, whatever their time. Not
+   * `after` alone: deleting the newest checks frees their row numbers.
+   */
+  listChangesSince(since: number, after?: number): Promise<PageWatchChange[]>
+  /** Row number of the check added last; 0 without checks. */
+  lastCheckRow(): Promise<number>
 }
 
 async function list(): Promise<PageWatchRow[]> {
@@ -246,7 +253,10 @@ async function listChecks(
     .all()
 }
 
-async function listChangesSince(since: number): Promise<PageWatchChange[]> {
+async function listChangesSince(
+  since: number,
+  after?: number,
+): Promise<PageWatchChange[]> {
   return getDb()
     .select({
       checkId: pageWatchChecks.id,
@@ -262,12 +272,24 @@ async function listChangesSince(since: number): Promise<PageWatchChange[]> {
     .where(
       and(
         eq(pageWatchChecks.changed, true),
-        gt(pageWatchChecks.checkedAt, since),
+        or(
+          gt(pageWatchChecks.checkedAt, since),
+          after === undefined ? undefined : gt(CHECK_ROW, after),
+        ),
       ),
     )
     .orderBy(asc(pageWatchChecks.checkedAt))
     .limit(MAX_CHANGES_PER_POLL)
     .all()
+}
+
+async function lastCheckRow(): Promise<number> {
+  const [newest] = await getDb()
+    .select({ row: CHECK_ROW })
+    .from(pageWatchChecks)
+    .orderBy(NEWEST_CHECK_FIRST)
+    .limit(1)
+  return newest?.row ?? 0
 }
 
 export const dbPageWatchStore: PageWatchStore = {
@@ -279,6 +301,7 @@ export const dbPageWatchStore: PageWatchStore = {
   recordCheck,
   listChecks,
   listChangesSince,
+  lastCheckRow,
 }
 
 /** The watch as the API returns it: the stored page text stays server-side. */
