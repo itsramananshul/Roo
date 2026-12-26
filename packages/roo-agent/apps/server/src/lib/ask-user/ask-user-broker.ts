@@ -390,7 +390,8 @@ export class AskUserBroker {
     return ids.length
   }
 
-  private withdraw(id: string): void {
+  /** Closes one question, or drops its answer if no call collected it. */
+  withdraw(id: string): void {
     const entry = this.pending.get(id)
     if (!entry) return
     this.pending.delete(id)
