@@ -156,6 +156,16 @@ function cleanLocator(locator: LocatorBundle): LocatorBundle {
 }
 
 /**
+ * True when redactUrl blanks something in the address. It also writes a
+ * harmless address its own way ("https://x.test" gets a final slash), which
+ * is no reason to withhold the step.
+ */
+function holdsCredential(address: string): boolean {
+  const written = URL.canParse(address) ? new URL(address).toString() : address
+  return redactUrl(address) !== written || redactSecrets(address) !== address
+}
+
+/**
  * Applies the credential guard to one action: a value typed into a password,
  * code or card field, or one that looks like a secret, is replaced by
  * `secret: true` so replay hands that step back to the model or the user.
@@ -164,9 +174,9 @@ export function redactCachedAction(action: CachedAction): CachedAction {
   const locator = action.locator ? cleanLocator(action.locator) : undefined
   const out: CachedAction = { ...action, ...(locator && { locator }) }
   if (action.kind === 'navigate' && action.url) {
-    const url = redactUrl(action.url)
-    if (url !== action.url) return { ...out, url, secret: true }
-    return out
+    return holdsCredential(action.url)
+      ? { ...out, url: redactUrl(action.url), secret: true }
+      : out
   }
   if (typeof action.value === 'string') {
     const sensitive =
