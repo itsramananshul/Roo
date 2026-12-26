@@ -362,6 +362,7 @@ export const opencode: ClientConfig = {
     ],
   },
   format: 'jsonc',
+  placeholders: true,
   supportedTransports: { system: ['stdio', 'sse', 'http'] },
   stdio: {
     topLevelKey: 'mcp',

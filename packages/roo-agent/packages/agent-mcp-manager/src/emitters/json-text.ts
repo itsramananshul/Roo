@@ -18,57 +18,63 @@ import {
   type TextFormat,
 } from './keep'
 
+/** Turns a config into plain JSON of the same length. */
+export type Mask = (raw: string) => string
+
+export const noMask: Mask = (raw) => raw
+
+/**
+ * OpenCode fills in `{env:NAME}` and `{file:path}` before it reads the JSON,
+ * so they may stand anywhere, also without quotes. A number is valid both
+ * inside and outside quotes, and the same length keeps every position right.
+ * One that is not closed on its line, as in a comment, is no placeholder.
+ */
+export const maskPlaceholders: Mask = (raw) =>
+  raw
+    // In OpenCode's order, as a path may hold a name: {file:{env:HOME}/key}.
+    .replace(/\{env:[^}\r\n]+\}/g, ones)
+    .replace(/\{file:[^}\r\n]+\}/g, ones)
+
+const ones = (found: string) => '1'.repeat(found.length)
+
 /**
  * `modify` of jsonc-parser formats the neighbours of what it changes and drops
  * comments beside a removed entry. So it only finds the places here.
  */
-export const jsonText: TextFormat = {
-  parse(raw) {
-    const errors: ParseError[] = []
-    const value: unknown = parse(plain(raw), errors, {
-      allowTrailingComma: true,
-      allowEmptyContent: true,
-    })
-    if (errors.length > 0) throw new Error('not valid JSON')
-    return value
-  },
-  set(raw, path, value, fields) {
-    if (!fields) return edit(raw, path, (text) => setEdits(text, path, value))
-    return fields.reduce(
-      (next, field) =>
-        edit(next, path, (text, root, own) =>
-          fieldEdits(text, root, own, field, value[field]),
-        ),
-      raw,
-    )
-  },
-  remove: (raw, path) => edit(raw, path, (text) => removeEdits(text, path)),
-}
-
-function edit(
-  raw: string,
-  path: EntryPath,
-  find: (text: string, root?: Node, own?: Node) => Edit[],
-): string {
-  const text = plain(raw)
-  const root = parseTree(text)
-  const own = root && findNodeAtLocation(root, [...path])
-  const spans: Span[] = own?.parent ? [[own.parent.offset, end(own)]] : []
-  return splice(raw, find(text, root, own), spans)
-}
-
-/**
- * OpenCode allows `{env:NAME}` and `{file:path}` without quotes. The parser
- * gets a number of the same length, so that every position still fits.
- */
-function plain(raw: string): string {
-  const number = (found: string) => '1'.repeat(found.length)
-  return (
-    raw
-      // In this order, as a path may hold a name: {file:{env:HOME}/key}.
-      .replace(/\{env:[^}\r\n]+\}/g, number)
-      .replace(/\{file:[^}\r\n]+\}/g, number)
-  )
+export function jsonText(mask: Mask): TextFormat {
+  const edit = (
+    raw: string,
+    path: EntryPath,
+    find: (text: string, root?: Node, own?: Node) => Edit[],
+  ): string => {
+    const text = mask(raw)
+    const root = parseTree(text)
+    const own = root && findNodeAtLocation(root, [...path])
+    const spans: Span[] = own?.parent ? [[own.parent.offset, end(own)]] : []
+    return splice(raw, find(text, root, own), spans)
+  }
+  return {
+    parse(raw) {
+      const errors: ParseError[] = []
+      const value: unknown = parse(mask(raw), errors, {
+        allowTrailingComma: true,
+        allowEmptyContent: true,
+      })
+      if (errors.length > 0) throw new Error('not valid JSON')
+      return value
+    },
+    set(raw, path, value, fields) {
+      if (!fields) return edit(raw, path, (text) => setEdits(text, path, value))
+      return fields.reduce(
+        (next, field) =>
+          edit(next, path, (text, root, own) =>
+            fieldEdits(text, root, own, field, value[field]),
+          ),
+        raw,
+      )
+    },
+    remove: (raw, path) => edit(raw, path, (text) => removeEdits(text, path)),
+  }
 }
 
 function setEdits(text: string, path: EntryPath, value: Entry): Edit[] {
