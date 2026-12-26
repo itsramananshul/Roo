@@ -6,6 +6,7 @@ import { invalidateEverywhere } from '@/lib/query/invalidate-everywhere'
 import { serverError } from '@/lib/server-error'
 import { useAgentServerUrl } from '@/modules/browser/agent-server-url.hooks'
 import { useCapabilities } from '@/modules/browser/capabilities.hooks'
+import { bumpScheduleRevision } from '@/modules/schedules/schedules.revision'
 import type { AcpAgentType, CustomAcpAgentConfig } from './acp-agent-types'
 import { computeAgentsSettled } from './agents.helpers'
 
@@ -97,6 +98,23 @@ export function useAcpAgentModels(agentId: string | undefined, enabled = true) {
   })
 }
 
+/** The agents a chat or a task is running on right now. */
+export function useWorkingAgentIds(enabled: boolean): string[] {
+  const { baseUrl } = useAgentServerUrl()
+  const query = useQuery({
+    queryKey: ['working-agents', baseUrl],
+    queryFn: async (): Promise<{ agentIds: string[] }> => {
+      const response = await fetch(`${baseUrl}/chat/runs`)
+      if (!response.ok) throw await serverError(response)
+      return response.json()
+    },
+    enabled: Boolean(baseUrl) && enabled,
+    // Only what is so now counts, never an earlier answer.
+    gcTime: 0,
+  })
+  return query.data?.agentIds ?? []
+}
+
 export function useCreateAcpAgent() {
   const { baseUrl, isLoading } = useAgentServerUrl()
   const queryClient = useQueryClient()
@@ -151,6 +169,10 @@ export function useDeleteAcpAgent() {
       if (!response.ok) throw await serverError(response)
       return response.json()
     },
-    onSuccess: () => invalidateEverywhere(queryClient, [[AGENTS_QUERY_KEY]]),
+    onSuccess: async () => {
+      await invalidateEverywhere(queryClient, [[AGENTS_QUERY_KEY]])
+      // Scheduled tasks that ran on it now say they need another one.
+      await bumpScheduleRevision()
+    },
   })
 }

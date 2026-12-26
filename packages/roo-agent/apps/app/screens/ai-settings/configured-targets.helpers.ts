@@ -88,3 +88,22 @@ export function buildAgentActions(input: {
   })
   return actions
 }
+
+/**
+ * What takes over as the default when `deletedId` goes: null when nothing else
+ * is left, undefined when it is not the default. The same choice as the
+ * server's getSelectedWithCredentials, which scheduled tasks run on.
+ */
+export function defaultAfterDelete(input: {
+  providers: LlmProviderConfig[]
+  agents: AcpAgent[]
+  selectedId: string | null
+  deletedId: string | undefined
+}): { name: string } | null | undefined {
+  const { selectedId, deletedId } = input
+  const agents = input.agents.toSorted((a, b) => b.updatedAt - a.updatedAt)
+  const targets = [...input.providers, ...agents]
+  const current = targets.find(({ id }) => id === selectedId) ?? targets[0]
+  if (!current || current.id !== deletedId) return undefined
+  return targets.find(({ id }) => id !== deletedId) ?? null
+}
