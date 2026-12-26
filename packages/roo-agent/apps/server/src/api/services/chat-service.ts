@@ -1993,6 +1993,7 @@ export class ChatService {
       messages: promptMessages,
       browserContext,
       abortSignal,
+      onAgentReady: () => acpToolLease.beginTurn?.(abortSignal),
       onFinish: async ({ messages, isAborted }) => {
         turnSettled = true
         const existingIds = new Set(history.map((message) => message.id))
