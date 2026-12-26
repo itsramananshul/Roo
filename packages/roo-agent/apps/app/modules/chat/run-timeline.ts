@@ -3,6 +3,7 @@ import type { UIMessage } from 'ai'
 import type { ExecutionStepRecord } from '@/lib/execution-history/types'
 import { messagePlainText } from './conversation-branch'
 import { partsOf } from './message-parts'
+import { failedOutputText } from './tool-failure'
 import { mergeDuplicateToolParts } from './tool-part-merge'
 
 /**
@@ -116,6 +117,19 @@ function statusOf(state: string, errorText?: string): TimelineStatus {
       return 'awaiting-approval'
     default:
       return 'running'
+  }
+}
+
+function outcomeOf(
+  tool: ToolLikePart,
+  output: unknown,
+  step: ExecutionStepRecord | undefined,
+): Pick<TimelineEntry, 'status' | 'errorText'> {
+  const failure = failedOutputText(tool.state, output)
+  if (failure) return { status: 'error', errorText: failure }
+  return {
+    status: statusOf(tool.state, tool.errorText),
+    errorText: tool.errorText ?? step?.errorText,
   }
 }
 
@@ -354,8 +368,7 @@ export function buildRunTimeline(
         toolCallId: tool.toolCallId,
         toolName,
         argsSummary: summarizeToolArgs(input),
-        status: statusOf(tool.state, tool.errorText),
-        errorText: tool.errorText ?? step?.errorText,
+        ...outcomeOf(tool, output, step),
         startedAt: step?.startedAt,
         durationMs: durationOf(step),
         images:

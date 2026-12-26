@@ -162,4 +162,30 @@ describe('execution history text helpers', () => {
     expect(preview).toHaveLength(180)
     expect(preview.endsWith('...')).toBe(true)
   })
+
+  it('counts a tool result that reports an error as failed', () => {
+    const normalized = normalizeExecutionSteps({
+      assistantMessage: createAssistantMessage([
+        asMessagePart({
+          type: 'dynamic-tool',
+          toolName: 'navigate',
+          toolCallId: 'tool-1',
+          state: 'output-available',
+          input: { url: 'https://nosuch.example' },
+          output: {
+            content: [{ type: 'text', text: 'navigate failed' }],
+            isError: true,
+          },
+        }),
+      ]),
+      nowIso: '2026-03-26T10:00:00.000Z',
+    })
+
+    expect(normalized.errorCount).toBe(1)
+    expect(normalized.steps[0]).toMatchObject({
+      state: 'output-error',
+      errorText: 'navigate failed',
+      previewText: 'Action failed',
+    })
+  })
 })

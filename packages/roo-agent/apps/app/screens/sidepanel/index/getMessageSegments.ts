@@ -1,6 +1,7 @@
 import { unwrapRooToolCall } from '@roo/shared/mcp/agent-tool-call'
 import type { UIMessage } from 'ai'
 import { partsOf } from '@/modules/chat/message-parts'
+import { failedOutputText } from '@/modules/chat/tool-failure'
 import { mergeDuplicateToolParts } from '@/modules/chat/tool-part-merge'
 
 export type ToolInvocationState =
@@ -138,13 +139,14 @@ export const getMessageSegments = (
           })
         }
       } else if (!NUDGE_TOOLS.has(toolName)) {
+        const failure = failedOutputText(toolPart.state, toolPart.output)
         currentToolBatch.push({
-          state: toolPart.state,
+          state: failure ? 'output-error' : toolPart.state,
           toolCallId: toolPart.toolCallId,
           toolName,
           input,
           output: toolPart?.output,
-          errorText: toolPart?.errorText,
+          errorText: toolPart?.errorText ?? failure,
           approval: toolPart?.approval,
         })
       }
