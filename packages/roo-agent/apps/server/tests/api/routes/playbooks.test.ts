@@ -3,11 +3,20 @@ import { mkdtempSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import type { BrowserSession } from '@roo/browser-core/core/session'
+import { executeTool } from '@roo/browser-mcp/tools/framework'
 import type { UIMessage } from 'ai'
 import { createMemoryRoutes } from '../../../src/api/routes/memory'
 import { createPlaybookRoutes } from '../../../src/api/routes/playbooks'
+import {
+  ActionCacheRecorder,
+  playbookScope,
+} from '../../../src/lib/action-cache/action-cache-recorder'
+import { dbActionCacheStore } from '../../../src/lib/action-cache/action-cache-store'
+import { createPlaybookReplayTool } from '../../../src/lib/action-cache/replay-tool'
 import { closeDb, initializeDb } from '../../../src/lib/db'
 import { dbMemoryStore } from '../../../src/lib/memory/memory-store'
+import { dbPlaybookStore } from '../../../src/lib/playbooks/playbook-store'
 import {
   createPlaybookRunTool,
   createPlaybookSaveTool,
@@ -344,5 +353,58 @@ describe('playbook agent tools', () => {
     expect(JSON.stringify(ran)).toContain('Use the version picker')
     const unknown = await run.handler({ name: 'order pizza' }, ctx, response)
     expect(unknown?.isError).toBe(true)
+  })
+
+  test('a site playbook never leads to replaying a skill', async () => {
+    useTempDb()
+    const recorder = new ActionCacheRecorder(dbActionCacheStore)
+    const scope = { conversationId: 'c', getBrowserContext: () => undefined }
+    const run = createPlaybookRunTool(scope, { recorder })
+    const site = await dbPlaybookStore.create({
+      name: 'GitHub',
+      kind: 'site',
+      domain: 'github.com',
+      steps: '1. Open PRs as drafts',
+    })
+    const skill = await dbPlaybookStore.create({
+      name: 'Delete old GitHub branches',
+      kind: 'skill',
+      steps: '1. Delete them',
+    })
+    const cached = playbookScope(skill.id, skill.steps)
+    await dbActionCacheStore.replaceScope(cached.scope, cached.version, [
+      { kind: 'press', key: 'Delete' },
+    ])
+
+    recorder.start('c')
+    await run.handler({ name: 'GitHub' }, ctx, response)
+    expect(recorder.isRecording('c')).toBe(false)
+
+    // Steps an older version saved for the site playbook are not offered.
+    const old = playbookScope(site.id, site.steps)
+    await dbActionCacheStore.replaceScope(old.scope, old.version, [
+      { kind: 'navigate', url: 'https://github.com/' },
+    ])
+    const again = await run.handler({ name: 'GitHub' }, ctx, response)
+    expect(JSON.stringify(again)).not.toContain('playbook_replay')
+
+    const pressed: string[] = []
+    const page = {
+      Runtime: { evaluate: async () => ({ result: { value: '' } }) },
+    }
+    const session = {
+      pages: {
+        getSession: async () => ({ session: page }),
+        getInfo: () => undefined,
+      },
+      input: () => ({ press: async (key: string) => pressed.push(key) }),
+    } as unknown as BrowserSession
+    const replayed = await executeTool(
+      createPlaybookReplayTool(scope, { recorder }),
+      { page: 1, name: 'GitHub' },
+      { session },
+    )
+    expect(replayed.isError).toBe(true)
+    expect(pressed).toEqual([])
   })
 })
