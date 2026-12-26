@@ -116,6 +116,19 @@ describe('local URLs', () => {
     )
   })
 
+  it('loads an image whose name the Markdown renderer has encoded', () => {
+    const base = 'http://127.0.0.1:9100'
+    expect(resolveLocalHref('/Users/me/my%20caf%C3%A9.png', base)).toBe(
+      rawFileUrl(base, '/Users/me/my café.png'),
+    )
+    expect(resolveLocalHref('/Users/me/100%.png', base)).toBe(
+      rawFileUrl(base, '/Users/me/100%.png'),
+    )
+    expect(resolveLocalHref('/Users/me/a%2Fb%5Cc%20d.png', base)).toBe(
+      rawFileUrl(base, '/Users/me/a%2Fb%5Cc d.png'),
+    )
+  })
+
   it('normalizes file URLs and refuses non-absolute paths', () => {
     expect(toLocalPath('file:///tmp/a%20b.csv')).toBe('/tmp/a b.csv')
     expect(toLocalPath('tmp/a.csv')).toBeNull()

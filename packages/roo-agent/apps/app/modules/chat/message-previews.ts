@@ -95,6 +95,19 @@ export function kindForName(name: string, mediaType?: string): PreviewKind {
   return 'file'
 }
 
+/**
+ * A Markdown target as the path it stands for: `my%20chart.png` has a space.
+ * An encoded slash is part of a name, not a folder, so it stays encoded.
+ */
+function decodeTarget(target: string): string {
+  try {
+    return decodeURIComponent(target.replace(/%(?=2f|5c)/gi, '%25'))
+  } catch {
+    // A plain `100%.png`.
+    return target
+  }
+}
+
 /** Normalizes `file:///a%20b.png` and `/a b.png` to a plain absolute path. */
 export function toLocalPath(raw: string): string | null {
   let path = raw.trim()
@@ -123,7 +136,7 @@ export function findTextPreviewTargets(text: string): PreviewTarget[] {
     const target = match[1]
     if (!target) continue
     renderedImages.add(target)
-    const local = toLocalPath(target)
+    const local = toLocalPath(decodeTarget(target))
     if (local) renderedImages.add(local)
   }
 
@@ -228,7 +241,9 @@ export function resolveLocalHref(
   if (!href.startsWith('/') && !href.toLowerCase().startsWith('file://')) {
     return href
   }
-  const path = toLocalPath(href)
+  // The Markdown renderer percent-encodes spaces and accents. toLocalPath
+  // decodes a file:// URL itself.
+  const path = toLocalPath(href.startsWith('/') ? decodeTarget(href) : href)
   if (!path || !PREVIEW_EXTENSIONS.includes(extensionOf(path))) return href
   return rawFileUrl(baseUrl, path)
 }
