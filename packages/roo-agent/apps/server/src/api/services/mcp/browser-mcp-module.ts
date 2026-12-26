@@ -25,9 +25,9 @@ import {
 } from '../../../lib/ask-user/ask-user-broker'
 import { logger } from '../../../lib/logger'
 import { PageAccess } from '../../../lib/page-access/page-access'
-import type { EndedRun } from '../../../lib/risky-downloads/download-owners'
 import {
   type DownloadRun,
+  type EndedRun,
   RiskyDownloads,
 } from '../../../lib/risky-downloads/risky-downloads'
 import { shouldLogToolRegistration } from '../../../tools/registration-log-sampling'
@@ -402,18 +402,17 @@ export class BrowserMcpModule {
     }
   }
 
-  /**
-   * A run is over. A page it worked in can still start a download, so its
-   * tabs are watched a little longer (DownloadOwners.watchAfter).
-   */
-  async watchDownloadsAfter(
-    conversationId: string,
-    run: EndedRun,
-  ): Promise<void> {
+  /** A run is over; its pages can still start a download for it. */
+  noteRunEnded(conversationId: string, run: EndedRun): void {
     // Undefined until an agent has made a browser call.
-    await this.riskyDownloads?.owners.watchAfter(
+    this.riskyDownloads?.runEnded(conversationOwnerId(conversationId), run)
+  }
+
+  /** The conversation was deleted. */
+  async forgetDownloads(conversationId: string): Promise<void> {
+    await this.downloadGuard()?.forget(
+      conversationId,
       conversationOwnerId(conversationId),
-      run,
     )
   }
 
@@ -437,6 +436,8 @@ export class BrowserMcpModule {
     const session = this.deps.browserSession
     const tracker = this.riskyDownloads ? undefined : downloadsOf(session)
     if (tracker) {
+      session.downloadCauses.isWorking = (ownerId) =>
+        typeof this.downloadRun(ownerId) === 'object'
       this.riskyDownloads = new RiskyDownloads({
         session,
         tracker,

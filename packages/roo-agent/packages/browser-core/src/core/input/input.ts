@@ -1,4 +1,5 @@
 import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
+import { actingOnPage } from '../actor'
 import type { Observer } from '../observer/observer'
 import type { PageManager } from '../pages'
 import { type CheckOutcome, readChecked, setChecked } from './checked'
@@ -395,11 +396,8 @@ export class Input {
     backendNodeId: number,
     value: string,
   ): Promise<string | null> {
-    const selected = await callOnElement(
-      session,
-      backendNodeId,
-      SELECT_OPTION_FN,
-      [value],
+    const selected = await actingOnPage(() =>
+      callOnElement(session, backendNodeId, SELECT_OPTION_FN, [value]),
     )
     return (selected as string | null) ?? null
   }

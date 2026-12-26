@@ -159,21 +159,22 @@ files are never questioned.
 - In **Auto** and **Manual**, Roo asks in the chat whether you still want the file. After a no, or
   without an answer, Roo removes it and tells the agent so. Until you answer, the file waits in
   your download folder with `.unconfirmed` added to its name, so it can't be opened by mistake.
-  A yes is for that one file only.
+  Your answer is for that one file and lasts until the end of the reply.
 - If Roo is restarted while it is asking, the file stays where it is and Roo asks again when you
   go on with the chat.
 - In **Full access**, the file is downloaded and Roo says in the chat that it may be harmful.
 - A page can start the download only after the agent has finished ("your download starts in 5
-  seconds"). For a minute after that, Roo still asks or tells you in the same chat. From the
-  moment you click, type or navigate in that tab yourself, its downloads are yours.
+  seconds"). Roo still asks or tells you in the same chat.
 - A scheduled task has nobody to ask. In Auto and Manual the file is not kept, and the result says
   why.
 - Programs you connect to Roo's MCP server yourself have no access mode: the file is downloaded,
   and the program is told to warn you.
 
 This is about files the agent downloads. Roo does not step in when you download something
-yourself, also while an agent is working. When Roo can't tell who started a download, it treats it
-as yours.
+yourself, also in a tab the agent is working in: it goes by the click or script that started each
+download. Now and then it can't tell, for example when a page prepares a file for a while after you
+and the agent have both used it. Then the question says so, and the file stays in your download
+folder as it is, whatever you answer. A no only means that the agent may not use it.
 
 ## What "Manual" means
 

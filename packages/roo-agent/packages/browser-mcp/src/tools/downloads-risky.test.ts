@@ -152,7 +152,7 @@ describe('a file that is not the downloaded one', () => {
     begin()
     complete()
     rmSync(path)
-    expect(await tracker.discard('g')).toBe('removed')
+    expect(await tracker.discard('g')).toBe('gone')
   })
 })
 

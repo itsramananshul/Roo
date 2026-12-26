@@ -15,6 +15,7 @@ import {
 } from './downloads-tracker'
 import { defineTool, errorResult, textResult } from './framework'
 import { noteOutputSource, recordBrowserOutputFile } from './output-file'
+import { isAgentsOwn } from './own-downloads'
 
 function toStructured(record: DownloadRecord) {
   return {
@@ -186,6 +187,7 @@ export const downloads = defineTool({
     if (
       finished.state === 'completed' &&
       finished.filePath &&
+      isAgentsOwn(finished, ctx) &&
       (await insideToolOutputDir(finished.filePath))
     ) {
       if (!finished.fromWebsite) {

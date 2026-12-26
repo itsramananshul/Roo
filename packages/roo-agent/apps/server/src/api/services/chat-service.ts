@@ -240,7 +240,8 @@ export interface ChatServiceDeps {
     Partial<
       Pick<
         BrowserMcpModule,
-        | 'watchDownloadsAfter'
+        | 'noteRunEnded'
+        | 'forgetDownloads'
         | 'askAboutDownloadsAgain'
         | 'tellAboutCutOffDownloads'
       >
@@ -677,6 +678,8 @@ export class ChatService {
     ]) {
       lease?.updateTurn?.({ accessMode })
     }
+    // What the pages of the run download follows it at once as well.
+    this.conversationRuns.setAccessMode(conversationId, accessMode)
     if (current && current !== accessMode) {
       this.accessModeChanges.get(conversationId)?.()
       // After the change is noted: the answer ends the step it waits for.
@@ -866,7 +869,7 @@ export class ChatService {
         ) {
           kept = this.markStoppedBeforeAnswer(request, isAcp, begunBy, publish)
         }
-        this.watchDownloads(request, isAcp)
+        this.noteRunEnded(request, isAcp)
         if (leftovers.length === 0) this.endScheduledAgentRun(request)
         this.deliverLeftovers(request, isAcp, publish, {
           completed: status === 'completed',
@@ -875,6 +878,7 @@ export class ChatService {
           kept,
           afterwards: () => {
             if (followsUp) finishRunState()
+            this.endScheduledAgentRun(request)
           },
         })
       },
@@ -970,20 +974,21 @@ export class ChatService {
   }
 
   /** Has a download that a page starts only now asked about or reported. */
-  private watchDownloads(request: HydratedChatRequest, isAcp: boolean): void {
-    const run = this.conversationRuns.latestRun(request.conversationId)
-    void this.deps.browserMcp
-      .watchDownloadsAfter?.(request.conversationId, {
-        startedAt: run?.startedAt ?? Date.now(),
-        accessMode: run?.accessMode ?? 'auto',
-        reopen: (work) => this.runWithoutModel(request, isAcp, work),
-      })
-      .catch((error) =>
-        logger.warn('Could not watch the tabs of a finished run', {
-          conversationId: request.conversationId,
-          error: error instanceof Error ? error.message : String(error),
-        }),
-      )
+  private noteRunEnded(request: HydratedChatRequest, isAcp: boolean): void {
+    const { conversationId } = request
+    this.deps.browserMcp.noteRunEnded?.(conversationId, {
+      accessMode: () => this.modeAfterRun(conversationId),
+      reopen: (work) => this.runWithoutModel(request, isAcp, work),
+    })
+  }
+
+  /** The mode the user has picked last, also when no run is going on. */
+  private modeAfterRun(conversationId: string): ChatAccessMode {
+    return (
+      this.accessModes.get(conversationId) ??
+      this.conversationRuns.latestRun(conversationId)?.accessMode ??
+      'auto'
+    )
   }
 
   /**
@@ -1006,7 +1011,7 @@ export class ChatService {
         conversationId,
         messages: this.historyOf(request, isAcp)?.messages ?? [],
         panelsVisible: !request.isScheduledTask,
-        accessMode: this.conversationRuns.latestRun(conversationId)?.accessMode,
+        accessMode: this.modeAfterRun(conversationId),
         saved: shouldPersist(request),
         createStream: (_signal, _runId, updateMessages) => {
           publish = updateMessages
@@ -3168,6 +3173,9 @@ export class ChatService {
     this.accessModes.delete(conversationId)
     this.unreadModes.delete(conversationId)
     this.recordedRuns.delete(conversationId)
+    await this.deps.browserMcp
+      .forgetDownloads?.(conversationId)
+      .catch(() => undefined)
     // A deleted conversation must not be resumed after a restart.
     await this.getRunStates()
       .delete(conversationId)
