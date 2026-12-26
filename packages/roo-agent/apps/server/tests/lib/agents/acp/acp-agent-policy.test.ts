@@ -319,23 +319,35 @@ describe('buildAcpAgentPolicy', () => {
     )
   })
 
-  it('leaves Codex in its own mode outside full access', async () => {
+  it('has each CLI ask the user outside full access', async () => {
     const resourcesDir = await createResourcesDir()
-    const policy = await buildAcpAgentPolicy({
-      agent: agent('codex'),
-      conversationId: 'conversation-1',
-      serverPort: 9001,
-      browserToolLeaseToken: 'lease-6',
-      readOnly: false,
-      accessMode: 'auto',
-      resourcesDir,
-      rooDir: '/state/roo',
-    })
+    const policyOf = (
+      type: 'claude' | 'codex',
+      accessMode: 'full' | 'auto' | 'manual',
+    ) =>
+      buildAcpAgentPolicy({
+        agent: agent(type),
+        conversationId: 'conversation-1',
+        serverPort: 9001,
+        browserToolLeaseToken: 'lease-6',
+        readOnly: false,
+        accessMode,
+        resourcesDir,
+        rooDir: '/state/roo',
+      })
 
-    expect(policy.fullAccess).toBe(false)
-    expect(agentArgv(policy, 'codex').join(' ')).not.toContain(
-      'INITIAL_AGENT_MODE',
-    )
+    for (const accessMode of ['auto', 'manual'] as const) {
+      const codex = await policyOf('codex', accessMode)
+      expect(codex.fullAccess).toBe(false)
+      expect(codex.askingMode).toBe('read-only')
+      // Its own default lets a reviewer of its own answer.
+      expect(renderArgv(agentArgv(codex, 'codex'))).toContain(
+        'INITIAL_AGENT_MODE=read-only',
+      )
+      expect((await policyOf('claude', accessMode)).askingMode).toBe('default')
+    }
+    expect((await policyOf('codex', 'full')).askingMode).toBeUndefined()
+    expect((await policyOf('claude', 'full')).askingMode).toBeUndefined()
   })
 
   it('adds the manual rule to a custom agent without replacing its own append', async () => {

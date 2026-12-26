@@ -3435,6 +3435,19 @@ export class ChatService {
       // The agent's session record holds the whole chat. A scheduled run is
       // never continued, so nothing needs its record later either.
       persist: shouldPersist(request),
+      permissions: {
+        runId:
+          this.conversationRuns.getSnapshot(request.conversationId)?.runId ??
+          messageId,
+        accessMode: () =>
+          this.accessModes.get(request.conversationId) ??
+          request.accessMode ??
+          'full',
+        unattended: request.isScheduledTask === true,
+        // Reaches the agent as the user's next message, like one typed while
+        // it works.
+        onNote: (note) => void this.steer(request.conversationId, note),
+      },
       messages: promptMessages,
       browserContext,
       scheduled: request.isScheduledTask,

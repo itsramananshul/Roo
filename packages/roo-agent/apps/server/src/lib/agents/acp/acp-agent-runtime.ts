@@ -48,6 +48,7 @@ import type { AcpAgentDefinition } from '../agent-types'
 import { deriveAcpSessionKey } from '../storage/acp-agent-store'
 import { type AcpAgentPolicy, buildAcpAgentPolicy } from './acp-agent-policy'
 import { errorChain, markAgentError, markAgentErrors } from './agent-errors'
+import { AgentPermissions, type AgentPermissionTurn } from './agent-permissions'
 import { RooAgentError } from './roo-agent-error'
 import { ensureAcpWorkspace } from './roo-instructions'
 import { shortenHistory } from './shorten-history'
@@ -78,6 +79,7 @@ export interface AcpAgentRuntimeOptions {
   /** Start-up time before a CLI is restarted; see ACP_SETUP_STALL_MS. */
   setupStallMs?: number
   createProvider?: (settings: AcpxProviderSettings) => AcpxProvider
+  permissions?: AgentPermissions
 }
 
 export interface AcpAgentStreamInput {
@@ -89,6 +91,8 @@ export interface AcpAgentStreamInput {
   accessMode?: ChatAccessMode
   /** False keeps the session's record, which holds the chat, off the disk. */
   persist?: boolean
+  /** Who answers what the agent asks; by default the mode above decides. */
+  permissions?: AgentPermissionTurn
   messages: UIMessage[]
   browserContext?: BrowserContext
   /**
@@ -114,7 +118,7 @@ export interface AcpAgentStreamInput {
  */
 export type AcpAgentWarmInput = Omit<
   AcpAgentStreamInput,
-  'messages' | 'onAgentReady' | 'onFinish'
+  'messages' | 'onAgentReady' | 'onFinish' | 'permissions'
 >
 
 interface ActiveAcpSession {
@@ -273,9 +277,16 @@ export class AcpAgentSessionBusyError extends RooAgentError {
   }
 }
 
+/** What the user reads when an agent cannot be made to ask in Auto or Manual. */
+export const ACP_CANNOT_ASK_MESSAGE =
+  'Roo could not make this agent ask before it changes something, so it was not started. Send the message again, or switch to Full access to let it act without asking.'
+
 export class AcpAgentPreparationError extends RooAgentError {
-  constructor(message = 'The agent could not start.') {
-    super(message)
+  constructor(
+    message = 'The agent could not start.',
+    options?: { cause?: unknown },
+  ) {
+    super(message, options)
     this.name = 'AcpAgentPreparationError'
   }
 }
@@ -313,6 +324,7 @@ export class AcpAgentRuntime {
   private readonly createProvider: (
     settings: AcpxProviderSettings,
   ) => AcpxProvider
+  private readonly permissions: AgentPermissions
   private readonly sessions = new Map<string, ActiveAcpSession>()
   private readonly activeTurns = new Set<string>()
   /**
@@ -384,6 +396,7 @@ export class AcpAgentRuntime {
     const createProvider = options.createProvider ?? createAcpxProvider
     this.createProvider = (settings) =>
       markAgentErrors(createProvider(settings))
+    this.permissions = options.permissions ?? new AgentPermissions()
   }
 
   async stream(
@@ -402,6 +415,15 @@ export class AcpAgentRuntime {
       throw new AcpAgentSessionBusyError()
     }
     this.activeTurns.add(sessionKey)
+    let tell: ((message: string) => void) | undefined
+    const endPermissions = this.permissions.begin(sessionKey, {
+      runId: crypto.randomUUID(),
+      accessMode: () => input.accessMode ?? 'full',
+      ...input.permissions,
+      conversationId: input.conversationId,
+      signal: input.abortSignal,
+      tell: (message) => tell?.(message),
+    })
 
     const startContext = startFailureContext(input.agent)
     let createdSession = false
@@ -487,6 +509,7 @@ export class AcpAgentRuntime {
         generateId: () => responseId,
         execute: async ({ writer }) => {
           writer.write({ type: 'start', messageId: responseId })
+          tell = (message) => writeText(writer, message)
           failed = await this.runAttempts(
             {
               input,
@@ -529,6 +552,7 @@ export class AcpAgentRuntime {
       })
       streamStarted = true
       return releaseOnEnd(stream, () => {
+        endPermissions()
         this.endTurn(sessionKey)
         const active = this.sessions.get(sessionKey)
         if (active) this.scheduleIdleClose(sessionKey, active)
@@ -553,7 +577,10 @@ export class AcpAgentRuntime {
           : describeStartFailure(error, startContext),
       )
     } finally {
-      if (!streamStarted) this.endTurn(sessionKey)
+      if (!streamStarted) {
+        endPermissions()
+        this.endTurn(sessionKey)
+      }
     }
   }
 
@@ -686,6 +713,7 @@ export class AcpAgentRuntime {
       write: (chunk) => writer.write(chunk),
       canRecover: () => turn.canRecover(turnError),
       stopSignal: input.abortSignal,
+      waitsForUser: () => this.permissions.isWaiting(sessionKey),
       stallTimeoutMs: this.stallTimeoutMs,
       graceMs: this.cancelGraceMs,
       nudge: () => nudge.abort(new Error('ACP agent stalled')),
@@ -898,6 +926,7 @@ export class AcpAgentRuntime {
     options: { discardPersistentState?: boolean } = {},
   ): Promise<boolean> {
     const sessionKey = deriveAcpSessionKey(agentId, conversationId)
+    if (options.discardPersistentState) this.permissions.forget(sessionKey)
     try {
       const warming = this.warming.get(sessionKey)
       if (warming) {
@@ -1163,7 +1192,7 @@ export class AcpAgentRuntime {
    * A CLI may resume a session in the mode of its last prompt, as Claude Code
    * does, so not asking for the unattended mode is not enough. acpx sets the
    * mode saved here on the process that runs the next prompt. Where Roo does
-   * not know the CLI's default mode, a new session starts in it, with the
+   * not know the CLI's asking mode, a new session starts in its own, with the
    * saved chat.
    */
   private async leaveUnattendedMode(
@@ -1176,8 +1205,8 @@ export class AcpAgentRuntime {
       ...record,
       acpx: {
         ...record.acpx,
-        desired_mode_id: policy.defaultMode,
-        ...(policy.defaultMode ? {} : { reset_on_next_ensure: true }),
+        desired_mode_id: policy.askingMode,
+        ...(policy.askingMode ? {} : { reset_on_next_ensure: true }),
       },
     })
   }
@@ -1233,7 +1262,7 @@ export class AcpAgentRuntime {
       deleted.throwIfAborted()
       const pids = new Set<number>()
       const givenUp = new AbortController()
-      const provider = this.createProvider({
+      const provider: AcpxProvider = this.createProvider({
         agent: policy.adapter,
         cwd: policy.cwd,
         sessionKey: policy.sessionKey,
@@ -1242,8 +1271,16 @@ export class AcpAgentRuntime {
         sessionStore: store,
         agentRegistryOverrides: policy.agentRegistryOverrides,
         agentProcessEnv: policy.agentProcessEnv,
-        permissionMode: 'approve-all',
+        permissionMode: policy.fullAccess ? 'approve-all' : 'deny-all',
         nonInteractivePermissions: 'deny',
+        onPermissionRequest: (request, { signal }) =>
+          this.permissions.decide(policy.sessionKey, request, {
+            signal,
+            reported: (toolCallId) => provider.getToolCall(toolCallId),
+            startedInFullAccess: policy.fullAccess,
+          }),
+        // Roo would write the file or run the command without a request.
+        ...(policy.fullAccess ? {} : { fs: false, terminal: false }),
         mcpServers: policy.mcpServers,
         sessionOptions: policy.sessionOptions,
         processLifecycle: trackPids(pids, givenUp.signal, deleted),
@@ -1515,9 +1552,9 @@ function isUnattended(
   policy: AcpAgentPolicy,
 ): boolean {
   const { desired_mode_id: saved, config_options: options } = record.acpx ?? {}
-  // Any mode Roo set but the default one: the agent's settings, which name the
+  // Any mode Roo set but the asking one: the agent's settings, which name the
   // unattended modes, may have changed since.
-  if (saved) return saved !== policy.defaultMode
+  if (saved) return saved !== policy.askingMode
   // Up to 0.0.200 Roo forgot the mode it had set. The CLI still reports it.
   const current = options?.find((option) => option.category === 'mode')
   return policy.fullAccessModeCandidates.some(
@@ -1562,6 +1599,8 @@ interface AttemptSupervisorOptions {
   canRecover: () => boolean
   /** The turn's own signal: Stop or "steer now". */
   stopSignal?: AbortSignal
+  /** The agent asked the user something and cannot go on until they answer. */
+  waitsForUser: () => boolean
   stallTimeoutMs: number
   graceMs: number
   /** Cancels the attempt's prompt (ACP session/cancel) after a stall. */
@@ -1661,6 +1700,7 @@ class AttemptSupervisor {
 
   private check(): void {
     const now = Date.now()
+    if (this.options.waitsForUser()) this.lastActivity = now
     if (
       this.phase === 'running' &&
       this.openTools.size === 0 &&
@@ -2063,9 +2103,11 @@ async function applySettings(
   policy: AcpAgentPolicy,
   agent: AcpAgentDefinition,
 ): Promise<void> {
-  // Full access is the product default; the narrower modes deliberately
-  // leave the CLI in its own guarded mode instead of granting it.
-  if (policy.fullAccess) await applyFullAccess(provider, policy)
+  if (policy.fullAccess) {
+    await applyFullAccess(provider, policy)
+  } else {
+    await applyAskingMode(provider, policy)
+  }
   await applyReasoningEffort(provider, agent)
   await applyRequestedModel(provider, agent.modelId)
 }
@@ -2101,6 +2143,41 @@ async function applyFullAccess(
       cause: lastError,
     },
   )
+}
+
+/**
+ * Puts the CLI in the mode where it asks before it changes something, for
+ * Auto and Manual. Sent before every message: a CLI's own default may let an
+ * automatic reviewer answer, and a session resumed after Full access is still
+ * in its unattended mode. A CLI that refuses is not used at all.
+ */
+async function applyAskingMode(
+  provider: AcpxProvider,
+  policy: AcpAgentPolicy,
+): Promise<void> {
+  if (!policy.askingMode) return
+  try {
+    if (!provider.runtime.setMode) throw new Error('No mode control')
+    await provider.setMode(policy.askingMode)
+  } catch (error) {
+    logger.error('ACP agent could not be put in its asking mode', {
+      adapter: policy.adapter,
+      mode: policy.askingMode,
+      ...agentErrorLog(error),
+    })
+    throw new AcpAgentPreparationError(ACP_CANNOT_ASK_MESSAGE, { cause: error })
+  }
+}
+
+/** Adds a paragraph of Roo's own to the reply. */
+function writeText(
+  writer: UIMessageStreamWriter<UIMessage>,
+  message: string,
+): void {
+  const id = crypto.randomUUID()
+  writer.write({ type: 'text-start', id })
+  writer.write({ type: 'text-delta', id, delta: message })
+  writer.write({ type: 'text-end', id })
 }
 
 function resolveReasoningEffortKey(agent: AcpAgentDefinition): string {
