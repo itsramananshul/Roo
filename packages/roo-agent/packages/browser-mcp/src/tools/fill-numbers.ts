@@ -19,7 +19,7 @@ export interface NumberHints {
   source?: NumberStyle
   /** What the box and the source call the number. */
   labels?: readonly string[]
-  /** Limits and example of the box: only one reading may fit them. */
+  /** Limits and example of the box. */
   min?: number
   max?: number
   placeholder?: string
@@ -111,19 +111,15 @@ function readToken(token: string): Reading {
     : {}
 }
 
-/** The one reading that fits the limits or the example of the box. */
-function fittingReading(
+const inLimits = (value: number, { min, max }: NumberHints) =>
+  (min === undefined || value >= min) && (max === undefined || value <= max)
+
+/** The one of the possible readings that is about as large as the example. */
+function likeExample(
   readings: readonly string[],
-  hints: NumberHints,
+  placeholder = '',
 ): string | undefined {
-  const { min, max } = hints
-  const inRange = readings.filter(
-    (value) =>
-      (min === undefined || Number(value) >= min) &&
-      (max === undefined || Number(value) <= max),
-  )
-  if (inRange.length === 1) return inRange[0]
-  const example = (hints.placeholder ?? '').match(TOKEN) ?? []
+  const example = placeholder.match(TOKEN) ?? []
   const size = Number(example.length === 1 && readToken(example[0]).clear)
   if (!size) return undefined
   const alike = readings.filter(
@@ -186,26 +182,32 @@ export function readNumber(raw: string, hints: NumberHints = {}): ReadNumber {
     value: `${negative ? '-' : ''}${value.length <= 15 ? String(Number(value)) : value}`,
   })
 
-  const reading = readToken(match[0])
-  if (/^-?\d*\.\d+$/.test(text) && reading.clear) return { value: text }
-  if (reading.clear) return signed(reading.clear)
-  const { decimal, grouped } = reading
+  const { clear, decimal, grouped } = readToken(match[0])
+  if (/^-?\d*\.\d+$/.test(text) && clear) return { value: text }
+  if (clear) return signed(clear)
   if (!decimal || !grouped) {
     return { error: `"${raw}" is not one plain number` }
   }
   const mark = match[0].includes(',') ? ',' : '.'
-  if (mark === ',' && COMMA_GROUPS.test(text)) return signed(grouped)
-  const fitting = fittingReading([decimal, grouped], hints)
-  if (fitting) return signed(fitting)
-  const { source } = hints
-  if (source && source !== styleOfMark(mark)) return signed(grouped)
-  // Few people write 45 as "45.000".
-  if (
-    source &&
-    !decimal.endsWith('.000') &&
-    hasFineDecimals(text, after, hints.labels)
+  const possible = [decimal, grouped].filter((value) =>
+    inLimits(Number(value) * (negative ? -1 : 1), hints),
   )
-    return signed(decimal)
+  const hinted =
+    possible.length === 1
+      ? possible[0]
+      : likeExample(possible, hints.placeholder)
+  const style = mark === ',' && COMMA_GROUPS.test(text) ? 'point' : hints.source
+  // The style of the document comes first: an example of "100.00" says little
+  // about how large the number is, and a limit may just be too low for it.
+  const proven = style && (style === styleOfMark(mark) ? decimal : grouped)
+  const reading = proven ?? hinted
+  const fine = hasFineDecimals(text, after, hints.labels)
+  const usable =
+    reading === decimal
+      ? // Few people write 45 as "45.000".
+        fine && (hinted === decimal || !decimal.endsWith('.000'))
+      : proven !== undefined || !fine
+  if (reading && usable && possible.includes(reading)) return signed(reading)
   return {
     error: `"${raw}" could be ${Number(decimal)} or ${grouped}; pass the plain number as an override`,
   }

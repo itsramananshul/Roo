@@ -269,7 +269,6 @@ describe('number boxes', () => {
   })
 
   it('take an unclear number when the box or the source shows how to read it', () => {
-    expect(written('3.875', { max: 4 }).value).toBe('3.875')
     expect(written('45.000', { min: 1000 }).value).toBe('45000')
     expect(written('45.000', { placeholder: 'e.g. 60000' }).value).toBe('45000')
     const filled = (data: Record<string, unknown>, value?: string) =>
@@ -280,6 +279,13 @@ describe('number boxes', () => {
     expect(filled({ amount: '45.000', grade: '2,5' })).toBe('45000')
     expect(filled({ amount: '45.000', a: '2,5', b: '2.5' })).toBeUndefined()
     expect(filled({ amount: 3.875 })).toBe('3.875')
+    const gpa = { ...box, label: 'GPA' }
+    for (const shape of [{ max: 4 }, { placeholder: '3.5' }]) {
+      expect(
+        buildFillPlan([{ ...gpa, ...shape }], factsFromData({ gpa: '3.875' }))
+          .entries[0].value,
+      ).toBe('3.875')
+    }
     expect(filled({ amount: 'x' }, '3.875')).toBe('3.875')
   })
 
@@ -334,10 +340,10 @@ describe('number boxes', () => {
     ]) {
       expect([data, salary(data)]).toEqual([data, '45000'])
     }
-    // What the box allows beats what another value hints at.
-    expect(salary({ fee: '$19.99', salary: '45.500' }, { min: 1000 })).toBe(
-      '45500',
-    )
+    // The box and the other amounts disagree.
+    expect(
+      salary({ fee: '$19.99', salary: '45.500' }, { min: 1000 }),
+    ).toBeUndefined()
     expect(salary({ weight: '72.5 kg', gpa: '3.875' }, { label: 'GPA' })).toBe(
       '3.875',
     )
@@ -384,6 +390,83 @@ describe('number boxes', () => {
     ] as const) {
       expect([line, total, read(line, total)]).toEqual([line, total, value])
     }
+  })
+
+  it('go by the style of the document before the example of the box', () => {
+    const text =
+      'Muster GmbH\nInvoice\nInvoice number: 7\nQuantity: 2.500\nBudget: 45.500 €\nNet: 10.504,20 €\nVAT: 1.995,80 €\nTotal amount: 12.500 €'
+    const number = (overrides: Partial<FormField>) =>
+      field({ inputType: 'number', ...overrides })
+    const { entries } = buildFillPlan(
+      [
+        number({ id: 'f1', label: 'Total amount', placeholder: '100.00' }),
+        number({ id: 'f2', label: 'Quantity', placeholder: '1' }),
+        number({ id: 'f3', label: 'Budget', max: 999 }),
+      ],
+      factsFromText(text),
+    )
+    expect(entries.map((entry) => entry.value)).toEqual([
+      '12500',
+      '2500',
+      undefined,
+    ])
+    expect(entries[2].action).toBe('skip')
+    expect(entries[2].reason).toContain('45.5 or 45500')
+
+    for (const placeholder of ['1', '10', '100', '100.00', 'e.g. 100']) {
+      for (const [label, value] of [
+        ['Salary', '45.500 €'],
+        ['Meter reading', '13.450'],
+      ]) {
+        const plan = buildFillPlan(
+          [number({ label, placeholder })],
+          factsFromText(`${label}: ${value}\nTotal: 1.234,50 €`),
+        )
+        expect([label, placeholder, plan.entries[0].value]).toEqual([
+          label,
+          placeholder,
+          value.replace(/\D/g, ''),
+        ])
+      }
+    }
+  })
+
+  it('are left when only a small example or limit speaks for decimals', () => {
+    for (const [label, value] of [
+      ['Betrag', '12.500 €'],
+      ['Quantity', '1.500'],
+      ['Salary', '45,000'],
+      ['Meter reading', '13.450'],
+    ]) {
+      for (const shape of [
+        { placeholder: '1' },
+        { placeholder: '10' },
+        { placeholder: '100.00' },
+        { placeholder: 'e.g. 100' },
+        { max: 100 },
+        { max: 999 },
+        { max: 9999, placeholder: '100' },
+      ]) {
+        const [entry] = buildFillPlan(
+          [field({ inputType: 'number', label, ...shape })],
+          factsFromText(`Rechnung\n${label}: ${value}`),
+        ).entries
+        expect([label, shape, entry.action, entry.value]).toEqual([
+          label,
+          shape,
+          'skip',
+          undefined,
+        ])
+        expect(entry.reason).toContain('could be')
+      }
+    }
+  })
+
+  it('compare a negative number with the limits as a negative one', () => {
+    expect(written('-45.000', { min: -100000, max: -1000 }).value).toBe(
+      '-45000',
+    )
+    expect(written('-45.000', { min: 1000 }).error).toContain('could be')
   })
 
   it('read the limits of the box from the page', () => {
