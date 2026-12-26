@@ -456,6 +456,9 @@ export const NewProviderDialog: FC<NewProviderDialogProps> = ({
   }, [open, initialValues, form])
 
   const onSubmit = async (values: ProviderFormValues) => {
+    // The buttons still work while the dialog fades out. A second click there
+    // must not save again.
+    if (!open) return
     const normalizedValues = normalizeProviderFormValues(values)
     const provider: LlmProviderConfig = {
       id: initialValues?.id || crypto.randomUUID(),
@@ -475,7 +478,6 @@ export const NewProviderDialog: FC<NewProviderDialogProps> = ({
       logError(error, { message: 'Failed to save LLM provider' })
       return
     }
-    form.reset()
     onOpenChange(false)
   }
 
@@ -1212,7 +1214,12 @@ export const NewProviderDialog: FC<NewProviderDialogProps> = ({
                 {isTesting && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
                 {isTesting ? 'Testing...' : 'Test'}
               </Button>
-              <Button type="submit" disabled={isTesting || contextExceedsMax}>
+              <Button
+                type="submit"
+                disabled={
+                  isTesting || contextExceedsMax || form.formState.isSubmitting
+                }
+              >
                 {initialValues?.id ? 'Update' : 'Save'}
               </Button>
             </DialogFooter>
