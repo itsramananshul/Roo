@@ -148,7 +148,9 @@ command-line extension.
    with `--user-data-dir` (by `launch.sh`, or the browser relaunching itself)
    it runs the real browser executable unchanged; opened any other way (a Dock
    item kept from a running Roo, Finder, Spotlight) it opens Roo.app instead,
-   so the browser never starts on a blank default profile.
+   so the browser never starts on a blank default profile. An installed web app
+   opened while Roo is closed also starts Roo.app this way, without a browser
+   window of its own.
 9. Signs everything inside-out (`tools/sign-browser.sh`) and verifies it, with
    the "Roo Code Signing" certificate from `tools/signing-identity.sh`. That
    script creates the certificate on first use in its own keychain under

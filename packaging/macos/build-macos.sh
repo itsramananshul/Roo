@@ -625,6 +625,14 @@ if [ ! -f "$PROFILE_DIR/Default/Preferences" ]; then
   printf '{"%s":{"onboarding_completed":true}}' "$BROWSER_PREFIX" > "$PROFILE_DIR/Default/Preferences"
 fi
 
+# The browser launcher sets this when an installed web app started Roo: only the
+# web app's window opens then. A link still needs a browser window.
+WINDOW_ARGS=()
+if [ -n "${ROO_NO_STARTUP_WINDOW:-}" ] && [ "${#OPEN_URLS[@]}" -eq 0 ]; then
+  WINDOW_ARGS=(--no-startup-window)
+fi
+unset ROO_NO_STARTUP_WINDOW
+
 CHROMIUM_VERSION="$(/bin/ls "$FRAMEWORK_DIR/Versions" | /usr/bin/grep -v '^Current$' | /usr/bin/head -n 1)"
 
 "$BROWSER_BIN" \
@@ -640,6 +648,7 @@ CHROMIUM_VERSION="$(/bin/ls "$FRAMEWORK_DIR/Versions" | /usr/bin/grep -v '^Curre
   "--${BROWSER_PREFIX}-extensions-url=about:blank" \
   ${BROWSER_LOAD_ARGS[@]+"${BROWSER_LOAD_ARGS[@]}"} \
   --no-first-run \
+  ${WINDOW_ARGS[@]+"${WINDOW_ARGS[@]}"} \
   ${OPEN_URLS[@]+"${OPEN_URLS[@]}"} &
 BROWSER_PID=$!
 
@@ -921,7 +930,8 @@ step "Adding the browser launcher"
 # profile with the upstream welcome screen and no Roo extension. The launcher
 # becomes the bundle's executable; without --user-data-dir it queues the links
 # macOS asked it to open (Roo as the default browser, started by a click) and
-# opens Roo.app instead, otherwise it execs the real browser executable
+# opens Roo.app instead. It does the same for an installed web app that starts
+# the browser on Roo's profile; otherwise it execs the real browser executable
 # unchanged.
 BROWSER_PLIST="$BROWSER_APP/Contents/Info.plist"
 REAL_BROWSER_EXE="$(plutil -extract CFBundleExecutable raw "$BROWSER_PLIST")"
