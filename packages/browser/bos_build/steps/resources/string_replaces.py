@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """String replacement module for BrowserOS build system"""
 
+import hashlib
 import re
+import xml.etree.ElementTree as ET
 from ...core.step import Step, ValidationError, step
 from ...core.context import Context
 from ...lib.utils import log_info, log_success, log_error, log_warning
@@ -30,6 +32,84 @@ target_files = [
     "components/components_chromium_strings.grd",
     "extensions/strings/extensions_chromium_strings.grdp",
 ]
+
+# .grdp files are parts of a .grd, which lists the translations.
+translation_owners = {
+    "chrome/app/settings_chromium_strings.grdp": "chrome/app/chromium_strings.grd",
+    "extensions/strings/extensions_chromium_strings.grdp": (
+        "extensions/strings/extensions_strings.grd"
+    ),
+}
+
+
+def message_id(text: str, meaning: str = "") -> str:
+    """The id grit gives a message (tools/grit/grit/extern/tclib.py)."""
+
+    def fingerprint(value: str) -> int:
+        number = int(hashlib.md5(value.encode("utf-8")).hexdigest()[:16], 16)
+        return number - (1 << 64) if number >> 63 else number
+
+    result = fingerprint(text)
+    if meaning:
+        result = fingerprint(meaning) + (result << 1) + (1 if result < 0 else 0)
+    return str(result & 0x7FFFFFFFFFFFFFFF)
+
+
+def _message_ids(content: str) -> list[str]:
+    """Message ids of a .grd or .grdp, in file order."""
+    ids = []
+    for message in ET.fromstring(content.encode("utf-8")).iter("message"):
+        text = message.text or ""
+        for child in message:
+            if child.tag == "ph":
+                text += child.get("name", "").upper()
+            text += child.tail or ""
+        # Three quotes keep whitespace at an end; grit leaves both out of the id.
+        text = text.strip().removeprefix("'''").removesuffix("'''").strip()
+        ids.append(message_id(text, message.get("meaning", "")))
+    return ids
+
+
+def _keep_translations(
+    ctx: Context, file_path: str, original: str, content: str
+) -> None:
+    """Give renamed messages their translations back.
+
+    Translations are looked up by a fingerprint of the English text, so without
+    this every renamed message is shown in English in every other language.
+    """
+    owner = ctx.chromium_src / translation_owners.get(file_path, file_path)
+    if not owner.exists():
+        return
+    renamed = {
+        old: new
+        for old, new in zip(_message_ids(original), _message_ids(content))
+        if old != new
+    }
+    updated = 0
+    for file in ET.parse(owner).getroot().iterfind("translations/file"):
+        xtb = owner.parent / file.get("path", "")
+        if not xtb.exists():
+            continue
+        text = xtb.read_text(encoding="utf-8")
+        known = set(re.findall(r'<translation id="(\d+)"', text))
+        added = []
+        for old, body in re.findall(
+            r'<translation id="(\d+)">(.*?)</translation>', text, re.DOTALL
+        ):
+            new = renamed.get(old)
+            if new is None or new in known:
+                continue
+            for pattern, replacement in ctx.product.string_replacements:
+                body = re.sub(pattern, replacement, body)
+            added.append(f'<translation id="{new}">{body}</translation>\n')
+            known.add(new)
+        if added:
+            end = text.rindex("</translationbundle>")
+            text = text[:end] + "".join(added) + text[end:]
+            xtb.write_text(text, encoding="utf-8")
+            updated += 1
+    log_info(f"    Kept the translations of renamed messages in {updated} languages")
 
 
 def apply_string_replacements_impl(ctx: Context) -> bool:
@@ -66,6 +146,7 @@ def apply_string_replacements_impl(ctx: Context) -> bool:
             if content != original_content:
                 with open(full_path, "w", encoding="utf-8") as f:
                     f.write(content)
+                _keep_translations(ctx, file_path, original_content, content)
                 log_success(f"    Updated with {replacement_count} total replacements")
             else:
                 log_info("    No replacements needed")
