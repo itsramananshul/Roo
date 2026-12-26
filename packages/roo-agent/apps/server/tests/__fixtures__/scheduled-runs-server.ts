@@ -18,6 +18,7 @@ import type { Env } from '../../src/api/types'
 import { askUserBroker } from '../../src/lib/ask-user/ask-user-broker'
 import { getDb, initializeDb } from '../../src/lib/db'
 import { scheduledJobs } from '../../src/lib/db/schema'
+import { runAnswer } from '../../src/lib/schedules/run-answer'
 import { RunClaims } from '../../src/lib/schedules/run-claims'
 import { dbScheduledJobRunStore } from '../../src/lib/schedules/run-store'
 import { dbScheduledJobStore } from '../../src/lib/schedules/schedule-store'
@@ -29,6 +30,8 @@ let clock = 0
 const claims = new RunClaims({
   jobs: dbScheduledJobStore,
   runs: dbScheduledJobRunStore,
+  chatAnswer: (conversationId) =>
+    runAnswer(conversationRuns.completedChunks(conversationId) ?? []),
   chatStatus: (conversationId) =>
     conversationRuns.getSnapshot(conversationId)?.status,
   now: () => Date.now() + clock,
