@@ -1,0 +1,14 @@
+diff --git a/dist/runtime.js b/dist/runtime.js
+index bdaa60e..c455e51 100644
+--- a/dist/runtime.js
++++ b/dist/runtime.js
+@@ -1973,7 +1973,8 @@ var AcpRuntimeManager = class {
+ 				message: normalized.message,
+ 				...normalized.code ? { code: normalized.code } : {},
+ 				...normalized.detailCode ? { detailCode: normalized.detailCode } : {},
+-				...normalized.retryable !== void 0 ? { retryable: normalized.retryable } : {}
++				...normalized.retryable !== void 0 ? { retryable: normalized.retryable } : {},
++				...normalized.acp ? { acp: normalized.acp } : {}
+ 			}
+ 		};
+ 	}
