@@ -324,6 +324,13 @@ function clickElement(t, pid, c, button, count) {
 }
 function isSecure(i) { return !!i && (i.subrole === 'AXSecureTextField' || i.role === 'AXSecureTextField'); }
 function axErr(code) { return { error: 'ax', code: code }; }
+// AXPress on el, or the error. -25204 means the app got the press but did not
+// answer in time, as while the press shows a modal dialog: never press again.
+function pressed(el, done) {
+  var code = $.AXUIElementPerformAction(el, $('AXPress'));
+  if (code === -25204) done.unanswered = true;
+  return code === 0 || code === -25204 ? done : axErr(code);
+}
 
 function walkTree(el, depth, budget, maxDepth, path) {
   var node = info(el);
@@ -412,9 +419,9 @@ function handle(req) {
     if (req.op === 'info') return { did: 'info', info: inf };
     if ((req.op === 'set_value' || req.op === 'focus') && isSecure(inf)) return { refused: 'secure', info: inf };
     if (req.op === 'press') {
-      var code = $.AXUIElementPerformAction(el, $('AXPress'));
-      if (code === 0) return { did: 'AXPress', info: inf };
-      if (!c) return axErr(code);
+      var press = pressed(el, { did: 'AXPress', info: inf });
+      // Click only when the element has no press: anything else may have worked.
+      if (!c || [-25205, -25206, -25208].indexOf(press.code) < 0) return press;
       return clickElement(t, req.target.pid, c, 'left', 1);
     }
     if (req.op === 'click') {
@@ -463,12 +470,10 @@ function handle(req) {
           for (var z = 0; z < menus.length; z++) $.AXUIElementPerformAction(menus[z], $('AXCancel'));
           return { error: hit ? 'disabled' : 'no-option', options: items.slice(0, 80), info: inf };
         }
-        var pc = $.AXUIElementPerformAction(hit.el, $('AXPress'));
-        return pc === 0 ? { did: 'select-option', option: hit.info.title, info: inf } : axErr(pc);
+        return pressed(hit.el, { did: 'select-option', option: hit.info.title, info: inf });
       }
       if (role === 'AXRadioButton' || role === 'AXCheckBox' || role === 'AXTab' || role === 'AXMenuItem') {
-        var rc = $.AXUIElementPerformAction(el, $('AXPress'));
-        return rc === 0 ? { did: 'AXPress', info: inf } : axErr(rc);
+        return pressed(el, { did: 'AXPress', info: inf });
       }
       var gs = $.AXUIElementSetAttributeValue(el, $('AXSelected'), $.NSNumber.numberWithBool(true));
       return gs === 0 ? { did: 'select', info: inf } : axErr(gs);
@@ -512,8 +517,7 @@ function handle(req) {
       }
     }
     if (cur.info.enabled === false) return { error: 'disabled', resolved: resolved };
-    var mc = $.AXUIElementPerformAction(cur.el, $('AXPress'));
-    return mc === 0 ? { did: 'menu', resolved: resolved, app: ma } : axErr(mc);
+    return pressed(cur.el, { did: 'menu', resolved: resolved, app: ma });
   }
   if (req.mode === 'focused' || req.mode === 'keys') {
     if (req.pid) {
