@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { createRooAction } from '@/lib/chat-actions/types'
 import { useChatSessionContext } from '@/modules/chat/chat-session-context'
 import type { ChatAccessMode } from '@/modules/chat/chat-types'
+import { draftAfterSend } from './draft-after-send'
 
 export interface ChatActionsConfig {
   /** Auto-attach current active tab on mount (sidepanel only) */
@@ -67,7 +68,7 @@ export function useChatActions(config: ChatActionsConfig = {}) {
     if (status === 'streaming' || status === 'submitted') {
       if (!steerMessage({ text: messageText, now: options.now })) return
       // It joins as text only: attached tabs wait for the next turn.
-      setInput('')
+      setInput((draft) => draftAfterSend(draft, customMessageText))
       return
     }
 
@@ -84,7 +85,7 @@ export function useChatActions(config: ChatActionsConfig = {}) {
     // Keep the draft when the send did not happen, so a refusal does not cost
     // the user what they typed.
     if (!sent) return
-    setInput('')
+    setInput((draft) => draftAfterSend(draft, customMessageText))
     setAttachedTabs([])
   }
 
