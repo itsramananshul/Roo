@@ -84,15 +84,15 @@ describe('resolveEffectiveDefaultTarget', () => {
     ).toBeNull()
   })
 
-  it('returns null rather than a provider when only agents are gone', () => {
-    // An id naming a deleted agent must not silently become an llm provider
-    // the user never chose while the list still holds one.
-    expect(
-      resolveEffectiveDefaultTarget({
-        providers: [],
-        agents,
-        defaultTargetId: 'agent-deleted',
-      }),
-    ).toBeNull()
+  it('falls back to the first agent, which chats use, when there are only agents', () => {
+    for (const defaultTargetId of ['agent-deleted', null]) {
+      expect(
+        resolveEffectiveDefaultTarget({
+          providers: [],
+          agents,
+          defaultTargetId,
+        }),
+      ).toEqual({ kind: 'acp', id: 'agent-cc-1' })
+    }
   })
 })

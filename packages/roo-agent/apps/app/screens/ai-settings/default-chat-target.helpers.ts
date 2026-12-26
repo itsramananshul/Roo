@@ -16,8 +16,9 @@ export interface ResolveEffectiveDefaultTargetInput {
  *
  * The kind is read off whichever list holds the id rather than stored beside
  * it. Agents are checked first only because the id is unique across both, so
- * order decides nothing. Falling back through `resolveDefaultProviderId` keeps
- * the LLM-only behaviour for an id that names nothing.
+ * order decides nothing. An id that names nothing falls back to the row chats
+ * then use (resolveSidepanelChatTarget): the first provider, or with only
+ * agents the first of those.
  *
  * Null when nothing is configured, so the radio group shows no selection rather
  * than one naming a row that is not there.
@@ -36,5 +37,7 @@ export function resolveEffectiveDefaultTarget({
     }
   }
   const resolvedId = resolveDefaultProviderId(providers, defaultTargetId)
-  return resolvedId ? { kind: 'llm', id: resolvedId } : null
+  if (resolvedId) return { kind: 'llm', id: resolvedId }
+  const firstAgent = agents[0]
+  return firstAgent ? { kind: 'acp', id: firstAgent.id } : null
 }

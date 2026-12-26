@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { CustomAcpAgentConfigSchema } from '@roo/shared/schemas/agent'
-import { and, desc, eq } from 'drizzle-orm'
+import { and, asc, eq, sql } from 'drizzle-orm'
 import { getDb, type RooDatabase } from '../../db'
 import { type ProviderRow, providers } from '../../db/schema'
 import { logger } from '../../logger'
@@ -57,12 +57,17 @@ export class DbAcpAgentStore implements AcpAgentStore {
     this.db = options.db ?? getDb()
   }
 
+  /**
+   * Oldest first. With no default chosen, chats use the first agent, so the
+   * order must not change when an agent is added or edited. The row id decides
+   * between agents that one scan added in the same millisecond.
+   */
   async list(): Promise<AcpAgentDefinition[]> {
     return this.db
       .select()
       .from(providers)
       .where(isAgent)
-      .orderBy(desc(providers.updatedAt))
+      .orderBy(asc(providers.createdAt), asc(sql`rowid`))
       .all()
       .map(toAcpAgentDefinition)
   }
