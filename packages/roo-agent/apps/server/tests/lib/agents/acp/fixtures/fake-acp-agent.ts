@@ -32,6 +32,8 @@
  * `FAKE_ACP_INIT=hang` never answers `initialize` (a CLI stuck at start-up,
  * for example on a login prompt); `hang:N` does so only in the first N
  * launches (counted from the log), so a restarted agent starts normally.
+ * `FAKE_ACP_HANG_FILE` names a file that holds a method. While it exists, no
+ * agent answers that method; `<method>:<ms>` answers it that much later.
  * `FAKE_ACP_CHILD=<tag>` starts a long-lived child process (`sleep <tag>`)
  * at launch, as CLIs that run a server beside themselves do. Its pid is
  * appended to `<FAKE_ACP_LOG>.children`.
@@ -238,6 +240,22 @@ function handle(method: string): unknown {
   }
 }
 
+/** Whether the agent hangs on this request, or answers it only later. */
+function heldBack(id: number | string, method: string): boolean {
+  if (method === 'initialize' && hangsAtInit) return true
+  const path = process.env.FAKE_ACP_HANG_FILE
+  if (!path || !existsSync(path)) return false
+  const [held, ms] = readFileSync(path, 'utf8').split(':')
+  if (held !== method) return false
+  if (ms !== undefined) {
+    setTimeout(
+      () => send({ jsonrpc: '2.0', id, result: handle(method) }),
+      Number(ms),
+    )
+  }
+  return true
+}
+
 let buffer = ''
 process.stdin.setEncoding('utf8')
 process.stdin.on('data', (chunk: string) => {
@@ -287,7 +305,7 @@ process.stdin.on('data', (chunk: string) => {
       continue
     }
     if (message.id === undefined) continue
-    if (message.method === 'initialize' && hangsAtInit) continue
+    if (heldBack(message.id, message.method)) continue
     try {
       send({
         jsonrpc: '2.0',
