@@ -12,6 +12,11 @@ import { popups } from './popups'
 import { read } from './read'
 import { site_permissions } from './site-permissions'
 import { snapshot } from './snapshot'
+import { upload } from './upload'
+
+/** Two files that exist: this test and the tool it tests. */
+const FILE_A = import.meta.path
+const FILE_B = `${import.meta.dir}/file-chooser.ts`
 
 /**
  * A fake browser built around the real PageUiTracker: CDP events are emitted
@@ -290,7 +295,7 @@ describe('file_chooser', () => {
         action: 'open',
         page: 1,
         ref: 'e3',
-        files: ['/tmp/a.pdf', '/tmp/b.pdf'],
+        files: [FILE_A, FILE_B],
       },
       b.session,
     )
@@ -298,10 +303,7 @@ describe('file_chooser', () => {
     const methods = b.calls.map((c) => [c.method, c.params])
     expect(methods).toEqual([
       ['Page.setInterceptFileChooserDialog', { enabled: true }],
-      [
-        'DOM.setFileInputFiles',
-        { files: ['/tmp/a.pdf', '/tmp/b.pdf'], backendNodeId: 42 },
-      ],
+      ['DOM.setFileInputFiles', { files: [FILE_A, FILE_B], backendNodeId: 42 }],
       ['Page.setInterceptFileChooserDialog', { enabled: false }],
     ])
     expect(b.tracker.pendingFileChooser(1)).toBeUndefined()
@@ -333,19 +335,19 @@ describe('file_chooser', () => {
 
     const tooMany = await run(
       file_chooser,
-      { action: 'choose', page: 1, files: ['/tmp/a', '/tmp/b'] },
+      { action: 'choose', page: 1, files: [FILE_A, FILE_B] },
       b.session,
     )
     expect(tooMany.isError).toBe(true)
     const chosen = await run(
       file_chooser,
-      { action: 'choose', page: 1, file: '/tmp/cv.pdf' },
+      { action: 'choose', page: 1, file: FILE_A },
       b.session,
     )
     expect(text(chosen)).toContain('Chose 1 file(s)')
     expect(b.calls).toContainEqual({
       method: 'DOM.setFileInputFiles',
-      params: { files: ['/tmp/cv.pdf'], backendNodeId: 7 },
+      params: { files: [FILE_A], backendNodeId: 7 },
     })
   })
 
@@ -357,11 +359,32 @@ describe('file_chooser', () => {
     })
     const result = await run(
       file_chooser,
-      { action: 'choose', page: 1, file: '/tmp/x' },
+      { action: 'choose', page: 1, file: FILE_A },
       b.session,
     )
     expect(result.isError).toBe(true)
     expect(text(result)).toContain('Ask the user to pick the file')
+  })
+
+  it('refuses a file that does not exist instead of choosing it', async () => {
+    const b = fakeBrowser()
+    b.emitSession('Page.fileChooserOpened', {
+      frameId: 'F1',
+      mode: 'selectSingle',
+      backendNodeId: 7,
+    })
+    const file = `${import.meta.dir}/no-such-file.pdf`
+    const chosen = await run(
+      file_chooser,
+      { action: 'choose', page: 1, file },
+      b.session,
+    )
+    expect(chosen.isError).toBe(true)
+    expect(text(chosen)).toContain('no-such-file.pdf')
+    const uploaded = await run(upload, { page: 1, ref: 'e1', file }, b.session)
+    expect(uploaded.isError).toBe(true)
+    expect(text(uploaded)).toContain('no-such-file.pdf')
+    expect(b.calls).toEqual([])
   })
 
   it('cancel fires the input cancel event and disarms', async () => {

@@ -247,7 +247,7 @@ describe('browser tool structured contract', () => {
         upload: await call('upload', {
           page: 1,
           ref: 'e2',
-          file: '/tmp/upload.txt',
+          file: import.meta.path,
         }),
         read: await call('read', { page: 1, format: 'text' }),
         grep: await call('grep', {

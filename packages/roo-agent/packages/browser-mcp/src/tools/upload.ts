@@ -1,3 +1,4 @@
+import { stat } from 'node:fs/promises'
 import { z } from 'zod/v4'
 import { defineTool, errorResult, textResult } from './framework'
 
@@ -27,6 +28,8 @@ export const upload = defineTool({
     if (files.length === 0) {
       return errorResult('upload: provide file or files[].')
     }
+    const missing = await missingUploadFiles(files)
+    if (missing) return errorResult(`upload: ${missing}`)
 
     await ctx.session.input(args.page).uploadFile(args.ref, files)
     return textResult(`Uploaded ${files.length} file(s) to ${args.ref}`, {
@@ -48,4 +51,20 @@ export function requestedUploadFiles(args: {
   files?: string[]
 }): string[] {
   return args.files ?? (args.file === undefined ? [] : [args.file])
+}
+
+/**
+ * The complaint for paths that do not exist, or undefined. The browser takes
+ * them without an error and hands the page an empty, unreadable file.
+ */
+export async function missingUploadFiles(
+  files: string[],
+): Promise<string | undefined> {
+  const missing: string[] = []
+  for (const file of files) {
+    if (!(await stat(file).catch(() => undefined))) missing.push(file)
+  }
+  return missing.length > 0
+    ? `file(s) not found on this computer: ${missing.join(', ')}`
+    : undefined
 }
