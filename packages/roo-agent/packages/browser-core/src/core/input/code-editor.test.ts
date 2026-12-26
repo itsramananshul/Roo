@@ -157,6 +157,7 @@ describe('Input.fill in a code editor', () => {
       return { result: {} }
     }) as typeof paste
     const observer = {
+      lastRefs: new Map(),
       resolveRef: async () => ({ session, backendNodeId: 7 }),
     } as unknown as Observer
     const pages = {
