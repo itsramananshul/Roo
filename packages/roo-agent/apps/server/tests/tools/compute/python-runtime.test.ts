@@ -550,6 +550,7 @@ describe.skipIf(!available)('math and plot (real runtime)', () => {
       'sin(x) = 1/2',
       'sin(pi*x) = 1/2',
       'sin(x) = 1/2; y = 2x',
+      'v*cos(a)*t = 10; v*sin(a)*t - 4.9*t^2 = 0; v = 20',
     ]) {
       expect([expr, await more(expr)]).toEqual([expr, true])
     }
@@ -565,6 +566,16 @@ describe.skipIf(!available)('math and plot (real runtime)', () => {
     expect(await more('F = m*g*sin(theta)', 'theta')).toBe(true)
     expect(await more('y*sin(2) = 1', 'y')).toBe(false)
   }, 60_000)
+
+  it('does not keep an answer back to look for more solutions', async () => {
+    // Solved in under a second; looking for more takes over half a minute.
+    const solved = await runMath(
+      { action: 'solve', expr: 'y*tan(x+y) = y; z = x*y' },
+      ctx,
+    )
+    expect(solved.isError).toBeUndefined()
+    expect(solved.text).toStartWith('x = ')
+  }, 25_000)
 
   it('tells G from g', async () => {
     const constant = async (expr: string) =>
