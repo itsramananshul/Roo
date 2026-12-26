@@ -108,3 +108,19 @@ it('makes the profile a task is added or edited in its home', async () => {
   await read(useScheduledJobs).editJob('1', { ...report, name: 'New name' })
   expect(saved).toMatchObject({ id: '1', homeProfileId: 'this-profile' })
 })
+
+// Pausing cleared the alarm of the profile it was paused in. If that one
+// stayed its home, the others would wait for a run that never comes.
+it('makes the profile a task is switched on in its home', async () => {
+  jobs = [{ ...report, enabled: false }]
+  await read(useScheduledJobs).toggleJob('1', true)
+  expect(saved).toMatchObject({ enabled: true, homeProfileId: 'this-profile' })
+})
+
+it('leaves the home of a task alone when it is paused', async () => {
+  await read(useScheduledJobs).toggleJob('1', false)
+  expect(saved).toMatchObject({
+    enabled: false,
+    homeProfileId: 'other-profile',
+  })
+})
