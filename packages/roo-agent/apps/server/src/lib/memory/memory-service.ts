@@ -14,7 +14,7 @@
 
 import { TIMEOUTS } from '@roo/shared/constants/timeouts'
 import { LLM_PROVIDERS, type LLMConfig } from '@roo/shared/schemas/llm'
-import { generateObject, streamObject } from 'ai'
+import { generateObject, jsonSchema, streamObject } from 'ai'
 import { z } from 'zod'
 import { resolveLLMConfig } from '../clients/llm/config'
 import { createLLMProvider } from '../clients/llm/provider'
@@ -50,13 +50,13 @@ export const MemoryExtractionSchema = z.object({
          * Host a `site_rule` applies to ("github.com"). Ignored for other
          * kinds; when missing on a site rule, the active tab's host is used.
          */
-        scope: z.string().trim().max(253).optional(),
+        scope: z.string().trim().max(253).nullish(),
         /**
          * Ids of notes this one replaces. The extractor is told which existing
          * notes the turn retrieved and may only name those, so it cannot
          * delete a note it never saw.
          */
-        supersedes: z.array(z.string()).max(5).optional(),
+        supersedes: z.array(z.string()).max(5).nullish(),
       }),
     )
     .max(5),
@@ -65,12 +65,43 @@ export const MemoryExtractionSchema = z.object({
    * nothing to store in their place ("keep going, don't stop" against a note
    * saying to stop). Only notes the turn was shown can be named.
    */
-  retire: z.array(z.string()).max(5).optional(),
-  summary: z.string().trim().max(1200).optional(),
-  topics: z.array(z.string().trim().min(1).max(60)).max(8).optional(),
+  retire: z.array(z.string()).max(5).nullish(),
+  summary: z.string().trim().max(1200).nullish(),
+  topics: z.array(z.string().trim().min(1).max(60)).max(8).nullish(),
 })
 
 export type MemoryExtraction = z.infer<typeof MemoryExtractionSchema>
+
+/**
+ * `MemoryExtractionSchema` as it is sent to a model. OpenAI's strict mode
+ * refuses a schema with a property missing from `required`, so a value the
+ * model leaves out is a null instead. Azure refuses length limits, so those
+ * are said in words. The answer is still checked against the full schema.
+ */
+const EXTRACTION_JSON_SCHEMA = z.toJSONSchema(MemoryExtractionSchema, {
+  target: 'draft-7',
+  override: ({ jsonSchema: node }) => {
+    if (node.properties) node.required = Object.keys(node.properties)
+    if (node.maxLength)
+      node.description = `At most ${node.maxLength} characters`
+    if (node.maxItems) node.description = `At most ${node.maxItems} items`
+    delete node.minLength
+    delete node.maxLength
+    delete node.maxItems
+  },
+})
+
+const extractionOutput = jsonSchema<MemoryExtraction>(
+  EXTRACTION_JSON_SCHEMA as Parameters<typeof jsonSchema>[0],
+  {
+    validate: (value) => {
+      const parsed = MemoryExtractionSchema.safeParse(value)
+      return parsed.success
+        ? { success: true, value: parsed.data }
+        : { success: false, error: parsed.error }
+    },
+  },
+)
 
 export interface MemoryLearnInput {
   conversationId: string
@@ -237,7 +268,7 @@ async function extractWithProvider(
 
     const request = {
       model: provider.model,
-      schema: MemoryExtractionSchema,
+      schema: extractionOutput,
       system: EXTRACTION_SYSTEM_PROMPT,
       prompt: buildExtractionPrompt(input),
       temperature: 0,

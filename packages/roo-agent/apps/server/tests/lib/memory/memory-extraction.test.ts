@@ -16,7 +16,8 @@ import { dbProviderStore } from '../../../src/lib/providers/provider-store'
 const ROO_ID = 'roo-1'
 const NOTE = 'User prefers aisle seats'
 const LEARNED = {
-  notes: [{ text: NOTE, kind: 'preference' }],
+  notes: [{ text: NOTE, kind: 'preference', scope: null, supersedes: null }],
+  retire: null,
   summary: 'Asked about flights.',
   topics: ['flights'],
 }
@@ -90,6 +91,60 @@ function eventStream(content: unknown): Response {
   )
 }
 
+function openAIResponse(content: unknown): Response {
+  return Response.json({
+    id: 'r',
+    object: 'response',
+    created_at: 1,
+    model: 'm',
+    status: 'completed',
+    output: [
+      {
+        type: 'message',
+        id: 'm',
+        role: 'assistant',
+        status: 'completed',
+        content: [
+          {
+            type: 'output_text',
+            text: JSON.stringify(content),
+            annotations: [],
+          },
+        ],
+      },
+    ],
+    usage: { input_tokens: 1, output_tokens: 1, total_tokens: 2 },
+  })
+}
+
+/** What strict mode of OpenAI or Azure refuses in a schema, if anything. */
+function strictModeProblem(schema: unknown, path = '$'): string | null {
+  if (!schema || typeof schema !== 'object') return null
+  if (Array.isArray(schema)) {
+    for (const [i, item] of schema.entries()) {
+      const problem = strictModeProblem(item, `${path}[${i}]`)
+      if (problem) return problem
+    }
+    return null
+  }
+  const node = schema as Json
+  for (const keyword of ['minLength', 'maxLength', 'minItems', 'maxItems']) {
+    if (keyword in node) return `${path}: '${keyword}' is not permitted`
+  }
+  const properties = (node.properties ?? {}) as Json
+  for (const key of Object.keys(properties)) {
+    if (!((node.required ?? []) as string[]).includes(key)) {
+      return `${path}: missing '${key}' in required`
+    }
+    const problem = strictModeProblem(properties[key], `${path}.${key}`)
+    if (problem) return problem
+  }
+  return (
+    strictModeProblem(node.items, `${path}.items`) ??
+    strictModeProblem(node.anyOf, `${path}.anyOf`)
+  )
+}
+
 async function selectProvider(
   type: Parameters<typeof dbProviderStore.upsert>[0]['type'],
   modelId = 'gpt-5.5',
@@ -156,4 +211,34 @@ describe('learning with a signed-in provider', () => {
     expect(sent).toHaveLength(1)
     expect(await learnedNotes()).toEqual([])
   })
+})
+
+describe('learning with a provider that enforces a strict schema', () => {
+  for (const type of ['openai', 'azure', 'openrouter'] as const) {
+    test(type, async () => {
+      await selectProvider(type)
+      const problems: (string | null)[] = []
+      fakeProvider((body) => {
+        const responses = (body.text as Json | undefined)?.format as Json
+        const chat = (body.response_format as Json | undefined)
+          ?.json_schema as Json
+        const format = responses ?? chat
+        expect(format.strict).toBe(true)
+        const problem = strictModeProblem(format.schema)
+        problems.push(problem)
+        if (problem) {
+          return Response.json({ error: { message: problem } }, { status: 400 })
+        }
+        return responses ? openAIResponse(LEARNED) : chatCompletion(LEARNED)
+      })
+
+      await learn()
+
+      expect(problems).toEqual([null])
+      expect(await learnedNotes()).toEqual([NOTE])
+      expect((await dbMemoryStore.getSummary('c1'))?.summary).toBe(
+        LEARNED.summary,
+      )
+    })
+  }
 })
