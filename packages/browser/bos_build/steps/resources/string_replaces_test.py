@@ -174,6 +174,27 @@ class ApplyStringReplacementsTest(unittest.TestCase):
             "Es startet mit Roo.",
         )
 
+    def test_shared_text_names_the_browser_but_keeps_google_services(self):
+        shared = self.chromium.add_file(
+            "components/password_manager_strings.grdp",
+            """<grit-part>
+  <message name="IDS_A" desc="d">
+    Google Chrome is trying to fill your password. Saved in Google Wallet
+  </message>
+  <message name="IDS_B" desc="d">Relaunch Chromium</message>
+  <message name="IDS_C" desc="d">Synced across your ChromiumOS devices</message>
+</grit-part>
+""",
+        )
+
+        self.assertTrue(apply_string_replacements_impl(self.ctx))
+
+        content = shared.read_text()
+        self.assertIn("Roo is trying to fill your password", content)
+        self.assertIn("Saved in Google Wallet", content)
+        self.assertIn("Relaunch Roo", content)
+        self.assertIn("your ChromiumOS devices", content)
+
     def test_message_id_matches_grit(self):
         # IDS_FIRST_RUN_DIALOG_WINDOW_TITLE in chromium_strings_de.xtb.
         self.assertEqual(
