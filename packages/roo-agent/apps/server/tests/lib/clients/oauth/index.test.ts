@@ -108,6 +108,35 @@ describe('OAuth client setup', () => {
         error_description: 'Invalid refresh token or client_id',
       },
     ],
+    [
+      'an ended ChatGPT session',
+      400,
+      {
+        error: {
+          message: 'Your session has ended. Please log in again.',
+          code: 'app_session_terminated',
+        },
+      },
+    ],
+    [
+      'an ended ChatGPT session with status 401',
+      401,
+      { error: { code: 'app_session_terminated' } },
+    ],
+    [
+      'a ChatGPT answer without a code',
+      401,
+      {
+        error: {
+          message:
+            'Could not validate your token. Please try signing in again.',
+          code: null,
+        },
+      },
+    ],
+    ['an expired token', 401, { error: { code: 'token_expired' } }],
+    ['a revoked token', 401, { error: { code: 'token_revoked' } }],
+    ['a closed account', 401, { error: { code: 'account_deactivated' } }],
   ])(
     'signs out when the refresh token is rejected as in %s',
     async (_, status, body) => {

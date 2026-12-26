@@ -69,10 +69,20 @@ interface DeviceCodeTokenPollResponse {
   interval?: number
 }
 
+/** Error codes that mean the saved sign-in is over. */
+const ENDED_SIGN_IN_CODES = new Set([
+  'invalid_grant',
+  'app_session_terminated',
+  'token_expired',
+  'token_invalidated',
+  'token_revoked',
+  'account_deactivated',
+])
+
 /**
- * Whether a failed renewal means the refresh token itself is dead: the
- * standard `invalid_grant`, or an error about the refresh token (ChatGPT sends
- * `refresh_token_expired`, `_reused` or `_invalidated`; Qwen describes it).
+ * Whether a failed renewal means the sign-in itself is over: a known code, or
+ * an error about the refresh token or asking to sign in again. ChatGPT sends
+ * `refresh_token_reused` and the like, and sometimes only a message.
  */
 function rejectsRefreshToken(status: number, body: string): boolean {
   if (status !== 400 && status !== 401) return false
@@ -83,14 +93,16 @@ function rejectsRefreshToken(status: number, body: string): boolean {
     return false
   }
   const error = reply?.error
-  const code =
+  const { code, message } =
     typeof error === 'object' && error !== null
-      ? (error as { code?: unknown }).code
-      : error
+      ? (error as { code?: unknown; message?: unknown })
+      : { code: error, message: undefined }
   return (
-    code === 'invalid_grant' ||
-    [code, reply?.error_description].some(
-      (text) => typeof text === 'string' && /refresh[ _]token/i.test(text),
+    (typeof code === 'string' && ENDED_SIGN_IN_CODES.has(code)) ||
+    [code, message, reply?.error_description].some(
+      (text) =>
+        typeof text === 'string' &&
+        /refresh[ _]token|(log|sign)(ging|ing)? in again/i.test(text),
     )
   )
 }
