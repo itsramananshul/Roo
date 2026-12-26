@@ -13,11 +13,6 @@ import {
   MessageContent,
   MessageResponse,
 } from '@/components/ai-elements/message'
-import {
-  Reasoning,
-  ReasoningContent,
-  ReasoningTrigger,
-} from '@/components/ai-elements/reasoning'
 import type { ChatAction } from '@/lib/chat-actions/types'
 import { cn } from '@/lib/utils'
 import { useChatSessionContext } from '@/modules/chat/chat-session-context'
@@ -42,6 +37,7 @@ import {
 } from './MessagePreviews'
 import { ScheduleSuggestionCard } from './ScheduleSuggestionCard'
 import { SteerQueueBubbles } from './SteerQueueBubbles'
+import { Thinking } from './Thinking'
 import { ToolBatch } from './ToolBatch'
 import { UserActionMessage } from './UserActionMessage'
 
@@ -181,16 +177,11 @@ export const ChatMessages: FC<ChatMessagesProps> = ({
                             )
                           case 'reasoning':
                             return (
-                              <Reasoning
+                              <Thinking
                                 key={segment.key}
-                                className="w-full"
+                                text={segment.text}
                                 isStreaming={segment.isStreaming}
-                              >
-                                <ReasoningTrigger />
-                                <ReasoningContent>
-                                  {segment.text}
-                                </ReasoningContent>
-                              </Reasoning>
+                              />
                             )
                           case 'tool-batch':
                             return (
