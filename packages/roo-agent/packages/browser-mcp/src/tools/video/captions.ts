@@ -101,6 +101,16 @@ export function looksLikeCaptionFile(body: string): boolean {
   return /^WEBVTT/.test(head) || CUE_TIMING.test(head)
 }
 
+/** "sprite.jpg#xywh=0,0,160,90": the picture a player shows on its time bar. */
+const THUMBNAIL_CUE =
+  /^\S+\.(?:jpe?g|png|webp|avif|gif|bmp)(?:[?#]\S*)?$|#xywh=(?:\w+:)?[\d.,]+$/i
+
+/** True for a preview-thumbnail file: caption timings, but pictures as text. */
+export function isThumbnailFile(cues: TranscriptLine[]): boolean {
+  const pictures = cues.filter((cue) => THUMBNAIL_CUE.test(cue.text))
+  return pictures.length > cues.length / 2
+}
+
 /**
  * Normalizes cues: sorted, cleaned, and with the repeats of "roll-up"
  * captions removed (auto captions often repeat the previous line as the
