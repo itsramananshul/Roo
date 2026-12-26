@@ -93,6 +93,7 @@ export function createProviderRoutes(deps: ProviderRouteDeps = {}) {
         provider: resolved.provider,
         model: resolved.model,
         success: result.success,
+        waiting: result.waiting ?? false,
         responseTime: result.responseTime,
       })
 
