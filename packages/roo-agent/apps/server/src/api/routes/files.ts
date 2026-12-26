@@ -23,7 +23,15 @@
 import { spawn } from 'node:child_process'
 import type { Dirent } from 'node:fs'
 import { readdir, realpath, stat } from 'node:fs/promises'
-import { basename, dirname, isAbsolute, join, relative } from 'node:path'
+import {
+  basename,
+  dirname,
+  isAbsolute,
+  join,
+  relative,
+  resolve,
+  win32,
+} from 'node:path'
 import { zValidator } from '@hono/zod-validator'
 import { mediaTypeForName } from '@roo/browser-mcp/documents/formats'
 import { Hono } from 'hono'
@@ -91,17 +99,38 @@ function isInside(root: string, candidate: string): boolean {
   )
 }
 
+/**
+ * True for a Windows path on a network share other than the one that holds
+ * the output folder. Looking such a path up makes Windows connect to that
+ * computer, so it is refused before realpath.
+ */
+export function isOtherShare(path: string, outputRoot: string): boolean {
+  const { root } = win32.parse(win32.resolve(path))
+  return (
+    root.startsWith('\\\\') &&
+    root.toLowerCase() !==
+      win32.parse(win32.resolve(outputRoot)).root.toLowerCase()
+  )
+}
+
 /** Canonical path of a regular file inside the tool output dir, or a FileAccessError. */
 async function resolveShelfFile(
   inputPath: string,
   outputRoot: string,
+  platform: NodeJS.Platform,
 ): Promise<{ path: string; size: number; mtimeMs: number }> {
   if (!isAbsolute(inputPath)) {
     throw new FileAccessError('Path must be absolute', 400)
   }
+  if (platform === 'win32' && isOtherShare(inputPath, outputRoot)) {
+    throw new FileAccessError(
+      'Only files in the agent output folder can be opened',
+      403,
+    )
+  }
   let path: string
   try {
-    path = await realpath(inputPath)
+    path = await realpath(resolve(inputPath))
   } catch {
     throw new FileAccessError('File not found', 404)
   }
@@ -181,9 +210,13 @@ function revealCommand(
 }
 
 export function createFilesRoutes(
-  options: { getOutputDir?: () => Promise<string> } = {},
+  options: {
+    getOutputDir?: () => Promise<string>
+    platform?: NodeJS.Platform
+  } = {},
 ) {
   const getOutputDir = options.getOutputDir ?? getToolOutputDir
+  const platform = options.platform ?? process.platform
 
   return new Hono<Env>()
     .get('/', async (c) => {
@@ -194,7 +227,11 @@ export function createFilesRoutes(
       const query = c.req.valid('query')
       let file: Awaited<ReturnType<typeof resolveShelfFile>>
       try {
-        file = await resolveShelfFile(query.path, await getOutputDir())
+        file = await resolveShelfFile(
+          query.path,
+          await getOutputDir(),
+          platform,
+        )
       } catch (error) {
         if (error instanceof FileAccessError) {
           return c.json({ error: error.message }, error.status)
@@ -234,6 +271,7 @@ export function createFilesRoutes(
         file = await resolveShelfFile(
           c.req.valid('json').path,
           await getOutputDir(),
+          platform,
         )
       } catch (error) {
         if (error instanceof FileAccessError) {

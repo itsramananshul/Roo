@@ -133,7 +133,8 @@ export function toLocalPath(raw: string): string | null {
   }
   if (
     !WINDOWS_PATH.test(path) &&
-    (!path.startsWith('/') || path.startsWith('//'))
+    // Two slashes of either kind name another computer on Windows.
+    (!path.startsWith('/') || /^[\\/]{2}/.test(path))
   )
     return null
   // Reject traversal so a preview only ever names the path it shows.
