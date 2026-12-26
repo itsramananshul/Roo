@@ -1,9 +1,9 @@
 diff --git a/chrome/browser/roo/core/roo_prefs_unittest.cc b/chrome/browser/roo/core/roo_prefs_unittest.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..5f637dd6af19b365f9f93d6f956aa9dbeb422d0a
+index 0000000000000000000000000000000000000000..730c1420244ef52bd969d49284a431c13ce1b3cd
 --- /dev/null
 +++ b/chrome/browser/roo/core/roo_prefs_unittest.cc
-@@ -0,0 +1,235 @@
+@@ -0,0 +1,250 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -195,6 +195,21 @@ index 0000000000000000000000000000000000000000..5f637dd6af19b365f9f93d6f956aa9db
 +  SyncDefaultTheme(&pref_service);
 +
 +  EXPECT_EQ(0x112233, pref_service.GetInteger(::prefs::kUserColor));
++}
++
++// ThemeService clears the user color when a theme extension is installed.
++TEST(RooPrefsTest, SyncDefaultThemeKeepsInstalledTheme) {
++  constexpr char kThemeExtensionId[] = "abcdefghijklmnopabcdefghijklmnop";
++  sync_preferences::TestingPrefServiceSyncable pref_service;
++  RegisterThemePrefs(&pref_service);
++  pref_service.SetString(::prefs::kCurrentThemeID, kThemeExtensionId);
++
++  SyncDefaultTheme(&pref_service);
++
++  EXPECT_TRUE(pref_service.FindPreference(::prefs::kUserColor)
++                  ->IsDefaultValue());
++  EXPECT_EQ(kThemeExtensionId,
++            pref_service.GetString(::prefs::kCurrentThemeID));
 +}
 +
 +#if BUILDFLAG(IS_LINUX)
