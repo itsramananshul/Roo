@@ -17,6 +17,7 @@
  */
 
 import { accessModeRules } from './access-mode-rules'
+import { GOAL_MANUAL_RULE } from './goals'
 import { SMALL_MODEL_INSTRUCTIONS } from './small-context'
 
 // -----------------------------------------------------------------------------
@@ -153,6 +154,7 @@ function getGoal(
   options?: BuildSystemPromptOptions,
 ): string {
   if (!options?.goal) return ''
+  const manual = options.accessMode === 'manual'
   return `<goal>
 The user set a goal for this conversation:
 
@@ -164,7 +166,7 @@ The goal ends only in one of two ways:
 - Call \`goal_complete\` once the outcome is achieved and you have verified it. Give the user a short summary of what now exists.
 - Call \`goal_blocked\` only when something only the user can resolve stops you (a login, CAPTCHA, 2FA, payment, or a choice between genuinely ambiguous options). Say exactly what you need.
 
-Do not call either tool for partial work, and do not stop without calling one of them.
+Do not call either tool for partial work, and do not stop without calling one of them${manual ? ', except to ask for a go-ahead' : ''}.${manual ? `\n\n${GOAL_MANUAL_RULE}` : ''}
 </goal>`
 }
 

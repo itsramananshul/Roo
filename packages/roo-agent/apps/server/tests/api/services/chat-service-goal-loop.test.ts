@@ -6,7 +6,12 @@
 
 import { beforeEach, describe, expect, it } from 'bun:test'
 import type { UIMessage, UIMessageChunk } from 'ai'
-import { clearGoal, finishGoal, setGoal } from '../../../src/agent/goals'
+import {
+  activeGoal,
+  clearGoal,
+  finishGoal,
+  setGoal,
+} from '../../../src/agent/goals'
 import { SessionStore } from '../../../src/agent/session-store'
 import { ChatService } from '../../../src/api/services/chat-service'
 import type { HydratedChatRequest } from '../../../src/api/types'
@@ -159,6 +164,39 @@ describe('goal run loop', () => {
     )
 
     expect(seen).toHaveLength(5)
+  })
+
+  it('waits for the user after each turn in Manual mode', async () => {
+    setGoal(CONVERSATION, 'empty my inbox')
+    const { service, seen } = serviceWithTurns(
+      ['I would click "Delete all". May I go ahead?'],
+      // Ends the loop if it does go on by itself.
+      (index) => {
+        if (index === 2) finishGoal(CONVERSATION, 'blocked')
+      },
+    )
+
+    await collect(
+      await (
+        service as unknown as {
+          createTurnStream: (
+            request: HydratedChatRequest,
+            isAcp: boolean,
+            signal: AbortSignal,
+            update: (messages: UIMessage[]) => boolean,
+          ) => Promise<ReadableStream<UIMessageChunk>>
+        }
+      ).createTurnStream(
+        { ...request('empty my inbox'), accessMode: 'manual' },
+        false,
+        new AbortController().signal,
+        noUpdate,
+      ),
+    )
+
+    expect(seen).toEqual(['empty my inbox'])
+    // The user's answer goes on with it.
+    expect(activeGoal(CONVERSATION)?.text).toBe('empty my inbox')
   })
 
   it('stops instead of spinning when a turn produces nothing', async () => {
