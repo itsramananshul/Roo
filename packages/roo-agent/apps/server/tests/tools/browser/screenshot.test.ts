@@ -282,6 +282,66 @@ describe('captureScreenshotWithAnnotations', () => {
     })
   })
 
+  it('leaves out elements a frame does not show', async () => {
+    const harness = createHarness()
+    const entries = [
+      { ref: 'e1', backendNodeId: 1, name: 'Row 1', y: 8 },
+      { ref: 'e2', backendNodeId: 2, name: 'Row 8', y: 248 },
+    ].map((entry) => ({ ...entry, role: 'button', frameId: 'child' }))
+    const pageSession = {
+      ...harness.pageSession,
+      DOM: {
+        ...harness.pageSession.DOM,
+        getFrameOwner: async () => ({ backendNodeId: 9 }),
+      },
+      Page: {
+        ...harness.pageSession.Page,
+        getFrameTree: async () => ({
+          frameTree: {
+            frame: { id: 'main' },
+            childFrames: [{ frame: { id: 'child' } }],
+          },
+        }),
+      },
+      Runtime: {
+        ...harness.pageSession.Runtime,
+        callFunctionOn: async ({ objectId }: { objectId: string }) => {
+          const row = entries.find(
+            (entry) => objectId === `node-${entry.backendNodeId}`,
+          )
+          const value = row
+            ? { x: 8, y: row.y, width: 60, height: 30 }
+            : { x: 9, y: 51, width: 300, height: 130 }
+          return { result: { value } }
+        },
+      },
+    }
+    const result = await captureScreenshotWithAnnotations({
+      pageSession: pageSession as never,
+      observer: {
+        snapshot: async () => ({
+          refs: { byRef: new Map(entries.map((entry) => [entry.ref, entry])) },
+        }),
+        resolveRef: async (ref: string) => ({
+          session: pageSession,
+          backendNodeId: entries.find((entry) => entry.ref === ref)
+            ?.backendNodeId,
+        }),
+      } as never,
+      options: { format: 'png', fullPage: false, annotate: true },
+    })
+
+    expect(result.annotations).toEqual([
+      {
+        ref: 'e1',
+        number: 1,
+        role: 'button',
+        name: 'Row 1',
+        box: { x: 17, y: 59, width: 60, height: 30 },
+      },
+    ])
+  })
+
   it('scales viewport annotation metadata for clipped screenshots', async () => {
     const harness = createHarness()
     const clip = { x: 0, y: 0, width: 800, height: 600, scale: 0.5 }
