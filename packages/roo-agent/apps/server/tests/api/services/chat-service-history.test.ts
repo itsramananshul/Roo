@@ -268,6 +268,7 @@ function fixture(
       setAccessMode: async (id: string) => rows.has(id),
       save: async (input: SaveConversationInput) => {
         if (savesFail) throw new Error('database or disk is full')
+        await duringSave?.(input)
         const kept = new Set([
           ...input.messages.map((each) => each.id),
           ...(input.removes ?? []),
@@ -394,6 +395,8 @@ let failsRead: (read: number) => boolean = () => false
 let reads = 0
 /** Makes saving a conversation fail. */
 let savesFail = false
+/** What happens while a conversation is being saved. */
+let duringSave: ((input: SaveConversationInput) => Promise<void>) | undefined
 /** Makes reading the records of interrupted runs fail. */
 let recordsFail = false
 /** Makes removing the record of the next run that ends fail once. */
@@ -1185,6 +1188,51 @@ describe('what Roo says about a download after the run', () => {
         'assistant: got it',
       ])
     }
+  })
+
+  it('is kept when it comes while the last reply is being saved', async () => {
+    for (const agent of ['native', 'acp'] as const) {
+      const f = fixture()
+      const id = crypto.randomUUID()
+      let isTold = false
+      duringSave = async (input) => {
+        if (isTold || input.messages.at(-1)?.role !== 'assistant') return
+        isTold = true
+        expect(f.runs.activeRun(id)?.tellUser('Careful')).toBe(true)
+      }
+      if (agent === 'native') await f.native(id, 'one')
+      else await (await f.acp(id, 'one')).text()
+      await Bun.sleep(20)
+      duringSave = undefined
+      expect(isTold).toBe(true)
+      const answer = agent === 'native' ? 'ok' : 'done'
+      const all = ['user: one', `assistant: ${answer}\n\nCareful\n\n`]
+      expect(transcript(f.runs.getSnapshot(id))).toEqual(all)
+      expect(transcript(f.rows.get(id))).toEqual(all)
+    }
+  })
+
+  it('is kept when its run then cannot start, and Try again still works', async () => {
+    const f = fixture()
+    const id = crypto.randomUUID()
+    const messageId = crypto.randomUUID()
+    let isTold = false
+    duringSave = async () => {
+      if (isTold) return
+      isTold = true
+      expect(f.runs.activeRun(id)?.tellUser('Careful')).toBe(true)
+    }
+    acpOutcome = { busy: true }
+    expect((await f.acp(id, 'get it', { messageId })).status).toBe(409)
+    await Bun.sleep(20)
+    duringSave = undefined
+    expect(transcript(f.rows.get(id))).toEqual(['user: get it', notice])
+
+    acpOutcome = { text: 'got it' }
+    await (await f.acp(id, 'get it', { messageId, retry: true })).text()
+    const all = [notice, 'user: get it', 'assistant: got it']
+    expect(transcript(f.runs.getSnapshot(id))).toEqual(all)
+    expect(transcript(f.rows.get(id))).toEqual(all)
   })
 
   it('is no answer when it comes after a restart either', async () => {

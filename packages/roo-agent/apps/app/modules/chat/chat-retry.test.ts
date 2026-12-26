@@ -165,6 +165,13 @@ describe('savedAnswer', () => {
     expect(savedAnswer([asked], [asked, dropped])).toBe(false)
     expect(savedAnswer([asked], [asked])).toBe(false)
   })
+
+  it('is not a warning from Roo itself', () => {
+    const warning = said('w', 'assistant', 'Careful', { rooNotice: true })
+    const reply = said('r', 'assistant', 'Booked')
+    expect(savedAnswer([asked], [asked, warning])).toBe(false)
+    expect(savedAnswer([asked], [asked, reply, warning])).toBe(true)
+  })
 })
 
 describe('withRetriedTurn', () => {
@@ -185,6 +192,11 @@ describe('withRetriedTurn', () => {
     expect(ids([asked])).toEqual(['p1'])
     expect(ids([asked, note])).toEqual(['note', 'p1'])
     expect(ids([asked, blank])).toEqual(['p1'])
+  })
+
+  it('keeps a warning from Roo, which is no reply', () => {
+    const warning = said('w', 'assistant', 'Careful', { rooNotice: true })
+    expect(ids([asked, warning])).toEqual(['w', 'p1'])
   })
 
   it('keeps a partial reply and goes on after it', () => {
