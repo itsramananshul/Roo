@@ -1068,10 +1068,13 @@ export class ChatService {
           if (notices.length > 0) {
             this.addNotices(request, isAcp, publish, notices)
           }
+          // The run's own end left the agent alone while this one was open.
+          if (leftovers.length === 0) this.endScheduledAgentRun(request)
           this.deliverLeftovers(request, isAcp, publish, {
             completed: status === 'completed',
             leftovers,
             entries,
+            afterwards: () => this.endScheduledAgentRun(request),
           })
           finished.resolve(status !== 'failed')
         },
@@ -4881,7 +4884,6 @@ function attachmentsOf(message: UIMessage): ChatRequest['attachments'] {
     }))
 }
 
-/** The latest assistant prose, which is what memory extraction reads. */
 /** A reply without text of its own, open for as long as `work` takes. */
 function aroundWork(work: () => Promise<void>): ReadableStream<UIMessageChunk> {
   let started = false
@@ -4903,6 +4905,7 @@ function aroundWork(work: () => Promise<void>): ReadableStream<UIMessageChunk> {
   )
 }
 
+/** The latest assistant prose, which is what memory extraction reads. */
 function lastAssistantText(messages: UIMessage[]): string {
   for (let index = messages.length - 1; index >= 0; index--) {
     const message = messages[index]

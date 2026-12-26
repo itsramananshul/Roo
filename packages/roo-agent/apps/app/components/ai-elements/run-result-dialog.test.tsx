@@ -2,6 +2,7 @@ import { expect, it, mock } from 'bun:test'
 import { createElement, type FC, type PropsWithChildren } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { ScheduledJobRun } from '@/lib/schedules/scheduleTypes'
+import type { AskUserRequest } from '@/modules/ask-user/ask-user.api'
 
 // The real one draws into the page's body, which a static render has not.
 const Part: FC<PropsWithChildren> = ({ children }) => children
@@ -12,6 +13,19 @@ mock.module('@/components/ui/dialog', () => ({
   DialogFooter: Part,
   DialogHeader: Part,
   DialogTitle: Part,
+}))
+
+let questions: AskUserRequest[] = []
+mock.module('@/modules/ask-user/ask-user.hooks', () => ({
+  useScheduledRunQuestions: () => questions,
+  useAnswerQuestion: () => ({ isPending: false, mutate: () => {} }),
+  usePendingQuestions: () => ({ data: questions }),
+}))
+mock.module('@/modules/chat/chat-session-context', () => ({
+  useChatSessionContext: () => ({}),
+}))
+mock.module('@/modules/chat/conversation-runs.hooks', () => ({
+  useRunningConversations: () => ({ data: [] }),
 }))
 
 const { RunResultDialog } = await import('./run-result-dialog')
@@ -58,4 +72,26 @@ it('puts no backticks around a file name', () => {
   // The typography style would draw them with ::before and ::after.
   expect(html).toContain('prose-code:before:content-none')
   expect(html).toContain('prose-code:after:content-none')
+})
+
+it('shows a waiting question together with what Roo told already', () => {
+  questions = [
+    {
+      id: 'question-1',
+      conversationId: 'chat-1',
+      scheduledRunId: 'run-1',
+      kind: 'question',
+      question: 'Delete the note?',
+      choices: [],
+      createdAt: 1,
+    },
+  ]
+  const html = show({
+    status: 'running',
+    completedAt: undefined,
+    notices: [NOTICE],
+  })
+  questions = []
+  expect(html).toContain('setup.exe')
+  expect(html).toContain('Delete the note?')
 })
