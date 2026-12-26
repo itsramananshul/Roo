@@ -3,7 +3,8 @@
  * Copyright 2026 Roo contributors
  * SPDX-License-Identifier: AGPL-3.0-or-later
  *
- * Where the transcript scrolls when the user sends while reading further up.
+ * Where the transcript scrolls when the user sends while reading further up,
+ * and that it stays put or keeps following when the space around it changes.
  * The real provider, transcript and scroll library run over a DOM whose
  * layout is simulated: `layout` holds the heights a browser would compute.
  */
@@ -13,9 +14,9 @@ import type { UIMessage } from 'ai'
 import { parseHTML } from 'linkedom'
 import type { Root } from 'react-dom/client'
 
-const VIEWPORT = 500
-const layout = { content: 0, scrollTop: 0 }
-const resizeCallbacks = new Set<(entries: unknown[]) => void>()
+const layout = { content: 0, viewport: 500, scrollTop: 0, reportsFirst: false }
+type Resized = (entries: { contentRect: { height: number } }[]) => void
+const observed = new Map<Resized, { element: Element; height?: number }>()
 
 const dom = parseHTML('<!doctype html><html><body></body></html>')
 const storageArea = {
@@ -46,17 +47,17 @@ Object.assign(globalThis, {
     setTimeout(() => callback(performance.now()), 1),
   cancelAnimationFrame: (id: number) => clearTimeout(id),
   ResizeObserver: class {
-    constructor(private callback: (entries: unknown[]) => void) {}
-    observe() {
-      resizeCallbacks.add(this.callback)
+    constructor(private callback: Resized) {}
+    observe(element: Element) {
+      observed.set(this.callback, { element })
     }
     disconnect() {
-      resizeCallbacks.delete(this.callback)
+      observed.delete(this.callback)
     }
   },
 })
 
-const bottom = () => layout.content - VIEWPORT
+const bottom = () => Math.max(0, layout.content - layout.viewport)
 
 function scroller(): HTMLElement {
   const element = document.querySelector<HTMLElement>('[role="log"] > div')
@@ -64,15 +65,35 @@ function scroller(): HTMLElement {
   return element
 }
 
+/**
+ * Like a browser: moves at once and reports it a moment later, usually after
+ * the size observers have run. When a script asks for a size in between, the
+ * report comes first.
+ */
 function scrollTo(value: number) {
   const next = Math.max(0, Math.min(value, bottom()))
   if (next === layout.scrollTop) return
   layout.scrollTop = next
-  scroller().dispatchEvent(new dom.window.Event('scroll'))
+  const element = scroller()
+  const report = () => element.dispatchEvent(new dom.window.Event('scroll'))
+  if (layout.reportsFirst) report()
+  else setTimeout(report, 0)
+}
+
+/** Lays out again: no scrolling past the end, then the size observers run. */
+function relayout() {
+  scrollTo(layout.scrollTop)
+  for (const [callback, last] of observed) {
+    const height =
+      last.element === scroller() ? layout.viewport : layout.content
+    if (height === last.height) continue
+    last.height = height
+    callback([{ contentRect: { height } }])
+  }
 }
 
 Object.defineProperties(dom.HTMLElement.prototype, {
-  clientHeight: { get: () => VIEWPORT },
+  clientHeight: { get: () => layout.viewport },
   scrollHeight: { get: () => layout.content },
   scrollTop: { get: () => layout.scrollTop, set: scrollTo },
 })
@@ -157,9 +178,14 @@ async function settle(ms = 200) {
 /** The transcript grows by `height`, as when a reply or picture arrives. */
 async function grow(height: number) {
   layout.content += height
-  for (const callback of resizeCallbacks) {
-    callback([{ contentRect: { height: layout.content } }])
-  }
+  relayout()
+  await settle()
+}
+
+/** Something below the transcript grows by `height`, or goes away. */
+async function takeFromBelow(height: number) {
+  layout.viewport -= height
+  relayout()
   await settle()
 }
 
@@ -168,6 +194,11 @@ async function scrollUpTo(position: number) {
   const wheel = Object.assign(new dom.window.Event('wheel'), { deltaY: -100 })
   scroller().dispatchEvent(wheel)
   scrollTo(position)
+  await settle(20)
+}
+
+async function scrollDownToTheEnd() {
+  scrollTo(bottom())
   await settle(20)
 }
 
@@ -181,7 +212,12 @@ async function reachesBottom(): Promise<boolean> {
 }
 
 beforeEach(async () => {
-  Object.assign(layout, { content: 0, scrollTop: 0 })
+  Object.assign(layout, {
+    content: 0,
+    viewport: 500,
+    scrollTop: 0,
+    reportsFirst: false,
+  })
   Object.assign(session, { accepts: true, status: 'ready' })
   messages = [message('question', 'user'), message('answer', 'assistant')]
   const container = document.createElement('div')
@@ -249,6 +285,30 @@ describe('sending while scrolled up', () => {
   })
 })
 
+describe('sending a long draft while scrolled up a little', () => {
+  // The message box shrinks as it empties, by more than is left to scroll.
+  const empty = () => {
+    layout.viewport += 200
+    relayout()
+  }
+  const send = () => shown.sendMessage({ text: 'next' })
+
+  it.each([
+    ['before', () => [empty(), send()]],
+    ['after', () => [send(), setTimeout(empty, 0)]],
+  ])('follows the reply when the box shrinks %s that', async (_, submit) => {
+    await takeFromBelow(200)
+    await scrollDownToTheEnd()
+    await scrollUpTo(bottom() - 100)
+    await act(async () => {
+      submit()
+    })
+    await settle()
+    await grow(900)
+    expect(await reachesBottom()).toBe(true)
+  })
+})
+
 describe('reading further up without sending', () => {
   it('stays put when a reply or a message from Up next arrives', async () => {
     messages = [
@@ -257,6 +317,41 @@ describe('reading further up without sending', () => {
       message('reply', 'assistant'),
     ]
     await render()
+    await grow(900)
+    expect(layout.scrollTop).toBe(1_000)
+  })
+})
+
+describe('the space for the transcript changes', () => {
+  // The goal bar, the "Up next" card, an error note, a taller message box.
+  it.each([42, 200])(
+    'shows the last lines when it loses %i px',
+    async (height) => {
+      await scrollDownToTheEnd()
+      await takeFromBelow(height)
+      expect(bottom() - layout.scrollTop).toBeLessThanOrEqual(1)
+    },
+  )
+
+  it.each([
+    [42, 'after'],
+    [200, 'after'],
+    [42, 'before'],
+  ])(
+    'keeps following when it gains %i px, seen %s the scroll',
+    async (height, seen) => {
+      await scrollDownToTheEnd()
+      layout.reportsFirst = seen === 'after'
+      await takeFromBelow(-height)
+      await grow(900)
+      expect(await reachesBottom()).toBe(true)
+    },
+  )
+
+  it('leaves the text alone for someone reading further up', async () => {
+    await takeFromBelow(200)
+    expect(layout.scrollTop).toBe(1_000)
+    await takeFromBelow(-200)
     await grow(900)
     expect(layout.scrollTop).toBe(1_000)
   })
