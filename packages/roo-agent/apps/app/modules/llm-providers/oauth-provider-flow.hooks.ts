@@ -8,7 +8,11 @@ import {
 import { CHATGPT_PROVIDER_DISPLAY_NAME } from '@/lib/llm-providers/provider-display-names'
 import { getProviderTemplate } from '@/lib/llm-providers/providerTemplates'
 import type { LlmProviderConfig, ProviderType } from '@/lib/llm-providers/types'
-import { useOAuthStatus } from '@/modules/llm-providers/oauth-status.hooks'
+import {
+  isNewSignIn,
+  type OAuthStatus,
+  useOAuthStatus,
+} from '@/modules/llm-providers/oauth-status.hooks'
 
 export interface OAuthProviderFlowConfig {
   providerType: ProviderType
@@ -76,17 +80,20 @@ export function useOAuthProviderFlow(
   _providers: LlmProviderConfig[],
   saveProvider: (provider: LlmProviderConfig) => Promise<void> | void,
 ): OAuthProviderFlowReturn {
-  const { status, startPolling, disconnect } = useOAuthStatus(
+  const { status, startPolling, refresh, disconnect } = useOAuthStatus(
     config.providerType,
   )
   const flowStartedRef = useRef(false)
+  // An old sign-in stays saved while the user signs in again, so only a
+  // different one means that they finished.
+  const signInBeforeRef = useRef<OAuthStatus | null>(null)
   const providerSaveRef = useRef<Promise<LlmProviderConfig> | null>(null)
   const [pendingDeviceCode, setPendingDeviceCode] =
     useState<PendingDeviceCode | null>(null)
 
   useEffect(() => {
-    if (!status?.authenticated) return
     if (!flowStartedRef.current) return
+    if (!status || !isNewSignIn(status, signInBeforeRef.current)) return
     if (providerSaveRef.current) return
 
     providerSaveRef.current = saveOAuthProviderFromStatus({
@@ -123,6 +130,7 @@ export function useOAuthProviderFlow(
       return
     }
 
+    signInBeforeRef.current = (await refresh()) ?? status
     flowStartedRef.current = true
 
     try {
@@ -157,7 +165,7 @@ export function useOAuthProviderFlow(
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(token),
       })
-      startPolling()
+      startPolling(signInBeforeRef.current)
     })
   }
 
@@ -181,7 +189,7 @@ export function useOAuthProviderFlow(
       }
 
       window.open(data.verificationUri, '_blank')
-      startPolling()
+      startPolling(signInBeforeRef.current)
       setPendingDeviceCode({
         userCode: data.userCode,
         providerName: config.displayName,
@@ -192,7 +200,7 @@ export function useOAuthProviderFlow(
 
     if (!res.ok) throw new Error(`Server returned ${res.status}`)
     window.open(res.url, '_blank')
-    startPolling()
+    startPolling(signInBeforeRef.current)
     toast.info(`Authenticating with ${config.displayName}`, {
       description: 'Complete the login in the opened tab.',
     })

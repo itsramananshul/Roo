@@ -53,6 +53,7 @@ describe('OAuth client setup', () => {
       authenticated: true,
       email: undefined,
       provider: 'qwen-code',
+      updatedAt: expect.any(Number),
     })
   })
 
