@@ -507,6 +507,8 @@ export const REPEAT_COMMIT_CODE = 'repeat_commit_action'
 export const ACTION_NOTES_LOST_CODE = 'action_notes_lost'
 /** Structured code when the action could not be written down first. */
 export const ACTION_NOT_NOTED_CODE = 'action_not_noted'
+/** Structured code when the access mode became stricter before the input. */
+export const ACCESS_MODE_CHANGED_CODE = 'access_mode_changed'
 
 /** Who can be asked: nobody in a scheduled run, never in Full access. */
 export interface Attendance {
@@ -592,6 +594,30 @@ export function tabClosedRefusal(
   return errorResult(
     `act ${kind} was not run: the tab was closed before "${target.label}" on ${target.site} was reached. Nothing was clicked or sent.`,
   )
+}
+
+/** The refusal when the user made the access mode stricter meanwhile. */
+export function stricterModeRefusal(
+  kind: string,
+  target: CommitTarget,
+  mode: string,
+  attended: boolean | undefined,
+): ToolResult {
+  const text = [
+    `act ${kind} was not run: the user changed the access mode to ${mode} before "${target.label}" on ${target.site} was reached.`,
+    'Nothing was clicked or sent.',
+    attended === false
+      ? 'Stop and report this step as blocked: nobody is watching this run to ask.'
+      : 'Ask the user with the ask_user tool whether to do this step. Only if they say yes, call act again.',
+  ].join(' ')
+  return {
+    ...errorResult(text),
+    structuredContent: {
+      code: ACCESS_MODE_CHANGED_CODE,
+      label: target.label,
+      site: target.site,
+    },
+  }
 }
 
 /** For the model, when an action ran whose note is not on disk. */

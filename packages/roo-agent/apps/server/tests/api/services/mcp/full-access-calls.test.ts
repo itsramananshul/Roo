@@ -88,6 +88,19 @@ describe('a browser call knows whether its chat is in Full access', () => {
     expect(await click()).toBe(false)
   })
 
+  it('and hears of a stricter mode while it runs, not of a wider one', async () => {
+    const chat = lease('acp', 'auto')
+    await connect(chat.token)()
+    const stricter = handler.mock.calls[0]?.[1].stricterAccessMode
+    expect(stricter?.()).toBeUndefined()
+    chat.updateTurn?.({ accessMode: 'full' })
+    expect(stricter?.()).toBeUndefined()
+    chat.updateTurn?.({ accessMode: 'manual' })
+    expect(stricter?.()).toBe('manual')
+    chat.updateTurn?.({ accessMode: 'auto' })
+    expect(stricter?.()).toBeUndefined()
+  })
+
   it('and treats an unknown mode as not Full access', async () => {
     expect(await connect(lease('chat').token)()).toBeFalsy()
     expect(await connect()()).toBeFalsy()

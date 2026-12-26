@@ -86,6 +86,8 @@ export interface CreateBrowserMcpServerInput {
   toolCallBudgetMs?: number
 }
 
+const STRICTEST_FIRST: readonly ChatAccessMode[] = ['manual', 'auto', 'full']
+
 interface LeaseRecord extends BrowserToolLeaseInput {
   token: string
 }
@@ -267,6 +269,7 @@ export class BrowserMcpModule {
     const run = lease
       ? this.deps.conversationRuns.activeRun(lease.conversationId)
       : undefined
+    const modeAtCall = lease?.accessMode
     const leasedContext: ToolContext = lease
       ? {
           ...context,
@@ -277,8 +280,15 @@ export class BrowserMcpModule {
             browserContext: lease.browserContext,
           }),
           ...(run && { attended: run.panelsVisible }),
-          ...(lease.accessMode && {
-            fullAccess: lease.accessMode === 'full',
+          ...(modeAtCall && {
+            fullAccess: modeAtCall === 'full',
+            stricterAccessMode: () => {
+              const now = lease.accessMode ?? modeAtCall
+              return STRICTEST_FIRST.indexOf(now) <
+                STRICTEST_FIRST.indexOf(modeAtCall)
+                ? now
+                : undefined
+            },
           }),
         }
       : context
