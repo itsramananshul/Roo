@@ -20,20 +20,12 @@ import { EXIT_CODES } from '@roo/shared/constants/exit-codes'
 import { CommanderError } from 'commander'
 import { loadServerConfig } from './config'
 import { installAiSdkWarningLogger } from './lib/ai-sdk-warnings'
-import { logger } from './lib/logger'
 import { addLoopbackToNoProxy } from './lib/loopback-no-proxy'
 import { isPortInUseError } from './lib/port-binding'
+import { logUnhandledRejection } from './lib/unhandled-rejection'
 import { Application } from './main'
 
-// A promise nobody awaited that rejects is a bug, but it must not take the
-// server down: that ends every task running in every tab at once. Log it and
-// keep serving.
-process.on('unhandledRejection', (reason) => {
-  logger.error('Unhandled promise rejection', {
-    error: reason instanceof Error ? reason.message : String(reason),
-    stack: reason instanceof Error ? reason.stack : undefined,
-  })
-})
+process.on('unhandledRejection', logUnhandledRejection)
 
 installAiSdkWarningLogger()
 addLoopbackToNoProxy()

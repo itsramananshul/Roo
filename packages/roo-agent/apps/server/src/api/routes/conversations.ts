@@ -8,6 +8,7 @@ import { zValidator } from '@hono/zod-validator'
 import type { UIMessage } from 'ai'
 import { Hono } from 'hono'
 import { z } from 'zod'
+import { agentErrorLog } from '../../lib/agents/acp/start-failure'
 import {
   type ConversationDetail,
   type ConversationStore,
@@ -141,7 +142,7 @@ export function createConversationRoutes(
           // resumed (ChatService.resumeInterruptedRuns).
           logger.warn('Failed to stop the run of a deleted conversation', {
             conversationId,
-            error: error instanceof Error ? error.message : String(error),
+            ...agentErrorLog(error),
           })
         }
         const deleted = await store.delete(conversationId)

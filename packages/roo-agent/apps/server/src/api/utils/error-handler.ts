@@ -9,6 +9,10 @@ import { HTTPException } from 'hono/http-exception'
 import type { ContentfulStatusCode } from 'hono/utils/http-status'
 import { toChatError } from '../../agent/chat-error'
 import { HttpAgentError } from '../../agent/errors'
+import {
+  agentErrorLog,
+  comesFromAgent,
+} from '../../lib/agents/acp/start-failure'
 import { logger } from '../../lib/logger'
 
 /** The app-wide `onError`: maps a thrown error to its JSON response. */
@@ -47,10 +51,12 @@ export const handleAppError: ErrorHandler = (err, c) => {
     )
   }
 
-  logger.error('Unhandled Error', {
-    message: error.message,
-    stack: error.stack,
-  })
+  logger.error(
+    'Unhandled Error',
+    comesFromAgent(error)
+      ? agentErrorLog(error)
+      : { message: error.message, stack: error.stack },
+  )
 
   // Same envelope the chat stream emits, so the client parses failures that
   // happen before streaming starts with the one parser it already has.

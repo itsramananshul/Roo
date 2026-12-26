@@ -100,7 +100,7 @@ import {
   AcpAgentSessionBusyError,
   type AcpAgentStreamInput,
 } from '../../lib/agents/acp/acp-agent-runtime'
-import { agentErrorLog } from '../../lib/agents/acp/start-failure'
+import { agentErrorLog, anyErrorLog } from '../../lib/agents/acp/start-failure'
 import type { AcpAgentDefinition } from '../../lib/agents/agent-types'
 import type { AcpAgentStore } from '../../lib/agents/storage/acp-agent-store'
 import { DbAcpAgentStore } from '../../lib/agents/storage/acp-agent-store'
@@ -878,7 +878,7 @@ export class ChatService {
           warn: (error) =>
             logger.warn('Follow-up turn failed to start', {
               conversationId: request.conversationId,
-              error: error instanceof Error ? error.message : String(error),
+              ...anyErrorLog(error),
             }),
         }).finally(() => {
           if (followsUp) finishRunState()
@@ -3919,7 +3919,7 @@ export class ChatService {
       } catch (error) {
         logger.warn('Failed to resume an interrupted run', {
           conversationId: record.conversationId,
-          error: error instanceof Error ? error.message : String(error),
+          ...anyErrorLog(error),
         })
         await abandon(record, 'resume_failed')
       }
