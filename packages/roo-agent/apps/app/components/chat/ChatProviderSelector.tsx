@@ -124,11 +124,18 @@ export const ChatProviderSelector: FC<
   )
 }
 
-function ProviderOptionIcon({ provider }: { provider: Provider }) {
+/** The logo of a chat target of either kind. */
+export function ProviderOptionIcon({
+  provider,
+  size = 16,
+}: {
+  provider: Provider
+  size?: 12 | 16
+}) {
   if (provider.kind === 'acp') {
     const Mark = BRAND_MARKS[provider.brandKey ?? '']
-    if (Mark) return <Mark className="h-4 w-4" />
-    return <Bot size={16} />
+    if (Mark) return <Mark className={size === 12 ? 'size-3' : 'size-4'} />
+    return <Bot size={size} />
   }
-  return <ProviderIcon type={provider.type as ProviderType} size={16} />
+  return <ProviderIcon type={provider.type as ProviderType} size={size} />
 }
