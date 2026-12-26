@@ -37,6 +37,7 @@ import {
   isNameLike,
   sameSubject,
 } from './fill-subjects'
+import { type RowFact, tableFacts } from './fill-tables'
 import {
   isSomebodyElses,
   KEY_VALUE_LINE,
@@ -299,12 +300,21 @@ function blockFacts(
   }
 }
 
-/** Labelled lines ("Postcode: NW1 6XE") and heading blocks. */
+/** "Postcode: NW1 6XE" on a line of its own. */
+function labelIn(line: string): RowFact[] {
+  const match = KEY_VALUE_LINE.exec(line)
+  if (!match || /^https?$/i.test(match[1])) return []
+  return [{ key: match[1].trim(), value: match[2], last: true }]
+}
+
+/** Labelled lines ("Postcode: NW1 6XE"), table rows and heading blocks. */
 function labelledFacts(
+  rawLines: readonly string[],
   lines: readonly string[],
   parts: ReadonlyArray<string | undefined>,
   addFact: AddFact,
 ): void {
+  const tables = tableFacts(rawLines)
   for (let index = 0; index < lines.length; index++) {
     const line = lines[index]
     const part = parts[index]
@@ -322,16 +332,15 @@ function labelledFacts(
       blockFacts(heading[1], followingLines(lines, index, 5), add)
       continue
     }
-    const match = KEY_VALUE_LINE.exec(line)
-    if (!match || /^https?$/i.test(match[1])) continue
-    const key = match[1].trim()
-    // "Address:" followed by more unlabelled lines is one address.
-    const more =
-      conceptFromText(key)?.concept === 'street-address'
-        ? followingLines(lines, index, 4)
-        : []
-    const next = continuation(lines, index, match[2])
-    add(key, [match[2], ...more].join(', '), 0.9, undefined, { next })
+    for (const { key, value, last } of tables.get(index) ?? labelIn(line)) {
+      // "Address:" followed by more unlabelled lines is one address.
+      const more =
+        last && conceptFromText(key)?.concept === 'street-address'
+          ? followingLines(lines, index, 4)
+          : []
+      const next = last ? continuation(lines, index, value) : undefined
+      add(key, [value, ...more].join(', '), 0.9, undefined, { next })
+    }
   }
 }
 
@@ -420,10 +429,11 @@ function invoiceFacts(text: string, add: AddFact): void {
  */
 export function factsFromText(text: string): Fact[] {
   const facts: Fact[] = []
-  const lines = text
+  const rawLines = text
     .replace(/\r\n?/g, '\n')
+    .replace(/\u00a0/g, ' ')
     .split('\n')
-    .map((line) => line.replace(/\u00a0/g, ' ').trim())
+  const lines = rawLines.map((line) => line.trim())
   const add: AddFact = (key, value, confidence, origin = 'text', more) => {
     const clean = value.trim()
     if (!clean) return
@@ -439,7 +449,7 @@ export function factsFromText(text: string): Fact[] {
     })
   }
   const parts = otherPeopleParts(lines)
-  labelledFacts(lines, parts, add)
+  labelledFacts(rawLines, lines, parts, add)
   patternFacts(lines, parts, add)
   invoiceFacts(text, add)
   return facts

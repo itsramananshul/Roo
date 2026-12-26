@@ -23,6 +23,10 @@ const CONTACT_ROLE =
   '(?:emergency contact|in (?:case of|an) emergency|next of kin|referee|notfallkontakt)'
 const STARTS_WITH_OTHER = new RegExp(`^(?:${CONTACT_ROLE}|${RELATIVE})\\b`)
 const STARTS_WITH_CONTACT = new RegExp(`^${CONTACT_ROLE}\\b`)
+/** "Emergency contact name" -> "emergency contact". */
+export function contactRole(label: string): string | undefined {
+  return STARTS_WITH_CONTACT.exec(subjectText(label))?.[0]
+}
 const ROLE = `(?:${ROLE_WORDS})`
 const MY = '(?:my|our|your|his|her|their)'
 const MY_ROLE = new RegExp(`\\b${MY} (?:[a-z]+ ){0,2}?${ROLE}(?![a-z0-9])`)
