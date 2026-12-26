@@ -10,6 +10,11 @@
 
 import { Hono } from 'hono'
 import {
+  type DownloadsBrowser,
+  findOpenDownloads,
+  type OpenDownloads,
+} from '../../lib/updates/open-downloads'
+import {
   UpdateActionError,
   type UpdateService,
 } from '../../lib/updates/update-service'
@@ -19,6 +24,22 @@ import type { Env } from '../types'
 interface UpdatesRouteDeps {
   service: UpdateService
   activity?: ServerActivity
+  browserSession?: {
+    readonly protocol: DownloadsBrowser
+  }
+}
+
+/** What closing Roo now would stop, or null when that is nothing. */
+function downloadsWarning({ running, unseen }: OpenDownloads): string | null {
+  if (running === 1) {
+    return 'A download is still running and would stop. Let it finish, then install.'
+  }
+  if (running > 1) {
+    return `${running} downloads are still running and would stop. Let them finish, then install.`
+  }
+  return unseen
+    ? "Roo can't see the downloads of every open window. If one is still running, for example in an Incognito window, it would stop."
+    : null
 }
 
 function errorResponse(error: unknown) {
@@ -52,6 +73,12 @@ export function createUpdatesRoutes(deps: UpdatesRouteDeps): Hono<Env> {
       }
     })
     .post('/install', async (c) => {
+      if (c.req.query('downloads') !== 'stop') {
+        const error = downloadsWarning(
+          await findOpenDownloads(deps.browserSession?.protocol),
+        )
+        if (error) return c.json({ error, downloads: true }, 409)
+      }
       // Installing quits Roo; refuse while an agent is mid-task unless the
       // user explicitly confirmed (`?force=1`), so work is not cut off.
       const force = ['1', 'true'].includes(c.req.query('force') ?? '')

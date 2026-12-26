@@ -635,7 +635,9 @@ describe('routes', () => {
       service,
       activity: { isBusy: () => true } as never,
     })
-    const busy = await app.request('/install', { method: 'POST' })
+    const busy = await app.request('/install?downloads=stop', {
+      method: 'POST',
+    })
     expect(busy.status).toBe(409)
     expect(((await busy.json()) as { error: string }).error).toContain('busy')
   })

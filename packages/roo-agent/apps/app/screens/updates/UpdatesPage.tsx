@@ -289,7 +289,10 @@ const ReleaseCard: FC<ReleaseCardProps> = ({
                 variant="outline"
                 // Accepting that downloads stop says nothing about a busy agent.
                 onClick={() =>
-                  install.mutate({ stopDownloads: true, force: busyError })
+                  install.mutate({
+                    ...install.variables,
+                    ...(busyError ? { force: true } : { stopDownloads: true }),
+                  })
                 }
               >
                 Install anyway

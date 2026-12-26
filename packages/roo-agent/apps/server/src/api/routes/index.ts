@@ -278,6 +278,7 @@ export function createApiRoutes(deps: CreateApiRoutesDeps): Hono<Env> {
     createUpdatesRoutes({
       service: new UpdateService({ serverVersion: version, resourcesDir }),
       activity,
+      browserSession,
     }),
   )
   app.route(
