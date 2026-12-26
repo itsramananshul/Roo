@@ -7,6 +7,7 @@ import type {
 } from '@roo/server'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { hc } from 'hono/client'
+import { serverError } from '@/lib/server-error'
 import { useAgentServerUrl } from '@/modules/browser/agent-server-url.hooks'
 
 const MEMORY_QUERY_KEYS = {
@@ -18,16 +19,6 @@ const MEMORY_QUERY_KEYS = {
 
 function memoryClient(baseUrl: string) {
   return hc<MemoryRoutes>(`${baseUrl}/memory`)
-}
-
-async function requestError(response: {
-  status: number
-  json: () => Promise<unknown>
-}): Promise<Error> {
-  const body = (await response.json().catch(() => ({}))) as { error?: string }
-  return new Error(
-    body.error ?? `Request failed with status ${response.status}`,
-  )
 }
 
 export interface AddMemoryNoteInput {
@@ -62,7 +53,7 @@ export function useMemory(query = '', kind: MemoryNoteKind | 'all' = 'all') {
     queryKey: MEMORY_QUERY_KEYS.settings(baseUrl as string),
     queryFn: async () => {
       const response = await memoryClient(baseUrl as string).settings.$get()
-      if (!response.ok) throw await requestError(response)
+      if (!response.ok) throw await serverError(response)
       return (await response.json()) as MemorySettings
     },
     enabled,
@@ -77,7 +68,7 @@ export function useMemory(query = '', kind: MemoryNoteKind | 'all' = 'all') {
           ...(kind !== 'all' && { kind }),
         },
       })
-      if (!response.ok) throw await requestError(response)
+      if (!response.ok) throw await serverError(response)
       const body = (await response.json()) as { notes: MemoryNote[] }
       return body.notes
     },
@@ -88,7 +79,7 @@ export function useMemory(query = '', kind: MemoryNoteKind | 'all' = 'all') {
     queryKey: MEMORY_QUERY_KEYS.summaries(baseUrl as string),
     queryFn: async () => {
       const response = await memoryClient(baseUrl as string).summaries.$get()
-      if (!response.ok) throw await requestError(response)
+      if (!response.ok) throw await serverError(response)
       const body = (await response.json()) as {
         summaries: MemoryConversationSummary[]
       }
@@ -105,7 +96,7 @@ export function useMemory(query = '', kind: MemoryNoteKind | 'all' = 'all') {
       const response = await memoryClient(baseUrl as string).settings.$put({
         json: patch,
       })
-      if (!response.ok) throw await requestError(response)
+      if (!response.ok) throw await serverError(response)
       return (await response.json()) as MemorySettings
     },
     onSuccess: (settings) => {
@@ -121,7 +112,7 @@ export function useMemory(query = '', kind: MemoryNoteKind | 'all' = 'all') {
       const response = await memoryClient(baseUrl as string).notes.$post({
         json: input,
       })
-      if (!response.ok) throw await requestError(response)
+      if (!response.ok) throw await serverError(response)
       return (await response.json()) as MemoryNote
     },
     onSuccess: () => invalidateNotes(),
@@ -138,7 +129,7 @@ export function useMemory(query = '', kind: MemoryNoteKind | 'all' = 'all') {
       const response = await memoryClient(baseUrl as string).notes[
         ':noteId'
       ].$patch({ param: { noteId: id }, json: patch })
-      if (!response.ok) throw await requestError(response)
+      if (!response.ok) throw await serverError(response)
       return (await response.json()) as MemoryNote
     },
     onSuccess: () => invalidateNotes(),
@@ -149,7 +140,7 @@ export function useMemory(query = '', kind: MemoryNoteKind | 'all' = 'all') {
       const response = await memoryClient(baseUrl as string).notes[
         ':noteId'
       ].$delete({ param: { noteId: id } })
-      if (!response.ok) throw await requestError(response)
+      if (!response.ok) throw await serverError(response)
       return id
     },
     onSuccess: () => invalidateNotes(),

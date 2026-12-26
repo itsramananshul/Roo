@@ -1,6 +1,7 @@
 import type { RemotePairingCode, RemoteRoutes, RemoteStatus } from '@roo/server'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { hc } from 'hono/client'
+import { serverError } from '@/lib/server-error'
 import { useAgentServerUrl } from '@/modules/browser/agent-server-url.hooks'
 
 const REMOTE_QUERY_KEYS = {
@@ -9,16 +10,6 @@ const REMOTE_QUERY_KEYS = {
 
 function remoteClient(baseUrl: string) {
   return hc<RemoteRoutes>(`${baseUrl}/remote`)
-}
-
-async function requestError(response: {
-  status: number
-  json: () => Promise<unknown>
-}): Promise<Error> {
-  const body = (await response.json().catch(() => ({}))) as { error?: string }
-  return new Error(
-    body.error ?? `Request failed with status ${response.status}`,
-  )
 }
 
 /**
@@ -38,7 +29,7 @@ export function useRemote() {
     queryKey: REMOTE_QUERY_KEYS.status(baseUrl as string),
     queryFn: async () => {
       const response = await remoteClient(baseUrl as string).settings.$get()
-      if (!response.ok) throw await requestError(response)
+      if (!response.ok) throw await serverError(response)
       return (await response.json()) as RemoteStatus
     },
     enabled,
@@ -54,7 +45,7 @@ export function useRemote() {
       const response = await remoteClient(baseUrl as string).settings.$put({
         json: { enabled: nextEnabled },
       })
-      if (!response.ok) throw await requestError(response)
+      if (!response.ok) throw await serverError(response)
       return (await response.json()) as RemoteStatus
     },
     onSuccess: (status) => {
@@ -68,7 +59,7 @@ export function useRemote() {
   const createPairing = useMutation({
     mutationFn: async (): Promise<RemotePairingCode> => {
       const response = await remoteClient(baseUrl as string).pairing.$post()
-      if (!response.ok) throw await requestError(response)
+      if (!response.ok) throw await serverError(response)
       return (await response.json()) as RemotePairingCode
     },
     onSuccess: () => invalidate(),
@@ -79,7 +70,7 @@ export function useRemote() {
       const response = await remoteClient(baseUrl as string).devices[
         ':deviceId'
       ].$delete({ param: { deviceId } })
-      if (!response.ok) throw await requestError(response)
+      if (!response.ok) throw await serverError(response)
       return deviceId
     },
     onSuccess: () => invalidate(),

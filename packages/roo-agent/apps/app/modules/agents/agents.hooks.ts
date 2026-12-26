@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { hc } from 'hono/client'
 import { Feature } from '@/lib/browser/capabilities'
 import { invalidateEverywhere } from '@/lib/query/invalidate-everywhere'
+import { serverError } from '@/lib/server-error'
 import { useAgentServerUrl } from '@/modules/browser/agent-server-url.hooks'
 import { useCapabilities } from '@/modules/browser/capabilities.hooks'
 import type { AcpAgentType, CustomAcpAgentConfig } from './acp-agent-types'
@@ -35,19 +36,6 @@ function agentsClient(baseUrl: string) {
   return hc<AgentRoutes>(`${baseUrl}/agents`)
 }
 
-// Accept the minimal shape this reads rather than the full `Response`: the Hono
-// client returns a `ClientResponse`, which is not structurally the global
-// `Response` under the current lib types.
-async function agentRequestError(response: {
-  status: number
-  json: () => Promise<unknown>
-}): Promise<Error> {
-  const body = (await response.json().catch(() => ({}))) as { error?: string }
-  return new Error(
-    body.error ?? `Request failed with status ${response.status}`,
-  )
-}
-
 export function useAcpAgents(enabled = true) {
   const { supports, isLoading: capabilitiesLoading } = useCapabilities()
   const agentsSupported = supports(Feature.AGENT_HARNESS_SUPPORT)
@@ -60,7 +48,7 @@ export function useAcpAgents(enabled = true) {
     queryKey: [AGENTS_QUERY_KEY, baseUrl],
     queryFn: async () => {
       const response = await agentsClient(baseUrl as string).index.$get()
-      if (!response.ok) throw await agentRequestError(response)
+      if (!response.ok) throw await serverError(response)
       return response.json()
     },
     enabled: Boolean(baseUrl) && !urlLoading && enabled && agentsSupported,
@@ -99,7 +87,7 @@ export function useAcpAgentModels(agentId: string | undefined, enabled = true) {
       const response = await agentsClient(baseUrl as string)[
         ':agentId'
       ].models.$get({ param: { agentId: agentId as string } })
-      if (!response.ok) throw await agentRequestError(response)
+      if (!response.ok) throw await serverError(response)
       return response.json()
     },
     enabled: Boolean(baseUrl) && !isLoading && Boolean(agentId) && enabled,
@@ -119,7 +107,7 @@ export function useCreateAcpAgent() {
         throw new Error('Roo agent server URL is not ready')
       }
       const response = await agentsClient(baseUrl).index.$post({ json: input })
-      if (!response.ok) throw await agentRequestError(response)
+      if (!response.ok) throw await serverError(response)
       const result = await response.json()
       return result.agent
     },
@@ -140,7 +128,7 @@ export function useUpdateAcpAgent() {
         param: { agentId },
         json: patch,
       })
-      if (!response.ok) throw await agentRequestError(response)
+      if (!response.ok) throw await serverError(response)
       const result = await response.json()
       return result.agent
     },
@@ -160,7 +148,7 @@ export function useDeleteAcpAgent() {
       const response = await agentsClient(baseUrl)[':agentId'].$delete({
         param: { agentId },
       })
-      if (!response.ok) throw await agentRequestError(response)
+      if (!response.ok) throw await serverError(response)
       return response.json()
     },
     onSuccess: () => invalidateEverywhere(queryClient, [[AGENTS_QUERY_KEY]]),
