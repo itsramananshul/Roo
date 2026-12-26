@@ -13,6 +13,7 @@ import { typeFillText } from './fill-text'
 import {
   callOnElement,
   focusElement,
+  getClickPoint,
   getElementCenter,
   getInputValue,
   isPointOnScreen,
@@ -134,7 +135,7 @@ export class Input {
     await scrollIntoView(session, backendNodeId)
     let point: { x: number; y: number }
     try {
-      point = await getElementCenter(session, backendNodeId)
+      point = await getClickPoint(session, backendNodeId)
     } catch {
       // No geometry (hidden/zero-size) — fall back to a synthetic DOM click.
       await jsClick(session, backendNodeId)
@@ -218,7 +219,7 @@ export class Input {
     // A real click is the most reliable way to focus shadow-DOM/custom inputs.
     let coords: { x: number; y: number } | undefined
     try {
-      coords = await getElementCenter(session, backendNodeId)
+      coords = await getClickPoint(session, backendNodeId)
       await dispatchClick(session, coords.x, coords.y, 'left', 1, 0)
     } catch {
       await focusElement(session, backendNodeId)
