@@ -64,6 +64,21 @@ describe('an order that waits for its note', () => {
     })
   }
 
+  it('is not placed on a tab that was closed, and can be placed on another', async () => {
+    const t = setup()
+    const order = t.order()
+    await t.waiting
+    await t.fake.session.pages.close(t.page)
+    t.write()
+    const result = await order
+    expect(result.isError).toBe(true)
+    expect(JSON.stringify(result.content)).toContain('the tab was closed')
+    expect(t.ledger.entries()).toEqual([])
+    const page = t.fake.open(SHOP)
+    expect((await t.order({}, { page })).isError).toBeFalsy()
+    expect(t.clicks()).toBe(1)
+  })
+
   it('is placed when nothing changed', async () => {
     const t = setup()
     const order = t.order()

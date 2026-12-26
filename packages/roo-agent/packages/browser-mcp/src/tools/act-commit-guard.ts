@@ -584,6 +584,16 @@ function unnotedRefusal(
   }
 }
 
+/** The refusal when the tab went away while the action waited for its note. */
+export function tabClosedRefusal(
+  kind: string,
+  target: CommitTarget,
+): ToolResult {
+  return errorResult(
+    `act ${kind} was not run: the tab was closed before "${target.label}" on ${target.site} was reached. Nothing was clicked or sent.`,
+  )
+}
+
 /** For the model, when an action ran whose note is not on disk. */
 function unsavedNotice(target: CommitTarget): string {
   return `Roo could not save its note of "${target.label}" on ${target.site} (its data folder cannot be written to; the disk may be full). Go on with the work. Say at the end that the note could not be saved.`
@@ -629,9 +639,9 @@ export function failedBeforeDispatch(error: unknown): boolean {
  *     the work runs
  *   otherwise → work → "done" / "unknown" / removed
  * When the work ran without all its notes, `notice` says so for the model.
- * `work` never runs after a refusal. It calls `lastLook` right before the
- * input, because writing the note may have taken seconds: after Stop that
- * throws, and the note is taken back. It reports whether it ran (`ran: false`
+ * `work` never runs after a refusal. It awaits `lastLook` right before the
+ * input, because writing the note may have taken seconds: after Stop, and when
+ * `calledOff` has a refusal by then, that throws and the note is taken back. It reports whether it ran (`ran: false`
  * for a validation error or a page that refused the act before any input). An
  * outcome that cannot be written leaves "started", which refuses a repeat too.
  */
@@ -643,9 +653,10 @@ export async function runLedgered<T>(
     kind: string
     repeat?: boolean
     signal?: AbortSignal
+    calledOff?: () => Promise<ToolResult | undefined>
   },
   work: (
-    lastLook: () => void,
+    lastLook: () => Promise<void>,
   ) => Promise<{ value: T; ran: boolean | 'unconfirmed' }>,
 ): Promise<{ refused: ToolResult } | { value: T; notice?: string }> {
   const notices: string[] = []
@@ -685,8 +696,11 @@ export async function runLedgered<T>(
   }
   const notice = notices.length > 0 ? notices.join('\n') : undefined
   let looked = false
-  const lastLook = () => {
+  let refused: ToolResult | undefined
+  const lastLook = async () => {
+    refused = await options.calledOff?.()
     throwIfAborted(options.signal)
+    if (refused) throw new Error('Called off.')
     looked = true
   }
   let outcome: { value: T; ran: boolean | 'unconfirmed' }
@@ -698,6 +712,7 @@ export async function runLedgered<T>(
       ? takeBack(ledger, callerId, target.key, earlier)
       : ledger.settle(callerId, target.key, 'unknown')
     ).catch(() => {})
+    if (refused) return { refused }
     if (notice && error instanceof Error && !neverRan) {
       error.message += `\n${notice}`
     }
