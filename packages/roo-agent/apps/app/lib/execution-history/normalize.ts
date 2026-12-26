@@ -1,5 +1,6 @@
 import type { DynamicToolUIPart, ToolUIPart, UIMessage } from 'ai'
 import { partsOf } from '@/modules/chat/message-parts'
+import { failedOutputText } from '@/modules/chat/tool-failure'
 import type {
   ExecutionStepApproval,
   ExecutionStepRecord,
@@ -96,7 +97,8 @@ function createStepRecord(
   nowIso: string,
   existingStep?: ExecutionStepRecord,
 ): ExecutionStepRecord {
-  const state = part.state as ExecutionStepState
+  const failure = failedOutputText(part.state, part.output)
+  const state: ExecutionStepState = failure ? 'output-error' : part.state
   // Deliberately omit `input`/`output`: nothing renders them, and tool
   // results carry inline base64 screenshots that otherwise pile up in the
   // history store and get re-serialized on every write (#1972). previewText
@@ -108,8 +110,8 @@ function createStepRecord(
     state,
     startedAt: existingStep?.startedAt ?? nowIso,
     completedAt: getCompletedAt(existingStep, state, nowIso),
-    errorText: 'errorText' in part ? part.errorText : undefined,
-    previewText: getPreviewText(part),
+    errorText: failure ? truncateText(failure) : part.errorText,
+    previewText: failure ? 'Action failed' : getPreviewText(part),
     approval: getApproval(part),
   }
 }

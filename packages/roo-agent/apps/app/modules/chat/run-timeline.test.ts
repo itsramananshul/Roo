@@ -30,6 +30,36 @@ function toolPart(
 }
 
 describe('buildRunTimeline', () => {
+  it('shows a tool result that reports an error as failed, with its text', () => {
+    const [turn] = buildRunTimeline([
+      {
+        id: 'a1',
+        role: 'assistant',
+        parts: [
+          toolPart('t1', 'navigate', 'output-available', {
+            output: {
+              content: [{ type: 'text', text: 'navigate failed' }],
+              isError: true,
+            },
+          }),
+          toolPart('t2', 'filesystem_read', 'output-available', {
+            output: { text: 'File not found', isError: true },
+          }),
+          toolPart('t3', 'navigate', 'output-available', {
+            output: { content: [{ type: 'text', text: 'ok' }], isError: false },
+          }),
+        ],
+      },
+    ])
+    expect(
+      turn?.entries.map(({ status, errorText }) => [status, errorText]),
+    ).toEqual([
+      ['error', 'navigate failed'],
+      ['error', 'File not found'],
+      ['done', undefined],
+    ])
+  })
+
   it('groups tool calls by turn with status, timing and images', () => {
     const messages: UIMessage[] = [
       { id: 'u1', role: 'user', parts: [{ type: 'text', text: 'open it' }] },

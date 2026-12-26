@@ -363,4 +363,19 @@ describe('acpx step text', () => {
     expect(stream.acpText(undefined, 'x')).toBeNull()
     expect(stream.acpText({ content: [] }, 'x')).toBeNull()
   })
+
+  it('counts a result that reports an error as failed', () => {
+    const live = fold([
+      { type: 'tool-input-start', toolCallId: 'c1', toolName: 'navigate' },
+      {
+        type: 'tool-output-available',
+        toolCallId: 'c1',
+        output: {
+          content: [{ type: 'text', text: 'navigate failed' }],
+          isError: true,
+        },
+      },
+    ])
+    expect(stream.summarize(live.parts, false).failed).toBe(1)
+  })
 })
