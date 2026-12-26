@@ -12,6 +12,10 @@ interface Page {
   button: number
   /** Nodes the page took out that the browser has not cleaned up yet. */
   detached: number[]
+  /** Another one after the page moved on, with node ids counted anew. */
+  loader?: string
+  /** Runs while the browser looks up a node. */
+  onResolve?: () => void
 }
 
 function observe(page: Page): Observer {
@@ -19,7 +23,11 @@ function observe(page: Page): Observer {
     Page: {
       getFrameTree: async () => ({
         frameTree: {
-          frame: { id: 'main', loaderId: 'loader', url: 'https://a.test/' },
+          frame: {
+            id: 'main',
+            loaderId: page.loader ?? 'loader',
+            url: 'https://a.test/',
+          },
         },
       }),
     },
@@ -28,6 +36,7 @@ function observe(page: Page): Observer {
       resolveNode: async ({ backendNodeId }: { backendNodeId: number }) => {
         if (![DOCUMENT, page.button, ...page.detached].includes(backendNodeId))
           throw new Error('No node with given id')
+        page.onResolve?.()
         return { object: { objectId: String(backendNodeId) } }
       },
     },
@@ -105,4 +114,25 @@ describe('a ref after the page changed', () => {
       })
     }
   }
+
+  test('is refused when another site has an element with the same number', async () => {
+    const page: Page = { markup: '', button: 10, detached: [] }
+    const observer = observe(page)
+    await observer.snapshot()
+    page.loader = 'other-site'
+    await expect(observer.resolveRef('e1')).rejects.toThrow(/Stale ref/)
+
+    await observer.snapshot()
+    expect((await observer.resolveRef('e1')).backendNodeId).toBe(10)
+  })
+
+  test('is refused when the page moves on while the ref is looked up', async () => {
+    const page: Page = { markup: '', button: 10, detached: [] }
+    const observer = observe(page)
+    await observer.snapshot()
+    page.onResolve = () => {
+      page.loader = 'other-site'
+    }
+    await expect(observer.resolveRef('e1')).rejects.toThrow(/Stale ref/)
+  })
 })
