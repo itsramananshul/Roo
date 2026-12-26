@@ -50,6 +50,9 @@ export async function testProviderConnection(
         model,
         messages: [{ role: 'user', content: TEST_PROMPT }],
         abortSignal: request.signal,
+        // An error is an answer. Retrying would hide it, for up to a minute when
+        // the provider sends `retry-after`, and look like silence.
+        maxRetries: 0,
         onChunk: ({ chunk }) => {
           // The SDK sends its own `start` chunk before the provider says a word.
           if (/^(text|reasoning|tool)-/.test(chunk.type)) answered = true
