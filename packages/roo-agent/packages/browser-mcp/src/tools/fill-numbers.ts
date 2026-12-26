@@ -17,7 +17,7 @@ import {
   plainText,
   withoutCurrency,
 } from './fill-number-signs'
-import { groupsThousands } from './fill-thousands'
+import { groupsThousands, isGroupedWon } from './fill-thousands'
 
 /** Which character a source uses as its decimal mark. */
 export type NumberStyle = 'point' | 'comma'
@@ -27,6 +27,8 @@ export interface NumberHints {
   plain?: boolean
   /** The style the source's own numbers prove. */
   source?: NumberStyle
+  /** The source has other amounts that may have three decimals. */
+  unclear?: boolean
   /** What the box and the source call the number. */
   labels?: readonly string[]
   /** Limits and example of the box. */
@@ -46,7 +48,7 @@ const TOKEN = new RegExp(
   'gu',
 )
 /** Currencies whose amounts are written with "," between thousands. */
-const COMMA_GROUPS = /[$£¥₹₩]|\b(?:usd|gbp|jpy|inr|krw|cad|aud|nzd|sgd|hkd)/i
+const COMMA_GROUPS = /[$£¥₹]|\b(?:usd|gbp|jpy|inr|cad|aud|nzd|sgd|hkd)/i
 const MONEY_LABEL =
   /\b(?:salary|wages?|gehalt|lohn|income|einkommen|amount|betrag|price|preis|costs?|kosten|fees?|gebuhr|summe|balance|budget|rent|miete|pay|payment|bonus|revenue|turnover|umsatz|hourly rate|daily rate)\b|\b(?:vat|mwst)\b|^(?:(?:grand|sub|invoice) ?)?total(?: due)?$/
 const MEASURE_LABEL =
@@ -221,12 +223,16 @@ function chooseReading(
     possible.length === 1
       ? possible[0]
       : likeExample(possible, hints.placeholder)
-  const style = mark === ',' && COMMA_GROUPS.test(text) ? 'point' : hints.source
+  const labels = hints.labels ?? []
+  const style =
+    mark === ',' &&
+    (COMMA_GROUPS.test(text) || (!hints.source && isGroupedWon(text, labels)))
+      ? 'point'
+      : hints.source
   // The style of the document comes first: an example of "100.00" says little
   // about how large the number is, and a limit may just be too low for it.
   const proven = style && (style === styleOfMark(mark) ? decimal : grouped)
-  const said = (hints.labels ?? []).map(labelText)
-  const thousands = groupsThousands(before, after, token, said)
+  const thousands = groupsThousands(before, after, token, labels, hints.unclear)
   const reading = proven ?? (thousands ? grouped : hinted)
   const fine = hasFineDecimals(text, after, hints.labels)
   const usable =
