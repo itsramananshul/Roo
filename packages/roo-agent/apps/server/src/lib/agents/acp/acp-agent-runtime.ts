@@ -763,17 +763,18 @@ export class AcpAgentRuntime {
     // this process instead of using it.
     this.sessions.delete(sessionKey)
     clearIdleTimer(session)
-    const ending: Promise<void> = (async () => {
-      await session.unwinding
-      const newer = this.evicting.get(sessionKey)
-      // The agent ignored the cancel: restartStuckSession already ends it.
-      if (newer !== ending) return newer
-      await this.stopProvider(session.provider, session.pids, 'stopped')
-    })().finally(() => {
-      if (this.evicting.get(sessionKey) === ending) {
-        this.evicting.delete(sessionKey)
-      }
-    })
+    const ending: Promise<void> = Promise.resolve(session.unwinding)
+      .then(() => {
+        const newer = this.evicting.get(sessionKey)
+        // The agent ignored the cancel: restartStuckSession already ends it.
+        if (newer !== ending) return newer
+        return this.stopProvider(session.provider, session.pids, 'stopped')
+      })
+      .finally(() => {
+        if (this.evicting.get(sessionKey) === ending) {
+          this.evicting.delete(sessionKey)
+        }
+      })
     this.evicting.set(sessionKey, ending)
   }
 
