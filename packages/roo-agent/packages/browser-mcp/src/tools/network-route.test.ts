@@ -180,4 +180,50 @@ describe('answering paused requests', () => {
       expect(calls.map((c) => c.method)).toEqual([answer, 'Fetch.disable'])
     },
   )
+
+  it('names status codes the browser has no name for', async () => {
+    const page = fakePage()
+    await page.run({
+      action: 'add',
+      urlPattern: '*',
+      effect: 'fulfill',
+      status: 529,
+    })
+    const [answer] = await page.request('https://shop.example/order')
+    expect(answer?.params).toMatchObject({
+      responseCode: 529,
+      responsePhrase: 'Unknown',
+    })
+  })
+
+  it.each([
+    ['fulfill', 'Fetch.fulfillRequest'],
+    ['headers', 'Fetch.continueRequest'],
+  ])(
+    'blocks the request when the browser refuses a %s rule',
+    async (effect, refused) => {
+      const page = fakePage((method) => method === refused)
+      await page.run({
+        action: 'add',
+        urlPattern: '*',
+        effect,
+        requestHeaders: { 'X-Test': '1' },
+      })
+      const calls = await page.request('https://shop.example/order')
+      expect(calls.map((c) => c.method)).toEqual([refused, 'Fetch.failRequest'])
+      const list = await page.run({ action: 'list' })
+      expect(JSON.stringify(list.content)).toContain('NOT APPLIED')
+    },
+  )
+
+  it.each([
+    { effect: 'fulfill', responseHeaders: { 'Bad Name': 'x' } },
+    { effect: 'headers', requestHeaders: { 'Bad Name': 'x' } },
+    { effect: 'headers', requestHeaders: { Host: 'x.test', 'X-Ok': '1' } },
+  ])('refuses headers the browser would not take: %j', async (rule) => {
+    const page = fakePage()
+    const result = await page.run({ action: 'add', urlPattern: '*', ...rule })
+    expect(result.isError).toBe(true)
+    expect(page.calls).toEqual([])
+  })
 })

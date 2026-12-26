@@ -1,3 +1,4 @@
+import { STATUS_CODES } from 'node:http'
 import type {
   HeaderEntry,
   RequestPattern,
@@ -50,6 +51,8 @@ export interface NetworkRoute {
   /** Remove the route after this many matches. */
   times?: number
   hits: number
+  /** Why the browser refused this route's answer; the request was blocked. */
+  error?: string
 }
 
 interface RouteState {
@@ -123,6 +126,60 @@ export function stubHeaders(route: NetworkRoute): HeaderEntry[] {
     })
   }
   return headers
+}
+
+const HEADER_NAME = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/
+/** Request headers Chromium refuses to have set, along with the whole change. */
+const UNSETTABLE_REQUEST_HEADERS = new Set([
+  'content-length',
+  'cookie2',
+  'host',
+  'keep-alive',
+  'te',
+  'trailer',
+  'transfer-encoding',
+  'upgrade',
+])
+
+/** Why the browser would refuse these headers, or null when it takes them. */
+function headerProblem(
+  headers: Record<string, string> | undefined,
+  kind: 'request' | 'response',
+): string | null {
+  for (const [name, value] of Object.entries(headers ?? {})) {
+    // An empty request value only removes the header.
+    if (kind === 'request' && value === '') continue
+    if (!HEADER_NAME.test(name)) {
+      return `${JSON.stringify(name)} is not a valid header name`
+    }
+    if (/[\r\n\0]/.test(value)) {
+      return `the value of ${name} contains a line break or null character`
+    }
+    const lower = name.toLowerCase()
+    if (
+      kind === 'request' &&
+      (UNSETTABLE_REQUEST_HEADERS.has(lower) || lower.startsWith('proxy-'))
+    ) {
+      return `the browser does not allow setting ${name}`
+    }
+  }
+  return null
+}
+
+function ruleHeaderProblem(rule: {
+  effect?: RouteEffect
+  contentType?: string
+  requestHeaders?: Record<string, string>
+  responseHeaders?: Record<string, string>
+}): string | null {
+  if (rule.effect === 'headers') {
+    return headerProblem(rule.requestHeaders, 'request')
+  }
+  if (rule.effect !== 'fulfill') return null
+  return (
+    headerProblem(rule.responseHeaders, 'response') ??
+    headerProblem({ 'Content-Type': rule.contentType ?? '' }, 'response')
+  )
 }
 
 function guessContentType(body: string): string {
@@ -203,6 +260,8 @@ async function handlePaused(
         await fetch.fulfillRequest({
           requestId: event.requestId,
           responseCode: route.status ?? 200,
+          // Required for codes Chromium has no name for, such as 529.
+          responsePhrase: STATUS_CODES[route.status ?? 200] ?? 'Unknown',
           responseHeaders: stubHeaders(route),
           body: Buffer.from(route.body ?? '', 'utf8').toString('base64'),
         })
@@ -217,9 +276,18 @@ async function handlePaused(
         })
         return
     }
-  } catch {
-    // The request may have been canceled meanwhile; never leave it paused.
-    await fetch.continueRequest({ requestId: event.requestId }).catch(() => {})
+  } catch (error) {
+    // Never leave the request paused, and never send it to the server without
+    // the change the route asked for. Fails too if it was canceled meanwhile.
+    try {
+      await fetch.failRequest({
+        requestId: event.requestId,
+        errorReason: 'BlockedByClient',
+      })
+      if (route) {
+        route.error = error instanceof Error ? error.message : String(error)
+      }
+    } catch {}
   } finally {
     // Only after the answer: Fetch.disable lets every paused request through.
     if (usedUp) await syncInterception(monitor, state).catch(() => {})
@@ -240,7 +308,9 @@ function describeRoute(route: NetworkRoute): string {
       : route.effect === 'headers'
         ? `set headers ${Object.keys(route.requestHeaders ?? {}).join(', ')}`
         : 'block'
-  return `${route.id}: ${route.urlPattern}${filters ? ` [${filters}]` : ''} -> ${effect}; ${route.hits} hit(s)`
+  return `${route.id}: ${route.urlPattern}${filters ? ` [${filters}]` : ''} -> ${effect}; ${route.hits} hit(s)${
+    route.error ? `; NOT APPLIED, request blocked instead (${route.error})` : ''
+  }`
 }
 
 const headerMap = z.record(z.string().max(200), z.string().max(8_000))
@@ -348,6 +418,10 @@ export const network_route = defineTool({
           return errorResult(
             'network_route add: effect "headers" needs requestHeaders.',
           )
+        }
+        const badHeader = ruleHeaderProblem(args)
+        if (badHeader) {
+          return errorResult(`network_route add: ${badHeader}.`)
         }
         if (state.routes.length >= MAX_ROUTES) {
           return errorResult(
