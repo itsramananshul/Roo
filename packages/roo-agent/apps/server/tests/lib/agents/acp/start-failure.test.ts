@@ -155,6 +155,12 @@ describe.skipIf(process.platform === 'win32')('describeStartFailure', () => {
     )
   })
 
+  it('says when the command is not a program', async () => {
+    expect(await failure('', '/etc/hosts')).toStartWith(
+      'My Agent could not start because its command is not a program',
+    )
+  })
+
   // The error quotes the command, and Codex's holds Roo's own instructions.
   it.each(['claude', 'codex'] as const)(
     'does not read a reason out of the %s command',
@@ -174,7 +180,7 @@ describe.skipIf(process.platform === 'win32')('describeStartFailure', () => {
         agentName: 'My Agent',
         workingDirectory: '/no/such/folder',
       }),
-    ).toContain('its working folder no longer exists')
+    ).toContain('its working folder does not exist')
   })
 
   it('knows the Windows wording for a missing command', () => {
