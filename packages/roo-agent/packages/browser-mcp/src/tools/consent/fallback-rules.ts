@@ -103,12 +103,20 @@ export const REJECT_LABEL_PATTERNS: readonly string[] = [
   '^alles weigeren$',
 ]
 
+/** Marks a container as part of the page itself, not a banner laid on it. */
+const PAGE_CONTENT_SELECTOR = 'main, [role="main"], article, nav, h1'
+
+/** What a banner's own words must mention before a generic refusal is pressed. */
+const COOKIE_TEXT_PATTERN = 'cookie|traceurs'
+
 /** In-page function source: applies the rules above; never clicks accept. */
 export function fallbackConsentExpression(): string {
   const payload = JSON.stringify({
     cmps: CMP_RULES,
     container: GENERIC_CONTAINER_SELECTOR,
     patterns: REJECT_LABEL_PATTERNS,
+    pageContent: PAGE_CONTENT_SELECTOR,
+    cookieText: COOKIE_TEXT_PATTERN,
   })
   return `(() => {
     const rules = ${payload};
@@ -130,7 +138,22 @@ export function fallbackConsentExpression(): string {
       if (cmp.crossOriginFrame) return { status: 'frame', cmp: cmp.id, method: 'rules' };
     }
     const patterns = rules.patterns.map((p) => new RegExp(p, 'i'));
-    const containers = [...document.querySelectorAll(rules.container)].filter(visible).slice(0, 40);
+    const cookieText = new RegExp(rules.cookieText, 'i');
+    // A class or id is not enough: "cookies" also names a browser feature, and
+    // "consent" an app's access request or a form. Link text does not count,
+    // because any page can link to its cookie policy.
+    const aboutCookies = (container) => {
+      const texts = document.createTreeWalker(container, 4);
+      while (texts.nextNode()) {
+        const node = texts.currentNode;
+        if (cookieText.test(node.data) && !node.parentElement?.closest('a:not([role="button"]), script, style, noscript, template')) return true;
+      }
+      return false;
+    };
+    const isBanner = (el) =>
+      el !== document.documentElement && el !== document.body &&
+      !el.querySelector(rules.pageContent) && aboutCookies(el);
+    const containers = [...document.querySelectorAll(rules.container)].filter((el) => visible(el) && isBanner(el)).slice(0, 40);
     for (const container of containers) {
       const buttons = container.querySelectorAll('button, [role="button"], a, input[type="button"], input[type="submit"]');
       for (const button of buttons) {
