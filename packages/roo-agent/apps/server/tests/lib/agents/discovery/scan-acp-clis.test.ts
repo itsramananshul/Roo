@@ -238,6 +238,55 @@ describe('detectInstalledClis', () => {
       },
     })
   })
+
+  it('finds a working CLI behind another program of the same name', async () => {
+    const [migrationBin, oldBin, agentBin] = ['migration', 'old', 'agent'].map(
+      (name) => {
+        const dir = join(root, `goose-${name}-bin`)
+        mkdirSync(dir)
+        return dir
+      },
+    ) as [string, string, string]
+    fakeCli(migrationBin, 'goose', 'echo "  up   Migrate the database"')
+    fakeCli(oldBin, 'goose', 'exit 1')
+    fakeCli(
+      agentBin,
+      'goose',
+      [
+        'case "$1" in',
+        '  --version) echo "goose 1.0" ;;',
+        '  --help) echo "Commands:"; echo "  acp   Run goose as an ACP agent" ;;',
+        'esac',
+      ].join('\n'),
+    )
+    const scan = (...dirs: string[]) => {
+      const path = dirs.join(':')
+      return detectInstalledClis({
+        environment: { ...environment(), searchPath: path, launchPath: path },
+      })
+    }
+
+    // The bare name would start the first program, so the path is saved.
+    expect(await scan(migrationBin, oldBin, agentBin)).toEqual([
+      {
+        kind: 'goose',
+        name: 'Goose',
+        path: join(agentBin, 'goose'),
+        version: 'goose 1.0',
+        launch: {
+          agentType: 'custom',
+          command: `${join(agentBin, 'goose')} acp`,
+        },
+      },
+    ])
+    expect(await scan(agentBin, migrationBin)).toMatchObject([
+      { launch: { command: 'goose acp' } },
+    ])
+    // None works: the first one is reported, once.
+    expect(await scan(migrationBin, oldBin)).toMatchObject([
+      { path: join(migrationBin, 'goose'), launch: null },
+    ])
+  })
 })
 
 describe('findConfiguredAgent', () => {

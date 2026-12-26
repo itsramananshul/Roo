@@ -57,7 +57,8 @@ any agent its own working directory.
   Goose, Cursor Agent, Kimi CLI, Auggie, Hermes and OpenClaw. On macOS, it searches your login
   shell’s PATH and common locations such as `~/.local/bin` and `/opt/homebrew/bin`. On Windows,
   it searches the PATH Roo started with for `.exe`, `.cmd` and `.bat` files. Quit and reopen
-  Roo after installing a CLI on Windows.
+  Roo after installing a CLI on Windows. If another program of the same name comes first,
+  Roo keeps looking and saves the working CLI by its full path.
 - **ACP support.** For CLIs without built-in entries, Roo uses `--help` to pick the ACP
   flag or subcommand. It reports a CLI whose help offers no ACP mode and skips it. The
   scan runs only `--version` and `--help` and leaves existing agents in place.
