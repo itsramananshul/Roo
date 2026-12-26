@@ -16,6 +16,8 @@ const NAME_LABEL = /^(?:full |first |your )?name\s*[:|\t]\s*(.*)$/i
 const JOB =
   '(?:managers?|bosse?s?|vorgesetzten?r?|supervisors?|colleagues?|co ?workers?|partners?|agents?|teachers?|lehrer(?:in|s)?|doctors?|physicians?|gp|arzt|arztin|dentists?|lawyers?|attorneys?|solicitors?|accountants?|landlords?|landlady|vermieters?|sponsors?|pets?|dogs?|haustiere?)'
 const HAS_JOB = new RegExp(`\\b${JOB}\\b`)
+/** Whether a text names a role that may be the writer's own job. */
+export const hasJob = (text: string) => HAS_JOB.test(subjectText(text))
 /** Roles that say by themselves that a line is about somebody else. */
 const RELATIVE =
   '(?:father|mother|husband|wife|spouse|brother|sister|son|daughter)'
@@ -23,6 +25,10 @@ const CONTACT_ROLE =
   '(?:emergency contact|in (?:case of|an) emergency|next of kin|referee|notfallkontakt)'
 const STARTS_WITH_OTHER = new RegExp(`^(?:${CONTACT_ROLE}|${RELATIVE})\\b`)
 const STARTS_WITH_CONTACT = new RegExp(`^${CONTACT_ROLE}\\b`)
+/** "Emergency contact name" -> "emergency contact". */
+export function contactRole(label: string): string | undefined {
+  return STARTS_WITH_CONTACT.exec(subjectText(label))?.[0]
+}
 const ROLE = `(?:${ROLE_WORDS})`
 const MY = '(?:my|our|your|his|her|their)'
 const MY_ROLE = new RegExp(`\\b${MY} (?:[a-z]+ ){0,2}?${ROLE}(?![a-z0-9])`)
@@ -115,6 +121,8 @@ function opensPart(
  */
 export function otherPeopleParts(
   lines: readonly string[],
+  /** Whether a line is a field of a table that nobody filled in. */
+  isEmptyField: (index: number) => boolean = () => false,
 ): ReadonlyArray<string | undefined> {
   const start: TextStart = {
     first: lines.findIndex(Boolean),
@@ -130,7 +138,7 @@ export function otherPeopleParts(
     const title = line.length > 200 ? line : line.replace(/\s*:$/, '')
     const heading =
       title.length <= 60 && !/@/.test(title) && !KEY_VALUE_LINE.test(line)
-    if (heading && opensPart(lines, index, start)) {
+    if (heading && !isEmptyField(index) && opensPart(lines, index, start)) {
       const list =
         aboutOf(title).number === undefined &&
         /\b(?:referees|references)\b/i.test(title)
@@ -157,7 +165,7 @@ const SENTENCE_END =
   /(?<!\b(?:Dr|Mr|Mrs|Ms|Prof|St|Tel|Mob|No|Nr|Fr|Hr|\p{Lu}))[.!?]\s+(?=\p{Lu})/u
 /** How far back a line is read; some documents are one endless line. */
 const CONTEXT = 400
-const CELL_END = /[|•·\t]/
+const CELL_END = /[|•·\t\v]/
 const CLAUSE_END = /[,;]|\s[-–—]\s/
 
 /** Whether the words right before a detail give it to somebody else. */
