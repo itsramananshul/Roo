@@ -401,4 +401,29 @@ describe('filesystem_grep', () => {
     expect(await search.test([MINIFIED])).toBeNull()
     expect(await search.test(['const a = require'])).toBeNull()
   }, 20_000)
+
+  it('lets go of the long lines of files already searched', async () => {
+    using search = new LongLineSearch(/needle/)
+    const searched: WeakRef<string[]>[] = []
+    for (let file = 0; file < 20; file++) {
+      const lines = [`${file} ${'x'.repeat(2_000)}`]
+      searched.push(new WeakRef(lines))
+      expect(await search.test(lines)).toEqual([false])
+    }
+    await Bun.sleep(0)
+    Bun.gc(true)
+    const kept = searched.filter((lines) => lines.deref() !== undefined)
+    // The last ones may still be in use.
+    expect(kept.length).toBeLessThan(5)
+  }, 20_000)
+
+  it('goes on with a new helper when the old one has ended', async () => {
+    using search = new LongLineSearch(/needle/)
+    expect(await search.test(['a needle'])).toEqual([true])
+    // biome-ignore lint/suspicious/noExplicitAny: reaches the helper process
+    const { process: helper } = (search as any).helper
+    helper.kill('SIGKILL')
+    await helper.exited
+    expect(await search.test(['a needle'])).toEqual([true])
+  }, 20_000)
 })

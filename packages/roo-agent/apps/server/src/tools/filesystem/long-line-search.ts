@@ -21,7 +21,8 @@ const HELPER_CODE = `process.on('message', ({ source, flags, lines }) => {
 
 interface Helper {
   process: Bun.Subprocess
-  onAnswer: (matches: boolean[]) => void
+  /** Gets null when the process ends. */
+  onAnswer: (matches: boolean[] | null) => void
 }
 
 /** Tests the long lines of one search in a process that can be ended. */
@@ -53,7 +54,6 @@ export class LongLineSearch implements Disposable {
       }
       helper.onAnswer = finish
       this.signal?.addEventListener('abort', giveUp, { once: true })
-      void helper.process.exited.then(giveUp)
       const { source, flags } = this.regex
       helper.process.send({ source, flags, lines })
     })
@@ -88,7 +88,13 @@ export class LongLineSearch implements Disposable {
     // Roo quitting in the middle of a search must not leave it running.
     const kill = () => helper.process.kill('SIGKILL')
     process.once('exit', kill)
-    void helper.process.exited.then(() => process.off('exit', kill))
+    // Once per process, not per file: a handler added for each file would keep
+    // the text of all files searched so far.
+    void helper.process.exited.then(() => {
+      process.off('exit', kill)
+      if (this.helper === helper) this.helper = null
+      helper.onAnswer(null)
+    })
     return helper
   }
 }
