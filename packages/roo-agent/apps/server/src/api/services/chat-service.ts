@@ -2240,6 +2240,22 @@ export class ChatService {
     return stopped
   }
 
+  /**
+   * Stops a run nobody will continue, such as a scheduled one, and closes the
+   * page it worked on. False when nothing was running. `error` is what it ends
+   * with when it was not the user who stopped it.
+   */
+  async endRun(conversationId: string, error?: string): Promise<boolean> {
+    const stopped = await this.stop(conversationId, error)
+    const session = this.deps.sessionStore.get(conversationId)
+    if (stopped && session?.scheduledPageId !== undefined) {
+      const pageId = session.scheduledPageId
+      session.scheduledPageId = undefined
+      this.closeScheduledPage(pageId, conversationId)
+    }
+    return stopped
+  }
+
   subscribePanelAssignments() {
     return this.conversationRuns.subscribePanelAssignments()
   }

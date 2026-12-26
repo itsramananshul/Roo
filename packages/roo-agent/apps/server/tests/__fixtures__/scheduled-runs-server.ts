@@ -34,16 +34,20 @@ const claims = new RunClaims({
     runAnswer(conversationRuns.completedChunks(conversationId) ?? []),
   chatStatus: (conversationId) =>
     conversationRuns.getSnapshot(conversationId)?.status,
+  endChat: async (conversationId) => (await endRun?.(conversationId)) ?? false,
   now: () => Date.now() + clock,
   reconnectGraceMs: 300,
 })
 clock = 60_000
 let connections = 0
+let endRun: ((conversationId: string) => Promise<boolean>) | undefined
 
 const conversationRuns = new ConversationRuns({
   panelAssignmentsHeartbeatMs: 100,
 })
 const chats: Array<{ conversationId: string; apps: string[] }> = []
+/** Chats whose agent was told to end its work. */
+const endedChats: string[] = []
 const agents = new Map<
   string,
   ReadableStreamDefaultController<UIMessageChunk>
@@ -58,7 +62,10 @@ app.route(
     scheduledRunOf: (conversationId) => claims.runIdOfChat(conversationId),
   }),
 )
+
+let chatDelayMs = 0
 app.post('/chat', async (c) => {
+  await Bun.sleep(chatDelayMs)
   const body = await c.req.json()
   const { conversationId } = body
   chats.push({
@@ -69,12 +76,14 @@ app.post('/chat', async (c) => {
     conversationId,
     messages: [],
     panelsVisible: false,
-    createStream: () =>
-      new ReadableStream<UIMessageChunk>({
+    createStream: async (signal) => {
+      signal.addEventListener('abort', () => endedChats.push(conversationId))
+      return new ReadableStream<UIMessageChunk>({
         start: (controller) => {
           agents.set(conversationId, controller)
         },
-      }),
+      })
+    },
   })
   return createUIMessageStreamResponse({
     stream: conversationRuns.subscribe(conversationId),
@@ -87,6 +96,9 @@ app.route(
     browserMcp: {} as never,
     serverPort: 0,
     conversationRuns,
+    registerRunEnd: (end) => {
+      endRun = end
+    },
     scheduledRunClaims: {
       connect: (worker) => {
         connections++
@@ -97,6 +109,12 @@ app.route(
 )
 app.get('/test/connections', (c) => c.json(connections))
 app.get('/test/chats', (c) => c.json(chats))
+app.get('/test/ended-chats', (c) => c.json(endedChats))
+/** Holds back a chat, as when it is still on its way to the agent. */
+app.post('/test/delay-chats', async (c) => {
+  chatDelayMs = (await c.req.json()).ms
+  return c.json({ ok: true })
+})
 app.post('/test/end', async (c) => {
   const { conversationId, error } = await c.req.json()
   const agent = agents.get(conversationId)
