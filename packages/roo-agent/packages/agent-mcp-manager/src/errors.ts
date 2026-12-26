@@ -121,3 +121,22 @@ export class AgentNotInstalledError extends McpManagerError {
     this.parentDir = parentDir
   }
 }
+
+/**
+ * Raised when an agent's config file cannot be changed because the file, or
+ * the folder its symlink leads to, is read-only (Nix home-manager, a managed
+ * dotfiles folder). Nothing was written and the symlink is untouched.
+ */
+export class ConfigNotWritableError extends McpManagerError {
+  readonly configPath: string
+  constructor(configPath: string, target: string, options: { cause: unknown }) {
+    super(
+      target === configPath
+        ? `Could not change ${configPath}: the file or its folder is read-only.`
+        : `Could not change ${configPath}: it is a link to ${target}, which is read-only. Make the change where that file is managed.`,
+      options,
+    )
+    this.name = 'ConfigNotWritableError'
+    this.configPath = configPath
+  }
+}
