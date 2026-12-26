@@ -29,6 +29,8 @@ import {
 interface ProbeResult {
   turns: Array<{ ended: boolean; ms: number; chunks: string[] }>
   requests: string[]
+  /** Instructions given with each session new/load. */
+  systemPrompts: string[]
   /** Agent processes started, and how many were still alive at the end. */
   launches: number
   alive: number
@@ -201,5 +203,17 @@ describe('AcpAgentRuntime with an agent CLI that hangs while starting', () => {
     ])
     expect(result.launches).toBe(3)
     expect(result.alive).toBe(0)
+  }, 60_000)
+})
+
+describe('AcpAgentRuntime when the access mode changes mid-conversation', () => {
+  it('resumes the agent with the new mode rules, not the ones it started with', async () => {
+    const result = await probe('reply', 'switch-mode')
+    expect(result.error).toBeUndefined()
+    expect(result.requests).toContain('session/load')
+    expect(result.systemPrompts).toHaveLength(2)
+    expect(result.systemPrompts[0]).toContain('## Full access')
+    expect(result.systemPrompts[1]).toContain('## Manual mode')
+    expect(result.systemPrompts[1]).not.toContain('## Full access')
   }, 60_000)
 })

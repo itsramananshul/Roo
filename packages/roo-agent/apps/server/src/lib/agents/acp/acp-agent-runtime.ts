@@ -6,6 +6,7 @@
 
 import { spawnSync } from 'node:child_process'
 import { join } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 import {
   AcpxError,
   type AcpxProvider,
@@ -698,6 +699,7 @@ export class AcpAgentRuntime {
     pids: Set<number>
     hasHistory: boolean
   }> {
+    await this.refreshSavedInstructions(policy)
     for (let restarts = 0; ; restarts++) {
       const pids = new Set<number>()
       const provider = this.createProvider({
@@ -755,6 +757,30 @@ export class AcpAgentRuntime {
         throw error
       }
     }
+  }
+
+  /**
+   * Gives a saved session this policy's instructions before it is resumed.
+   *
+   * acpx resumes a session with the options stored when it was created and
+   * ignores the new ones, so an agent resumed after the access mode changed
+   * was told the old mode's rules (Full access in a Manual turn).
+   */
+  private async refreshSavedInstructions(
+    policy: AcpAgentPolicy,
+  ): Promise<void> {
+    const store = createFileSessionStore({ stateDir: this.stateDir })
+    const record = await store.load(policy.sessionKey)
+    const saved = record?.acpx?.session_options
+    const systemPrompt = policy.sessionOptions.systemPrompt
+    if (!record || isDeepStrictEqual(saved?.system_prompt, systemPrompt)) return
+    await store.save({
+      ...record,
+      acpx: {
+        ...record.acpx,
+        session_options: { ...saved, system_prompt: systemPrompt },
+      },
+    })
   }
 
   /**

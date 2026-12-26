@@ -18,6 +18,8 @@
  * - `stop`: the first turn is aborted and its stream cancelled (Stop), and a
  *   second turn starts right away.
  * - `one`: a single turn, read to its end.
+ * - `switch-mode`: a Full access turn, then a Manual turn. `systemPrompts`
+ *   lists the instructions each session new/load gave the agent.
  * - `watch`: a single turn, aborted after `PROBE_WATCH_MS`.
  * - `stop-setup`: a single turn, stopped after 500 ms (while a hanging agent
  *   is still starting).
@@ -30,6 +32,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createAcpxProvider } from '@roo/acpx-ai-provider'
+import type { ChatAccessMode } from '@roo/shared/schemas/agent'
 import type { UIMessage, UIMessageChunk } from 'ai'
 import { AcpAgentRuntime } from '../../../../../src/lib/agents/acp/acp-agent-runtime'
 import type { AcpAgentDefinition } from '../../../../../src/lib/agents/agent-types'
@@ -85,7 +88,12 @@ function describe(chunk: UIMessageChunk): string {
 
 async function turn(
   text: string,
-  options: { abortAfterMs?: number; stop?: boolean; limitMs?: number } = {},
+  options: {
+    abortAfterMs?: number
+    stop?: boolean
+    limitMs?: number
+    accessMode?: ChatAccessMode
+  } = {},
 ): Promise<TurnReport> {
   const controller = new AbortController()
   const started = Date.now()
@@ -110,6 +118,7 @@ async function turn(
       conversationId: 'c1',
       browserToolLeaseToken: 'lease',
       readOnly: false,
+      accessMode: options.accessMode,
       messages: [message],
       abortSignal: controller.signal,
     })
@@ -147,6 +156,9 @@ try {
   } else if (plan === 'stop') {
     turns.push(await turn('one', { abortAfterMs: 300, stop: true }))
     turns.push(await turn('two'))
+  } else if (plan === 'switch-mode') {
+    turns.push(await turn('one', { accessMode: 'full' }))
+    turns.push(await turn('two', { accessMode: 'manual' }))
   } else if (plan === 'stop-setup') {
     turns.push(await turn('one', { abortAfterMs: 500, stop: true }))
   } else if (plan === 'watch') {
@@ -164,7 +176,14 @@ const requests = (existsSync(log) ? readFileSync(log, 'utf8') : '')
   .trim()
   .split('\n')
   .filter(Boolean)
-  .map((line) => JSON.parse(line) as { method: string; pid: number })
+  .map(
+    (line) =>
+      JSON.parse(line) as {
+        method: string
+        pid: number
+        systemPrompt?: string
+      },
+  )
 const pids = [...new Set(requests.map((request) => request.pid))]
 const alive = pids.filter((pid) => {
   try {
@@ -192,6 +211,6 @@ for (const pid of pids) {
 }
 rmSync(dir, { recursive: true, force: true })
 process.stdout.write(
-  `${JSON.stringify({ turns, requests: requests.map((r) => r.method), launches: pids.length, alive: alive.length, orphans, error })}\n`,
+  `${JSON.stringify({ turns, requests: requests.map((r) => r.method), systemPrompts: requests.filter((r) => /^session\/(new|load|resume)$/.test(r.method)).map((r) => r.systemPrompt ?? ''), launches: pids.length, alive: alive.length, orphans, error })}\n`,
 )
 process.exit(0)
