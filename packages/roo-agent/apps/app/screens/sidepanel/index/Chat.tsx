@@ -203,8 +203,8 @@ export const Chat = () => {
         await setConversationGoal(goalCommand.goal)
       }
       if (!steerMessage({ text: sendText, now: options.now })) return
+      // It joins as text only: attached tabs and files wait for the next turn.
       setInput('')
-      setAttachedTabs([])
       return
     }
 
