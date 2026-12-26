@@ -230,7 +230,7 @@ function actActions(call: ObservedCall): CachedAction[] | null {
     for (const field of args.fields as Array<{ ref: string; value: string }>) {
       const locator = locators[field.ref]
       if (!locator) return null
-      out.push({ kind: 'fill', locator, value: field.value })
+      out.push(fillStep(locator, field.value, args))
     }
     return out
   }
@@ -248,6 +248,15 @@ function actActions(call: ObservedCall): CachedAction[] | null {
   return targetedAction(kind, locator, args)
 }
 
+function fillStep(
+  locator: LocatorBundle,
+  value: string,
+  args: Record<string, unknown>,
+): CachedAction {
+  const append = args.clear === false && { append: true }
+  return { kind: 'fill', locator, value, ...append }
+}
+
 function targetedAction(
   kind: string,
   locator: LocatorBundle,
@@ -262,6 +271,7 @@ function targetedAction(
       return plain ? [{ kind: 'click', locator }] : null
     }
     case 'fill':
+      return [fillStep(locator, str(args.value) ?? '', args)]
     case 'select':
       return [{ kind, locator, value: str(args.value) ?? '' }]
     case 'check':

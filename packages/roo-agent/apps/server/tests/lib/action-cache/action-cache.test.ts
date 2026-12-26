@@ -78,6 +78,31 @@ describe('actionsFromCall', () => {
     ])
   })
 
+  it('adds to a field in the replay when the run added to it', async () => {
+    const note = locator({ role: 'textbox', name: 'Note' })
+    const steps = [
+      { kind: 'fill', ref: 'e2', value: ' milk', clear: false },
+      { kind: 'fill', fields: [{ ref: 'e2', value: ' tea' }], clear: false },
+      { kind: 'fill', ref: 'e2', value: 'new', clear: true },
+    ].flatMap((args) => actionsFromCall(actCall(args, { e2: note })) ?? [])
+    let text = 'eggs'
+    const texts: string[] = []
+    const input = {
+      fillBackendNode: async (
+        _id: number,
+        value: string,
+        options?: { clear?: boolean },
+      ) => {
+        text = options?.clear === false ? text + value : value
+        texts.push(text)
+      },
+    }
+    const session = { input: () => input } as unknown as BrowserSession
+    const driver = createCdpReplayDriver(session, 1)
+    for (const step of steps) await driver.perform(step, 7)
+    expect(texts).toEqual(['eggs milk', 'eggs milk tea', 'new'])
+  })
+
   it('focuses the field again when keys were sent to a ref', () => {
     const code = locator({ role: 'textbox', name: 'Search' })
     expect(

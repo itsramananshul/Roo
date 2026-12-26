@@ -170,7 +170,9 @@ export function createCdpReplayDriver(
           await input().clickBackendNode(id)
           return
         case 'fill':
-          await input().fillBackendNode(id, action.value ?? '')
+          await input().fillBackendNode(id, action.value ?? '', {
+            clear: !action.append,
+          })
           return
         case 'select': {
           const outcome = await selectInControl(
