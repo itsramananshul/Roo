@@ -55,11 +55,11 @@ const MAX_DATA_URL_CHARS = 16 * 1024 * 1024
 
 // A path in backticks may contain spaces; an unquoted one may not.
 const BACKTICK_PATH = new RegExp(
-  `\`((?:/|file://)[^\`\\n]*?\\.(?:${EXTENSION_GROUP}))\``,
+  `\`((?:/|file://|[a-z]:[\\\\/])[^\`\\n]*?\\.(?:${EXTENSION_GROUP}))\``,
   'gi',
 )
 const BARE_PATH = new RegExp(
-  `(?:^|[\\s(\\[<"'])((?:file://)?/[^\\s\`"'()<>\\[\\]]*?\\.(?:${EXTENSION_GROUP}))(?=$|[\\s)\\]>"'\`,;:!?]|\\.(?:\\s|$))`,
+  `(?:^|[\\s(\\[<"'])((?:(?:file://)?/|[a-z]:[\\\\/])[^\\s\`"'()<>\\[\\]]*?\\.(?:${EXTENSION_GROUP}))(?=$|[\\s)\\]>"'\`,;:!?]|\\.(?:\\s|$))`,
   'gim',
 )
 const MARKDOWN_IMAGE_TARGET = /!\[[^\]]*\]\(\s*<?([^)\s>]+)>?/g
@@ -72,8 +72,15 @@ function extensionOf(name: string): string {
   return dot >= 0 ? clean.slice(dot + 1).toLowerCase() : ''
 }
 
+/** `C:\out\chart.png` or `C:/out/chart.png`. */
+const WINDOWS_PATH = /^[a-z]:[\\/]/i
+
+function segments(path: string): string[] {
+  return path.split(WINDOWS_PATH.test(path) ? /[\\/]/ : '/')
+}
+
 function basename(path: string): string {
-  const parts = path.split('/')
+  const parts = segments(path)
   return parts[parts.length - 1] || path
 }
 
@@ -108,7 +115,7 @@ function decodeTarget(target: string): string {
   }
 }
 
-/** Normalizes `file:///a%20b.png` and `/a b.png` to a plain absolute path. */
+/** Normalizes `file:///a%20b.png`, `/a b.png` and `C:\a b.png` to a plain absolute path. */
 export function toLocalPath(raw: string): string | null {
   let path = raw.trim()
   if (path.toLowerCase().startsWith('file://')) {
@@ -119,10 +126,16 @@ export function toLocalPath(raw: string): string | null {
     } catch {
       return null
     }
+    // file:///C:/out/chart.png
+    if (WINDOWS_PATH.test(path.slice(1))) path = path.slice(1)
   }
-  if (!path.startsWith('/') || path.startsWith('//')) return null
+  if (
+    !WINDOWS_PATH.test(path) &&
+    (!path.startsWith('/') || path.startsWith('//'))
+  )
+    return null
   // Reject traversal so a preview only ever names the path it shows.
-  if (path.split('/').includes('..')) return null
+  if (segments(path).includes('..')) return null
   return path
 }
 
