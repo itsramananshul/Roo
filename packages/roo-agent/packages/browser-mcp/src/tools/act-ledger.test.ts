@@ -271,6 +271,22 @@ describe('act with an action ledger', () => {
     expect(t.clicks()).toBe(3)
   })
 
+  it('guards the button under the pointer on a scrolled page', async () => {
+    const t = setup()
+    const page = t.fake.pages.get(t.page)
+    if (!page) throw new Error('expected a page')
+    page.scroll = { x: 0, y: 30 }
+    await t.run({ kind: 'click_at', x: 40, y: 20 })
+    const again = await t.run({ kind: 'click_at', x: 40, y: 20 })
+    expect(again.isError).toBe(true)
+    expect(textOf(again)).toContain('repeat of "Place order"')
+    // The window's 40,50 is another part of the page now.
+    await t.run({ kind: 'click_at', x: 40, y: 50 })
+    expect(
+      (await t.run({ kind: 'click_at', x: 40, y: 50 })).isError,
+    ).toBeFalsy()
+  })
+
   it('guards Enter that submits a form', async () => {
     const t = setup()
     t.focus('input[name="to"]')
