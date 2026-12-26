@@ -283,6 +283,38 @@ describe('walkFiles', () => {
     },
   )
 
+  it.skipIf(process.platform === 'win32')(
+    'reports nothing from a folder replaced by a link during the walk',
+    async () => {
+      const outside = `${tmpDir}-outside`
+      await mkdir(outside)
+      const folders = ['one', 'two', 'three']
+      for (const name of ['here.txt', 'other.txt']) {
+        await writeFile(join(outside, name), 'secret')
+        await chmod(join(outside, name), 0)
+      }
+      for (const folder of folders) {
+        await mkdir(join(tmpDir, folder))
+        await writeFile(join(tmpDir, folder, 'here.txt'), '')
+      }
+
+      const reported: string[] = []
+      const walk = walkFiles(tmpDir, tmpDir, (path) => reported.push(path))
+      try {
+        const first = (await walk.next()).value?.path ?? ''
+        for (const folder of folders) {
+          if (first.startsWith(folder)) continue
+          await rm(join(tmpDir, folder), { recursive: true })
+          await symlink(outside, join(tmpDir, folder))
+        }
+        expect((await walk.next()).done).toBe(true)
+        expect(reported).toEqual([])
+      } finally {
+        await rm(outside, { recursive: true, force: true })
+      }
+    },
+  )
+
   it('returns canonical read paths for workspace symlinks', async () => {
     await mkdir(join(tmpDir, 'target'), { recursive: true })
     const realFile = join(tmpDir, 'target', 'real.txt')
