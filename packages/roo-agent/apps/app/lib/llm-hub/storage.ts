@@ -8,30 +8,37 @@ export interface LlmHubProvider {
   url: string
 }
 
+async function readProviders(): Promise<LlmHubProvider[]> {
+  const providersPref = await getRooAdapter().getPref(
+    BROWSER_PREFS.THIRD_PARTY_LLM_PROVIDERS,
+  )
+  return (providersPref?.value as LlmHubProvider[]) || []
+}
+
 export async function loadProviders(): Promise<LlmHubProvider[]> {
   try {
-    const adapter = getRooAdapter()
-    const providersPref = await adapter.getPref(
-      BROWSER_PREFS.THIRD_PARTY_LLM_PROVIDERS,
-    )
-    return (providersPref?.value as LlmHubProvider[]) || []
+    return await readProviders()
   } catch {
     return []
   }
 }
 
-export async function saveProviders(
-  providers: LlmHubProvider[],
-): Promise<boolean> {
-  try {
-    const adapter = getRooAdapter()
-    return await adapter.setPref(
-      BROWSER_PREFS.THIRD_PARTY_LLM_PROVIDERS,
-      providers,
-    )
-  } catch {
-    return false
-  }
+/**
+ * Applies a change to the stored list and returns the list as saved.
+ *
+ * Throws when the list cannot be read or written. Reading a failure as an empty
+ * list here would save the change over every provider the user has.
+ */
+export async function changeProviders(
+  change: (current: LlmHubProvider[]) => LlmHubProvider[],
+): Promise<LlmHubProvider[]> {
+  const next = change(await readProviders())
+  const saved = await getRooAdapter().setPref(
+    BROWSER_PREFS.THIRD_PARTY_LLM_PROVIDERS,
+    next,
+  )
+  if (!saved) throw new Error('The browser did not save the chat provider list')
+  return next
 }
 
 export function getFaviconUrl(url: string, size = 128): string | undefined {
