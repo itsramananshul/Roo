@@ -12,9 +12,8 @@
 
 import { Database } from 'bun:sqlite'
 import { copyFile, rm, stat } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { makePrivateFolder } from '@roo/shared/private-folder'
+import { makeTemporaryFolder } from '@roo/shared/private-folder'
 
 /**
  * permission-denied: macOS refused this folder (another app's data).
@@ -86,7 +85,7 @@ export async function readSqliteCopy<T>(
   source: string,
   read: (db: Database) => T,
 ): Promise<T> {
-  const dir = await makePrivateFolder(join(tmpdir(), 'roo-import-db-'))
+  const dir = await makeTemporaryFolder('import-db')
   try {
     const copy = join(dir, 'db.sqlite')
     try {
