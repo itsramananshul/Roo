@@ -87,6 +87,38 @@ describe('GET /files', () => {
     ).toBe('capture')
     expect(byName.has('link.txt')).toBe(false)
   })
+
+  it('still lists documents and downloads behind 500 newer captures', async () => {
+    const busyDir = join(root, 'busy')
+    mkdirSync(join(busyDir, 'download-abc'), { recursive: true })
+    const old = Date.now() / 1000 - 3600
+    for (const name of ['report.pdf', join('download-abc', 'data.csv')]) {
+      writeFileSync(join(busyDir, name), 'x')
+      utimesSync(join(busyDir, name), old, old)
+    }
+    for (let i = 0; i < 501; i++) {
+      const id = String(i).padStart(12, '0')
+      writeFileSync(
+        join(
+          busyDir,
+          `snapshot-1765000000000-0f8fad5b-d9cb-469f-a165-${id}.txt`,
+        ),
+        'x',
+      )
+    }
+    const response = await createFilesRoutes({
+      getOutputDir: async () => busyDir,
+    }).request('/')
+    const { files } = (await response.json()) as {
+      files: Array<{ name: string; kind: string }>
+    }
+    const visible = files.filter((file) => file.kind !== 'capture')
+    expect(visible.map((file) => file.name).sort()).toEqual([
+      'data.csv',
+      'report.pdf',
+    ])
+    expect(files).toHaveLength(502)
+  })
 })
 
 describe('GET /files/raw', () => {

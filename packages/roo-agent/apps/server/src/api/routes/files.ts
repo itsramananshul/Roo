@@ -47,7 +47,8 @@ interface ShelfFile {
   kind: 'download' | 'document' | 'capture'
 }
 
-const MAX_LISTED_FILES = 500
+/** Per kind: the many hidden captures must not push documents off the list. */
+const MAX_LISTED_PER_KIND = 500
 /** Folder depth walked below the output dir; `download-*` folders sit at depth 1. */
 const MAX_DEPTH = 2
 /** Names from writeTempToolOutputFile: `<tool>-<epoch ms>-<uuid>.<ext>`. */
@@ -150,9 +151,10 @@ async function listShelfFiles(outputRoot: string): Promise<ShelfFile[]> {
     }
   }
   await walk(outputRoot, 0)
+  const listed = { download: 0, document: 0, capture: 0 }
   return files
     .sort((a, b) => b.mtime.localeCompare(a.mtime))
-    .slice(0, MAX_LISTED_FILES)
+    .filter((file) => ++listed[file.kind] <= MAX_LISTED_PER_KIND)
 }
 
 /** RFC 6266 Content-Disposition with an ASCII fallback and a UTF-8 name. */
