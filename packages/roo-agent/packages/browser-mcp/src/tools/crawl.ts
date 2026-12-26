@@ -784,6 +784,10 @@ class CrawlRunner {
     }
     this.pagesThisCall += 1
     this.state.pagesVisited += 1
+    // The tab still shows the page before: reading it would give this address
+    // another page's data.
+    if (state?.download)
+      throw new Error('The link is a file download, not a page')
     return await this.readStatus(worker, url)
   }
 
