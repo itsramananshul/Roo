@@ -487,6 +487,11 @@ LOG_DIR="$DATA_ROOT/logs"
 mkdir -p "$PROFILE_DIR" "$DATA_DIR" "$EXECUTION_DIR" "$LOG_DIR"
 # One spelling per profile, so every launch recognises the browser that has it.
 PROFILE_DIR="$(cd "$PROFILE_DIR" && pwd -P)" || exit 1
+# Each profile has its own server, told apart by the config it was started with.
+SERVER_CONFIG="$DATA_ROOT/server.config.json"
+if [ "$PROFILE_DIR" != "$(cd "$DATA_ROOT" && pwd -P)/profile" ]; then
+  SERVER_CONFIG="$PROFILE_DIR/.roo-launcher/server.config.json"
+fi
 
 if [ "${1:-}" != --profile-locked ]; then
   exec >>"$LOG_DIR/launcher.log" 2>&1
@@ -586,13 +591,22 @@ if [ "${1:-}" != --profile-locked ]; then
   ' "$HERE/launch.sh" "$LOCK_FILE" "$BROWSER_PATTERN"
 fi
 
-SERVER_PORT="$(free_port "$SERVER_PORT")" || { echo "No free server port."; exit 1; }
-CDP_PORT="$(free_port "$CDP_PORT")" || { echo "No free debugging port."; exit 1; }
 take_pending_urls
 
-# A server left behind by an earlier session still holds its port.
-/usr/bin/pkill -f "$SERVER_BIN" >/dev/null 2>&1 || true
-/usr/bin/pkill -f "$LEGACY_SERVER_BIN" >/dev/null 2>&1 || true
+# A server this profile's earlier session left behind still holds its port. It
+# gets a moment to close, so Roo keeps the address that programs connected to
+# it from outside were given.
+OLD_SERVER_PATTERN="($(escape_pattern "$SERVER_BIN")|$(escape_pattern "$LEGACY_SERVER_BIN")) --config $(escape_pattern "$SERVER_CONFIG")\$"
+if /usr/bin/pkill -f "$OLD_SERVER_PATTERN" >/dev/null 2>&1; then
+  for ((i = 0; i < 20; i++)); do
+    /usr/bin/pgrep -f "$OLD_SERVER_PATTERN" >/dev/null 2>&1 || break
+    /bin/sleep 0.25
+  done
+  /usr/bin/pkill -KILL -f "$OLD_SERVER_PATTERN" >/dev/null 2>&1 || true
+fi
+
+SERVER_PORT="$(free_port "$SERVER_PORT")" || { echo "No free server port."; exit 1; }
+CDP_PORT="$(free_port "$CDP_PORT")" || { echo "No free debugging port."; exit 1; }
 
 if [ "@ROO_USE_COMPONENT@" = "1" ]; then
   BROWSER_PREFIX=roo
@@ -649,7 +663,7 @@ open_pending_in_running_browser
 ( /bin/sleep 5; open_pending_in_running_browser ) >/dev/null 2>&1 &
 
 # The sidecar config is generated on every launch so the app stays relocatable.
-cat > "$DATA_ROOT/server.config.json" <<EOF
+cat > "$SERVER_CONFIG" <<EOF
 {
   "ports": { "server": $SERVER_PORT, "cdp": $CDP_PORT, "proxy": $SERVER_PORT },
   "directories": {
@@ -698,7 +712,7 @@ warm_acp_adapter() {
 start_server() {
   NODE_ENV=production ROO_DIR="$DATA_DIR" \
     ROO_TRUSTED_ORIGINS="${ROO_TRUSTED_ORIGINS:-$ROO_EXTENSION_ORIGIN}" \
-    "$SERVER_BIN" --config "$DATA_ROOT/server.config.json" >>"$LOG_DIR/server.log" 2>&1 &
+    "$SERVER_BIN" --config "$SERVER_CONFIG" >>"$LOG_DIR/server.log" 2>&1 &
   SERVER_PID=$!
 }
 cleanup() {
