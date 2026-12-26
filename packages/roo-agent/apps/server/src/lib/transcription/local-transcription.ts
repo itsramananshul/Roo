@@ -442,6 +442,32 @@ function dictationModelMessage(locale = 'your language'): string {
   return `The on-device dictation model for ${locale} isn’t installed. Turn on Dictation for this language in System Settings → Keyboard.`
 }
 
+/** The codes whisper.cpp knows (`g_lang` in whisper.cpp). */
+const WHISPER_LANGUAGES = new Set(
+  (
+    'en zh de es ru ko fr ja pt tr pl ca nl ar sv it id hi fi vi he uk el ms cs ' +
+    'ro da hu ta no th ur hr bg lt la mi ml cy sk te fa lv bn sr az sl kn et mk ' +
+    'br eu is hy ne mn bs kk sq sw gl mr pa si km sn yo so af oc ka be tg sd gu ' +
+    'am yi lo uz fo ht ps tk nn mt sa lb my bo tl mg as tt haw ln ha ba jw su yue'
+  ).split(' '),
+)
+
+/** Languages whisper.cpp knows under another code than BCP 47 gives them. */
+const WHISPER_LANGUAGE_ALIASES: Record<string, string> = {
+  nb: 'no',
+  fil: 'tl',
+  jv: 'jw',
+}
+
+/**
+ * The language for whisper.cpp's `-l`. It exits 0 without any text for a code
+ * it doesn't know, so those are left for it to detect.
+ */
+function whisperLanguage(iso: string | undefined): string {
+  const code = WHISPER_LANGUAGE_ALIASES[iso ?? ''] ?? iso
+  return code && WHISPER_LANGUAGES.has(code) ? code : 'auto'
+}
+
 /** When a word was said, in seconds from the start of the audio. */
 export interface WordTiming {
   text: string
@@ -1018,7 +1044,7 @@ export class LocalTranscriptionService {
     }
     const iso = isoLanguage(language)
     // -nt: no timestamps, -np: no progress prints, so stdout is the text.
-    const options = ['-nt', '-np', '-l', iso ?? 'auto']
+    const options = ['-nt', '-np', '-l', whisperLanguage(iso)]
     // whisper-cli.exe can't open a path with accented or non-Latin letters (a
     // Windows user name is enough), so it is given none: it runs in the model's
     // folder and reads the audio from stdin (`-f -`). That mutes stdout unless

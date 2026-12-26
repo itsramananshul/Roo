@@ -418,6 +418,28 @@ describe('on-device transcription on Windows', () => {
     expect(calls[0]?.args).toContain('en')
   })
 
+  // whisper-cli exits 0 with no text when it doesn't know the language code.
+  it('only passes whisper.cpp language codes it knows', async () => {
+    const { local, calls } = windows(() => BUNDLED)
+    const codes = ['nb-NO', 'fil', 'zu', 'nn', 'de-DE', undefined]
+    for (const language of codes) {
+      await local.transcribe({
+        engine: 'whisper',
+        audio: new Uint8Array([1]),
+        mediaType: 'audio/wav',
+        language,
+      })
+    }
+    expect(calls.map(({ args }) => args[args.indexOf('-l') + 1])).toEqual([
+      'no',
+      'tl',
+      'auto',
+      'nn',
+      'de',
+      'auto',
+    ])
+  })
+
   // whisper-cli.exe can't open a path with accented or non-Latin letters, and
   // a Windows user name puts them in both the install and the temp folder.
   it('never passes whisper.cpp a folder name, which may not be English', async () => {
