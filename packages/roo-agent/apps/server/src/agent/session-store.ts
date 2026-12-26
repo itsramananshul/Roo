@@ -3,6 +3,29 @@ import type { BrowserContext } from '@roo/shared/schemas/browser-context'
 import type { BrowserToolLease } from '../api/services/mcp/browser-mcp-module'
 import { logger } from '../lib/logger'
 import type { AiSdkAgent } from './ai-sdk-agent'
+import type { ResolvedAgentConfig } from './types'
+
+/** The settings `AiSdkAgent.create` fixes into the model client. */
+export type SessionModelConfig = Pick<
+  ResolvedAgentConfig,
+  | 'provider'
+  | 'model'
+  | 'apiKey'
+  | 'baseUrl'
+  | 'headers'
+  | 'upstreamProvider'
+  | 'resourceName'
+  | 'region'
+  | 'accessKeyId'
+  | 'secretAccessKey'
+  | 'sessionToken'
+  | 'accountId'
+  | 'reasoningEffort'
+  | 'reasoningSummary'
+  | 'contextWindowSize'
+  | 'supportsImages'
+  | 'supportsReasoning'
+>
 
 export interface AgentSession {
   agent: AiSdkAgent
@@ -22,6 +45,12 @@ export interface AgentSession {
    * session would fake a change and rebuild for nothing.
    */
   accessMode: 'auto' | 'manual' | 'full'
+  /**
+   * Model connection the agent was built with. The model client is fixed at
+   * creation, so a replaced key, renewed sign-in or edited model needs a
+   * rebuild. Holds credentials: compare it, never log it.
+   */
+  modelConfig: SessionModelConfig
   /** Browser-generated output paths returned during this conversation. */
   outputFileAccess?: BrowserOutputFileAccess
   /**
