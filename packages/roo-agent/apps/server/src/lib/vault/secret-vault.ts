@@ -27,6 +27,7 @@ import {
 import { chmod, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { getDataDir } from '../data-dir'
+import { withFileLock } from '../file-lock'
 import { logger } from '../logger'
 
 const FORMAT = 'v1'
@@ -138,23 +139,29 @@ async function writeWhole(
 export function fileKeyProvider(dir: string): VaultKeyProvider {
   let cached: Promise<Buffer> | undefined
   const path = join(dir, 'vault.key')
+  const read = async (): Promise<Buffer | undefined> => {
+    try {
+      const key = Buffer.from((await readFile(path, 'utf8')).trim(), 'base64')
+      if (key.length === KEY_BYTES) return key
+      throw new Error('The vault key file is damaged.')
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+      return undefined
+    }
+  }
   return {
     getKey() {
-      cached ??= (async () => {
-        try {
-          const key = Buffer.from(
-            (await readFile(path, 'utf8')).trim(),
-            'base64',
-          )
-          if (key.length === KEY_BYTES) return key
-          throw new Error('The vault key file is damaged.')
-        } catch (error) {
-          if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
-        }
-        const key = randomBytes(KEY_BYTES)
-        await writePrivateFile(path, key.toString('base64'))
-        return key
-      })()
+      cached ??= (async () =>
+        (await read()) ??
+        // Another open Roo may be making the key too. The first one stays: a
+        // second would make everything sealed with it unreadable.
+        withFileLock(path, async () => {
+          const existing = await read()
+          if (existing) return existing
+          const key = randomBytes(KEY_BYTES)
+          await writePrivateFile(path, key.toString('base64'))
+          return key
+        }))()
       cached.catch(() => {
         cached = undefined
       })
