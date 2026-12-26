@@ -73,6 +73,26 @@ describe('diagnostics browser boundary', () => {
     expect(snapshot.system.osVersion).toBeNull()
     expect(snapshot.memory.availableBytes).toBe(2048)
   })
+  // Roo's own browser has the same functions as chrome.roo, under its own name.
+  it('reads both versions from the API of Roo’s own browser', async () => {
+    globalThis.chrome = {
+      runtime: { getManifest: () => ({ version: 'extension-version' }) },
+      roo: {
+        getVersionNumber: (callback: (value: string) => void) =>
+          callback('chromium-version'),
+        getRooVersionNumber: (callback: (value: string) => void) =>
+          callback('roo-version'),
+      },
+    } as unknown as typeof chrome
+    const { versions } = await collectBrowserDiagnostics(
+      'browseros',
+      async () => {
+        throw new Error('server unavailable')
+      },
+    )
+    expect(versions.roo).toBe('roo-version')
+    expect(versions.chromium).toBe('chromium-version')
+  })
   it('bounds a source which never answers', async () => {
     await expect(within(() => new Promise(() => {}), 5)).rejects.toThrow(
       'timed out',
