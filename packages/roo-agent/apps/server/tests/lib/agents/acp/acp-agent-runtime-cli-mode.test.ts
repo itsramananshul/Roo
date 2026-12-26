@@ -77,7 +77,7 @@ describe('the permission mode of an agent CLI', () => {
   it('puts Claude Code in its unattended mode when access widens', async () => {
     const result = await probe('manual,full,manual,full', CLAUDE)
     expect(result.promptModes).toEqual([
-      'own',
+      'default',
       'bypassPermissions',
       'default',
       'bypassPermissions',
@@ -85,10 +85,9 @@ describe('the permission mode of an agent CLI', () => {
     expect(result.requests.filter((r) => r === 'session/new')).toHaveLength(1)
   }, 60_000)
 
-  it('leaves Claude Code in its own mode when access was never full', async () => {
+  it('has Claude Code ask from the first message, whatever its own mode is', async () => {
     const result = await probe('manual,auto,restart,auto', CLAUDE)
-    expect(result.promptModes).toEqual(['own', 'own', 'own'])
-    expect(result.requests).not.toContain('session/set_mode')
+    expect(result.promptModes).toEqual(['default', 'default', 'default'])
   }, 60_000)
 
   it('ends the unattended mode an earlier version of Roo left behind', async () => {
