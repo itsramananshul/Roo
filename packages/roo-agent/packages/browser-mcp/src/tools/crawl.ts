@@ -320,6 +320,8 @@ export interface CrawlState {
   kind: typeof STATE_KIND
   version: typeof STATE_VERSION
   config: CrawlConfig
+  /** Where the start page ended up, when it redirected to another origin (www, https). */
+  landed?: { url: string; section: string }
   schema?: CrawlSchema
   pages: PageRecord[]
   frontier: FrontierEntry[]
@@ -545,6 +547,8 @@ class CrawlRunner {
   private readonly workers: Worker[] = []
   private groupId: string | undefined
   private robots: RobotsPolicy | undefined
+  /** robots.txt of `state.landed`. */
+  private landedRobots: RobotsPolicy | undefined
   private nextStartAt = 0
   private delayMs = 0
   /** A budget (maxPages/maxItems) ended the list phase; detail pages still run. */
@@ -608,6 +612,10 @@ class CrawlRunner {
   async run(): Promise<void> {
     try {
       if (this.config.respectRobots) await this.loadRobots()
+      if (this.config.respectRobots && this.state.landed) {
+        const worker = await this.idleWorker()
+        if (worker) await this.loadLandedRobots(worker, this.state.landed.url)
+      }
       if (this.config.mode === 'sitemap' && this.state.pages.length === 0) {
         await this.seedFromSitemaps()
       }
@@ -776,11 +784,18 @@ class CrawlRunner {
     }
     this.pagesThisCall += 1
     this.state.pagesVisited += 1
+    return await this.readStatus(worker, url)
+  }
+
+  private async readStatus(
+    worker: Worker,
+    requestedUrl: string,
+  ): Promise<VisitedPage> {
     const status = await this.evaluate<PageStatus>(
       worker.page,
       `(${pageStatusInPage.toString()})()`,
     )
-    return { ...status, requestedUrl: url }
+    return { ...status, requestedUrl }
   }
 
   /** Stops the whole crawl on a captcha, sign-in wall or rate limit. */
@@ -843,33 +858,50 @@ class CrawlRunner {
 
   // -- robots.txt and sitemaps -------------------------------------------
 
-  private async loadRobots(): Promise<void> {
-    const origin = new URL(this.config.startUrl).origin
-    const worker = await this.idleWorker()
-    if (!worker) return
+  private async readRobots(
+    worker: Worker,
+    site: string,
+  ): Promise<RobotsPolicy> {
+    const wasBusy = worker.busy
     worker.busy = true
     try {
       await this.ctx.session
         .nav(worker.page)
-        .goto(`${origin}/robots.txt`, { signal: this.signal })
+        .goto(`${new URL(site).origin}/robots.txt`, { signal: this.signal })
       const page = await this.evaluate<{ status?: number; text: string }>(
         worker.page,
         `(() => { const e = performance.getEntriesByType('navigation')[0]; const root = document.body || document.documentElement; return { status: e && e.responseStatus > 0 ? e.responseStatus : undefined, text: String((root && root.textContent) || '').slice(0, ${MAX_TEXT_BYTES}) } })()`,
       )
-      this.robots = robotsFromResponse(page.status ?? 200, page.text)
+      return robotsFromResponse(page.status ?? 200, page.text)
     } catch (error) {
       // Stop or a budget pause is not an unreachable robots.txt.
       if (this.signal.aborted) throw error
       // RFC 9309: an unreachable robots.txt means complete disallow.
       // (text/plain renders as a <pre>; textContent keeps its line breaks.)
-      this.robots = { rules: [], sitemaps: [], disallowAll: true }
+      return { rules: [], sitemaps: [], disallowAll: true }
     } finally {
-      worker.busy = false
+      worker.busy = wasBusy
     }
-    if (this.robots.crawlDelaySeconds) {
-      this.delayMs =
-        Math.min(this.robots.crawlDelaySeconds, MAX_CRAWL_DELAY_SECONDS) * 1000
-    }
+  }
+
+  private applyCrawlDelay(robots: RobotsPolicy): void {
+    const seconds = Math.min(
+      robots.crawlDelaySeconds ?? 0,
+      MAX_CRAWL_DELAY_SECONDS,
+    )
+    this.delayMs = Math.max(this.delayMs, seconds * 1000)
+  }
+
+  private async loadLandedRobots(worker: Worker, url: string): Promise<void> {
+    this.landedRobots = await this.readRobots(worker, url)
+    this.applyCrawlDelay(this.landedRobots)
+  }
+
+  private async loadRobots(): Promise<void> {
+    const worker = await this.idleWorker()
+    if (!worker) return
+    this.robots = await this.readRobots(worker, this.config.startUrl)
+    this.applyCrawlDelay(this.robots)
     if (this.robots.disallowAll) {
       throw new StopCrawl({
         reason: 'robots',
@@ -886,27 +918,76 @@ class CrawlRunner {
     }
   }
 
+  /**
+   * A start page that redirects to another origin (example.com to
+   * www.example.com, http to https) takes the crawl there: its links all point
+   * to the new origin. Leaves the worker's page when it reads robots.txt.
+   */
+  private async followStart(worker: Worker, url: string): Promise<void> {
+    if (!/^https?:/i.test(url) || this.onSite(url)) return
+    const { section } = this.config
+    const landedSection = sectionPrefix(url)
+    // docs.example.com/ to example.com/docs/ stays in /docs/; otherwise the
+    // section that was asked for counts on the new origin too.
+    const keepsSection =
+      this.args.pathPrefix !== undefined ||
+      section.startsWith(landedSection) ||
+      (section !== '/' && landedSection.startsWith(section))
+    if (this.config.respectRobots) await this.loadLandedRobots(worker, url)
+    this.state.landed = {
+      url,
+      section: keepsSection ? section : landedSection,
+    }
+    const normalized = normalizeUrl(url)
+    if (normalized) this.state.seen.push(normalized)
+  }
+
+  private onSite(url: string): boolean {
+    const { landed } = this.state
+    return (
+      sameOrigin(url, this.config.startUrl) ||
+      (landed !== undefined && sameOrigin(url, landed.url))
+    )
+  }
+
+  private inCrawledSection(url: string): boolean {
+    const { landed } = this.state
+    return (
+      inSection(url, this.config.startUrl, this.config.section) ||
+      (landed !== undefined && inSection(url, landed.url, landed.section))
+    )
+  }
+
+  private robotsFor(url: string): RobotsPolicy | undefined {
+    const { landed } = this.state
+    return landed && sameOrigin(url, landed.url)
+      ? this.landedRobots
+      : this.robots
+  }
+
   /** sitemap mode: section URLs from the site's sitemaps; same-section links otherwise. */
   private async seedFromSitemaps(): Promise<void> {
-    const origin = new URL(this.config.startUrl).origin
-    const queue = [
-      ...(this.robots?.sitemaps ?? []),
-      ...(this.robots?.sitemaps.length
-        ? []
-        : [`${origin}/sitemap.xml`, `${origin}/sitemap_index.xml`]),
-    ].filter((url) => sameOrigin(url, this.config.startUrl))
     const worker = await this.idleWorker()
     if (!worker) return
     worker.busy = true
     const found: string[] = []
     try {
       // fetch() needs a same-origin document; robots.txt loading may have left one.
+      let site = this.config.startUrl
       const current = this.ctx.session.pages.getInfo(worker.page)?.url ?? ''
-      if (!sameOrigin(current, this.config.startUrl)) {
+      if (!sameOrigin(current, site)) {
+        site = await this.findSite(worker)
         await this.ctx.session
           .nav(worker.page)
-          .goto(`${origin}/robots.txt`, { signal: this.signal })
+          .goto(`${new URL(site).origin}/robots.txt`, { signal: this.signal })
       }
+      const { origin } = new URL(site)
+      const listed = this.robotsFor(site)?.sitemaps ?? []
+      const queue = (
+        listed.length
+          ? [...listed]
+          : [`${origin}/sitemap.xml`, `${origin}/sitemap_index.xml`]
+      ).filter((url) => sameOrigin(url, site))
       const fetched = new Set<string>()
       while (queue.length && fetched.size < MAX_SITEMAP_FILES) {
         throwIfAborted(this.signal)
@@ -919,11 +1000,7 @@ class CrawlRunner {
         )
         if (response.status < 200 || response.status >= 300) continue
         const parsed = parseSitemap(response.text)
-        queue.push(
-          ...parsed.sitemaps.filter((item) =>
-            sameOrigin(item, this.config.startUrl),
-          ),
-        )
+        queue.push(...parsed.sitemaps.filter((item) => sameOrigin(item, site)))
         found.push(...parsed.urls)
       }
     } finally {
@@ -932,9 +1009,7 @@ class CrawlRunner {
     const section = found
       .map((url) => normalizeUrl(url))
       .filter((url): url is string => Boolean(url))
-      .filter((url) =>
-        inSection(url, this.config.startUrl, this.config.section),
-      )
+      .filter((url) => this.inCrawledSection(url))
     if (section.length === 0) {
       this.state.pagination.push(
         'section links (no sitemap entries in this section)',
@@ -942,7 +1017,7 @@ class CrawlRunner {
       return
     }
     this.state.pagination.push(
-      `sitemap (${section.length} URLs in ${this.config.section})`,
+      `sitemap (${section.length} URLs in ${this.state.landed?.section ?? this.config.section})`,
     )
     // The start page itself is just one more entry; keep sitemap order.
     this.state.frontier = []
@@ -951,20 +1026,32 @@ class CrawlRunner {
     for (const url of section) this.enqueue(url, 'sitemap')
   }
 
+  /** The start URL, or where it redirects to. */
+  private async findSite(worker: Worker): Promise<string> {
+    await this.politeGate()
+    const url = this.config.startUrl
+    await this.ctx.session.nav(worker.page).goto(url, {
+      signal: this.signal,
+      returnAfterMs: CRAWL_LOAD_WAIT_MS,
+    })
+    const status = await this.readStatus(worker, url)
+    await this.checkWalls(worker, status, 1)
+    await this.followStart(worker, status.url)
+    return this.state.landed?.url ?? url
+  }
+
   // -- frontier ----------------------------------------------------------
 
   private enqueue(url: string, kind: PageKind): void {
     const normalized = normalizeUrl(url)
     if (!normalized || this.state.seen.includes(normalized)) return
     this.state.seen.push(normalized)
-    if (
-      this.config.sameOrigin &&
-      !sameOrigin(normalized, this.config.startUrl)
-    ) {
+    if (this.config.sameOrigin && !this.onSite(normalized)) {
       this.state.offOrigin += 1
       return
     }
-    if (this.robots && !robotsAllows(this.robots, normalized)) {
+    const robots = this.robotsFor(normalized)
+    if (robots && !robotsAllows(robots, normalized)) {
       this.state.robotsBlocked.push(normalized)
       return
     }
@@ -1094,6 +1181,8 @@ class CrawlRunner {
     )
     rows = expanded.rows
     const { complete, pagination } = expanded
+    if (entry.url === this.config.startUrl)
+      await this.followStart(worker, status.url)
 
     if (pagination.next) this.note('next link')
     if (pagination.numbered.length) this.note('numbered pages')
@@ -1400,9 +1489,10 @@ class CrawlRunner {
       this.state.pagination.some((method) => method.startsWith('section links'))
     ) {
       const links = await this.pagination(worker, true)
+      if (entry.url === this.config.startUrl)
+        await this.followStart(worker, detail.status.url)
       for (const link of links.links ?? []) {
-        if (inSection(link, this.config.startUrl, this.config.section))
-          this.enqueue(link, 'sitemap')
+        if (this.inCrawledSection(link)) this.enqueue(link, 'sitemap')
       }
     }
   }
