@@ -26,6 +26,21 @@
  */
 export type ActionLedgerStatus = 'started' | 'done' | 'unknown'
 
+/**
+ * Where a "Delete", "Reply" or "Confirm" button was, when the page address and
+ * the label do not say which thing it is for. Texts are kept as hashes.
+ */
+export interface ActionPlace {
+  /** The key without the thing: same page, same label. */
+  group: string
+  /** The blocks around the button, from the inside out. */
+  around: string[]
+  /** Its own thing in a list of things that each have this button, or ''. */
+  self: string
+  /** The other things of that list. */
+  others: string[]
+}
+
 export interface ActionLedgerEntry {
   /** Owner of the note (`conversation:<id>`, `mcp:<session>`); notes never cross callers. */
   callerId: string
@@ -42,6 +57,8 @@ export interface ActionLedgerEntry {
   startedAt: number
   /** Epoch ms of the last status change. */
   updatedAt: number
+  /** Only for a button whose key alone cannot tell two things apart. */
+  place?: ActionPlace
 }
 
 export type ActionLedgerStart = Omit<ActionLedgerEntry, 'status' | 'updatedAt'>
@@ -67,9 +84,14 @@ export class ActionNotesLostError extends Error {
 export interface ActionLedger {
   /**
    * The live (unexpired) note for this caller and key, if any. Throws
-   * ActionNotesLostError when there is none but notes were lost.
+   * ActionNotesLostError when there is none but notes were lost. With `place`,
+   * also a note of the same button on what may be the same thing.
    */
-  find(callerId: string, key: string): Promise<ActionLedgerEntry | undefined>
+  find(
+    callerId: string,
+    key: string,
+    place?: ActionPlace,
+  ): Promise<ActionLedgerEntry | undefined>
   /**
    * Writes a fresh `started` note, replacing any earlier one for the key.
    * With `once`, an earlier live note is returned instead and nothing is
@@ -134,15 +156,18 @@ export class MemoryActionLedger implements ActionLedger {
   async find(
     callerId: string,
     key: string,
+    place?: ActionPlace,
   ): Promise<ActionLedgerEntry | undefined> {
-    return this.lookUp(callerId, key)
+    return this.lookUp(callerId, key, place)
   }
 
   async start(
     entry: ActionLedgerStart,
     { once = false }: { once?: boolean } = {},
   ): Promise<ActionLedgerEntry | undefined> {
-    const prior = once ? this.lookUp(entry.callerId, entry.key) : undefined
+    const prior = once
+      ? this.lookUp(entry.callerId, entry.key, entry.place)
+      : undefined
     if (prior) return prior
     const id = noteId(entry.callerId, entry.key)
     // Re-inserting moves the note to the end, so the size cap drops the oldest.
@@ -183,11 +208,30 @@ export class MemoryActionLedger implements ActionLedger {
     return this.now() - this.lostAt > this.ttlMs ? undefined : this.lostAt
   }
 
-  private lookUp(callerId: string, key: string): ActionLedgerEntry | undefined {
+  private lookUp(
+    callerId: string,
+    key: string,
+    place?: ActionPlace,
+  ): ActionLedgerEntry | undefined {
     const entry = this.notes.get(noteId(callerId, key))
     if (entry && !this.expired(entry)) return { ...entry }
+    const similar = place && this.maybeSameThing(callerId, place)
+    if (similar) return { ...similar }
     if (this.notesLostAt() !== undefined) {
       throw new ActionNotesLostError('Notes of earlier actions were lost.')
+    }
+    return undefined
+  }
+
+  private maybeSameThing(
+    callerId: string,
+    place: ActionPlace,
+  ): ActionLedgerEntry | undefined {
+    for (const note of this.notes.values()) {
+      if (note.callerId !== callerId || this.expired(note)) continue
+      // A note without a place has the group itself as its key.
+      if ((note.place?.group ?? note.key) !== place.group) continue
+      if (!note.place || !areTwoThings(place, note.place)) return note
     }
     return undefined
   }
@@ -208,6 +252,19 @@ export class MemoryActionLedger implements ActionLedger {
       this.notes.delete(id)
     }
   }
+}
+
+/**
+ * Whether two buttons certainly belong to two things: a page showed both at
+ * the same moment. A text that merely changed proves nothing, because after a
+ * failed attempt the same thing can look different.
+ */
+function areTwoThings(a: ActionPlace, b: ActionPlace): boolean {
+  if (a.around.includes(b.self) || b.around.includes(a.self)) return false
+  return (
+    a.around.some((block) => b.others.includes(block)) ||
+    b.around.some((block) => a.others.includes(block))
+  )
 }
 
 function noteId(callerId: string, key: string): string {
@@ -232,6 +289,20 @@ export function isActionLedgerEntry(
     typeof entry.startedAt === 'number' &&
     Number.isFinite(entry.startedAt) &&
     typeof entry.updatedAt === 'number' &&
-    Number.isFinite(entry.updatedAt)
+    Number.isFinite(entry.updatedAt) &&
+    (entry.place === undefined || isActionPlace(entry.place))
+  )
+}
+
+function isActionPlace(value: unknown): value is ActionPlace {
+  if (typeof value !== 'object' || value === null) return false
+  const place = value as Record<string, unknown>
+  const areTexts = (list: unknown) =>
+    Array.isArray(list) && list.every((item) => typeof item === 'string')
+  return (
+    typeof place.group === 'string' &&
+    typeof place.self === 'string' &&
+    areTexts(place.around) &&
+    areTexts(place.others)
   )
 }

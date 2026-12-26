@@ -33,6 +33,7 @@ import {
   type ActionLedgerStartOptions,
   type ActionLedgerStatus,
   ActionNotesLostError,
+  type ActionPlace,
   isActionLedgerEntry,
   MemoryActionLedger,
   type MemoryActionLedgerOptions,
@@ -76,9 +77,10 @@ export class FileActionLedger implements ActionLedger {
   async find(
     callerId: string,
     key: string,
+    place?: ActionPlace,
   ): Promise<ActionLedgerEntry | undefined> {
     const { memory } = await this.read()
-    return memory.find(callerId, key)
+    return memory.find(callerId, key, place)
   }
 
   start(
@@ -111,12 +113,12 @@ export class FileActionLedger implements ActionLedger {
       if (!orInMemory) {
         const kept = checked
           ? undefined
-          : await this.unsaved.find(entry.callerId, entry.key)
+          : await this.unsaved.find(entry.callerId, entry.key, entry.place)
         if (kept) return kept
         throw error
       }
       if (!checked) {
-        const prior = await this.findOrDoubt(entry.callerId, entry.key)
+        const prior = await this.findOrDoubt(entry)
         if (prior) return prior
       }
       warnNotSaved(error)
@@ -126,14 +128,15 @@ export class FileActionLedger implements ActionLedger {
   }
 
   /** Notes that cannot be read may hold this action, as damaged ones may. */
-  private async findOrDoubt(
-    callerId: string,
-    key: string,
-  ): Promise<ActionLedgerEntry | undefined> {
-    const kept = await this.unsaved.find(callerId, key)
+  private async findOrDoubt({
+    callerId,
+    key,
+    place,
+  }: ActionLedgerStart): Promise<ActionLedgerEntry | undefined> {
+    const kept = await this.unsaved.find(callerId, key, place)
     if (kept) return kept
     try {
-      return await this.find(callerId, key)
+      return await this.find(callerId, key, place)
     } catch (error) {
       if (error instanceof ActionNotesLostError) throw error
       throw new ActionNotesLostError('Notes of earlier actions are unreadable.')

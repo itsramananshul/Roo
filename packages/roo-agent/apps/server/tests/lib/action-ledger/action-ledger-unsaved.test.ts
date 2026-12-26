@@ -136,6 +136,24 @@ describe('an action note that cannot be saved', () => {
     })
   })
 
+  it('is told apart from one on another thing, saved or not', async () => {
+    const on = (self: string, others: string[]) => ({
+      ...note(`page|${self}`),
+      place: { group: 'page', around: [self, 'list'], self, others },
+    })
+    const [ann, bob] = [on('ann', ['bob']), on('bob', ['ann'])]
+    // Ann after a failed attempt: another text, and Bob is gone.
+    const changed = on('ann, try again', [])
+    for (const full of [true, false]) {
+      diskFull = full
+      ledger = full ? ledger : new FileActionLedger(path)
+      await ledger.start(ann, FULL)
+      const next = full ? ledger : afterRestart()
+      expect(await next.start(changed, FULL)).toMatchObject({ key: ann.key })
+      expect(await next.start(bob, FULL)).toBe(full ? 'in-memory' : undefined)
+    }
+  })
+
   it('fails the start outside Full access', async () => {
     for (const once of [true, false]) {
       await expect(ledger.start(note('pay'), { once })).rejects.toThrow(
