@@ -38,7 +38,7 @@ import {
   runLimited,
   sandboxConfinementSupported,
 } from './confine'
-import { ensurePythonRuntime } from './python-runtime'
+import { directPython, ensurePythonRuntime } from './python-runtime'
 import {
   type ComputeContext,
   type ComputeToolResult,
@@ -350,9 +350,10 @@ async function prepare(
     await writeFile(source, code, 'utf-8')
     const harness = join(dir, 'harness.py')
     if (args.function) await writeFile(harness, PYTHON_HARNESS, 'utf-8')
+    const python = await directPython(runtime)
     return {
       argv: () => [
-        runtime.python,
+        python.command,
         '-B',
         '-E',
         '-s',
@@ -363,7 +364,7 @@ async function prepare(
       stdinFor,
       memoryLimitBytes,
       readable: [realDir(runtime.runtimeDir)],
-      extraEnv: { MPLBACKEND: 'Agg' },
+      extraEnv: { MPLBACKEND: 'Agg', ...python.env },
     }
   }
 
