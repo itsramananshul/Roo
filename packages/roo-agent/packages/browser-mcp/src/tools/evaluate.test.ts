@@ -320,6 +320,109 @@ describe('evaluate has no fixed limit, and Stop terminates the script', () => {
   })
 })
 
+describe('Stop ends an evaluate script that is waiting', () => {
+  // biome-ignore lint/security/noGlobalEval: stands in for the page
+  const evalInPage = globalThis.eval
+
+  /** Runs the expressions the tool sends, as a page would. */
+  function livePage(attach: () => Promise<void> = async () => {}) {
+    let sent = 0
+    const session = {
+      pages: {
+        getSession: async () => {
+          await attach()
+          return {
+            session: {
+              Runtime: {
+                evaluate: async ({ expression }: { expression: string }) => {
+                  sent++
+                  try {
+                    const value = await evalInPage(expression)
+                    return { result: { value } }
+                  } catch (error) {
+                    return {
+                      exceptionDetails: {
+                        text: 'Uncaught',
+                        exception: { description: String(error) },
+                      },
+                    }
+                  }
+                },
+                terminateExecution: async () => {},
+              },
+            },
+          }
+        },
+        getInfo: () => ({ url: 'https://example.com/evaluate' }),
+      },
+    } as unknown as BrowserSession
+    return { session, sent: () => sent }
+  }
+  const page = globalThis as unknown as { clicks: number }
+
+  for (const [name, wait] of [
+    ['a timer', 'await new Promise((r) => setTimeout(r, 20))'],
+    [
+      'a request',
+      "await fetch('data:text/plain,a').then((r) => r.text()); await new Promise((r) => setTimeout(r, 20))",
+    ],
+    [
+      'an interval',
+      'await new Promise(() => setInterval(() => { clicks++ }, 20))',
+    ],
+  ] as const) {
+    it(`goes no further when it waits on ${name}`, async () => {
+      page.clicks = 0
+      const before = Reflect.ownKeys(globalThis).length
+      const { session } = livePage()
+      const controller = new AbortController()
+      const call = Promise.resolve(
+        evaluate.handler(
+          {
+            page: 3,
+            code: `for (let i = 0; i < 40; i++) { clicks++; ${wait} }`,
+          },
+          { session, signal: controller.signal },
+          undefined as never,
+        ),
+      )
+      while (page.clicks < 3) await Bun.sleep(5)
+      controller.abort()
+      expect(textOf(await call)).toContain('it was still running')
+      const atStop = page.clicks
+      await Bun.sleep(300)
+      expect(page.clicks).toBe(atStop)
+      expect(Reflect.ownKeys(globalThis).length).toBe(before)
+    })
+  }
+
+  it('sends nothing when Stop came while the page was attaching', async () => {
+    const controller = new AbortController()
+    const { session, sent } = livePage(async () => controller.abort())
+    await evaluate
+      .handler(
+        { page: 3, code: 'return 1' },
+        { session, signal: controller.signal },
+        undefined as never,
+      )
+      .catch(() => {})
+    expect(sent()).toBe(0)
+  })
+
+  it('leaves values, errors and timers of other scripts as they were', async () => {
+    const { session } = livePage()
+    const call = async (code: string) =>
+      textOf(await executeTool(evaluate, { page: 3, code }, { session }))
+    expect(
+      await call(
+        `const fetch = 2; const id = setTimeout(() => {}, 1e6); clearTimeout(id)
+return (await new Promise((r) => setTimeout(r, 1, 'late'))) + fetch // end`,
+      ),
+    ).toContain('late2')
+    expect(await call('throw new TypeError("no")')).toContain('TypeError: no')
+  })
+})
+
 describe('resolveInlineLimit', () => {
   it('defaults, raises, and clamps to the ceiling', () => {
     expect(resolveInlineLimit(undefined)).toBe(
