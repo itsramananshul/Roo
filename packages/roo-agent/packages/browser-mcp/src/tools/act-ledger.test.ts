@@ -6,7 +6,7 @@ import {
   ACTION_NOTES_LOST_CODE,
   REPEAT_COMMIT_CODE,
 } from './act-commit-guard'
-import { MemoryActionLedger } from './action-ledger'
+import { type ActionLedger, MemoryActionLedger } from './action-ledger'
 import { createFakeBrowser } from './fake-browser.test-support'
 import { executeTool, type ToolContext, type ToolResult } from './framework'
 
@@ -369,6 +369,103 @@ describe('act with an action ledger', () => {
       { actionLedger: broken },
     )
     expect(plain.isError).toBeFalsy()
+  })
+
+  it('acts in Full access when it cannot write the action down', async () => {
+    for (const attended of [true, false]) {
+      const t = setup()
+      const memory = new MemoryActionLedger()
+      const broken: ActionLedger = memory
+      const start = memory.start.bind(memory)
+      broken.start = async (entry, options) => {
+        if (!options?.orInMemory) throw new Error('disk gone')
+        return (await start(entry, options)) ?? 'in-memory'
+      }
+      const click = (args: Record<string, unknown> = {}) =>
+        t.run(
+          { kind: 'click', ref: 'e1', ...args },
+          { actionLedger: broken, attended, fullAccess: true },
+        )
+      const first = await click()
+      expect(first.isError).toBeFalsy()
+      expect(t.clicks()).toBe(1)
+      expect(textOf(first)).toContain('ok (click)')
+      expect(textOf(first)).toContain('could not save its note of "Send"')
+      expect(textOf(first)).toContain('Say at the end')
+      expect((await click()).structuredContent).toMatchObject({
+        code: REPEAT_COMMIT_CODE,
+      })
+      expect((await click({ repeat: true })).isError).toBeFalsy()
+      expect(t.clicks()).toBe(2)
+      // An ordinary click needs no note, so it has nothing to say.
+      const plain = await click({ ref: 'e2' })
+      expect(plain.isError).toBeFalsy()
+      expect(textOf(plain)).not.toContain('note')
+    }
+  })
+
+  it('says that the note is missing when the action then failed', async () => {
+    const t = setup()
+    const base = t.fake.session.input.bind(t.fake.session)
+    ;(t.fake.session as { input: BrowserSession['input'] }).input = ((
+      id: number,
+    ) => ({
+      ...base(id),
+      click: async () => {
+        throw new Error('Input.dispatchMouseEvent timed out')
+      },
+    })) as unknown as BrowserSession['input']
+    const broken: ActionLedger = new MemoryActionLedger()
+    broken.start = async () => 'in-memory'
+    const failed = await t.run(
+      { kind: 'click', ref: 'e1' },
+      { actionLedger: broken, fullAccess: true },
+    )
+    expect(failed.isError).toBe(true)
+    expect(textOf(failed)).toContain('timed out')
+    expect(textOf(failed)).toContain('could not save its note of "Send"')
+  })
+
+  it('lets ordinary actions go on in every mode when nothing can be saved', async () => {
+    const broken = new MemoryActionLedger()
+    for (const method of ['find', 'start', 'settle', 'discard'] as const) {
+      broken[method] = async () => {
+        throw new Error('disk gone')
+      }
+    }
+    for (const fullAccess of [true, false, undefined]) {
+      const t = setup()
+      const base = t.fake.session.input.bind(t.fake.session)
+      const nothing = async () => undefined
+      ;(t.fake.session as { input: BrowserSession['input'] }).input = ((
+        id: number,
+      ) => ({
+        ...base(id),
+        hover: nothing,
+        scroll: nothing,
+        type: nothing,
+        fill: nothing,
+      })) as unknown as BrowserSession['input']
+      t.focus('input[name="q"]')
+      for (const args of [
+        { kind: 'click', ref: 'e2' },
+        { kind: 'click', ref: 'e3' },
+        { kind: 'click_at', x: 1, y: 1 },
+        { kind: 'hover', ref: 'e1' },
+        { kind: 'scroll', direction: 'down' },
+        { kind: 'fill', ref: 'e5', value: 'boots' },
+        { kind: 'type', text: 'boots' },
+        { kind: 'press', key: 'Tab' },
+        { kind: 'press', key: 'Enter' },
+      ]) {
+        const result = await t.run(args, { actionLedger: broken, fullAccess })
+        expect([args, textOf(result), result.isError ?? false]).toEqual([
+          args,
+          expect.stringContaining(`ok (${args.kind})`),
+          false,
+        ])
+      }
+    }
   })
 
   it('still answers when only the outcome cannot be written down', async () => {

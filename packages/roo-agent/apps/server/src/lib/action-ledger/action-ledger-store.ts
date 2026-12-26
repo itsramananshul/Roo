@@ -15,16 +15,23 @@
  * A damaged file must not read as "nothing was done": a copy is set aside, the
  * notes that can still be read are kept, and until the lost ones would have
  * expired every action without a note is in doubt (ActionNotesLostError).
+ *
+ * In Full access an action never waits for the disk (`orInMemory`): a note that
+ * cannot be saved is kept in memory and goes into the file with the next change
+ * that can be saved. Only a restart before that forgets it.
  */
 
 import { randomUUID } from 'node:crypto'
 import { copyFile, open, readFile, stat } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 import {
   type ActionLedger,
   type ActionLedgerEntry,
   type ActionLedgerStart,
+  type ActionLedgerStartOptions,
   type ActionLedgerStatus,
+  ActionNotesLostError,
   isActionLedgerEntry,
   MemoryActionLedger,
   type MemoryActionLedgerOptions,
@@ -47,14 +54,23 @@ interface LedgerFile {
 interface ReadLedger {
   memory: MemoryActionLedger
   damaged: boolean
+  /** The notes in `memory` that were not in the file yet. */
+  unsaved: ActionLedgerEntry[]
 }
 
 /** A ledger persisted to `path`; see the module comment. */
 export class FileActionLedger implements ActionLedger {
+  /** Notes that could not be saved yet; see the module comment. */
+  private readonly unsaved: MemoryActionLedger
+  /** The last start, so that two of one action cannot both miss the other. */
+  private starts: Promise<unknown> = Promise.resolve()
+
   constructor(
     private readonly path: string,
     private readonly options: MemoryActionLedgerOptions = {},
-  ) {}
+  ) {
+    this.unsaved = new MemoryActionLedger([], options)
+  }
 
   async find(
     callerId: string,
@@ -66,17 +82,54 @@ export class FileActionLedger implements ActionLedger {
 
   start(
     entry: ActionLedgerStart,
-    options: { once?: boolean } = {},
+    options: ActionLedgerStartOptions = {},
+  ): Promise<ActionLedgerEntry | 'in-memory' | undefined> {
+    const started = this.starts.then(() => this.startNext(entry, options))
+    this.starts = started.catch(() => {})
+    return started
+  }
+
+  private async startNext(
+    entry: ActionLedgerStart,
+    { once = false, orInMemory = false }: ActionLedgerStartOptions,
+  ): Promise<ActionLedgerEntry | 'in-memory' | undefined> {
+    let checked = !once
+    try {
+      return await withFileLock(this.path, async () => {
+        const ledger = await this.read()
+        const prior = await ledger.memory.start(entry, { once })
+        if (prior) return prior
+        checked = true
+        await this.save(ledger)
+        // The action follows at once: a power cut must not lose its note.
+        await syncToDisk(this.path)
+        return undefined
+      })
+    } catch (error) {
+      if (!orInMemory || error instanceof ActionNotesLostError) throw error
+      if (!checked) {
+        const prior = await this.findOrDoubt(entry.callerId, entry.key)
+        if (prior) return prior
+      }
+      warnNotSaved(error)
+      await this.unsaved.start(entry)
+      return 'in-memory'
+    }
+  }
+
+  /** Notes that cannot be read may hold this action, as damaged ones may. */
+  private async findOrDoubt(
+    callerId: string,
+    key: string,
   ): Promise<ActionLedgerEntry | undefined> {
-    return withFileLock(this.path, async () => {
-      const ledger = await this.read()
-      const prior = await ledger.memory.start(entry, options)
-      if (prior) return prior
-      await this.write(ledger)
-      // The action follows at once: a power cut must not lose its note.
-      await syncToDisk(this.path)
-      return undefined
-    })
+    const kept = await this.unsaved.find(callerId, key)
+    if (kept) return kept
+    try {
+      return await this.find(callerId, key)
+    } catch (error) {
+      if (error instanceof ActionNotesLostError) throw error
+      throw new ActionNotesLostError('Notes of earlier actions are unreadable.')
+    }
   }
 
   settle(
@@ -95,20 +148,32 @@ export class FileActionLedger implements ActionLedger {
   private async change(
     edit: (memory: MemoryActionLedger) => Promise<void>,
   ): Promise<void> {
+    await edit(this.unsaved)
     try {
       await withFileLock(this.path, async () => {
         const ledger = await this.read()
         await edit(ledger.memory)
-        await this.write(ledger)
+        await this.save(ledger)
       })
     } catch (error) {
-      logger.warn('Action ledger could not be saved', {
-        error: error instanceof Error ? error.message : String(error),
-      })
+      warnNotSaved(error)
+    }
+  }
+
+  /** Writes the file, after which its notes are no longer unsaved. */
+  private async save(ledger: ReadLedger): Promise<void> {
+    await this.write(ledger)
+    for (const note of ledger.unsaved) {
+      const now = await this.unsaved.find(note.callerId, note.key)
+      // One that changed meanwhile is not in the file as it is now.
+      if (isDeepStrictEqual(now, note)) {
+        await this.unsaved.discard(note.callerId, note.key)
+      }
     }
   }
 
   private async read(): Promise<ReadLedger> {
+    const unsaved = this.unsaved.entries()
     let text: string
     try {
       text = await readFile(this.path, 'utf-8')
@@ -116,8 +181,9 @@ export class FileActionLedger implements ActionLedger {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
       // No file yet: nothing has been written down.
       return {
-        memory: new MemoryActionLedger([], this.options),
+        memory: new MemoryActionLedger(unsaved, this.options),
         damaged: false,
+        unsaved,
       }
     }
     const file = parseLedgerFile(text)
@@ -126,11 +192,12 @@ export class FileActionLedger implements ActionLedger {
       ? Math.min((await stat(this.path)).mtimeMs, Date.now())
       : file.notesLostAt
     return {
-      memory: new MemoryActionLedger(file.entries, {
+      memory: new MemoryActionLedger([...file.entries, ...unsaved], {
         ...this.options,
         notesLostAt,
       }),
       damaged: file.damaged,
+      unsaved,
     }
   }
 
@@ -151,6 +218,12 @@ export class FileActionLedger implements ActionLedger {
     }
     await writePrivateFile(this.path, `${JSON.stringify(file)}\n`)
   }
+}
+
+function warnNotSaved(error: unknown): void {
+  logger.warn('Action ledger could not be saved', {
+    error: error instanceof Error ? error.message : String(error),
+  })
 }
 
 /** Returns once the file, and on other systems its name, is on the disk. */

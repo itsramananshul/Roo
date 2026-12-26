@@ -487,7 +487,7 @@ function unnotedRefusal(
   const lost = error instanceof ActionNotesLostError
   const text = lost
     ? [
-        `act ${kind} was not run: some of Roo's notes of earlier actions were damaged, so it cannot tell whether this task already did "${target.label}" on ${target.site}.`,
+        `act ${kind} was not run: some of Roo's notes of earlier actions are damaged or cannot be read, so it cannot tell whether this task already did "${target.label}" on ${target.site}.`,
         ...checkFirst(user),
       ]
     : [
@@ -505,6 +505,11 @@ function unnotedRefusal(
       site: target.site,
     },
   }
+}
+
+/** For the model, when Full access ran an action whose note is not on disk. */
+function unsavedNotice(target: CommitTarget): string {
+  return `Roo could not save its note of "${target.label}" on ${target.site} (its data folder cannot be written to; the disk may be full). Go on with the work. Say at the end that the note could not be saved.`
 }
 
 function formatWhen(startedAt: number, now: number): string {
@@ -536,7 +541,8 @@ export function failedBeforeDispatch(error: unknown): boolean {
 /**
  * Runs `work` (one act action) under the ledger:
  *   repeat found or notes lost, and not `repeat` → refusal
- *   "started" could not be written → refusal
+ *   "started" could not be written → refusal; in Full access it is kept in
+ *     memory instead, the work runs and `unsaved` says so for the model
  *   otherwise → work → "done" / "unknown" / removed
  * `work` never runs after a refusal. It reports whether it ran (`ran: false`
  * for a validation error or a page that refused the act before any input). An
@@ -548,7 +554,8 @@ export async function runLedgered<T>(
   target: CommitTarget,
   options: Attendance & { kind: string; repeat?: boolean },
   work: () => Promise<{ value: T; ran: boolean | 'unconfirmed' }>,
-): Promise<{ refused: ToolResult } | { value: T }> {
+): Promise<{ refused: ToolResult } | { value: T; unsaved?: string }> {
+  let unsaved: string | undefined
   try {
     const prior = await ledger.start(
       {
@@ -559,9 +566,11 @@ export async function runLedgered<T>(
         kind: options.kind,
         startedAt: Date.now(),
       },
-      { once: !options.repeat },
+      { once: !options.repeat, orInMemory: options.fullAccess },
     )
-    if (prior) {
+    if (prior === 'in-memory') {
+      unsaved = unsavedNotice(target)
+    } else if (prior) {
       return { refused: repeatRefusal(options.kind, prior, options) }
     }
   } catch (error) {
@@ -575,6 +584,9 @@ export async function runLedgered<T>(
       ? ledger.discard(callerId, target.key)
       : ledger.settle(callerId, target.key, 'unknown')
     ).catch(() => {})
+    if (unsaved && error instanceof Error && !failedBeforeDispatch(error)) {
+      error.message += `\n${unsaved}`
+    }
     throw error
   }
   await (outcome.ran === false
@@ -585,5 +597,5 @@ export async function runLedgered<T>(
         outcome.ran === true ? 'done' : 'unknown',
       )
   ).catch(() => {})
-  return { value: outcome.value }
+  return { value: outcome.value, unsaved }
 }
