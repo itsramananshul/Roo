@@ -2238,6 +2238,35 @@ export class ChatService {
     return this.conversationRuns.runningConversationIds()
   }
 
+  /** The coding agents with a turn in flight. */
+  runningAgentIds(): string[] {
+    return [
+      ...new Set(
+        this.runningConversationIds().flatMap((id) => {
+          const agentId = this.runningAgentOf(id)
+          return agentId ? [agentId] : []
+        }),
+      ),
+    ]
+  }
+
+  /**
+   * Ends every run of an agent that was deleted, the way the user's Stop does:
+   * what it said so far is kept and nothing follows it.
+   */
+  async stopAgentRuns(agentId: string): Promise<void> {
+    await Promise.all(
+      this.runningConversationIds()
+        .filter((id) => this.runningAgentOf(id) === agentId)
+        .map((id) => this.stop(id)),
+    )
+  }
+
+  private runningAgentOf(conversationId: string): string | undefined {
+    const target = this.runTargets.get(conversationId)
+    return target && 'agentId' in target ? target.agentId : undefined
+  }
+
   subscribe(
     conversationId: string,
     runId?: string,
