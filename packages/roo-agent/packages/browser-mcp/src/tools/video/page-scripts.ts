@@ -23,6 +23,7 @@ const PLAY_START_MS = 20_000
 
 /** Window keys for state that spans several evaluate calls. */
 const PCM_KEY = "Symbol.for('roo.video.pcm')"
+const FILE_KEY = "Symbol.for('roo.video.file')"
 const RECORDER_KEY = "Symbol.for('roo.video.recorder')"
 const CAPTURE_KEY = "Symbol.for('roo.video.capture')"
 const CLIP_KEY = "Symbol.for('roo.video.clip')"
@@ -446,6 +447,22 @@ export interface DecodeResult {
   fetchFailed?: boolean
 }
 
+/** Hands the page one part of a file, for decodeAudioExpression to read. */
+export function pushFileExpression(base64: string, first: boolean): string {
+  return `(() => {
+    const binary = atob(${JSON.stringify(base64)});
+    const part = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) part[i] = binary.charCodeAt(i);
+    if (${first}) window[${FILE_KEY}] = [];
+    window[${FILE_KEY}].push(part);
+    return true;
+  })()`
+}
+
+export function releaseFileExpression(): string {
+  return `(() => { delete window[${FILE_KEY}]; return true; })()`
+}
+
 /**
  * Fetches a media file with the page's session and decodes its audio
  * faster than real time with Web Audio. An OfflineAudioContext at 16 kHz
@@ -461,13 +478,18 @@ export function decodeAudioExpression(input: {
   sampleRate?: number
   /** 1 mixes to mono (default); 2 keeps stereo, interleaved. */
   channels?: 1 | 2
+  /** Reads what pushFileExpression handed over instead of fetching `url`. */
+  pushed?: boolean
 }): string {
   const rate = input.sampleRate ?? PCM_SAMPLE_RATE
+  const source = input.pushed
+    ? `new Response(new Blob(window[${FILE_KEY}]))`
+    : `await fetch(${JSON.stringify(input.url)}, { credentials: 'include' })`
   const outChannels = input.channels ?? 1
   return `(async () => {
     let response;
     try {
-      response = await fetch(${JSON.stringify(input.url)}, { credentials: 'include' });
+      response = ${source};
     } catch (error) {
       return { ok: false, fetchFailed: true, error: String((error && error.message) || error) };
     }

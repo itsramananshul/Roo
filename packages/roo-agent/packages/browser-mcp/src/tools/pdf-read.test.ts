@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
-import { existsSync, mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { BrowserSession } from '@roo/browser-core/core/session'
 import { PDFDocument, StandardFonts } from 'pdf-lib'
+import { getToolOutputDir } from '../tool-output-dir'
 import { executeTool } from './framework'
 import { looksLikePdf, PDF_READ_LIMITS, pdf_read } from './pdf-read'
 
@@ -141,6 +142,24 @@ describe('pdf_read', () => {
     expect(browser.created).toEqual(['about:blank'])
     expect(browser.navigated).toEqual(['https://billing.test/invoice-42.pdf'])
     expect(browser.closed).toEqual([9])
+  })
+
+  it("reads a PDF of Roo's own from disk, not with a fetch in its tab", async () => {
+    const path = join(await getToolOutputDir(), 'made here.pdf')
+    writeFileSync(path, await samplePdf(['Made by Roo']))
+    const refused = () => ({ ok: false, status: 403, contentType: '', size: 0 })
+    const browser = fakeBrowser(refused)
+    const url = `http://127.0.0.1:9105/files/raw?${new URLSearchParams({ path })}`
+
+    const result = await executeTool(
+      pdf_read,
+      { page: 4, url },
+      { session: browser.session },
+    )
+
+    expect(textOf(result)).toContain('Made by Roo')
+    expect(result.structuredContent).toMatchObject({ url })
+    expect(browser.fetched).toEqual([])
   })
 
   it('refuses a response that is not a PDF', async () => {

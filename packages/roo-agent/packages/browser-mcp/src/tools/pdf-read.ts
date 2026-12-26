@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises'
 import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
 import { z } from 'zod/v4'
 import { describeDocument, loadDocument } from './document-read'
@@ -10,6 +11,7 @@ import {
   throwIfAborted,
 } from './framework'
 import { writeTempToolOutputBinaryFile } from './output-file'
+import { ownFile } from './own-file'
 import { answerDialogsOnOwnTab } from './page-ui-notes'
 import { guardedFetch, readBody, type StallWatch } from './stall-guard'
 import { wrapUntrusted } from './trust-boundary'
@@ -20,7 +22,8 @@ import { evaluateValue } from './web-read/page-access'
  * session.
  *
  *   open PDF tab / PDF link on a page / bare URL
- *        -> fetch() inside a page of that site (cookies as the site sees them)
+ *        -> fetch() inside a page of that site (cookies as the site sees them);
+ *           a file of Roo's own (own-file.ts) is read from disk instead
  *        -> bytes saved as a tool output file
  *        -> documents/extract (text layer, OCR for scanned pages)
  *
@@ -112,7 +115,16 @@ async function fetchInPage(
   session: ProtocolApi,
   url: string,
 ): Promise<FetchedBytes> {
-  return evaluateValue<FetchedBytes>(session, fetchBytesExpression(url))
+  const own = await ownFile(url)
+  if (!own) {
+    return evaluateValue<FetchedBytes>(session, fetchBytesExpression(url))
+  }
+  const found = { status: 200, contentType: '', size: own.size }
+  if (own.size > PDF_READ_LIMITS.MAX_BYTES) {
+    return { ok: false, ...found, error: 'too large' }
+  }
+  const base64 = (await readFile(own.path)).toString('base64')
+  return { ok: true, ...found, base64 }
 }
 
 function bytesOf(fetched: FetchedBytes): Uint8Array | undefined {
