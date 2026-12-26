@@ -445,7 +445,7 @@ const SteerParamSchema = ConversationIdParamSchema.extend({
 })
 
 const EditSteerSchema = z.object({
-  text: z.string().trim().min(1).max(32_000),
+  text: z.string().trim().min(1),
 })
 
 /**

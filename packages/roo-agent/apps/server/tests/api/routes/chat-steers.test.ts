@@ -55,6 +55,16 @@ describe('/chat steer queue routes', () => {
       accepted: true,
       steer: { id: steerId, text: 'also the footer', state: 'queued' },
     })
+    // As long as an ordinary message may be: a pasted document, say.
+    const long = 'x'.repeat(40_000)
+    const pasted = await call('/steer', 'POST', { message: long })
+    expect(pasted.status).toBe(202)
+    const pastedId = ((await pasted.json()) as { steer: { id: string } }).steer
+      .id
+    expect(
+      (await call(`/steers/${pastedId}`, 'PATCH', { text: `${long}!` })).status,
+    ).toBe(200)
+    await call(`/steers/${pastedId}`, 'DELETE')
     const second = (await (
       await call('/steer', 'POST', { message: 'and the header' })
     ).json()) as { steer: { id: string } }
