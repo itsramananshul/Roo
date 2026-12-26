@@ -521,6 +521,31 @@ describe('Try again after the connection was lost', () => {
     await panel.unmount()
   })
 
+  it('does not queue it again while another panel is preparing the retry', async () => {
+    const panel = await mountSession()
+    server.answer = () => ({ status: 500, error: 'boom' })
+    await panel.run((s) => s.sendMessage({ text: 'book the table' }))
+    // The state comes only once that run is prepared: later than this panel
+    // waits before it sends.
+    server.delay = (request) => (request.endsWith('/state') ? 3_300 : 0)
+    server.answer = () => {
+      runIs(
+        panel.session().conversationId,
+        'running',
+        said('user', 'book the table', server.turns[0]?.messageId),
+      )
+      return refuse()
+    }
+    await panel.run((s) => s.retryLastTurn())
+    await panel.settle(3_500)
+    expect(server.turns).toHaveLength(2)
+    expect(server.steered).toEqual([])
+    expect(shownTexts(panel.session().messages)).toEqual([
+      'user: book the table',
+    ])
+    await panel.unmount()
+  }, 15_000)
+
   it('hands over the message itself when a part of its reply is shown', async () => {
     server.answer = () =>
       new Response(
