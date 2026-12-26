@@ -13,6 +13,9 @@
  *   call 2: resumeFrom=i, healRef=<ref the model found> -> step i "healed",
  *           its cache entry rewritten, replay continues
  *
+ * A step that opens a dialog ends the call as well: the agent answers the
+ * dialog, then resumes after that step instead of starting over.
+ *
  * When replay stops for good (a stored-secret step, a failed heal), the
  * conversation goes back to recording from that step, so whatever the model
  * does next replaces the old steps once the request is complete.
@@ -255,7 +258,8 @@ export function createPlaybookReplayTool(
       // A replay the user cut short stops as well, but nobody continues it.
       if (outcome.stoppedAt && !ctx.signal?.aborted) {
         const { index, reason } = outcome.stoppedAt
-        if (reason !== 'needs_model' || healUsed) {
+        // After a dialog the stored steps go on as they are.
+        if (reason !== 'dialog' && (reason !== 'needs_model' || healUsed)) {
           recording?.resumeAt(target, index, {
             // Only this one is followed by "call playbook_replay again".
             oneStep: reason === 'needs_value',
@@ -376,7 +380,8 @@ function recipeOutcome(
 ): RecipeOutcome {
   if (heldBack) return 'used'
   if (outcome.completed) return 'success'
-  return outcome.stoppedAt?.reason === 'needs_value' ? 'used' : 'failure'
+  const reason = outcome.stoppedAt?.reason
+  return reason === 'needs_value' || reason === 'dialog' ? 'used' : 'failure'
 }
 
 /** The tool result of a recipe replay: what ran, and what is left. */
@@ -432,6 +437,10 @@ function recipeResult(
     lines.push(
       `All ${actions.length} steps done. Snapshot the page to check it shows what this request needs, then continue.`,
     )
+  } else if (stopped?.reason === 'dialog') {
+    lines.push(
+      dialogLine(stopped, actions.length, `recipe="${recipe.id}" and `),
+    )
   } else if (stopped) {
     const step = stopped.index + 1
     const what = describeStopped(stopped)
@@ -486,7 +495,9 @@ function replayResult(
   if (!stopped) return textResult(lines.join('\n'), structured)
   const step = stopped.index + 1
   const what = describeStopped(stopped)
-  if (stopped.reason === 'needs_model' && !options.healAttempted) {
+  if (stopped.reason === 'dialog') {
+    lines.push(dialogLine(stopped, total))
+  } else if (stopped.reason === 'needs_model' && !options.healAttempted) {
     lines.push(
       `Stopped at step ${step} (${what}): ${stopped.detail}.`,
       `Take a snapshot, find that element, then call playbook_replay again with resumeFrom=${step} and healRef=<its ref>. If the step no longer applies, do it your own way and call playbook_replay with resumeFrom=${step + 1}.`,
@@ -501,6 +512,24 @@ function replayResult(
     )
   }
   return textResult(lines.join('\n'), structured)
+}
+
+/** What to do about a dialog, and where the replay goes on after it. */
+function dialogLine(
+  stopped: NonNullable<ReplayOutcome['stoppedAt']>,
+  total: number,
+  target = '',
+): string {
+  const step = stopped.index + 1
+  const next = stopped.done ? step + 1 : step
+  const happened = stopped.done
+    ? `Step ${step} (${describeStopped(stopped)}) was done and a dialog is open, so replay stopped. Do not do step ${step} again.`
+    : `Stopped before step ${step} (${describeStopped(stopped)}): a dialog is open.`
+  const goOn =
+    next > total
+      ? 'That was the last step.'
+      : `Then call playbook_replay with ${target}resumeFrom=${next} to continue.`
+  return `${happened} ${stopped.detail} Answer it as the task needs and check the page. ${goOn}`
 }
 
 /** A placeholder step (typed text the recipe did not keep), explained. */
