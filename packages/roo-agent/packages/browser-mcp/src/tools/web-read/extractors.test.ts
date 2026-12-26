@@ -1,12 +1,13 @@
 import { describe, expect, it } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { parseHTML } from 'linkedom'
 import { planRead } from './extractor-registry'
 import { feedToMarkdown, looksLikeFeed, parseFeed } from './feeds'
 import { type JsonFetcher, parseGithubUrl, readGithub } from './github'
 import { extractWithDefuddle, extractWithReadability } from './html-extract'
 import { redditJsonUrl, redditThreadToMarkdown } from './reddit'
-import { classifyWalls, type PageSignals } from './walls'
+import { classifyWalls, type PageSignals, pageSignalsExpression } from './walls'
 import {
   isYoutubeWatchUrl,
   parseTranscript,
@@ -377,7 +378,75 @@ function signals(overrides: Partial<PageSignals> = {}): PageSignals {
   }
 }
 
+/** What the page's own signals say, collected as in the browser; every element counts as visible. */
+function wallsOf(url: string, body: string) {
+  const { document } = parseHTML(`<html><body>${body}</body></html>`)
+  Object.defineProperty(document.body, 'innerText', {
+    value: document.body.textContent,
+  })
+  for (const element of document.querySelectorAll('*')) {
+    Object.assign(element, { getClientRects: () => [{}] })
+  }
+  const collect = new Function(
+    'document',
+    'location',
+    'getComputedStyle',
+    `return ${pageSignalsExpression()}`,
+  ) as (...args: unknown[]) => PageSignals
+  return classifyWalls(
+    collect(document, { href: url }, () => ({
+      visibility: 'visible',
+      display: 'block',
+    })),
+  )
+}
+
 describe('wall detection', () => {
+  it('reads articles about signing in and pages that link back to it', () => {
+    const article = 'Run this command to sign in to the registry. '
+    expect(
+      wallsOf('https://x.test/docs/cli/login', article.repeat(200)).blocked,
+    ).toBeNull()
+    expect(
+      wallsOf('https://x.test/docs/cli/login', article.repeat(20)).blocked,
+    ).toBeNull()
+    expect(
+      wallsOf('https://x.test/article?back=/login', 'A short note.').blocked,
+    ).toBeNull()
+  })
+
+  it('still flags sign-in pages', () => {
+    const password = '<form><input name="u"><input type="password"></form>'
+    const terms = 'By going on you accept our terms. '.repeat(30)
+    expect(wallsOf('https://x.test/orders', password).blocked).toBe('login')
+    expect(wallsOf('https://x.test/login?next=/a', 'Go on').blocked).toBe(
+      'login',
+    )
+    expect(wallsOf('https://x.test/#/login', 'Loading').blocked).toBe('login')
+    expect(
+      wallsOf('https://x.test/signin', `<input type="email">${terms}`).blocked,
+    ).toBe('login')
+  })
+
+  it('reads account settings with a field for a new password', () => {
+    const settings = (form: string) =>
+      wallsOf(
+        'https://x.test/settings',
+        `<p>Signed in as Ann. Plan: Pro.</p><h2>Change password</h2><form>${form}</form>`,
+      ).blocked
+    expect(
+      settings('<input type="password" placeholder="New password">'),
+    ).toBeNull()
+    expect(
+      settings(
+        '<label for="p">New password</label><input id="p" type="password">',
+      ),
+    ).toBeNull()
+    expect(
+      settings('<input type="password"><input type="password">'),
+    ).toBeNull()
+  })
+
   it('flags a Cloudflare challenge as a captcha', () => {
     expect(
       classifyWalls(signals({ title: 'Just a moment...', textLength: 200 }))
