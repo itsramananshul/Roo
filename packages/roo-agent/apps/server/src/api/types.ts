@@ -185,7 +185,7 @@ export type RooChatRequest = z.infer<typeof RooChatRequestSchema>
  * instead of stopping it, so the agent treats it as an added instruction.
  */
 export const SteerRequestSchema = z.object({
-  message: z.string().trim().min(1).max(32_000),
+  message: z.string().trim().min(1),
 })
 export type SteerRequest = z.infer<typeof SteerRequestSchema>
 
