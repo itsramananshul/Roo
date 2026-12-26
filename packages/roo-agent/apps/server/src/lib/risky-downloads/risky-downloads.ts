@@ -4,12 +4,12 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { basename, dirname } from 'node:path'
 import type { BrowserSession } from '@roo/browser-core/core/session'
-import { tabOwnershipOf } from '@roo/browser-core/core/tab-ownership'
-import {
-  type DownloadRecord,
-  type DownloadTracker,
-  tabsBehind,
+import { isSameFile } from '@roo/browser-mcp/tools/downloaded-file'
+import type {
+  DownloadRecord,
+  DownloadTracker,
 } from '@roo/browser-mcp/tools/downloads-tracker'
 import { pageUiOf } from '@roo/browser-mcp/tools/page-ui-notes'
 import {
@@ -22,12 +22,19 @@ import {
   type AskUserResponse,
   askUserBroker,
 } from '../ask-user/ask-user-broker'
+import {
+  type DownloadOwner,
+  DownloadOwners,
+  type EndedRun,
+  lateDownloads,
+} from './download-owners'
+import { type OpenQuestion, OpenQuestions } from './open-questions'
 
 /**
  * What happens when an agent downloads a file that may be harmful:
  *
- *   browser reports a download -> mayBeHarmful(name)? -> whose tab is it?
- *     the user's                -> nothing, it is their own download
+ *   browser reports a download -> mayBeHarmful(name)? -> whose is it?
+ *     not proven an agent's     -> nothing, it is the user's own download
  *     agent in Full access      -> keep it, and say so in the chat
  *     agent in Auto or Manual   -> ask (the card ask_user shows)
  *                                    yes -> keep it
@@ -38,21 +45,25 @@ import {
  * It hangs on the browser's download events rather than on tools, because a
  * click, a navigation, a script, a playbook step or a page's own timer can
  * all start one, and the real file name is only known by then. The file may
- * already be arriving while the user is asked, so a no deletes it. Tools wait
- * for the answer (report, refusal) before the agent gets a result.
+ * already be arriving while the user is asked, so it waits under a name that
+ * cannot be opened, and a no deletes it. Tools wait for the answer (report,
+ * refusal) before the agent gets a result. A question that a restart cuts off
+ * is asked again (askAgain).
  *
  * The browser may hold a file behind a warning of its own. Keeping a file
- * also releases it there (tracker.release), but only when the user said yes
- * or it surely is the agent's: never the user's own, and never after a no.
+ * also releases it there (tracker.release): never the user's own, and never
+ * after a no.
  */
 
 /** The conversation run a download belongs to. */
 export interface DownloadRun {
   conversationId: string
-  runId: string
   accessMode: ChatAccessMode
+  startedAt: number
   /** False for a scheduled task: a question would never be seen. */
   attended: boolean
+  /** False for an incognito chat: nothing about it is written to disk. */
+  saved: boolean
   /** Stop: withdraws the question. */
   signal: AbortSignal
   /** Shows the user a message in the chat; false when that is not possible. */
@@ -68,40 +79,8 @@ export interface RiskyDownloadsDeps {
    */
   runOf(ownerId: string): DownloadRun | 'outside' | undefined
   broker?: AskUserBroker
+  questions?: OpenQuestions
 }
-
-/** A run that has ended, and how to say or ask something in its chat. */
-export interface EndedRun {
-  accessMode: ChatAccessMode
-  /**
-   * Runs `work` as a run of the same conversation, without any model. False
-   * when that is not possible, for example because the chat was deleted.
-   */
-  reopen(work: () => Promise<void>): Promise<boolean>
-}
-
-interface WatchedRun extends EndedRun {
-  ownerId: string
-  /** Its tabs, and whether the user has done something there since. */
-  tabs: Map<number, { used: boolean }>
-  stop(): void
-}
-
-/** Overridable in tests only. */
-export const lateDownloads = {
-  /**
-   * How long after a run its tabs are watched: for pages that say "your
-   * download starts in a few seconds", or prepare the file first.
-   */
-  watchMs: 60_000,
-  /** What the user did is reported a moment after the download it started. */
-  settleMs: 250,
-  /** Leaves an open side panel time to pick up a run that only tells. */
-  noticeMs: 3_000,
-}
-
-/** Tabs watched after one run; more are not worth the work. */
-const MAX_WATCHED_TABS = 20
 
 interface WaitOptions {
   signal?: AbortSignal
@@ -114,54 +93,40 @@ interface Verdict {
   message: string
 }
 
-/** The agent a download belongs to. */
-interface Owner {
-  id: string
-  /** Its script was running, but the tab is not known to be the agent's. */
-  guessed?: boolean
-  /** Set when its run had ended before the download began. */
-  ended?: EndedRun
-}
-
 /** One risky download by an agent, until its outcome has been reported. */
 interface Case {
   /** Undefined: it turned out to be the user's own. */
-  owner: Promise<Owner | undefined>
+  owner: Promise<DownloadOwner | undefined>
   verdict: Promise<Verdict | undefined>
 }
 
-/**
- * A tab can start its download before the agent's claim on it is recorded
- * (opening a tab straight on a file), so an unclaimed tab is looked at again.
- */
-const OWNER_RETRY_MS = [0, 200, 600]
-
-/** A script's download can begin just after the script has returned. */
-const SCRIPT_GRACE_MS = 2_000
-
-/** Answers remembered over all runs; the oldest belong to finished ones. */
-const MAX_ANSWERS = 200
-
 export class RiskyDownloads {
+  readonly owners: DownloadOwners
   private readonly cases = new Map<string, Case>()
-  /** Answers by run and file, so one file is asked about once per run. */
-  private readonly answers = new Map<
-    string,
-    Promise<AskUserResponse | undefined>
-  >()
   private readonly broker: AskUserBroker
-  /** Scripts running now, oldest first (see whileScriptRuns). */
-  private readonly scripts: Array<{ ownerId: string }> = []
-  /** Runs that have just ended, by owner (see watchAfter). */
-  private readonly ended = new Map<string, WatchedRun>()
+  private readonly questions: OpenQuestions
 
   constructor(private readonly deps: RiskyDownloadsDeps) {
+    const { session, tracker } = deps
     this.broker = deps.broker ?? askUserBroker
-    deps.tracker.onStart((record) => {
+    this.questions = deps.questions ?? new OpenQuestions()
+    this.owners = new DownloadOwners({
+      session,
+      tracker,
+      liveSince: (ownerId) => {
+        const run = deps.runOf(ownerId)
+        return run === 'outside' ? 0 : run?.startedAt
+      },
+    })
+    tracker.onStart((record) => {
       if (mayBeHarmful(record.suggestedFilename)) this.open(record)
     })
-    deps.tracker.onHeld((record) => {
+    tracker.onHeld((record) => {
       if (!mayBeHarmful(record.suggestedFilename)) void this.freeHeld(record)
+    })
+    tracker.onFile((record) => {
+      const question = this.questions.get(record.guid)
+      if (question) void this.questions.set(withFile(question, record))
     })
   }
 
@@ -177,93 +142,52 @@ export class RiskyDownloads {
   }
 
   /**
-   * Runs an agent's script. It can send the browser any command, so it can
-   * start a download in a tab no agent owns; while it runs, a download from
-   * such a tab counts as this agent's.
+   * Asks the questions of a conversation that a restart cut off, now that a
+   * run of it is live. Only about files that surely are the downloaded ones.
    */
-  async whileScriptRuns<T>(
-    ownerId: string,
-    work: () => Promise<T>,
-  ): Promise<T> {
-    const script = { ownerId }
-    this.scripts.push(script)
-    try {
-      return await work()
-    } finally {
-      setTimeout(
-        () => this.scripts.splice(this.scripts.indexOf(script), 1),
-        SCRIPT_GRACE_MS,
-      ).unref()
+  askAgain(conversationId: string, ownerId: string): void {
+    for (const question of this.questions.cutOff()) {
+      if (question.conversationId !== conversationId) continue
+      const run = this.deps.runOf(ownerId)
+      if (!run || run === 'outside' || !run.attended) return
+      const { guid, url, name, path, file, asideFrom } = question
+      if (path && isSameFile(path, file)) {
+        this.questions.takeUp(guid)
+        this.open(
+          this.deps.tracker.restore({
+            guid,
+            url,
+            suggestedFilename: name,
+            filePath: path,
+            file,
+            asideFrom,
+          }),
+          { id: ownerId },
+        )
+        continue
+      }
+      if (!path && !question.told) run.tell(cutOffMessage(question))
+      void this.questions.delete(guid)
     }
   }
 
   /**
-   * Keeps looking after the tabs of a run that has ended, for a short while:
-   * a page can start the download the agent clicked on seconds later. A tab
-   * is the user's from the moment they do anything in it.
+   * What to say, and in which conversation, about the questions a restart cut
+   * off and that cannot be asked before the user goes on with the chat.
    */
-  async watchAfter(ownerId: string, run: EndedRun): Promise<void> {
-    this.ended.get(ownerId)?.stop()
-    const stops: Array<() => void> = []
-    let over = false
-    const watched: WatchedRun = {
-      ...run,
-      ownerId,
-      tabs: new Map(),
-      stop: () => {
-        over = true
-        clearTimeout(timer)
-        if (this.ended.get(ownerId) === watched) this.ended.delete(ownerId)
-        for (const stop of stops.splice(0)) stop()
-      },
+  async tellCutOff(
+    tell: (conversationId: string, text: string) => Promise<boolean>,
+  ): Promise<void> {
+    for (const question of this.questions.cutOff()) {
+      const { path, file, conversationId, guid } = question
+      const found = path === undefined || isSameFile(path, file)
+      if (found && question.told) continue
+      const told =
+        found && (await tell(conversationId, cutOffMessage(question)))
+      // Without its file or its chat there is nothing left to ask.
+      if (told && path) await this.questions.set({ ...question, told })
+      else await this.questions.delete(guid)
     }
-    const timer = setTimeout(watched.stop, lateDownloads.watchMs)
-    timer.unref()
-    this.ended.set(ownerId, watched)
-    await Promise.all(
-      (await this.pagesOf(ownerId)).map(async ({ pageId, tabId }) => {
-        // Counted from the first moment, before the watch itself is ready.
-        const tab = { used: false }
-        watched.tabs.set(tabId, tab)
-        const use = () => {
-          tab.used = true
-        }
-        const stop = await this.deps.session
-          .watchUserInput(pageId, use)
-          .catch(() => undefined)
-        // Without the watch, a download of the user could be taken for the
-        // agent's.
-        if (!stop) use()
-        else if (over) stop()
-        else stops.push(stop)
-      }),
-    )
-  }
-
-  /** The pages of an owner's tabs, and of the tabs those have opened. */
-  private async pagesOf(
-    ownerId: string,
-  ): Promise<Array<{ pageId: number; tabId: number }>> {
-    const { session } = this.deps
-    const ownership = tabOwnershipOf(session)
-    const listed = await session.pages.list().catch(() => [])
-    const pages = new Map<number, { pageId: number; tabId: number }>()
-    for (const { pageId } of listed) {
-      const info = session.pages.getInfo(pageId)
-      if (info && ownership.get(info.tabId)?.ownerId === ownerId) {
-        pages.set(pageId, info)
-      }
-    }
-    // Oldest first, so a tab opened by an opened tab is found as well.
-    for (const popup of pageUiOf(session)?.recentPopups() ?? []) {
-      const page =
-        popup.targetId === undefined
-          ? undefined
-          : session.pages.getInfoByTarget(popup.targetId)
-      if (!page || !pages.has(popup.openerPageId ?? -1)) continue
-      if (!ownership.get(page.tabId)) pages.set(page.pageId, page)
-    }
-    return [...pages.values()].slice(-MAX_WATCHED_TABS)
   }
 
   /**
@@ -313,8 +237,8 @@ export class RiskyDownloads {
     return `Roo is asking the user whether to keep ${quote(name)}, because it may be harmful, and they have not answered yet. Call downloads action="wait" with guid "${guid}" now to keep waiting. Do not download it again.`
   }
 
-  private open(record: DownloadRecord): void {
-    const owner = this.ownerOf(record)
+  private open(record: DownloadRecord, known?: DownloadOwner): void {
+    const owner = known ? Promise.resolve(known) : this.owners.of(record)
     const verdict = owner.then(
       (found) =>
         found &&
@@ -322,6 +246,9 @@ export class RiskyDownloads {
           ? this.decideLate(record, found, found.ended)
           : this.decide(record, found)),
     )
+    void verdict
+      .catch(() => undefined)
+      .then(() => this.questions.delete(record.guid))
     this.cases.set(record.guid, { owner, verdict })
     void owner.then((found) => {
       if (!found) this.cases.delete(record.guid)
@@ -335,55 +262,16 @@ export class RiskyDownloads {
    * browser's own warning keeps waiting for the user.
    */
   private async freeHeld(record: DownloadRecord): Promise<void> {
-    const owner = await this.ownerOf(record)
-    const run = owner && !owner.guessed && this.deps.runOf(owner.id)
+    const owner = await this.owners.of(record)
+    const run = owner && this.deps.runOf(owner.id)
     if (!run || (run !== 'outside' && run.accessMode !== 'full')) return
     if (await this.deps.tracker.release(record.guid)) this.open(record)
-  }
-
-  /** The agent whose tab `record` came from; undefined for the user's own. */
-  private async ownerOf(record: DownloadRecord): Promise<Owner | undefined> {
-    const ownership = tabOwnershipOf(this.deps.session)
-    const script = this.scripts.at(-1)
-    for (const wait of OWNER_RETRY_MS) {
-      if (wait) await Bun.sleep(wait)
-      const { session, tracker } = this.deps
-      const tabs = await tabsBehind(session, tracker, record)
-      const claim = tabs
-        .map((tabId) => ownership.get(tabId))
-        .find((held) => held !== undefined)
-      if (claim && !claim.mark && this.deps.runOf(claim.ownerId)) {
-        return { id: claim.ownerId }
-      }
-      const ended = await this.endedRunOf(tabs)
-      if (ended) return { id: ended.ownerId, ended }
-      if (claim?.mark) return undefined
-    }
-    return script && { id: script.ownerId, guessed: true }
-  }
-
-  /**
-   * The ended run a download from `tabs` belongs to. The nearest watched tab
-   * decides: once the user has done something there, it is their download.
-   */
-  private async endedRunOf(
-    tabs: readonly number[],
-  ): Promise<WatchedRun | undefined> {
-    for (const tabId of tabs) {
-      for (const run of this.ended.values()) {
-        const tab = run.tabs.get(tabId)
-        if (!tab) continue
-        await Bun.sleep(lateDownloads.settleMs)
-        return tab.used ? undefined : run
-      }
-    }
-    return undefined
   }
 
   /** decide(), when the run is over: in a short run of the same chat. */
   private async decideLate(
     record: DownloadRecord,
-    owner: Owner,
+    owner: DownloadOwner,
     ended: EndedRun,
   ): Promise<Verdict | undefined> {
     // The user may have gone on with the chat, so a run may be live again.
@@ -399,7 +287,7 @@ export class RiskyDownloads {
 
   private async decide(
     record: DownloadRecord,
-    owner: Owner,
+    owner: DownloadOwner,
     /** Of the run it began in, when that is not the live one. */
     accessMode?: ChatAccessMode,
   ): Promise<Verdict | undefined> {
@@ -407,14 +295,14 @@ export class RiskyDownloads {
     const run = this.deps.runOf(owner.id)
     if (run === undefined) return undefined
     if (run === 'outside') {
-      if (!owner.guessed) void this.deps.tracker.release(record.guid)
+      await this.keep(record)
       return {
         kept: true,
         message: `${quote(name)} may be harmful. Tell the user so, and that they should only open it if they trust where it came from.`,
       }
     }
     if ((accessMode ?? run.accessMode) === 'full') {
-      if (!owner.guessed) void this.deps.tracker.release(record.guid)
+      await this.keep(record)
       const told = run.tell(
         `**Be careful:** ${code(name)} may be harmful. Roo is downloading it because this chat has Full access. Only open it if you trust where it came from.`,
       )
@@ -434,13 +322,13 @@ export class RiskyDownloads {
     }
 
     const answer = await this.ask(record, name, run)
-    const ended = this.ended.get(owner.id)
+    const ended = owner.ended ?? this.owners.endedRun(owner.id)
     if (!answer && ended && !run.signal.aborted) {
       // The run ended by itself with the question open: ask again.
       return await this.decideLate(record, owner, ended)
     }
     if (answer?.kind === 'approval' && answer.approved) {
-      void this.deps.tracker.release(record.guid)
+      await this.keep(record)
       return {
         kept: true,
         message: `The user was told that ${quote(name)} may be harmful and still wants it.${note(answer)}`,
@@ -454,50 +342,81 @@ export class RiskyDownloads {
     )
   }
 
-  /** The user's answer; undefined when the question closed without one. */
-  private ask(
+  /**
+   * The user's answer about this one download; undefined when the question
+   * closed without one. A yes to a file says nothing about the next one, even
+   * from the same address.
+   */
+  private async ask(
     record: DownloadRecord,
     name: string,
     run: DownloadRun,
   ): Promise<AskUserResponse | undefined> {
-    const site = siteOf(record.url)
-    const key = JSON.stringify([run.runId, name, site])
-    const earlier = this.answers.get(key)
-    if (earlier) return earlier
-    const answer = this.broker
+    const { conversationId, signal } = run
+    const { guid, url, suggestedFilename } = record
+    if (run.saved) {
+      await this.questions.set(
+        withFile(
+          { guid, conversationId, url, name: suggestedFilename },
+          record,
+        ),
+      )
+    }
+    await this.deps.tracker.setAside(guid)
+    const site = siteOf(url)
+    return await this.broker
       .ask(
         {
-          conversationId: run.conversationId,
+          conversationId,
           kind: 'approval',
           question: `I think this file may be harmful: ${name}\n${site ? `It comes from ${site}. ` : ''}Do you still want to download it?`,
         },
-        run.signal,
+        signal,
       )
       .answer.catch(() => undefined)
-    this.answers.set(key, answer)
-    void answer.then((given) => {
-      // A question that was withdrawn has not been answered.
-      if (!given) this.answers.delete(key)
-    })
-    for (const oldest of this.answers.keys()) {
-      if (this.answers.size <= MAX_ANSWERS) break
-      this.answers.delete(oldest)
-    }
-    return answer
+  }
+
+  private async keep(record: DownloadRecord): Promise<void> {
+    await this.deps.tracker.putBack(record.guid)
+    void this.deps.tracker.release(record.guid)
   }
 
   private async remove(
     record: DownloadRecord,
     message: string,
   ): Promise<Verdict> {
-    const removed = await this.deps.tracker.discard(record.guid)
+    const outcome = await this.deps.tracker.discard(record.guid)
+    if (outcome === 'removed') return { kept: false, message }
+    const name = shownFilename(record.suggestedFilename)
+    const where = record.filePath
+      ? ` There is a file at ${record.filePath}, but Roo is not sure that it is the one that was downloaded.`
+      : ''
+    const owner = await this.cases.get(record.guid)?.owner
+    const run = owner && this.deps.runOf(owner.id)
+    if (run && run !== 'outside') {
+      run.tell(
+        `**Be careful:** Roo could not remove ${code(name)}, which may be harmful.${where} Look at it before you open it.`,
+      )
+    }
     return {
       kept: false,
-      message: removed
-        ? message
-        : `Roo could not remove ${quote(shownFilename(record.suggestedFilename))}, which may be harmful and which the user has not agreed to. Tell the user it may still be in their download folder and should not be opened.`,
+      message: `Roo could not remove ${quote(name)}, which may be harmful and which the user has not agreed to.${where} Tell the user it may still be in their download folder and should not be opened.`,
     }
   }
+}
+
+function withFile(
+  question: OpenQuestion,
+  { filePath, asideFrom, file }: DownloadRecord,
+): OpenQuestion {
+  return { ...question, path: filePath, asideFrom, file }
+}
+
+function cutOffMessage({ name, path }: OpenQuestion): string {
+  const about = `Roo was restarted while it was asking you about ${code(shownFilename(name))}, which may be harmful.`
+  return path
+    ? `${about} The file is still in ${code(dirname(path))} as ${code(basename(path))}. Write something in this chat and Roo asks you again, or delete the file yourself.`
+    : `${about} It may be in your download folder. Only open it if you trust where it came from.`
 }
 
 /** `promise`, or `waiting` once the budget is spent; rejects on Stop. */

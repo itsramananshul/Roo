@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import type { ChatAccessMode } from '@roo/shared/schemas/agent'
 import type {
   ConversationPanelAssignments,
   ConversationRunStatus,
@@ -66,6 +67,10 @@ export interface StartConversationRunInput {
   /** Scheduled work executes normally but must not open or group visible tabs. */
   panelsVisible?: boolean
   tabGroup?: ConversationTabGroupPresentation
+  /** The access mode the run starts in; see setAccessMode. */
+  accessMode?: ChatAccessMode
+  /** Whether the conversation is kept in the history (not incognito). */
+  saved?: boolean
   /** Messages queued before this run started, e.g. a chained follow-up turn. */
   steers?: readonly string[]
   createStream: (
@@ -170,6 +175,12 @@ export interface ActiveConversationRun {
   readonly runId: string
   readonly startedAt: number
   readonly panelsVisible: boolean
+  /**
+   * The mode of the turn in flight. Undefined is unknown, and whoever asks
+   * must then be as careful as in Auto: it never means Full access.
+   */
+  readonly accessMode: ChatAccessMode | undefined
+  readonly saved: boolean
   readonly tabGroup: ConversationTabGroupPresentation | undefined
   /** Aborts browser work when the user stops this exact run. */
   readonly signal: AbortSignal
@@ -215,6 +226,8 @@ interface ConversationRunRecord {
    */
   turn?: { messages: UIMessage[]; from: number }
   panelsVisible: boolean
+  accessMode: ChatAccessMode | undefined
+  saved: boolean
   tabGroup?: ConversationTabGroupPresentation
   /** Tabs this run has worked in; published while it runs, for the glow. */
   workingTabIds: Set<number>
@@ -334,6 +347,8 @@ export class ConversationRuns {
       messages: [...input.messages],
       chunks: [],
       panelsVisible: input.panelsVisible ?? true,
+      accessMode: input.accessMode,
+      saved: input.saved ?? false,
       // Keep the first useful presentation across turns. If no tab was opened
       // until a later turn, its eventual group still describes the conversation
       // rather than only the latest prompt.
@@ -472,6 +487,8 @@ export class ConversationRuns {
       runId: record.runId,
       startedAt: record.startedAt,
       panelsVisible: record.panelsVisible,
+      accessMode: record.accessMode,
+      saved: record.saved,
       tabGroup: record.tabGroup,
       signal: record.abortController.signal,
       associateTabs: (tabIds) => this.associateTabs(record, tabIds),
@@ -479,6 +496,19 @@ export class ConversationRuns {
       hasOpenToolCall: () => hasOpenToolCall(record.chunks),
       tellUser: (markdown) => this.tellUser(record, markdown),
     }
+  }
+
+  /** Every turn of a run calls this first, as its mode can be another one. */
+  setAccessMode(conversationId: string, accessMode: ChatAccessMode): void {
+    const record = this.liveRecord(conversationId)
+    if (record) record.accessMode = accessMode
+  }
+
+  /** When the conversation's latest run began, and the mode it was in last. */
+  latestRun(
+    conversationId: string,
+  ): Pick<ActiveConversationRun, 'startedAt' | 'accessMode'> | undefined {
+    return this.runs.get(conversationId)
   }
 
   private tellUser(record: ConversationRunRecord, markdown: string): boolean {

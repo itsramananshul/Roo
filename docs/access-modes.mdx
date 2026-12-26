@@ -151,13 +151,17 @@ refused.
 
 ## Downloads that may be harmful
 
-Programs, installers, scripts and other files that can run something on your computer may be
-harmful. Roo goes by the file's real name, so `invoice.pdf.exe` counts as a program. It does not
+Files that can run or install something when you open them may be harmful: programs, installers,
+scripts, shortcuts, certificates, disk images and Office files with macros. Roo goes by the file's real name, so `invoice.pdf.exe` counts as a program. It does not
 look inside the file, so this is a caution, not a virus check. Pictures, PDFs and other ordinary
 files are never questioned.
 
 - In **Auto** and **Manual**, Roo asks in the chat whether you still want the file. After a no, or
-  without an answer, Roo removes it and tells the agent so.
+  without an answer, Roo removes it and tells the agent so. Until you answer, the file waits in
+  your download folder with `.unconfirmed` added to its name, so it can't be opened by mistake.
+  A yes is for that one file only.
+- If Roo is restarted while it is asking, the file stays where it is and Roo asks again when you
+  go on with the chat.
 - In **Full access**, the file is downloaded and Roo says in the chat that it may be harmful.
 - A page can start the download only after the agent has finished ("your download starts in 5
   seconds"). For a minute after that, Roo still asks or tells you in the same chat. From the
@@ -168,7 +172,8 @@ files are never questioned.
   and the program is told to warn you.
 
 This is about files the agent downloads. Roo does not step in when you download something
-yourself.
+yourself, also while an agent is working. When Roo can't tell who started a download, it treats it
+as yours.
 
 ## What "Manual" means
 

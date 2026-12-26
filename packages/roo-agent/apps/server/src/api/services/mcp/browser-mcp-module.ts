@@ -25,9 +25,9 @@ import {
 } from '../../../lib/ask-user/ask-user-broker'
 import { logger } from '../../../lib/logger'
 import { PageAccess } from '../../../lib/page-access/page-access'
+import type { EndedRun } from '../../../lib/risky-downloads/download-owners'
 import {
   type DownloadRun,
-  type EndedRun,
   RiskyDownloads,
 } from '../../../lib/risky-downloads/risky-downloads'
 import { shouldLogToolRegistration } from '../../../tools/registration-log-sampling'
@@ -172,8 +172,6 @@ export class BrowserMcpModule {
     PageAccess
   >()
   private riskyDownloads: RiskyDownloads | undefined
-  /** The lease each conversation last made a call with. */
-  private readonly activeLeases = new Map<string, LeaseRecord>()
 
   constructor(private readonly deps: BrowserMcpModuleDeps) {
     this.tabGroups =
@@ -226,9 +224,6 @@ export class BrowserMcpModule {
       revoke: () => {
         if (this.leases.get(record.token) === record) {
           this.leases.delete(record.token)
-        }
-        if (this.activeLeases.get(record.conversationId) === record) {
-          this.activeLeases.delete(record.conversationId)
         }
       },
     }
@@ -357,7 +352,6 @@ export class BrowserMcpModule {
           ...(run && { pageGate: this.pageGate(lease, run) }),
         }
       : context
-    if (lease && run) this.activeLeases.set(lease.conversationId, lease)
     const done = lease && this.countCall(lease.conversationId)
     try {
       return await dispatchBrowserTool({
@@ -410,19 +404,32 @@ export class BrowserMcpModule {
 
   /**
    * A run is over. A page it worked in can still start a download, so its
-   * tabs are watched a little longer (RiskyDownloads.watchAfter).
+   * tabs are watched a little longer (DownloadOwners.watchAfter).
    */
   async watchDownloadsAfter(
     conversationId: string,
-    reopen: EndedRun['reopen'],
+    run: EndedRun,
   ): Promise<void> {
-    const lease = this.activeLeases.get(conversationId)
-    // Without a lease the conversation has made no browser call.
-    if (!lease || !this.riskyDownloads) return
-    await this.riskyDownloads.watchAfter(conversationOwnerId(conversationId), {
-      accessMode: lease.pageAccessMode ?? 'full',
-      reopen,
-    })
+    // Undefined until an agent has made a browser call.
+    await this.riskyDownloads?.owners.watchAfter(
+      conversationOwnerId(conversationId),
+      run,
+    )
+  }
+
+  /** Has a run that has just begun ask what a restart has cut off. */
+  askAboutDownloadsAgain(conversationId: string): void {
+    this.downloadGuard()?.askAgain(
+      conversationId,
+      conversationOwnerId(conversationId),
+    )
+  }
+
+  /** Says it in chats without a live run (RiskyDownloads.tellCutOff). */
+  async tellAboutCutOffDownloads(
+    tell: (conversationId: string, text: string) => Promise<boolean>,
+  ): Promise<void> {
+    await this.downloadGuard()?.tellCutOff(tell)
   }
 
   /** Undefined for a browser connection that reports no downloads. */
@@ -447,9 +454,10 @@ export class BrowserMcpModule {
     if (!run) return undefined
     return {
       conversationId,
-      runId: run.runId,
-      accessMode: this.activeLeases.get(conversationId)?.accessMode ?? 'full',
+      accessMode: run.accessMode ?? 'auto',
+      startedAt: run.startedAt,
       attended: run.panelsVisible,
+      saved: run.saved,
       signal: run.signal,
       tell: (markdown) => run.tellUser(markdown),
     }

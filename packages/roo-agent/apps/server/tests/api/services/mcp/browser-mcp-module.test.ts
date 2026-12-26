@@ -922,8 +922,10 @@ describe('BrowserMcpModule', () => {
               outputFileAccess: createBrowserOutputFileAccess(),
               ...turn,
             })
-      if (lease) runs.start(conversationId, 'run-1')
-      const { tabs } = inspect(
+      if (turn !== 'outside') {
+        runs.start(conversationId, 'run-1', turn.accessMode)
+      }
+      const { tabs, run: script } = inspect(
         browserMcp.createMcpServer(lease && { leaseToken: lease.token }),
       )._registeredTools
       const result = tabs
@@ -936,10 +938,15 @@ describe('BrowserMcpModule', () => {
         browserMcp,
         conversationId,
         runs,
-        download: (suggestedFilename: string) =>
+        session,
+        script: (code: string) =>
+          script
+            .handler({ code })
+            .then(({ content }) => content.map(({ text }) => text).join('\n')),
+        download: (suggestedFilename: string, frameId = 'target-2') =>
           handlers.get('downloadWillBegin')?.({
-            guid: 'late',
-            frameId: 'target-2',
+            guid: suggestedFilename,
+            frameId,
             url: `https://files.example/${suggestedFilename}`,
             suggestedFilename,
           }),
@@ -985,27 +992,96 @@ describe('BrowserMcpModule', () => {
     })
 
     it("goes on with the run's access mode after the run has ended", async () => {
-      for (const pageAccessMode of ['auto', 'full'] as const) {
-        const late = openFile({ pageAccessMode }, 'report.pdf')
+      for (const accessMode of ['auto', 'full'] as const) {
+        const late = openFile({ accessMode }, 'report.pdf')
         await late.result
         late.runs.finish(late.conversationId)
         let reopened = 0
-        await late.browserMcp.watchDownloadsAfter(
-          late.conversationId,
-          async (work) => {
+        await late.browserMcp.watchDownloadsAfter(late.conversationId, {
+          accessMode: accessMode,
+          startedAt: 0,
+          reopen: async (work) => {
             reopened++
-            late.runs.start(late.conversationId, 'run-2')
+            late.runs.start(late.conversationId, 'run-2', accessMode)
             await Promise.race([work(), Bun.sleep(300)])
             return true
           },
-        )
+        })
         late.download('late.exe')
         await Bun.sleep(300)
         const asked = await late.question()
         expect(reopened).toBe(1)
-        expect(asked !== undefined).toBe(pageAccessMode === 'auto')
-        expect(late.told).toHaveLength(pageAccessMode === 'full' ? 1 : 0)
+        expect(asked !== undefined).toBe(accessMode === 'auto')
+        expect(late.told).toHaveLength(accessMode === 'full' ? 1 : 0)
       }
+    })
+
+    it('has the mode of a turn from its start, before any call in it', async () => {
+      for (const [before, now] of [
+        ['full', 'auto'],
+        ['auto', 'full'],
+      ] as const) {
+        const chat = openFile({ accessMode: before }, 'report.pdf')
+        await chat.result
+        chat.runs.finish(chat.conversationId)
+        await chat.browserMcp.watchDownloadsAfter(chat.conversationId, {
+          accessMode: before,
+          startedAt: 0,
+          reopen: async () => false,
+        })
+        chat.runs.start(chat.conversationId, 'run-2', now)
+        chat.download('late.exe')
+        await Bun.sleep(300)
+        expect((await chat.question()) !== undefined).toBe(now === 'auto')
+        expect(chat.told).toHaveLength(now === 'full' ? 1 : 0)
+      }
+    })
+
+    it('asks when the mode is not known', async () => {
+      const unknown = openFile({})
+      expect((await unknown.question())?.question).toContain('setup.exe')
+      expect(unknown.told).toEqual([])
+    })
+
+    it("takes a file for a script's only with proof", async () => {
+      const chat = openFile({ accessMode: 'full' }, 'report.pdf')
+      await chat.result
+      const { session, download } = chat
+      const { cdp } = session
+      Object.assign(session, {
+        cdp: async (method: string, params?: { url?: string }) => {
+          if (method === 'Target.createTarget') {
+            download('opened.exe', 'made-target')
+            return { targetId: 'made-target' }
+          }
+          if (method === 'Page.navigate') {
+            const isDownload = Boolean(params?.url?.endsWith('.exe'))
+            if (isDownload) download('sent.exe', 'target-1')
+            return { frameId: 'target-1', isDownload }
+          }
+          return await cdp.call(session, method)
+        },
+      })
+      // Meanwhile, and right after, the user downloads something in their tab.
+      const idle = chat.script('await new Promise((r) => setTimeout(r, 30))')
+      download('mine.dmg', 'target-1')
+      await idle
+      download('mine-too.dmg', 'target-1')
+      expect(chat.told).toEqual([])
+
+      await chat.script(
+        `await browser.cdp('Target.createTarget', { url: 'https://a.example' })`,
+      )
+      expect(chat.told).toEqual([expect.stringContaining('`opened.exe`')])
+      await chat.script(
+        `await browser.cdp('Page.navigate', { url: 'https://a.example/' }, 's')
+         await browser.cdp('Page.navigate', { url: 'https://a.example/x.exe' }, 's')`,
+      )
+      expect(chat.told).toHaveLength(2)
+      expect(chat.told[1]).toContain('`sent.exe`')
+      await Bun.sleep(900)
+      expect(chat.told).toHaveLength(2)
+      expect(chat.cancelled).toEqual([])
     })
 
     it('adds nothing for a harmless file', async () => {
@@ -1037,7 +1113,11 @@ class TestConversationRuns {
     return this.active.get(conversationId)
   }
 
-  start(conversationId: string, runId: string): ActiveConversationRun {
+  start(
+    conversationId: string,
+    runId: string,
+    accessMode?: ActiveConversationRun['accessMode'],
+  ): ActiveConversationRun {
     const abortController = new AbortController()
     let run!: ActiveConversationRun
     run = {
@@ -1045,6 +1125,8 @@ class TestConversationRuns {
       runId,
       startedAt: Date.now(),
       hasOpenToolCall: () => false,
+      accessMode,
+      saved: false,
       panelsVisible: true,
       tabGroup: { title: 'roo/test', colorKey: 'browseros' },
       signal: abortController.signal,

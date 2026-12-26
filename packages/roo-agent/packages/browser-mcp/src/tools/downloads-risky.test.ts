@@ -1,5 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { BrowserSession } from '@roo/browser-core/core/session'
@@ -102,7 +110,7 @@ describe('discarding a download', () => {
   it('cancels one that is still arriving', async () => {
     const { tracker, begin, calls } = setup()
     begin()
-    expect(await tracker.discard('g')).toBe(true)
+    expect(await tracker.discard('g')).toBe('removed')
     expect(calls).toEqual(['cancel'])
     expect(tracker.get('g')?.state).toBe('canceled')
   })
@@ -112,10 +120,83 @@ describe('discarding a download', () => {
     begin()
     complete()
     expect(existsSync(path)).toBe(true)
-    expect(await tracker.discard('g')).toBe(true)
+    expect(await tracker.discard('g')).toBe('removed')
     expect(existsSync(path)).toBe(false)
     expect(tracker.get('g')).toMatchObject({ state: 'canceled' })
     expect(tracker.get('g')?.filePath).toBeUndefined()
+  })
+})
+
+describe('a file that is not the downloaded one', () => {
+  it('stays, although it has the name of the refused download', async () => {
+    const { tracker, begin, complete, path } = setup()
+    begin()
+    complete()
+    rmSync(path)
+    writeFileSync(path, "the user's")
+    expect(await tracker.discard('g')).toBe('kept')
+    expect(readFileSync(path, 'utf8')).toBe("the user's")
+  })
+
+  it('stays when the user has changed it since', async () => {
+    const { tracker, begin, complete, path } = setup()
+    begin()
+    complete()
+    utimesSync(path, new Date(), new Date(Date.now() + 5_000))
+    expect(await tracker.discard('g')).toBe('kept')
+    expect(existsSync(path)).toBe(true)
+  })
+
+  it('is nothing to delete when the user has moved it away', async () => {
+    const { tracker, begin, complete, path } = setup()
+    begin()
+    complete()
+    rmSync(path)
+    expect(await tracker.discard('g')).toBe('removed')
+  })
+})
+
+describe('a file the user is being asked about', () => {
+  for (const when of ['before', 'after'] as const) {
+    it(`cannot be opened until the yes (asked ${when} it arrived)`, async () => {
+      const { tracker, begin, complete, path } = setup()
+      begin()
+      if (when === 'before') await tracker.setAside('g')
+      complete()
+      if (when === 'after') await tracker.setAside('g')
+      const record = await tracker.waitForFinish('g')
+      expect(readdirSync(dir)).toEqual(['setup.exe.unconfirmed'])
+      expect(record.filePath).toBe(`${path}.unconfirmed`)
+
+      await tracker.putBack('g')
+      expect(readdirSync(dir)).toEqual(['setup.exe'])
+      expect(record.filePath).toBe(path)
+      expect(await tracker.discard('g')).toBe('removed')
+      expect(readdirSync(dir)).toEqual([])
+    })
+  }
+
+  it('leaves its name free for a file of the user', async () => {
+    const { tracker, begin, complete, path } = setup()
+    begin()
+    complete()
+    await tracker.setAside('g')
+    writeFileSync(path, "the user's")
+    await tracker.putBack('g')
+    expect(readFileSync(path, 'utf8')).toBe("the user's")
+    expect(tracker.get('g')?.filePath).toBe(join(dir, 'setup (1).exe'))
+    expect(await tracker.discard('g')).toBe('removed')
+    expect(readdirSync(dir)).toEqual(['setup.exe'])
+  })
+
+  it('is deleted under its other name after a no', async () => {
+    const { tracker, begin, complete, path } = setup()
+    begin()
+    complete()
+    await tracker.setAside('g')
+    writeFileSync(path, "the user's")
+    expect(await tracker.discard('g')).toBe('removed')
+    expect(readdirSync(dir)).toEqual(['setup.exe'])
   })
 })
 
