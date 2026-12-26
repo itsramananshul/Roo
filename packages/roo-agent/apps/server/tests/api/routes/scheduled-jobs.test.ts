@@ -18,6 +18,7 @@ function row(overrides: Partial<ScheduledJobRow> = {}): ScheduledJobRow {
     scheduleInterval: null,
     enabled: true,
     providerId: 'provider-1',
+    deletedProviderName: null,
     lastRunAt: null,
     maxRetries: 2,
     notifyOnFailure: true,

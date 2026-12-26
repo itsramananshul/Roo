@@ -8,6 +8,7 @@ import { and, eq, ne, sql } from 'drizzle-orm'
 import type { AnySQLiteColumn } from 'drizzle-orm/sqlite-core'
 import { getDb } from '../db'
 import { type NewProviderRow, type ProviderRow, providers } from '../db/schema'
+import { deleteProviderRow } from './delete-provider-row'
 
 /**
  * Every column except the four that hold secrets, plus flags saying whether
@@ -185,11 +186,7 @@ async function upsert(row: ProviderUpsert): Promise<ProviderRow> {
 }
 
 async function remove(id: string): Promise<boolean> {
-  const deleted = await getDb()
-    .delete(providers)
-    .where(eq(providers.id, id))
-    .returning({ id: providers.id })
-  return deleted.length > 0
+  return deleteProviderRow(getDb(), id)
 }
 
 async function getDefault(): Promise<PublicProviderRow | null> {

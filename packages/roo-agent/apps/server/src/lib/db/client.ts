@@ -554,6 +554,11 @@ const currentMigrationHistory = [
     hash: '7489c11ac4e41edf6428c18f2b740c6cd22204ab46f9f7deba9ee0966bb0082b',
     createdAt: 1798273275228,
   },
+  {
+    tag: '0027_scheduled_job_deleted_provider',
+    hash: 'd9c6a300992905c600c9f24c50329e4bfb5fa8e1261c44dd4227ad7b9ea55f31',
+    createdAt: 1798303573169,
+  },
 ]
 
 // TODO(nikhil): Remove this fallback once Windows/Linux packaging always includes Drizzle migrations.
@@ -604,6 +609,7 @@ const currentSchemaStatements = [
       schedule_interval integer,
       enabled integer DEFAULT true NOT NULL,
       provider_id text,
+      deleted_provider_name text,
       last_run_at integer,
       max_retries integer DEFAULT 2 NOT NULL,
       notify_on_failure integer DEFAULT true NOT NULL,
@@ -1004,6 +1010,12 @@ const currentColumnBackfills: ReadonlyArray<{
   { table: 'conversations', column: 'access_mode', definition: 'text' },
   // 0026
   { table: 'scheduled_jobs', column: 'days_run', definition: 'text' },
+  // 0027
+  {
+    table: 'scheduled_jobs',
+    column: 'deleted_provider_name',
+    definition: 'text',
+  },
 ]
 
 /**

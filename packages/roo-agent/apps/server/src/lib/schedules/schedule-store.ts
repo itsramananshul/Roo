@@ -16,17 +16,29 @@ import {
   type ScheduledJobRow,
   scheduledJobs,
 } from '../db/schema'
+import { dbProviderStore } from '../providers/provider-store'
 
 /**
  * The store stamps `updatedAt` and defaults `createdAt`, so callers supply
  * neither. `createdAt` stays optional so an import can preserve the original
- * creation time when it has one.
+ * creation time when it has one. `deletedProviderName` is the store's own too:
+ * a write that names a provider (or none, with null) clears it.
  */
 export type ScheduledJobUpsert = Omit<
   NewScheduledJobRow,
-  'updatedAt' | 'createdAt' | 'daysRun'
+  'updatedAt' | 'createdAt' | 'daysRun' | 'deletedProviderName'
 > & {
   createdAt?: number
+}
+
+/** The provider a job was to be saved with is not there (any more). */
+export class DeletedProviderError extends Error {
+  constructor() {
+    super(
+      'The agent or model chosen for this task was deleted. Choose another one.',
+    )
+    this.name = 'DeletedProviderError'
+  }
 }
 
 export interface ScheduledJobStore {
@@ -76,6 +88,9 @@ async function forgetRecordedSteps(query: string): Promise<void> {
 async function upsert(row: ScheduledJobUpsert): Promise<ScheduledJobRow> {
   const now = Date.now()
   const previous = await get(row.id)
+  if (row.providerId && !(await dbProviderStore.get(row.providerId))) {
+    throw new DeletedProviderError()
+  }
   // At its new time the job may run today, even if it already did.
   const timeChanged =
     previous?.scheduleType !== row.scheduleType ||
@@ -90,6 +105,7 @@ async function upsert(row: ScheduledJobUpsert): Promise<ScheduledJobRow> {
         createdAt: undefined,
         updatedAt: now,
         ...(timeChanged && { daysRun: null }),
+        ...(row.providerId !== undefined && { deletedProviderName: null }),
       },
     })
     .returning()

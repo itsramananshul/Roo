@@ -16,6 +16,7 @@ export interface ScheduledJobRow {
   providerId: string | null
   lastRunAt: number | null
   // Optional so a row from a server that predates them still converts.
+  deletedProviderName?: string | null
   maxRetries?: number
   notifyOnFailure?: boolean
   homeProfileId?: string | null
@@ -65,6 +66,10 @@ export function toScheduledJob(row: ScheduledJobRow): ScheduledJob {
     scheduleInterval: orUndefined(row.scheduleInterval),
     enabled: row.enabled,
     providerId: orUndefined(row.providerId),
+    // An older Roo that gave the task another one left the name standing.
+    deletedProviderName: row.providerId
+      ? undefined
+      : orUndefined(row.deletedProviderName ?? null),
     lastRunAt: toIso(row.lastRunAt),
     maxRetries: row.maxRetries,
     notifyOnFailure: row.notifyOnFailure,

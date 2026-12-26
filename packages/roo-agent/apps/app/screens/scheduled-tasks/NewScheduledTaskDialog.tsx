@@ -48,7 +48,7 @@ import { toProviderOption } from '@/modules/chat/chat-session-request'
 import { buildSidepanelChatTargets } from '@/modules/chat/sidepanel-chat-targets'
 import { useLlmProviders } from '@/modules/llm-providers/llm-providers.hooks'
 import {
-  jobProviderIdToSave,
+  jobNeedsTarget,
   refineProviderId,
   shownJobTarget,
 } from '@/modules/schedules/job-target'
@@ -145,11 +145,19 @@ export const NewScheduledTaskDialog: FC<NewScheduledTaskDialogProps> = ({
     }
   }, [open, initialValues, form])
 
-  const shownTarget = shownJobTarget({
+  const needsTarget = jobNeedsTarget({
     targets: chatTargets,
     chosenId: selectedProviderId,
-    defaultId: storedDefaultTargetId,
+    deletedName: initialValues?.deletedProviderName,
+    loaded: !providersLoading && !providersUnavailable && agentsLoaded,
   })
+  const shownTarget = needsTarget
+    ? undefined
+    : shownJobTarget({
+        targets: chatTargets,
+        chosenId: selectedProviderId,
+        defaultId: storedDefaultTargetId,
+      })
   const resolvedProvider = shownTarget ? toProviderOption(shownTarget) : null
 
   const providerOptions: Provider[] = chatTargets.map(toProviderOption)
@@ -214,6 +222,10 @@ export const NewScheduledTaskDialog: FC<NewScheduledTaskDialogProps> = ({
   }
 
   const onSubmit = async (values: ScheduledTaskFormValues) => {
+    if (needsTarget) {
+      form.setError('providerId', { message: 'Choose an agent or model' })
+      return
+    }
     const data = {
       name: values.name,
       query: values.query,
@@ -222,12 +234,7 @@ export const NewScheduledTaskDialog: FC<NewScheduledTaskDialogProps> = ({
         values.scheduleType === 'daily' ? values.scheduleTime : undefined,
       scheduleInterval:
         values.scheduleType !== 'daily' ? values.scheduleInterval : undefined,
-      providerId: jobProviderIdToSave({
-        targets: chatTargets,
-        chosenId: values.providerId,
-        defaultId: storedDefaultTargetId,
-        loaded: !providersLoading && !providersUnavailable && agentsLoaded,
-      }),
+      providerId: values.providerId,
       enabled: values.enabled,
       maxRetries: values.maxRetries,
       notifyOnFailure: values.notifyOnFailure,
@@ -237,7 +244,9 @@ export const NewScheduledTaskDialog: FC<NewScheduledTaskDialogProps> = ({
     try {
       await onSave(data)
     } catch (error) {
-      toast.error('Couldn’t save the scheduled task. Please try again.')
+      toast.error('Couldn’t save the scheduled task', {
+        description: error instanceof Error ? error.message : undefined,
+      })
       logError(error, { message: 'Failed to save a scheduled task' })
       return
     }
@@ -337,34 +346,52 @@ export const NewScheduledTaskDialog: FC<NewScheduledTaskDialogProps> = ({
               )}
             />
 
-            {resolvedProvider && (
-              <FormItem>
-                <FormLabel>AI Provider</FormLabel>
-                <ChatProviderSelector
-                  providers={providerOptions}
-                  selectedProvider={resolvedProvider}
-                  onSelectProvider={(provider) =>
-                    form.setValue('providerId', provider.id)
-                  }
-                >
-                  <Button
-                    type="button"
-                    variant="outline"
-                    className="w-full justify-between"
-                  >
-                    <span className="flex items-center gap-2">
-                      <span className="text-muted-foreground">
-                        <ProviderOptionIcon provider={resolvedProvider} />
-                      </span>
-                      {resolvedProvider.name}
-                    </span>
-                    <ChevronDown className="h-4 w-4 opacity-50" />
-                  </Button>
-                </ChatProviderSelector>
-                <FormDescription>
-                  The AI provider used to run this task
-                </FormDescription>
-              </FormItem>
+            {(resolvedProvider || needsTarget) && (
+              <FormField
+                control={form.control}
+                name="providerId"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>AI Provider</FormLabel>
+                    <ChatProviderSelector
+                      providers={providerOptions}
+                      selectedProvider={resolvedProvider}
+                      onSelectProvider={(provider) => {
+                        field.onChange(provider.id)
+                        form.clearErrors('providerId')
+                      }}
+                    >
+                      <Button
+                        type="button"
+                        variant="outline"
+                        className="w-full justify-between"
+                      >
+                        {resolvedProvider ? (
+                          <span className="flex min-w-0 items-center gap-2">
+                            <span className="text-muted-foreground">
+                              <ProviderOptionIcon provider={resolvedProvider} />
+                            </span>
+                            <span className="truncate">
+                              {resolvedProvider.name}
+                            </span>
+                          </span>
+                        ) : (
+                          <span className="text-muted-foreground">
+                            Choose an agent or model
+                          </span>
+                        )}
+                        <ChevronDown className="h-4 w-4 opacity-50" />
+                      </Button>
+                    </ChatProviderSelector>
+                    <FormDescription className="[overflow-wrap:anywhere]">
+                      {needsTarget && initialValues?.deletedProviderName
+                        ? `"${initialValues.deletedProviderName}" was deleted. Choose what runs this task from now on.`
+                        : 'The AI provider used to run this task'}
+                    </FormDescription>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
             )}
 
             <div className="grid gap-4 sm:grid-cols-2">

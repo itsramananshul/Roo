@@ -22,9 +22,11 @@ export interface DayRun {
  * ACP agent as readily as an LLM provider. While the two were separate tables
  * this reference could only ever name an LLM provider.
  *
- * The reference is deliberately not a foreign key with a cascade: a job whose
- * provider was deleted should surface as a job needing attention, not vanish
- * silently on a delete the user made elsewhere.
+ * A job whose provider is deleted is kept and must surface as needing
+ * attention. The reference is cleared with the provider, which alone would make
+ * the job look like one that follows the default, so `deletedProviderName` says
+ * what it lost (see providers/delete-provider-row.ts). Until another provider
+ * is chosen such a job does not run.
  *
  * Timestamps are epoch integers here while the extension holds ISO strings.
  * The database is internally consistent this way, and the route layer converts.
@@ -44,6 +46,8 @@ export const scheduledJobs = sqliteTable(
     providerId: text('provider_id').references(() => providers.id, {
       onDelete: 'set null',
     }),
+    /** Name of the deleted provider this job was set to run on, if any. */
+    deletedProviderName: text('deleted_provider_name'),
     lastRunAt: integer('last_run_at'),
     /** Extra attempts after a failed run, with backoff. 0 disables retry. */
     maxRetries: integer('max_retries').notNull().default(2),

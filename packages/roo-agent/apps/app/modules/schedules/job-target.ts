@@ -23,18 +23,22 @@ export function shownJobTarget({
 }
 
 /**
- * The provider id to store for a task, or undefined to follow the default.
- *
- * A choice that was deleted is replaced by the one the dialog shows instead of
- * it. Until the lists have loaded, "not in the list" does not mean deleted, so
- * the choice is kept.
+ * Whether the user has to choose what a task runs on, because what it ran on
+ * was deleted. Nothing is chosen for them: the task would otherwise move to the
+ * default without anyone having asked for that. Until the lists have loaded,
+ * "not in the list" does not mean deleted.
  */
-export function jobProviderIdToSave({
+export function jobNeedsTarget({
+  targets,
+  chosenId,
+  deletedName,
   loaded,
-  ...input
-}: JobTargetInput & { loaded: boolean }): string | undefined {
-  if (!input.chosenId || !loaded) return input.chosenId
-  return shownJobTarget(input)?.id
+}: Omit<JobTargetInput, 'defaultId'> & {
+  deletedName: string | undefined
+  loaded: boolean
+}): boolean {
+  if (!chosenId) return Boolean(deletedName)
+  return loaded && !targets.some((target) => target.id === chosenId)
 }
 
 /**
