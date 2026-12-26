@@ -48,6 +48,9 @@ const HEADER = 'name,url,username,password,note'
 const MAX_FILE_BYTES = 145 * 1024
 const MAX_ROWS_PER_FILE = 3000
 
+/** A file system may round the time of a new file up. */
+const MAX_AHEAD_MS = 5_000
+
 function csvField(value: string): string {
   return /[",\r\n]/.test(value) ? `"${value.replaceAll('"', '""')}"` : value
 }
@@ -198,7 +201,9 @@ export class PasswordExportFiles {
         ),
       ),
     )
-    return Date.now() - Math.max(...written) < this.ttlMs
+    // A date ahead of the clock means the clock was set back since.
+    const age = Date.now() - Math.max(...written)
+    return age > -MAX_AHEAD_MS && age < this.ttlMs
   }
 
   private expireLater(directory: string, files: string[]): void {
