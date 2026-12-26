@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from 'bun:test'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import type { FillOptions } from '@roo/browser-core/core/input/input'
 import type { BrowserSession } from '@roo/browser-core/core/session'
 import { isHiddenValue } from '@roo/browser-core/core/snapshot/hidden-values'
 import { executeTool } from '@roo/browser-mcp/tools/framework'
@@ -24,26 +25,25 @@ afterEach(() => {
 // 9 s before the code changes, so the tool does not wait for the next one.
 const NOW = 1_111_111_111_000 - 10_000
 
-function setup(url: string, frameOrigin?: string) {
+function setup(url: string, frameOrigin?: string, now = () => NOW) {
   const dir = mkdtempSync(join(tmpdir(), 'roo-totp-tool-'))
   dirs.push(dir)
-  const store = new TotpStore(
-    dir,
-    new SecretVault(fileKeyProvider(dir)),
-    () => NOW,
-  )
+  const store = new TotpStore(dir, new SecretVault(fileKeyProvider(dir)), now)
   const fills: { ref: string; value: string }[] = []
+  const place = { origin: frameOrigin ?? new URL(url).origin, onClick: '' }
   const session = {
     pages: { refresh: async () => ({ url }) },
     input: () => ({
-      originOf: async () => frameOrigin ?? new URL(url).origin,
-      fill: async (ref: string, value: string) => {
+      originOf: async () => place.origin,
+      fill: async (ref: string, value: string, opts: FillOptions) => {
+        if (place.onClick) place.origin = place.onClick
+        await opts.beforeTyping?.()
         fills.push({ ref, value })
       },
     }),
   } as unknown as BrowserSession
   const factory = createTotpToolFactory(() => store)
-  return { store, fills, session, factory }
+  return { store, fills, session, factory, place }
 }
 
 const text = (result: { content: { type: string; text?: string }[] }) =>
@@ -115,6 +115,33 @@ describe('totp_fill', () => {
       )
       expect(Boolean(result.isError)).toBe(!allowed)
       expect(fills).toHaveLength(allowed ? 1 : 0)
+    }
+  })
+
+  it('fills nothing when the page goes to another site first', async () => {
+    for (const when of ['during the wait', 'on the click'] as const) {
+      // 1 s before the code changes, so the tool waits for the next one.
+      let now = when === 'during the wait' ? 1_111_111_109_000 : NOW
+      const { store, fills, session, factory, place } = setup(
+        'https://example.com/2fa',
+        undefined,
+        () => now,
+      )
+      await store.setEnabled(true)
+      await store.add({ site: 'example.com', key: KEY })
+      const tool = factory({ getBrowserContext: () => undefined })
+      if (!tool) throw new Error('tool missing')
+      if (when === 'on the click') place.onClick = 'https://evil.test'
+      const filling = executeTool(tool, { page: 1, ref: 'e5' }, { session })
+      if (when === 'during the wait') {
+        await Bun.sleep(300)
+        place.origin = 'https://evil.test'
+        now += 1_250
+      }
+      const result = await filling
+      expect(result.isError).toBe(true)
+      expect(text(result)).toContain('https://evil.test')
+      expect(fills).toHaveLength(0)
     }
   })
 
