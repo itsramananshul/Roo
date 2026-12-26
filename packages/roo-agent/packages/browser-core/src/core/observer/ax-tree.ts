@@ -18,12 +18,13 @@ const HOLDS_MORE = /<(canvas|iframe|frame|object|embed|video)[\s>]/i
 const MAX_STYLE_RULES = 2_000
 
 /**
- * The style rules of the document `this`, which scripts can change without a
- * trace in the markup. Sheets made by script come first: null when those are too
+ * The address and the style rules of the document `this`, which scripts can
+ * change without a trace in the markup. "Delete this file?" may name its file
+ * only in the address. Sheets made by script come first: null when those are too
  * many to read. Of the others, too large ones are only counted, as is one from
  * another site, which the page cannot change.
  */
-const STYLES_FN = `function(left){
+const UNSEEN_FN = `function(left){
   var sheets=[];
   var visit=function(root){
     sheets=sheets.concat(Array.from(root.styleSheets),Array.from(root.adoptedStyleSheets||[]));
@@ -39,7 +40,7 @@ const STYLES_FN = `function(left){
     for(var i=0;i<rules.length&&n<=left;i++) if(rules[i].cssRules) n+=count(rules[i].cssRules);
     return n;
   };
-  var out=[];
+  var out=[this.URL];
   sheets=sheets.filter(byScript).concat(sheets.filter(function(sheet){return !byScript(sheet)}));
   for(var i=0;i<sheets.length;i++){
     var sheet=sheets[i],rules=[];
@@ -56,9 +57,9 @@ const STYLES_FN = `function(left){
 
 /**
  * What the frame shows, as far as its accessibility tree does not tell: its
- * markup, shadow roots included, and its style rules. Undefined when it cannot
- * be read or holds more than that, such as a canvas or another frame: two mails
- * shown in a frame have the same markup around them.
+ * markup, shadow roots included, its address and its style rules. Undefined when
+ * it cannot be read or holds more than that, such as a canvas or another frame:
+ * two mails shown in a frame have the same markup around them.
  */
 export async function fetchMarkup(
   session: ProtocolApi,
@@ -72,10 +73,10 @@ export async function fetchMarkup(
       includeShadowDOM: true,
     })
     if (HOLDS_MORE.test(outerHTML)) return undefined
-    const styles = await callOnElement(session, backendNodeId, STYLES_FN, [
+    const unseen = await callOnElement(session, backendNodeId, UNSEEN_FN, [
       MAX_STYLE_RULES,
     ])
-    return typeof styles === 'string' ? `${outerHTML}\n${styles}` : undefined
+    return typeof unseen === 'string' ? `${outerHTML}\n${unseen}` : undefined
   } catch {
     return undefined
   }
