@@ -74,6 +74,26 @@ describe('Application.start', () => {
     }
   })
 
+  it('forgets pages of never-remember sites before it answers requests', async () => {
+    const { Application, createHttpServer, forgetExcludedPages, loggerWarn } =
+      await setupApplicationTest()
+    const order: string[] = []
+    forgetExcludedPages.mockImplementation(async () => {
+      order.push('forget')
+      throw new Error('database is locked')
+    })
+    createHttpServer.mockImplementation(async () => {
+      order.push('listen')
+      return {} as never
+    })
+
+    await new Application(config).start()
+
+    // A failed cleanup is reported and does not stop Roo from starting.
+    expect(order).toEqual(['forget', 'listen'])
+    expect(loggerWarn).toHaveBeenCalledTimes(1)
+  })
+
   it('uses installation.json identity instead of sidecar config identity', async () => {
     const { Application, identityInitialize, installationId } =
       await setupApplicationTest()
@@ -92,6 +112,9 @@ async function setupApplicationTest() {
   const browserModule = await import('@roo/browser-core/browser')
   const cdpModule = await import('@roo/browser-core/backends/cdp')
   const rooDir = await import('../src/lib/data-dir')
+  const browsingStore = await import(
+    '../src/lib/browsing-memory/browsing-store'
+  )
   const dbModule = await import('../src/lib/db')
   const identityModule = await import('../src/lib/identity')
   const installationIdModule = await import('../src/lib/installation-id')
@@ -120,6 +143,10 @@ async function setupApplicationTest() {
         db: {},
       }) as never,
   )
+  const forgetExcludedPages = spyOn(
+    browsingStore,
+    'forgetExcludedPages',
+  ).mockImplementation(async () => 0)
   const installationId = '2e087632-1f4e-4ee7-b8bb-cf8ad53e91a8'
   spyOn(installationIdModule, 'loadOrCreateInstallationId').mockImplementation(
     async () => installationId,
@@ -148,6 +175,7 @@ async function setupApplicationTest() {
     browserModule,
     cdpConnect,
     createHttpServer,
+    forgetExcludedPages,
     loggerError,
     loggerInfo,
     loggerWarn,

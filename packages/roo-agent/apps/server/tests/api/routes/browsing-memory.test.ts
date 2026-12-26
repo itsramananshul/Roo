@@ -116,6 +116,25 @@ describe('/browsing-memory routes', () => {
     expect(await cleared.json()).toEqual({ deleted: 1, siteRecipesDeleted: 0 })
   })
 
+  it('saving the list forgets pages kept from a site already on it', async () => {
+    useTempDb()
+    await store.updateSettings({ excludedDomains: ['gov', 'bücher.de'] })
+    // Older versions did not match "bücher.de" and saved its pages.
+    await store.upsertPage({
+      url: 'https://www.xn--bcher-kva.de/konto',
+      host: 'www.xn--bcher-kva.de',
+      title: 'Konto',
+      content: 'Bestellungen',
+      visitedAt: Date.now(),
+    })
+    const app = createBrowsingMemoryRoutes()
+    await app.request(
+      '/settings',
+      json({ excludedDomains: ['gov', 'bücher.de', 'a.example'] }, 'PUT'),
+    )
+    expect(await store.countPages()).toBe(0)
+  })
+
   it('counts and forgets learned site steps, also with every page', async () => {
     useTempDb()
     const recipes = createMemorySiteRecipeStore()

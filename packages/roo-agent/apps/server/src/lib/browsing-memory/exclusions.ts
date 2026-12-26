@@ -121,12 +121,16 @@ export function normalizeDomainList(entries: readonly string[]): string[] {
 }
 
 /**
- * True when `host` is `suffix` or one of its subdomains. Hosts come from URLs,
- * which spell "bücher.de" as "xn--bcher-kva.de", so a suffix typed with
- * non-ASCII letters is compared in that form.
+ * A list entry as URLs spell it: "bücher.de" is "xn--bcher-kva.de" in every
+ * visited address and stored host. Empty when no address can have that name.
  */
+export function toUrlHost(name: string): string {
+  return /[^\x20-\x7e]/.test(name) ? domainToASCII(name) : name
+}
+
+/** True when `host`, taken from a URL, is `suffix` or one of its subdomains. */
 export function hostMatchesSuffix(host: string, suffix: string): boolean {
-  const ascii = /[^\x20-\x7e]/.test(suffix) ? domainToASCII(suffix) : suffix
+  const ascii = toUrlHost(suffix)
   if (!ascii) return false
   return host === ascii || host.endsWith(`.${ascii}`)
 }
