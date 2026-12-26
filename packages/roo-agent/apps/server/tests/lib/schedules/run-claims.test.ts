@@ -36,6 +36,10 @@ function setUp({ sinceStart = 60 * 60_000 } = {}) {
         return saved
       },
     },
+    chatAnswer: (conversationId) =>
+      endedChats.get(conversationId) === 'completed'
+        ? { result: 'done', finalResult: 'done', executionLog: 'done' }
+        : undefined,
     chatStatus: (conversationId) =>
       workingChats.has(conversationId)
         ? 'running'
@@ -555,4 +559,38 @@ describe('a run whose end was never reported', () => {
       expect(rows.get(run.runId)?.status).toBe('running')
     },
   )
+
+  it.each([
+    ['its report arrived', true, {}],
+    ['its report got lost', false, {}],
+    ['it was started by hand', true, { slot: undefined }],
+    ['by hand, its report got lost', false, { slot: undefined }],
+  ])(
+    'takes the answer of an agent that is done instead of a new one (%s)',
+    async (_name, reported, how) => {
+      const { claims, run } = await started(how)
+      rows.set(run.runId, { ...rows.get(run.runId), status: 'failed' } as never)
+      endChat(run, 'completed')
+      if (reported) claims.settle({ ...run, retryInMinutes: 1, failed: true })
+      now += 60_000
+      const retry = claim('a', { ...at(0), ...how, attempt: 2 })
+      expect(await claims.claim(retry)).toMatchObject({
+        state: 'granted',
+        resumed: true,
+        run: { runId: run.runId, conversationId: run.conversationId },
+      })
+    },
+  )
+
+  it('does not give an old answer to a new run or to its retry', async () => {
+    const { claims, run } = await started({ slot: undefined })
+    endChat(run, 'completed')
+    claims.settle({ ...run, retryInMinutes: 1, failed: true })
+    const next = claim('a', { slot: undefined })
+    expect(await claims.claim(next)).toMatchObject({ resumed: false })
+    endChat(next, 'failed')
+    claims.settle({ ...next, retryInMinutes: 1, failed: true })
+    const retry = claim('a', { slot: undefined, attempt: 2 })
+    expect(await claims.claim(retry)).toMatchObject({ resumed: false })
+  })
 })
