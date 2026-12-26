@@ -90,6 +90,11 @@ export function applyAppearance(
   root.style.colorScheme = mode
 }
 
+/** Whether this page has been given a mode and look yet. */
+export function hasAppearance(root: HTMLElement): boolean {
+  return root.classList.contains('light') || root.classList.contains('dark')
+}
+
 /**
  * A copy in localStorage, which a page can read before its first paint;
  * extension storage only answers later. Extension storage stays the truth.
