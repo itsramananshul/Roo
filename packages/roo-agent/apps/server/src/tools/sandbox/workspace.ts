@@ -13,8 +13,8 @@ import fs, {
   chmod,
   lstat,
   mkdir,
+  open,
   readdir,
-  readFile,
   realpath,
   stat,
   writeFile,
@@ -22,7 +22,11 @@ import fs, {
 import { basename, dirname, join, parse, relative } from 'node:path'
 import { getDataDir } from '../../lib/data-dir'
 import { encodeForFile } from '../filesystem/file-encoding'
-import { makeFolderWithoutLinks, withoutLinks } from '../filesystem/no-links'
+import {
+  inFolderWithoutLinks,
+  makeFolderWithoutLinks,
+  withoutLinks,
+} from '../filesystem/no-links'
 import {
   assertStorableName,
   resolveWorkspacePathFromRoot,
@@ -111,13 +115,12 @@ export async function sandboxRead(
   const resolved = resolvePath
     ? await resolvePath(root, path)
     : await resolveWorkspacePathFromRoot(root, path)
-  const info = await stat(resolved)
-  if (info.isDirectory())
-    throw new Error(`${path} is a directory; use sandbox_list.`)
-  const buffer = await readFile(resolved)
+  const followLinks = resolvePath !== undefined
+  const buffer = await readUnlessFolder(resolved, followLinks)
+  if (!buffer) throw new Error(`${path} is a directory; use sandbox_list.`)
   // A NUL byte in the first 8 KB is the usual binary-file heuristic.
   if (buffer.subarray(0, 8192).includes(0)) {
-    return `${path} is a binary file (${info.size} bytes); it cannot be shown as text.`
+    return `${path} is a binary file (${buffer.byteLength} bytes); it cannot be shown as text.`
   }
   const text = buffer.toString('utf-8')
   const start = Math.max(0, Math.min(offset, text.length))
@@ -126,6 +129,23 @@ export async function sandboxRead(
   return rest > 0
     ? `${slice}\n\n[${rest} more characters; read again with offset=${start + slice.length}]`
     : slice
+}
+
+/** The file at a resolved path, or null for a folder. */
+async function readUnlessFolder(
+  path: string,
+  followLinks: boolean,
+): Promise<Buffer | null> {
+  // Windows does not open folders as files, so there only the name can tell.
+  if (followLinks || process.platform === 'win32') {
+    if ((await stat(path)).isDirectory()) return null
+  }
+  const file = await open(path, followLinks ? 'r' : withoutLinks('r'))
+  try {
+    return (await file.stat()).isDirectory() ? null : await file.readFile()
+  } finally {
+    await file.close()
+  }
 }
 
 export async function sandboxList(
@@ -140,12 +160,13 @@ export async function sandboxList(
   const lines: string[] = []
   let truncated = false
   const visit = async (dir: string) => {
-    let entries: Dirent[]
-    try {
-      entries = (await readdir(dir, { withFileTypes: true })) as Dirent[]
-    } catch {
-      return
-    }
+    // Full access may go anywhere, so there links are followed.
+    if (resolvePath) await listFolder(dir, dir)
+    else await inFolderWithoutLinks(dir, (folder) => listFolder(dir, folder))
+  }
+  /** Lists `dir`, reading it under the name `folder`. */
+  const listFolder = async (dir: string, folder: string) => {
+    const entries = (await readdir(folder, { withFileTypes: true })) as Dirent[]
     entries.sort((a, b) => String(a.name).localeCompare(String(b.name)))
     for (const entry of entries) {
       if (lines.length >= MAX_LIST_ENTRIES) {
@@ -156,11 +177,11 @@ export async function sandboxList(
       const shown = resolvePath ? full : relative(root, full)
       if (entry.isDirectory()) {
         lines.push(`${shown}/`)
-        if (recursive) await visit(full)
+        if (recursive) await visit(full).catch(() => {})
       } else if (entry.isSymbolicLink()) {
         lines.push(`${shown} -> (symlink)`)
       } else {
-        const size = await stat(full).then(
+        const size = await lstat(join(folder, String(entry.name))).then(
           (info) => info.size,
           () => 0,
         )
@@ -168,7 +189,7 @@ export async function sandboxList(
       }
     }
   }
-  await visit(resolved)
+  await visit(resolved).catch(() => {})
   if (lines.length === 0) return '(empty)'
   return truncated
     ? `${lines.join('\n')}\n[listing stopped at ${MAX_LIST_ENTRIES} entries]`

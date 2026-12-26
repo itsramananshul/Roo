@@ -4,8 +4,10 @@
  * (ai-sdk-tools.ts): text, an error flag, and optional PNG images.
  */
 
-import { readFile, stat } from 'node:fs/promises'
+import { open } from 'node:fs/promises'
 import { relative } from 'node:path'
+import { withoutLinks } from '../filesystem/no-links'
+import { resolveWorkspacePathFromRoot } from '../filesystem/path-boundary'
 
 export interface ComputeToolResult {
   text: string
@@ -49,21 +51,48 @@ export function requireConversation(ctx: ComputeContext): string {
 /** Images larger than this are saved but not attached. */
 const MAX_IMAGE_BYTES = 4 * 1024 * 1024
 
-/** Reads PNG files to attach to a result, skipping any that are too large. */
+/**
+ * Reads PNG files to attach to a result, skipping any that are too large. The
+ * conversation's Python names these files and can make them links, so outside
+ * full access only files in the workspace are attached.
+ */
 export async function attachPngs(
+  workspace: string,
   paths: string[],
+  fullAccess = false,
 ): Promise<Array<{ data: string; mimeType: string }>> {
   const images: Array<{ data: string; mimeType: string }> = []
   for (const path of paths) {
     if (!path.endsWith('.png')) continue
-    const info = await stat(path).catch(() => undefined)
-    if (!info || info.size > MAX_IMAGE_BYTES) continue
-    images.push({
-      data: (await readFile(path)).toString('base64'),
-      mimeType: 'image/png',
-    })
+    const png = await readPng(workspace, path, fullAccess).catch(() => null)
+    if (png) {
+      images.push({ data: png.toString('base64'), mimeType: 'image/png' })
+    }
   }
   return images
+}
+
+/** The file's bytes, or null when there are too many to attach. */
+async function readPng(
+  workspace: string,
+  path: string,
+  fullAccess: boolean,
+): Promise<Buffer | null> {
+  const file = fullAccess
+    ? await open(path, 'r')
+    : await open(
+        await resolveWorkspacePathFromRoot(
+          workspace,
+          relative(workspace, path),
+        ),
+        withoutLinks('r'),
+      )
+  try {
+    const { size } = await file.stat()
+    return size > MAX_IMAGE_BYTES ? null : await file.readFile()
+  } finally {
+    await file.close()
+  }
 }
 
 /** A workspace path as the agent should refer to it (relative when inside). */

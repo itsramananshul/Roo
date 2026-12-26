@@ -1,20 +1,22 @@
 /**
- * Writes that refuse links, for paths inside a workspace.
+ * Reads and writes that refuse links, for paths inside a workspace.
  *
  * Checking a path and then opening it by name leaves a gap: Python code of the
  * same conversation keeps running beside the tools, may write only inside the
- * workspace, and can put a link to any other place under the checked name just
- * before the file is opened. The server is not held to the workspace, so only
- * the open itself can refuse that. The paths come from path-boundary.ts, which
- * has already followed every link the user or the agent made.
+ * workspace and not read the user's home folder, and can put a link to any
+ * other place under the checked name just before the file is opened. The server
+ * is not held to the workspace, so only the open itself can refuse that. The
+ * paths come from path-boundary.ts, which has already followed every link the
+ * user or the agent made.
  */
 
-import { constants } from 'node:fs'
+import { constants, type Stats } from 'node:fs'
 import {
   type FileHandle,
   lstat,
   mkdir,
   open,
+  readFile,
   stat,
   writeFile,
 } from 'node:fs/promises'
@@ -35,9 +37,43 @@ const OPEN_FLAGS = {
   a: constants.O_WRONLY | constants.O_CREAT | constants.O_APPEND,
 }
 
+const FOLDER_FLAGS = constants.O_RDONLY | constants.O_DIRECTORY | NO_LINKS
+
 /** The open mode `mode`, failing with ELOOP on a link where the system can. */
 export function withoutLinks(mode: keyof typeof OPEN_FLAGS): string | number {
   return NO_LINKS ? OPEN_FLAGS[mode] | NO_LINKS : mode
+}
+
+/** Reads the file at a resolved workspace path. */
+export async function readWithoutLinks(
+  path: string,
+): Promise<Buffer<ArrayBuffer>> {
+  return await readFile(path, { flag: withoutLinks('r') })
+}
+
+/**
+ * Runs `use` with a name for the folder at a resolved workspace path. Names
+ * looked up below it are those of this very folder, whatever replaced its path
+ * since; `use` must not follow links among them.
+ */
+export async function inFolderWithoutLinks<T>(
+  path: string,
+  use: (folder: string) => Promise<T>,
+): Promise<T> {
+  if (!isMac) return await use(path)
+  const folder = await open(path, FOLDER_FLAGS)
+  try {
+    return await use(await lastingName(folder, path))
+  } finally {
+    await folder.close()
+  }
+}
+
+/** Size, kind and dates of what is at a resolved workspace path. */
+export async function statWithoutLinks(path: string): Promise<Stats> {
+  return await inFolderWithoutLinks(dirname(path), (folder) =>
+    lstat(join(folder, basename(path))),
+  )
 }
 
 /** Overwrites or creates the file at a resolved workspace path. */
@@ -61,9 +97,8 @@ export async function makeFolderWithoutLinks(path: string): Promise<void> {
 }
 
 async function openOrMakeFolder(path: string): Promise<FileHandle> {
-  const flags = constants.O_RDONLY | constants.O_DIRECTORY | NO_LINKS
   try {
-    return await open(path, flags)
+    return await open(path, FOLDER_FLAGS)
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
   }
@@ -75,14 +110,14 @@ async function openOrMakeFolder(path: string): Promise<FileHandle> {
   } finally {
     await parent.close()
   }
-  return await open(path, flags)
+  return await open(path, FOLDER_FLAGS)
 }
 
 /**
  * macOS's name for an open folder by its number, which still means that folder
- * after its path was replaced: mkdir has no flag that refuses links. Disks
- * without such names (exFAT, network) fail for their top folder, number 2, too
- * and get the ordinary path.
+ * after its path was replaced: mkdir and readdir have no flag that refuses
+ * links. Disks without such names (exFAT, network) fail for their top folder,
+ * number 2, too and get the ordinary path.
  */
 async function lastingName(folder: FileHandle, path: string): Promise<string> {
   const { dev, ino } = await folder.stat({ bigint: true })

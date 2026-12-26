@@ -193,6 +193,7 @@ describe('walkFiles', () => {
       `fs-walk-test-${Date.now()}-${Math.random().toString(36).slice(2)}`,
     )
     await mkdir(tmpDir, { recursive: true })
+    tmpDir = await realpath(tmpDir)
   })
 
   afterEach(async () => {

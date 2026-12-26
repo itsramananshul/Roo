@@ -3,6 +3,7 @@ import { lstat, readdir, realpath } from 'node:fs/promises'
 import { join, relative, resolve } from 'node:path'
 import { TOOL_LIMITS } from '@roo/shared/constants/limits'
 import { logger } from '../../lib/logger'
+import { inFolderWithoutLinks } from './no-links'
 import { isPathInside, resolveWorkspaceRoot } from './path-boundary'
 
 const MAX_LINES = 2000
@@ -244,18 +245,22 @@ export interface WalkFileEntry {
 
 /**
  * Walks visible files while preserving both display and canonical read paths.
+ * Both folders must be resolved paths: they are not looked up again here, where
+ * code in the workspace could have put a link in their place.
  * macOS cannot resolve a file it may not read; `onUnreadable` hears of those.
  */
 export async function* walkFiles(
   dir: string,
   baseDir: string,
   onUnreadable?: (path: string) => void,
-  boundaryRoot?: string,
 ): AsyncGenerator<WalkFileEntry> {
-  const root = boundaryRoot ?? (await realpath(baseDir))
   let entries: Dirent[]
   try {
-    entries = (await readdir(dir, { withFileTypes: true })) as Dirent[]
+    entries = await inFolderWithoutLinks(
+      dir,
+      async (folder) =>
+        (await readdir(folder, { withFileTypes: true })) as Dirent[],
+    )
   } catch {
     return
   }
@@ -264,17 +269,17 @@ export async function* walkFiles(
     const fullPath = join(dir, entry.name as string)
     if (entry.isDirectory()) {
       if (IGNORED_DIRS.has(entry.name as string)) continue
-      yield* walkFiles(fullPath, baseDir, onUnreadable, root)
+      yield* walkFiles(fullPath, baseDir, onUnreadable)
     } else if (entry.isFile() || entry.isSymbolicLink()) {
       const canonical = await realpath(fullPath).catch(() => null)
       if (!canonical) {
         // Links stay unreported: where they lead is unknown, maybe outside.
-        if (onUnreadable && (await isFileInside(root, dir, entry.name))) {
+        if (onUnreadable && (await isFileInside(baseDir, dir, entry.name))) {
           onUnreadable(relative(baseDir, fullPath))
         }
         continue
       }
-      if (!isPathInside(root, canonical)) continue
+      if (!isPathInside(baseDir, canonical)) continue
       yield {
         path: relative(baseDir, fullPath),
         realPath: canonical,
