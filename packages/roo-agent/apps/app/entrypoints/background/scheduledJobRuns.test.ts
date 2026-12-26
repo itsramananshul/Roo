@@ -7,12 +7,15 @@ import type {
 let jobs: ScheduledJob[] = []
 const runs = new Map<string, ScheduledJobRun>()
 let chats = 0
+let failSaving: (run: ScheduledJobRun) => boolean = () => false
+const createdAlarms: string[] = []
 
 mock.module('@/modules/schedules/schedules.api', () => ({
   listScheduledJobsOrNull: async () => jobs,
   listScheduledJobRunsOrNull: async () => [...runs.values()],
   putScheduledJob: async () => {},
   putScheduledJobRun: async (run: ScheduledJobRun) => {
+    if (failSaving(run)) throw new Error('Failed to save run (500)')
     runs.set(run.id, run)
   },
 }))
@@ -35,7 +38,9 @@ const listeners: AlarmListener[] = []
 const clearedAlarms: string[] = []
 ;(globalThis as unknown as { chrome: unknown }).chrome = {
   alarms: {
-    create: async () => {},
+    create: async (name: string) => {
+      createdAlarms.push(name)
+    },
     get: async () => undefined,
     getAll: async () => [],
     clear: async (name: string) => {
@@ -79,6 +84,23 @@ describe('a scheduled alarm', () => {
     await fire('a')
     expect(chats).toBe(1)
     expect([...runs.values()].map((run) => run.status)).toEqual(['completed'])
+  })
+
+  it('never repeats a finished task because its result could not be saved', async () => {
+    jobs = [job('e', { maxRetries: 2 })]
+    createdAlarms.length = 0
+    failSaving = (run) => run.status === 'completed' && Boolean(run.toolCalls)
+    await fire('e')
+    // Saved without the tool details rather than not at all.
+    expect([...runs.values()]).toMatchObject([
+      { status: 'completed', finalResult: 'ok' },
+    ])
+
+    jobs = [job('f', { maxRetries: 2 })]
+    failSaving = (run) => run.status === 'completed'
+    await fire('f')
+    failSaving = () => false
+    expect(createdAlarms.filter((name) => name.includes('retry'))).toEqual([])
   })
 
   it('does not run a task paused or deleted from another profile', async () => {
