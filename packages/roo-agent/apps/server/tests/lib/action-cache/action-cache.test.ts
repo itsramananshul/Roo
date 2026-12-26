@@ -76,6 +76,22 @@ describe('actionsFromCall', () => {
     ])
   })
 
+  it('focuses the field again when keys were sent to a ref', () => {
+    const code = locator({ role: 'textbox', name: 'Search' })
+    expect(
+      actionsFromCall(
+        actCall({ kind: 'type', ref: 'e2', text: 'shoes' }, { e2: code }),
+      ),
+    ).toEqual([
+      { kind: 'focus', locator: code },
+      { kind: 'type', value: 'shoes' },
+    ])
+    // Without a locator the key went to whatever had focus.
+    expect(
+      actionsFromCall(actCall({ kind: 'press', ref: 'e2', key: 'Enter' }, {})),
+    ).toEqual([{ kind: 'press', key: 'Enter' }])
+  })
+
   it('records navigation and the run tab opened at a URL', () => {
     expect(
       actionsFromCall({

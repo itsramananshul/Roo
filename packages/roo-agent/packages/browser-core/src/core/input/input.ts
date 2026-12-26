@@ -29,6 +29,7 @@ import {
   scrollIntoView,
 } from './geometry'
 import { clearField, pressCombo, typeText } from './keyboard'
+import { type KeysTarget, takeKeys } from './keys-target'
 import {
   dispatchClick,
   dispatchDrag,
@@ -322,6 +323,13 @@ export class Input {
     const { session, backendNodeId } = await this.observer.resolveRef(ref)
     await scrollIntoView(session, backendNodeId)
     await focusElement(session, backendNodeId)
+  }
+
+  /** Points the keyboard at an element for the next `type` or `press`. */
+  async focusForKeys(ref: string): Promise<KeysTarget> {
+    const { session, backendNodeId } = await this.observer.resolveRef(ref)
+    await ensureInputFocus(await this.pageSession())
+    return takeKeys(session, backendNodeId)
   }
 
   async type(text: string, signal?: AbortSignal): Promise<void> {

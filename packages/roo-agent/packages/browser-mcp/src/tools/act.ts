@@ -35,6 +35,8 @@ interface ActEnv {
   signal?: AbortSignal
   /** Lines for the result: what the control shows now, or what did not get done. */
   notes: string[]
+  /** Typed text or a key goes to the element behind `ref`. */
+  keysAtRef?: boolean
   /** The click went to a disabled control and the page never heard of it. */
   unheard?: boolean
 }
@@ -44,7 +46,7 @@ interface ActEnv {
 export const act = defineTool({
   name: 'act',
   description:
-    'Act on the page using refs from the last snapshot. kinds: click, type (inserts at the caret of the focused element), fill (replaces the whole content of an input, textarea or rich-text/contenteditable editor; one field via ref+value, or many via fields[]), press (a key/combo), hover, focus, check, uncheck, select (an option label or value; works on native selects and custom comboboxes/listboxes, and refuses with a code: option_not_found lists the options, ambiguous, not_editable, malformed_value), scroll, drag. Prefer the ref-based kinds; use the coordinate kinds (click_at/type_at/hover_at/drag_at) only when the target is not in the snapshot. Reads back a diff of what changed (control its size with the diff param) - re-snapshot if you need fresh refs. After fill/type/type_at/press the result quotes the resulting text of the field: check it against what you meant to enter, and if it is wrong (duplicated, in the wrong place, cut short) fill the whole intended text again rather than typing more. To change text already in a field, fill it with the complete new text. If a click or fill fails, scroll the target into view and retry once. To act on a numbered box from the latest screenshot_marks of this page, pass mark=N instead of ref (or instead of x/y for the *_at kinds; targetMark for the drag target). Never type credentials into a page you navigated to yourself; only into pages the user already opened or explicitly directed you to. Commit actions (place order, pay, send, post, submit, book, delete...) are written down: a repeat of one this task already started is refused until you check on the site whether it went through; if it did not, call again with repeat=true.',
+    'Act on the page using refs from the last snapshot. kinds: click, type (inserts at the caret of the focused element, or of ref when given), fill (replaces the whole content of an input, textarea or rich-text/contenteditable editor; one field via ref+value, or many via fields[]), press (a key/combo, sent to the focused element, or to ref when given), hover, focus, check, uncheck, select (an option label or value; works on native selects and custom comboboxes/listboxes, and refuses with a code: option_not_found lists the options, ambiguous, not_editable, malformed_value), scroll, drag. Prefer the ref-based kinds; use the coordinate kinds (click_at/type_at/hover_at/drag_at) only when the target is not in the snapshot. Reads back a diff of what changed (control its size with the diff param) - re-snapshot if you need fresh refs. After fill/type/type_at/press the result quotes the resulting text of the field: check it against what you meant to enter, and if it is wrong (duplicated, in the wrong place, cut short) fill the whole intended text again rather than typing more. To change text already in a field, fill it with the complete new text. If a click or fill fails, scroll the target into view and retry once. To act on a numbered box from the latest screenshot_marks of this page, pass mark=N instead of ref (or instead of x/y for the *_at kinds; targetMark for the drag target). Never type credentials into a page you navigated to yourself; only into pages the user already opened or explicitly directed you to. Commit actions (place order, pay, send, post, submit, book, delete...) are written down: a repeat of one this task already started is refused until you check on the site whether it went through; if it did not, call again with repeat=true.',
   input: z
     .object({
       page: z.number().int(),
@@ -160,6 +162,16 @@ async function actOnPage(
   response: ToolResponse,
 ): Promise<ToolResult> {
   const input = ctx.session.input(args.page)
+  const env: ActEnv = {
+    session: ctx.session,
+    page: args.page,
+    signal: ctx.signal,
+    notes: [],
+  }
+  // Before the commit check below, which reads what the keys would submit
+  // from the element that has focus.
+  const refused = await aimKeys(resolved, input, env)
+  if (refused) return refused
   // With a ledger (the server passes one), a click or key press that would
   // commit something (order, pay, send...) is written down first and a
   // repeat of one is refused; see act-commit-guard.ts and action-ledger.ts.
@@ -168,17 +180,11 @@ async function actOnPage(
     : undefined
   // Read the target's locator before acting: a click may navigate away.
   const locators = ctx.captureLocators
-    ? await captureActLocators(ctx.session, args.page, resolved)
+    ? await captureActLocators(ctx.session, args.page, resolved, env)
     : undefined
 
   // Dialogs, file choosers, popups and downloads the action opens are
   // browser UI the diff cannot show; see act-browser-ui.ts.
-  const env: ActEnv = {
-    session: ctx.session,
-    page: args.page,
-    signal: ctx.signal,
-    notes: [],
-  }
   const perform = (lastLook?: () => Promise<void>) =>
     runWithBrowserUi(ctx.session, args.page, args.kind, async () => {
       await lastLook?.()
@@ -246,6 +252,38 @@ async function actOnPage(
   return textResult(`ok (${args.kind})${notes}`)
 }
 
+/**
+ * Gives the element behind `ref` the keyboard before text or a key is sent to
+ * it. Its own step, so that a dialog already open, or one the page opens when
+ * the focus moves, stops the call before any key is sent.
+ */
+async function aimKeys(
+  args: ActArgs,
+  input: InputApi,
+  env: ActEnv,
+): Promise<ToolResult | undefined> {
+  const { kind, ref } = args
+  if (!ref || (kind !== 'type' && kind !== 'press')) return undefined
+  const outcome = await runWithBrowserUi(env.session, env.page, 'focus', () =>
+    input.focusForKeys(ref),
+  )
+  if (outcome.status === 'blocked') {
+    return errorResult(`act ${kind} was not run. ${outcome.note}`)
+  }
+  if (outcome.status === 'dialog') {
+    return errorResult(
+      `act ${kind}: moving the keyboard to ${ref} opened a dialog, so nothing was sent. ${outcome.notes.join(' ')}`,
+    )
+  }
+  env.keysAtRef = outcome.value === 'element'
+  if (outcome.value === 'active') {
+    env.notes.push(
+      `${ref} cannot take the keyboard itself, so this went to the element that has focus.`,
+    )
+  }
+  return undefined
+}
+
 /** Ledger owner for in-process calls that carry no caller. */
 const LOCAL_CALLER_ID = 'local'
 
@@ -273,10 +311,12 @@ async function captureActLocators(
   session: BrowserSession,
   page: number,
   args: ActArgs,
+  env: ActEnv,
 ): Promise<Record<string, LocatorBundle> | undefined> {
   const refs =
     args.fields?.map((field) => field.ref) ?? (args.ref ? [args.ref] : [])
-  if (!REF_KINDS.has(args.kind) || refs.length === 0) return undefined
+  if (!REF_KINDS.has(args.kind) && !env.keysAtRef) return undefined
+  if (refs.length === 0) return undefined
   const observer = session.observe(page)
   const url = session.pages.getInfo(page)?.url
   const out: Record<string, LocatorBundle> = {}
