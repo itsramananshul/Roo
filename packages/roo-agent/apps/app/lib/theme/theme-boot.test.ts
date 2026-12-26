@@ -137,4 +137,34 @@ describe('theme-boot', () => {
     await settle()
     expect(pageClasses()).toEqual(['light', 'roo-dark-glow', 'roo-light-glow'])
   })
+
+  for (const [name, fail] of [
+    ['refuses', () => Promise.reject(new Error('storage is broken'))],
+    [
+      'throws',
+      () => {
+        throw new Error('storage is gone')
+      },
+    ],
+  ] as const) {
+    it(`opens in the default look, without an error, when storage ${name}`, async () => {
+      const uncaught: unknown[] = []
+      const note = (error: unknown) => uncaught.push(error)
+      process.on('unhandledRejection', note)
+      try {
+        read = fail
+        await boot()
+        await settle()
+        await settle()
+      } finally {
+        process.off('unhandledRejection', note)
+      }
+      expect(uncaught).toEqual([])
+      expect(pageClasses()).toEqual([
+        'light',
+        'roo-dark-glow',
+        'roo-light-glow',
+      ])
+    })
+  }
 })
