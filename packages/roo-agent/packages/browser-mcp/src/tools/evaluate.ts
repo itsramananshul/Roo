@@ -113,7 +113,11 @@ export const evaluate = defineTool({
       )
     }
 
-    const value = result.result?.value ?? result.result?.description
+    // null is a value of its own ("nothing found"), not a missing one.
+    const value =
+      result.result?.value === undefined
+        ? result.result?.description
+        : result.result.value
     const text = value === undefined ? 'undefined' : safeStringify(value)
     const origin = ctx.session.pages.getInfo(args.page)?.url ?? 'unknown'
     const inlineLimit = resolveInlineLimit(args.maxChars)
