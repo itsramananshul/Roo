@@ -1,7 +1,7 @@
-import { isUtf8 } from 'node:buffer'
 import { readFile, writeFile } from 'node:fs/promises'
 import { type Tool, tool } from 'ai'
 import { z } from 'zod/v4'
+import { describeOtherEncoding } from './file-encoding'
 import {
   detectLineEnding,
   normalizeToLF,
@@ -129,9 +129,10 @@ export function createEditTool(cwd: string): Tool {
         const raw = bytes.toString('utf-8')
         // Reading turns each byte that is not UTF-8 into a replacement mark,
         // and writing would put those marks into the file for good.
-        if (!isUtf8(bytes)) {
+        const otherEncoding = describeOtherEncoding(bytes)
+        if (otherEncoding) {
           return {
-            text: `${params.path} is not UTF-8 text, so it was not changed: writing it back would destroy its accents and symbols. Convert it to UTF-8 first, or edit it with a program that knows its encoding.`,
+            text: `${params.path} is ${otherEncoding}, not UTF-8, so it was not changed: an edit could destroy its accents and symbols. You can write a new copy as UTF-8 under another name with filesystem_write instead.`,
             isError: true,
           }
         }

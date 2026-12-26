@@ -2,6 +2,7 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import { type Tool, tool } from 'ai'
 import { z } from 'zod/v4'
+import { encodeForFile } from './file-encoding'
 import {
   resolveWorkspaceWritePath,
   runFilesystemTool,
@@ -22,9 +23,13 @@ export function createWriteTool(cwd: string): Tool {
       runFilesystemTool(TOOL_NAME, async () => {
         const resolved = await resolveWorkspaceWritePath(cwd, params.path)
         await mkdir(dirname(resolved), { recursive: true })
-        await writeFile(resolved, params.content, 'utf-8')
-        const bytes = Buffer.byteLength(params.content, 'utf-8')
-        return { text: `Wrote ${bytes} bytes to ${params.path}` }
+        const { bytes, note } = await encodeForFile(resolved, params.content, {
+          shownPath: params.path,
+        })
+        await writeFile(resolved, bytes)
+        return {
+          text: `Wrote ${bytes.byteLength} bytes to ${params.path}${note}`,
+        }
       }),
     toModelOutput,
   })
