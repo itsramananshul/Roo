@@ -155,15 +155,21 @@ export const ScheduledTasksPage: FC = () => {
   }
 
   const handleRun = async (jobId: string) => {
-    await runJob(jobId)
+    try {
+      await runJob(jobId)
+    } catch (error) {
+      toast.error('Couldn’t run the scheduled task. Please try again.')
+      logError(error, { message: 'Failed to run a scheduled task' })
+    }
   }
 
   const handleCancelRun = async (runId: string) => {
-    await cancelJobRun(runId)
-  }
-
-  const handleRetryRun = async (jobId: string) => {
-    await runJob(jobId)
+    try {
+      await cancelJobRun(runId)
+    } catch (error) {
+      toast.error('Couldn’t stop the scheduled task.')
+      logError(error, { message: 'Failed to stop a scheduled task run' })
+    }
   }
 
   const handleViewRun = (run: ScheduledJobRun) => {
@@ -193,7 +199,7 @@ export const ScheduledTasksPage: FC = () => {
           <ScheduledTaskResults
             onViewRun={handleViewRun}
             onCancelRun={handleCancelRun}
-            onRetryRun={handleRetryRun}
+            onRetryRun={handleRun}
           />
         </TabsContent>
 
@@ -206,7 +212,7 @@ export const ScheduledTasksPage: FC = () => {
             onRun={handleRun}
             onViewRun={handleViewRun}
             onCancelRun={handleCancelRun}
-            onRetryRun={handleRetryRun}
+            onRetryRun={handleRun}
           />
         </TabsContent>
 
@@ -235,7 +241,7 @@ export const ScheduledTasksPage: FC = () => {
         onOpenChange={(open) => !open && setViewingRunId(null)}
         onCancelRun={handleCancelRun}
         onRetryRun={(jobId) => {
-          handleRetryRun(jobId)
+          handleRun(jobId)
           setViewingRunId(null)
         }}
       />
