@@ -17,6 +17,9 @@
  *   now"), then a second turn runs.
  * - `stop`: the first turn is aborted and its stream cancelled (Stop), and a
  *   second turn starts right away.
+ *   Both cut the first turn at the agent's first text. After a fixed time the
+ *   agent might not have the message yet, and would then give the second turn
+ *   the answer meant for the first.
  * - `one`: a single turn, read to its end.
  * - `switch-mode`: two Full access turns, then a Manual turn. `systemPrompts`
  *   lists the instructions each session new/load gave the agent, and
@@ -115,6 +118,7 @@ async function turn(
   text: string,
   options: {
     abortAfterMs?: number
+    abortAtText?: boolean
     stop?: boolean
     limitMs?: number
     accessMode?: ChatAccessMode
@@ -133,15 +137,14 @@ async function turn(
   )
   let reader: ReadableStreamDefaultReader<UIMessageChunk> | undefined
   let stopped: Promise<unknown> | undefined
-  if (options.abortAfterMs !== undefined) {
-    setTimeout(() => {
-      if (process.env.PROBE_WINDOWS) {
-        Object.defineProperty(process, 'platform', { value: 'win32' })
-      }
-      controller.abort()
-      if (options.stop) stopped = reader?.cancel('stop')
-    }, options.abortAfterMs)
+  const cut = () => {
+    if (process.env.PROBE_WINDOWS) {
+      Object.defineProperty(process, 'platform', { value: 'win32' })
+    }
+    controller.abort()
+    if (options.stop) stopped = reader?.cancel('stop')
   }
+  if (options.abortAfterMs !== undefined) setTimeout(cut, options.abortAfterMs)
   // Stop can land while the agent is still starting: stream() then rejects.
   const stream = await runtime
     .stream({
@@ -168,6 +171,7 @@ async function turn(
         const next = await read.read()
         if (next.done) return true
         chunks.push(describe(next.value))
+        if (options.abortAtText && next.value.type === 'text-delta') cut()
       }
     })().catch(() => true),
     new Promise<boolean>((resolve) =>
@@ -182,10 +186,10 @@ const turns: TurnReport[] = []
 let error: string | undefined
 try {
   if (plan === 'steer') {
-    turns.push(await turn('one', { abortAfterMs: 300 }))
+    turns.push(await turn('one', { abortAtText: true }))
     turns.push(await turn('two'))
   } else if (plan === 'stop') {
-    turns.push(await turn('one', { abortAfterMs: 300, stop: true }))
+    turns.push(await turn('one', { abortAtText: true, stop: true }))
     turns.push(await turn('two'))
   } else if (plan === 'switch-mode') {
     turns.push(await turn('one', { accessMode: 'full' }))
