@@ -391,12 +391,23 @@ export class TabJournal {
     const at = this.now()
     const navigation: Navigation = { url, frameId, at, kind, page: this.page }
     const { openedOn } = this
-    const isFirst = this.pages.length === 1 && !openedOn?.navigation
-    navigation.order =
+    // Its own start is often missed: the tab is watched only after that.
+    const mayBeOpening =
       openedOn &&
-      isFirst &&
+      !openedOn.navigation &&
+      !openedOn.used &&
+      this.pages.length === 1 &&
+      kind === 'other' &&
       frameId === this.mainFrameId &&
       samePlace(openedOn.url, url)
+    const isLate = openedOn && at - openedOn.at > NAVIGATION_MS
+    if (mayBeOpening && isLate) {
+      // He may have entered the same address again.
+      const { agentId } = openedOn.finding as Finding
+      navigation.finding = { by: 'unclear', agentId }
+    }
+    navigation.order =
+      mayBeOpening && !isLate
         ? openedOn
         : this.requests.findLast(
             (order) =>
@@ -516,6 +527,7 @@ export class TabJournal {
       !this.lastAct(page, at) &&
       !this.inputs.some((input) => input.seenAt >= page.from)
     if (openedOn?.finding && !openedOn.navigation && isUntouched) {
+      openedOn.used = true
       const direct = samePlace(openedOn.url, url)
       return { findings: [{ ...openedOn.finding, direct }], pages: [page] }
     }
@@ -706,6 +718,7 @@ export class TabJournal {
 
   private findingOfNavigation(navigation: Navigation, toFile = false): Finding {
     const { url, frameId, at, kind, page, order } = navigation
+    if (navigation.finding) return navigation.finding
     if (order?.via === 'opening' && !toFile)
       return this.pages[0].loader as Finding
     if (order) return order.finding as Finding

@@ -362,6 +362,50 @@ describe('TabJournal', () => {
     expect(download()).toEqual(DIRECT)
   })
 
+  it('knows what he loads again in a tab an agent has opened', () => {
+    const page = 'https://pages.example/'
+    /** Its start is often missed: the tab is watched only after that. */
+    const opened = (url: string) => {
+      let now = 1_000_000
+      const opening = { cause: AGENT, url }
+      const journal = new TabJournal(TAB, opening, () => now)
+      const load = (
+        after: number,
+        kind?: 'reload',
+        what: 'a page' | 'a file' = 'a page',
+      ) => {
+        now += after
+        journal.navigationStarted(url, TAB, kind)
+        if (what === 'a page') journal.committed(TAB)
+      }
+      const download = () => {
+        now += 5_000
+        const at = now
+        now += 250
+        return journal.causeOfDownload({ url: FILE, frameId: TAB, at }).cause
+      }
+      return { load, download }
+    }
+
+    const reloaded = opened(page)
+    reloaded.load(20_000, 'reload')
+    expect(reloaded.download()).toEqual(USER)
+
+    // Entered again, or the start the agent asked for, only very late.
+    const entered = opened(page)
+    entered.load(20_000)
+    expect(entered.download()).toEqual(UNCLEAR)
+
+    const seen = opened(page)
+    seen.load(100)
+    expect(seen.download()).toEqual(AGENT)
+
+    const file = opened(FILE)
+    expect(file.download()).toEqual(AGENT)
+    file.load(500, undefined, 'a file')
+    expect(file.download()).toEqual(USER)
+  })
+
   it('does not let a file that never came claim his next one', () => {
     const dead = 'https://files.example/never'
     const { journal, agentClicks, request, see, download, wait } = tab(AGENT)
