@@ -1,11 +1,46 @@
 import { describe, expect, it } from 'bun:test'
-import { factsFromText } from './fill-plan'
+import { buildFillPlan, type FormField, factsFromText } from './fill-plan'
 
-/** Label and value of every fact, for rows written with "|" between the cells. */
+/** Rows written with "|" between the cells. */
+const table = (rows: readonly string[]) =>
+  rows.map((row) => row.replace(/ ?\| ?/g, '\t')).join('\n')
+
+/** Label and value of every fact. */
 function facts(...rows: string[]): Record<string, string> {
-  const text = rows.map((row) => row.replace(/ ?\| ?/g, '\t')).join('\n')
   return Object.fromEntries(
-    factsFromText(text).map(({ key, value }) => [key, value]),
+    factsFromText(table(rows)).map(({ key, value }) => [key, value]),
+  )
+}
+
+/** What a form with a text field for each of `labels` is filled in with. */
+function filledIn(
+  labels: readonly string[],
+  ...rows: string[]
+): Record<string, string | undefined> {
+  const fields = labels.map(
+    (label, index): FormField => ({
+      id: `f${index + 1}`,
+      kind: 'text',
+      inputType: 'text',
+      label,
+      name: '',
+      htmlId: '',
+      placeholder: '',
+      autocomplete: '',
+      required: false,
+      visible: true,
+      disabled: false,
+      readOnly: false,
+      value: '',
+      section: '',
+      frame: 'main',
+    }),
+  )
+  const { entries } = buildFillPlan(fields, factsFromText(table(rows)))
+  return Object.fromEntries(
+    entries
+      .filter((entry) => entry.action === 'fill')
+      .map((entry) => [entry.label, entry.value]),
   )
 }
 
@@ -76,6 +111,31 @@ describe('facts from table rows', () => {
     ).toEqual({
       'Emergency contact': 'Grace Hopper',
       'Emergency contact Phone': '555 010 2030',
+    })
+  })
+})
+
+describe('two phone numbers in a row', () => {
+  it('never joins them', () => {
+    const numbers = '020 7946 0958 | 020 7946 0999'
+    for (const rows of [
+      [' | Applicant | Co-applicant', `Phone | ${numbers}`],
+      [' | Home | Mobile', `Phone | ${numbers}`],
+      [`Phone (day / evening) | ${numbers}`],
+      ['Phone | 020 7946 0958 | | 020 7946 0999'],
+    ])
+      expect(filledIn(['Phone'], ...rows)).toEqual({})
+  })
+
+  it('takes the number of a cell that says it is one', () => {
+    expect(filledIn(['Phone'], 'Ada | Tel 020 7946 0958 | 24.12.2026')).toEqual(
+      { Phone: '020 7946 0958' },
+    )
+    expect(
+      filledIn(['Phone'], 'Tel | 020 7946 0958 | Fax | 020 7946 0999'),
+    ).toEqual({ Phone: '020 7946 0958' })
+    expect(filledIn(['Phone'], 'Phone | +44 | 20 7946 0958')).toEqual({
+      Phone: '+44 20 7946 0958',
     })
   })
 })

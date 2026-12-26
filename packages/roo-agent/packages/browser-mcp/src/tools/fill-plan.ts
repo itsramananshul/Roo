@@ -345,6 +345,31 @@ function labelledFacts(
 }
 
 /**
+ * A match inside one cell of a table row. Phone numbers in two cells next to
+ * each other are two numbers; only a cell that says so itself ("Tel 555 ...")
+ * tells which one counts.
+ */
+function inOneCell(
+  line: string,
+  start: number,
+  text: string,
+  pattern: RegExp,
+): string | undefined {
+  const cells = text.split('\t').map((cell) => cell.trim())
+  // "+44 | 20 7946 0958" is one number.
+  if (
+    cells.length === 1 ||
+    (cells.length === 2 && /^\+\d{1,3}$/.test(cells[0]))
+  )
+    return text
+  const isWhole = (cell: string) => cell.match(pattern)?.[0] === cell
+  const labelled = /[^\t]*$/.exec(line.slice(0, start))?.[0].trim()
+  return isWhole(cells[0]) && (labelled || !cells.slice(1).some(isWhole))
+    ? cells[0]
+    : undefined
+}
+
+/**
  * Contact details recognised by shape, and a CV's leading name line. Those
  * of somebody else ("Referee email: ...") are left out.
  */
@@ -357,7 +382,10 @@ function patternFacts(
   function* own(pattern: RegExp, only?: RegExp): Generator<string> {
     for (const [index, line] of lines.entries()) {
       if (parts[index] !== undefined || (only && !only.test(line))) continue
-      for (const { index: start, 0: text } of line.matchAll(pattern)) {
+      for (const { index: start, 0: match } of line.matchAll(pattern)) {
+        const text = inOneCell(line, start, match, pattern)
+        // Behind two numbers without a label nothing says whose the next is.
+        if (!text) break
         const end = start + text.length
         if (!isSomebodyElses(line, start, end, index === first)) yield text
       }
