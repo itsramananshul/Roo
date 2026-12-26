@@ -70,6 +70,19 @@ describe('DbAcpAgentStore', () => {
     expect(await store.get(agent.id)).toBeNull()
   })
 
+  test('lists agents in the order they were added, whatever is edited', async () => {
+    const store = createStore()
+    const names = ['Claude', 'Gemini', 'OpenCode']
+    const ids: string[] = []
+    for (const name of names) {
+      ids.push((await store.create({ name, type: 'claude' })).id)
+    }
+    await Bun.sleep(2)
+    await store.update(ids[1] ?? '', { name: 'Gemini renamed' })
+
+    expect((await store.list()).map((agent) => agent.id)).toEqual(ids)
+  })
+
   test('round-trips a custom agent config through the DB', async () => {
     const store = createStore()
     const customConfig = {
