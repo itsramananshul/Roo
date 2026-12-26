@@ -468,6 +468,68 @@ describe('createCompactionPrepareStep', () => {
     expect(countBinaryParts(result.messages)).toBe(0)
   })
 
+  it('keeps a picture attached to the current message', async () => {
+    const picture = {
+      type: 'file' as const,
+      mediaType: 'image/png',
+      data: 'abcd',
+    }
+    const asked: ModelMessage = {
+      role: 'user',
+      content: [{ type: 'text', text: 'What is in this picture?' }, picture],
+    }
+    const earlier: ModelMessage = {
+      role: 'user',
+      content: [{ type: 'text', text: 'And in this older one?' }, picture],
+    }
+    for (const size of [4_000, 9_000]) {
+      const chat = createCompactionPrepareStep({ contextWindow })
+      const messages = [
+        ...buildBrowserConversation(size, 12),
+        earlier,
+        assistantMsg('A cat.'),
+        asked,
+      ]
+      const first = (await chat({ messages, steps: NO_STEPS })).messages
+      expect(first.length).toBeLessThan(messages.length)
+      expect(first.at(-1)).toEqual(asked)
+      expect(first).not.toContainEqual(earlier)
+
+      // Still there when a later step of the same turn is shortened.
+      const later = await chat({
+        messages: [...first, ...buildBrowserConversation(size, 12).slice(1)],
+        steps: [{ usage: { inputTokens: 1_000 } }],
+      })
+      expect(later.messages).toContainEqual(asked)
+      expect(estimateTotalTokens(later.messages, overhead)).toBeLessThanOrEqual(
+        threshold,
+      )
+    }
+  })
+
+  it('leaves attachments out when the request cannot fit with them', async () => {
+    const messages: ModelMessage[] = [
+      {
+        role: 'user',
+        content: [
+          { type: 'text', text: 'Compare these' },
+          ...Array.from({ length: 60 }, () => ({
+            type: 'file' as const,
+            mediaType: 'image/png',
+            data: 'abcd',
+          })),
+        ],
+      },
+    ]
+    const result = await createCompactionPrepareStep({ contextWindow })({
+      messages,
+      steps: NO_STEPS,
+    })
+    expect(estimateTotalTokens(result.messages, overhead)).toBeLessThanOrEqual(
+      threshold,
+    )
+  })
+
   it('prefers reported usage over estimation when deciding to compact', async () => {
     const messages = buildBrowserConversation(200, 3)
     const steps: StepWithUsage[] = [
