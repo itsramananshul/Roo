@@ -12,7 +12,10 @@ import {
 } from '@/lib/theme/appearance-store'
 
 type ThemeProviderState = {
-  /** The chosen mode; undefined until the saved choice is known. */
+  /**
+   * The one selected choice. For someone who never chose, the mode on screen.
+   * Undefined until the saved choice is known.
+   */
   theme: Theme | undefined
   /** The mode on screen now: what "system" means at this moment. */
   mode: Mode | undefined
@@ -47,10 +50,10 @@ export function AppearanceProvider({
     store.subscribe,
     store.getState,
   )
-  const { theme, darkLook, lightLook } = appearance ?? initialState
+  const { darkLook, lightLook } = appearance ?? initialState
 
   const value: ThemeProviderState = {
-    theme,
+    theme: appearance?.theme ?? mode ?? undefined,
     mode: mode ?? undefined,
     darkLook,
     lightLook,

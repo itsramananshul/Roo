@@ -3,12 +3,14 @@ import { logError } from '@/lib/log-error'
 import {
   type Appearance,
   applyAppearance,
+  COMPUTER_IS_DARK_KEY,
+  DARK_QUERY,
   type Mode,
   parseAppearance,
   recallAppearance,
+  recallComputerIsDark,
   rememberAppearance,
   resolveMode,
-  SYSTEM_DARK_QUERY,
 } from './appearance'
 import { darkLookStorage, lightLookStorage } from './look-storage'
 import { themeStorage } from './theme-storage'
@@ -54,23 +56,54 @@ async function writeSaved(choice: Partial<Appearance>): Promise<void> {
   )
 }
 
+/** Keeps the hidden computer-mode page open only while Roo needs it. */
+async function setWatchingComputer(watch: boolean): Promise<void> {
+  try {
+    const isOpen = await chrome.offscreen.hasDocument()
+    if (watch && !isOpen) {
+      await chrome.offscreen.createDocument({
+        url: 'computer-mode.html',
+        reasons: [chrome.offscreen.Reason.MATCH_MEDIA],
+        justification: 'Follow the computer when it turns light or dark.',
+      })
+    } else if (!watch && isOpen) {
+      await chrome.offscreen.closeDocument()
+      // It would be out of date by the time System is chosen again.
+      localStorage.removeItem(COMPUTER_IS_DARK_KEY)
+    }
+  } catch (error) {
+    // Two pages can do this at the same moment; the second one is refused.
+    const isOpen = await chrome.offscreen?.hasDocument().catch(() => !watch)
+    if (isOpen === watch) return
+    logError(error, { message: 'Failed to follow the computer’s mode' })
+  }
+}
+
 /**
  * The one copy of the appearance on this page. Everything that shows or
  * changes it uses this, so the page, the mode switches and the selected look
  * card cannot disagree.
  */
 export function createAppearanceStore(): AppearanceStore {
-  const system = window.matchMedia(SYSTEM_DARK_QUERY)
+  const browser = window.matchMedia(DARK_QUERY)
   const listeners = new Set<() => void>()
   let state: AppearanceState = { appearance: null, mode: null }
   let saving = 0
   let latest = 0
+  let watching = Promise.resolve()
+
+  const followsComputer = () => state.appearance?.theme === 'system'
 
   const show = (appearance: Appearance) => {
-    const mode = resolveMode(appearance.theme, system.matches)
     const shown = state.appearance
+    // Until the computer's mode is known, keep what is on screen.
+    const mode =
+      resolveMode(appearance.theme, browser.matches, recallComputerIsDark()) ??
+      state.mode ??
+      (browser.matches ? 'dark' : 'light')
     if (
-      shown?.theme === appearance.theme &&
+      shown &&
+      shown.theme === appearance.theme &&
       shown.darkLook === appearance.darkLook &&
       shown.lightLook === appearance.lightLook &&
       state.mode === mode
@@ -78,8 +111,12 @@ export function createAppearanceStore(): AppearanceStore {
       return
     }
     state = { appearance, mode }
-    applyAppearance(document.documentElement, appearance, system.matches)
+    applyAppearance(document.documentElement, appearance, mode)
     rememberAppearance(appearance)
+    if (!shown || (shown.theme === 'system') !== followsComputer()) {
+      // In turn, and with the choice of that moment, so the last choice wins.
+      watching = watching.then(() => setWatchingComputer(followsComputer()))
+    }
     for (const listener of listeners) listener()
   }
 
@@ -118,8 +155,12 @@ export function createAppearanceStore(): AppearanceStore {
   const remembered = recallAppearance()
   if (remembered) show(remembered)
   for (const item of Object.values(ITEMS)) item.watch(() => void reload())
-  system.addEventListener('change', () => {
+  const refresh = () => {
     if (state.appearance) show(state.appearance)
+  }
+  browser.addEventListener('change', refresh)
+  window.addEventListener('storage', (event) => {
+    if (event.key === COMPUTER_IS_DARK_KEY) refresh()
   })
   void reload()
 
