@@ -1,5 +1,5 @@
 import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
-import { assertTakesText } from './fill-target'
+import { fieldTakingText, GONE } from './fill-target'
 import { ensureInputFocus } from './focus'
 import { callOnElement } from './geometry'
 
@@ -43,25 +43,33 @@ const CHECK_PICKER_FN = `function(value){
 
 const SET_PICKER_FN = `function(value){
   ${PICKER_OF_FN}
-  var field=pickerOf(this).field,view=field.ownerDocument.defaultView;
+  var picker=pickerOf(this);
+  if(!picker) return false;
+  var field=picker.field,view=field.ownerDocument.defaultView;
   Object.getOwnPropertyDescriptor(view.HTMLInputElement.prototype,'value').set.call(field,value);
   field.dispatchEvent(new view.Event('input',{bubbles:true}));
   field.dispatchEvent(new view.Event('change',{bubbles:true}));
+  return true;
 }`
 
-/** Sets a slider, colour, date or time field; false when this is no such field. */
+/**
+ * Sets a slider, colour, date or time field. Returns the field that was set (see
+ * fieldTakingText), or undefined when this is no such field.
+ */
 export async function setPickerValue(
   session: ProtocolApi,
   backendNodeId: number,
   value: string,
-): Promise<boolean> {
+): Promise<number | undefined> {
   await ensureInputFocus(session)
   const check = await callOnElement(session, backendNodeId, CHECK_PICKER_FN, [
     value,
   ])
-  if (typeof check !== 'string') return false
+  if (typeof check !== 'string') return undefined
   if (check !== 'set') throw new Error(check)
-  await assertTakesText(session, backendNodeId)
-  await callOnElement(session, backendNodeId, SET_PICKER_FN, [value])
-  return true
+  const field = await fieldTakingText(session, backendNodeId)
+  if (!(await callOnElement(session, field, SET_PICKER_FN, [value]))) {
+    throw new Error(GONE)
+  }
+  return field
 }

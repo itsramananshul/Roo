@@ -1,5 +1,5 @@
 import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
-import { callOnElement } from './geometry'
+import { callOnElement, handleFrom } from './geometry'
 
 /**
  * Throws when a file input takes one file and several are given. The browser
@@ -57,8 +57,12 @@ export async function holdsFocus(
   return (await callOnElement(session, backendNodeId, HOLDS_FOCUS_FN)) === true
 }
 
-/** Why the field (or the date field this is a part of) takes no text, or null. */
+/**
+ * Why the field (or the date field this is a part of) takes no text, or null.
+ * 'gone' when the page took the element out.
+ */
 const REFUSES_TEXT_FN = `function(){
+  if(this.isConnected===false) return 'gone';
   var root=this.getRootNode(),field=this;
   if(root&&root.host&&root.host.localName==='input') field=root.host;
   if(field.localName!=='input'&&field.localName!=='textarea') return null;
@@ -66,28 +70,61 @@ const REFUSES_TEXT_FN = `function(){
   return field.readOnly?'read-only':null;
 }`
 
+/** What has the keyboard in the document `this` was taken out of, or null. */
+const NOW_FOCUSED_FN = `function(){
+  var doc=this.ownerDocument,el=doc.activeElement;
+  while(el&&el.shadowRoot&&el.shadowRoot.activeElement) el=el.shadowRoot.activeElement;
+  return el===doc.body||el===doc.documentElement?null:el;
+}`
+
+async function nowFocused(
+  session: ProtocolApi,
+  goneNodeId: number,
+): Promise<number | undefined> {
+  const objectId = await handleFrom(session, goneNodeId, NOW_FOCUSED_FN)
+  if (!objectId) return undefined
+  return (await session.DOM.describeNode({ objectId })).node.backendNodeId
+}
+
 /** Pages lift read-only when the field gets focus, some of them a moment later. */
 const LIFT_ATTEMPTS = 10
 const LIFT_MS = 50
 
+/** The field was taken out, and no other one clearly took its place. */
+export const GONE =
+  'the page took this field away when it got the keyboard, so nothing was entered. Take a new snapshot and fill the field that is there now.'
+
+const REFUSALS: Record<string, string> = {
+  disabled:
+    'this field is disabled, so nothing was typed. Do what the page needs first (often an earlier field or choice), then fill it.',
+  'read-only':
+    'this field is read-only, so nothing was typed. If the page opened a picker for it, choose there.',
+  gone: GONE,
+}
+
 /**
- * Throws when the field still is disabled or read-only once it was clicked or
- * focused: the keys would go to the page's own shortcuts or nowhere, while the
- * fill looked like it worked.
+ * The field that gets the text once `backendNodeId` was clicked or focused: that
+ * one, or the one the page put in its place, as tables do that show an editor in
+ * the clicked cell. Throws when it still is disabled or read-only: the keys
+ * would go to the page's own shortcuts or nowhere, while the fill looked like it
+ * worked.
  */
-export async function assertTakesText(
+export async function fieldTakingText(
   session: ProtocolApi,
   backendNodeId: number,
-): Promise<void> {
+): Promise<number> {
+  let field = backendNodeId
   let refusal: unknown
   for (let attempt = 0; attempt < LIFT_ATTEMPTS; attempt++) {
-    refusal = await callOnElement(session, backendNodeId, REFUSES_TEXT_FN)
-    if (!refusal) return
-    await new Promise((resolve) => setTimeout(resolve, LIFT_MS))
+    refusal = await callOnElement(session, field, REFUSES_TEXT_FN)
+    if (!refusal) return field
+    const next =
+      refusal === 'gone' ? await nowFocused(session, field) : undefined
+    if (next === undefined) {
+      await new Promise((resolve) => setTimeout(resolve, LIFT_MS))
+    } else {
+      field = next
+    }
   }
-  throw new Error(
-    refusal === 'disabled'
-      ? 'this field is disabled, so nothing was typed. Do what the page needs first (often an earlier field or choice), then fill it.'
-      : 'this field is read-only, so nothing was typed. If the page opened a picker for it, choose there.',
-  )
+  throw new Error(REFUSALS[String(refusal)])
 }

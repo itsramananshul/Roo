@@ -11,7 +11,7 @@ import {
 } from './field'
 import {
   assertTakesFiles,
-  assertTakesText,
+  fieldTakingText,
   holdsFocus,
   isTypedField,
 } from './fill-target'
@@ -206,7 +206,11 @@ export class Input {
     opts: FillOptions = {},
   ): Promise<void> {
     const { session, backendNodeId } = await this.observer.resolveRef(ref)
-    await this.fillNode(session, backendNodeId, value, opts)
+    await this.fillNode(session, backendNodeId, value, opts, (field) => {
+      // The ref now stands for the field the page put in its place.
+      const entry = this.observer.lastRefs.get(ref)
+      if (entry) entry.backendNodeId = field
+    })
   }
 
   async fillBackendNode(
@@ -228,14 +232,20 @@ export class Input {
    */
   private async fillNode(
     session: ProtocolApi,
-    backendNodeId: number,
+    clickedNodeId: number,
     value: string,
     opts: FillOptions = {},
+    onReplaced?: (backendNodeId: number) => void,
   ): Promise<{ x: number; y: number } | undefined> {
-    await scrollIntoView(session, backendNodeId)
-    if (await setPickerValue(session, backendNodeId, value)) return undefined
-    const coords = await this.focusForFill(session, backendNodeId)
-    await assertTakesText(session, backendNodeId)
+    await scrollIntoView(session, clickedNodeId)
+    const picker = await setPickerValue(session, clickedNodeId, value)
+    if (picker !== undefined) {
+      if (picker !== clickedNodeId) onReplaced?.(picker)
+      return undefined
+    }
+    const coords = await this.focusForFill(session, clickedNodeId)
+    const backendNodeId = await fieldTakingText(session, clickedNodeId)
+    if (backendNodeId !== clickedNodeId) onReplaced?.(backendNodeId)
 
     const keys = await this.pageSession()
     if (opts.clear !== false) {
