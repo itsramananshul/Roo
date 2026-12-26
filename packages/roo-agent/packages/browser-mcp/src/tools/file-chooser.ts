@@ -11,7 +11,7 @@ import {
   pageUiOf,
   raceDialog,
 } from './page-ui-notes'
-import { requestedUploadFiles } from './upload'
+import { missingUploadFiles, requestedUploadFiles } from './upload'
 
 /**
  * `file_chooser`: answers file pickers that custom upload buttons open.
@@ -72,6 +72,8 @@ export const file_chooser = defineTool({
         `file_chooser ${args.action}: file/files only apply to open and choose.`,
       )
     }
+    const missing = await missingUploadFiles(files)
+    if (missing) return errorResult(`file_chooser ${args.action}: ${missing}`)
 
     switch (args.action) {
       case 'status': {
