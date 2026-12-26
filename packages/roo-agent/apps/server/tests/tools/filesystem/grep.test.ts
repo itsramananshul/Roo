@@ -166,6 +166,23 @@ describe('filesystem_grep', () => {
     }
   }, 20_000)
 
+  it('finds accents in files that are not UTF-8 and says they cannot be edited', async () => {
+    await writeFile(
+      join(tmpDir, 'ansi.csv'),
+      Buffer.from('prix du caf\xe9', 'latin1'),
+    )
+    await writeFile(join(tmpDir, 'utf8.txt'), 'un café')
+    const note = '(Not UTF-8 text, so filesystem_edit cannot change: ansi.csv.)'
+    const both = await exec({ pattern: 'café' })
+    expect(both.text).toContain('ansi.csv:1:prix du café')
+    expect(both.text).toContain('utf8.txt:1:un café')
+    expect(both.text).toEndWith(note)
+    expect((await exec({ pattern: 'café', path: 'ansi.csv' })).text).toBe(
+      `ansi.csv:1:prix du café\n\n${note}`,
+    )
+    expect((await exec({ pattern: 'un caf' })).text).not.toContain('UTF-8')
+  })
+
   it('skips binary files', async () => {
     await writeFile(join(tmpDir, 'data.png'), 'fake png with searchterm')
     await writeFile(join(tmpDir, 'code.ts'), 'real code with searchterm')

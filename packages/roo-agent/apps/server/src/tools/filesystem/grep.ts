@@ -1,5 +1,7 @@
+import { isUtf8 } from 'node:buffer'
 import { constants } from 'node:fs'
 import { open, stat } from 'node:fs/promises'
+import { decodeText } from '@roo/browser-mcp/documents/text'
 import { type Tool, tool } from 'ai'
 import { z } from 'zod/v4'
 import {
@@ -36,10 +38,14 @@ const GREP_FILE_OPEN_FLAGS =
   constants.O_RDONLY |
   (typeof constants.O_NOFOLLOW === 'number' ? constants.O_NOFOLLOW : 0)
 
-/** Reads grep input from a descriptor so final-component symlinks are rejected. */
+/**
+ * Reads grep input from a descriptor so final-component symlinks are rejected.
+ * Files in another encoding than UTF-8 are decoded and added to `notUtf8`.
+ */
 async function readGrepFileContent(
   filePath: string,
   maxBytes: number,
+  notUtf8: Set<string>,
 ): Promise<string | typeof TOO_LARGE | typeof UNREADABLE | null> {
   let handle: Awaited<ReturnType<typeof open>>
   try {
@@ -53,7 +59,10 @@ async function readGrepFileContent(
     const fileStat = await handle.stat()
     if (!fileStat.isFile()) return null
     if (fileStat.size > maxBytes) return TOO_LARGE
-    return await handle.readFile({ encoding: 'utf-8' })
+    const bytes = await handle.readFile()
+    if (isUtf8(bytes)) return bytes.toString('utf-8')
+    notUtf8.add(filePath)
+    return decodeText(bytes)
   } catch {
     return UNREADABLE
   } finally {
@@ -66,10 +75,14 @@ function skippedNote(
   skipped: string[],
   reason = `larger than ${MAX_GREP_FILE_SIZE / 1024 / 1024} MB`,
 ): string {
-  if (skipped.length === 0) return ''
-  const named = skipped.slice(0, MAX_SKIPPED_NAMES).join(', ')
-  const more = skipped.length - MAX_SKIPPED_NAMES
-  return `\n\n(Not searched, ${reason}: ${named}${more > 0 ? ` and ${more} more` : ''}.)`
+  return fileNote(`Not searched, ${reason}`, skipped)
+}
+
+function fileNote(what: string, files: string[]): string {
+  if (files.length === 0) return ''
+  const named = files.slice(0, MAX_SKIPPED_NAMES).join(', ')
+  const more = files.length - MAX_SKIPPED_NAMES
+  return `\n\n(${what}: ${named}${more > 0 ? ` and ${more} more` : ''}.)`
 }
 
 function searchFileLines(
@@ -212,11 +225,14 @@ export function createGrepTool(cwd: string): Tool {
         let totalMatchCount = 0
         const skipped: string[] = []
         const unopened: string[] = []
+        const notUtf8 = new Set<string>()
+        const notEditable: string[] = []
 
         if (pathStat.isFile()) {
           const content = await readGrepFileContent(
             searchPath,
             MAX_GREP_FILE_SIZE,
+            notUtf8,
           )
           if (typeof content !== 'string') {
             return {
@@ -235,6 +251,7 @@ export function createGrepTool(cwd: string): Tool {
           )
           allMatches.push(...fileMatches)
           totalMatchCount = fileMatches.filter((m) => m.isMatch).length
+          if (notUtf8.has(searchPath)) notEditable.push(relPath)
         } else {
           for await (const file of walkFiles(searchPath, searchPath)) {
             const relPath = file.path
@@ -244,6 +261,7 @@ export function createGrepTool(cwd: string): Tool {
             const content = await readGrepFileContent(
               file.realPath,
               MAX_GREP_FILE_SIZE,
+              notUtf8,
             )
             if (content === null) continue
             if (content === TOO_LARGE) {
@@ -268,6 +286,9 @@ export function createGrepTool(cwd: string): Tool {
             )
             const matchCount = fileMatches.filter((m) => m.isMatch).length
             totalMatchCount += matchCount
+            if (matchCount > 0 && notUtf8.has(file.realPath)) {
+              notEditable.push(relPath)
+            }
             allMatches.push(...fileMatches)
 
             if (totalMatchCount >= limit) break
@@ -285,6 +306,10 @@ export function createGrepTool(cwd: string): Tool {
           result += `\n\n(Showing first ${limit} matches. Use limit=${limit * 2} to see more.)`
         }
 
+        result += fileNote(
+          'Not UTF-8 text, so filesystem_edit cannot change',
+          notEditable,
+        )
         return { text: result + notes }
       }),
     toModelOutput,
