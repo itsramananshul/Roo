@@ -16,7 +16,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createAcpxProvider } from '@roo/acpx-ai-provider'
 import { buildAcpAgentPolicy } from '../../../../src/lib/agents/acp/acp-agent-policy'
-import { describeStartFailure } from '../../../../src/lib/agents/acp/start-failure'
+import {
+  describeStartFailure,
+  isAccountFailure,
+} from '../../../../src/lib/agents/acp/start-failure'
 
 const FAKE_KEY = 'fake-key-0123456789'
 const dirs: string[] = []
@@ -198,5 +201,35 @@ describe.skipIf(process.platform === 'win32')('describeStartFailure', () => {
         agentName: 'My Agent',
       }),
     ).toStartWith('My Agent could not start.')
+  })
+})
+
+describe('isAccountFailure', () => {
+  it('knows the ways an agent refuses its account', () => {
+    for (const message of [
+      'You’ve hit your usage limit. Upgrade to Pro to continue.',
+      'Your workspace is out of credits. Add credits to continue.',
+      'You hit your spend cap set in your workspace.',
+      'Your API key has reached its spend limit.',
+      'Quota exceeded. Check your plan and billing details.',
+      'To use Codex with your ChatGPT plan, upgrade to Plus: https://chatgpt.com/explore/plus.',
+      'Authentication required',
+      'Not logged in. Please run /login',
+    ]) {
+      expect(isAccountFailure(new Error(message))).toBe(true)
+    }
+    const cause = { detailCode: 'AUTH_REQUIRED' }
+    expect(isAccountFailure(new Error('failed', { cause }))).toBe(true)
+  })
+
+  it('leaves other failures alone', () => {
+    for (const error of [
+      new Error('Selected model is at capacity. Please try a different model.'),
+      new Error('stream disconnected before completion'),
+      new Error('Disk quota exceeded'),
+      undefined,
+    ]) {
+      expect(isAccountFailure(error)).toBe(false)
+    }
   })
 })
