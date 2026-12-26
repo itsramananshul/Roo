@@ -50,6 +50,11 @@ export {
 const OPTION_POLL_ATTEMPTS = 10
 const OPTION_POLL_MS = 100
 
+/** An option that kept its place this long has stopped moving. */
+const SETTLED_MS = 100
+/** Longest wait for a popup that keeps moving. */
+const SETTLE_LIMIT_MS = 1_500
+
 /** Reads what kind of control this is, and a native select's options. */
 const INSPECT_FN = `function(){
   var el=this,tag=(el.localName||'').toLowerCase();
@@ -126,6 +131,7 @@ async function callOn(
     functionDeclaration: fn,
     objectId,
     returnByValue: true,
+    awaitPromise: true,
     arguments: args.map((value) => ({ value })),
   })
   return result.result?.value
@@ -258,6 +264,28 @@ export async function clickInSession(
   }
   await dispatchClick(session, point.x, point.y, 'left', 1, 0)
 }
+
+/**
+ * Waits until an element stops moving. A popup that opens with an animation
+ * (Material UI) is in the accessibility tree before it has its size, and a
+ * click measured then lands on a neighbouring option or on none. The page
+ * itself has to watch, frame by frame: read from outside, an animation can
+ * stand still between two reads because no frame was drawn.
+ */
+const SETTLE_FN = `function(still,limit){
+  var el=this;
+  return new Promise(function(done){
+    var last='',since=0,frames=0;
+    setTimeout(done,limit);
+    var look=function(){
+      var r=el.getBoundingClientRect(),now=[r.left,r.top,r.width,r.height].join(),t=performance.now();
+      if(now!==last){last=now;since=t;frames=0}
+      if(++frames>3&&t-since>=still) done(); else if(t<end) requestAnimationFrame(look);
+    };
+    var end=performance.now()+limit;
+    look();
+  });
+}`
 
 /** What the select needs from the page besides reading it. */
 export interface SelectActions {
@@ -444,6 +472,14 @@ async function selectWidget(
     return choice
   }
   const chosen = options[choice.index] as AxOption
+  // A listbox was on the page before; a popup may still be opening.
+  if (role !== 'listbox') {
+    await scrollIntoView(session, chosen.backendNodeId)
+    await callOn(session, chosen.backendNodeId, SETTLE_FN, [
+      SETTLED_MS,
+      SETTLE_LIMIT_MS,
+    ])
+  }
   await clickInSession(session, chosen.backendNodeId)
   return {
     ok: true,
