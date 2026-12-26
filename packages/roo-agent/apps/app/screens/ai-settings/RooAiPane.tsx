@@ -3,16 +3,6 @@ import { type FC, useState } from 'react'
 import { toast } from 'sonner'
 import { ScanRefreshButton } from '@/components/agents/ScanRefreshButton'
 import { Alert, AlertDescription } from '@/components/ui/alert'
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
 import { testProvider } from '@/lib/llm-providers/testProvider'
 import type { LlmProviderConfig } from '@/lib/llm-providers/types'
@@ -24,6 +14,7 @@ import { AddProviderDialogs, useAddProvider } from './add-provider.hooks'
 import { ConfiguredTargetsList } from './ConfiguredTargetsList'
 import { useCodingAgents } from './coding-agents.hooks'
 import { useDefaultChatTarget } from './default-chat-target.hooks'
+import { ADD_TARGET_BUTTON_ID } from './focus-after-delete.hooks'
 import { NewProviderDialog } from './NewProviderDialog'
 
 /**
@@ -55,8 +46,6 @@ export const RooAiPane: FC = () => {
   const [isEditDialogOpen, setIsEditDialogOpen] = useState(false)
   const [editingProvider, setEditingProvider] =
     useState<LlmProviderConfig | null>(null)
-  const [providerToDelete, setProviderToDelete] =
-    useState<LlmProviderConfig | null>(null)
   const [testingProviderId, setTestingProviderId] = useState<string | null>(
     null,
   )
@@ -69,21 +58,11 @@ export const RooAiPane: FC = () => {
     setIsEditDialogOpen(true)
   }
 
-  const handleDeleteProvider = (provider: LlmProviderConfig) => {
-    setProviderToDelete(provider)
-  }
-
-  const confirmDeleteProvider = async () => {
-    if (!providerToDelete) return
-
-    // Clear OAuth tokens on server for OAuth-based providers
-    const oauthFlow = oauthFlows[providerToDelete.type]
-    if (oauthFlow) {
-      await oauthFlow.disconnect()
-    }
-
+  const handleDeleteProvider = async (provider: LlmProviderConfig) => {
     try {
-      await deleteProvider(providerToDelete.id)
+      // Clear OAuth tokens on server for OAuth-based providers
+      await oauthFlows[provider.type]?.disconnect()
+      await deleteProvider(provider.id)
     } catch (error) {
       // The dialog has already closed: without this a failed delete looked
       // like a Delete button that did nothing.
@@ -92,7 +71,6 @@ export const RooAiPane: FC = () => {
       })
       logError(error, { message: 'Failed to delete LLM provider' })
     }
-    setProviderToDelete(null)
   }
 
   const handleSaveProvider = async (provider: LlmProviderConfig) => {
@@ -169,7 +147,10 @@ export const RooAiPane: FC = () => {
           </h3>
           <div className="flex items-center gap-2">
             <ScanRefreshButton />
-            <Button onClick={() => addProvider.openProviderForm()}>
+            <Button
+              id={ADD_TARGET_BUTTON_ID}
+              onClick={() => addProvider.openProviderForm()}
+            >
               <Plus className="size-4" />
               Add
             </Button>
@@ -214,27 +195,6 @@ export const RooAiPane: FC = () => {
         initialValues={editingProvider ?? undefined}
         onSave={handleSaveProvider}
       />
-
-      <AlertDialog
-        open={!!providerToDelete}
-        onOpenChange={(open) => !open && setProviderToDelete(null)}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Delete Provider</AlertDialogTitle>
-            <AlertDialogDescription>
-              Are you sure you want to delete "{providerToDelete?.name}"? This
-              action cannot be undone.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction onClick={confirmDeleteProvider}>
-              Delete
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
     </div>
   )
 }

@@ -1,12 +1,12 @@
 import { useState } from 'react'
+import { toast } from 'sonner'
+import { logError } from '@/lib/log-error'
 import type { AcpAgent } from '@/modules/agents/acp-agent-types'
 import { useAcpAgents, useDeleteAcpAgent } from '@/modules/agents/agents.hooks'
 
 export interface CodingAgentsController {
   agents: AcpAgent[]
   loading: boolean
-  pageError: string | null
-  dismissPageError: () => void
   deletingAgentId: string | null
   handleDelete: (agent: AcpAgent) => Promise<void>
 }
@@ -14,19 +14,20 @@ export interface CodingAgentsController {
 export function useCodingAgents(): CodingAgentsController {
   const { agents, loading } = useAcpAgents()
   const deleteAgent = useDeleteAcpAgent()
-  const [pageError, setPageError] = useState<string | null>(null)
   const [deletingAgentId, setDeletingAgentId] = useState<string | null>(null)
 
   const handleDelete = async (agent: AcpAgent) => {
     setDeletingAgentId(agent.id)
-    setPageError(null)
     try {
       await deleteAgent.mutateAsync(agent.id)
       // Nothing to unselect by hand: an agent is a row in the same table the
       // default points into, so deleting it takes the default with it.
     } catch (error) {
-      const reason = error instanceof Error ? error.message : String(error)
-      setPageError(`Couldn’t delete "${agent.name}": ${reason}`)
+      // Not at the top of the list: that can be far above the window.
+      toast.error('Couldn’t delete the agent', {
+        description: error instanceof Error ? error.message : undefined,
+      })
+      logError(error, { message: 'Failed to delete agent' })
     } finally {
       setDeletingAgentId(null)
     }
@@ -35,8 +36,6 @@ export function useCodingAgents(): CodingAgentsController {
   return {
     agents,
     loading,
-    pageError,
-    dismissPageError: () => setPageError(null),
     deletingAgentId,
     handleDelete,
   }

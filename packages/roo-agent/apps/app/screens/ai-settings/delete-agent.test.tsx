@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test'
 import { parseHTML } from 'linkedom'
-import { act, type ReactNode } from 'react'
+import { act, type ReactNode, useState } from 'react'
 import type { Root } from 'react-dom/client'
+import type { LlmProviderConfig } from '@/lib/llm-providers/types'
 import type { AcpAgent } from '@/modules/agents/acp-agent-types'
 
 const { window, document } = parseHTML(
@@ -23,17 +24,40 @@ const agent: AcpAgent = {
   updatedAt: 1,
 }
 
+const later: AcpAgent = { ...agent, id: 'a2', name: 'Later agent' }
+const provider = {
+  id: 'p1',
+  name: 'Made-up provider',
+  type: 'openai',
+  modelId: 'm',
+} as LlmProviderConfig
+
+let agents: AcpAgent[] = []
+let jobs: { id: string; providerId?: string }[] = []
+let working: string[] = []
+let toasts: { title: string; description?: string }[] = []
 let removed: string[] = []
 let removal: () => Promise<void> = async () => {}
 
 mock.module('@/modules/agents/agents.hooks', () => ({
-  useAcpAgents: () => ({ agents: [agent], loading: false }),
+  useAcpAgents: () => ({ agents, loading: false }),
+  useWorkingAgentIds: (enabled: boolean) => (enabled ? working : []),
   useDeleteAcpAgent: () => ({
     mutateAsync: (id: string) => {
       removed.push(id)
       return removal()
     },
   }),
+}))
+mock.module('@/modules/schedules/schedules.hooks', () => ({
+  useScheduledJobsQuery: () => ({ data: jobs }),
+}))
+mock.module('sonner', () => ({
+  toast: {
+    error: (title: string, options?: { description?: string }) => {
+      toasts.push({ title, description: options?.description })
+    },
+  },
 }))
 mock.module('@/components/agents/AdapterIcon', () => ({
   AdapterIcon: () => null,
@@ -55,16 +79,24 @@ interface RowAction {
   onSelect: () => void
   disabled?: boolean
 }
-let rowActions: RowAction[] = []
+const rows = new Map<string, RowAction[]>()
 mock.module('./ConfiguredTargetRow', () => ({
-  ConfiguredTargetRow: ({ actions }: { actions: RowAction[] }) => {
-    rowActions = actions
-    return null
+  rowMenuId: (id: string) => `menu-${id}`,
+  ConfiguredTargetRow: ({
+    id,
+    actions,
+  }: {
+    id: string
+    actions: RowAction[]
+  }) => {
+    rows.set(id, actions)
+    return <button type="button" id={`menu-${id}`} />
   },
 }))
 
 let dialog: { open: boolean; onOpenChange: (open: boolean) => void }
 let confirm: () => void = () => {}
+let afterClose: (event: { preventDefault: () => void }) => void = () => {}
 const Part = ({ children }: { children?: ReactNode }) => <div>{children}</div>
 mock.module('@/components/ui/alert-dialog', () => ({
   AlertDialog: ({
@@ -79,7 +111,13 @@ mock.module('@/components/ui/alert-dialog', () => ({
     return <div>{props.children}</div>
   },
   AlertDialogCancel: Part,
-  AlertDialogContent: Part,
+  AlertDialogContent: (props: {
+    onCloseAutoFocus: typeof afterClose
+    children: ReactNode
+  }) => {
+    afterClose = props.onCloseAutoFocus
+    return <div>{props.children}</div>
+  },
   AlertDialogDescription: Part,
   AlertDialogFooter: Part,
   AlertDialogHeader: Part,
@@ -91,10 +129,13 @@ const { ConfiguredTargetsList } = await import('./ConfiguredTargetsList')
 const { useCodingAgents } = await import('./coding-agents.hooks')
 
 const noop = () => {}
+let redraw: () => void = noop
 function Page() {
+  const [, setCount] = useState(0)
+  redraw = () => setCount((count) => count + 1)
   return (
     <ConfiguredTargetsList
-      providers={[]}
+      providers={[provider]}
       coding={useCodingAgents()}
       selectedProviderId={null}
       selectedAgentId={null}
@@ -103,20 +144,42 @@ function Page() {
       onSelectAgent={noop}
       onTestProvider={noop}
       onEditProvider={noop}
-      onDeleteProvider={noop}
+      onDeleteProvider={async ({ id }) => {
+        removed.push(id)
+      }}
     />
   )
 }
 
 let root: Root
 const text = () => document.body.textContent ?? ''
-const deleteAction = () =>
-  rowActions.find((action) => action.label === 'Delete') as RowAction
-const pressDeleteInMenu = () => act(async () => deleteAction().onSelect())
+const deleteAction = (id = 'a1') =>
+  rows.get(id)?.find((action) => action.label === 'Delete') as RowAction
+const pressDeleteInMenu = (id?: string) =>
+  act(async () => deleteAction(id).onSelect())
+const pressDelete = () =>
+  act(async () => {
+    confirm()
+    dialog.onOpenChange(false)
+  })
+/** The dialog is gone; Radix would now put the focus on nothing. */
+const fadeOut = () => act(async () => afterClose({ preventDefault: noop }))
+
+let focused: string | undefined
+// linkedom has no focus of its own.
+window.HTMLElement.prototype.focus = function (this: HTMLElement) {
+  focused = this.id
+}
 
 beforeEach(async () => {
   removed = []
   removal = async () => {}
+  agents = [agent, later]
+  jobs = []
+  working = []
+  toasts = []
+  focused = undefined
+  rows.clear()
   const host = document.createElement('div')
   document.body.append(host)
   root = createRoot(host as unknown as Element)
@@ -178,6 +241,95 @@ describe('deleting an agent', () => {
       confirm()
       dialog.onOpenChange(false)
     })
-    expect(text()).toContain('Couldn’t delete "Made-up agent": Failed to fetch')
+    // A notification: the list can be longer than the window.
+    expect(toasts).toEqual([
+      { title: 'Couldn’t delete the agent', description: 'Failed to fetch' },
+    ])
+  })
+})
+
+describe('what the question says', () => {
+  it('always says that the chats stay, and nothing that is not so', async () => {
+    await pressDeleteInMenu()
+    expect(text()).toContain('Your chats with it stay.')
+    expect(text()).not.toContain('scheduled task')
+    expect(text()).not.toContain('working now')
+  })
+
+  it('counts the scheduled tasks that use the agent', async () => {
+    jobs = [
+      { id: 'j1', providerId: 'a1' },
+      { id: 'j2', providerId: 'a1' },
+      { id: 'j3', providerId: 'a2' },
+      { id: 'j4' },
+    ]
+    await pressDeleteInMenu()
+    expect(text()).toContain(
+      '2 scheduled tasks use it and won’t run until you choose another agent.',
+    )
+    await pressDeleteInMenu('a2')
+    expect(text()).toContain(
+      '1 scheduled task uses it and won’t run until you choose another agent.',
+    )
+  })
+
+  it('says that an agent working now will be stopped', async () => {
+    working = ['a2']
+    await pressDeleteInMenu('a2')
+    expect(text()).toContain('It is working now and will be stopped.')
+    await pressDeleteInMenu('a1')
+    expect(text()).not.toContain('working now')
+  })
+
+  it('tells the same about a provider', async () => {
+    jobs = [{ id: 'j1', providerId: 'p1' }]
+    await pressDeleteInMenu('p1')
+    expect(text()).toContain('Delete Provider')
+    expect(text()).toContain('delete "Made-up provider"?')
+    expect(text()).toContain(
+      '1 scheduled task uses it and won’t run until you choose another model.',
+    )
+    expect(text()).toContain('Your chats with it stay.')
+    await pressDelete()
+    expect(removed).toEqual(['p1'])
+  })
+})
+
+describe('the keyboard focus after the question', () => {
+  for (const id of ['a1', 'p1']) {
+    it(`goes back to the menu it came from when nothing is deleted (${id})`, async () => {
+      await pressDeleteInMenu(id)
+      await act(async () => dialog.onOpenChange(false))
+      await fadeOut()
+      expect(focused).toBe(`menu-${id}`)
+    })
+  }
+
+  it('goes to the next row when the row went before the question', async () => {
+    await pressDeleteInMenu('a1')
+    await pressDelete()
+    agents = [later]
+    await act(async () => redraw())
+    await fadeOut()
+    expect(focused).toBe('menu-a2')
+  })
+
+  it('goes to the next row when the row goes after the question', async () => {
+    await pressDeleteInMenu('a1')
+    await pressDelete()
+    await fadeOut()
+    expect(focused).toBe('menu-a1')
+    agents = [later]
+    await act(async () => redraw())
+    expect(focused).toBe('menu-a2')
+  })
+
+  it('goes to the row before it when it was the last', async () => {
+    await pressDeleteInMenu('a2')
+    await pressDelete()
+    agents = [agent]
+    await act(async () => redraw())
+    await fadeOut()
+    expect(focused).toBe('menu-a1')
   })
 })

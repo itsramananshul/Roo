@@ -98,6 +98,23 @@ export function useAcpAgentModels(agentId: string | undefined, enabled = true) {
   })
 }
 
+/** The agents a chat or a task is running on right now. */
+export function useWorkingAgentIds(enabled: boolean): string[] {
+  const { baseUrl } = useAgentServerUrl()
+  const query = useQuery({
+    queryKey: ['working-agents', baseUrl],
+    queryFn: async (): Promise<{ agentIds: string[] }> => {
+      const response = await fetch(`${baseUrl}/chat/runs`)
+      if (!response.ok) throw await serverError(response)
+      return response.json()
+    },
+    enabled: Boolean(baseUrl) && enabled,
+    // Only what is so now counts, never an earlier answer.
+    gcTime: 0,
+  })
+  return query.data?.agentIds ?? []
+}
+
 export function useCreateAcpAgent() {
   const { baseUrl, isLoading } = useAgentServerUrl()
   const queryClient = useQueryClient()
