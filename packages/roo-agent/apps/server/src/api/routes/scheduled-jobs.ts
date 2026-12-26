@@ -10,6 +10,7 @@ import { z } from 'zod'
 import { RunClaims } from '../../lib/schedules/run-claims'
 import { dbScheduledJobRunStore } from '../../lib/schedules/run-store'
 import {
+  DeletedProviderError,
   dbScheduledJobStore,
   type ScheduledJobStore,
 } from '../../lib/schedules/schedule-store'
@@ -158,8 +159,12 @@ export function createScheduledJobRoutes(
             const problem = cadenceProblem(input)
             if (problem) return c.json({ error: problem }, 400)
           }
-          const job = await store.upsert({ ...input, id: jobId })
-          return c.json({ job })
+          try {
+            return c.json({ job: await store.upsert({ ...input, id: jobId }) })
+          } catch (error) {
+            if (!(error instanceof DeletedProviderError)) throw error
+            return c.json({ error: error.message }, 400)
+          }
         },
       )
       // The missed runs a browser profile is about to do one after another.

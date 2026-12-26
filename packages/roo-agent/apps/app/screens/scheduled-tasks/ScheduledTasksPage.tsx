@@ -149,7 +149,9 @@ export const ScheduledTasksPage: FC = () => {
     try {
       await toggleJob(jobId, enabled)
     } catch (error) {
-      toast.error('Couldn’t update the scheduled task. Please try again.')
+      toast.error('Couldn’t update the scheduled task', {
+        description: error instanceof Error ? error.message : undefined,
+      })
       logError(error, { message: 'Failed to toggle a scheduled task' })
     }
   }

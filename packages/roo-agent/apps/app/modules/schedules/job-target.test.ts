@@ -1,10 +1,6 @@
 import { describe, expect, it } from 'bun:test'
 import type { SidepanelChatTarget } from '@/modules/chat/sidepanel-chat-targets'
-import {
-  jobProviderIdToSave,
-  refineProviderId,
-  shownJobTarget,
-} from './job-target'
+import { jobNeedsTarget, refineProviderId, shownJobTarget } from './job-target'
 
 const target = (id: string, kind: 'llm' | 'acp') =>
   ({ id, kind, name: id }) as SidepanelChatTarget
@@ -27,31 +23,36 @@ describe('shownJobTarget', () => {
   })
 })
 
-describe('jobProviderIdToSave', () => {
-  const base = { targets, defaultId: 'codex', loaded: true }
+describe('jobNeedsTarget', () => {
+  const base = {
+    targets,
+    chosenId: undefined,
+    deletedName: undefined,
+    loaded: true,
+  }
 
-  it('saves a choice, and leaves a task that follows the default alone', () => {
-    expect(jobProviderIdToSave({ ...base, chosenId: 'gpt' })).toBe('gpt')
-    expect(jobProviderIdToSave({ ...base, chosenId: undefined })).toBe(
-      undefined,
-    )
+  it('is satisfied by a choice, or by following the default', () => {
+    expect(jobNeedsTarget({ ...base, chosenId: 'gpt' })).toBe(false)
+    expect(jobNeedsTarget(base)).toBe(false)
   })
 
-  // The server keeps the stored id when none is sent, so a task on a deleted
-  // provider went on failing after an edit that showed a working one.
-  it('saves the provider shown in place of a deleted one', () => {
-    expect(jobProviderIdToSave({ ...base, chosenId: 'deleted' })).toBe('codex')
+  // Showing the default in its place let one press of Update move the task to
+  // a model nobody chose for it.
+  it('asks for one when the task’s own was deleted', () => {
+    expect(jobNeedsTarget({ ...base, deletedName: 'My Claude' })).toBe(true)
+    expect(jobNeedsTarget({ ...base, chosenId: 'deleted' })).toBe(true)
   })
 
-  it('keeps the choice when the lists could not be read', () => {
+  it('is satisfied once another one is chosen', () => {
     expect(
-      jobProviderIdToSave({
-        targets: [target('gpt', 'llm')],
-        defaultId: 'gpt',
-        loaded: false,
-        chosenId: 'codex',
-      }),
-    ).toBe('codex')
+      jobNeedsTarget({ ...base, deletedName: 'My Claude', chosenId: 'codex' }),
+    ).toBe(false)
+  })
+
+  it('does not call a choice deleted when the lists could not be read', () => {
+    expect(
+      jobNeedsTarget({ ...base, chosenId: 'deleted', loaded: false }),
+    ).toBe(false)
   })
 })
 

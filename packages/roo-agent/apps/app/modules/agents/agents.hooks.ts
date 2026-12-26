@@ -6,6 +6,7 @@ import { invalidateEverywhere } from '@/lib/query/invalidate-everywhere'
 import { serverError } from '@/lib/server-error'
 import { useAgentServerUrl } from '@/modules/browser/agent-server-url.hooks'
 import { useCapabilities } from '@/modules/browser/capabilities.hooks'
+import { bumpScheduleRevision } from '@/modules/schedules/schedules.revision'
 import type { AcpAgentType, CustomAcpAgentConfig } from './acp-agent-types'
 import { computeAgentsSettled } from './agents.helpers'
 
@@ -151,6 +152,10 @@ export function useDeleteAcpAgent() {
       if (!response.ok) throw await serverError(response)
       return response.json()
     },
-    onSuccess: () => invalidateEverywhere(queryClient, [[AGENTS_QUERY_KEY]]),
+    onSuccess: async () => {
+      await invalidateEverywhere(queryClient, [[AGENTS_QUERY_KEY]])
+      // Scheduled tasks that ran on it now say they need another one.
+      await bumpScheduleRevision()
+    },
   })
 }
