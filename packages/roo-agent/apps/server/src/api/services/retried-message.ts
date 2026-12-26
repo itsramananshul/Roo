@@ -10,6 +10,7 @@ import { getToolName, isToolUIPart, type UIMessage } from 'ai'
 import {
   INTERRUPTED_TOOL_ERROR_TEXT,
   isBlankReply,
+  partsOf,
   STOPPED_TOOL_ERROR_TEXT,
 } from '../../agent/message-validation'
 import { isUndeliveredSteer } from '../../agent/steering'
@@ -58,7 +59,12 @@ export function holdsRequest(message: UIMessage, id: string): boolean {
 
 /** The text of a user message exactly as it was sent. */
 export function typedText(message: UIMessage): string {
-  return message.parts
+  // Older versions saved the text itself, without parts.
+  const { content } = message as { content?: unknown }
+  if (!Array.isArray(message.parts) && typeof content === 'string') {
+    return content
+  }
+  return partsOf(message)
     .map((part) => (part.type === 'text' ? part.text : ''))
     .join('')
 }
@@ -365,13 +371,13 @@ export function handOverMessage(
     (message) => `"${requestIn(message).text.trim()}"`,
   )
   const told = shortened(
-    work.flatMap(({ parts }) => parts.flatMap(describePart)),
+    work.flatMap((message) => partsOf(message).flatMap(describePart)),
   )
   const saidLater = shortened(
     later.flatMap((message) =>
       message.role === 'user'
         ? [`The user wrote: "${typedText(message).trim()}"`]
-        : message.parts.flatMap(describePart),
+        : partsOf(message).flatMap(describePart),
     ),
   )
   // Someone may have done it since, for example after "go on".

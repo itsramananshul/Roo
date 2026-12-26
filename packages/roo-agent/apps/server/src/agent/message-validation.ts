@@ -7,6 +7,40 @@
 import { STOPPED_TOOL_ERROR_TEXT } from '@roo/shared/constants/tool-results'
 import { isToolUIPart, type UIMessage } from 'ai'
 
+type Part = UIMessage['parts'][number]
+
+/** Whether an entry has what everything that reads its kind relies on. */
+export function isReadablePart(part: Part): boolean {
+  const entry = (part ?? {}) as unknown as Record<string, unknown>
+  const has = (...names: string[]) =>
+    names.every((name) => typeof entry[name] === 'string')
+  if (!has('type')) return false
+  if (part.type === 'text' || part.type === 'reasoning') return has('text')
+  if (part.type === 'file') return has('mediaType', 'url')
+  return !isToolUIPart(part) || has('toolCallId')
+}
+
+/**
+ * The parts of a message that can be read. A saved chat can hold messages of
+ * an older version, without `parts` or with entries in another shape. They stay
+ * in the chat as they are; reading them must never fail.
+ */
+export function partsOf(message: UIMessage): UIMessage['parts'] {
+  return Array.isArray(message.parts)
+    ? message.parts.filter(isReadablePart)
+    : []
+}
+
+/** Copies for the model, which rejects a prompt with parts it cannot read. */
+export function withReadableParts(messages: UIMessage[]): UIMessage[] {
+  return messages.map((message) => {
+    const parts = partsOf(message)
+    return parts.length === message.parts?.length
+      ? message
+      : { ...message, parts }
+  })
+}
+
 /**
  * Checks whether a UIMessage has meaningful content that can be sent
  * to the AI provider without causing validation errors.
@@ -24,32 +58,33 @@ import { isToolUIPart, type UIMessage } from 'ai'
  * messages before passing them to `createAgentUIStream`.
  */
 export function hasMessageContent(message: UIMessage): boolean {
-  if (message.parts.length === 0) return false
+  const parts = partsOf(message)
 
   // A message that contains any non-text part (tool invocation, reasoning,
   // file, step-start, etc.) is always considered valid — those part types
   // carry meaning regardless of text content.
-  const hasNonTextPart = message.parts.some((p) => p.type !== 'text')
+  const hasNonTextPart = parts.some((p) => p.type !== 'text')
   if (hasNonTextPart) return true
 
   // All parts are text — at least one must have non-whitespace content.
-  return message.parts.some(
-    (p) => p.type === 'text' && p.text.trim().length > 0,
-  )
+  return parts.some((p) => p.type === 'text' && p.text.trim().length > 0)
 }
 
 /**
  * Whether a reply says and does nothing. A turn that failed before its first
  * output still ends with a message, holding at most the marker of the step
- * that never got going.
+ * that never got going. One that cannot be read did say something.
  */
 export function isBlankReply(message: UIMessage): boolean {
   return (
     message.role === 'assistant' &&
-    !hasMessageContent({
-      ...message,
-      parts: message.parts.filter((part) => part.type !== 'step-start'),
-    })
+    Array.isArray(message.parts) &&
+    message.parts.every(
+      (part) =>
+        isReadablePart(part) &&
+        (part.type === 'step-start' ||
+          (part.type === 'text' && part.text.trim() === '')),
+    )
   )
 }
 
@@ -76,10 +111,9 @@ export function filterValidMessages(messages: UIMessage[]): UIMessage[] {
 export function stripReasoningParts(messages: UIMessage[]): UIMessage[] {
   return messages
     .map((message) => {
-      const parts = message.parts.filter((part) => part.type !== 'reasoning')
-      return parts.length === message.parts.length
-        ? message
-        : { ...message, parts }
+      const readable = partsOf(message)
+      const parts = readable.filter((part) => part.type !== 'reasoning')
+      return parts.length === readable.length ? message : { ...message, parts }
     })
     .filter(hasMessageContent)
 }
@@ -103,16 +137,17 @@ export function sanitizeMessagesForToolset(
 ): UIMessage[] {
   return messages
     .map((msg) => {
-      const filteredParts = msg.parts.filter((part) => {
+      const parts = partsOf(msg)
+      const filteredParts = parts.filter((part) => {
         // Static tool parts have type `tool-${toolName}`
-        if (typeof part.type === 'string' && part.type.startsWith('tool-')) {
+        if (part.type.startsWith('tool-')) {
           const toolName = part.type.slice(5)
           if (!toolNames.has(toolName)) return false
         }
         return true
       })
 
-      if (filteredParts.length === msg.parts.length) return msg
+      if (filteredParts.length === parts.length) return msg
       return { ...msg, parts: filteredParts }
     })
     .filter(hasMessageContent)
@@ -139,9 +174,12 @@ export const INTERRUPTED_TOOL_ERROR_TEXT =
 export function dropEmptyTextParts(messages: UIMessage[]): UIMessage[] {
   let changed = false
   const result = messages.map((message) => {
-    if (message.role !== 'assistant') return message
+    if (message.role !== 'assistant' || !Array.isArray(message.parts)) {
+      return message
+    }
     const parts = message.parts.filter(
-      (part) => part.type !== 'text' || part.text.length > 0,
+      (part) =>
+        !isReadablePart(part) || part.type !== 'text' || part.text.length > 0,
     )
     if (parts.length === message.parts.length) return message
     changed = true
@@ -174,9 +212,14 @@ export function closeUnfinishedToolParts(
 ): UIMessage[] {
   let changed = false
   const result = messages.map((message) => {
+    if (!Array.isArray(message.parts)) return message
     let messageChanged = false
     const parts = message.parts.map((part) => {
-      if (!isToolUIPart(part) || !UNFINISHED_TOOL_STATES.has(part.state)) {
+      if (
+        !isReadablePart(part) ||
+        !isToolUIPart(part) ||
+        !UNFINISHED_TOOL_STATES.has(part.state)
+      ) {
         return part
       }
       messageChanged = true
@@ -187,7 +230,7 @@ export function closeUnfinishedToolParts(
         // replayed with its input, and providers expect an object there.
         input: part.input ?? {},
         errorText,
-      } as UIMessage['parts'][number]
+      } as Part
     })
     if (!messageChanged) return message
     changed = true

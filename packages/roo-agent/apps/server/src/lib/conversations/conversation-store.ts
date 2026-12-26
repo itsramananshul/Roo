@@ -10,6 +10,7 @@ import {
 } from '@roo/shared/schemas/agent'
 import type { UIMessage } from 'ai'
 import { desc, eq, or, type SQL, sql } from 'drizzle-orm'
+import { partsOf } from '../../agent/message-validation'
 import {
   historyOwner,
   withSavedBy,
@@ -578,7 +579,7 @@ function extractLastUserText(messages: UIMessage[]): string | undefined {
       }
       continue
     }
-    const text = message.parts
+    const text = partsOf(message)
       .map((part) => (part.type === 'text' ? part.text : ''))
       .join(' ')
       .trim()

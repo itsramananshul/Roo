@@ -13,6 +13,7 @@
  */
 
 import type { ModelMessage, UIMessage, UIMessageChunk } from 'ai'
+import { isReadablePart, partsOf } from './message-validation'
 
 /**
  * Appends freshly delivered instructions to a model step's prompt.
@@ -173,17 +174,22 @@ function isUnexplained(messages: readonly UIMessage[], index: number): boolean {
   return !after.some(isAnswer)
 }
 
-/** Whether an agent said or did something in a message, not only thought. */
+/**
+ * Whether an agent said or did something in a message, not only thought. One
+ * that cannot be read did.
+ */
 export function isAnswer(message: UIMessage): boolean {
   return (
     message.role === 'assistant' &&
-    message.parts.some(
-      (part) =>
-        (part.type === 'text' && part.text.trim() !== '') ||
-        part.type === 'file' ||
-        part.type === 'dynamic-tool' ||
-        part.type.startsWith('tool-'),
-    )
+    (!Array.isArray(message.parts) ||
+      message.parts.some(
+        (part) =>
+          !isReadablePart(part) ||
+          (part.type === 'text' && part.text.trim() !== '') ||
+          part.type === 'file' ||
+          part.type === 'dynamic-tool' ||
+          part.type.startsWith('tool-'),
+      ))
   )
 }
 
@@ -241,7 +247,7 @@ export function withUndeliveredPromptText(messages: UIMessage[]): UIMessage[] {
     if (isUndeliveredSteer(message)) {
       return {
         ...message,
-        parts: message.parts.map((part) =>
+        parts: partsOf(message).map((part) =>
           part.type === 'text'
             ? { ...part, text: promptTextForUndeliveredSteer(part.text) }
             : part,
@@ -254,7 +260,7 @@ export function withUndeliveredPromptText(messages: UIMessage[]): UIMessage[] {
         ...message,
         parts: [
           { type: 'text', text: unansweredNote(message, reason) },
-          ...message.parts,
+          ...partsOf(message),
         ],
       }
     }
@@ -280,7 +286,9 @@ export function latestUserTurn(messages: readonly UIMessage[]): UIMessage[] {
       ...messages[last],
       parts: messages
         .slice(first, last + 1)
-        .flatMap((message) => (message.role === 'user' ? message.parts : [])),
+        .flatMap((message) =>
+          message.role === 'user' ? partsOf(message) : [],
+        ),
     },
   ]
 }

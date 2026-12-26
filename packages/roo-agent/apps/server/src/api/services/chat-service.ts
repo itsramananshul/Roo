@@ -53,9 +53,11 @@ import {
   dropEmptyTextParts,
   filterValidMessages,
   isBlankReply,
+  partsOf,
   STOPPED_TOOL_ERROR_TEXT,
   sanitizeMessagesForToolset,
   stripReasoningParts,
+  withReadableParts,
 } from '../../agent/message-validation'
 import {
   needsPlainToolCallIds,
@@ -1465,7 +1467,9 @@ export class ChatService {
     if (plan.kind === 'again') {
       const { takesOver } = (plan.request.metadata ?? {}) as TakesOverMetadata
       if (takesOver !== undefined) this.takesOver.set(request, takesOver)
-      request.message = asked.text
+      // What cannot be read any more goes by what the client sent.
+      const readable = asked.text || partsOf(plan.request).length > 0
+      request.message = readable ? asked.text : request.message
       request.messageId = asked.id
       return asked
     }
@@ -1817,7 +1821,7 @@ export class ChatService {
     for (let index = history.length - 1; index > start; index--) {
       const message = history[index]
       if (message?.role !== 'assistant') continue
-      const text = message.parts
+      const text = partsOf(message)
         .filter(
           (part): part is { type: 'text'; text: string } =>
             part.type === 'text',
@@ -2365,17 +2369,20 @@ export class ChatService {
     const { ownReplies } = session
     const { toolNames } = session.agent
     const replayable = sanitizeMessagesForToolset(
-      plainEarlierReplies(filterValidMessages(session.agent.messages), {
-        isOwnReply: (message) => ownReplies?.has(message) === true,
-        nativeComputer:
-          toolNames.has('computer') &&
-          computerUseFlavor(agentConfig.provider, agentConfig.model) !==
-            undefined,
-        plainToolCallIds: needsPlainToolCallIds(
-          agentConfig.provider,
-          agentConfig.model,
-        ),
-      }),
+      plainEarlierReplies(
+        filterValidMessages(withReadableParts(session.agent.messages)),
+        {
+          isOwnReply: (message) => ownReplies?.has(message) === true,
+          nativeComputer:
+            toolNames.has('computer') &&
+            computerUseFlavor(agentConfig.provider, agentConfig.model) !==
+              undefined,
+          plainToolCallIds: needsPlainToolCallIds(
+            agentConfig.provider,
+            agentConfig.model,
+          ),
+        },
+      ),
       toolNames,
     )
     const promptUiMessages: UIMessage[] = withUndeliveredPromptText(
@@ -3986,7 +3993,7 @@ function fileNames(request: HydratedChatRequest): string[] {
 
 /** The files of a saved message, as a request brings them. */
 function attachmentsOf(message: UIMessage): ChatRequest['attachments'] {
-  return message.parts
+  return partsOf(message)
     .filter((part) => part.type === 'file')
     .map((part) => ({
       mediaType: part.mediaType,
@@ -4000,7 +4007,7 @@ function lastAssistantText(messages: UIMessage[]): string {
   for (let index = messages.length - 1; index >= 0; index--) {
     const message = messages[index]
     if (message?.role !== 'assistant') continue
-    return message.parts
+    return partsOf(message)
       .filter((part) => part.type === 'text')
       .map((part) => part.text)
       .join('\n')

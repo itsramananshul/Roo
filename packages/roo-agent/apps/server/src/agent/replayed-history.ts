@@ -6,6 +6,7 @@
 
 import { LLM_PROVIDERS } from '@roo/shared/schemas/llm'
 import { isToolUIPart, type UIMessage } from 'ai'
+import { partsOf } from './message-validation'
 
 type Part = UIMessage['parts'][number]
 
@@ -57,7 +58,7 @@ export function plainEarlierReplies(
     }
     return {
       ...message,
-      parts: message.parts.map((part) => {
+      parts: partsOf(message).map((part) => {
         const plain = withoutProviderMetadata(part)
         if (options.plainToolCallIds && isToolUIPart(plain)) {
           plain.toolCallId = plainToolCallId(plain.toolCallId, usedIds)

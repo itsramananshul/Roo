@@ -6,6 +6,7 @@
 
 import type { UIMessage } from 'ai'
 import type { ConversationRunState } from './conversation-run-client'
+import { partsOf } from './message-parts'
 import {
   isRunAbandonedMessage,
   isServerNote,
@@ -41,7 +42,7 @@ export function lastRequest(
     id: resumedRequestIdOf(message) ?? message.id,
     text:
       resumedRequestOf(message) ??
-      message.parts
+      partsOf(message)
         .map((part) => (part.type === 'text' ? part.text : ''))
         .join(''),
   }
@@ -106,11 +107,16 @@ export function savedAnswer(
   return last?.role === 'assistant' && !isRunAbandonedMessage(last)
 }
 
-/** Whether a reply says or does anything. A turn can fail before it does. */
+/**
+ * Whether a reply says or does anything. A turn can fail before it does. One
+ * that cannot be read did.
+ */
 function isReply(message: Message): boolean {
+  if (message.role !== 'assistant') return false
+  const parts = partsOf(message)
   return (
-    message.role === 'assistant' &&
-    message.parts.some(
+    parts.length !== message.parts?.length ||
+    parts.some(
       (part) =>
         part.type !== 'step-start' &&
         (part.type !== 'text' || part.text.trim() !== ''),

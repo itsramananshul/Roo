@@ -30,6 +30,7 @@ import {
   type UIMessageChunk,
   type UIMessageStreamWriter,
 } from 'ai'
+import { partsOf } from '../../../agent/message-validation'
 import { latestUserTurn } from '../../../agent/steering'
 import { getDataDir } from '../../data-dir'
 import { logger } from '../../logger'
@@ -1608,7 +1609,15 @@ function isResumeFailure(error: unknown): boolean {
 
 async function convertHistory(messages: UIMessage[]): Promise<ModelMessage[]> {
   try {
-    return await convertToModelMessages(messages, {
+    // An entry without its text converts, but then fails the whole turn.
+    const readable = messages
+      .map((message) =>
+        Array.isArray(message.parts)
+          ? { ...message, parts: partsOf(message) }
+          : message,
+      )
+      .filter((message) => message.parts?.length !== 0)
+    return await convertToModelMessages(readable, {
       ignoreIncompleteToolCalls: true,
     })
   } catch (error) {
@@ -1632,7 +1641,7 @@ function withInstructions(
   const text = `[Instructions from Roo]\n${instructions}\n[End of instructions]\n\n`
   return messages.with(index, {
     ...target,
-    parts: [{ type: 'text', text }, ...target.parts],
+    parts: [{ type: 'text', text }, ...partsOf(target)],
   })
 }
 

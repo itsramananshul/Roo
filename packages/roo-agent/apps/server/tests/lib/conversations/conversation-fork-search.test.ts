@@ -360,6 +360,41 @@ describe('DbConversationStore search beyond ASCII', () => {
   })
 })
 
+describe('messages of an older version', () => {
+  const tempDirs: string[] = []
+  afterEach(async () => {
+    closeDb()
+    await Promise.all(
+      tempDirs.map((dir) => rm(dir, { recursive: true, force: true })),
+    )
+    tempDirs.length = 0
+  })
+
+  test('stay in the chat, its list and its search', async () => {
+    const store = createStore(tempDirs)
+    for (const parts of [undefined, null, 'old', [null], [{ text: 'old' }]]) {
+      const old = (id: string, role: string) => ({
+        id,
+        role,
+        content: 'old words',
+        ...(parts !== undefined && { parts }),
+      })
+      const messages = [
+        old('old-user', 'user'),
+        old('old-reply', 'assistant'),
+        ...thread(),
+        old('last-user', 'user'),
+      ] as UIMessage[]
+      await store.save({ id: SOURCE_ID, messages, targetType: 'browseros' })
+      expect((await store.get(SOURCE_ID))?.messages).toEqual(messages)
+      expect((await store.list()).map((each) => each.id)).toEqual([SOURCE_ID])
+      const hits = await store.search('lisbon', 10)
+      expect(hits.map((hit) => hit.messageId)).toContain('u1')
+      await store.delete(SOURCE_ID)
+    }
+  })
+})
+
 describe('conversation search scoring', () => {
   test('tokenizes to unique lowercase words', () => {
     expect(tokenizeSearchQuery('  Hello, hello WORLD!  a ')).toEqual([
