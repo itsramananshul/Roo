@@ -5,6 +5,7 @@ import {
   isDailyAlarmMisaligned,
 } from '@/lib/schedules/createAlarmFromJob'
 import { getChatServerResponse } from '@/lib/schedules/getChatServerResponse'
+import { missedRunDue } from '@/lib/schedules/missedRun'
 import {
   clearRetryAlarms,
   DEFAULT_MAX_RETRIES,
@@ -32,8 +33,6 @@ import {
   notifyRunFailed,
   registerScheduleNotificationClicks,
 } from './scheduleNotifications'
-
-const TWENTY_FOUR_HOURS_MS = 24 * 60 * 60 * 1000
 
 const INTERRUPTED_MESSAGE =
   'Interrupted: the browser closed or restarted during this run'
@@ -306,7 +305,6 @@ export const scheduledJobRuns = async () => {
 
   let runningMissedJobs = false
 
-  // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: TODO(dani) refactor to reduce complexity
   const runMissedJobs = async () => {
     if (runningMissedJobs) return
     runningMissedJobs = true
@@ -316,40 +314,10 @@ export const scheduledJobRuns = async () => {
       const runs = await listScheduledJobRunsOrNull()
       if (loadedJobs === null || runs === null) return
 
-      const jobs = loadedJobs.filter((j) => j.enabled)
-      const now = Date.now()
-      const cutoff = now - TWENTY_FOUR_HOURS_MS
+      const now = new Date()
 
-      for (const job of jobs) {
-        const hasRecentRun = runs.some(
-          (r) => r.jobId === job.id && new Date(r.startedAt).getTime() > cutoff,
-        )
-        if (hasRecentRun) continue
-
-        const hasRunningRun = runs.some(
-          (r) => r.jobId === job.id && r.status === 'running',
-        )
-        if (hasRunningRun) continue
-
-        if (job.scheduleType === 'daily' && job.scheduleTime) {
-          const [hours, minutes] = job.scheduleTime.split(':').map(Number)
-          const scheduledToday = new Date()
-          scheduledToday.setHours(hours, minutes, 0, 0)
-          if (now < scheduledToday.getTime()) continue
-        }
-
-        if (
-          (job.scheduleType === 'hourly' || job.scheduleType === 'minutes') &&
-          job.scheduleInterval
-        ) {
-          const intervalMs =
-            job.scheduleType === 'hourly'
-              ? job.scheduleInterval * 60 * 60 * 1000
-              : job.scheduleInterval * 60 * 1000
-          const createdAt = new Date(job.createdAt).getTime()
-          if (now - createdAt < intervalMs) continue
-        }
-
+      for (const job of loadedJobs) {
+        if (!job.enabled || !missedRunDue(job, runs, now)) continue
         await executeScheduledJob(job.id, 1, 'missed')
       }
     } finally {
