@@ -897,6 +897,54 @@ describe('ChatService single-rebuild reconciliation', () => {
     expect(text).not.toContain('switched to')
   })
 
+  it('rebuilds an open chat when its key or model settings change, and only then', async () => {
+    const agents = [createFakeAgent(), createFakeAgent(), createFakeAgent()]
+    captureStreamPrompt()
+    const service = makeService(() => ({ state: 'stopped' }))
+    const before = createAgentSpy.mock.calls.length
+    const base = {
+      target: ROO_TARGET,
+      persist: false,
+      conversationId: crypto.randomUUID(),
+      isScheduledTask: false,
+      origin: 'newtab',
+      browserContext: {},
+    }
+    const send = (message: string) =>
+      service.processMessage(
+        { ...base, message } as never,
+        new AbortController().signal,
+      )
+
+    agentToReturn = agents[0]
+    await send('first')
+    await send('same settings')
+    expect(createAgentSpy.mock.calls.length - before).toBe(1)
+
+    resolveLLMConfigSpy.mockImplementation(async () => ({
+      provider: 'openai',
+      model: 'gpt-5',
+      apiKey: 'replacement-key',
+    }))
+    agentToReturn = agents[1]
+    await send('after replacing the key')
+    expect(createAgentSpy.mock.calls.length - before).toBe(2)
+    expect(createAgentSpy.mock.calls.at(-1)?.[0]).toMatchObject({
+      resolvedConfig: { apiKey: 'replacement-key' },
+    })
+    expect(agents[0]?.dispose).toHaveBeenCalledTimes(1)
+
+    resolveLLMConfigSpy.mockImplementation(async () => ({
+      provider: 'openai',
+      model: 'gpt-5.5',
+      apiKey: 'replacement-key',
+    }))
+    agentToReturn = agents[2]
+    await send('after changing the model')
+    expect(createAgentSpy.mock.calls.length - before).toBe(3)
+    expect(agents[2]?.messages.length).toBeGreaterThan(1)
+  })
+
   it('connects a workspace with full filesystem notice even when legacy mode chat is sent', async () => {
     const firstAgent = createFakeAgent()
     const secondAgent = createFakeAgent()

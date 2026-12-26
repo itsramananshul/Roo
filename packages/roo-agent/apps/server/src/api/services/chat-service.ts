@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { isDeepStrictEqual } from 'node:util'
 import type { Browser } from '@roo/browser-core/browser'
 import {
   type TabOwnership,
@@ -48,7 +49,11 @@ import {
   sanitizeMessagesForToolset,
   stripReasoningParts,
 } from '../../agent/message-validation'
-import type { AgentSession, SessionStore } from '../../agent/session-store'
+import type {
+  AgentSession,
+  SessionModelConfig,
+  SessionStore,
+} from '../../agent/session-store'
 import {
   endsWithAssistantReply,
   insertSteerMessages,
@@ -920,24 +925,35 @@ export class ChatService {
       mcpServerKey: session.mcpServerKey,
       workingDir: session.workingDir,
       accessMode: session.accessMode,
+      modelConfig: session.modelConfig,
     }
 
     const mcpChanged = !!prior && prior.mcpServerKey !== mcpServerKey
     const workspaceChanged =
       !!prior && prior.workingDir !== request.userWorkingDir
     const accessModeChanged = !!prior && prior.accessMode !== requestAccessMode
+    const modelConfigChanged =
+      !!prior &&
+      !isDeepStrictEqual(prior.modelConfig, sessionModelConfig(agentConfig))
 
     // One rebuild reflects every change, because rebuildSession reads the
     // current agentConfig, mcpServerKey, and request. A narrower toolset drops
     // the agent's record of tool calls it already made
     // (sanitizeMessagesForToolset removes parts the toolset lacks) and widening
     // it again does not restore them.
-    if (session && (mcpChanged || workspaceChanged || accessModeChanged)) {
+    if (
+      session &&
+      (mcpChanged ||
+        workspaceChanged ||
+        accessModeChanged ||
+        modelConfigChanged)
+    ) {
       logger.info('Rebuilding session for mid-conversation input changes', {
         conversationId: request.conversationId,
         mcpChanged,
         workspaceChanged,
         accessModeChanged,
+        modelConfigChanged,
       })
       session = await this.rebuildSession(
         session,
@@ -1029,6 +1045,7 @@ export class ChatService {
         mcpServerKey,
         workingDir: request.userWorkingDir,
         accessMode: requestAccessMode,
+        modelConfig: sessionModelConfig(agentConfig),
         outputFileAccess,
       }
       sessionStore.set(request.conversationId, session)
@@ -2204,6 +2221,7 @@ export class ChatService {
       mcpServerKey,
       workingDir: request.userWorkingDir,
       accessMode: agentConfig.accessMode ?? 'full',
+      modelConfig: sessionModelConfig(agentConfig),
       outputFileAccess,
     }
     newSession.agent.messages = sanitizeMessagesForToolset(
@@ -2339,5 +2357,28 @@ function applyRequestGoal(request: HydratedChatRequest): void {
     clearGoal(request.conversationId)
   } else if (typeof request.goal === 'string' && request.goal.length > 0) {
     setGoal(request.conversationId, request.goal)
+  }
+}
+
+/** The parts of a turn's config that are fixed into its model client. */
+function sessionModelConfig(config: ResolvedAgentConfig): SessionModelConfig {
+  return {
+    provider: config.provider,
+    model: config.model,
+    apiKey: config.apiKey,
+    baseUrl: config.baseUrl,
+    headers: config.headers,
+    upstreamProvider: config.upstreamProvider,
+    resourceName: config.resourceName,
+    region: config.region,
+    accessKeyId: config.accessKeyId,
+    secretAccessKey: config.secretAccessKey,
+    sessionToken: config.sessionToken,
+    accountId: config.accountId,
+    reasoningEffort: config.reasoningEffort,
+    reasoningSummary: config.reasoningSummary,
+    contextWindowSize: config.contextWindowSize,
+    supportsImages: config.supportsImages,
+    supportsReasoning: config.supportsReasoning,
   }
 }
