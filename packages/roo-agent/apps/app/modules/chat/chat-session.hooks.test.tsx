@@ -294,7 +294,8 @@ describe('messages waiting for a working agent', () => {
     await panel.settle()
 
     savedConversation({ id: chat, targetType: 'browseros' }, 'hello')
-    runIs(chat, 'running', said('user', 'hello'))
+    const hello = said('user', 'hello')
+    runIs(chat, 'running', hello)
     let finish = () => {}
     server.follow = () => {
       const stream = new TransformStream<Uint8Array, Uint8Array>()
@@ -322,7 +323,7 @@ describe('messages waiting for a working agent', () => {
     runIs(
       chat,
       'completed',
-      said('user', 'hello'),
+      hello,
       said('assistant', 'one', 'r1'),
       said('user', 'and this'),
       said('assistant', 'two'),
@@ -378,6 +379,9 @@ describe('Try again after the connection was lost', () => {
       server.requests.filter((each) => each.endsWith('/steer'))
     return { panel, id: panel.session().conversationId, steers }
   }
+  /** The message this panel sent, as the server has it. */
+  const asked = () =>
+    said('user', 'book the table', server.turns[0]?.messageId ?? 'none')
   const refuse = () => ({
     status: 409,
     error: 'An agent turn is already running',
@@ -385,7 +389,7 @@ describe('Try again after the connection was lost', () => {
 
   it('does not give a run that kept going the same message again', async () => {
     const { panel, id, steers } = await loseConnection()
-    runIs(id, 'running', said('user', 'book the table'))
+    runIs(id, 'running', asked())
     server.follow = holdReply
     server.answer = refuse
     await panel.run((s) => s.retryLastTurn())
@@ -401,12 +405,7 @@ describe('Try again after the connection was lost', () => {
 
   it('does not either once that run took a queued message', async () => {
     const { panel, id, steers } = await loseConnection()
-    runIs(
-      id,
-      'running',
-      said('user', 'book the table'),
-      said('user', 'for two people'),
-    )
+    runIs(id, 'running', asked(), said('user', 'for two people'))
     server.answer = refuse
     await panel.run((s) => s.retryLastTurn())
     await panel.settle()
@@ -427,12 +426,7 @@ describe('Try again after the connection was lost', () => {
 
   it('shows the reply when the run finished meanwhile', async () => {
     const { panel, id } = await loseConnection()
-    runIs(
-      id,
-      'completed',
-      said('user', 'book the table'),
-      said('assistant', 'Booked'),
-    )
+    runIs(id, 'completed', asked(), said('assistant', 'Booked'))
     await panel.run((s) => s.retryLastTurn())
     await panel.settle()
     expect(server.turns).toHaveLength(1)
@@ -451,6 +445,8 @@ describe('Try again after the connection was lost', () => {
       'book the table',
       'Booked',
     )
+    const saved = server.saved.get(id) as { messages: UIMessage[] }
+    saved.messages[0] = asked()
     await panel.run((s) => s.retryLastTurn())
     await panel.settle()
     expect(server.turns).toHaveLength(1)
@@ -482,6 +478,111 @@ describe('Try again after the connection was lost', () => {
     ])
     await panel.unmount()
   })
+
+  it('sends it even if another view asked the same words in that run', async () => {
+    const panel = await mountSession()
+    await panel.run((s) => s.sendMessage({ text: 'look for a table' }))
+    const id = panel.session().conversationId
+    const known = panel.session().messages
+    server.answer = brokenStream
+    await panel.run((s) => s.sendMessage({ text: 'continue' }))
+    // The phone's "continue" ran; this one never got to the server.
+    runIs(
+      id,
+      'completed',
+      ...known,
+      said('user', 'continue'),
+      said('assistant', 'the old answer'),
+    )
+    server.answer = () => 'done'
+    await panel.run((s) => s.retryLastTurn())
+    await panel.settle()
+    expect(server.turns.map((turn) => turn.message)).toEqual([
+      'look for a table',
+      'continue',
+      'continue',
+    ])
+    expect(server.turns[2]?.messageId).toBe(server.turns[1]?.messageId ?? '')
+    expect(shownTexts(panel.session().messages).slice(-2)).toEqual([
+      'user: continue',
+      'assistant: done',
+    ])
+    await panel.unmount()
+  })
+
+  it('hands it to a live run that only has the same words from elsewhere', async () => {
+    const { panel, id, steers } = await loseConnection()
+    runIs(id, 'running', said('user', 'book the table'))
+    server.answer = refuse
+    await panel.run((s) => s.retryLastTurn())
+    await panel.settle()
+    expect(steers()).toHaveLength(1)
+    await panel.unmount()
+  })
+
+  it('asks a joined run only for what the panel does not show yet', async () => {
+    const { panel, id } = await loseConnection()
+    runIs(
+      id,
+      'running',
+      asked(),
+      said('assistant', 'booked'),
+      said('user', 'for two'),
+    )
+    Object.assign(server.runs.get(id) ?? {}, { replayFrom: 6 })
+    const joined: Array<string | null> = []
+    server.follow = (url) => {
+      joined.push(url.searchParams.get('from'))
+      return holdReply()
+    }
+    await panel.run((s) => s.retryLastTurn())
+    await panel.settle()
+    expect(joined).toEqual(['6'])
+    await panel.unmount()
+  })
+
+  it('shows that it is working while the server does not answer', async () => {
+    const { panel } = await loseConnection()
+    server.delay = (request) => (request.startsWith('GET ') ? 60_000 : 0)
+    server.answer = () => 'Booked'
+    const started = Date.now()
+    let retrying: Promise<void> | undefined
+    await panel.run((s) => {
+      retrying = s.retryLastTurn()
+    })
+    expect(panel.session().status).toBe('submitted')
+    expect(panel.session().chatError).toBeUndefined()
+    expect(shownTexts(panel.session().messages)).toContain(
+      'user: book the table',
+    )
+    await panel.run(() => retrying)
+    expect(Date.now() - started).toBeLessThan(4_000)
+    expect(server.turns).toHaveLength(2)
+    expect(panel.session().status).toBe('ready')
+    expect(shownTexts(panel.session().messages)).toEqual([
+      'user: book the table',
+      'assistant: Booked',
+    ])
+    await panel.unmount()
+  }, 10_000)
+
+  it('can be stopped while it waits, and offered again', async () => {
+    const { panel } = await loseConnection()
+    server.delay = (request) => (request.startsWith('GET ') ? 60_000 : 0)
+    let retrying: Promise<void> | undefined
+    await panel.run((s) => {
+      retrying = s.retryLastTurn()
+    })
+    await panel.run((s) => s.stop())
+    expect(panel.session().status).not.toBe('submitted')
+    expect(panel.session().chatError).toBeDefined()
+    await panel.run(() => retrying)
+    expect(server.turns).toHaveLength(1)
+    expect(shownTexts(panel.session().messages)).toContain(
+      'user: book the table',
+    )
+    await panel.unmount()
+  }, 10_000)
 })
 
 describe('tabs attached to a message', () => {
@@ -599,7 +700,7 @@ describe('Try again', () => {
     runIs(
       panel.session().conversationId,
       'failed',
-      said('user', 'book a table'),
+      said('user', 'book a table', server.turns[0]?.messageId),
       {
         ...said('user', 'for two people'),
         metadata: { undeliveredSteer: true },
@@ -612,7 +713,16 @@ describe('Try again', () => {
       'user: for two people',
     ])
 
-    server.answer = () => 'booked'
+    server.answer = () => {
+      runIs(
+        panel.session().conversationId,
+        'completed',
+        said('user', 'for two people'),
+        said('user', 'book a table', server.turns[0]?.messageId),
+        said('assistant', 'booked'),
+      )
+      return 'booked'
+    }
     await panel.run((s) => s.retryLastTurn())
     expect(server.turns.map((turn) => turn.message)).toEqual([
       'book a table',
@@ -624,6 +734,77 @@ describe('Try again', () => {
       'user: book a table',
       'assistant: booked',
     ])
+    await panel.unmount()
+  })
+
+  it('goes on from the partial reply and shows what the server saves', async () => {
+    server.answer = () =>
+      new Response(
+        [
+          { type: 'start', messageId: 'r' },
+          { type: 'text-start', id: 't' },
+          { type: 'text-delta', id: 't', delta: 'looking' },
+          { type: 'error', errorText: 'boom' },
+        ]
+          .map((chunk) => `data: ${JSON.stringify(chunk)}\n\n`)
+          .join(''),
+        { headers: { 'Content-Type': 'text/event-stream' } },
+      )
+    const panel = await mountSession()
+    await panel.run((s) => s.sendMessage({ text: 'book' }))
+    const id = panel.session().conversationId
+    const messageId = server.turns[0]?.messageId
+    const failed = [
+      said('user', 'book', messageId),
+      said('assistant', 'looking', 'r'),
+    ]
+    runIs(id, 'failed', ...failed)
+    server.answer = holdReply
+    await panel.run((s) => {
+      void s.retryLastTurn()
+    })
+    await panel.settle()
+
+    expect(server.turns[1]).toMatchObject({
+      message: 'book',
+      messageId,
+      retry: true,
+    })
+    const flags = panel
+      .session()
+      .messages.map(
+        (each) =>
+          (each.metadata as { turnContinued?: boolean })?.turnContinued ??
+          false,
+      )
+    expect(flags).toEqual([false, false, true, false])
+    const texts = shownTexts(panel.session().messages)
+    expect([texts[0], texts[1], texts[3]]).toEqual([
+      'user: book',
+      'assistant: looking',
+      'assistant: working',
+    ])
+    await panel.unmount()
+  })
+
+  it('shows the transcript the server saved once the retry is over', async () => {
+    server.answer = () => ({ status: 500, error: 'boom' })
+    const panel = await mountSession()
+    await panel.run((s) => s.sendMessage({ text: 'book' }))
+    const id = panel.session().conversationId
+    const saved = [
+      said('user', 'book', server.turns[0]?.messageId),
+      said('assistant', 'looking'),
+      { ...said('user', 'go on'), metadata: { turnContinued: true } },
+      said('assistant', 'booked'),
+    ]
+    server.answer = () => {
+      runIs(id, 'completed', ...saved)
+      return 'booked'
+    }
+    await panel.run((s) => s.retryLastTurn())
+    await panel.settle()
+    expect(panel.session().messages).toEqual(saved)
     await panel.unmount()
   })
 })

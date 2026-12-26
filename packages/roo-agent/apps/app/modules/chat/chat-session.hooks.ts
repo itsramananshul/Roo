@@ -46,11 +46,11 @@ import { CHAT_PLATFORM_QUERY_KEYS } from './chat-platform-queries'
 import { useChatRefs } from './chat-refs.hooks'
 import {
   hasLastRequest,
-  lastRequestText,
+  lastRequest,
   retryStep,
   runRetryLastTurn,
   savedAnswer,
-  withRetriedMessageLast,
+  withRetriedTurn,
 } from './chat-retry'
 import { decideChatSend, drainPendingSends } from './chat-send-decision'
 import {
@@ -121,14 +121,22 @@ const getLastUserMessageText = (messages: UIMessage[]) => {
   return ''
 }
 
-const getLastUserMessageFiles = (messages: UIMessage[]) => {
-  for (let index = messages.length - 1; index >= 0; index -= 1) {
-    const message = messages[index]
-    if (message?.role === 'user') {
-      return message.parts.filter((part) => part.type === 'file')
-    }
+/** The message a turn sends. On Try again a note may follow it. */
+const requestToSend = (messages: UIMessage[]) => {
+  const request = lastRequest(messages)
+  const shown = messages.find((message) => message.id === request?.id)
+  return {
+    id: request?.id,
+    text: request?.text ?? '',
+    shown,
+    // The filename travels so the server can name the file in the prompt and
+    // recognize formats browsers leave untyped (.md, .csv).
+    attachments: (shown ? messageFiles(shown) : []).map((file) => ({
+      mediaType: file.mediaType,
+      data: file.url,
+      name: file.filename,
+    })),
   }
-  return []
 }
 
 /** What this client sent in one message, and the tabs it attached to it. */
@@ -170,6 +178,9 @@ export interface ChatSessionOptions {
   /** Called when the user sends a message again from a failure notice. */
   onRetriedSend?: () => void
 }
+
+/** How long Try again waits to hear what became of the message. */
+const RETRY_CHECK_MS = 3_000
 
 const NEWTAB_SYSTEM_PROMPT = `IMPORTANT: The user is chatting from the New Tab page. When performing browser actions, ALWAYS open content in a NEW TAB rather than navigating the current tab. The user's new tab page should remain accessible.`
 
@@ -381,8 +392,9 @@ export const useChatSession = (options?: ChatSessionOptions) => {
     conversationId: string
     target: NonNullable<ConversationRunState['target']>
   }>()
-  // Conversations this panel sent a message to while the agent worked, until
-  // their transcript with it was loaded. Outlives a visit to another chat.
+  // Conversations this panel sent a message to while the agent worked, or
+  // tried one again in, until their transcript with it was loaded. Outlives a
+  // visit to another chat.
   const steeredConversationsRef = useRef(new Set<string>())
   const conversationIdRef = useRef(conversationId)
   /** The conversations this view started, as opposed to opened. */
@@ -575,6 +587,9 @@ export const useChatSession = (options?: ChatSessionOptions) => {
   >(() => false)
   const handedOffSendsRef = useRef(new HandedOffSends())
   const retryingRef = useRef(false)
+  const retryStoppedRef = useRef(false)
+  /** The chat in which Try again is finding out what became of the message. */
+  const [checkingRetryOf, setCheckingRetryOf] = useState<string>()
   /** Whether the shown error is a lost connection, not a refusal or failure. */
   const lostConnectionRef = useRef(false)
   const attachLiveRunRef = useRef<
@@ -625,12 +640,9 @@ export const useChatSession = (options?: ChatSessionOptions) => {
           : null
         const enabledMcpServers = enabledMcpServersRef.current
         const customMcpServers = enabledCustomServersRef.current
-        const lastUserMessage = messages.findLast(
-          (message) => message.role === 'user',
-        )
+        const request = requestToSend(messages)
         const action =
-          lastUserMessage &&
-          sentActionOf(sentActionsRef.current, lastUserMessage)
+          request.shown && sentActionOf(sentActionsRef.current, request.shown)
         // Page awareness is fetched here, at send time, so the turn carries the
         // page as it is now: the active tab always, plus every @-mentioned tab.
         const pageContexts = await readRequestPageContexts(activeTab, action)
@@ -670,17 +682,12 @@ export const useChatSession = (options?: ChatSessionOptions) => {
           persist,
           // Without this the server keeps the failed message and adds it again.
           retry: trigger === 'regenerate-message' || undefined,
+          messageId: request.id,
           declinedApps,
-          // The filename travels so the server can name the file in the
-          // prompt and recognize formats browsers leave untyped (.md, .csv).
-          attachments: getLastUserMessageFiles(messages).map((file) => ({
-            mediaType: file.mediaType,
-            data: file.url,
-            name: file.filename,
-          })),
+          attachments: request.attachments,
         }
 
-        const message = getLastMessageText(messages)
+        const message = request.text
 
         const result = await prepareSidepanelSendMessagesRequest({
           resolveAgentServerUrl,
@@ -816,6 +823,8 @@ export const useChatSession = (options?: ChatSessionOptions) => {
     // server-owned run explicitly. Aborting the fetch alone is intentionally
     // no longer a lifecycle signal.
     const stoppedConversationId = conversationIdRef.current
+    retryStoppedRef.current = true
+    setCheckingRetryOf(undefined)
     const detaching = detachView()
     let stopped = false
     try {
@@ -1797,6 +1806,11 @@ export const useChatSession = (options?: ChatSessionOptions) => {
       // attachment shows it, and without one this view follows it itself. A
       // finished one has them in its history.
       if (state.status !== 'running') {
+        // A message that never got there is only on this screen.
+        if (!hasLastRequest(messagesRef.current, state.messages)) {
+          setPendingSteers(() => [])
+          return
+        }
         steeredConversationsRef.current.delete(id)
         messagesRef.current = state.messages
         setMessages(state.messages)
@@ -1850,9 +1864,10 @@ export const useChatSession = (options?: ChatSessionOptions) => {
   const retryLastTurn = async () => {
     if (retryingRef.current) return
     retryingRef.current = true
+    retryStoppedRef.current = false
+    const conversation = conversationIdRef.current
     try {
-      const conversation = conversationIdRef.current
-      const failedText = lastRequestText(messagesRef.current)
+      const failedId = lastRequest(messagesRef.current)?.id
       let transcript: UIMessage[] | undefined
       const show = (messages: UIMessage[]) => {
         messagesRef.current = messages
@@ -1869,36 +1884,58 @@ export const useChatSession = (options?: ChatSessionOptions) => {
           if (action === 'show-run') return action
           const serverUrl =
             agentUrlRef.current ?? (await resolveAgentServerUrl())
+          // One limit for all questions: sending the message is what counts.
+          const signal = AbortSignal.timeout(RETRY_CHECK_MS)
           const state = await fetchConversationRunState(
             serverUrl,
             id,
             fetch,
-            AbortSignal.timeout(10_000),
+            signal,
           ).catch(() => undefined)
           const shown = messagesRef.current
           if (state) {
             const step = retryStep(shown, state)
-            if (step === 'resend') return step
-            if (state.status !== 'running') transcript = state.messages
-            return step === 'show-run' ? step : 'resend'
+            if (step === 'show-run') {
+              if (state.status !== 'running') transcript = state.messages
+              return step
+            }
+            // What the server kept of the failed turn is what goes on.
+            if (
+              step === 'resend-later' ||
+              hasLastRequest(shown, state.messages)
+            )
+              transcript = state.messages
+            return 'resend'
           }
           if (!lostConnectionRef.current) return 'resend'
-          const saved = await fetchServerConversation(id).catch(() => null)
+          const saved = await fetchServerConversation(id, signal).catch(
+            () => null,
+          )
           if (!saved || !savedAnswer(shown, saved.messages)) return 'resend'
           transcript = saved.messages
           return 'show-run'
         },
-        clearError,
-        // Nor if the user sent something else meanwhile.
+        // The error is only hidden until it is known what happens next, so it
+        // can be tried again if this is stopped or fails.
+        clearError: () => setCheckingRetryOf(conversation),
+        // Nor if the user stopped it or sent something else meanwhile.
         isSameConversation: (id) =>
+          !retryStoppedRef.current &&
           conversationIdRef.current === id &&
-          lastRequestText(messagesRef.current) === failedText,
+          lastRequest(messagesRef.current)?.id === failedId,
         resend: async () => {
-          show(withRetriedMessageLast(transcript ?? messagesRef.current))
-          await runLocalRequest(() => regenerate())
+          clearError()
+          show(withRetriedTurn(transcript ?? messagesRef.current))
+          steeredConversationsRef.current.add(conversation)
+          await runLocalRequest(() => {
+            const sending = regenerate()
+            setCheckingRetryOf(undefined)
+            return sending
+          })
         },
         showRun: async (id) => {
           if (transcript) {
+            clearError()
             show(transcript)
             return
           }
@@ -1906,6 +1943,7 @@ export const useChatSession = (options?: ChatSessionOptions) => {
             agentUrlRef.current ?? (await resolveAgentServerUrl())
           const state = await fetchConversationRunState(serverUrl, id)
           if (conversationIdRef.current !== id) return
+          clearError()
           if (state.status === 'running') {
             await attachLiveRunRef.current(
               id,
@@ -1920,8 +1958,11 @@ export const useChatSession = (options?: ChatSessionOptions) => {
       logError(error, { operation: 'retry-last-turn' })
     } finally {
       retryingRef.current = false
+      setCheckingRetryOf(undefined)
     }
   }
+  const isCheckingRetry =
+    checkingRetryOf === conversationId && status !== 'streaming'
 
   const resetConversation = () => {
     const previousConversationId = conversationIdRef.current
@@ -1961,7 +2002,7 @@ export const useChatSession = (options?: ChatSessionOptions) => {
     handleAcpModelChange,
     messages,
     sendMessage,
-    status,
+    status: isCheckingRetry ? ('submitted' as const) : status,
     stop,
     providers,
     selectedProvider,
@@ -1979,7 +2020,7 @@ export const useChatSession = (options?: ChatSessionOptions) => {
       setRestoreAttempt((value) => value + 1)
     },
     agentUrlError,
-    chatError,
+    chatError: isCheckingRetry ? undefined : chatError,
     retryLastTurn,
     handleSelectProvider,
     getActionForMessage,
