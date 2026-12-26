@@ -50,8 +50,11 @@ export interface ConversationInputSendInput {
 }
 
 export interface ConversationInputProps {
-  /** Returning false means nothing was sent: the draft stays in the box. */
-  onSend: (input: ConversationInputSendInput) => boolean
+  /**
+   * False means nothing was sent: the draft stays in the box. It also stays,
+   * unchanged, until the answer is there.
+   */
+  onSend: (input: ConversationInputSendInput) => Promise<boolean>
   /**
    * Merged provider/agent picker shown only on the `home` variant. Lets the
    * composer target either an LLM provider (Roo, etc.) or a named agent.
@@ -473,6 +476,8 @@ export const ConversationInput: FC<ConversationInputProps> = ({
   const stagingCountRef = useRef(0)
   const [isStaging, setIsStaging] = useState(false)
   const [isDragOver, setIsDragOver] = useState(false)
+  const sendingRef = useRef(false)
+  const [isSending, setIsSending] = useState(false)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const isConversation = variant === 'conversation'
@@ -543,9 +548,9 @@ export const ConversationInput: FC<ConversationInputProps> = ({
   // and block input until the current turn finishes.
   const queueAware = Boolean(onStop)
 
-  const handleSend = () => {
+  const handleSend = async () => {
     const text = input.trim()
-    if (disabled || isStaging) return
+    if (disabled || isStaging || sendingRef.current) return
     if (streaming && !queueAware) return
     if (!text && attachments.length === 0) return
     // A send the server would refuse keeps the draft and says why.
@@ -554,7 +559,14 @@ export const ConversationInput: FC<ConversationInputProps> = ({
       setAttachmentError(refused)
       return
     }
-    if (onSend({ text, attachments, selectedTabs }) === false) return
+    sendingRef.current = true
+    setIsSending(true)
+    try {
+      if (!(await onSend({ text, attachments, selectedTabs }))) return
+    } finally {
+      sendingRef.current = false
+      setIsSending(false)
+    }
     setInput('')
     setAttachments([])
     setSelectedTabs([])
@@ -670,7 +682,7 @@ export const ConversationInput: FC<ConversationInputProps> = ({
                   !event.nativeEvent.isComposing
                 ) {
                   event.preventDefault()
-                  handleSend()
+                  void handleSend()
                 }
               }}
               onPaste={handlePaste}
@@ -679,6 +691,7 @@ export const ConversationInput: FC<ConversationInputProps> = ({
                 placeholder ?? `Message ${selectedProvider?.name ?? 'agent'}...`
               }
               disabled={disabled}
+              readOnly={isSending}
               className={cn(
                 'resize-none border-none bg-transparent px-0 shadow-none focus-visible:ring-0 dark:bg-transparent',
                 // Fixed sizing (the height is set from the content in code) and
@@ -723,7 +736,13 @@ export const ConversationInput: FC<ConversationInputProps> = ({
             attachmentsEnabled={attachmentsEnabled}
             sendButton={
               <HomeSendButton
-                disabled={!hasContent || isStaging || !!disabled || streaming}
+                disabled={
+                  !hasContent ||
+                  isStaging ||
+                  isSending ||
+                  !!disabled ||
+                  streaming
+                }
                 onClick={handleSend}
               />
             }
