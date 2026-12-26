@@ -43,6 +43,40 @@ describe('act text-entry readback', () => {
     expect(text).toContain('does not match')
   })
 
+  it('fills ref and value when an empty fields list comes along', async () => {
+    const filled: string[] = []
+    const session = {
+      ...mockSession(editor('hello')),
+      input: () => ({
+        fill: async (ref: string, value: string) => {
+          filled.push(`${ref}=${value}`)
+        },
+        readField: async () => editor('hello'),
+      }),
+    } as unknown as BrowserSession
+    const result = await executeTool(
+      act,
+      {
+        page: 0,
+        kind: 'fill',
+        ref: 'e2',
+        value: 'hello',
+        fields: [],
+        diff: 'none',
+      },
+      { session },
+    )
+    expect(filled).toEqual(['e2=hello'])
+    expect(textOf(result)).toContain('Field e2')
+
+    const nothing = await executeTool(
+      act,
+      { page: 0, kind: 'fill', fields: [], diff: 'none' },
+      { session },
+    )
+    expect(nothing?.isError).toBe(true)
+  })
+
   it('reports no mismatch when the field holds the filled value', async () => {
     const result = await executeTool(
       act,
