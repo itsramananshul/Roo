@@ -600,7 +600,8 @@ describe('a run whose end was never reported', () => {
       endChat(run, 'completed')
       if (reported) claims.settle({ ...run, retryInMinutes: 1, failed: true })
       now += 60_000
-      const retry = claim('a', { ...at(0), ...how, attempt: 2 })
+      const again = { attempt: 2, retryOf: run.runId }
+      const retry = claim('a', { ...at(0), ...how, ...again })
       expect(await claims.claim(retry)).toMatchObject({
         state: 'granted',
         resumed: true,
@@ -617,9 +618,37 @@ describe('a run whose end was never reported', () => {
     expect(await claims.claim(next)).toMatchObject({ resumed: false })
     endChat(next, 'failed')
     claims.settle({ ...next, retryInMinutes: 1, failed: true })
-    const retry = claim('a', { slot: undefined, attempt: 2 })
+    const again = { attempt: 2, retryOf: next.runId }
+    const retry = claim('a', { slot: undefined, ...again })
     expect(await claims.claim(retry)).toMatchObject({ resumed: false })
   })
+
+  it.each([
+    ['its profile closed', true],
+    ['its end got lost', false],
+  ])(
+    'gives a retry only the answer of the run it retries (%s)',
+    async (_name, closes) => {
+      const claims = setUp()
+      const close = open(claims, 'a')
+      open(claims, 'b')
+      const older = claim('a', closes ? {} : { slot: undefined })
+      await claims.claim(older)
+      if (closes) close()
+      await Bun.sleep(GRACE_MS * 3)
+      endedChats.set(older.conversationId, 'completed')
+      const mine = claim('b', { slot: undefined })
+      expect(await claims.claim(mine)).toMatchObject({ resumed: false })
+      endedChats.set(mine.conversationId, 'failed')
+      claims.settle({ ...mine, retryInMinutes: 1, failed: true })
+      const again = { attempt: 2, retryOf: mine.runId }
+      const retry = claim('b', { slot: undefined, ...again })
+      expect(await claims.claim(retry)).toMatchObject({
+        resumed: false,
+        run: { runId: retry.runId },
+      })
+    },
+  )
 
   it('ignores the late end from a profile that lost the run to another', async () => {
     const claims = setUp()

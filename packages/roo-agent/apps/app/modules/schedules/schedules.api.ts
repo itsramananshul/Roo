@@ -63,7 +63,12 @@ export async function putScheduledJob(job: ScheduledJob): Promise<void> {
 export async function claimScheduledRun(
   jobId: string,
   claim: ThisWorker &
-    RunIdentity & { slot?: string; slotStart?: number; patient?: boolean },
+    RunIdentity & {
+      retryOf?: string
+      slot?: string
+      slotStart?: number
+      patient?: boolean
+    },
 ) {
   const client = await jobsClient()
   const response = await client[':jobId'].claim.$post({
