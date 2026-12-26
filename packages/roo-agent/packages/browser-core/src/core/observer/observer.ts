@@ -112,6 +112,12 @@ export class Observer {
     return this.frames.resolveFrameTarget(this.pageId, frameId).session
   }
 
+  /** Session of a frame that runs in its own process; undefined for any other. */
+  ownFrameSession(frameId: FrameId): ProtocolApi | undefined {
+    const target = this.frames.resolveFrameTarget(this.pageId, frameId)
+    return target.frameSession ? target.session : undefined
+  }
+
   private async capture(): Promise<CaptureResult> {
     const pageSession = await this.pages.getSession(this.pageId)
     for (let attempt = 0; attempt < MAX_STABLE_CAPTURE_ATTEMPTS; attempt++) {
