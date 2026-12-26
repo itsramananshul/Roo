@@ -246,7 +246,8 @@ export class Input {
         await dispatchClick(session, coords.x, coords.y, 'left', 3, 0)
       }
     }
-    await typeText(keys, value, opts.signal)
+    // The Tab key would leave the field and lose the rest of the value.
+    await typeText(keys, value, opts.signal, { tabsAsText: true })
     return coords
   }
 
