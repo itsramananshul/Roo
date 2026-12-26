@@ -389,6 +389,30 @@ describe('BrowserMcpModule', () => {
     expect(result.content[0]?.text).toContain('active conversation run')
   })
 
+  it('refuses calls of a cancelled turn until the agent begins the next one', async () => {
+    const { browserMcp: runtime, runs } = moduleFixture()
+    const conversationId = crypto.randomUUID()
+    const lease = runtime.createLease({
+      conversationId,
+      readOnly: false,
+      outputFileAccess: createBrowserOutputFileAccess(),
+    })
+    const server = inspect(runtime.createMcpServer({ leaseToken: lease.token }))
+    const call = async () =>
+      (await server._registeredTools.tabs.handler({ action: 'active' })).isError
+    const first = new AbortController()
+    runs.start(conversationId, 'first-run')
+    lease.beginTurn?.(first.signal)
+    expect(await call()).toBeUndefined()
+
+    first.abort()
+    runs.start(conversationId, 'second-run')
+    expect(await call()).toBe(true)
+
+    lease.beginTurn?.(new AbortController().signal)
+    expect(await call()).toBeUndefined()
+  })
+
   it('applies conversation-running and read-only guards to managed connectors', async () => {
     const getUserIntegrations = mock(async () => [])
     const klavis = new KlavisService({
@@ -423,6 +447,12 @@ describe('BrowserMcpModule', () => {
     const finished =
       await server._registeredTools.connector_mcp_servers.handler({})
     expect(finished.isError).toBe(true)
+    expect(getUserIntegrations).toHaveBeenCalledTimes(1)
+
+    lease.beginTurn?.(AbortSignal.abort())
+    runs.start(conversationId, 'run-after-stop')
+    const late = await server._registeredTools.connector_mcp_servers.handler({})
+    expect(late.isError).toBe(true)
     expect(getUserIntegrations).toHaveBeenCalledTimes(1)
 
     const readOnlyConversationId = crypto.randomUUID()

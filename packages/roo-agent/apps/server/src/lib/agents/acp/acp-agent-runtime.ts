@@ -70,6 +70,11 @@ export interface AcpAgentStreamInput {
   messages: UIMessage[]
   browserContext?: BrowserContext
   abortSignal?: AbortSignal
+  /**
+   * Called right before the first prompt of this turn is sent. An earlier turn
+   * that was cancelled has ended by then, or its process was restarted.
+   */
+  onAgentReady?: () => void
   onFinish?: (result: {
     messages: UIMessage[]
     isAborted: boolean
@@ -82,7 +87,7 @@ export interface AcpAgentStreamInput {
  */
 export type AcpAgentWarmInput = Omit<
   AcpAgentStreamInput,
-  'messages' | 'onFinish'
+  'messages' | 'onAgentReady' | 'onFinish'
 >
 
 interface ActiveAcpSession {
@@ -363,6 +368,7 @@ export class AcpAgentRuntime {
           throw error
         },
       )
+      input.onAgentReady?.()
 
       // One UI response spans a possible pre-prompt resume retry. The failed
       // attempt must not create an empty assistant reply or persist its error.
