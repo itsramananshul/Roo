@@ -167,16 +167,19 @@ async function wrongRow(
   }
   if (live.pinned === 'id') return undefined
   const control = bundle.name || bundle.text || ''
-  const now = quoted(rowLabel(live.text, control))
+  // Found by its text, or as one of several, it is not at the recorded place.
+  const placed = found.alone && found.via !== 'text'
+  const now =
+    placed && live.text
+      ? `${quoted(rowLabel(live.text, control))} is at that place now`
+      : 'its place on the page has changed'
   if (!bundle.row) {
     if (!live.text || !risky) return undefined
-    return `this step was recorded without noting which row it is for, and ${now} is at that place now; use the row the task means`
+    return `this step was recorded without noting which row it is for, and ${now}; use the row the task means`
   }
-  if (live.same && found.alone && found.via !== 'text') return undefined
+  if (live.same && placed) return undefined
   if (live.pinned === 'attribute' && found.alone && !risky) return undefined
-  return live.same || !live.text
-    ? 'its place on the page has changed'
-    : `${now} is at that place now`
+  return now
 }
 
 /** The target in the one row that says the recorded text, wherever it is. */
