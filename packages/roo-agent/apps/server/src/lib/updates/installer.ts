@@ -15,7 +15,7 @@
 
 import { type ChildProcess, execFile, spawn } from 'node:child_process'
 import { constants, existsSync } from 'node:fs'
-import { access, chmod, writeFile } from 'node:fs/promises'
+import { access, chmod, rename, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { logger } from '../logger'
 import { MACOS_INSTALL_HELPER_SCRIPT } from './macos-install-helper'
@@ -100,8 +100,11 @@ export async function startMacInstall(options: {
   const scriptPath = join(options.updatesDir, INSTALL_HELPER_NAME)
   const logPath = join(options.updatesDir, 'install.log')
   const resultPath = join(options.updatesDir, INSTALL_RESULT_NAME)
-  await writeFile(scriptPath, MACOS_INSTALL_HELPER_SCRIPT, { mode: 0o700 })
-  await chmod(scriptPath, 0o700)
+  // A new file each time: a helper that is still running reads on in its own.
+  const freshPath = `${scriptPath}.${process.pid}`
+  await writeFile(freshPath, MACOS_INSTALL_HELPER_SCRIPT, { mode: 0o700 })
+  await chmod(freshPath, 0o700)
+  await rename(freshPath, scriptPath)
 
   const parent = options.env ?? process.env
   // A minimal, explicit environment: the helper needs nothing from the server
