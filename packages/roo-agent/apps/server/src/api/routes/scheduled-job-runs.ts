@@ -13,6 +13,7 @@ import { computeRunDiff } from '../../lib/schedules/run-diff'
 import {
   dbScheduledJobRunStore,
   type ScheduledJobRunStore,
+  UnknownJobError,
 } from '../../lib/schedules/run-store'
 import type { Env } from '../types'
 import { isTrustedAppRequest } from '../utils/request-auth'
@@ -121,13 +122,19 @@ export function createScheduledJobRunRoutes(
                   input,
                 )
               : undefined
-          const run = await store.upsert({
-            ...input,
-            id,
-            diffFromPrevious,
-            // A run can finish after it was already recorded as interrupted.
-            error: input.status === 'completed' ? null : input.error,
-          })
+          const run = await store
+            .upsert({
+              ...input,
+              id,
+              diffFromPrevious,
+              // A run can finish after it was already recorded as interrupted.
+              error: input.status === 'completed' ? null : input.error,
+            })
+            .catch((error) => {
+              if (error instanceof UnknownJobError) return null
+              throw error
+            })
+          if (!run) return c.json({ error: 'Unknown scheduled job' }, 404)
           // Every write, not just the first: a run is written twice, when it
           // starts and when it finishes, and pruning is bounded and idempotent.
           // The import path deliberately does not prune, so it stays additive.

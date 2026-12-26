@@ -32,11 +32,28 @@ export type ScheduledJobRunUpsert = Omit<
  */
 export const MAX_RUNS_PER_JOB = 15
 
+/** The run's job was deleted, and its history with it. */
+export class UnknownJobError extends Error {
+  constructor() {
+    super('Unknown scheduled job')
+  }
+}
+
+/** A run refers to nothing but its job. */
+function isMissingJob(error: unknown): boolean {
+  if (!(error instanceof Error)) return false
+  return (
+    ('code' in error && error.code === 'SQLITE_CONSTRAINT_FOREIGNKEY') ||
+    isMissingJob(error.cause)
+  )
+}
+
 export interface ScheduledJobRunStore {
   list(): Promise<ScheduledJobRunRow[]>
   get(id: string): Promise<ScheduledJobRunRow | null>
   /** Insert or replace by id. A run is written once when it starts and again
-   * when it finishes, so this is the ordinary write path. */
+   * when it finishes, so this is the ordinary write path. Throws an
+   * UnknownJobError when the job is gone. */
   upsert(row: ScheduledJobRunUpsert): Promise<ScheduledJobRunRow>
   remove(id: string): Promise<boolean>
   /** Drops all but the newest `keep` runs of a job. Returns how many went. */
@@ -79,6 +96,9 @@ async function upsert(row: ScheduledJobRunUpsert): Promise<ScheduledJobRunRow> {
       set: { ...row, createdAt: undefined, updatedAt: now },
     })
     .returning()
+    .catch((error) => {
+      throw isMissingJob(error) ? new UnknownJobError() : error
+    })
   return saved
 }
 

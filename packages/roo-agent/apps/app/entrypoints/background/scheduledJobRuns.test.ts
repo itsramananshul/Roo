@@ -27,6 +27,7 @@ mock.module('@/modules/schedules/schedules.api', () => ({
   announceScheduledRuns: async () => {},
   reportScheduledRunOutcome: async () => {},
   stopScheduledJobRun: async () => {},
+  TaskGoneError: class extends Error {},
   listRunsWithLiveIdsOrNull: async () => ({
     runs: [...runs.values()],
     liveRunIds: [],
