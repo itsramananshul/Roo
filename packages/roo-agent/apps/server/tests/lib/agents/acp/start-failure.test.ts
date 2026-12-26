@@ -54,6 +54,11 @@ for await (const line of require('node:readline').createInterface({ input: proce
   } else if (r.method === 'session/new' && mode.startsWith('turn:')) say({ id: r.id, result: { sessionId: 's' } })
   else if (r.method === 'session/new') {
     if (mode === 'drop') process.exit(1)
+    if (mode === 'quotes') {
+      const request = JSON.stringify({ rules: ['Bash(curl -H "Authorization: Bearer ' + process.env.KEY + '" *)'], prompt: 'If a site needs it, the user must log in. ' + 'x'.repeat(1500) })
+      say({ id: r.id, error: { code: -32603, message: 'Internal error', data: { details: 'Invalid settings: ' + request } } })
+      continue
+    }
     say({ id: r.id, error: errors[mode] })
   }
 }
@@ -203,6 +208,7 @@ describe.skipIf(process.platform === 'win32')('describeStartFailure', () => {
     ['crash', 'My Agent closed while it was starting.'],
     ['drop', 'My Agent closed while it was starting.'],
     ['other', 'My Agent could not start.'],
+    ['quotes', 'My Agent could not start.'],
   ])('%s: %s', async (mode, expected) => {
     const message = await failure(mode)
     expect(message).toStartWith(expected)

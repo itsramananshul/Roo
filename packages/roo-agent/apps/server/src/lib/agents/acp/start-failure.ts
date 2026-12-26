@@ -255,9 +255,26 @@ function isAgentReply(error: ErrorPart): boolean {
 /** What the agent said. Its command can hold any words, so that is left out. */
 function errorText({ message, data, acp }: ErrorPart): string {
   if (String(message).startsWith(QUOTES_COMMAND)) return ''
+  const words = withoutRequest(String(message))
   try {
-    return [message, JSON.stringify(data), JSON.stringify(acp)].join('\n')
+    const more = [data, acp].map((value) =>
+      JSON.stringify(value, (_key, part) =>
+        typeof part === 'string' ? withoutRequest(part) : part,
+      ),
+    )
+    return [words, ...more].join('\n')
   } catch {
-    return String(message)
+    return words
   }
+}
+
+/** Longer than anything an agent says about itself. */
+const REQUEST_CHARS = 1_000
+
+/**
+ * An agent may repeat the whole request it could not read. That holds Roo's
+ * instructions, which speak of signing in, and rules with "Authorization".
+ */
+function withoutRequest(text: string): string {
+  return text.length > REQUEST_CHARS ? (text.split('{')[0] ?? '') : text
 }
