@@ -1,0 +1,365 @@
+/**
+ * @license
+ * Copyright 2026 Roo contributors
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import type { BrowserSession } from '@roo/browser-core/core/session'
+import { tabOwnershipOf } from '@roo/browser-core/core/tab-ownership'
+import { DownloadTracker } from '@roo/browser-mcp/tools/downloads-tracker'
+import { AskUserBroker } from '../../../src/lib/ask-user/ask-user-broker'
+import {
+  type DownloadRun,
+  RiskyDownloads,
+} from '../../../src/lib/risky-downloads/risky-downloads'
+
+type Handler = (event: Record<string, unknown>) => void
+
+const AGENT = 'conversation:c1'
+const OTHER_AGENT = 'conversation:c2'
+const OUTSIDE = 'mcp:client'
+const AGENT_TAB = 1
+const OTHER_AGENT_TAB = 2
+const OUTSIDE_TAB = 3
+const USER_TAB = 9
+
+let dir: string
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), 'roo-risky-'))
+})
+afterEach(() => rmSync(dir, { recursive: true, force: true }))
+
+function setup(options: Partial<DownloadRun> = {}) {
+  const handlers = new Map<string, Handler>()
+  const fire = (event: string, payload: Record<string, unknown>) =>
+    handlers.get(event)?.(payload)
+  const cancelled: string[] = []
+  const tracker = new DownloadTracker(
+    {
+      on: (event: string, handler: Handler) => handlers.set(event, handler),
+      setDownloadBehavior: async () => {},
+      cancelDownload: async ({ guid }: { guid: string }) => {
+        cancelled.push(guid)
+        fire('downloadProgress', { guid, state: 'canceled' })
+      },
+    } as never,
+    () => 0,
+    (frameId) => Number(frameId) || undefined,
+  )
+  const session = {
+    pageOfFrame: async (frameId: string) =>
+      frameId.startsWith('frame-in-')
+        ? { targetId: frameId.slice(9), tabId: Number(frameId.slice(9)) }
+        : undefined,
+    pages: {
+      getInfo: (pageId: number) => ({
+        tabId: pageId,
+        targetId: String(pageId),
+      }),
+    },
+    pageUi: {
+      supported: true,
+      ensureTargetDiscovery: async () => {},
+      // The agent's tab opened tab 4, which opened tab 5; the user's opened 6.
+      recentPopups: () => [
+        { targetId: '4', openerPageId: AGENT_TAB },
+        { targetId: '5', openerPageId: 4 },
+        { targetId: '6', openerPageId: USER_TAB },
+      ],
+    },
+  } as unknown as BrowserSession
+  const claim = (tabId: number, id: string) =>
+    tabOwnershipOf(session).claim(tabId, { id, label: id })
+  claim(AGENT_TAB, AGENT)
+  claim(OTHER_AGENT_TAB, OTHER_AGENT)
+  claim(OUTSIDE_TAB, OUTSIDE)
+
+  const broker = new AskUserBroker()
+  const asked: string[] = []
+  const seen = new Set<string>()
+  broker.subscribe((pending) => {
+    for (const { id, question } of pending) {
+      if (!seen.has(id)) asked.push(question)
+      seen.add(id)
+    }
+  })
+  const told: string[] = []
+  const stop = new AbortController()
+  const run = (conversationId: string): DownloadRun => ({
+    conversationId,
+    runId: `run-${conversationId}`,
+    accessMode: 'auto',
+    attended: true,
+    signal: stop.signal,
+    tell: (markdown) => {
+      told.push(markdown)
+      return true
+    },
+    ...options,
+  })
+  const guard = new RiskyDownloads({
+    session,
+    tracker,
+    broker,
+    runOf: (ownerId) =>
+      ownerId === OUTSIDE ? 'outside' : run(ownerId.split(':')[1]),
+  })
+
+  let next = 0
+  /** A page in `tabId` starts a download; `finish` puts the file on disk. */
+  const start = (name: string, frame: number | string, url?: string) => {
+    const guid = `g${next++}`
+    const path = join(dir, `${guid}-${name}`)
+    fire('downloadWillBegin', {
+      guid,
+      frameId: String(frame),
+      url: url ?? `https://files.example/${name}`,
+      suggestedFilename: name,
+    })
+    const finish = () => {
+      writeFileSync(path, 'harmless')
+      fire('downloadProgress', {
+        guid,
+        state: 'completed',
+        receivedBytes: 8,
+        totalBytes: 8,
+        filePath: path,
+      })
+    }
+    return { guid, path, finish }
+  }
+  const answer = async (approved: boolean, text?: string) => {
+    while (broker.list().length === 0) await Bun.sleep(5)
+    broker.answer(broker.list()[0].id, { approved, text })
+  }
+  return { answer, asked, broker, cancelled, guard, start, stop, told }
+}
+
+describe('Auto and Manual', () => {
+  for (const accessMode of ['auto', 'manual'] as const) {
+    it(`${accessMode}: a yes keeps the file`, async () => {
+      const t = setup({ accessMode })
+      const file = t.start('setup.exe', AGENT_TAB)
+      file.finish()
+      const report = t.guard.report(AGENT, {})
+      await t.answer(true)
+      expect(await report).toEqual([
+        'The user was told that "setup.exe" may be harmful and still wants it.',
+      ])
+      expect(existsSync(file.path)).toBe(true)
+      expect(t.told).toEqual([])
+      expect(t.asked).toEqual([
+        'I think this file may be harmful: setup.exe\nIt comes from files.example. Do you still want to download it?',
+      ])
+    })
+
+    it(`${accessMode}: a no deletes a file that already arrived`, async () => {
+      const t = setup({ accessMode })
+      const file = t.start('setup.exe', AGENT_TAB)
+      file.finish()
+      expect(existsSync(file.path)).toBe(true)
+      const report = t.guard.report(AGENT, {})
+      await t.answer(false, 'wrong one')
+      expect((await report)[0]).toContain('was not downloaded')
+      expect((await report)[0]).toContain('the user said no')
+      expect((await report)[0]).toContain('Their note: wrong one')
+      expect(existsSync(file.path)).toBe(false)
+    })
+  }
+
+  it('a no cancels a file that is still arriving', async () => {
+    const t = setup()
+    const file = t.start('setup.exe', AGENT_TAB)
+    const report = t.guard.report(AGENT, {})
+    await t.answer(false)
+    expect((await report)[0]).toContain('was not downloaded')
+    expect(t.cancelled).toEqual([file.guid])
+  })
+
+  it('shows the whole double ending', async () => {
+    const t = setup()
+    t.start('invoice.pdf.exe', AGENT_TAB)
+    const report = t.guard.report(AGENT, {})
+    await t.answer(false)
+    await report
+    expect(t.asked[0]).toContain('invoice.pdf.exe')
+  })
+
+  it('names the site for a file the page made itself', async () => {
+    const t = setup()
+    t.start('made.command', AGENT_TAB, 'blob:https://app.example/1-2-3')
+    const report = t.guard.report(AGENT, {})
+    await t.answer(false)
+    await report
+    expect(t.asked[0]).toContain('It comes from app.example.')
+  })
+
+  it('asks once per file and site in a run', async () => {
+    const t = setup()
+    t.start('setup.exe', AGENT_TAB)
+    const first = t.guard.report(AGENT, {})
+    await t.answer(false)
+    await first
+    const again = t.start('setup.exe', AGENT_TAB)
+    again.finish()
+    expect((await t.guard.report(AGENT, {}))[0]).toContain('was not downloaded')
+    expect(existsSync(again.path)).toBe(false)
+    expect(t.asked).toHaveLength(1)
+
+    t.start('setup.exe', AGENT_TAB, 'https://elsewhere.example/setup.exe')
+    const third = t.guard.report(AGENT, {})
+    await t.answer(true)
+    await third
+    expect(t.asked).toHaveLength(2)
+  })
+
+  it('removes the file and frees the call when the run is stopped', async () => {
+    const t = setup()
+    const file = t.start('setup.exe', AGENT_TAB)
+    file.finish()
+    const report = t.guard.report(AGENT, { signal: t.stop.signal })
+    while (t.broker.list().length === 0) await Bun.sleep(5)
+    t.stop.abort(new Error('stopped'))
+    await expect(report).rejects.toThrow('stopped')
+    await Bun.sleep(20)
+    expect(t.broker.list()).toEqual([])
+    expect(existsSync(file.path)).toBe(false)
+  })
+
+  it('removes the file when the run ends with the question open', async () => {
+    const t = setup()
+    const file = t.start('setup.exe', AGENT_TAB)
+    file.finish()
+    while (t.broker.list().length === 0) await Bun.sleep(5)
+    t.broker.withdrawConversation('c1')
+    await Bun.sleep(20)
+    expect(existsSync(file.path)).toBe(false)
+  })
+
+  it('hands back before a client gives up, then gives the answer', async () => {
+    const t = setup()
+    const file = t.start('setup.exe', AGENT_TAB)
+    file.finish()
+    const [waiting] = await t.guard.report(AGENT, { budgetMs: 30 })
+    expect(waiting).toContain('have not answered yet')
+    expect(waiting).toContain(file.guid)
+    expect(await t.guard.refusal(file.guid, { budgetMs: 10 })).toContain(
+      'have not answered yet',
+    )
+    await t.answer(false)
+    expect(await t.guard.refusal(file.guid, {})).toContain('the user said no')
+    expect(await t.guard.report(AGENT, {})).toEqual([])
+  })
+
+  it('does not hang where nobody can answer: the file is not kept', async () => {
+    const t = setup({ attended: false })
+    const file = t.start('setup.exe', AGENT_TAB)
+    file.finish()
+    expect((await t.guard.report(AGENT, {}))[0]).toContain(
+      'nobody is there to say whether they want it',
+    )
+    expect(existsSync(file.path)).toBe(false)
+    expect(t.asked).toEqual([])
+  })
+})
+
+describe('Full access', () => {
+  it('keeps the file, asks nothing and says so in the chat', async () => {
+    const t = setup({ accessMode: 'full' })
+    const file = t.start('setup.exe', AGENT_TAB)
+    file.finish()
+    expect(await t.guard.report(AGENT, {})).toEqual([
+      '"setup.exe" may be harmful. Roo has told the user so in the chat.',
+    ])
+    expect(existsSync(file.path)).toBe(true)
+    expect(t.asked).toEqual([])
+    expect(t.told).toHaveLength(1)
+    expect(t.told[0]).toContain('`setup.exe` may be harmful')
+  })
+
+  it('leaves telling to the final answer when nobody is watching', async () => {
+    const t = setup({ accessMode: 'full', attended: false })
+    t.start('setup.exe', AGENT_TAB).finish()
+    expect((await t.guard.report(AGENT, {}))[0]).toContain(
+      'Say so in your final answer',
+    )
+  })
+
+  it('does not let a file name format the message', async () => {
+    const t = setup({ accessMode: 'full' })
+    t.start('a`**b**[x](y).exe', AGENT_TAB)
+    await t.guard.report(AGENT, {})
+    expect(t.told[0]).toContain("`a'**b**[x](y).exe`")
+  })
+})
+
+describe('whose download it is', () => {
+  it('leaves harmless files alone', async () => {
+    const t = setup()
+    for (const name of ['photo.png', 'report.pdf']) {
+      const file = t.start(name, AGENT_TAB)
+      file.finish()
+      expect(await t.guard.refusal(file.guid, {})).toBeUndefined()
+      expect(existsSync(file.path)).toBe(true)
+    }
+    expect(await t.guard.report(AGENT, {})).toEqual([])
+    expect(t.asked).toEqual([])
+    expect(t.told).toEqual([])
+  })
+
+  it("leaves the user's own downloads alone", async () => {
+    const t = setup()
+    const file = t.start('setup.exe', USER_TAB)
+    file.finish()
+    expect(await t.guard.report(AGENT, {})).toEqual([])
+    expect(await t.guard.refusal(file.guid, {})).toBeUndefined()
+    expect(existsSync(file.path)).toBe(true)
+    expect(t.asked).toEqual([])
+    expect(t.told).toEqual([])
+  })
+
+  it('reports a file only to the agent that started it', async () => {
+    const t = setup({ accessMode: 'full' })
+    t.start('setup.exe', OTHER_AGENT_TAB)
+    expect(await t.guard.report(AGENT, {})).toEqual([])
+    expect(await t.guard.report(OTHER_AGENT, {})).toHaveLength(1)
+  })
+
+  it('follows frames and opened tabs back to the agent', async () => {
+    for (const frame of [`frame-in-${AGENT_TAB}`, 4, 5, 'frame-in-5']) {
+      const t = setup({ accessMode: 'full' })
+      t.start('setup.exe', frame)
+      expect(await t.guard.report(AGENT, {})).toHaveLength(1)
+    }
+    const t = setup({ accessMode: 'full' })
+    t.start('setup.exe', 6)
+    t.start('setup.exe', `frame-in-${USER_TAB}`)
+    expect(await t.guard.report(AGENT, {})).toEqual([])
+  })
+
+  it("counts a download from nobody's tab as a running script's", async () => {
+    const t = setup({ accessMode: 'full' })
+    await t.guard.whileScriptRuns(AGENT, async () => {
+      t.start('setup.exe', 'opened-by-the-script')
+      t.start('other.exe', OTHER_AGENT_TAB)
+    })
+    expect((await t.guard.report(AGENT, {}))[0]).toContain('"setup.exe"')
+    expect((await t.guard.report(OTHER_AGENT, {}))[0]).toContain('"other.exe"')
+    expect(await t.guard.report(AGENT, {})).toEqual([])
+  })
+
+  it('has an outside program tell its user', async () => {
+    const t = setup()
+    const file = t.start('setup.exe', OUTSIDE_TAB)
+    file.finish()
+    expect((await t.guard.report(OUTSIDE, {}))[0]).toContain(
+      '"setup.exe" may be harmful. Tell the user so',
+    )
+    expect(existsSync(file.path)).toBe(true)
+    expect(t.asked).toEqual([])
+  })
+})

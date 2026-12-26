@@ -18,6 +18,7 @@ import {
 } from '@roo/browser-core/core/tab-ownership'
 import type { BrowserOutputFileAccess } from '@roo/browser-mcp/output-file'
 import { withBrowserOutputFileAccess } from '@roo/browser-mcp/output-file'
+import { startCallBudget } from '@roo/browser-mcp/tools/call-budget'
 import {
   executeTool,
   type ToolContext,
@@ -32,6 +33,7 @@ import {
 import { siteRecipeRecorder } from '../../../lib/action-cache/site-recipes'
 import { getActionLedger } from '../../../lib/action-ledger/action-ledger-store'
 import { logger } from '../../../lib/logger'
+import type { RiskyDownloads } from '../../../lib/risky-downloads/risky-downloads'
 import type { ActiveConversationRun } from '../conversation-runs'
 import type { ConversationTabGroups } from './conversation-tab-groups'
 import { applyActionCache } from './effects/action-cache'
@@ -58,6 +60,11 @@ export interface BrowserToolCall {
   context: ToolContext
   lease?: BrowserMcpLeaseScope
   run?: ActiveConversationRun
+  /** Asks or warns about files that may be harmful (lib/risky-downloads). */
+  riskyDownloads?: Pick<
+    RiskyDownloads,
+    'watch' | 'report' | 'refusal' | 'whileScriptRuns'
+  >
   readOnly: boolean
   source: string
   trace: BrowserToolPageTrace
@@ -115,7 +122,7 @@ export async function dispatchBrowserTool(
   const rejection = runGuards(call)
   if (rejection) return rejection
 
-  const result = await executeBrowserTool(call)
+  const result = await executeWithDownloadCheck(call)
   collectDeclaredPageEffects(call, result)
   return runEffects({
     call,
@@ -157,19 +164,53 @@ export async function runEffects(
   return result
 }
 
+/**
+ * Runs the call, then adds what became of any risky download its caller has
+ * started, waiting for the user's answer where they are asked.
+ */
+async function executeWithDownloadCheck(
+  call: BrowserToolCall,
+): Promise<ToolResult> {
+  const { riskyDownloads } = call
+  if (!riskyDownloads) return await executeBrowserTool(call)
+  const budget = startCallBudget(call.context)
+  // Before anything can start one: without events a download goes unseen.
+  await riskyDownloads.watch().catch(() => undefined)
+  const { caller } = call.context
+  if (!caller) return await executeBrowserTool(call)
+  const result =
+    call.tool.name === 'run'
+      ? await riskyDownloads.whileScriptRuns(caller.id, () =>
+          executeBrowserTool(call),
+        )
+      : await executeBrowserTool(call)
+  const messages = await riskyDownloads.report(caller.id, {
+    signal: callSignal(call),
+    budgetMs: budget.remainingMs(),
+  })
+  if (messages.length === 0) return result
+  return {
+    ...result,
+    content: [
+      ...result.content,
+      ...messages.map((text) => ({ type: 'text' as const, text })),
+    ],
+  }
+}
+
+/** Stop cancels a call through its request signal and the run's own. */
+function callSignal(call: BrowserToolCall): AbortSignal | undefined {
+  const signals = [call.context.signal, call.run?.signal].filter(
+    (signal): signal is AbortSignal => signal !== undefined,
+  )
+  return signals.length > 1 ? AbortSignal.any(signals) : signals[0]
+}
+
 async function executeBrowserTool(call: BrowserToolCall): Promise<ToolResult> {
   // No wall-clock cutoff: a tool call (a long OCR, a sandbox build, a slow
   // page) runs until it finishes. Stop still cancels it through the client's
   // request signal and the run's own abort signal.
-  const signals = [call.context.signal, call.run?.signal].filter(
-    (signal): signal is AbortSignal => signal !== undefined,
-  )
-  const signal =
-    signals.length === 0
-      ? undefined
-      : signals.length === 1
-        ? signals[0]
-        : AbortSignal.any(signals)
+  const signal = callSignal(call)
   const session = call.run
     ? trackBrowserSessionPages(
         call.context.session,
@@ -186,6 +227,9 @@ async function executeBrowserTool(call: BrowserToolCall): Promise<ToolResult> {
       session,
       signal,
       stopSignal: call.run?.signal,
+      downloadRefusal: (guid, options) =>
+        call.riskyDownloads?.refusal(guid, options) ??
+        Promise.resolve(undefined),
       // A playbook or scheduled run being recorded, or an ordinary chat run
       // learning site recipes, asks act for locators.
       captureLocators:

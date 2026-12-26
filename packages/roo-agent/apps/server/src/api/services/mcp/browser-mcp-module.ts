@@ -9,6 +9,7 @@ import { tabOwnershipOf } from '@roo/browser-core/core/tab-ownership'
 import { createBrowserMcpServer } from '@roo/browser-mcp/mcp-server'
 import type { BrowserOutputFileAccess } from '@roo/browser-mcp/output-file'
 import { BROWSER_TOOLS } from '@roo/browser-mcp/registry'
+import { downloadsOf } from '@roo/browser-mcp/tools/downloads-tracker'
 import type {
   ToolContext,
   ToolDefinition,
@@ -24,6 +25,10 @@ import {
 } from '../../../lib/ask-user/ask-user-broker'
 import { logger } from '../../../lib/logger'
 import { PageAccess } from '../../../lib/page-access/page-access'
+import {
+  type DownloadRun,
+  RiskyDownloads,
+} from '../../../lib/risky-downloads/risky-downloads'
 import { shouldLogToolRegistration } from '../../../tools/registration-log-sampling'
 import type {
   ActiveConversationRun,
@@ -165,6 +170,9 @@ export class BrowserMcpModule {
     BrowserOutputFileAccess,
     PageAccess
   >()
+  private riskyDownloads: RiskyDownloads | undefined
+  /** The lease each conversation last made a call with. */
+  private readonly activeLeases = new Map<string, LeaseRecord>()
 
   constructor(private readonly deps: BrowserMcpModuleDeps) {
     this.tabGroups =
@@ -217,6 +225,9 @@ export class BrowserMcpModule {
       revoke: () => {
         if (this.leases.get(record.token) === record) {
           this.leases.delete(record.token)
+        }
+        if (this.activeLeases.get(record.conversationId) === record) {
+          this.activeLeases.delete(record.conversationId)
         }
       },
     }
@@ -345,12 +356,14 @@ export class BrowserMcpModule {
           ...(run && { pageGate: this.pageGate(lease, run) }),
         }
       : context
+    if (lease && run) this.activeLeases.set(lease.conversationId, lease)
     const done = lease && this.countCall(lease.conversationId)
     try {
       return await dispatchBrowserTool({
         tool,
         args,
         context: leasedContext,
+        riskyDownloads: this.downloadGuard(),
         lease,
         run,
         readOnly,
@@ -391,6 +404,36 @@ export class BrowserMcpModule {
       const left = (openCalls.get(conversationId) ?? 1) - 1
       if (left > 0) openCalls.set(conversationId, left)
       else openCalls.delete(conversationId)
+    }
+  }
+
+  /** Undefined for a browser connection that reports no downloads. */
+  private downloadGuard(): RiskyDownloads | undefined {
+    const session = this.deps.browserSession
+    const tracker = this.riskyDownloads ? undefined : downloadsOf(session)
+    if (tracker) {
+      this.riskyDownloads = new RiskyDownloads({
+        session,
+        tracker,
+        runOf: (ownerId) => this.downloadRun(ownerId),
+      })
+    }
+    return this.riskyDownloads
+  }
+
+  /** Who a download from a tab of `ownerId` belongs to right now. */
+  private downloadRun(ownerId: string): DownloadRun | 'outside' | undefined {
+    const conversationId = conversationIdOfOwner(ownerId)
+    if (conversationId === undefined) return 'outside'
+    const run = this.deps.conversationRuns.activeRun(conversationId)
+    if (!run) return undefined
+    return {
+      conversationId,
+      runId: run.runId,
+      accessMode: this.activeLeases.get(conversationId)?.accessMode ?? 'full',
+      attended: run.panelsVisible,
+      signal: run.signal,
+      tell: (markdown) => run.tellUser(markdown),
     }
   }
 

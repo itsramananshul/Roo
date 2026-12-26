@@ -1,3 +1,4 @@
+import { rm } from 'node:fs/promises'
 import { ExclusiveLane } from '@roo/browser-core/core/exclusive-lane'
 import type { PageInfo } from '@roo/browser-core/core/pages'
 import type { BrowserSession } from '@roo/browser-core/core/session'
@@ -45,6 +46,11 @@ export interface DownloadRecord {
   progressAt: number
   /** True once Chromium sent a progress event (its folder is fixed by then). */
   reported?: boolean
+  /**
+   * All bytes are in, but the browser keeps the file behind its own warning
+   * and Roo cannot release it (see DownloadTracker.release).
+   */
+  held?: boolean
   finishedAt?: number
   seq: number
   /** Frame that started it (a tab's main frame id is its target id). */
@@ -75,6 +81,9 @@ type BrowserDomain = Pick<
 
 const MAX_RECORDS = 100
 
+/** How long discard() waits for the browser to confirm a cancel. */
+const DISCARD_WAIT_MS = 5_000
+
 /**
  * A download that receives no bytes for this long is reported back to the
  * agent as stalled (still in progress, nothing cancelled): a stuck server or a
@@ -84,7 +93,15 @@ const MAX_RECORDS = 100
  */
 export const DOWNLOAD_STALL_CHECK_IN_MS = 60_000
 /** Overridable in tests only. */
-export const downloadTiming = { stallCheckInMs: DOWNLOAD_STALL_CHECK_IN_MS }
+export const downloadTiming = {
+  stallCheckInMs: DOWNLOAD_STALL_CHECK_IN_MS,
+  /**
+   * A download whose bytes are all in finishes at once, unless the browser
+   * holds it behind a warning. Nothing reports that, so it is told by this
+   * much silence.
+   */
+  heldAfterMs: 2_000,
+}
 
 /** Milliseconds since an in-progress download last received data, when it is stalled. */
 export function stalledForMs(
@@ -93,11 +110,15 @@ export function stalledForMs(
 ): number | undefined {
   if (record.state !== 'inProgress') return undefined
   const idle = now - record.progressAt
-  return idle >= downloadTiming.stallCheckInMs ? idle : undefined
+  return record.held || idle >= downloadTiming.stallCheckInMs ? idle : undefined
 }
+
+/** Sends a browser command the protocol types do not know yet. */
+type RawSend = (method: string, params: { guid: string }) => Promise<unknown>
 
 export class DownloadTracker {
   private readonly records = new Map<string, DownloadRecord>()
+  private readonly startListeners = new Set<(record: DownloadRecord) => void>()
   private readonly listeners = new Set<(record: DownloadRecord) => void>()
   private nextSeq = 1
   private enabledEpoch = -1
@@ -122,6 +143,7 @@ export class DownloadTracker {
     /** The address of the page a frame id belongs to, when known. */
     private readonly pageOf: (frameId: string) => string | undefined = () =>
       undefined,
+    private readonly rawSend?: RawSend,
   ) {
     browser.on('downloadWillBegin', (event: DownloadWillBeginEvent) => {
       const record: DownloadRecord = {
@@ -145,6 +167,7 @@ export class DownloadTracker {
       }
       this.records.set(event.guid, record)
       this.trim()
+      for (const listener of this.startListeners) listener(record)
       this.emit(record)
     })
     browser.on('downloadProgress', (event: DownloadProgressEvent) => {
@@ -224,6 +247,80 @@ export class DownloadTracker {
 
   async cancel(guid: string): Promise<void> {
     await this.browser.cancelDownload({ guid })
+  }
+
+  /** Calls `listener` for every download, whoever started it, as it begins. */
+  onStart(listener: (record: DownloadRecord) => void): void {
+    this.startListeners.add(listener)
+  }
+
+  /**
+   * Leaves nothing of a download behind: cancels it, or deletes the file if
+   * it finished first. False when the file could not be removed.
+   */
+  async discard(guid: string): Promise<boolean> {
+    const record = this.records.get(guid)
+    if (!record) return false
+    if (record.state === 'inProgress') {
+      await this.cancel(guid).catch(() => {})
+      record.held = false
+      await this.waitForFinish(guid, undefined, DISCARD_WAIT_MS)
+    }
+    if (record.state === 'completed' && record.filePath) {
+      try {
+        // The exact file the browser reported for this download.
+        await rm(record.filePath, { force: true })
+      } catch {
+        return false
+      }
+      record.state = 'canceled'
+      record.filePath = undefined
+    }
+    return record.state === 'canceled'
+  }
+
+  /**
+   * Lets a download that may be kept past the browser's own warning. The
+   * browser holds some files (by type, or fetched over an insecure
+   * connection) until someone presses Keep in its download list.
+   * `Browser.keepDownload` does that; browsers without it leave the record
+   * `held`, so waits return at once and say so.
+   */
+  release(guid: string): void {
+    void this.releaseWhenHeld(guid).catch(() => {})
+  }
+
+  private async releaseWhenHeld(guid: string): Promise<void> {
+    await this.waitForFolder(guid)
+    await this.keep(guid)
+    // The browser may only decide to hold the file once it is all there.
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const check = (record: DownloadRecord) => {
+      if (record.guid !== guid) return
+      clearTimeout(timer)
+      if (record.state !== 'inProgress') {
+        this.listeners.delete(check)
+        return
+      }
+      if (!record.totalBytes || record.receivedBytes < record.totalBytes) return
+      timer = setTimeout(async () => {
+        this.listeners.delete(check)
+        if ((await this.keep(guid)) || record.state !== 'inProgress') return
+        record.held = true
+        this.emit(record)
+      }, downloadTiming.heldAfterMs)
+    }
+    this.listeners.add(check)
+    const current = this.records.get(guid)
+    if (current) check(current)
+  }
+
+  /** True when the browser was holding the download and has released it. */
+  private async keep(guid: string): Promise<boolean> {
+    const result = await this.rawSend?.('Browser.keepDownload', {
+      guid,
+    }).catch(() => undefined)
+    return (result as { kept?: boolean } | undefined)?.kept === true
   }
 
   cursor(): number {
@@ -359,7 +456,7 @@ export class DownloadTracker {
     checkInMs?: number,
   ): Promise<DownloadRecord> {
     const current = this.records.get(guid)
-    if (current && current.state !== 'inProgress') {
+    if (current && (current.state !== 'inProgress' || current.held)) {
       return Promise.resolve(current)
     }
     return new Promise((resolve, reject) => {
@@ -388,7 +485,7 @@ export class DownloadTracker {
       }
       const onRecord = (record: DownloadRecord) => {
         if (record.guid !== guid) return
-        if (record.state !== 'inProgress') done(record)
+        if (record.state !== 'inProgress' || record.held) done(record)
         else watchStall()
       }
       const onAbort = () => done(null, abortReason(signal))
@@ -454,6 +551,7 @@ export function downloadsOf(
         : 0,
     (frameId) => frameOriginTab(session, frameId)?.tabId,
     (frameId) => frameOriginTab(session, frameId)?.url,
+    (protocol as { rawSend?: RawSend }).rawSend?.bind(protocol),
   )
   trackers.set(protocol, tracker)
   return tracker
@@ -540,5 +638,8 @@ export function formatDownload(record: DownloadRecord, claimerId = ''): string {
 export function stallNote(record: DownloadRecord): string {
   const idle = stalledForMs(record)
   if (idle === undefined) return ''
+  if (record.held) {
+    return " The browser is holding this file behind its own warning. To save it without that, cancel it and click the same element with `download`. If there is nothing to click, tell the user to press Keep in the browser's download list."
+  }
   return ` No data has arrived for ${Math.round(idle / 1000)} s: the site may have stopped sending, or the browser may be holding it for a prompt (a dangerous-file warning, a save dialog). Check the page or \`downloads\` list; wait again if it should resume, or cancel it.`
 }

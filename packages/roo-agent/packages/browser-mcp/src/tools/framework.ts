@@ -88,6 +88,15 @@ export interface ToolContext {
    */
   pageGate?: PageGate
   /**
+   * Set by the server for conversations: resolves once it is settled whether
+   * a download may be kept (the user may be asked first), with the reason
+   * when it may not. Called before its path is given to the agent.
+   */
+  downloadRefusal?: (
+    guid: string,
+    options: { signal?: AbortSignal; budgetMs?: number },
+  ) => Promise<string | undefined>
+  /**
    * Where `act` writes down commit actions (place order, pay, send...) before
    * running them, so a retried step cannot do one twice; see action-ledger.ts.
    * The server passes a ledger that survives restarts. Undefined: no

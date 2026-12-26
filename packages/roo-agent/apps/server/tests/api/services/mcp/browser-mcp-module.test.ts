@@ -870,6 +870,118 @@ describe('BrowserMcpModule', () => {
       expect(result.isError).toBeUndefined()
     })
   })
+
+  describe('an agent that downloads a file that may be harmful', () => {
+    /** Opening a tab on `url` downloads it, as Chromium does for a file. */
+    function openFile(
+      turn: { accessMode?: 'auto' | 'manual' | 'full' } | 'outside',
+      name = 'setup.exe',
+    ) {
+      const handlers = new Map<string, (event: unknown) => void>()
+      const cancelled: string[] = []
+      const enabled: unknown[] = []
+      const session = browserSession()
+      const newPage = session.pages.newPage.bind(session.pages)
+      Object.assign(session, {
+        protocol: {
+          Browser: {
+            on: (event: string, handler: (event: unknown) => void) =>
+              handlers.set(event, handler),
+            setDownloadBehavior: async (params: unknown) => {
+              enabled.push(params)
+            },
+            cancelDownload: async ({ guid }: { guid: string }) => {
+              cancelled.push(guid)
+              handlers.get('downloadProgress')?.({ guid, state: 'canceled' })
+            },
+          },
+        },
+      })
+      session.pages.newPage = async (url, options) => {
+        const pageId = await newPage(url, options)
+        if (enabled.length > 0) {
+          handlers.get('downloadWillBegin')?.({
+            guid: 'g',
+            frameId: 'target-2',
+            url,
+            suggestedFilename: name,
+          })
+        }
+        options?.onCreated?.(102)
+        return pageId
+      }
+      const { browserMcp, runs } = moduleFixture({ session })
+      const conversationId = crypto.randomUUID()
+      const lease =
+        turn === 'outside'
+          ? undefined
+          : browserMcp.createLease({
+              conversationId,
+              readOnly: false,
+              outputFileAccess: createBrowserOutputFileAccess(),
+              ...turn,
+            })
+      if (lease) runs.start(conversationId, 'run-1')
+      const { tabs } = inspect(
+        browserMcp.createMcpServer(lease && { leaseToken: lease.token }),
+      )._registeredTools
+      const result = tabs
+        .handler({ action: 'new', url: `https://files.example/${name}` })
+        .then(({ content }) => content.map(({ text }) => text).join('\n'))
+      return {
+        result,
+        cancelled,
+        told: runs.told,
+        question: async () => {
+          await Bun.sleep(50)
+          return askUserBroker.list(conversationId)[0]
+        },
+      }
+    }
+
+    it('asks in Auto and Manual, and a no cancels the download', async () => {
+      for (const accessMode of ['auto', 'manual'] as const) {
+        const no = openFile({ accessMode })
+        const asked = await no.question()
+        expect(asked?.question).toContain('may be harmful: setup.exe')
+        askUserBroker.answer(asked?.id ?? '', { approved: false })
+        expect(await no.result).toContain('the user said no')
+        expect(no.cancelled).toEqual(['g'])
+
+        const yes = openFile({ accessMode })
+        askUserBroker.answer((await yes.question())?.id ?? '', {
+          approved: true,
+        })
+        expect(await yes.result).toContain('still wants it')
+        expect(yes.cancelled).toEqual([])
+        expect(yes.told).toEqual([])
+      }
+    })
+
+    it('tells the user in Full access without asking', async () => {
+      const full = openFile({ accessMode: 'full' })
+      expect(await full.question()).toBeUndefined()
+      expect(await full.result).toContain('Roo has told the user so')
+      expect(full.told).toEqual([expect.stringContaining('`setup.exe`')])
+      expect(full.cancelled).toEqual([])
+    })
+
+    it('says so in the result for a program outside Roo', async () => {
+      const outside = openFile('outside')
+      expect(await outside.result).toContain('Tell the user so')
+      expect(outside.cancelled).toEqual([])
+      expect(outside.told).toEqual([])
+    })
+
+    it('adds nothing for a harmless file', async () => {
+      for (const accessMode of ['auto', 'full'] as const) {
+        const pdf = openFile({ accessMode }, 'report.pdf')
+        expect(await pdf.question()).toBeUndefined()
+        expect(await pdf.result).not.toContain('harmful')
+        expect(pdf.told).toEqual([])
+      }
+    })
+  })
 })
 
 class TestConversationRuns {
@@ -883,6 +995,7 @@ class TestConversationRuns {
     runId: string
     tabIds: number[]
   }> = []
+  readonly told: string[] = []
   private readonly active = new Map<string, ActiveConversationRun>()
 
   activeRun(conversationId: string): ActiveConversationRun | undefined {
@@ -908,6 +1021,10 @@ class TestConversationRuns {
       markWorkingTabs: (tabIds) => {
         if (this.active.get(conversationId) !== run) return false
         this.working.push({ conversationId, runId, tabIds: [...tabIds] })
+        return true
+      },
+      tellUser: (markdown) => {
+        this.told.push(markdown)
         return true
       },
     }
