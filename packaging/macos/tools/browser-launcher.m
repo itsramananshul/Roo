@@ -21,6 +21,9 @@
  *     leaves them in a queue file for launch.sh, and opens Roo.app, which
  *     starts the browser properly with them or hands them to the running one.
  *
+ * The updater keeps the old app as Roo.app.previous until the new one works. A
+ * start from in there opens the Roo.app next to it, if there is one.
+ *
  * While Roo runs, macOS sends links straight to the running browser; this
  * launcher only sees the ones that start Roo.
  *
@@ -93,6 +96,24 @@ static int parent(char *path) {
 static int ends_with(const char *s, const char *suffix) {
   size_t n = strlen(s), m = strlen(suffix);
   return n >= m && strcmp(s + n - m, suffix) == 0;
+}
+
+static int has_launch_script(const char *app) {
+  struct stat st;
+  char script[PATH_MAX];
+  snprintf(script, sizeof script, "%s/Contents/Resources/launch.sh", app);
+  return stat(script, &st) == 0;
+}
+
+/* Roo.app.previous (or .previous-2) becomes the Roo.app next to it. */
+static void leave_previous(char *app) {
+  char current[PATH_MAX];
+  strlcpy(current, app, sizeof current);
+  char *name = strrchr(current, '/');
+  char *end = name ? strstr(name, ".app.previous") : NULL;
+  if (!end) return;
+  end[strlen(".app")] = '\0';
+  if (has_launch_script(current)) strlcpy(app, current, PATH_MAX);
 }
 
 static int data_root(char *out, size_t size) {
@@ -350,11 +371,8 @@ int main(int argc, char **argv) {
     strlcpy(outer, dir, sizeof outer);
     int ok = 1;
     for (int i = 0; i < 5 && ok; i++) ok = parent(outer);
-    struct stat st;
-    char launch_script[PATH_MAX];
-    snprintf(launch_script, sizeof launch_script,
-             "%s/Contents/Resources/launch.sh", outer);
-    if (ok && ends_with(outer, ".app") && stat(launch_script, &st) == 0) {
+    if (ok) leave_previous(outer);
+    if (ok && ends_with(outer, ".app") && has_launch_script(outer)) {
       if (for_web_app) return start_for_web_app(outer);
       if (has_user_data_dir(argc, argv)) {
         /* launch.sh takes any process with the profile in its arguments for the
