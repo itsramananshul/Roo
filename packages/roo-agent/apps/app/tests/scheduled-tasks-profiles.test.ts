@@ -105,6 +105,7 @@ class Profile {
   alarms = () => this.ask<string[]>('alarms')
   notifications = () => this.ask<string[]>('notifications')
   profileId = () => this.ask<string>('profileId')
+  fly = (zone: string) => this.ask<null>('zone', zone)
   advance = (minutes: number) => this.ask<null>('advance', String(minutes))
 
   /** The pending alarm of that kind, fired as soon as it is there. */
@@ -400,6 +401,71 @@ describe('a scheduled task with two browser profiles open', () => {
     await a.fireDue()
     await chatCount(1)
     expect((await chats())[0]?.apps).toEqual(['gmail'])
+  })
+})
+
+describe('a journey with two browser profiles open', () => {
+  /** Both have an alarm for 14:00 in New York, where it is that time. */
+  async function inNewYork(localTime: string): Promise<[Profile, Profile]> {
+    const [a, b] = [await Profile.open('a'), await Profile.open('b')]
+    const minutes = (Date.parse(`${localTime}-04:00`) - Date.now()) / 60_000
+    await advance(minutes, a, b)
+    const setUp = Date.now() + (minutes - 24 * 60) * 60_000
+    await saveJob({
+      scheduleTime: '14:00',
+      homeProfileId: await a.profileId(),
+      homeSince: setUp,
+      createdAt: setUp,
+    })
+    for (const each of [a, b]) {
+      await each.fly('America/New_York')
+      await each.startup()
+      await until(async () => (await each.alarms()).length > 0)
+    }
+    return [a, b]
+  }
+
+  it('runs once on a day that has its time twice', async () => {
+    const [a, b] = await inNewYork('2030-06-10T13:59:59')
+    await advance(1, a, b)
+    await a.fireDue()
+    await chatCount(1)
+    await b.fireDue()
+    await endChat(0)
+    await runsBecome('completed')
+    await a.fly('America/Los_Angeles')
+    await b.fly('America/Los_Angeles')
+    await settle()
+    await advance(180, a, b)
+    // The one it was not made in asks first.
+    await b.fireDue()
+    await settle()
+    await a.fireDue()
+    await settle()
+    expect(await chats()).toHaveLength(1)
+    await advance(24 * 60, a, b)
+    await a.fireDue()
+    await chatCount(2)
+  })
+
+  it('says once that a day was jumped over', async () => {
+    const [a, b] = await inNewYork('2030-06-10T13:00:00')
+    await b.fly('Asia/Tokyo')
+    await a.fly('Asia/Tokyo')
+    await runsBecome('failed')
+    await settle()
+    expect((await runs()).map((run) => run.error)).toEqual([
+      expect.stringContaining('Did not run on June 10'),
+    ])
+    const shown = await Promise.all([a.notifications(), b.notifications()])
+    expect(shown.flat()).toHaveLength(1)
+    // 02:00 there: twelve hours to go.
+    await advance(12 * 60, a, b)
+    await b.fireDue()
+    await a.fireDue()
+    await chatCount(1)
+    await settle()
+    expect(await chats()).toHaveLength(1)
   })
 })
 

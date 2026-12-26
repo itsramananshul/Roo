@@ -38,7 +38,13 @@ issues.
 ### How tasks run
 
 - The browser times the runs. At startup, Roo runs an enabled task once to catch up if
-  it missed a run while closed and hasn’t run in the last 24 hours.
+  it missed a run while closed: a daily task if it hasn’t run today, others if they
+  haven’t run in the last 24 hours.
+- A daily task goes by the local time of your computer and runs at most once on each
+  local day, also when you travel. If a change of time zone skips its time that day, Roo
+  runs it when it notices the change. If it skips the whole rest of the day, the task
+  does not run for that day, and **Results** and a notification say so. Tasks that run
+  every few minutes or hours keep their rhythm.
 - With several browser profiles open, each run happens once: in the profile where the task
   was created, last edited or last switched on, with the apps connected there. If that
   profile is closed, another open one runs it.

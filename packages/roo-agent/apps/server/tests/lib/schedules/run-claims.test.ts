@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from 'bun:test'
 import type {
+  DayRun,
   ScheduledJobRow,
   ScheduledJobRunRow,
 } from '../../../src/lib/db/schema'
@@ -10,14 +11,21 @@ const GRACE_MS = 20
 let now = 0
 let home: string | null = null
 let homeSince: number | null = null
+let daysRun: DayRun[] | null = null
 const rows = new Map<string, ScheduledJobRunRow>()
+
+const job = () =>
+  ({ id: JOB, homeProfileId: home, homeSince, daysRun }) as ScheduledJobRow
 
 function setUp({ sinceStart = 60 * 60_000 } = {}) {
   now = 0
   const claims = new RunClaims({
     jobs: {
-      get: async () =>
-        ({ id: JOB, homeProfileId: home, homeSince }) as ScheduledJobRow,
+      get: async () => job(),
+      list: async () => [job()],
+      setDaysRun: async (_id, days) => {
+        daysRun = days
+      },
       adopt: async (_id, profileId) => {
         home ??= profileId
       },
@@ -64,7 +72,65 @@ const open = (claims: RunClaims, profile: string, ownSetup = false) =>
 beforeEach(() => {
   home = null
   homeSince = null
+  daysRun = null
   rows.clear()
+})
+
+describe('the local days of a daily job', () => {
+  const HOUR = 60 * 60_000
+  const on = (day: string, overrides: Partial<RunClaim> = {}) =>
+    claim('a', { slot: `daily-1400-${day}`, day, ...overrides })
+
+  it('have one run each, also after a restart', async () => {
+    expect((await setUp().claim(on('2026-06-10'))).state).toBe('granted')
+    const restarted = setUp()
+    expect((await restarted.claim(on('2026-06-10'))).state).toBe('done')
+    expect((await restarted.claim(on('2026-06-09'))).state).toBe('granted')
+    expect((await restarted.claim(on('2026-06-11'))).state).toBe('granted')
+    expect(daysRun?.map(({ day }) => day)).toEqual([
+      '2026-06-10',
+      '2026-06-09',
+      '2026-06-11',
+    ])
+  })
+
+  it('leave room for the retry and the take-over of a run', async () => {
+    await setUp().claim(on('2026-06-10'))
+    const retry = on('2026-06-10', { attempt: 2 })
+    expect((await setUp().claim(retry)).state).toBe('granted')
+    const again = on('2026-06-10', { again: true })
+    expect((await setUp().claim(again)).state).toBe('granted')
+    expect(daysRun).toHaveLength(1)
+  })
+
+  it('come again when the clock was set back by days', async () => {
+    const claims = setUp({ sinceStart: 48 * HOUR })
+    const ahead = on('2026-06-12')
+    await claims.claim(ahead)
+    claims.settle({ ...ahead, slot: 'daily-1400-2026-06-12' })
+    now = HOUR
+    await claims.forgetFutureRuns()
+    now = 48 * HOUR
+    expect((await claims.claim(on('2026-06-12'))).state).toBe('granted')
+  })
+
+  it('do not come again when it was set back by an hour', async () => {
+    const claims = setUp({ sinceStart: 48 * HOUR })
+    await claims.claim(on('2026-06-12'))
+    now = 47 * HOUR
+    await claims.forgetFutureRuns()
+    const restarted = setUp({ sinceStart: 48 * HOUR })
+    expect((await restarted.claim(on('2026-06-12'))).state).toBe('done')
+  })
+
+  it('count for a job set up while the clock was ahead', async () => {
+    home = 'a'
+    homeSince = 100 * HOUR
+    const slotStart = 40 * HOUR
+    const claims = setUp({ sinceStart: 40 * HOUR })
+    const answer = await claims.claim(on('2026-06-10', { slotStart }))
+    expect(answer.state).toBe('granted')
+  })
 })
 
 describe('scheduled run claims', () => {

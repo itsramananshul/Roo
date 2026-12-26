@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import type { DayRun } from '../db/schema'
 import { logger } from '../logger'
 import type { ScheduledJobRunStore } from './run-store'
 import type { ScheduledJobStore } from './schedule-store'
@@ -15,6 +16,10 @@ const RETRY_GRACE_MS = 30_000
 /** Just after a start, other profiles may still be opening. */
 const STARTUP_MS = 45_000
 const MAX_SLOTS_PER_JOB = 100
+/** Days a daily job remembers; a flight can go back to the day before. */
+const MAX_DAYS_PER_JOB = 7
+/** A run this far in the future was before the clock was set back. */
+const CLOCK_SET_BACK_MS = 12 * 60 * 60_000
 
 const INTERRUPTED_MESSAGE =
   'Interrupted: the browser closed or restarted during this run'
@@ -43,6 +48,10 @@ export interface RunClaim extends WorkerIdentity, RunIdentity {
   slot?: string
   /** When that occurrence began. */
   slotStart?: number
+  /** The local day of a daily job's occurrence; it runs once on each. */
+  day?: string
+  /** Another look at an occurrence that a different profile had. */
+  again?: boolean
   /** This profile asks again before the occurrence is over, so it can wait. */
   patient?: boolean
 }
@@ -102,7 +111,7 @@ interface Worker extends WorkerIdentity {
 const occurrenceKey = (jobId: string, slot: string) => `${jobId} ${slot}`
 
 interface RunClaimsDeps {
-  jobs: Pick<ScheduledJobStore, 'get' | 'adopt'>
+  jobs: Pick<ScheduledJobStore, 'get' | 'adopt' | 'list' | 'setDaysRun'>
   runs: Pick<ScheduledJobRunStore, 'get' | 'upsert'>
   now?: () => number
   reconnectGraceMs?: number
@@ -149,8 +158,9 @@ export class RunClaims {
 
   async claim(claim: RunClaim): Promise<ClaimAnswer> {
     const home = await this.homeOf(claim)
+    const daysRun = claim.day ? await this.daysRun(claim.jobId) : []
     // No await from here to the end of the decision, or two could be granted.
-    const answer = this.decide(claim, home)
+    const answer = this.decide(claim, home, daysRun)
     if (answer.state !== 'granted') return answer
 
     const { runId } = answer.run
@@ -164,7 +174,22 @@ export class RunClaims {
     // It can ask before its connection is up, but must connect to keep the run.
     if (worker.connections === 0) this.expectReconnect(worker)
     if (answer.resumed) await this.reopenRow(runId)
+    await this.recordDay(claim, daysRun)
     return answer
+  }
+
+  /**
+   * Forgets the runs from before the clock was set back by a day or more. The
+   * same days and hours come again, and must not count as done.
+   */
+  async forgetFutureRuns(): Promise<void> {
+    for (const slots of this.occurrences.values()) this.dropFuture(slots)
+    for (const { id, daysRun } of await this.deps.jobs.list()) {
+      const past = daysRun?.filter(({ at }) => !this.isFuture(at))
+      if (past && past.length < (daysRun?.length ?? 0)) {
+        await this.deps.jobs.setDaysRun(id, past)
+      }
+    }
   }
 
   /**
@@ -215,7 +240,42 @@ export class RunClaims {
     this.occurrences.delete(jobId)
   }
 
-  private decide(claim: RunClaim, home: Home | null): ClaimAnswer {
+  private isFuture(at: number): boolean {
+    return at > this.now() + CLOCK_SET_BACK_MS
+  }
+
+  private dropFuture(slots: Map<string, Occurrence>): void {
+    for (const [slot, { state, run }] of slots) {
+      if (state === 'done' && this.isFuture(run.startedAt)) slots.delete(slot)
+    }
+  }
+
+  private async daysRun(jobId: string): Promise<DayRun[]> {
+    const job = await this.deps.jobs.get(jobId)
+    return (job?.daysRun ?? []).filter(({ at }) => !this.isFuture(at))
+  }
+
+  private async recordDay(
+    { jobId, day }: RunClaim,
+    daysRun: DayRun[],
+  ): Promise<void> {
+    if (!day || daysRun.some((run) => run.day === day)) return
+    const days = [...daysRun, { day, at: this.now() }].slice(-MAX_DAYS_PER_JOB)
+    try {
+      await this.deps.jobs.setDaysRun(jobId, days)
+    } catch (error) {
+      logger.warn('Could not record the day of a scheduled run', {
+        jobId,
+        error: error instanceof Error ? error.message : String(error),
+      })
+    }
+  }
+
+  private decide(
+    claim: RunClaim,
+    home: Home | null,
+    daysRun: DayRun[],
+  ): ClaimAnswer {
     const { runId, conversationId, startedAt, attempt } = claim
     const run = { runId, conversationId, startedAt, attempt }
     const slots = this.slotsOf(claim.jobId)
@@ -225,6 +285,7 @@ export class RunClaims {
       return { state: 'granted', run, resumed: false }
     }
 
+    this.dropFuture(slots)
     const known = slots.get(claim.slot)
     if (known?.state === 'done') return { state: 'done' }
     if (known?.state === 'running' && !this.isNextAttempt(known, claim)) {
@@ -243,6 +304,9 @@ export class RunClaims {
       run.attempt = known.run.attempt + 1
     } else {
       if (this.cameBeforeSetUp(claim, home)) return { state: 'done' }
+      // Not in this process, or in another time zone.
+      const ran = daysRun.some(({ day }) => day === claim.day)
+      if (ran && claim.attempt === 1 && !claim.again) return { state: 'done' }
       if (this.shouldWaitForAnother(claim, home)) return { state: 'busy' }
       // A new occurrence replaces whatever is left of the ones before it.
       this.finishIdle(slots, 'retrying', 'lost')
@@ -301,7 +365,9 @@ export class RunClaims {
       claim.attempt === 1 &&
       claim.slotStart !== undefined &&
       typeof home?.since === 'number' &&
-      claim.slotStart <= home.since
+      claim.slotStart <= home.since &&
+      // Else the clock was set back since the job was set up.
+      home.since <= this.now()
     )
   }
 

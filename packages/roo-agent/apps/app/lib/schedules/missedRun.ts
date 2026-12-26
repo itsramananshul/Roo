@@ -1,32 +1,45 @@
+import { localDay, localTimeOn } from './localDay'
 import type { ScheduledJob, ScheduledJobRun } from './scheduleTypes'
 
 const TWENTY_FOUR_HOURS_MS = 24 * 60 * 60 * 1000
 
 /**
  * Whether the startup catch-up should run `job` now: a run came due while the
- * browser was closed and nothing ran in the last 24 hours. A time that passed
- * before the task was made, edited or resumed was never missed; `updatedAt`
- * covers all three, and Roo's own writes to it come with a run.
+ * browser was closed and nothing ran since: today for a daily job, in the last
+ * 24 hours for the others. A time that passed before the task was made, edited
+ * or resumed was never missed; `updatedAt` covers all three, and Roo's own
+ * writes to it come with a run.
  */
 export function missedRunDue(
   job: ScheduledJob,
   runs: readonly ScheduledJobRun[],
   now: Date,
 ): boolean {
-  const setUpAt = new Date(job.updatedAt).getTime()
+  const updatedAt = new Date(job.updatedAt).getTime()
+  // One in the future was written before the clock was set back.
+  const setUpAt = updatedAt > now.getTime() ? 0 : updatedAt
   const own = runs.filter((run) => run.jobId === job.id)
-  const cutoff = now.getTime() - TWENTY_FOUR_HOURS_MS
-  if (own.some((run) => new Date(run.startedAt).getTime() > cutoff)) {
-    return false
-  }
   if (own.some((run) => run.status === 'running')) return false
 
   if (job.scheduleType === 'daily' && job.scheduleTime) {
-    const [hours, minutes] = job.scheduleTime.split(':').map(Number)
-    const scheduledToday = new Date(now.getTime())
-    scheduledToday.setHours(hours, minutes, 0, 0)
-    if (now.getTime() < scheduledToday.getTime()) return false
-    if (setUpAt >= scheduledToday.getTime()) return false
+    const today = localDay(now)
+    const scheduledToday = localTimeOn(today, job.scheduleTime)
+    if (now.getTime() < scheduledToday) return false
+    if (setUpAt >= scheduledToday) return false
+    // A flight makes days longer or shorter than 24 hours.
+    if (job.daysRun) {
+      const byHand = own.some(
+        (run) =>
+          run.status === 'completed' &&
+          localDay(new Date(run.startedAt)) === today,
+      )
+      return !byHand && !job.daysRun.some((run) => run.day === today)
+    }
+  }
+
+  const cutoff = now.getTime() - TWENTY_FOUR_HOURS_MS
+  if (own.some((run) => new Date(run.startedAt).getTime() > cutoff)) {
+    return false
   }
 
   if (

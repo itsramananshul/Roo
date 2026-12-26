@@ -72,6 +72,8 @@ const ClaimSchema = RunRefSchema.extend({
   conversationId: z.string().uuid(),
   startedAt: z.number(),
   slotStart: z.number().optional(),
+  day: z.iso.date().optional(),
+  again: z.boolean().optional(),
   patient: z.boolean().optional(),
 })
 
@@ -140,7 +142,11 @@ export function createScheduledJobRoutes(
 
   return (
     new Hono<Env>()
-      .get('/', async (c) => c.json({ jobs: await store.list() }))
+      .get('/', async (c) => {
+        // A profile asks for the jobs when it sees that the clock changed.
+        await claims.forgetFutureRuns()
+        return c.json({ jobs: await store.list() })
+      })
       .get('/:jobId', zValidator('param', IdParamSchema), async (c) => {
         const job = await store.get(c.req.valid('param').jobId)
         if (!job) return c.json({ error: 'Unknown scheduled job' }, 404)

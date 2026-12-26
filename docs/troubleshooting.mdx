@@ -23,7 +23,7 @@ Automatic learning needs a **model provider** (not only a CLI agent) configured 
 
 ## A scheduled task didn't run
 
-The browser times scheduled tasks, so **Roo has to be open**. When Roo starts, an enabled task that missed its time (and hasn't run in the last 24 hours) runs once to catch up. A run cut short by closing the browser is marked failed ("Interrupted: the browser closed or restarted during this run"). Failed runs are listed under **Scheduled Tasks → Results** with the error.
+The browser times scheduled tasks, so **Roo has to be open**. When Roo starts, an enabled task that missed its time runs once to catch up, unless it has run already: today for a daily task, in the last 24 hours for others. A run cut short by closing the browser is marked failed ("Interrupted: the browser closed or restarted during this run"). Failed runs are listed under **Scheduled Tasks → Results** with the error.
 
 ## A page watch says the page changed when nothing important changed
 

@@ -11,6 +11,7 @@ import {
 } from '../action-cache/action-cache-recorder'
 import { getDb } from '../db'
 import {
+  type DayRun,
   type NewScheduledJobRow,
   type ScheduledJobRow,
   scheduledJobs,
@@ -23,7 +24,7 @@ import {
  */
 export type ScheduledJobUpsert = Omit<
   NewScheduledJobRow,
-  'updatedAt' | 'createdAt'
+  'updatedAt' | 'createdAt' | 'daysRun'
 > & {
   createdAt?: number
 }
@@ -39,6 +40,8 @@ export interface ScheduledJobStore {
    * the catch-up at browser start reads it as the time the job was set up.
    */
   adopt(id: string, profileId: string): Promise<void>
+  /** Replaces the days a daily job ran on. Not an edit either. */
+  setDaysRun(id: string, daysRun: DayRun[]): Promise<void>
 }
 
 async function list(): Promise<ScheduledJobRow[]> {
@@ -68,12 +71,21 @@ async function forgetRecordedSteps(query: string): Promise<void> {
 async function upsert(row: ScheduledJobUpsert): Promise<ScheduledJobRow> {
   const now = Date.now()
   const previous = await get(row.id)
+  // At its new time the job may run today, even if it already did.
+  const timeChanged =
+    previous?.scheduleType !== row.scheduleType ||
+    previous.scheduleTime !== (row.scheduleTime ?? null)
   const [saved] = await getDb()
     .insert(scheduledJobs)
     .values({ ...row, createdAt: row.createdAt ?? now, updatedAt: now })
     .onConflictDoUpdate({
       target: scheduledJobs.id,
-      set: { ...row, createdAt: undefined, updatedAt: now },
+      set: {
+        ...row,
+        createdAt: undefined,
+        updatedAt: now,
+        ...(timeChanged && { daysRun: null }),
+      },
     })
     .returning()
   if (previous && previous.query !== saved.query) {
@@ -98,10 +110,18 @@ async function adopt(id: string, profileId: string): Promise<void> {
     .where(and(eq(scheduledJobs.id, id), isNull(scheduledJobs.homeProfileId)))
 }
 
+async function setDaysRun(id: string, daysRun: DayRun[]): Promise<void> {
+  await getDb()
+    .update(scheduledJobs)
+    .set({ daysRun })
+    .where(eq(scheduledJobs.id, id))
+}
+
 export const dbScheduledJobStore: ScheduledJobStore = {
   list,
   get,
   upsert,
   remove,
   adopt,
+  setDaysRun,
 }
