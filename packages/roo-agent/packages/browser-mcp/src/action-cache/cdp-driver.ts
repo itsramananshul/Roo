@@ -119,6 +119,8 @@ export function createCdpReplayDriver(
     },
     async row(backendNodeId, css, wanted) {
       const page = await pageSession()
+      // The action scrolls there anyway, and a long list may redraw its rows.
+      await page.DOM.scrollIntoViewIfNeeded({ backendNodeId }).catch(() => {})
       const resolved = await page.DOM.resolveNode({ backendNodeId })
       const objectId = resolved.object?.objectId
       if (!objectId) throw new Error('Element is no longer in the page.')

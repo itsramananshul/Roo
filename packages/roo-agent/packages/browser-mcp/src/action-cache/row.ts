@@ -20,7 +20,7 @@ export const ROW_LIB = `
   function rowAttr(n,a){return (n&&n.getAttribute&&n.getAttribute(a))||''}
   function rowTyped(n){
     var e=n.getAttribute&&n.getAttribute('contenteditable');
-    return /^(script|style|template|noscript|input|textarea|select)$/.test(n.localName||'')||(e!=null&&e.toLowerCase()!=='false');
+    return /^(script|style|template|noscript|input|textarea|select)$/.test(n.localName||'')||(e!=null&&e.toLowerCase()!=='false')||/^(textbox|searchbox)$/i.test(rowAttr(n,'role'));
   }
   // All text of a block, hidden text included: what shows can depend on the mouse.
   // Null for one that is far too large to be a row.
@@ -53,9 +53,21 @@ export const ROW_LIB = `
   function rowAlike(a,b){
     if(!a||!b||a.localName!==b.localName)return false;
     var x=rowNorm(rowAttr(a,'class')).split(' '),y=rowNorm(rowAttr(b,'class')).split(' ');
-    if(x[0]&&y[0])return x.some(function(c){return y.indexOf(c)>=0});
+    // "row1" and "row2" are the same class with a number that counts.
+    var bare=function(c){return c.replace(/\\d+/g,'')};
+    if(x[0]&&y[0]){y=y.map(bare);return x.some(function(c){c=bare(c);return !!c&&y.indexOf(c)>=0})}
     var p=rowUp(a);
     return p===rowUp(b)&&!!p&&(p.localName!=='body'||(!x[0]&&!y[0]));
+  }
+  // A field or picture whose content is not in the text of its row.
+  function rowUnsaid(block,el){
+    var all=block.querySelectorAll('input,textarea,select,img,[contenteditable]');
+    for(var i=0;i<all.length;i++){
+      var x=all[i];
+      if(el.contains(x)||/^(hidden|checkbox|radio|button|submit|reset|image)$/i.test(rowAttr(x,'type')))continue;
+      if(x.localName!=='img'||!rowNorm(rowAttr(x,'alt')||rowAttr(x,'aria-label')))return true;
+    }
+    return false;
   }
   // The row, list item or card el is in, or null. First the largest block with
   // only this one of several same-named controls, when another one's block looks
@@ -80,7 +92,10 @@ export const ROW_LIB = `
         return null;
       };
       var mine=thing(el),said=mine&&rowSays(mine,seen);
-      if(said&&said!==own)for(k=1;k<same.length;k++)if(rowAlike(mine,thing(same[k])))return mine;
+      if(said&&(said!==own||rowUnsaid(mine,el)))for(k=1;k<same.length;k++)if(rowAlike(mine,thing(same[k]))){
+        if(seen)seen.blank=said===own;
+        return mine;
+      }
     }
     for(n=el;n&&n!==doc.body;n=rowUp(n)){
       if(!/^(tr|li|article)$/.test(n.localName)&&!/^(row|listitem|article)$/.test(rowAttr(n,'role')))continue;
@@ -97,13 +112,21 @@ export const ROW_LIB = `
     }
     return null;
   }
+  // Whether an address names one thing: it has a long number or key in it, and
+  // no short number, which may just count the rows ("?row=3", "item-2").
+  function rowNamed(href){
+    var parts=href.split(/[^a-z0-9]+/i);
+    return !parts.some(function(p){return /^[a-z]*\\d{1,3}$/i.test(p)})&&
+      parts.some(function(p){return /\\d{4}/.test(p)||(p.length>=8&&/\\d/.test(p))});
+  }
   // How well a selector says which row it is, whatever else moves: 'id' for an
-  // id (of the element or inside its row) or a link's address, 'attribute' for
-  // another attribute, '' for a place. A number may just count the rows.
+  // id (of the element or inside its row) or an address that names one thing,
+  // 'attribute' for another address or attribute, '' for a place. A number may
+  // just count the rows.
   function rowPinned(css,row,doc){
     if(!css)return '';
     if(css.indexOf('[')>0){
-      if(/^a\\[href="(?!#|javascript:)/i.test(css))return 'id';
+      if(/^a\\[href="(?!#|javascript:)/i.test(css))return rowNamed(css.slice(8,-2))?'id':'attribute';
       return /\\d/.test(css)?'':'attribute';
     }
     var id=/^#[^ ]+/.exec(css);
@@ -129,6 +152,8 @@ export interface LiveRow {
   same: boolean
   /** Text of the row the element is in now; missing when it is in none. */
   text?: string
+  /** The row says no more than the element: only a field or picture differs. */
+  blank?: boolean
   /** What the selector goes by; see rowPinned. */
   pinned?: 'id' | 'attribute'
 }
@@ -136,10 +161,12 @@ export interface LiveRow {
 /** Runs on the element: `(css that found it, recorded row text)` -> LiveRow. */
 export const LIVE_ROW_FN = `function(css,wanted){
   ${ROW_LIB}
-  var seen=new Map(),row=rowOf(this,seen);
+  var seen=new Map(),row=rowOf(this,seen),fits=false;
+  try{fits=!!css&&this.matches(css)}catch(e){}
   return {same:!!wanted&&!!rowSaying(this,wanted,seen),
     text:row?rowSays(row,seen):undefined,
-    pinned:row?rowPinned(css,row,this.ownerDocument||document)||undefined:undefined};
+    blank:seen.blank||undefined,
+    pinned:row&&fits?rowPinned(css,row,this.ownerDocument||document)||undefined:undefined};
 }`
 
 /**
