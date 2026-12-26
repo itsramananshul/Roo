@@ -37,6 +37,7 @@ import {
   detectRunningAppBundle,
   resolveCurrentVersion,
 } from './current-version'
+import { missingSpaceMessage } from './disk-space'
 import {
   fetchLatestRelease,
   type GithubRelease,
@@ -128,6 +129,8 @@ export interface UpdateServiceOptions {
   /** Lets tests download from a loopback HTTP server; production needs https. */
   allowLoopbackHttp?: boolean
   spawner?: DetachedSpawner
+  /** Free bytes on the drive of a path; null when unknown. */
+  freeBytes?: (path: string) => Promise<number | null>
   now?: () => number
   env?: NodeJS.ProcessEnv
 }
@@ -440,6 +443,9 @@ export class UpdateService {
       }
       return this.buildStatus(check)
     }
+    await this.requireDiskSpace(asset.size)
+    // Another call can have started the download in the meantime.
+    if (this.downloading) return this.buildStatus(check)
 
     this.downloadPath = null
     this.download = {
@@ -476,6 +482,18 @@ export class UpdateService {
         this.downloading = null
       })
     return this.buildStatus(check)
+  }
+
+  /** Windows: refuses before anything is downloaded or Roo is closed. */
+  private async requireDiskSpace(downloadBytes: number): Promise<void> {
+    if (this.target?.platform !== 'win32' || !this.installDir) return
+    const message = await missingSpaceMessage({
+      downloadBytes,
+      updatesDir: this.updatesDir,
+      installDir: this.installDir,
+      freeBytes: this.options.freeBytes,
+    })
+    if (message) throw new UpdateActionError(message, 409)
   }
 
   /** Resolves when the current download (if any) settles. For tests and callers that wait. */
@@ -540,6 +558,7 @@ export class UpdateService {
         409,
       )
     }
+    await this.requireDiskSpace(0)
 
     try {
       if (this.target.platform === 'darwin') {
