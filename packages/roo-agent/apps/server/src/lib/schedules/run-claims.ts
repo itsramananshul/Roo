@@ -23,6 +23,7 @@ const MAX_SLOTS_PER_JOB = 100
 
 const INTERRUPTED_MESSAGE =
   'Interrupted: the browser closed or restarted during this run'
+const STOPPED_MESSAGE = 'Cancelled by user'
 const UNREPORTED_MESSAGE = 'This run failed, but its error could not be saved'
 
 /** Written by the server when the profile that knew the reason was gone. */
@@ -137,6 +138,8 @@ interface RunClaimsDeps {
   chatStatus?: (
     conversationId: string,
   ) => ConversationRunSnapshot['status'] | undefined
+  /** Ends the work of the agent in a chat; false when there was none. */
+  endChat?: (conversationId: string) => Promise<boolean>
   now?: () => number
   reconnectGraceMs?: number
 }
@@ -162,6 +165,7 @@ export class RunClaims {
   private readonly occurrences = new Map<string, Map<string, Occurrence>>()
   private readonly live = new Map<string, LiveRun>()
   private readonly workers = new Map<string, Worker>()
+  private readonly stopped = new Set<string>()
   private readonly interruptions = new Map<string, Promise<void>>()
   private readonly now: () => number
   private readonly startedAt: number
@@ -238,6 +242,7 @@ export class RunClaims {
     if (this.isHeldByAnother(outcome.runId, outcome.profileId)) return
     const live = this.live.get(outcome.runId)
     this.live.delete(outcome.runId)
+    this.stopped.delete(outcome.runId)
     const slots = this.slotsOf(outcome.jobId)
     // Whoever does the task next carries on with this agent.
     const orphaned =
@@ -289,8 +294,82 @@ export class RunClaims {
     return undefined
   }
 
-  forgetJob(jobId: string): void {
+  /** Stopped runs whose profile, to which it looks like a failure, may ask. */
+  stoppedRunIds(): string[] {
+    return [...this.stopped]
+  }
+
+  /**
+   * Stops a run, whichever profile has it, and frees its task even if nobody
+   * has it any more. False when it was over already.
+   */
+  async stopRun(runId: string, conversationId?: string): Promise<boolean> {
+    const row = await this.deps.runs.get(runId)
+    const occurrence = this.occurrenceOf(runId)
+    const known = this.live.get(runId)?.run ?? occurrence?.run
+    // The server does not know a run it could not be asked about beforehand.
+    const chat = known?.conversationId || conversationId
+    if (row?.status !== 'running' && !this.live.has(runId)) return false
+    this.stopped.add(runId)
+    try {
+      if (chat) await this.endAgent(runId, chat)
+    } catch (error) {
+      this.stopped.delete(runId)
+      throw error
+    }
+    if (occurrence?.run.runId === runId) occurrence.state = 'done'
+    this.live.delete(runId)
+    const latest = await this.deps.runs.get(runId)
+    if (latest?.status === 'running') {
+      await this.deps.runs.upsert({
+        ...latest,
+        status: 'failed',
+        completedAt: this.now(),
+        result: STOPPED_MESSAGE,
+        error: STOPPED_MESSAGE,
+      })
+    }
+    return true
+  }
+
+  /** Forgets a deleted job and ends its runs, which nobody could stop now. */
+  endJob(jobId: string): void {
+    const ended: RunIdentity[] = []
+    for (const { run, state } of this.slotsOf(jobId).values()) {
+      if (state === 'lost') ended.push(run)
+    }
+    for (const live of this.live.values()) {
+      if (live.jobId === jobId) ended.push(live.run)
+    }
     this.occurrences.delete(jobId)
+    for (const { runId, conversationId } of ended) {
+      this.endAgent(runId, conversationId).catch((error) =>
+        logger.warn('Could not end a run of a deleted scheduled job', {
+          jobId,
+          error: error instanceof Error ? error.message : String(error),
+        }),
+      )
+    }
+  }
+
+  private occurrenceOf(runId: string): Occurrence | undefined {
+    for (const slots of this.occurrences.values()) {
+      for (const occurrence of slots.values()) {
+        if (occurrence.run.runId === runId) return occurrence
+      }
+    }
+    return undefined
+  }
+
+  /** A run may not have reached its chat yet, so this waits for it. */
+  private async endAgent(runId: string, conversationId: string): Promise<void> {
+    const { endChat } = this.deps
+    if (!endChat) return
+    while (!(await endChat(conversationId))) {
+      const live = this.live.get(runId)
+      if (!live || this.isOver(live)) return
+      await new Promise((resolve) => setTimeout(resolve, 100))
+    }
   }
 
   private decide(claim: RunClaim, home: Home | null): ClaimAnswer {

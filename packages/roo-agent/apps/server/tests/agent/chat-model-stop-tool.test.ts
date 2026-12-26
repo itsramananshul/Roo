@@ -28,6 +28,7 @@ import { STOPPED_TOOL_ERROR_TEXT } from '../../src/agent/message-validation'
 import { sessionModelConfig } from '../../src/agent/session-store'
 import { ChatService } from '../../src/api/services/chat-service'
 import { ConversationRuns } from '../../src/api/services/conversation-runs'
+import { askUserBroker } from '../../src/lib/ask-user/ask-user-broker'
 
 type Prompt = LanguageModelV3CallOptions['prompt']
 
@@ -100,6 +101,7 @@ function fixture(options: {
     },
   })
   const session: Record<string, unknown> = {}
+  const closePage = mock(async () => {})
   const agent = {
     messages: [...(options.history ?? [])] as UIMessage[],
     toolNames: new Set(['wait_for_page']),
@@ -179,6 +181,7 @@ function fixture(options: {
     browser: {
       resolveTabIds: mock(async () => new Map<number, number>()),
       listPages: mock(async () => []),
+      closePage,
     } as never,
     browserMcp: { createLease: mock(() => ({})) } as never,
     serverPort: 9100,
@@ -215,7 +218,17 @@ function fixture(options: {
       clearTimeout(guard)
     }
   }
-  return { service, runs, agent, prompts, conversationId, send, toolRunning }
+  return {
+    service,
+    runs,
+    agent,
+    prompts,
+    conversationId,
+    send,
+    toolRunning,
+    session,
+    closePage,
+  }
 }
 
 type ToolLikePart = {
@@ -282,6 +295,28 @@ describe.skipIf(!isolated)('model-path Stop during a tool call', () => {
       : undefined
     expect(result).toBeDefined()
     expect(JSON.stringify(result)).toContain(STOPPED_TOOL_ERROR_TEXT)
+  })
+
+  it('ends a scheduled run with its open question and its hidden page', async () => {
+    const f = fixture({ script: () => toolCallParts('call_1') })
+    f.session.scheduledPageId = 7
+    const run = f.send('check the prices')
+    await f.toolRunning
+    askUserBroker.register({
+      conversationId: f.conversationId,
+      kind: 'question',
+      question: 'Which shop?',
+    })
+
+    expect(await f.service.endRun(f.conversationId)).toBe(true)
+    await run
+    await new Promise((resolve) => setTimeout(resolve, 10))
+
+    expect(toolPartsOf(f.agent.messages)[0]?.state).toBe('output-error')
+    expect(f.prompts).toHaveLength(1)
+    expect(askUserBroker.list(f.conversationId)).toEqual([])
+    expect(f.closePage.mock.calls).toEqual([[7]] as never)
+    expect(await f.service.endRun(f.conversationId)).toBe(false)
   })
 
   it('repairs a history already broken by an unanswered tool call', async () => {

@@ -17,6 +17,7 @@ import {
   useScheduledJobRuns,
   useScheduledJobs,
 } from '@/modules/schedules/schedules.hooks'
+import { withStoppingNotice } from '@/modules/schedules/stoppingNotice'
 import { formatSchedule } from '@/screens/scheduled-tasks/ScheduledTaskCard'
 import { findRunWithJob } from './schedule-results.helpers'
 
@@ -74,7 +75,7 @@ export const ScheduleResults: FC = () => {
 
   const handleCancelRun = async (runId: string) => {
     try {
-      await cancelJobRun(runId)
+      await withStoppingNotice(runId, cancelJobRun(runId))
     } catch (error) {
       toast.error('Couldn’t stop the scheduled task.')
       logError(error, { message: 'Failed to stop a scheduled task run' })
