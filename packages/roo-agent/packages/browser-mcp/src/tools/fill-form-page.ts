@@ -628,10 +628,50 @@ export function selectValueInPage(
 }
 
 /**
- * After a custom dropdown opens: the visible option whose text matches,
- * preferring the listbox the trigger controls. Exact text beats prefix.
+ * Whether an option's text is the wanted choice with more words after it:
+ * "10 people" for "10", but not "100", "10,000", "10-20" or "1.5" for "1",
+ * and not "C#" for "C" or "Nigeria" for "Niger". Self-contained: it also runs
+ * in the page.
  */
-export function findOptionInPage(this: Element, text: string): Element | null {
+export function startsWithChoice(text: string, wanted: string): boolean {
+  const plain = (value: string) =>
+    value.replace(/\s+/g, ' ').replace(/−/g, '-').trim().toLowerCase()
+  const label = plain(text)
+  const start = plain(wanted)
+  if (!start || !label.startsWith(start)) return false
+  const next = label.slice(start.length)
+  if (/\d$/.test(start)) {
+    // More digits, a decimal, a time, a date, a range, or a multiplier.
+    if (/^\d|^[.,:/'’]\d|^ \d{3}(?!\d)/.test(next)) return false
+    if (
+      /^\s?(?:[-–—~〜～]|(?:to|or|and|through|bis|oder|und)\b)\s?\d/.test(next)
+    )
+      return false
+    if (
+      /^\s?(?:thousand|million|billion|tausend|mio|mrd|lakh|crore)\b/.test(next)
+    )
+      return false
+    if (/^\s?[百千万萬億亿兆백천만억]/.test(next)) return false
+    if (/^(?:st|nd|rd|th)\b/.test(next)) return true
+    // "3日": other scripts write the unit without a space.
+    return !/^\p{Script=Latin}/u.test(next)
+  }
+  if (!/[\p{L}\p{M}\p{N}]$/u.test(start)) return !/^[+#*-]/.test(next)
+  if (/^(?:['’]?s)(?![\p{L}\p{N}])/u.test(next)) return true
+  return !/^[\p{L}\p{M}\p{N}+#*-]|^[.'’]\p{L}/u.test(next)
+}
+
+/**
+ * After a custom dropdown opens: the visible option whose text matches,
+ * preferring the listbox the trigger controls. Exact text beats an option
+ * that only starts with it, which must be the only such option.
+ * `startsWith` is startsWithChoice, handed in because this runs in the page.
+ */
+export function findOptionInPage(
+  this: Element,
+  text: string,
+  startsWith: typeof startsWithChoice,
+): Element | null {
   const squash = (value: string | null | undefined) =>
     (value ?? '').replace(/\s+/g, ' ').trim().toLowerCase()
   const wanted = squash(text)
@@ -645,13 +685,19 @@ export function findOptionInPage(this: Element, text: string): Element | null {
       return !rects || rects.length > 0
     },
   )
-  return (
+  const textOf = (option: Element) => squash(option.textContent)
+  const exact =
+    options.find((option) => textOf(option) === wanted) ??
     options.find(
       (option) =>
-        squash(option.textContent) === wanted ||
-        squash(option.getAttribute('data-value')) === wanted,
-    ) ??
-    options.find((option) => squash(option.textContent).startsWith(wanted)) ??
-    null
-  )
+        squash(option.getAttribute('data-value')) === wanted &&
+        // A number may be a mere position in the list ("3" for "2 people").
+        !(/^\d+$/.test(wanted) && /\d/.test(textOf(option))),
+    )
+  if (exact) return exact
+  const near = options.filter((option) => startsWith(textOf(option), wanted))
+  return new Set(near.map(textOf)).size === 1 ? near[0] : null
 }
+
+/** findOptionInPage with its helper, as one function CDP can call. */
+export const FIND_OPTION_SOURCE = `function(text){return (${findOptionInPage.toString()}).call(this,text,(${startsWithChoice.toString()}))}`
