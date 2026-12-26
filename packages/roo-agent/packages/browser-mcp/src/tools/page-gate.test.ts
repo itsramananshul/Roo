@@ -20,7 +20,16 @@ function fakeBrowser(first = WEB) {
   const reported = new Map<number, string>()
   /** Addresses that download a file instead of showing a page. */
   const files = new Set<string>()
+  /** Frames in a page's own process, by the page's (or frame's) address. */
   const frames = new Map<string, string[]>()
+  /** Frames with a process of their own, which a page's tree leaves out. */
+  const separateFrames: {
+    targetId: string
+    url: string
+    parentFrameId?: string
+  }[] = []
+  /** Pages too busy to say which frames they show. */
+  const busy = new Set<number>()
   const loads: string[] = []
   const reads: string[] = []
   const clicks: string[] = []
@@ -56,16 +65,20 @@ function fakeBrowser(first = WEB) {
           title: '',
         }
       : undefined
+  const treeOf = (id: string, url: string) => ({
+    frameTree: {
+      frame: { id, url },
+      childFrames: (frames.get(url) ?? []).map((child, index) => ({
+        frame: { id: `${id}/${index}`, url: child },
+      })),
+    },
+  })
   const pageApi = (pageId: number) => ({
     Page: {
-      getFrameTree: async () => ({
-        frameTree: {
-          frame: { url: urlOf(pageId) },
-          childFrames: (frames.get(urlOf(pageId)) ?? []).map((url) => ({
-            frame: { url },
-          })),
-        },
-      }),
+      getFrameTree: async () => {
+        if (busy.has(pageId)) throw new Error('no answer')
+        return treeOf(`target-${pageId}`, urlOf(pageId))
+      },
       getNavigationHistory: async () => {
         const page = pages.get(pageId)
         return {
@@ -94,6 +107,28 @@ function fakeBrowser(first = WEB) {
     const pageId = Number(
       (sessionId ?? String(params.targetId ?? '')).split('-')[1],
     )
+    if (method === 'Target.getTargets') {
+      return {
+        targetInfos: separateFrames.map((frame) => ({
+          type: 'iframe',
+          ...frame,
+        })),
+      }
+    }
+    if (method === 'Target.attachToTarget') {
+      return { sessionId: String(params.targetId) }
+    }
+    if (method === 'Page.getFrameTree') {
+      const frame = separateFrames.find((f) => f.targetId === sessionId)
+      if (!frame) throw new Error('No session')
+      return treeOf(frame.targetId, frame.url)
+    }
+    const separate = separateFrames.find(
+      (frame) => frame.targetId === (params.targetId ?? sessionId),
+    )
+    if (method === 'Target.getTargetInfo' && separate) {
+      return { targetInfo: { type: 'iframe', ...separate } }
+    }
     if (method === 'Target.getTargetInfo') {
       return { targetInfo: info(pageId) }
     }
@@ -169,6 +204,8 @@ function fakeBrowser(first = WEB) {
         reads.push(urlOf(pageId))
         return { text: `text of ${urlOf(pageId)}`, refs: new Map() }
       },
+      // The page's own session stands in for frames it has not attached to.
+      frameSession: async () => pageApi(pageId),
     }),
     input: (pageId: number) => ({
       click: async () => clicks.push(urlOf(pageId)),
@@ -194,6 +231,8 @@ function fakeBrowser(first = WEB) {
     reads,
     clicks,
     frames,
+    separateFrames,
+    busy,
     files,
     reported,
     goBack(pageId: number) {
@@ -438,6 +477,196 @@ describe('page gate', () => {
     )
     expect(textOf(result)).toContain('no to file:///private/key')
     expect(browser.reads).toEqual([])
+  })
+
+  it('asks about a file framed by a page whose address needs no yes', async () => {
+    // An allowed file can open such pages and put another file in them.
+    for (const url of ['about:blank', 'data:text/html,x', 'blob:null/2f1c']) {
+      const browser = fakeBrowser(url)
+      browser.frames.set(url, ['about:srcdoc', FILE_B])
+      const { gate, asked } = fakeGate()
+      const result = await executeTool(
+        readPage,
+        { page: 1 },
+        { session: browser.session, pageGate: gate },
+      )
+      expect(textOf(result), url).toContain(`no to ${FILE_B}`)
+      expect(asked, url).toEqual([FILE_B])
+      expect(browser.reads, url).toEqual([])
+    }
+  })
+
+  it('asks about files in frames that have their own process', async () => {
+    const frame = (targetId: string, url: string, parentFrameId?: string) => ({
+      targetId,
+      url,
+      parentFrameId,
+    })
+    for (const [label, separate] of [
+      ['in the page', [frame('b', FILE_B, 'target-1')]],
+      [
+        'in its own kind',
+        [frame('b', FILE_B, 'a'), frame('a', 'data:,', 'target-1')],
+      ],
+      ['of unknown origin', [frame('b', FILE_B)]],
+      ['inside such a frame', [frame('a', 'data:text/html,b', 'target-1')]],
+    ] as const) {
+      const browser = fakeBrowser(FILE_A)
+      browser.separateFrames.push(...separate)
+      browser.frames.set('data:text/html,b', [FILE_B])
+      const { gate, asked } = fakeGate([FILE_A])
+      const result = await executeTool(
+        readPage,
+        { page: 1 },
+        { session: browser.session, pageGate: gate },
+      )
+      expect(textOf(result), label).toContain(`no to ${FILE_B}`)
+      expect(asked, label).toEqual([FILE_A, FILE_B])
+      expect(browser.reads, label).toEqual([])
+    }
+  })
+
+  it('keeps scripts out of a file framed inside such a frame', async () => {
+    const browser = fakeBrowser(FILE_A)
+    browser.separateFrames.push({ targetId: 'a', url: 'data:text/html,b' })
+    browser.frames.set('data:text/html,b', [FILE_B])
+    const { gate, asked } = fakeGate([FILE_A])
+    const result = await executeTool(
+      run,
+      { code: `return await browser.cdp('Runtime.evaluate', {}, 'a')` },
+      { session: browser.session, pageGate: gate },
+    )
+    expect(textOf(result)).toContain(`no to ${FILE_B}`)
+    expect(asked).toEqual([FILE_B])
+    expect(browser.reads).toEqual([])
+  })
+
+  it('says that a call was carried out when only its result is held back', async () => {
+    const browser = fakeBrowser('about:blank')
+    const click = defineTool({
+      name: 'act',
+      description: '',
+      input: z.object({ page: z.number() }),
+      handler: async (args) => {
+        browser.busy.add(args.page)
+        return textResult('clicked')
+      },
+    })
+    const result = await executeTool(
+      click,
+      { page: 1 },
+      { session: browser.session, pageGate: fakeGate().gate },
+    )
+    expect(textOf(result)).toContain('was carried out')
+  })
+
+  it('does not ask about the frames of a page it had to leave', async () => {
+    const browser = fakeBrowser('about:blank')
+    browser.frames.set(FILE_A, [FILE_B])
+    const click = defineTool({
+      name: 'act',
+      description: '',
+      input: z.object({ page: z.number() }),
+      handler: async (args) => {
+        browser.follow(args.page, FILE_A)
+        return textResult('clicked')
+      },
+    })
+    const { gate, asked } = fakeGate()
+    await executeTool(
+      click,
+      { page: 1 },
+      { session: browser.session, pageGate: gate },
+    )
+    expect(asked).toEqual([FILE_A])
+  })
+
+  it("leaves the frames of other pages out of a page's questions", async () => {
+    const browser = fakeBrowser('about:blank')
+    browser.separateFrames.push({
+      targetId: 'b',
+      url: FILE_B,
+      parentFrameId: 'target-2',
+    })
+    const { gate, asked } = fakeGate()
+    const result = await executeTool(
+      readPage,
+      { page: 1 },
+      { session: browser.session, pageGate: gate },
+    )
+    expect(result.isError).toBeUndefined()
+    expect(asked).toEqual([])
+  })
+
+  it('does not read a page whose frames it cannot tell', async () => {
+    const blank = fakeBrowser('about:blank')
+    // Sent on to a slow site before it ever had a page of its own.
+    const fresh = fakeBrowser('')
+    fresh.reported.set(1, WEB)
+    for (const browser of [blank, fresh]) {
+      browser.busy.add(1)
+      const result = await executeTool(
+        readPage,
+        { page: 1 },
+        { session: browser.session, pageGate: fakeGate().gate },
+      )
+      expect(textOf(result)).toContain('cannot tell yet')
+      expect(browser.reads).toEqual([])
+    }
+
+    // The browser keeps files out of websites, so these need no answer.
+    const site = fakeBrowser(WEB)
+    site.busy.add(1)
+    const result = await executeTool(
+      readPage,
+      { page: 1 },
+      { session: site.session, pageGate: fakeGate().gate },
+    )
+    expect(result.isError).toBeUndefined()
+  })
+
+  it('withholds what was read when a frame shows a file meanwhile', async () => {
+    const browser = fakeBrowser('about:blank')
+    const slowRead = defineTool({
+      name: 'video',
+      description: '',
+      input: z.object({ page: z.number() }),
+      handler: async () => {
+        browser.separateFrames.push({
+          targetId: 'b',
+          url: FILE_B,
+          parentFrameId: 'target-1',
+        })
+        return textResult('secret picture')
+      },
+    })
+    const result = await executeTool(
+      slowRead,
+      { page: 1 },
+      { session: browser.session, pageGate: fakeGate().gate },
+    )
+    expect(textOf(result)).toContain(`no to ${FILE_B}`)
+    expect(textOf(result)).not.toContain('secret picture')
+  })
+
+  it('lets the agent answer a dialog that keeps a page from answering', async () => {
+    const browser = fakeBrowser('about:blank')
+    browser.busy.add(1)
+    const dialog = defineTool({
+      name: 'dialog',
+      description: '',
+      input: z.object({ page: z.number() }),
+      handler: async (args) => {
+        browser.busy.delete(args.page)
+        return textResult('accepted')
+      },
+    })
+    const result = await executeTool(
+      dialog,
+      { page: 1 },
+      { session: browser.session, pageGate: fakeGate().gate },
+    )
+    expect(textOf(result)).toContain('accepted')
   })
 
   it('judges a page by what it still shows while it goes elsewhere', async () => {
