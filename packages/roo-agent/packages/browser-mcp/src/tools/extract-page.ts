@@ -33,7 +33,10 @@ export interface ExtractedDataset {
   totalRows: number
   /** Where the data came from: a table description or the item selector. */
   source: string
-  /** Auto mode: per-column selector/attr, reusable with mode="records". */
+  /**
+   * Auto mode: per-column selector/attr, reusable with mode="records". A
+   * column that no selector finds (merged cells) is missing.
+   */
   fields?: Record<string, ExtractFieldSpec>
 }
 
@@ -347,14 +350,19 @@ export function extractInPage(spec: ExtractSpec): ExtractPageResult {
     }
     return cellColumns.get(cell) ?? 1
   }
-  /**
-   * One step from an item down to a value. What a table cell means is told by
-   * its column, not by its class, which often only marks a value (up, down).
-   */
-  const stepTo = (child: Element): string =>
-    isCell(child)
-      ? `:nth-child(${columnOf(child)} of td, th)`
-      : selectorForSignature(signatureOf(child))
+  /** Picks the cell at a position in its row, as the row's cells are written. */
+  const nthCell = (position: number) => `:nth-child(${position} of td, th)`
+  /** One step from an item down to a value. */
+  const stepTo = (child: Element): string => {
+    const signature = signatureOf(child)
+    const step = selectorForSignature(signature)
+    if (!isCell(child) || !child.parentElement) return step
+    // Cells of a table inside an item: alike ones are told apart by position.
+    const cells = cellsOf(child.parentElement)
+    const isFirst =
+      cells.find((cell) => signatureOf(cell) === signature) === child
+    return isFirst ? step : step + nthCell(cells.indexOf(child) + 1)
+  }
   const cssPath = (element: Element): string => {
     const parts: string[] = []
     let current: Element | null = element
@@ -389,32 +397,37 @@ export function extractInPage(spec: ExtractSpec): ExtractPageResult {
   /** One element inside an item: a value plus how to re-select it. */
   interface Leaf {
     key: string
+    /** From the item down, or from `cell` down when the item is a table row. */
     selector: string
     attr?: string
     label: string
     value: string
-    /** The table column it is in, when the item is a table row. */
-    column?: number
+    element: Element
+    /** The cell of the item it is in, when the item is a table row. */
+    cell?: Element
   }
 
   const leavesOf = (item: Element): Leaf[] => {
     const leaves: Leaf[] = []
-    let column: number | undefined
+    let cell: Element | undefined
     const seen = new Map<string, number>()
-    const add = (leaf: Omit<Leaf, 'key'>) => {
-      const base = `${leaf.selector}@${leaf.attr ?? 'text'}`
+    const add = (leaf: Omit<Leaf, 'key' | 'cell'>) => {
+      // What a table cell means is told by its column, not by its class, which
+      // often only marks a value (up, down).
+      const column = cell ? `${columnOf(cell)}:` : ''
+      const base = `${column}${leaf.selector}@${leaf.attr ?? 'text'}`
       const count = (seen.get(base) ?? 0) + 1
       seen.set(base, count)
       // Repeated identical paths inside one item (two <span>s) cannot be
       // re-selected with querySelector, so only the first is a column.
       if (count > 1) return
-      leaves.push({ ...leaf, key: base, ...(column && { column }) })
+      leaves.push({ ...leaf, key: base, ...(cell && { cell }) })
     }
     /** Text, link and image values a single element contributes. */
     const valuesOf = (child: Element, selector: string, label: string) => {
       const tag = child.tagName.toLowerCase()
       const text = ownText(child)
-      if (text) add({ selector, label, value: textOf(child) })
+      if (text) add({ selector, label, value: textOf(child), element: child })
       const linkAttr =
         tag === 'a' && child.getAttribute('href')
           ? 'href'
@@ -427,6 +440,7 @@ export function extractInPage(spec: ExtractSpec): ExtractPageResult {
           attr: linkAttr,
           label: `${label}_${linkAttr === 'href' ? 'link' : 'image'}`,
           value: attrValue(child, linkAttr),
+          element: child,
         })
       }
       return text
@@ -435,8 +449,8 @@ export function extractInPage(spec: ExtractSpec): ExtractPageResult {
       for (const child of Array.from(element.children)) {
         if (SKIP_TAGS.has(child.tagName.toUpperCase())) continue
         if (child.getAttribute('aria-hidden') === 'true') continue
-        if (element === item && isCell(child)) column = columnOf(child)
-        const childPath = [...path, stepTo(child)]
+        if (element === item) cell = isCell(child) ? child : undefined
+        const childPath = child === cell ? [] : [...path, stepTo(child)]
         const label =
           Array.from(child.classList)[0] || child.tagName.toLowerCase()
         const text = valuesOf(child, childPath.join(' > '), label)
@@ -445,7 +459,9 @@ export function extractInPage(spec: ExtractSpec): ExtractPageResult {
       }
     }
     const own = ownText(item)
-    if (own) add({ selector: '.', label: 'text', value: textOf(item) })
+    if (own) {
+      add({ selector: '.', label: 'text', value: textOf(item), element: item })
+    }
     walk(item, [])
     return leaves
   }
@@ -509,6 +525,83 @@ export function extractInPage(spec: ExtractSpec): ExtractPageResult {
     return best
   }
 
+  /** The value `items` give most often; the first of those that tie. */
+  const mostCommon = <T>(items: T[]): T => {
+    const counts = new Map<T, number>()
+    for (const item of items) counts.set(item, (counts.get(item) ?? 0) + 1)
+    return [...counts].reduce((a, b) => (b[1] > a[1] ? b : a))[0]
+  }
+
+  /**
+   * A selector that finds one column's value in the rows as they are written.
+   * CSS cannot count merged cells, so each way to point at the cell is tried
+   * on the rows. Undefined when all of them read other columns or miss most
+   * cells.
+   */
+  const rowSelector = (
+    rows: Element[],
+    leaves: Array<Leaf | undefined>,
+  ): string | undefined => {
+    const known = leaves.filter((leaf) => leaf !== undefined)
+    const cells = known.flatMap((leaf) => leaf.cell ?? [])
+    if (cells.length === 0) return undefined
+    const column = columnOf(cells[0])
+    const placeOf = (cell: Element, fromEnd: boolean) => {
+      const siblings = cellsOf(cell.parentElement ?? cell)
+      const index = siblings.indexOf(cell)
+      return fromEnd ? siblings.length - index : index + 1
+    }
+    const first = nthCell(mostCommon(cells.map((cell) => placeOf(cell, false))))
+    const last = `:nth-last-child(${mostCommon(cells.map((cell) => placeOf(cell, true)))} of td, th)`
+    const shared = signatureOf(cells[0])
+      .split('.')
+      .slice(1)
+      .filter((name) => cells.every((cell) => cell.classList.contains(name)))
+    const steps = [
+      first,
+      ...(shared.length > 0
+        ? [shared.map((name) => `.${escapeIdent(name)}`).join('')]
+        : []),
+      selectorForSignature(mostCommon(cells.map(signatureOf))),
+      last,
+      // Rows with a wide cell stay empty rather than read the wrong one.
+      `${first}:not([colspan] ~ *)`,
+      `${last}:not([colspan])`,
+    ]
+    const isOtherColumn = (row: Element, picked: Element) => {
+      let cell = picked
+      while (cell.parentElement && cell.parentElement !== row) {
+        cell = cell.parentElement
+      }
+      return columnOf(cell) !== column
+    }
+    let best: { selector: string; score: number } | undefined
+    for (const step of steps) {
+      const selector = [':scope', step, known[0].selector]
+        .filter(Boolean)
+        .join(' > ')
+      let right = 0
+      let wrong = 0
+      rows.forEach((row, index) => {
+        const picked = row.querySelector(selector)
+        if (!picked) return
+        if (picked === leaves[index]?.element) right += 1
+        else if (
+          isOtherColumn(row, picked) &&
+          attrValue(picked, known[0].attr)
+        ) {
+          wrong += 1
+        }
+      })
+      if (right === known.length && wrong === 0) return selector
+      // A value of another column is worse than an empty one.
+      const score = right - 2 * wrong
+      const usable = right * 2 >= known.length && wrong * 10 <= right
+      if (usable && score > (best?.score ?? 0)) best = { selector, score }
+    }
+    return best?.selector
+  }
+
   /** Columns are leaf paths present in at least 40% of items, in table or first-seen order. */
   const recordsFromGroup = (group: ItemGroup): ExtractedDataset => {
     const perItem = group.items.map(leavesOf)
@@ -518,7 +611,13 @@ export function extractInPage(spec: ExtractSpec): ExtractPageResult {
       counts.set(leaf.key, (counts.get(leaf.key) ?? 0) + 1)
       if (!firstLeaf.has(leaf.key)) firstLeaf.set(leaf.key, leaf)
     }
-    const tableColumn = (key: string) => firstLeaf.get(key)?.column ?? 0
+    const byKey = perItem.map(
+      (leaves) => new Map(leaves.map((leaf) => [leaf.key, leaf])),
+    )
+    const tableColumn = (key: string) => {
+      const cell = firstLeaf.get(key)?.cell
+      return cell ? columnOf(cell) : 0
+    }
     const threshold = Math.max(2, Math.ceil(group.items.length * 0.4))
     const keys = [...firstLeaf.keys()]
       .filter((key) => (counts.get(key) ?? 0) >= threshold)
@@ -534,18 +633,24 @@ export function extractInPage(spec: ExtractSpec): ExtractPageResult {
       const count = (usedNames.get(base) ?? 0) + 1
       usedNames.set(base, count)
       const name = count === 1 ? base : `${base}_${count}`
-      fields[name] = {
-        // :scope pins the path to the item's own children, so a deeper
-        // element with the same tag/classes cannot be picked up instead.
-        selector: leaf.selector === '.' ? '.' : `:scope > ${leaf.selector}`,
-        ...(leaf.attr && { attr: leaf.attr }),
+      // :scope pins the path to the item's own children, so a deeper
+      // element with the same tag/classes cannot be picked up instead.
+      const selector = leaf.cell
+        ? rowSelector(
+            group.items,
+            byKey.map((leaves) => leaves.get(key)),
+          )
+        : leaf.selector === '.'
+          ? '.'
+          : `:scope > ${leaf.selector}`
+      if (selector) {
+        fields[name] = { selector, ...(leaf.attr && { attr: leaf.attr }) }
       }
       return name
     })
-    const rows = perItem.map((leaves) => {
-      const byKey = new Map(leaves.map((leaf) => [leaf.key, leaf.value]))
-      return keys.map((key) => byKey.get(key) ?? '')
-    })
+    const rows = byKey.map((leaves) =>
+      keys.map((key) => leaves.get(key)?.value ?? ''),
+    )
     return {
       name: 'records',
       header,
