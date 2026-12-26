@@ -299,7 +299,7 @@ Everything Roo writes lives in `%LOCALAPPDATA%\Roo`:
 | --- | --- |
 | `profile\` | the browser profile (logins, cookies, history, extension storage) |
 | `data\` | the agent server's database and files (`ROO_DIR`) |
-| `logs\launcher.log`, `logs\server.log` | launcher and server logs |
+| `logs\launcher.log`, `logs\server.log` | launcher and server logs; from 10 MB on, Roo starts a new one and keeps the last as `.old.log` |
 | `server.config.json` | written by the launcher on every start |
 | `updates\` | downloaded updates and the last install result |
 

@@ -121,6 +121,8 @@ static class RooLauncher
                 ShowError("Roo is still starting. Try again in a moment.");
                 return 1;
             }
+            StartNewLogWhenLarge("launcher.log");
+            StartNewLogWhenLarge("server.log");
             return Run();
         }
         catch (Exception e)
@@ -1328,6 +1330,19 @@ static class RooLauncher
             }
             catch (Exception) { }
         }
+    }
+
+    // Keeps a log and the one before it (server.old.log), so logs can't fill the disk.
+    static void StartNewLogWhenLarge(string name)
+    {
+        try
+        {
+            string log = Path.Combine(logDir, name), old = Path.ChangeExtension(log, ".old.log");
+            if (!File.Exists(log) || new FileInfo(log).Length < 10 * 1024 * 1024) return;
+            File.Delete(old);
+            File.Move(log, old);
+        }
+        catch (Exception e) { Log("could not start a new " + name + ": " + e.Message); }
     }
 
     static void ShowError(string message)
