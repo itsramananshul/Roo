@@ -12,6 +12,7 @@ import {
   isBlankReply,
   partsOf,
   STOPPED_TOOL_ERROR_TEXT,
+  withoutRooNotice,
 } from '../../agent/message-validation'
 import { isUndeliveredSteer } from '../../agent/steering'
 import type { ChatRequest } from '../types'
@@ -70,7 +71,9 @@ export function typedText(message: UIMessage): string {
 }
 
 export function isReply(message: UIMessage): boolean {
-  return message.role === 'assistant' && !isBlankReply(message)
+  return (
+    message.role === 'assistant' && !isBlankReply(withoutRooNotice(message))
+  )
 }
 
 function isRequest(message: UIMessage): boolean {

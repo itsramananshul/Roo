@@ -88,6 +88,24 @@ export function isBlankReply(message: UIMessage): boolean {
   )
 }
 
+/** Metadata on a message whose words are all from Roo itself, not the agent. */
+export interface RooNoticeMetadata {
+  rooNotice: true
+}
+
+/**
+ * A message without what Roo itself said in it. A warning about a download
+ * must not make a request count as answered that no agent has answered.
+ */
+export function withoutRooNotice(message: UIMessage): UIMessage {
+  const metadata = message.metadata as Partial<RooNoticeMetadata> | undefined
+  if (metadata?.rooNotice !== true) return message
+  return {
+    ...message,
+    parts: partsOf(message).filter((part) => part.type !== 'text'),
+  }
+}
+
 /**
  * Filters a UIMessage array, removing messages that would fail
  * SDK validation or provider-level content checks.

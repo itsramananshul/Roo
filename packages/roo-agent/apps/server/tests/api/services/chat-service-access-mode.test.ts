@@ -371,6 +371,31 @@ describe('an access mode that cannot be read', () => {
     })
   }
 
+  it('counts for downloads before the first turn has begun, too', async () => {
+    await savedChat('auto')
+    for (const what of ['readable', 'unreadable'] as const) {
+      const server = startServer()
+      const readable = what === 'unreadable' ? unreadable() : () => {}
+      const { save } = DbConversationStore.prototype
+      const modes: unknown[] = []
+      const saving = spyOn(DbConversationStore.prototype, 'save')
+      saving.mockImplementation(function (this: DbConversationStore, input) {
+        modes.push(server.runs.activeRun(conversationId)?.accessMode)
+        return save.call(this, input)
+      })
+      try {
+        const done = server.send('hello', 'full')
+        const turn = await server.turn(0)
+        expect(modes[0]).toBe(what === 'unreadable' ? 'manual' : 'auto')
+        turn.reply('hi')
+        await done
+      } finally {
+        saving.mockRestore()
+        readable()
+      }
+    }
+  })
+
   it('gives way to a pick, also while the agent works', async () => {
     await savedChat('auto')
     const server = startServer()

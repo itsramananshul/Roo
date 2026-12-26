@@ -13,7 +13,7 @@
  */
 
 import type { ModelMessage, UIMessage, UIMessageChunk } from 'ai'
-import { isReadablePart, partsOf } from './message-validation'
+import { isReadablePart, partsOf, withoutRooNotice } from './message-validation'
 
 /**
  * Appends freshly delivered instructions to a model step's prompt.
@@ -179,10 +179,11 @@ function isUnexplained(messages: readonly UIMessage[], index: number): boolean {
  * that cannot be read did.
  */
 export function isAnswer(message: UIMessage): boolean {
+  const { parts } = withoutRooNotice(message)
   return (
     message.role === 'assistant' &&
-    (!Array.isArray(message.parts) ||
-      message.parts.some(
+    (!Array.isArray(parts) ||
+      parts.some(
         (part) =>
           !isReadablePart(part) ||
           (part.type === 'text' && part.text.trim() !== '') ||
@@ -293,13 +294,19 @@ export function latestUserTurn(messages: readonly UIMessage[]): UIMessage[] {
   ]
 }
 
-/** Durable history must end on an assistant reply, ignoring undelivered notes. */
+/**
+ * Durable history must end on an assistant reply, ignoring undelivered notes
+ * and what only Roo itself said.
+ */
 export function endsWithAssistantReply(
   messages: readonly UIMessage[],
 ): boolean {
   for (let index = messages.length - 1; index >= 0; index--) {
     const message = messages[index]
     if (!message || isUndeliveredSteer(message)) continue
+    if (partsOf(message).length > partsOf(withoutRooNotice(message)).length) {
+      continue
+    }
     return message.role === 'assistant'
   }
   return false
