@@ -126,7 +126,10 @@ function markPostLists(document: Document): string[][] {
 
 /**
  * Defuddle can take one post of a list for the whole article. When some posts
- * of a list are in its result and others are not, reads the whole list.
+ * of a list are in its result and others are not, reads the whole list. The
+ * list only counts when it also holds everything else in that result: an
+ * article that links to a related card or quotes a comment is not a post of
+ * that list, and must not be replaced by it.
  */
 async function readWholeList(
   html: string,
@@ -158,7 +161,13 @@ async function readWholeList(
     contentSelector: `[${LIST_MARK}="${list}"]`,
   })
   const whole = dropDataUris(result.content ?? '')
-  return countIn(whole)(lists[list]) > before(lists[list]) ? whole : null
+  if (countIn(whole)(lists[list]) <= before(lists[list])) return null
+  const letters = lettersOnly(whole)
+  const keepsAll = markdown
+    .split('\n')
+    .map(lettersOnly)
+    .every((line) => line.length < MIN_PROBE_CHARS || letters.includes(line))
+  return keepsAll ? whole : null
 }
 
 /**
