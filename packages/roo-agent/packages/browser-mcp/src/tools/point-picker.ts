@@ -364,7 +364,12 @@ export async function pickElement(
 }
 
 async function stopPicker(session: ProtocolApi, binding: string) {
-  await session.Overlay.setInspectMode({ mode: 'none' }).catch(() => {})
+  // Chromium refuses 'none' without a highlightConfig, and then the picker
+  // stays on and swallows every later click on the tab.
+  await session.Overlay.setInspectMode({
+    mode: 'none',
+    highlightConfig: {},
+  }).catch(() => {})
   await session.Runtime.removeBinding({ name: binding }).catch(() => {})
   await session.Runtime.evaluate({
     expression: `document.querySelectorAll('[${BANNER_ATTR}]').forEach(function(e){e.remove()})`,

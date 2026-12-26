@@ -10,9 +10,19 @@ import { pickElement, point, pointTiming } from './point'
  */
 function fakeTab(zoom = 1) {
   const calls: Array<{ method: string; params: Record<string, unknown> }> = []
+  let inspectMode = 'none'
   const handlers = new Map<string, Set<(params: unknown) => void>>()
   const answers: Record<string, (params: Record<string, unknown>) => unknown> =
     {
+      // Chromium refuses every mode, 'none' too, without a highlightConfig.
+      'Overlay.setInspectMode': ({ mode, highlightConfig }) => {
+        if (!highlightConfig) {
+          throw new Error(
+            'Internal error: highlight configuration parameter is missing',
+          )
+        }
+        inspectMode = String(mode)
+      },
       'Page.getFrameTree': () => ({ frameTree: { frame: { id: 'F1' } } }),
       'Page.createIsolatedWorld': () => ({ executionContextId: 9 }),
       'Accessibility.getPartialAXTree': ({ backendNodeId }) => ({
@@ -141,7 +151,16 @@ function fakeTab(zoom = 1) {
   const until = async (check: () => boolean) => {
     for (let i = 0; i < 200 && !check(); i++) await Bun.sleep(1)
   }
-  return { session, calls, emit, listening, bindingName, until, activated }
+  return {
+    session,
+    calls,
+    emit,
+    listening,
+    bindingName,
+    until,
+    activated,
+    inspectMode: () => inspectMode,
+  }
 }
 
 const methods = (calls: Array<{ method: string }>) =>
@@ -181,10 +200,7 @@ describe('pickElement', () => {
       scale: 1,
     })
     // The picker is off and nothing is left listening.
-    const modes = tab.calls
-      .filter((call) => call.method === 'Overlay.setInspectMode')
-      .map((call) => call.params.mode)
-    expect(modes.at(-1)).toBe('none')
+    expect(tab.inspectMode()).toBe('none')
     expect(tab.listening('Overlay.inspectNodeRequested')).toBe(false)
   })
 
@@ -217,6 +233,8 @@ describe('pickElement', () => {
       reason: 'The user pressed Esc.',
     })
     expect(methods(tab.calls)).toContain('Runtime.removeBinding')
+    expect(methods(tab.calls)).toContain('Overlay.setInspectMode')
+    expect(tab.inspectMode()).toBe('none')
   })
 
   it('stops when the signal aborts', async () => {
