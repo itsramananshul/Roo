@@ -122,6 +122,25 @@ describe('AcpAgentRuntime with an agent that stops responding', () => {
     expect(ACP_STALL_CONTINUE_MESSAGE).toContain('Continue the task')
   }, 60_000)
 
+  it('nudges an agent that goes silent after a late update to a finished step', async () => {
+    const result = await probe('late-update,reply', 'one', {
+      PROBE_STALL_MS: '1500',
+      PROBE_GRACE_MS: '3000',
+    })
+    expect(result.error).toBeUndefined()
+    const [turn] = result.turns
+    expect(turn?.ended).toBe(true)
+    // The late update did not open the finished step again, which would also
+    // have counted as a tool that is still running.
+    expect(
+      turn?.chunks.filter((chunk) => chunk === 'tool-input-start'),
+    ).toHaveLength(1)
+    expect(turn?.chunks).toContain('text:turn 2: done')
+    expect(result.requests.filter((m) => m === 'session/cancel')).toHaveLength(
+      1,
+    )
+  }, 60_000)
+
   it('restarts a stalled agent that ignores the nudge and resumes it', async () => {
     const result = await probe('stuck,reply', 'one', {
       PROBE_STALL_MS: '1500',

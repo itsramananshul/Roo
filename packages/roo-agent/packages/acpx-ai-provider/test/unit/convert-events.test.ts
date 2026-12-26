@@ -679,6 +679,63 @@ describe('tool_call — completed and failed', () => {
     const start = parts.find((p) => p.type === 'tool-input-start')
     expect(start).toBeDefined()
   })
+
+  test('an update that arrives after the call finished changes nothing', () => {
+    const t = newTranslator()
+    feed(t, [
+      tool({
+        toolCallId: 't1',
+        title: 'Terminal',
+        rawInput: { command: 'ls' },
+        status: 'completed',
+        rawOutput: 'a',
+        tag: 'tool_call_update',
+      }),
+      text('The folder '),
+    ])
+    // Claude Code reports its PostToolUse hook this way: no title, no status.
+    const parts = feed(t, [
+      tool({
+        toolCallId: 't1',
+        title: 'tool call',
+        text: 'tool call',
+        tag: 'tool_call_update',
+      }),
+      text('has one file.'),
+    ])
+    // The text that was being written is not split either.
+    expect(parts).toEqual([
+      { type: 'text-delta', id: 'id-1', delta: 'has one file.' },
+    ])
+    expect(t.flush()).toEqual([{ type: 'text-end', id: 'id-1' }])
+  })
+
+  test('a new tool_call may still reuse the id of a finished one', () => {
+    const t = newTranslator()
+    feed(t, [tool({ toolCallId: 't1', title: 'one', status: 'completed' })])
+    const parts = feed(t, [
+      tool({
+        toolCallId: 't1',
+        title: 'two',
+        status: 'pending',
+        tag: 'tool_call',
+      }),
+      tool({
+        toolCallId: 't1',
+        title: 'tool call',
+        status: 'completed',
+        rawOutput: 'b',
+        tag: 'tool_call_update',
+      }),
+    ])
+    expect(parts.map((p) => p.type)).toEqual([
+      'tool-input-start',
+      'tool-input-end',
+      'tool-call',
+      'tool-result',
+    ])
+    expect(parts.at(-1)).toMatchObject({ toolName: 'two', result: 'b' })
+  })
 })
 
 describe('status — usage_update', () => {
