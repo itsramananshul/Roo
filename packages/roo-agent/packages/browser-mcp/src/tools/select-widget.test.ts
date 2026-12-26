@@ -329,6 +329,53 @@ describe('a native select read back', () => {
   })
 })
 
+describe('a native select that takes several choices', () => {
+  it('adds the option and keeps the ones already chosen', async () => {
+    const options = ['Red', 'Green', 'Blue'].map((label) => ({
+      label,
+      value: label,
+      selected: label !== 'Blue',
+    }))
+    const element = {
+      localName: 'select',
+      isConnected: true,
+      multiple: true,
+      getAttribute: () => null,
+      options,
+      get selectedOptions() {
+        return options.filter((option) => option.selected)
+      },
+      set selectedIndex(index: number) {
+        for (const [i, option] of options.entries()) {
+          option.selected = i === index
+        }
+      },
+      dispatchEvent() {},
+    }
+    const session = {
+      DOM: { resolveNode: async () => ({ object: { objectId: 's' } }) },
+      Runtime: {
+        callFunctionOn: async (call: {
+          functionDeclaration: string
+          arguments: { value: unknown }[]
+        }) => {
+          const fn = new Function(`return (${call.functionDeclaration})`)()
+          const args = call.arguments.map((a) => a.value)
+          return { result: { value: fn.apply(element, args) } }
+        },
+      },
+    } as unknown as ProtocolApi
+    const press = async () => {}
+    const outcome = await selectInControl(session, { press }, 1, 'Blue')
+    expect(outcome).toMatchObject({ ok: true, selected: 'Blue' })
+    expect(element.selectedOptions.map((option) => option.label)).toEqual([
+      'Red',
+      'Green',
+      'Blue',
+    ])
+  })
+})
+
 describe('a custom control read back', () => {
   const text = (value: string): ShownChoice => ({ text: value, near: '' })
 
