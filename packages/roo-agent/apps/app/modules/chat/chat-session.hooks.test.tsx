@@ -808,3 +808,37 @@ describe('Try again', () => {
     await panel.unmount()
   })
 })
+
+describe('an open chat deleted while another one is loading', () => {
+  const open = '00000000-0000-4000-8000-0000000000a1'
+  const other = '00000000-0000-4000-8000-0000000000a2'
+
+  async function deleteWhileLoading() {
+    savedConversation({ id: open, targetType: 'browseros' }, 'old', 'answer')
+    const panel = await mountSession(undefined, `/?conversationId=${open}`)
+    await panel.settle()
+    expect(panel.session().conversationId).toBe(open)
+    server.delay = (request) =>
+      request === `GET /conversations/${other}` ? 150 : 0
+    await panel.run((s) => s.openConversation(other))
+    await panel.run((s) => s.leaveDeletedConversation(open))
+    return panel
+  }
+
+  it('is not left on screen when that one cannot be loaded', async () => {
+    const panel = await deleteWhileLoading()
+    await panel.settle(250)
+    expect(panel.session().conversationId).not.toBe(open)
+    expect(panel.session().messages).toEqual([])
+    await panel.unmount()
+  })
+
+  it('makes way for the other one when that loads', async () => {
+    savedConversation({ id: other, targetType: 'browseros' }, 'new', 'one')
+    const panel = await deleteWhileLoading()
+    await panel.settle(250)
+    expect(panel.session().conversationId).toBe(other)
+    expect(panel.session().messages).toHaveLength(2)
+    await panel.unmount()
+  })
+})
