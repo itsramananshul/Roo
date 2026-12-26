@@ -1,10 +1,7 @@
-import type { FC } from 'react'
-import {
-  type DarkLook,
-  type LightLook,
-  useDarkLook,
-  useLightLook,
-} from '@/lib/theme/look-storage'
+import { Monitor, Moon, Sun } from 'lucide-react'
+import type { FC, ReactNode } from 'react'
+import { useTheme } from '@/components/theme-provider'
+import type { DarkLook, LightLook, Theme } from '@/lib/theme/appearance'
 import { cn } from '@/lib/utils'
 
 interface LookOption<T> {
@@ -69,6 +66,68 @@ const LIGHT_OPTIONS: LookOption<LightLook>[] = [
   },
 ]
 
+const MODES: { value: Theme; label: string; icon: typeof Monitor }[] = [
+  { value: 'system', label: 'System', icon: Monitor },
+  { value: 'light', label: 'Light', icon: Sun },
+  { value: 'dark', label: 'Dark', icon: Moon },
+]
+
+/** A card that is a real radio, so arrow keys and focus come from the browser. */
+const RadioCard: FC<{
+  name: string
+  label: string
+  checked: boolean
+  onPick: () => void
+  className: string
+  children: ReactNode
+}> = ({ name, label, checked, onPick, className, children }) => (
+  <label
+    className={cn(
+      'relative flex cursor-pointer rounded-xl border transition-colors has-focus-visible:outline-2 has-focus-visible:outline-foreground has-focus-visible:outline-offset-2',
+      checked
+        ? 'border-[var(--accent-orange)] ring-2 ring-[var(--accent-orange)]/25'
+        : 'border-border hover:border-foreground/30',
+      className,
+    )}
+  >
+    <input
+      type="radio"
+      name={name}
+      aria-label={label}
+      className="sr-only"
+      checked={checked}
+      onChange={onPick}
+      // Clicking the look that System is showing now still picks its mode.
+      onClick={checked ? onPick : undefined}
+    />
+    {children}
+  </label>
+)
+
+const ModePicker: FC<{
+  value: Theme | undefined
+  onChange: (value: Theme) => void
+}> = ({ value, onChange }) => (
+  <div>
+    <div className="mb-2 font-medium text-sm">Mode</div>
+    <div role="radiogroup" aria-label="Mode" className="grid grid-cols-3 gap-3">
+      {MODES.map(({ value: mode, label, icon: Icon }) => (
+        <RadioCard
+          key={mode}
+          name="roo-mode"
+          label={label}
+          checked={mode === value}
+          onPick={() => onChange(mode)}
+          className="items-center justify-center gap-2 px-3 py-2.5 font-medium text-sm"
+        >
+          <Icon aria-hidden="true" className="h-4 w-4" />
+          {label}
+        </RadioCard>
+      ))}
+    </div>
+  </div>
+)
+
 function LookPicker<T extends string>({
   title,
   options,
@@ -77,61 +136,56 @@ function LookPicker<T extends string>({
 }: {
   title: string
   options: LookOption<T>[]
-  value: T
+  /** The look on screen, or null while the other mode is showing. */
+  value: T | null
   onChange: (value: T) => void
 }) {
   return (
-    <div>
-      <div className="mb-2 font-medium text-sm">{title}</div>
-      <div
-        role="radiogroup"
-        aria-label={title}
-        className="grid gap-3 sm:grid-cols-3"
-      >
-        {options.map((option) => {
-          const selected = option.value === value
-          return (
-            // biome-ignore lint/a11y/useSemanticElements: a styled card acts as the radio
-            <button
-              key={option.value}
-              type="button"
-              role="radio"
-              aria-checked={selected}
-              onClick={() => onChange(option.value)}
-              className={cn(
-                'flex cursor-pointer flex-col justify-start rounded-xl border p-2 text-left transition-colors',
-                selected
-                  ? 'border-[var(--accent-orange)] ring-2 ring-[var(--accent-orange)]/25'
-                  : 'border-border hover:border-foreground/30',
-              )}
+    <fieldset className="min-w-0">
+      <legend className="mb-2 font-medium text-sm">{title}</legend>
+      <div className="grid gap-3 sm:grid-cols-3">
+        {options.map((option) => (
+          <RadioCard
+            key={option.value}
+            name="roo-look"
+            label={`${option.label}, ${title}`}
+            checked={option.value === value}
+            onPick={() => onChange(option.value)}
+            className="flex-col justify-start p-2 text-left"
+          >
+            <div
+              aria-hidden="true"
+              className="mb-2 h-16 w-full rounded-lg border border-black/10 pt-5 dark:border-white/10"
+              style={{ background: option.swatch }}
             >
               <div
-                aria-hidden="true"
-                className="mb-2 h-16 w-full rounded-lg border border-black/10 pt-5 dark:border-white/10"
-                style={{ background: option.swatch }}
-              >
-                <div
-                  className={cn(
-                    'mx-auto h-6 w-3/4 rounded-md border',
-                    option.card,
-                  )}
-                />
-              </div>
-              <div className="px-1 font-medium text-sm">{option.label}</div>
-              <div className="px-1 text-muted-foreground text-xs">
-                {option.description}
-              </div>
-            </button>
-          )
-        })}
+                className={cn(
+                  'mx-auto h-6 w-3/4 rounded-md border',
+                  option.card,
+                )}
+              />
+            </div>
+            <div className="px-1 font-medium text-sm">{option.label}</div>
+            <div className="px-1 text-muted-foreground text-xs">
+              {option.description}
+            </div>
+          </RadioCard>
+        ))}
       </div>
-    </div>
+    </fieldset>
   )
 }
 
 export const LookCard: FC = () => {
-  const [dark, setDark] = useDarkLook()
-  const [light, setLight] = useLightLook()
+  const {
+    theme,
+    mode,
+    darkLook,
+    lightLook,
+    setTheme,
+    setDarkLook,
+    setLightLook,
+  } = useTheme()
 
   return (
     <div className="rounded-xl border border-border bg-card p-6 shadow-sm transition-all hover:shadow-md">
@@ -140,18 +194,22 @@ export const LookCard: FC = () => {
         The light behind the home page and the Roo Assistant panel.
       </p>
       <div className="space-y-5">
-        <LookPicker
-          title="Dark mode"
-          options={DARK_OPTIONS}
-          value={dark}
-          onChange={setDark}
-        />
-        <LookPicker
-          title="Light mode"
-          options={LIGHT_OPTIONS}
-          value={light}
-          onChange={setLight}
-        />
+        <ModePicker value={theme} onChange={setTheme} />
+        {/* One group for both rows: only the look on screen is selected. */}
+        <div role="radiogroup" aria-label="Look" className="space-y-5">
+          <LookPicker
+            title="Dark mode"
+            options={DARK_OPTIONS}
+            value={mode === 'dark' ? darkLook : null}
+            onChange={setDarkLook}
+          />
+          <LookPicker
+            title="Light mode"
+            options={LIGHT_OPTIONS}
+            value={mode === 'light' ? lightLook : null}
+            onChange={setLightLook}
+          />
+        </div>
       </div>
     </div>
   )
