@@ -68,6 +68,12 @@ interface Turn {
 /** What one turn does; the returned text is its reply. */
 type Script = (turn: Turn) => Promise<string | UIMessageChunk[]>
 
+/**
+ * How a turn ends when an external agent refuses to go on or reaches its turn
+ * limit: the provider has no reason of its own for either.
+ */
+const GAVE_UP: UIMessageChunk[] = [{ type: 'finish', finishReason: 'other' }]
+
 describe('the steps a playbook keeps', () => {
   let dir: string
   let conversationId: string
@@ -317,6 +323,7 @@ describe('the steps a playbook keeps', () => {
     const endings: Array<[string, string | UIMessageChunk[]]> = [
       ['a failure', failed],
       ['the length limit', cutShort],
+      ['a refusal or turn limit', GAVE_UP],
       ['a question', 'Which month should I use?'],
       ['a question with options', 'Which month?\n\n- May\n- June'],
       ['a question in Japanese', 'どの月ですか？'],
@@ -474,6 +481,11 @@ describe('the steps a playbook keeps', () => {
       replayed = []
       await send('run Report', replayThen('Done.'))
       expect(replayed).toEqual(['A', 'B', 'C', 'D'])
+    })
+
+    it('stay as they were when the agent then refuses to go on', async () => {
+      await send('run Report', replayThen(GAVE_UP, 'B'))
+      expect(await saved()).toEqual(['A', 'B', 'C', 'D'])
     })
 
     it('stay as they were when the run is stopped or asks something', async () => {
