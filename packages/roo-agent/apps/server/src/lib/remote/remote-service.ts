@@ -47,7 +47,7 @@ export interface RemotePairingCode {
 
 export interface RemoteStatus {
   enabled: boolean
-  /** Every LAN base URL the phone can open, newest interface order. */
+  /** Every LAN base URL the phone can open, real networks first. */
   lanUrls: string[]
   devices: RemoteDevice[]
   pairing: RemotePairingCode | null
@@ -70,17 +70,38 @@ function hashToken(token: string): string {
   return createHash('sha256').update(token).digest('hex')
 }
 
-function defaultLanAddresses(): string[] {
-  const addresses: string[] = []
-  for (const entries of Object.values(networkInterfaces())) {
+/**
+ * VPN and virtual machine adapters a phone on the same Wi-Fi cannot reach. A
+ * Hyper-V switch bridged to the real network keeps the real card's MAC, so
+ * "vEthernet" is matched by MAC and not by name.
+ */
+const VIRTUAL_ADAPTER_NAME =
+  /zerotier|tailscale|wireguard|openvpn|nordlynx|hamachi|virtualbox|vmware|vmnet|docker|vpn/i
+// No MAC (tunnels), Hyper-V and WSL, VirtualBox, VMware, OpenVPN TAP.
+const VIRTUAL_ADAPTER_MAC =
+  /^(00:00:00:00:00:00|00:15:5d|0a:00:27|00:50:56|00:ff)/i
+
+/**
+ * The machine's reachable IPv4s, real networks first: the pairing QR code
+ * carries only the first one, and Windows may list virtual adapters before
+ * Wi-Fi.
+ */
+export function lanAddressesFrom(
+  interfaces: ReturnType<typeof networkInterfaces>,
+): string[] {
+  const real: string[] = []
+  const virtual: string[] = []
+  for (const [name, entries] of Object.entries(interfaces)) {
     for (const entry of entries ?? []) {
       if (entry.family !== 'IPv4' || entry.internal) continue
       // Link-local addresses cannot be reached reliably from a phone.
       if (entry.address.startsWith('169.254.')) continue
-      addresses.push(entry.address)
+      const isVirtual =
+        VIRTUAL_ADAPTER_NAME.test(name) || VIRTUAL_ADAPTER_MAC.test(entry.mac)
+      ;(isVirtual ? virtual : real).push(entry.address)
     }
   }
-  return addresses
+  return [...real, ...virtual]
 }
 
 /**
@@ -98,7 +119,8 @@ export class RemoteService {
   constructor(deps: RemoteServiceDeps) {
     this.store = deps.store ?? dbRemoteStore
     this.serverPort = deps.serverPort
-    this.lanHosts = deps.lanAddresses ?? defaultLanAddresses
+    this.lanHosts =
+      deps.lanAddresses ?? (() => lanAddressesFrom(networkInterfaces()))
     this.now = deps.now ?? Date.now
   }
 
