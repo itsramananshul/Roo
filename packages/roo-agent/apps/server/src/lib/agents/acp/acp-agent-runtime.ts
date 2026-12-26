@@ -792,7 +792,7 @@ export class AcpAgentRuntime {
     pids: Set<number>,
     reason: string,
   ): Promise<void> {
-    for (const pid of pids) killOwnChild(pid)
+    for (const pid of pids) killTrackedChild(pid)
     await boundedBy(
       provider.close(reason).catch(() => {}),
       this.cancelGraceMs,
@@ -885,7 +885,10 @@ export class AcpAgentRuntime {
       }
     }
     let killed = false
-    for (const pid of pids) killed = killOwnChild(pid) || killed
+    for (const pid of pids) {
+      const kill = session.pids.has(pid) ? killTrackedChild : killOwnChild
+      killed = kill(pid) || killed
+    }
     logger.warn('Restarting an ACP agent that ignored a cancel', {
       sessionKey,
       killed,
@@ -1250,6 +1253,30 @@ function boundedBy(promise: Promise<unknown>, ms: number): Promise<void> {
       },
     )
   })
+}
+
+/**
+ * Ends an agent process acpx reported at spawn and has not reported as gone.
+ * Windows has no `ps` for the parent check in `killOwnChild`, and a pid that
+ * is still tracked does not need it.
+ */
+export function killTrackedChild(
+  pid: number,
+  platform: NodeJS.Platform = process.platform,
+  run: (command: string, args: string[]) => { status: number | null } = (
+    command,
+    args,
+  ) =>
+    spawnSync(command, args, {
+      stdio: 'ignore',
+      timeout: 5_000,
+      windowsHide: true,
+    }),
+): boolean {
+  if (platform !== 'win32') return killOwnChild(pid)
+  // Waits for taskkill: closing the provider first would end the parent and
+  // leave taskkill no tree to follow.
+  return run('taskkill', ['/T', '/F', '/PID', String(pid)]).status === 0
 }
 
 /**
