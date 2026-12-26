@@ -15,10 +15,11 @@
 import { dirname } from 'node:path'
 
 import { getCatalogEntry } from '../agents'
-import { getEmitter } from '../emitters/index'
+import { type EmitterIO, getEmitter } from '../emitters/index'
 import {
   AgentNotInstalledError,
   AgentNotSupportedError,
+  ConfigDamagedError,
   ForeignEntryError,
   InvalidServerSpecError,
   UnsupportedTransportError,
@@ -67,8 +68,7 @@ export function planLink(
   ensureTransportSupported(input.agent, scope, input.server.spec.transport)
   const agentFile = requireAgentFile(state, input.agent, scope)
   ensureAgentInstalled(input.agent, agentFile)
-  const client = getCatalogEntry(input.agent)
-  const emitter = getEmitter(client, scope)
+  const emitter = emitterFor(agentFile)
 
   const existing = state.manifest.servers[name]
   const existingKeys = emitter.read(agentFile.rawContent)
@@ -160,10 +160,9 @@ export function planUnlink(
     scope,
     linkRecord.configPath,
   )
-  const client = getCatalogEntry(input.agent)
-  const emitter = getEmitter(client, scope)
   const ops: FsOp[] = []
   if (agentFile) {
+    const emitter = emitterFor(agentFile)
     const nextRaw = emitter.remove(agentFile.rawContent, input.serverName)
     if (nextRaw !== agentFile.rawContent) {
       ops.push(writeOp(agentFile.configPath, nextRaw))
@@ -300,8 +299,7 @@ export function planRemove(
         link.configPath,
       )
       if (agentFile) {
-        const client = getCatalogEntry(agent as AgentId)
-        const emitter = getEmitter(client, scope)
+        const emitter = emitterFor(agentFile)
         const nextRaw = emitter.remove(agentFile.rawContent, input.serverName)
         if (nextRaw !== agentFile.rawContent) {
           ops.push(writeOp(agentFile.configPath, nextRaw))
@@ -372,8 +370,7 @@ export function planRescan(
         })
         continue
       }
-      const client = getCatalogEntry(agent)
-      const emitter = getEmitter(client, scope)
+      const emitter = emitterFor(file)
       const keys = emitter.read(file.rawContent)
       if (keys.includes(server.name)) {
         verified.push({
@@ -399,6 +396,14 @@ export function planRescan(
 // -------------------------------------------------------------------
 // Internals
 // -------------------------------------------------------------------
+
+/** The emitter for `file`. Throws when the file cannot be read completely. */
+function emitterFor(file: AgentFileState): EmitterIO {
+  const emitter = getEmitter(getCatalogEntry(file.agent), file.scope)
+  const damage = emitter.damage(file.rawContent)
+  if (damage) throw new ConfigDamagedError(file.configPath, damage)
+  return emitter
+}
 
 function validateSpec(spec: McpServerSpec): void {
   if (spec.transport === 'stdio') {

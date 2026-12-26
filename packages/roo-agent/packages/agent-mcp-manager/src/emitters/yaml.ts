@@ -1,6 +1,7 @@
 import YAML from 'yaml'
 
 import type { McpServerSpec } from '../types'
+import { type ConfigDamage, damageAt } from './damage'
 import { editEntry } from './keep'
 import { type ResolvedShapes, transformKey } from './shape'
 import { yamlText } from './yaml-text'
@@ -13,6 +14,11 @@ import { yamlText } from './yaml-text'
 function parseDoc(raw: string): YAML.Document {
   if (!raw.trim()) return new YAML.Document({}, { keepSourceTokens: true })
   return YAML.parseDocument(raw, { keepSourceTokens: true })
+}
+
+export function yamlDamage(raw: string): ConfigDamage | null {
+  const error = parseDoc(raw).errors[0]
+  return error ? damageAt(raw, error.pos[0], 'it is not valid YAML') : null
 }
 
 export function yamlRead(raw: string, shapes: ResolvedShapes): string[] {

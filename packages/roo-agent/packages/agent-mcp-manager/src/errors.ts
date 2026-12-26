@@ -1,3 +1,4 @@
+import type { ConfigDamage } from './emitters/damage'
 import type { AgentId, McpTransport } from './types'
 
 export class McpManagerError extends Error {
@@ -150,5 +151,25 @@ export class BrokenConfigLinkError extends McpManagerError {
     )
     this.name = 'BrokenConfigLinkError'
     this.configPath = configPath
+  }
+}
+
+/**
+ * Raised when an agent's config file cannot be read completely (cut off, a
+ * typo). Editing it could lose what is left, so nothing was written.
+ *
+ * Never put the parser's own message in here or in `cause`: it quotes the
+ * lines around the damage, and those can hold keys.
+ */
+export class ConfigDamagedError extends McpManagerError {
+  readonly configPath: string
+  readonly line: number
+  constructor(configPath: string, { line, kind }: ConfigDamage) {
+    super(
+      `${configPath} is damaged at line ${line}: ${kind}. Nothing was changed. Repair the file, then try again.`,
+    )
+    this.name = 'ConfigDamagedError'
+    this.configPath = configPath
+    this.line = line
   }
 }
