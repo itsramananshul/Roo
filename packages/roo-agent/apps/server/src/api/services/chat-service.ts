@@ -1325,6 +1325,9 @@ export class ChatService {
         agent: session.agent.toolLoopAgent,
         uiMessages: promptUiMessages,
         abortSignal,
+        // Without this the reply is saved with an empty id, and the panel
+        // cannot branch from it, find it or tell it from other replies.
+        generateMessageId: () => crypto.randomUUID(),
         // Without this the SDK substitutes its masking default, which discards
         // the status code, provider code, and message of every mid-stream
         // failure - including every rate limit and credit exhaustion.
