@@ -8,6 +8,7 @@ import { dispatchClick } from '@roo/browser-core/core/input/mouse'
 import { fetchAxTree } from '@roo/browser-core/core/observer/ax-tree'
 import type { AXNode } from '@roo/browser-core/core/snapshot/ax-types'
 import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
+import { chooseByKeys, LIST_STATE_FN, type ListState } from './select-keys'
 import {
   alreadyChosen,
   checkSelectValue,
@@ -517,6 +518,30 @@ async function selectWidget(
     )
   }
   const choice = resolveChoice(options, value)
+  // A listbox was on the page before; a popup may still be opening.
+  if (role !== 'listbox') {
+    const probe = options['ok' in choice ? 0 : choice.index] as AxOption
+    await scrollIntoView(session, probe.backendNodeId)
+    await callOn(session, probe.backendNodeId, SETTLE_FN, [
+      SETTLED_MS,
+      SETTLE_LIMIT_MS,
+    ])
+    if ((await callOn(session, probe.backendNodeId, HAS_ROOM_FN)) === false) {
+      const outcome =
+        (await chooseByKeys(
+          () =>
+            callOn(session, backendNodeId, LIST_STATE_FN) as Promise<ListState>,
+          input.press,
+          value,
+        )) ??
+        refusal(
+          'option_not_found',
+          'act select: the options of this control are not visible on the page, so none was chosen. Snapshot the page and click the row it shows.',
+        )
+      if (!outcome.ok || outcome.note) await closePopup()
+      return outcome
+    }
+  }
   if ('ok' in choice) {
     await closePopup()
     return choice
@@ -526,14 +551,6 @@ async function selectWidget(
   if (chosen.chosen) {
     await closePopup()
     return alreadyChosen(chosen.label)
-  }
-  // A listbox was on the page before; a popup may still be opening.
-  if (role !== 'listbox') {
-    await scrollIntoView(session, chosen.backendNodeId)
-    await callOn(session, chosen.backendNodeId, SETTLE_FN, [
-      SETTLED_MS,
-      SETTLE_LIMIT_MS,
-    ])
   }
   await clickInSession(session, chosen.backendNodeId)
   return {
