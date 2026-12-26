@@ -19,6 +19,7 @@ import { defineTool, errorResult, textResult } from './framework'
 import {
   type DocBlock,
   type InlineRun,
+  type ListBlock,
   parseInline,
   parseMarkdownBlocks,
 } from './markdown-blocks'
@@ -173,12 +174,56 @@ function tableFor(block: Extract<DocBlock, { type: 'table' }>): Table {
   return new Table({ rows, width: { size: 100, type: WidthType.PERCENTAGE } })
 }
 
-/** Renders blocks into docx body children. Each numbered list restarts at 1. */
-export function renderDocxChildren(
+/** The last item at one nesting level of an open list. */
+interface OpenLevel {
+  numbered: boolean
+  /** Numbering used at this level; bullets in between do not end it. */
+  numbering?: string
+}
+
+/**
+ * Gives list items their Word numbering. A list, or numbers under a bullet,
+ * get a numbering of their own and so start at 1; Word itself starts numbers
+ * over below a number of the same numbering.
+ */
+class ListNumbering {
+  readonly references: string[] = []
+  private readonly open: Record<ListBlock['type'], OpenLevel[]> = {
+    bullets: [],
+    numbered: [],
+  }
+
+  /** The numbering of each item of a list, undefined for bullets. */
+  forList(list: ListBlock): Array<string | undefined> {
+    if (!list.continues) this.open[list.type] = []
+    const open = this.open[list.type]
+    return list.items.map(({ level, marker }) => {
+      const numbered = marker ? marker === 'number' : list.type === 'numbered'
+      open.length = Math.min(open.length, level + 1)
+      const parent = open[level - 1]
+      const numbering =
+        open[level]?.numbering ??
+        (numbered
+          ? ((parent?.numbered ? parent.numbering : undefined) ?? this.start())
+          : undefined)
+      open[level] = { numbered, numbering }
+      return numbered ? numbering : undefined
+    })
+  }
+
+  private start(): string {
+    const reference = `${NUMBERING_REFERENCE}-${this.references.length + 1}`
+    this.references.push(reference)
+    return reference
+  }
+}
+
+/** Renders blocks into docx body children. */
+function renderDocxChildren(
   blocks: DocBlock[],
+  numbering: ListNumbering,
 ): Array<Paragraph | Table> {
   const children: Array<Paragraph | Table> = []
-  let numberedInstance = 0
   for (const block of blocks) {
     switch (block.type) {
       case 'heading':
@@ -218,30 +263,21 @@ export function renderDocxChildren(
         }
         break
       case 'bullets':
-        for (const item of block.items) {
+      case 'numbered': {
+        const references = numbering.forList(block)
+        for (const [index, { level, text }] of block.items.entries()) {
+          const reference = references[index]
           children.push(
             new Paragraph({
-              bullet: { level: item.level },
-              children: runsFor(item.text),
+              ...(reference
+                ? { numbering: { reference, level } }
+                : { bullet: { level } }),
+              children: runsFor(text),
             }),
           )
         }
         break
-      case 'numbered':
-        numberedInstance += 1
-        for (const item of block.items) {
-          children.push(
-            new Paragraph({
-              numbering: {
-                reference: NUMBERING_REFERENCE,
-                level: item.level,
-                instance: numberedInstance,
-              },
-              children: runsFor(item.text),
-            }),
-          )
-        }
-        break
+      }
       case 'table':
         children.push(tableFor(block))
         // Word merges adjacent tables; an empty paragraph keeps them apart.
@@ -268,24 +304,24 @@ export async function buildDocx(
   title: string | undefined,
   blocks: DocBlock[],
 ): Promise<Uint8Array> {
+  const numbering = new ListNumbering()
+  const children = renderDocxChildren(blocks, numbering)
   const doc = new Document({
     creator: 'Roo',
     title: title ?? 'Document',
     numbering: {
-      config: [
-        {
-          reference: NUMBERING_REFERENCE,
-          levels: NUMBER_FORMATS.map((format, level) => ({
-            level,
-            format,
-            text: `%${level + 1}.`,
-            alignment: AlignmentType.START,
-            style: {
-              paragraph: { indent: { left: 720 * (level + 1), hanging: 360 } },
-            },
-          })),
-        },
-      ],
+      config: numbering.references.map((reference) => ({
+        reference,
+        levels: NUMBER_FORMATS.map((format, level) => ({
+          level,
+          format,
+          text: `%${level + 1}.`,
+          alignment: AlignmentType.START,
+          style: {
+            paragraph: { indent: { left: 720 * (level + 1), hanging: 360 } },
+          },
+        })),
+      })),
     },
     sections: [
       {
@@ -298,7 +334,7 @@ export async function buildDocx(
                 }),
               ]
             : []),
-          ...renderDocxChildren(blocks),
+          ...children,
         ],
       },
     ],

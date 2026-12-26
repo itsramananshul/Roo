@@ -8,7 +8,11 @@ import JSZip from 'jszip'
 import { document_docx } from './document-docx'
 import { document_csv, document_xlsx } from './document-xlsx'
 import { executeTool, type ToolResult } from './framework'
-import { parseInline, parseMarkdownBlocks } from './markdown-blocks'
+import {
+  type DocBlock,
+  parseInline,
+  parseMarkdownBlocks,
+} from './markdown-blocks'
 
 /** exceljs types its input as its own Buffer interface; any byte array works at runtime. */
 function asExcelBuffer(bytes: Uint8Array): ExcelJS.Buffer {
@@ -99,6 +103,74 @@ describe('markdown blocks', () => {
     ])
   })
 
+  it('keeps bullets nested in a numbered list, and the numbering going', () => {
+    expect(
+      parseMarkdownBlocks('1. one\n    - detail\n\n2. two\n   goes on'),
+    ).toEqual([
+      {
+        type: 'numbered',
+        items: [
+          { text: 'one', level: 0 },
+          { text: 'detail', level: 1, marker: 'bullet' },
+          { text: 'two goes on', level: 0 },
+        ],
+      },
+    ])
+  })
+
+  it('keeps blocks under a list item whole, and the list going', () => {
+    const list = (text: string) => [{ text, level: 0 }]
+    const between: Array<[string, DocBlock]> = [
+      ['```bash\n   npm i\n   ```', { type: 'code', text: '   npm i' }],
+      [
+        '| A | B |\n   | --- | --- |\n   | 1 | 2 |',
+        { type: 'table', header: ['A', 'B'], rows: [['1', '2']] },
+      ],
+      ['> quoted', { type: 'quote', text: 'quoted' }],
+      ['## Part', { type: 'heading', level: 2, text: 'Part' }],
+    ]
+    for (const [text, block] of between) {
+      for (const gap of ['\n', '\n\n']) {
+        expect(
+          parseMarkdownBlocks(`1. one${gap}   ${text}${gap}2. two`),
+        ).toEqual([
+          { type: 'numbered', items: list('one') },
+          block,
+          { type: 'numbered', items: list('two'), continues: true },
+        ])
+      }
+    }
+    expect(parseMarkdownBlocks('1. one\n\n   more\n\n1. two')).toEqual([
+      { type: 'numbered', items: list('one') },
+      { type: 'paragraph', text: 'more' },
+      { type: 'numbered', items: list('two'), continues: true },
+    ])
+  })
+
+  it('starts a new list at a new 1, and keeps rules out of lists', () => {
+    expect(
+      parseMarkdownBlocks('1. a\n2. b\n\n1. c\n\n- d\n\n* * *\n\n- e'),
+    ).toEqual([
+      {
+        type: 'numbered',
+        items: [
+          { text: 'a', level: 0 },
+          { text: 'b', level: 0 },
+        ],
+      },
+      { type: 'numbered', items: [{ text: 'c', level: 0 }] },
+      { type: 'bullets', items: [{ text: 'd', level: 0 }] },
+      { type: 'bullets', items: [{ text: 'e', level: 0 }] },
+    ])
+  })
+
+  it('ends a list at a new paragraph or another kind of list', () => {
+    const types = parseMarkdownBlocks('- a\n\ntext\n\n- b\n\n1. c').map(
+      (block) => block.type,
+    )
+    expect(types).toEqual(['bullets', 'paragraph', 'bullets', 'numbered'])
+  })
+
   it('splits inline bold, italic, code and links', () => {
     expect(parseInline('a **b** *c* `d` [e](https://x.test)')).toEqual([
       { text: 'a ' },
@@ -161,6 +233,44 @@ describe('document_docx', () => {
     expect(xml).toContain('<w:tbl>')
     expect(xml).toContain('<w:b/>')
     expect(xml).toContain('<w:numPr>')
+  })
+
+  /** The number Word gives each numbered paragraph, by the numbering it uses. */
+  async function numbersIn(markdown: string): Promise<string[]> {
+    const result = await executeTool(document_docx, { markdown }, { session })
+    const xml = await documentXml(pathOf(result))
+    const counts = new Map<string, number[]>()
+    return [...xml.matchAll(/<w:p[ >][\s\S]*?<\/w:p>/g)].flatMap(([p]) => {
+      const text = paragraphs(p)[0]
+      const level = Number(/<w:ilvl w:val="(\d+)"/.exec(p)?.[1])
+      const id = /<w:numId w:val="(\d+)"/.exec(p)?.[1]
+      // Numbering 1 is the bullets.
+      if (!id || id === '1') return []
+      const count = counts.get(id) ?? []
+      counts.set(id, count)
+      count.length = Math.min(count.length, level + 1)
+      count[level] = (count[level] ?? 0) + 1
+      return [`${count[level]} ${text}`]
+    })
+  }
+
+  it('starts numbers over under each bullet', async () => {
+    expect(
+      await numbersIn(
+        '- Monday\n  1. wake\n  2. eat\n- Tuesday\n  1. work\n\n     long\n\n  2. rest',
+      ),
+    ).toEqual(['1 wake', '2 eat', '1 work', '2 rest'])
+    expect(
+      await numbersIn('1. a\n   1. b\n   2. c\n2. d\n   1. e\n3. f'),
+    ).toEqual(['1 a', '1 b', '2 c', '2 d', '1 e', '3 f'])
+  })
+
+  it('goes on counting after a paragraph between two numbers', async () => {
+    expect(
+      await numbersIn(
+        '1. one\n\ntext\n\n2. two\n```\ncode\n```\n3. three\n\n## New\n\n1. first',
+      ),
+    ).toEqual(['1 one', '2 two', '3 three', '1 first'])
   })
 
   it('rejects an empty document and incomplete blocks', async () => {
