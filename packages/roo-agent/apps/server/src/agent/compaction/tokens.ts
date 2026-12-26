@@ -12,6 +12,7 @@ import type {
   UserContent,
 } from 'ai'
 import { estimateToolResultOutput } from './content'
+import { textWeight } from './text-weight'
 
 export interface StepWithUsage {
   usage?: {
@@ -23,7 +24,7 @@ export interface StepWithUsage {
 /**
  * Characters per token. The AI SDK compaction guide suggests 4, but browser
  * transcripts are dense with markup and JSON tool arguments, which tokenize
- * closer to 3 characters per token.
+ * closer to 3 characters per token. Other scripts are denser: textWeight.
  */
 export const CHARS_PER_TOKEN = 3
 
@@ -40,7 +41,7 @@ function estimateUserContent(content: UserContent): {
   images: number
 } {
   if (typeof content === 'string') {
-    return { chars: content.length, images: 0 }
+    return { chars: textWeight(content), images: 0 }
   }
 
   let chars = 0
@@ -48,7 +49,7 @@ function estimateUserContent(content: UserContent): {
 
   for (const part of content) {
     if (part.type === 'text') {
-      chars += part.text.length
+      chars += textWeight(part.text)
     } else if (part.type === 'image' || part.type === 'file') {
       images++
     }
@@ -62,7 +63,7 @@ function estimateAssistantContent(content: AssistantContent): {
   images: number
 } {
   if (typeof content === 'string') {
-    return { chars: content.length, images: 0 }
+    return { chars: textWeight(content), images: 0 }
   }
 
   let chars = 0
@@ -72,10 +73,10 @@ function estimateAssistantContent(content: AssistantContent): {
     switch (part.type) {
       case 'text':
       case 'reasoning':
-        chars += part.text.length
+        chars += textWeight(part.text)
         break
       case 'tool-call':
-        chars += safeJsonStringify(part.input).length
+        chars += textWeight(safeJsonStringify(part.input))
         break
       case 'tool-result': {
         const estimate = estimateToolResultOutput(part.output)
@@ -138,7 +139,7 @@ export function estimateTokens(
 
     switch (msg.role) {
       case 'system':
-        estimate = { chars: msg.content.length, images: 0 }
+        estimate = { chars: textWeight(msg.content), images: 0 }
         break
       case 'user':
         estimate = estimateUserContent(msg.content)
