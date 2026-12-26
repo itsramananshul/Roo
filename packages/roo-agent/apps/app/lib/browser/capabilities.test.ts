@@ -104,3 +104,22 @@ describe('checkFeatureSupport — AGENT_HARNESS_SUPPORT', () => {
     expect(at([0, 47, 0, 0])).toBe(true)
   })
 })
+
+describe('checkFeatureSupport: subscription sign-ins', () => {
+  // The launchers start the server themselves, so the browser never fills in
+  // the server version.
+  for (const feature of [
+    Feature.CHATGPT_PRO_SUPPORT,
+    Feature.GITHUB_COPILOT_SUPPORT,
+    Feature.QWEN_CODE_SUPPORT,
+  ]) {
+    it(`offers ${feature} when the server version is unknown`, () => {
+      expect(
+        checkFeatureSupport(
+          { rooVersion: [0, 46, 0, 0], serverVersion: null },
+          feature,
+        ),
+      ).toBe(true)
+    })
+  }
+})
