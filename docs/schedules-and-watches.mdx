@@ -42,6 +42,9 @@ issues.
 - With several browser profiles open, each run happens once: in the profile where the task
   was created or last edited, with the apps connected there. If that profile is closed,
   another open one runs it.
+- A task never runs twice at the same time. A run that comes due while the last one is
+  still going, or waiting for your answer, is skipped and not made up for later.
+  Different tasks can run together.
 - Runs have no time limit. If Roo closes mid-run, the run is marked failed with
   “Interrupted: the browser closed or restarted during this run”. If only that profile
   closed, another open profile picks the run up within about a minute.

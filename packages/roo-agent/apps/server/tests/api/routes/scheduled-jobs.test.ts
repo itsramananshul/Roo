@@ -46,6 +46,7 @@ function memoryStore(initial: ScheduledJobRow[] = []) {
     },
     remove: async (id) => rows.delete(id),
     adopt: async () => {},
+    recordSkip: async () => {},
   }
   return { store, rows }
 }
