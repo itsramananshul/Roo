@@ -1,5 +1,5 @@
 diff --git a/chrome/browser/devtools/protocol/browser_handler_android.cc b/chrome/browser/devtools/protocol/browser_handler_android.cc
-index 7e68ad976d8e1d480d4297e7ade562c2b2f693a7..a6b70cc256f15512be75ba704d654145b8210f5f 100644
+index 7e68ad976d8e1d480d4297e7ade562c2b2f693a7..c38112a9e66e73c6eee443e21b82dc61a47e9a0a 100644
 --- a/chrome/browser/devtools/protocol/browser_handler_android.cc
 +++ b/chrome/browser/devtools/protocol/browser_handler_android.cc
 @@ -15,6 +15,7 @@
@@ -70,7 +70,7 @@ index 7e68ad976d8e1d480d4297e7ade562c2b2f693a7..a6b70cc256f15512be75ba704d654145
  Response BrowserHandlerAndroid::GetWindowBounds(
      int window_id,
      std::unique_ptr<protocol::Browser::Bounds>* out_bounds) {
-@@ -355,3 +409,190 @@ protocol::Response BrowserHandlerAndroid::AddPrivacySandboxEnrollmentOverride(
+@@ -355,3 +409,195 @@ protocol::Response BrowserHandlerAndroid::AddPrivacySandboxEnrollmentOverride(
      const std::string& in_url) {
    return Response::MethodNotFound(kNotImplemented);
  }
@@ -259,5 +259,10 @@ index 7e68ad976d8e1d480d4297e7ade562c2b2f693a7..a6b70cc256f15512be75ba704d654145
 +    std::optional<int> window_id,
 +    std::optional<int> index,
 +    std::unique_ptr<protocol::Browser::TabGroupInfo>* out_group) {
++  return Response::MethodNotFound(kNotImplemented);
++}
++
++Response BrowserHandlerAndroid::KeepDownload(const std::string& guid,
++                                             bool* out_kept) {
 +  return Response::MethodNotFound(kNotImplemented);
 +}
