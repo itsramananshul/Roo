@@ -41,6 +41,10 @@ const unsaved = new Set<string>()
 export const GOAL_CONTINUE_MESSAGE =
   'Continue working on the goal. It is not complete yet. Take the next action now; do not summarise, plan, or ask for permission.'
 
+/** Goal rule for Manual mode, where the run waits for the user's answer. */
+export const GOAL_MANUAL_RULE =
+  'Manual mode still applies while you work on this goal: when the next action needs the user’s go-ahead, say what you will do, ask, and end your turn there. The goal stays active and their answer continues it, so waiting for a go-ahead does not make the goal blocked.'
+
 export function getGoal(conversationId: string): GoalState | undefined {
   return states.get(conversationId)
 }

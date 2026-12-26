@@ -15,6 +15,7 @@ import { createUIMessageStream, type UIMessage, type UIMessageChunk } from 'ai'
 import {
   clearGoal,
   GOAL_CONTINUE_MESSAGE,
+  GOAL_MANUAL_RULE,
   getGoal,
   setGoal,
 } from '../../../src/agent/goals'
@@ -126,8 +127,17 @@ function fixture() {
     acpRuntime: runtime as never,
     conversationStore: {
       get: mock(async () => null),
+      getAccessMode: mock(async () => undefined),
       save: mock(async () => ({}) as never),
     },
+    // Without these the access mode can't be read, and every run asks first.
+    runStates: {
+      get: async () => undefined,
+      begin: async () => {},
+      updateProgress: async () => {},
+      finish: async () => {},
+      delete: async () => {},
+    } as never,
     conversationRuns: runs,
     memory: {
       retrieve: mock(async () => undefined),
@@ -554,6 +564,34 @@ describe('ACP goal loop', () => {
     )
     second.reply('GOAL_COMPLETE: found it')
     await done
+    expect(getGoal(id)?.status).toBe('complete')
+  })
+
+  it('waits for the go-ahead in Manual mode and goes on with the answer', async () => {
+    const f = fixture()
+    const id = newConversation()
+    setGoal(id, 'empty my inbox')
+    const response = await f.service.processMessage(
+      request(id, 'empty my inbox', { accessMode: 'manual' }),
+      new AbortController().signal,
+    )
+    const done = readAll(response)
+    const first = await f.nextTurn(0)
+    expect(textOf(first.input.messages.at(-1))).toContain(GOAL_MANUAL_RULE)
+    first.reply('I would click "Delete all". May I go ahead?')
+    await done
+    expect(f.turns).toHaveLength(1)
+    expect(getGoal(id)?.status).toBe('active')
+
+    const answer = await f.service.processMessage(
+      request(id, 'yes', { accessMode: 'manual' }),
+      new AbortController().signal,
+    )
+    const answerDone = readAll(answer)
+    const second = await f.nextTurn(1)
+    expect(textOf(second.input.messages.at(-1))).toContain('empty my inbox')
+    second.reply('GOAL_COMPLETE: inbox is empty')
+    await answerDone
     expect(getGoal(id)?.status).toBe('complete')
   })
 
