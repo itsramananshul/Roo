@@ -31,7 +31,7 @@ mock.module('./voiceSettings', () => {
     shortcutEnabled: true,
   }
   return {
-    DEFAULT_VOICE_SETTINGS: settings,
+    DEFAULT_VOICE_SETTINGS: { ...settings, engine: 'auto' },
     isMacPlatform: () => true,
     localEngineLabel: () => 'This Mac',
     readVoiceSettings: async () => settings,
@@ -76,10 +76,12 @@ mock.module('@/lib/browser/toggleSidePanel', () => ({
   },
 }))
 let started = 0
+let usedEngine: unknown
 mock.module('./engines/recorderEngine', () => ({
-  createRecorderEngine: () => ({
+  createRecorderEngine: ({ target }: { target: unknown }) => ({
     start: async (): Promise<VoiceSession> => {
       started++
+      usedEngine = target
       return { stop: async () => 'spoken words', cancel: () => {} }
     },
   }),
@@ -137,6 +139,13 @@ describe('a hold on the page that this panel took the focus from', () => {
     await openMessageBox()
 
     expect({ started, mode }).toEqual({ started: 1, mode: 'hotkey' })
+  })
+
+  it('is written down by the engine the user chose', async () => {
+    stored = signal('blur')
+    await openMessageBox()
+
+    expect(usedEngine).toBe('provider')
   })
 
   it('does not start a recording in the panel of another tab', async () => {

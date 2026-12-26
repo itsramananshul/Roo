@@ -399,11 +399,15 @@ export function usePushToTalk({
     void resolvePanelTabId().then(async (resolved) => {
       if (disposed) return
       tabId = resolved
-      const [pending, { shortcut }] = await Promise.all([
+      const [pending, stored] = await Promise.all([
         pushToTalkSignalStorage.getValue(),
         readVoiceSettings(),
       ])
       if (disposed) return
+      // Recording may start below, before the settings read on mount are
+      // rendered: without this it would use the default engine and language.
+      settingsRef.current = stored
+      const { shortcut } = stored
       // The first key that ended the hold while this panel was loading: the
       // release, or a character typed with it.
       const tracker = new HotkeyTracker(shortcut)
