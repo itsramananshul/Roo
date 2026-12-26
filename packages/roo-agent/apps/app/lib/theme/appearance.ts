@@ -12,39 +12,55 @@ export type LightLook = 'glow' | 'neutral' | 'white'
 export type Mode = 'light' | 'dark'
 
 export interface Appearance {
-  theme: Theme
+  /**
+   * Null for someone who never chose. Their pages follow the browser's own
+   * Mode, which is Light in a new Roo.
+   */
+  theme: Theme | null
   darkLook: DarkLook
   lightLook: LightLook
 }
 
 export const APPEARANCE_DEFAULT: Appearance = {
-  theme: 'system',
+  theme: null,
   darkLook: 'glow',
   lightLook: 'glow',
 }
 
-const CHOICES: { [K in keyof Appearance]: readonly Appearance[K][] } = {
+const CHOICES = {
   theme: ['light', 'dark', 'system'],
   darkLook: ['glow', 'neutral', 'black'],
   lightLook: ['glow', 'neutral', 'white'],
-}
+} satisfies { [K in keyof Appearance]: Appearance[K][] }
 
 const DARK_CLASSES = CHOICES.darkLook.map((look) => `roo-dark-${look}`)
 const LIGHT_CLASSES = CHOICES.lightLook.map((look) => `roo-light-${look}`)
 
-export const SYSTEM_DARK_QUERY = '(prefers-color-scheme: dark)'
+/**
+ * In a tab or the side panel this is the browser's own Mode, not the
+ * computer's. Only the hidden computer-mode page sees the computer's.
+ */
+export const DARK_QUERY = '(prefers-color-scheme: dark)'
 
-export function resolveMode(theme: Theme, systemIsDark: boolean): Mode {
-  if (theme === 'system') return systemIsDark ? 'dark' : 'light'
-  return theme
+/** The mode to show; null when it takes the computer's and that is unknown. */
+export function resolveMode(
+  theme: Theme | null,
+  browserIsDark: boolean,
+  computerIsDark: boolean | null,
+): Mode | null {
+  if (theme === 'light' || theme === 'dark') return theme
+  const isDark = theme === 'system' ? computerIsDark : browserIsDark
+  if (isDark === null) return null
+  return isDark ? 'dark' : 'light'
 }
 
 /** Saved values as an appearance; anything missing or unknown is the default. */
 export function parseAppearance(saved: unknown): Appearance {
   const values = (saved ?? {}) as Record<string, unknown>
   const pick = <K extends keyof Appearance>(key: K): Appearance[K] =>
-    CHOICES[key].find((choice) => choice === values[key]) ??
-    APPEARANCE_DEFAULT[key]
+    (CHOICES[key] as Appearance[K][]).find(
+      (choice) => choice === values[key],
+    ) ?? APPEARANCE_DEFAULT[key]
   return {
     theme: pick('theme'),
     darkLook: pick('darkLook'),
@@ -56,9 +72,8 @@ export function parseAppearance(saved: unknown): Appearance {
 export function applyAppearance(
   root: HTMLElement,
   appearance: Appearance,
-  systemIsDark: boolean,
+  mode: Mode,
 ): void {
-  const mode = resolveMode(appearance.theme, systemIsDark)
   root.classList.remove(
     mode === 'dark' ? 'light' : 'dark',
     ...DARK_CLASSES,
@@ -91,5 +106,17 @@ export function rememberAppearance(appearance: Appearance): void {
     localStorage.setItem(REMEMBERED_KEY, JSON.stringify(appearance))
   } catch {
     // Without the copy the next page only starts a moment later.
+  }
+}
+
+/** The computer's own mode, written by the computer-mode page. */
+export const COMPUTER_IS_DARK_KEY = 'roo-computer-is-dark'
+
+export function recallComputerIsDark(): boolean | null {
+  try {
+    const saved = localStorage.getItem(COMPUTER_IS_DARK_KEY)
+    return saved === null ? null : saved === 'true'
+  } catch {
+    return null
   }
 }

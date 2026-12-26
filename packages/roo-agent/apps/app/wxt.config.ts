@@ -60,6 +60,8 @@ export default defineConfig({
       'webNavigation',
       'downloads',
       'notifications',
+      // One hidden page that tells Roo when the computer turns light or dark.
+      'offscreen',
     ],
     host_permissions: ['http://127.0.0.1/*'],
   },

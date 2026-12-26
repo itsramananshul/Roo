@@ -13,19 +13,24 @@ const before = new Map(replaced.map((name) => [name, scope[name]]))
 
 let remembered: string | null = null
 let saved: Record<string, unknown> = {}
-let systemIsDark = false
+let browserIsDark = false
+let computerIsDark: string | null = null
 
 beforeEach(() => {
   const { window, document } = parseHTML('<html><head></head></html>')
-  Object.assign(window, { matchMedia: () => ({ matches: systemIsDark }) })
+  Object.assign(window, { matchMedia: () => ({ matches: browserIsDark }) })
   scope.window = window
   scope.document = document
-  scope.localStorage = { getItem: () => remembered }
+  scope.localStorage = {
+    getItem: (key: string) =>
+      key === 'roo-computer-is-dark' ? computerIsDark : remembered,
+  }
   scope.chrome = { storage: { local: { get: async () => saved } } }
   scope.defineUnlistedScript = (main: () => void) => main
   remembered = null
   saved = {}
-  systemIsDark = false
+  browserIsDark = false
+  computerIsDark = null
 })
 
 // Other test files may share this process: leave no page globals behind.
@@ -49,9 +54,9 @@ describe('theme-boot', () => {
     expect(pageClasses()).toEqual(['dark', 'roo-dark-black', 'roo-light-white'])
   })
 
-  it('looks up System at that moment', async () => {
+  it('shows System as the computer, not the browser', async () => {
     remembered = '{"theme":"system","darkLook":"glow","lightLook":"glow"}'
-    systemIsDark = true
+    computerIsDark = 'true'
     await boot()
     expect(pageClasses()).toContain('dark')
   })
