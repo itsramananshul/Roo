@@ -24,6 +24,8 @@ Object.defineProperty(dom.document, 'hasFocus', { value: () => focused })
 mock.module('sonner', () => ({
   toast: { error: () => {}, info: () => {}, dismiss: () => {} },
 }))
+/** Stands for the read of the settings: slow or failing if a test says so. */
+let settingsRead: Promise<void> = Promise.resolve()
 mock.module('./voiceSettings', () => {
   const settings = {
     engine: 'provider',
@@ -34,7 +36,7 @@ mock.module('./voiceSettings', () => {
     DEFAULT_VOICE_SETTINGS: { ...settings, engine: 'auto' },
     isMacPlatform: () => true,
     localEngineLabel: () => 'This Mac',
-    readVoiceSettings: async () => settings,
+    readVoiceSettings: () => settingsRead.then(() => settings),
     resolveVoiceEngine: () => 'provider',
     resolveVoiceLanguage: () => 'en',
     voiceSettingsStorage: { watch: () => () => {} },
@@ -76,13 +78,23 @@ mock.module('@/lib/browser/toggleSidePanel', () => ({
   },
 }))
 let started = 0
+let recording = 0
 let usedEngine: unknown
 mock.module('./engines/recorderEngine', () => ({
   createRecorderEngine: ({ target }: { target: unknown }) => ({
     start: async (): Promise<VoiceSession> => {
       started++
       usedEngine = target
-      return { stop: async () => 'spoken words', cancel: () => {} }
+      recording++
+      return {
+        stop: async () => {
+          recording--
+          return 'spoken words'
+        },
+        cancel: () => {
+          recording--
+        },
+      }
     },
   }),
 }))
@@ -92,13 +104,19 @@ const { createRoot } = await import('react-dom/client')
 const { usePushToTalk } = await import('./usePushToTalk')
 
 let mode = ''
+let button: Pick<
+  ReturnType<typeof usePushToTalk>,
+  'pointerDown' | 'pointerUp' | 'blur'
+>
 let transcripts: { text: string; hold: boolean }[] = []
 function MessageBox() {
-  mode = usePushToTalk({
+  const talk = usePushToTalk({
     onTranscript: (text, { hold }) => transcripts.push({ text, hold }),
     chatId: null,
     listenToPageHotkey: true,
-  }).mode
+  })
+  mode = talk.mode
+  button = talk
   return null
 }
 
@@ -117,7 +135,14 @@ let seq = 0
 const signal = (
   phase: PushToTalkSignal['phase'],
   tabId = THIS_TAB,
-): PushToTalkSignal => ({ tabId, phase, seq: ++seq, at: Date.now() })
+  opensPanel = true,
+): PushToTalkSignal => ({
+  tabId,
+  phase,
+  seq: ++seq,
+  at: Date.now(),
+  opensPanel,
+})
 const relay = async (next: PushToTalkSignal) => {
   stored = next
   await act(async () => notify(next))
@@ -126,12 +151,19 @@ const relay = async (next: PushToTalkSignal) => {
 
 beforeEach(() => {
   stored = null
+  settingsRead = Promise.resolve()
+  usedEngine = undefined
   started = 0
   closed = []
   focused = true
   transcripts = []
 })
-afterEach(closeMessageBox)
+afterEach(async () => {
+  // However the hold ended, the microphone is off.
+  if (mode === 'idle') expect(recording).toBe(0)
+  await closeMessageBox()
+  expect(recording).toBe(0)
+})
 
 describe('a hold on the page that this panel took the focus from', () => {
   it('goes on in the panel the key opened', async () => {
@@ -146,6 +178,48 @@ describe('a hold on the page that this panel took the focus from', () => {
     await openMessageBox()
 
     expect(usedEngine).toBe('provider')
+  })
+
+  it('waits for the settings before it records', async () => {
+    let finishReading = () => {}
+    settingsRead = new Promise((resolve) => {
+      finishReading = resolve
+    })
+    await openMessageBox()
+    await act(async () => button.pointerDown())
+    expect(started).toBe(0)
+    finishReading()
+    await settle()
+
+    expect({ started, usedEngine }).toEqual({
+      started: 1,
+      usedEngine: 'provider',
+    })
+  })
+
+  it('records nothing if let go before the settings are read', async () => {
+    let finishReading = () => {}
+    settingsRead = new Promise((resolve) => {
+      finishReading = resolve
+    })
+    await openMessageBox()
+    await act(async () => button.pointerDown())
+    await act(async () => button.blur())
+    finishReading()
+    await settle()
+
+    expect({ started, mode }).toEqual({ started: 0, mode: 'idle' })
+  })
+
+  it('records nothing if the settings cannot be read', async () => {
+    settingsRead = Promise.reject(new Error('no storage'))
+    settingsRead.catch(() => {})
+    stored = signal('blur')
+    await openMessageBox()
+    await act(async () => button.pointerDown())
+    await settle()
+
+    expect({ started, mode }).toEqual({ started: 0, mode: 'idle' })
   })
 
   it('does not start a recording in the panel of another tab', async () => {
@@ -247,6 +321,23 @@ describe('a key that opened the panel and was let go meanwhile', () => {
     await send(input('keydown', true, 'KeyL'))
 
     expect({ mode, closed }).toEqual({ mode: 'idle', closed: [] })
+  })
+
+  it('leaves it open too if the message box came back during the hold', async () => {
+    stored = signal('blur', THIS_TAB, false)
+    await openMessageBox()
+    expect(mode).toBe('hotkey')
+    await send(input('keydown', true, 'KeyL'))
+
+    expect({ mode, closed }).toEqual({ mode: 'idle', closed: [] })
+  })
+
+  it('leaves a panel open that a long finished hold had opened', async () => {
+    window.rooTakeEarlyKeys = () => [input('keydown', true, 'KeyL')]
+    stored = { ...signal('blur'), at: Date.now() - 60_000 }
+    await openMessageBox()
+
+    expect({ started, closed }).toEqual({ started: 0, closed: [] })
   })
 
   it('keeps the words when a key shows that it was let go unseen', async () => {
