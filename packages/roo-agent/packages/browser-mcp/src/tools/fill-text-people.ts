@@ -51,8 +51,18 @@ function onlyJobs(text: string): boolean {
 const NEW_PART =
   /^(?:about me|personal|applicant|my|contact|education|experience|employment|work|career|skills|languages|projects|interests|hobbies|profile|summary|publications|awards|certificates|certifications|training|address|notes)\b/i
 
+/** The first line of a text and the first one that says "Name: ...". */
+interface TextStart {
+  first: number
+  nameLabel: number
+}
+
 /** Whether a heading opens a part about somebody else. */
-function opensPart(lines: readonly string[], index: number): boolean {
+function opensPart(
+  lines: readonly string[],
+  index: number,
+  { first, nameLabel }: TextStart,
+): boolean {
   const line = lines[index]
   const title = line.replace(/\s*:$/, '')
   const colon = title !== line
@@ -65,7 +75,9 @@ function opensPart(lines: readonly string[], index: number): boolean {
     const role = text.search(new RegExp(`(?<![a-z0-9])${ROLE}(?![a-z0-9])`))
     if (!colon || PREPOSITION.test(text.slice(0, role))) return false
   }
-  const next = lines.slice(index + 1).find(Boolean)
+  let after = index + 1
+  while (after < lines.length && !lines[after]) after += 1
+  const next = lines[after]
   if (!next) return false
   const detailed =
     /^(?:my|our|your) /.test(text) ||
@@ -74,7 +86,6 @@ function opensPart(lines: readonly string[], index: number): boolean {
     )
   if (detailed) return true
   // The line right under the name at the top of a CV is the writer's title.
-  const first = lines.findIndex(Boolean)
   const underName = index === first + 1 && NAME_LINE.test(lines[first])
   if (
     underName &&
@@ -84,9 +95,10 @@ function opensPart(lines: readonly string[], index: number): boolean {
     return false
   if (!onlyJobs(text)) return true
   // "Manager" opens a part when another name than the writer's follows.
-  const above = lines.slice(0, index)
   const own =
-    above.map((item) => NAME_LABEL.exec(item)?.[1]).find(Boolean) ??
+    (nameLabel >= 0 && nameLabel < index
+      ? NAME_LABEL.exec(lines[nameLabel])?.[1]
+      : undefined) ??
     (NAME_LINE.test(lines[first]) && first < index ? lines[first] : undefined)
   const named =
     NAME_LABEL.exec(next)?.[1] ??
@@ -104,16 +116,21 @@ function opensPart(lines: readonly string[], index: number): boolean {
 export function otherPeopleParts(
   lines: readonly string[],
 ): ReadonlyArray<string | undefined> {
+  const start: TextStart = {
+    first: lines.findIndex(Boolean),
+    nameLabel: lines.findIndex((line) => NAME_LABEL.exec(line)?.[1]),
+  }
   let part: { title: string; list: boolean; filled: boolean } | undefined
   return lines.map((line, index) => {
     if (!line) {
       if (part?.filled && !part.list) part = undefined
       return undefined
     }
-    const title = line.replace(/\s*:$/, '')
+    // Some documents are one endless line; that is no heading.
+    const title = line.length > 200 ? line : line.replace(/\s*:$/, '')
     const heading =
       title.length <= 60 && !/@/.test(title) && !KEY_VALUE_LINE.test(line)
-    if (heading && opensPart(lines, index)) {
+    if (heading && opensPart(lines, index, start)) {
       const list =
         aboutOf(title).number === undefined &&
         /\b(?:referees|references)\b/i.test(title)
