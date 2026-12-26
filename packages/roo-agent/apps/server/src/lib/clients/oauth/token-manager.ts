@@ -69,6 +69,32 @@ interface DeviceCodeTokenPollResponse {
   interval?: number
 }
 
+/**
+ * Whether a failed renewal means the refresh token itself is dead: the
+ * standard `invalid_grant`, or an error about the refresh token (ChatGPT sends
+ * `refresh_token_expired`, `_reused` or `_invalidated`; Qwen describes it).
+ */
+function rejectsRefreshToken(status: number, body: string): boolean {
+  if (status !== 400 && status !== 401) return false
+  let reply: { error?: unknown; error_description?: unknown } | null
+  try {
+    reply = JSON.parse(body)
+  } catch {
+    return false
+  }
+  const error = reply?.error
+  const code =
+    typeof error === 'object' && error !== null
+      ? (error as { code?: unknown }).code
+      : error
+  return (
+    code === 'invalid_grant' ||
+    [code, reply?.error_description].some(
+      (text) => typeof text === 'string' && /refresh[ _]token/i.test(text),
+    )
+  )
+}
+
 export class OAuthTokenManager {
   private readonly pendingFlows = new Map<string, PendingOAuthFlow>()
   private readonly refreshLocks = new Map<
@@ -422,10 +448,11 @@ export class OAuthTokenManager {
         status: response.status,
       })
       const providerName = providerConfig.name
-      // A busy or broken sign-in server says nothing about the saved sign-in.
-      if (response.status === 429 || response.status >= 500) {
+      // Only the provider saying so ends the saved sign-in. A busy server, a
+      // firewall's block page or a timeout says nothing about it.
+      if (!rejectsRefreshToken(response.status, await response.text())) {
         throw new Error(
-          `${providerName} could not renew the sign-in right now (status ${response.status}). Try again in a moment.`,
+          `${providerName} could not renew the sign-in right now (status ${response.status}). Try again in a moment. If this keeps happening, sign in to ${providerName} again.`,
         )
       }
       this.store.deleteTokens(this.rooId, provider)
