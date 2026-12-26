@@ -280,6 +280,13 @@ program still has a file in it open, it stays until the next Setup. Roo.exe only
 renames; Setup and the uninstaller delete. In an all-users install Roo.exe may
 not change the folder, so it asks to run the installer again.
 
+Setup replaces and deletes only files that Roo's Setup installed. It reads their
+names from its uninstall log (`unins000.dat`), which every version of Roo has. If
+the log is missing or damaged, only files that the new version has too count as
+Roo's. Everything else in the `browser`, `server` and `extension` folders goes
+back to its place after the update. If a file of the user has the name of a new
+file of Roo, it gets `(kept)` added to its name.
+
 ## Where Roo keeps its data
 
 Everything Roo writes lives in `%LOCALAPPDATA%\Roo`:

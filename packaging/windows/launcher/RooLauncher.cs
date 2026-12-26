@@ -412,6 +412,8 @@ static class RooLauncher
             while (Directory.Exists(Path.Combine(here, "roo-old-" + n))) n++;
             string old = Path.Combine(here, "roo-old-" + n);
             Directory.CreateDirectory(old);
+            // Which of the files in roo-old-N are Roo's, for the next Setup.
+            if (File.Exists(Path.Combine(kept, "new-files.txt"))) File.Copy(Path.Combine(kept, "new-files.txt"), Path.Combine(old, "roo-files.txt"));
             foreach (string part in new[] { "browser", "server", "extension", "app" })
             {
                 string from = Path.Combine(kept, part), to = Path.Combine(here, part);
