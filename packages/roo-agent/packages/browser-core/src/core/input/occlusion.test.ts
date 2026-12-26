@@ -63,3 +63,82 @@ describe('findCoveringElement', () => {
     )
   })
 })
+
+/** Just enough of a DOM node for the cover check to walk. */
+interface FakeNode {
+  nodeType: number
+  localName: string
+  parentNode: FakeNode | null
+  host?: FakeNode
+  assignedSlot: FakeNode | null
+  slots: FakeNode[]
+  assigned: FakeNode[]
+}
+
+function node(localName: string, parentNode: FakeNode | null, host?: FakeNode) {
+  const self = {
+    nodeType: host ? 11 : 1,
+    localName,
+    parentNode,
+    host,
+    assignedSlot: null,
+    slots: [],
+    assigned: [],
+    ownerDocument: {},
+    getAttribute: () => null,
+    assignedNodes: () => self.assigned,
+    querySelectorAll: () => self.slots,
+    getRootNode: () => {
+      let top: FakeNode = self
+      while (top.parentNode) top = top.parentNode
+      return top
+    },
+  } as FakeNode & Record<string, unknown>
+  return self
+}
+
+/** <my-button><span>Save</span></my-button>, drawn as <button><slot></slot></button><div></div>. */
+function webComponent(mode: 'open' | 'closed') {
+  const host = node('my-button', node('body', null))
+  const root = node('#shadow-root', null, host)
+  const button = node('button', root)
+  const slot = node('slot', button)
+  const overlay = node('div', root)
+  const span = node('span', host)
+  root.slots.push(slot)
+  slot.assigned.push(span)
+  if (mode === 'open') span.assignedSlot = slot
+  return { button, span, overlay }
+}
+
+/** What the shipped page function says about a click meant for `target`. */
+async function coverOf(target: FakeNode, hit: FakeNode) {
+  const byId: Record<string, FakeNode> = { 'obj-7': target, 'obj-9': hit }
+  const { api } = session(9, null)
+  Object.assign(api.Runtime, {
+    callFunctionOn: async (params: {
+      objectId: string
+      functionDeclaration: string
+      arguments: Array<{ objectId: string }>
+    }) => {
+      const run = new Function(`return (${params.functionDeclaration})`)()
+      const args = params.arguments.map((arg) => byId[arg.objectId])
+      return { result: { value: run.apply(byId[params.objectId], args) } }
+    },
+  })
+  return findCoveringElement(api, 7, { x: 1, y: 1 })
+}
+
+describe('a label placed in the slot of a web component', () => {
+  for (const mode of ['open', 'closed'] as const) {
+    it(`does not cover the button it is drawn in (${mode} shadow root)`, async () => {
+      const { button, span } = webComponent(mode)
+      expect(await coverOf(button, span)).toBeNull()
+    })
+
+    it(`still sees what lies over that button (${mode} shadow root)`, async () => {
+      const { button, overlay } = webComponent(mode)
+      expect(await coverOf(button, overlay)).toStartWith('<div>')
+    })
+  }
+})
