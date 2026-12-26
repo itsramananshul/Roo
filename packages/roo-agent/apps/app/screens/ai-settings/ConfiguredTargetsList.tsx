@@ -1,10 +1,9 @@
-import type { FC } from 'react'
+import { type FC, useState } from 'react'
 import { AdapterIcon } from '@/components/agents/AdapterIcon'
 import {
   agentBrandKey,
   BRAND_MARKS,
 } from '@/components/agents/agent-brand-marks'
-import { InlineErrorAlert } from '@/components/agents/PageAlerts'
 import { ProviderIcon } from '@/lib/llm-providers/providerIcons'
 import type { LlmProviderConfig } from '@/lib/llm-providers/types'
 import type { AcpAgent } from '@/modules/agents/acp-agent-types'
@@ -14,8 +13,11 @@ import {
   agentDescription,
   buildAgentActions,
   buildProviderActions,
+  defaultAfterDelete,
   providerDescription,
 } from './configured-targets.helpers'
+import { DeleteTargetDialog, type TargetToDelete } from './DeleteTargetDialog'
+import { useFocusAfterDelete } from './focus-after-delete.hooks'
 
 export interface ConfiguredTargetsListProps {
   providers: LlmProviderConfig[]
@@ -27,7 +29,8 @@ export interface ConfiguredTargetsListProps {
   onSelectAgent: (agentId: string) => void
   onTestProvider: (provider: LlmProviderConfig) => void
   onEditProvider: (provider: LlmProviderConfig) => void
-  onDeleteProvider: (provider: LlmProviderConfig) => void
+  /** Deletes it: the list has asked by then. */
+  onDeleteProvider: (provider: LlmProviderConfig) => void | Promise<void>
   onEditAgent?: (agent: AcpAgent) => void
 }
 
@@ -49,15 +52,36 @@ export const ConfiguredTargetsList: FC<ConfiguredTargetsListProps> = ({
   onDeleteProvider,
   onEditAgent,
 }) => {
-  const { agents, pageError, dismissPageError, deletingAgentId, handleDelete } =
-    coding
+  const { agents, deletingAgentId, handleDelete } = coding
+  const [targetToDelete, setTargetToDelete] = useState<TargetToDelete | null>(
+    null,
+  )
+  // Separate from the target, so its name stays in the text while the dialog
+  // fades out. A second click on Delete in that time does nothing.
+  const [isConfirmingDelete, setIsConfirmingDelete] = useState(false)
+  const focus = useFocusAfterDelete(
+    [...providers, ...agents].map((entry) => entry.id),
+  )
+
+  const askToDelete = (target: TargetToDelete) => {
+    focus.onAsk(target.id)
+    setTargetToDelete(target)
+    setIsConfirmingDelete(true)
+  }
+
+  const confirmDelete = () => {
+    if (!targetToDelete || !isConfirmingDelete) return
+    if (targetToDelete.kind === 'acp') {
+      const agent = agents.find((entry) => entry.id === targetToDelete.id)
+      if (agent) void handleDelete(agent)
+      return
+    }
+    const provider = providers.find((entry) => entry.id === targetToDelete.id)
+    if (provider) void onDeleteProvider(provider)
+  }
 
   return (
-    <div className="space-y-3">
-      {pageError ? (
-        <InlineErrorAlert message={pageError} onDismiss={dismissPageError} />
-      ) : null}
-
+    <>
       <div className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card">
         {providers.map((provider) => {
           const isTesting = testingProviderId === provider.id
@@ -67,7 +91,8 @@ export const ConfiguredTargetsList: FC<ConfiguredTargetsListProps> = ({
             onSelectProvider,
             onTestProvider,
             onEditProvider,
-            onDeleteProvider,
+            onDeleteProvider: ({ id, name }) =>
+              askToDelete({ kind: 'llm', id, name }),
           })
 
           return (
@@ -91,7 +116,8 @@ export const ConfiguredTargetsList: FC<ConfiguredTargetsListProps> = ({
             agent,
             isDeleting: deletingAgentId === agent.id,
             onSelectAgent,
-            onDeleteAgent: handleDelete,
+            onDeleteAgent: ({ id, name }) =>
+              askToDelete({ kind: 'acp', id, name }),
             onEditAgent,
           })
 
@@ -116,6 +142,20 @@ export const ConfiguredTargetsList: FC<ConfiguredTargetsListProps> = ({
           )
         })}
       </div>
-    </div>
+
+      <DeleteTargetDialog
+        target={targetToDelete}
+        nextDefault={defaultAfterDelete({
+          providers,
+          agents,
+          selectedId: selectedProviderId ?? selectedAgentId,
+          deletedId: targetToDelete?.id,
+        })}
+        open={isConfirmingDelete}
+        onOpenChange={setIsConfirmingDelete}
+        onConfirm={confirmDelete}
+        onClosed={focus.onClosed}
+      />
+    </>
   )
 }
