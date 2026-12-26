@@ -8,7 +8,15 @@
  * stand-in hands the test the props a user would act through.
  */
 
-import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test'
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  mock,
+  spyOn,
+} from 'bun:test'
 import {
   connected,
   holdReply,
@@ -47,12 +55,15 @@ mock.module('@/modules/jtbd-popup/jtbd-popup.hooks', () => ({
 
 const { createElement, useState } = await import('react')
 const { Chat } = await import('./Chat')
-const { ChatSessionProvider } = await import(
+const { ChatSessionProvider, useChatSessionContext } = await import(
   '@/modules/chat/chat-session-context'
 )
+const { chatDictations } = await import('@/lib/voice/dictations')
 
 let showScreen: (screen: 'chat' | 'history') => void
+let newConversation: () => void
 function Panel() {
+  newConversation = useChatSessionContext().resetConversation
   const [screen, setScreen] = useState<'chat' | 'history'>('chat')
   showScreen = setScreen
   return screen === 'chat' ? createElement(Chat) : null
@@ -226,5 +237,23 @@ describe('the side panel composer', () => {
     await panel.run(() => showScreen('history'))
     await panel.run(() => showScreen('chat'))
     expect(footer.input).toBe('')
+  })
+
+  it('tells dictations when their chat is left, not when it is hidden', async () => {
+    const opened = spyOn(chatDictations, 'chatOpened')
+    const first = footer.chatId
+    await panel.run(() => showScreen('history'))
+    await panel.run(() => showScreen('chat'))
+    expect(footer.chatId).toBe(first)
+    expect(opened).not.toHaveBeenCalled()
+
+    await panel.run(() => newConversation())
+    expect(footer.chatId).not.toBe(first)
+    expect(opened.mock.calls).toEqual([[footer.chatId]])
+
+    await panel.unmount()
+    expect(opened).toHaveBeenLastCalledWith(null)
+    opened.mockRestore()
+    panel = await mountPanel()
   })
 })

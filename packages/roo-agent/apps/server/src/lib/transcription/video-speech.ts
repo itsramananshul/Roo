@@ -22,7 +22,7 @@ import {
  * segments of a video's audio; nothing leaves the machine.
  *
  * The service is shared with the /transcribe routes, so a one-time model
- * download the tool starts shows its progress in Settings → Voice input.
+ * download the tool starts shows its progress in Settings → Voice.
  *
  * The same helper also gives the media tools per-word timings, on-device
  * translation of transcripts (installed language pairs only) and audio

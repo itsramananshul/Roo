@@ -7,6 +7,7 @@ import {
   useEffect,
   useRef,
 } from 'react'
+import { chatDictations } from '@/lib/voice/dictations'
 import { useSyncRemoteIntegrations } from '@/modules/mcp/sync-remote-integrations.hooks'
 import type { ChatSessionOptions } from './chat-session.hooks'
 import { useOwnSends } from './own-sends.hooks'
@@ -30,6 +31,12 @@ export const ChatSessionProvider: FC<
   useEffect(() => {
     latest.current = session
   }, [session])
+  // This stays while the side panel shows the history, unlike the composer.
+  const openChat = session.isRestoringConversation
+    ? null
+    : session.conversationId
+  useEffect(() => chatDictations.chatOpened(openChat), [openChat])
+  useEffect(() => () => chatDictations.chatOpened(null), [])
   return (
     <ChatSessionContext.Provider value={session}>
       <LatestChatSessionContext.Provider value={latest}>

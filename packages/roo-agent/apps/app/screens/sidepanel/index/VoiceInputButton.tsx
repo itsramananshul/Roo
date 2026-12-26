@@ -1,13 +1,14 @@
 import { Loader2, Mic, Square } from 'lucide-react'
 import { type FC, useEffect, useRef, useState } from 'react'
 import { cn } from '@/lib/utils'
+import type { Dictations } from '@/lib/voice/dictations'
 import { shortcutLabel } from '@/lib/voice/shortcut'
 import { formatElapsed, insertTranscript } from '@/lib/voice/transcript'
 import { usePushToTalk } from '@/lib/voice/usePushToTalk'
 
 /**
  * The composer's mic: click to toggle dictation, or hold to talk and release to
- * insert. The hold-to-talk keyboard shortcut (Settings → Voice input) drives
+ * insert. The hold-to-talk keyboard shortcut (Settings → Voice) drives
  * the same control, from the panel or from the page the panel belongs to.
  *
  * Engines, permissions and the hotkey relay live in lib/voice; this component
@@ -18,6 +19,7 @@ export const VoiceInputButton: FC<{
   onInputChange: (value: string) => void
   /** The chat this composer writes to, or null while one is being opened. */
   chatId: string | null
+  dictations?: Dictations
   disabled?: boolean
   /** The settings page reuses the button to try voice input out. */
   listenToPageHotkey?: boolean
@@ -26,6 +28,7 @@ export const VoiceInputButton: FC<{
   input,
   onInputChange,
   chatId,
+  dictations,
   disabled,
   listenToPageHotkey = true,
   hotkeyEnabled = true,
@@ -43,6 +46,7 @@ export const VoiceInputButton: FC<{
     listenToPageHotkey,
     hotkeyEnabled,
     chatId,
+    dictations,
     onTranscript: (text, { hold, spokenIn }) => {
       const textarea = buttonRef.current?.form?.querySelector('textarea')
       const focused = Boolean(textarea && document.activeElement === textarea)

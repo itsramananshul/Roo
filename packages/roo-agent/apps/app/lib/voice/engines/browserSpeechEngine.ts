@@ -107,13 +107,13 @@ function recognitionError(error: string, message?: string): VoiceError | null {
     case 'network':
       return new VoiceError(
         'speech-service',
-        'The browser’s online speech service couldn’t be reached. This Chromium build likely has no access to it. Switch voice input to an AI provider in Settings → Voice input.',
+        'The browser’s online speech service couldn’t be reached. This Chromium build likely has no access to it. Switch voice input to an AI provider in Settings → Voice.',
         'open-voice-settings',
       )
     case 'language-not-supported':
       return new VoiceError(
         'speech-service',
-        'The browser’s speech engine doesn’t support this language. Choose another under Settings → Voice input.',
+        'The browser’s speech engine doesn’t support this language. Choose another under Settings → Voice.',
         'open-voice-settings',
       )
     case 'audio-capture':
@@ -139,7 +139,7 @@ export function createBrowserSpeechEngine(options: {
       if (!Constructor) {
         throw new VoiceError(
           'unsupported',
-          'This browser has no built-in speech recognition. Switch voice input to an AI provider in Settings → Voice input.',
+          'This browser has no built-in speech recognition. Switch voice input to an AI provider in Settings → Voice.',
           'open-voice-settings',
         )
       }

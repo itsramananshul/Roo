@@ -1021,7 +1021,7 @@ export class LocalTranscriptionService {
               : (download.locale ?? 'your language')
           throw new LocalTranscriptionError(
             code,
-            `Downloading the on-device speech model for ${locale} (one time). Try again when Settings → Voice input shows it installed.`,
+            `Downloading the on-device speech model for ${locale} (one time). Try again when Settings → Voice shows it installed.`,
           )
         }
         throw new LocalTranscriptionError(
