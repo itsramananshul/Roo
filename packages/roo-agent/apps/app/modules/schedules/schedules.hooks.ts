@@ -153,7 +153,14 @@ export function useScheduledJobs(): UseScheduledJobsReturn {
     toggleJob: async (id, enabled) => {
       const existing = jobs.find((job) => job.id === id)
       if (!existing) return
-      await save({ ...existing, enabled, updatedAt: new Date().toISOString() })
+      await save({
+        ...existing,
+        // Only this profile is sure to have an alarm for it now: pausing
+        // cleared the one of the profile it was paused in.
+        ...(enabled && { homeProfileId: await browserProfileId() }),
+        enabled,
+        updatedAt: new Date().toISOString(),
+      })
     },
     runJob: (id) =>
       orThrow(sendScheduleMessage('runScheduledJob', { jobId: id })),

@@ -17,7 +17,7 @@ export interface ScheduledJob {
   maxRetries?: number
   /** Raise a system notification when the final attempt fails. */
   notifyOnFailure?: boolean
-  /** The browser profile it was made in, and runs in when that one is open. */
+  /** Where it was last added, edited or switched on; it runs there when open. */
   homeProfileId?: string
 }
 

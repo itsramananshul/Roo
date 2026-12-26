@@ -100,6 +100,8 @@ class Profile {
   fire = (name: string) => this.ask<null>('fire', name)
   fireDue = (jobId = JOB_ID) => this.fire(`scheduled-job-${jobId}`)
   startup = () => this.ask<null>('startup')
+  pause = () => this.ask<null>('pause', JOB_ID)
+  resume = () => this.ask<null>('resume', JOB_ID)
   alarms = () => this.ask<string[]>('alarms')
   notifications = () => this.ask<string[]>('notifications')
   profileId = () => this.ask<string>('profileId')
@@ -313,6 +315,22 @@ describe('a scheduled task with two browser profiles open', () => {
     await a.fireDue()
     await chatCount(1)
     expect((await chats())[0]?.apps).toEqual(['gmail'])
+  })
+
+  it('runs on time in the profile it was resumed in', async () => {
+    const [a, b] = [await Profile.open('a'), await Profile.open('b')]
+    await saveJob({
+      scheduleType: 'hourly',
+      scheduleInterval: 24,
+      homeProfileId: await a.profileId(),
+    })
+    // Only the profile it is resumed in has an alarm for it afterwards.
+    await a.pause()
+    await b.resume()
+    expect((await a.alarms()).join()).not.toContain(JOB_ID)
+    expect(await b.alarms()).toContain(`scheduled-job-${JOB_ID}`)
+    await b.fireDue()
+    await chatCount(1)
   })
 
   it('runs elsewhere when the profile it was made in is closed or silent', async () => {
