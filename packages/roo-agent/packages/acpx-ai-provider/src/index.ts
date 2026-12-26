@@ -48,6 +48,7 @@ export type {
   AcpxPermissionMode,
   AcpxProviderSettings,
   AcpxSessionMode,
+  AcpxToolCall,
   AcpxUsageSnapshot,
   SessionAgentOptions,
   SystemPromptOption,

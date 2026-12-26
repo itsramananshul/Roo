@@ -395,7 +395,7 @@ const provider = createAcpxProvider({
     const decision = await myUi.prompt({
       title: req.raw.toolCall.title,
       kind: req.inferredKind, // 'edit' | 'shell' | 'delete' | …
-      args: req.raw.toolCall.input,
+      args: req.raw.toolCall.rawInput,
     })
     return decision
     // Returning `undefined` falls through to the mode-based resolver.
@@ -426,6 +426,12 @@ Return one of:
 - The callback is invoked **only** when the provider builds its own
   runtime. If you pass a pre-built `runtime` via the `runtime`
   setting, set `onPermissionRequest` on that runtime instead.
+- A request may carry only the id of a tool call the agent reported before
+  (Codex does this for file changes and MCP tools).
+  `provider.getToolCall(id)` returns what was reported.
+- Agents can also have the client write a file or run a command for them,
+  without a permission request. Set `fs: false` and `terminal: false` to
+  not offer that.
 - Throwing inside the callback falls through to mode-based logic and
   is logged by the runtime. Don't let UI errors take the whole turn
   down.

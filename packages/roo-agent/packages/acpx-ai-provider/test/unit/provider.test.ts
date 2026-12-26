@@ -112,3 +112,40 @@ describe('AcpxProvider — onPermissionRequest', () => {
     expect(createAcpRuntimeMock).not.toHaveBeenCalled()
   })
 })
+
+describe('AcpxProvider — client capabilities', () => {
+  test('forwards fs and terminal into AcpRuntimeOptions', () => {
+    void createAcpxProvider({ agent: 'x', fs: false, terminal: false }).runtime
+    expect(createAcpRuntimeMock.mock.calls.at(-1)?.[0]).toMatchObject({
+      fs: false,
+      terminal: false,
+    })
+  })
+})
+
+describe('AcpxProvider — getToolCall', () => {
+  test('adds every report to the earlier ones until the call ends', () => {
+    const provider = createAcpxProvider({ agent: 'x' })
+    const report = (more: object) =>
+      provider.recordToolCall({
+        type: 'tool_call',
+        text: '',
+        toolCallId: 'a',
+        ...more,
+      })
+    report({
+      title: 'Editing files',
+      kind: 'edit',
+      locations: [{ path: '/a' }],
+    })
+    report({ title: 'tool call', status: 'in_progress' })
+    expect(provider.getToolCall('a')).toMatchObject({
+      title: 'Editing files',
+      kind: 'edit',
+      locations: [{ path: '/a' }],
+      status: 'in_progress',
+    })
+    report({ title: 'tool call', status: 'completed' })
+    expect(provider.getToolCall('a')).toBeUndefined()
+  })
+})
