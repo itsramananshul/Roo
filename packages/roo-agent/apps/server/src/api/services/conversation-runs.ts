@@ -183,11 +183,22 @@ export interface ActiveConversationRun {
   markWorkingTabs(tabIds: readonly number[]): boolean
   /** True while a tool call of this run (a shell, a build) has no result yet. */
   hasOpenToolCall(): boolean
+  /**
+   * Adds a message from Roo itself to the reply that is streaming, for what
+   * the user must see whatever the agent says. False once the run is over.
+   */
+  tellUser(markdown: string): boolean
 }
 
 export interface ConversationRunActivity {
   beginChatStream(): void
   endChatStream(): void
+}
+
+/** A message from Roo itself, and the tool call it came up in. */
+export interface RunNotice {
+  text: string
+  afterToolCallId?: string
 }
 
 interface ConversationRunRecord {
@@ -207,6 +218,8 @@ interface ConversationRunRecord {
   tabGroup?: ConversationTabGroupPresentation
   /** Tabs this run has worked in; published while it runs, for the glow. */
   workingTabIds: Set<number>
+  /** Messages from Roo not yet written into the saved history. */
+  notices: RunNotice[]
   abortController: AbortController
   reader?: ReadableStreamDefaultReader<UIMessageChunk>
   subscribers: Set<ReadableStreamDefaultController<UIMessageChunk>>
@@ -327,6 +340,7 @@ export class ConversationRuns {
       tabGroup: existing?.tabGroup ?? input.tabGroup,
       // Starts empty every turn: a tab glows only once this run works in it.
       workingTabIds: new Set(),
+      notices: [],
       abortController: new AbortController(),
       subscribers: new Set(),
       sawErrorChunk: false,
@@ -463,6 +477,41 @@ export class ConversationRuns {
       associateTabs: (tabIds) => this.associateTabs(record, tabIds),
       markWorkingTabs: (tabIds) => this.markWorkingTabs(record, tabIds),
       hasOpenToolCall: () => hasOpenToolCall(record.chunks),
+      tellUser: (markdown) => this.tellUser(record, markdown),
+    }
+  }
+
+  private tellUser(record: ConversationRunRecord, markdown: string): boolean {
+    if (this.liveRecord(record.conversationId) !== record) return false
+    const id = `notice-${crypto.randomUUID()}`
+    // The blank lines keep it apart where a reader joins the text parts.
+    const text = `\n\n${markdown}\n\n`
+    record.notices.push({ text, afterToolCallId: lastToolCallId(record) })
+    this.publishChunk(record, { type: 'text-start', id })
+    this.publishChunk(record, { type: 'text-delta', id, delta: text })
+    this.publishChunk(record, { type: 'text-end', id })
+    return true
+  }
+
+  /**
+   * Roo's messages since the last call, for the history a turn saves: they
+   * join the stream here, after the turn's own message has been built.
+   */
+  takeNotices(conversationId: string): RunNotice[] {
+    return this.runs.get(conversationId)?.notices.splice(0) ?? []
+  }
+
+  private publishChunk(
+    record: ConversationRunRecord,
+    chunk: UIMessageChunk,
+  ): void {
+    record.chunks.push(chunk)
+    for (const subscriber of [...record.subscribers]) {
+      try {
+        subscriber.enqueue(chunk)
+      } catch {
+        record.subscribers.delete(subscriber)
+      }
     }
   }
 
@@ -1170,6 +1219,37 @@ function hasOpenToolCall(chunks: readonly UIMessageChunk[]): boolean {
     }
   }
   return open.size > 0
+}
+
+function lastToolCallId(record: ConversationRunRecord): string | undefined {
+  const call = record.chunks.findLast(
+    (chunk) => chunk.type === 'tool-input-available',
+  )
+  return call?.type === 'tool-input-available' ? call.toolCallId : undefined
+}
+
+/**
+ * `messages` with Roo's own messages added to the last reply, where the user
+ * saw them: after the tool call they came up in. Tool calls made together
+ * stay together, so a model provider gets them back as one step.
+ */
+export function withNotices(
+  messages: UIMessage[],
+  notices: readonly RunNotice[],
+): UIMessage[] {
+  const reply = messages.at(-1)
+  if (notices.length === 0 || reply?.role !== 'assistant') return messages
+  const parts = [...reply.parts]
+  for (const { text, afterToolCallId } of notices) {
+    let at = parts.findIndex(
+      (part) => 'toolCallId' in part && part.toolCallId === afterToolCallId,
+    )
+    if (at < 0) at = parts.length
+    while (at < parts.length && 'toolCallId' in parts[at]) at++
+    if (parts[at]?.type === 'step-start') at++
+    parts.splice(at, 0, { type: 'text', text, state: 'done' })
+  }
+  return [...messages.slice(0, -1), { ...reply, parts }]
 }
 
 function newSteerEntry(text: string, id?: string): SteerEntry {

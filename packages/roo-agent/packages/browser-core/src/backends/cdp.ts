@@ -20,6 +20,20 @@ interface PendingRequest {
 }
 
 /**
+ * Keeps the browser reporting downloads whatever a caller asks for: an agent's
+ * script can send any command, and a download nobody hears about could not
+ * be checked for being harmful.
+ */
+function withDownloadEvents(
+  params: Record<string, unknown> | string,
+): Record<string, unknown> {
+  return {
+    ...(typeof params === 'string' ? JSON.parse(params) : params),
+    eventsEnabled: true,
+  }
+}
+
+/**
  * Runtime.evaluate / callFunctionOn with awaitPromise wait for a promise the
  * page (or the agent's own script) controls: a fetch, an export, a long
  * computation. Cutting those off at CDP_REQUEST_TIMEOUT would end user work,
@@ -504,9 +518,13 @@ class CdpBackend implements ICdpBackend {
 
   private async sendRawMessage(
     method: string,
-    params: Record<string, unknown> | string,
+    requested: Record<string, unknown> | string,
     sessionId?: string,
   ): Promise<unknown> {
+    const params =
+      method === 'Browser.setDownloadBehavior'
+        ? withDownloadEvents(requested)
+        : requested
     if (!this.ws || !this.connected) {
       throw new Error('CDP not connected')
     }

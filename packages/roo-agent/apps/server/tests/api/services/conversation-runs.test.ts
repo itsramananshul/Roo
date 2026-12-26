@@ -5,10 +5,11 @@
  */
 
 import { describe, expect, it } from 'bun:test'
-import type { UIMessageChunk } from 'ai'
+import type { UIMessage, UIMessageChunk } from 'ai'
 import {
   ConversationRunAlreadyActiveError,
   ConversationRuns,
+  withNotices,
 } from '../../../src/api/services/conversation-runs'
 
 const firstChunk: UIMessageChunk = { type: 'text-start', id: 'answer' }
@@ -695,6 +696,90 @@ describe('ConversationRuns', () => {
         { status: 'completed', leftovers: ['keep going with the footer'] },
       ])
     })
+  })
+})
+
+describe('messages from Roo itself', () => {
+  it('reach every reader of the running reply, once', async () => {
+    const source = controlledSource()
+    const runs = new ConversationRuns()
+    await runs.start({
+      conversationId: 'c',
+      messages: [],
+      createStream: () => source.stream,
+    })
+    const run = runs.activeRun('c')
+    const early = collect(runs.subscribe('c'))
+    source.write({
+      type: 'tool-input-available',
+      toolCallId: 'call-1',
+      toolName: 'act',
+      input: {},
+    })
+    await eventually(async () => {
+      expect(runs.takeNotices('c')).toEqual([])
+    })
+    await Bun.sleep(10)
+    expect(run?.tellUser('Be careful')).toBe(true)
+    const late = collect(runs.subscribe('c'))
+    expect(runs.takeNotices('c')).toEqual([
+      { text: '\n\nBe careful\n\n', afterToolCallId: 'call-1' },
+    ])
+    expect(runs.takeNotices('c')).toEqual([])
+    source.close()
+
+    for (const chunks of [await early, await late]) {
+      expect(chunks.map((chunk) => chunk.type)).toEqual([
+        'tool-input-available',
+        'text-start',
+        'text-delta',
+        'text-end',
+      ])
+      expect(chunks[2]).toMatchObject({ delta: '\n\nBe careful\n\n' })
+    }
+    expect(run?.tellUser('Too late')).toBe(false)
+  })
+
+  it('are saved after the step they came up in', () => {
+    const call = (toolCallId: string) => ({
+      type: 'dynamic-tool' as const,
+      toolName: 'act',
+      toolCallId,
+      state: 'output-available' as const,
+      input: {},
+      output: {},
+    })
+    const text = (value: string) => ({
+      type: 'text' as const,
+      text: value,
+      state: 'done' as const,
+    })
+    const step = { type: 'step-start' as const }
+    const messages: UIMessage[] = [
+      { id: 'u', role: 'user', parts: [text('get it')] },
+      {
+        id: 'a',
+        role: 'assistant',
+        parts: [step, call('1'), call('2'), step, text('Done')],
+      },
+    ]
+    const saved = withNotices(messages, [
+      { text: 'Be careful', afterToolCallId: '1' },
+    ])
+    expect(saved[1].parts).toEqual([
+      step,
+      call('1'),
+      call('2'),
+      step,
+      text('Be careful'),
+      text('Done'),
+    ])
+    expect(messages[1].parts).toHaveLength(5)
+    expect(
+      withNotices(messages, [{ text: 'Be careful' }])[1].parts.at(-1),
+    ).toEqual(text('Be careful'))
+    expect(withNotices(messages, [])).toBe(messages)
+    expect(withNotices([messages[0]], [{ text: 'x' }])).toEqual([messages[0]])
   })
 })
 

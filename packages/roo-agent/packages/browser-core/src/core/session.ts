@@ -141,6 +141,25 @@ export class BrowserSession {
     return current?.targetId === targetId ? capture : null
   }
 
+  /** The page a frame is in, however deep; undefined once either is gone. */
+  async pageOfFrame(
+    frameId: string,
+  ): Promise<{ targetId: string; tabId?: number } | undefined> {
+    const infoOf = async (targetId: string | undefined) =>
+      targetId === undefined
+        ? undefined
+        : (
+            await this.connection.Target.getTargetInfo({ targetId }).catch(
+              () => undefined,
+            )
+          )?.targetInfo
+    let info =
+      (await infoOf(frameId)) ??
+      (await infoOf(await this.frames.targetOfFrame(frameId)))
+    while (info?.type === 'iframe') info = await infoOf(info.parentId)
+    return info && { targetId: info.targetId, tabId: info.tabId }
+  }
+
   /** Raw CDP escape hatch for `run` code, e.g. cdp("Page.navigate", { url }). */
   async cdp(
     method: string,

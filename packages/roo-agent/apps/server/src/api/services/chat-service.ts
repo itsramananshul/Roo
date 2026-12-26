@@ -164,6 +164,7 @@ import {
   type ConversationTabGroupPresentation,
   type StartConversationRunInput,
   type SteerChannel,
+  withNotices,
 } from './conversation-runs'
 import { withEarlierChat } from './earlier-chat'
 import { deliverLeftoverMessages } from './follow-up-delivery'
@@ -2873,9 +2874,13 @@ export class ChatService {
           // and by a "steer now") decides the wording. Partial text is kept;
           // only a text part cut off before its first delta is dropped.
           const cutOff = abortSignal.aborted || isAborted
-          const settled = closeUnfinishedToolParts(
-            cutOff ? dropEmptyTextParts(turnMessages) : turnMessages,
-            cutOff ? STOPPED_TOOL_ERROR_TEXT : undefined,
+          // First the notices: a reply that has nothing else is not blank.
+          const settled = withNotices(
+            closeUnfinishedToolParts(
+              cutOff ? dropEmptyTextParts(turnMessages) : turnMessages,
+              cutOff ? STOPPED_TOOL_ERROR_TEXT : undefined,
+            ),
+            this.conversationRuns.takeNotices(request.conversationId),
           ).filter(
             // A turn that failed before any reply still reports one.
             (message) => message.role === 'user' || !isBlankReply(message),
@@ -3251,11 +3256,14 @@ export class ChatService {
         // ACP replays history with ignoreIncompleteToolCalls, so an unfinished
         // tool call cannot break the next prompt; it is closed anyway so the
         // panel shows it stopped instead of running forever.
-        const settled = closeUnfinishedToolParts(
-          messages,
-          abortSignal.aborted || isAborted
-            ? STOPPED_TOOL_ERROR_TEXT
-            : undefined,
+        const settled = withNotices(
+          closeUnfinishedToolParts(
+            messages,
+            abortSignal.aborted || isAborted
+              ? STOPPED_TOOL_ERROR_TEXT
+              : undefined,
+          ),
+          this.conversationRuns.takeNotices(request.conversationId),
         )
         history.push(
           ...settled.filter(

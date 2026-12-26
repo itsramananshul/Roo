@@ -126,6 +126,11 @@ export const download = defineTool({
         },
       )
     }
+    const refusal = await ctx.downloadRefusal?.(finished.guid, {
+      signal: ctx.signal,
+      budgetMs: budget.remainingMs(),
+    })
+    if (refusal) return errorResult(`download: ${refusal}`)
     if (finished.state === 'inProgress') {
       return textResult(
         `download: still downloading ${formatDownload(finished, claimerOf(ctx.caller))}.${stallNote(finished)} Nothing was cancelled; call \`downloads\` with action "wait" and guid "${finished.guid}" to keep waiting for it.`,

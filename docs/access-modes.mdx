@@ -6,8 +6,9 @@ description: "Full access, Auto and Manual: exactly what the agent may do in eac
 The pill under the composer sets how much the agent may do in this conversation. The default
 is **Full access**, where Roo never stops to ask for approval. In **Auto** and **Manual**, Roo
 asks you before the agent opens [Roo's own pages or a file on your computer](#roos-own-pages-and-local-files)
-in a tab, [uploads a file](#files-the-agent-uploads), changes something on the browser's settings or extensions pages, or
-[runs a script of its own](#the-agents-own-scripts), and on Windows before it
+in a tab, [uploads a file](#files-the-agent-uploads), changes something on the browser's settings or extensions pages,
+[runs a script of its own](#the-agents-own-scripts), or keeps
+[a download that may be harmful](#downloads-that-may-be-harmful), and on Windows before it
 [runs code](#running-code-on-windows). In **Manual**, Roo also asks before the agent
 [changes files or runs a command](#files-and-commands-in-manual) in the folder you picked, and the
 agent asks in the chat before it changes anything else.
@@ -35,6 +36,7 @@ For a **native model agent** (a provider you added in Roo):
 | Files on your computer, uploaded or dropped into a website | Yes | Only after you say yes | Only after you say yes |
 | Browser settings and extensions pages (`chrome://…`) | Yes | Reads freely; changes only after you say yes | Reads freely; changes only after you say yes |
 | The agent's own scripts (`run`) | Yes | Only after you say yes | Only after you say yes |
+| Downloading a file that may be harmful | Yes; Roo warns you in the chat | Only after you say yes | Only after you say yes |
 | Server tools (playbooks, page watches, sandbox files) | Yes | Yes | Yes; changes only after your go-ahead |
 | Workspace folder: read, list, find, grep | Yes | Yes | Yes |
 | Workspace folder: write, edit, shell | Yes | No | Only after you say yes |
@@ -146,6 +148,24 @@ folder you picked, or runs a command. It is the same question as for code on Win
 covers files, commands and code until the agent has finished its reply. After a no nothing is
 changed, and the next attempt asks again. A scheduled task has nobody to answer, so there it is
 refused.
+
+## Downloads that may be harmful
+
+Programs, installers, scripts and other files that can run something on your computer may be
+harmful. Roo goes by the file's real name, so `invoice.pdf.exe` counts as a program. It does not
+look inside the file, so this is a caution, not a virus check. Pictures, PDFs and other ordinary
+files are never questioned.
+
+- In **Auto** and **Manual**, Roo asks in the chat whether you still want the file. After a no, or
+  without an answer, Roo removes it and tells the agent so.
+- In **Full access**, the file is downloaded and Roo says in the chat that it may be harmful.
+- A scheduled task has nobody to ask. In Auto and Manual the file is not kept, and the result says
+  why.
+- Programs you connect to Roo's MCP server yourself have no access mode: the file is downloaded,
+  and the program is told to warn you.
+
+This is about files the agent downloads. Roo does not step in when you download something
+yourself.
 
 ## What "Manual" means
 

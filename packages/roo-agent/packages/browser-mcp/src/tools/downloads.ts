@@ -162,6 +162,14 @@ export const downloads = defineTool({
       ctx.signal,
       budget.remainingMs(),
     )
+    const refusal = await ctx.downloadRefusal?.(finished.guid, {
+      signal: ctx.signal,
+      budgetMs: budget.remainingMs(),
+    })
+    if (refusal) {
+      tracker.claim(finished.guid, claimer)
+      return errorResult(`downloads wait: ${refusal}`)
+    }
     if (finished.state === 'inProgress') {
       return textResult(
         `Still downloading ${formatDownload(finished, claimer)}.${stallNote(finished)} Call downloads action="wait" with guid "${finished.guid}" again to keep waiting.`,

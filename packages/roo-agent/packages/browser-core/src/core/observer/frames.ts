@@ -18,6 +18,21 @@ export interface FrameTarget {
   frameSession?: SessionId
 }
 
+/** How long to search the open pages for a frame. */
+const FRAME_SEARCH_MS = 1_000
+
+interface FrameTree {
+  frame: { id: string }
+  childFrames?: FrameTree[]
+}
+
+function hasFrame(tree: FrameTree, frameId: FrameId): boolean {
+  return (
+    tree.frame.id === frameId ||
+    (tree.childFrames ?? []).some((child) => hasFrame(child, frameId))
+  )
+}
+
 /**
  * Tracks out-of-process iframe (OOPIF) sessions via flat auto-attach and resolves any frame to the
  * right CDP session + params. OOPIF sessions are keyed globally by frameId — Chrome reuses the
@@ -107,6 +122,34 @@ export class FrameRegistry {
       }
     }
     return { session: this.cdp.session(pageSessionId), axParams: { frameId } }
+  }
+
+  /**
+   * The target whose document `frameId` is part of, for a frame that is not a
+   * target itself: the page, or the cross-origin iframe around it. Only looks
+   * in attached pages, and gives up on ones too busy to answer.
+   */
+  async targetOfFrame(frameId: FrameId): Promise<string | undefined> {
+    const sessions = [
+      ...this.pageSessions.values(),
+      ...this.oopifSessions.values(),
+    ]
+    const found = Promise.any(
+      sessions.map(async (sessionId) => {
+        const { frameTree } = await this.cdp
+          .session(sessionId)
+          .Page.getFrameTree()
+        if (!hasFrame(frameTree, frameId)) throw new Error('not in this page')
+        return frameTree.frame.id
+      }),
+    ).catch(() => undefined)
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const gaveUp = new Promise<undefined>((resolve) => {
+      timer = setTimeout(() => resolve(undefined), FRAME_SEARCH_MS)
+    })
+    return await Promise.race([found, gaveUp]).finally(() =>
+      clearTimeout(timer),
+    )
   }
 
   private async onAttached(
