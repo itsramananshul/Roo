@@ -193,7 +193,7 @@ function openChat(urls: string[] = []) {
   return {
     browserCalls,
     builds: () => create.mock.calls.length,
-    /** Sends a message; returns its duration, model tools and prompt. */
+    /** Sends a message; returns its duration and what the model was sent. */
     send: async (message: string, change: Record<string, unknown> = {}) => {
       const started = performance.now()
       const response = await service.processMessage(
@@ -226,6 +226,7 @@ function openChat(urls: string[] = []) {
         ms: performance.now() - started,
         tools: body.tools.map((tool) => tool.name ?? tool.type),
         prompt: JSON.stringify(body.input.at(-1)),
+        body: JSON.stringify(body),
       }
     },
   }
@@ -244,6 +245,20 @@ describe.skipIf(!isolated)('rebuilding an open chat', () => {
       name: 'computer',
       args: { page: 77, action: 'screenshot' },
     })
+  })
+
+  it('stops sending an earlier picture to a model that cannot see it', async () => {
+    const chat = openChat()
+    const picture = Buffer.from('a picture').toString('base64')
+    const attachments = [
+      { name: 'cat.png', mediaType: 'image/png', data: picture },
+    ]
+    const first = await chat.send('what is this?', { attachments })
+    expect(first.body).toContain(picture)
+
+    const text = { model: 'gpt-5', supportsImages: false }
+    expect((await chat.send('and now?', text)).body).not.toContain(picture)
+    expect((await chat.send('and again?')).body).toContain(picture)
   })
 })
 
