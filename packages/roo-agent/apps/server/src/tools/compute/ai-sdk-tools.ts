@@ -17,6 +17,7 @@ import { COMPUTE_TOOLS } from './tools'
 export interface ComputeToolSetOptions {
   conversationId: string
   accessMode?: ChatAccessMode
+  isScheduledTask?: boolean
 }
 
 export function buildComputeToolSet(
@@ -33,7 +34,12 @@ export function buildComputeToolSet(
       execute: (args, { abortSignal }) =>
         runFilesystemTool(spec.name, () =>
           approval.run(
-            { tool: spec.name, args, accessMode: options.accessMode },
+            {
+              tool: spec.name,
+              args,
+              accessMode: options.accessMode,
+              attended: !options.isScheduledTask,
+            },
             {
               conversationId: options.conversationId,
               fullAccess,

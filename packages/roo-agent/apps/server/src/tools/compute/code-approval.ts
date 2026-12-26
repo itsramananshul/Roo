@@ -14,17 +14,20 @@ import { sandboxConfinementSupported } from './confine'
 import { type ComputeContext, type ComputeToolResult, fail } from './result'
 
 /**
- * The question before `python`, `code_check` and `plot` run code on a
- * platform that cannot confine it (confine.ts is macOS-only), where the code
- * can do whatever the user can. In Auto and Manual mode:
+ * The question before code runs on the user's computer with nothing to confine
+ * it, where it can do whatever the user can: `python`, `code_check` and `plot`
+ * where confine.ts does not work (everywhere but macOS), and everywhere the
+ * shell. (The browser tool `run`, whose script runs inside this server, has its
+ * own question in lib/page-access.) In Auto and Manual mode:
  *
  *   tool call -> CodeApproval.run
- *     answered earlier in this run -> go on, or say no
+ *     a yes earlier in this run -> go on
+ *     nobody there to answer (a scheduled run) -> say no
  *     else -> approval card (the one ask_user and page-access show) -> wait
  *
- * One answer covers every calculation until the run ends. Full access and
- * confined platforms are never asked, and neither are MCP clients without a
- * conversation: they have no access mode.
+ * One yes covers all of these until the run ends; a no stops only the calls
+ * that waited for it. Full access and confined platforms are never asked, and
+ * neither are MCP clients without a conversation: they have no access mode.
  */
 
 const CODE_TOOLS: ReadonlySet<string> = new Set([
@@ -33,14 +36,18 @@ const CODE_TOOLS: ReadonlySet<string> = new Set([
   'plot',
 ])
 
-const QUESTION =
-  'May the agent run code on your computer? It runs with your permissions, so it can read and change your files and use the internet. Your answer counts until this task ends.'
+/** Not confined on any platform. */
+const NEVER_CONFINED_TOOLS: ReadonlySet<string> = new Set(['filesystem_bash'])
 
-type Verdict = { approved: boolean; note?: string }
+const QUESTION =
+  'May the agent run code and commands on your computer? They run with your permissions, so they can read and change your files and use the internet. A yes counts until this task ends.'
+
+const NOBODY_THERE =
+  'Nothing ran: running code or commands needs the user’s yes outside Full access, and nobody is there to answer in a scheduled run. Continue without it, and say at the end what you could not do and that this task needs Full access for it.'
 
 /** What one conversation's current run has been asked. */
 interface RunAnswer {
-  verdict?: Verdict
+  approved?: boolean
   /** The open question, shared by calls made at the same time. */
   openId?: string
 }
@@ -50,6 +57,8 @@ export interface ApprovalCall {
   args: { action?: string }
   /** Undefined counts as Full access, as everywhere else. */
   accessMode?: ChatAccessMode
+  /** False when nobody can answer (a scheduled run). */
+  attended?: boolean
 }
 
 export class CodeApproval {
@@ -73,10 +82,8 @@ export class CodeApproval {
     ctx: ComputeContext,
     work: (ctx: ComputeContext) => Promise<ComputeToolResult>,
   ): Promise<ComputeToolResult> {
-    const { conversationId } = ctx
-    if (!conversationId || !this.needsYes(call)) return await work(ctx)
     const started = Date.now()
-    const refusal = await this.ask(conversationId, ctx)
+    const refusal = await this.refusal(call, ctx)
     if (refusal) return fail(refusal)
     if (ctx.callBudgetMs === undefined) return await work(ctx)
     // The client's clock also ran while the user was thinking.
@@ -84,8 +91,20 @@ export class CodeApproval {
     return await work({ ...ctx, callBudgetMs })
   }
 
+  /** Why the call may not run its code; undefined when it may. */
+  private async refusal(
+    call: ApprovalCall,
+    ctx: ComputeContext,
+  ): Promise<string | undefined> {
+    if (!ctx.conversationId || !this.needsYes(call)) return undefined
+    if (call.attended === false) return NOBODY_THERE
+    return await this.ask(ctx.conversationId, ctx)
+  }
+
   private needsYes({ tool, args, accessMode = 'full' }: ApprovalCall): boolean {
-    if (this.confined || accessMode === 'full') return false
+    if (accessMode === 'full') return false
+    if (NEVER_CONFINED_TOOLS.has(tool)) return true
+    if (this.confined) return false
     if (!CODE_TOOLS.has(tool)) return false
     // These two only collect or end what an approved call started.
     return args.action !== 'wait' && args.action !== 'restart'
@@ -98,7 +117,7 @@ export class CodeApproval {
   ): Promise<string | undefined> {
     const run = this.runs.get(conversationId) ?? {}
     this.runs.set(conversationId, run)
-    if (run.verdict) return refusalFor(run.verdict)
+    if (run.approved) return undefined
 
     run.openId ??= this.broker.register(
       { conversationId, kind: 'approval', question: QUESTION },
@@ -106,7 +125,7 @@ export class CodeApproval {
       {
         onAnswered: (response) => {
           run.openId = undefined
-          run.verdict = verdictOf(response)
+          run.approved = refusalFor(response) === undefined
         },
         onWithdrawn: () => {
           run.openId = undefined
@@ -120,7 +139,7 @@ export class CodeApproval {
         budgetMs: callBudgetMs,
       })
       if (result.status === 'answered') {
-        return refusalFor(verdictOf(result.response))
+        return refusalFor(result.response)
       }
     } catch {
       return 'The question whether you may run code was closed without an answer, so nothing ran.'
@@ -129,15 +148,11 @@ export class CodeApproval {
   }
 }
 
-function verdictOf(response: AskUserResponse): Verdict {
-  return response.kind === 'approval'
-    ? { approved: response.approved, note: response.note }
-    : { approved: false }
-}
-
-function refusalFor({ approved, note }: Verdict): string | undefined {
-  if (approved) return undefined
-  return `The user said no to running code on their computer, so nothing ran. Do not try to run it another way or ask again; continue without it, or say what you could not do.${note ? ` Their note: ${note}` : ''}`
+/** Undefined for a yes. */
+function refusalFor(response: AskUserResponse): string | undefined {
+  if (response.kind === 'approval' && response.approved) return undefined
+  const note = response.kind === 'approval' ? response.note : undefined
+  return `The user said no, so this did not run. Do not try to do the same another way; continue without it, or say what you could not do.${note ? ` Their note: ${note}` : ''}`
 }
 
 /** The process-wide approval shared by the native and the MCP tools. */
