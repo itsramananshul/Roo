@@ -21,6 +21,9 @@
 #ifndef StageDir
   #error Define StageDir, the staged app folder (build\stage\Roo)
 #endif
+#if !FileExists(StageDir + "\roo-files.txt")
+  #error Run installer\write-file-list.ps1 on StageDir first
+#endif
 #ifndef OutputDir
   #define OutputDir "dist"
 #endif
@@ -82,6 +85,9 @@ InfoBeforeFile={#SourcePath}installer\privacy.txt
 CloseApplications=yes
 RestartApplications=no
 SetupLogging=yes
+; One Setup at a time, and Roo.exe can tell a running update from one that was
+; cut off (SetupMutexName in RooLauncher.cs).
+SetupMutex=RooSetup-6C1D0F5E-8A3B-4E7A-9D2F-3B7C1A5E9F42,Global\RooSetup-6C1D0F5E-8A3B-4E7A-9D2F-3B7C1A5E9F42
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
@@ -98,23 +104,13 @@ InfoBeforeClickLabel=When you are ready to continue, click Next.
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
-[InstallDelete]
-; Leftovers of Roo 0.0.168 and earlier (a PowerShell/VBScript launcher around
-; an app\ folder), and the previous version's browser, server and extension, so
-; no stale file survives an upgrade.
-Type: filesandordirs; Name: "{app}\app"
-Type: files; Name: "{app}\launch.ps1"
-Type: files; Name: "{app}\Roo.vbs"
-Type: filesandordirs; Name: "{app}\browser"
-Type: filesandordirs; Name: "{app}\server"
-Type: filesandordirs; Name: "{app}\extension"
-Type: dirifempty; Name: "{app}\data"
-
 [Files]
 ; Used only while Setup runs (see [Code]); never installed.
+Source: "{#StageDir}\roo-files.txt"; Flags: dontcopy
+Source: "{#StageDir}\Roo.exe"; Flags: dontcopy
 Source: "{#SourcePath}installer\stop-roo.ps1"; Flags: dontcopy
 Source: "{#SourcePath}installer\remove-per-user-roo.ps1"; Flags: dontcopy
-Source: "{#StageDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#StageDir}\*"; DestDir: "{app}"; Excludes: "\roo-files.txt"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
 ; Roo.exe sets System.AppUserModel.ID on these shortcuts the first time it runs
@@ -178,6 +174,8 @@ Filename: "{app}\Roo.exe"; Description: "{cm:LaunchProgram,Roo}"; Flags: nowait 
 Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -Command ""$d = '{code:PsAppDir}\'; Get-Process | Where-Object {{ $_.Path -and $_.Path.StartsWith($d, [StringComparison]::OrdinalIgnoreCase) -and $_.Name -notlike 'unins*' } | Stop-Process -Force -ErrorAction SilentlyContinue"""; Flags: runhidden waituntilterminated; RunOnceId: "StopRoo"
 
 [Code]
+#include "installer\versions.iss"
+
 // {app} for use inside a single-quoted PowerShell string, where an apostrophe
 // is written twice.
 function PsAppDir(Param: String): String;
@@ -282,24 +280,105 @@ begin
   end;
 end;
 
+const
+  FilesInUse = 'Another program is using Roo''s files. Close it, then click Back and Next to try again.';
+
+var
+  Updating: Boolean; // the installed version is set aside
+  Finished: Boolean; // the new version is the complete one
+  Problem: String; // why it is not, although every file was copied
+
 // Close a running Roo before any file is replaced, so the user never has to.
+// Everything that can stop Setup is found out here: the installed version is
+// complete and in its own place whenever this returns a message.
 function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  App: String;
 begin
   Result := '';
+  App := ExpandConstant('{app}');
   // Removing the per-user copy later would delete the new files.
-  if IsAdminInstallMode and PerUserRooFound(ExpandConstant('{app}')) then
-    Result := 'This folder belongs to a Roo that is installed for one user only. Choose another folder.'
-  else if RunStopRoo('') = 1 then
+  if IsAdminInstallMode and PerUserRooFound(App) then begin
+    Result := 'This folder belongs to a Roo that is installed for one user only. Choose another folder.';
+    Exit;
+  end;
+  ExtractTemporaryFile(FileList);
+  ExtractTemporaryFile('Roo.exe');
+  if RunStopRoo('') = 1 then begin
     Result := 'Roo is still running and could not be closed. Close Roo, then click Back and Next to try again.';
+    Exit;
+  end;
+  // An earlier update was cut off.
+  if not RestorePrevious(App) then begin
+    Result := FilesInUse;
+    Exit;
+  end;
+  DeleteOldFolders(App);
+  if not FileExists(App + '\Roo.exe') and not FileExists(App + '\Roo.vbs') and
+    not FileExists(App + '\browser\RooNav.exe') then Exit; // Roo is not installed here
+  Updating := SetPreviousAside(App);
+  if Updating then Exit;
+  Result := FilesInUse;
+  DeleteOldFolders(App);
+end;
+
+// Setup failed or was cancelled.
+procedure DeinitializeSetup;
+begin
+  if not Updating or not RestorePrevious(ExpandConstant('{app}')) then Exit;
+  DeleteOldFolders(ExpandConstant('{app}'));
+end;
+
+// Inno Setup counts the copying as a success, so the caller has to be told.
+function GetCustomSetupExitCode: Integer;
+begin
+  Result := 0;
+  if Problem <> '' then Result := 1;
+end;
+
+procedure CurPageChanged(CurPageID: Integer);
+begin
+  if (CurPageID <> wpFinished) or (Problem = '') then Exit;
+  WizardForm.FinishedHeadingLabel.Caption := 'Roo was not installed';
+  WizardForm.FinishedLabel.Caption := Problem;
+end;
+
+// Everything {app} holds of an update that was cut off, before the uninstaller
+// removes the files it knows.
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+begin
+  if CurUninstallStep <> usUninstall then Exit;
+  if RestorePrevious(ExpandConstant('{app}')) then DeleteOldFolders(ExpandConstant('{app}'));
 end;
 
 // ssPostInstall comes only after a complete install: when Setup is cancelled,
 // refused by Windows or fails, the per-user copy is not touched.
 procedure CurStepChanged(CurStep: TSetupStep);
 var
+  App: String;
   Code: Integer;
 begin
-  if (CurStep <> ssPostInstall) or not IsAdminInstallMode then Exit;
+  if CurStep <> ssPostInstall then Exit;
+  App := ExpandConstant('{app}');
+  Problem := CheckNewFiles(App);
+  if (Problem = '') and not FinishUpdate(App) then Problem := 'Another program is using Roo''s files.';
+  if Problem <> '' then begin
+    // The per-user copy below stays too.
+    if not Updating then Problem := Problem + #13#10#13#10 + 'Run Setup again to install Roo.'
+    else if RestorePrevious(App) then Problem := Problem + #13#10#13#10 + 'The version of Roo that you had is back in its place.'
+    else Problem := Problem + #13#10#13#10 + 'The version of Roo that you had comes back the next time you start Roo.';
+    SuppressibleMsgBox('Roo was not installed.' + #13#10#13#10 + Problem, mbCriticalError, MB_OK, IDOK);
+    Exit;
+  end;
+  Finished := True;
+  DeleteOldFolders(App);
+  // Roo 0.0.168 and earlier: a PowerShell/VBScript launcher around an app folder.
+  if Updating and FileExists(App + '\Roo.vbs') then begin
+    DeleteFile(App + '\Roo.vbs');
+    DeleteFile(App + '\launch.ps1');
+    RemoveDir(App + '\data'); // only when empty
+  end;
+  if not IsAdminInstallMode then Exit;
   Code := RunRemovePerUserRoo('');
   Log('remove-per-user-roo.ps1: ' + IntToStr(Code));
   if (Code = 1) or ((Code <> 0) and PerUserRooFound('')) then

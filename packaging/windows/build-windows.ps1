@@ -594,6 +594,7 @@ Copy-Item -LiteralPath (Join-Path $RepoRoot 'LICENSE.ungoogled_chromium') -Desti
 
 $stageSize = (Get-ChildItem -LiteralPath $Stage -Recurse -File | Measure-Object -Sum Length).Sum
 Write-Host ("Staged {0} ({1:N0} MB)" -f $Stage, ($stageSize / 1MB))
+& (Join-Path $ScriptDir 'installer\write-file-list.ps1') -Stage $Stage
 if ($StageOnly) { exit 0 }
 
 # --- 13. The installer ----------------------------------------------------------------------------------
