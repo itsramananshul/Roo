@@ -1009,6 +1009,17 @@ Prof Barbara Liskov, phone +1 555 000 2222`
     ).toEqual([own.name, own.email, 'bob@x.dev'])
   })
 
+  it('are found quickly in a very long text', () => {
+    for (const text of [
+      'manager\n'.repeat(25_000),
+      `a${' \t'.repeat(100_000)}b`,
+    ]) {
+      const start = performance.now()
+      factsFromText(text)
+      expect(performance.now() - start).toBeLessThan(1500)
+    }
+  })
+
   it('are not made of a heading that only mentions a role', () => {
     const fields = (section: string) =>
       ['Name', 'Email', 'Phone'].map((label) => ({ label, section }))
