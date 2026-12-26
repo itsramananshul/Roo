@@ -62,6 +62,19 @@ async function viewportOf(session: ProtocolApi): Promise<Box | null> {
   }
 }
 
+/**
+ * `point` (viewport CSS pixels, as input takes it) in the coordinates
+ * DOM.getNodeForLocation takes: from the top of the document, so a scrolled
+ * page adds its scroll offset.
+ */
+export async function documentPoint(
+  session: ProtocolApi,
+  point: { x: number; y: number },
+): Promise<{ x: number; y: number }> {
+  const { cssLayoutViewport: v } = await session.Page.getLayoutMetrics()
+  return { x: Math.round(point.x + v.pageX), y: Math.round(point.y + v.pageY) }
+}
+
 /** Whether input at `point` reaches the page. True when the viewport is unknown. */
 export async function isPointOnScreen(
   session: ProtocolApi,
