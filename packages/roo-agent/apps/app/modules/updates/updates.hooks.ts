@@ -5,7 +5,6 @@ import {
   fetchUpdateStatus,
   installFailedSince,
   noticeFromStatus,
-  RunningDownloadsError,
   startUpdateDownload,
   startUpdateInstall,
   type UpdateNotice,
@@ -40,18 +39,8 @@ export function useUpdates() {
   const key = UPDATE_QUERY_KEYS.status(baseUrl as string)
 
   const install = useMutation({
-    mutationFn: async (
-      options: { force?: boolean; stopDownloads?: boolean } = {},
-    ) => {
-      if (!options.stopDownloads) {
-        const running = await chrome.downloads.search({
-          state: 'in_progress',
-          paused: false,
-        })
-        if (running.length > 0) throw new RunningDownloadsError(running.length)
-      }
-      return startUpdateInstall(baseUrl as string, options)
-    },
+    mutationFn: (options: { force?: boolean; stopDownloads?: boolean } = {}) =>
+      startUpdateInstall(baseUrl as string, options),
   })
 
   const installing = (status: UpdateStatus | undefined) =>

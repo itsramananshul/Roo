@@ -1,4 +1,3 @@
-import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
 import type { CdpConnection } from './connection'
 import { Input } from './input/input'
 import { Navigation } from './navigation'
@@ -175,7 +174,7 @@ export class BrowserSession {
   }
 
   /** Exposes the typed root CDP domains for server-side lifecycle integrations. */
-  get protocol(): ProtocolApi {
+  get protocol(): CdpConnection {
     return this.connection
   }
 

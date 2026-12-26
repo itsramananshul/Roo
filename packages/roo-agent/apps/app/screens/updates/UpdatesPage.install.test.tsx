@@ -7,7 +7,6 @@ import { parseHTML } from 'linkedom'
 import { act, createElement } from 'react'
 
 const dom = parseHTML('<!doctype html><html><body></body></html>')
-let downloads: { state: string; paused: boolean }[] = []
 Object.assign(globalThis, {
   window: Object.assign(dom.window, { event: undefined }),
   document: dom.document,
@@ -15,16 +14,6 @@ Object.assign(globalThis, {
   HTMLIFrameElement: dom.HTMLIFrameElement ?? class {},
   Node: dom.Node,
   IS_REACT_ACT_ENVIRONMENT: true,
-  chrome: {
-    downloads: {
-      search: async (query: Record<string, unknown>) =>
-        downloads.filter((item) =>
-          Object.entries(query).every(
-            ([key, value]) => item[key as keyof typeof item] === value,
-          ),
-        ),
-    },
-  },
 })
 
 mock.module('@/modules/browser/agent-server-url.hooks', () => ({
@@ -38,6 +27,8 @@ mock.module('@/lib/updates/update-notice-storage', () => ({
   updateNoticeStorage: { setValue: async () => {} },
 }))
 
+/** The server's warning about downloads, until it is accepted. */
+let downloads: string | null = null
 let busy = false
 let lastResult: { result: string; reason: string; at: string } | null = null
 /** Every request that starts an install, as its query. */
@@ -47,7 +38,13 @@ globalThis.fetch = (async (input: string) => {
   const url = new URL(input)
   if (url.pathname === '/updates/install') {
     installs.push(url.search)
-    return busy && !url.search
+    if (downloads && !url.searchParams.has('downloads')) {
+      return Response.json(
+        { error: downloads, downloads: true },
+        { status: 409 },
+      )
+    }
+    return busy && !url.searchParams.has('force')
       ? Response.json(
           { error: 'Roo is busy with a task. Let it finish, then install.' },
           { status: 409 },
@@ -96,7 +93,7 @@ async function press(label: string) {
 }
 
 beforeEach(async () => {
-  downloads = []
+  downloads = null
   busy = false
   lastResult = null
   installs = []
@@ -140,45 +137,36 @@ describe('installing from the updates page', () => {
   })
 
   it('says that a running download would stop before it installs', async () => {
-    downloads = [{ state: 'in_progress', paused: false }]
+    downloads = 'A download is still running and would stop.'
     await press('Install and restart')
-    await until('warning', () =>
-      text().includes(
-        'A download is still running and would stop. Let it finish, then install.',
-      ),
-    )
-    expect(installs).toEqual([])
+    await until('warning', () => text().includes(downloads as string))
+    expect(text()).not.toContain('Installing…')
     await press('Install anyway')
     await until('progress', () => text().includes('Installing…'))
-    expect(installs).toEqual([''])
+    expect(installs).toEqual(['', '?downloads=stop'])
   })
 
   it('still asks about a busy agent after the downloads were accepted', async () => {
-    downloads = [
-      { state: 'in_progress', paused: false },
-      { state: 'in_progress', paused: false },
-    ]
+    downloads = 'A download is still running and would stop.'
     busy = true
     await press('Install and restart')
-    await until('warning', () =>
-      text().includes(
-        '2 downloads are still running and would stop. Let them finish, then install.',
-      ),
-    )
+    await until('warning', () => text().includes(downloads as string))
     await press('Install anyway')
     await until('busy', () => text().includes('Roo is busy with a task.'))
-    expect(installs).toEqual([''])
     await press('Install anyway')
     await until('progress', () => text().includes('Installing…'))
-    expect(installs).toEqual(['', '?force=1'])
+    expect(installs).toEqual(['', '?downloads=stop', '?downloads=stop&force=1'])
   })
 
-  it('does not hold the update for finished or paused downloads', async () => {
-    downloads = [
-      { state: 'complete', paused: false },
-      { state: 'in_progress', paused: true },
-    ]
+  it('asks about a download that began while the agent was busy', async () => {
+    busy = true
     await press('Install and restart')
+    await until('busy', () => text().includes('Roo is busy with a task.'))
+    downloads = 'A download is still running and would stop.'
+    await press('Install anyway')
+    await until('warning', () => text().includes(downloads as string))
+    await press('Install anyway')
     await until('progress', () => text().includes('Installing…'))
+    expect(installs).toEqual(['', '?force=1', '?downloads=stop&force=1'])
   })
 })
