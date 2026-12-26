@@ -7,17 +7,19 @@
  * person can edit and an agent can follow later.
  *
  * Input is the stored conversation (AI SDK UIMessages). Tool calls appear as
- * `tool-<name>` parts for native agents and `dynamic-tool` parts (often with
- * an MCP prefix such as `mcp__roo__act`) for ACP agents; both are
- * normalised to the bare browser tool name. Element refs ("e12") mean nothing
- * outside the run, so the recorder reads the snapshot lines the run itself
- * saw (`- textbox "Email" [ref=e12]`) and names elements by role and label.
+ * `tool-<name>` parts for native agents and `dynamic-tool` parts (titled
+ * "roo: act", or with an MCP prefix such as `mcp__roo__act`) for ACP agents;
+ * all are normalised to the bare browser tool name. Element refs ("e12") mean
+ * nothing outside the run, so the recorder reads the snapshot lines the run
+ * itself saw (`- textbox "Email" [ref=e12]`) and names elements by role and
+ * label.
  *
  * Everything that leaves here is credential-safe: values typed into password,
  * code or card fields are replaced, anything the credential guard recognises
  * is redacted, and sensitive URL parameters are blanked.
  */
 
+import { unwrapRooToolCall } from '@roo/shared/mcp/agent-tool-call'
 import type { UIMessage } from 'ai'
 import {
   type ConversationStore,
@@ -116,11 +118,22 @@ function toolCallFromPart(part: UIMessage['parts'][number]): ToolCall | null {
     rawName = type.slice('tool-'.length)
   }
   if (!rawName) return null
+  const { name, input } = unwrapRooToolCall(rawName, asRecord(record.input))
   return {
-    name: normalizeToolName(rawName),
-    input: asRecord(record.input),
+    name: normalizeToolName(name),
+    input,
     output: record.output,
     state: typeof record.state === 'string' ? record.state : undefined,
+  }
+}
+
+/** An ACP agent's tool result is stored as JSON text; anything else as it is. */
+function parsedOutput(output: unknown): unknown {
+  if (typeof output !== 'string' || !/^\s*[[{]/.test(output)) return output
+  try {
+    return JSON.parse(output)
+  } catch {
+    return output
   }
 }
 
@@ -139,7 +152,7 @@ function outputText(output: unknown): string {
       for (const item of Object.values(value)) visit(item, depth + 1)
     }
   }
-  visit(output, 0)
+  visit(parsedOutput(output), 0)
   return chunks.join('\n').slice(0, MAX_OUTPUT_SCAN_CHARS)
 }
 

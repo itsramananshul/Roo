@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import type { UIMessage } from 'ai'
 import { getMessageSegments } from './getMessageSegments'
+import { describeTool, workingHost } from './tool-labels'
 
 describe('getMessageSegments', () => {
   test('keeps provider-executed tool parts regardless of call id prefix', () => {
@@ -35,5 +36,34 @@ describe('getMessageSegments', () => {
         ],
       },
     ])
+  })
+
+  test("shows an agent's Roo calls like Roo's own", () => {
+    const url = 'https://www.shop.example/cart'
+    const message = {
+      id: 'message-1',
+      role: 'assistant',
+      parts: [
+        { url },
+        { server: 'roo', tool: 'navigate', arguments: { url } },
+      ].map((input, index) => ({
+        type: 'dynamic-tool',
+        toolCallId: `call-${index}`,
+        toolName: 'roo: navigate',
+        state: 'output-available',
+        input,
+        output: 'ok',
+      })),
+    } as unknown as UIMessage
+
+    const [batch] = getMessageSegments(message, true, false)
+    if (batch?.type !== 'tool-batch') throw new Error('expected a tool batch')
+    expect(
+      batch.tools.map(({ toolName, input }) => describeTool(toolName, input)),
+    ).toEqual([
+      { icon: 'open', verb: 'Opened', detail: 'shop.example' },
+      { icon: 'open', verb: 'Opened', detail: 'shop.example' },
+    ])
+    expect(workingHost(batch.tools)).toBe('shop.example')
   })
 })
