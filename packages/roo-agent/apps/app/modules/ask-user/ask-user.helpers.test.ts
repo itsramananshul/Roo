@@ -112,7 +112,7 @@ describe('notifications', () => {
 
   const buttons = (overrides: Partial<AskUserRequest>) =>
     notificationButtons(request(overrides))
-  const approval = { kind: 'approval', choices: [] } as const
+  const approval: Partial<AskUserRequest> = { kind: 'approval', choices: [] }
 
   it('offers buttons only for answers that fit in two', () => {
     expect(buttons(approval).map((a) => a.answer)).toEqual([
