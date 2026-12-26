@@ -202,6 +202,15 @@ describe('a key that opened the panel and was let go meanwhile', () => {
     expect(transcripts).toEqual([{ text: 'spoken words', hold: false }])
   })
 
+  it('drops the recording when a character is typed with the key', async () => {
+    stored = signal('blur')
+    await openMessageBox()
+    await send(input('keydown', true, 'KeyL'))
+
+    expect({ started, mode }).toEqual({ started: 1, mode: 'idle' })
+    expect(transcripts).toEqual([])
+  })
+
   it('leaves a later recording alone', async () => {
     stored = signal('blur')
     await openMessageBox()

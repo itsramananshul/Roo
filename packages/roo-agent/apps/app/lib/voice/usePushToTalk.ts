@@ -282,6 +282,16 @@ export function usePushToTalk({
         dispatchRef.current({ type: 'hotkeyDown', at: Date.now() })
       }
       if (edge === 'interrupt') dispatchRef.current({ type: 'hotkeyInterrupt' })
+      if (
+        machineRef.current.mode === 'hotkey' &&
+        !event.repeat &&
+        !tracker.isActive &&
+        !tracker.isComboKey(event.code)
+      ) {
+        // The press began on the page, so the tracker here doesn't know it:
+        // another key means typing all the same.
+        dispatchRef.current({ type: 'hotkeyInterrupt' })
+      }
       if (swallow && tracker.isActive && tracker.isComboKey(event.code)) {
         event.preventDefault()
       }

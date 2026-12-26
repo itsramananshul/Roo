@@ -2,7 +2,9 @@ import { isSidePanelOpen, openSidePanel } from '@/lib/browser/toggleSidePanel'
 import {
   onVoiceMessage,
   type PushToTalkPanelState,
+  type PushToTalkPhase,
 } from '@/lib/voice/hotkeyMessages'
+import { HOTKEY_MIN_HOLD_MS } from '@/lib/voice/pushToTalk'
 import { pushToTalkSignalStorage } from '@/lib/voice/pushToTalkSignal'
 
 /**
@@ -18,6 +20,17 @@ export function voicePushToTalk(): void {
   // from the clock keeps seq increasing across restarts, so a restart cannot
   // make the release repeat the press's seq and get dropped.
   let seq = Date.now()
+  const relay = (tabId: number, phase: PushToTalkPhase) => {
+    seq += 1
+    return pushToTalkSignalStorage.setValue({
+      tabId,
+      phase,
+      seq,
+      at: Date.now(),
+    })
+  }
+  /** A press that may still turn out to be typing instead of a hold. */
+  let undecided: { tabId: number } | undefined
 
   onVoiceMessage('voice.pushToTalk', async ({ data, sender }) => {
     const tabId = sender.tab?.id
@@ -26,15 +39,28 @@ export function voicePushToTalk(): void {
       return { panel: 'unavailable' }
     }
 
-    seq += 1
-    await pushToTalkSignalStorage.setValue({
-      tabId,
-      phase: data.phase,
-      seq,
-      at: Date.now(),
-    })
-    if (data.phase !== 'down') return { panel: 'open' }
+    if (data.phase !== 'down') {
+      if (undecided?.tabId === tabId) {
+        undecided = undefined
+        return { panel: 'closed' }
+      }
+      await relay(tabId, data.phase)
+      return { panel: 'open' }
+    }
 
+    // Opening the panel takes the keyboard away from the page. A character
+    // typed with the key must not do that, so a closed panel waits until the
+    // key has been held alone for a moment. An open one starts right away.
+    const press = { tabId }
+    undecided = press
+    const isOpen = await isSidePanelOpen(tabId).catch(() => false)
+    if (!isOpen) {
+      await new Promise((resolve) => setTimeout(resolve, HOTKEY_MIN_HOLD_MS))
+    }
+    if (undecided !== press) return { panel: 'closed' }
+    undecided = undefined
+
+    await relay(tabId, 'down')
     return { panel: await ensurePanelOpen({ tabId, windowId }) }
   })
 }
