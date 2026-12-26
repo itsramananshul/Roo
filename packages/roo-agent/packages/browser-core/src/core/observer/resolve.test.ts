@@ -65,6 +65,8 @@ interface Row {
   button: string
   look?: string
   checked?: boolean
+  /** Any other state, for instance the chosen option of a list box. */
+  state?: { name: string; value: boolean }
 }
 
 const rows = (...names: string[]): Row[] =>
@@ -80,6 +82,14 @@ function pageOf(list: Row[], firstId: number) {
           name: 'checked' as const,
           value: { type: 'tristate' as const, value: String(!!row.checked) },
         },
+        ...(row.state
+          ? [
+              {
+                name: row.state.name,
+                value: { type: 'boolean', value: row.state.value },
+              },
+            ]
+          : []),
       ],
     },
     ax(`button${i}`, 'button', row.button, firstId + i),
@@ -211,6 +221,40 @@ describe('resolveRefEntry', () => {
         ]
         const entry = await refInSnapshot(list(false), 0)
         await expect(use(entry, list(true))).rejects.toThrow(/Stale ref/)
+      })
+
+      test('refuses when only the selected option of a list box differs', async () => {
+        const files = (chosen: string) =>
+          ['monday.zip', 'tuesday.zip'].map((text) => ({
+            text,
+            button: `Delete ${text === 'monday.zip' ? 'chosen' : 'all'}`,
+            state: { name: 'selected', value: text === chosen },
+          }))
+        const entry = await refInSnapshot(files('tuesday.zip'), 0)
+        await expect(use(entry, files('monday.zip'))).rejects.toThrow(
+          /Stale ref/,
+        )
+        const same = await refInSnapshot(files('tuesday.zip'), 0)
+        const resolved = await use(same, files('tuesday.zip'))
+        expect(resolved.backendNodeId).toBe(20)
+      })
+
+      test('refuses when any state the snapshot prints differs', async () => {
+        for (const name of ['disabled', 'expanded', 'required', 'selected']) {
+          const list = (value: boolean) => [
+            { text: 'Express', button: 'Pay', state: { name, value } },
+          ]
+          const entry = await refInSnapshot(list(true), 0)
+          await expect(use(entry, list(false))).rejects.toThrow(/Stale ref/)
+        }
+      })
+
+      test('finds the button when only the keyboard went elsewhere', async () => {
+        const list = (value: boolean) => [
+          { text: 'Express', button: 'Pay', state: { name: 'focused', value } },
+        ]
+        const entry = await refInSnapshot(list(true), 0)
+        expect((await use(entry, list(false))).backendNodeId).toBe(20)
       })
 
       test('refuses when several have the same role and name', async () => {
