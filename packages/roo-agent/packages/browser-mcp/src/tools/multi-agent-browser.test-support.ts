@@ -15,6 +15,8 @@
  * way they would against a real browser.
  */
 
+import { writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { EXCLUDED_URL_PREFIXES } from '@roo/browser-core/core/connection'
 import type { PendingDialog, PopupRecord } from '@roo/browser-core/core/page-ui'
 import type { BrowserSession } from '@roo/browser-core/core/session'
@@ -42,6 +44,11 @@ interface FakeGroup {
 
 type Handler = (event: Record<string, unknown>) => void
 
+interface FakeDownloadOptions {
+  /** The frame inside the page that starts it, instead of the page itself. */
+  frameId?: string
+}
+
 export interface MultiAgentBrowser {
   session: BrowserSession
   tabs: Map<number, FakeTab>
@@ -68,8 +75,14 @@ export interface MultiAgentBrowser {
   /** A page opens a popup tab (window.open). */
   openPopup(openerPageId: number, url: string): number
   /** A page starts a download (e.g. after a click the agent made). */
-  startDownload(pageId: number, filename: string): string
+  startDownload(
+    pageId: number,
+    filename: string,
+    options?: FakeDownloadOptions,
+  ): string
   closedWindows: number[]
+  /** Where the browser saves the user's downloads; files are written there. */
+  userFolder: string | undefined
 }
 
 const isExcluded = (url: string) =>
@@ -197,12 +210,20 @@ export function createMultiAgentBrowser(): MultiAgentBrowser {
     },
   })
 
-  const startDownload = (pageId: number, filename: string) => {
+  let userFolder: string | undefined
+  const frames = new Map<string, FakeTab>()
+
+  const startDownload = (
+    pageId: number,
+    filename: string,
+    options: FakeDownloadOptions = {},
+  ) => {
     const tab = requireTab(pageId)
     const guid = `dl-${nextGuid++}`
+    if (options.frameId) frames.set(options.frameId, tab)
     fire('downloadWillBegin', {
       guid,
-      frameId: tab.targetId,
+      frameId: options.frameId ?? tab.targetId,
       url: `${tab.url}/${filename}`,
       suggestedFilename: filename,
     })
@@ -212,8 +233,9 @@ export function createMultiAgentBrowser(): MultiAgentBrowser {
       const folder =
         behavior.behavior === 'allow' && behavior.downloadPath
           ? behavior.downloadPath
-          : '/Users/user/Downloads'
-      const filePath = `${folder}/${filename}`
+          : (userFolder ?? '/Users/user/Downloads')
+      const filePath = join(folder, filename)
+      if (userFolder) writeFileSync(filePath, guid)
       savedDownloads.push({ guid, pageId, filePath })
       fire('downloadProgress', {
         guid,
@@ -426,6 +448,10 @@ export function createMultiAgentBrowser(): MultiAgentBrowser {
   const session = {
     protocol,
     connectionEpoch: () => 0,
+    pageOfFrame: async (frameId: string) => {
+      const tab = frames.get(frameId)
+      return tab && { targetId: tab.targetId, tabId: tab.tabId }
+    },
     pages,
     windows,
     pageUi,
@@ -452,6 +478,13 @@ export function createMultiAgentBrowser(): MultiAgentBrowser {
         if (ref.startsWith('download:')) {
           startDownload(pageId, ref.slice('download:'.length))
         }
+        // The site takes a moment before it sends the file.
+        if (ref.startsWith('slow-download:')) {
+          setTimeout(
+            () => startDownload(pageId, ref.slice('slow-download:'.length)),
+            60,
+          )
+        }
       },
       fill: (ref: string) => openNamedPopup(pageId, ref),
       press: (key: string) => openNamedPopup(pageId, key),
@@ -474,6 +507,12 @@ export function createMultiAgentBrowser(): MultiAgentBrowser {
     downloadBehavior,
     savedDownloads,
     closedWindows,
+    get userFolder() {
+      return userFolder
+    },
+    set userFolder(folder) {
+      userFolder = folder
+    },
     openUserTab: (url, windowId) => addTab(url, windowId).pageId,
     openDialog: (pageId, message) => {
       const tab = requireTab(pageId)

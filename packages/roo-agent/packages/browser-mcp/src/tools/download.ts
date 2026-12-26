@@ -1,17 +1,19 @@
 import { mkdtemp } from 'node:fs/promises'
 import { join } from 'node:path'
 import { ExclusiveLaneBusyError } from '@roo/browser-core/core/exclusive-lane'
+import type { BrowserSession } from '@roo/browser-core/core/session'
 import { z } from 'zod/v4'
 import { getToolOutputDir } from '../tool-output-dir'
 import { boundedByBudget, startCallBudget } from './call-budget'
 import {
   claimerOf,
   type DownloadRecord,
-  downloadsFromPage,
+  type DownloadTracker,
   downloadsOf,
   formatDownload,
   stalledForMs,
   stallNote,
+  tabsBehind,
 } from './downloads-tracker'
 import { defineTool, errorResult, textResult } from './framework'
 import { recordBrowserOutputFile } from './output-file'
@@ -61,21 +63,28 @@ export const download = defineTool({
     // run) holds it at a time; the others queue. The folder stays set from
     // the click until Chromium has fixed where the download goes (its first
     // progress event), then the lane is free for other runs while this call
-    // waits for the transfer. Only a download from this page counts as this
-    // click's.
-    const fromThisPage = downloadsFromPage(ctx.session, tracker, args.page)
+    // waits for the transfer. Only the first download from this page counts as
+    // this click's; the tracker puts any other one where it belongs.
+    let own: DownloadRecord | undefined
+    const isMine = async (record: DownloadRecord) => {
+      if (own || !(await isFromPage(ctx.session, tracker, record, args.page))) {
+        return false
+      }
+      own ??= record
+      return own === record
+    }
     let cursor = 0
     let started: DownloadRecord | null
     try {
       started = await tracker.withCapture(
         dir,
+        isMine,
         async () => {
           cursor = tracker.cursor()
-          const start = tracker.waitForStart(
+          const start = tracker.waitForCaptured(
             cursor,
             boundedByBudget(DOWNLOAD_START_CHECK_IN_MS, budget),
             ctx.signal,
-            fromThisPage,
           )
           // The click itself may only return once the server has answered, so
           // it must not hold up the check-in.
@@ -163,3 +172,28 @@ export const download = defineTool({
     })
   },
 })
+
+/** When to look again for the tab of a download that has just begun. */
+const ORIGIN_RETRY_MS = [0, 200, 600]
+
+/**
+ * Whether `record` came from `pageId`, one of its frames, or a tab it opened.
+ * A download of unknown origin counts too: the popup of a link that only
+ * downloads can be gone before anyone looks.
+ */
+async function isFromPage(
+  session: BrowserSession,
+  tracker: DownloadTracker,
+  record: DownloadRecord,
+  pageId: number,
+): Promise<boolean> {
+  const pages = session.pages as Partial<BrowserSession['pages']>
+  const tabId = pages.getInfo?.(pageId)?.tabId
+  if (tabId === undefined) return true
+  for (const wait of ORIGIN_RETRY_MS) {
+    if (wait) await new Promise((resolve) => setTimeout(resolve, wait))
+    const tabs = await tabsBehind(session, tracker, record)
+    if (tabs.length > 0) return tabs.includes(tabId)
+  }
+  return true
+}

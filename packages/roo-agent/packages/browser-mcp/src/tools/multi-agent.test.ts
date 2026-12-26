@@ -13,7 +13,15 @@ import {
   it,
   setSystemTime,
 } from 'bun:test'
-import { mkdtempSync, rmSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -151,6 +159,98 @@ describe('downloads with several agents', () => {
     )
     expect(new Set(folders).size).toBe(callers.length)
     expect(browser.downloadBehavior.at(-1)?.behavior).toBe('default')
+  })
+
+  describe('while `download` waits for its file', () => {
+    /** Starts `download` in an agent's own tab, and other work meanwhile. */
+    async function during(
+      work: (browser: MultiAgentBrowser, own: number) => Promise<string>,
+    ) {
+      const browser = createMultiAgentBrowser()
+      const userFolder = join(rooDir, 'user-downloads')
+      mkdirSync(userFolder)
+      browser.userFolder = userFolder
+      // An earlier download shows which folder the user has set.
+      const earlier = browser.openUserTab('https://user.example')
+      const first = browser.startDownload(earlier, 'earlier.pdf')
+      const tracker = downloadsOf(browser.session)
+      if (!tracker) throw new Error('no tracker')
+      // Its events only count once the tracker listens.
+      if (!tracker.get(first)) browser.startDownload(earlier, 'earlier.pdf')
+      await Bun.sleep(10)
+      rmSync(join(userFolder, 'earlier.pdf'))
+      const caller = agent('dl')
+      const page = await openOwn(browser, caller, 'https://mine.example')
+      const running = executeTool(
+        download,
+        { page, ref: 'slow-download:mine.pdf' },
+        { session: browser.session, caller },
+      )
+      await Bun.sleep(20)
+      const guid = await work(browser, page)
+      const result = await running
+      expect(result.isError).toBeFalsy()
+      const { path } = result.structuredContent as { path: string }
+      const other = await tracker.waitForFinish(guid)
+      return { path, other, userFolder }
+    }
+
+    it("saves another chat's click download where it belongs", async () => {
+      const { path, other, userFolder } = await during(async (browser) => {
+        const page = await openOwn(
+          browser,
+          agent('clicker'),
+          'https://other.example',
+        )
+        return browser.startDownload(page, 'theirs.pdf')
+      })
+      expect(path).toEndWith('/mine.pdf')
+      expect(other.filePath).toBe(join(userFolder, 'theirs.pdf'))
+      expect(existsSync(join(userFolder, 'theirs.pdf'))).toBe(true)
+      expect(readdirSync(userFolder)).toEqual(['theirs.pdf'])
+    })
+
+    it("saves the user's own download where it belongs, and replaces nothing", async () => {
+      const { path, other, userFolder } = await during(async (browser) => {
+        writeFileSync(
+          join(browser.userFolder ?? '', 'holiday.pdf'),
+          'the older one',
+        )
+        const page = browser.openUserTab('https://user.example')
+        return browser.startDownload(page, 'holiday.pdf')
+      })
+      expect(path).toEndWith('/mine.pdf')
+      expect(readFileSync(join(userFolder, 'holiday.pdf'), 'utf8')).toBe(
+        'the older one',
+      )
+      expect(other.filePath).toBe(join(userFolder, 'holiday (1).pdf'))
+      expect(readdirSync(userFolder).sort()).toEqual([
+        'holiday (1).pdf',
+        'holiday.pdf',
+      ])
+    })
+
+    it('never hands over a file that a frame in another tab started', async () => {
+      const { path, other, userFolder } = await during(async (browser) => {
+        const page = browser.openUserTab('https://user.example')
+        return browser.startDownload(page, 'framed.pdf', { frameId: 'inner' })
+      })
+      expect(path).toEndWith('/mine.pdf')
+      expect(other.filePath).toBe(join(userFolder, 'framed.pdf'))
+    })
+
+    it('takes the first file of its own page and leaves a second one alone', async () => {
+      const { path, other, userFolder } = await during(async (browser, own) => {
+        const names = () =>
+          downloadsOf(browser.session)
+            ?.list()
+            .map((record) => record.suggestedFilename)
+        while (!names()?.includes('mine.pdf')) await Bun.sleep(1)
+        return browser.startDownload(own, 'second.pdf')
+      })
+      expect(path).toEndWith('/mine.pdf')
+      expect(other.filePath).toBe(join(userFolder, 'second.pdf'))
+    })
   })
 
   it("reports only the acting page's downloads after an action", () => {
