@@ -3,6 +3,7 @@ import type { AXNode } from '@roo/browser-core/core/snapshot/ax-types'
 import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
 import { z } from 'zod/v4'
 import { defineTool, textResult } from './framework'
+import { listPageFrames, type PageFrame, type PageFrames } from './page-frames'
 import { wrapUntrusted } from './trust-boundary'
 
 /**
@@ -143,17 +144,11 @@ export async function verifyPage(
   const { session } = await browser.pages.getSession(page)
   const results: VerifyCheckResult[] = []
   let url: string | undefined
-  let axCache: AXNode[] | undefined
-  const axNodes = async () => {
-    axCache ??= (
-      (await session.Accessibility.getFullAXTree({})).nodes as AXNode[]
-    ).filter((node) => !node.ignored)
-    return axCache
-  }
+  const content = pageContent(browser, page, session)
 
   for (const [index, check] of checks.entries()) {
     try {
-      const outcome = await runCheck(browser, page, session, check, axNodes)
+      const outcome = await runCheck(browser, page, session, check, content)
       results.push({ index, type: check.type, ...outcome })
       if (check.type === 'url' && typeof outcome.actual === 'string') {
         url = outcome.actual
@@ -177,12 +172,50 @@ export async function verifyPage(
 
 type Outcome = Omit<VerifyCheckResult, 'index' | 'type'>
 
+/** What the checks read, fetched once and only when a check needs it. */
+interface PageContent {
+  /** AX nodes of the main document, or of one embedded frame. */
+  axNodes(frame?: PageFrame): Promise<AXNode[]>
+  frames(): Promise<PageFrames>
+}
+
+function pageContent(
+  browser: BrowserSession,
+  page: number,
+  session: ProtocolApi,
+): PageContent {
+  const trees = new Map<PageFrame | undefined, AXNode[]>()
+  let frames: PageFrames | undefined
+  return {
+    async axNodes(frame) {
+      let nodes = trees.get(frame)
+      if (!nodes) {
+        const tree = await (
+          frame?.session ?? session
+        ).Accessibility.getFullAXTree(frame?.axParams ?? {})
+        nodes = (tree.nodes as AXNode[]).filter((node) => !node.ignored)
+        trees.set(frame, nodes)
+      }
+      return nodes
+    },
+    async frames() {
+      frames ??= await listPageFrames(
+        browser,
+        page,
+        async (owner, backendNodeId) =>
+          (await inspectNode(owner, backendNodeId)).visible,
+      )
+      return frames
+    },
+  }
+}
+
 async function runCheck(
   browser: BrowserSession,
   page: number,
   session: ProtocolApi,
   check: VerifyCheck,
-  axNodes: () => Promise<AXNode[]>,
+  content: PageContent,
 ): Promise<Outcome> {
   switch (check.type) {
     case 'url':
@@ -200,14 +233,21 @@ async function runCheck(
         session,
         "document.body ? document.body.innerText : ''",
       )
-      const hit = findText(body, check.text, check.exact ?? false)
+      const exact = check.exact ?? false
+      let hit = findText(body, check.text, exact)
+      let unread = 0
+      if (hit === undefined) {
+        const embedded = await findTextInFrames(content, check.text, exact)
+        hit = embedded.hit
+        unread = embedded.unread
+      }
       const present = hit !== undefined
       const passed = check.type === 'text_visible' ? present : !present
       return {
         passed,
         evidence: present
           ? `found "${hit}"`
-          : `"${clip(check.text)}" is not in the visible text`,
+          : `"${clip(check.text)}" is not in the visible text${unreadNote(unread)}`,
       }
     }
     case 'element_visible':
@@ -219,12 +259,48 @@ async function runCheck(
         page,
         session,
         check,
-        axNodes,
+        content,
       )
       if ('error' in elements) return invalid(elements.error)
-      return judgeElements(check, elements.matches)
+      const outcome = judgeElements(check, elements.matches)
+      return {
+        ...outcome,
+        evidence: `${outcome.evidence}${unreadNote(elements.unread)}`,
+      }
     }
   }
+}
+
+/** Looks for the text in every embedded frame the user can see. */
+async function findTextInFrames(
+  content: PageContent,
+  text: string,
+  exact: boolean,
+): Promise<{ hit?: string; unread: number }> {
+  const { frames, unread } = await content.frames()
+  let failed = 0
+  for (const frame of frames) {
+    if (!frame.shown) continue
+    try {
+      const body = await callOnNode(
+        frame.session,
+        frame.documentNodeId,
+        "function(){return this.body?this.body.innerText:''}",
+      )
+      const hit = findText(String(body ?? ''), text, exact)
+      if (hit !== undefined) return { hit, unread }
+    } catch {
+      failed++
+    }
+  }
+  return { unread: unread + failed }
+}
+
+/** Says that the evidence leaves something out. */
+function unreadNote(unread: number): string {
+  return unread > 0
+    ? ` (${unread} embedded frame(s) on the page could not be read)`
+    : ''
 }
 
 export interface ElementState {
@@ -421,8 +497,8 @@ async function resolveElements(
   page: number,
   session: ProtocolApi,
   check: VerifyCheck,
-  axNodes: () => Promise<AXNode[]>,
-): Promise<{ matches: ElementState[] } | { error: string }> {
+  content: PageContent,
+): Promise<{ matches: ElementState[]; unread: number } | { error: string }> {
   if (check.ref) {
     const resolved = await browser.observe(page).resolveRef(check.ref)
     const entry = browser.observe(page).lastRefs.get(check.ref)
@@ -434,11 +510,14 @@ async function resolveElements(
           label: `${check.ref} ${entry?.role ?? ''} ${JSON.stringify(entry?.name ?? '')}`,
         },
       ],
+      unread: 0,
     }
   }
+  let matchesIn: (frame?: PageFrame) => Promise<ElementState[]>
   if (check.selector) {
+    const args = [check.selector, MAX_ELEMENT_MATCHES]
     const result = await session.Runtime.evaluate({
-      expression: `(${INSPECT_SELECTOR})(${JSON.stringify(check.selector)}, ${MAX_ELEMENT_MATCHES})`,
+      expression: `(${INSPECT_SELECTOR})(${args.map((arg) => JSON.stringify(arg)).join(', ')})`,
       returnByValue: true,
     })
     if (result.exceptionDetails) {
@@ -446,21 +525,71 @@ async function resolveElements(
         error: `selector failed: ${result.exceptionDetails.exception?.description ?? result.exceptionDetails.text}`,
       }
     }
-    const value = result.result?.value
-    return { matches: Array.isArray(value) ? (value as ElementState[]) : [] }
+    matchesIn = async (frame) => {
+      const value = frame
+        ? await callOnNode(
+            frame.session,
+            frame.documentNodeId,
+            INSPECT_SELECTOR,
+            args,
+          )
+        : result.result?.value
+      return Array.isArray(value) ? (value as ElementState[]) : []
+    }
+  } else {
+    const name = check.name ?? check.text
+    if (check.role === undefined && name === undefined) {
+      return { error: 'needs role, name, text, selector or ref' }
+    }
+    matchesIn = async (frame) => {
+      const nodes = matchAxNodes(await content.axNodes(frame), {
+        role: check.role,
+        name,
+        exact: check.exact,
+        includeText:
+          check.type === 'element_visible' || check.type === 'element_absent',
+      }).slice(0, MAX_ELEMENT_MATCHES)
+      return inspectAxNodes(frame?.session ?? session, nodes)
+    }
   }
-  const name = check.name ?? check.text
-  if (check.role === undefined && name === undefined) {
-    return { error: 'needs role, name, text, selector or ref' }
+
+  const matches = await matchesIn()
+  // A match in the main document settles every check that needs only one.
+  const settled =
+    check.type === 'value'
+      ? matches.length > 0
+      : check.type !== 'count' && matches.some((match) => match.visible)
+  if (settled) return { matches, unread: 0 }
+  const { frames, unread } = await content.frames()
+  let failed = 0
+  for (const frame of frames) {
+    try {
+      const inFrame = await matchesIn(frame)
+      matches.push(...inFrame.map((match) => frameMatch(match, frame)))
+    } catch {
+      if (frame.shown) failed++
+    }
   }
-  const nodes = matchAxNodes(await axNodes(), {
-    role: check.role,
-    name,
-    exact: check.exact,
-    includeText:
-      check.type === 'element_visible' || check.type === 'element_absent',
-  }).slice(0, MAX_ELEMENT_MATCHES)
-  const matches = await Promise.all(
+  return { matches, unread: unread + failed }
+}
+
+/** A match inside a frame: its box is left out, as it counts from the frame's corner. */
+function frameMatch(
+  { box: _, ...match }: ElementState,
+  frame: PageFrame,
+): ElementState {
+  return {
+    ...match,
+    visible: match.visible && frame.shown,
+    label: `${match.label} in an embedded frame`,
+  }
+}
+
+function inspectAxNodes(
+  session: ProtocolApi,
+  nodes: readonly AXNode[],
+): Promise<ElementState[]> {
+  return Promise.all(
     nodes.map(async (node) => ({
       ...(await inspectNode(session, node.backendDOMNodeId as number).catch(
         () => ({ visible: false }),
@@ -468,27 +597,35 @@ async function resolveElements(
       label: `${String(node.role?.value ?? '')} ${JSON.stringify(String(node.name?.value ?? ''))}`,
     })),
   )
-  return { matches }
 }
 
 async function inspectNode(
   session: ProtocolApi,
   backendNodeId: number,
 ): Promise<Omit<ElementState, 'label'>> {
+  const state = await callOnNode(session, backendNodeId, INSPECT_ELEMENT)
+  return (state as Omit<ElementState, 'label'>) ?? { visible: false }
+}
+
+/** Runs a function with the node as `this`, in the document the node is in. */
+async function callOnNode(
+  session: ProtocolApi,
+  backendNodeId: number,
+  functionDeclaration: string,
+  args: readonly unknown[] = [],
+): Promise<unknown> {
   const resolved = await session.DOM.resolveNode({ backendNodeId })
   const objectId = resolved.object?.objectId
-  if (!objectId) return { visible: false }
+  if (!objectId) return undefined
   try {
     const result = await session.Runtime.callFunctionOn({
-      functionDeclaration: INSPECT_ELEMENT,
+      functionDeclaration,
       objectId,
+      arguments: args.map((value) => ({ value })),
       returnByValue: true,
     })
-    return (
-      (result.result?.value as Omit<ElementState, 'label'>) ?? {
-        visible: false,
-      }
-    )
+    if (result.exceptionDetails) throw new Error(result.exceptionDetails.text)
+    return result.result?.value
   } finally {
     await session.Runtime.releaseObject({ objectId }).catch(() => {})
   }
