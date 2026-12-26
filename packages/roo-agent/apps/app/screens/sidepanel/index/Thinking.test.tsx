@@ -27,6 +27,7 @@ Object.assign(globalThis, {
 })
 mock.module('streamdown', () => ({
   Streamdown: ({ children }: { children: string }) => children,
+  defaultRehypePlugins: {},
 }))
 mock.module('@/components/ai-elements/shimmer', () => ({
   Shimmer: ({ children }: { children: string }) => children,

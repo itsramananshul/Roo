@@ -10,6 +10,7 @@ import {
   CollapsibleContent,
   CollapsibleTrigger,
 } from '@/components/ui/collapsible'
+import { SAFE_REHYPE_PLUGINS } from '@/lib/markdown-remote-pictures'
 import { cn } from '@/lib/utils'
 import { Shimmer } from './shimmer'
 
@@ -174,7 +175,7 @@ export const ReasoningContent = memo(
       {/* Don't forward Collapsible's HTMLAttributes into Streamdown —
           streamdown@2 narrowed `dir` from `string` to a literal union
           and the spread leaks Radix's incompatible type. */}
-      <Streamdown>{children}</Streamdown>
+      <Streamdown rehypePlugins={SAFE_REHYPE_PLUGINS}>{children}</Streamdown>
     </CollapsibleContent>
   ),
 )
