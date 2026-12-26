@@ -70,6 +70,18 @@ describe('ownFile', () => {
     expect(await ownFile(raw(made))).toBeUndefined()
     setOwnServerPort(9105)
   })
+
+  it('never looks up a file on another computer on Windows', async () => {
+    const made = join(outputDir, 'clip.mp4')
+    writeFileSync(made, 'made')
+    // macOS and Linux find the file at `//…` too, so only the check for a
+    // share can refuse it.
+    const share = `/${made}`
+
+    expect(await ownFile(raw(share), 'darwin')).toBeDefined()
+    expect(await ownFile(raw(share), 'win32')).toBeUndefined()
+    expect(await ownFile(raw(made), 'win32')).toBeDefined()
+  })
 })
 
 /**
