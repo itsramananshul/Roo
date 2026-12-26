@@ -79,7 +79,7 @@ const edit = (
   })
 
 const contextWindow = () =>
-  handlersOf(document.querySelector('input[name=contextWindow]')).value
+  Number(handlersOf(document.querySelector('input[name=contextWindow]')).value)
 
 /** Picks a listed model, or uses `modelId` as typed when it is not listed. */
 async function pickModel(modelId: string) {
