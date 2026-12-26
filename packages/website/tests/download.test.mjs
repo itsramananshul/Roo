@@ -64,3 +64,10 @@ test('without any release the buttons keep the releases page', async () => {
   const page = await run('Macintosh', [])
   assert.equal(page['[data-dl="mac"]'].href, 'releases-page')
 })
+
+test('the highest version wins, whatever order GitHub lists them in', async () => {
+  const older = { tag_name: 'v0.9.10', assets: [asset('Roo-0.9.10-x64-setup.exe')] }
+  const page = await run('Windows NT 10.0', [older, both, windowsOnly])
+  assert.match(page['[data-dl="win"]'].href, /Roo-1\.0\.1-x64-setup\.exe$/)
+  assert.match(page['[data-release-label]'].textContent, /1\.0\.1/)
+})
