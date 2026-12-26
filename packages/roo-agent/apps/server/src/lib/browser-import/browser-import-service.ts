@@ -17,6 +17,7 @@
  */
 
 import { homedir } from 'node:os'
+import { OwnerOnlyError } from '../windows-owner-only'
 import {
   BROWSERS,
   type BrowserDefinition,
@@ -67,7 +68,8 @@ export class BrowserImportError extends Error {
       | 'keychain-denied'
       | 'no-passwords'
       | 'browser-running'
-      | 'passwords-protected',
+      | 'passwords-protected'
+      | 'not-private',
     message: string,
   ) {
     super(message)
@@ -240,7 +242,15 @@ export class BrowserImportService {
         `${browser.name} has no saved website passwords to import.`,
       )
     }
-    const written = await this.passwordFiles.write(browser.name, result.logins)
+    const written = await this.passwordFiles
+      .write(browser.name, result.logins)
+      .catch((error) => {
+        if (!(error instanceof OwnerOnlyError)) throw error
+        throw new BrowserImportError(
+          'not-private',
+          `Windows couldn't keep the file with ${browser.name}'s passwords private to you, so Roo did not write it. No passwords were imported.`,
+        )
+      })
     return {
       ...written,
       count: result.logins.length,

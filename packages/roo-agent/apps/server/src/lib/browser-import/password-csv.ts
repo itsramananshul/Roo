@@ -9,18 +9,20 @@
  * password manager. Extensions can't write saved passwords, so the user
  * picks the file under "Import passwords" on chrome://password-manager/settings.
  *
- * Lifecycle: written 0600 inside a fresh 0700 folder in the per-user temp
- * directory; removed when the user clicks Done, after a TTL, and, for a
- * server that stopped in between, by `sweepLeftovers()` on the next start.
- * Windows can't delete a file another program has open, so a file that stays
- * is tried again after another TTL and on Done. The folders themselves are the
- * list of what is left, so every later start finds them again. Only files Roo
- * wrote are deleted; a folder goes once it is empty. A folder's name holds the
- * number of the process that made it, so one open Roo leaves the current
- * export of another alone.
+ * Lifecycle: written into a fresh folder in the temp directory, both only for
+ * this user (0600 and 0700; on Windows also the system and administrators, and
+ * not written at all if that can't be set); removed when the user clicks Done,
+ * after a TTL, and, for a server that stopped in between, by
+ * `sweepLeftovers()` on the next start. Windows can't delete a file another
+ * program has open, so a file that stays is tried again after another TTL and
+ * on Done. The folders themselves are the list of what is left, so every later
+ * start finds them again. Only files Roo wrote are deleted; a folder goes once
+ * it is empty. A folder's name holds the number of the process that made it, so
+ * one open Roo leaves the current export of another alone.
  * This is the only place decrypted passwords touch the disk.
  */
 
+import { randomBytes } from 'node:crypto'
 import type { Dirent } from 'node:fs'
 import {
   lstat,
@@ -33,6 +35,10 @@ import {
 } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
+import {
+  createOwnerOnlyFolder,
+  writeOwnerOnlyFile,
+} from '../windows-owner-only'
 import { BROWSERS, IMPORT_LIMITS } from './browsers'
 import type { ImportedLogin } from './types'
 
@@ -111,6 +117,9 @@ export class PasswordExportFiles {
     private readonly baseDir: string = tmpdir(),
     private readonly ttlMs: number = IMPORT_LIMITS.PASSWORD_FILE_TTL_MS,
     private readonly deleteFile: (path: string) => Promise<void> = unlink,
+    private readonly makeFolder: (
+      prefix: string,
+    ) => Promise<string> = privateFolder,
   ) {}
 
   async write(
@@ -118,8 +127,7 @@ export class PasswordExportFiles {
     logins: ImportedLogin[],
   ): Promise<PasswordExport> {
     const bodies = buildPasswordCsvFiles(logins)
-    // mkdtemp creates the folder 0700: only this user can list or open it.
-    const directory = await mkdtemp(
+    const directory = await this.makeFolder(
       join(this.baseDir, `${DIR_PREFIX}${process.pid}-`),
     )
     const files: string[] = []
@@ -132,7 +140,7 @@ export class PasswordExportFiles {
           `Passwords from ${safeName(browserName)}${part}.csv`,
         )
         files.push(file)
-        await writeFile(file, body, { mode: 0o600, flag: 'wx' })
+        await writePrivately(file, body)
       }
     } catch (error) {
       await this.remove(directory, files).catch(() => {})
@@ -243,6 +251,20 @@ export class PasswordExportFiles {
     // Stays when the user keeps something of their own in it.
     await rmdir(directory).catch(() => {})
   }
+}
+
+/** Creates a folder that starts with `prefix` and only this user can open. */
+async function privateFolder(prefix: string): Promise<string> {
+  // On Windows mkdtemp takes over whoever the temp folder lets in.
+  if (process.platform !== 'win32') return mkdtemp(prefix)
+  const directory = `${prefix}${randomBytes(3).toString('hex')}`
+  createOwnerOnlyFolder(directory)
+  return directory
+}
+
+async function writePrivately(path: string, content: string): Promise<void> {
+  if (process.platform === 'win32') writeOwnerOnlyFile(path, content)
+  else await writeFile(path, content, { mode: 0o600, flag: 'wx' })
 }
 
 /** Whether a process has ended; any doubt counts as still running. */
