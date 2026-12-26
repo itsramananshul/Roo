@@ -33,7 +33,7 @@ interface ActEnv {
   page: number
   /** The call's stop signal: typing ends with the call instead of running on unseen. */
   signal?: AbortSignal
-  /** Lines a kind adds to its "ok" result. */
+  /** Lines for the result: what the control shows now, or what did not get done. */
   notes: string[]
 }
 
@@ -171,16 +171,16 @@ async function actOnPage(
 
   // Dialogs, file choosers, popups and downloads the action opens are
   // browser UI the diff cannot show; see act-browser-ui.ts.
-  const kindNotes: string[] = []
+  const env: ActEnv = {
+    session: ctx.session,
+    page: args.page,
+    signal: ctx.signal,
+    notes: [],
+  }
   const perform = (lastLook?: () => Promise<void>) =>
     runWithBrowserUi(ctx.session, args.page, args.kind, async () => {
       await lastLook?.()
-      return runKind(resolved, input, {
-        session: ctx.session,
-        page: args.page,
-        signal: ctx.signal,
-        notes: kindNotes,
-      })
+      return runKind(resolved, input, env)
     })
   let outcome: ActUiOutcome<ToolResult | undefined>
   let ledgerNotice: string | undefined
@@ -230,8 +230,8 @@ async function actOnPage(
   const readback =
     outcome.status === 'done' ? await fieldReadback(resolved, input) : []
   const allNotes = [
+    ...env.notes,
     ...outcome.notes,
-    ...kindNotes,
     ...readback,
     ...(ledgerNotice ? [ledgerNotice] : []),
   ]
@@ -575,18 +575,34 @@ async function focus(
 async function check(
   args: ActArgs,
   input: InputApi,
+  env: ActEnv,
 ): Promise<ToolResult | undefined> {
   if (!args.ref) return errorResult('act check: ref is required.')
-  await input.check(args.ref)
+  const outcome = await input.check(args.ref)
+  if (outcome?.checked === false) {
+    env.notes.push(
+      'It was clicked but still shows unchecked. The site may need longer or refuse it: look at the page before clicking it once more, because a second click may turn it back.',
+    )
+  }
   return undefined
 }
 
 async function uncheck(
   args: ActArgs,
   input: InputApi,
+  env: ActEnv,
 ): Promise<ToolResult | undefined> {
   if (!args.ref) return errorResult('act uncheck: ref is required.')
-  await input.uncheck(args.ref)
+  const outcome = await input.uncheck(args.ref)
+  if (outcome?.checked) {
+    env.notes.push(
+      'It was clicked but still shows checked. The site may need longer or refuse it (a radio button is only turned off by choosing another one): look at the page before clicking it once more, because a second click may turn it back.',
+    )
+  } else if (outcome?.checked === null && !outcome.clicked) {
+    env.notes.push(
+      'Nothing was clicked: this element has no checked state to read. Click it instead and look at the result.',
+    )
+  }
   return undefined
 }
 
