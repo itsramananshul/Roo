@@ -408,12 +408,20 @@ export class MemoryService {
    */
   async learn(input: MemoryLearnInput): Promise<void> {
     try {
-      const settings = await this.store.getSettings()
-      if (!settings.notesEnabled && !settings.historyEnabled) return
+      const before = await this.store.getSettings()
+      if (!before.notesEnabled && !before.historyEnabled) return
 
       const extractor = this.deps.extract ?? defaultExtractor
       const extraction = await extractor(input)
       if (!extraction) return
+
+      // The model call can take a while; a switch the user turned off meanwhile
+      // counts for this turn too.
+      const now = await this.store.getSettings()
+      const settings = {
+        notesEnabled: before.notesEnabled && now.notesEnabled,
+        historyEnabled: before.historyEnabled && now.historyEnabled,
+      }
 
       const accepted = acceptExtractedNotes(extraction, input)
 
