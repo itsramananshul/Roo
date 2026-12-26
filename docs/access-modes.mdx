@@ -53,6 +53,9 @@ For a **CLI agent** (Claude Code, Codex, OpenCode…):
   asking, Auto says ask only for what you alone can resolve, Manual says ask before any change.
 - A CLI agent always keeps its own file and shell tools. Auto mode restricts Roo's tools,
   not the CLI's.
+- The mode can change in an open chat, and the CLI follows from its next message. When Full
+  access ends, Claude Code goes on in its `default` mode. A custom agent with mode ids of its
+  own starts a new session, which gets the chat so far.
 
 ## What "Manual" means
 

@@ -864,9 +864,11 @@ export class AcpAgentRuntime {
       clearIdleTimer(existing)
       await existing.provider.close(refused ? 'account' : 'policy-change')
     }
-    // First, because a closing session still writes its record.
+    // An evicted process still saves its session while it closes.
     await this.evicting.get(policy.sessionKey)
-    if (!policy.fullAccess) await this.forgetUnattendedMode(policy.sessionKey)
+    if (!policy.fullAccess || policy.fullAccessModeCandidates.length === 0) {
+      await this.leaveUnattendedMode(policy)
+    }
     await this.leaveDroppedChoices(policy.sessionKey, agent)
     const { provider, pids, hasHistory } = await this.startProvider(
       policy,
@@ -887,18 +889,26 @@ export class AcpAgentRuntime {
   }
 
   /**
-   * Drops the CLI mode an earlier Full access turn set (applyFullAccess).
+   * Ends the unattended mode an earlier Full access turn set (applyFullAccess).
    *
-   * acpx keeps it with the session and sets it again whenever it has to
-   * replace a session the CLI cannot resume, which would put the CLI back in
-   * its unattended mode under Auto or Manual.
+   * A CLI may resume a session in the mode of its last prompt, as Claude Code
+   * does, so not asking for the unattended mode is not enough. acpx sets the
+   * mode saved here on the process that runs the next prompt. Where Roo does
+   * not know the CLI's default mode, a new session starts in it, with the
+   * saved chat.
    */
-  private async forgetUnattendedMode(sessionKey: string): Promise<void> {
+  private async leaveUnattendedMode(policy: AcpAgentPolicy): Promise<void> {
     const store = createFileSessionStore({ stateDir: this.stateDir })
-    const record = await store.load(sessionKey)
-    if (!record?.acpx?.desired_mode_id) return
-    const { desired_mode_id: _unattended, ...acpx } = record.acpx
-    await store.save({ ...record, acpx })
+    const record = await store.load(policy.sessionKey)
+    if (!record || !isUnattended(record, policy)) return
+    await store.save({
+      ...record,
+      acpx: {
+        ...record.acpx,
+        desired_mode_id: policy.defaultMode,
+        ...(policy.defaultMode ? {} : { reset_on_next_ensure: true }),
+      },
+    })
   }
 
   /**
@@ -1196,6 +1206,22 @@ export class AcpAgentRuntime {
     }
     idleTimer.unref?.()
   }
+}
+
+/** Whether the saved session was last put, or last seen, in such a mode. */
+function isUnattended(
+  record: AcpSessionRecord,
+  policy: AcpAgentPolicy,
+): boolean {
+  const { desired_mode_id: saved, config_options: options } = record.acpx ?? {}
+  // Any mode Roo set but the default one: the agent's settings, which name the
+  // unattended modes, may have changed since.
+  if (saved) return saved !== policy.defaultMode
+  // Up to 0.0.200 Roo forgot the mode it had set. The CLI still reports it.
+  const current = options?.find((option) => option.category === 'mode')
+  return policy.fullAccessModeCandidates.some(
+    (mode) => mode === current?.currentValue,
+  )
 }
 
 // ACPX validates records on load; the only non-object variant is a resume marker.

@@ -39,6 +39,10 @@
  * `FAKE_ACP_OPTIONS=1` offers a model and an effort to pick; the log says with
  * each message which ones it runs on. As the real CLIs do, a loaded session
  * goes on with the model it last used (kept in `<FAKE_ACP_LOG>.models`).
+ * `FAKE_ACP_MODES` gives sessions a mode, `own` until `session/set_mode`
+ * changes it. A loaded session is back in `own` with `forget`; with `restore`
+ * it is in the mode of its last prompt and the agent reports its mode as a
+ * config option, as Claude Code's adapter does.
  * Prompts are counted across restarts of the process when `FAKE_ACP_LOG` is
  * set (from the prompts already logged), so a restarted agent goes on to the
  * next scenario. Every message it receives is appended to `FAKE_ACP_LOG` as
@@ -119,9 +123,49 @@ function options(): Record<string, unknown> {
     ],
   }
 }
+
+const modeStyle = process.env.FAKE_ACP_MODES
+/** This process serves one session at a time. */
+let currentMode = 'own'
 const pending = new Map<string, number | string>()
 /** Sessions whose agent works on by itself after a cancel. */
 const background = new Set<string>()
+
+/** The mode the last prompt of this session ran in, from the log. */
+function lastPromptMode(sessionId: unknown): string {
+  const last = (logPath ? readFileSync(logPath, 'utf8') : '')
+    .split('\n')
+    .filter(Boolean)
+    .map((line) => JSON.parse(line) as Record<string, string>)
+    .findLast(
+      (entry) =>
+        entry.method === 'session/prompt' && entry.sessionId === sessionId,
+    )
+  return last?.mode ?? 'own'
+}
+
+/** The mode as a config option, for an agent that reports it. */
+function modeState(): Record<string, unknown> {
+  if (modeStyle !== 'restore') return {}
+  const ids = [...new Set(['own', 'default', 'unattended', currentMode])]
+  return {
+    configOptions: [
+      {
+        id: 'mode',
+        name: 'Mode',
+        category: 'mode',
+        type: 'select',
+        currentValue: currentMode,
+        options: ids.map((id) => ({ value: id, name: id })),
+      },
+    ],
+  }
+}
+
+/** What a new or loaded session answers. A probe turns on one of the two. */
+function reported(): Record<string, unknown> {
+  return { ...options(), ...modeState() }
+}
 
 function send(message: unknown): void {
   process.stdout.write(`${JSON.stringify(message)}\n`)
@@ -267,18 +311,29 @@ function handle(method: string, params: Record<string, unknown>): unknown {
       }
     case 'session/new':
       sessions += 1
+      currentMode = 'own'
       return {
         sessionId: `fake-session-${process.pid}-${sessions}`,
-        ...options(),
+        ...reported(),
       }
     case 'session/load':
       running.model = usedModels()[String(params.sessionId)] ?? running.model
-      return options()
+      currentMode =
+        modeStyle === 'restore' ? lastPromptMode(params.sessionId) : 'own'
+      return reported()
+    case 'session/set_mode':
+      currentMode = String(params.modeId)
+      if (modeStyle === 'restore') {
+        update(String(params.sessionId), {
+          sessionUpdate: 'config_option_update',
+          ...modeState(),
+        })
+      }
+      return {}
     case 'session/set_config_option':
       if (params.configId === 'model') running.model = String(params.value)
       if (params.configId === 'effort') running.effort = String(params.value)
       return options()
-    case 'session/set_mode':
     case 'session/close':
       return {}
     default:
@@ -310,6 +365,8 @@ process.stdin.on('data', (chunk: string) => {
         `${JSON.stringify({
           method: message.method,
           pid: process.pid,
+          sessionId: message.params?.sessionId,
+          mode: currentMode,
           systemPrompt: (
             message.params?._meta as
               | { systemPrompt?: { append?: string } }
