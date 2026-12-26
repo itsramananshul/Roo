@@ -69,6 +69,12 @@ async function crashedExport(): Promise<string> {
   return file
 }
 
+/** Setting the clock back a day dates every file a day ahead. */
+function dateAhead(file: string): void {
+  const date = new Date(Date.now() + 86_400_000)
+  utimesSync(file, date, date)
+}
+
 describe('exported password files', () => {
   it('are tried again after a crash until they can be deleted', async () => {
     const file = await crashedExport()
@@ -147,19 +153,26 @@ describe('exported password files', () => {
     expect(readdirSync(base)).toEqual([])
   })
 
-  it('go when their date is in the future, whoever has the process number', async () => {
-    // Its Roo crashed, then the clock was set back by a day.
+  it('of another open Roo stay when the clock was set back after it made them', async () => {
     const { file } = await otherRooExport()
-    const ahead = (ms: number) => new Date(Date.now() + ms)
-    utimesSync(file, ahead(86_400_000), ahead(86_400_000))
+    dateAhead(file)
     await new PasswordExportFiles(base, 60_000).sweepLeftovers()
+    expect(existsSync(file)).toBe(true)
+  })
+
+  it('go when the clock was set back, whoever has the process number now', async () => {
+    // Its Roo crashed and another program got its number: gone after a TTL.
+    const { file } = await otherRooExport()
+    dateAhead(file)
+    await new PasswordExportFiles(base, 300).sweepLeftovers()
+    expect(existsSync(file)).toBe(true)
+    await Bun.sleep(900)
     expect(readdirSync(base)).toEqual([])
 
-    // A file system may round the time of a new file up a little.
-    const { file: current } = await otherRooExport()
-    utimesSync(current, ahead(1_000), ahead(1_000))
+    // Nobody has the number: gone at once.
+    dateAhead(await crashedExport())
     await new PasswordExportFiles(base, 60_000).sweepLeftovers()
-    expect(existsSync(current)).toBe(true)
+    expect(readdirSync(base)).toEqual([])
   })
 
   it('of an older version, which name no process, go when they are old', async () => {
