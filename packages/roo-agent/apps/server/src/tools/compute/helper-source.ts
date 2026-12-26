@@ -667,9 +667,93 @@ def _registry():
     return _ureg
 
 
-def _quantity(text):
+def _is_offset_unit(word):
     ureg = _registry()
-    text = text.strip().replace('^', '**')
+    try:
+        return not ureg._units[ureg.get_name(word)].is_multiplicative
+    except Exception:
+        return False
+
+
+def _is_constant(word):
+    try:
+        name = _registry().get_name(word)
+    except Exception:
+        return False
+    return name.endswith('_constant') or name == 'elementary_charge'
+
+
+# "25 degC" is a temperature, but in J/(g*degC) or degC/W the degree is a
+# temperature difference. pint would read both as a temperature (274.15 K).
+def _temperature_differences(text, per_degree):
+    tokens = re.findall(r'\s+|(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?|°?[^\W\d]\w*|\*\*|.', text, re.S)
+    at = [i for i, token in enumerate(tokens) if not token.isspace()]
+    words = ['/' if tokens[i] == 'per' else tokens[i] for i in at]
+
+    def word(k):
+        return words[k] if 0 <= k < len(words) else ''
+
+    def is_number(k):
+        return word(k)[:1].isdigit() or (word(k)[:1] == '.' and len(word(k)) > 1)
+
+    def is_name(k):
+        return word(k)[:1] == '°' or word(k)[:1].isalpha() or word(k)[:1] == '_'
+
+    # Where the number in front of the unit starts: 25, or (80 - 20).
+    def number_start(k):
+        if word(k) == '*':
+            k -= 1
+        start = k
+        if word(k) == ')':
+            depth = 1
+            while depth and start > 0:
+                start -= 1
+                depth += {')': 1, '(': -1}.get(word(start), 0)
+                if is_name(start):
+                    return None
+        elif not is_number(k):
+            return None
+        before = start - 1
+        if word(before) in ('+', '-') and word(before - 1) in ('', '(', '*', '/', '**'):
+            start, before = before, before - 1
+        return None if word(before) == '**' else start
+
+    factors = []
+    for k in range(len(words)):
+        if not is_name(k) or not _is_offset_unit(words[k]):
+            continue
+        after = k + 1
+        if word(after) in ('*', '/'):
+            after += 1
+            while word(after) == '(':
+                after += 1
+        start = number_start(k - 1)
+        inside = word(k + 1) == '**' or (is_name(after) and not _is_constant(word(after)))
+        if not inside and start is None:
+            inside = word(k - 1) not in ('', '(', '+', '-')
+        if inside:
+            per_degree = True
+            tokens[at[k]] = 'delta_' + _registry().get_name(words[k])
+        elif start is not None:
+            left, right = start - 1, k + 1
+            while word(left) == '(' and word(right) == ')':
+                left, right = left - 1, right + 1
+            if word(left) in ('*', '/') or word(right) in ('*', '/'):
+                factors.append((start, k))
+    # c * m * 60 degC: with c per degree, 60 degC is a difference as well.
+    # Otherwise (R * 25 degC) it is a temperature, kept together with its number.
+    for start, k in factors:
+        if per_degree:
+            tokens[at[k]] = 'delta_' + _registry().get_name(words[k])
+        else:
+            tokens[at[start]] = '(' + tokens[at[start]]
+            tokens[at[k]] += ')'
+    return ''.join(tokens)
+
+
+def _quantity(text, per_degree=False):
+    ureg = _registry()
+    text = _temperature_differences(text.strip().replace('^', '**'), per_degree)
     try:
         return ureg.Quantity(text)
     except Exception:
@@ -692,16 +776,20 @@ def _fmt_q(q, spec):
 
 def op_units(req):
     import pint
-    q = _quantity(req['expr'])
-    if not isinstance(q, pint.Quantity):
-        q = _registry().Quantity(q)
     target = (req.get('to') or '').strip()
-    dims = str(q.dimensionality) or 'dimensionless'
+    unit = None
     if target:
         try:
             unit = _registry().parse_units(target.replace('^', '**'))
         except Exception as error:
             raise UserError('unknown unit %r: %s' % (target, error))
+    q = _quantity(req['expr'], 'delta_' in str(unit))
+    if not isinstance(q, pint.Quantity):
+        q = _registry().Quantity(q)
+    dims = str(q.dimensionality) or 'dimensionless'
+    if target:
+        if dims == '[temperature]' and 'delta_' in str(q.units) and _is_offset_unit(str(unit)):
+            unit = _registry().parse_units('delta_' + str(unit))
         try:
             converted = q.to(unit)
         except pint.DimensionalityError:
