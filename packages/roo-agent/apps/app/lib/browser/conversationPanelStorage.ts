@@ -46,6 +46,24 @@ export const runningConversationsStorage = storage.defineItem<
   ConversationRunning[]
 >('session:roo.side_panel.running_conversations', { fallback: [] })
 
+/** A conversation the user asked to see in a tab's panel. */
+export interface RequestedConversation {
+  tabId: number
+  conversationId: string
+  at: number
+}
+
+/**
+ * Tells a tab's panel which conversation to open, for a click outside it (the
+ * notification of a question). Written before the panel opens, so a panel
+ * that is only mounting finds it too.
+ */
+export const requestedConversationStorage =
+  storage.defineItem<RequestedConversation | null>(
+    'session:roo.side_panel.requested_conversation',
+    { fallback: null },
+  )
+
 export function conversationForTab(
   views: ConversationPanelViews,
   tabId: number | undefined,

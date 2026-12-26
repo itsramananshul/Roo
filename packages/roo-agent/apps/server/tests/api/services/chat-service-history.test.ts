@@ -734,6 +734,18 @@ describe('the state of a run', () => {
       agentId: AGENT_ID,
     })
   })
+
+  it('names an incognito chat, so no other window saves it', async () => {
+    const f = fixture()
+    const incognito = crypto.randomUUID()
+    await f.native(incognito, 'one', { persist: false })
+    expect((await f.service.getRunSnapshot(incognito))?.incognito).toBe(true)
+    await f.service.deleteSession(incognito)
+    await f.native(incognito, 'one')
+    expect(await f.service.getRunSnapshot(incognito)).not.toHaveProperty(
+      'incognito',
+    )
+  })
 })
 
 describe('Try again after a turn that failed before any reply', () => {

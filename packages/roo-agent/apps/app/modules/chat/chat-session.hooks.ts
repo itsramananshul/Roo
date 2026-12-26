@@ -98,6 +98,7 @@ import { useRunningConversationRuns } from './conversation-runs.hooks'
 import { useExecutionHistoryTracker } from './execution-history-tracker.hooks'
 import { partsOf } from './message-parts'
 import { PanelConversationAttachment } from './panel-conversation-attachment'
+import { useRequestedConversation } from './requested-conversation.hooks'
 import { isServerNote } from './run-resume'
 import {
   GOAL_RESUME_MESSAGE,
@@ -269,16 +270,22 @@ export const useChatSession = (options?: ChatSessionOptions) => {
   // from the hosting window on mount (chrome.extension.inIncognitoContext is
   // false for a side panel in spanning mode). This settles long before any turn
   // ends, so the turn-end save always sees the correct value.
-  const [isIncognito, setIsIncognito] = useState(false)
+  const [isIncognitoPanel, setIsIncognitoPanel] = useState(false)
   useEffect(() => {
     let cancelled = false
     isIncognitoWindow().then((incognito) => {
-      if (!cancelled) setIsIncognito(incognito)
+      if (!cancelled) setIsIncognitoPanel(incognito)
     })
     return () => {
       cancelled = true
     }
   }, [])
+  const [conversationId, setConversationId] = useState(crypto.randomUUID())
+  // An incognito chat opened here from its question stays unsaved.
+  const [incognitoConversationId, setIncognitoConversationId] =
+    useState<string>()
+  const isIncognito =
+    isIncognitoPanel || conversationId === incognitoConversationId
   const persistHistory = shouldPersistHistory(isIncognito)
 
   const {
@@ -369,7 +376,6 @@ export const useChatSession = (options?: ChatSessionOptions) => {
   const [sentActions, setSentActions] = useState<
     ReadonlyMap<string, SentAction>
   >(new Map())
-  const [conversationId, setConversationId] = useState(crypto.randomUUID())
   const [goal, setGoalView] = useState<ConversationGoalView | null>(null)
   // Messages this panel sent to the live run. Rendered above the composer,
   // never inserted into useChat's list mid-stream (see steer-display.ts).
@@ -1128,7 +1134,23 @@ export const useChatSession = (options?: ChatSessionOptions) => {
       conversationId: conversationIdParam,
       fetchConversation: async (id) => {
         await detachView()
-        return fetchServerConversation(id)
+        const saved = await fetchServerConversation(id)
+        if (saved) return saved
+        // Never saved (incognito, a scheduled task) or not saved yet: show the
+        // run while it is live.
+        const run = await fetchConversationRunState(
+          agentUrlRef.current ?? (await resolveAgentServerUrl()),
+          id,
+        ).catch(() => undefined)
+        if (run?.status !== 'running') return null
+        if (run.incognito) setIncognitoConversationId(id)
+        return {
+          id,
+          messages: run.messages,
+          targetType: run.target?.type,
+          agentId: run.target?.agentId,
+          providerId: run.target?.providerId,
+        }
       },
       isCancelled: () => cancelled,
       onRestore: async (conversation) => {
@@ -1734,6 +1756,8 @@ export const useChatSession = (options?: ChatSessionOptions) => {
     releasePanelTab(conversationIdRef.current)
     navigate(`/?conversationId=${encodeURIComponent(id)}`)
   }
+
+  useRequestedConversation(openConversation, options?.origin !== 'newtab')
 
   /** The tabs attached to a message, to send with it again. */
   const actionForResend = (
