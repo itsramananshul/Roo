@@ -24,6 +24,8 @@ const RULE_FOLDERS = [
   '.goose',
   '.config/opencode',
   '.config/goose',
+  // The plugin that makes OpenCode ask, in Roo's own folder.
+  'agents/opencode-asking',
 ]
 
 /** What the CLIs keep there for their work; it decides nothing. */

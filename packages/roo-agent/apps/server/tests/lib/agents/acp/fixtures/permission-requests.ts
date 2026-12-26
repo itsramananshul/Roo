@@ -36,7 +36,7 @@ export function request(
   }
 }
 
-export const run = (command: string, extra = {}) =>
+export const run = (command: string, extra = {}): Raw =>
   request({
     kind: 'execute',
     title: command,

@@ -64,17 +64,36 @@ export const OPENCODE_CONFIG_CONTENT_ENV = 'OPENCODE_CONFIG_CONTENT'
 export function isOpenCodeAgent(agent: AcpAgentDefinition): boolean {
   if (agent.type !== 'custom' || !agent.customConfig) return false
   if (agent.customConfig.icon === 'opencode') return true
-  let program: string | undefined
+  let words: string[]
   try {
-    program = splitCommandLine(agent.customConfig.command)[0]
+    words = splitCommandLine(agent.customConfig.command)
   } catch {
     return false
   }
-  if (!program) return false
-  const name = (program.split(/[\\/]/).pop() ?? program)
-    .replace(/\.(exe|cmd|bat)$/i, '')
+  const [program = '', ...rest] = words
+  if (isOpenCodeName(programName(program))) return true
+  if (!PROGRAM_STARTERS.has(programName(program))) return false
+  const started = rest
+    .flatMap((word) => word.split(/\s+/))
+    .find((word) => !/^-|=/.test(word) && !STARTER_WORDS.has(word))
+  return started !== undefined && isOpenCodeName(programName(started))
+}
+
+/** Programs that start another one, which their arguments name. */
+const PROGRAM_STARTERS = new Set(
+  'npx bunx pnpx npm pnpm yarn bun node deno env sh bash zsh cmd'.split(' '),
+)
+const STARTER_WORDS = new Set(['exec', 'x', 'dlx', 'run', '/c', '/d', '/s'])
+
+function programName(word: string): string {
+  return (word.split(/[\\/]/).pop() ?? word)
+    .replace(/\.(exe|cmd|bat|ps1)$/i, '')
     .toLowerCase()
-  return name === 'opencode'
+}
+
+/** `opencode`, or its package `opencode-ai`, with or without a version. */
+function isOpenCodeName(name: string): boolean {
+  return /^opencode(-ai)?(@.*)?$/.test(name)
 }
 
 /** Process environment that lifts the CLI's MCP tool-call limits. */

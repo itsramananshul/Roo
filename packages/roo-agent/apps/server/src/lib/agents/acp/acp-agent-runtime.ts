@@ -49,6 +49,11 @@ import { deriveAcpSessionKey } from '../storage/acp-agent-store'
 import { type AcpAgentPolicy, buildAcpAgentPolicy } from './acp-agent-policy'
 import { errorChain, markAgentError, markAgentErrors } from './agent-errors'
 import { AgentPermissions, type AgentPermissionTurn } from './agent-permissions'
+import {
+  forgetOpenCodeReady,
+  isOpenCodeReady,
+  OPENCODE_CANNOT_ASK_MESSAGE,
+} from './opencode-asking'
 import { RooAgentError } from './roo-agent-error'
 import { ensureAcpWorkspace } from './roo-instructions'
 import { shortenHistory } from './shorten-history'
@@ -1262,6 +1267,7 @@ export class AcpAgentRuntime {
       deleted.throwIfAborted()
       const pids = new Set<number>()
       const givenUp = new AbortController()
+      if (policy.askingReady) await forgetOpenCodeReady(policy.askingReady)
       const provider: AcpxProvider = this.createProvider({
         agent: policy.adapter,
         cwd: policy.cwd,
@@ -1318,6 +1324,12 @@ export class AcpAgentRuntime {
         continue
       }
       try {
+        if (
+          policy.askingReady &&
+          !(await isOpenCodeReady(policy.askingReady, setup?.stop.signal))
+        ) {
+          throw new AcpAgentPreparationError(OPENCODE_CANNOT_ASK_MESSAGE)
+        }
         const persistedRecord = await store.load(policy.sessionKey)
         // An agent may emit startup notices during prepare(). Only user turns
         // prove it has conversation context; otherwise seed it from SQLite.

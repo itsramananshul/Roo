@@ -39,6 +39,8 @@ export interface PermissionPlan {
     unattended?: boolean
   }[]
   refusesMode?: boolean
+  /** The agent loads the plugin Roo gives OpenCode, as the real one does. */
+  loadsPlugin?: boolean
   stallMs?: number
 }
 
@@ -80,6 +82,7 @@ const runtime = new AcpAgentRuntime({
         ASKING_STEPS: JSON.stringify(plan.turns.map(({ steps }) => steps)),
         ASKING_LOG: log,
         ...(plan.refusesMode && { ASKING_REFUSES_MODE: '1' }),
+        ...(plan.loadsPlugin && { ASKING_LOADS_PLUGIN: '1' }),
       },
     }),
 })
