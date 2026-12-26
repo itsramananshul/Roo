@@ -7,7 +7,11 @@
  */
 
 import { getToolName, isToolUIPart, type UIMessage } from 'ai'
-import { isBlankReply } from '../../agent/message-validation'
+import {
+  INTERRUPTED_TOOL_ERROR_TEXT,
+  isBlankReply,
+  STOPPED_TOOL_ERROR_TEXT,
+} from '../../agent/message-validation'
 import { isUndeliveredSteer } from '../../agent/steering'
 import type { ChatRequest } from '../types'
 import { quoteRequest } from './run-recovery'
@@ -158,12 +162,14 @@ function withAdditions(
 /**
  * What other agents did about a request, or about what was added to it, that
  * the agent trying again was not told. `knows`: it was given the request.
+ * `later`: what was said after a request without a reply, which may have been
+ * about it.
  */
 export function workOfOthers(
   messages: readonly UIMessage[],
-  request: UIMessage,
+  { kind, request }: Exclude<RetryPlan, { kind: 'new' | 'again' }>,
   own: readonly UIMessage[],
-): { knows: boolean; work: UIMessage[] } {
+): { knows: boolean; work: UIMessage[]; later: UIMessage[] } {
   const about = new Set(withAdditions(messages, request))
   const ownIds = new Set(own.map((message) => message.id))
   let knows = false
@@ -182,7 +188,17 @@ export function workOfOthers(
       work.push(message)
     }
   })
-  return { knows, work }
+  const later =
+    kind === 'unsure'
+      ? messages
+          .slice(messages.indexOf(request) + 1)
+          .filter(
+            (message) =>
+              (isRequest(message) || isReply(message)) &&
+              !ownIds.has(message.id),
+          )
+      : []
+  return { knows, work, later: later.some(isReply) ? later : [] }
 }
 
 export type RetryPlan =
@@ -343,12 +359,21 @@ export function handOverMessage(
   messages: readonly UIMessage[],
   plan: Exclude<RetryPlan, { kind: 'new' | 'again' }>,
   work: readonly UIMessage[],
+  later: readonly UIMessage[],
 ): string {
   const [first = '', ...added] = withAdditions(messages, plan.request).map(
     (message) => `"${requestIn(message).text.trim()}"`,
   )
-  const done = work.flatMap(({ parts }) => parts.flatMap(describePart))
-  const told = done.join('\n')
+  const told = lastPart(
+    work.flatMap(({ parts }) => parts.flatMap(describePart)),
+  )
+  const saidLater = lastPart(
+    later.flatMap((message) =>
+      message.role === 'user'
+        ? [`The user wrote: "${typedText(message).trim()}"`]
+        : message.parts.flatMap(describePart),
+    ),
+  )
   return [
     `The user asked another agent this: ${first}`,
     ...(added.length > 0
@@ -360,10 +385,24 @@ export function handOverMessage(
       ? 'Its reply was cut off by an error, and the user now asks you to try again.'
       : 'It may have finished, but the user may not have received all of its reply and now asks you to try again.',
     told
-      ? `What the other agent said and did:\n${told.length > MAX_WORK_CHARS ? `(earlier part left out)\n${told.slice(-MAX_WORK_CHARS)}` : told}`
-      : 'Nothing is known about what the other agent did.',
+      ? `What the other agent said and did:\n${told}`
+      : saidLater
+        ? 'It got no reply of its own.'
+        : 'Nothing is known about what the other agent did.',
+    ...(saidLater
+      ? [
+          `This followed in the chat. It may show that the task is done:\n${saidLater}`,
+        ]
+      : []),
     `${plan.kind === 'continue' ? 'Continue' : 'If the task is finished, do none of it again and only say briefly what the result was. If it is not, continue'} from where it stopped. Do not redo steps that already succeeded. If you cannot tell whether an action went through (a submission, a message, a purchase), check before repeating it.`,
   ].join('\n\n')
+}
+
+function lastPart(lines: string[]): string {
+  const text = lines.join('\n')
+  return text.length > MAX_WORK_CHARS
+    ? `(earlier part left out)\n${text.slice(-MAX_WORK_CHARS)}`
+    : text
 }
 
 function describePart(part: UIMessage['parts'][number]): string[] {
@@ -376,11 +415,21 @@ function describePart(part: UIMessage['parts'][number]): string[] {
     input.length > MAX_TOOL_INPUT_CHARS
       ? `${input.slice(0, MAX_TOOL_INPUT_CHARS)}…`
       : input
-  const outcome =
-    part.state === 'output-available'
-      ? 'done'
-      : part.state === 'output-error'
-        ? 'failed'
-        : 'not known whether it was done'
-  return [`It used ${getToolName(part)} ${shown} (${outcome})`]
+  return [`It used ${getToolName(part)} ${shown} (${toolOutcome(part)})`]
+}
+
+/** Recorded by the server itself for a call that was cut off. */
+const CUT_OFF_ERRORS = [INTERRUPTED_TOOL_ERROR_TEXT, STOPPED_TOOL_ERROR_TEXT]
+
+function toolOutcome(
+  part: Extract<UIMessage['parts'][number], { toolCallId: string }>,
+): string {
+  if (part.state === 'output-available') {
+    const output = part.output as { isError?: unknown } | null | undefined
+    return output?.isError === true ? 'failed' : 'done'
+  }
+  return part.state === 'output-error' &&
+    !CUT_OFF_ERRORS.includes(part.errorText ?? '')
+    ? 'failed'
+    : 'not known whether it was done'
 }
