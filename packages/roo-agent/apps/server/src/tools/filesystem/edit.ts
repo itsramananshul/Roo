@@ -1,3 +1,4 @@
+import { isUtf8 } from 'node:buffer'
 import { readFile, writeFile } from 'node:fs/promises'
 import { type Tool, tool } from 'ai'
 import { z } from 'zod/v4'
@@ -124,7 +125,16 @@ export function createEditTool(cwd: string): Tool {
           }
         }
         const resolved = await resolveWorkspacePath(cwd, params.path)
-        const raw = await readFile(resolved, 'utf-8')
+        const bytes = await readFile(resolved)
+        const raw = bytes.toString('utf-8')
+        // Reading turns each byte that is not UTF-8 into a replacement mark,
+        // and writing would put those marks into the file for good.
+        if (!isUtf8(bytes)) {
+          return {
+            text: `${params.path} is not UTF-8 text, so it was not changed: writing it back would destroy its accents and symbols. Convert it to UTF-8 first, or edit it with a program that knows its encoding.`,
+            isError: true,
+          }
+        }
 
         const { content: noBom, hasBom } = stripBom(raw)
         const content = normalizeToLF(noBom)

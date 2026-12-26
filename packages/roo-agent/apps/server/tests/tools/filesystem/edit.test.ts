@@ -153,6 +153,19 @@ describe('filesystem_edit', () => {
     expect(await edit('a\n  b\r\nc\n', 'b ', '  B')).toBe('a\n  B\r\nc\n')
   })
 
+  it('refuses a file that is not UTF-8 instead of destroying its accents', async () => {
+    const latin1 = Buffer.from('caf\xe9 one\n', 'latin1')
+    await writeFile(join(tmpDir, 'menu.txt'), latin1)
+    const result = await exec({
+      path: 'menu.txt',
+      old_string: 'one',
+      new_string: 'two',
+    })
+    expect(result.isError).toBe(true)
+    expect(result.text).toContain('not UTF-8')
+    expect(await readFile(join(tmpDir, 'menu.txt'))).toEqual(latin1)
+  })
+
   it('preserves UTF-8 BOM', async () => {
     await writeFile(join(tmpDir, 'bom.ts'), '\uFEFFconst x = 1')
     await exec({
