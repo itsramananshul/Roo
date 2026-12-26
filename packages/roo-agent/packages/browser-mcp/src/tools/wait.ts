@@ -120,6 +120,11 @@ export const wait = defineTool({
         )
       }
       const result = race.value
+      if (result.result?.value === INVALID_SELECTOR) {
+        return errorResult(
+          `wait: ${JSON.stringify(value)} is not a valid CSS selector, so it can never match. To wait for words on the page, use for="text".`,
+        )
+      }
       if (result.result?.value === true) {
         return textResult(`matched (${args.for})`, { matched: true })
       }
@@ -157,6 +162,9 @@ export const wait = defineTool({
   },
 })
 
+/** What the page check answers for a selector the browser cannot parse. */
+const INVALID_SELECTOR = 'invalid-selector'
+
 /**
  * The page check for a text/selector wait. It also looks inside same-origin
  * frames, where many course and form pages render their content.
@@ -166,7 +174,12 @@ export function waitExpression(kind: 'text' | 'selector', value: string) {
     kind === 'text'
       ? `(d) => (d.body?.innerText ?? '').includes(${JSON.stringify(value)})`
       : `(d) => !!d.querySelector(${JSON.stringify(value)})`
+  const valid =
+    kind === 'text'
+      ? ''
+      : `try { document.createDocumentFragment().querySelector(${JSON.stringify(value)}); } catch { return '${INVALID_SELECTOR}'; }`
   return `(() => {
+  ${valid}
   const check = ${check};
   const seen = new Set();
   const visit = (d, depth) => {
