@@ -50,7 +50,9 @@ function createProvider({ cwd }: AcpxProviderSettings): AcpxProvider {
       if (!cwd || !existsSync(cwd)) throw new Error('spawn ENOENT')
     },
     close: async () => {},
-    runtime: {},
+    setMode: async () => {},
+    // Auto sets the CLI's mode before the first message.
+    runtime: { setMode: async () => {} },
   } as unknown as AcpxProvider
 }
 
@@ -70,7 +72,6 @@ async function fixture() {
       conversationId,
       browserToolLeaseToken: 'lease',
       readOnly: false,
-      // Full access would also switch the CLI's mode, which the fake has not.
       accessMode: 'auto',
     })
   return { root, workspace: acpWorkspaceDir(root), start }
