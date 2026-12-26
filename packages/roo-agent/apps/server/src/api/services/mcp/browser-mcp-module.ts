@@ -23,7 +23,10 @@ import {
 } from '../../../lib/ask-user/ask-user-broker'
 import { logger } from '../../../lib/logger'
 import { shouldLogToolRegistration } from '../../../tools/registration-log-sampling'
-import type { ConversationRuns } from '../conversation-runs'
+import type {
+  ActiveConversationRun,
+  ConversationRuns,
+} from '../conversation-runs'
 import type { KlavisService } from '../klavis'
 import type { ServerActivity } from '../server-activity'
 import { dispatchBrowserTool } from './browser-tool-dispatch'
@@ -75,6 +78,13 @@ export interface BrowserToolLease {
    * Optional so lightweight lease doubles in tests need not implement it.
    */
   updateTurn?(turn: BrowserToolLeaseTurn): void
+  /**
+   * The agent holding this lease is free for the turn `signal` belongs to.
+   * Once that turn is cancelled, calls are refused until the next one begins:
+   * an agent slow to obey the cancel must not go on with the old task under
+   * the run of the user's next message. Optional like `updateTurn`.
+   */
+  beginTurn?(signal: AbortSignal): void
   revoke(): void
 }
 
@@ -90,6 +100,8 @@ const STRICTEST_FIRST: readonly ChatAccessMode[] = ['manual', 'auto', 'full']
 
 interface LeaseRecord extends BrowserToolLeaseInput {
   token: string
+  /** Cancels the agent's last turn; unset while no turn was announced. */
+  turnSignal?: AbortSignal
 }
 
 const readOnlyTabs: ToolDefinition = {
@@ -168,6 +180,9 @@ export class BrowserMcpModule {
           record.userRequest = turn.userRequest
         }
       },
+      beginTurn: (signal) => {
+        record.turnSignal = signal
+      },
       // Revocation prevents new transports from recovering this capability.
       // Existing request-scoped servers keep their captured scope; the active
       // conversation guard remains their execution authority.
@@ -240,10 +255,7 @@ export class BrowserMcpModule {
         // Managed connectors bypass the browser executor, so repeat the two
         // endpoint-wide guards at that protocol seam.
         authorizeCall: () => {
-          if (
-            lease &&
-            !this.deps.conversationRuns.activeRun(lease.conversationId)
-          ) {
+          if (lease && !this.runFor(lease)) {
             return 'MCP tools require an active conversation run.'
           }
           if (readOnly) {
@@ -266,9 +278,7 @@ export class BrowserMcpModule {
   ) {
     // Resolve once and carry this exact handle through execution. If another
     // turn starts before effects run, its record-identity check rejects them.
-    const run = lease
-      ? this.deps.conversationRuns.activeRun(lease.conversationId)
-      : undefined
+    const run = lease ? this.runFor(lease) : undefined
     const modeAtCall = lease?.accessMode
     const leasedContext: ToolContext = lease
       ? {
@@ -307,6 +317,12 @@ export class BrowserMcpModule {
     } finally {
       done?.()
     }
+  }
+
+  /** The run a call through this lease may work for, if any. */
+  private runFor(lease: LeaseRecord): ActiveConversationRun | undefined {
+    if (lease.turnSignal?.aborted) return undefined
+    return this.deps.conversationRuns.activeRun(lease.conversationId)
   }
 
   private countCall(conversationId: string): () => void {
