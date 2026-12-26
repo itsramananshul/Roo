@@ -15,6 +15,7 @@ import {
 import type { AcpAgentDefinition } from '../../../src/lib/agents/agent-types'
 
 const AGENT_ID = '4a815af8-7555-4d65-b789-3be98f567a2d'
+const OTHER_AGENT_ID = '4a815af8-7555-4d65-b789-3be98f567a2e'
 
 function acpAgent(type: AcpAgentDefinition['type'] = 'claude') {
   return {
@@ -119,8 +120,8 @@ function deps(
     } as never,
     serverPort: 9100,
     acpAgentStore: {
-      get: mock(async () =>
-        options.agent === undefined ? acpAgent() : options.agent,
+      get: mock(async (id: string) =>
+        options.agent === undefined ? { ...acpAgent(), id } : options.agent,
       ),
     },
     acpRuntime: acpRuntime as never,
@@ -492,6 +493,41 @@ describe('ChatService ACP dispatch', () => {
     expect(fixture.calls[0]?.browserToolLeaseToken).toBe(
       fixture.leases[0]?.token,
     )
+  })
+
+  it('keeps the tools of an agent picked again after trying another one', async () => {
+    const fixture = deps()
+    const conversationId = crypto.randomUUID()
+    for (const agentId of [AGENT_ID, OTHER_AGENT_ID, AGENT_ID]) {
+      await fixture.service.warmAcp({
+        target: { type: 'claude', agentId },
+        conversationId,
+        mode: 'agent',
+      })
+    }
+
+    // The runtime keeps the first agent's process, which only knows the token
+    // it was started with, so that token must still work.
+    const startedWith = fixture.warmCalls[0]?.browserToolLeaseToken
+    expect(
+      fixture.leases.find((lease) => lease.token === startedWith)?.revoked,
+    ).toBe(false)
+
+    await fixture.service.processMessage(
+      {
+        target: { type: 'claude', agentId: AGENT_ID },
+        conversationId,
+        message: 'first message',
+        isScheduledTask: false,
+        mode: 'agent',
+        origin: 'sidepanel',
+      },
+      new AbortController().signal,
+    )
+    expect(fixture.calls[0]?.browserToolLeaseToken).toBe(startedWith as string)
+
+    await fixture.service.deleteSession(conversationId)
+    expect(fixture.leases.every((lease) => lease.revoked)).toBe(true)
   })
 
   it('does not prewarm when the agent definition is missing', async () => {

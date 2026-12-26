@@ -246,8 +246,6 @@ export class ChatService {
   private readonly acpToolLeases = new Map<
     string,
     {
-      agentId: string
-      fingerprint: string
       lease: BrowserToolLease
       outputFileAccess: BrowserOutputFileAccess
     }
@@ -1223,11 +1221,7 @@ export class ChatService {
       this.deps.browser,
       request.browserContext,
     )
-    const acpToolLease = this.getOrCreateAcpToolLease(
-      agent.id,
-      request,
-      browserContext,
-    )
+    const acpToolLease = this.getOrCreateAcpToolLease(request, browserContext)
 
     await this.getAcpRuntime().warm({
       agent: {
@@ -1885,11 +1879,7 @@ export class ChatService {
       this.deps.browser,
       request.browserContext,
     )
-    const acpToolLease = this.getOrCreateAcpToolLease(
-      agent.id,
-      request,
-      browserContext,
-    )
+    const acpToolLease = this.getOrCreateAcpToolLease(request, browserContext)
     const memory = this.shouldUseMemory(request)
       ? await this.getMemory().retrieve(
           this.userTextOf(request),
@@ -2559,7 +2549,6 @@ export class ChatService {
   }
 
   private getOrCreateAcpToolLease(
-    agentId: string,
     request: {
       conversationId: string
       accessMode?: ChatAccessMode
@@ -2567,10 +2556,11 @@ export class ChatService {
     },
     browserContext: BrowserContext | undefined,
   ): BrowserToolLease {
-    // Only the agent identity requires a new capability; chat turns are never
-    // read-only. The browser context is refreshed in place instead: re-minting
-    // the token on every context change restarts the ACP agent process, and a
-    // custom agent re-opens its workspace window on each fresh connection.
+    // A conversation keeps one token until it is deleted, whichever agent is
+    // picked. The runtime keeps the process of an agent the user switched away
+    // from, and that process only knows the token it was started with: a new
+    // token would leave it without tools once the user switches back. The
+    // browser context is refreshed in place.
     // The access mode and the user's request ride along the same way; they
     // gate mode-dependent server tools such as mac_apps (server-tools.ts).
     // Unset means Full access, as in the ACP session policy (acp-agent-policy).
@@ -2582,17 +2572,14 @@ export class ChatService {
         'full',
       userRequest: request.message,
     }
-    const fingerprint = JSON.stringify({ agentId })
     const existing = this.acpToolLeases.get(request.conversationId)
-    if (existing?.fingerprint === fingerprint) {
+    if (existing) {
       existing.lease.updateBrowserContext(browserContext)
       existing.lease.updateTurn?.(turn)
       return existing.lease
     }
 
-    existing?.lease.revoke()
-    const outputFileAccess =
-      existing?.outputFileAccess ?? createBrowserOutputFileAccess()
+    const outputFileAccess = createBrowserOutputFileAccess()
     const lease = this.deps.browserMcp.createLease({
       conversationId: request.conversationId,
       readOnly: false,
@@ -2602,12 +2589,7 @@ export class ChatService {
       accessMode: turn.accessMode,
       userRequest: turn.userRequest,
     })
-    this.acpToolLeases.set(request.conversationId, {
-      agentId,
-      fingerprint,
-      lease,
-      outputFileAccess,
-    })
+    this.acpToolLeases.set(request.conversationId, { lease, outputFileAccess })
     return lease
   }
 
