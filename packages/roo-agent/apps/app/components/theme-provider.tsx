@@ -1,98 +1,80 @@
-import { createContext, useContext, useEffect, useState } from 'react'
-import { useApplyLook } from '@/lib/theme/look-storage'
-import { type Theme, themeStorage } from '@/lib/theme/theme-storage'
-
-export type ThemeProviderProps = {
-  children: React.ReactNode
-  defaultTheme?: Theme
-}
+import { createContext, useContext, useSyncExternalStore } from 'react'
+import {
+  APPEARANCE_DEFAULT,
+  type DarkLook,
+  type LightLook,
+  type Mode,
+  type Theme,
+} from '@/lib/theme/appearance'
+import {
+  type AppearanceStore,
+  createAppearanceStore,
+} from '@/lib/theme/appearance-store'
 
 type ThemeProviderState = {
+  /** The chosen mode; undefined until the saved choice is known. */
   theme: Theme | undefined
+  /** The mode on screen now: what "system" means at this moment. */
+  mode: Mode | undefined
+  darkLook: DarkLook
+  lightLook: LightLook
   setTheme: (theme: Theme) => void
+  /** Picks a look and switches to the mode it belongs to. */
+  setDarkLook: (look: DarkLook) => void
+  setLightLook: (look: LightLook) => void
 }
 
 const initialState: ThemeProviderState = {
   theme: undefined,
+  mode: undefined,
+  darkLook: APPEARANCE_DEFAULT.darkLook,
+  lightLook: APPEARANCE_DEFAULT.lightLook,
   setTheme: () => null,
+  setDarkLook: () => null,
+  setLightLook: () => null,
 }
 
 const ThemeProviderContext = createContext<ThemeProviderState>(initialState)
 
-/**
- * @public
- */
-export function ThemeProvider({
+export function AppearanceProvider({
+  store,
   children,
-  defaultTheme,
-  ...props
-}: ThemeProviderProps) {
-  const [theme, setThemeState] = useState<Theme | undefined>(defaultTheme)
-  useApplyLook()
+}: {
+  store: AppearanceStore
+  children: React.ReactNode
+}) {
+  const { appearance, mode } = useSyncExternalStore(
+    store.subscribe,
+    store.getState,
+  )
+  const { theme, darkLook, lightLook } = appearance ?? initialState
 
-  useEffect(() => {
-    themeStorage.getValue().then((savedTheme) => {
-      setThemeState(savedTheme ?? 'system')
-    })
-
-    const unwatch = themeStorage.watch((newTheme) => {
-      if (newTheme) {
-        setThemeState(newTheme)
-      }
-    })
-
-    return () => unwatch()
-  }, [])
-
-  useEffect(() => {
-    if (!theme) return
-
-    const root = window.document.documentElement
-
-    const applyTheme = (targetTheme: 'dark' | 'light') => {
-      const oppositeTheme = targetTheme === 'dark' ? 'light' : 'dark'
-
-      if (root.classList.contains(oppositeTheme)) {
-        root.classList.remove(oppositeTheme)
-      }
-      if (!root.classList.contains(targetTheme)) {
-        root.classList.add(targetTheme)
-      }
-    }
-
-    if (theme === 'system') {
-      const mediaQuery = window.matchMedia('(prefers-color-scheme: dark)')
-
-      const applySystemTheme = () => {
-        const systemTheme = mediaQuery.matches ? 'dark' : 'light'
-        applyTheme(systemTheme)
-      }
-
-      applySystemTheme()
-
-      mediaQuery.addEventListener('change', applySystemTheme)
-
-      return () => {
-        mediaQuery.removeEventListener('change', applySystemTheme)
-      }
-    }
-
-    applyTheme(theme)
-  }, [theme])
-
-  const value = {
+  const value: ThemeProviderState = {
     theme,
-    setTheme: (newTheme: Theme) => {
-      themeStorage.setValue(newTheme)
-      setThemeState(newTheme)
-    },
+    mode: mode ?? undefined,
+    darkLook,
+    lightLook,
+    setTheme: (next) => void store.choose({ theme: next }),
+    setDarkLook: (look) => void store.choose({ theme: 'dark', darkLook: look }),
+    setLightLook: (look) =>
+      void store.choose({ theme: 'light', lightLook: look }),
   }
 
   return (
-    <ThemeProviderContext.Provider {...props} value={value}>
+    <ThemeProviderContext.Provider value={value}>
       {children}
     </ThemeProviderContext.Provider>
   )
+}
+
+let pageStore: AppearanceStore | undefined
+
+/**
+ * @public
+ */
+export function ThemeProvider({ children }: { children: React.ReactNode }) {
+  pageStore ??= createAppearanceStore()
+  return <AppearanceProvider store={pageStore}>{children}</AppearanceProvider>
 }
 
 export const useTheme = () => {
