@@ -73,6 +73,7 @@ static class RooLauncher
     static StreamWriter serverLog;
     static Process server;
     static int serverPort, cdpPort;
+    static Mutex instance; // held by the one launcher of a profile
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     static extern int MessageBoxW(IntPtr hWnd, string text, string caption, uint type);
@@ -88,7 +89,6 @@ static class RooLauncher
     [STAThread]
     static int Main()
     {
-        Mutex instance = null;
         try
         {
             ResolvePaths();
@@ -403,6 +403,9 @@ static class RooLauncher
         if (marks.Length == 0) return null;
         if (SetupRunning())
         {
+            // The updater starts Roo when Setup is done. That start must not
+            // wait until someone closes this message.
+            instance.ReleaseMutex();
             ShowError("Roo is being updated. Try again in a moment.");
             return 1;
         }
