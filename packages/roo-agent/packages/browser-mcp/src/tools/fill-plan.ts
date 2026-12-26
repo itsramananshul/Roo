@@ -185,7 +185,7 @@ export function factsFromData(
 }
 
 /** RFC 4180 CSV rows (quoted fields, doubled quotes, CRLF or LF). */
-export function parseCsv(text: string): string[][] {
+function splitCsv(text: string, delimiter: string): string[][] {
   const rows: string[][] = []
   let row: string[] = []
   let cell = ''
@@ -204,7 +204,7 @@ export function parseCsv(text: string): string[][] {
       continue
     }
     if (char === '"' && cell === '') quoted = true
-    else if (char === ',') {
+    else if (char === delimiter) {
       row.push(cell)
       cell = ''
     } else if (char === '\n' || char === '\r') {
@@ -220,6 +220,24 @@ export function parseCsv(text: string): string[][] {
     rows.push(row)
   }
   return rows.filter((cells) => cells.some((value) => value.trim() !== ''))
+}
+
+/**
+ * The rows of a CSV table. Excel separates cells with semicolons where the
+ * comma is the decimal sign, and .tsv files with tabs: the sign that cuts
+ * every row like the header wins, then the one that gives more columns.
+ */
+export function parseCsv(text: string): string[][] {
+  let best: { rows: string[][]; score: number } | undefined
+  for (const delimiter of [',', ';', '\t']) {
+    if (delimiter !== ',' && !text.includes(delimiter)) continue
+    const rows = splitCsv(text, delimiter)
+    const columns = rows[0]?.length ?? 0
+    const even = rows.every((cells) => cells.length === columns)
+    const score = columns < 2 ? 0 : columns + (even ? 1e6 : 0)
+    if (!best || score > best.score) best = { rows, score }
+  }
+  return best?.rows ?? []
 }
 
 /**

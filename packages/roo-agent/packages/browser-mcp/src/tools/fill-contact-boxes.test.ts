@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'bun:test'
-import { buildFillPlan, type FormField, factsFromData } from './fill-plan'
+import {
+  buildFillPlan,
+  type FormField,
+  factsFromCsvRow,
+  factsFromData,
+  parseCsv,
+} from './fill-plan'
 
 /** A visible, empty text field; tests override what matters to them. */
 function field(overrides: Partial<FormField>): FormField {
@@ -223,5 +229,35 @@ describe('questions that only mention a known detail', () => {
         { label: 'Reason for leaving current company' },
       ),
     ).toEqual(['Moved'])
+  })
+})
+
+describe('tables with other separators', () => {
+  it('reads semicolons and tabs like commas', () => {
+    const rows = [
+      ['First name', 'Last name', 'Email'],
+      ['Anna', 'Schmidt', 'anna@x.de'],
+    ]
+    for (const separator of [',', ';', '\t']) {
+      const text = rows.map((cells) => `${cells.join(separator)}\n`).join('')
+      const facts = factsFromCsvRow(text, 1)
+      expect(facts.map(({ key, value }) => [key, value])).toEqual(
+        rows[0].map((key, index) => [key, rows[1][index]]),
+      )
+    }
+  })
+
+  it('keeps the other signs inside the cells', () => {
+    expect(parseCsv('Name;Betrag\r\nAnna;12,50\r\n"B;C";1,5\r\n')).toEqual([
+      ['Name', 'Betrag'],
+      ['Anna', '12,50'],
+      ['B;C', '1,5'],
+    ])
+    expect(parseCsv('Name,Skills (a;b;c)\nAnna,JS;Go\nBen,C\n')).toEqual([
+      ['Name', 'Skills (a;b;c)'],
+      ['Anna', 'JS;Go'],
+      ['Ben', 'C'],
+    ])
+    expect(parseCsv('Name\nAnna; Ben\n')).toEqual([['Name'], ['Anna; Ben']])
   })
 })
