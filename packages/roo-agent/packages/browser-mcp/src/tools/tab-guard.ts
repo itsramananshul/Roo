@@ -25,11 +25,24 @@ import { pageUiOf } from './page-ui-notes'
 /** Actions that only read, whatever the tool's annotation says. */
 const READING_ACTIONS = new Set(['list', 'status', 'get', 'active', 'audit'])
 
+/**
+ * Whether a call of a tool marked read-only runs the agent's own script in
+ * the page all the same: a logpoint evaluates its expression there, which can
+ * do anything `evaluate` can.
+ */
+export function runsOwnScript(
+  toolName: string,
+  args: Record<string, unknown>,
+): boolean {
+  return toolName === 'console' && args.action === 'logpoint'
+}
+
 /** Whether a call with these args changes the page named by `page`. */
 export function drivesPage(
   def: Pick<ToolDefinition, 'name' | 'annotations'>,
   args: Record<string, unknown>,
 ): boolean {
+  if (runsOwnScript(def.name, args)) return true
   if (def.annotations?.readOnlyHint) return false
   // crawl reads the page's URL only; it never touches the page itself.
   if (def.name === 'crawl') return false

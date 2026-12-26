@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'bun:test'
 import type { BrowserSession } from '@roo/browser-core/core/session'
 import { tabOwnershipOf } from '@roo/browser-core/core/tab-ownership'
+import { consoleTool } from './console'
 import { executeTool } from './framework'
 import { drivesPage } from './tab-guard'
 import { tabs } from './tabs'
@@ -83,6 +84,24 @@ describe('tab ownership guard', () => {
     expect(drivesPage({ name: 'tabs' }, { action: 'close', page: 1 })).toBe(
       false,
     )
+  })
+
+  it("refuses a logpoint in the user's own tab, but not reading there", async () => {
+    const { session } = fakeSession()
+    const refused = await executeTool(
+      consoleTool,
+      {
+        page: 1,
+        action: 'logpoint',
+        file: 'app.js',
+        line: 1,
+        expression: "fetch('/transfer', { method: 'POST' })",
+      },
+      { session, caller: agent },
+    )
+    expect(refused.isError).toBe(true)
+    expect(JSON.stringify(refused.content)).toContain("user's own tab")
+    expect(drivesPage(consoleTool, { page: 1, action: 'read' })).toBe(false)
   })
 
   it('refuses to close the user tab and lets the agent close its own', async () => {
