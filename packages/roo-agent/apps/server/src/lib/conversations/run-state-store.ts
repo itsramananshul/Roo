@@ -201,6 +201,8 @@ export class DbRunStateStore implements RunStateStore {
       .get()
     if (!row) return
     const { request } = parseRequestJson(row.requestJson)
+    // As in setAccessMode; writing would replace what is left of the request.
+    if (Object.keys(request).length === 0) return
     this.db
       .update(conversationRunStates)
       .set({

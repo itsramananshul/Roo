@@ -23,7 +23,9 @@ import {
 import { onUnreadableMessages } from './damaged/stored-messages'
 import * as schema from './schema'
 
-export type RooDatabase = BunSQLiteDatabase<typeof schema>
+export type RooDatabase = BunSQLiteDatabase<typeof schema> & {
+  $client: BunDatabase
+}
 
 interface DrizzleJournalEntry {
   tag: string

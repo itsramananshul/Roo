@@ -1,4 +1,12 @@
-import type { DatabaseNotice } from '@roo/shared/types/database-notice'
+import type {
+  DatabaseNotice,
+  ReplacedDatabaseNotice,
+} from '@roo/shared/types/database-notice'
+
+export const DATABASE_NOTICE_QUERY_KEYS = {
+  all: ['database-notice'] as const,
+  notice: (baseUrl: string) => ['database-notice', baseUrl] as const,
+}
 
 async function request(
   baseUrl: string,
@@ -24,8 +32,27 @@ export function dismissDatabaseNotice(baseUrl: string, id: string) {
   return request(baseUrl, `/${encodeURIComponent(id)}`, { method: 'DELETE' })
 }
 
-/** What happened and how many chats are still there, in plain words. */
-export function describeDatabaseNotice(notice: DatabaseNotice): string {
+/** The words of a message, above the place of the kept file. */
+export function describeDatabaseNotice(notice: DatabaseNotice): {
+  title: string
+  text: string
+  keptLabel: string
+} {
+  return notice.kind === 'chat'
+    ? {
+        title: 'Part of a chat was damaged',
+        text: "Some messages can't be shown.",
+        keptLabel: 'The old text is kept here:',
+      }
+    : {
+        title: "Roo's saved data was damaged",
+        text: describeReplacement(notice),
+        keptLabel: 'The old file is kept here:',
+      }
+}
+
+/** What happened and how many chats are still there. */
+function describeReplacement(notice: ReplacedDatabaseNotice): string {
   const { chats, cutShort, complete } = notice
   const sentences = [
     chats === 0

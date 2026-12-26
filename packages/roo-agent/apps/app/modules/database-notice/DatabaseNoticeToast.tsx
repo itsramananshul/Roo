@@ -4,17 +4,15 @@ import { toast } from 'sonner'
 import { invalidateEverywhere } from '@/lib/query/invalidate-everywhere'
 import { useAgentServerUrl } from '@/modules/browser/agent-server-url.hooks'
 import {
+  DATABASE_NOTICE_QUERY_KEYS,
   describeDatabaseNotice,
   dismissDatabaseNotice,
   fetchDatabaseNotice,
 } from './database-notice'
 
-const DATABASE_NOTICE_QUERY_KEYS = {
-  notice: (baseUrl: string) => ['database-notice', baseUrl] as const,
-}
-
 /**
- * Tells the user that their database was damaged and replaced. The message
+ * Tells the user that their database was damaged and replaced, or that a chat
+ * they opened is damaged. The message
  * stays until it is closed, in whichever Roo page that happens; the server
  * then forgets it, so it is told once.
  */
@@ -52,14 +50,15 @@ export const DatabaseNoticeToast: FC = () => {
     }
     shownToast.current = toastId
     if (!notice || !toastId) return
-    toast.warning("Roo's saved data was damaged", {
+    const { title, text, keptLabel } = describeDatabaseNotice(notice)
+    toast.warning(title, {
       id: toastId,
       duration: Number.POSITIVE_INFINITY,
       onDismiss: () => dismiss(notice.id),
       description: (
         <>
-          <p>{describeDatabaseNotice(notice)}</p>
-          <p className="mt-1">The old file is kept here:</p>
+          <p>{text}</p>
+          <p className="mt-1">{keptLabel}</p>
           <p className="select-text break-all">{notice.keptFile}</p>
         </>
       ),

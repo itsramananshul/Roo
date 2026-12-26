@@ -20,7 +20,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { basename, dirname, extname, join, resolve } from 'node:path'
-import type { DatabaseNotice } from '@roo/shared/types/database-notice'
+import type { ReplacedDatabaseNotice } from '@roo/shared/types/database-notice'
 
 /** Virus scanners hold a file for a moment on Windows. */
 const MOVE_ATTEMPTS = 10
@@ -40,7 +40,7 @@ export interface SwapPlan {
   replacement: Move
   /** What the damaged file looked like when the plan was made. */
   fingerprint: string
-  notice: DatabaseNotice
+  notice: ReplacedDatabaseNotice
 }
 
 /** Another program has the database open. */
@@ -134,12 +134,20 @@ export function fingerprint(dbPath: string): string {
 
 /** `roo-damaged-2026-12-26-014530.sqlite`, numbered if that one exists. */
 export function keptPath(dbPath: string): string {
-  const extension = extname(dbPath)
+  return datedPath(dbPath, 'damaged', extname(dbPath))
+}
+
+/** A free name next to the database that says what the file is and since when. */
+export function datedPath(
+  dbPath: string,
+  label: string,
+  extension: string,
+): string {
   const now = new Date()
   const pad = (value: number) => String(value).padStart(2, '0')
   const day = [now.getFullYear(), pad(now.getMonth() + 1), pad(now.getDate())]
   const time = [now.getHours(), now.getMinutes(), now.getSeconds()].map(pad)
-  const name = `${basename(dbPath, extension)}-damaged-${day.join('-')}-${time.join('')}`
+  const name = `${databaseName(dbPath)}-${label}-${day.join('-')}-${time.join('')}`
   for (let number = 1; ; number += 1) {
     const path = join(
       dirname(dbPath),
@@ -147,6 +155,11 @@ export function keptPath(dbPath: string): string {
     )
     if (!['', ...COMPANIONS].some((end) => existsSync(path + end))) return path
   }
+}
+
+/** `roo` for `/data/roo.sqlite`; the files kept next to it begin so. */
+export function databaseName(dbPath: string): string {
+  return basename(dbPath, extname(dbPath))
 }
 
 /**
