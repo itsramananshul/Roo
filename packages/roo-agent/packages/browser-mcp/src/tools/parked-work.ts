@@ -12,10 +12,15 @@ import type { BrowserSession } from '@roo/browser-core/core/session'
  * gets the result if it has arrived, the error if the work failed, or waits
  * again with the same check-in.
  *
- * A parked call is dropped (and its work stopped) when its page starts
- * navigating or goes away, so a result read from the previous document is
- * never handed out; after `idleMs` with no repeat; and, oldest first, past
- * `max` parked calls per browser.
+ * A parked call is dropped (and its work stopped) after `idleMs` with no
+ * repeat and, oldest first, past `max` parked calls per browser. A call that
+ * only reads is also dropped when its page starts navigating or goes away,
+ * and not handed out once another call may have changed the page, so a result
+ * from before the change never answers a later look.
+ *
+ * A call that acts (a click) is what may have made the page navigate, so its
+ * work is stopped then, but it is remembered: starting it over would do it a
+ * second time. The repeat fails with an AbortError instead.
  */
 export const parkedWork = { idleMs: 120_000, max: 8 }
 
@@ -27,8 +32,17 @@ export interface StartedWork<T> {
 interface Slot {
   work: StartedWork<unknown>
   extra: unknown
+  version: number
   timer: ReturnType<typeof setTimeout>
   unwatch: () => void
+}
+
+/** A parked call: its work, and what is needed to answer the repeat. */
+export interface ParkedCall<T, E> {
+  work: StartedWork<T>
+  extra: E
+  /** ParkedWorkStore.version of the page when the work started. */
+  version: number
 }
 
 interface PageChangeSource {
@@ -41,8 +55,10 @@ function dropped(reason: string): Error {
   return error
 }
 
-class ParkedWorkStore {
+export class ParkedWorkStore {
   private readonly slots = new Map<string, Slot>()
+  private readonly changes = new Map<number, number>()
+  private changesAnywhere = 0
 
   constructor(private readonly pageUi: PageChangeSource | undefined) {}
 
@@ -50,39 +66,73 @@ class ParkedWorkStore {
     return this.slots.size
   }
 
-  put<T>(key: string, pageId: number, work: StartedWork<T>, extra: unknown) {
+  /** Goes up whenever a call may have changed `pageId`. */
+  version(pageId: number): number {
+    return this.changesAnywhere + (this.changes.get(pageId) ?? 0)
+  }
+
+  /** A call may have changed `pageId`, or any page when it names none. */
+  noteChange(pageId: number | undefined): void {
+    if (pageId === undefined) this.changesAnywhere++
+    else this.changes.set(pageId, (this.changes.get(pageId) ?? 0) + 1)
+  }
+
+  put<T, E>(
+    key: string,
+    pageId: number,
+    { work, extra, version }: ParkedCall<T, E>,
+    acts: boolean,
+  ) {
     this.drop(key, 'A newer call replaced the parked one.')
     while (this.slots.size >= parkedWork.max) {
       const oldest = this.slots.keys().next().value
       if (oldest === undefined) break
       this.drop(oldest, 'Too many parked calls; the oldest was stopped.')
     }
-    work.running.catch(() => {})
+    let leave: (reason: Error) => void = () => {}
+    const running = acts
+      ? Promise.race([
+          work.running,
+          new Promise<never>((_, reject) => {
+            leave = reject
+          }),
+        ])
+      : work.running
+    running.catch(() => {})
+    const onPageChange = () => {
+      const reason = 'The page navigated or closed.'
+      if (!acts) return this.drop(key, reason)
+      work.abort(dropped(reason))
+      leave(dropped(reason))
+    }
     const timer = setTimeout(
       () => this.drop(key, 'Nobody came back for the parked call.'),
       parkedWork.idleMs,
     )
     ;(timer as { unref?: () => void }).unref?.()
     const unwatch =
-      this.pageUi?.onPageChange?.(pageId, () =>
-        this.drop(key, 'The page navigated or closed.'),
-      ) ?? (() => {})
+      this.pageUi?.onPageChange?.(pageId, onPageChange) ?? (() => {})
     this.slots.set(key, {
-      work: work as StartedWork<unknown>,
+      work: { running, abort: work.abort },
       extra,
+      version,
       timer,
       unwatch,
     })
   }
 
   /** Removes and returns the parked call for `key`, if any. */
-  take<T, E>(key: string): { work: StartedWork<T>; extra: E } | undefined {
+  take<T, E>(key: string): ParkedCall<T, E> | undefined {
     const slot = this.slots.get(key)
     if (!slot) return undefined
     this.slots.delete(key)
     clearTimeout(slot.timer)
     slot.unwatch()
-    return { work: slot.work as StartedWork<T>, extra: slot.extra as E }
+    return {
+      work: slot.work as StartedWork<T>,
+      extra: slot.extra as E,
+      version: slot.version,
+    }
   }
 
   private drop(key: string, reason: string): void {

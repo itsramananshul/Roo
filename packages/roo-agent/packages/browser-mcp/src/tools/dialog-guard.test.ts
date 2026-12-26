@@ -391,7 +391,7 @@ describe('a busy-page check-in keeps the work for the repeat call', () => {
   })
 
   /** A page that answers no probe, and a tool whose work ends when told. */
-  function slowPage() {
+  function slowPage(readOnlyHint = true) {
     const browser = sessionWithDialogs()
     Object.assign(browser.session.pages, {
       getAttachedSession: () => ({
@@ -406,6 +406,7 @@ describe('a busy-page check-in keeps the work for the repeat call', () => {
       name: 'slow_read',
       description: 'test',
       input: z.object({ page: z.number().int(), q: z.string() }).strict(),
+      annotations: { readOnlyHint },
       handler: async (_args, ctx) => {
         runs.push(ctx.signal as AbortSignal)
         const outcome = await new Promise<string | Error>((resolve) => {
@@ -421,7 +422,25 @@ describe('a busy-page check-in keeps the work for the repeat call', () => {
         { page: 4, q },
         { session: browser.session, ...(signal && { signal }) },
       )
-    return { browser, runs, call, finish: (o: string | Error) => finish(o) }
+    /** Another call on `page`, one that acts on it. */
+    const actOn = (page: number) =>
+      executeTool(
+        defineTool({
+          name: 'click',
+          description: 'test',
+          input: z.object({ page: z.number().int() }).strict(),
+          handler: async () => textResult('ok (click)'),
+        }),
+        { page },
+        { session: browser.session },
+      )
+    return {
+      browser,
+      runs,
+      call,
+      actOn,
+      finish: (o: string | Error) => finish(o),
+    }
   }
 
   it('hands back, then the repeat returns the real result without redoing the work', async () => {
@@ -482,6 +501,53 @@ describe('a busy-page check-in keeps the work for the repeat call', () => {
     void page.call()
     await Bun.sleep(5)
     expect(page.runs).toHaveLength(2)
+  })
+
+  it('reads again when another call acted on the page in between', async () => {
+    const page = slowPage()
+    await page.call()
+    page.finish('Free seat 4')
+    await page.actOn(4)
+    const again = page.call()
+    await Bun.sleep(5)
+    page.finish('Booked seat 4')
+    expect(text(await again)).toContain('Booked seat 4')
+    expect(page.runs).toHaveLength(2)
+  })
+
+  it('keeps what it read when the other call acted on another page', async () => {
+    const page = slowPage()
+    await page.call()
+    page.finish('Free seat 4')
+    await page.actOn(9)
+    expect(text(await page.call())).toContain('Free seat 4')
+    expect(page.runs).toHaveLength(1)
+  })
+
+  it('says that a repeated action was not done a second time', async () => {
+    const page = slowPage(false)
+    await page.call()
+    page.finish('ok (click)')
+    const repeat = text(await page.call())
+    expect(repeat).toContain('ok (click)')
+    expect(repeat).toContain('did not run it again')
+    expect(page.runs).toHaveLength(1)
+    // Sent once more, it is done once more.
+    const second = page.call()
+    await Bun.sleep(5)
+    page.finish('ok (click)')
+    expect(text(await second)).not.toContain('did not run it again')
+    expect(page.runs).toHaveLength(2)
+  })
+
+  it('does not start an action over when the page navigated meanwhile', async () => {
+    const page = slowPage(false)
+    await page.call()
+    page.browser.changePage(4)
+    expect(page.runs[0]?.aborted).toBe(true)
+    const repeat = await page.call()
+    expect(text(repeat)).toContain('not run again')
+    expect(page.runs).toHaveLength(1)
   })
 
   it('does not attach a call with other arguments, and expires unclaimed work', async () => {
