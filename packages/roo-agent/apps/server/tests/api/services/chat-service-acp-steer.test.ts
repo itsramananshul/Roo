@@ -87,6 +87,7 @@ function fixture() {
     },
     async warm() {},
     close: mock(async () => true),
+    endAfterStop: mock(() => {}),
   }
   const runs = new ConversationRuns()
   const listPages = mock(async () => [
@@ -263,6 +264,8 @@ describe('ACP steering', () => {
     expect(f.turns).toHaveLength(1)
     expect(f.steer).not.toHaveBeenCalled()
     expect(f.runs.getSnapshot(id)?.status).toBe('aborted')
+    // The agent's process ends too, with whatever it still runs.
+    expect(f.runtime.endAfterStop.mock.calls).toEqual([[AGENT_ID, id]])
     const history = f.runs.getSnapshot(id)?.messages ?? []
     const note = history.at(-1)
     expect(note?.id).toBe(queued.id)
@@ -375,6 +378,7 @@ describe('ACP steer now', () => {
     expect(f.runs.getSnapshot(id)?.status).toBe('completed')
     // The agent session (and its context) is kept for the next turn.
     expect(f.runtime.close).not.toHaveBeenCalled()
+    expect(f.runtime.endAfterStop).not.toHaveBeenCalled()
     expect(f.steer).not.toHaveBeenCalled()
     expect(f.turns).toHaveLength(2)
 

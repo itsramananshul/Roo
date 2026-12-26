@@ -232,6 +232,7 @@ function fixture(
       },
       warm: async () => {},
       close: async () => true,
+      endAfterStop: () => {},
     } as never,
     conversationStore: (store ?? {
       get: async (id: string) => {
