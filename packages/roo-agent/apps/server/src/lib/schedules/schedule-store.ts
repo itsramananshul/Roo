@@ -39,6 +39,11 @@ export interface ScheduledJobStore {
    * the catch-up at browser start reads it as the time the job was set up.
    */
   adopt(id: string, profileId: string): Promise<void>
+  /**
+   * An occurrence was left out on purpose. Moves `updatedAt`, so the catch-up
+   * at browser start does not take that occurrence for a missed one.
+   */
+  recordSkip(id: string, at: number): Promise<void>
 }
 
 async function list(): Promise<ScheduledJobRow[]> {
@@ -98,10 +103,18 @@ async function adopt(id: string, profileId: string): Promise<void> {
     .where(and(eq(scheduledJobs.id, id), isNull(scheduledJobs.homeProfileId)))
 }
 
+async function recordSkip(id: string, at: number): Promise<void> {
+  await getDb()
+    .update(scheduledJobs)
+    .set({ updatedAt: at })
+    .where(eq(scheduledJobs.id, id))
+}
+
 export const dbScheduledJobStore: ScheduledJobStore = {
   list,
   get,
   upsert,
   remove,
   adopt,
+  recordSkip,
 }
