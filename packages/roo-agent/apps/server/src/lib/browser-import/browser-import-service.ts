@@ -17,7 +17,7 @@
  */
 
 import { homedir } from 'node:os'
-import { OwnerOnlyError } from '../windows-owner-only'
+import { OwnerOnlyError } from '@roo/shared/windows-owner-only'
 import {
   BROWSERS,
   type BrowserDefinition,
@@ -152,6 +152,12 @@ export class BrowserImportService {
     try {
       return await read()
     } catch (error) {
+      if (error instanceof OwnerOnlyError) {
+        throw new BrowserImportError(
+          'not-private',
+          `Windows couldn't keep Roo's copy of ${browserName}'s files private to you, so Roo did not import them.`,
+        )
+      }
       if (!(error instanceof FileInUseError)) throw error
       throw new BrowserImportError(
         'browser-running',

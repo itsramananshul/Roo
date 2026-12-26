@@ -2,13 +2,13 @@ import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { BrowserImportService } from '../../../src/lib/browser-import/browser-import-service'
-import { PasswordExportFiles } from '../../../src/lib/browser-import/password-csv'
 import {
   createOwnerOnlyFolder,
   OwnerOnlyError,
   writeOwnerOnlyFile,
-} from '../../../src/lib/windows-owner-only'
+} from '@roo/shared/windows-owner-only'
+import { BrowserImportService } from '../../../src/lib/browser-import/browser-import-service'
+import { PasswordExportFiles } from '../../../src/lib/browser-import/password-csv'
 
 const isWindows = process.platform === 'win32'
 const LOGINS = [{ url: 'https://a.example/', username: 'a', password: 'fake' }]

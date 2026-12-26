@@ -22,11 +22,9 @@
  * This is the only place decrypted passwords touch the disk.
  */
 
-import { randomBytes } from 'node:crypto'
 import type { Dirent } from 'node:fs'
 import {
   lstat,
-  mkdtemp,
   readdir,
   rmdir,
   unlink,
@@ -35,10 +33,8 @@ import {
 } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
-import {
-  createOwnerOnlyFolder,
-  writeOwnerOnlyFile,
-} from '../windows-owner-only'
+import { makePrivateFolder } from '@roo/shared/private-folder'
+import { writeOwnerOnlyFile } from '@roo/shared/windows-owner-only'
 import { BROWSERS, IMPORT_LIMITS } from './browsers'
 import type { ImportedLogin } from './types'
 
@@ -119,7 +115,7 @@ export class PasswordExportFiles {
     private readonly deleteFile: (path: string) => Promise<void> = unlink,
     private readonly makeFolder: (
       prefix: string,
-    ) => Promise<string> = privateFolder,
+    ) => Promise<string> = makePrivateFolder,
   ) {}
 
   async write(
@@ -251,15 +247,6 @@ export class PasswordExportFiles {
     // Stays when the user keeps something of their own in it.
     await rmdir(directory).catch(() => {})
   }
-}
-
-/** Creates a folder that starts with `prefix` and only this user can open. */
-async function privateFolder(prefix: string): Promise<string> {
-  // On Windows mkdtemp takes over whoever the temp folder lets in.
-  if (process.platform !== 'win32') return mkdtemp(prefix)
-  const directory = `${prefix}${randomBytes(3).toString('hex')}`
-  createOwnerOnlyFolder(directory)
-  return directory
 }
 
 async function writePrivately(path: string, content: string): Promise<void> {

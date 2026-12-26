@@ -50,6 +50,14 @@
       "types": "./src/no-links.ts",
       "default": "./src/no-links.ts"
     },
+    "./private-folder": {
+      "types": "./src/private-folder.ts",
+      "default": "./src/private-folder.ts"
+    },
+    "./windows-owner-only": {
+      "types": "./src/windows-owner-only.ts",
+      "default": "./src/windows-owner-only.ts"
+    },
     "./env/roo-env": {
       "types": "./src/env/roo-env.ts",
       "default": "./src/env/roo-env.ts"
