@@ -178,6 +178,32 @@ describe('PageAccess', () => {
     await second
   })
 
+  it('answers what is open with yes when the mode becomes Full access', async () => {
+    const file = gate().admit(HOSTS)
+    const code = gate().admitCode()
+    await Bun.sleep(5)
+    expect(broker.list()).toHaveLength(2)
+    access.setFullAccess(true)
+    await Promise.all([file, code])
+    expect(broker.list()).toEqual([])
+
+    // Back in Auto, only the user's own answers count.
+    access.setFullAccess(false)
+    await expect(gate().admit(HOSTS, { budgetMs: 1 })).rejects.toThrow(
+      /not answered yet/,
+    )
+  })
+
+  it('lifts a no in Full access', async () => {
+    const held = gate()
+    const first = held.admitCode()
+    first.catch(() => {})
+    await answer(false)
+    await expect(first).rejects.toThrow(/said no to running scripts/)
+    access.setFullAccess(true)
+    await held.admitCode()
+  })
+
   it('asks once per task before scripts, and says what they can reach', async () => {
     const first = gate().admitCode()
     const request = await answer(true)

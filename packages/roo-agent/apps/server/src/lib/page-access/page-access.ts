@@ -32,7 +32,8 @@ import { type GuardedAddress, guardedAddress } from './guarded-address'
  * once for all of them.
  *
  * An answer holds until the run ends: a task that needs a page several times
- * asks once, and the next message starts afresh.
+ * asks once, and the next message starts afresh. Switching to Full access
+ * answers what is open with yes and lifts every no.
  */
 
 type FileAddress = Extract<GuardedAddress, { kind: 'file' }>
@@ -71,10 +72,25 @@ export interface PageAccessTurn {
 /** One conversation's answers and attached files. */
 export class PageAccess {
   private run: RunAnswers = newRun('')
+  private fullAccess = false
   /** Files whose tab the user attached; they stay usable in later messages. */
   private readonly attached = new Set<string>()
 
   constructor(private readonly broker: AskUserBroker = askUserBroker) {}
+
+  /**
+   * Follows the conversation's access mode. A call made before a switch to
+   * Full access is not held up by its question any longer.
+   */
+  setFullAccess(fullAccess: boolean): void {
+    this.fullAccess = fullAccess
+    if (!fullAccess) return
+    for (const [key, id] of [...this.run.open]) {
+      this.broker.answer(id, { approved: true })
+      // The mode allowed it, not the user: back in Auto it is asked again.
+      this.run.verdicts.delete(key)
+    }
+  }
 
   /** The gate for one tool call. */
   gate(turn: PageAccessTurn): PageGate {
@@ -110,6 +126,7 @@ export class PageAccess {
     question: Question,
     { signal, budgetMs }: PageGateWaitOptions,
   ): Promise<string | undefined> {
+    if (this.fullAccess) return undefined
     const { key } = question
     const earlier = run.verdicts.get(key)
     if (earlier) {
