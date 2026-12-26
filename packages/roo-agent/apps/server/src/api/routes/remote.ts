@@ -19,7 +19,7 @@ import {
   AcpAgentTypeSchema,
   ChatAccessModeSchema,
 } from '@roo/shared/schemas/agent'
-import { Hono } from 'hono'
+import { Hono, type MiddlewareHandler } from 'hono'
 import { every } from 'hono/combine'
 import QRCode from 'qrcode'
 import { z } from 'zod'
@@ -186,6 +186,24 @@ type RemoteEnv = Env & { Variables: { revoked: AbortSignal } }
  */
 const desktopOnly = every(requireTrustedOrigin(), requireTrustedAppOrigin())
 
+/**
+ * A code is claimed by the page this server gave the phone, whatever address
+ * the phone used. Other extensions and web pages on this computer name
+ * themselves in Origin and are refused before they can spend the code.
+ */
+const ownPageOnly: MiddlewareHandler<Env> = async (c, next) => {
+  const origin = c.req.header('origin')
+  const host = c.req.header('host')
+  if (
+    origin !== undefined &&
+    origin !== `http://${host}` &&
+    origin !== `https://${host}`
+  ) {
+    return c.json({ error: 'Forbidden' }, 403)
+  }
+  return next()
+}
+
 export function createRemoteRoutes(deps: RemoteRouteDeps) {
   const service =
     deps.service ?? new RemoteService({ serverPort: deps.serverPort })
@@ -285,7 +303,7 @@ export function createRemoteRoutes(deps: RemoteRouteDeps) {
         const { enabled } = await service.getStatus()
         return c.json({ enabled })
       })
-      .post('/pair', zValidator('json', PairSchema), async (c) => {
+      .post('/pair', ownPageOnly, zValidator('json', PairSchema), async (c) => {
         const { code, name } = c.req.valid('json')
         const settings = await service.getStatus()
         if (!settings.enabled) return c.json({ enabled: false }, 403)

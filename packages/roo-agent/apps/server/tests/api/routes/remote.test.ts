@@ -165,6 +165,42 @@ describe('remote routes', () => {
     expect(again.status).toBe(401)
   })
 
+  it('lets only its own page claim a code', async () => {
+    const { app, service } = createApp(true)
+    const claim = async (host: string, origin?: string) => {
+      const { code } = await service.createPairingCode()
+      const response = await app.request(`http://${host}/remote/pair`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          Host: host,
+          ...(origin && { Origin: origin }),
+        },
+        body: JSON.stringify({ code }),
+      })
+      return response.status
+    }
+
+    for (const origin of [
+      'chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+      'http://localhost:3000',
+      'http://192.168.1.5',
+      'null',
+    ]) {
+      expect(await claim('192.168.1.5:9215', origin)).toBe(403)
+    }
+    expect(await service.getStatus()).toMatchObject({ devices: [] })
+
+    for (const host of ['192.168.1.5:9215', 'my-mac.local:9215']) {
+      expect(await claim(host, `http://${host}`)).toBe(200)
+      expect(await claim(host)).toBe(200)
+    }
+    // Behind an HTTPS front such as Tailscale Serve.
+    expect(await claim('mac.tail.example', 'https://mac.tail.example')).toBe(
+      200,
+    )
+  })
+
   it('proxies only allowlisted calls, and only with a device token', async () => {
     const { phone, service, forwarded } = createApp(true)
     const { code } = await service.createPairingCode()
