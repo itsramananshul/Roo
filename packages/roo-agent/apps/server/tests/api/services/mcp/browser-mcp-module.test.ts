@@ -666,6 +666,9 @@ describe('BrowserMcpModule', () => {
         browserMcp.createMcpServer({ leaseToken: lease.token }),
       )._registeredTools
       return {
+        browserMcp,
+        conversationId,
+        lease,
         result: tabs.handler({ action: 'new', url }),
         opened: async () =>
           (await session.pages.list()).some((page) => page.url === url),
@@ -712,6 +715,37 @@ describe('BrowserMcpModule', () => {
         expect(await call.question()).toBeUndefined()
         expect((await call.result).isError).toBeUndefined()
         expect(await call.opened()).toBe(true)
+      }
+    })
+
+    it('asks before a script reaches the server in Auto and Manual', async () => {
+      const code = `return typeof Bun`
+      for (const pageAccessMode of ['auto', 'manual', 'full'] as const) {
+        const { browserMcp, runs } = moduleFixture()
+        const conversationId = crypto.randomUUID()
+        const lease = browserMcp.createLease({
+          conversationId,
+          readOnly: false,
+          outputFileAccess: createBrowserOutputFileAccess(),
+          pageAccessMode,
+        })
+        runs.start(conversationId, 'run-1')
+        const { run } = inspect(
+          browserMcp.createMcpServer({ leaseToken: lease.token }),
+        )._registeredTools
+        const result = run.handler({ code })
+        await Bun.sleep(20)
+        const [question] = askUserBroker.list(conversationId)
+        if (pageAccessMode === 'full') {
+          expect(question).toBeUndefined()
+          expect((await result).isError).toBeUndefined()
+          continue
+        }
+        expect(question?.question).toContain('run its own scripts')
+        askUserBroker.answer(question?.id ?? '', { approved: false })
+        const refused = await result
+        expect(refused.isError).toBe(true)
+        expect(refused.content[0]?.text).toContain('nothing was run')
       }
     })
 

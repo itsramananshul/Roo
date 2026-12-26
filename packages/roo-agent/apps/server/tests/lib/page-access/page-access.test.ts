@@ -178,6 +178,18 @@ describe('PageAccess', () => {
     await second
   })
 
+  it('asks once per task before scripts, and says what they can reach', async () => {
+    const first = gate().admitCode()
+    const request = await answer(true)
+    expect(request?.question).toMatch(/files.*programs.*keys/)
+    await first
+    await gate().admitCode()
+    expect(broker.list()).toEqual([])
+    await expect(
+      gate({ runId: 'run-2' }).admitCode({ budgetMs: 1 }),
+    ).rejects.toThrow(/not answered yet/)
+  })
+
   it("asks before a change in the browser's own pages", async () => {
     const settings = 'chrome://settings/privacy'
     await gate().admit(settings)

@@ -28,6 +28,9 @@ import { type GuardedAddress, guardedAddress } from './guarded-address'
  *     answered earlier in this run                             -> yes or no
  *     else -> approval card (the same one ask_user shows) -> wait
  *
+ * The agent's own scripts (the `run` tool) are asked about in the same way,
+ * once for all of them.
+ *
  * An answer holds until the run ends: a task that needs a page several times
  * asks once, and the next message starts afresh.
  */
@@ -96,6 +99,8 @@ export class PageAccess {
         }
         return await this.ask(run, turn, questionAbout(address), options)
       },
+      admitCode: async (options = {}) =>
+        await this.ask(run, turn, CODE_QUESTION, options),
     }
   }
 
@@ -183,6 +188,18 @@ function questionAbout(address: GuardedAddress): Question {
     unanswered: (wait) =>
       `${shown} was not ${done}: Roo is asking the user whether you may ${doing} it, and they have not answered yet. ${wait}`,
   }
+}
+
+/** A script in Roo's server cannot be kept from anything, so it says so. */
+const CODE_QUESTION: Question = {
+  key: 'code',
+  text: 'May the agent run its own scripts on your computer? They can read and change your files, start programs and use the keys saved in Roo until this task ends.',
+  refused:
+    'The user said no to running scripts, so nothing was run. Do not try to run code another way or ask again; use the other browser tools (snapshot, act, extract, tabs_read), or say what you could not do.',
+  closed:
+    'The question whether you may run scripts was closed without an answer, so nothing was run. Continue with the other browser tools.',
+  unanswered: (wait) =>
+    `Nothing was run: Roo is asking the user whether you may run scripts, and they have not answered yet. ${wait}`,
 }
 
 function saidNo(question: Question, note?: string): PageGateRefusal {
