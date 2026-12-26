@@ -85,7 +85,15 @@ export const find = defineTool({
         : undefined
       // The snapshot drops plain text, so a row's label ("Red kettle") comes from the DOM.
       const row = mainFrame ? dom.rowText(entry.backendNodeId) : undefined
-      const context = [...(row ? [row] : []), ...(line?.context ?? [])]
+      // Shops often build cards from plain blocks that only a class name marks.
+      const card =
+        (mainFrame ? dom.cardText(entry.backendNodeId) : undefined) ??
+        hints.get(entry.ref)?.container
+      const context = [
+        ...(card ? [card] : []),
+        ...(row ? [row] : []),
+        ...(line?.context ?? []),
+      ]
       const icon = hints.get(entry.ref)?.icon
       candidates.push({
         ref: entry.ref,
@@ -154,8 +162,10 @@ export const find = defineTool({
 export interface DomInfo {
   /** backendNodeId → attributes `find` scores. */
   attributes: Map<number, FindAttributes>
-  /** Text of the row, list item or card around a node, without the node's own text. */
+  /** Text of the row, list item or article around a node, without the node's own text. */
   rowText: (backendNodeId: number) => string | undefined
+  /** The same for the nearest block whose class calls it a card, item or row. */
+  cardText: (backendNodeId: number) => string | undefined
 }
 
 interface IndexedNode {
@@ -165,6 +175,12 @@ interface IndexedNode {
 
 const ROW_TAGS = new Set(['LI', 'TR', 'ARTICLE', 'DT', 'DD'])
 const ROW_ROLES = new Set(['row', 'listitem', 'article', 'option', 'treeitem'])
+/**
+ * A class that ends in card, item or row: "product-card", "ProductCard". Not a
+ * part of a card ("card-footer") and not the layout class "flex-row".
+ */
+const CARD_CLASS =
+  /(?:^|[-_])(?:card|item|(?<!flex-)row)$|[a-z0-9](?:Card|Item|Row)$/
 const MAX_ROW_DEPTH = 8
 const MAX_ROW_CHARS = 120
 
@@ -200,21 +216,29 @@ export async function collectDomInfo(session: ProtocolApi): Promise<DomInfo> {
   }
   return {
     attributes,
-    rowText: (backendNodeId) => rowTextOf(index, backendNodeId),
+    rowText: (backendNodeId) => textAround(index, backendNodeId, isRow),
+    // A price row inside a card has no words, so the card itself is used.
+    cardText: (backendNodeId) =>
+      textAround(index, backendNodeId, isCard, /\p{L}/u),
   }
 }
 
-function rowTextOf(
+/** Text of the nearest matching block; one whose text lacks `needs` is passed over. */
+function textAround(
   index: Map<number, IndexedNode>,
   backendNodeId: number,
+  matches: (node: DomNode) => boolean,
+  needs?: RegExp,
 ): string | undefined {
   let current = index.get(backendNodeId)?.parent
   for (let depth = 0; current !== undefined && depth < MAX_ROW_DEPTH; depth++) {
     const entry = index.get(current)
     if (!entry) return undefined
-    if (isRow(entry.node)) {
+    if (matches(entry.node)) {
       const text = textOf(entry.node, backendNodeId)
-      return text ? text.slice(0, MAX_ROW_CHARS) : undefined
+      if (!needs || needs.test(text)) {
+        return text ? text.slice(0, MAX_ROW_CHARS) : undefined
+      }
     }
     current = entry.parent
   }
@@ -227,6 +251,18 @@ function isRow(node: DomNode): boolean {
   for (let i = 0; i + 1 < attrs.length; i += 2) {
     if (attrs[i] === 'role' && ROW_ROLES.has(attrs[i + 1] as string))
       return true
+  }
+  return false
+}
+
+function isCard(node: DomNode): boolean {
+  const attrs = node.attributes ?? []
+  for (let i = 0; i + 1 < attrs.length; i += 2) {
+    if (attrs[i] === 'class') {
+      return (attrs[i + 1] as string)
+        .split(/\s+/)
+        .some((name) => CARD_CLASS.test(name))
+    }
   }
   return false
 }
