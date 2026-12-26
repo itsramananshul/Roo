@@ -25,7 +25,7 @@ const FILE_B = `${import.meta.dir}/file-chooser.ts`
  */
 type Handler = (params: unknown, sessionId?: string) => void
 
-function fakeBrowser() {
+function fakeBrowser(options: { inputAttributes?: string[] } = {}) {
   const sessionHandlers = new Map<string, Handler[]>()
   const rootHandlers = new Map<string, Handler[]>()
   const calls: Array<{ method: string; params?: unknown; page?: number }> = []
@@ -75,6 +75,9 @@ function fakeBrowser() {
     DOM: {
       setFileInputFiles: record('DOM.setFileInputFiles'),
       resolveNode: async () => ({ object: { objectId: 'obj-1' } }),
+      describeNode: async () => ({
+        node: { attributes: options.inputAttributes ?? ['type', 'file'] },
+      }),
     },
     Runtime: {
       evaluate: async (params: { expression: string }) => {
@@ -120,6 +123,9 @@ function fakeBrowser() {
     },
     input: (page: number) => ({
       click: (ref: string) => onClick(ref),
+      uploadFile: async (_ref: string, files: string[]) => {
+        await pageSession.DOM.setFileInputFiles({ files, backendNodeId: 7 })
+      },
       handleDialog: async (accept: boolean, promptText?: string) => {
         calls.push({
           method: 'handleDialog',
@@ -130,6 +136,7 @@ function fakeBrowser() {
       },
     }),
     observe: () => ({
+      resolveRef: async () => ({ session: pageSession, backendNodeId: 7 }),
       snapshot: async () => ({ text: 'button "Buy" [ref=e1]' }),
       diff: async () => ({ changed: false, text: '', added: 0, removed: 0 }),
     }),
@@ -364,6 +371,39 @@ describe('file_chooser', () => {
     )
     expect(result.isError).toBe(true)
     expect(text(result)).toContain('Ask the user to pick the file')
+  })
+
+  it('sends a folder only to an input that takes folders', async () => {
+    const folder = import.meta.dir
+    const send = async (attributes: string[]) => {
+      const b = fakeBrowser({ inputAttributes: attributes })
+      const args = { page: 1, file: folder }
+      const uploaded = await run(upload, { ...args, ref: 'e1' }, b.session)
+      b.emitSession('Page.fileChooserOpened', {
+        frameId: 'F1',
+        mode: 'selectSingle',
+        backendNodeId: 7,
+      })
+      const chosen = await run(
+        file_chooser,
+        { ...args, action: 'choose' },
+        b.session,
+      )
+      const sent = b.calls.filter((c) => c.method === 'DOM.setFileInputFiles')
+      return { uploaded, chosen, sent: sent.length }
+    }
+
+    const plain = await send(['type', 'file', 'id', 'webkitdirectory'])
+    expect(plain.sent).toBe(0)
+    for (const result of [plain.uploaded, plain.chosen]) {
+      expect(result.isError).toBe(true)
+      expect(text(result)).toContain(`${folder} is a folder`)
+    }
+
+    const directory = await send(['type', 'file', 'webkitdirectory', ''])
+    expect(directory.uploaded.isError).toBeFalsy()
+    expect(directory.chosen.isError).toBeFalsy()
+    expect(directory.sent).toBe(2)
   })
 
   it('refuses a file that does not exist instead of choosing it', async () => {

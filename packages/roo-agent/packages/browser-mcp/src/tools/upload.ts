@@ -1,4 +1,5 @@
 import { stat } from 'node:fs/promises'
+import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
 import { z } from 'zod/v4'
 import { defineTool, errorResult, textResult } from './framework'
 
@@ -30,6 +31,10 @@ export const upload = defineTool({
     }
     const missing = await missingUploadFiles(files)
     if (missing) return errorResult(`upload: ${missing}`)
+    const misplaced = await misplacedFolder(files, () =>
+      ctx.session.observe(args.page).resolveRef(args.ref),
+    )
+    if (misplaced) return errorResult(`upload: ${misplaced}`)
 
     await ctx.session.input(args.page).uploadFile(args.ref, files)
     return textResult(`Uploaded ${files.length} file(s) to ${args.ref}`, {
@@ -67,4 +72,28 @@ export async function missingUploadFiles(
   return missing.length > 0
     ? `file(s) not found on this computer: ${missing.join(', ')}`
     : undefined
+}
+
+/**
+ * The complaint for a folder given to an input that takes files, or undefined.
+ * The browser accepts it there too and hands the page an unreadable file.
+ */
+export async function misplacedFolder(
+  files: string[],
+  resolveInput: () => Promise<{ session: ProtocolApi; backendNodeId: number }>,
+): Promise<string | undefined> {
+  const isFolder = await Promise.all(
+    files.map(async (file) => (await stat(file)).isDirectory()),
+  )
+  const folder = files.find((_file, index) => isFolder[index])
+  if (folder === undefined) return undefined
+  const { session, backendNodeId } = await resolveInput()
+  const { node } = await session.DOM.describeNode({ backendNodeId })
+  // Attributes come as a flat list: name, value, name, value.
+  const takesFolders = node.attributes?.some(
+    (name, index) => index % 2 === 0 && name === 'webkitdirectory',
+  )
+  return takesFolders
+    ? undefined
+    : `${folder} is a folder, and this file input takes only files. Name the files in it instead.`
 }
