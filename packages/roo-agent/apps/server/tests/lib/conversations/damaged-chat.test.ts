@@ -51,7 +51,8 @@ describe('a chat whose stored text is damaged', () => {
       targetType: 'browseros',
     })
 
-    expect(ids(await store.get('chat'))).toEqual(['new'])
+    // A save never drops a message it does not name.
+    expect(ids(await store.get('chat'))).toEqual(['chat-0', 'chat-2', 'new'])
     const [name, ...more] = kept()
     expect(more).toEqual([])
     expect(name).toMatch(/^roo-damaged-chat-\d{4}-\d\d-\d\d-\d{6}\.txt$/)
@@ -190,10 +191,22 @@ describe('a chat whose stored text is damaged', () => {
 
   it('is one that is no list of messages any more', async () => {
     changeText('chat', (text) => {
-      text.write('"qarts"', text.indexOf('"parts"'))
+      text.write('"rolX"', text.indexOf('"role"'))
     })
     expect(ids(await store.get('chat'))).toEqual(['chat-1', 'chat-2'])
     expect(kept()).toHaveLength(1)
+  })
+
+  it('is not one with a message of an older version', async () => {
+    const old = { id: 'old', role: 'user', content: 'old words' }
+    await store.save({
+      id: 'chat',
+      messages: [old as unknown as UIMessage],
+      targetType: 'browseros',
+    })
+    expect(ids(await store.get('chat'))).toContain('old')
+    expect(kept()).toEqual([])
+    expect(readNotice(folder)).toBeNull()
   })
 
   it('is not one whose user wrote the character for unreadable text', async () => {

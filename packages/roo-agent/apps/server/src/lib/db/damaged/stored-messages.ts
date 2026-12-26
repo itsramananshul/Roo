@@ -40,6 +40,7 @@ export function readStoredMessages(stored: string): UIMessage[] {
   return parseStoredMessages(stored).messages
 }
 
+/** Messages of an older version have no parts, or others; they are not broken. */
 function isMessage(value: unknown): value is UIMessage {
-  return Array.isArray((value as Partial<UIMessage> | null)?.parts)
+  return typeof (value as Partial<UIMessage> | null)?.role === 'string'
 }
