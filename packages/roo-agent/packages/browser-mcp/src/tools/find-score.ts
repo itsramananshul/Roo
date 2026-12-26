@@ -7,6 +7,13 @@
  * "field") become a role preference instead of text to match.
  */
 
+import {
+  type ExactName,
+  exactName,
+  type NameForm,
+  nameForms,
+} from './find-exact-name'
+
 export interface FindAttributes {
   placeholder?: string
   title?: string
@@ -169,6 +176,19 @@ const LEADING_VERBS = new Set([
   'use',
 ])
 
+/** Words before the target that are not part of its name, unless it says so. */
+const POINTING_WORDS = new Set([
+  'the',
+  'a',
+  'an',
+  'this',
+  'that',
+  'my',
+  'your',
+  'on',
+  'please',
+])
+
 const EDITABLE_ROLES = new Set([
   'textbox',
   'searchbox',
@@ -215,6 +235,8 @@ export interface ParsedQuery {
   tokens: string[]
   roles?: Set<string>
   phrase: string
+  /** The names the query can mean, before any word was dropped. */
+  names: NameForm[]
 }
 
 /** Splits a query into content tokens and an optional role preference. */
@@ -235,7 +257,12 @@ export function parseQuery(query: string): ParsedQuery {
   }
   // "search box": "search" is content and "box" a role word. A query made only
   // of role words ("checkbox") keeps them as a pure role filter.
-  return { tokens, roles, phrase: tokens.join(' ') }
+  const names = nameForms(query, {
+    normalize: normalizeText,
+    isLeadIn: (word) => LEADING_VERBS.has(word) || POINTING_WORDS.has(word),
+    isRoleWord: (word) => Object.hasOwn(ROLE_WORDS, word),
+  })
+  return { tokens, roles, phrase: tokens.join(' '), names }
 }
 
 function tokenMatch(query: string, token: string): number {
@@ -313,11 +340,11 @@ function hrefPath(href: string | undefined): string | undefined {
   }
 }
 
-/** Scores one candidate against a parsed query; 0 means no match. */
-export function scoreCandidate(
+/** How much of the query's content the candidate's texts cover. */
+function coverageOf(
   query: ParsedQuery,
   candidate: FindCandidate,
-): { score: number; matched: string[] } {
+): { coverage: number; matched: string[] } {
   const fields = fieldsOf(candidate)
   const matched: string[] = []
   let coverage = 0
@@ -332,22 +359,40 @@ export function scoreCandidate(
     if (best > 0) matched.push(token)
     coverage += best
   }
+  return { coverage, matched }
+}
 
+/** Above every other score, unless a role word had to go to get the name. */
+function exactNameScore(exact: ExactName, roleMatches?: boolean): number {
+  if (exact.roleWordRemoved) return roleMatches ? 15.5 : 11.5
+  return (exact.literal ? 15 : 14) + exact.words
+}
+
+/** Scores one candidate against a parsed query; 0 means no match. */
+export function scoreCandidate(
+  query: ParsedQuery,
+  candidate: FindCandidate,
+): { score: number; matched: string[] } {
+  const { coverage, matched } = coverageOf(query, candidate)
   const roleMatches = query.roles?.has(candidate.role)
-  let score: number
+  const name = normalizeText(candidate.name)
+  let score = 0
   if (query.tokens.length === 0) {
-    if (!roleMatches) return { score: 0, matched }
-    score = 5
-  } else {
-    if (coverage === 0) return { score: 0, matched }
+    if (roleMatches) score = 5
+  } else if (coverage > 0) {
     score = (10 * coverage) / query.tokens.length
-    const name = normalizeText(candidate.name)
     if (name && name === query.phrase) score += 3
     else if (name && query.phrase.length >= 3 && name.includes(query.phrase)) {
       score += 1.5
     }
     if (query.roles) score += roleMatches ? 2 : -1.5
   }
+  const exact = exactName(query.names, candidate.name, name)
+  if (exact) {
+    score = Math.max(score, exactNameScore(exact, roleMatches))
+    if (matched.length === 0) matched.push(name || candidate.name)
+  }
+  if (score === 0) return { score, matched }
   if (candidate.states?.includes('disabled')) score -= 1
   return { score: Math.round(score * 100) / 100, matched }
 }
