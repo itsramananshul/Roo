@@ -586,7 +586,7 @@ export const useChatSession = (options?: ChatSessionOptions) => {
    */
   const settleRunViewRef = useRef<() => Promise<void>>(async () => {})
   const steerMessageRef = useRef<
-    (params: { text: string; now?: boolean }) => boolean
+    (params: { text: string; now?: boolean; conversation?: string }) => boolean
   >(() => false)
   const handedOffSendsRef = useRef(new HandedOffSends())
   const retryingRef = useRef(false)
@@ -1563,12 +1563,19 @@ export const useChatSession = (options?: ChatSessionOptions) => {
    * the message becomes the run's next turn right away instead of waiting for
    * the next model step or, for an ACP agent, the end of the turn.
    */
-  const steerMessage = (params: { text: string; now?: boolean }): boolean => {
+  const steerMessage = (params: {
+    text: string
+    now?: boolean
+    /** The chat it was written in, when another one may be open by now. */
+    conversation?: string
+  }): boolean => {
     const text = params.text.trim()
     if (!text) return false
     const id = crypto.randomUUID()
-    const conversation = conversationIdRef.current
-    setPendingSteers((previous) => [...previous, { id, text, posted: false }])
+    const conversation = params.conversation ?? conversationIdRef.current
+    if (conversation === conversationIdRef.current) {
+      setPendingSteers((previous) => [...previous, { id, text, posted: false }])
+    }
     void (async () => {
       try {
         const serverUrl = agentUrlRef.current ?? (await resolveAgentServerUrl())
@@ -1633,8 +1640,14 @@ export const useChatSession = (options?: ChatSessionOptions) => {
           action: {
             label: 'Retry',
             onClick: () => {
-              const sent = steerMessageRef.current({ text, now: params.now })
-              if (sent) options?.onRetriedSend?.()
+              const sent = steerMessageRef.current({
+                text,
+                now: params.now,
+                conversation,
+              })
+              // Another chat may be open, which has nothing to scroll to.
+              const isShown = conversationIdRef.current === conversation
+              if (sent && isShown) options?.onRetriedSend?.()
             },
           },
         })
