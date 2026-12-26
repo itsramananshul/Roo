@@ -2,7 +2,10 @@ import { afterAll, beforeAll, describe, expect, it } from 'bun:test'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { runCodeCheck } from '../../../src/tools/compute/checker'
+import {
+  missingToolchain,
+  runCodeCheck,
+} from '../../../src/tools/compute/checker'
 import { findJdk } from '../../../src/tools/compute/toolchains'
 
 describe.if(process.platform === 'win32')('code_check on Windows', () => {
@@ -49,5 +52,16 @@ describe('findJdk on Windows', () => {
     const jdk = findJdk({ JAVA_HOME: 'C:\\jdk' }, 'win32', probe)
     expect(jdk?.java).toBe(join(bin, 'java.exe'))
     expect(jdk?.javac).toBe(join(bin, 'javac.exe'))
+  })
+})
+
+describe('missing toolchains', () => {
+  it('names the system the user is on', () => {
+    for (const language of ['c', 'cpp', 'java'] as const) {
+      const text = missingToolchain(language, 'win32')
+      expect(text).toContain('Nothing was run')
+      expect(text).not.toMatch(/Mac|macOS|Apple|xcode|brew/)
+      expect(missingToolchain(language, 'darwin')).toContain('this Mac')
+    }
   })
 })
