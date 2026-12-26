@@ -42,8 +42,12 @@ export const jsonText: TextFormat = {
  * gets a number of the same length, so that every position still fits.
  */
 function plain(raw: string): string {
-  return raw.replace(/\{(?:env|file):[^}\r\n]+\}/g, (found) =>
-    '1'.repeat(found.length),
+  const number = (found: string) => '1'.repeat(found.length)
+  return (
+    raw
+      // In this order, as a path may hold a name: {file:{env:HOME}/key}.
+      .replace(/\{env:[^}\r\n]+\}/g, number)
+      .replace(/\{file:[^}\r\n]+\}/g, number)
   )
 }
 
