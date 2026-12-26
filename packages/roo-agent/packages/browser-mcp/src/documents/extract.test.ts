@@ -13,6 +13,7 @@ import {
   layoutOcrLines,
   ocrEngineForPlatform,
 } from './ocr'
+import { decodeText } from './text'
 
 const isMac = process.platform === 'darwin'
 let workDir = ''
@@ -280,3 +281,27 @@ describe.if(!isMac && process.platform !== 'win32')(
     })
   },
 )
+
+describe('decodeText', () => {
+  it('reads accents in files saved in the older Windows encoding', () => {
+    // What Excel's "CSV (Comma delimited)" and older Notepad files contain.
+    const ansi = Buffer.from('Zo\xeb;Orl\xe9ans;10 \x80', 'latin1')
+    expect(decodeText(ansi)).toBe('Zoë;Orléans;10 €')
+  })
+
+  it('still reads UTF-8 with a damaged byte as UTF-8', () => {
+    const damaged = Buffer.concat([Buffer.from('Zoë '), Buffer.from([0xff])])
+    expect(decodeText(damaged)).toBe('Zoë \ufffd')
+    const marked = Buffer.from([0xef, 0xbb, 0xbf, 0x61, 0xff])
+    expect(decodeText(marked)).toBe('a\ufffd')
+  })
+
+  it('keeps UTF-8 that contains the replacement character itself', () => {
+    const text = 'lost: \ufffd'
+    expect(decodeText(Buffer.from(text))).toBe(text)
+    expect(decodeText(Buffer.from(`\ufeff${text}`))).toBe(text)
+    // Also when the file was cut in the middle of another character.
+    const cut = Buffer.concat([Buffer.from(text), Buffer.from([0xc3])])
+    expect(decodeText(cut)).toBe(`${text}\ufffd`)
+  })
+})
