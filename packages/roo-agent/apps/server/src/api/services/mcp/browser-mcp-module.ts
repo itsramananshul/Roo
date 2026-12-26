@@ -13,6 +13,7 @@ import type {
   ToolContext,
   ToolDefinition,
 } from '@roo/browser-mcp/tools/framework'
+import { releaseTabsLive } from '@roo/browser-mcp/tools/tab-guard'
 import { tabs } from '@roo/browser-mcp/tools/tabs'
 import type { ChatAccessMode } from '@roo/shared/schemas/agent'
 import type { BrowserContext } from '@roo/shared/schemas/browser-context'
@@ -33,14 +34,19 @@ import { dispatchBrowserTool } from './browser-tool-dispatch'
 import { ConversationTabGroups } from './conversation-tab-groups'
 import { MCP_INSTRUCTIONS } from './mcp-prompt'
 import { buildServerTools } from './server-tools'
-import { conversationCaller, conversationIdOfOwner } from './tab-caller'
+import {
+  conversationCaller,
+  conversationIdOfOwner,
+  conversationOwnerId,
+} from './tab-caller'
 
 export { ROO_TOOL_LEASE_HEADER } from '../../../lib/browser-tool-lease'
 
 export interface BrowserMcpModuleDeps {
   version: string
   browserSession: BrowserSession
-  conversationRuns: Pick<ConversationRuns, 'activeRun'>
+  conversationRuns: Pick<ConversationRuns, 'activeRun'> &
+    Partial<Pick<ConversationRuns, 'onRunEnded'>>
   klavis?: KlavisService
   activity?: ServerActivity
   tabGroups?: Pick<ConversationTabGroups, 'addCreatedPages'>
@@ -160,6 +166,9 @@ export class BrowserMcpModule {
           run.hasOpenToolCall() ||
           (deps.askUser ?? askUserBroker).list(conversationId).length > 0,
       }
+    })
+    deps.conversationRuns.onRunEnded?.((conversationId, tabIds) => {
+      void this.releaseTabs(conversationId, tabIds)
     })
   }
 
@@ -316,7 +325,23 @@ export class BrowserMcpModule {
       })
     } finally {
       done?.()
+      // A stopped run's call may have opened or used a tab after the run ended.
+      if (run && !this.deps.conversationRuns.activeRun(run.conversationId)) {
+        void this.releaseTabs(run.conversationId)
+      }
     }
+  }
+
+  /** Ends the foreground state of the tabs a conversation's run worked in. */
+  private async releaseTabs(
+    conversationId: string,
+    tabIds?: readonly number[],
+  ): Promise<void> {
+    await releaseTabsLive(
+      this.deps.browserSession,
+      conversationOwnerId(conversationId),
+      tabIds,
+    ).catch(() => {})
   }
 
   /** The run a call through this lease may work for, if any. */

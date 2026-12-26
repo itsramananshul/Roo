@@ -24,6 +24,7 @@ import {
   type ToolDefinition,
   type ToolResult,
 } from '@roo/browser-mcp/tools/framework'
+import { keepTabLive } from '@roo/browser-mcp/tools/tab-guard'
 import {
   actionCacheRecorder,
   type RequestRecording,
@@ -266,6 +267,10 @@ function trackBrowserSessionPages(
         const ownership = tabOwnershipOf(session)
         if (ownership.heldByOther(tabId, caller)) return
         ownership.touch(tabId, caller.id)
+        // Its last run's end let the tab go back to the background.
+        if (ownership.view(tabId, caller).kind === 'you') {
+          void keepTabLive(session, pageId)
+        }
       }
       run.markWorkingTabs([tabId])
     } catch {}
