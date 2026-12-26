@@ -4,14 +4,22 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { HOST_ACP_ADAPTER_CONFIG } from '../../../../src/lib/agents/host-acp/config'
 import {
   isAtLeastVersion,
+  loadInstalledCliVersion,
   parseCliVersion,
+  type ResolveInstalledCliInput,
   readCliVersion,
   resetInstalledCliCache,
   resolveInstalledCli,
@@ -55,12 +63,21 @@ describe('version helpers', () => {
   })
 })
 
+/** What a launch does: read the version, then pick the CLI. */
+async function installedCli(
+  input: ResolveInstalledCliInput,
+  readVersion?: typeof readCliVersion,
+) {
+  await loadInstalledCliVersion(input, readVersion)
+  return resolveInstalledCli(input)
+}
+
 describe.skipIf(process.platform === 'win32')('resolveInstalledCli', () => {
-  it('names a CLI on the login-shell PATH that is at least the shipped one', () => {
+  it('names a CLI on the login-shell PATH that is at least the shipped one', async () => {
     const bin = join(root, 'login-bin')
     const path = fakeCli(bin, 'codex', 'codex-cli 0.175.0')
     expect(
-      resolveInstalledCli({
+      await installedCli({
         spec: CODEX,
         env: { PATH: '/nonexistent' },
         platform: 'darwin',
@@ -70,11 +87,11 @@ describe.skipIf(process.platform === 'win32')('resolveInstalledCli', () => {
     ).toBe(path)
   })
 
-  it('keeps the shipped CLI when the installed one is older', () => {
+  it('keeps the shipped CLI when the installed one is older', async () => {
     const bin = join(root, 'login-bin')
     fakeCli(bin, 'codex', 'codex-cli 0.156.1')
     expect(
-      resolveInstalledCli({
+      await installedCli({
         spec: CODEX,
         env: { PATH: '/nonexistent' },
         platform: 'darwin',
@@ -84,14 +101,14 @@ describe.skipIf(process.platform === 'win32')('resolveInstalledCli', () => {
     ).toBeNull()
   })
 
-  it('finds a CLI in an installer directory the login PATH misses', () => {
+  it('finds a CLI in an installer directory the login PATH misses', async () => {
     const path = fakeCli(
       join(root, '.local', 'bin'),
       'claude',
       '2.1.340 (Claude Code)',
     )
     expect(
-      resolveInstalledCli({
+      await installedCli({
         spec: CLAUDE,
         env: { PATH: '/nonexistent' },
         platform: 'darwin',
@@ -101,7 +118,7 @@ describe.skipIf(process.platform === 'win32')('resolveInstalledCli', () => {
     ).toBe(path)
   })
 
-  it('keeps the shipped CLI when none is installed or its version is unreadable', () => {
+  it('keeps the shipped CLI when none is installed or its version is unreadable', async () => {
     const input = {
       spec: CODEX,
       env: { PATH: '/nonexistent' },
@@ -109,16 +126,16 @@ describe.skipIf(process.platform === 'win32')('resolveInstalledCli', () => {
       home: root,
       resolveLoginShellPath: () => join(root, 'login-bin'),
     }
-    expect(resolveInstalledCli(input)).toBeNull()
+    expect(await installedCli(input)).toBeNull()
     fakeCli(join(root, 'login-bin'), 'codex', 'codex')
-    expect(resolveInstalledCli(input)).toBeNull()
+    expect(await installedCli(input)).toBeNull()
   })
 
-  it('leaves a path the user already exported to the adapter', () => {
+  it('leaves a path the user already exported to the adapter', async () => {
     const bin = join(root, 'login-bin')
     fakeCli(bin, 'codex', 'codex-cli 0.175.0')
     expect(
-      resolveInstalledCli({
+      await installedCli({
         spec: CODEX,
         env: { PATH: bin, CODEX_PATH: '/their/codex' },
         platform: 'darwin',
@@ -128,37 +145,13 @@ describe.skipIf(process.platform === 'win32')('resolveInstalledCli', () => {
     ).toBeNull()
   })
 
-  it('reads the version once per unchanged binary', () => {
+  it('reads the version once per unchanged binary', async () => {
     const bin = join(root, 'login-bin')
     const path = fakeCli(bin, 'codex', 'codex-cli 0.175.0')
-    expect(readCliVersion(path)).toBe('codex-cli 0.175.0')
-    let reads = 0
-    const input = {
-      spec: CODEX,
-      env: { PATH: '/nonexistent' },
-      platform: 'darwin' as const,
-      home: root,
-      resolveLoginShellPath: () => bin,
-    }
-    const counting = (target: string) => {
-      reads++
-      return readCliVersion(target)
-    }
-    expect(resolveInstalledCli({ ...input, readVersion: counting })).toBe(path)
-    expect(reads).toBe(1)
-    // The default reader caches by path, size and mtime.
-    expect(resolveInstalledCli(input)).toBe(path)
-    expect(resolveInstalledCli(input)).toBe(path)
-  })
-
-  it('reads the version again a minute after a failed read', () => {
-    const bin = join(root, 'login-bin')
-    const path = fakeCli(bin, 'codex', 'codex-cli 0.175.0')
-    const busy = join(root, 'busy')
-    writeFileSync(busy, '')
+    expect(await readCliVersion(path)).toBe('codex-cli 0.175.0')
     writeFileSync(
       path,
-      `#!/bin/sh\n[ -e '${busy}' ] && exit 1\necho 'codex-cli 0.175.0'\n`,
+      `#!/bin/sh\necho run >> '${root}/runs'\necho 'codex-cli 0.175.0'\n`,
       { mode: 0o755 },
     )
     const input = {
@@ -168,17 +161,9 @@ describe.skipIf(process.platform === 'win32')('resolveInstalledCli', () => {
       home: root,
       resolveLoginShellPath: () => bin,
     }
-    expect(resolveInstalledCli(input)).toBeNull()
-    rmSync(busy)
-    // A CLI that hangs must not hold up every launch, so not at once.
-    expect(resolveInstalledCli(input)).toBeNull()
-    const later = Date.now() + 61_000
-    const clock = spyOn(Date, 'now').mockReturnValue(later)
-    try {
-      expect(resolveInstalledCli(input)).toBe(path)
-    } finally {
-      clock.mockRestore()
-    }
+    expect(await installedCli(input)).toBe(path)
+    expect(await installedCli(input)).toBe(path)
+    expect(readFileSync(join(root, 'runs'), 'utf8')).toBe('run\n')
   })
 })
 
@@ -272,7 +257,7 @@ describe('Windows npm shim for Claude Code', () => {
     expect(resolveWindowsShimTarget(join(bin, 'absent.cmd'))).toBeNull()
   })
 
-  it('names the shim target, not the .cmd, in CLAUDE_CODE_EXECUTABLE', () => {
+  it('names the shim target, not the .cmd, in CLAUDE_CODE_EXECUTABLE', async () => {
     const bin = join(root, 'npm')
     const cli = touch(
       join(bin, 'node_modules', '@anthropic-ai', 'claude-code', 'cli.js'),
@@ -283,27 +268,31 @@ describe('Windows npm shim for Claude Code', () => {
       'node_modules\\@anthropic-ai\\claude-code\\cli.js',
     )
     expect(
-      resolveInstalledCli({
-        spec: CLAUDE,
-        env: { Path: bin },
-        platform: 'win32',
-        home: root,
-        readVersion: () => '2.1.400 (Claude Code)',
-      }),
+      await installedCli(
+        {
+          spec: CLAUDE,
+          env: { Path: bin },
+          platform: 'win32',
+          home: root,
+        },
+        async () => '2.1.400 (Claude Code)',
+      ),
     ).toBe(cli)
   })
 
-  it('keeps the shipped CLI when the shim cannot be resolved', () => {
+  it('keeps the shipped CLI when the shim cannot be resolved', async () => {
     const bin = join(root, 'npm')
     npmShim(bin, 'claude.cmd', 'node_modules\\gone\\cli.js')
     expect(
-      resolveInstalledCli({
-        spec: CLAUDE,
-        env: { Path: bin },
-        platform: 'win32',
-        home: root,
-        readVersion: () => '2.1.400 (Claude Code)',
-      }),
+      await installedCli(
+        {
+          spec: CLAUDE,
+          env: { Path: bin },
+          platform: 'win32',
+          home: root,
+        },
+        async () => '2.1.400 (Claude Code)',
+      ),
     ).toBeNull()
   })
 })

@@ -14,7 +14,10 @@ import { accessModeSection } from '../../../agent/access-mode-rules'
 import { getDataDir } from '../../data-dir'
 import type { AcpAgentDefinition } from '../agent-types'
 import { DANGEROUS_ALLOW_MODE_CANDIDATES } from '../host-acp/config'
-import { resolveAcpSpawnCommand } from '../host-acp/launcher'
+import {
+  prepareAcpSpawnCommand,
+  resolveAcpSpawnCommand,
+} from '../host-acp/launcher'
 import { deriveAcpSessionKey } from '../storage/acp-agent-store'
 import { buildAcpMcpServers } from './mcp-servers'
 import {
@@ -72,6 +75,7 @@ export async function buildAcpAgentPolicy(
     input.agent.type === 'custom'
       ? `custom:${input.agent.id}`
       : input.agent.type
+  await prepareAcpSpawnCommand({ agentType: input.agent.type })
   const launcher = resolveAcpSpawnCommand({
     agentType: input.agent.type,
     customCommand:

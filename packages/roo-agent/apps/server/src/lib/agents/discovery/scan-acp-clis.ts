@@ -27,11 +27,7 @@ import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import type { AcpAgentDefinition } from '../agent-types'
 import { splitCommandLine } from '../host-acp/parse-command'
-import {
-  mergePath,
-  resetLoginShellPathCache,
-  resolveLoginShellPath,
-} from '../host-acp/resolve-login-path'
+import { loadLoginShellPath, mergePath } from '../host-acp/resolve-login-path'
 import type {
   AcpAgentStore,
   CreateAcpAgentInput,
@@ -143,25 +139,24 @@ export function installerDirs(home: string): string[] {
 }
 
 /**
- * Re-reads the login-shell PATH (dropping the launcher's cached copy, so a CLI
- * whose installer just edited the profile is found and later launched) and
- * merges it with the inherited PATH.
+ * Re-reads the login-shell PATH (also for the launcher, so a CLI whose
+ * installer just edited the profile is found and later launched) and merges it
+ * with the inherited PATH.
  */
-export function resolveScanEnvironment(
+export async function resolveScanEnvironment(
   options: {
     env?: NodeJS.ProcessEnv
     platform?: NodeJS.Platform
     home?: string
   } = {},
-): ScanEnvironment {
+): Promise<ScanEnvironment> {
   const env = options.env ?? process.env
   const platform = options.platform ?? process.platform
   const inherited = env.PATH ?? env.Path ?? ''
   if (platform === 'win32') {
     return { searchPath: inherited, launchPath: inherited, platform, env }
   }
-  resetLoginShellPathCache()
-  const loginPath = resolveLoginShellPath({ platform, env })
+  const loginPath = await loadLoginShellPath({ platform, env, refresh: true })
   const launchPath = loginPath ? mergePath(loginPath, inherited) : inherited
   const searchPath = mergePath(
     launchPath,
@@ -318,7 +313,7 @@ export async function detectInstalledClis(
     catalog?: readonly KnownAcpCli[]
   } = {},
 ): Promise<DetectedCli[]> {
-  const environment = options.environment ?? resolveScanEnvironment()
+  const environment = options.environment ?? (await resolveScanEnvironment())
   const run = options.runCommand ?? runProbeCommand
   const catalog = options.catalog ?? KNOWN_ACP_CLIS
   const launchDirs = new Set(

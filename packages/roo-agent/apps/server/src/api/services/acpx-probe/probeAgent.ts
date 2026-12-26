@@ -11,7 +11,10 @@ import { join } from 'node:path'
 import { readEnv } from '@roo/shared/env/roo-env'
 import type { AcpAgentType } from '@roo/shared/schemas/agent'
 import { type AgentProbeResult, probeAgent as runProbe } from 'acp-probe'
-import { resolveAcpSpawnCommand } from '../../../lib/agents/host-acp/launcher'
+import {
+  prepareAcpSpawnCommand,
+  resolveAcpSpawnCommand,
+} from '../../../lib/agents/host-acp/launcher'
 import { getDataDir } from '../../../lib/data-dir'
 import { logger } from '../../../lib/logger'
 
@@ -90,6 +93,10 @@ export async function probeAcpAgent(
 ): Promise<ServerAcpxProbeResult> {
   const timeoutMs = resolveTimeout(input.timeoutMs)
 
+  await prepareAcpSpawnCommand({
+    agentType: input.type,
+    platform: input.platform,
+  })
   const launcher = resolveAcpSpawnCommand({
     agentType: input.type,
     customCommand: input.command,

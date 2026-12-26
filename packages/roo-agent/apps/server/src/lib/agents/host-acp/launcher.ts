@@ -10,9 +10,13 @@ import type { AcpAgentType } from '@roo/shared/schemas/agent'
 import { resolveBundledBun, withBundledBunAcpAdapterEnv } from './bundled-bun'
 import { withBundledNativeBinaryPath } from './bundled-native-binary'
 import { HOST_ACP_ADAPTER_CONFIG, type HostAcpAdapter } from './config'
-import { resolveInstalledCli } from './installed-cli'
+import { loadInstalledCliVersion, resolveInstalledCli } from './installed-cli'
 import { splitCommandLine } from './parse-command'
-import { mergePath, resolveLoginShellPath } from './resolve-login-path'
+import {
+  loadLoginShellPath,
+  mergePath,
+  resolveLoginShellPath,
+} from './resolve-login-path'
 
 export type AcpLauncherSource =
   | 'bundled-bun'
@@ -58,6 +62,23 @@ export interface ResolveAcpSpawnCommandInput {
    * Injected in tests; null keeps the CLI the adapter ships.
    */
   resolveInstalledCli?: (adapter: HostAcpAdapter) => string | null
+}
+
+/**
+ * Asks the user's login shell and agent CLI what `resolveAcpSpawnCommand`
+ * needs to know. Await it first; without it the command falls back to the
+ * inherited PATH and the CLI the adapter ships.
+ */
+export async function prepareAcpSpawnCommand(
+  input: Pick<ResolveAcpSpawnCommandInput, 'agentType' | 'platform'>,
+): Promise<void> {
+  const { agentType, platform } = input
+  await loadLoginShellPath({ platform })
+  if (agentType === 'custom') return
+  await loadInstalledCliVersion({
+    spec: HOST_ACP_ADAPTER_CONFIG[agentType].installedCli,
+    platform,
+  })
 }
 
 export function resolveAcpSpawnCommand(
@@ -131,7 +152,6 @@ export function resolveAcpSpawnCommand(
   const callerEnv = input.env ?? process.env
   const loginPath = (input.resolveLoginShellPath ?? resolveLoginShellPath)({
     platform,
-    env: input.env,
   })
   const mergedPath = loginPath
     ? mergePath(
@@ -219,7 +239,6 @@ function resolveCustomSpawnCommand(
   // server finds binaries installed via the shell profile (homebrew, nvm, ...).
   const loginPath = (input.resolveLoginShellPath ?? resolveLoginShellPath)({
     platform,
-    env: input.env,
   })
   if (loginPath) {
     const inherited =
