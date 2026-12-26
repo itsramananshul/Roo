@@ -147,6 +147,13 @@ describe('a step recorded in a row', () => {
         expect(outcome.stoppedAt?.detail).toContain('Bob')
       })
 
+      it('does not name a row as being in its place when none is', async () => {
+        const { outcome, done } = await replay(html(['Alice', 'Bob']), [step])
+        expect(done).toEqual([])
+        expect(outcome.stoppedAt?.detail).toContain('place on the page has')
+        expect(outcome.stoppedAt?.detail).not.toContain('Alice')
+      })
+
       it('touches nothing when two rows have the text', async () => {
         const { outcome, done } = await replay(
           html(['Newsletter', 'Newsletter', 'Bob']),
