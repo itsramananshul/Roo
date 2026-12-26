@@ -7,9 +7,14 @@ import {
 import {
   clearJobAlarm,
   createAlarmFromJob,
-  getNextScheduledTime,
   isTooFarAhead,
 } from '@/lib/schedules/createAlarmFromJob'
+import {
+  isLeftOutWaiting,
+  leavesOut,
+  MISSED_MS,
+  takeLeftOut,
+} from '@/lib/schedules/leftOut'
 import { localDay } from '@/lib/schedules/localDay'
 import {
   DEFAULT_NOTIFY_ON_FAILURE,
@@ -37,26 +42,13 @@ export const JOB_ALARM_PREFIX = 'scheduled-job-'
 
 /** How often alarms are compared with the computer's clock and time zone. */
 export const CLOCK_CHECK_MS = 30_000
-/** An alarm this late was missed: Roo was closed or the computer asleep. */
-const MISSED_MS = 2 * 60_000
-/** A missed run is left out when the next one comes this soon. */
-const SOON_MS = 30 * 60_000
-
-/**
- * Whether the next daily run is minutes away. One missed earlier is not made up
- * for then: the task would run twice in a row, and the next one is on time.
- */
-export function isDueSoon(job: ScheduledJob, now: Date): boolean {
-  if (job.scheduleType !== 'daily' || !job.scheduleTime) return false
-  const next = getNextScheduledTime(job.scheduleTime, now)
-  return next - now.getTime() <= SOON_MS
-}
 
 /** A daily run that its own alarm did not start. */
 interface MissedStart {
   trigger: 'missed'
   slot: string
-  slotStart: number
+  slotStart: number | null
+  patient?: false
 }
 
 interface ScheduleClockDeps {
@@ -141,7 +133,8 @@ export function createScheduleClock({
       await reportSkippedDay(job, dailySlot(armed.day, time), armed.at)
     }
     if (armed.day > day) return
-    if (day !== today && (!missed || isDueSoon(job, now))) return
+    if (day !== today && !missed) return
+    if (await leavesOut(job, slot, armed.at, now)) return
     if (!claimSlot(job, now)) return
     // Not awaited: it can take hours.
     runJob(job.id, {
@@ -149,6 +142,21 @@ export function createScheduleClock({
       dueAt: now,
       slot,
       slotStart: armed.at,
+    }).catch((error) => logError(error))
+  }
+
+  /** Runs what was left out for a next run that is no longer near. */
+  const catchUpLeftOut = async (job: ScheduledJob, now: Date) => {
+    const slot = await takeLeftOut(job, now)
+    if (!slot) return
+    // Not awaited: it can take hours.
+    runJob(job.id, {
+      trigger: 'missed',
+      dueAt: now,
+      slot,
+      // It was due before the edit that moved the next run away.
+      slotStart: null,
+      patient: false,
     }).catch((error) => logError(error))
   }
 
@@ -171,17 +179,19 @@ export function createScheduleClock({
   /** The daily tasks whose alarm no longer is for their local time. */
   const jobsToAlign = async (now: Date) => {
     const daily: string[] = []
+    const waiting: string[] = []
     for (const alarm of await chrome.alarms.getAll()) {
       const jobId = alarm.name.startsWith(JOB_ALARM_PREFIX)
         ? alarm.name.slice(JOB_ALARM_PREFIX.length)
         : null
+      if (jobId && (await isLeftOutWaiting(jobId))) waiting.push(jobId)
       const armed = jobId ? await armedRun(jobId) : null
       if (!jobId || !armed) await capWait(alarm, now)
       else if (isOutOfPlace(armed) || isTooFarAhead(armed, now)) {
         daily.push(jobId)
       }
     }
-    return daily
+    return { daily, waiting }
   }
 
   /**
@@ -190,8 +200,8 @@ export function createScheduleClock({
    */
   const alignAlarms = async () => {
     const now = new Date()
-    const daily = await jobsToAlign(now)
-    if (daily.length === 0) return
+    const { daily, waiting } = await jobsToAlign(now)
+    if (daily.length + waiting.length === 0) return
     const jobs = await listScheduledJobsOrNull()
     // Not reachable: the alarms stay out of place, so the next look finds them.
     if (jobs === null) return
@@ -202,6 +212,10 @@ export function createScheduleClock({
       else if (job.scheduleType !== 'daily') await forgetArmedRun(jobId)
       else if (!job.enabled) await createAlarmFromJob(job)
       else await moveToLocalTime(job, now).catch((error) => logError(error))
+    }
+    for (const jobId of waiting) {
+      const job = jobs.find((each) => each.id === jobId)
+      if (job) await catchUpLeftOut(job, now).catch((error) => logError(error))
     }
   }
 

@@ -58,6 +58,11 @@ const wait = (hours: number): Step => ({ do: 'wait', hours })
 const sleep = (hours: number): Step => ({ do: 'sleep', hours })
 const look: Step = { do: 'look' }
 const start: Step = { do: 'start' }
+const reopen: Step = { do: 'reopen' }
+const edit = (job: Extract<Step, { do: 'edit' }>['job']): Step => ({
+  do: 'edit',
+  job,
+})
 const save = (job: Extract<Step, { do: 'save' }>['job'] = {}): Step => ({
   do: 'save',
   job,
@@ -323,6 +328,136 @@ describe('a daily task that was missed', () => {
       // Closed again before that time came.
       const { runs } = await missed(24.75, NEW_YORK, way, sleep(2), start)
       expect(runs).toEqual(['6-11 15:45', '6-12 14:00'])
+    }
+  })
+
+  /** The computer wakes up: the overdue alarm goes off. */
+  const awake = wait(0)
+  /** From 13:45 on June 11, with the run of June 10 missed and left out. */
+  const leftOut = (way: Step) => [...task, wait(3), sleep(24.75), way]
+
+  it.each([
+    ['asleep', awake],
+    ['closed', reopen],
+  ])(
+    'still runs when Roo is only ever on from 13:45 to 13:51 (%s)',
+    async (_name, way) => {
+      const { runs, errors } = await live(
+        ...leftOut(way),
+        ...Array.from({ length: 6 }, () => [
+          wait(0.1),
+          sleep(23.9),
+          way,
+        ]).flat(),
+        // On at 14:00 again: that one is on time, and so is the next day's.
+        wait(24.5),
+      )
+      expect(runs).toEqual([
+        ...[12, 13, 14, 15, 16, 17].map((day) => `6-${day} 13:45`),
+        '6-17 14:00',
+        '6-18 14:00',
+      ])
+      expect(errors).toEqual([])
+    },
+  )
+
+  it('is left out again once a run came on time', async () => {
+    const { runs } = await live(
+      ...leftOut(awake),
+      wait(1), // 14:45
+      sleep(47), // 13:45 on June 13
+      awake,
+      wait(1),
+    )
+    expect(runs).toEqual(['6-11 14:00', '6-13 14:00'])
+  })
+
+  it('is left out in the evening when it is due after midnight', async () => {
+    for (const way of [awake, start, reopen]) {
+      const { runs } = await live(
+        zone(NEW_YORK),
+        clock('2026-06-09T20:00'),
+        save({ scheduleTime: '00:10' }),
+        sleep(27.8), // 23:48 on June 10
+        way,
+        wait(1),
+      )
+      expect(runs).toEqual(['6-11 00:10'])
+    }
+  })
+
+  it.each([
+    ['earlier', { scheduleTime: '09:00' }, ['6-11 13:45', '6-12 09:00']],
+    ['later', { scheduleTime: '18:00' }, ['6-11 13:45', '6-11 18:00']],
+    ['a little later', { scheduleTime: '14:05' }, ['6-11 14:05']],
+    ['the same time', { name: 'New name' }, ['6-11 14:00']],
+    [
+      'every 12 hours',
+      { scheduleType: 'hourly', scheduleInterval: 12 },
+      ['6-11 13:45', '6-12 01:45'],
+    ],
+  ] as const)(
+    'is caught up when an edit moves the next run away: %s',
+    async (_name, changes, expected) => {
+      for (const first of [awake, reopen]) {
+        for (const then of [look, reopen]) {
+          const { runs, errors } = await live(
+            ...leftOut(first),
+            edit(changes),
+            then,
+            wait(20),
+          )
+          expect(runs).toEqual([...expected])
+          expect(errors).toEqual([])
+        }
+      }
+    },
+  )
+
+  it('is caught up later when Roo was closed right after the edit', async () => {
+    const { runs } = await live(
+      ...leftOut(awake),
+      edit({ scheduleTime: '09:00' }),
+      sleep(5), // 18:45
+      reopen,
+      wait(20),
+    )
+    expect(runs).toEqual(['6-11 18:45', '6-12 09:00'])
+    // Its new time was missed too: one run for both.
+    const both = await live(
+      ...leftOut(awake),
+      edit({ scheduleTime: '09:00' }),
+      sleep(24), // 13:45 on June 12
+      reopen,
+      wait(20),
+    )
+    expect(both.runs).toEqual(['6-12 13:45', '6-13 09:00'])
+  })
+
+  it('is caught up when a flight moves the next run away', async () => {
+    const { runs, errors } = await live(
+      ...leftOut(awake),
+      ...fly(LOS_ANGELES), // 10:45
+      wait(24),
+    )
+    expect(runs).toEqual(['6-11 10:45', '6-11 14:00'])
+    expect(errors).toEqual([])
+    const east = await live(...leftOut(awake), ...fly(LONDON), wait(24))
+    expect(east.runs).toEqual(['6-11 18:45', '6-12 14:00'])
+  })
+
+  it('is not caught up when the user paused the task', async () => {
+    for (const way of [look, reopen]) {
+      const { runs } = await live(
+        ...leftOut(awake),
+        edit({ enabled: false }),
+        way,
+        wait(0.5),
+        edit({ enabled: true }),
+        way,
+        wait(24),
+      )
+      expect(runs).toEqual(['6-12 14:00'])
     }
   })
 
