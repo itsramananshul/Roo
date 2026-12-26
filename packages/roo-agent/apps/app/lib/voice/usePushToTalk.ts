@@ -416,7 +416,7 @@ export function usePushToTalk({
     const unwatch = pushToTalkSignalStorage.watch(apply)
     resolvePanelTabId()
       .then(async (resolved) => {
-        if (disposed) return
+        if (disposed || resolved === undefined) return
         tabId = resolved
         const [pending, stored] = await Promise.all([
           pushToTalkSignalStorage.getValue(),
@@ -430,10 +430,10 @@ export function usePushToTalk({
         const { shortcut } = stored
         const ending = keyThatEndedHold(takeEarlyKeys(), shortcut)
         // With a lower seq, a newer signal came in meanwhile and was applied.
-        if (pending?.tabId !== tabId || pending.seq <= lastSeq) return
+        if (pending?.tabId !== resolved || pending.seq <= lastSeq) return
         const isRecent = Date.now() - pending.at < PENDING_PRESS_MAX_AGE_MS
         const starts = isRecent && !ending
-        const openedForTab = pending.opensPanel ? tabId : null
+        const openedForTab = pending.opensPanel ? resolved : null
         if (starts && pending.phase === 'down') {
           apply(pending)
           openedForTabRef.current = openedForTab
