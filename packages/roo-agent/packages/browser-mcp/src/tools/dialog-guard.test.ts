@@ -416,11 +416,19 @@ describe('a busy-page check-in keeps the work for the repeat call', () => {
         return textResult(outcome)
       },
     })
-    const call = (q = 'kettle', signal?: AbortSignal) =>
+    const call = (
+      q = 'kettle',
+      signal?: AbortSignal,
+      stopSignal?: AbortSignal,
+    ) =>
       executeTool(
         tool,
         { page: 4, q },
-        { session: browser.session, ...(signal && { signal }) },
+        {
+          session: browser.session,
+          ...(signal && { signal }),
+          ...(stopSignal && { stopSignal }),
+        },
       )
     /** Another call on `page`, one that acts on it. */
     const actOn = (page: number) =>
@@ -488,6 +496,19 @@ describe('a busy-page check-in keeps the work for the repeat call', () => {
     const stopped = page.call('kettle', stop.signal)
     setTimeout(() => stop.abort(new Error('stopped by the user')), 20)
     await expect(stopped).rejects.toThrow('stopped by the user')
+    expect(page.runs[0]?.aborted).toBe(true)
+    expect(parkedWorkOf(page.browser.session).size).toBe(0)
+  })
+
+  it('ends work it handed back when the user presses Stop', async () => {
+    const page = slowPage(false)
+    const request = new AbortController()
+    const run = new AbortController()
+    await page.call('kettle', request.signal, run.signal)
+    // The request is closed after every reply; the work goes on.
+    request.abort()
+    expect(page.runs[0]?.aborted).toBe(false)
+    run.abort(new Error('stopped by the user'))
     expect(page.runs[0]?.aborted).toBe(true)
     expect(parkedWorkOf(page.browser.session).size).toBe(0)
   })
