@@ -1136,15 +1136,16 @@ export class ChatService {
     const note = plan.kind === 'answered' ? undefined : plan.note
     request.messageId = note?.id ?? crypto.randomUUID()
     request.retry = note !== undefined || undefined
-    const { knows, work, later } = workOfOthers(
+    const others = workOfOthers(
       all,
       plan,
       own.filter((message) => message.id !== note?.id),
     )
+    const { knows, work, later } = others
     if (!knows || work.length > 0 || later.length > 0) {
       // Another agent worked on it, whose part this one is never sent. It
       // needs the pictures and documents too.
-      request.message = handOverMessage(all, plan, work, later)
+      request.message = handOverMessage(all, plan, others)
       return asked
     }
     request.message = continueMessage(plan)
