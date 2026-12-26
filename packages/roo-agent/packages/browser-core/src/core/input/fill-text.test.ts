@@ -12,6 +12,7 @@ import { Input } from './input'
 function fakeField(
   kind: 'input' | 'textarea' | 'contenteditable',
   keydown: (key: string, shift: boolean, field: { text: string }) => unknown,
+  { codeEditor = false } = {},
 ) {
   const field = { text: '' }
   const session = {
@@ -38,6 +39,7 @@ function fakeField(
             },
           }
         }
+        if (fn.includes('.cm-editor')) return { result: { value: codeEditor } }
         if (fn.includes('badInput'))
           return { result: { value: kind === 'input' && field.text === '' } }
         if (fn.includes('this.textContent'))
@@ -153,5 +155,39 @@ describe('Input.fill and Backspace in an empty input', () => {
     await input.fill('e1', 'carol')
     expect(field.text).toBe('carol')
     expect(chosen).toEqual(['alice', 'bob'])
+  })
+})
+
+describe('Input.fill with tabs', () => {
+  const TABLE = 'name\tprice\nTea\t3'
+  const fields = [
+    { kind: 'input', holds: 'name\tprice Tea\t3' },
+    { kind: 'textarea', holds: TABLE },
+    { kind: 'contenteditable', holds: TABLE },
+    { kind: 'contenteditable', codeEditor: true, holds: TABLE },
+  ] as const
+
+  for (const { kind, holds, ...options } of fields) {
+    const name = 'codeEditor' in options ? 'code editor' : kind
+    it(`keeps tabs and line breaks in a ${name}, never pressing Tab`, async () => {
+      const pressed: string[] = []
+      const { field, input } = fakeField(
+        kind,
+        (key) => pressed.push(key),
+        options,
+      )
+      await input.fill('e1', TABLE)
+      expect(pressed).not.toContain('Tab')
+      expect(pressed).not.toContain('\t')
+      expect(field.text).toBe(holds)
+    })
+  }
+
+  it('keeps a tab in a value without line breaks', async () => {
+    const pressed: string[] = []
+    const { field, input } = fakeField('input', (key) => pressed.push(key))
+    await input.fill('e1', 'Tea\t3')
+    expect(pressed).toEqual(['T', 'e', 'a', '3'])
+    expect(field.text).toBe('Tea\t3')
   })
 })

@@ -168,15 +168,22 @@ export function modifierBitmask(modifiers: string[]): number {
  * accent, an emoji) keep that separate event: a page can only cancel their keydown by mistake.
  * Stops between characters once `signal` aborts: the tool call that started the typing has
  * been stopped or abandoned, and typing on unseen would interleave with the next call's text.
+ * A tab is the Tab key, which moves on to the next field or cell; with `tabsAsText` it goes into
+ * the field like any other character.
  */
 export async function typeText(
   session: ProtocolApi,
   text: string,
   signal?: AbortSignal,
+  opts: { tabsAsText?: boolean } = {},
 ): Promise<void> {
   // "\r" alone is Enter's text, so "\r\n" would otherwise type two new lines.
   for (const char of text.replace(/\r\n?/g, '\n')) {
     signal?.throwIfAborted()
+    if (char === '\t' && opts.tabsAsText) {
+      await session.Input.insertText({ text: char })
+      continue
+    }
     const isNewline = char === '\n'
     const key = isNewline ? 'Enter' : char
     const info = getKeyInfo(key)
