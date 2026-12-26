@@ -40,6 +40,7 @@ import {
   buildMcpServerSpecs,
   createMcpClients,
 } from './mcp-builder'
+import { withModelToolNames } from './mcp-tool-names'
 import {
   getMessageNormalizationOptions,
   joinUserMessages,
@@ -387,9 +388,7 @@ export class AiSdkAgent {
           ? config.resolvedConfig.workingDir
           : undefined
       const goalStep: GoalStep = {}
-      const tools = {
-        ...browserTools,
-        ...externalMcpTools,
+      const ownTools = {
         ...filesystemTools,
         // Overrides the /mcp sandbox_* tools: this set knows the access mode.
         ...buildSandboxToolSet(config.resolvedConfig),
@@ -407,6 +406,14 @@ export class AiSdkAgent {
           run: mcpComputerRunner(browserTools.computer),
           currentPage,
         }),
+      }
+      const tools: ToolSet = {
+        ...browserTools,
+        ...withModelToolNames(externalMcpTools, [
+          ...reservedInternalToolNames,
+          ...Object.keys(ownTools),
+        ]),
+        ...ownTools,
       }
 
       if (config.resolvedConfig.isScheduledTask) {
