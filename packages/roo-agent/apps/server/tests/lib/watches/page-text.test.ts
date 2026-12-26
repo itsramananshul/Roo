@@ -100,7 +100,7 @@ describe('readPageText when the browser cannot open a tab', () => {
 
 describe('readPageText in the browser', () => {
   /** A browser whose tab ends up showing `href` with `text` after goto. */
-  function browserShowing(href: string, text: string) {
+  function browserShowing(href: string, text: string, status = 200) {
     const closed: number[] = []
     const openedIn: unknown[] = []
     const session = {
@@ -130,8 +130,13 @@ describe('readPageText in the browser', () => {
                   value: new Function(
                     'document',
                     'location',
+                    'performance',
                     `return ${expression}`,
-                  )({ body: { innerText: text } }, { href }),
+                  )(
+                    { body: { innerText: text } },
+                    { href },
+                    { getEntriesByType: () => [{ responseStatus: status }] },
+                  ),
                 },
               }),
             },
@@ -166,6 +171,18 @@ describe('readPageText in the browser', () => {
     await expect(
       readPageText({ url: 'https://example.com', browserSession: session }),
     ).rejects.toThrow('The page could not be loaded')
+    expect(closed).toEqual([7])
+  })
+
+  it("fails instead of returning a site's error page", async () => {
+    const { session, closed } = browserShowing(
+      'https://example.com/',
+      '502 Bad Gateway',
+      502,
+    )
+    await expect(
+      readPageText({ url: 'https://example.com', browserSession: session }),
+    ).rejects.toThrow('The page answered HTTP 502')
     expect(closed).toEqual([7])
   })
 })
