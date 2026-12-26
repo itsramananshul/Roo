@@ -73,6 +73,7 @@ function pageAt(display: number, zoom = 1, scrollbar = 0): BrowserSession {
       getSession: async () => ({ session: pageSession }),
       getInfo: () => undefined,
     },
+    observe: () => ({ lastDocument: undefined }),
   } as unknown as BrowserSession
 }
 
