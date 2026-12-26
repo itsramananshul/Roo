@@ -31,9 +31,10 @@ export function askUserTitle(kind: AskUserKind): string {
 }
 
 /**
- * The questions a conversation's panel shows: its own, plus questions from
- * MCP clients that are not tied to any conversation (nobody else would show
- * them). Oldest first, matching the order the agent asked.
+ * The questions a conversation's panel shows: its own, plus questions nobody
+ * else would show: from MCP clients that are not tied to any conversation, and
+ * from scheduled runs, whose conversation is open in no panel. Oldest first,
+ * matching the order the agent asked.
  */
 export function questionsForConversation(
   requests: readonly AskUserRequest[],
@@ -42,7 +43,9 @@ export function questionsForConversation(
   return requests
     .filter(
       (request) =>
-        !request.conversationId || request.conversationId === conversationId,
+        !request.conversationId ||
+        request.unattended ||
+        request.conversationId === conversationId,
     )
     .sort((a, b) => a.createdAt - b.createdAt)
 }
@@ -127,19 +130,16 @@ export function notificationFor(request: AskUserRequest): {
 }
 
 /**
- * Whether a panel should keep polling for questions: while it streams the
- * run, or while the server lists its conversation as running.
+ * Whether a panel should keep polling for questions: while it streams a run,
+ * or while the server lists any conversation as running. That may be this
+ * one, or a scheduled run, whose questions every panel shows.
  */
 export function runMayAsk(
   status: string,
-  conversationId: string | undefined,
   runningIds: readonly string[] | undefined,
 ): boolean {
   if (status === 'streaming' || status === 'submitted') return true
-  return (
-    conversationId !== undefined &&
-    Boolean(runningIds?.includes(conversationId))
-  )
+  return Boolean(runningIds?.length)
 }
 
 /**

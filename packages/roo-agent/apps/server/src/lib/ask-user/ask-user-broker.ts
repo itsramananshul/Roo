@@ -50,6 +50,11 @@ export interface AskUserRequest {
   id: string
   /** Undefined for MCP clients without a conversation lease. */
   conversationId?: string
+  /**
+   * Asked by a scheduled run. No panel shows its conversation, so the card
+   * belongs in every open one.
+   */
+  unattended?: true
   kind: AskUserKind
   question: string
   choices: string[]
@@ -80,6 +85,7 @@ export interface AskUserAnswerInput {
 
 export interface AskUserInput {
   conversationId?: string
+  unattended?: boolean
   kind: AskUserKind
   question: string
   choices?: string[]
@@ -199,6 +205,7 @@ function buildRequest(input: AskUserInput, now: number): AskUserRequest {
   return {
     id: crypto.randomUUID(),
     ...(input.conversationId && { conversationId: input.conversationId }),
+    ...(input.unattended && { unattended: true as const }),
     kind: input.kind,
     question: input.question.trim().slice(0, MAX_ASK_QUESTION_CHARS),
     choices: input.kind === 'question' ? normalizeChoices(input.choices) : [],

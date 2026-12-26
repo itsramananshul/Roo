@@ -28,8 +28,8 @@ import { useRunningConversations } from '@/modules/chat/conversation-runs.hooks'
  * Cards for questions the agent asked with `ask_user`, above the composer.
  * The run is paused until the user answers here, on the phone page, or
  * presses Stop (which withdraws the question on the server). There is no
- * timeout. Questions from MCP clients without a conversation show in every
- * panel, since no conversation owns them.
+ * timeout. Questions from MCP clients without a conversation and from
+ * scheduled runs show in every panel, since no open conversation owns them.
  */
 export const AskUserCards: FC = () => {
   const { conversationId, status } = useChatSessionContext()
@@ -37,7 +37,7 @@ export const AskUserCards: FC = () => {
   // streaming it (reopened mid-run, a follow-up turn, a dropped stream):
   // a question asked then must still show up here.
   const { data: runningIds } = useRunningConversations()
-  const runActive = runMayAsk(status, conversationId, runningIds)
+  const runActive = runMayAsk(status, runningIds)
   const { data } = usePendingQuestions(runActive)
   const questions = questionsForConversation(data ?? [], conversationId)
   if (questions.length === 0) return null

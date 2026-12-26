@@ -36,6 +36,17 @@ describe('questionsForConversation', () => {
     )
     expect(shown.map((item) => item.id)).toEqual(['first', 'mcp', 'later'])
   })
+
+  it("shows a scheduled run's question, whose conversation no panel has open", () => {
+    const task = request({
+      id: 'task',
+      conversationId: 'conv-task',
+      unattended: true,
+    })
+    for (const open of ['conv-a', undefined]) {
+      expect(questionsForConversation([task], open)).toEqual([task])
+    }
+  })
 })
 
 describe('buildAnswer (card buttons)', () => {
@@ -131,13 +142,12 @@ describe('notifications', () => {
 })
 
 describe('runMayAsk', () => {
-  it('keeps polling while the server runs the conversation, streamed here or not', () => {
-    expect(runMayAsk('streaming', 'c1', [])).toBe(true)
-    expect(runMayAsk('ready', 'c1', ['c1'])).toBe(true)
-    expect(runMayAsk('error', 'c1', ['c1'])).toBe(true)
-    expect(runMayAsk('ready', 'c1', ['c2'])).toBe(false)
-    expect(runMayAsk('ready', undefined, ['c1'])).toBe(false)
-    expect(runMayAsk('ready', 'c1', undefined)).toBe(false)
+  it('keeps polling while the server runs anything, streamed here or not', () => {
+    expect(runMayAsk('streaming', [])).toBe(true)
+    expect(runMayAsk('ready', ['c1'])).toBe(true)
+    expect(runMayAsk('error', ['c1'])).toBe(true)
+    expect(runMayAsk('ready', [])).toBe(false)
+    expect(runMayAsk('ready', undefined)).toBe(false)
   })
 })
 

@@ -316,6 +316,7 @@ export function createAskUserToolFactory(
         const request = broker.register(
           {
             conversationId: scope.conversationId,
+            unattended: ctx.attended === false,
             kind: args.kind,
             question: args.question,
             choices: args.choices,

@@ -12,6 +12,8 @@ export interface AskUserRequest {
   id: string
   /** Absent for MCP clients that are not tied to a conversation. */
   conversationId?: string
+  /** Asked by a scheduled run, whose conversation no panel shows. */
+  unattended?: true
   kind: AskUserKind
   question: string
   choices: string[]

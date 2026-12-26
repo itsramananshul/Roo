@@ -183,6 +183,22 @@ describe('ask_user tool', () => {
     expect(textOf(result)).toContain('The user answered: the shared one')
   })
 
+  it('marks a question of a scheduled run, which no open panel owns', async () => {
+    for (const attended of [false, true, undefined]) {
+      const broker = new AskUserBroker()
+      const { session } = fakeSession()
+      const running = executeTool(
+        toolFor(broker),
+        { question: 'Which account?' },
+        { session, attended },
+      )
+      const [pending] = await waitForPending(broker)
+      expect(pending.unattended).toBe(attended === false ? true : undefined)
+      broker.answer(pending.id, { text: 'Work' })
+      await running
+    }
+  })
+
   it('a denial tells the agent not to proceed', async () => {
     const broker = new AskUserBroker()
     const { session } = fakeSession()
