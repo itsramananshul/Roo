@@ -172,7 +172,9 @@ export const BrowsingMemoryCard: FC = () => {
             key={settings.excludedDomains.join('\n')}
             settings={settings}
             saving={update.isPending}
-            onSave={(excludedDomains) => update.mutate({ excludedDomains })}
+            onSave={(excludedDomains, onError) =>
+              update.mutate({ excludedDomains }, { onError })
+            }
           />
         )}
 
@@ -191,7 +193,8 @@ export const BrowsingMemoryCard: FC = () => {
           </Button>
         </div>
         <LearnedSiteSteps />
-        {update.error && (
+        {/* A list that was not saved says so under the list itself. */}
+        {update.error && !update.variables?.excludedDomains && (
           <p className="text-destructive text-xs">{update.error.message}</p>
         )}
         {pause.error && (
@@ -267,7 +270,7 @@ const LearnedSiteSteps: FC = () => {
 const ExclusionsForm: FC<{
   settings: BrowsingMemorySettings
   saving: boolean
-  onSave: (domains: string[]) => void
+  onSave: (domains: string[], onError: (error: Error) => void) => void
 }> = ({ settings, saving, onSave }) => {
   const form = useForm<ExclusionsValues>({
     resolver: zodResolver(exclusionsSchema),
@@ -278,7 +281,9 @@ const ExclusionsForm: FC<{
     <Form {...form}>
       <form
         onSubmit={form.handleSubmit((values) =>
-          onSave(parseDomainLines(values.domains)),
+          onSave(parseDomainLines(values.domains), (error) =>
+            form.setError('domains', { message: error.message }),
+          ),
         )}
         className="space-y-2"
       >
