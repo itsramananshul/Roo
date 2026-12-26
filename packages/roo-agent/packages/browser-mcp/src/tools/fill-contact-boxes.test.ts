@@ -115,3 +115,42 @@ describe('boxes next to a phone number', () => {
     ).toEqual(['555', '123', '4567'])
   })
 })
+
+describe('a phone number in a box with limits', () => {
+  const box = { inputType: 'tel', label: 'Phone' }
+  const long = { ...box, pattern: '\\+?[0-9]{7,20}' }
+
+  it('never builds a number that nobody has', () => {
+    const cases: Array<[string, string | undefined]> = [
+      ['+44 (0)20 7946 0958', '+442079460958'],
+      ['+49(0)30/1234567', '+49301234567'],
+      ['0044 (0) 20 7946 0958', '00442079460958'],
+      ['555-123-4567 ext 89', '5551234567'],
+      ['(555) 123-4567 x89', '5551234567'],
+      ['555-111-2222 / 555-333-4444', '5551112222'],
+      ['555-111-2222 (home), 555-333-4444 (work)', '5551112222'],
+      ['555-111-2222 555-333-4444', undefined],
+      ['030/1234567', '0301234567'],
+      ['(555) 123-4567', '5551234567'],
+    ]
+    for (const [phone, expected] of cases)
+      expect([phone, ...filled({ phone }, long)]).toEqual([phone, expected])
+  })
+
+  it('does so for a short box and a number box too', () => {
+    expect(
+      filled(
+        { phone: '+44 (0)20 7946 0958 ext. 12' },
+        { ...box, label: 'Mobile', maxLength: 13 },
+        { label: 'Telephone', inputType: 'number' },
+        box,
+      ),
+    ).toEqual(['+442079460958', '442079460958', '+44 (0)20 7946 0958 ext. 12'])
+    expect(
+      filled(
+        { phone: '555-111-2222 555-333-4444' },
+        { label: 'Phone', inputType: 'number' },
+      ),
+    ).toEqual([undefined])
+  })
+})
