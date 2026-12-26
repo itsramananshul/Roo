@@ -16,7 +16,13 @@ import {
 import { fullPostData, networkCaptureFor } from './network-capture'
 import { writeTempToolOutputFile } from './output-file'
 import { getPageMonitor, monitorState, type PageMonitor } from './page-monitor'
-import { originOf, PAGE_REQUEST_LIMITS, pageRequest } from './page-request'
+import {
+  originOf,
+  PAGE_REQUEST_LIMITS,
+  pageRequest,
+  responseContent,
+  statusLabel,
+} from './page-request'
 import { wrapUntrusted } from './trust-boundary'
 
 /**
@@ -532,9 +538,11 @@ async function replay(
     ...(body !== undefined && { body }),
   })
   if (response.error) {
-    return errorResult(`network_route replay: ${response.error}`)
+    return errorResult(
+      `network_route replay: the request failed in the page.\n${wrapUntrusted(response.error, entry.url)}`,
+    )
   }
-  const head = `${method} ${entry.url} -> ${response.status} ${response.statusText}${response.contentType ? ` (${response.contentType})` : ''}`
+  const head = `${method} ${entry.url} -> ${statusLabel(response.status)}`
   const structured = {
     page: args.page,
     requestId: args.requestId,
@@ -544,7 +552,7 @@ async function replay(
   }
   if (response.text.length <= REPLAY_INLINE_MAX_CHARS) {
     return textResult(
-      `${head}\n${wrapUntrusted(response.text, entry.url)}`,
+      `${head}\n${wrapUntrusted(responseContent(response), entry.url)}`,
       structured,
     )
   }
@@ -554,7 +562,7 @@ async function replay(
     content: wrapUntrusted(response.text, entry.url),
   })
   return textResult(
-    `${head}\n${wrapUntrusted(response.text.slice(0, REPLAY_INLINE_MAX_CHARS), entry.url)}\n\nBody truncated; ${response.text.length} chars saved to: ${path}`,
+    `${head}\n${wrapUntrusted(responseContent(response, response.text.slice(0, REPLAY_INLINE_MAX_CHARS)), entry.url)}\n\nBody truncated; ${response.text.length} chars saved to: ${path}`,
     { ...structured, path },
   )
 }
