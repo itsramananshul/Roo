@@ -6,7 +6,9 @@ description: "Full access, Auto and Manual: exactly what the agent may do in eac
 The pill under the composer sets how much the agent may do in this conversation. The default
 is **Full access**, where Roo never stops to ask for approval. In **Auto** and **Manual**, Roo
 asks you before the agent opens [Roo's own pages or a file on your computer](#roos-own-pages-and-local-files)
-in a tab. In **Manual**, the agent also asks in the chat before it changes anything.
+in a tab, changes something on the browser's settings or extensions pages, or
+[runs a script of its own](#the-agents-own-scripts). In **Manual**, the agent also asks in the chat
+before it changes anything.
 
 Each chat keeps its own mode, also after you close the panel or restart Roo, and a new chat
 starts in the mode you picked last. If you change the mode while the agent works, the step it
@@ -28,6 +30,8 @@ For a **native model agent** (a provider you added in Roo):
 |---|---|---|---|
 | Browser tools (read, click, type, navigate, tabs, downloads, documents…) | Yes | Yes | Yes; changes only after your go-ahead |
 | Roo's own pages and local files, opened or read in a tab | Yes | Only after you say yes | Only after you say yes |
+| Browser settings and extensions pages (`chrome://…`) | Yes | Reads freely; changes only after you say yes | Reads freely; changes only after you say yes |
+| The agent's own scripts (`run`) | Yes | Only after you say yes | Only after you say yes |
 | Server tools (playbooks, page watches, sandbox files) | Yes | Yes | Yes; changes only after your go-ahead |
 | Workspace folder: read, list, find, grep | Yes | Yes | Yes |
 | Workspace folder: write, edit, shell | Yes | No | Yes; only after your go-ahead |
@@ -71,7 +75,21 @@ address, a link, a script, a redirect or a tab that is already open.
 - A yes to a file covers that file, and a yes to Roo's own pages covers all of them, until the
   agent finishes its current run.
 - Files you attached and files in the folder you picked for the agent need no question.
-- In **Full access** nothing is asked.
+- The browser's own settings and extensions pages (`chrome://settings`, `chrome://extensions`)
+  open and can be read without a question. Roo asks before the agent clicks, types or runs a
+  script in one.
+- In **Full access** nothing is asked. Switching to it while a question is open answers that
+  question with yes.
+
+## The agent's own scripts
+
+With the `run` tool the agent can write a script that drives the browser. Such a script runs
+inside Roo itself, so it could also read and change your files, start programs and use the keys
+saved in Roo. In **Auto** and **Manual**, Roo therefore asks before the first one. A yes covers
+the scripts of the current run, and a yes to scripts is not a yes to a file or a page of Roo's
+that you refused. After a no the agent goes on with its other browser tools, which cover
+clicking, typing, reading and extracting without a script. Scripts that run only inside a web
+page need no question, because a page cannot reach your computer.
 
 Programs you connect to Roo's MCP server yourself have no access mode, so Roo does not ask for
 them.
