@@ -7,6 +7,7 @@ import {
   type ProcessTree,
   trackProcessTree,
 } from '../../lib/process-tree/process-tree'
+import { endWhenRooQuits } from '../../lib/process-tree/running-commands'
 import {
   DEFAULT_BASH_TIMEOUT,
   runFilesystemTool,
@@ -123,6 +124,7 @@ export function createBashTool(cwd: string): Tool {
         // Killing only the shell leaves a child (`npm test`, `sleep 5; echo`)
         // holding the output open, so the call would never return.
         const tree = trackProcessTree(proc)
+        const ended = endWhenRooQuits(tree, proc.pid)
         const stopped = Promise.withResolvers<void>()
         // The user pressing Stop ends the command too; without this it ran on
         // to its end or its timeout, unseen.
@@ -160,6 +162,7 @@ export function createBashTool(cwd: string): Tool {
         const exitCode = await proc.exited
         clearTimeout(timer)
         signal?.removeEventListener('abort', stop)
+        ended()
         tree.release()
         const note = opened ? `\n\n${openedNote(opened)}` : ''
 

@@ -32,6 +32,7 @@ import {
   type Leftovers,
   trackProcessTree,
 } from '../../lib/process-tree/process-tree'
+import { endWhenRooQuits } from '../../lib/process-tree/running-commands'
 
 export const SANDBOX_EXEC_PATH = '/usr/bin/sandbox-exec'
 /** Writable on macOS besides the workspace: system temp locations. */
@@ -259,6 +260,7 @@ export function runSandboxCommand(
     })
     // Reaches the background processes too after the shell has ended.
     const tree = trackProcessTree(child)
+    const ended = endWhenRooQuits(tree, child.pid)
     const stdout = new TailBuffer(limit)
     const stderr = new TailBuffer(limit)
     child.stdout?.on('data', (chunk: Buffer) => stdout.push(chunk))
@@ -298,6 +300,7 @@ export function runSandboxCommand(
       options.signal?.removeEventListener('abort', onAbort)
       if (forceKill) clearTimeout(forceKill)
       if (drain) clearTimeout(drain)
+      ended()
       tree.release()
     }
     const finish = (
@@ -328,6 +331,8 @@ export function runSandboxCommand(
     })
     child.once('exit', (exitCode, signal) => {
       if (aborted) return
+      // What is left was started in the background and keeps running.
+      ended()
       drain = setTimeout(() => {
         // Keep reading so a background writer never blocks on a full pipe,
         // but stop keeping its output and stop waiting for it.
