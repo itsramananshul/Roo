@@ -12,6 +12,7 @@ let home: string | null = null
 let homeSince: number | null = null
 let skippedAt: number | undefined
 const workingChats = new Set<string>()
+const stoppedChats: string[] = []
 const endedChats = new Map<string, 'completed' | 'failed'>()
 const rows = new Map<string, ScheduledJobRunRow>()
 
@@ -44,6 +45,10 @@ function setUp({ sinceStart = 60 * 60_000 } = {}) {
       workingChats.has(conversationId)
         ? 'running'
         : endedChats.get(conversationId),
+    endChat: async (conversationId) => {
+      stoppedChats.push(conversationId)
+      return workingChats.delete(conversationId)
+    },
     now: () => now,
     reconnectGraceMs: GRACE_MS,
   })
@@ -81,6 +86,7 @@ beforeEach(() => {
   skippedAt = undefined
   workingChats.clear()
   endedChats.clear()
+  stoppedChats.length = 0
   rows.clear()
 })
 
@@ -658,5 +664,99 @@ describe('a run whose end was never reported', () => {
     expect(claims.isHeldByAnother(run.runId, 'b')).toBe(false)
     claims.settle({ ...run, failed: true, retryInMinutes: 1 })
     expect(claims.liveRunIds()).toEqual([run.runId])
+  })
+})
+
+describe('deleting a task', () => {
+  it('ends its live run and leaves other tasks alone', async () => {
+    const claims = setUp()
+    open(claims, 'a')
+    const mine = claim('a')
+    const other = claim('a', { jobId: 'job-2' })
+    for (const each of [mine, other]) {
+      await claims.claim(each)
+      workingChats.add(each.conversationId)
+    }
+    claims.endJob(JOB)
+    await Bun.sleep(1)
+    expect(stoppedChats).toEqual([mine.conversationId])
+  })
+
+  it('ends a run no profile has picked up since its own one closed', async () => {
+    const claims = setUp()
+    const close = open(claims, 'a')
+    const run = claim('a')
+    await claims.claim(run)
+    workingChats.add(run.conversationId)
+    close()
+    await Bun.sleep(GRACE_MS * 3)
+    expect(stoppedChats).toEqual([])
+    claims.endJob(JOB)
+    await Bun.sleep(1)
+    expect(stoppedChats).toEqual([run.conversationId])
+  })
+})
+
+describe('stopping a run', () => {
+  const running = (run: RunClaim) => {
+    rows.set(run.runId, {
+      id: run.runId,
+      jobId: JOB,
+      status: 'running',
+    } as ScheduledJobRunRow)
+    workingChats.add(run.conversationId)
+  }
+
+  it('ends its agent and leaves nothing to retry or to take over', async () => {
+    const claims = setUp()
+    open(claims, 'a')
+    open(claims, 'b')
+    const run = claim('a')
+    await claims.claim(run)
+    running(run)
+    expect(await claims.stopRun(run.runId)).toBe(true)
+    expect(stoppedChats).toEqual([run.conversationId])
+    expect(rows.get(run.runId)).toMatchObject({
+      status: 'failed',
+      error: 'Cancelled by user',
+    })
+    expect(claims.stoppedRunIds()).toEqual([run.runId])
+    expect((await claims.claim(claim('b'))).state).toBe('done')
+    expect((await claims.claim(claim('b', { slot: 'daily-2' }))).state).toBe(
+      'granted',
+    )
+    claims.settle({ ...run, attempt: 1 })
+    expect(claims.stoppedRunIds()).toEqual([])
+    // Nothing is left to stop.
+    expect(await claims.stopRun(run.runId)).toBe(false)
+  })
+
+  it('closes a run nobody knows any more', async () => {
+    const run = claim('a')
+    running(run)
+    workingChats.clear()
+    const claims = setUp()
+    expect(await claims.stopRun(run.runId)).toBe(true)
+    expect(rows.get(run.runId)?.status).toBe('failed')
+  })
+
+  it('ends the agent of a run the server was not asked about', async () => {
+    const claims = setUp()
+    const run = claim('a')
+    running(run)
+    expect(await claims.stopRun(run.runId, run.conversationId)).toBe(true)
+    expect(stoppedChats).toEqual([run.conversationId])
+  })
+
+  it('leaves a run that ended long ago as it is', async () => {
+    const claims = setUp()
+    const run = claim('a')
+    running(run)
+    rows.set(run.runId, {
+      ...rows.get(run.runId),
+      status: 'completed',
+    } as never)
+    expect(await claims.stopRun(run.runId)).toBe(false)
+    expect(rows.get(run.runId)?.status).toBe('completed')
   })
 })
