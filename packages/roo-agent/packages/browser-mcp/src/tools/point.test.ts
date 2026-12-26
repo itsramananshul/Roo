@@ -100,7 +100,6 @@ function fakeTab(zoom = 1) {
         backendNodeId: 40,
         role: 'button',
         name: 'Sign in',
-        nth: 0,
         frameId: undefined,
       },
     ],

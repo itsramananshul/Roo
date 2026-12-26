@@ -73,7 +73,7 @@ describe('renderSnapshot', () => {
     )
   })
 
-  test('mints distinct nth for duplicate role+name within a frame', () => {
+  test('notes where each ref stood, also for the same role and name', () => {
     const refs = new RefMap()
     const nodes: AXNode[] = [
       ax('1', 'RootWebArea', { children: ['2', '3'] }),
@@ -82,16 +82,11 @@ describe('renderSnapshot', () => {
     ]
     renderSnapshot(nodes, { refs })
 
-    expect(refs.get('e1')).toMatchObject({
-      backendNodeId: 1,
-      nth: 0,
-      name: 'OK',
-    })
-    expect(refs.get('e2')).toMatchObject({
-      backendNodeId: 2,
-      nth: 1,
-      name: 'OK',
-    })
+    const [first, second] = [refs.get('e1'), refs.get('e2')]
+    expect(first).toMatchObject({ backendNodeId: 1, name: 'OK' })
+    expect(second).toMatchObject({ backendNodeId: 2, name: 'OK' })
+    expect([first?.place?.index, second?.place?.index]).toEqual([0, 1])
+    expect(first?.place?.content).toBe(second?.place?.content as string)
   })
 
   test('reuses refs for same-document backend nodes after insertion', () => {
