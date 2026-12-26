@@ -18,9 +18,14 @@ mock.module('@/lib/voice/voiceSettings', () => {
 
 const scope = globalThis as unknown as Record<string, unknown>
 const before = { window: scope.window, document: scope.document }
-const page = new EventTarget()
-scope.window = page
-scope.document = new EventTarget()
+type Listener = (event: unknown) => void
+const listeners = new Map<string, Listener>()
+scope.window = {
+  addEventListener: (type: string, listener: Listener) =>
+    listeners.set(type, listener),
+  removeEventListener: (type: string) => listeners.delete(type),
+}
+scope.document = { addEventListener: () => {} }
 scope.defineContentScript = (definition: unknown) => definition
 afterAll(() => {
   Object.assign(scope, before)
@@ -28,13 +33,14 @@ afterAll(() => {
 })
 
 const input = (type: string, init: Record<string, unknown> = {}) =>
-  page.dispatchEvent(
-    Object.assign(
-      new Event(type),
-      { ctrlKey: false, altKey: false, shiftKey: false, metaKey: false },
-      init,
-    ),
-  )
+  listeners.get(type)?.({
+    isTrusted: true,
+    ctrlKey: false,
+    altKey: false,
+    shiftKey: false,
+    metaKey: false,
+    ...init,
+  })
 
 it('tells the panel when the pointer shows a lost release', async () => {
   const script = (await import('@/entrypoints/voice-hotkey.content'))

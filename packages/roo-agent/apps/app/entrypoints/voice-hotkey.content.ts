@@ -56,7 +56,10 @@ export default defineContentScript({
       if (tracker.setShortcut(settings.shortcut) === 'release') send('cancel')
     })
 
+    // Only real key presses count. The page can dispatch made-up ones, and
+    // must not be able to turn the microphone on with them.
     const onKeyDown = (event: KeyboardEvent) => {
+      if (!event.isTrusted) return
       if (!settings.shortcutEnabled) return
       const edge = tracker.keyDown(event)
       if (edge === 'press') {
@@ -78,6 +81,7 @@ export default defineContentScript({
     }
 
     const onKeyUp = (event: KeyboardEvent) => {
+      if (!event.isTrusted) return
       if (tracker.keyUp(event) === 'release') send('up')
     }
 
@@ -85,6 +89,7 @@ export default defineContentScript({
     // and the panel would record on and on. The panel looks out for signs of
     // that itself, but the pointer is usually still over the page.
     const onPointerMove = (event: PointerEvent) => {
+      if (!event.isTrusted) return
       if (!showsShortcutReleased(event, settings.shortcut)) return
       window.removeEventListener('pointermove', onPointerMove, true)
       send('cancel')
