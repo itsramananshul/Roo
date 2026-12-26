@@ -9,8 +9,9 @@
  * Shipped as browser JavaScript for the same reason as mobile-markdown.ts:
  * the page has no build step, and the tests evaluate this exact text.
  *
- * A step counts as failed only when its final state is `output-error`, and
- * not when that error is the server's note that Stop cut it short. A
+ * A step counts as failed when its final state is `output-error`, unless that
+ * error is the server's note that Stop cut it short, or when its result says
+ * `isError`, which is how an MCP tool reports a failure. A
  * stream can report an error for a step and then its real result (ACP agents
  * once sent a tool-input-error before every tool's output), so a later input
  * or output for the same call clears the earlier error.
@@ -42,7 +43,9 @@ var RooStream = (function(){
   }
 
   function isFailed(part){
-    return !!part && isToolPart(part) && part.state === 'output-error' && part.errorText !== STOPPED_TEXT;
+    if (!part || !isToolPart(part)) return false;
+    if (part.state === 'output-available') return !!part.output && part.output.isError === true;
+    return part.state === 'output-error' && part.errorText !== STOPPED_TEXT;
   }
 
   /* Cut short by Stop: the server records it with STOPPED_TEXT, and a step

@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'bun:test'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import type { ToolInvocationState } from './getMessageSegments'
+import {
+  getMessageSegments,
+  type ToolInvocationState,
+} from './getMessageSegments'
 import { ToolBatch } from './ToolBatch'
 
 function stepText(state: ToolInvocationState): string {
@@ -29,5 +32,43 @@ describe('ToolBatch', () => {
     // A coding agent's step stays in this state while it runs.
     expect(stepText('input-streaming')).toContain('Running “bun test”')
     expect(stepText('output-available')).toContain('Ran “bun test”')
+  })
+
+  it('does not show a step whose tool reported an error as done', () => {
+    const [batch] = getMessageSegments(
+      {
+        id: 'a1',
+        role: 'assistant',
+        parts: [
+          {
+            type: 'dynamic-tool',
+            toolCallId: 't1',
+            toolName: 'navigate',
+            state: 'output-available',
+            input: { url: 'https://nosuch.example' },
+            output: {
+              content: [{ type: 'text', text: 'navigate failed' }],
+              isError: true,
+            },
+          },
+        ],
+      },
+      true,
+      true,
+    )
+    if (batch?.type !== 'tool-batch') throw new Error('expected a tool batch')
+    const render = (isStreaming: boolean) =>
+      renderToStaticMarkup(
+        createElement(ToolBatch, {
+          tools: batch.tools,
+          isLastBatch: true,
+          isLastMessage: true,
+          isStreaming,
+        }),
+      )
+
+    expect(render(true)).toContain('lucide-circle-x')
+    expect(render(true)).not.toContain('lucide-check')
+    expect(render(false)).toContain('0 of 1 steps done')
   })
 })
