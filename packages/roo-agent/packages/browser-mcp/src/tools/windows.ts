@@ -1,7 +1,8 @@
+import { tabOwnershipOf } from '@roo/browser-core/core/tab-ownership'
 import type { WindowInfo } from '@roo/browser-core/core/windows'
 import { z } from 'zod/v4'
 import { defineTool, errorResult, textResult } from './framework'
-import { tabHeldByOther } from './tab-guard'
+import { refuseClosingUserTabs, tabHeldByOther } from './tab-guard'
 
 const ACTIONS = ['list', 'create', 'close', 'activate'] as const
 
@@ -36,6 +37,11 @@ export const windows = defineTool({
       }
       case 'create': {
         const window = await ctx.session.windows.create()
+        // It comes with one new tab in front, the caller's like any it opens.
+        // Any other tab in it (a restored session) is the user's.
+        if (ctx.caller && window.activeTabId !== undefined) {
+          tabOwnershipOf(ctx.session).claim(window.activeTabId, ctx.caller)
+        }
         return textResult(`created window ${window.windowId}`, {
           action: 'create',
           window,
@@ -46,19 +52,31 @@ export const windows = defineTool({
           return errorResult('windows close: windowId is required.')
         }
         // Closing a window closes every tab in it. Refuse when one of them
-        // is a tab another agent is still working in.
+        // is a tab another agent is still working in, or the user's own.
         if (ctx.caller) {
-          const pages = await ctx.session.pages.list()
-          const foreign = pages.find(
-            (page) =>
-              page.windowId === args.windowId &&
-              tabHeldByOther(ctx.session, ctx.caller, page.tabId),
+          const pages = (await ctx.session.pages.list()).filter(
+            (page) => page.windowId === args.windowId,
+          )
+          const foreign = pages.find((page) =>
+            tabHeldByOther(ctx.session, ctx.caller, page.tabId),
           )
           if (foreign) {
             return errorResult(
               `windows close: window ${args.windowId} holds page ${foreign.pageId}, which another agent is working in. Close your own pages with tabs action="close" instead.`,
             )
           }
+          const window = (await ctx.session.windows.list()).find(
+            (entry) => entry.windowId === args.windowId,
+          )
+          const refusal = refuseClosingUserTabs(
+            ctx.session,
+            ctx.caller,
+            `window ${args.windowId}`,
+            pages.map((page) => page.tabId),
+            pages,
+            Math.max(0, (window?.tabCount ?? 0) - pages.length),
+          )
+          if (refusal) return errorResult(`windows close: ${refusal}`)
         }
         await ctx.session.windows.close(args.windowId)
         return textResult(`closed window ${args.windowId}`, {
