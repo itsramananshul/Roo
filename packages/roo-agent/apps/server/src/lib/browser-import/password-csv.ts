@@ -15,20 +15,29 @@
  * Windows can't delete a file another program has open, so a file that stays
  * is tried again after another TTL and on Done. The folders themselves are the
  * list of what is left, so every later start finds them again. Only files Roo
- * wrote are deleted; a folder goes once it is empty.
+ * wrote are deleted; a folder goes once it is empty. A folder's name holds the
+ * number of the process that made it, so one open Roo leaves the current
+ * export of another alone.
  * This is the only place decrypted passwords touch the disk.
  */
 
 import type { Dirent } from 'node:fs'
-import { mkdtemp, readdir, rmdir, unlink, writeFile } from 'node:fs/promises'
+import {
+  lstat,
+  mkdtemp,
+  readdir,
+  rmdir,
+  unlink,
+  writeFile,
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { BROWSERS, IMPORT_LIMITS } from './browsers'
 import type { ImportedLogin } from './types'
 
 const DIR_PREFIX = 'roo-password-import-'
-/** The prefix and the six characters mkdtemp adds. */
-const DIR_PATTERN = /^roo-password-import-[A-Za-z0-9]{6}$/
+/** Prefix, process number (not in older versions), six from mkdtemp. */
+const DIR_PATTERN = /^roo-password-import-(?:(\d+)-)?[A-Za-z0-9]{6}$/
 const FILE_PATTERN = /^Passwords from (.+?)(?: \(part \d+ of \d+\))?\.csv$/
 const HEADER = 'name,url,username,password,note'
 
@@ -95,6 +104,7 @@ export class PasswordExportFiles {
     string,
     { files: string[]; timer: ReturnType<typeof setTimeout> }
   >()
+  private nextSweep: ReturnType<typeof setTimeout> | undefined
 
   constructor(
     private readonly baseDir: string = tmpdir(),
@@ -108,7 +118,9 @@ export class PasswordExportFiles {
   ): Promise<PasswordExport> {
     const bodies = buildPasswordCsvFiles(logins)
     // mkdtemp creates the folder 0700: only this user can list or open it.
-    const directory = await mkdtemp(join(this.baseDir, DIR_PREFIX))
+    const directory = await mkdtemp(
+      join(this.baseDir, `${DIR_PREFIX}${process.pid}-`),
+    )
     const files: string[] = []
     try {
       for (const [index, body] of bodies.entries()) {
@@ -140,9 +152,13 @@ export class PasswordExportFiles {
     return left.length
   }
 
-  /** Removes export folders a previous server run left behind. */
+  /**
+   * Removes export folders a previous server run left behind. What another
+   * open Roo may still need is looked at again after a TTL.
+   */
   async sweepLeftovers(): Promise<void> {
     const entries = await list(this.baseDir)
+    let lookAgain = false
     await Promise.all(
       entries
         .filter((entry) => entry.isDirectory() && DIR_PATTERN.test(entry.name))
@@ -152,9 +168,37 @@ export class PasswordExportFiles {
           const files = (await list(directory))
             .filter((entry) => entry.isFile() && isExportName(entry.name))
             .map((entry) => join(directory, entry.name))
+          if (await this.neededElsewhere(directory, files)) {
+            lookAgain = true
+            return
+          }
           await this.remove(directory, files).catch(() => {})
         }),
     )
+    if (!lookAgain) return
+    clearTimeout(this.nextSweep)
+    this.nextSweep = setTimeout(() => void this.sweepLeftovers(), this.ttlMs)
+    this.nextSweep.unref?.()
+  }
+
+  /** Whether another open Roo may have made this export and not be done. */
+  private async neededElsewhere(
+    directory: string,
+    files: string[],
+  ): Promise<boolean> {
+    const pid = Number(DIR_PATTERN.exec(basename(directory))?.[1])
+    // This process knows its own exports, so its number is a reused one.
+    if (pid === process.pid || (pid && hasEnded(pid))) return false
+    // The number may be another program's by now, so age decides in the end.
+    const written = await Promise.all(
+      (files.length > 0 ? files : [directory]).map((path) =>
+        lstat(path).then(
+          (info) => info.mtimeMs,
+          () => 0,
+        ),
+      ),
+    )
+    return Date.now() - Math.max(...written) < this.ttlMs
   }
 
   private expireLater(directory: string, files: string[]): void {
@@ -188,6 +232,16 @@ export class PasswordExportFiles {
     this.exports.delete(directory)
     // Stays when the user keeps something of their own in it.
     await rmdir(directory).catch(() => {})
+  }
+}
+
+/** Whether a process has ended; any doubt counts as still running. */
+function hasEnded(pid: number): boolean {
+  try {
+    process.kill(pid, 0)
+    return false
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'ESRCH'
   }
 }
 
