@@ -78,14 +78,31 @@ side panel and on your phone, with the command, file, address or tool it is abou
 waits until you answer; there is no time limit.
 
 - A yes or no holds for exactly the same command, file, address or tool call until the reply is
-  finished. Another command is asked about again. Roo never picks "always allow" for you.
-- Reading files, searching, looking at websites and Roo's own tools need no card.
+  finished. Another command is asked about again, and a yes to changing a file does not cover
+  deleting it. Roo never picks "always allow" for you.
+- Some files decide what an agent may do without asking, such as `.claude/settings.json`,
+  `.codex`, `opencode.json` or `.mcp.json`. The card says so when an agent wants to change one,
+  and your yes counts for that one time only.
+- Reading files, searching and looking at websites need no card. Roo's own tools do not get this
+  second card: for them the rules of the access mode above apply.
+- A desktop notification has **Approve** and **Deny** only when it shows the whole question. For
+  a longer one, and for every question of a CLI agent, choose **Open** and answer in the panel.
 - **Stop** closes the card, and nothing is allowed. A scheduled task has nobody to ask, so
   what needs a yes is refused at once.
-- What a project's own settings already allow (for example `.claude/settings.json`) is not
-  asked about. OpenCode's rules for edits and commands in your configuration files may be
-  overridden by Roo's.
-- Another agent you added yourself decides on its own what it asks. Roo passes its questions
+
+What still runs without a card depends on the agent:
+
+- **Claude Code** does not ask about what a project's settings already allow
+  (`.claude/settings.json` and `.claude/settings.local.json`), and hooks set there run by
+  themselves.
+- **Codex** runs commands that only read inside its own protection, which blocks changes and
+  the internet, and does not ask about commands that a Codex rules file allows. When you
+  give it more access, that holds until the reply is finished.
+- **OpenCode** asks about every command, every change to a file and every tool of another tool
+  server, even if your OpenCode settings allow them. What your settings forbid stays
+  forbidden. Tools that a project or another plugin adds to OpenCode do not ask. If Roo cannot
+  make OpenCode ask, it does not start it in Auto or Manual and tells you.
+- **Another agent you added yourself** decides on its own what it asks. Roo passes its questions
   on, but cannot make an agent ask that never does. Check that agent's own settings.
 
 ## Roo's own pages and local files
