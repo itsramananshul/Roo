@@ -8,6 +8,7 @@ type Message = {
 let receive: (message: Message) => Promise<{ panel: string }>
 let panelOpen = false
 let opened = 0
+let closed = 0
 let relayed: Phase[] = []
 
 mock.module('@/lib/browser/toggleSidePanel', () => ({
@@ -16,6 +17,10 @@ mock.module('@/lib/browser/toggleSidePanel', () => ({
     opened += 1
     panelOpen = true
     return { opened: true }
+  },
+  closeSidePanel: async () => {
+    closed += 1
+    panelOpen = false
   },
 }))
 mock.module('@/lib/voice/hotkeyMessages', () => ({
@@ -45,6 +50,7 @@ beforeEach(() => {
   jest.useFakeTimers()
   panelOpen = false
   opened = 0
+  closed = 0
   relayed = []
   voicePushToTalk()
 })
@@ -77,9 +83,27 @@ it('opens a closed panel once the key has been held', async () => {
   expect(relayed).toEqual(['down', 'blur'])
 })
 
+it('closes the panel again when a character follows while it opens', async () => {
+  const down = send('down')
+  await pass(250)
+  await down
+  await send('cancel')
+  expect(closed).toBe(1)
+})
+
+it('leaves the panel open when the key was let go after the focus moved', async () => {
+  const down = send('down')
+  await pass(250)
+  await down
+  await send('blur')
+  await send('cancel')
+  expect(closed).toBe(0)
+})
+
 it('starts at once in a panel that is already open', async () => {
   panelOpen = true
   expect(await send('down')).toEqual({ panel: 'open' })
   await send('cancel')
   expect(relayed).toEqual(['down', 'cancel'])
+  expect(closed).toBe(0)
 })

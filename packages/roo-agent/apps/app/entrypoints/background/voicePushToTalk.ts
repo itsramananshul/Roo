@@ -1,4 +1,8 @@
-import { isSidePanelOpen, openSidePanel } from '@/lib/browser/toggleSidePanel'
+import {
+  closeSidePanel,
+  isSidePanelOpen,
+  openSidePanel,
+} from '@/lib/browser/toggleSidePanel'
 import {
   onVoiceMessage,
   type PushToTalkPanelState,
@@ -31,6 +35,8 @@ export function voicePushToTalk(): void {
   }
   /** A press that may still turn out to be typing instead of a hold. */
   let undecided: { tabId: number } | undefined
+  /** The tab whose panel the press opened, while the page has the focus. */
+  let openedFor: number | undefined
 
   onVoiceMessage('voice.pushToTalk', async ({ data, sender }) => {
     const tabId = sender.tab?.id
@@ -44,8 +50,13 @@ export function voicePushToTalk(): void {
         undecided = undefined
         return { panel: 'closed' }
       }
+      const typing = data.phase === 'cancel' && openedFor === tabId
+      openedFor = undefined
       await relay(tabId, data.phase)
-      return { panel: 'open' }
+      // A character typed while the panel was opening: the user is writing on
+      // the page, so the focus must not go to the panel.
+      if (typing) await closeSidePanel({ tabId, windowId })
+      return { panel: typing ? 'closed' : 'open' }
     }
 
     // Opening the panel takes the keyboard away from the page. A character
@@ -59,6 +70,7 @@ export function voicePushToTalk(): void {
     }
     if (undecided !== press) return { panel: 'closed' }
     undecided = undefined
+    openedFor = isOpen ? undefined : tabId
 
     await relay(tabId, 'down')
     return { panel: await ensurePanelOpen({ tabId, windowId }) }

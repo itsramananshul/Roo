@@ -69,6 +69,12 @@ mock.module('./micPermission', () => ({
   queryMicPermission: async () => 'granted',
 }))
 mock.module('@/lib/log-error', () => ({ logError: () => {} }))
+let closed: number[] = []
+mock.module('@/lib/browser/toggleSidePanel', () => ({
+  closeSidePanel: async ({ tabId }: { tabId: number }) => {
+    closed.push(tabId)
+  },
+}))
 let started = 0
 mock.module('./engines/recorderEngine', () => ({
   createRecorderEngine: () => ({
@@ -119,6 +125,7 @@ const relay = async (next: PushToTalkSignal) => {
 beforeEach(() => {
   stored = null
   started = 0
+  closed = []
   focused = true
   transcripts = []
 })
@@ -209,6 +216,37 @@ describe('a key that opened the panel and was let go meanwhile', () => {
 
     expect({ started, mode }).toEqual({ started: 1, mode: 'idle' })
     expect(transcripts).toEqual([])
+    // The page gets the focus back.
+    expect(closed).toEqual([THIS_TAB])
+  })
+
+  it('closes again if a character came while the panel was loading', async () => {
+    window.rooTakeEarlyKeys = () => [
+      input('keydown', true, 'KeyL'),
+      input('keyup', false, 'AltRight'),
+    ]
+    stored = signal('blur')
+    await openMessageBox()
+
+    expect({ started, closed }).toEqual({ started: 0, closed: [THIS_TAB] })
+  })
+
+  it('leaves a panel open that was open before the hold', async () => {
+    await openMessageBox()
+    await relay(signal('down'))
+    await relay(signal('blur'))
+    await send(input('keydown', true, 'KeyL'))
+
+    expect({ mode, closed }).toEqual({ mode: 'idle', closed: [] })
+  })
+
+  it('keeps the words when a key shows that it was let go unseen', async () => {
+    stored = signal('blur')
+    await openMessageBox()
+    await send(input('keydown', false, 'KeyE'))
+
+    expect(transcripts).toEqual([{ text: 'spoken words', hold: false }])
+    expect(closed).toEqual([])
   })
 
   it('leaves a later recording alone', async () => {
