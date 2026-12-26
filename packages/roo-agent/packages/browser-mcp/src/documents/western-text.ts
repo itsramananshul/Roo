@@ -258,34 +258,34 @@ const RULES: [characters: string, clear: string[], possible?: string[]][] = [
       `(?<=${START}O)_(?=[A-Z])`,
       `${START}_(?=(?:[st]|em|til|cause|twas|tis|n)${END})`,
       `(?<=[A-Za-z]{3}s)_${END}`,
-      `(?<=‘[^]{1,200})_${END}`,
+      `(?<=‘[^]{1,200}?)_${END}`,
       `${START}_(?=\\d\\d)`,
     ],
   ],
   [
     '‘',
-    [`${START}_(?=\\S[^]{0,200}’)`, `(?<=‚[^]{1,200})_${END}`],
+    [`${START}_(?=\\S[^]{0,200}?’)`, `(?<=‚[^]{1,200}?)_${END}`],
     [CONTRACTION, '(?<=ll)_', `${START}_(?=\\S)`],
   ],
-  ['‚', [`${START}_(?=\\S[^]{0,200}‘)`]],
+  ['‚', [`${START}_(?=\\S[^]{0,200}?‘)`]],
   [
     '“',
-    [`${START}(?<!\\d)_(?=\\S[^]{0,300}[”“])`, `(?<=„[^]{1,300})_${END}`],
-    [`(?<=“[^]{1,300})_${END}`, `${START}_(?=\\S)`],
+    [`${START}(?<!\\d)_(?=\\S[^]{0,300}?[”“])`, `(?<=„[^]{1,300}?)_${END}`],
+    [`(?<=“[^]{1,300}?)_${END}`, `${START}_(?=\\S)`],
   ],
   [
     '”',
     [
-      `(?<=[“„”][^]{0,300}\\S)_${END}`,
-      `${START}(?<!\\d)_(?=\\S[^]{0,300}”${END})`,
+      `(?<=[“„”][^]{0,300}?\\S)_${END}`,
+      `${START}(?<!\\d)_(?=\\S[^]{0,300}?”${END})`,
     ],
     [`(?<=\\S)_${END}`],
   ],
-  ['„', [`${START}(?<!\\d)_(?=\\S[^]{0,300}[“”])`], [`${START}_(?=\\S)`]],
-  ['«', [`${START}(?<!\\d)_(?=[^]{1,300}»)`, `(?<=»[^]{1,300})_${END}`]],
+  ['„', [`${START}(?<!\\d)_(?=\\S[^]{0,300}?[“”])`], [`${START}_(?=\\S)`]],
+  ['«', [`${START}(?<!\\d)_(?=[^]{1,300}?»)`, `(?<=»[^]{1,300}?)_${END}`]],
   [
     '»',
-    [`(?<=«[^»]{1,300})_${END}`, `${START}_(?=[^]{1,300}«)`],
+    [`(?<=«[^»]{1,300}?)_${END}`, `${START}_(?=[^]{1,300}?«)`],
     [`${START}_${END}`],
   ],
   ['–', [`_${END}`]],
@@ -316,12 +316,12 @@ const RULES: [characters: string, clear: string[], possible?: string[]][] = [
   ['ªº', [`(?<=[\\d@]\\.?|[nNM]\\.?)_${END}`]],
   [
     '¿',
-    [`${START}(?<!\\d)_(?=[A-Za-zÁÉÍÓÚ][^]{1,300}\\?)`],
+    [`${START}(?<!\\d)_(?=[A-Za-zÁÉÍÓÚ][^]{1,300}?\\?)`],
     [`${START}_(?=[A-ZÁÉÍÓÚ])`],
   ],
   [
     '¡',
-    [`${START}(?<!\\d)_(?=[A-Za-zÁÉÍÓÚ][^]{1,300}!)`],
+    [`${START}(?<!\\d)_(?=[A-Za-zÁÉÍÓÚ][^]{1,300}?!)`],
     [`${START}_(?=[A-ZÁÉÍÓÚ])`],
   ],
   ['‰', ['(?<=\\d[ \\xa0]?)_']],
@@ -346,7 +346,12 @@ interface Rule {
   possible?: RegExp
 }
 
-const RULE_OF = new Map<string, Rule>()
+/** The rules by byte. */
+const RULE_OF: (Rule | undefined)[] = new Array(256)
+const NO_BREAK_SPACE = 0xa0
+const CHARACTERS = new TextDecoder('windows-1252').decode(
+  Uint8Array.from({ length: 256 }, (_, byte) => byte),
+)
 for (const [characters, clear, possible] of RULES) {
   for (const character of characters) {
     const isLetter = /\p{L}/u.test(character) && !'ªº'.includes(character)
@@ -356,11 +361,11 @@ for (const [characters, clear, possible] of RULES) {
       // A small letter among capitals is another encoding's capital.
       return new RegExp(isLower ? `(?<![A-Z]{2})${place}(?![A-Z])` : place, 'y')
     }
-    RULE_OF.set(character, {
+    RULE_OF[CHARACTERS.indexOf(character)] = {
       isLetter,
       clear: compile(clear),
       possible: possible && compile(possible),
-    })
+    }
   }
 }
 
@@ -374,10 +379,11 @@ export function decodeWesternText(bytes: Uint8Array): string | null {
     (bytes.byteOffset + bytes.length - wordStart) >> 2,
   )
   const cutAt = cutCharacterStart(bytes, text)
-  const clearlyUsed = new Set<string>()
-  const doubtful = new Set<string>()
-  let clearLetter = false
-  let doubtfulEnd = false
+  const isClearlyUsed = new Uint8Array(256)
+  const isDoubtful = new Uint8Array(256)
+  let hasClear = false
+  let hasClearLetter = false
+  let hasDoubtfulEnd = false
   let previousLetter = -2
 
   for (
@@ -385,8 +391,8 @@ export function decodeWesternText(bytes: Uint8Array): string | null {
     i !== -1;
     i = nextSpecial(bytes, words, i + 1)
   ) {
-    const character = text[i]
-    const rule = RULE_OF.get(character)
+    const byte = bytes[i]
+    const rule = RULE_OF[byte]
     if (!rule) return null
     const isClear = fitsAt(rule.clear, text, i)
     if (!isClear && !(rule.possible && fitsAt(rule.possible, text, i))) {
@@ -399,25 +405,24 @@ export function decodeWesternText(bytes: Uint8Array): string | null {
       previousLetter = i
     }
     if (i >= cutAt) {
-      doubtfulEnd = true
+      hasDoubtfulEnd = true
     } else if (isClear) {
-      clearlyUsed.add(character)
-      clearLetter ||= rule.isLetter
+      isClearlyUsed[byte] = 1
+      hasClear = true
+      hasClearLetter ||= rule.isLetter
     } else {
-      doubtful.add(character)
+      isDoubtful[byte] = 1
     }
   }
 
-  if (doubtfulEnd && clearlyUsed.size === 0) return null
-  for (const character of doubtful) {
-    const isBacked = RULE_OF.get(character)?.isLetter
-      ? clearlyUsed.has(character)
-      : character === '\xa0'
-        ? clearLetter
-        : clearlyUsed.size > 0
-    if (!isBacked) return null
+  if (hasDoubtfulEnd && !hasClear) return null
+  const isBacked = (byte: number) => {
+    if (RULE_OF[byte]?.isLetter) return isClearlyUsed[byte] === 1
+    return byte === NO_BREAK_SPACE ? hasClearLetter : hasClear
   }
-  return text
+  return isDoubtful.every((doubtful, byte) => !doubtful || isBacked(byte))
+    ? text
+    : null
 }
 
 function fitsAt(place: RegExp, text: string, index: number): boolean {
