@@ -35,6 +35,7 @@ const { ChatInput } = await import('./ChatInput')
 
 let text = ''
 let caret = 0
+let sent: string[] = []
 
 function Composer({ draft }: { draft: string }) {
   const [input, setInput] = useState(draft)
@@ -44,7 +45,7 @@ function Composer({ draft }: { draft: string }) {
     input,
     status: 'ready',
     onInputChange: setInput,
-    onSubmit: () => {},
+    onSubmit: () => sent.push(input),
     onStop: () => {},
     selectedTabs: [],
     onToggleTab: () => {},
@@ -59,12 +60,23 @@ async function open(draft = '', position = draft.length) {
   await act(async () => root.render(createElement(Composer, { draft })))
 }
 
+/** The handlers React attached to the element. */
+function handlers(selector: string) {
+  const element = document.querySelector(selector) as HTMLElement
+  const key = Object.keys(element).find((each) =>
+    each.startsWith('__reactProps$'),
+  )
+  return (
+    element as unknown as Record<
+      string,
+      Record<string, (event: unknown) => void>
+    >
+  )[key ?? '']
+}
+
 /** Types `value` at the caret, one character at a time. */
 async function type(value: string) {
   const field = document.querySelector('textarea') as HTMLTextAreaElement
-  const key = Object.keys(field).find((each) =>
-    each.startsWith('__reactProps$'),
-  )
   for (const character of value) {
     const next = text.slice(0, caret) + character + text.slice(caret)
     caret += 1
@@ -73,15 +85,13 @@ async function type(value: string) {
       configurable: true,
     })
     await act(async () => {
-      const props = (
-        field as unknown as Record<string, { onChange(event: unknown): void }>
-      )[key ?? '']
-      props?.onChange({ target: { value: next } })
+      handlers('textarea').onChange({ target: { value: next } })
     })
   }
 }
 
 beforeEach(() => {
+  sent = []
   const container = document.createElement('div')
   document.body.appendChild(container)
   root = createRoot(container)
@@ -123,5 +133,29 @@ describe('typing @ in the composer', () => {
     await act(async () => picker.onToggleTab({ id: 1 } as chrome.tabs.Tab))
     await type(' ')
     expect(picker.isOpen).toBe(true)
+  })
+
+  it('sends the message written on after a tab was picked', async () => {
+    await open()
+    await type('compare @zebra')
+    await act(async () => picker.onToggleTab({ id: 1 } as chrome.tabs.Tab))
+    await type(' with the others')
+    expect(picker.isOpen).toBe(false)
+    await act(async () =>
+      handlers('form').onSubmit({ preventDefault: () => {} }),
+    )
+    expect(sent).toEqual(['compare @zebra with the others'])
+  })
+
+  it('offers the tabs again for a second @ after a pick', async () => {
+    await open()
+    await type('compare @zebra')
+    await act(async () => picker.onToggleTab({ id: 1 } as chrome.tabs.Tab))
+    await type(' @li')
+    expect(picker.isOpen).toBe(true)
+    expect(picker.filterText).toBe('li')
+    await type(' ')
+    expect(picker.isOpen).toBe(false)
+    expect(text).toBe('compare @zebra @li ')
   })
 })
