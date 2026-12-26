@@ -7,16 +7,13 @@
  */
 
 import {
-  asksPerson,
   type ColumnFact,
   columnFacts,
   isTotal,
   listsGoods,
-  ownerOf,
 } from './fill-columns'
 import { conceptFromText, normalizeLabel } from './fill-concepts'
-import { aboutOf } from './fill-subjects'
-import { contactRole } from './fill-text-people'
+import { asksPerson, mentionsPerson, ownedFacts } from './fill-row-owners'
 
 export interface RowFact extends ColumnFact {
   /** The value is the end of its line, so it may go on in the next one. */
@@ -102,7 +99,9 @@ function markedPairs(row: readonly Cell[]): Pair[] {
   const close = () => {
     if (!open) return
     const { key, values } = open
-    if (values.length === 1 || (values.length > 1 && isAddress(key)))
+    // Without a value it may say whom the row is about, see withOwners().
+    if (values.length === 0) pairs.push({ key, value: '' })
+    else if (values.length === 1 || (values.length > 1 && isAddress(key)))
       pairs.push({ key, value: values.join(', ') })
     open = undefined
   }
@@ -116,7 +115,12 @@ function markedPairs(row: readonly Cell[]): Pair[] {
     } else if (cell.kind === 'label' && (cell.sure || !answers)) {
       close()
       open = { key: cell.text, values: [] }
-    } else if (cell.kind !== 'empty') open?.values.push(cell.text)
+    } else if (cell.kind !== 'empty') {
+      if (open) open.values.push(cell.text)
+      // "Spouse | First name: | Bob"
+      else if (pairs.length === 0 && mentionsPerson(cell.text))
+        open = { key: cell.text, values: [] }
+    }
     previous = cell
   }
   close()
@@ -133,7 +137,10 @@ function rowPairs(row: readonly Cell[]): Pair[] {
     if (first.kind === 'label' && !first.sure && isHeading(second)) return []
     // "Applicant | First name: Ada" is about the first name.
     if (second.kind === 'both' && isKnown(second.key))
-      return [{ key: second.key, value: second.value }]
+      return [
+        ...(mentionsPerson(first.text) ? [{ key: first.text, value: '' }] : []),
+        { key: second.key, value: second.value },
+      ]
     // Above the first column of a table stands nothing: " | Q1 | Q2".
     if (first.kind === 'text' && row[0].kind === 'empty') return []
     return [{ key: first.text, value: second.text }]
@@ -190,21 +197,13 @@ function headedPairs(
   return columnFacts(
     heading.map((cell) => cell.text),
     heading.map((_, at) => below[0][at]?.text ?? ''),
-  ).filter(({ key }) => LABEL.test(key))
+  ).filter(({ key, other }) => other || LABEL.test(key))
 }
 
 /** "Emergency contact: | Grace | Phone: | 555": that is Grace's phone. */
 function withOwners(pairs: readonly Pair[]): Pair[] {
-  let owner: string | undefined
-  return pairs.map((pair) => {
-    const { key } = pair
-    const about = aboutOf(key)
-    if (about.people.length > 0) {
-      owner = about.bare || contactRole(key) ? ownerOf(key) : undefined
-      return pair
-    }
-    return owner ? { ...pair, key: `${owner} ${key}` } : pair
-  })
+  const facts = pairs.length > 1 ? ownedFacts(pairs, false) : pairs
+  return facts.filter(({ value }) => value)
 }
 
 /** The facts of every table row, by its index in `lines`. */

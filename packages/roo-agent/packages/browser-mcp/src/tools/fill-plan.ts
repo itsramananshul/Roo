@@ -60,6 +60,8 @@ export interface Fact {
   value: string
   /** 0..1: how sure we are the value belongs to the key. */
   confidence: number
+  /** About somebody no rule knows: only for a field with the very same label. */
+  sameLabel?: true
   /** Where it came from: "data", "text", "row", "derived from name", ... */
   origin: string
   /** A JSON number: "." can only be its decimal point. */
@@ -251,7 +253,7 @@ type AddFact = (
   value: string,
   confidence: number,
   origin?: string,
-  more?: Pick<Fact, 'written' | 'next'>,
+  more?: Pick<Fact, 'written' | 'next' | 'sameLabel'>,
 ) => void
 
 const PAGE_LINE = /^(?:page|seite) \d+(?: ?(?:\/|of|von) ?\d+)?$/i
@@ -335,14 +337,17 @@ function labelledFacts(
     }
     for (const fact of tables.get(index) ?? labelIn(line)) {
       if (fact.perhaps && !anyAmount) continue
-      const { key, value, last } = fact
+      const { key, value, last, sameLabel } = fact
       // "Address:" followed by more unlabelled lines is one address.
       const more =
         last && conceptFromText(key)?.concept === 'street-address'
           ? followingLines(lines, index, 4)
           : []
       const next = last ? continuation(lines, index, value) : undefined
-      add(key, [value, ...more].join(', '), 0.9, undefined, { next })
+      add(key, [value, ...more].join(', '), 0.9, undefined, {
+        next,
+        sameLabel,
+      })
     }
   }
 }
@@ -468,6 +473,7 @@ const statesTotal = (text: string, facts: readonly Fact[]) =>
  */
 export function factsFromText(text: string): Fact[] {
   const facts: Fact[] = []
+  const seen = new Set<string>()
   const rawLines = text
     .replace(/\r\n?/g, '\n')
     .replace(/\u00a0/g, ' ')
@@ -477,7 +483,8 @@ export function factsFromText(text: string): Fact[] {
     const clean = value.trim()
     if (!clean) return
     const label = normalizeLabel(key)
-    if (facts.some((fact) => normalizeLabel(fact.key) === label)) return
+    if (seen.has(label)) return
+    seen.add(label)
     facts.push({
       key,
       value: clean,
@@ -485,6 +492,7 @@ export function factsFromText(text: string): Fact[] {
       origin,
       ...(more?.written && { written: more.written }),
       ...(more?.next && { next: more.next }),
+      ...(more?.sameLabel && { sameLabel: true as const }),
     })
   }
   const parts = otherPeopleParts(lines)
@@ -509,6 +517,7 @@ export function factConcept(key: string): Concept | undefined {
 
 /** Whether a fact is about the person filling the form. */
 function isOwn(fact: Fact): boolean {
+  if (fact.sameLabel) return false
   const about = aboutOf(fact.key, true)
   return about.people.length + about.things.length === 0
 }
@@ -784,8 +793,10 @@ function findFact(
     .filter(Boolean)
   const ownField = about.people.length + about.things.length === 0
   const leaf = (fact: Fact) => fact.key.split('.').pop() ?? fact.key
-  const candidates = facts.filter((fact) =>
-    sameSubject(about, aboutOf(fact.key, true), concept !== undefined),
+  const candidates = facts.filter(
+    (fact) =>
+      !fact.sameLabel &&
+      sameSubject(about, aboutOf(fact.key, true), concept !== undefined),
   )
   // "Name" can ask for a person's or a company's name; so can "company.name".
   const otherName = (fact: Fact) => {
