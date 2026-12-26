@@ -12,6 +12,7 @@ import type { ChatAccessMode } from '@roo/shared/schemas/agent'
 import type { BrowserContext } from '@roo/shared/schemas/browser-context'
 import { accessModeSection } from '../../../agent/access-mode-rules'
 import { getDataDir } from '../../data-dir'
+import { expandHome } from '../../expand-home'
 import type { AcpAgentDefinition } from '../agent-types'
 import { DANGEROUS_ALLOW_MODE_CANDIDATES } from '../host-acp/config'
 import {
@@ -94,7 +95,7 @@ export async function buildAcpAgentPolicy(
   )
   return {
     adapter,
-    cwd: input.agent.workingDirectory?.trim() || workspace,
+    cwd: expandHome(input.agent.workingDirectory?.trim() || workspace),
     sessionKey: deriveAcpSessionKey(input.agent.id, input.conversationId),
     agentRegistryOverrides: { [adapter]: launcher.argv },
     ...(launcher.env ? { agentProcessEnv: launcher.env } : {}),

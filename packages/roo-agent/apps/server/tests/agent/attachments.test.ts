@@ -5,13 +5,15 @@
 
 import { describe, expect, it } from 'bun:test'
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { homedir, tmpdir } from 'node:os'
+import { join, relative } from 'node:path'
+import { resolveReadableDocumentPath } from '@roo/browser-mcp/documents/read-policy'
 import { createBrowserOutputFileAccess } from '@roo/browser-mcp/output-file'
 import {
   formatAttachmentsForPrompt,
   prepareAttachments,
+  scopeDocumentReads,
 } from '../../src/agent/attachments'
 
 const toBase64 = (bytes: Uint8Array) => Buffer.from(bytes).toString('base64')
@@ -67,6 +69,25 @@ function run(argv) {
     rmSync(dir, { recursive: true, force: true })
   }
 }
+
+describe('scopeDocumentReads', () => {
+  it('reads files in a working folder given with ~', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'roo-home-folder-'))
+    try {
+      writeFileSync(join(dir, 'notes.txt'), 'notes')
+      const access = createBrowserOutputFileAccess()
+      scopeDocumentReads(access, {
+        readOnly: false,
+        workspaceDir: `~/${relative(homedir(), dir)}`,
+      })
+      expect(
+        await resolveReadableDocumentPath('notes.txt', access),
+      ).toMatchObject({ root: 'workspace' })
+    } finally {
+      rmSync(dir, { recursive: true })
+    }
+  })
+})
 
 describe('prepareAttachments', () => {
   it('keeps images as images for a vision model and folds documents into text', async () => {

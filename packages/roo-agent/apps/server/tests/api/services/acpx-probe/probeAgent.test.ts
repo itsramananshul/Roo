@@ -4,6 +4,8 @@
  */
 
 import { beforeEach, describe, expect, it, mock } from 'bun:test'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
 import { HOST_ACP_ADAPTER_CONFIG } from '../../../../src/lib/agents/host-acp/config'
 
 interface CapturedCall {
@@ -121,6 +123,12 @@ describe('probeAcpAgent — input shape', () => {
     nextResult = baseProbeResult()
     await probeAcpAgent({ type: 'claude' })
     expect(lastCall?.cwd).toBe(os.homedir())
+  })
+
+  it('expands ~ in the working folder', async () => {
+    nextResult = baseProbeResult()
+    await probeAcpAgent({ type: 'custom', command: 'my-agent', cwd: '~/proj' })
+    expect(lastCall?.cwd).toBe(join(homedir(), 'proj'))
   })
 
   it('passes a custom agent env beside the command, never inside it', async () => {

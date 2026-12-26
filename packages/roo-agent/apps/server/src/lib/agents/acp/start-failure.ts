@@ -5,6 +5,7 @@
  */
 
 import { existsSync } from 'node:fs'
+import { expandHome } from '../../expand-home'
 
 /** Exit code of `env` and of shells for a command that does not exist. */
 const COMMAND_NOT_FOUND = 127
@@ -49,7 +50,8 @@ export function describeStartFailure(
   const has = (code: string) => chain.some((e) => e.detailCode === code)
 
   // A missing folder fails exactly like a missing program.
-  if (workingDirectory?.trim() && !existsSync(workingDirectory.trim())) {
+  const folder = workingDirectory?.trim()
+  if (folder && !existsSync(expandHome(folder))) {
     return `${agentName} could not start because its working folder no longer exists. Choose another folder for it, then send your message again.`
   }
   if (
