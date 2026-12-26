@@ -22,8 +22,10 @@ import {
   type Concept,
   conceptFromAutocomplete,
   conceptFromText,
+  isPhonePart,
   isSensitiveAutocomplete,
   isSensitiveLabel,
+  mentionsPhone,
   normalizeLabel,
   parseBoolean,
 } from './fill-concepts'
@@ -660,12 +662,40 @@ export interface FieldConcept {
   via: string
 }
 
+const isChoice = (field: FormField) =>
+  field.kind === 'select' ||
+  field.kind === 'radio' ||
+  field.kind === 'custom-select'
+
+/**
+ * What a type=tel box asks for. Such boxes also hold a part of a phone
+ * number, a fax number or another number ("ZIP code"), if their text says so.
+ */
+function telFieldConcept(field: FormField): FieldConcept {
+  const sources: Array<[string, string]> = [
+    [field.label, 'label'],
+    [field.name, 'name'],
+    [field.htmlId, 'id'],
+  ]
+  for (const [text, source] of sources) {
+    const named =
+      normalizeLabel(text) === 'country code'
+        ? 'tel-country-code'
+        : conceptFromText(text)?.concept
+    if (named && (isPhonePart(named) || !mentionsPhone(text)))
+      return { concept: named, confidence: 0.9, via: `${source} "${text}"` }
+    if (named) break
+  }
+  return { concept: 'tel', confidence: 0.9, via: 'type=tel' }
+}
+
 /** Which concept a form field asks for, strongest evidence first. */
 export function fieldConcept(field: FormField): FieldConcept | undefined {
   const auto = field.autocomplete
     ? conceptFromAutocomplete(field.autocomplete)
     : undefined
-  if (auto)
+  // A list of calling codes is often a list of countries: see its label.
+  if (auto && !(auto === 'tel-country-code' && isChoice(field)))
     return {
       concept: auto,
       confidence: 0.97,
@@ -673,8 +703,7 @@ export function fieldConcept(field: FormField): FieldConcept | undefined {
     }
   if (field.inputType === 'email')
     return { concept: 'email', confidence: 0.95, via: 'type=email' }
-  if (field.inputType === 'tel')
-    return { concept: 'tel', confidence: 0.9, via: 'type=tel' }
+  if (field.inputType === 'tel') return telFieldConcept(field)
   if (field.inputType === 'url') {
     const named = conceptFromText(`${field.label} ${field.name}`)?.concept
     const concept = named === 'linkedin' || named === 'github' ? named : 'url'
@@ -750,6 +779,8 @@ export interface FillPlanOptions {
   unclearAmounts?: boolean
   /** Internal: set by buildFillPlan when the form has separate city/postcode fields. */
   splitAddress?: boolean
+  /** Internal: boxes that together hold one phone number. */
+  splitPhone?: ReadonlySet<string>
 }
 
 export interface FillPlan {
@@ -793,20 +824,25 @@ function findFact(
     sameSubject(about, aboutOf(fact.key, true), concept !== undefined),
   )
   // "Name" can ask for a person's or a company's name; so can "company.name".
-  const otherName = (fact: Fact) => {
+  const otherDetail = (fact: Fact) => {
     const kinds = [concept?.concept, factConcept(fact.key)]
-    return kinds.includes('name') && kinds.includes('organization')
+    return (
+      (kinds.includes('name') && kinds.includes('organization')) ||
+      // A box for the area code may sit behind the label "Phone".
+      (isPhonePart(kinds[0]) && kinds[1] === 'tel')
+    )
   }
   const direct =
     facts.find(
       (fact) =>
         labels.includes(normalizeLabel(fact.key)) &&
-        !otherName(fact) &&
+        !otherDetail(fact) &&
         // Read like the label it equals, not like a path.
         sameSubject(about, aboutOf(fact.key), true),
     ) ??
     candidates.find(
-      (fact) => labels.includes(normalizeLabel(leaf(fact))) && !otherName(fact),
+      (fact) =>
+        labels.includes(normalizeLabel(leaf(fact))) && !otherDetail(fact),
     )
   if (direct) {
     return { fact: direct, confidence: 0.95, concept: concept?.concept }
@@ -817,6 +853,20 @@ function findFact(
       : candidates.find((item) => factConcept(item.key) === concept.concept)
     if (fact)
       return { fact, confidence: concept.confidence, concept: concept.concept }
+    // "Phone country code" with a list of countries to choose from.
+    const country =
+      ownField &&
+      concept.concept === 'tel-country-code' &&
+      isChoice(field) &&
+      /\bcountry\b/.test(labels.join(' '))
+        ? derived.find((item) => item.concept === 'country')
+        : undefined
+    if (country)
+      return {
+        fact: country,
+        confidence: concept.confidence,
+        concept: 'country',
+      }
     // {"emergency contact": "Grace Hopper"} gives the name, nothing else.
     const named =
       !ownField && concept.concept === 'name'
@@ -995,6 +1045,19 @@ function entryFor(
     )
   }
   const { fact } = found
+  const ownBox = [field.name, field.htmlId].some(
+    (text) => normalizeLabel(text) === normalizeLabel(fact.key),
+  )
+  if (
+    options.splitPhone?.has(field.id) &&
+    !override &&
+    !(ownBox && normalizeLabel(field.label) !== normalizeLabel(fact.key)) &&
+    factConcept(fact.key) === 'tel'
+  ) {
+    return skipEntry(base, 'one of several boxes for one phone number', {
+      concept: 'tel',
+    })
+  }
   const confidence = found.confidence * fact.confidence
   const common: EntryCommon = {
     ...(found.concept && { concept: found.concept }),
@@ -1013,11 +1076,7 @@ function entryFor(
   if (field.kind === 'checkbox') {
     return checkboxEntry(field, value, base, common, confidence)
   }
-  if (
-    field.kind === 'select' ||
-    field.kind === 'radio' ||
-    field.kind === 'custom-select'
-  ) {
+  if (isChoice(field)) {
     return choiceEntry(
       field,
       value,
@@ -1064,6 +1123,34 @@ function entryFor(
   }
 }
 
+/** Three or more phone boxes in a row behind one label hold one number. */
+function splitPhoneBoxes(fields: readonly FormField[]): Set<string> {
+  const split = new Set<string>()
+  let run: FormField[] = []
+  const close = () => {
+    if (run.length >= 3) for (const field of run) split.add(field.id)
+    run = []
+  }
+  for (const field of fields) {
+    const phone =
+      field.kind === 'text' &&
+      normalizeLabel(field.label) !== '' &&
+      fieldConcept(field)?.concept === 'tel'
+    const last = run.at(-1)
+    if (
+      !phone ||
+      (last &&
+        (last.label !== field.label ||
+          last.section !== field.section ||
+          last.frame !== field.frame))
+    )
+      close()
+    if (phone) run.push(field)
+  }
+  close()
+  return split
+}
+
 /** Builds the fill plan for every field, in document order. */
 export function buildFillPlan(
   fields: readonly FormField[],
@@ -1105,6 +1192,9 @@ export function buildFillPlan(
   const numberStyle = numberStyleOf(written)
   const unclearAmounts =
     facts.some((fact) => fact.unclearAmounts) || hasUnclearAmounts(written)
+  const splitPhone = splitPhoneBoxes(
+    considered.filter((field) => isOwnField(field.id)),
+  )
   const entries = considered.map((field) => {
     const { own = facts, derived = [] } = sided.get(fieldSide(field)) ?? {}
     return entryFor(field, aboutField(field.id), own, derived, {
@@ -1112,6 +1202,7 @@ export function buildFillPlan(
       numberStyle,
       unclearAmounts,
       splitAddress,
+      splitPhone,
     })
   })
 

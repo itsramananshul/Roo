@@ -277,7 +277,7 @@ export function adaptTextValue(
   }
   if (type === 'number' || type === 'range') {
     // The dashes and spaces of a phone number are not signs or separators.
-    if (concept === 'tel' && /\d/.test(value))
+    if ((concept === 'tel' || concept === 'fax') && /\d/.test(value))
       return { value: value.replace(/\D/g, ''), confidence: 0.9 }
     const read = readNumber(value, {
       ...numbers,
@@ -297,7 +297,8 @@ export function adaptTextValue(
   // A text area shows line breaks, so the paragraphs of a letter stay.
   const text =
     field.kind === 'textarea' ? raw.replace(/\r\n?/g, '\n').trim() : value
-  return adaptConstrained(text, type === 'tel' || concept === 'tel', field)
+  const phone = type === 'tel' || concept === 'tel' || concept === 'fax'
+  return adaptConstrained(text, phone, field)
 }
 
 const DATE_INPUTS = new Set(['date', 'month', 'datetime-local'])
