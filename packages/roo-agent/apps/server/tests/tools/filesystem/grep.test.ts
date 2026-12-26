@@ -161,6 +161,24 @@ describe('filesystem_grep', () => {
     expect(result.text).toContain('Unable to read file')
   })
 
+  it('matches the end of a line in files with Windows line breaks', async () => {
+    await writeFile(join(tmpDir, 'win.txt'), 'alpha foo\r\nbeta\r\n')
+    const inFolder = await exec({ pattern: 'foo$', context: 1 })
+    expect(inFolder.text).toBe('win.txt:1:alpha foo\nwin.txt-2-beta')
+    const inFile = await exec({ pattern: 'foo$', path: 'win.txt' })
+    expect(inFile.text).toBe('win.txt:1:alpha foo')
+  })
+
+  it('finds the carriage returns of Windows line breaks', async () => {
+    await writeFile(join(tmpDir, 'unix.txt'), 'alpha foo\nbeta\n')
+    await writeFile(join(tmpDir, 'win.txt'), 'alpha foo\r\nbeta\r\n')
+    const both = 'win.txt:1:alpha foo\nwin.txt:2:beta'
+    expect((await exec({ pattern: '\\r$' })).text).toBe(both)
+    expect((await exec({ pattern: '\\r' })).text).toBe(both)
+    expect((await exec({ pattern: '\r', literal: true })).text).toBe(both)
+    expect((await exec({ pattern: 'foo\\r' })).text).toBe('win.txt:1:alpha foo')
+  })
+
   it('names the files it left out for their size', async () => {
     await writeFile(
       join(tmpDir, 'large.log'),
