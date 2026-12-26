@@ -288,27 +288,58 @@ export function parseMarkdownBlocks(markdown: string): DocBlock[] {
   return blocks
 }
 
-const INLINE =
-  /(\*\*|__)(.+?)\1|(\*|_)(?!\s)(.+?)(?<!\s)\3|`([^`]+)`|\[([^\]]+)\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g
+/**
+ * "_" inside a word, a file name or an address is part of it (user_id,
+ * a_b@x.com, __init__.py), so it only marks text at the edges of words.
+ */
+const UNDERSCORE_OPENS = String.raw`(?<![\p{L}\p{N}_]|[\p{L}\p{N}][./\\@])`
+const UNDERSCORE_CLOSES = String.raw`(?![\p{L}\p{N}_]|[./\\@][\p{L}\p{N}])`
+/**
+ * "*" inside a sum is a times sign (5*3, width*height). Scripts written
+ * without spaces around words are left out: emphasis touches its neighbours there.
+ */
+const FACTOR = String.raw`\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}\d`
+const NOT_TIMES = String.raw`(?!(?<=[${FACTOR})])\*[${FACTOR}(])`
+const NOT_POWER = String.raw`(?!(?<=\d)\*\*\d)`
+
+const INLINE = new RegExp(
+  [
+    // Bare web addresses stay as they are.
+    String.raw`(?:https?:\/\/|www\.)[^\s<>[\]\x60]+`,
+    String.raw`${NOT_POWER}\*\*(?<boldStar>.+?)${NOT_POWER}\*\*(?!\*)`,
+    String.raw`${UNDERSCORE_OPENS}__(?=_?[^\s_])(?<boldLine>.+?)(?<!\s)__${UNDERSCORE_CLOSES}`,
+    String.raw`(?<!\*)${NOT_TIMES}\*(?![\s*])(?<italicStar>.+?)(?<=[^\s*]|[^*]\*\*)${NOT_TIMES}\*(?!\*)`,
+    String.raw`${UNDERSCORE_OPENS}_(?![\s_])(?<italicLine>.+?)(?<!\s)_${UNDERSCORE_CLOSES}`,
+    String.raw`\x60(?<code>[^\x60]+)\x60`,
+    String.raw`\[(?<label>[^\]]+)\]\((?<link>[^)\s]+)(?:\s+"[^"]*")?\)`,
+  ].join('|'),
+  'gu',
+)
 
 /** Splits inline Markdown into runs: **bold**, *italic*, `code`, [text](url). */
 export function parseInline(text: string): InlineRun[] {
   const runs: InlineRun[] = []
   let last = 0
   for (const match of text.matchAll(INLINE)) {
+    const { boldStar, boldLine, italicStar, italicLine, code, label, link } =
+      match.groups ?? {}
+    const bold = boldStar ?? boldLine
+    const italic = italicStar ?? italicLine
+    let found: InlineRun[]
+    if (bold !== undefined) {
+      found = parseInline(bold).map((run) => ({ ...run, bold: true }))
+    } else if (italic !== undefined) {
+      found = parseInline(italic).map((run) => ({ ...run, italic: true }))
+    } else if (code !== undefined) {
+      found = [{ text: code, code: true }]
+    } else if (label !== undefined) {
+      found = [{ text: label, link }]
+    } else {
+      continue // A bare web address: part of the text around it.
+    }
     const start = match.index ?? 0
     if (start > last) runs.push({ text: text.slice(last, start) })
-    if (match[2] !== undefined) {
-      runs.push(...parseInline(match[2]).map((run) => ({ ...run, bold: true })))
-    } else if (match[4] !== undefined) {
-      runs.push(
-        ...parseInline(match[4]).map((run) => ({ ...run, italic: true })),
-      )
-    } else if (match[5] !== undefined) {
-      runs.push({ text: match[5], code: true })
-    } else if (match[6] !== undefined) {
-      runs.push({ text: match[6], link: match[7] })
-    }
+    runs.push(...found)
     last = start + match[0].length
   }
   if (last < text.length) runs.push({ text: text.slice(last) })
