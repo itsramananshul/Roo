@@ -8,6 +8,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { CdpBackend } from '@roo/browser-core/backends/cdp'
 import { Browser } from '@roo/browser-core/browser'
+import type { BrowserSession } from '@roo/browser-core/core/session'
 import { EXIT_CODES } from '@roo/shared/constants/exit-codes'
 import { readEnv } from '@roo/shared/env/roo-env'
 import { createHttpServer } from './api/server'
@@ -47,6 +48,8 @@ export class Application {
     this.config = config
   }
 
+  private browserSession: BrowserSession | undefined
+
   async start(): Promise<void> {
     logger.info(`Starting Roo Server v${VERSION}`)
     logger.debug('Directory config', {
@@ -72,6 +75,7 @@ export class Application {
 
     const browser = new Browser(cdp)
     const browserSession = browser.session
+    this.browserSession = browserSession
 
     try {
       await createHttpServer({
@@ -149,7 +153,10 @@ export class Application {
       reason === 'SIGTERM' || reason === 'SIGINT'
         ? EXIT_CODES.SIGNAL_KILL
         : EXIT_CODES.SUCCESS
-    process.exit(code)
+    // Nothing of Roo stays in the pages; that takes a moment at most.
+    const pagesLeft = this.browserSession?.downloadCauses.stop()
+    if (pagesLeft) void pagesLeft.finally(() => process.exit(code))
+    else process.exit(code)
   }
 
   private async initCoreServices(): Promise<void> {

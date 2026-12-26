@@ -6,21 +6,29 @@ const FILE = 'https://files.example/setup.sh'
 const USER: Cause = { by: 'user' }
 const AGENT: Cause = { by: 'agent', agentId: 'a' }
 const UNCLEAR: Cause = { by: 'unclear', agentId: 'a' }
+/** Not certain, as he had a part in the page, but the agent did it. */
+const DIRECT: Cause = { ...UNCLEAR, agentDid: 'direct' }
+const LIKELY: Cause = { ...UNCLEAR, agentDid: 'likely' }
 
 /** A tab with a clock of its own; `loader` had opened the page in it. */
-function tab(loader: Cause = USER) {
+function tab(cause: Cause = USER) {
   let now = 1_000_000
-  const journal = new TabJournal(TAB, loader, () => now)
+  const journal = new TabJournal(TAB, { cause }, () => now)
   const wait = (ms: number) => {
     now += ms
   }
   const see = (
     kind: 'pointerdown' | 'pointerup' | 'click' | 'keydown',
-    more: { x?: number; link?: string; document?: string } = {},
+    more: {
+      x?: number
+      link?: string
+      document?: string
+      onControl?: boolean
+    } = {},
   ) => {
-    const { x, link, document = 'd1' } = more
+    const { x, link, document = 'd1', onControl = kind === 'click' } = more
     const point = x === undefined ? undefined : { x, y: 5 }
-    journal.inputSeen({ kind, at: now, document, point, link })
+    journal.inputSeen({ kind, at: now, document, point, link, onControl })
   }
   type Where = Parameters<typeof see>[1]
   const userClicks = (where: Where = { x: 500 }) => {
@@ -54,7 +62,7 @@ function tab(loader: Cause = USER) {
     now += 1
     const at = now
     now += 250
-    return journal.causeOfDownload({ url, frameId, at, watched })
+    return journal.causeOfDownload({ url, frameId, at, watched }).cause
   }
   const runScript = (ms = 2) => {
     const done = journal.agentAct('a')
@@ -65,6 +73,7 @@ function tab(loader: Cause = USER) {
   }
   return {
     journal,
+    time: () => now,
     wait,
     see,
     userClicks,
@@ -85,12 +94,17 @@ describe('TabJournal', () => {
       his.request()
       expect(his.download()).toEqual(USER)
 
-      const its = tab()
-      its.userClicks()
-      its.wait(500)
+      const its = tab(AGENT)
       its.agentClicks({ x: 10, link })
       its.request()
       expect(its.download()).toEqual(AGENT)
+
+      const inHisPage = tab()
+      inHisPage.userClicks()
+      inHisPage.wait(500)
+      inHisPage.agentClicks({ x: 10, link })
+      inHisPage.request()
+      expect(inHisPage.download()).toEqual(link ? DIRECT : LIKELY)
     }
   })
 
@@ -110,7 +124,7 @@ describe('TabJournal', () => {
     request(other, { direct: true })
     up()
     expect(download(other)).toEqual(USER)
-    expect(download(FILE)).toEqual(AGENT)
+    expect(download(FILE)).toEqual(DIRECT)
     wait(20_000)
     userClicks()
     request()
@@ -129,7 +143,7 @@ describe('TabJournal', () => {
     see('pointerdown', { document: 'frame' })
     request(FILE, { document: 'frame' })
     done()
-    expect(download()).toEqual(UNCLEAR)
+    expect(download()).toMatchObject(UNCLEAR)
   })
 
   it('knows a click that no pointer or key came before as his', () => {
@@ -140,7 +154,7 @@ describe('TabJournal', () => {
   })
 
   it('takes what a script of the agent asks for as the agent’s', () => {
-    const { runScript, request, download, wait, userClicks } = tab()
+    const { runScript, request, download, wait, userClicks } = tab(AGENT)
     runScript()()
     request(FILE, { save: true })
     expect(download()).toEqual(AGENT)
@@ -149,7 +163,7 @@ describe('TabJournal', () => {
     runScript()()
     wait(3_000)
     userClicks()
-    wait(2_000)
+    wait(6_000)
     request()
     expect(download()).toEqual(UNCLEAR)
   })
@@ -164,27 +178,79 @@ describe('TabJournal', () => {
     done()
   })
 
-  it('goes by who was at work lately when the page took its time', () => {
-    const its = tab()
-    its.agentClicks()
-    its.wait(8_000)
-    its.request()
-    expect(its.download()).toEqual(AGENT)
+  it('never lets time turn his page into the agent’s', () => {
+    for (const wait of [1_000, 14_000, 95_000, 5 * 60_000, 40 * 60_000]) {
+      // He has opened the page, and the agent pressed something in it.
+      const opened = tab()
+      opened.wait(wait)
+      opened.agentClicks()
+      opened.wait(9_000)
+      opened.request()
+      expect(opened.download()).toEqual(LIKELY)
 
-    const his = tab(AGENT)
-    his.wait(70_000)
-    his.userClicks()
-    his.wait(4_000)
-    his.request()
-    expect(his.download()).toEqual(USER)
+      // He has pressed "Build my file" in a page of the agent.
+      const pressed = tab(AGENT)
+      pressed.userClicks()
+      pressed.wait(wait)
+      pressed.agentClicks()
+      pressed.wait(wait)
+      pressed.request()
+      expect(pressed.download()).toMatchObject(UNCLEAR)
+    }
+  })
 
-    const both = tab(AGENT)
-    both.agentClicks()
-    both.wait(4_000)
-    both.userClicks()
-    both.wait(4_000)
-    both.request()
-    expect(both.download()).toEqual(UNCLEAR)
+  it('knows a slow file of the agent although he has clicked since', () => {
+    const { agentClicks, wait, userClicks, request, download } = tab()
+    agentClicks()
+    wait(66_000)
+    userClicks()
+    wait(6_000)
+    request()
+    expect(download()).toEqual(UNCLEAR)
+  })
+
+  it('goes by his click when the page answers it soon', () => {
+    for (const loader of [USER, AGENT]) {
+      for (const wait of [800, 1_500, 4_000]) {
+        const t = tab(loader)
+        t.agentClicks()
+        t.wait(1_300)
+        t.userClicks()
+        t.wait(wait)
+        t.request(FILE, { save: true })
+        const at = 1_000_000 + 1_304 + wait
+        const { cause, onlyFor } = t.journal.causeOfDownload({
+          url: FILE,
+          frameId: TAB,
+          at: at + 2,
+        })
+        expect(cause).toEqual(USER)
+        // Whoever asks has to look whether that click did anything.
+        expect(onlyFor?.kind).toBe('click')
+
+        const between = tab(loader)
+        between.agentClicks()
+        between.wait(1_300)
+        between.userClicks()
+        between.wait(wait / 2)
+        between.agentClicks()
+        between.wait(wait / 2)
+        between.request(FILE, { save: true })
+        expect(between.download()).toMatchObject(UNCLEAR)
+      }
+    }
+  })
+
+  it('takes a click on nothing for no reason of a download', () => {
+    const { journal, agentClicks, wait, see, request, download } = tab(AGENT)
+    agentClicks()
+    wait(70_000)
+    see('pointerdown', { x: 500 })
+    see('pointerup', { x: 500 })
+    journal.inputSeen({ kind: 'click', at: 1_070_004, document: 'd1' })
+    wait(1_000)
+    request()
+    expect(download()).toEqual(UNCLEAR)
   })
 
   it('follows a page to the next one, and who sent the tab there', () => {
@@ -200,16 +266,61 @@ describe('TabJournal', () => {
     its.request(FILE, { document: 'd2' })
     expect(its.download()).toEqual(AGENT)
 
-    const his = tab(AGENT)
-    his.agentClicks()
-    his.wait(200)
-    his.userClicks({ x: 500, link: later })
-    his.request(later)
-    his.wait(20)
-    his.journal.committed(TAB)
-    his.wait(5_000)
-    his.request(FILE, { document: 'd2' })
-    expect(his.download()).toEqual(USER)
+    // A thank-you page he opens: it may start its download at once.
+    for (const wait of [0, 5_000]) {
+      const his = tab(AGENT)
+      his.agentClicks()
+      his.wait(200)
+      his.userClicks({ x: 500, link: later })
+      his.request(later)
+      his.wait(20)
+      his.journal.committed(TAB)
+      his.wait(wait)
+      his.request(FILE, { document: 'd2' })
+      expect(his.download()).toEqual(USER)
+    }
+  })
+
+  it('keeps his part in a page the tab goes back to', () => {
+    const later = 'https://files.example/later'
+    const { journal, userClicks, download, wait, request } = tab(AGENT)
+    userClicks()
+    wait(1_000)
+    journal.agentNavigates('a', TAB, later)
+    journal.navigationStarted(later, TAB)
+    journal.committed(TAB)
+    wait(11 * 60_000)
+    request()
+    expect(download()).toEqual(AGENT)
+    journal.agentNavigates('a', TAB, undefined, 'history')
+    journal.navigationStarted('https://files.example/', TAB, 'history')
+    journal.committed(TAB)
+    wait(1_000)
+    request()
+    expect(download()).toEqual(LIKELY)
+  })
+
+  it('remembers a script that the agent leaves for later pages', () => {
+    const { journal, download, wait } = tab()
+    journal.agentStays('a')
+    wait(10)
+    journal.navigationStarted('https://files.example/', TAB, 'reload')
+    journal.committed(TAB)
+    wait(1_000)
+    expect(download()).toEqual(UNCLEAR)
+  })
+
+  it('does not take his reload for the one of an agent', () => {
+    const { journal, download, wait } = tab(AGENT)
+    const page = 'https://files.example/'
+    journal.agentNavigates('a', TAB, undefined, 'reload')
+    journal.navigationStarted(page, TAB, 'reload')
+    journal.committed(TAB)
+    wait(1_000)
+    journal.navigationStarted(page, TAB, 'reload')
+    journal.committed(TAB)
+    wait(1_000)
+    expect(download()).toEqual(USER)
   })
 
   it('knows what he types into the address bar', () => {
@@ -228,9 +339,7 @@ describe('TabJournal', () => {
   })
 
   it('knows where an agent has sent the tab itself', () => {
-    const { journal, userClicks, download, wait } = tab()
-    userClicks()
-    wait(10)
+    const { journal, userClicks, download, wait } = tab(AGENT)
     journal.agentNavigates('a', TAB, FILE)
     wait(5)
     journal.navigationStarted(FILE, TAB)
@@ -240,6 +349,39 @@ describe('TabJournal', () => {
     journal.agentNavigates('a', TAB, 'https://files.example/get')
     journal.navigationStarted('https://files.example/get', TAB)
     expect(download('https://cdn.example/x.sh')).toEqual(AGENT)
+
+    // The browser prefers the secure address, for a page as for a file.
+    journal.agentNavigates('a', TAB, 'http://files.example/setup.sh')
+    journal.navigationStarted(FILE, TAB)
+    expect(download()).toEqual(AGENT)
+
+    userClicks()
+    wait(10)
+    journal.agentNavigates('a', TAB, FILE)
+    journal.navigationStarted(FILE, TAB)
+    expect(download()).toEqual(DIRECT)
+  })
+
+  it('does not let a file that never came claim his next one', () => {
+    const dead = 'https://files.example/never'
+    const { journal, agentClicks, request, see, download, wait } = tab(AGENT)
+    agentClicks({ x: 10, link: dead })
+    request(dead, { save: true })
+    wait(5_000)
+    // The address bar, and then "Save link as", which no page knows about.
+    journal.navigationStarted(FILE, TAB)
+    expect(download()).toEqual(USER)
+    see('pointerdown', { x: 500 })
+    journal.inputSeen({
+      kind: 'contextmenu',
+      at: 1_006_000,
+      document: 'd1',
+      link: FILE,
+    })
+    wait(20_000)
+    expect(download()).toEqual(USER)
+    // The agent's own, when it comes after all from another address.
+    expect(download('https://cdn.example/x.sh')).toEqual(DIRECT)
   })
 
   it('finds who began a redirected download', () => {
@@ -262,38 +404,41 @@ describe('TabJournal', () => {
     journal.agentAct('a')()
     wait(5_000)
     request()
+    expect(download()).toEqual(LIKELY)
+    // Nobody has ever clicked or typed there, so nothing was missed.
+    journal.reportsBegin(false)
     expect(download()).toEqual(AGENT)
-
-    const used = tab()
-    used.journal.usedBefore()
-    used.runScript()()
-    used.wait(3_000)
-    expect(used.download()).toEqual(UNCLEAR)
+    journal.reportsBegin(true)
+    expect(download()).toEqual(LIKELY)
 
     const frame = tab(AGENT)
     expect(frame.download(FILE, 'nested', false)).toEqual(UNCLEAR)
   })
 
-  it('is never sure of the agent where he has clicked in the last minutes', () => {
-    const { journal, userClicks, runScript, wait, request, download } = tab()
-    userClicks()
-    wait(5 * 60_000)
-    runScript()()
-    wait(1_000)
-    request()
-    expect(download()).toEqual(UNCLEAR)
-    wait(6 * 60_000)
-    journal.agentAct('a')()
-    wait(1_000)
-    request()
-    expect(download()).toEqual(AGENT)
+  it('knows his next page once the reports have ended', () => {
+    const next = 'https://files.example/next'
+    for (const direct of [true, false]) {
+      const { journal, agentClicks, wait, download } = tab(AGENT)
+      agentClicks()
+      wait(60_000)
+      journal.loseSight(true)
+      wait(60_000)
+      expect(download()).toMatchObject(UNCLEAR)
+      journal.requested({ via: 'browser', url: next, frameId: TAB, direct })
+      journal.navigationStarted(next, TAB)
+      wait(20)
+      journal.committed(TAB)
+      wait(1_000)
+      // A script of the agent's page may have done it, a link only he.
+      expect(download()).toEqual(direct ? USER : UNCLEAR)
+    }
   })
 
   it('leaves him his menu, which no page knows about', () => {
     const { userClicks, download, wait } = tab(AGENT)
     wait(90_000)
     userClicks()
-    wait(6_000)
+    wait(3_000)
     expect(download()).toEqual(USER)
   })
 
@@ -307,5 +452,164 @@ describe('TabJournal', () => {
     wait(70_000)
     request()
     expect(download()).toEqual(UNCLEAR)
+    wait(60 * 60_000)
+    agentClicks()
+    expect(download()).toEqual(LIKELY)
+  })
+})
+
+/** The same numbers for the same seed, so that a failure can be repeated. */
+function dice(seed: number) {
+  let state = seed
+  const next = () => {
+    state = (state + 0x6d2b79f5) | 0
+    let mixed = Math.imul(state ^ (state >>> 15), 1 | state)
+    mixed ^= mixed + Math.imul(mixed ^ (mixed >>> 7), 61 | mixed)
+    return ((mixed ^ (mixed >>> 14)) >>> 0) / 2 ** 32
+  }
+  return <T>(choices: readonly T[]): T =>
+    choices[Math.floor(next() * choices.length)]
+}
+
+describe('whatever both do in a tab, and whenever', () => {
+  const SOON = 5_000
+  const ACTIONS = [
+    'his click',
+    'his click on nothing',
+    'his key',
+    'agent click',
+    'agent script',
+    'his address',
+    'his link',
+    'his way back',
+    'agent address',
+    'agent link',
+    'wait',
+    'wait',
+    'file',
+    'file',
+    'file',
+  ] as const
+
+  /**
+   * One made-up story of a tab. The judge keeps nothing but the rule: who has
+   * opened the page, who has done something in it, and who came last.
+   */
+  function play(seed: number) {
+    const roll = dice(seed)
+    const byAgent = roll([true, false])
+    const t = tab(byAgent ? AGENT : USER)
+    const story: string[] = [byAgent ? 'agent opens' : 'he opens']
+    let page = { his: !byAgent, agent: byAgent }
+    let everAgent = byAgent
+    /** His last click since the agent did something, and when. */
+    let click: number | undefined
+    let count = 0
+    const show = (by: 'his' | 'agent', url: string) => {
+      t.journal.navigationStarted(url, TAB)
+      t.journal.committed(TAB)
+      t.journal.reportsBegin(false)
+      page = { his: by === 'his', agent: by === 'agent' }
+      everAgent ||= page.agent
+      click = undefined
+    }
+    const agentDid = () => {
+      page.agent = true
+      everAgent = true
+      click = undefined
+    }
+    const seen = { agent: 0, unclear: 0, user: 0 }
+    for (let step = 0; step < 14; step++) {
+      const action = roll(ACTIONS)
+      const url = `https://pages.example/${count++}`
+      const file = `https://files.example/${count}.sh`
+      story.push(action)
+      // Longer than what counts as the same moment.
+      t.wait(200)
+      switch (action) {
+        case 'his click':
+          t.userClicks({ x: 500 })
+          page.his = true
+          click = t.time()
+          break
+        case 'his click on nothing':
+          t.userClicks({ x: 500, onControl: false })
+          page.his = true
+          break
+        case 'his key':
+          t.see('keydown')
+          page.his = true
+          break
+        case 'agent click':
+          t.agentClicks()
+          agentDid()
+          break
+        case 'agent script':
+          t.runScript(roll([2, 400, 8_000]))()
+          agentDid()
+          break
+        case 'his address':
+          show('his', url)
+          break
+        case 'his link':
+          t.userClicks({ x: 500, link: url })
+          t.journal.requested({ via: 'browser', url, frameId: TAB })
+          show('his', url)
+          break
+        case 'his way back':
+          t.journal.navigationStarted(url, TAB, 'history')
+          t.journal.committed(TAB)
+          t.journal.reportsBegin(false)
+          // Which of the earlier pages that is, nobody can tell.
+          page = { his: true, agent: everAgent }
+          click = undefined
+          break
+        case 'agent address':
+          t.journal.agentNavigates('a', TAB, url)
+          show('agent', url)
+          break
+        case 'agent link':
+          t.agentClicks({ x: 10, link: url })
+          t.journal.requested({ via: 'browser', url, frameId: TAB })
+          show('agent', url)
+          break
+        case 'wait':
+          t.wait(roll([500, 1_500, 9_000, 14_000, 72_000, 95_000, 40 * 60_000]))
+          break
+        case 'file': {
+          const delay = roll([0, 800, 1_500, 9_000, 72_000, 40 * 60_000])
+          t.wait(delay)
+          story.push(`after ${delay} ms`)
+          t.request(file, { save: roll([true, false]) })
+          const isHisClick = click !== undefined && t.time() - click <= SOON
+          const cause = t.download(file)
+          story.push(`-> ${cause.by}`)
+          const right = !page.agent
+            ? 'user'
+            : !page.his
+              ? 'agent'
+              : isHisClick
+                ? 'user'
+                : 'unclear'
+          const what = `seed ${seed}: ${story.join(', ')}`
+          expect(`${cause.by} in ${what}`).toBe(`${right} in ${what}`)
+          seen[cause.by]++
+          break
+        }
+      }
+    }
+    return { story, seen }
+  }
+
+  it('deletes nothing he had a part in, and asks only in doubt', () => {
+    const total = { agent: 0, unclear: 0, user: 0 }
+    for (let seed = 1; seed <= 4_000; seed++) {
+      const { seen } = play(seed)
+      for (const by of ['agent', 'unclear', 'user'] as const) {
+        total[by] += seen[by]
+      }
+    }
+    // Each of the three has really come up.
+    expect(Math.min(...Object.values(total))).toBeGreaterThan(500)
   })
 })
