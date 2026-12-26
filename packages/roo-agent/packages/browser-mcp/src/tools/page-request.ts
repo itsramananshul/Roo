@@ -1,3 +1,4 @@
+import { STATUS_CODES } from 'node:http'
 import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
 
 /**
@@ -127,7 +128,36 @@ export async function pageRequest(
       error: result.exceptionDetails.text ?? 'request failed in the page',
     }
   }
-  return result.result.value as PageRequestResult
+  const answer = result.result.value as PageRequestResult
+  // The page may have replaced fetch, so even the number is its word.
+  return { ...answer, status: Number(answer.status) || 0 }
+}
+
+/**
+ * The status in Roo's own words. The site writes the status text itself, so
+ * that may only be shown as page content (see responseContent).
+ */
+export function statusLabel(status: number): string {
+  const phrase = STATUS_CODES[status]
+  return phrase ? `${status} ${phrase}` : String(status)
+}
+
+/**
+ * The response the way the site gave it, to be fenced with wrapUntrusted: its
+ * content type and its own status text when that is not the usual one, then
+ * the body.
+ */
+export function responseContent(
+  response: PageRequestResult,
+  body = response.text,
+): string {
+  const said = [
+    response.statusText &&
+      response.statusText !== STATUS_CODES[response.status] &&
+      `Status text: ${response.statusText}`,
+    response.contentType && `Content-Type: ${response.contentType}`,
+  ].filter(Boolean)
+  return said.length ? `${said.join('\n')}\n\n${body}` : body
 }
 
 /** Origin of a URL, or null when it does not parse. */

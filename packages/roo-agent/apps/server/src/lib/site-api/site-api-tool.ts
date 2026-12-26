@@ -33,7 +33,11 @@ import {
   getPageMonitor,
   monitorState,
 } from '@roo/browser-mcp/tools/page-monitor'
-import { pageRequest } from '@roo/browser-mcp/tools/page-request'
+import {
+  pageRequest,
+  responseContent,
+  statusLabel,
+} from '@roo/browser-mcp/tools/page-request'
 import { wrapUntrusted } from '@roo/browser-mcp/tools/trust-boundary'
 import { z } from 'zod/v4'
 import type { ServerToolScope } from '../../api/services/mcp/server-tools'
@@ -237,7 +241,11 @@ export async function callAdapter(
     },
     ...(request.body !== undefined && { body: request.body }),
   })
-  if (response.error) return errorResult(`${adapter.name}: ${response.error}`)
+  if (response.error) {
+    return errorResult(
+      `${adapter.name}: the request failed in the page.\n${wrapUntrusted(response.error, request.url)}`,
+    )
+  }
   await store.markUsed(site, adapter.name).catch(() => {})
   let parsed: unknown
   let drift: string[] = []
@@ -247,17 +255,20 @@ export async function callAdapter(
   } catch {
     drift = ['the response is not JSON']
   }
-  const head = `${request.method} ${request.url} -> ${response.status} ${response.statusText}${drift.length ? `\nResponse differs from the saved shape (${drift.join('; ')}); the site may have changed this API.` : ''}`
+  const head = `${request.method} ${request.url} -> ${statusLabel(response.status)}${drift.length ? `\nResponse differs from the saved shape (${drift.join('; ')}); the site may have changed this API.` : ''}`
   const structured = {
     status: response.status,
     url: request.url,
     ...(drift.length && { drift }),
   }
   if (response.text.length <= INLINE_RESPONSE_CHARS) {
-    return textResult(`${head}\n${wrapUntrusted(response.text, request.url)}`, {
-      ...structured,
-      ...(parsed !== undefined && { json: parsed }),
-    })
+    return textResult(
+      `${head}\n${wrapUntrusted(responseContent(response), request.url)}`,
+      {
+        ...structured,
+        ...(parsed !== undefined && { json: parsed }),
+      },
+    )
   }
   const path = await writeTempToolOutputFile({
     toolName: 'site-api',
@@ -265,7 +276,7 @@ export async function callAdapter(
     content: response.text,
   })
   return textResult(
-    `${head}\n${wrapUntrusted(response.text.slice(0, INLINE_RESPONSE_CHARS), request.url)}\n\nTruncated; ${response.text.length} chars saved to: ${path}`,
+    `${head}\n${wrapUntrusted(responseContent(response, response.text.slice(0, INLINE_RESPONSE_CHARS)), request.url)}\n\nTruncated; ${response.text.length} chars saved to: ${path}`,
     { ...structured, path },
   )
 }
