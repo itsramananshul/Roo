@@ -44,6 +44,18 @@ describe('a replay step that opens a dialog', () => {
     expect(done).toEqual(['deleted Alice', 'refreshed'])
   })
 
+  it('does the same for a site recipe', async () => {
+    const steps = ['delete', 'refresh']
+    const list = await replayPage(BUTTONS, steps, async (id, confirm) => {
+      if (id === 'refresh') await confirm('Refresh now?')
+    })
+    const { text } = await list.replay({ recipe: 'r1', resumeFrom: 2 })
+    expect(text).toContain('Replay did step 2 (click button "Refresh")')
+    expect(text).toContain('That was the last step')
+    // The recipe still fits the site.
+    expect(list.outcomes).toEqual(['used'])
+  })
+
   it('says that a step was not done when the dialog was there before', async () => {
     const done: string[] = []
     const list = await replayPage(BUTTONS, ['refresh'], (id, confirm) => {
