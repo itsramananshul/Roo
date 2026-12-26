@@ -58,6 +58,7 @@ describe('chat request preparation', () => {
       previousConversation: commonRequestInput().previousConversation,
       persist: undefined,
       retry: undefined,
+      messageId: undefined,
       declinedApps: ['gmail'],
       selectedText: 'selected text',
       selectedTextSource: commonRequestInput().selectedTextSource,
