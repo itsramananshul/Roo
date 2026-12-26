@@ -110,3 +110,30 @@ describe('fill on a covered field', () => {
     }
   })
 })
+
+describe('fill on a field that takes no text', () => {
+  it('refuses a disabled or read-only field without typing', async () => {
+    const disabled = fakeField({ matches: () => true })
+    await expect(disabled.input.fill('e1', 'x')).rejects.toThrow('disabled')
+    const readOnly = fakeField({ readOnly: true })
+    await expect(readOnly.input.fill('e1', 'x')).rejects.toThrow('read-only')
+    expect([disabled.log.typed, readOnly.log.typed]).toEqual(['', ''])
+  })
+
+  it('fills a field whose read-only is lifted once it has focus', async () => {
+    for (const delay of [0, 120]) {
+      const { log, input } = fakeField(
+        { readOnly: true },
+        {
+          onUse: (el) => {
+            setTimeout(() => {
+              el.readOnly = false
+            }, delay)
+          },
+        },
+      )
+      await input.fill('e1', 'hello')
+      expect(log.typed).toBe('hello')
+    }
+  })
+})

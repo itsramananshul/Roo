@@ -56,3 +56,38 @@ export async function holdsFocus(
 ): Promise<boolean> {
   return (await callOnElement(session, backendNodeId, HOLDS_FOCUS_FN)) === true
 }
+
+/** Why the field (or the date field this is a part of) takes no text, or null. */
+const REFUSES_TEXT_FN = `function(){
+  var root=this.getRootNode(),field=this;
+  if(root&&root.host&&root.host.localName==='input') field=root.host;
+  if(field.localName!=='input'&&field.localName!=='textarea') return null;
+  if(field.matches(':disabled')) return 'disabled';
+  return field.readOnly?'read-only':null;
+}`
+
+/** Pages lift read-only when the field gets focus, some of them a moment later. */
+const LIFT_ATTEMPTS = 10
+const LIFT_MS = 50
+
+/**
+ * Throws when the field still is disabled or read-only once it was clicked or
+ * focused: the keys would go to the page's own shortcuts or nowhere, while the
+ * fill looked like it worked.
+ */
+export async function assertTakesText(
+  session: ProtocolApi,
+  backendNodeId: number,
+): Promise<void> {
+  let refusal: unknown
+  for (let attempt = 0; attempt < LIFT_ATTEMPTS; attempt++) {
+    refusal = await callOnElement(session, backendNodeId, REFUSES_TEXT_FN)
+    if (!refusal) return
+    await new Promise((resolve) => setTimeout(resolve, LIFT_MS))
+  }
+  throw new Error(
+    refusal === 'disabled'
+      ? 'this field is disabled, so nothing was typed. Do what the page needs first (often an earlier field or choice), then fill it.'
+      : 'this field is read-only, so nothing was typed. If the page opened a picker for it, choose there.',
+  )
+}
