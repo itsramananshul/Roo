@@ -153,6 +153,20 @@ describe('browsing memory search', () => {
     expect(oneSite.map((hit) => hit.url)).toEqual(['https://other.example/new'])
   })
 
+  it('filters by a site typed with accents or non-Latin letters', async () => {
+    useTempDb()
+    await page('https://www.bücher.de/neu', 'Neu', 'x words')
+    await page('https://उदाहरण.भारत/1', 'Hindi', 'x words')
+    await page('https://a.example/1', 'A1', 'x words')
+
+    const titles = async (site: string) =>
+      (await store.search({ query: 'words', site, now: NOW })).map(
+        (hit) => hit.title,
+      )
+    expect(await titles('bücher.de')).toEqual(['Neu'])
+    expect(await titles('उदाहरण.भारत')).toEqual(['Hindi'])
+  })
+
   it('lists recent pages when the query has no indexable words', async () => {
     useTempDb()
     await page('https://a.example/1', 'First', 'alpha', NOW - 2 * DAY)
