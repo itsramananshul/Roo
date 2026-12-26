@@ -2,6 +2,7 @@ import { describe, expect, it } from 'bun:test'
 import type { LlmProviderConfig } from '@/lib/llm-providers/types'
 import {
   buildSidepanelPreparedSendMessagesRequest,
+  buildSidepanelWarmRequest,
   prepareSidepanelSendMessagesRequest,
 } from './chat-session-request'
 import type { SidepanelChatTarget } from './sidepanel-chat-targets'
@@ -82,6 +83,18 @@ describe('chat request preparation', () => {
       })
       expect(request.body).toMatchObject({ persist: false })
     }
+  })
+
+  it('warms an incognito chat as one that must not be saved', () => {
+    const request = buildSidepanelWarmRequest({
+      agentServerUrl: 'http://127.0.0.1:5151',
+      conversationId,
+      target: acpTarget,
+      accessMode: 'full',
+      browserContext: commonRequestInput().browserContext,
+      persist: false,
+    })
+    expect(request?.body).toMatchObject({ persist: false })
   })
 
   it('marks a retried message, for both target kinds', () => {

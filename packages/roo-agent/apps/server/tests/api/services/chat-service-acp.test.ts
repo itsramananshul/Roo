@@ -215,6 +215,39 @@ describe('ChatService ACP dispatch', () => {
     // The finished turn still updates the live panel history, but an
     // incognito conversation must not appear in the persisted list.
     expect(fixture.conversationStore.save).not.toHaveBeenCalled()
+    // Nor in the runtime's own session record, which holds the whole chat.
+    expect(fixture.calls[0]?.persist).toBe(false)
+  })
+
+  it('lets the runtime save the session of an ordinary or scheduled turn', async () => {
+    const fixture = deps()
+    for (const isScheduledTask of [false, true]) {
+      await fixture.service.processMessage(
+        {
+          target: { type: 'claude', agentId: AGENT_ID },
+          conversationId: crypto.randomUUID(),
+          message: 'keep this',
+          isScheduledTask,
+          mode: 'agent',
+          origin: 'sidepanel',
+        },
+        new AbortController().signal,
+      )
+    }
+
+    expect(fixture.calls.map((call) => call.persist)).toEqual([true, true])
+  })
+
+  it('warms an incognito chat without saving its session', async () => {
+    const fixture = deps()
+    await fixture.service.warmAcp({
+      target: { type: 'claude', agentId: AGENT_ID },
+      conversationId: crypto.randomUUID(),
+      mode: 'agent',
+      persist: false,
+    })
+
+    expect(fixture.warmCalls[0]?.persist).toBe(false)
   })
 
   it('ignores a stored display copy that belongs to a different agent', async () => {

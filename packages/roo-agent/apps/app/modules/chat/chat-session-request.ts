@@ -125,6 +125,8 @@ export interface BuildSidepanelWarmRequestInput {
   target: SidepanelChatTarget
   accessMode: CommonSidepanelRequestInput['accessMode']
   browserContext: CommonSidepanelRequestInput['browserContext']
+  /** False in incognito, as in the send: the agent's session is not saved. */
+  persist: boolean
   acpModelIdOverride?: string
 }
 
@@ -139,6 +141,7 @@ export function buildSidepanelWarmRequest({
   target,
   accessMode,
   browserContext,
+  persist,
   acpModelIdOverride,
 }: BuildSidepanelWarmRequestInput) {
   if (target.kind !== 'acp') return null
@@ -148,6 +151,7 @@ export function buildSidepanelWarmRequest({
       target: { type: target.agentType, agentId: target.agentId },
       accessMode,
       browserContext,
+      persist,
       modelId:
         acpModelIdOverride ??
         (target.modelId === 'default' ? undefined : target.modelId),

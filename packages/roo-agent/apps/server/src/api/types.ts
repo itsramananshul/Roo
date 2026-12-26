@@ -176,6 +176,8 @@ export const WarmChatRequestSchema = ChatInputSchema.pick({
   accessMode: true,
   browserContext: true,
   userWorkingDir: true,
+  persist: true,
+  historyMode: true,
 }).extend({
   target: AcpAgentTargetSchema,
   modelId: z.string().trim().min(1).optional(),

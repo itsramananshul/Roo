@@ -37,6 +37,8 @@ interface ProbeResult {
   alive: number
   /** Child processes of the agents still running at the end. */
   orphans: number
+  /** Session files left in the state directory. */
+  savedFiles: number
   /** Calls of the Windows stand-in for taskkill. */
   taskkills: string[]
   error?: string
@@ -251,5 +253,22 @@ describe('AcpAgentRuntime when the access mode changes mid-conversation', () => 
     expect(promptTexts[1]).not.toContain('## Full access')
     expect(promptTexts[2]).toContain('## Manual mode')
     expect(promptTexts[2]).toContain('three')
+  }, 60_000)
+})
+
+describe('AcpAgentRuntime with a chat that must not be saved', () => {
+  it('writes no session file, and still resumes the agent', async () => {
+    const result = await probe('reply', 'incognito')
+    expect(result.error).toBeUndefined()
+    expect(result.turns.map((turn) => turn.ended)).toEqual([true, true])
+    expect(result.savedFiles).toBe(0)
+    // The process was closed in between; the record in memory brought it back.
+    expect(result.requests).toContain('session/load')
+    expect(result.promptTexts[1]).toContain('two')
+    expect(result.promptTexts[1]).not.toContain('one')
+  }, 60_000)
+
+  it('keeps the session file of an ordinary chat', async () => {
+    expect((await probe('reply', 'one')).savedFiles).toBe(1)
   }, 60_000)
 })

@@ -1016,6 +1016,31 @@ describe('AcpAgentRuntime', () => {
     expect(fixture.acpRuntime.closeCalls).toEqual([])
   })
 
+  it('leaves the saved session once a chat must not be saved', async () => {
+    const fixture = await runtimeFixture({})
+    const saved = await saveAgentRecord(fixture, 'continued', [
+      { User: { id: 'old', content: [{ Text: 'old question' }] } },
+    ])
+    const input = historyInput(fixture, 'continued')
+    await collect(await fixture.runtime.stream(input))
+    await collect(await fixture.runtime.stream({ ...input, persist: false }))
+
+    expect(fixture.providerSettings).toHaveLength(2)
+    expect(fixture.acpRuntime.startTurnCalls[1]?.text).toContain('old answer')
+
+    // Deleting the chat drops what is kept of it in memory.
+    const sessionKey = fixture.providerSettings[1]?.sessionKey ?? ''
+    const unsaved = fixture.providerSettings[1]?.sessionStore
+    const record = await saved.load(sessionKey)
+    if (!record || !unsaved) throw new Error('Missing agent session')
+    await unsaved.save(record)
+    expect(await unsaved.load(sessionKey)).toEqual(record)
+    await fixture.runtime.close(fixture.agent.id, input.conversationId, {
+      discardPersistentState: true,
+    })
+    expect(await unsaved.load(sessionKey)).toBeUndefined()
+  })
+
   it('replaces the session when the working directory changes', async () => {
     const fixture = await runtimeFixture({})
     const request = {
