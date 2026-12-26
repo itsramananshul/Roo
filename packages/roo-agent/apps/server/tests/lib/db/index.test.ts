@@ -400,6 +400,8 @@ function rewindTablesCreatedAfter0012(sqlite: BunDatabase): void {
     ['scheduled_jobs', 'home_since'],
     // 0025
     ['conversations', 'access_mode'],
+    // 0026
+    ['scheduled_jobs', 'days_run'],
     ['scheduled_job_runs', 'attempt'],
     ['scheduled_job_runs', 'diff_from_previous'],
   ] as const) {

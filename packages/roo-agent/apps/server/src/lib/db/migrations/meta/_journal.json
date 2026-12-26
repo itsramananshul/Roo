@@ -183,6 +183,13 @@
       "when": 1798271317129,
       "tag": "0025_conversation_access_mode",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "6",
+      "when": 1798273275228,
+      "tag": "0026_scheduled_job_days",
+      "breakpoints": true
     }
   ]
 }

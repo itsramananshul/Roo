@@ -22,13 +22,22 @@ const save = () => writeFileSync(stateFile, JSON.stringify(state))
 let clockAheadMs = 0
 const RealDate = Date
 globalThis.Date = class extends RealDate {
-  constructor(...args: [] | [number | string | Date]) {
-    super(args.length === 0 ? RealDate.now() + clockAheadMs : args[0])
+  constructor(...args: Array<number | string | Date>) {
+    const now = RealDate.now() + clockAheadMs
+    super(...((args.length === 0 ? [now] : args) as [number]))
   }
   static override now() {
     return RealDate.now() + clockAheadMs
   }
 } as DateConstructor
+
+/** What the background does twice a minute; a test says when. */
+let lookAtClock = () => {}
+const realSetInterval = globalThis.setInterval
+globalThis.setInterval = ((run: () => void, ms: number) => {
+  if (ms === 30_000) lookAtClock = run
+  else return realSetInterval(run, ms)
+}) as typeof setInterval
 
 type AlarmListener = (alarm: { name: string }) => unknown
 type MessageListener = (message: unknown, sender: unknown) => unknown
@@ -80,12 +89,17 @@ const fakeChrome = {
     onChanged: event,
   },
   alarms: {
-    create: async (name: string, info: unknown) => {
-      state.alarms[name] = info
+    create: async (
+      name: string,
+      info: { when?: number; delayInMinutes?: number },
+    ) => {
+      const scheduledTime =
+        info.when ?? Date.now() + (info.delayInMinutes ?? 0) * 60_000
+      state.alarms[name] = { ...info, name, scheduledTime }
       save()
     },
     get: async (name: string) => state.alarms[name],
-    getAll: async () => Object.keys(state.alarms).map((name) => ({ name })),
+    getAll: async () => Object.values(state.alarms),
     clear: async (name: string) => {
       delete state.alarms[name]
       save()
@@ -194,24 +208,30 @@ process.on(
     let result: unknown = null
     if (message.op === 'fire') {
       const name = message.name ?? ''
+      const alarm = state.alarms[name] as { name: string } | undefined
       // A one-shot alarm is gone once it fires.
       if (!name.startsWith('scheduled-job-')) delete state.alarms[name]
-      for (const listener of alarmListeners) void listener({ name })
+      for (const listener of alarmListeners) void listener(alarm ?? { name })
     }
     if (message.op === 'startup') {
       for (const listener of startupListeners) void listener()
     }
     if (message.op === 'pause') await toggleJob(message.name ?? '', false)
     if (message.op === 'resume') await toggleJob(message.name ?? '', true)
-    if (message.op === 'stop') {
-      result = await fromPage('cancelScheduledJobRun', { runId: message.name })
-    }
     if (message.op === 'advance') clockAheadMs += Number(message.name) * 60_000
     if (message.op === 'offline') offline = message.name === 'yes'
     if (message.op === 'breakChats') breakChats()
     if (message.op === 'breakPanels') breakPanels()
     if (message.op === 'runNow') {
       result = await fromPage('runScheduledJob', { jobId: message.name })
+    }
+    if (message.op === 'stop') {
+      result = await fromPage('cancelScheduledJobRun', { runId: message.name })
+    }
+    if (message.op === 'zone') {
+      // biome-ignore lint/style/noProcessEnv: sets the process time zone
+      process.env.TZ = message.name
+      lookAtClock()
     }
     if (message.op === 'alarms') result = Object.keys(state.alarms)
     if (message.op === 'notifications') result = notifications
