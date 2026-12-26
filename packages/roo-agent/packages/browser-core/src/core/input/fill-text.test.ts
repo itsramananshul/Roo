@@ -38,6 +38,8 @@ function fakeField(
             },
           }
         }
+        if (fn.includes('badInput'))
+          return { result: { value: kind === 'input' && field.text === '' } }
         if (fn.includes('this.textContent'))
           return { result: { value: field.text } }
         return { result: {} }
@@ -126,5 +128,30 @@ describe('Input.fill with line breaks in a box where Enter means Send', () => {
     })
     await input.fill('e1', 'hi @bob\nthanks')
     expect(field.text).toBe('hi @bob\nthanks')
+  })
+})
+
+describe('Input.fill and Backspace in an empty input', () => {
+  function recipients() {
+    const chosen = ['alice', 'bob']
+    const fake = fakeField('input', (key, _shift, field) => {
+      if (key === 'Backspace' && field.text === '') chosen.pop()
+    })
+    return { ...fake, chosen }
+  }
+
+  it('leaves the entries already chosen alone', async () => {
+    const { field, input, chosen } = recipients()
+    await input.fill('e1', 'carol')
+    expect(field.text).toBe('carol')
+    expect(chosen).toEqual(['alice', 'bob'])
+  })
+
+  it('still replaces text that is there', async () => {
+    const { field, input, chosen } = recipients()
+    field.text = 'old'
+    await input.fill('e1', 'carol')
+    expect(field.text).toBe('carol')
+    expect(chosen).toEqual(['alice', 'bob'])
   })
 })
