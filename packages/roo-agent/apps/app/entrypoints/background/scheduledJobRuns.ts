@@ -43,6 +43,7 @@ import {
   putScheduledJob,
   putScheduledJobRun,
   reportScheduledRunOutcome,
+  stopScheduledJobRun,
 } from '@/modules/schedules/schedules.api'
 import { applyLastRunAt } from '@/modules/schedules/schedules.helpers'
 import {
@@ -72,6 +73,9 @@ const runsStartedHere = new Set<string>()
 
 /** The job of each live run, so a cancel can drop that job's pending retries. */
 const runJobIds = new Map<string, string>()
+
+/** The chat of each live run, so a cancel can end the agent working in it. */
+const runConversationIds = new Map<string, string>()
 
 /**
  * Ends of runs the server has not heard of yet, by run id. A request can be
@@ -240,6 +244,10 @@ export const scheduledJobRuns = async () => {
     if (updated) await putScheduledJob(updated)
   }
 
+  /** Its stream just ends, also when it was stopped from another profile. */
+  const wasStopped = async (runId: string) =>
+    (await listRunsWithLiveIdsOrNull())?.stoppedRunIds.includes(runId) ?? false
+
   /**
    * After a failed attempt: schedule the next one, or, when this was the last
    * (or the user cancelled), raise the failure notification if the job wants
@@ -253,9 +261,10 @@ export const scheduledJobRuns = async () => {
     cancelled: boolean,
     dueAt: Date | undefined,
   ): Promise<number | undefined> => {
-    const latest =
-      (await listScheduledJobsOrNull())?.find((each) => each.id === job.id) ??
-      job
+    const jobs = await listScheduledJobsOrNull()
+    const latest = jobs ? jobs.find((each) => each.id === job.id) : job
+    // Deleted during the run: nothing to retry or to report.
+    if (!latest) return
     const attempt = run.attempt ?? 1
     const next = nextRetryAttempt({
       failedAttempt: attempt,
@@ -399,6 +408,7 @@ export const scheduledJobRuns = async () => {
     runsStartedHere.add(jobRun.id)
     runAbortControllers.set(jobRun.id, abortController)
     runJobIds.set(jobRun.id, jobId)
+    runConversationIds.set(jobRun.id, identity.conversationId)
 
     let end: RunUpdates
     let failure: { message: string; cancelled: boolean } | null = null
@@ -423,7 +433,8 @@ export const scheduledJobRuns = async () => {
         toolCalls: response.toolCalls,
       }
     } catch (e) {
-      const cancelled = abortController.signal.aborted
+      const cancelled =
+        abortController.signal.aborted || (await wasStopped(jobRun.id))
       const message = cancelled
         ? 'Cancelled by user'
         : e instanceof Error
@@ -439,6 +450,7 @@ export const scheduledJobRuns = async () => {
     } finally {
       runAbortControllers.delete(jobRun.id)
       runJobIds.delete(jobRun.id)
+      runConversationIds.delete(jobRun.id)
     }
 
     const retryInMinutes =
@@ -643,18 +655,21 @@ export const scheduledJobRuns = async () => {
     }
   })
 
-  onScheduleMessage('cancelScheduledJobRun', async ({ data }) => {
-    const controller = runAbortControllers.get(data.runId)
-    if (!controller) {
-      return { success: false, error: 'Run not found or already completed' }
+  onScheduleMessage('cancelScheduledJobRun', async ({ data: { runId } }) => {
+    try {
+      // A cancel stops the job, including retries already waiting to fire.
+      const jobId = runJobIds.get(runId)
+      if (jobId) await clearRetryAlarms(jobId)
+      await stopScheduledJobRun(runId, runConversationIds.get(runId))
+      runAbortControllers.get(runId)?.abort()
+      return { success: true }
+    } catch (e) {
+      // Not shown as stopped: the agent may still be at work.
+      return {
+        success: false,
+        error: e instanceof Error ? e.message : String(e),
+      }
     }
-    // A cancel stops the job, including retries already waiting to fire.
-    const jobId = runJobIds.get(data.runId)
-    if (jobId) {
-      await clearRetryAlarms(jobId).catch((error) => logError(error))
-    }
-    controller.abort()
-    return { success: true }
   })
 
   const recoverAndCatchUp = async () => {

@@ -45,6 +45,8 @@ issues.
 - A task never runs twice at the same time. A run that comes due while the last one is
   still going, or waiting for your answer, is skipped and not made up for later.
   Different tasks can run together.
+- Stopping a run or deleting its task ends the agent’s work, including a command it is
+  running. Switching a task off only keeps new runs from starting.
 - Runs have no time limit. If Roo closes mid-run, the run is marked failed with
   “Interrupted: the browser closed or restarted during this run”. If only that profile
   closed, another open profile picks the run up within about a minute.

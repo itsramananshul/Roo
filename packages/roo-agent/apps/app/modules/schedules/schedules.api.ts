@@ -126,6 +126,8 @@ export async function deleteScheduledJob(jobId: string): Promise<void> {
 export interface RunsWithLiveIds {
   runs: ScheduledJobRun[]
   liveRunIds: string[]
+  /** Runs the user stopped, maybe from another profile. */
+  stoppedRunIds: string[]
 }
 
 async function loadRuns(): Promise<RunsWithLiveIds> {
@@ -134,16 +136,33 @@ async function loadRuns(): Promise<RunsWithLiveIds> {
   if (!response.ok) {
     throw new Error(`Failed to load run history (${response.status})`)
   }
-  const { runs, liveRunIds } = await response.json()
+  const { runs, liveRunIds, stoppedRunIds } = await response.json()
   return {
     runs: (runs as ScheduledJobRunRow[]).map(toScheduledJobRun),
     // An older server does not say.
     liveRunIds: liveRunIds ?? [],
+    stoppedRunIds: stoppedRunIds ?? [],
   }
 }
 
 export async function listScheduledJobRuns(): Promise<ScheduledJobRun[]> {
   return (await loadRuns()).runs
+}
+
+/** Stops a run of any open profile; done when its agent has stopped. */
+export async function stopScheduledJobRun(
+  runId: string,
+  conversationId: string | undefined,
+): Promise<void> {
+  const client = await runsClient()
+  const response = await client[':runId'].stop.$post({
+    param: { runId },
+    json: { conversationId },
+  })
+  if (!response.ok) {
+    throw new Error(`Failed to stop run (${response.status})`)
+  }
+  await bumpScheduleRevision()
 }
 
 export async function putScheduledJobRun(run: ScheduledJobRun): Promise<void> {

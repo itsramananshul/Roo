@@ -15,8 +15,12 @@ import {
   type ScheduledJobRunStore,
 } from '../../lib/schedules/run-store'
 import type { Env } from '../types'
+import { isTrustedAppRequest } from '../utils/request-auth'
 
 const IdParamSchema = z.object({ runId: z.string().min(1) })
+
+/** The chat, for a run the server was not asked about before it began. */
+const StopRunSchema = z.object({ conversationId: z.string().uuid().optional() })
 
 const ToolCallSchema = z.object({
   id: z.string(),
@@ -52,7 +56,7 @@ const UpsertRunSchema = z.object({
 export function createScheduledJobRunRoutes(
   options: {
     store?: ScheduledJobRunStore
-    claims?: Pick<RunClaims, 'liveRunIds'>
+    claims?: Pick<RunClaims, 'liveRunIds' | 'stoppedRunIds' | 'stopRun'>
   } = {},
 ) {
   const store = withoutLateReports(
@@ -61,53 +65,80 @@ export function createScheduledJobRunRoutes(
   )
   const liveRunIds = () => options.claims?.liveRunIds() ?? []
 
-  return new Hono<Env>()
-    .get('/', async (c) => {
-      // Read on both sides of the list: a run that ends or starts meanwhile
-      // must not look like a "running" row that nobody is doing.
-      const before = liveRunIds()
-      const runs = await store.list()
-      return c.json({ runs, liveRunIds: [...before, ...liveRunIds()] })
-    })
-    .get('/:runId', zValidator('param', IdParamSchema), async (c) => {
-      const run = await store.get(c.req.valid('param').runId)
-      if (!run) return c.json({ error: 'Unknown run' }, 404)
-      return c.json({ run })
-    })
-    .put(
-      '/:runId',
-      zValidator('param', IdParamSchema),
-      zValidator('json', UpsertRunSchema),
-      async (c) => {
-        const input = c.req.valid('json')
-        const id = c.req.valid('param').runId
-        // The diff is the server's to compute, never the client's to send:
-        // only a completed write recomputes it, against the previous completed
-        // run, so a running or failed write leaves whatever is stored alone.
-        const diffFromPrevious =
-          input.status === 'completed'
-            ? computeRunDiff(
-                await store.previousCompleted(input.jobId, input.startedAt, id),
-                input,
-              )
-            : undefined
-        const run = await store.upsert({
-          ...input,
-          id,
-          diffFromPrevious,
-          // A run can finish after it was already recorded as interrupted.
-          error: input.status === 'completed' ? null : input.error,
+  return (
+    new Hono<Env>()
+      .get('/', async (c) => {
+        // Read on both sides of the list: a run that ends or starts meanwhile
+        // must not look like a "running" row that nobody is doing.
+        const before = liveRunIds()
+        const runs = await store.list()
+        return c.json({
+          runs,
+          liveRunIds: [...before, ...liveRunIds()],
+          stoppedRunIds: options.claims?.stoppedRunIds() ?? [],
         })
-        // Every write, not just the first: a run is written twice, when it
-        // starts and when it finishes, and pruning is bounded and idempotent.
-        // The import path deliberately does not prune, so it stays additive.
-        await store.prune(run.jobId)
+      })
+      // Works for a run of any browser profile.
+      .post(
+        '/:runId/stop',
+        zValidator('param', IdParamSchema),
+        zValidator('json', StopRunSchema),
+        async (c) => {
+          // Same gate as stopping a chat: a web page must not be able to.
+          if (!isTrustedAppRequest(c))
+            return c.json({ error: 'Forbidden' }, 403)
+          const stopped =
+            (await options.claims?.stopRun(
+              c.req.valid('param').runId,
+              c.req.valid('json').conversationId,
+            )) ?? false
+          return c.json({ stopped })
+        },
+      )
+      .get('/:runId', zValidator('param', IdParamSchema), async (c) => {
+        const run = await store.get(c.req.valid('param').runId)
+        if (!run) return c.json({ error: 'Unknown run' }, 404)
         return c.json({ run })
-      },
-    )
-    .delete('/:runId', zValidator('param', IdParamSchema), async (c) => {
-      const deleted = await store.remove(c.req.valid('param').runId)
-      if (!deleted) return c.json({ error: 'Unknown run' }, 404)
-      return c.json({ success: true })
-    })
+      })
+      .put(
+        '/:runId',
+        zValidator('param', IdParamSchema),
+        zValidator('json', UpsertRunSchema),
+        async (c) => {
+          const input = c.req.valid('json')
+          const id = c.req.valid('param').runId
+          // The diff is the server's to compute, never the client's to send:
+          // only a completed write recomputes it, against the previous completed
+          // run, so a running or failed write leaves whatever is stored alone.
+          const diffFromPrevious =
+            input.status === 'completed'
+              ? computeRunDiff(
+                  await store.previousCompleted(
+                    input.jobId,
+                    input.startedAt,
+                    id,
+                  ),
+                  input,
+                )
+              : undefined
+          const run = await store.upsert({
+            ...input,
+            id,
+            diffFromPrevious,
+            // A run can finish after it was already recorded as interrupted.
+            error: input.status === 'completed' ? null : input.error,
+          })
+          // Every write, not just the first: a run is written twice, when it
+          // starts and when it finishes, and pruning is bounded and idempotent.
+          // The import path deliberately does not prune, so it stays additive.
+          await store.prune(run.jobId)
+          return c.json({ run })
+        },
+      )
+      .delete('/:runId', zValidator('param', IdParamSchema), async (c) => {
+        const deleted = await store.remove(c.req.valid('param').runId)
+        if (!deleted) return c.json({ error: 'Unknown run' }, 404)
+        return c.json({ success: true })
+      })
+  )
 }

@@ -74,6 +74,8 @@ interface ChatRouteDeps {
   registerConversationCleanup?: (
     cleanup: (conversationId: string) => Promise<void>,
   ) => void
+  /** Receives what ends the chat of a scheduled run that is stopped. */
+  registerRunEnd?: (end: (conversationId: string) => Promise<boolean>) => void
 }
 
 /**
@@ -122,6 +124,7 @@ export function createChatRoutes(deps: ChatRouteDeps): Hono<Env> {
   deps.registerConversationCleanup?.(async (conversationId) => {
     await service.deleteSession(conversationId)
   })
+  deps.registerRunEnd?.((conversationId) => service.endRun(conversationId))
 
   const app = new Hono<Env>()
   app.post('/', zValidator('json', ChatRequestSchema), async (c) => {

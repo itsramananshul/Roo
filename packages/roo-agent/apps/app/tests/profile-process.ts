@@ -128,15 +128,19 @@ const breakPanels = () => {
 }
 globalThis.fetch = (async (
   input: string | URL | Request,
-  init?: RequestInit,
+  options?: RequestInit,
 ) => {
   if (offline) throw new TypeError('Failed to fetch')
+  // The server only lets Roo's own pages stop a run; a browser says who asks.
+  const headers = new Headers(options?.headers)
+  headers.set('Origin', 'chrome-extension://roo')
+  const init = { ...options, headers }
   const url = String(input instanceof Request ? input.url : input)
   if (/\/chat\/panels(\?|$)/.test(url)) return fetchPanels(input, init)
   if (!/\/chat(\/[^/]+\/stream)?$/.test(url)) return plainFetch(input, init)
   const connection = new AbortController()
   openChats.add(connection)
-  const signals = [connection.signal, init?.signal].filter((each) => !!each)
+  const signals = [connection.signal, init.signal].filter((each) => !!each)
   return plainFetch(input, { ...init, signal: AbortSignal.any(signals) })
 }) as typeof fetch
 const breakChats = () => {
