@@ -11,8 +11,11 @@ import { buildEntryValue, type ResolvedShapes, transformKey } from './shape'
  */
 
 function parseDoc(raw: string): Record<string, unknown> {
-  if (!raw.trim()) return {}
-  return TOML.parse(raw) as Record<string, unknown>
+  // Notepad and Windows PowerShell can save UTF-8 with a byte order mark.
+  // Codex reads such a config.toml; @iarna/toml rejects the mark, so drop it.
+  const text = raw.replace(/^\uFEFF/, '')
+  if (!text.trim()) return {}
+  return TOML.parse(text) as Record<string, unknown>
 }
 
 function ensureMap(
