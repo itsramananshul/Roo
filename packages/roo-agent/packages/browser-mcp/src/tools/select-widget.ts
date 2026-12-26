@@ -311,15 +311,23 @@ const SETTLE_FN = `function(still,limit){
 }`
 
 /**
- * Whether an element takes up room on the page. One without a size, or in a
- * box that hides everything it holds, has nothing to click: a click at its
- * place reaches whatever lies there.
+ * Whether an element takes up room on the page. One without a size, or cut
+ * off by a box around it that has none, has nothing to click: a click at its
+ * place reaches whatever lies there. A box without a size does not cut off a
+ * popup placed outside its flow, so there the click point decides. The
+ * overflow of the page itself applies to the window, not to its own box.
  */
 const HAS_ROOM_FN = `function(){
+  var self=this,page=self.ownerDocument;
   var big=function(el){var r=el.getBoundingClientRect();return r.width>1&&r.height>1};
-  if(!big(this)&&!Array.from(this.querySelectorAll('*')).some(big)) return false;
-  for(var el=this;el;el=el.assignedSlot||el.parentElement||el.getRootNode().host){
-    if(el!==this&&getComputedStyle(el).overflow!=='visible'&&!big(el)) return false;
+  var seen=[self].concat(Array.from(self.querySelectorAll('*'))).find(big);
+  if(!seen) return false;
+  for(var el=self;el;el=el.assignedSlot||el.parentElement||el.getRootNode().host){
+    if(el===self||el===page.body||el===page.documentElement) continue;
+    if(getComputedStyle(el).overflow==='visible'||big(el)) continue;
+    var r=seen.getBoundingClientRect();
+    var hit=self.getRootNode().elementFromPoint(r.left+r.width/2,r.top+r.height/2);
+    return !!hit&&self.contains(hit);
   }
   return true;
 }`
