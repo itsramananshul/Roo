@@ -604,8 +604,8 @@ describe('ChatService ACP dispatch', () => {
     const fixture = deps()
     const conversationId = crypto.randomUUID()
     for (const turn of [
-      { accessMode: 'auto' as const, userWorkingDir: '/request/workspace' },
-      { accessMode: 'full' as const },
+      { accessMode: 'full' as const, userWorkingDir: '/request/workspace' },
+      { accessMode: 'auto' as const },
     ]) {
       const response = await fixture.service.processMessage(
         {
@@ -623,8 +623,8 @@ describe('ChatService ACP dispatch', () => {
     }
     expect(fixture.leases).toHaveLength(1)
     expect(fixture.leases[0]?.pageRules).toEqual([
-      ['auto', '/request/workspace'],
-      ['full', '/agent/default'],
+      ['full', '/request/workspace'],
+      ['auto', '/agent/default'],
     ])
   })
 
