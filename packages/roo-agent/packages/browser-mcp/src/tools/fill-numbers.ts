@@ -12,19 +12,13 @@ import { normalizeLabel } from './fill-concepts'
 /** Which character a source uses as its decimal mark. */
 export type NumberStyle = 'point' | 'comma'
 
-/** The style the source's own numbers prove. */
-export interface SourceStyle {
-  style: NumberStyle
-  /** Shown by an amount of money, not only by a weight or a grade. */
-  money: boolean
-}
-
 export interface NumberHints {
   /** The value was written by a program: "." can only be a decimal point. */
   plain?: boolean
-  source?: SourceStyle
-  /** The number is an amount of money, whatever the value itself shows. */
-  money?: boolean
+  /** The style the source's own numbers prove. */
+  source?: NumberStyle
+  /** What the box and the source call the number. */
+  labels?: readonly string[]
   /** Limits and example of the box: only one reading may fit them. */
   min?: number
   max?: number
@@ -43,10 +37,20 @@ const CURRENCY_CODE =
 const CURRENCY =
   /\p{Sc}|(?<!\p{L})(?:eur|euros?|usd|gbp|jpy|inr|cad|aud|nzd|sgd|hkd|chf|sek|nok|dkk|pln|czk|cny|brl|mxn|zar|rs|kr|fr|dollars?|pounds?)(?!\p{L})/iu
 const MONEY_LABEL =
-  /\b(?:salary|wages?|gehalt|lohn|income|einkommen|amount|betrag|price|preis|costs?|kosten|fees?|gebuhr|summe|balance|budget|rent|miete|pay|payment|bonus|revenue|turnover|umsatz|hourly rate|daily rate)\b|^(?:(?:grand|sub|invoice) )?total(?: due)?$/
+  /\b(?:salary|wages?|gehalt|lohn|income|einkommen|amount|betrag|price|preis|costs?|kosten|fees?|gebuhr|summe|balance|budget|rent|miete|pay|payment|bonus|revenue|turnover|umsatz|hourly rate|daily rate)\b|\b(?:vat|mwst)\b|^(?:(?:grand|sub|invoice) ?)?total(?: due)?$/
 const MEASURE_LABEL =
   /\b(?:weight|gewicht|height|grosse|hohe|length|lange|width|breite|depth|tiefe|distance|entfernung|area|flache|volume|temperature|percent|percentage|prozent|interest rate|zinssatz)\b/
 const GRADE_LABEL = /\b(?:grade|gpa|score|marks?|note|schnitt)\b/
+/** Numbers that often have three decimals: a grade, "3.875%", a fuel price. */
+const FINE_LABEL =
+  /\b(?:grade|gpa|schnitt|percent|percentage|prozent|interest rate|zinssatz)\b/
+const FINE_UNIT = /^\s?(?:%|(?:percent|prozent)(?!\p{L}))/iu
+const SMALL_UNIT = '(?:l|litres?|liters?|gal|gallons?|kwh)'
+const UNIT_PRICE_LABEL = new RegExp(`\\b(?:per|pro|je) ${SMALL_UNIT}\\b`)
+const UNIT_PRICE = new RegExp(
+  `^[^\\d/]{0,8}(?:/|\\b(?:per|pro|je)\\b)\\s?${SMALL_UNIT}(?!\\p{L})`,
+  'iu',
+)
 /** Values that hold "." or "," for other reasons than being a number. */
 const NO_AMOUNT_LABEL =
   /\b(?:phone|telephone|telefon|tel|fax|mobile|time|uhrzeit|zeit|hours?|stunden|date|datum|version|room|raum|zimmer|section|chapter|id|number|nummer|no|code)\b/
@@ -128,14 +132,28 @@ function fittingReading(
   return alike.length === 1 ? alike[0] : undefined
 }
 
-/** Whether a label asks for an amount of money. */
-export function isMoneyLabel(label: string): boolean {
-  const text = normalizeLabel(label).replace(/ß/g, 'ss')
+const labelText = (label: string) => normalizeLabel(label).replace(/ß/g, 'ss')
+
+/**
+ * Whether three digits after the decimal mark are usual for a number. For
+ * most they are not: next to "25.50" a salary of 45.500 is hardly 45 and a half.
+ */
+function hasFineDecimals(
+  text: string,
+  after: string,
+  labels: readonly string[] = [],
+): boolean {
+  const said = labels.map(labelText)
+  if (
+    FINE_UNIT.test(after) ||
+    UNIT_PRICE.test(after) ||
+    said.some((label) => UNIT_PRICE_LABEL.test(label))
+  )
+    return true
   return (
-    MONEY_LABEL.test(text) &&
-    !NO_AMOUNT_LABEL.test(text) &&
-    !GRADE_LABEL.test(text) &&
-    !MEASURE_LABEL.test(text)
+    !CURRENCY.test(text) &&
+    !said.some((label) => MONEY_LABEL.test(label)) &&
+    said.some((label) => FINE_LABEL.test(label))
   )
 }
 
@@ -180,44 +198,62 @@ export function readNumber(raw: string, hints: NumberHints = {}): ReadNumber {
   const fitting = fittingReading([decimal, grouped], hints)
   if (fitting) return signed(fitting)
   const { source } = hints
-  if (source && source.style !== styleOfMark(mark)) return signed(grouped)
-  // Few people write 45 as "45.000", or cents with three digits. So 45.500
-  // only becomes a small amount when another amount of money is written alike.
-  const euros = CURRENCY.test(text) && !COMMA_GROUPS.test(text)
-  const money = hints.money || CURRENCY.test(text)
-  if (source && !decimal.endsWith('.000') && !euros && (source.money || !money))
+  if (source && source !== styleOfMark(mark)) return signed(grouped)
+  // Few people write 45 as "45.000".
+  if (
+    source &&
+    !decimal.endsWith('.000') &&
+    hasFineDecimals(text, after, hints.labels)
+  )
     return signed(decimal)
   return {
     error: `"${raw}" could be ${Number(decimal)} or ${grouped}; pass the plain number as an override`,
   }
 }
 
+/** "03.04.", "15.03" and "03.2026" can be dates, whatever their label says. */
+function mayBeDate(token: string): boolean {
+  const parts = token.split('.').map(Number)
+  if (parts.length !== 2) return false
+  const [low, high] = parts.sort((a, b) => a - b)
+  return low >= 1 && low <= 12 && (high <= 31 || (high >= 1900 && high < 2100))
+}
+
 /** What a value says about the style of its source, by its label and unit. */
-function evidenceOf(label: string, value: string): SourceStyle | undefined {
+function evidenceOf(label: string, raw: string): NumberStyle | undefined {
+  const value = raw.replace(/\s+/g, ' ')
   const tokens = [...value.matchAll(TOKEN)]
   if (tokens.length !== 1) return undefined
   const [match] = tokens
   const before = value.slice(0, match.index).trim()
+  const after = value.slice(match.index + match[0].length)
   // "Python 3.12" is no amount.
   if (!/^[-(]?\p{Sc}?$/u.test(before) && !CURRENCY_CODE.test(before))
     return undefined
-  const text = normalizeLabel(label).replace(/ß/g, 'ss')
+  const text = labelText(label)
   if (NO_AMOUNT_LABEL.test(text) || CLOCK_TIME.test(value)) return undefined
   const { style, grouped } = readToken(match[0])
   if (!style) {
     return grouped && value.includes(',') && COMMA_GROUPS.test(value)
-      ? { style: 'point', money: true }
+      ? 'point'
       : undefined
   }
-  if (CURRENCY.test(value) || isMoneyLabel(label)) return { style, money: true }
-  const measure =
+  const measured = MEASURE_UNIT.test(after)
+  if (mayBeDate(match[0]) && !measured) {
+    // "Fr 15.03." is a Friday as often as an amount in francs.
+    const beside = `${before} ${/^\s?[^\s\d]*/.exec(after)?.[0] ?? ''}`
+    if (!CURRENCY.test(beside.replace(/\bfr\b/gi, ''))) return undefined
+  }
+  return CURRENCY.test(value) ||
+    (MONEY_LABEL.test(text) && !GRADE_LABEL.test(text)) ||
     MEASURE_LABEL.test(text) ||
-    MEASURE_UNIT.test(value.slice(match.index + match[0].length)) ||
+    measured ||
     // "1.234,50" is a number whatever it counts.
     (match[0].includes('.') && match[0].includes(',')) ||
     // A grade of 3.9 is written that way in many places, 2,5 is not.
     (style === 'comma' && GRADE_LABEL.test(text))
-  return measure ? { style, money: false } : undefined
+    ? style
+    : undefined
 }
 
 /**
@@ -227,10 +263,9 @@ function evidenceOf(label: string, value: string): SourceStyle | undefined {
  */
 export function numberStyleOf(
   facts: ReadonlyArray<{ key: string; value: string }>,
-): SourceStyle | undefined {
-  const found = facts.flatMap((fact) => evidenceOf(fact.key, fact.value) ?? [])
-  const [first] = found
-  if (!first || found.some((item) => item.style !== first.style))
-    return undefined
-  return { style: first.style, money: found.some((item) => item.money) }
+): NumberStyle | undefined {
+  const styles = new Set(
+    facts.flatMap((fact) => evidenceOf(fact.key, fact.value) ?? []),
+  )
+  return styles.size === 1 ? [...styles][0] : undefined
 }

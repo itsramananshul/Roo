@@ -278,7 +278,6 @@ describe('number boxes', () => {
       }).entries[0].value
     expect(filled({ amount: '45.000' })).toBeUndefined()
     expect(filled({ amount: '45.000', grade: '2,5' })).toBe('45000')
-    expect(filled({ amount: '3.875', fee: '$1,200.50' })).toBe('3.875')
     expect(filled({ amount: '45.000', a: '2,5', b: '2.5' })).toBeUndefined()
     expect(filled({ amount: 3.875 })).toBe('3.875')
     expect(filled({ amount: 'x' }, '3.875')).toBe('3.875')
@@ -310,6 +309,18 @@ describe('number boxes', () => {
       { height: '1.75', salary: '45.500 €' },
       { price: '$19.99', salary: '45.500 €' },
       { price: '$19.99', salary: '45.000' },
+      // Dates show no style, whatever their label says about money.
+      { 'payment due': '03.04.', salary: '45.500' },
+      { 'payment due': 'Fr 15.03.', salary: '45,500' },
+      { 'salary paid on': '15.03', salary: '45,500' },
+      { 'rent paid until': '03.2026', salary: '45,500' },
+      // An amount with two decimals speaks against three in another one.
+      { 'hourly rate': '25.50', salary: '45.500' },
+      { 'hourly rate': '25.50 €', salary: '45.500' },
+      { 'monthly fee': '9.99', salary: '45.500' },
+      { 'monthly rent': '950.00', salary: '45.500' },
+      { fee: '$1,200.50', salary: '45.500' },
+      { 'salary grade': '3.9', price: '$19.99', salary: '45.500' },
     ]) {
       expect([data, salary(data)]).toEqual([data, undefined])
     }
@@ -330,6 +341,49 @@ describe('number boxes', () => {
     expect(salary({ weight: '72.5 kg', gpa: '3.875' }, { label: 'GPA' })).toBe(
       '3.875',
     )
+    // Three decimals are usual for these.
+    const fee = { fee: '$19.99' }
+    for (const [label, value] of [
+      ['Price per litre', '1.359'],
+      ['Diesel', '1.359 €/l'],
+      ['Interest rate', '3.875'],
+      ['Growth', '3.875%'],
+    ]) {
+      expect([label, salary({ ...fee, [label]: value }, { label })]).toEqual([
+        label,
+        String(Number.parseFloat(value)),
+      ])
+    }
+    expect(
+      salary({ ...fee, quantity: '1.500' }, { label: 'Quantity' }),
+    ).toBeUndefined()
+  })
+
+  it('take the style of an invoice from its total as it was written', () => {
+    const read = (line: string, total: string) => {
+      const text = `Muster GmbH\nInvoice\nInvoice number: 2026-12\nInvoice date: 03.12.2026\n${line}\n${total}`
+      return buildFillPlan(
+        [field({ inputType: 'number', label: line.split(':')[0] })],
+        factsFromText(text),
+      ).entries[0].value
+    }
+    for (const [line, total, value] of [
+      ['Quantity: 1.500', 'Total 1.234,50 €', '1500'],
+      ['Quantity: 1.500 Stück', 'Total 1.234,50 €', '1500'],
+      ['Consumption: 3.450 kWh', 'Total 1.234,50 €', '3450'],
+      ['Meter reading: 13.450', 'Total 1.234,50 €', '13450'],
+      ['Net amount: 1.037', 'Total 1.234,50 €', '1037'],
+      ['Subtotal: 12.500\nVAT: 2.375', 'Total 14.875,50 €', '12500'],
+      ['Budget: 45.500', 'Total 1.234,50 €', '45500'],
+      ['Budget: 45.500', 'Total: 1.234,50 €', '45500'],
+      ['Budget: 45.500', 'Total 1 234,50 €', '45500'],
+      ['Budget: 45.500', 'Total 950 / 950,00 €', '45500'],
+      ['Budget: 45,500', 'Total $1,234.50', '45500'],
+      ['Quantity: 1.500', 'Total 950.00', undefined],
+      ['Budget: 45.500', 'Total 1.234', undefined],
+    ] as const) {
+      expect([line, total, read(line, total)]).toEqual([line, total, value])
+    }
   })
 
   it('read the limits of the box from the page', () => {
