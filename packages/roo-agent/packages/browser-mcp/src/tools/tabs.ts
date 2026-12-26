@@ -1,4 +1,4 @@
-import type { PageInfo } from '@roo/browser-core/core/pages'
+import { type PageInfo, PageStillOpenError } from '@roo/browser-core/core/pages'
 import {
   describeOwner,
   type TabOwnerView,
@@ -15,6 +15,7 @@ import {
   CLOSE_APPROVAL_HINT,
   checkTabDrive,
   claimOwnPopups,
+  LEAVE_DIALOG_HINT,
   openerTabId,
   releaseTabLive,
 } from './tab-guard'
@@ -163,6 +164,9 @@ export const tabs = defineTool({
   },
 })
 
+const USER_ANSWERS_LEAVE =
+  "It is the user's own tab: tell them, so they can choose there whether to leave or stay."
+
 /**
  * `close`: closes each page the caller may close: its own (or handed-over)
  * pages, and user tabs the user approved closing through ask_user
@@ -196,6 +200,16 @@ async function closePages(ctx: ToolContext, ids: number[]) {
     try {
       await ctx.session.pages.close(pageId)
     } catch (error) {
+      if (error instanceof PageStillOpenError && error.askingToLeave) {
+        const users =
+          ctx.caller &&
+          info &&
+          ownership.view(info.tabId, ctx.caller).kind !== 'you'
+        refused.push(
+          `${error.message} ${users ? USER_ANSWERS_LEAVE : LEAVE_DIALOG_HINT}`,
+        )
+        continue
+      }
       refused.push(
         `Could not close page ${pageId}: ${error instanceof Error ? error.message : String(error)}`,
       )
