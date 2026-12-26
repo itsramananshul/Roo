@@ -91,6 +91,7 @@ function fakeEditor(initial: string) {
     },
   } as unknown as ProtocolApi
   const observer = {
+    lastRefs: new Map(),
     resolveRef: async () => ({ session, backendNodeId: 7 }),
   } as unknown as Observer
   const pages = {
