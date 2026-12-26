@@ -1,4 +1,5 @@
 import { rm } from 'node:fs/promises'
+import { dirname, resolve as resolvePath } from 'node:path'
 import { ExclusiveLane } from '@roo/browser-core/core/exclusive-lane'
 import type { PageInfo } from '@roo/browser-core/core/pages'
 import type { BrowserSession } from '@roo/browser-core/core/session'
@@ -8,8 +9,10 @@ import type {
   DownloadWillBeginEvent,
 } from '@roo/cdp-protocol/domains/browser'
 import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
+import { getDownloadsDir } from '../documents/read-policy'
 import { isWebPage } from './framed-addresses'
 import { pageUiOf } from './page-ui-notes'
+import { moveDownload } from './stray-download'
 import { tabHeldByOther } from './tab-guard'
 
 /**
@@ -21,7 +24,9 @@ import { tabHeldByOther } from './tab-guard'
  * Browser.downloadWillBegin / downloadProgress on the root CDP session. The
  * `default` behavior leaves where and how files are saved to the browser; the
  * `download` tool briefly switches to `allow` + a private folder and switches
- * back. Overrides are per CDP client and Chromium drops them when this
+ * back. That is browser-wide, so a download of the user or of another agent
+ * can land in the private folder too; it is moved to the browser's download
+ * folder when it finishes (see putWhereItBelongs). Overrides are per CDP client and Chromium drops them when this
  * connection closes, so the tracker re-enables events after a reconnect.
  *
  * Many agent runs share this one tracker. Each download remembers the tab it
@@ -51,6 +56,8 @@ export interface DownloadRecord {
    * and Roo cannot release it (see DownloadTracker.release).
    */
   held?: boolean
+  /** Began while `download` saved files in its own folder: is it that call's? */
+  captured?: Promise<boolean>
   /** Set by release(): nothing else may take it past the browser's warning. */
   mayKeep?: boolean
   finishedAt?: number
@@ -134,6 +141,11 @@ export class DownloadTracker {
     'The download folder',
     120_000,
   )
+  /** Tells whether a download is the one the running capture is for. */
+  private capturing: ((record: DownloadRecord) => Promise<boolean>) | undefined
+  private readonly captureFolders = new Set<string>()
+  /** Where ordinary downloads were saved, and how many of them. */
+  private readonly ordinaryFolders = new Map<string, number>()
 
   constructor(
     private readonly browser: BrowserDomain,
@@ -167,27 +179,73 @@ export class DownloadTracker {
       }
       this.records.set(event.guid, record)
       this.trim()
+      record.captured = this.capturing?.(record).catch(() => false)
       for (const listener of this.startListeners) listener(record)
       this.emit(record)
     })
     browser.on('downloadProgress', (event: DownloadProgressEvent) => {
       const record = this.records.get(event.guid)
       if (!record) return
-      record.reported = true
-      if (
-        event.state !== record.state ||
-        (event.receivedBytes ?? record.receivedBytes) !== record.receivedBytes
-      ) {
-        record.progressAt = Date.now()
+      const { state, filePath } = event
+      const folder = filePath && dirname(resolvePath(filePath))
+      if (state === 'completed' && folder && !this.captureFolders.has(folder)) {
+        const saved = this.ordinaryFolders.get(folder) ?? 0
+        this.ordinaryFolders.set(folder, saved + 1)
+      } else if (state === 'completed' && folder) {
+        // Not finished before it is where it stays, and not held either.
+        this.forgetHeldTimer(record.guid)
+        record.reported = true
+        this.emit(record)
+        void this.putWhereItBelongs(record, filePath).then((path) =>
+          this.progress(record, { ...event, filePath: path }),
+        )
+        return
       }
-      record.state = event.state
-      record.receivedBytes = event.receivedBytes ?? record.receivedBytes
-      record.totalBytes = event.totalBytes ?? record.totalBytes
-      if (event.filePath) record.filePath = event.filePath
-      if (event.state !== 'inProgress') record.finishedAt = Date.now()
-      this.watchHeld(record)
-      this.emit(record)
+      this.progress(record, event)
     })
+  }
+
+  private progress(record: DownloadRecord, event: DownloadProgressEvent): void {
+    record.reported = true
+    if (
+      event.state !== record.state ||
+      (event.receivedBytes ?? record.receivedBytes) !== record.receivedBytes
+    ) {
+      record.progressAt = Date.now()
+    }
+    record.state = event.state
+    record.receivedBytes = event.receivedBytes ?? record.receivedBytes
+    record.totalBytes = event.totalBytes ?? record.totalBytes
+    if (event.filePath) record.filePath = event.filePath
+    if (event.state !== 'inProgress') record.finishedAt = Date.now()
+    this.watchHeld(record)
+    this.emit(record)
+  }
+
+  /**
+   * The user's download folder. The browser does not tell which one is set,
+   * so it is where most downloads have gone, else the usual one.
+   */
+  private userFolder(): string {
+    const [most] = [...this.ordinaryFolders].sort(([, a], [, b]) => b - a)
+    return most?.[0] ?? getDownloadsDir()
+  }
+
+  /**
+   * The path of a file that finished in the folder of a `download` call:
+   * unchanged for that call's own, else moved to the user's download folder.
+   */
+  private async putWhereItBelongs(
+    record: DownloadRecord,
+    filePath: string,
+  ): Promise<string> {
+    if (await record.captured) return filePath
+    try {
+      return await moveDownload(filePath, this.userFolder())
+    } catch {
+      // Left where it is; its record says where that is.
+      return filePath
+    }
   }
 
   /** Turns on download events (browser default saving) once per connection. */
@@ -221,19 +279,25 @@ export class DownloadTracker {
   /**
    * Runs `work` while downloads are saved into `downloadPath`, alone: other
    * callers queue (in order) until it finishes, and the browser default is
-   * restored before the next one starts.
+   * restored before the next one starts. `isMine` says whether a download that
+   * begins meanwhile is the one `work` is after; any other one is moved to the
+   * user's download folder.
    */
   async withCapture<T>(
     downloadPath: string,
+    isMine: (record: DownloadRecord) => Promise<boolean>,
     work: () => Promise<T>,
     options: { signal?: AbortSignal; maxWaitMs?: number } = {},
   ): Promise<T> {
     return await this.captureLane.run(async () => {
-      await this.captureInto(downloadPath)
+      this.captureFolders.add(resolvePath(downloadPath))
+      this.capturing = isMine
       try {
+        await this.captureInto(downloadPath)
         return await work()
       } finally {
         await this.restoreDefault().catch(() => {})
+        this.capturing = undefined
       }
     }, options)
   }
@@ -320,8 +384,7 @@ export class DownloadTracker {
 
   /** Nothing reports a hold; it shows as silence once all bytes are in. */
   private watchHeld(record: DownloadRecord): void {
-    clearTimeout(this.heldTimers.get(record.guid))
-    this.heldTimers.delete(record.guid)
+    this.forgetHeldTimer(record.guid)
     if (record.state !== 'inProgress' || !record.totalBytes) return
     if (record.receivedBytes < record.totalBytes) return
     const timer = setTimeout(async () => {
@@ -336,6 +399,11 @@ export class DownloadTracker {
       this.emit(record)
     }, downloadTiming.heldAfterMs)
     this.heldTimers.set(record.guid, timer)
+  }
+
+  private forgetHeldTimer(guid: string): void {
+    clearTimeout(this.heldTimers.get(guid))
+    this.heldTimers.delete(guid)
   }
 
   cursor(): number {
@@ -412,6 +480,28 @@ export class DownloadTracker {
       if (signal?.aborted) onAbort()
       else signal?.addEventListener('abort', onAbort, { once: true })
     })
+  }
+
+  /** waitForStart for the download the running withCapture is for. */
+  async waitForCaptured(
+    cursor: number,
+    checkInMs: number | undefined,
+    signal?: AbortSignal,
+  ): Promise<DownloadRecord | null> {
+    const until =
+      checkInMs === undefined ? undefined : performance.now() + checkInMs
+    let next = cursor
+    while (true) {
+      const record = await this.waitForStart(
+        next,
+        until === undefined
+          ? undefined
+          : Math.max(0, until - performance.now()),
+        signal,
+      )
+      if (!record || (await record.captured)) return record
+      next = record.seq + 1
+    }
   }
 
   /**
@@ -588,6 +678,39 @@ function frameOriginTab(
     .find((record) => record.targetId === frameId)
   if (popup?.openerPageId === undefined) return undefined
   return pages?.getInfo?.(popup.openerPageId)
+}
+
+/** How far to follow tabs back to the ones that opened them. */
+const MAX_TABS_BEHIND = 5
+
+/**
+ * The tab `record` came from, then the tab that opened that one, and so on:
+ * a link often opens a page of its own that starts the download.
+ */
+export async function tabsBehind(
+  session: BrowserSession,
+  tracker: DownloadTracker,
+  record: DownloadRecord,
+): Promise<number[]> {
+  const page = record.frameId
+    ? await session.pageOfFrame?.(record.frameId).catch(() => undefined)
+    : undefined
+  const origin = tracker.originTab(record) ?? page?.tabId
+  record.originTabId = origin
+  const tabs = origin === undefined ? [] : [origin]
+  const popups = pageUiOf(session)?.recentPopups() ?? []
+  let targetId = page?.targetId ?? record.frameId
+  while (targetId && tabs.length < MAX_TABS_BEHIND) {
+    const popup = popups.find((entry) => entry.targetId === targetId)
+    const opener =
+      popup?.openerPageId === undefined
+        ? undefined
+        : session.pages.getInfo(popup.openerPageId)
+    if (!opener) break
+    tabs.push(opener.tabId)
+    targetId = opener.targetId
+  }
+  return tabs
 }
 
 /** Owner key a caller collects downloads under ('' without an identity). */
