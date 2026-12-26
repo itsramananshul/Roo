@@ -242,14 +242,21 @@ export const scheduledJobRuns = async () => {
         providerId: job.providerId,
       })
 
-      await updateJobRun(jobRun, {
-        status: 'completed',
+      const completed = {
+        status: 'completed' as const,
         completedAt: new Date().toISOString(),
         result: response.text,
         finalResult: response.finalResult,
         executionLog: response.executionLog,
+      }
+      // The work is done: a result that cannot be saved must not count as a
+      // failed run, or the retries would do the task again.
+      await updateJobRun(jobRun, {
+        ...completed,
         toolCalls: response.toolCalls,
       })
+        .catch(() => updateJobRun(jobRun, completed))
+        .catch((error) => logError(error))
     } catch (e) {
       const cancelled = abortController.signal.aborted
       const message = cancelled
