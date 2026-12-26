@@ -178,7 +178,12 @@ async function actOnPage(
       ctx.actionLedger,
       ctx.caller?.id ?? LOCAL_CALLER_ID,
       commit,
-      { kind: args.kind, repeat: args.repeat, attended: ctx.attended },
+      {
+        kind: args.kind,
+        repeat: args.repeat,
+        attended: ctx.attended,
+        fullAccess: ctx.fullAccess,
+      },
       async () => {
         const value = await perform()
         return { value, ran: dispatchedBy(value) }

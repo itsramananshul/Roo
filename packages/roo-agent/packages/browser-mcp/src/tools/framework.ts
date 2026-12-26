@@ -60,6 +60,11 @@ export interface ToolContext {
    */
   attended?: boolean
   /**
+   * True when the chat is in Full access at the moment of this call: the
+   * agent finishes without asking the user. Undefined: unknown, assume not.
+   */
+  fullAccess?: boolean
+  /**
    * Where `act` writes down commit actions (place order, pay, send...) before
    * running them, so a retried step cannot do one twice; see action-ledger.ts.
    * The server passes a ledger that survives restarts. Undefined: no

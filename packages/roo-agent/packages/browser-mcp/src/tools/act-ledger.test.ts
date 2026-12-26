@@ -418,6 +418,52 @@ describe('act with an action ledger', () => {
     })
   })
 
+  // Scheduled runs too (attended: false).
+  for (const attended of [true, false, undefined]) {
+    it(`never asks or stops in Full access (attended: ${attended})`, async () => {
+      const t = setup()
+      const lost = new MemoryActionLedger([], { notesLostAt: Date.now() })
+      const known = new MemoryActionLedger()
+      const click = (ledger: MemoryActionLedger, repeat?: boolean) =>
+        t.run(
+          { kind: 'click', ref: 'e1', ...(repeat && { repeat }) },
+          { actionLedger: ledger, attended, fullAccess: true },
+        )
+      await click(known)
+      for (const [ledger, code] of [
+        [lost, ACTION_NOTES_LOST_CODE],
+        [known, REPEAT_COMMIT_CODE],
+      ] as const) {
+        const before = t.clicks()
+        const refused = await click(ledger)
+        expect(refused.structuredContent).toMatchObject({ code })
+        const text = textOf(refused)
+        expect(text).toContain('Check the real site first')
+        expect(text).toContain('call act again with repeat: true')
+        expect(text).toContain('do not risk doing it twice')
+        expect(text).toContain('go on with the rest of the work')
+        expect(text).toContain('say so clearly at the end')
+        expect(text).not.toMatch(/\b(ask|ask_user|stop|blocked|report)\b/i)
+        expect(t.clicks()).toBe(before)
+        expect((await click(ledger, true)).isError).toBeFalsy()
+        expect(t.clicks()).toBe(before + 1)
+      }
+    })
+  }
+
+  it('asks as before outside Full access and when the mode is not known', async () => {
+    for (const fullAccess of [false, undefined]) {
+      const t = setup()
+      const click = (attended?: boolean) =>
+        t.run({ kind: 'click', ref: 'e1' }, { fullAccess, attended })
+      await click()
+      expect(textOf(await click())).toContain('ask the user with the ask_user')
+      expect(textOf(await click(false))).toContain(
+        'report this step as blocked',
+      )
+    }
+  })
+
   it('runs an action once when it is asked for twice at the same moment', async () => {
     const t = setup()
     const results = await Promise.all([
