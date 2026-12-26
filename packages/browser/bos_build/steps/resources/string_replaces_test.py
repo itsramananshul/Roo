@@ -47,6 +47,24 @@ class ApplyStringReplacementsTest(unittest.TestCase):
         self.assertIn("Google Play", content)
         self.assertNotIn("Roo Play", content)
 
+    def test_google_itself_keeps_its_name(self):
+        path = "chrome/app/chromium_strings.grd"
+        self.chromium.add_file(
+            path,
+            "<grit><message>Text you type in Chromium is sent to Google. Use "
+            "your Google Account in Google Chrome. Open Chrome Web Store."
+            "</message></grit>",
+        )
+
+        self.assertTrue(apply_string_replacements_impl(self.ctx))
+
+        self.assertEqual(
+            (self.chromium.src / path).read_text(),
+            "<grit><message>Text you type in Roo is sent to Google. Use "
+            "your Google Account in Roo. Open Chrome Web Store."
+            "</message></grit>",
+        )
+
     def test_both_target_files_are_processed(self):
         self.chromium.with_branding_files()
 
