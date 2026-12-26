@@ -103,6 +103,22 @@ export async function resolveWorkspacePathFromRoot(
   return canonical
 }
 
+/**
+ * Refuses names under which Windows would not keep a normal file, although
+ * the write itself succeeds: NUL discards the text, `name:x` is a hidden
+ * stream of `name`, and other programs drop a trailing dot or space.
+ */
+function assertStorableName(root: string, candidate: string): void {
+  if (process.platform !== 'win32') return
+  for (const name of relative(root, candidate).split(/[\\/]/)) {
+    if (/:|[. ]$|^nul$/i.test(name)) {
+      throw new Error(
+        `Windows cannot keep a file or folder named "${name}". Choose another name.`,
+      )
+    }
+  }
+}
+
 /** Resolves a workspace write target, validating the existing parent chain first. */
 export async function resolveWorkspaceWritePath(
   cwd: string,
@@ -112,6 +128,7 @@ export async function resolveWorkspaceWritePath(
   const root = await resolveWorkspaceRoot(cwd)
   const candidate = resolve(root, inputPath)
   assertInsideWorkspace(root, candidate)
+  assertStorableName(root, candidate)
 
   try {
     const canonical = await realpath(candidate)

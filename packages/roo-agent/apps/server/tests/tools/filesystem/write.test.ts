@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
-import { mkdir, readFile, rm, stat, symlink } from 'node:fs/promises'
+import { mkdir, readdir, readFile, rm, stat, symlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import type { FilesystemToolResult } from '../../../src/tools/filesystem/utils'
@@ -120,3 +120,36 @@ describe('filesystem_write', () => {
     }
   })
 })
+
+describe.if(process.platform === 'win32')(
+  'filesystem_write names (Windows)',
+  () => {
+    // NUL throws the text away, `name:x` hides it in a stream of `name`, and
+    // other programs cannot open a name that ends in a dot or a space.
+    it.each([
+      'NUL',
+      'sub/nul',
+      'notes.txt:draft',
+      'report.',
+      'report ',
+      'a./b.txt',
+    ])('refuses %p instead of reporting it written', async (path) => {
+      const result = await exec({ path, content: 'hello' })
+      expect(result.isError).toBe(true)
+      expect(result.text).toContain('Windows cannot')
+      expect(await readdir(tmpDir)).toEqual([])
+    })
+
+    it('still writes names that only look special', async () => {
+      for (const path of [
+        '.gitignore',
+        'nullable.ts',
+        'a.b.txt',
+        './sub/x.txt',
+      ]) {
+        expect((await exec({ path, content: 'hello' })).isError).toBeUndefined()
+        expect(await readFile(join(tmpDir, path), 'utf-8')).toBe('hello')
+      }
+    })
+  },
+)
