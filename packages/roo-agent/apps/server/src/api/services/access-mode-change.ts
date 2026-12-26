@@ -15,6 +15,43 @@
 import type { ChatAccessMode } from '@roo/shared/schemas/agent'
 import type { UIMessageChunk } from 'ai'
 import { accessModeRules } from '../../agent/access-mode-rules'
+import type { AskUserBroker } from '../../lib/ask-user/ask-user-broker'
+
+const NARROWEST_FIRST: readonly ChatAccessMode[] = ['manual', 'auto', 'full']
+
+/**
+ * The stricter of two modes. Whatever is not the user picking a mode (a
+ * message, a resumed run) goes through this, so it never widens a chat's.
+ */
+export function narrowerAccessMode(
+  a: ChatAccessMode,
+  b: ChatAccessMode,
+): ChatAccessMode {
+  return NARROWEST_FIRST.find((mode) => mode === a || mode === b) ?? a
+}
+
+/**
+ * Answers what the agent is waiting to hear once the user switched to Full
+ * access, which means "do not ask me". A tab handed to the user (a login, a
+ * captcha) stays open: only they can finish it, in every mode.
+ */
+export function answerForFullAccess(
+  broker: Pick<AskUserBroker, 'list' | 'answer'>,
+  conversationId: string,
+): void {
+  for (const { id, kind } of broker.list(conversationId)) {
+    if (kind === 'approval') {
+      broker.answer(id, {
+        approved: true,
+        text: 'Given by switching to Full access.',
+      })
+    } else if (kind === 'question') {
+      broker.answer(id, {
+        text: 'I switched to Full access instead of answering. Pick the most reasonable option yourself and go on.',
+      })
+    }
+  }
+}
 
 /**
  * Finds the next point between two steps of a turn, from the turn's stream.
