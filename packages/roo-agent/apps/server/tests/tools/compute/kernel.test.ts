@@ -10,8 +10,10 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -113,6 +115,24 @@ done
     expect(logged('starts.log')).toHaveLength(1)
     expect(await answer(runPython({ code: 'c' }, ctx))).toBe('Result:\n42')
     expect(logged('starts.log')).toHaveLength(1)
+  })
+
+  it('leaves its caches out when their folders lead outside', async () => {
+    const outside = join(dir, 'outside')
+    mkdirSync(outside)
+    const shared = join(dir, 'python', 'mplconfig')
+    mkdirSync(shared)
+    writeFileSync(join(shared, 'fontlist-v1.json'), '{}')
+    symlinkSync(outside, join(workspace, '.cache'))
+    symlinkSync(join(outside, 'tmp'), join(workspace, '.tmp'))
+
+    expect(await answer(runPython({ code: 'a' }, ctx))).toContain('42')
+    expect(readdirSync(outside)).toEqual([])
+
+    rmSync(join(workspace, '.cache'))
+    expect(await answer(runPython({ code: 'b' }, ctx))).toContain('42')
+    const copy = join(workspace, '.cache', 'matplotlib', 'fontlist-v1.json')
+    expect(readFileSync(copy, 'utf-8')).toBe('{}')
   })
 
   it('ends a start that hangs on Stop, and the next call works', async () => {
