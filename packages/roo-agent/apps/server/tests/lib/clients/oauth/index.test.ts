@@ -81,6 +81,8 @@ describe('OAuth client setup', () => {
     ['a missing page', 404, '{"error":"not_found"}'],
     ['a refusal about the app', 401, '{"error":"invalid_client"}'],
     ['a login page', 401, '<html>Your refresh token</html>'],
+    ['an error with status 200', 200, '{"error":"server_error"}'],
+    ['a web page with status 200', 200, '<html>Accept the Wi-Fi terms</html>'],
   ])('keeps the sign-in when the refresh gets %s', async (_, status, body) => {
     const manager = initializeOAuth(initializeTestDb().db, 'roo-1')
     storeExpiredTokens(manager)

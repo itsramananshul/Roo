@@ -86,12 +86,9 @@ const ENDED_SIGN_IN_CODES = new Set([
  */
 function rejectsRefreshToken(status: number, body: string): boolean {
   if (status !== 400 && status !== 401) return false
-  let reply: { error?: unknown; error_description?: unknown } | null
-  try {
-    reply = JSON.parse(body)
-  } catch {
-    return false
-  }
+  const reply = parseJson<{ error?: unknown; error_description?: unknown }>(
+    body,
+  )
   const error = reply?.error
   const { code, message } =
     typeof error === 'object' && error !== null
@@ -105,6 +102,14 @@ function rejectsRefreshToken(status: number, body: string): boolean {
         /refresh[ _]token|(log|sign)(ging|ing)? in again/i.test(text),
     )
   )
+}
+
+function parseJson<T>(body: string): Partial<T> | null {
+  try {
+    return JSON.parse(body)
+  } catch {
+    return null
+  }
 }
 
 export class OAuthTokenManager {
@@ -460,7 +465,9 @@ export class OAuthTokenManager {
     const current = this.store.getTokens(this.rooId, provider)
     if (current?.accessToken !== tokens.accessToken) return current
 
-    if (!response.ok) {
+    // A 200 can also carry an error, or a web page from a network in between.
+    const data = parseJson<OAuthTokenResponse>(body)
+    if (!response.ok || !data?.access_token || !data.expires_in) {
       logger.error('OAuth token refresh failed', {
         provider,
         status: response.status,
@@ -477,7 +484,6 @@ export class OAuthTokenManager {
       throw new Error(`${providerName} session expired. Please re-login.`)
     }
 
-    const data = JSON.parse(body) as OAuthTokenResponse
     const { accountId, email } = parseAccessTokenClaims(data.access_token)
 
     const refreshed: StoredOAuthTokens = {
