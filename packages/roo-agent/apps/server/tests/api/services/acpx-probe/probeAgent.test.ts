@@ -12,6 +12,7 @@ interface CapturedCall {
   cwd?: string
   authPolicy?: string
   timeoutMs?: number
+  env?: Record<string, string>
 }
 
 let lastCall: CapturedCall | null = null
@@ -120,6 +121,17 @@ describe('probeAcpAgent — input shape', () => {
     nextResult = baseProbeResult()
     await probeAcpAgent({ type: 'claude' })
     expect(lastCall?.cwd).toBe(os.homedir())
+  })
+
+  it('passes a custom agent env beside the command, never inside it', async () => {
+    nextResult = baseProbeResult()
+    await probeAcpAgent({
+      type: 'custom',
+      command: 'my-agent acp',
+      env: { MY_AGENT_KEY: 'fake-secret-value' },
+    })
+    expect(renderArgv(lastCall?.argv ?? [])).not.toContain('fake-secret-value')
+    expect(JSON.stringify(lastCall?.env)).toContain('fake-secret-value')
   })
 
   it('honours an explicit timeoutMs', async () => {

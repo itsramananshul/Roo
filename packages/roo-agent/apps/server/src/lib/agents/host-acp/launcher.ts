@@ -23,7 +23,20 @@ export type AcpLauncherSource =
 export interface AcpLauncherResolution {
   argv: string[]
   source: AcpLauncherSource
+  /**
+   * Values to start `argv` with, on top of the inherited environment. A custom
+   * agent's env can hold keys, and a command line can be read by other
+   * programs and is saved with the session, so they never go into `argv`.
+   */
+  env?: Record<string, string>
 }
+
+/**
+ * Carries a custom agent's env to the Windows launcher as one variable. The
+ * launcher itself then runs with a normal environment (a custom NODE_OPTIONS
+ * or PATH is meant for the agent), and removes it before starting the agent.
+ */
+const SPAWN_ENV_VARIABLE = 'ROO_AGENT_SPAWN_ENV'
 
 export interface ResolveAcpSpawnCommandInput {
   agentType: AcpAgentType
@@ -198,7 +211,7 @@ function resolveCustomSpawnCommand(
     throw new Error('Custom ACP agent command is empty')
   }
   // Run the user's command as given; the child inherits process.env, and the
-  // custom env rides in as spawnEnv overrides.
+  // custom env is returned beside the argv.
   const baseArgv =
     platform === 'win32' ? windowsNpxArgv(argv, input.env ?? process.env) : argv
   const spawnEnv = { ...input.spawnEnv }
@@ -224,15 +237,21 @@ function resolveCustomSpawnCommand(
           platform,
         }) ?? 'node')
       : 'node'
+  const hasEnv = Object.keys(spawnEnv).length > 0
+  if (platform !== 'win32') {
+    return {
+      // `env` resolves the command on the PATH given here.
+      argv: hasEnv ? ['/usr/bin/env', ...baseArgv] : baseArgv,
+      source: 'custom',
+      ...(hasEnv ? { env: spawnEnv } : {}),
+    }
+  }
   return {
-    argv: withSpawnEnvironment(
-      baseArgv,
-      spawnEnv,
-      platform,
-      environmentRunner,
-      platform === 'win32',
-    ),
+    argv: withSpawnEnvironment(baseArgv, {}, platform, environmentRunner, true),
     source: 'custom',
+    ...(hasEnv
+      ? { env: { [SPAWN_ENV_VARIABLE]: JSON.stringify(spawnEnv) } }
+      : {}),
   }
 }
 
@@ -292,7 +311,9 @@ function pathValue(
 const ENVIRONMENT_LAUNCHER_SOURCE = [
   "const { spawn } = require('node:child_process')",
   "const payload = JSON.parse(Buffer.from(process.argv[1], 'base64url').toString('utf8'))",
-  "const child = spawn(payload.argv[0], payload.argv.slice(1), { env: { ...process.env, ...payload.env }, stdio: 'inherit', windowsHide: true, windowsVerbatimArguments: payload.windowsVerbatimArguments === true })",
+  `const env = { ...process.env, ...payload.env, ...JSON.parse(process.env.${SPAWN_ENV_VARIABLE} || '{}') }`,
+  `delete env.${SPAWN_ENV_VARIABLE}`,
+  "const child = spawn(payload.argv[0], payload.argv.slice(1), { env, stdio: 'inherit', windowsHide: true, windowsVerbatimArguments: payload.windowsVerbatimArguments === true })",
   "child.once('error', error => { console.error(error); process.exit(1) })",
   "child.once('exit', code => process.exit(code ?? 1))",
   "for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => child.kill(signal))",
