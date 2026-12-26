@@ -121,6 +121,10 @@ export async function writeServerConfig(
   )
 }
 
+/**
+ * Synchronous, so not in line with a save under way: the process exits right
+ * after it. A save that still lands leaves what a killed server leaves too.
+ */
 export function removeServerConfigSync(): void {
   try {
     unlinkSync(getServerConfigPath())

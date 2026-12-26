@@ -25,7 +25,7 @@ import {
   timingSafeEqual,
 } from 'node:crypto'
 import { chmod, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { getDataDir } from '../data-dir'
 import { logger } from '../logger'
 
@@ -76,8 +76,47 @@ async function replaceFile(temp: string, path: string): Promise<void> {
 /** The temporary copies below: file name, writer's process number, random. */
 export const PRIVATE_TEMP_PATTERN = /^(.+)\.(\d+)\.[0-9a-f]{12}\.tmp$/
 
+/** The last save or removal called for each file that has one under way. */
+const lastByFile = new Map<string, Promise<void>>()
+
+/** Files with a save or removal under way. */
+export function filesInUse(): number {
+  return lastByFile.size
+}
+
+/**
+ * Runs the saves and removals of one file in the order they were called: a
+ * save can wait seconds for another program (`replaceFile`), and must not land
+ * after a newer save or bring back a removed file. Other files do not wait.
+ */
+function inFileOrder(path: string, work: () => Promise<void>): Promise<void> {
+  const full = resolve(path)
+  // Windows treats names that differ only in case as one file.
+  const file = process.platform === 'win32' ? full.toLowerCase() : full
+  const result = (lastByFile.get(file) ?? Promise.resolve()).then(work)
+  const finished = () => {
+    if (lastByFile.get(file) === ended) lastByFile.delete(file)
+  }
+  // Never rejects, so a failure reaches its own caller but not the next one.
+  const ended = result.then(finished, finished)
+  lastByFile.set(file, ended)
+  return result
+}
+
 /** Writes a file atomically with owner-only permissions. */
-export async function writePrivateFile(
+export function writePrivateFile(
+  path: string,
+  content: string | Buffer,
+): Promise<void> {
+  return inFileOrder(path, () => writeWhole(path, content))
+}
+
+/** Removes a file `writePrivateFile` wrote; one that is gone is fine. */
+export function removePrivateFile(path: string): Promise<void> {
+  return inFileOrder(path, () => rm(path, { force: true }))
+}
+
+async function writeWhole(
   path: string,
   content: string | Buffer,
 ): Promise<void> {
