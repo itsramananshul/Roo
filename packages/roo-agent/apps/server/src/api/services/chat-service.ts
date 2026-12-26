@@ -51,7 +51,10 @@ import {
   sanitizeMessagesForToolset,
   stripReasoningParts,
 } from '../../agent/message-validation'
-import { plainEarlierReplies } from '../../agent/replayed-history'
+import {
+  needsPlainToolCallIds,
+  plainEarlierReplies,
+} from '../../agent/replayed-history'
 import {
   type AgentSession,
   type SessionStore,
@@ -1229,6 +1232,10 @@ export class ChatService {
           toolNames.has('computer') &&
           computerUseFlavor(agentConfig.provider, agentConfig.model) !==
             undefined,
+        plainToolCallIds: needsPlainToolCallIds(
+          agentConfig.provider,
+          agentConfig.model,
+        ),
       }),
       toolNames,
     )
