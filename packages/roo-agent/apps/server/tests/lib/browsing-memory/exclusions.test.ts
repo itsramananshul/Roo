@@ -77,6 +77,23 @@ describe('checkUrlEligibility', () => {
     expect(settings.excludedDomains).toEqual(['bücher.de', 'пример.рф'])
   })
 
+  it.each([
+    ['Hindi', 'उदाहरण.भारत', 'https://उदाहरण.भारत/समाचार'],
+    ['Thai', 'คุณ.ไทย', 'https://www.คุณ.ไทย/'],
+    ['decomposed accents', 'bu\u0308cher.de', 'https://bücher.de/'],
+    ['Persian with a joiner', 'نامه\u200cای.com', 'https://نامه\u200cای.com/'],
+  ])('honours a site name in %s', (_script, typed, url) => {
+    const settings = {
+      excludedDomains: normalizeDomainList([typed]),
+      pausedHosts: [],
+    }
+    expect(settings.excludedDomains).toEqual([typed.normalize('NFC')])
+    expect(checkUrlEligibility(url, settings)).toMatchObject({
+      ok: false,
+      reason: 'excluded-domain',
+    })
+  })
+
   it('does not treat a lookalike as a subdomain', () => {
     expect(
       checkUrlEligibility('https://notchase.com/blog', defaults),
