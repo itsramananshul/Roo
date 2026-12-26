@@ -24,10 +24,14 @@ export async function atomicWriteFile(
   data: string,
 ): Promise<void> {
   const target = await resolveLinks(file)
-  const mode = await fsp.stat(target).then(
-    (info) => info.mode & 0o777,
-    () => NEW_FILE_MODE,
-  )
+  const existing = await fsp.stat(target).catch(() => undefined)
+  if (existing) {
+    // The rename below would replace a read-only file without asking.
+    await fsp.access(target, fsp.constants.W_OK).catch((cause) => {
+      throw new ConfigNotWritableError(file, target, { cause })
+    })
+  }
+  const mode = existing ? existing.mode & 0o777 : NEW_FILE_MODE
   const tmp = `${target}.tmp-${process.pid}-${Date.now()}`
   try {
     await fsp.mkdir(path.dirname(target), { recursive: true })
