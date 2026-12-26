@@ -24,7 +24,7 @@
 import { spawn } from 'node:child_process'
 import { accessSync, constants, statSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { join } from 'node:path'
 import type { AcpAgentDefinition } from '../agent-types'
 import { splitCommandLine } from '../host-acp/parse-command'
 import { loadLoginShellPath, mergePath } from '../host-acp/resolve-login-path'
@@ -65,9 +65,9 @@ export interface ScanEnvironment {
   /** Every directory searched, in order. */
   searchPath: string
   /**
-   * The PATH a launched agent sees (login shell + inherited). A CLI found here
-   * is saved by bare name; one found only in an extra installer directory is
-   * saved by absolute path so it still launches.
+   * The PATH a launched agent sees (login shell + inherited). A CLI found first
+   * here is saved by bare name; one behind another program of that name, or only
+   * in an extra installer directory, by absolute path so it still launches.
    */
   launchPath: string
   platform: NodeJS.Platform
@@ -174,29 +174,37 @@ function pathEntries(path: string, platform: NodeJS.Platform): string[] {
   return path.split(delimiter).filter(Boolean)
 }
 
+/** Every executable named `bin` on `searchPath`, in order. */
+function* findExecutables(
+  bin: string,
+  searchPath: string,
+  platform: NodeJS.Platform,
+): Generator<string, undefined> {
+  const names =
+    platform === 'win32'
+      ? [`${bin}.exe`, `${bin}.cmd`, `${bin}.bat`, bin]
+      : [bin]
+  for (const entry of new Set(pathEntries(searchPath, platform))) {
+    for (const name of names) {
+      const candidate = join(entry, name)
+      try {
+        if (!statSync(candidate).isFile()) continue
+        if (platform !== 'win32') accessSync(candidate, constants.X_OK)
+        yield candidate
+      } catch {
+        // Not here, or not executable; keep looking.
+      }
+    }
+  }
+}
+
 /** First executable named `bin` on `searchPath`, or null. */
 export function findExecutable(
   bin: string,
   searchPath: string,
   platform: NodeJS.Platform = process.platform,
 ): string | null {
-  const names =
-    platform === 'win32'
-      ? [`${bin}.exe`, `${bin}.cmd`, `${bin}.bat`, bin]
-      : [bin]
-  for (const entry of pathEntries(searchPath, platform)) {
-    for (const name of names) {
-      const candidate = join(entry, name)
-      try {
-        if (!statSync(candidate).isFile()) continue
-        if (platform !== 'win32') accessSync(candidate, constants.X_OK)
-        return candidate
-      } catch {
-        // Not here, or not executable; keep looking.
-      }
-    }
-  }
-  return null
+  return findExecutables(bin, searchPath, platform).next().value ?? null
 }
 
 /**
@@ -344,58 +352,77 @@ export async function detectInstalledClis(
   const environment = options.environment ?? (await resolveScanEnvironment())
   const run = options.runCommand ?? runProbeCommand
   const catalog = options.catalog ?? KNOWN_ACP_CLIS
-  const launchDirs = new Set(
-    pathEntries(environment.launchPath, environment.platform),
+  const detected = await Promise.all(
+    catalog.map((cli) => detectCli(cli, environment, run)),
   )
+  return detected.filter((cli) => cli !== null)
+}
 
-  const located = catalog.flatMap((cli) => {
-    for (const bin of cli.bins) {
-      const path = findExecutable(
-        bin,
-        environment.searchPath,
-        environment.platform,
-      )
-      if (path) return [{ cli, bin, path }]
+/**
+ * The first copy of the CLI that Roo can launch. An old version or an
+ * unrelated program of the same name can come first on the PATH, so the ones
+ * behind it are tried too. When none works, the first is reported.
+ */
+async function detectCli(
+  cli: KnownAcpCli,
+  environment: ScanEnvironment,
+  run: RunCommandFn,
+): Promise<DetectedCli | null> {
+  const { searchPath, platform } = environment
+  let unavailable: DetectedCli | null = null
+  for (const bin of cli.bins) {
+    for (const path of findExecutables(bin, searchPath, platform)) {
+      const detected = await probeCli(cli, bin, path, environment, run)
+      if (detected.launch) return detected
+      unavailable ??= detected
     }
-    return []
-  })
+  }
+  return unavailable
+}
 
-  return Promise.all(
-    located.map(async ({ cli, bin, path }): Promise<DetectedCli> => {
-      const version = parseVersion(
-        await run(path, ['--version'], environment.env),
-      )
-      const base = { kind: cli.kind, name: cli.name, path, version }
-      if (cli.launch.type === 'builtin') {
-        return { ...base, launch: { agentType: cli.launch.agentType } }
-      }
-      const help = await run(path, ['--help'], environment.env)
-      const helpText = `${help.stdout}\n${help.stderr}`
-      const invocation = cli.launch.invocations.find((candidate) =>
-        helpAdvertises(helpText, candidate, bin),
-      )
-      const acpMode =
-        invocation ??
-        (await findHiddenInvocation(cli.launch.invocations, (subcommand) =>
-          run(path, [subcommand, '--help'], environment.env),
-        ))
-      if (!acpMode) {
-        return {
-          ...base,
-          launch: null,
-          unavailableReason: `\`${bin} --help\` lists no ACP mode`,
-        }
-      }
-      const program = launchDirs.has(dirname(path)) ? bin : quoteIfNeeded(path)
-      return {
-        ...base,
-        launch: {
-          agentType: 'custom',
-          command: `${program} ${invocationArgs(acpMode)}`,
-        },
-      }
-    }),
+async function probeCli(
+  cli: KnownAcpCli,
+  bin: string,
+  path: string,
+  environment: ScanEnvironment,
+  run: RunCommandFn,
+): Promise<DetectedCli> {
+  const version = parseVersion(await run(path, ['--version'], environment.env))
+  const base = { kind: cli.kind, name: cli.name, path, version }
+  if (cli.launch.type === 'builtin') {
+    return { ...base, launch: { agentType: cli.launch.agentType } }
+  }
+  const help = await run(path, ['--help'], environment.env)
+  const helpText = `${help.stdout}\n${help.stderr}`
+  const invocation = cli.launch.invocations.find((candidate) =>
+    helpAdvertises(helpText, candidate, bin),
   )
+  const acpMode =
+    invocation ??
+    (await findHiddenInvocation(cli.launch.invocations, (subcommand) =>
+      run(path, [subcommand, '--help'], environment.env),
+    ))
+  if (!acpMode) {
+    return {
+      ...base,
+      launch: null,
+      unavailableReason: `\`${bin} --help\` lists no ACP mode`,
+    }
+  }
+  // The bare name starts the first match on the launcher's PATH. Any other
+  // copy is saved by its full path.
+  const { launchPath, platform } = environment
+  const program =
+    path === findExecutable(bin, launchPath, platform)
+      ? bin
+      : quoteIfNeeded(path)
+  return {
+    ...base,
+    launch: {
+      agentType: 'custom',
+      command: `${program} ${invocationArgs(acpMode)}`,
+    },
+  }
 }
 
 function commandProgram(command: string): string | null {
