@@ -99,7 +99,6 @@ function fakeTab() {
         backendNodeId: 40,
         role: 'button',
         name: 'Sign in',
-        nth: 0,
         frameId: undefined,
       },
     ],
