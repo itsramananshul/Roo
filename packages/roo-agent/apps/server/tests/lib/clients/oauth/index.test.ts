@@ -75,21 +75,57 @@ describe('OAuth client setup', () => {
     },
   )
 
-  it('signs out when the provider rejects the refresh token', async () => {
+  it.each([
+    ['a firewall page', 403, '<html>Blocked by your network</html>'],
+    ['a timeout', 408, ''],
+    ['a missing page', 404, '{"error":"not_found"}'],
+    ['a refusal about the app', 401, '{"error":"invalid_client"}'],
+    ['a login page', 401, '<html>Your refresh token</html>'],
+  ])('keeps the sign-in when the refresh gets %s', async (_, status, body) => {
     const manager = initializeOAuth(initializeTestDb().db, 'roo-1')
     storeExpiredTokens(manager)
     const fetchSpy = spyOn(globalThis, 'fetch').mockResolvedValue(
-      new Response('{"error":"invalid_grant"}', { status: 400 }),
+      new Response(body, { status }),
     )
     try {
       await expect(manager.refreshIfExpired('qwen-code')).rejects.toThrow(
-        'Please re-login',
+        `status ${status}`,
       )
     } finally {
       fetchSpy.mockRestore()
     }
-    expect(manager.getStatus('qwen-code').authenticated).toBe(false)
+    expect(manager.getStatus('qwen-code').authenticated).toBe(true)
   })
+
+  it.each([
+    ['the OAuth standard', 400, { error: 'invalid_grant' }],
+    ['ChatGPT', 401, { error: { code: 'refresh_token_reused' } }],
+    [
+      'Qwen',
+      400,
+      {
+        error: 'invalid_request',
+        error_description: 'Invalid refresh token or client_id',
+      },
+    ],
+  ])(
+    'signs out when the refresh token is rejected as in %s',
+    async (_, status, body) => {
+      const manager = initializeOAuth(initializeTestDb().db, 'roo-1')
+      storeExpiredTokens(manager)
+      const fetchSpy = spyOn(globalThis, 'fetch').mockResolvedValue(
+        Response.json(body, { status }),
+      )
+      try {
+        await expect(manager.refreshIfExpired('qwen-code')).rejects.toThrow(
+          'Please re-login',
+        )
+      } finally {
+        fetchSpy.mockRestore()
+      }
+      expect(manager.getStatus('qwen-code').authenticated).toBe(false)
+    },
+  )
 
   it('stops and clears the current process token manager', () => {
     const handle = initializeTestDb()
