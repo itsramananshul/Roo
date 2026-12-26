@@ -3,7 +3,12 @@
 // can't be reached, the buttons keep linking to the releases page.
 ;(() => {
   const RELEASES_API =
-    'https://api.github.com/repos/itsramananshul/Roo/releases?per_page=20'
+    'https://api.github.com/repos/itsramananshul/Roo/releases?per_page=100'
+  const VERSION = /^v?(\d+)\.(\d+)\.(\d+)/
+  const compareVersions = (a, b) => {
+    const [x, y] = [a, b].map((tag) => VERSION.exec(tag).slice(1).map(Number))
+    return x[0] - y[0] || x[1] - y[1] || x[2] - y[2]
+  }
   const ua = navigator.userAgent
   const platform = /Windows/i.test(ua) ? 'win' : /Mac/i.test(ua) ? 'mac' : null
 
@@ -14,7 +19,10 @@
   fetch(RELEASES_API, { headers: { Accept: 'application/vnd.github+json' } })
     .then((r) => (r.ok ? r.json() : Promise.reject(r.status)))
     .then((list) => {
-      const releases = list.filter((r) => !r.draft && !r.prerelease)
+      // By version: GitHub lists releases by date, not by number.
+      const releases = list
+        .filter((r) => !r.draft && !r.prerelease && VERSION.test(r.tag_name))
+        .sort((a, b) => compareVersions(b.tag_name, a.tag_name))
       if (!releases.length) return
       const find = (re) => {
         for (const release of releases) {
