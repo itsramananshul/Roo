@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'bun:test'
 import {
   actionFromEvent,
+  appendDemoEvent,
   appendDemoStep,
   captureScript,
   type DemoStep,
@@ -118,5 +119,102 @@ describe('demonstration steps', () => {
     if (a) appendDemoStep(steps, actionFromEvent(a))
     if (b) appendDemoStep(steps, actionFromEvent(b))
     expect(steps).toHaveLength(2)
+  })
+})
+
+/** A page with just enough DOM to run the capture script on. */
+function demoPage() {
+  const listeners = new Map<string, (event: object) => void>()
+  const steps: DemoStep[] = []
+  const element = (localName: string, id: string, type: string) => {
+    const el = {
+      nodeType: 1,
+      localName,
+      id,
+      type,
+      value: '',
+      labels: [],
+      ownerDocument: undefined as unknown,
+      getAttribute: (name: string) => (name === 'aria-label' ? id : null),
+      closest: () => el,
+    }
+    el.ownerDocument = { querySelectorAll: () => [el] }
+    return el
+  }
+  const document = {
+    addEventListener: (type: string, fn: (event: object) => void) =>
+      listeners.set(type, fn),
+  }
+  const window = {
+    __rooDemo_x: (json: string) => {
+      const event = parseDemoEvent(json)
+      if (event) appendDemoEvent(steps, event)
+    },
+  }
+  new Function(
+    'window',
+    'document',
+    'location',
+    'addEventListener',
+    captureScript('__rooDemo_x'),
+  )(window, document, { href: PAGE }, () => {})
+  type Element = ReturnType<typeof element>
+  const fire = (type: string, target: Element, over: object = {}) =>
+    listeners.get(type)?.({
+      isTrusted: true,
+      target,
+      composedPath: () => [target],
+      ...over,
+    })
+  return {
+    element,
+    fire,
+    type: (field: Element, value: string) => {
+      field.value = value
+      fire('input', field)
+    },
+    labels: () => steps.map((step) => step.label),
+  }
+}
+
+describe('keys that change fields and click', () => {
+  it('records Enter in a form once, without the submit it causes', () => {
+    const page = demoPage()
+    const field = page.element('input', 'Email', 'text')
+    const button = page.element('button', 'Sign in', 'submit')
+    page.type(field, 'a@b.co')
+    // Chrome sends all of this for one press of Enter.
+    page.fire('keydown', field, { key: 'Enter' })
+    page.fire('change', field)
+    page.fire('click', button, { detail: 0 })
+    page.fire('keyup', field, { key: 'Enter' })
+    const once = ['Type "a@b.co" into textbox "Email"', 'Press Enter']
+    expect(page.labels()).toEqual(once)
+
+    page.fire('click', button, { detail: 1 })
+    expect(page.labels()).toEqual([...once, 'Click button "Sign in"'])
+  })
+
+  it('records a password field left with Tab once', () => {
+    const page = demoPage()
+    const field = page.element('input', 'Password', 'password')
+    page.type(field, 'sunflower22')
+    page.fire('keydown', field, { key: 'Tab' })
+    page.fire('change', field)
+    expect(page.labels()).toEqual([
+      'Type "[ask the user]" into textbox "Password"',
+      'Press Tab',
+    ])
+  })
+
+  it('records Enter or Space on a button as one click', () => {
+    for (const key of ['Enter', ' ']) {
+      const page = demoPage()
+      const button = page.element('button', 'Send', 'submit')
+      page.fire('keydown', button, { key })
+      page.fire('click', button, { detail: 0 })
+      page.fire('keyup', button, { key })
+      expect(page.labels()).toEqual(['Click button "Send"'])
+    }
   })
 })
