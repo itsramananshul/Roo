@@ -4,12 +4,13 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { describe, expect, it } from 'bun:test'
+import { describe, expect, it, spyOn } from 'bun:test'
 import { LLM_PROVIDERS } from '@roo/shared/schemas/llm'
 import { testProviderConnection } from '../../../../src/lib/clients/llm/test-provider'
 
 interface StreamTextArgs {
   onError?: (event: { error: unknown }) => void
+  onChunk?: () => void
 }
 type StreamFactory = (args: StreamTextArgs) => {
   textStream: AsyncIterable<string>
@@ -125,6 +126,42 @@ describe('testProviderConnection', () => {
     )
     expect(result.success).toBe(true)
     expect(result.message).toContain('Provider responded')
+  })
+
+  it('returns success: false when the provider never answers before the timeout', async () => {
+    const timeout = spyOn(AbortSignal, 'timeout').mockReturnValue(
+      AbortSignal.abort(new DOMException('timed out', 'TimeoutError')),
+    )
+    try {
+      const result = await testProviderConnection(
+        { ...BASE_CONFIG },
+        undefined,
+        streamTextWith(streamOfChunks([])),
+      )
+      expect(result.success).toBe(false)
+      expect(result.message).toContain('did not answer within 15 seconds')
+    } finally {
+      timeout.mockRestore()
+    }
+  })
+
+  it('returns success: true when a slow model was still thinking at the timeout', async () => {
+    const timeout = spyOn(AbortSignal, 'timeout').mockReturnValue(
+      AbortSignal.abort(new DOMException('timed out', 'TimeoutError')),
+    )
+    try {
+      const result = await testProviderConnection(
+        { ...BASE_CONFIG },
+        undefined,
+        streamTextFrom((args) => {
+          args.onChunk?.()
+          return { textStream: streamOfChunks([]) }
+        }),
+      )
+      expect(result.success).toBe(true)
+    } finally {
+      timeout.mockRestore()
+    }
   })
 
   it('truncates the response preview at 100 chars', async () => {
