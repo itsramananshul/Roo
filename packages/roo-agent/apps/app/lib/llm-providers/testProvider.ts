@@ -5,6 +5,8 @@ import type { LlmProviderConfig } from './types'
  */
 export interface TestResult {
   success: boolean
+  /** Neither worked nor failed: nothing has answered yet. */
+  waiting?: boolean
   message: string
   responseTime?: number
 }

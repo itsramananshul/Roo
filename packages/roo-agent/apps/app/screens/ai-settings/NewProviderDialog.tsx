@@ -4,6 +4,7 @@ import {
   Check,
   CheckCircle2,
   ChevronDown,
+  Clock,
   ExternalLink,
   Loader2,
   XCircle,
@@ -1202,12 +1203,16 @@ export const NewProviderDialog: FC<NewProviderDialogProps> = ({
             {testResult && (
               <div
                 className={`flex items-center gap-2 rounded-lg border p-3 text-sm ${
-                  testResult.success
-                    ? 'border-green-200 bg-green-50 text-green-700 dark:border-green-800 dark:bg-green-950 dark:text-green-300'
-                    : 'border-red-200 bg-red-50 text-red-700 dark:border-red-800 dark:bg-red-950 dark:text-red-300'
+                  testResult.waiting
+                    ? 'border-border bg-muted text-muted-foreground'
+                    : testResult.success
+                      ? 'border-green-200 bg-green-50 text-green-700 dark:border-green-800 dark:bg-green-950 dark:text-green-300'
+                      : 'border-red-200 bg-red-50 text-red-700 dark:border-red-800 dark:bg-red-950 dark:text-red-300'
                 }`}
               >
-                {testResult.success ? (
+                {testResult.waiting ? (
+                  <Clock className="h-4 w-4 shrink-0" />
+                ) : testResult.success ? (
                   <CheckCircle2 className="h-4 w-4 shrink-0" />
                 ) : (
                   <XCircle className="h-4 w-4 shrink-0" />

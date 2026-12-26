@@ -4,13 +4,13 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { describe, expect, it, spyOn } from 'bun:test'
+import { describe, expect, it } from 'bun:test'
 import { LLM_PROVIDERS } from '@roo/shared/schemas/llm'
 import { testProviderConnection } from '../../../../src/lib/clients/llm/test-provider'
 
 interface StreamTextArgs {
   onError?: (event: { error: unknown }) => void
-  onChunk?: () => void
+  onChunk?: (event: { chunk: { type: string } }) => void
 }
 type StreamFactory = (args: StreamTextArgs) => {
   textStream: AsyncIterable<string>
@@ -23,6 +23,18 @@ function streamOfChunks(chunks: string[]): AsyncIterable<string> {
       for (const chunk of chunks) {
         yield chunk
       }
+    },
+  }
+}
+
+function streamAfter(
+  ready: Promise<unknown>,
+  chunks: string[],
+): AsyncIterable<string> {
+  return {
+    async *[Symbol.asyncIterator]() {
+      await ready
+      yield* chunks
     },
   }
 }
@@ -128,40 +140,108 @@ describe('testProviderConnection', () => {
     expect(result.message).toContain('Provider responded')
   })
 
-  it('returns success: false when the provider never answers before the timeout', async () => {
-    const timeout = spyOn(AbortSignal, 'timeout').mockReturnValue(
-      AbortSignal.abort(new DOMException('timed out', 'TimeoutError')),
+  it('says it is still waiting, not failed, when no answer came in time', async () => {
+    const result = await testProviderConnection(
+      { ...BASE_CONFIG },
+      undefined,
+      streamTextWith(streamAfter(Bun.sleep(60_000), [])),
+      20,
     )
+    expect(result.success).toBe(false)
+    expect(result.waiting).toBe(true)
+    expect(result.message).toContain('No answer yet')
+    expect(result.message).toContain('may still be loading')
+  })
+
+  it('leaves a loading model loading: the request is not cancelled', async () => {
+    // Ollama stops loading a model when the client that asked for it leaves.
+    let cancelled = false
+    let answer = () => {}
+    const loaded = new Promise<void>((resolve) => {
+      answer = resolve
+    })
+    const server = Bun.serve({
+      port: 0,
+      async fetch(request) {
+        request.signal.addEventListener('abort', () => {
+          cancelled = true
+        })
+        await loaded
+        return new Response('data: [DONE]\n\n', {
+          headers: { 'content-type': 'text/event-stream' },
+        })
+      },
+    })
     try {
       const result = await testProviderConnection(
-        { ...BASE_CONFIG },
+        { ...BASE_CONFIG, baseUrl: `http://127.0.0.1:${server.port}/v1` },
         undefined,
-        streamTextWith(streamOfChunks([])),
+        undefined,
+        100,
       )
-      expect(result.success).toBe(false)
-      expect(result.message).toContain('did not answer within 15 seconds')
+      expect(result.waiting).toBe(true)
+      await Bun.sleep(100)
+      expect(cancelled).toBe(false)
     } finally {
-      timeout.mockRestore()
+      answer()
+      await server.stop(true)
     }
   })
 
-  it('returns success: true when a slow model was still thinking at the timeout', async () => {
-    const timeout = spyOn(AbortSignal, 'timeout').mockReturnValue(
-      AbortSignal.abort(new DOMException('timed out', 'TimeoutError')),
-    )
+  it('accepts a real server that is still thinking at the timeout', async () => {
+    const thought = `data: ${JSON.stringify({
+      id: 'x',
+      object: 'chat.completion.chunk',
+      created: 1,
+      model: 'm',
+      choices: [
+        { index: 0, delta: { reasoning_content: 'hm' }, finish_reason: null },
+      ],
+    })}\n\n`
+    const server = Bun.serve({
+      port: 0,
+      fetch: () =>
+        new Response(
+          new ReadableStream({
+            start: (controller) =>
+              controller.enqueue(new TextEncoder().encode(thought)),
+          }),
+          { headers: { 'content-type': 'text/event-stream' } },
+        ),
+    })
     try {
       const result = await testProviderConnection(
-        { ...BASE_CONFIG },
+        { ...BASE_CONFIG, baseUrl: `http://127.0.0.1:${server.port}/v1` },
         undefined,
-        streamTextFrom((args) => {
-          args.onChunk?.()
-          return { textStream: streamOfChunks([]) }
-        }),
+        undefined,
+        500,
       )
       expect(result.success).toBe(true)
     } finally {
-      timeout.mockRestore()
+      await server.stop(true)
     }
+  })
+
+  it('reports a refused connection as failed, not as waiting', async () => {
+    const server = Bun.serve({ port: 0, fetch: () => new Response() })
+    const baseUrl = `http://127.0.0.1:${server.port}/v1`
+    await server.stop(true)
+    const result = await testProviderConnection({ ...BASE_CONFIG, baseUrl })
+    expect(result.success).toBe(false)
+    expect(result.waiting).toBeUndefined()
+  }, 20_000)
+
+  it('returns success: true when a slow model was still thinking at the timeout', async () => {
+    const result = await testProviderConnection(
+      { ...BASE_CONFIG },
+      undefined,
+      streamTextFrom((args) => {
+        args.onChunk?.({ chunk: { type: 'reasoning-delta' } })
+        return { textStream: streamAfter(Bun.sleep(60_000), []) }
+      }),
+      20,
+    )
+    expect(result.success).toBe(true)
   })
 
   it('truncates the response preview at 100 chars', async () => {
