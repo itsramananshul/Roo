@@ -270,6 +270,8 @@ describe('ACP steering', () => {
     const f = fixture()
     const id = newConversation()
     const lines: string[] = []
+    const failure = () =>
+      lines.find((line) => line.includes('Follow-up turn failed to start'))
     const warn = spyOn(logger, 'warn').mockImplementation((...entry) => {
       lines.push(JSON.stringify(entry))
     })
@@ -294,12 +296,11 @@ describe('ACP steering', () => {
       await first.started
       first.reply('page audited')
       await done
-      for (let i = 0; i < 100 && lines.length === 0; i++) await Bun.sleep(5)
+      for (let i = 0; i < 100 && !failure(); i++) await Bun.sleep(5)
     } finally {
       warn.mockRestore()
     }
-    const line = lines.find((l) => l.includes('Follow-up turn failed to start'))
-    expect(line).toContain('"code":"RUNTIME"')
+    expect(failure()).toContain('"code":"RUNTIME"')
     expect(lines.join('\n')).not.toContain(key)
   })
 

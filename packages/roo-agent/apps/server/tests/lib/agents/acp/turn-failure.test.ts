@@ -91,7 +91,7 @@ describe('a turn the agent answers with a bare "Internal error"', () => {
     const { errors, log } = await failedTurn('fail-details')
     const reason = 'Input exceeds the maximum length of 1048576 characters.'
     expect(errors).toEqual([`error:${reason}`])
-    expect(log).toContain('"error":"Internal error"')
+    expect(log).toContain('Its own words are left out of the log.')
     expect(log).not.toContain(reason)
   }, 60_000)
 })
