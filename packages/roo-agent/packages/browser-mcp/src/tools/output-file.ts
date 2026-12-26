@@ -57,6 +57,29 @@ function sanitizeSegment(value: string): string {
   return sanitized || 'browser-tool-output'
 }
 
+/** Leaves room for a number or unique ending within the 255 bytes a name may have. */
+const MAX_NAME_BYTES = 200
+
+/** Names Windows keeps for devices; it refuses them with any extension. */
+const WINDOWS_DEVICE = /^(?:con|prn|aux|nul|(?:com|lpt)[0-9¹²³])$/i
+
+/** The file name for a title in any script, without characters a system refuses. */
+function documentName(title: string): string {
+  const name = title
+    .normalize('NFC')
+    .replace(/[^\p{L}\p{M}\p{N}_-]+/gu, '-')
+    .replace(/^-+|-+$/g, '')
+  let kept = ''
+  let bytes = 0
+  for (const character of name) {
+    bytes += Buffer.byteLength(character)
+    if (bytes > MAX_NAME_BYTES) break
+    kept += character
+  }
+  if (!kept) return 'document'
+  return WINDOWS_DEVICE.test(kept) ? `${kept}-file` : kept
+}
+
 function uniqueOutputPath(
   outputDir: string,
   toolName: string,
@@ -110,9 +133,7 @@ export async function writeNamedToolOutputFile(args: {
 }): Promise<string> {
   const outputDir = await getToolOutputDir()
   const extension = sanitizeSegment(args.extension) || 'bin'
-  const base =
-    sanitizeSegment(args.filename.replace(/\.[a-z0-9]{1,5}$/i, '')) ||
-    'document'
+  const base = documentName(args.filename.replace(/\.[a-z0-9]{1,5}$/i, ''))
   for (let attempt = 1; ; attempt++) {
     // Nothing clears this folder, so a name used every day runs out of
     // numbers one day; the document is still saved then.

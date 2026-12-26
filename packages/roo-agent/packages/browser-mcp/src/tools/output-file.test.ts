@@ -38,3 +38,35 @@ it('keeps saving documents of one name after the numbers run out', async () => {
     paths.map((_, index) => `day ${index + 1}`),
   )
 })
+
+it.each([
+  ['Отчёт за год', 'Отчёт-за-год.docx'],
+  ['季度报告', '季度报告.docx'],
+  ['تقرير', 'تقرير.docx'],
+  ['Résumé für Zoë', 'Résumé-für-Zoë.docx'],
+  ['Re\u0301sume\u0301', 'Résumé.docx'],
+  ['हिन्दी रिपोर्ट', 'हिन्दी-रिपोर्ट.docx'],
+  ['../a\\b:c*?"<>|\u202e\0', 'a-b-c.docx'],
+  ['report_v2.docx', 'report_v2.docx'],
+  ['con', 'con-file.docx'],
+  ['!!!', 'document.docx'],
+])('names the document %p %p', async (filename, expected) => {
+  const path = await writeNamedToolOutputFile({
+    filename,
+    extension: 'docx',
+    content: new Uint8Array([1]),
+  })
+  expect(basename(path)).toBe(expected)
+})
+
+it('saves two documents with one very long title', async () => {
+  const document = {
+    filename: '季度报告'.repeat(50),
+    extension: 'docx',
+    content: new Uint8Array([1]),
+  }
+  const first = basename(await writeNamedToolOutputFile(document))
+  const second = basename(await writeNamedToolOutputFile(document))
+  expect(first).toMatch(/^(季度报告)+季度\.docx$/)
+  expect(second).toBe(first.replace('.docx', '-2.docx'))
+})
