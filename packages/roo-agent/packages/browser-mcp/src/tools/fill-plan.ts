@@ -501,7 +501,8 @@ const NAME_PARTICLES = new Set([
 
 /**
  * Splits a full name into given and family parts. "Doe, Jane" is family-first;
- * otherwise the last word (with any particles before it) is the family name.
+ * so are Chinese, Japanese and Korean names in their own script; otherwise the
+ * last word (with any particles before it) is the family name.
  * Middle initials ("Q.") are dropped; middle names stay with the given name.
  */
 export function splitPersonName(
@@ -515,6 +516,10 @@ export function splitPersonName(
   }
   const words = full.trim().split(/\s+/).filter(Boolean)
   if (words.length < 2) return undefined
+  // "山田 太郎", "김 민준": the family name comes first.
+  if (/[\p{Script=Han}\p{Script=Hangul}]/u.test(full)) {
+    return { family: words[0], given: words.slice(1).join(' ') }
+  }
   let start = words.length - 1
   while (start > 1 && NAME_PARTICLES.has(words[start - 1].toLowerCase()))
     start -= 1
