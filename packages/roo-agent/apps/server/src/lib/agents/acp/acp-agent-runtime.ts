@@ -36,6 +36,7 @@ import type { AcpAgentDefinition } from '../agent-types'
 import { deriveAcpSessionKey } from '../storage/acp-agent-store'
 import { type AcpAgentPolicy, buildAcpAgentPolicy } from './acp-agent-policy'
 import { ensureAcpWorkspace } from './roo-instructions'
+import { describeStartFailure } from './start-failure'
 
 export interface AcpAgentRuntimeOptions {
   serverPort: number
@@ -216,7 +217,7 @@ export class AcpAgentSessionBusyError extends Error {
 }
 
 export class AcpAgentPreparationError extends Error {
-  constructor(message = 'Unable to start the ACP agent.') {
+  constructor(message = 'The agent could not start.') {
     super(message)
     this.name = 'AcpAgentPreparationError'
   }
@@ -419,7 +420,10 @@ export class AcpAgentRuntime {
         error instanceof AcpAgentModelError ||
           error instanceof AcpAgentPreparationError
           ? error.message
-          : undefined,
+          : describeStartFailure(error, {
+              agentName: input.agent.name,
+              workingDirectory: input.agent.workingDirectory,
+            }),
       )
     } finally {
       if (!streamStarted) this.activeTurns.delete(sessionKey)
