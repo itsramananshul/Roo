@@ -14,6 +14,7 @@ import { dbProviderStore } from '../../lib/providers/provider-store'
 import {
   type ChatProviderLookup,
   hydrateChatProvider,
+  scheduledAgentRequest,
 } from '../services/chat-provider-config'
 import { ChatService, type RunRequestHydrator } from '../services/chat-service'
 import {
@@ -116,7 +117,12 @@ export function createChatRoutes(deps: ChatRouteDeps): Hono<Env> {
 
   const app = new Hono<Env>()
   app.post('/', zValidator('json', ChatRequestSchema), async (c) => {
-    const parsed = c.req.valid('json')
+    const input = c.req.valid('json')
+    const providerStore = deps.providerStore ?? credentialedProviderLookup
+    const parsed =
+      (isRooChatRequest(input) &&
+        (await scheduledAgentRequest(input, providerStore))) ||
+      input
     const parsedBrowserRequest = isRooChatRequest(parsed) ? parsed : null
     if (!parsedBrowserRequest && !isTrustedAppRequest(c)) {
       return c.json({ error: 'Forbidden' }, 403)
@@ -129,7 +135,7 @@ export function createChatRoutes(deps: ChatRouteDeps): Hono<Env> {
     if (parsedBrowserRequest) {
       const hydrated = await hydrateChatProvider(
         parsedBrowserRequest,
-        deps.providerStore ?? credentialedProviderLookup,
+        providerStore,
       )
       if (!hydrated.ok) return c.json({ error: hydrated.error }, 400)
       // A roo request is otherwise allowed without the app-origin check,

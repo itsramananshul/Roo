@@ -52,6 +52,7 @@ import {
   sanitizeMessagesForToolset,
   stripReasoningParts,
 } from '../../agent/message-validation'
+import { scheduledAgentInstructions } from '../../agent/prompt'
 import {
   needsPlainToolCallIds,
   plainEarlierReplies,
@@ -163,6 +164,11 @@ import {
 } from './turn-chain'
 import { noteLegacyChatMode } from './unified-mode'
 
+type ChatAcpRuntime = Pick<
+  AcpAgentRuntime,
+  'stream' | 'close' | 'warm' | 'discard'
+>
+
 export interface ChatServiceDeps {
   sessionStore: SessionStore
   klavis?: KlavisService
@@ -174,7 +180,7 @@ export interface ChatServiceDeps {
   resourcesDir?: string | null
   activity?: ServerActivity
   acpAgentStore?: Pick<AcpAgentStore, 'get'>
-  acpRuntime?: Pick<AcpAgentRuntime, 'stream' | 'close' | 'warm'>
+  acpRuntime?: ChatAcpRuntime
   conversationStore?: Pick<ConversationStore, 'get' | 'save'>
   conversationRuns?: ConversationRuns
   /** Injectable so chat tests do not need a database or a model. */
@@ -221,9 +227,7 @@ export interface RunRecoveryResult {
 
 export class ChatService {
   private acpAgentStore: Pick<AcpAgentStore, 'get'> | undefined
-  private acpRuntime:
-    | Pick<AcpAgentRuntime, 'stream' | 'close' | 'warm'>
-    | undefined
+  private acpRuntime: ChatAcpRuntime | undefined
   private readonly acpMessages = new Map<string, UIMessage[]>()
   private readonly acpConversationAgents = new Map<string, string>()
   private readonly acpToolLeases = new Map<
@@ -234,6 +238,11 @@ export class ChatService {
       lease: BrowserToolLease
       outputFileAccess: BrowserOutputFileAccess
     }
+  >()
+  /** The background page of each scheduled agent run, by conversation. */
+  private readonly acpScheduledPages = new Map<
+    string,
+    { pageId?: number; browserContext?: BrowserContext }
   >()
   private conversationStore: Pick<ConversationStore, 'get' | 'save'> | undefined
   private readonly conversationRuns: ConversationRuns
@@ -377,13 +386,19 @@ export class ChatService {
         if (!request.isScheduledTask && this.shouldUseMemory(request)) {
           siteRecipeRecorder.begin(request.conversationId, userRequest)
         }
-        return await this.createTurnStream(
-          request,
-          isAcp,
-          abortSignal,
-          publishTranscript,
-          steer,
-        )
+        try {
+          return await this.createTurnStream(
+            request,
+            isAcp,
+            abortSignal,
+            publishTranscript,
+            steer,
+          )
+        } finally {
+          // Stop does not wait for the setup, which may still have opened a
+          // page or started the agent after the run was settled.
+          if (abortSignal.aborted) this.endScheduledAgentRun(request, isAcp)
+        }
       },
       // A message queued too late for the run's last turn starts a follow-up
       // run when the run ended on its own. A stop or a failure must not
@@ -398,7 +413,10 @@ export class ChatService {
         void siteRecipeRecorder
           .finish(request.conversationId, status === 'completed')
           .catch(() => undefined)
-        if (leftovers.length === 0) return
+        if (leftovers.length === 0) {
+          this.endScheduledAgentRun(request, isAcp)
+          return
+        }
         void deliverLeftoverMessages({
           completed: status === 'completed',
           startFollowUp: () => this.startFollowUp(request, leftovers),
@@ -417,9 +435,51 @@ export class ChatService {
               conversationId: request.conversationId,
               error: error instanceof Error ? error.message : String(error),
             }),
-        })
+        }).finally(() => this.endScheduledAgentRun(request, isAcp))
       },
     })
+  }
+
+  /**
+   * A scheduled run gets a new conversation every time and is never continued,
+   * so nothing of a finished one is kept. Without this each run left its agent
+   * process running until those pushed out the user's own chats.
+   */
+  private endScheduledAgentRun(
+    request: HydratedChatRequest,
+    isAcp: boolean,
+  ): void {
+    const { conversationId } = request
+    if (!request.isScheduledTask || !isAcp) return
+    // A message sent to the run too late for its last turn started another.
+    if (
+      this.conversationRuns.getSnapshot(conversationId)?.status === 'running'
+    ) {
+      return
+    }
+    const { agentId } = (request as AcpChatRequest).target
+    const pageId = this.acpScheduledPages.get(conversationId)?.pageId
+    this.acpScheduledPages.delete(conversationId)
+    if (pageId !== undefined) this.closeScheduledPage(pageId, conversationId)
+    this.forgetAcpConversation(agentId, conversationId)
+    void this.getAcpRuntime()
+      .discard(agentId, conversationId)
+      .catch((error) => {
+        logger.warn('Failed to end the agent session of a scheduled run', {
+          conversationId,
+          error: error instanceof Error ? error.message : String(error),
+        })
+      })
+  }
+
+  /** Drops what is kept in memory about a coding agent's conversation. */
+  private forgetAcpConversation(agentId: string, conversationId: string): void {
+    this.undeliveredSteers.delete(conversationId)
+    this.acpTurnStarts.delete(conversationId)
+    this.acpConversationAgents.delete(conversationId)
+    this.acpMessages.delete(`${agentId}:${conversationId}`)
+    this.acpToolLeases.get(conversationId)?.lease.revoke()
+    this.acpToolLeases.delete(conversationId)
   }
 
   private async startFollowUp(
@@ -1141,59 +1201,8 @@ export class ChatService {
 
     if (!session) {
       isNewSession = true
-      let scheduledPageId: number | undefined
-      let browserContext = await resolveBrowserContextPageIds(
-        this.deps.browser,
-        request.browserContext,
-      )
-      if (request.isScheduledTask) {
-        try {
-          scheduledPageId = await this.deps.browser.newPage('about:blank', {
-            background: true,
-          })
-          let scheduledWindowId: number | undefined
-          // A TabSchema id is a Chrome tab id, not Roo's page id; panels and
-          // tab ownership key on it.
-          let scheduledTabId: number | undefined
-          try {
-            const scheduledPage = (await this.deps.browser.listPages()).find(
-              (page) => page.pageId === scheduledPageId,
-            )
-            scheduledWindowId = scheduledPage?.windowId
-            scheduledTabId = scheduledPage?.tabId
-          } catch (error) {
-            logger.warn('Failed to look up scheduled page metadata', {
-              conversationId: request.conversationId,
-              pageId: scheduledPageId,
-              error: error instanceof Error ? error.message : String(error),
-            })
-          }
-          browserContext = {
-            ...browserContext,
-            windowId: scheduledWindowId,
-            selectedTabs: undefined,
-            tabs: undefined,
-            activeTab: {
-              id: scheduledTabId ?? scheduledPageId,
-              pageId: scheduledPageId,
-              url: 'about:blank',
-              title: 'Scheduled Task',
-            },
-          }
-          logger.info('Created background page for scheduled task', {
-            conversationId: request.conversationId,
-            pageId: scheduledPageId,
-            windowId: scheduledWindowId,
-          })
-        } catch (error) {
-          logger.warn(
-            'Failed to create scheduled page, using default browser context',
-            {
-              error: error instanceof Error ? error.message : String(error),
-            },
-          )
-        }
-      }
+      const { pageId: scheduledPageId, browserContext } =
+        await this.initialBrowserContext(request)
 
       const outputFileAccess = createBrowserOutputFileAccess()
       const { agent, browserToolLease } = await this.createRooAgent(
@@ -1579,10 +1588,7 @@ export class ChatService {
       await this.getAcpRuntime().close(acpAgentId, conversationId, {
         discardPersistentState: true,
       })
-      this.acpConversationAgents.delete(conversationId)
-      this.acpMessages.delete(`${acpAgentId}:${conversationId}`)
-      this.acpToolLeases.get(conversationId)?.lease.revoke()
-      this.acpToolLeases.delete(conversationId)
+      this.forgetAcpConversation(acpAgentId, conversationId)
       acpDeleted = true
     }
 
@@ -1621,10 +1627,15 @@ export class ChatService {
     }
     noteLegacyChatMode(request, 'acp')
 
-    const browserContext = await resolveBrowserContextPageIds(
-      this.deps.browser,
-      request.browserContext,
-    )
+    const scheduledPage = request.isScheduledTask
+      ? await this.scheduledAgentPage(request)
+      : undefined
+    const browserContext = scheduledPage
+      ? scheduledPage.browserContext
+      : await resolveBrowserContextPageIds(
+          this.deps.browser,
+          request.browserContext,
+        )
     const acpToolLease = this.getOrCreateAcpToolLease(
       agent.id,
       request,
@@ -1661,9 +1672,13 @@ export class ChatService {
         request.selectedTextSource,
         memory,
       ) + formatAttachmentsForPrompt(preparedAttachments)
-    const promptBase = request.userSystemPrompt?.trim()
-      ? `${request.userSystemPrompt.trim()}\n\n${userContent}`
-      : userContent
+    const promptBase = [
+      request.userSystemPrompt?.trim(),
+      scheduledPage && scheduledAgentInstructions(scheduledPage.pageId),
+      userContent,
+    ]
+      .filter(Boolean)
+      .join('\n\n')
     // ACP agents have no goal tools, so the standing goal travels in the prompt
     // and the agent reports the terminal state in its final text.
     const activeGoalText = activeGoal(request.conversationId)?.text
@@ -1730,6 +1745,7 @@ export class ChatService {
       accessMode: request.accessMode,
       messages: promptMessages,
       browserContext,
+      scheduled: request.isScheduledTask,
       abortSignal,
       onFinish: async ({ messages, isAborted }) => {
         turnSettled = true
@@ -1829,6 +1845,26 @@ export class ChatService {
       })
     }
     return stream
+  }
+
+  /** A scheduled agent run's page: opened by its first turn, then reused. */
+  private async scheduledAgentPage(
+    request: AcpChatRequest,
+  ): Promise<{ pageId?: number; browserContext?: BrowserContext }> {
+    const { conversationId } = request
+    const open = this.acpScheduledPages.get(conversationId)
+    if (open) {
+      return {
+        pageId: open.pageId,
+        browserContext: await refreshBrowserContext(
+          this.deps.browser,
+          open.browserContext,
+        ),
+      }
+    }
+    const page = await this.initialBrowserContext(request)
+    this.acpScheduledPages.set(conversationId, page)
+    return page
   }
 
   /**
@@ -2243,7 +2279,7 @@ export class ChatService {
     return this.acpAgentStore
   }
 
-  private getAcpRuntime(): Pick<AcpAgentRuntime, 'stream' | 'close' | 'warm'> {
+  private getAcpRuntime(): ChatAcpRuntime {
     this.acpRuntime ??= new AcpAgentRuntime({
       serverPort: this.deps.serverPort,
       resourcesDir: this.deps.resourcesDir,
@@ -2381,6 +2417,72 @@ export class ChatService {
       role: message.role,
       parts: [{ type: 'text' as const, text: message.content }],
     }))
+  }
+
+  /**
+   * The browser context a conversation starts with. A scheduled run works on a
+   * page of its own in the background instead of the user's tab; `pageId` is
+   * that page, for the caller to close when the run is over.
+   */
+  private async initialBrowserContext(request: {
+    conversationId: string
+    isScheduledTask?: boolean
+    browserContext?: BrowserContext
+  }): Promise<{ pageId?: number; browserContext?: BrowserContext }> {
+    const browserContext = await resolveBrowserContextPageIds(
+      this.deps.browser,
+      request.browserContext,
+    )
+    if (!request.isScheduledTask) return { browserContext }
+    let pageId: number
+    try {
+      pageId = await this.deps.browser.newPage('about:blank', {
+        background: true,
+      })
+    } catch (error) {
+      logger.warn(
+        'Failed to create scheduled page, using default browser context',
+        { error: error instanceof Error ? error.message : String(error) },
+      )
+      return { browserContext }
+    }
+    let windowId: number | undefined
+    // A TabSchema id is a Chrome tab id, not Roo's page id; panels and
+    // tab ownership key on it.
+    let tabId: number | undefined
+    try {
+      const page = (await this.deps.browser.listPages()).find(
+        (each) => each.pageId === pageId,
+      )
+      windowId = page?.windowId
+      tabId = page?.tabId
+    } catch (error) {
+      logger.warn('Failed to look up scheduled page metadata', {
+        conversationId: request.conversationId,
+        pageId,
+        error: error instanceof Error ? error.message : String(error),
+      })
+    }
+    logger.info('Created background page for scheduled task', {
+      conversationId: request.conversationId,
+      pageId,
+      windowId,
+    })
+    return {
+      pageId,
+      browserContext: {
+        ...browserContext,
+        windowId,
+        selectedTabs: undefined,
+        tabs: undefined,
+        activeTab: {
+          id: tabId ?? pageId,
+          pageId,
+          url: 'about:blank',
+          title: 'Scheduled Task',
+        },
+      },
+    }
   }
 
   private closeScheduledPage(pageId: number, conversationId: string): void {

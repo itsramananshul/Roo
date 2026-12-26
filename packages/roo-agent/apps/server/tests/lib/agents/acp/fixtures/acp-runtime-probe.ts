@@ -24,6 +24,11 @@
  * - `watch`: a single turn, aborted after `PROBE_WATCH_MS`.
  * - `stop-setup`: a single turn, stopped after 500 ms (while a hanging agent
  *   is still starting).
+ * - `discard`, `discard-stop`, `discard-setup`: a scheduled run's turn, as
+ *   `one`, `stop` or `stop-setup`, whose session is then discarded. `records`
+ *   counts the session records on disk, before and after that.
+ * - `discard-start`: the same, stopped at the turn's first chunk, which is
+ *   when the prompt is being sent.
  * `PROBE_INIT` and `PROBE_CHILD` are passed to the agent as `FAKE_ACP_INIT`
  * and `FAKE_ACP_CHILD`; `orphans` counts the agents' child processes left. On exit the probe
  * reports which agent processes were still alive (before it kills them).
@@ -35,6 +40,7 @@
 import {
   existsSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
@@ -109,6 +115,8 @@ async function turn(
   text: string,
   options: {
     abortAfterMs?: number
+    /** Counted from the turn's first chunk instead. */
+    abortAfterStartMs?: number
     stop?: boolean
     limitMs?: number
     accessMode?: ChatAccessMode
@@ -124,15 +132,15 @@ async function turn(
   }
   let reader: ReadableStreamDefaultReader<UIMessageChunk> | undefined
   let stopped: Promise<unknown> | undefined
-  if (options.abortAfterMs !== undefined) {
+  const stopAfter = (ms: number) =>
     setTimeout(() => {
       if (process.env.PROBE_WINDOWS) {
         Object.defineProperty(process, 'platform', { value: 'win32' })
       }
       controller.abort()
       if (options.stop) stopped = reader?.cancel('stop')
-    }, options.abortAfterMs)
-  }
+    }, ms)
+  if (options.abortAfterMs !== undefined) stopAfter(options.abortAfterMs)
   // Stop can land while the agent is still starting: stream() then rejects.
   const stream = await runtime
     .stream({
@@ -142,6 +150,7 @@ async function turn(
       readOnly: false,
       accessMode: options.accessMode,
       messages: [message],
+      scheduled: plan.startsWith('discard'),
       abortSignal: controller.signal,
     })
     .catch((cause: unknown) => {
@@ -159,6 +168,9 @@ async function turn(
         const next = await read.read()
         if (next.done) return true
         chunks.push(describe(next.value))
+        if (chunks.length === 1 && options.abortAfterStartMs !== undefined) {
+          stopAfter(options.abortAfterStartMs)
+        }
       }
     })().catch(() => true),
     new Promise<boolean>((resolve) =>
@@ -169,7 +181,13 @@ async function turn(
   return { ended, ms: Date.now() - started, chunks }
 }
 
+function countRecords(): number {
+  const recordDir = join(dir, 'state', 'sessions')
+  return existsSync(recordDir) ? readdirSync(recordDir).length : 0
+}
+
 const turns: TurnReport[] = []
+let recordsBefore = 0
 let error: string | undefined
 try {
   if (plan === 'steer') {
@@ -184,6 +202,18 @@ try {
     turns.push(await turn('three', { accessMode: 'manual' }))
   } else if (plan === 'stop-setup') {
     turns.push(await turn('one', { abortAfterMs: 500, stop: true }))
+  } else if (plan.startsWith('discard')) {
+    const stopAfterMs =
+      plan === 'discard-stop' ? 300 : plan === 'discard-setup' ? 500 : undefined
+    turns.push(
+      await turn('one', {
+        abortAfterMs: stopAfterMs,
+        abortAfterStartMs: plan === 'discard-start' ? 0 : undefined,
+        stop: true,
+      }),
+    )
+    recordsBefore = countRecords()
+    await runtime.discard(agent.id, 'c1')
   } else if (plan === 'watch') {
     const watchMs = env('PROBE_WATCH_MS', 2_000)
     turns.push(await turn('one', { abortAfterMs: watchMs }))
@@ -249,8 +279,9 @@ const taskkills = (
     const pid = Number(call.split(' ').at(-1))
     return call.replace(String(pid), pids.includes(pid) ? '<agent>' : '<other>')
   })
+const records = recordsBefore + countRecords()
 rmSync(dir, { recursive: true, force: true })
 process.stdout.write(
-  `${JSON.stringify({ turns, requests: requests.map((r) => r.method), systemPrompts: requests.filter((r) => /^session\/(new|load|resume)$/.test(r.method)).map((r) => r.systemPrompt ?? ''), promptTexts: requests.filter((r) => r.method === 'session/prompt').map((r) => r.promptText ?? ''), launches: pids.length, alive: alive.length, orphans, taskkills, error })}\n`,
+  `${JSON.stringify({ turns, requests: requests.map((r) => r.method), systemPrompts: requests.filter((r) => /^session\/(new|load|resume)$/.test(r.method)).map((r) => r.systemPrompt ?? ''), promptTexts: requests.filter((r) => r.method === 'session/prompt').map((r) => r.promptText ?? ''), launches: pids.length, alive: alive.length, orphans, records, taskkills, error })}\n`,
 )
 process.exit(0)

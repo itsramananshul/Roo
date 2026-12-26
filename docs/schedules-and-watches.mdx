@@ -41,6 +41,9 @@ issues.
   it missed a run while closed and hasn’t run in the last 24 hours.
 - Runs have no time limit. If Roo closes mid-run, the run is marked failed with
   “Interrupted: the browser closed or restarted during this run”.
+- A task works on a page of its own in the background. If it has a question, the question
+  shows in whichever side panel is open, and the task waits for the answer. Stopping a run
+  stops its model or agent too.
 - An unreachable local server counts as a failed attempt and is retried like any other.
   If the final retry fails and notifications are on, the **Scheduled task failed**
   notification shows the task name, error and number of attempts.

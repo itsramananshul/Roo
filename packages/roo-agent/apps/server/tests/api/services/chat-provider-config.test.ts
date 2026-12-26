@@ -2,6 +2,7 @@ import { describe, expect, it } from 'bun:test'
 import {
   type ChatProviderLookup,
   hydrateChatProvider,
+  scheduledAgentRequest,
 } from '../../../src/api/services/chat-provider-config'
 import { ChatRequestSchema, type RooChatRequest } from '../../../src/api/types'
 import type { ProviderRow } from '../../../src/lib/db/schema'
@@ -206,5 +207,59 @@ describe('hydrateChatProvider', () => {
     expect(result.ok).toBe(true)
     if (!result.ok) return
     expect(result.usedStoredProvider).toBe(false)
+  })
+})
+
+/**
+ * The scheduled-task dialog offers coding agents beside the LLM providers, and
+ * the runner can only name the id it was given, on the roo path.
+ */
+describe('scheduledAgentRequest', () => {
+  const AGENT_ID = '00000000-0000-4000-8000-0000000000a1'
+  const agent = row({ id: AGENT_ID, kind: 'acp', type: 'codex', name: 'Codex' })
+  const scheduled = (overrides: Record<string, unknown> = {}) =>
+    request({ isScheduledTask: true, ...overrides })
+
+  it('runs a scheduled task on the coding agent it names', async () => {
+    const result = await scheduledAgentRequest(
+      scheduled({ target: { type: 'browseros', providerId: AGENT_ID } }),
+      lookup([row({ isDefault: true }), agent]),
+    )
+
+    expect(result).toMatchObject({
+      target: { type: 'codex', agentId: AGENT_ID },
+      message: 'hello',
+      isScheduledTask: true,
+    })
+    expect(ChatRequestSchema.safeParse(result).success).toBe(true)
+  })
+
+  it('runs a scheduled task that names nothing on a selected agent', async () => {
+    const result = await scheduledAgentRequest(
+      scheduled(),
+      lookup([row(), { ...agent, isDefault: true }]),
+    )
+
+    expect(result?.target).toEqual({ type: 'codex', agentId: AGENT_ID })
+  })
+
+  it('leaves a scheduled task on an LLM provider alone', async () => {
+    const result = await scheduledAgentRequest(
+      scheduled({ target: { type: 'browseros', providerId: 'anthropic-1' } }),
+      lookup([row(), agent]),
+    )
+
+    expect(result).toBeNull()
+  })
+
+  // An ordinary chat that names an agent on this path is a client mistake and
+  // keeps being refused by hydrateChatProvider.
+  it('leaves an ordinary chat alone', async () => {
+    const result = await scheduledAgentRequest(
+      request({ target: { type: 'browseros', providerId: AGENT_ID } }),
+      lookup([agent]),
+    )
+
+    expect(result).toBeNull()
   })
 })

@@ -18,6 +18,7 @@ import type { BrowserContext } from '@roo/shared/schemas/browser-context'
 import {
   type AcpProcessLifecycle,
   type AcpSessionRecord,
+  type AcpSessionStore,
   createFileSessionStore,
 } from 'acpx/runtime'
 import {
@@ -69,6 +70,11 @@ export interface AcpAgentStreamInput {
   accessMode?: ChatAccessMode
   messages: UIMessage[]
   browserContext?: BrowserContext
+  /**
+   * A scheduled run. The caller ends its session with `discard`, so between
+   * its turns it never takes the place of a chat's warm session.
+   */
+  scheduled?: boolean
   abortSignal?: AbortSignal
   onFinish?: (result: {
     messages: UIMessage[]
@@ -263,6 +269,15 @@ export class AcpAgentRuntime {
   ) => AcpxProvider
   private readonly sessions = new Map<string, ActiveAcpSession>()
   private readonly activeTurns = new Set<string>()
+  /** Turns whose agent is starting, so `discard` can wait for it. */
+  private readonly starting = new Map<string, Promise<void>>()
+  /**
+   * The session records of scheduled runs, until `discard` ends them. They
+   * stay in memory: nothing resumes such a run once it is over.
+   */
+  private readonly scheduled = new Map<string, AcpSessionStore>()
+  /** Sessions `discard` is ending; a new turn waits for it to finish. */
+  private readonly discarding = new Map<string, Promise<void>>()
   /** Session keys currently being prepared by `warm`, so a turn can await them. */
   private readonly warming = new Map<string, PendingSetup>()
   /**
@@ -302,6 +317,12 @@ export class AcpAgentRuntime {
       throw new AcpAgentSessionBusyError()
     }
     this.activeTurns.add(sessionKey)
+    if (
+      input.scheduled &&
+      (!this.scheduled.has(sessionKey) || this.discarding.has(sessionKey))
+    ) {
+      this.scheduled.set(sessionKey, createMemorySessionStore())
+    }
 
     const startContext = startFailureContext(input.agent)
     let createdSession = false
@@ -357,6 +378,14 @@ export class AcpAgentRuntime {
           await recover(error)
         }
       })()
+      const started = setup.done
+        .catch(() => {})
+        .finally(() => {
+          if (this.starting.get(sessionKey) === started) {
+            this.starting.delete(sessionKey)
+          }
+        })
+      this.starting.set(sessionKey, started)
       await untilAborted(setup.done, input.abortSignal).catch(
         (error: unknown) => {
           if (input.abortSignal?.aborted) abandon(setup)
@@ -641,6 +670,51 @@ export class AcpAgentRuntime {
     return true
   }
 
+  /**
+   * Ends the session of a scheduled run, which is never continued. A stopped
+   * turn is given the time it has to unwind first, since an open prompt keeps
+   * the process alive.
+   *
+   * The agent is not asked to close the session: many CLIs cannot, and acpx
+   * would start one that has already gone just to ask it.
+   */
+  discard(agentId: string, conversationId: string): Promise<void> {
+    const sessionKey = deriveAcpSessionKey(agentId, conversationId)
+    const running = this.discarding.get(sessionKey)
+    if (running) return running
+    const ending = this.endSession(agentId, conversationId).finally(() =>
+      this.discarding.delete(sessionKey),
+    )
+    this.discarding.set(sessionKey, ending)
+    return ending
+  }
+
+  private async endSession(
+    agentId: string,
+    conversationId: string,
+  ): Promise<void> {
+    const sessionKey = deriveAcpSessionKey(agentId, conversationId)
+    const store = this.scheduled.get(sessionKey)
+    await this.starting.get(sessionKey)
+    await this.sessions.get(sessionKey)?.unwinding
+    await this.evicting.get(sessionKey)
+    const pids = this.sessions.get(sessionKey)?.pids ?? new Set<number>()
+    try {
+      await Promise.race([
+        this.close(agentId, conversationId),
+        Bun.sleep(this.cancelGraceMs),
+      ])
+    } finally {
+      // An agent stopped just as its prompt was sent, and which ignores the
+      // cancel, outlives the close.
+      for (const pid of pids) killTrackedChild(pid)
+      // A newer turn that waits for this has a store of its own.
+      if (this.scheduled.get(sessionKey) === store) {
+        this.scheduled.delete(sessionKey)
+      }
+    }
+  }
+
   async closeAllForAgent(
     agentId: string,
     options: { discardPersistentState?: boolean } = {},
@@ -666,6 +740,13 @@ export class AcpAgentRuntime {
     setup?: PendingSetup,
   ): Promise<{ session: ActiveAcpSession; created: boolean }> {
     const fingerprint = policyFingerprint(policy)
+    const discarding = this.discarding.get(policy.sessionKey)
+    if (discarding) {
+      await untilAborted(
+        discarding.catch(() => {}),
+        setup?.stop.signal,
+      )
+    }
     // A Stop that the agent has not acknowledged yet: wait until the turn
     // unwinds (or its process is restarted) before deciding to reuse it.
     await this.sessions.get(policy.sessionKey)?.unwinding
@@ -730,6 +811,7 @@ export class AcpAgentRuntime {
         sessionKey: policy.sessionKey,
         sessionMode: 'persistent',
         stateDir: this.stateDir,
+        sessionStore: this.scheduled.get(policy.sessionKey),
         agentRegistryOverrides: policy.agentRegistryOverrides,
         agentProcessEnv: policy.agentProcessEnv,
         permissionMode: 'approve-all',
@@ -767,9 +849,9 @@ export class AcpAgentRuntime {
         continue
       }
       try {
-        const persistedRecord = await createFileSessionStore({
-          stateDir: this.stateDir,
-        }).load(policy.sessionKey)
+        const persistedRecord = await this.sessionStore(policy.sessionKey).load(
+          policy.sessionKey,
+        )
         // An agent may emit startup notices during prepare(). Only user turns
         // prove it has conversation context; otherwise seed it from SQLite.
         const hasHistory =
@@ -792,7 +874,7 @@ export class AcpAgentRuntime {
   private async refreshSavedInstructions(
     policy: AcpAgentPolicy,
   ): Promise<void> {
-    const store = createFileSessionStore({ stateDir: this.stateDir })
+    const store = this.sessionStore(policy.sessionKey)
     const record = await store.load(policy.sessionKey)
     const saved = record?.acpx?.session_options
     const systemPrompt = policy.sessionOptions.systemPrompt
@@ -827,13 +909,17 @@ export class AcpAgentRuntime {
    *
    * Only sessions with no turn in flight and no warm-up in progress count as
    * idle; a busy session is skipped, never closed, so eviction cannot cut off
-   * a running turn or a process a turn is about to use. Closing releases the
+   * a running turn or a process a turn is about to use. A scheduled run's
+   * session is skipped too, because `discard` ends it. Closing releases the
    * process but keeps acpx's persistent record, so `acquireSession` resumes it
    * on the conversation's next message.
    */
   private evictIdleSessions(): void {
     const idle = [...this.sessions.keys()].filter(
-      (key) => !this.activeTurns.has(key) && !this.warming.has(key),
+      (key) =>
+        !this.activeTurns.has(key) &&
+        !this.warming.has(key) &&
+        !this.scheduled.has(key),
     )
     const excess = idle.length - this.maxIdleSessions
     for (const sessionKey of idle.slice(0, Math.max(0, excess))) {
@@ -858,6 +944,13 @@ export class AcpAgentRuntime {
     }
   }
 
+  private sessionStore(sessionKey: string): AcpSessionStore {
+    return (
+      this.scheduled.get(sessionKey) ??
+      createFileSessionStore({ stateDir: this.stateDir })
+    )
+  }
+
   private async resetSession(sessionKey: string): Promise<void> {
     const session = this.sessions.get(sessionKey)
     this.sessions.delete(sessionKey)
@@ -865,7 +958,7 @@ export class AcpAgentRuntime {
       clearIdleTimer(session)
       await session.provider.close('resume-failed')
     }
-    const store = createFileSessionStore({ stateDir: this.stateDir })
+    const store = this.sessionStore(sessionKey)
     const record = await store.load(sessionKey)
     if (record) {
       // ACP session/close is optional and may itself fail for a stale session.
@@ -897,11 +990,7 @@ export class AcpAgentRuntime {
     const pids = new Set(session.pids)
     if (pids.size === 0) {
       try {
-        const pid = (
-          await createFileSessionStore({ stateDir: this.stateDir }).load(
-            sessionKey,
-          )
-        )?.pid
+        const pid = (await this.sessionStore(sessionKey).load(sessionKey))?.pid
         if (pid !== undefined) pids.add(pid)
       } catch {
         // No record: nothing to kill; the turn still ends on Roo's side.
@@ -1214,6 +1303,17 @@ function untilAborted<T>(
       },
     )
   })
+}
+
+function createMemorySessionStore(): AcpSessionStore {
+  const records = new Map<string, AcpSessionRecord>()
+  // Copies, as a file store gives: acpx changes the records it holds.
+  return {
+    load: async (id) => structuredClone(records.get(id)),
+    save: async (record) => {
+      records.set(record.acpxRecordId, structuredClone(record))
+    },
+  }
 }
 
 /** Lifecycle hooks that keep `pids` to the agent processes still running. */
