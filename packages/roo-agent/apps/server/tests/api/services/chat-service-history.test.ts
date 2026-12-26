@@ -3416,6 +3416,20 @@ describe('a message that got no answer, told to its agent later', () => {
   }
 
   for (const restart of [false, true]) {
+    it(`still reaches its agent after another one answered something else${restart ? ' and a restart' : ''}`, async () => {
+      let f = fixture()
+      const id = crypto.randomUUID()
+      await sendTo(f, 'acp', id, 'hello')
+      await refused(f, id, 'FIRST', { messageId: 'm1' })
+      await sendTo(f, 'native', id, 'weather?')
+      expect(heard('native')).not.toContain('FIRST')
+      if (restart) f = again(f)
+      await sendTo(f, 'acp', id, 'thanks')
+      expect(count(heard('acp'), 'FIRST')).toBe(1)
+    })
+  }
+
+  for (const restart of [false, true]) {
     for (const which of ['1', '2']) {
       const when = restart ? ' after a restart' : ''
       it(`is passed on to a model provider that Try again of message ${which} goes to${when}`, async () => {
