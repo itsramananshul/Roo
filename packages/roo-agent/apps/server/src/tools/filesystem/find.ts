@@ -1,3 +1,4 @@
+import { join } from 'node:path'
 import { type Tool, tool } from 'ai'
 import { z } from 'zod/v4'
 import {
@@ -6,6 +7,7 @@ import {
   runFilesystemTool,
   toModelOutput,
   walkFiles,
+  workspacePrefix,
 } from './utils'
 
 const TOOL_NAME = 'filesystem_find'
@@ -13,7 +15,7 @@ const TOOL_NAME = 'filesystem_find'
 export function createFindTool(cwd: string): Tool {
   return tool({
     description:
-      'Find files matching a glob pattern. Searches recursively, skipping common build directories (node_modules, .git, dist, etc.). Returns relative file paths.',
+      'Find files matching a glob pattern. Searches recursively, skipping common build directories (node_modules, .git, dist, etc.). Returns file paths relative to the selected workspace.',
     inputSchema: z.object({
       pattern: z
         .string()
@@ -43,11 +45,13 @@ export function createFindTool(cwd: string): Tool {
         }
 
         const glob = new Bun.Glob(effectivePattern)
+        const prefix = await workspacePrefix(cwd, searchPath)
         const matches: string[] = []
 
         for await (const file of walkFiles(searchPath, searchPath)) {
-          if (glob.match(file.path)) {
-            matches.push(file.path)
+          const path = join(prefix, file.path)
+          if (glob.match(file.path) || glob.match(path)) {
+            matches.push(path)
             if (matches.length >= limit) break
           }
         }

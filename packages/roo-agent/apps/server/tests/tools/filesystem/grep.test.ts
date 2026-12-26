@@ -351,6 +351,15 @@ describe('filesystem_grep', () => {
     }
   })
 
+  it('names files in a sub-folder by their path in the workspace', async () => {
+    await createTestFiles()
+    const file = join('src', 'main.ts')
+    for (const glob of [undefined, 'main.ts', 'src/*.ts']) {
+      const result = await exec({ pattern: 'const bar', path: 'src', glob })
+      expect(result.text).toBe(`${file}:2:const bar = foo()`)
+    }
+  })
+
   it('finds matches in very long lines', async () => {
     await writeFile(join(tmpDir, 'app.js'), `short\r\n${MINIFIED}end\r\nend`)
     const result = await exec({ pattern: 'end$' })

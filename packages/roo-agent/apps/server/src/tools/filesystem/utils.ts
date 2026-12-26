@@ -3,7 +3,7 @@ import { lstat, readdir, realpath } from 'node:fs/promises'
 import { join, relative, resolve } from 'node:path'
 import { TOOL_LIMITS } from '@roo/shared/constants/limits'
 import { logger } from '../../lib/logger'
-import { isPathInside } from './path-boundary'
+import { isPathInside, resolveWorkspaceRoot } from './path-boundary'
 
 const MAX_LINES = 2000
 const MAX_BYTES = 50 * 1024
@@ -224,6 +224,17 @@ export const IMAGE_MIME_TYPES: Record<string, string> = {
   '.bmp': 'image/bmp',
   '.svg': 'image/svg+xml',
   '.ico': 'image/x-icon',
+}
+
+/**
+ * Where results of a search in `searchPath` lie in the workspace, to put before
+ * each path: the other file tools take paths from the workspace's top folder.
+ */
+export async function workspacePrefix(
+  cwd: string,
+  searchPath: string,
+): Promise<string> {
+  return relative(await resolveWorkspaceRoot(cwd), searchPath)
 }
 
 export interface WalkFileEntry {
