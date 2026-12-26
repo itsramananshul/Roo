@@ -148,7 +148,7 @@ export function resumeAfterRestartMessage(
           `The custom MCP servers this chat had connected (${dropped.join(', ')}) are not available after the restart, because their addresses are not stored. Do not try to use their tools; if the task needs them, say so, and they come back when the user sends a message.`,
         ]
       : []),
-    'Then continue the task from where you stopped. Do not redo steps that already succeeded. If you cannot tell whether an action went through (a submission, a message, a purchase), check before repeating it.',
+    'Then continue the task from where you stopped. Do not redo steps that already succeeded. If your last reply already finished it, just say so. If you cannot tell whether an action went through (a submission, a message, a purchase), check before repeating it.',
   ].join('\n\n')
 }
 
