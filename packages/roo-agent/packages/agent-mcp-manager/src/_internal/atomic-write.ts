@@ -2,6 +2,8 @@ import * as fsp from 'node:fs/promises'
 import * as path from 'node:path'
 import { ConfigNotWritableError } from '../errors'
 
+const NEW_FILE_MODE = 0o600
+
 /** On Windows these also mean another program has the file open. */
 const READ_ONLY_CODES = new Set(
   process.platform === 'win32' ? ['EROFS'] : ['EACCES', 'EPERM', 'EROFS'],
@@ -14,6 +16,7 @@ const READ_ONLY_CODES = new Set(
  *
  * An existing file keeps its permissions (agent configs can hold keys and
  * are often private to the user), and a symlinked one is written through.
+ * A new file is private to the user.
  * A read-only one fails with an error that names it.
  */
 export async function atomicWriteFile(
@@ -24,13 +27,13 @@ export async function atomicWriteFile(
   const target = await fsp.realpath(file).catch(() => file)
   const mode = await fsp.stat(target).then(
     (info) => info.mode & 0o777,
-    () => undefined,
+    () => NEW_FILE_MODE,
   )
   const tmp = `${target}.tmp-${process.pid}-${Date.now()}`
   try {
     await fsp.writeFile(tmp, data, { encoding: 'utf8', mode })
     // The mode above is narrowed by the umask.
-    if (mode !== undefined) await fsp.chmod(tmp, mode)
+    await fsp.chmod(tmp, mode)
     await fsp.rename(tmp, target)
   } catch (err) {
     // Best-effort cleanup of the temp file on failure.

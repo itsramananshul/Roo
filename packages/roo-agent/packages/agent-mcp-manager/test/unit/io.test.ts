@@ -1,4 +1,5 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test'
+import * as fsp from 'node:fs/promises'
 import {
   chmod,
   lstat,
@@ -192,6 +193,27 @@ describe.skipIf(process.platform === 'win32')(
       await applyPlan(planFor(file))
       expect((await stat(file)).mode & 0o777).toBe(0o600)
       expect(await readFile(file, 'utf8')).toBe('{"a":1}')
+    })
+
+    test('makes a new file private from the moment it exists', async () => {
+      const file = join(workspaceDir, 'new', 'config.json')
+      const modesBeforeChmod: number[] = []
+      const realChmod = fsp.chmod
+      const chmodSpy = spyOn(fsp, 'chmod').mockImplementation(
+        async (path, mode) => {
+          modesBeforeChmod.push((await stat(path)).mode & 0o777)
+          await realChmod(path, mode)
+        },
+      )
+      const umask = process.umask(0)
+      try {
+        await applyPlan(planFor(file))
+      } finally {
+        process.umask(umask)
+        chmodSpy.mockRestore()
+      }
+      expect((await stat(file)).mode & 0o777).toBe(0o600)
+      expect(modesBeforeChmod).toEqual([0o600])
     })
 
     test('writes through a symlink instead of replacing it', async () => {
