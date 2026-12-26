@@ -14,9 +14,11 @@
  */
 
 import { type ChildProcess, execFile, spawn } from 'node:child_process'
+import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { constants, existsSync } from 'node:fs'
-import { access, chmod, rename, writeFile } from 'node:fs/promises'
+import { access, chmod, readFile, rename, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
+import { MAC_EXTENSION_ORIGIN } from '../../api/utils/cors'
 import { logger } from '../logger'
 import { MACOS_INSTALL_HELPER_SCRIPT } from './macos-install-helper'
 import { WINDOWS_INSTALL_HELPER_SCRIPT } from './windows-install-helper'
@@ -27,6 +29,37 @@ export const WINDOWS_INSTALL_HELPER_NAME = 'roo-install-helper.ps1'
 /** The launcher at the top of a Windows install (packaging/windows). */
 export const WINDOWS_LAUNCHER_NAME = 'Roo.exe'
 export const INSTALL_RESULT_NAME = 'last-install.json'
+
+/**
+ * The helper has Roo's server quit the browser (POST /updates/quit). A secret
+ * that is new for each install shows that the request comes from the helper.
+ * The file holds the request's headers, so that the secret is never on a
+ * command line; only this user can read it, and the helper deletes it once it
+ * has asked.
+ */
+export const QUIT_HEADERS_NAME = 'quit-headers'
+export const QUIT_SECRET_HEADER = 'X-Roo-Quit-Secret'
+const quitHeaders = (secret: string) =>
+  `Origin: ${MAC_EXTENSION_ORIGIN}\n${QUIT_SECRET_HEADER}: ${secret}\n`
+
+export async function isQuitSecret(
+  updatesDir: string,
+  secret: string | undefined,
+): Promise<boolean> {
+  if (!secret) return false
+  const path = join(updatesDir, QUIT_HEADERS_NAME)
+  const expected = await readFile(path).catch(() => null)
+  const given = Buffer.from(quitHeaders(secret))
+  return expected?.length === given.length && timingSafeEqual(expected, given)
+}
+
+/** Replaces the file in one step, so nobody ever reads half of it. */
+async function writePrivateFile(path: string, text: string, mode: number) {
+  const freshPath = `${path}.${process.pid}`
+  await writeFile(freshPath, text, { mode })
+  await chmod(freshPath, mode)
+  await rename(freshPath, path)
+}
 
 export class InstallError extends Error {
   constructor(message: string) {
@@ -103,10 +136,12 @@ export async function startMacInstall(options: {
   const logPath = join(options.updatesDir, 'install.log')
   const resultPath = join(options.updatesDir, INSTALL_RESULT_NAME)
   // A new file each time: a helper that is still running reads on in its own.
-  const freshPath = `${scriptPath}.${process.pid}`
-  await writeFile(freshPath, MACOS_INSTALL_HELPER_SCRIPT, { mode: 0o700 })
-  await chmod(freshPath, 0o700)
-  await rename(freshPath, scriptPath)
+  await writePrivateFile(scriptPath, MACOS_INSTALL_HELPER_SCRIPT, 0o700)
+  await writePrivateFile(
+    join(options.updatesDir, QUIT_HEADERS_NAME),
+    quitHeaders(randomBytes(32).toString('hex')),
+    0o600,
+  )
 
   const parent = options.env ?? process.env
   // A minimal, explicit environment: the helper needs nothing from the server
