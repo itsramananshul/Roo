@@ -24,6 +24,7 @@ import { sandboxPathResolver } from '../sandbox/operations'
 import { ensureSandboxWorkspace } from '../sandbox/workspace'
 import {
   type CompareMode,
+  hasRoundedInteger,
   outputsMatch,
   preview,
   valuesMatch,
@@ -641,6 +642,14 @@ export async function runCodeCheck(
     await mkdir(dir, { recursive: true })
     await mkdir(join(dir, '.tmp'), { recursive: true })
     const notes: string[] = []
+    const rounded = args.tests.flatMap((test, index) =>
+      hasRoundedInteger([test.args, test.expected]) ? [index + 1] : [],
+    )
+    if (rounded.length > 0) {
+      notes.push(
+        `Not an exact check for test ${rounded.join(', ')}: whole numbers above ${Number.MAX_SAFE_INTEGER} lose their last digits in args and expected, so a slightly wrong answer can pass and a right one can fail. For an exact check use a stdin test, or pass and return such numbers as strings.`,
+      )
+    }
     const timeLimitMs = args.time_limit_ms ?? DEFAULT_TIME_MS
     const memoryMb = args.memory_limit_mb ?? DEFAULT_MEMORY_MB
     // Messages name files relative to the scratch folder, not by full path.
