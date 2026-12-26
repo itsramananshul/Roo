@@ -7,6 +7,8 @@ import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
 import { EXIT_CODES } from '@roo/shared/constants/exit-codes'
 import { CDP_LIMITS } from '@roo/shared/constants/limits'
 import { TIMEOUTS } from '@roo/shared/constants/timeouts'
+import { actingForNobody, currentActor } from '../core/actor'
+import type { AgentCommand } from '../core/connection'
 import { logger } from '../logger'
 import type { CdpTarget, CdpBackend as ICdpBackend } from './types'
 
@@ -117,6 +119,9 @@ class CdpBackend implements ICdpBackend {
   private crashedSessions = new Set<string>()
   private keepaliveTimer: ReturnType<typeof setInterval> | null = null
   private preferredDiscoveryHost: LoopbackDiscoveryHost | null = null
+  private commandWatcher:
+    | ((command: AgentCommand) => Promise<void> | undefined)
+    | undefined
 
   constructor(config: CdpBackendConfig) {
     this.port = config.port
@@ -205,7 +210,8 @@ class CdpBackend implements ICdpBackend {
       }
 
       ws.onmessage = (event) => {
-        this.handleMessage(event.data as string)
+        // The socket may have been opened during an agent's call.
+        actingForNobody(() => this.handleMessage(event.data as string))
       }
     })
   }
@@ -516,7 +522,44 @@ class CdpBackend implements ICdpBackend {
     return this.sendRawMessage(method, paramsJson, sessionId)
   }
 
+  watchAgentCommands(
+    watcher: (command: AgentCommand) => Promise<void> | undefined,
+  ): void {
+    this.commandWatcher = watcher
+  }
+
   private async sendRawMessage(
+    method: string,
+    requested: Record<string, unknown> | string,
+    sessionId?: string,
+  ): Promise<unknown> {
+    const actor = currentActor()
+    if (!actor || !this.commandWatcher) {
+      return await this.transmit(method, requested, sessionId)
+    }
+    const answer = Promise.withResolvers<unknown>()
+    // The sender gets the failure; a watcher need not handle it as well.
+    answer.promise.catch(() => {})
+    const ready = this.commandWatcher({
+      actor,
+      method,
+      params: () =>
+        typeof requested === 'string' ? JSON.parse(requested) : requested,
+      sessionId,
+      answer: answer.promise,
+    })
+    try {
+      if (ready) await ready
+      const result = await this.transmit(method, requested, sessionId)
+      answer.resolve(result)
+      return result
+    } catch (error) {
+      answer.reject(error)
+      throw error
+    }
+  }
+
+  private async transmit(
     method: string,
     requested: Record<string, unknown> | string,
     sessionId?: string,
