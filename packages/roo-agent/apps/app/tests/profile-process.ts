@@ -18,6 +18,18 @@ const state: ProfileState = existsSync(stateFile)
   : { storage: {}, alarms: {} }
 const save = () => writeFileSync(stateFile, JSON.stringify(state))
 
+/** Moved ahead by a test, so the next occurrence comes due without a wait. */
+let clockAheadMs = 0
+const RealDate = Date
+globalThis.Date = class extends RealDate {
+  constructor(...args: [] | [number | string | Date]) {
+    super(args.length === 0 ? RealDate.now() + clockAheadMs : args[0])
+  }
+  static override now() {
+    return RealDate.now() + clockAheadMs
+  }
+} as DateConstructor
+
 type AlarmListener = (alarm: { name: string }) => unknown
 const alarmListeners: AlarmListener[] = []
 const startupListeners: Array<() => unknown> = []
@@ -138,6 +150,7 @@ process.on(
     }
     if (message.op === 'pause') await toggleJob(message.name ?? '', false)
     if (message.op === 'resume') await toggleJob(message.name ?? '', true)
+    if (message.op === 'advance') clockAheadMs += Number(message.name) * 60_000
     if (message.op === 'alarms') result = Object.keys(state.alarms)
     if (message.op === 'notifications') result = notifications
     if (message.op === 'profileId') {
