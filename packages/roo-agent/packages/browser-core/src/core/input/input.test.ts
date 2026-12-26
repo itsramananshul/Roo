@@ -56,6 +56,7 @@ function fakeEditor(initial: string) {
       },
     },
     Input: {
+      insertText: async (e: { text: string }) => insert(e.text),
       dispatchMouseEvent: async (e: { type: string; clickCount?: number }) => {
         if (e.type !== 'mousePressed') return
         const mid = Math.floor(state.text.length / 2)
@@ -81,6 +82,8 @@ function fakeEditor(initial: string) {
         } else if (e.type === 'keyDown' && e.key === 'Backspace') {
           if (state.start === state.end && state.start > 0) state.start--
           insert('')
+        } else if (e.type === 'keyDown' && e.key === 'Tab') {
+          throw new Error('Tab left the field')
         } else if (e.type !== 'keyUp' && e.text) {
           insert(e.text === '\r' ? '\n' : e.text)
         }
@@ -121,6 +124,12 @@ describe('Input.fill on a contenteditable editor', () => {
     const { state, input } = fakeEditor('abcd')
     await input.fill('e1', 'X', { clear: false })
     expect(state.text).toBe('abXcd')
+  })
+
+  it('keeps a tab in the text instead of leaving the field', async () => {
+    const { state, input } = fakeEditor(OLD)
+    await input.fill('e1', 'name\tprice\nTea\t3')
+    expect(state.text).toBe('name\tprice\nTea\t3')
   })
 
   it('stops typing once the call is stopped', async () => {
