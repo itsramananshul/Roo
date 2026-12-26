@@ -7,6 +7,7 @@ import type {
   UserContent,
   UserModelMessage,
 } from 'ai'
+import { textSize } from './text-size'
 
 export type ToolResultOutput = ToolResultPart['output']
 type ToolResultContentPart = Extract<
@@ -115,11 +116,11 @@ export function estimateToolResultOutput(output: ToolResultOutput): {
   switch (output.type) {
     case 'text':
     case 'error-text':
-      return { chars: output.value.length, images: 0 }
+      return { chars: textSize(output.value), images: 0 }
     case 'json':
     case 'error-json':
       if (isComputerScreenshot(output)) return { chars: 0, images: 1 }
-      return { chars: safeJsonStringify(output.value).length, images: 0 }
+      return { chars: textSize(safeJsonStringify(output.value)), images: 0 }
     case 'execution-denied':
       return { chars: formatExecutionDenied(output.reason).length, images: 0 }
     case 'content': {
@@ -128,7 +129,7 @@ export function estimateToolResultOutput(output: ToolResultOutput): {
       for (const part of output.value) {
         switch (part.type) {
           case 'text':
-            chars += part.text.length
+            chars += textSize(part.text)
             break
           case 'file':
           case 'image-data':
@@ -137,7 +138,7 @@ export function estimateToolResultOutput(output: ToolResultOutput): {
             break
           case 'file-url':
           case 'image-url':
-            chars += part.url.length
+            chars += textSize(part.url)
             break
           case 'file-id':
           case 'image-file-id':

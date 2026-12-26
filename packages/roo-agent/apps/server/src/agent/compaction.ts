@@ -13,8 +13,8 @@ import {
 } from 'ai'
 import { logger } from '../lib/logger'
 import { stripBinaryContent } from './compaction/content'
+import { CHARS_PER_TOKEN, textSize } from './compaction/text-size'
 import {
-  CHARS_PER_TOKEN,
   estimateTokens,
   estimateTotalTokens,
   getCurrentTokenCount,
@@ -32,6 +32,11 @@ export interface CompactionConfig {
    * the fixed allowance guessed far too low.
    */
   overheadTokens?: number
+  /**
+   * The same for a full request, whose tools can take 30,000 tokens and more.
+   * Without it the fixed allowance is used.
+   */
+  fullRequestTokens?: number
 }
 
 export interface CompactionBudget {
@@ -59,6 +64,7 @@ export interface CompactionBudget {
 export function computeBudget(
   contextWindow: number,
   measuredOverhead?: number,
+  fullRequestTokens?: number,
 ): CompactionBudget {
   const window =
     Number.isFinite(contextWindow) && contextWindow >= 1
@@ -80,10 +86,9 @@ export function computeBudget(
     AGENT_LIMITS.COMPACTION_RESERVE_TOKENS,
     Math.floor(window * 0.5),
   )
-  const overhead = Math.min(
-    AGENT_LIMITS.COMPACTION_FIXED_OVERHEAD,
-    Math.floor(window * 0.4),
-  )
+  const overhead =
+    fullRequestTokens ??
+    Math.min(AGENT_LIMITS.COMPACTION_FIXED_OVERHEAD, Math.floor(window * 0.4))
   return { contextWindow: window, threshold: window - reserve, overhead }
 }
 
@@ -210,6 +215,8 @@ export function trimToolResultsToFit(
     part: number
     item: number
     length: number
+    /** Its size in the estimate for each of its characters. */
+    density: number
   }> = []
   messages.forEach((message, m) => {
     if (m === 0 || message.role !== 'tool') return
@@ -222,6 +229,7 @@ export function trimToolResultsToFit(
           part: p,
           item: -1,
           length: output.value.length,
+          density: densityOf(output.value),
         })
       } else if (output.type === 'content') {
         output.value.forEach((item, i) => {
@@ -231,6 +239,7 @@ export function trimToolResultsToFit(
               part: p,
               item: i,
               length: item.text.length,
+              density: densityOf(item.text),
             })
         })
       }
@@ -246,7 +255,7 @@ export function trimToolResultsToFit(
   for (const text of texts) {
     if (excessChars <= 0) break
     const cut = Math.min(
-      Math.ceil(excessChars) + TRIM_NOTE_CHARS,
+      Math.ceil(excessChars / text.density) + TRIM_NOTE_CHARS,
       text.length - MIN_TRIMMED_RESULT_CHARS,
     )
     if (cut <= TRIM_NOTE_CHARS) continue
@@ -268,9 +277,13 @@ export function trimToolResultsToFit(
         ),
       }
     }
-    excessChars -= cut - TRIM_NOTE_CHARS
+    excessChars -= (cut - TRIM_NOTE_CHARS) * text.density
   }
   return result
+}
+
+function densityOf(text: string): number {
+  return textSize(text) / Math.max(1, text.length)
 }
 
 /** Rough length of the note a trimmed result ends with. */
@@ -294,6 +307,7 @@ export function createCompactionPrepareStep(
   const { contextWindow, threshold, overhead } = computeBudget(
     userConfig?.contextWindow ?? AGENT_LIMITS.DEFAULT_CONTEXT_WINDOW,
     userConfig?.overheadTokens,
+    userConfig?.fullRequestTokens,
   )
   const keepRecent = AGENT_LIMITS.COMPACTION_PRUNE_KEEP_RECENT_MESSAGES
 
@@ -306,6 +320,11 @@ export function createCompactionPrepareStep(
 
   // One agent works on one turn at a time.
   let opening: string[] = []
+  // The estimate of the prompt sent last, and how far the provider's count ran
+  // above it. A turn starts without a count of its own, so it uses the ratio of
+  // the turn before.
+  let sentTokens = 0
+  let undercount = 1
 
   return async ({
     messages,
@@ -314,7 +333,14 @@ export function createCompactionPrepareStep(
     messages: ModelMessage[]
     steps: ReadonlyArray<StepWithUsage>
   }): Promise<{ messages: ModelMessage[] }> => {
+    const send = (prompt: ModelMessage[]) => {
+      sentTokens = estimateTotalTokens(prompt, overhead)
+      return { messages: prompt }
+    }
     if (steps.length === 0) opening = openingTexts(messages)
+    const lastInput = steps.at(-1)?.usage?.inputTokens
+    if (lastInput && sentTokens > 0)
+      undercount = Math.max(1, lastInput / sentTokens)
 
     // Two readings of the same prompt. The SDK carries the messages this
     // callback returns into the next step (`stepMessagesForNextStep` in AI SDK
@@ -324,10 +350,13 @@ export function createCompactionPrepareStep(
     // true: a usage reading taken from an earlier, already-compacted prompt
     // cannot hide an uncompacted transcript, because the estimate still sees it.
     const estimatedTokens = estimateTotalTokens(messages, overhead)
-    const reportedTokens = getCurrentTokenCount(steps, messages, overhead)
+    const reportedTokens =
+      steps.length === 0
+        ? Math.ceil(estimatedTokens * undercount)
+        : getCurrentTokenCount(steps, messages, overhead)
     const currentTokens = Math.max(estimatedTokens, reportedTokens)
     if (currentTokens <= threshold) {
-      return { messages }
+      return send(messages)
     }
 
     // How far the provider's count runs above the estimate for this same,
@@ -337,7 +366,12 @@ export function createCompactionPrepareStep(
     // under the threshold. It is measured against `messages`, never against
     // the compacted list: that difference is what pruning saved, and treating
     // savings as excess is what once collapsed every compaction to a floor.
-    const excess = Math.max(0, reportedTokens - estimatedTokens)
+    // At the start of a turn `messages` is the whole chat, of which a part is
+    // sent, so there the gap is taken from what fits.
+    const excess =
+      steps.length === 0
+        ? threshold - Math.floor(threshold / undercount)
+        : Math.max(0, reportedTokens - estimatedTokens)
     const budget = threshold - excess
 
     // One path: drop binary payloads, then let the SDK prune reasoning and the
@@ -360,7 +394,7 @@ export function createCompactionPrepareStep(
         before: messages.length,
         after: compacted.length,
       })
-      return { messages: compacted }
+      return send(compacted)
     }
 
     // One fallback, in one move: drop the oldest whole turns while keeping the
@@ -398,6 +432,6 @@ export function createCompactionPrepareStep(
       stillOverBudget: floorTokens > budget,
     })
 
-    return { messages: floor }
+    return send(floor)
   }
 }
