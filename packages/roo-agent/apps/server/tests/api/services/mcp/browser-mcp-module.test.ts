@@ -2,6 +2,7 @@ import { describe, expect, it, mock } from 'bun:test'
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { currentActor } from '@roo/browser-core/core/actor'
 import type { BrowserSession } from '@roo/browser-core/core/session'
 import { createBrowserOutputFileAccess } from '@roo/browser-mcp/output-file'
 import { TOOL_LIMITS } from '@roo/shared/constants/limits'
@@ -11,6 +12,7 @@ import {
   BrowserMcpModule,
   type BrowserToolLease,
 } from '../../../../src/api/services/mcp/browser-mcp-module'
+import { conversationOwnerId } from '../../../../src/api/services/mcp/tab-caller'
 import { askUserBroker } from '../../../../src/lib/ask-user/ask-user-broker'
 import { createReadTool } from '../../../../src/tools/filesystem/read'
 
@@ -640,6 +642,12 @@ describe('BrowserMcpModule', () => {
           getInfo: () => ({ url: 'https://example.com' }),
           getTabId: () => 101,
         },
+        downloadCauses: {
+          causeOf: async () => ({
+            by: 'agent',
+            agentId: conversationOwnerId(conversationId),
+          }),
+        },
       } as unknown as BrowserSession
       const outputFileAccess = createBrowserOutputFileAccess()
       const { browserMcp: runtime, runs } = moduleFixture({ session })
@@ -883,7 +891,10 @@ describe('BrowserMcpModule', () => {
       const session = browserSession()
       const newPage = session.pages.newPage.bind(session.pages)
       Object.assign(session, {
-        watchUserInput: async () => () => {},
+        downloadCauses: {
+          causeOf: async (guid: string) =>
+            guid.startsWith('his') ? { by: 'user' } : { by: 'agent', agentId },
+        },
         protocol: {
           Browser: {
             on: (event: string, handler: (event: unknown) => void) =>
@@ -900,6 +911,7 @@ describe('BrowserMcpModule', () => {
       })
       session.pages.newPage = async (url, options) => {
         const pageId = await newPage(url, options)
+        if (turn === 'outside') agentId = currentActor()?.id ?? ''
         if (enabled.length > 0) {
           handlers.get('downloadWillBegin')?.({
             guid: 'g',
@@ -913,6 +925,8 @@ describe('BrowserMcpModule', () => {
       }
       const { browserMcp, runs } = moduleFixture({ session })
       const conversationId = crypto.randomUUID()
+      // An outside program gets its name with its first call.
+      let agentId = conversationOwnerId(conversationId)
       const lease =
         turn === 'outside'
           ? undefined
@@ -939,6 +953,8 @@ describe('BrowserMcpModule', () => {
         conversationId,
         runs,
         session,
+        openTab: () =>
+          tabs.handler({ action: 'new', url: 'https://files.example/a.pdf' }),
         script: (code: string) =>
           script
             .handler({ code })
@@ -997,9 +1013,8 @@ describe('BrowserMcpModule', () => {
         await late.result
         late.runs.finish(late.conversationId)
         let reopened = 0
-        await late.browserMcp.watchDownloadsAfter(late.conversationId, {
-          accessMode: accessMode,
-          startedAt: 0,
+        late.browserMcp.noteRunEnded(late.conversationId, {
+          accessMode: () => accessMode,
           reopen: async (work) => {
             reopened++
             late.runs.start(late.conversationId, 'run-2', accessMode)
@@ -1024,9 +1039,8 @@ describe('BrowserMcpModule', () => {
         const chat = openFile({ accessMode: before }, 'report.pdf')
         await chat.result
         chat.runs.finish(chat.conversationId)
-        await chat.browserMcp.watchDownloadsAfter(chat.conversationId, {
-          accessMode: before,
-          startedAt: 0,
+        chat.browserMcp.noteRunEnded(chat.conversationId, {
+          accessMode: () => before,
           reopen: async () => false,
         })
         chat.runs.start(chat.conversationId, 'run-2', now)
@@ -1043,54 +1057,37 @@ describe('BrowserMcpModule', () => {
       expect(unknown.told).toEqual([])
     })
 
-    it("takes a file for a script's only with proof", async () => {
+    it('says nothing about a file the user has started', async () => {
+      for (const accessMode of ['auto', 'manual', 'full'] as const) {
+        const chat = openFile({ accessMode }, 'report.pdf')
+        await chat.result
+        chat.download('his.dmg')
+        expect(await chat.question()).toBeUndefined()
+        expect(chat.told).toEqual([])
+        expect(chat.cancelled).toEqual([])
+      }
+    })
+
+    it('sends every command of a call under the name of its agent', async () => {
       const chat = openFile({ accessMode: 'full' }, 'report.pdf')
       await chat.result
-      const { session, download } = chat
-      const { cdp } = session
-      Object.assign(session, {
-        cdp: async (method: string, params?: { url?: string }) => {
-          if (method === 'Target.createTarget') {
-            download('opened.exe', 'made-target')
-            return { targetId: 'made-target' }
-          }
-          if (method === 'Page.navigate') {
-            const isDownload = Boolean(params?.url?.endsWith('.exe'))
-            if (isDownload) download('sent.exe', 'target-1')
-            return { frameId: 'target-1', isDownload }
-          }
-          return await cdp.call(session, method)
-        },
-        cdpJsonForPage: async () => {
-          download('page.exe', 'target-1')
-          return { frameId: 'target-1', isDownload: true }
-        },
+      const seen: unknown[] = []
+      const { newPage } = chat.session.pages
+      chat.session.pages.newPage = async (...args) => {
+        seen.push(currentActor())
+        return await newPage(...args)
+      }
+      Object.assign(chat.session, {
+        cdp: async () => seen.push(currentActor()),
       })
-      // Meanwhile, and right after, the user downloads something in their tab.
-      const idle = chat.script('await new Promise((r) => setTimeout(r, 30))')
-      download('mine.dmg', 'target-1')
-      await idle
-      download('mine-too.dmg', 'target-1')
-      expect(chat.told).toEqual([])
-
-      await chat.script(
-        `await browser.cdp('Target.createTarget', { url: 'https://a.example' })`,
-      )
-      expect(chat.told).toEqual([expect.stringContaining('`opened.exe`')])
-      await chat.script(
-        `await browser.cdp('Page.navigate', { url: 'https://a.example/' }, 's')
-         await browser.cdp('Page.navigate', { url: 'https://a.example/x.exe' }, 's')`,
-      )
-      expect(chat.told).toHaveLength(2)
-      expect(chat.told[1]).toContain('`sent.exe`')
-      await chat.script(
-        `await browser.cdpJsonForPage(1, 'Page.navigate', '{"url":"https://a.example/page.exe"}')`,
-      )
-      expect(chat.told).toHaveLength(3)
-      expect(chat.told[2]).toContain('`page.exe`')
-      await Bun.sleep(900)
-      expect(chat.told).toHaveLength(3)
-      expect(chat.cancelled).toEqual([])
+      await chat.openTab()
+      await chat.script(`await browser.cdp('Target.getTargets')`)
+      const id = conversationOwnerId(chat.conversationId)
+      expect(seen).toEqual([
+        { id, acting: false },
+        { id, acting: true },
+      ])
+      expect(currentActor()).toBeUndefined()
     })
 
     it('adds nothing for a harmless file', async () => {

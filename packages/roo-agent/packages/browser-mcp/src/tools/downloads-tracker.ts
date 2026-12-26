@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
 import { dirname, resolve as resolvePath } from 'node:path'
 import { ExclusiveLane } from '@roo/browser-core/core/exclusive-lane'
@@ -79,6 +80,11 @@ export interface DownloadRecord {
   /** Set by release(): nothing else may take it past the browser's warning. */
   mayKeep?: boolean
   finishedAt?: number
+  /**
+   * The agent this file belongs to: it surely started the download, and the
+   * user has agreed to the file or need not be asked (server, RiskyDownloads).
+   */
+  agentId?: string
   seq: number
   /** Frame that started it (a tab's main frame id is its target id). */
   frameId?: string
@@ -448,9 +454,10 @@ export class DownloadTracker {
   /**
    * Leaves nothing of a download behind: cancels it, or deletes its file if
    * it finished first. Only the very file it wrote is deleted: `kept` means
-   * that another one is at its path now, or that it could not be removed.
+   * that another one is at its path now, or that it could not be removed, and
+   * `gone` that somebody has moved or deleted it.
    */
-  async discard(guid: string): Promise<'removed' | 'kept'> {
+  async discard(guid: string): Promise<'removed' | 'kept' | 'gone'> {
     const record = this.records.get(guid)
     if (!record) return 'kept'
     record.mayKeep = false
@@ -462,13 +469,12 @@ export class DownloadTracker {
     await record.moving
     record.aside = false
     if (record.state === 'completed' && record.filePath) {
-      if (identityOf(record.filePath)) {
-        if (!isSameFile(record.filePath, record.file)) return 'kept'
-        try {
-          await rm(record.filePath)
-        } catch {
-          return 'kept'
-        }
+      if (!existsSync(record.filePath)) return 'gone'
+      if (!isSameFile(record.filePath, record.file)) return 'kept'
+      try {
+        await rm(record.filePath)
+      } catch {
+        return 'kept'
       }
       record.state = 'canceled'
       record.filePath = undefined

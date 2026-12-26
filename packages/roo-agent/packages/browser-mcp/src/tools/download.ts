@@ -17,6 +17,7 @@ import {
 } from './downloads-tracker'
 import { defineTool, errorResult, textResult } from './framework'
 import { recordBrowserOutputFile } from './output-file'
+import { isAgentsOwn } from './own-downloads'
 
 /**
  * How long `download` waits for a click to start a download before it reports
@@ -62,14 +63,19 @@ export const download = defineTool({
     // only in force while this call needs it, and only one call (of any agent
     // run) holds it at a time; the others queue. The folder stays set from
     // the click until Chromium has fixed where the download goes (its first
-    // progress event), then the lane is free for other runs while this call
-    // waits for the transfer. Only the first download from this page counts as
-    // this click's; the tracker puts any other one where it belongs.
+    // progress event). Then the lane is free for other runs while
+    // this call waits for the transfer. Only the first download from this page
+    // that this agent caused counts as this click's; the tracker puts every
+    // file where it belongs.
     let own: DownloadRecord | undefined
     const isMine = async (record: DownloadRecord) => {
       if (own || !(await isFromPage(ctx.session, tracker, record, args.page))) {
         return false
       }
+      const causes = (ctx.session as Partial<BrowserSession>).downloadCauses
+      const cause = await causes?.causeOf(record.guid)
+      if (cause && cause.by !== 'agent') return false
+      if (cause && ctx.caller && cause.agentId !== ctx.caller.id) return false
       own ??= record
       return own === record
     }
@@ -163,7 +169,7 @@ export const download = defineTool({
 
     const suggestedFilename = finished.suggestedFilename
     const path = finished.filePath ?? join(dir, suggestedFilename)
-    recordBrowserOutputFile(path)
+    if (isAgentsOwn(finished, ctx)) recordBrowserOutputFile(path)
     return textResult(`Downloaded "${suggestedFilename}" to: ${path}`, {
       page: args.page,
       ref: args.ref,

@@ -11,10 +11,7 @@
  * replace the browser-tool result.
  */
 
-import type {
-  LoadWaitOptions,
-  Navigation,
-} from '@roo/browser-core/core/navigation'
+import { actingFor } from '@roo/browser-core/core/actor'
 import type { BrowserSession } from '@roo/browser-core/core/session'
 import {
   type TabCaller,
@@ -37,7 +34,6 @@ import {
 import { siteRecipeRecorder } from '../../../lib/action-cache/site-recipes'
 import { getActionLedger } from '../../../lib/action-ledger/action-ledger-store'
 import { logger } from '../../../lib/logger'
-import type { DownloadOwners } from '../../../lib/risky-downloads/download-owners'
 import type { RiskyDownloads } from '../../../lib/risky-downloads/risky-downloads'
 import type { ActiveConversationRun } from '../conversation-runs'
 import type { ConversationTabGroups } from './conversation-tab-groups'
@@ -66,10 +62,7 @@ export interface BrowserToolCall {
   lease?: BrowserMcpLeaseScope
   run?: ActiveConversationRun
   /** Asks or warns about files that may be harmful (lib/risky-downloads). */
-  riskyDownloads?: Pick<
-    RiskyDownloads,
-    'watch' | 'report' | 'refusal' | 'owners'
-  >
+  riskyDownloads?: Pick<RiskyDownloads, 'watch' | 'report' | 'refusal'>
   readOnly: boolean
   source: string
   trace: BrowserToolPageTrace
@@ -183,7 +176,12 @@ async function executeWithDownloadCheck(
   await riskyDownloads.watch().catch(() => undefined)
   const { caller } = call.context
   if (!caller) return await executeBrowserTool(call)
-  const result = await executeBrowserTool(call)
+  // Every command the call sends carries its name, so that a download can be
+  // traced back to it (browser-core DownloadCauses).
+  const result = await actingFor(
+    { id: caller.id, acting: SCRIPTING_TOOLS.has(call.tool.name) },
+    () => executeBrowserTool(call),
+  )
   const messages = await riskyDownloads.report(caller.id, {
     signal: callSignal(call),
     budgetMs: budget.remainingMs(),
@@ -197,6 +195,15 @@ async function executeWithDownloadCheck(
     ],
   }
 }
+
+/** Tools whose scripts do more in a page than read it. */
+const SCRIPTING_TOOLS: ReadonlySet<string> = new Set([
+  'run',
+  'evaluate',
+  'webmcp',
+  'consent_dismiss',
+  'crawl',
+])
 
 /** Stop cancels a call through its request signal and the run's own. */
 function callSignal(call: BrowserToolCall): AbortSignal | undefined {
@@ -218,7 +225,6 @@ async function executeBrowserTool(call: BrowserToolCall): Promise<ToolResult> {
         call.run,
         call.context.caller,
         call.tool.name === 'run',
-        call.riskyDownloads?.owners,
       )
     : call.context.session
 
@@ -295,7 +301,6 @@ function trackBrowserSessionPages(
   run: ActiveConversationRun,
   caller: TabCaller | undefined,
   scripted: boolean,
-  downloads: DownloadOwners | undefined,
 ): BrowserSession {
   // Every page the call actually touches glows for this run (see
   // ConversationRuns.markWorkingTabs); pages merely listed do not. Reading a
@@ -363,57 +368,20 @@ function trackBrowserSessionPages(
     if (typeof sessionId === 'string') scriptSessions.set(sessionId, targetId)
     markWorking(pageOfTarget(targetId))
   }
-  // A tab the script opens past the SDK is the caller's as well.
-  const noteCreated = async (created: unknown) => {
-    const targetId = asRecord(created)?.targetId
-    if (!caller || typeof targetId !== 'string') return
-    downloads?.noteOpened(caller.id, targetId)
-    await session.pages.list().catch(() => undefined)
-    const tabId = session.pages.getInfoByTarget(targetId)?.tabId
-    if (tabId !== undefined) tabOwnershipOf(session).claim(tabId, caller)
-  }
-  const noteAnswer = async (method: unknown, params: unknown, raw: unknown) => {
-    const result = typeof raw === 'string' ? safeJson(raw) : raw
-    if (method === 'Target.attachToTarget') {
-      noteAttach(typeof params === 'string' ? safeJson(params) : params, result)
-    } else if (method === 'Target.createTarget') {
-      await noteCreated(result)
-    }
-  }
-  /** Sends a raw `method`, noting an address that turns out to be a download. */
-  const send = async (method: unknown, work: () => unknown) => {
-    const isDownload = caller && downloads?.noteSending(caller.id)
-    const result = await work()
-    if (method !== 'Page.navigate') return result
-    const answer = asRecord(
-      typeof result === 'string' ? safeJson(result) : result,
-    )
-    if (answer?.isDownload === true && typeof answer.frameId === 'string') {
-      isDownload?.(answer.frameId)
-    }
-    return result
-  }
   const rawSender =
     (value: (...args: unknown[]) => unknown, target: object) =>
     async (...args: unknown[]) => {
       if (RAW_ACTIONS.test(String(args[0]))) {
         startAction(pageOfSession(args[2]))()
       }
-      const result = await send(args[0], () =>
-        Reflect.apply(value, target, args),
-      )
+      const result = await Reflect.apply(value, target, args)
       markWorking(pageOfSession(args[2]))
-      await noteAnswer(args[0], args[1], result)
+      if (args[0] === 'Target.attachToTarget') {
+        const params = typeof args[1] === 'string' ? safeJson(args[1]) : args[1]
+        noteAttach(params, result)
+      }
       return result
     }
-  /** Driving one's own tab, or one the user handed over, is using it. */
-  const drive = (pageId: unknown) => {
-    if (!caller || typeof pageId !== 'number') return
-    const tabId = session.pages.getTabId(pageId)
-    if (tabId !== undefined) {
-      tabOwnershipOf(session).checkDrive(tabId, caller)
-    }
-  }
   const trackConnection = (connection: object) =>
     new Proxy(connection, {
       get(target, property) {
@@ -423,13 +391,14 @@ function trackBrowserSessionPages(
             get(domain, method) {
               const fn = Reflect.get(domain, method, domain)
               if (typeof fn !== 'function') return fn
+              if (method !== 'attachToTarget') return fn.bind(domain)
               return async (params: unknown, ...rest: unknown[]) => {
-                const answer = await Reflect.apply(fn, domain, [
+                const attached = await Reflect.apply(fn, domain, [
                   params,
                   ...rest,
                 ])
-                await noteAnswer(`Target.${String(method)}`, params, answer)
-                return answer
+                noteAttach(params, attached)
+                return attached
               }
             },
           })
@@ -524,20 +493,10 @@ function trackBrowserSessionPages(
           ) {
             startAction(args[0])()
           }
-          const scoped =
-            property === 'cdpJsonForPage'
-              ? send(args[1], () => Reflect.apply(value, target, args))
-              : Reflect.apply(value, target, args)
+          const scoped = Reflect.apply(value, target, args)
           markWorking(args[0])
-          if (property === 'input' || property === 'nav') drive(args[0])
-          const noted =
-            property === 'nav' && caller && downloads
-              ? notingDownloads(scoped as Navigation, () =>
-                  downloads.noteSending(caller.id),
-                )
-              : scoped
           return property === 'input' || property === 'nav'
-            ? trackActions(noted, property, () => startAction(args[0]))
+            ? trackActions(scoped, property, () => startAction(args[0]))
             : scoped
         }
       }
@@ -579,22 +538,6 @@ function trackActions(
           else done()
         }
       }
-    },
-  })
-}
-
-/** The page's navigation, noting which addresses turn out to be downloads. */
-function notingDownloads(
-  nav: Navigation,
-  noteSending: () => (frameId: string) => void,
-): Navigation {
-  return new Proxy(nav, {
-    get(target, property) {
-      const value = Reflect.get(target, property, target)
-      if (typeof value !== 'function') return value
-      if (property !== 'goto') return value.bind(target)
-      return (url: string, options?: LoadWaitOptions) =>
-        target.goto(url, { ...options, onDownload: noteSending() })
     },
   })
 }

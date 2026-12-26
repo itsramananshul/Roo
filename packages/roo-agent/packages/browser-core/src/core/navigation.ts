@@ -44,8 +44,6 @@ export type DialogWatch = (listener: () => void) => () => void
 export interface LoadWaitOptions {
   signal?: AbortSignal
   returnAfterMs?: number
-  /** Called with the page's frame when the address is a file to download. */
-  onDownload?: (frameId: string) => void
 }
 
 const delay = (ms: number, signal?: AbortSignal): Promise<void> =>
@@ -223,13 +221,12 @@ export class Navigation {
     const { session } = await this.pages.getSession(this.pageId, {
       allowUnresponsive: true,
     })
-    const request = session.Page.navigate({ url })
-    request
-      .then(({ isDownload, frameId }) => {
-        if (isDownload) opts.onDownload?.(frameId)
-      })
-      .catch(() => undefined)
-    return this.navigateAndWait(session, request, url, opts)
+    return this.navigateAndWait(
+      session,
+      session.Page.navigate({ url }),
+      url,
+      opts,
+    )
   }
 
   async reload(opts: LoadWaitOptions = {}): Promise<LoadState> {

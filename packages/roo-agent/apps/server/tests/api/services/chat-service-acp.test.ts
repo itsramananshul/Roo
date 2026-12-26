@@ -20,7 +20,7 @@ import {
   type AcpAgentStreamInput,
 } from '../../../src/lib/agents/acp/acp-agent-runtime'
 import type { AcpAgentDefinition } from '../../../src/lib/agents/agent-types'
-import type { EndedRun } from '../../../src/lib/risky-downloads/download-owners'
+import type { EndedRun } from '../../../src/lib/risky-downloads/risky-downloads'
 
 const AGENT_ID = '4a815af8-7555-4d65-b789-3be98f567a2d'
 const OTHER_AGENT_ID = '4a815af8-7555-4d65-b789-3be98f567a2e'
@@ -120,9 +120,9 @@ function deps(
       resolveTabIds,
     } as never,
     browserMcp: {
-      watchDownloadsAfter: async (_conversationId: string, run: EndedRun) => {
+      noteRunEnded: (_conversationId: string, run: EndedRun) => {
         late.push(run.reopen)
-        lateModes.push(run.accessMode)
+        lateModes.push(run.accessMode())
       },
       createLease: mock((input: BrowserToolLeaseInput) => {
         const lease = {

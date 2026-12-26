@@ -1,4 +1,5 @@
 import type { CdpConnection } from './connection'
+import { DownloadCauses } from './download-causes'
 import { Input } from './input/input'
 import { Navigation } from './navigation'
 import { FrameRegistry } from './observer/frames'
@@ -10,7 +11,6 @@ import {
   type ScreenshotCaptureOptions,
   type ScreenshotCaptureResult,
 } from './screenshot'
-import { watchUserInput } from './user-input'
 import { WindowManager } from './windows'
 
 export interface BrowserSessionHooks extends PageManagerHooks {}
@@ -21,6 +21,8 @@ export class BrowserSession {
   readonly windows: WindowManager
   /** Dialogs, file choosers and popups: browser UI outside the page DOM. */
   readonly pageUi: PageUiTracker
+  /** Whether an agent or the user started a download. */
+  readonly downloadCauses: DownloadCauses
   private readonly frames: FrameRegistry
   private readonly observers = new Map<number, Observer>()
 
@@ -58,6 +60,9 @@ export class BrowserSession {
       isAskingToLeave: (pageId) =>
         this.pageUi.pendingDialog(pageId)?.type === 'beforeunload',
     })
+    this.downloadCauses = new DownloadCauses(connection, this.pages, (frame) =>
+      this.pageOfFrame(frame),
+    )
     this.connection.Target.on('detachedFromTarget', (params) => {
       if (params.sessionId) this.pages.detachSession(params.sessionId)
     })
@@ -159,28 +164,6 @@ export class BrowserSession {
       (await infoOf(await this.frames.targetOfFrame(frameId)))
     while (info?.type === 'iframe') info = await infoOf(info.parentId)
     return info && { targetId: info.targetId, tabId: info.tabId }
-  }
-
-  /** Tells when the user does something in a page no agent works in. */
-  async watchUserInput(
-    pageId: number,
-    onInput: () => void,
-  ): Promise<() => void> {
-    const page = await this.pages.getSession(pageId)
-    const frames = await Promise.all(
-      this.frames
-        .attachedFrames()
-        .map(async ({ frameId, sessionId }) =>
-          (await this.pageOfFrame(frameId))?.targetId === page.targetId
-            ? sessionId
-            : [],
-        ),
-    )
-    return await watchUserInput(
-      this.connection,
-      [page.sessionId, ...frames.flat()],
-      onInput,
-    )
   }
 
   /** Raw CDP escape hatch for `run` code, e.g. cdp("Page.navigate", { url }). */

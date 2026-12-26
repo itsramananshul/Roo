@@ -1,4 +1,5 @@
 import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
+import { actingOnPage } from '../actor'
 import { ensureInputFocus } from './focus'
 
 function quadCenter(q: number[]): { x: number; y: number } {
@@ -171,10 +172,12 @@ export async function jsClick(
   backendNodeId: number,
 ): Promise<void> {
   const objectId = await resolveObjectId(session, backendNodeId)
-  await session.Runtime.callFunctionOn({
-    functionDeclaration: 'function(){this.click()}',
-    objectId,
-  })
+  await actingOnPage(() =>
+    session.Runtime.callFunctionOn({
+      functionDeclaration: 'function(){this.click()}',
+      objectId,
+    }),
+  )
 }
 
 async function resolveObjectId(

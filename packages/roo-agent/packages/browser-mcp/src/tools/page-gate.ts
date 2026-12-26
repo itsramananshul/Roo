@@ -114,7 +114,7 @@ export interface PageGateShownOptions extends PageGateWaitOptions {
 export interface PageGateFilesOptions extends PageGateWaitOptions {
   /** Who gets them; not always the page in the address bar. */
   receiver: FileReceiver
-  /** What the browser saved from the caller's own tabs, and since when. */
+  /** What the caller has downloaded and may keep, and since when. */
   downloaded?: readonly { path: string; startedAt: number }[]
 }
 
@@ -465,18 +465,16 @@ export class GatedCall {
     })
   }
 
-  /** Finished downloads that came from the caller's own tabs. */
+  /** Files the caller itself has downloaded, and may keep. */
   private ownDownloads(): { path: string; startedAt: number }[] {
     const { caller, session } = this.ctx
     const tracker = caller && downloadsOf(session)
     if (!tracker) return []
     return tracker.list().flatMap((record) => {
-      const tabId = tracker.originTab(record)
       const own =
         record.state === 'completed' &&
         record.fromWebsite &&
-        tabId !== undefined &&
-        tabOwnershipOf(session).view(tabId, caller).kind === 'you'
+        record.agentId === caller.id
       return own && record.filePath
         ? [{ path: record.filePath, startedAt: record.startedAt }]
         : []

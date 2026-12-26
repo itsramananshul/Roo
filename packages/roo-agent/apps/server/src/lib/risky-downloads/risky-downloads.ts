@@ -4,7 +4,9 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { rm } from 'node:fs/promises'
 import { basename, dirname } from 'node:path'
+import { causeTiming } from '@roo/browser-core/core/download-causes'
 import type { BrowserSession } from '@roo/browser-core/core/session'
 import { isSameFile } from '@roo/browser-mcp/tools/downloaded-file'
 import type {
@@ -22,25 +24,24 @@ import {
   type AskUserResponse,
   askUserBroker,
 } from '../ask-user/ask-user-broker'
-import {
-  type DownloadOwner,
-  DownloadOwners,
-  type EndedRun,
-  lateDownloads,
-} from './download-owners'
 import { type OpenQuestion, OpenQuestions } from './open-questions'
 
 /**
  * What happens when an agent downloads a file that may be harmful:
  *
- *   browser reports a download -> mayBeHarmful(name)? -> whose is it?
- *     not proven an agent's     -> nothing, it is the user's own download
+ *   browser reports a download -> mayBeHarmful(name)? -> who caused it?
+ *     the user                  -> nothing at all
  *     agent in Full access      -> keep it, and say so in the chat
  *     agent in Auto or Manual   -> ask (the card ask_user shows)
  *                                    yes -> keep it
  *                                    no, Stop, nobody there -> remove it
  *     outside program, no chat  -> keep it, and say so in the call's result
- *     run that has just ended   -> the same, in a short run of the same chat
+ *     run that has ended        -> the same, in a short run of the same chat
+ *     not clear, agent or user  -> the same words in the chat, but the file
+ *                                  stays untouched whatever the answer is
+ *
+ * Who caused it is decided by what led to this very download, not by whose
+ * tab it was in (browser-core DownloadCauses).
  *
  * It hangs on the browser's download events rather than on tools, because a
  * click, a navigation, a script, a playbook step or a page's own timer can
@@ -50,9 +51,13 @@ import { type OpenQuestion, OpenQuestions } from './open-questions'
  * refusal) before the agent gets a result. A question that a restart cuts off
  * is asked again (askAgain).
  *
+ * Only here a file becomes the agent's own (DownloadRecord.agentId), which
+ * lets it hand the file to a website without asking: when the agent surely
+ * downloaded it, and the user has agreed or need not be asked.
+ *
  * The browser may hold a file behind a warning of its own. Keeping a file
- * also releases it there (tracker.release): never the user's own, and never
- * after a no.
+ * also releases it there (tracker.release): never one that may be the
+ * user's, and never after a no.
  */
 
 /** The conversation run a download belongs to. */
@@ -68,6 +73,30 @@ export interface DownloadRun {
   signal: AbortSignal
   /** Shows the user a message in the chat; false when that is not possible. */
   tell(markdown: string): boolean
+}
+
+/** A run that has ended, and how to say or ask something in its chat. */
+export interface EndedRun {
+  /** The mode the chat is in now. */
+  accessMode(): ChatAccessMode
+  /**
+   * Runs `work` as a run of the same conversation, without any model. False
+   * when that is not possible, for example because the chat was deleted.
+   */
+  reopen(work: () => Promise<void>): Promise<boolean>
+}
+
+/** The agent a download belongs to. */
+interface DownloadOwner {
+  id: string
+  /** False when it may just as well be the user's. */
+  sure: boolean
+}
+
+/** Overridable in tests only. */
+export const lateDownloads = {
+  /** Leaves an open side panel time to pick up a run that only tells. */
+  noticeMs: 3_000,
 }
 
 export interface RiskyDownloadsDeps {
@@ -103,25 +132,27 @@ interface Case {
 }
 
 export class RiskyDownloads {
-  readonly owners: DownloadOwners
   private readonly cases = new Map<string, Case>()
+  /** Downloads with a harmless name, until it is known whose they are. */
+  private readonly harmless = new Map<string, Promise<void>>()
+  /** The last run of each agent that has none now. */
+  private readonly ended = new Map<string, EndedRun>()
+  /** What the user has said in the run each agent is in. */
+  private readonly answers = new Map<
+    string,
+    { startedAt: number; given: Map<string, boolean> }
+  >()
   private readonly broker: AskUserBroker
   private readonly questions: OpenQuestions
 
   constructor(private readonly deps: RiskyDownloadsDeps) {
-    const { session, tracker } = deps
+    const { tracker } = deps
     this.broker = deps.broker ?? askUserBroker
     this.questions = deps.questions ?? new OpenQuestions()
-    this.owners = new DownloadOwners({
-      session,
-      tracker,
-      liveSince: (ownerId) => {
-        const run = deps.runOf(ownerId)
-        return run === 'outside' ? 0 : run?.startedAt
-      },
-    })
     tracker.onStart((record) => {
-      if (mayBeHarmful(record.suggestedFilename)) this.open(record)
+      const owner = this.ownerOf(record)
+      if (mayBeHarmful(record.suggestedFilename)) this.open(record, owner)
+      else this.passHarmless(record, owner)
     })
     tracker.onHeld((record) => {
       if (!mayBeHarmful(record.suggestedFilename)) void this.freeHeld(record)
@@ -141,6 +172,27 @@ export class RiskyDownloads {
       this.deps.tracker.ensureEvents(),
       pageUiOf(this.deps.session)?.ensureTargetDiscovery?.(),
     ])
+  }
+
+  /**
+   * A run is over. A page it worked in can still start a download for it,
+   * for as long as DownloadCauses remembers what the agent did there.
+   */
+  runEnded(ownerId: string, run: EndedRun): void {
+    this.answers.delete(ownerId)
+    this.ended.set(ownerId, run)
+    setTimeout(() => {
+      if (this.ended.get(ownerId) === run) this.ended.delete(ownerId)
+    }, causeTiming.forgetMs).unref()
+  }
+
+  /** The chat is gone, and with it the questions a restart had cut off. */
+  async forget(conversationId: string, ownerId: string): Promise<void> {
+    this.ended.delete(ownerId)
+    this.answers.delete(ownerId)
+    for (const question of this.questions.cutOff()) {
+      if (question.conversationId === conversationId) await this.drop(question)
+    }
   }
 
   /**
@@ -164,7 +216,7 @@ export class RiskyDownloads {
             file,
             asideFrom,
           }),
-          { id: ownerId },
+          Promise.resolve({ id: ownerId, sure: !question.unclear }),
         )
         continue
       }
@@ -186,10 +238,19 @@ export class RiskyDownloads {
       if (found && question.told) continue
       const told =
         found && (await tell(conversationId, cutOffMessage(question)))
-      // Without its file or its chat there is nothing left to ask.
       if (told && path) await this.questions.set({ ...question, told })
-      else await this.questions.delete(guid)
+      else if (told || !found) await this.questions.delete(guid)
+      else await this.drop(question)
     }
+  }
+
+  /** Nobody is left to answer: as with a no, only Roo's own copy goes. */
+  private async drop(question: OpenQuestion): Promise<void> {
+    const { guid, path, asideFrom, file } = question
+    if (path && asideFrom && isSameFile(path, file)) {
+      await rm(path).catch(() => undefined)
+    }
+    await this.questions.delete(guid)
   }
 
   /**
@@ -211,6 +272,7 @@ export class RiskyDownloads {
     guid: string,
     options: WaitOptions,
   ): Promise<string | undefined> {
+    await this.harmless.get(guid)
     const entry = this.cases.get(guid)
     if (!entry) return undefined
     const verdict = await within(entry.verdict, options)
@@ -239,15 +301,32 @@ export class RiskyDownloads {
     return `Roo is asking the user whether to keep ${quote(name)}, because it may be harmful, and they have not answered yet. Call downloads action="wait" with guid "${guid}" now to keep waiting. Do not download it again.`
   }
 
-  private open(record: DownloadRecord, known?: DownloadOwner): void {
-    const owner = known ? Promise.resolve(known) : this.owners.of(record)
-    const verdict = owner.then(
-      (found) =>
-        found &&
-        (found.ended
-          ? this.decideLate(record, found, found.ended)
-          : this.decide(record, found)),
-    )
+  /** Undefined: it is the user's own. */
+  private async ownerOf(
+    record: DownloadRecord,
+  ): Promise<DownloadOwner | undefined> {
+    const cause = await this.deps.session.downloadCauses.causeOf(record.guid)
+    return cause.by === 'user'
+      ? undefined
+      : { id: cause.agentId, sure: cause.by === 'agent' }
+  }
+
+  private passHarmless(
+    record: DownloadRecord,
+    owner: Promise<DownloadOwner | undefined>,
+  ): void {
+    const passed = owner.then((found) => {
+      if (found?.sure) record.agentId = found.id
+      this.harmless.delete(record.guid)
+    })
+    this.harmless.set(record.guid, passed)
+  }
+
+  private open(
+    record: DownloadRecord,
+    owner: Promise<DownloadOwner | undefined>,
+  ): void {
+    const verdict = owner.then((found) => found && this.decide(record, found))
     void verdict
       .catch(() => undefined)
       .then(() => this.questions.delete(record.guid))
@@ -264,65 +343,97 @@ export class RiskyDownloads {
    * browser's own warning keeps waiting for the user.
    */
   private async freeHeld(record: DownloadRecord): Promise<void> {
-    const owner = await this.owners.of(record)
-    const run = owner && this.deps.runOf(owner.id)
+    const owner = await this.ownerOf(record)
+    if (!owner?.sure) return
+    const run = this.deps.runOf(owner.id)
     if (!run || (run !== 'outside' && run.accessMode !== 'full')) return
-    if (await this.deps.tracker.release(record.guid)) this.open(record)
-  }
-
-  /** decide(), when the run is over: in a short run of the same chat. */
-  private async decideLate(
-    record: DownloadRecord,
-    owner: DownloadOwner,
-    ended: EndedRun,
-  ): Promise<Verdict | undefined> {
-    // The user may have gone on with the chat, so a run may be live again.
-    if (this.deps.runOf(owner.id)) return await this.decide(record, owner)
-    let verdict: Verdict | undefined
-    await ended.reopen(async () => {
-      verdict = await this.decide(record, owner, ended.accessMode)
-      if (ended.accessMode === 'full') await Bun.sleep(lateDownloads.noticeMs)
-    })
-    if (verdict || ended.accessMode === 'full') return verdict
-    return await this.remove(record, 'The file was not kept.')
+    if (await this.deps.tracker.release(record.guid)) {
+      this.open(record, Promise.resolve(owner))
+    }
   }
 
   private async decide(
     record: DownloadRecord,
     owner: DownloadOwner,
-    /** Of the run it began in, when that is not the live one. */
-    accessMode?: ChatAccessMode,
+  ): Promise<Verdict | undefined> {
+    const run = this.deps.runOf(owner.id)
+    if (run) return await this.decideIn(run, record, owner)
+    const ended = this.ended.get(owner.id)
+    return ended && (await this.decideLate(record, owner, ended))
+  }
+
+  /** The run is over: in a short run of the same chat. */
+  private async decideLate(
+    record: DownloadRecord,
+    owner: DownloadOwner,
+    ended: EndedRun,
+  ): Promise<Verdict | undefined> {
+    let verdict: Verdict | undefined
+    let begun = false
+    const reopened = await ended.reopen(async () => {
+      const run = this.deps.runOf(owner.id)
+      if (!run) return
+      begun = true
+      verdict = await this.decideIn(run, record, owner, true)
+      if (run !== 'outside' && run.accessMode === 'full') {
+        await Bun.sleep(lateDownloads.noticeMs)
+      }
+    })
+    if (begun) return verdict
+    // The user may have gone on with the chat just now.
+    if (!reopened && this.deps.runOf(owner.id)) {
+      return await this.decide(record, owner)
+    }
+    if (ended.accessMode() === 'full') return undefined
+    return await this.remove(record, owner, 'The file was not kept.')
+  }
+
+  private async decideIn(
+    run: DownloadRun | 'outside',
+    record: DownloadRecord,
+    owner: DownloadOwner,
+    late = false,
   ): Promise<Verdict | undefined> {
     const name = shownFilename(record.suggestedFilename)
-    const run = this.deps.runOf(owner.id)
-    if (run === undefined) return undefined
+    const { sure } = owner
+    const maybeHis = sure
+      ? ''
+      : ' It is not clear whether you or the user started this download.'
     if (run === 'outside') {
-      await this.keep(record)
+      await this.keep(record, owner)
       return {
         kept: true,
-        message: `${quote(name)} may be harmful. Tell the user so, and that they should only open it if they trust where it came from.`,
+        message: `${quote(name)} may be harmful.${maybeHis} Tell the user so, and that they should only open it if they trust where it came from.`,
       }
     }
-    if ((accessMode ?? run.accessMode) === 'full') {
-      await this.keep(record)
+    if (run.accessMode === 'full') {
+      await this.keep(record, owner)
       const told = run.tell(
-        `**Be careful:** ${code(name)} may be harmful. Roo is downloading it because this chat has Full access. Only open it if you trust where it came from.`,
+        `**Be careful:** ${code(name)} may be harmful. ${
+          sure
+            ? 'Roo is downloading it because this chat has Full access.'
+            : "Roo can't tell whether you or the agent started this download."
+        } Only open it if you trust where it came from.`,
       )
       return {
         kept: true,
         message:
           told && run.attended
-            ? `${quote(name)} may be harmful. Roo has told the user so in the chat.`
-            : `${quote(name)} may be harmful. Say so in your final answer, and that the user should only open it if they trust where it came from.`,
+            ? `${quote(name)} may be harmful.${maybeHis} Roo has told the user so in the chat.`
+            : `${quote(name)} may be harmful.${maybeHis} Say so in your final answer, and that the user should only open it if they trust where it came from.`,
       }
     }
     if (!run.attended) {
+      const nobody = 'nobody is there to say whether they want it'
       const verdict = await this.remove(
         record,
-        `${quote(name)} was not downloaded: it may be harmful, and nobody is there to say whether they want it. Do not try to get it another way; say so in your final answer.`,
+        owner,
+        sure
+          ? `${quote(name)} was not downloaded: it may be harmful, and ${nobody}. Do not try to get it another way; say so in your final answer.`
+          : `${quote(name)} may be harmful.${maybeHis} It was left where it is, but do not open, send or use it; say so in your final answer.`,
       )
       // After the run there is no agent left to say so.
-      if (owner.ended && verdict.removed) {
+      if (late && sure && verdict.removed) {
         run.tell(
           `Roo did not keep ${code(name)}: it may be harmful, and nobody was there to say whether you want it.`,
         )
@@ -330,78 +441,138 @@ export class RiskyDownloads {
       return verdict
     }
 
-    const answer = await this.ask(record, name, run)
-    const ended = owner.ended ?? this.owners.endedRun(owner.id)
-    if (!answer && ended && !run.signal.aborted) {
-      // The run ended by itself with the question open: ask again.
-      return await this.decideLate(record, owner, ended)
-    }
-    if (answer?.kind === 'approval' && answer.approved) {
-      await this.keep(record)
-      return {
-        kept: true,
-        message: `The user was told that ${quote(name)} may be harmful and still wants it.${note(answer)}`,
+    const answers = this.answersIn(owner.id, run)
+    const key = answerKey(record, sure)
+    let approved = answers.get(key)
+    let theirNote = ''
+    if (approved === undefined) {
+      const answer = await this.ask(record, name, run, sure)
+      if (!answer && !run.signal.aborted && this.isOver(run, owner.id)) {
+        // The run ended by itself with the question open: ask again.
+        return await this.decide(record, owner)
+      }
+      if (answer?.kind === 'approval') {
+        approved = answer.approved
+        theirNote = note(answer)
+        answers.set(key, approved)
       }
     }
+    if (approved) {
+      await this.keep(record, owner)
+      return {
+        kept: true,
+        message: `The user was told that ${quote(name)} may be harmful and ${sure ? 'still wants it' : 'lets you use it'}.${theirNote}`,
+      }
+    }
+    const because =
+      approved === false
+        ? `the user said no. Do not try to get it another way or ask again; continue without it, or say what you could not do.${theirNote}`
+        : 'the question about it was closed without an answer. Continue without it.'
     return await this.remove(
       record,
-      answer
-        ? `${quote(name)} was not downloaded: it may be harmful and the user said no. Do not try to get it another way or ask again; continue without it, or say what you could not do.${note(answer)}`
-        : `${quote(name)} was not downloaded: it may be harmful, and the question whether to keep it was closed without an answer. Continue without it.`,
+      owner,
+      sure
+        ? `${quote(name)} was not downloaded: it may be harmful, and ${because}`
+        : `Do not open, send or use ${quote(name)}: it may be harmful, and ${because} The file was left alone, because it may be the user's own download.`,
     )
   }
 
+  private isOver({ startedAt }: DownloadRun, ownerId: string): boolean {
+    const now = this.deps.runOf(ownerId)
+    return !now || now === 'outside' || now.startedAt !== startedAt
+  }
+
+  /** What the user has said earlier in this run; it holds until its end. */
+  private answersIn(ownerId: string, run: DownloadRun): Map<string, boolean> {
+    let answers = this.answers.get(ownerId)
+    if (answers?.startedAt !== run.startedAt) {
+      answers = { startedAt: run.startedAt, given: new Map() }
+      this.answers.set(ownerId, answers)
+    }
+    return answers.given
+  }
+
   /**
-   * The user's answer about this one download; undefined when the question
-   * closed without one. A yes to a file says nothing about the next one, even
-   * from the same address.
+   * The user's answer about this file; undefined when the question closed
+   * without one. A yes says nothing about another file, even from the same
+   * site. A file that may be the user's own is only asked about, not touched.
    */
   private async ask(
     record: DownloadRecord,
     name: string,
     run: DownloadRun,
+    sure: boolean,
   ): Promise<AskUserResponse | undefined> {
     const { conversationId, signal } = run
     const { guid, url, suggestedFilename } = record
     if (run.saved) {
       await this.questions.set(
         withFile(
-          { guid, conversationId, url, name: suggestedFilename },
+          {
+            guid,
+            conversationId,
+            url,
+            name: suggestedFilename,
+            ...(!sure && { unclear: true }),
+          },
           record,
         ),
       )
     }
-    await this.deps.tracker.setAside(guid)
+    if (sure) await this.deps.tracker.setAside(guid)
     const site = siteOf(url)
     return await this.broker
       .ask(
         {
           conversationId,
           kind: 'approval',
-          question: `I think this file may be harmful: ${name}\n${site ? `It comes from ${site}. ` : ''}Do you still want to download it?`,
+          question: `I think this file may be harmful: ${name}\n${site ? `It comes from ${site}. ` : ''}${
+            sure
+              ? 'Do you still want to download it?'
+              : "Roo can't tell whether you or the agent started this download, so the file stays in your download folder either way. May the agent use it?"
+          }`,
         },
         signal,
       )
       .answer.catch(() => undefined)
   }
 
-  private async keep(record: DownloadRecord): Promise<void> {
+  private async keep(
+    record: DownloadRecord,
+    { id, sure }: DownloadOwner,
+  ): Promise<void> {
+    if (!sure) return
+    record.agentId = id
     await this.deps.tracker.putBack(record.guid)
     void this.deps.tracker.release(record.guid)
   }
 
   private async remove(
     record: DownloadRecord,
+    owner: DownloadOwner,
     message: string,
   ): Promise<Verdict> {
+    if (!owner.sure) return { kept: false, message }
+    const { filePath } = record
     const outcome = await this.deps.tracker.discard(record.guid)
     if (outcome === 'removed') return { kept: false, removed: true, message }
+    const run = this.deps.runOf(owner.id)
+    if (outcome === 'gone') {
+      const file = shownFilename(record.suggestedFilename)
+      if (run && run !== 'outside') {
+        run.tell(
+          `**Be careful:** ${code(file)} may be harmful, and it is no longer where it was downloaded to. If you have moved it, delete it, or only open it if you trust where it came from.`,
+        )
+      }
+      return {
+        kept: false,
+        message: `Do not use ${quote(file)}: it may be harmful and the user has not agreed to it. Roo could not remove it, because it is no longer at ${filePath}; the user may have moved it. Continue without it.`,
+      }
+    }
     const name = shownFilename(record.suggestedFilename)
     const where = record.filePath
       ? ` There is a file at ${record.filePath}, but Roo is not sure that it is the one that was downloaded.`
       : ''
-    const owner = await this.cases.get(record.guid)?.owner
-    const run = owner && this.deps.runOf(owner.id)
     if (run && run !== 'outside') {
       run.tell(
         `**Be careful:** Roo could not remove ${code(name)}, which may be harmful.${where} Look at it before you open it.`,
@@ -412,6 +583,16 @@ export class RiskyDownloads {
       message: `Roo could not remove ${quote(name)}, which may be harmful and which the user has not agreed to.${where} Tell the user it may still be in their download folder and should not be opened.`,
     }
   }
+}
+
+/** The same file asked for again in one reply. */
+function answerKey(
+  { url, suggestedFilename }: DownloadRecord,
+  sure: boolean,
+): string {
+  // A file a page makes itself gets a new address each time.
+  const from = /^(blob|data):/.test(url) ? siteOf(url) : url
+  return JSON.stringify([sure, from, suggestedFilename])
 }
 
 function withFile(

@@ -31,6 +31,8 @@ const OpenQuestionSchema = z.object({
       writtenAt: z.string(),
     } satisfies Record<keyof FileIdentity, z.ZodType>)
     .optional(),
+  /** It may be the user's own download, so the file is never touched. */
+  unclear: z.boolean().optional(),
   /** The chat already says that the question was cut off. */
   told: z.boolean().optional(),
 })
