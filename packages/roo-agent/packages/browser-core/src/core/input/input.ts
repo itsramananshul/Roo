@@ -3,6 +3,7 @@ import type { Observer } from '../observer/observer'
 import type { PageManager } from '../pages'
 import {
   type FieldText,
+  isEmptyInput,
   readFieldText,
   readFocusedFieldText,
   selectFieldContents,
@@ -230,7 +231,12 @@ export class Input {
       const kind = await selectFieldContents(session, backendNodeId).catch(
         () => null,
       )
-      await clearField(keys)
+      // Backspace in an empty input is a command on many pages: it removes the
+      // last recipient or tag, or goes back to the previous box of a code.
+      const empty = await isEmptyInput(session, backendNodeId).catch(
+        () => false,
+      )
+      if (!empty) await clearField(keys)
       if (kind === 'contenteditable') {
         // A triple-click here would select one paragraph, and typing over it
         // would nest the new text inside the old.
