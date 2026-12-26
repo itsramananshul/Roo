@@ -14,6 +14,7 @@ import {
   XCircle,
 } from 'lucide-react'
 import { type FC, useMemo, useState } from 'react'
+import { ProviderOptionIcon } from '@/components/chat/ChatProviderSelector'
 import { Button } from '@/components/ui/button'
 import {
   Collapsible,
@@ -21,7 +22,9 @@ import {
   CollapsibleTrigger,
 } from '@/components/ui/collapsible'
 import { Switch } from '@/components/ui/switch'
-import { ProviderIcon } from '@/lib/llm-providers/providerIcons'
+import { useAcpAgents } from '@/modules/agents/agents.hooks'
+import { toProviderOption } from '@/modules/chat/chat-session-request'
+import { buildSidepanelChatTargets } from '@/modules/chat/sidepanel-chat-targets'
 import { useProvidersQuery } from '@/modules/llm-providers/llm-providers.hooks'
 import { useScheduledJobRuns } from '@/modules/schedules/schedules.hooks'
 import type { ScheduledJob, ScheduledJobRun } from './types'
@@ -84,14 +87,22 @@ export const ScheduledTaskCard: FC<ScheduledTaskCardProps> = ({
 }) => {
   const [isOpen, setIsOpen] = useState(false)
   const { jobRuns } = useScheduledJobRuns()
-  const { data: providers = [] } = useProvidersQuery()
-  const providerInfo = job.providerId
-    ? (providers.find((provider) => provider.id === job.providerId) ?? null)
-    : null
+  const { data: providers = [], isSuccess: providersLoaded } =
+    useProvidersQuery()
+  const { agents, settled: agentsLoaded } = useAcpAgents()
+  // The job names a row of either kind, a model provider or a coding agent.
+  const target = buildSidepanelChatTargets({ providers, agents }).find(
+    ({ id }) => id === job.providerId,
+  )
+  const providerInfo = target ? toProviderOption(target) : null
   // Named a provider that is no longer there. The run would fall back to the
   // selected provider, which is not what this job was set up to use, so it is
   // worth saying rather than leaving the row looking ordinary.
-  const providerMissing = Boolean(job.providerId) && providerInfo === null
+  const providerMissing =
+    Boolean(job.providerId) &&
+    providerInfo === null &&
+    providersLoaded &&
+    agentsLoaded
 
   const runs = useMemo(
     () =>
@@ -131,7 +142,7 @@ export const ScheduledTaskCard: FC<ScheduledTaskCardProps> = ({
               <>
                 <span>•</span>
                 <span className="flex items-center gap-1">
-                  <ProviderIcon type={providerInfo.type} size={12} />
+                  <ProviderOptionIcon provider={providerInfo} size={12} />
                   {providerInfo.name}
                 </span>
               </>
