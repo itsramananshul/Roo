@@ -9,6 +9,7 @@ import { PDFDocument, StandardFonts } from 'pdf-lib'
 import { parseCsv } from '../tools/fill-plan'
 import { extractDocument, UnsupportedDocumentError } from './extract'
 import { readImageDimensions } from './image'
+import { parseInvoiceText } from './invoice'
 import {
   foldCyrillicHomoglyphs,
   layoutOcrLines,
@@ -204,6 +205,82 @@ describe('extractDocument: text formats', () => {
         '2026-12-24 15:30:00.25',
       ].join('\n'),
     )
+  })
+
+  it('reads an XLSX number with a unit as a number', async () => {
+    const formats = [
+      '#,##0.00 USD',
+      '#,##0.00 CHF',
+      '#,##0 DKK',
+      'HUF #,##0',
+      'Rs #,##0.00',
+      '0 km',
+      '0 mg',
+      '0.0 lbs',
+      '0.0 hrs',
+      '0 days',
+      '#,##0 pcs',
+      '0.0,,M',
+      '??? d',
+      'Standard',
+      // Letters that are no part of the format, as Excel writes them.
+      '0\\ \\d',
+      '\\d\\a\\y 0',
+      '[Red]0',
+      '[$USD] #,##0.00',
+      '[$$-409]#,##0.00',
+      '_-* #,##0.00\\ [$€-407]_-;@_-',
+    ]
+    expect(await numbersXlsx(formats.map((format) => [1234.5, format]))).toBe(
+      formats.map(() => '1234.5').join('\n'),
+    )
+  })
+
+  it('reads XLSX dates in every way to write them', async () => {
+    const formats = [
+      'DD.MM.YYYY',
+      'yyyymmdd',
+      'mmm-yy',
+      'yyyy',
+      '[$-407]d. mmmm yyyy;@',
+      '[$-F800]dddd\\,\\ mmmm\\ dd\\,\\ yyyy',
+      '[Red]dd/mm/yyyy;@',
+      '&quot;Day&quot; dd/mm/yyyy',
+      'dd/mm/yyyy \\U\\T\\C',
+      'yyyy年m月d日',
+      '[$-411]ggge&quot;年&quot;m&quot;月&quot;d&quot;日&quot;',
+      'TT.MM.JJJJ',
+      'jj/mm/aaaa',
+    ]
+    expect(await numbersXlsx(formats.map((format) => [46380, format]))).toBe(
+      formats.map(() => '2026-12-24').join('\n'),
+    )
+  })
+
+  it('leaves a negative XLSX number as it is', async () => {
+    expect(
+      await numbersXlsx([
+        [-1, 'yyyy-mm-dd'],
+        [-0.5, 'h:mm'],
+      ]),
+    ).toBe('-1\n-0.5')
+  })
+
+  it('reads an XLSX invoice whose amounts have a unit', async () => {
+    const workbook = new ExcelJS.Workbook()
+    const sheet = workbook.addWorksheet('Invoice')
+    sheet.addRow(['Invoice No', 'INV-77'])
+    sheet.addRow(['Invoice date', new Date('2026-12-24T00:00:00Z')])
+    sheet.addRow(['Subtotal', 1000])
+    sheet.addRow(['Total due', 1234.5])
+    for (const cell of ['B3', 'B4']) sheet.getCell(cell).numFmt = '#,##0.00 USD'
+    const bytes = new Uint8Array(await workbook.xlsx.writeBuffer())
+    const { text } = await extractDocument({ bytes, name: 'invoice.xlsx' })
+    expect(parseInvoiceText(text)).toMatchObject({
+      invoiceNumber: 'INV-77',
+      issueDate: { iso: '2026-12-24' },
+      total: 1234.5,
+    })
   })
 
   it('does not read an XLSX amount by a conditional date format', async () => {

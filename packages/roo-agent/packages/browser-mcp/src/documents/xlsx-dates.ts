@@ -87,24 +87,35 @@ function builtInFormat(id: number): string | undefined {
 }
 
 /**
+ * The parts of a date or time, also the Japanese era (g, e) and the letters
+ * that French and German use (j, a, t). Other words in Latin letters are units
+ * ("0 km", "CHF") or a name ("Standard").
+ */
+const DATE_PARTS =
+  /am\/pm|a\/p|y{1,4}|m{1,5}|d{1,4}|h{1,2}|s{1,2}|g{1,3}|e{1,4}|j{2,4}|a{3,4}|t{1,4}/gi
+
+/**
  * What a format code shows, undefined when it formats a plain number. Quoted
- * text, escaped characters and [colors] are not letters of the format, and an
+ * text, escaped characters and [colors] are no part of the format, and an
  * elapsed time ([h]:mm) is an amount, not a moment.
  */
 function dateFormat(code: string): DateFormat | undefined {
   const [positive] = code.split(';')
   if (/\[(?:h+|m+|s+)\]/i.test(positive)) return undefined
-  const letters = positive
+  const parts = positive
     .replace(/"[^"]*"|\\.|_.|\*.|\[[^\]]*\]/g, '')
-    .toLowerCase()
-    .replace(/[^dmyhs]/g, '')
-  if (!letters) return undefined
-  const time = /[hs]/.test(letters)
+    // Parts of a second: "mm:ss.00".
+    .replace(/(s)[.,]0+/gi, '$1')
+  // A place for a digit (0, # or ?) makes it a number, whatever else is there.
+  if (/[0#?]/.test(parts)) return undefined
+  if (/\p{Script=Latin}/u.test(parts.replace(DATE_PARTS, ''))) return undefined
+  const time = /[hs]/i.test(parts)
+  if (!time && !/[dmy]/i.test(parts)) return undefined
   // Next to hours or seconds, "m" is minutes.
   return {
-    date: /[dy]/.test(letters) || !time,
+    date: /[dy]/i.test(parts) || !time,
     time,
-    seconds: letters.includes('s'),
+    seconds: /s/i.test(parts),
   }
 }
 
