@@ -5,6 +5,7 @@
  */
 
 import { homedir } from 'node:os'
+import { isDeepStrictEqual } from 'node:util'
 import { zValidator } from '@hono/zod-validator'
 import {
   AcpAgentTypeSchema,
@@ -113,6 +114,20 @@ function probeInputFor(
     // closed, phone gone) is what stops it and its adapter process.
     ...(signal ? { signal } : {}),
   }
+}
+
+/** Whether two versions of an agent run the same way: only looks differ. */
+function runsAlike(a: AcpAgentDefinition, b: AcpAgentDefinition): boolean {
+  const run = (agent: AcpAgentDefinition) => ({
+    ...agent,
+    name: undefined,
+    updatedAt: undefined,
+    customConfig: agent.customConfig && {
+      ...agent.customConfig,
+      icon: undefined,
+    },
+  })
+  return isDeepStrictEqual(run(a), run(b))
 }
 
 export function createAgentRoutes(
@@ -274,13 +289,17 @@ export function createAgentRoutes(
           if (!agent) return c.json({ error: 'Unknown agent' }, 404)
           dropModelCache(agentId)
           // Drop the agent's sessions so the next turn re-spawns with the new
-          // command/config. A turn that is running finishes first.
-          await options.onUpdate?.(agentId).catch((error) => {
-            logger.warn('Failed to refresh updated ACP agent sessions', {
-              agentId,
-              error: error instanceof Error ? error.message : String(error),
+          // command/config. A turn that is running finishes first. An edit that
+          // changes nothing about the run, such as a new name, leaves them: the
+          // agent would lose what it knows in every open chat.
+          if (!runsAlike(existing, agent)) {
+            await options.onUpdate?.(agentId).catch((error) => {
+              logger.warn('Failed to refresh updated ACP agent sessions', {
+                agentId,
+                error: error instanceof Error ? error.message : String(error),
+              })
             })
-          })
+          }
           return c.json({ agent })
         },
       )

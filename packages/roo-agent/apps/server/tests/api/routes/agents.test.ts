@@ -125,6 +125,35 @@ describe('ACP agent routes', () => {
     expect(onUpdate).toHaveBeenCalledWith(AGENT_ID)
   })
 
+  it('leaves the sessions alone when only the name or icon changes', async () => {
+    const store = new MemoryAcpAgentStore()
+    const onUpdate = mock(async () => {})
+    await store.create({
+      name: 'My Agent',
+      type: 'custom',
+      modelId: 'model-1',
+      customConfig: { command: 'my-cmd', env: { A: '1' }, icon: 'gemini' },
+    })
+    const routes = createAgentRoutes({ store, onUpdate })
+    const save = async (body: Record<string, unknown>) => {
+      const { path, init } = jsonRequest(body, 'PUT', `/${AGENT_ID}`)
+      expect((await routes.request(path, init)).status).toBe(200)
+    }
+
+    await save({ name: 'Renamed' })
+    // The settings form sends the whole agent, whatever was changed.
+    await save({
+      name: 'Renamed again',
+      customConfig: { command: 'my-cmd', env: { A: '1' }, icon: 'qwen' },
+    })
+    expect(onUpdate).not.toHaveBeenCalled()
+
+    await save({ modelId: null })
+    expect(onUpdate).toHaveBeenCalledTimes(1)
+    await save({ customConfig: { command: 'my-cmd', env: { A: '2' } } })
+    expect(onUpdate).toHaveBeenCalledTimes(2)
+  })
+
   it('returns 404 updating an unknown agent', async () => {
     const routes = createAgentRoutes({ store: new MemoryAcpAgentStore() })
     const { path, init } = jsonRequest(
