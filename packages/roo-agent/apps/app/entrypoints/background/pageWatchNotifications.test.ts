@@ -1,5 +1,8 @@
 import { afterAll, beforeEach, describe, expect, it, mock } from 'bun:test'
-import type { PageWatchChange } from '@/modules/schedules/watches.api'
+import type {
+  PageWatchChange,
+  PageWatchChangesQuery,
+} from '@/modules/schedules/watches.api'
 
 const SECOND = 1_000
 const MINUTE = 60 * SECOND
@@ -50,17 +53,20 @@ const shown: string[] = []
 const stored = new Map<string, unknown>()
 
 mock.module('@/modules/schedules/watches.api', () => ({
-  listPageWatchChanges: async (since: number, after?: number) => {
+  listPageWatchChanges: async (query: PageWatchChangesQuery) => {
     if (!serverUp) throw new TypeError('Failed to fetch')
     polls++
     const changes = saved
-      .filter(
-        (each, index) =>
-          each.checkedAt > since || (after !== undefined && index + 1 > after),
+      .filter((each) =>
+        'after' in query
+          ? each.row > (query.after[each.watchId] ?? 0)
+          : each.checkedAt > query.since,
       )
-      .sort((a, b) => a.checkedAt - b.checkedAt)
       .slice(0, 50)
-    return { changes, now: clock(), lastRow: saved.length }
+    const newestRows = Object.fromEntries(
+      saved.map(({ watchId, row }) => [watchId, row]),
+    )
+    return { changes, newestRows }
   },
 }))
 mock.module('./scheduleNotifications', () => ({
@@ -149,6 +155,7 @@ async function pass(duration: number): Promise<void> {
 
 function pageChanges(name: string, watchId = name): void {
   saved.push({
+    row: saved.length + 1,
     checkId: `check-${name}`,
     watchId,
     name,
@@ -238,5 +245,66 @@ describe('page watch polling', () => {
     serverUp = true
     await pass(3 * MINUTE)
     expect(shown).toEqual(['Price'])
+  })
+
+  describe('does not announce handled changes again', () => {
+    /** Waits out the 15 minutes in which a watch stays quiet. */
+    async function settle(): Promise<void> {
+      await pass(20 * MINUTE)
+      shown.length = 0
+    }
+
+    it('when the clock is set back into the history of a watch', async () => {
+      for (let i = 0; i < 24; i++) {
+        pageChanges(`old${i}`, 'w')
+        await pass(5 * MINUTE)
+      }
+      await settle()
+
+      clockOffset -= 80 * MINUTE
+      await pass(5 * MINUTE)
+      expect(shown).toEqual([])
+      pageChanges('real', 'w')
+      await pass(3 * MINUTE)
+      expect(shown).toEqual(['real'])
+      // Nor when the clock reaches the times of the others.
+      await pass(100 * MINUTE)
+      expect(shown).toEqual(['real'])
+    })
+
+    it('when the clock was behind for a single poll', async () => {
+      for (let i = 0; i < 24; i++) {
+        pageChanges(`old${i}`, `w${i % 4}`)
+        await pass(5 * MINUTE)
+      }
+      await settle()
+
+      clockOffset -= DAY
+      polls = 0
+      while (polls === 0) await pass(SECOND)
+      clockOffset += DAY
+      await pass(5 * MINUTE)
+      expect(shown).toEqual([])
+      pageChanges('real', 'w1')
+      await pass(3 * MINUTE)
+      expect(shown).toEqual(['real'])
+    })
+
+    it('when the clock was behind by more changes than one answer holds', async () => {
+      for (let i = 0; i < 140; i++) {
+        pageChanges(`old${i}`, `w${i % 4}`)
+        await pass(MINUTE)
+      }
+      await settle()
+
+      clockOffset -= 3 * DAY
+      await pass(30 * MINUTE)
+      clockOffset += 3 * DAY
+      await pass(5 * MINUTE)
+      expect(shown).toEqual([])
+      pageChanges('real', 'w1')
+      await pass(3 * MINUTE)
+      expect(shown).toEqual(['real'])
+    })
   })
 })

@@ -152,10 +152,39 @@ describe('dbPageWatchStore', () => {
       5_000 * minute,
     ])
     const changes = await store.listChangesSince(4_999 * minute)
-    expect(changes.slice(0, 2).map((change) => change.checkedAt)).toEqual([
+    expect(changes.slice(-2).map((change) => change.checkedAt)).toEqual([
       5_000 * minute,
       5_001 * minute,
     ])
+  })
+
+  test('lists the changes added after the given row of each watch', async () => {
+    useTempDb()
+    const first = await createWatch()
+    const second = await createWatch()
+    const added = async (rows: Record<string, number>) =>
+      (await store.listChangesAfter(rows)).map((change) => change.checkedAt)
+    const check = async (id: string, content: string, at: number) =>
+      store.recordCheck(id, compareSnapshot(await mustGet(id), content, at))
+
+    expect(await store.newestCheckRows()).toEqual({})
+    await check(first.id, 'a', 9000)
+    await check(first.id, 'b', 9001)
+    await check(second.id, 'a', 9002)
+    await check(second.id, 'b', 9003)
+    const rows = await store.newestCheckRows()
+    expect(rows).toEqual({ [first.id]: 2, [second.id]: 4 })
+    expect(await added({})).toEqual([9001, 9003])
+    expect(await added({ [second.id]: 4 })).toEqual([9001])
+    expect(await added(rows)).toEqual([])
+
+    // The clock was set back, and a watch with the highest rows was deleted.
+    await store.remove(second.id)
+    await check(first.id, 'c', 5000)
+    expect(await store.newestCheckRows()).toEqual({ [first.id]: 3 })
+    expect(await added(rows)).toEqual([5000])
+    await check(first.id, 'd', 4000)
+    expect(await added(rows)).toEqual([5000, 4000])
   })
 
   test('changing the url resets the snapshot', async () => {
