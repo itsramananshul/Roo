@@ -178,6 +178,7 @@ function fixture(rows = new Map<string, any>()) {
       },
       warm: async () => {},
       close: async () => true,
+      endAfterStop: () => {},
     } as never,
     conversationStore: {
       get: async (id: string) => {

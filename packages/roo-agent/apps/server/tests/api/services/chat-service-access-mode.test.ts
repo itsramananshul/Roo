@@ -98,6 +98,7 @@ function startServer() {
     },
     async warm() {},
     close: mock(async () => true),
+    endAfterStop: () => {},
   }
   const runs = new ConversationRuns()
   /** The mode each chat's tool calls see, also the ones already running. */
