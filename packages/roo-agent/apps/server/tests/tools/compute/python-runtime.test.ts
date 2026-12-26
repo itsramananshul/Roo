@@ -654,6 +654,20 @@ describe.skipIf(!available)('math and plot (real runtime)', () => {
     expect(result.images).toHaveLength(1)
   })
 
+  it('fits a line through the origin', async () => {
+    const result = await runPlot(
+      {
+        action: 'fit',
+        x: [0, 1, 2, 3, 4],
+        y: [0.1, 0.9, 2.1, 2.9, 4.1],
+        through_origin: true,
+      },
+      ctx,
+    )
+    expect(result.text).toContain('Equation: y = 1.00667*x')
+    expect(result.images).toHaveLength(1)
+  }, 60_000)
+
   it('renders an equation with mathtext', async () => {
     const result = await runPlot(
       { action: 'equation', latex: '\\frac{a}{b}' },
