@@ -40,6 +40,10 @@ export type UserAction = 'yes' | 'no' | 'full' | 'stop' | 'wait-then-yes'
 export interface PermissionPlan {
   agent?: 'claude' | 'codex' | 'custom'
   command?: string
+  /** The ids a custom agent has for its unattended mode. */
+  fullAccessModes?: string[]
+  /** The CLI's modes in which a `change` step asks. */
+  modesThatAsk?: string[]
   turns: {
     accessMode: ChatAccessMode
     steps: Step[]
@@ -50,7 +54,7 @@ export interface PermissionPlan {
     /** Project files that are there from this turn on. */
     adds?: Record<string, string>
     /** What happened since the turn before. */
-    after?: 'restart' | 'idle-close' | 'agent-died'
+    after?: 'restart' | 'idle-close' | 'agent-died' | 'stop'
   }[]
   /** A message the agent answers with an error. */
   refuses?: 'session/set_mode' | 'session/load'
@@ -125,6 +129,7 @@ const startRoo = () =>
           ...settings.agentProcessEnv,
           ASKING_STEPS: JSON.stringify(plan.turns.map(({ steps }) => steps)),
           ASKING_LOG: log,
+          ASKING_MODES_ASK: (plan.modesThatAsk ?? []).join(),
           ASKING_LOADS_PLUGIN: JSON.stringify([plan.loadsPlugin ?? []].flat()),
           ...(plan.refuses && { ASKING_REFUSES: plan.refuses }),
           ...(plan.failsAgain && { ASKING_FAILS_AGAIN: plan.failsAgain }),
@@ -160,7 +165,10 @@ const agent = {
   name: 'Asking',
   type: plan.agent ?? 'custom',
   ...((plan.agent ?? 'custom') === 'custom' && {
-    customConfig: { command: plan.command ?? 'asking' },
+    customConfig: {
+      command: plan.command ?? 'asking',
+      ...(plan.fullAccessModes && { fullAccessModes: plan.fullAccessModes }),
+    },
   }),
   ...(plan.project && { workingDirectory: project }),
   createdAt: 1,
@@ -178,6 +186,9 @@ async function runTurn({
   if (after === 'restart') {
     await runtime.closeAllForAgent('asking')
     runtime = startRoo()
+  } else if (after === 'stop') {
+    // What the chat service does once a stopped turn has ended.
+    runtime.endAfterStop('asking', 'c1')
   } else if (after) {
     await Bun.sleep(IDLE_MS * 4)
   }
