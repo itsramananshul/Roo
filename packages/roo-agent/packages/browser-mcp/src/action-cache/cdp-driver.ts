@@ -152,7 +152,11 @@ export function createCdpReplayDriver(
           await input().hoverBackendNode(id)
           return
         case 'focus':
-          await input().focusBackendNode(id)
+          if (!action.forKeys) {
+            await input().focusBackendNode(id)
+          } else if ((await input().focusBackendNodeForKeys(id)) === 'active') {
+            throw new Error('this element does not take the keyboard any more')
+          }
           return
       }
     },

@@ -53,6 +53,12 @@ export interface CachedAction {
   secret?: boolean
   url?: string
   key?: string
+  /**
+   * For focus: only gives the element the keyboard for the typing or key press
+   * that follows. What has it already keeps it, so the target may be a wrapper
+   * that cannot be focused itself, around the field that is.
+   */
+  forKeys?: boolean
 }
 
 /** The instruction a step stands for, written the way a person reads it. */

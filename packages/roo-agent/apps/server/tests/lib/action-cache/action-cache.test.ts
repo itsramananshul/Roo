@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { BrowserSession } from '@roo/browser-core/core/session'
 import type { CachedAction } from '@roo/browser-mcp/action-cache/cached-action'
+import { createCdpReplayDriver } from '@roo/browser-mcp/action-cache/cdp-driver'
 import type { LocatorBundle } from '@roo/browser-mcp/action-cache/locator'
 import { executeTool } from '@roo/browser-mcp/tools/framework'
 import {
@@ -83,13 +84,43 @@ describe('actionsFromCall', () => {
         actCall({ kind: 'type', ref: 'e2', text: 'shoes' }, { e2: code }),
       ),
     ).toEqual([
-      { kind: 'focus', locator: code },
+      { kind: 'focus', locator: code, forKeys: true },
       { kind: 'type', value: 'shoes' },
     ])
     // Without a locator the key went to whatever had focus.
     expect(
       actionsFromCall(actCall({ kind: 'press', ref: 'e2', key: 'Enter' }, {})),
     ).toEqual([{ kind: 'press', key: 'Enter' }])
+  })
+
+  it('replays keys sent to a wrapper around the field', async () => {
+    // <div role=combobox><input></div>: the click put the focus in the input, the
+    // ref is the div, and the div itself cannot be focused.
+    const steps = actionsFromCall(
+      actCall(
+        { kind: 'type', ref: 'e1', text: 'hello' },
+        { e1: locator({ role: 'combobox', name: 'City' }) },
+      ),
+    ) as CachedAction[]
+    const replay = async (takesKeys: 'element' | 'active') => {
+      let typed = ''
+      const input = {
+        focusBackendNode: async () => {
+          throw new Error('CDP error: Element is not focusable')
+        },
+        focusBackendNodeForKeys: async () => takesKeys,
+        type: async (text: string) => {
+          typed += text
+        },
+      }
+      const session = { input: () => input } as unknown as BrowserSession
+      const driver = createCdpReplayDriver(session, 1)
+      for (const step of steps) await driver.perform(step, 7)
+      return typed
+    }
+    expect(await replay('element')).toBe('hello')
+    // Now the text would land in whatever else has focus.
+    await expect(replay('active')).rejects.toThrow('keyboard')
   })
 
   it('records navigation and the run tab opened at a URL', () => {

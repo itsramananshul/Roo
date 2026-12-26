@@ -342,6 +342,12 @@ export class Input {
     return takeKeys(session, backendNodeId)
   }
 
+  async focusBackendNodeForKeys(backendNodeId: number): Promise<KeysTarget> {
+    return this.withPageSessionRetry((session) =>
+      takeKeys(session, backendNodeId),
+    )
+  }
+
   async type(text: string, signal?: AbortSignal): Promise<void> {
     await this.withPageSessionRetry((session) =>
       typeText(session, text, signal),
