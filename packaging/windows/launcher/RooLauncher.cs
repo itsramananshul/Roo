@@ -495,13 +495,25 @@ static class RooLauncher
         int starts = 1;
         for (int i = 0; i < 120; i++)
         {
+            bool waited = browserSilent;
+            if (BrowserIsSilent())
+            {
+                // The server waits for the browser, so that time is not the server's.
+                if (BrowserClosed(browser)) { Log("browser closed"); return 0; }
+                Thread.Sleep(2000);
+                i = -1;
+                continue;
+            }
             if (server.HasExited)
             {
                 // Tried again like a server that stops later on (below).
-                if (starts > 5) break;
-                Log("server exited while starting (code " + server.ExitCode + "); restarting (attempt " + starts + ")");
-                Thread.Sleep(starts * 1000);
-                starts++;
+                if (!waited)
+                {
+                    if (starts > 5) break;
+                    Log("server exited while starting (code " + server.ExitCode + "); restarting (attempt " + starts + ")");
+                    Thread.Sleep(starts * 1000);
+                    starts++;
+                }
                 StartServer(configPath);
             }
             if (HttpGet("http://127.0.0.1:" + serverPort + "/health", 1000) != null) { healthy = true; break; }
@@ -519,24 +531,24 @@ static class RooLauncher
 
         // Keep the server up for as long as the browser is open. If it exits,
         // every task loses its agent, so start it again; interrupted runs resume
-        // on their own. Restarts back off, and a server that keeps dying is
-        // reported once instead of restarted forever. The browser can also
-        // restart itself (chrome://restart, applying a setting): its process
-        // then changes, but the profile stays locked, so keep going.
+        // on their own. The server ends itself when the browser stops
+        // answering, which is no fault of the server: it is started once the
+        // browser answers again, however long that takes. Other restarts back
+        // off, and a server that keeps dying is reported once instead of
+        // restarted forever. The browser can also restart itself
+        // (chrome://restart, applying a setting): its process then changes, but
+        // the profile stays locked, so keep going.
         int restarts = 0;
         DateTime lastRestart = DateTime.MinValue;
         bool gaveUp = false;
         while (true)
         {
-            if (browser.HasExited && !ProfileInUse())
-            {
-                // A restarting browser can leave the profile unlocked for a
-                // moment before the new process takes it.
-                Thread.Sleep(3000);
-                if (!ProfileInUse()) break;
-            }
+            if (BrowserClosed(browser)) break;
             if (!gaveUp && server.HasExited)
             {
+                bool waited = browserSilent;
+                if (BrowserIsSilent()) { Thread.Sleep(2000); continue; }
+                if (waited) { StartServer(configPath); continue; }
                 DateTime now = DateTime.UtcNow;
                 if ((now - lastRestart).TotalSeconds > 600) restarts = 0;
                 restarts++;
@@ -555,6 +567,26 @@ static class RooLauncher
         }
         Log("browser closed");
         return 0;
+    }
+
+    static bool BrowserClosed(Process browser)
+    {
+        if (!browser.HasExited || ProfileInUse()) return false;
+        // A restarting browser can leave the profile unlocked for a moment
+        // before the new process takes it.
+        Thread.Sleep(3000);
+        return !ProfileInUse();
+    }
+
+    // True while the browser does not answer, as when it hangs; the server gets
+    // no answer then either. browserSilent keeps the last result.
+    static bool browserSilent;
+    static bool BrowserIsSilent()
+    {
+        bool silent = HttpGet("http://127.0.0.1:" + cdpPort + "/json/version", 2000) == null;
+        if (silent != browserSilent) Log(silent ? "the browser does not answer; waiting for it" : "the browser answers again");
+        browserSilent = silent;
+        return silent;
     }
 
     static void StartServer(string configPath)
