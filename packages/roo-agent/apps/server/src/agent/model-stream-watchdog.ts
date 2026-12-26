@@ -145,7 +145,16 @@ async function watchStream(
   const stream = new ReadableStream<StreamPart>({
     async pull(controller) {
       for (;;) {
-        const next = await within(current.reader.read(), stallMs)
+        let next: Awaited<ReturnType<Reader['read']>> | typeof STALLED
+        try {
+          next = await within(current.reader.read(), stallMs)
+        } catch (error) {
+          if (outer?.aborted) throw error
+          // The connection broke. A stream that errors ends the reply without
+          // a word; an error part reaches the turn chain and the user.
+          fail(controller, error)
+          return
+        }
         if (next === STALLED) {
           if (await recover(controller)) continue
           return
