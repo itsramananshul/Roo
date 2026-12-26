@@ -541,13 +541,26 @@ export function parseRobots(text: string, agent = '*'): RobotsPolicy {
   }
 }
 
-function robotsPatternToRegex(pattern: string): RegExp {
+/**
+ * Whether a rule's path pattern matches from the start of `path`; `*` is any
+ * text and a final `$` the end. Takes each part at its first place and never
+ * goes back: as a regular expression, a site's rule with many stars would
+ * take minutes and hold up the whole server.
+ */
+function robotsPatternMatches(pattern: string, path: string): boolean {
   const anchored = pattern.endsWith('$')
-  const body = (anchored ? pattern.slice(0, -1) : pattern)
-    .split('*')
-    .map((part) => part.replace(/[.+?^${}()|[\]\\]/g, '\\$&'))
-    .join('.*')
-  return new RegExp(`^${body}${anchored ? '$' : ''}`)
+  const parts = (anchored ? pattern.slice(0, -1) : pattern).split('*')
+  const first = parts[0]
+  if (!path.startsWith(first)) return false
+  if (parts.length === 1) return !anchored || path === first
+  const last = anchored ? (parts.pop() as string) : ''
+  let at = first.length
+  for (const part of parts.slice(1)) {
+    const found = path.indexOf(part, at)
+    if (found < 0) return false
+    at = found + part.length
+  }
+  return path.length - last.length >= at && path.endsWith(last)
 }
 
 /**
@@ -566,7 +579,7 @@ export function robotsAllows(policy: RobotsPolicy, url: string): boolean {
   if (path === '/robots.txt') return true
   let best: RobotsRule | undefined
   for (const rule of policy.rules) {
-    if (!robotsPatternToRegex(rule.pattern).test(path)) continue
+    if (!robotsPatternMatches(rule.pattern, path)) continue
     if (
       !best ||
       rule.pattern.length > best.pattern.length ||

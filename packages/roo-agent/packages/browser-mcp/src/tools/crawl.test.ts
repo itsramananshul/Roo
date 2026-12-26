@@ -269,6 +269,23 @@ describe('crawl planning helpers', () => {
     expect(robotsFromResponse(503, '').disallowAll).toBe(true)
   })
 
+  it('matches robots.txt patterns with many stars quickly', () => {
+    const allows = (pattern: string, path: string) =>
+      robotsAllows(
+        parseRobots(`User-agent: *\nDisallow: ${pattern}`),
+        `https://x.test${path}`,
+      )
+    const started = performance.now()
+    expect(allows(`/${'a*'.repeat(7)}b$`, `/${'a'.repeat(60)}`)).toBe(true)
+    expect(performance.now() - started).toBeLessThan(100)
+    expect(allows('/a*b*c$', '/a-b-b-c')).toBe(false)
+    expect(allows('/a*b*c$', '/a-c-b')).toBe(true)
+    expect(allows('/a*ab$', '/ab')).toBe(true)
+    expect(allows('/x$', '/x/y')).toBe(true)
+    expect(allows('/x*', '/x/y')).toBe(false)
+    expect(allows('*/print$', '/a/print')).toBe(false)
+  })
+
   it('parses sitemaps and sitemap indexes', () => {
     expect(
       parseSitemap(
