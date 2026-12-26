@@ -20,6 +20,7 @@ import {
   pushToTalkTransition,
   watchWindowBlur,
 } from './pushToTalk'
+import { closePanelOfHold } from './pushToTalkHold'
 import {
   PENDING_PRESS_MAX_AGE_MS,
   type PushToTalkSignal,
@@ -270,6 +271,8 @@ export function usePushToTalk({
   }
   const dispatchRef = useRef(dispatch)
   dispatchRef.current = dispatch
+  /** The tab whose panel the hold going on has opened, if it opened one. */
+  const openedForTabRef = useRef<number | null>(null)
 
   // Hotkey while this document (side panel or settings page) has focus.
   useEffect(() => {
@@ -286,11 +289,17 @@ export function usePushToTalk({
         machineRef.current.mode === 'hotkey' &&
         !event.repeat &&
         !tracker.isActive &&
-        !tracker.isComboKey(event.code)
+        !tracker.isComboKey(event.code) &&
+        // Let go unseen: the key is typed in here, and endWhenReleased stops.
+        !showsShortcutReleased(event, settings.shortcut)
       ) {
         // The press began on the page, so the tracker here doesn't know it:
-        // another key means typing all the same.
+        // another key means typing all the same. It was meant for the page,
+        // which gets the focus back if this hold took it away.
+        event.preventDefault()
         dispatchRef.current({ type: 'hotkeyInterrupt' })
+        const tabId = openedForTabRef.current
+        if (tabId !== null) void closePanelOfHold(tabId)
       }
       if (swallow && tracker.isActive && tracker.isComboKey(event.code)) {
         event.preventDefault()
@@ -371,6 +380,7 @@ export function usePushToTalk({
       lastSeq = signal.seq
       const at = Date.now()
       if (signal.phase === 'down') {
+        openedForTabRef.current = null
         dispatchRef.current({ type: 'hotkeyDown', at })
       }
       if (signal.phase === 'up') dispatchRef.current({ type: 'hotkeyUp', at })
@@ -394,23 +404,35 @@ export function usePushToTalk({
         readVoiceSettings(),
       ])
       if (disposed) return
-      const letGoWhileLoading = takeEarlyKeys().some((event) =>
-        showsShortcutReleased(event, shortcut),
+      // The first key that ended the hold while this panel was loading: the
+      // release, or a character typed with it.
+      const tracker = new HotkeyTracker(shortcut)
+      const ending = takeEarlyKeys().find(
+        (event) =>
+          showsShortcutReleased(event, shortcut) ||
+          (event.type === 'keydown' &&
+            !event.repeat &&
+            !tracker.isComboKey(event.code)),
       )
       if (!pending || pending.tabId !== tabId) return
       // A newer signal came in meanwhile and has been applied.
       if (pending.seq <= lastSeq) return
       const starts =
-        Date.now() - pending.at < PENDING_PRESS_MAX_AGE_MS && !letGoWhileLoading
+        Date.now() - pending.at < PENDING_PRESS_MAX_AGE_MS && !ending
       if (starts && pending.phase === 'down') {
         apply(pending)
+        openedForTabRef.current = tabId
         return
       }
       lastSeq = pending.seq
       if (pending.phase !== 'blur') return
       markBlurHandled()
+      if (ending && !showsShortcutReleased(ending, shortcut)) {
+        void closePanelOfHold(tabId)
+      }
       if (starts && document.hasFocus()) {
         // Opened by the press and took focus from the page, key still held.
+        openedForTabRef.current = tabId
         dispatchRef.current({ type: 'hotkeyDown', at: Date.now() })
         endWhenReleased(shortcut)
       }
