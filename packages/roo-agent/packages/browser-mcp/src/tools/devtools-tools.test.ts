@@ -371,6 +371,9 @@ describe('network capture', () => {
     const serialized = JSON.stringify(har)
     expect(serialized).not.toContain('Bearer secret')
     expect(serialized).not.toContain('sid=')
+    // No bodies: a sent form can hold a typed password.
+    expect(serialized).not.toContain('qty')
+    expect(serialized).not.toContain('postData')
   })
 
   it('ignores events while stopped', () => {
