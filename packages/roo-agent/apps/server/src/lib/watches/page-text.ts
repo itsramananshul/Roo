@@ -14,10 +14,13 @@
  * of the body or of every element matching `selector`, and always closes the
  * tab again.
  *
- * When there is no browser to drive (no session, or CDP is disconnected, or the
- * tab could not be opened) it falls back to a plain HTTP fetch and converts the
- * HTML to text with Bun's streaming HTMLRewriter. That path has no cookies and
- * runs no JavaScript, so it only sees what a logged-out crawler would.
+ * When the browser cannot open that tab right now (disconnected, or no window
+ * open) the page is not read at all: BrowserUnavailableError.
+ *
+ * Only a server running without a browser session uses a plain HTTP fetch and
+ * converts the HTML to text with Bun's streaming HTMLRewriter. That path has no
+ * cookies and runs no JavaScript, so it sees what a logged-out crawler would,
+ * and its text must never be compared with text read in the browser.
  */
 
 import type { BrowserSession } from '@roo/browser-core/core/session'
@@ -48,6 +51,14 @@ export class SelectorNotFoundError extends Error {
   }
 }
 
+/** The browser could not open a tab, which says nothing about the page. */
+export class BrowserUnavailableError extends Error {
+  constructor(message: string, options?: ErrorOptions) {
+    super(message, options)
+    this.name = 'BrowserUnavailableError'
+  }
+}
+
 export interface ReadPageTextOptions {
   url: string
   selector?: string | null
@@ -61,28 +72,15 @@ export async function readPageText(
   options: ReadPageTextOptions,
 ): Promise<PageTextResult> {
   const { browserSession, url, selector } = options
-  if (browserSession?.isConnected()) {
-    let pageId: number | undefined
+  if (browserSession) {
+    const pageId = await openTab(browserSession)
     try {
-      const windowId = await signedInWindowId(browserSession)
-      if (windowId !== undefined) {
-        pageId = await browserSession.pages.newPage('about:blank', {
-          background: true,
-          windowId,
-        })
-      }
-    } catch {
-      pageId = undefined
-    }
-    if (pageId !== undefined) {
-      try {
-        const text = await readInBrowser(browserSession, pageId, url, selector)
-        return { text, source: 'browser' }
-      } finally {
-        // The tab exists only for this read; leaving it would litter the
-        // user's window with one tab per check.
-        await browserSession.pages.close(pageId).catch(() => {})
-      }
+      const text = await readInBrowser(browserSession, pageId, url, selector)
+      return { text, source: 'browser' }
+    } finally {
+      // The tab exists only for this read; leaving it would litter the
+      // user's window with one tab per check.
+      await browserSession.pages.close(pageId).catch(() => {})
     }
   }
   const text = await readWithFetch(
@@ -92,6 +90,29 @@ export async function readPageText(
     options.signal,
   )
   return { text, source: 'fetch' }
+}
+
+async function openTab(browserSession: BrowserSession): Promise<number> {
+  if (!browserSession.isConnected()) {
+    throw new BrowserUnavailableError('The browser is not connected')
+  }
+  try {
+    const windowId = await signedInWindowId(browserSession)
+    if (windowId !== undefined) {
+      return await browserSession.pages.newPage('about:blank', {
+        background: true,
+        windowId,
+      })
+    }
+  } catch (error) {
+    throw new BrowserUnavailableError(
+      'The browser could not open a tab to read the page',
+      { cause: error },
+    )
+  }
+  throw new BrowserUnavailableError(
+    'No normal browser window is open to read the page in',
+  )
 }
 
 /**

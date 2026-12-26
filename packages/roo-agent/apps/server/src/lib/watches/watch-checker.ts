@@ -16,7 +16,7 @@
 
 import type { BrowserSession } from '@roo/browser-core/core/session'
 import type { PageWatchCheckRow, PageWatchRow } from '../db/schema'
-import { readPageText } from './page-text'
+import { BrowserUnavailableError, readPageText } from './page-text'
 import { capText, hashText, normalizeText, unifiedLineDiff } from './text-diff'
 import type { PageWatchCheckOutcome, PageWatchStore } from './watch-store'
 
@@ -124,9 +124,12 @@ async function runCheck(
       checkedAt: now(),
       error: error instanceof Error ? error.message : String(error),
     }
-    // The runner stopped (server shutdown): the page did not fail, so leave
-    // the watch as it was for the next start to check again.
-    if (deps.signal?.aborted) return { outcome, check: null }
+    // The runner stopped (server shutdown) or the browser had no window to read
+    // in: the page did not fail, so leave the watch as it was. It stays due and
+    // is checked again on the next start or tick.
+    if (deps.signal?.aborted || error instanceof BrowserUnavailableError) {
+      return { outcome, check: null }
+    }
   }
   const check = await deps.store.recordCheck(watch.id, outcome)
   return { outcome, check }

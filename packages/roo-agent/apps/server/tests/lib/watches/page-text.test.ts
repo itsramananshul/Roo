@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'bun:test'
 import type { BrowserSession } from '@roo/browser-core/core/session'
 import {
+  BrowserUnavailableError,
   htmlToText,
   readPageText,
   SelectorNotFoundError,
@@ -53,6 +54,48 @@ describe('readPageText', () => {
       readPageText({ url: 'https://example.com', fetchImpl }),
     ).rejects.toThrow('HTTP 503')
   })
+})
+
+describe('readPageText when the browser cannot open a tab', () => {
+  const window = { windowId: 1, windowType: 'normal', browserProfileId: 'P' }
+  const newPage = async () => {
+    throw new Error('No browser window available')
+  }
+  const cases: Array<[string, object]> = [
+    ['it is disconnected', { isConnected: () => false }],
+    ['no window is open', { windows: { list: async () => [] } }],
+    [
+      'only a private window is open',
+      {
+        windows: {
+          list: async () => [{ ...window, browserProfileId: undefined }],
+        },
+      },
+    ],
+    ['the window closes meanwhile', {}],
+  ]
+
+  it.each(cases)(
+    'does not download the page signed out: %s',
+    async (_, state) => {
+      let fetched = false
+      const reading = readPageText({
+        url: 'https://example.com',
+        browserSession: {
+          isConnected: () => true,
+          windows: { list: async () => [window] },
+          pages: { newPage },
+          ...state,
+        } as unknown as BrowserSession,
+        fetchImpl: (async () => {
+          fetched = true
+          return new Response('Sign in')
+        }) as unknown as typeof fetch,
+      })
+      await expect(reading).rejects.toBeInstanceOf(BrowserUnavailableError)
+      expect(fetched).toBe(false)
+    },
+  )
 })
 
 describe('readPageText in the browser', () => {
