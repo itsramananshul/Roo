@@ -11,6 +11,7 @@ import { join } from 'node:path'
 import { buildServerTools } from '../../../src/api/services/mcp/server-tools'
 import { buildComputeToolSet } from '../../../src/tools/compute/ai-sdk-tools'
 import {
+  hasRoundedInteger,
   outputsMatch,
   valuesMatch,
 } from '../../../src/tools/compute/check-compare'
@@ -121,6 +122,13 @@ describe('code_check comparisons', () => {
     expect(outputsMatch('0.333333', '0.3333331', 'float', 1e-6)).toBe(true)
     expect(outputsMatch('0.33', '0.34', 'float', 1e-6)).toBe(false)
     expect(outputsMatch('x 1.0', 'x 1', 'float', 1e-9)).toBe(true)
+  })
+
+  it('notices whole numbers that lost digits on the way in', () => {
+    expect(hasRoundedInteger(JSON.parse('[[9007199254740993]]'))).toBe(true)
+    expect(hasRoundedInteger({ a: 2 ** 60 })).toBe(true)
+    expect(hasRoundedInteger([9007199254740991, 0.1, '1e30', null])).toBe(false)
+    expect(hasRoundedInteger(undefined)).toBe(false)
   })
 
   it('compares return values deeply', () => {
