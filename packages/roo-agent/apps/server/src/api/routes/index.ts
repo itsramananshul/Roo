@@ -81,8 +81,8 @@ export function createApiRoutes(deps: CreateApiRoutesDeps): Hono<Env> {
   const scheduledRunClaims = new RunClaims({
     jobs: dbScheduledJobStore,
     runs: dbScheduledJobRunStore,
-    isChatRunning: (conversationId) =>
-      conversationRuns.getSnapshot(conversationId)?.status === 'running',
+    chatStatus: (conversationId) =>
+      conversationRuns.getSnapshot(conversationId)?.status,
   })
   // Deleting a conversation from History runs the chat service's own
   // cleanup, so its run stops and is not resumed after a restart.

@@ -12,6 +12,7 @@ let home: string | null = null
 let homeSince: number | null = null
 let skippedAt: number | undefined
 const workingChats = new Set<string>()
+const endedChats = new Map<string, 'completed' | 'failed'>()
 const rows = new Map<string, ScheduledJobRunRow>()
 
 function setUp({ sinceStart = 60 * 60_000 } = {}) {
@@ -35,7 +36,10 @@ function setUp({ sinceStart = 60 * 60_000 } = {}) {
         return saved
       },
     },
-    isChatRunning: (conversationId) => workingChats.has(conversationId),
+    chatStatus: (conversationId) =>
+      workingChats.has(conversationId)
+        ? 'running'
+        : endedChats.get(conversationId),
     now: () => now,
     reconnectGraceMs: GRACE_MS,
   })
@@ -72,6 +76,7 @@ beforeEach(() => {
   homeSince = null
   skippedAt = undefined
   workingChats.clear()
+  endedChats.clear()
   rows.clear()
 })
 
@@ -432,6 +437,122 @@ describe('an occurrence that comes due while the last run is going', () => {
       expect((await claims.claim(claim('a', { slot: 'daily-4' }))).state).toBe(
         'granted',
       )
+    },
+  )
+})
+
+describe('a run whose end was never reported', () => {
+  const HOUR = 60 * 60_000
+  const at = (hour: number) => ({ slot: `hour-${hour}` })
+  /** A run by a profile that stays connected and never says how it ended. */
+  const started = async (overrides: Partial<RunClaim> = {}) => {
+    const claims = setUp()
+    open(claims, 'a')
+    open(claims, 'b')
+    const run = claim('a', { ...at(0), ...overrides })
+    await claims.claim(run)
+    rows.set(run.runId, {
+      id: run.runId,
+      jobId: JOB,
+      status: 'running',
+    } as ScheduledJobRunRow)
+    workingChats.add(run.conversationId)
+    return { claims, run }
+  }
+  const endChat = (run: RunClaim, status: 'completed' | 'failed') => {
+    workingChats.delete(run.conversationId)
+    endedChats.set(run.conversationId, status)
+  }
+
+  it.each([
+    ['scheduled', {}],
+    ['started by hand', { slot: undefined }],
+  ])('frees the task once the agent is done (%s)', async (_name, how) => {
+    const { claims, run } = await started(how)
+    expect((await claims.claim(claim('b', at(1)))).state).toBe('skipped')
+    endChat(run, 'completed')
+    expect((await claims.claim(claim('b', at(2)))).state).toBe('granted')
+    expect(rows.get(run.runId)?.status).toBe('completed')
+  })
+
+  it('shows a run that failed as failed', async () => {
+    const { claims, run } = await started()
+    endChat(run, 'failed')
+    expect((await claims.claim(claim('b', { slot: undefined }))).state).toBe(
+      'granted',
+    )
+    expect(rows.get(run.runId)?.status).toBe('failed')
+  })
+
+  it('never frees a run that works for days, whatever its entry says', async () => {
+    const { claims, run } = await started()
+    for (let hour = 1; hour <= 72; hour++) {
+      now += HOUR
+      expect((await claims.claim(claim('b', at(hour)))).state).toBe('skipped')
+    }
+    // Its profile lost the connection to the chat and gave it up.
+    rows.set(run.runId, { ...rows.get(run.runId), status: 'failed' } as never)
+    expect((await claims.claim(claim('b', at(73)))).state).toBe('skipped')
+    expect(rows.get(run.runId)?.status).toBe('failed')
+  })
+
+  it('gives a chat time to start, and frees the task when none ever does', async () => {
+    const claims = setUp()
+    open(claims, 'a')
+    const run = claim('a', at(0))
+    await claims.claim(run)
+    now += 60_000
+    expect((await claims.claim(claim('a', at(1)))).state).toBe('skipped')
+    now += HOUR
+    // It came after all, very late.
+    workingChats.add(run.conversationId)
+    expect((await claims.claim(claim('a', at(2)))).state).toBe('skipped')
+    workingChats.clear()
+    expect((await claims.claim(claim('a', at(3)))).state).toBe('granted')
+  })
+
+  it('does not bring an old run back when the report comes very late', async () => {
+    const { claims, run } = await started()
+    endChat(run, 'failed')
+    const next = claim('a', at(1))
+    await claims.claim(next)
+    claims.settle({ ...run, retryInMinutes: 0 })
+    claims.settle(next)
+    expect(
+      (await claims.claim(claim('a', { ...at(0), attempt: 2 }))).state,
+    ).toBe('done')
+  })
+
+  it('lets its profile retry a failed run', async () => {
+    const { claims, run } = await started()
+    endChat(run, 'failed')
+    rows.set(run.runId, { ...rows.get(run.runId), status: 'failed' } as never)
+    const retry = claim('a', { ...at(0), attempt: 2 })
+    expect(await claims.claim(retry)).toMatchObject({
+      state: 'granted',
+      resumed: false,
+      run: { runId: retry.runId, attempt: 2 },
+    })
+  })
+
+  it.each([
+    ['its report arrived', true, {}],
+    ['its report got lost', false, {}],
+    ['it was started by hand', true, { slot: undefined }],
+  ])(
+    'retries with the agent that still works, not a second one (%s)',
+    async (_name, reported, how) => {
+      const { claims, run } = await started(how)
+      rows.set(run.runId, { ...rows.get(run.runId), status: 'failed' } as never)
+      if (reported) claims.settle({ ...run, retryInMinutes: 1, failed: true })
+      now += 60_000
+      const retry = claim('a', { ...at(0), ...how, attempt: 2 })
+      expect(await claims.claim(retry)).toMatchObject({
+        state: 'granted',
+        resumed: true,
+        run: { runId: run.runId, conversationId: run.conversationId },
+      })
+      expect(rows.get(run.runId)?.status).toBe('running')
     },
   )
 })

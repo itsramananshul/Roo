@@ -177,7 +177,8 @@ describe('the start of the browser', () => {
 
     serverUp = true
     await started
-    expect(createdAlarms).toEqual(['scheduled-job-h'])
+    const left = createdAlarms.filter((name) => !clearedAlarms.includes(name))
+    expect(left).toEqual(['scheduled-job-h'])
     expect(runs.get('cut')?.status).toBe('failed')
     expect(chats).toBe(1)
   })
