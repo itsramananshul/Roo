@@ -12,6 +12,7 @@ import { readEnv } from '@roo/shared/env/roo-env'
 import { makeTemporaryFolder } from '@roo/shared/private-folder'
 import type { AcpAgentType } from '@roo/shared/schemas/agent'
 import { type AgentProbeResult, probeAgent as runProbe } from 'acp-probe'
+import { markAgentError } from '../../../lib/agents/acp/agent-errors'
 import {
   describeStartFailure,
   knownStartFailure,
@@ -140,7 +141,11 @@ export async function probeAcpAgent(
       authPolicy: 'skip',
       timeoutMs,
       env: launcher.env,
+    }).catch((error: unknown) => {
+      markAgentError(error)
+      throw error
     })
+    markAgentError(result.error)
     return signal?.aborted
       ? cancelledResult()
       : normalizeProbeResult(result, cwd)

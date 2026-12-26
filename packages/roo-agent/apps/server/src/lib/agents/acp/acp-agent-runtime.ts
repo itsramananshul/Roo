@@ -47,13 +47,13 @@ import { guardOutput } from '../../output-guard'
 import type { AcpAgentDefinition } from '../agent-types'
 import { deriveAcpSessionKey } from '../storage/acp-agent-store'
 import { type AcpAgentPolicy, buildAcpAgentPolicy } from './acp-agent-policy'
+import { errorChain, markAgentError, markAgentErrors } from './agent-errors'
 import { RooAgentError } from './roo-agent-error'
 import { ensureAcpWorkspace } from './roo-instructions'
 import { shortenHistory } from './shorten-history'
 import {
   agentErrorLog,
   describeStartFailure,
-  errorChain,
   isAccountFailure,
   isSignedOut,
   isStartFailure,
@@ -381,7 +381,9 @@ export class AcpAgentRuntime {
     this.stallTimeoutMs = options.stallTimeoutMs ?? ACP_STALL_TIMEOUT_MS
     this.cancelGraceMs = options.cancelGraceMs ?? ACP_CANCEL_GRACE_MS
     this.setupStallMs = options.setupStallMs ?? ACP_SETUP_STALL_MS
-    this.createProvider = options.createProvider ?? createAcpxProvider
+    const createProvider = options.createProvider ?? createAcpxProvider
+    this.createProvider = (settings) =>
+      markAgentErrors(createProvider(settings))
   }
 
   async stream(
@@ -676,6 +678,7 @@ export class AcpAgentRuntime {
         : nudge.signal,
       stopWhen: stepCountIs(1),
       onError: ({ error }) => {
+        markAgentError(error)
         turnError = error
       },
     })
@@ -696,6 +699,7 @@ export class AcpAgentRuntime {
         result.toUIMessageStream({
           sendStart: false,
           onError: (error) => {
+            markAgentError(error)
             turnError = error
             const text = acpUiErrorMessage(
               error,

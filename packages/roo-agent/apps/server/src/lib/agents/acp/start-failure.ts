@@ -7,6 +7,12 @@
 import { existsSync, statSync } from 'node:fs'
 import { basename } from 'node:path'
 import { expandHome } from '../../expand-home'
+import {
+  type ErrorPart,
+  errorChain,
+  isMarked,
+  stackSteps,
+} from './agent-errors'
 import { RooAgentError } from './roo-agent-error'
 
 /** Exit codes of `env` and of shells for a command they could not run. */
@@ -23,16 +29,6 @@ const NOT_FOUND = /is not recognized as an internal or external command/i
 const SEND_AGAIN = 'send your message again'
 /** How acpx's message starts when it goes on to quote the whole command. */
 const QUOTES_COMMAND = 'Failed to spawn agent command'
-
-interface StartError {
-  message?: unknown
-  detailCode?: unknown
-  code?: unknown
-  exitCode?: unknown
-  data?: unknown
-  acp?: unknown
-  cause?: unknown
-}
 
 export interface StartFailureContext {
   agentName: string
@@ -129,21 +125,23 @@ export function agentErrorLog(
 /**
  * The log fields where errors of an agent and of anything else arrive.
  *
- * An agent's error can get here as a plain error with nothing but its text,
- * and a syntax error quotes what it could not read. So only an error of
- * another kind, a bug of Roo's, keeps its words and its stack.
+ * Roo's own errors keep their words and their stack. An agent's are known by
+ * the mark they got where they came in, or by quoting one that did. Those a
+ * library lost on the way are known by the library's kinds of errors.
  */
 export function anyErrorLog(error: unknown): Record<string, unknown> {
-  if (isOwnError(error) || comesFromAgent(error)) return agentErrorLog(error)
-  if (
-    !(error instanceof Error) ||
-    error instanceof SyntaxError ||
-    Object.getPrototypeOf(error) === Error.prototype
-  ) {
+  if (isOwnError(error) || isMarked(error) || isLibraryError(error)) {
+    return agentErrorLog(error)
+  }
+  if (!(error instanceof Error)) {
     return withoutWords(
       error,
       'An error of no known kind. Its words are left out of the log.',
     )
+  }
+  if (error instanceof SyntaxError) {
+    // It goes on to quote what could not be read, which can be anything.
+    return withoutWords(error, error.message.split(/ ?["'`]/)[0])
   }
   return { error: error.message, stack: error.stack }
 }
@@ -186,38 +184,24 @@ export function signedOutMessage(
 /** A script, or Roo's own program once it is built into one file. */
 const SOURCE_FILE = /\.[cm]?[jt]sx?$|^(\/\$bunfs|[A-Z]:[\\/]~BUN)[\\/]/
 
-/**
- * The file, line and column of each step of an error's stack. The message
- * comes first in a stack and can look like a step, so it is cut off; a stack
- * that does not start with the message is left out.
- */
+/** The file, line and column of each step of an error's stack. */
 function stackPlaces(error: Error | undefined): string[] | undefined {
-  const { message, stack } = error ?? {}
-  if (typeof message !== 'string' || typeof stack !== 'string') return undefined
-  const head = /^\w*(: )?/.exec(stack)?.[0] ?? ''
-  const steps = stack.slice(head.length + message.length)
-  if (
-    !stack.startsWith(message, head.length) ||
-    !/^(\n {4}at |$)/.test(steps)
-  ) {
-    return undefined
-  }
-  return steps.split('\n').flatMap((step) => {
+  const steps = error && stackSteps(error)
+  return steps?.split('\n').flatMap((step) => {
     const place = /^ {4}at (?:.*\()?(.+?)(:\d+:\d+)\)?$/.exec(step)
     if (!place || !SOURCE_FILE.test(place[1])) return []
     return [basename(place[1].replaceAll('\\', '/')) + place[2]]
   })
 }
 
-/** Whether an error came out of a call to an agent. */
-function comesFromAgent(error: unknown): boolean {
+/** Whether a library that talks to agents made the error or its cause. */
+function isLibraryError(error: unknown): boolean {
   return (
     isStartFailure(error) ||
-    errorChain(error).some(
-      (e) =>
-        isAgentReply(e) ||
-        e.detailCode !== undefined ||
-        (e instanceof Error && /^Acp/.test(e.name)),
+    errorChain(error).some((e) =>
+      e instanceof Error
+        ? 'detailCode' in e || 'acp' in e || /^(Acp|RequestError$)/.test(e.name)
+        : isAgentReply(e),
     )
   )
 }
@@ -255,22 +239,12 @@ export function isAccountFailure(error: unknown): boolean {
 }
 
 /** An error the agent answered with. Only JSON-RPC and aborts number theirs. */
-function isAgentReply(error: StartError): boolean {
+function isAgentReply(error: ErrorPart): boolean {
   return typeof error.code === 'number' && !(error instanceof DOMException)
 }
 
-export function errorChain(error: unknown): StartError[] {
-  const chain: StartError[] = []
-  let current = error
-  while (current && typeof current === 'object' && chain.length < 5) {
-    chain.push(current as StartError)
-    current = (current as StartError).cause
-  }
-  return chain
-}
-
 /** What the agent said. Its command can hold any words, so that is left out. */
-function errorText({ message, data, acp }: StartError): string {
+function errorText({ message, data, acp }: ErrorPart): string {
   if (String(message).startsWith(QUOTES_COMMAND)) return ''
   try {
     return [message, JSON.stringify(data), JSON.stringify(acp)].join('\n')

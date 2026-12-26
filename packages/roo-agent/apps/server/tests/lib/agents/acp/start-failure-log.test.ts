@@ -15,6 +15,7 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { AcpAgentRuntime } from '../../../../src/lib/agents/acp/acp-agent-runtime'
+import { anyErrorLog } from '../../../../src/lib/agents/acp/start-failure'
 import type { AcpAgentDefinition } from '../../../../src/lib/agents/agent-types'
 import { logger } from '../../../../src/lib/logger'
 
@@ -130,6 +131,12 @@ async function outputOf(
   return { log: lines.join('\n'), shown: shown.join('\n') }
 }
 
+/** What the log says of an error that only quotes what an agent said. */
+function logOfQuote(text: string): string {
+  const log = anyErrorLog(new Error(`The turn did not start: ${text}`))
+  return JSON.stringify(log)
+}
+
 describe.skipIf(process.platform === 'win32')(
   'the log of a failed start',
   () => {
@@ -183,12 +190,15 @@ describe.skipIf(process.platform === 'win32')(
     it('never holds a key from its reply, whatever the error code', async () => {
       const script = join(tempDir(), 'agent.js')
       writeFileSync(script, REFUSING_AGENT)
+      const key = 'fake-refused-0123456789'
+      expect(logOfQuote(key)).toContain(key)
       const { log } = await outputOf({
         command: `${process.execPath} ${script}`,
-        env: { MY_KEY: FAKE_KEY },
+        env: { MY_KEY: key },
       })
       expect(log).toContain('"code":401')
-      expect(log).not.toContain(FAKE_KEY)
+      expect(log).not.toContain(key)
+      expect(logOfQuote(key)).not.toContain(key)
     })
 
     it.each([
@@ -199,16 +209,19 @@ describe.skipIf(process.platform === 'win32')(
       async (_, mode) => {
         const script = join(tempDir(), 'agent.js')
         writeFileSync(script, FAILING_AGENT)
+        const key = `fake-${mode}-0123456789`
+        expect(logOfQuote(key)).toContain(key)
         const { log, shown } = await outputOf({
           command: `${process.execPath} ${script}`,
-          env: { MY_KEY: FAKE_KEY, MODE: mode },
+          env: { MY_KEY: key, MODE: mode },
         })
         expect(log).toContain('ACP agent stream failed')
         expect(log).toContain('My Agent failed')
         expect(log).toContain('"kind":"AcpxError"')
         expect(log).toContain('"code":"RUNTIME"')
-        expect(log).not.toContain(FAKE_KEY)
+        expect(log).not.toContain(key)
         expect(log).not.toContain('API error 401')
+        expect(logOfQuote(key)).not.toContain(key)
         // The user still reads the agent's own words in the chat.
         expect(shown).toContain('API error 401')
       },
