@@ -468,7 +468,7 @@ describe('a download that may be his own', () => {
       await t.pending(1)
       untouched(t, 'setup.exe')
       expect(t.asked).toEqual([
-        "I think this file may be harmful: setup.exe\nIt comes from files.example. Roo can't tell whether you or the agent started this download, so the file stays in your download folder either way. May the agent use it?",
+        "I think this file may be harmful: setup.exe\nIt comes from files.example. Roo can't tell whether you or the agent downloaded it. May the agent use it? The file stays where it is either way.",
       ])
       const report = t.guard.report(AGENT, {})
       await t.answer(approved)
