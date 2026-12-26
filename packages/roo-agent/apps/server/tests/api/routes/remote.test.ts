@@ -208,6 +208,7 @@ describe('remote routes', () => {
       '/api/agents/11111111-1111-4111-8111-111111111111',
       '/api/agents/scan',
       '/api/agents/models/refresh',
+      '/api/updates/quit',
     ]) {
       expect(
         (await phone(path, { method: 'POST', headers: authorization })).status,

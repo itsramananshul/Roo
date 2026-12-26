@@ -4,6 +4,9 @@
  */
 
 import { describe, expect, it, mock } from 'bun:test'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { Hono } from 'hono'
 import { KlavisService } from '../../../src/api/services/klavis'
 import type { Env } from '../../../src/api/types'
@@ -45,6 +48,56 @@ function createTestApp(
     onShutdown,
     tokenManager: null,
   })
+}
+
+const ROO_ORIGIN = 'chrome-extension://iabchgbhjfnkjmbmhcncfjmjbdiomica'
+
+/** Asks the whole server to quit a browser that has no downloads. */
+async function askToQuit(
+  headers: Record<string, string>,
+  peer = '127.0.0.1',
+  written = 'right',
+) {
+  const before = process.env.ROO_UPDATES_DIR
+  const updates = mkdtempSync(join(tmpdir(), 'roo-quit-'))
+  if (written) {
+    writeFileSync(
+      join(updates, 'quit-headers'),
+      `Origin: ${ROO_ORIGIN}\nX-Roo-Quit-Secret: ${written}\n`,
+    )
+  }
+  process.env.ROO_UPDATES_DIR = updates
+  let quits = 0
+  try {
+    const app = createApiRoutes({
+      agentRoutes: new Hono<Env>(),
+      config: {
+        ...(createTestConfig() as object),
+        browserSession: {
+          protocol: {
+            Browser: {
+              getProfiles: async () => ({ profiles: [] }),
+              close: async () => quits++,
+            },
+            Target: { getTargets: async () => ({ targetInfos: [] }) },
+          },
+        },
+      } as never,
+      klavis: new KlavisService({ rooId: null }),
+      onShutdown: () => {},
+      tokenManager: null,
+    })
+    const response = await app.request(
+      '/updates/quit',
+      { method: 'POST', headers: { host: '127.0.0.1:32123', ...headers } },
+      { server: { requestIP: () => ({ address: peer }) } } as never,
+    )
+    return { status: response.status, quits }
+  } finally {
+    if (before === undefined) delete process.env.ROO_UPDATES_DIR
+    else process.env.ROO_UPDATES_DIR = before
+    rmSync(updates, { recursive: true, force: true })
+  }
 }
 
 const localServer = {
@@ -290,5 +343,32 @@ describe('createApiRoutes', () => {
         })
       ).status,
     ).toBe(403)
+  })
+
+  it('quits the browser for the install helper and for nobody else', async () => {
+    const secret = { 'X-Roo-Quit-Secret': 'right' }
+    const helper = { ...secret, origin: ROO_ORIGIN }
+    expect(await askToQuit(helper)).toEqual({ status: 200, quits: 1 })
+
+    const page = { ...helper, 'sec-fetch-site': 'cross-site' }
+    const other = 'chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+    const wrong = { ...helper, 'X-Roo-Quit-Secret': 'wrong' }
+    const none = { ...helper, 'X-Roo-Quit-Secret': 'undefined' }
+    for (const [who, headers, peer, written] of [
+      ['no secret', { origin: helper.origin }],
+      ['wrong secret', wrong],
+      ['after the helper is done', helper, '127.0.0.1', ''],
+      ['no install, no secret', { origin: helper.origin }, '127.0.0.1', ''],
+      ['the word undefined', none, '127.0.0.1', ''],
+      ['a web page', { ...page, origin: 'https://example.com' }],
+      ['a local page', { ...page, origin: 'http://127.0.0.1' }],
+      ["Roo's own panel", page],
+      ['another extension', { ...helper, origin: other }],
+      ['no origin', secret],
+      ['a device on the network', helper, '192.168.1.20'],
+    ] as [string, Record<string, string>, string?, string?][]) {
+      const result = await askToQuit(headers, peer, written)
+      expect([who, result]).toEqual([who, { status: 403, quits: 0 }])
+    }
   })
 })

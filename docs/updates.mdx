@@ -27,8 +27,9 @@ profile stay where they are.
    and asks you to install it by hand if you trust it. Only https downloads are accepted,
    and the file only gets its final name after both checks pass.
 3. **Install and restart** hands over to the installer. If an agent is still working, Roo
-   asks first. It also tells you when a browser download is still running, because closing Roo
-   stops it. **Install anyway** proceeds.
+   asks first. It also tells you when a download is still running in any open profile, because
+   closing Roo stops it, and when it can't see the downloads of a window, such as an Incognito
+   one. **Install anyway** proceeds.
 
 ### macOS
 
@@ -39,13 +40,16 @@ A small helper script takes over:
 2. It checks the permissions and the free space, deletes an old `Roo.app.previous`, copies
    the new app to `Roo.app.new` in the same folder, verifies the copy, and clears its
    download quarantine flag. If anything fails up to here, Roo keeps running.
-3. It asks Roo to quit, giving it up to 60 seconds before forcing it.
+3. It has Roo quit, giving it up to 60 seconds before forcing it. If a download is, or may
+   be, unfinished (a paused one counts), it ends Roo directly instead, because the browser
+   would first ask about the download. Your tabs are safe either way, but what a site stored
+   in about the last half minute, such as a new sign-in, can then be lost.
 4. It exchanges the old app and the new one in a single step, and keeps the old one as
    `Roo.app.previous`. On a disk that can't do that, it renames them one after the other.
 5. It opens Roo on the new version with the tabs that were open, whatever **On startup** says.
-6. Once the new version has been running for 10 seconds, it deletes `Roo.app.previous`.
-   Otherwise macOS could open links with the old version. If the new version doesn't start,
-   the old one stays.
+6. Once the new version's browser and local server answer, it deletes `Roo.app.previous`.
+   Otherwise macOS could open links with the old version. If they don't answer within two
+   minutes, the old version stays.
 
 After an update, macOS may ask once whether Roo's browser may use its keychain entry. Choose
 **Always Allow**, or saved sign-ins and cookies stay locked.
@@ -55,7 +59,7 @@ it, also with its tabs. Settings → Updates then reports the failed attempt.
 
 To go back by hand: quit Roo and install the older version from its
 [GitHub release](https://github.com/itsramananshul/Roo/releases). If the new version didn't
-start, `Roo.app.previous` is still there: delete `Roo.app` and rename it to `Roo.app`.
+work, `Roo.app.previous` is still there: delete `Roo.app` and rename it to `Roo.app`.
 
 ### Windows
 

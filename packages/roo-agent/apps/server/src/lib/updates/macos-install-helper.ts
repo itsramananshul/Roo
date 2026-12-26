@@ -13,7 +13,7 @@
  *   then:               quit Roo (browser first, then anything left in the
  *                       bundle) -> exchange <bundle> and <bundle>.new in one
  *                       step -> keep the old one as <bundle>.previous -> open Roo
- *   once it runs:       remove <bundle>.previous
+ *   once it works:      remove <bundle>.previous
  *
  * The old app has to go: macOS registers every app it finds, and a link opened
  * with the browser inside <bundle>.previous starts it without Roo's profile and
@@ -28,7 +28,7 @@
  * and opens it.
  *
  * The script only touches the target bundle, its .new and .previous siblings,
- * the DMG, its own log, result and open-allowed files and the empty
+ * the DMG, its own log, result, open-allowed and quit-headers files and the empty
  * restore-tabs-once marker in the browser's profile folders; nothing else in
  * ~/Library/Application Support/Roo (profile, database, logs) is read or
  * written.
@@ -36,6 +36,9 @@
  * The marker is left once Roo has stopped, if its browser was open. launch.sh
  * (packaging/macos) removes it at the next start, of the new version or of the
  * old one after a failure, and has the browser reopen its windows and tabs.
+ *
+ * quit-headers, next to the script, holds the secret that shows Roo's server
+ * that it is this script that asks it to quit. It is deleted afterwards.
  *
  * open-allowed, next to the script, tells launch.sh that Roo may be started
  * although the helper runs. It is missing only while the app is replaced.
@@ -51,8 +54,9 @@
  *   ROO_UPDATE_RESULT       one-line JSON result file (optional)
  *   ROO_UPDATE_RELAUNCH     1 to `open` the app afterwards (default 1)
  *   ROO_UPDATE_QUIT_GRACE   seconds to wait for a clean quit (default 60)
- *   ROO_UPDATE_SETTLE       seconds the new browser must run before the old app
- *                           is removed (default 10)
+ *   ROO_UPDATE_START_GRACE  seconds the new version may take until its server
+ *                           and browser answer; the old app stays after that
+ *                           (default 120)
  *   ROO_UPDATE_DITTO        copy command (default /usr/bin/ditto; tests only)
  */
 
@@ -66,7 +70,7 @@ LOG="\${ROO_UPDATE_LOG:-\${DMG%.dmg}.install.log}"
 RESULT="\${ROO_UPDATE_RESULT:-}"
 RELAUNCH="\${ROO_UPDATE_RELAUNCH:-1}"
 QUIT_GRACE="\${ROO_UPDATE_QUIT_GRACE:-60}"
-SETTLE="\${ROO_UPDATE_SETTLE:-10}"
+START_GRACE="\${ROO_UPDATE_START_GRACE:-120}"
 DITTO="\${ROO_UPDATE_DITTO:-/usr/bin/ditto}"
 
 log() { printf '[%s] %s\\n' "$(/bin/date '+%Y-%m-%d %H:%M:%S')" "$*" >>"$LOG"; }
@@ -173,21 +177,31 @@ wait_until_gone() {
 
 BROWSER_PART="Contents/Resources/Browser.app/Contents/MacOS/"
 
-# The profile folder of every open browser. The path has spaces, so it ends
-# where the next switch or an address starts.
-open_profiles() {
-  app_processes "$BROWSER_PART" | /usr/bin/awk '
-    !index($0, " --type=") && (at = index($0, " --user-data-dir=")) {
-      profile = substr($0, at + 17)
-      if (match(profile, / (--|[a-z]+:)/)) profile = substr(profile, 1, RSTART - 1)
-      print profile
-    }'
+# One line per open browser: its pid, the port of its Roo server, its own port
+# and its profile folder. The folder has spaces, so a value ends where the next switch or an
+# address starts.
+browsers() {
+  app_processes "$BROWSER_PART" "$@" | /usr/bin/awk '
+    function option(name,  at, value) {
+      at = index($0, name "=")
+      if (!at) return ""
+      value = substr($0, at + length(name) + 1)
+      if (match(value, / (--|[a-z]+:)/)) value = substr(value, 1, RSTART - 1)
+      return value
+    }
+    !index($0, " --type=") { print $1 "|" option("-server-port") "|" option(" --remote-debugging-port") "|" option(" --user-data-dir") }'
 }
 
 # The profiles that were open, one per line.
 PROFILES=""
 remember_profiles() {
-  PROFILES="$PROFILES$(open_profiles)"$'\\n'
+  PROFILES="$PROFILES$(browsers | /usr/bin/cut -d '|' -f 4-)"$'\\n'
+}
+
+# A paused browser gets TERM only once it is woken up.
+end_browsers() {
+  kill -TERM "$@" 2>/dev/null || true
+  kill -CONT "$@" 2>/dev/null || true
 }
 
 mark_tabs() {
@@ -223,25 +237,28 @@ remove_roo() {
   /bin/rm -rf "$1" 2>>"$LOG"
 }
 
-new_app_runs() {
-  local end=$((SECONDS + SETTLE * 6)) since=""
+answers() { /usr/bin/curl -sf --noproxy '*' --max-time 2 "http://127.0.0.1:$1" >/dev/null 2>&1; }
+
+# The new version works once its server and its browser answer. A paused browser
+# is still there, but does not answer.
+new_app_works() {
+  local end=$((SECONDS + START_GRACE)) pid server browser profile
   while [ "$SECONDS" -lt "$end" ]; do
-    if [ -n "$(bundle_pids "$BROWSER_PART" "$TARGET")" ]; then
-      since="\${since:-$SECONDS}"
-      [ $((SECONDS - since)) -lt "$SETTLE" ] || return 0
-    else
-      since=""
-    fi
+    while IFS='|' read -r pid server browser profile; do
+      [ -n "$server" ] && [ -n "$browser" ] &&
+        answers "$server/health" && answers "$browser/json/version" &&
+        kill -0 "$pid" 2>/dev/null && return 0
+    done <<<"$(browsers "$TARGET")"
     /bin/sleep 0.5
   done
   return 1
 }
 
-# The old app is needed until the new one has shown that it starts.
+# The old app is needed until the new one has shown that it works.
 remove_previous() {
   [ "$RELAUNCH" = "1" ] && is_roo "$BACKUP" || return 0
-  if ! new_app_runs; then
-    log "the new app has not started; keeping the previous one at $BACKUP"
+  if ! new_app_works; then
+    log "the new app does not answer; keeping the previous app at $BACKUP"
   elif [ -n "$(bundle_pids Contents/ "$BACKUP")" ]; then
     log "the previous app is in use; keeping it at $BACKUP"
   elif remove_roo "$BACKUP"; then
@@ -302,6 +319,9 @@ started() {
 # The last step after Roo was asked to quit, whether the update worked or not.
 reopen() {
   local app="$TARGET" user shell i
+  # Nobody has opened the new app yet, so a browser that runs now was started
+  # from the old one just before the exchange.
+  [ "$INSTALLED" = "0" ] || end_browsers $(bundle_pids "$BROWSER_PART")
   if ! wait_until_gone "$BROWSER_PART" 10; then
     log "the browser is still open"
     return
@@ -343,6 +363,7 @@ INSTALLED=0
 CLOSING=0
 MARKED=0
 ALLOW_OPEN="\${0%/*}/open-allowed"
+QUIT_HEADERS="\${0%/*}/quit-headers"
 : 2>/dev/null >"$ALLOW_OPEN"
 # Whatever happens now, an older result would say something else.
 [ -z "$RESULT" ] || /bin/rm -f "$RESULT"
@@ -350,6 +371,7 @@ ALLOW_OPEN="\${0%/*}/open-allowed"
 on_exit() {
   local status="\${1:-$?}"
   trap : TERM INT HUP
+  /bin/rm -f "$QUIT_HEADERS"
   detach_dmg
   # An app is missing only if an earlier update was cut off.
   if [ -n "$STAGED" ] && { [ "$CLOSING" = "1" ] || [ -z "$(bundle_pids Contents/)" ]; }; then
@@ -448,20 +470,44 @@ NEW_ID="$(app_id "$STAGED")"
 log "new app copied to $STAGED"
 
 # --- Quit Roo ---------------------------------------------------------------
+# The ordinary Quit saves everything, but it asks about running downloads, and
+# nothing works until somebody answers. So Roo's server, which knows about the
+# downloads of all profiles, passes it on only when there are none. TERM is for
+# all other cases: the browser saves its windows and ends without a question,
+# but loses what pages have stored since it last wrote to the disk: cookies of
+# up to 30 seconds.
+quit_browser() {
+  [ -n "$1" ] && /usr/bin/curl -sf --noproxy '*' --max-time 15 -X POST -H "@$QUIT_HEADERS" \\
+    "http://127.0.0.1:$1/updates/quit" >/dev/null 2>&1
+}
+
 CLOSING=1
 /bin/rm -f "$ALLOW_OPEN"
 remember_profiles
-# TERM, not DevTools' Browser.close: that one is the ordinary Quit, which asks
-# about running downloads, and nothing works until somebody answers. After TERM
-# the browser saves its windows and ends without a question.
-rest="$(bundle_pids "$BROWSER_PART")"
-log "asking the browser to quit: $(echo $rest)"
-[ -z "$rest" ] || kill -TERM $rest 2>/dev/null || true
+ASKED=" "
+while IFS='|' read -r pid port _; do
+  [ -n "$pid" ] || continue
+  if quit_browser "$port"; then
+    log "asked the browser to quit: $pid"
+    ASKED="$ASKED$pid "
+  else
+    log "a download may be running or the browser is paused, ending it: $pid"
+    end_browsers "$pid"
+  fi
+done <<<"$(browsers)"
+/bin/rm -f "$QUIT_HEADERS"
 if ! wait_until_gone Contents/ "$QUIT_GRACE"; then
   remember_profiles
   rest="$(bundle_pids Contents/)"
-  log "still running after $QUIT_GRACE s, sending TERM: $(echo $rest)"
-  [ -z "$rest" ] || kill -TERM $rest 2>/dev/null || true
+  log "still running after $QUIT_GRACE s: $(echo $rest)"
+  for pid in $rest; do
+    # A download that began at the last moment: the browser shows its question,
+    # and TERM would make it crash and lose its windows.
+    case "$ASKED" in
+      *" $pid "*) kill -KILL "$pid" 2>/dev/null || true ;;
+      *) end_browsers "$pid" ;;
+    esac
+  done
   if ! wait_until_gone Contents/ 10; then
     rest="$(bundle_pids Contents/)"
     log "forcing quit: $(echo $rest)"
