@@ -388,6 +388,31 @@ describe('changing it in the browser’s own settings', () => {
     expect(profile.sets).toEqual([DARK])
   })
 
+  it('keeps a change made in the browser while Roo was closed', async () => {
+    const { store } = await openWindow()
+    // Hold the browser's answer so Roo can be closed the moment the choice
+    // is saved, before it looks at the browser again.
+    let release = () => {}
+    holdNextGet = new Promise((resolve) => {
+      release = resolve
+    })
+    void store.choose({ theme: 'dark' })
+    const saved = profile.lastTask
+    await settle()
+    release()
+    await saved
+    expect(profile.saved.theme).toBe('dark')
+    // Roo is closed at once; nothing left of it may write after the save.
+    refuses = 'all'
+    closeAll()
+    await settle()
+    refuses = 'nothing'
+    setBrowserMode(LIGHT)
+    const { theme } = await openWindow()
+    expect(theme()).toBe('light')
+    expect(profile.browserMode).toBe(LIGHT)
+  })
+
   it('lets the last one win, whichever side it was', async () => {
     const { store, theme } = await openWindow()
     await store.choose({ theme: 'dark' })
