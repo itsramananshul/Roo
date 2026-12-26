@@ -164,6 +164,8 @@ export const server = {
   runs: new Map<string, Record<string, unknown>>(),
   /** Messages waiting for the working agent. */
   waiting: [] as PendingSteer[],
+  /** The goal of every conversation. */
+  goal: null as { text: string; status: string } | null,
   /** Makes giving the working agent a message fail. */
   refuseSteer: false,
   /** Makes deleting a saved conversation fail. */
@@ -189,6 +191,7 @@ export async function resetServer() {
   server.answer = () => 'ok'
   server.follow = () => reply('ok')
   server.waiting = []
+  server.goal = null
   server.refuseSteer = false
   server.refuseDelete = false
   server.delay = () => 0
@@ -305,7 +308,7 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   const now = path.match(/\/steers\/([^/]+)\/now$/)
   const steer = now && server.waiting.find((each) => each.id === now[1])
   if (steer) return Response.json({ steer })
-  if (path.endsWith('/goal')) return Response.json({ goal: null })
+  if (path.endsWith('/goal')) return Response.json({ goal: server.goal })
   return Response.json({ error: 'not found' }, { status: 404 })
 }) as typeof fetch
 
