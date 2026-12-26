@@ -1,13 +1,21 @@
 export type FrameId = string
 export type DocumentId = string
 
+/** Where an element stood in its frame; see content.ts. */
+export interface RefPlace {
+  /** Digest of the frame's content in the snapshot. */
+  content: string
+  /** Position among the frame's nodes in reading order. */
+  index: number
+}
+
 export interface RefEntry {
   ref: string
   backendNodeId: number
   role: string
   name: string
-  /** Occurrence index of (frameId, role, name), used for stale-node re-resolution. */
-  nth: number
+  /** Finds the element again after the page replaced it. */
+  place?: RefPlace
   frameId: FrameId | undefined
 }
 
@@ -18,12 +26,10 @@ export class RefMap {
   private nextFallbackRefNum = 1
   private readonly byStableNode = new Map<string, string>()
   private readonly stableRefs = new Set<string>()
-  private readonly nthCounter = new Map<string, number>()
 
   /** Starts a new snapshot without discarding same-document stable ref assignments. */
   beginSnapshot(): void {
     this.byRef.clear()
-    this.nthCounter.clear()
     this.nextFallbackRefNum = 1
   }
 
@@ -48,7 +54,6 @@ export class RefMap {
     this.byRef.clear()
     this.byStableNode.clear()
     this.stableRefs.clear()
-    this.nthCounter.clear()
     this.nextRefNum = 1
     this.nextFallbackRefNum = 1
   }
@@ -60,11 +65,8 @@ export class RefMap {
     name: string
     documentId?: DocumentId
     frameId?: FrameId
+    place?: RefPlace
   }): string {
-    const key = `${node.frameId ?? ''}\u0000${node.role}\u0000${node.name}`
-    const nth = this.nthCounter.get(key) ?? 0
-    this.nthCounter.set(key, nth + 1)
-
     const stableKey =
       node.documentId === undefined
         ? undefined
@@ -82,7 +84,7 @@ export class RefMap {
       backendNodeId: node.backendNodeId,
       role: node.role,
       name: node.name,
-      nth,
+      place: node.place,
       frameId: node.frameId,
     })
     return ref

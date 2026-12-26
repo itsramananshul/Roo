@@ -1,6 +1,7 @@
 import type { AXNode } from './ax-types'
+import { entryNodeIds, frameContent } from './content'
 import { HIDDEN_VALUE_TEXT, isHiddenValue } from './hidden-values'
-import type { DocumentId, FrameId, RefMap } from './refs'
+import type { DocumentId, FrameId, RefMap, RefPlace } from './refs'
 import { INTERACTIVE_ROLES, ROOT_ROLES, SKIP_ROLES, VALUE_ROLES } from './roles'
 
 const IFRAME_ROLES: ReadonlySet<string> = new Set(['Iframe', 'iframe'])
@@ -38,6 +39,9 @@ export function renderSnapshot(
   const byId = new Map<string, AXNode>()
   for (const node of nodes) byId.set(node.nodeId, node)
 
+  const content = frameContent(nodes)
+  const places = new Map(content.nodes.map((node, index) => [node, index]))
+
   const base = opts.baseDepth ?? 0
   const lines: string[] = []
   const iframes: IframeStitch[] = []
@@ -71,22 +75,16 @@ export function renderSnapshot(
       return
     }
 
-    lines.push(formatLine(node, role as string, name, base + depth, opts))
+    const place = { content: content.digest, index: places.get(node) ?? -1 }
+    lines.push(
+      formatLine(node, role as string, name, base + depth, opts, place),
+    )
     for (const childId of node.childIds ?? []) visit(childId, depth + 1)
   }
 
   for (const rootId of entryNodeIds(nodes)) visit(rootId, 0)
 
   return { text: lines.join('\n'), iframes }
-}
-
-/** Where to begin the walk: document roots if present, else the first node. */
-function entryNodeIds(nodes: AXNode[]): string[] {
-  const roots = nodes
-    .filter((n) => ROOT_ROLES.has(strVal(n.role)))
-    .map((n) => n.nodeId)
-  if (roots.length > 0) return roots
-  return nodes[0] ? [nodes[0].nodeId] : []
 }
 
 function isDropped(
@@ -109,6 +107,7 @@ function formatLine(
   name: string,
   depth: number,
   opts: RenderOptions,
+  place: RefPlace,
 ): string {
   let line = `${'  '.repeat(depth)}- ${role}`
   if (name) line += ` ${JSON.stringify(name)}`
@@ -131,6 +130,7 @@ function formatLine(
       name,
       documentId: opts.documentId,
       frameId: opts.frameId,
+      place,
     })
     line += ` [ref=${ref}]`
   }

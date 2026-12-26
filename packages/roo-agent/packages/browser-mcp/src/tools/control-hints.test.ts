@@ -60,7 +60,7 @@ function entry(
   name: string,
   frameId?: string,
 ): RefEntry {
-  return { ref, backendNodeId, role, name, nth: 0, frameId }
+  return { ref, backendNodeId, role, name, frameId }
 }
 
 function refsOf(entries: RefEntry[]) {
