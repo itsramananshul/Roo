@@ -15,6 +15,9 @@ import {
 } from '../../../../src/lib/agents/acp/mcp-tool-timeouts'
 import type { AcpAgentDefinition } from '../../../../src/lib/agents/agent-types'
 import { parseMcpCallBudgetMs } from '../../../../src/lib/mcp-call-budget'
+import { useNoRealAgents } from './fixtures/no-real-agents'
+
+useNoRealAgents()
 
 function agent(
   type: AcpAgentDefinition['type'],
@@ -100,7 +103,37 @@ describe('isOpenCodeAgent', () => {
     ]) {
       expect(isOpenCodeAgent(custom(command))).toBe(true)
     }
-    expect(isOpenCodeAgent(custom('npx other-agent opencode'))).toBe(false)
+    for (const command of [
+      'bash -lc "cd x && opencode acp"',
+      'npx --registry https://npm.example opencode-ai acp',
+      'npx -p opencode-ai opencode acp',
+      'nice -n 10 opencode acp',
+      'sudo -u me nice opencode acp',
+      'pwsh -NoProfile -c "& opencode acp"',
+      'cmd /c "cd C:\\\\x && opencode acp"',
+      'wsl -d Ubuntu -- opencode acp',
+      'sh -c "opencode acp | tee log.txt"',
+      'opencode2 acp',
+    ]) {
+      expect([command, isOpenCodeAgent(custom(command))]).toEqual([
+        command,
+        true,
+      ])
+    }
+    for (const command of [
+      'npx other-agent opencode',
+      'npx -p opencode-ai other-agent',
+      'sudo -u opencode goose acp',
+      'bash -c "opencode --version; goose acp"',
+      'bash -c "echo \'"',
+      './opencode.sh acp',
+      'goose --with opencode',
+    ]) {
+      expect([command, isOpenCodeAgent(custom(command))]).toEqual([
+        command,
+        false,
+      ])
+    }
     expect(isOpenCodeAgent(custom('"unterminated'))).toBe(false)
     expect(isOpenCodeAgent(agent('codex'))).toBe(false)
   })

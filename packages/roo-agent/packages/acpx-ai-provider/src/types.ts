@@ -114,10 +114,28 @@ export interface AcpxProviderSettings {
    * the project's own files. Never saved with the session.
    */
   claudeSettings?: Record<string, unknown>
+  /**
+   * Called before each start of the agent process, also when the runtime
+   * starts it again by itself. No prompt is sent before that start is ready.
+   */
+  onAgentStart?: () => Promise<AcpxAgentStart>
   _internal?: {
     generateId?: () => string
     now?: () => Date
   }
+}
+
+/** One start of the agent process; see `onAgentStart`. */
+export interface AcpxAgentStart {
+  /** Added to the environment of this one process. */
+  env: Record<string, string>
+  /**
+   * Awaited before each prompt, once the agent has opened its session. A
+   * rejection fails the turn and the prompt is not sent.
+   *
+   * @param agentName What the agent called itself in the ACP handshake.
+   */
+  ready(agentName?: string, signal?: AbortSignal): Promise<void>
 }
 
 /** A tool call the agent reported, as `provider.getToolCall` returns it. */

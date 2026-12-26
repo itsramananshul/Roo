@@ -36,7 +36,7 @@ import {
   mcpToolTimeoutEnv,
   mergeMcpToolTimeoutEnv,
 } from './mcp-tool-timeouts'
-import { type OpenCodeAsking, withOpenCodeAsking } from './opencode-asking'
+import { type OpenCodeAsking, openCodeAsking } from './opencode-asking'
 import { acpWorkspaceDir, ROO_ACP_INSTRUCTIONS } from './roo-instructions'
 
 export interface BuildAcpAgentPolicyInput {
@@ -71,8 +71,8 @@ export interface AcpAgentPolicy {
   fullAccess: boolean
   /** The CLI mode that asks before a change; unknown for a custom agent. */
   askingMode?: string
-  /** File OpenCode writes once it asks before a change (opencode-asking.ts). */
-  askingReady?: string
+  /** What makes OpenCode ask, for each agent that may be OpenCode. */
+  openCodeAsking?: OpenCodeAsking
   /** What makes Claude Code ask where a project allows (claude-asking.ts). */
   claudeSettings?: ClaudeAskingSettings
 }
@@ -97,15 +97,6 @@ export async function buildAcpAgentPolicy(
     toolCallBudgetMs: mcpToolCallBudgetMs(input.agent),
   })
   const spawnEnv = buildSpawnEnvironment(input.agent, instructions, accessMode)
-  let openCode: OpenCodeAsking | undefined
-  if (accessMode !== 'full' && isOpenCodeAgent(input.agent)) {
-    openCode = await withOpenCodeAsking({
-      env: spawnEnv ?? {},
-      rooDir,
-      sessionKey,
-      servers: mcpServers.slice(1).map(({ name }) => name),
-    })
-  }
   // Custom agents get a per-agent registry id so two concurrent custom agents
   // with different commands never collide on a shared 'custom' key.
   const adapter =
@@ -121,7 +112,7 @@ export async function buildAcpAgentPolicy(
         : undefined,
     rooDir: input.rooDir,
     resourcesDir: input.resourcesDir,
-    spawnEnv: openCode?.env ?? spawnEnv,
+    spawnEnv,
   })
 
   const sessionOptions = buildSessionOptions(
@@ -155,7 +146,18 @@ export async function buildAcpAgentPolicy(
     ...(accessMode !== 'full' && input.agent.type !== 'custom'
       ? { askingMode: ASKING_MODES[input.agent.type] }
       : {}),
-    ...(openCode ? { askingReady: openCode.ready } : {}),
+    // A command can hide which program it starts, so any custom agent counts.
+    ...(accessMode !== 'full' && input.agent.type === 'custom'
+      ? {
+          openCodeAsking: openCodeAsking({
+            env: spawnEnv,
+            rooDir,
+            sessionKey,
+            servers: mcpServers.slice(1).map(({ name }) => name),
+            isOpenCode: isOpenCodeAgent(input.agent),
+          }),
+        }
+      : {}),
     ...(claudeSettings ? { claudeSettings } : {}),
   }
 }

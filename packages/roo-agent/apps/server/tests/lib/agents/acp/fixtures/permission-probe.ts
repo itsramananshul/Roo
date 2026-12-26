@@ -14,8 +14,10 @@
  */
 
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
@@ -26,7 +28,9 @@ import { createAcpxProvider } from '@roo/acpx-ai-provider'
 import type { ChatAccessMode } from '@roo/shared/schemas/agent'
 import { answerForFullAccess } from '../../../../../src/api/services/access-mode-change'
 import { AcpAgentRuntime } from '../../../../../src/lib/agents/acp/acp-agent-runtime'
+import { openCodeAsking } from '../../../../../src/lib/agents/acp/opencode-asking'
 import type { AcpAgentDefinition } from '../../../../../src/lib/agents/agent-types'
+import { deriveAcpSessionKey } from '../../../../../src/lib/agents/storage/acp-agent-store'
 import { askUserBroker } from '../../../../../src/lib/ask-user/ask-user-broker'
 import type { Step } from './asking-acp-agent'
 
@@ -45,10 +49,20 @@ export interface PermissionPlan {
     unattended?: boolean
     /** Project files that are there from this turn on. */
     adds?: Record<string, string>
+    /** What happened since the turn before. */
+    after?: 'restart' | 'idle-close' | 'agent-died'
   }[]
-  refusesMode?: boolean
-  /** The agent loads the plugin Roo gives OpenCode, as the real one does. */
-  loadsPlugin?: boolean
+  /** A message the agent answers with an error. */
+  refuses?: 'session/set_mode' | 'session/load'
+  /**
+   * Whether the agent loads the plugin Roo gives OpenCode, as the real one
+   * does; a list says so for each start.
+   */
+  loadsPlugin?: boolean | boolean[]
+  /** An OpenCode of an earlier Roo said that it asks. */
+  hasOldProof?: boolean
+  /** What the agent calls itself when it starts. */
+  agentName?: string
   stallMs?: number
   /** Files of the folder the agent works in, by their path. */
   project?: Record<string, string>
@@ -66,6 +80,8 @@ export interface PermissionResult {
     answer?: string
   }[]
   openQuestions: number
+  /** Files in which an OpenCode said that it asks, once all is over. */
+  proofs: string[]
 }
 
 const plan = JSON.parse(await Bun.stdin.text()) as PermissionPlan
@@ -81,32 +97,50 @@ function addToProject(files: Record<string, string> = {}): void {
 }
 
 addToProject(plan.project)
-const runtime = new AcpAgentRuntime({
-  serverPort: 1,
-  rooDir: dir,
-  stateDir: join(dir, 'state'),
-  stallTimeoutMs: plan.stallMs ?? 60_000,
-  cancelGraceMs: 1_000,
-  createProvider: (settings) =>
-    createAcpxProvider({
-      ...settings,
-      // Never the real CLI: only what Roo would have handed it.
-      agentRegistryOverrides: {
-        [settings.agent]: [
-          process.execPath,
-          join(import.meta.dir, 'asking-acp-agent.ts'),
-        ],
-      },
-      agentProcessEnv: {
-        ...launchEnv(settings.agentRegistryOverrides?.[settings.agent]),
-        ...settings.agentProcessEnv,
-        ASKING_STEPS: JSON.stringify(plan.turns.map(({ steps }) => steps)),
-        ASKING_LOG: log,
-        ...(plan.refusesMode && { ASKING_REFUSES_MODE: '1' }),
-        ...(plan.loadsPlugin && { ASKING_LOADS_PLUGIN: '1' }),
-      },
+const IDLE_MS = 300
+const startRoo = () =>
+  new AcpAgentRuntime({
+    serverPort: 1,
+    rooDir: dir,
+    stateDir: join(dir, 'state'),
+    stallTimeoutMs: plan.stallMs ?? 60_000,
+    cancelGraceMs: 1_000,
+    ...(plan.turns.some(({ after }) => after === 'idle-close') && {
+      idleTimeoutMs: IDLE_MS,
     }),
-})
+    createProvider: (settings) =>
+      createAcpxProvider({
+        ...settings,
+        // Never the real CLI: only what Roo would have handed it.
+        agentRegistryOverrides: {
+          [settings.agent]: [
+            process.execPath,
+            join(import.meta.dir, 'asking-acp-agent.ts'),
+          ],
+        },
+        agentProcessEnv: {
+          ...launchEnv(settings.agentRegistryOverrides?.[settings.agent]),
+          ...settings.agentProcessEnv,
+          ASKING_STEPS: JSON.stringify(plan.turns.map(({ steps }) => steps)),
+          ASKING_LOG: log,
+          ASKING_LOADS_PLUGIN: JSON.stringify([plan.loadsPlugin ?? []].flat()),
+          ...(plan.refuses && { ASKING_REFUSES: plan.refuses }),
+          ...(plan.agentName && { ASKING_NAME: plan.agentName }),
+        },
+      }),
+  })
+let runtime = startRoo()
+const proofs = openCodeAsking({
+  env: {},
+  rooDir: dir,
+  sessionKey: deriveAcpSessionKey('asking', 'c1'),
+  servers: [],
+  isOpenCode: true,
+}).ready
+if (plan.hasOldProof) {
+  mkdirSync(proofs, { recursive: true })
+  writeFileSync(join(proofs, 'old'), '')
+}
 
 /** Variables Roo puts before the CLI's command (`env A=b npx ...`). */
 function launchEnv(command: string | string[] | undefined) {
@@ -136,7 +170,14 @@ async function runTurn({
   stopAfterMs,
   unattended,
   adds,
+  after,
 }: PermissionPlan['turns'][number]): Promise<PermissionResult['turns'][0]> {
+  if (after === 'restart') {
+    await runtime.closeAllForAgent('asking')
+    runtime = startRoo()
+  } else if (after) {
+    await Bun.sleep(IDLE_MS * 4)
+  }
   addToProject(adds)
   const conversationId = 'c1'
   let mode = accessMode
@@ -209,6 +250,7 @@ const result: PermissionResult = {
     .split('\n')
     .map((line) => JSON.parse(line)),
   openQuestions,
+  proofs: existsSync(proofs) ? readdirSync(proofs) : [],
 }
 rmSync(dir, { recursive: true, force: true })
 process.stdout.write(`\nRESULT ${JSON.stringify(result)}\n`)

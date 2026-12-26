@@ -239,33 +239,11 @@ describe('how a CLI agent is started in Auto and Manual', () => {
   it('does not use an agent that cannot be made to ask', async () => {
     const result = await probe({
       agent: 'claude',
-      refusesMode: true,
+      refuses: 'session/set_mode',
       turns: [{ accessMode: 'auto', steps: asks('one') }],
     })
     expect(result.turns[0]?.reply).toBe(`failed:${ACP_CANNOT_ASK_MESSAGE}`)
     expect(answersOf(result)).toEqual([])
-  }, 60_000)
-
-  it('starts OpenCode in Auto and Manual only with the plugin that asks', async () => {
-    const start = (accessMode: 'auto' | 'full', loadsPlugin: boolean) =>
-      probe({
-        command: 'opencode acp',
-        loadsPlugin,
-        turns: [{ accessMode, steps: asks('npm test'), user: ['yes'] }],
-      })
-    const [loaded, missing, full] = await Promise.all([
-      start('auto', true),
-      start('auto', false),
-      start('full', false),
-    ])
-    expect(loaded.turns[0]?.questions).toHaveLength(1)
-    expect(loaded.turns[0]?.reply).toBe('[once]')
-    expect(missing.turns[0]?.reply).toContain(OPENCODE_CANNOT_ASK_MESSAGE)
-    expect(missing.agent.map(({ method }) => method)).not.toContain(
-      'session/prompt',
-    )
-    expect(full.turns[0]?.questions).toEqual([])
-    expect(full.agent[0]?.started?.openCode).not.toContain('opencode-asking')
   }, 60_000)
 
   it('does not offer to write files or run commands in its place', async () => {
@@ -281,6 +259,153 @@ describe('how a CLI agent is started in Auto and Manual', () => {
       fs: { writeTextFile: true },
       terminal: true,
     })
+  }, 60_000)
+})
+
+describe('OpenCode, which asks only with a plugin', () => {
+  type Turn = PermissionPlan['turns'][number]
+  const openCode = (
+    turns: [Turn['accessMode'], after?: Turn['after']][],
+    plan: Partial<PermissionPlan> = {},
+  ) =>
+    probe({
+      command: 'opencode acp',
+      loadsPlugin: true,
+      ...plan,
+      turns: turns.map(([accessMode, after], index) => ({
+        accessMode,
+        after,
+        // A new one each time: a yes counts for the same command again.
+        steps: asks(`npm run step-${index}`),
+        user: ['yes'],
+      })),
+    })
+  const cards = ({ turns }: PermissionResult) =>
+    turns.map(({ questions }) => questions.length)
+  const replies = ({ turns }: PermissionResult) =>
+    turns.map(({ reply }) => reply)
+  /** The agent's starts and the messages it got since, one line per start. */
+  const starts = ({ agent }: PermissionResult) =>
+    agent
+      .map(({ started, method }) => (started ? '\nstart' : (method ?? '')))
+      .filter((word) => /start|session\/(new|load|prompt)/.test(word))
+      .join(' ')
+      .trim()
+      .split(' \n')
+
+  it('gets the prompt in Auto and Manual only once it asks', async () => {
+    const [loaded, missing, full] = await Promise.all([
+      openCode([['auto']]),
+      openCode([['auto'], ['auto']], { loadsPlugin: false }),
+      openCode([['full']], { loadsPlugin: false }),
+    ])
+    expect(cards(loaded)).toEqual([1])
+    expect(replies(loaded)).toEqual(['[once]'])
+    expect(replies(missing)).toEqual([
+      `error:${OPENCODE_CANNOT_ASK_MESSAGE}`,
+      `error:${OPENCODE_CANNOT_ASK_MESSAGE}`,
+    ])
+    expect(starts(missing)).toEqual(['start session/new'])
+    expect(cards(full)).toEqual([0])
+    expect(replies(full)).toEqual(['[once]'])
+    expect(full.agent[0]?.started?.openCode).not.toContain('opencode-asking')
+    expect(full.turns[0]?.ms).toBeLessThan(10_000)
+  }, 60_000)
+
+  it.each<[string, [Turn['accessMode'], Turn['after']?][], number[]]>([
+    ['from Full access to Auto', [['full'], ['auto']], [0, 1]],
+    ['from Full access to Manual', [['full'], ['manual']], [0, 1]],
+    [
+      'back and forth',
+      [['manual'], ['full'], ['auto'], ['auto']],
+      [1, 0, 1, 1],
+    ],
+    ['after Roo restarted', [['auto'], ['auto', 'restart']], [1, 1]],
+    ['after an idle close', [['manual'], ['manual', 'idle-close']], [1, 1]],
+  ])(
+    'goes on with a saved chat %s',
+    async (_name, turns, expected) => {
+      const result = await openCode(turns)
+      expect(cards(result)).toEqual(expected)
+      expect(replies(result)).toEqual(turns.map(() => '[once]'))
+      // The saved session, not a new one that has forgotten the chat.
+      expect(starts(result)[1]).toStartWith('start session/load session/prompt')
+    },
+    60_000,
+  )
+
+  it('goes on when OpenCode refuses to load the saved chat', async () => {
+    const result = await openCode([['full'], ['auto']], {
+      refuses: 'session/load',
+    })
+    expect(cards(result)).toEqual([0, 1])
+    expect(replies(result)).toEqual(['[once]', '[once]'])
+  }, 60_000)
+
+  it.each<'now' | 'later'>(['now', 'later'])(
+    'checks again when OpenCode died (%s) and is started again',
+    async (dies) => {
+      const turns: Turn[] = [
+        {
+          accessMode: 'auto',
+          steps: [...asks('npm test'), { dies }],
+          user: ['yes'],
+        },
+        {
+          accessMode: 'auto',
+          after: 'agent-died',
+          steps: asks('npm start'),
+          user: ['yes'],
+        },
+      ]
+      const [asksAgain, missing] = await Promise.all([
+        probe({ command: 'opencode acp', loadsPlugin: true, turns }),
+        probe({ command: 'opencode acp', loadsPlugin: [true, false], turns }),
+      ])
+      expect(cards(asksAgain)).toEqual([1, 1])
+      expect(replies(asksAgain)[1]).toBe('[once]')
+      expect(replies(missing)[1]).toBe(`error:${OPENCODE_CANNOT_ASK_MESSAGE}`)
+      expect(starts(missing)[1]).toBe('start session/load')
+    },
+    60_000,
+  )
+
+  it('takes nothing an earlier start left behind, and clears it', async () => {
+    const [loaded, missing] = await Promise.all([
+      openCode([['auto']], { hasOldProof: true }),
+      openCode([['auto']], { hasOldProof: true, loadsPlugin: false }),
+    ])
+    expect(replies(loaded)).toEqual(['[once]'])
+    expect(replies(missing)).toEqual([`error:${OPENCODE_CANNOT_ASK_MESSAGE}`])
+    expect([loaded.proofs, missing.proofs]).toEqual([[], []])
+  }, 60_000)
+
+  it('is recognised by its own name when the command hides it', async () => {
+    const hidden = { command: './my-agent.sh', agentName: 'OpenCode' }
+    const [loaded, missing, other] = await Promise.all([
+      openCode([['auto']], hidden),
+      openCode([['auto']], { ...hidden, loadsPlugin: false }),
+      openCode([['auto']], {
+        ...hidden,
+        agentName: 'Goose',
+        loadsPlugin: false,
+      }),
+    ])
+    expect(replies(loaded)).toEqual(['[once]'])
+    expect(replies(missing)).toEqual([`error:${OPENCODE_CANNOT_ASK_MESSAGE}`])
+    expect(starts(missing)).toEqual(['start session/new'])
+    expect(replies(other)).toEqual(['[once]'])
+  }, 60_000)
+
+  it('ends the wait at once when the user stops', async () => {
+    const result = await probe({
+      command: 'opencode acp',
+      turns: [{ accessMode: 'auto', steps: [], stopAfterMs: 4_000 }],
+    })
+    expect(result.turns[0]?.ended).toBe(true)
+    expect(result.turns[0]?.ms).toBeLessThan(9_000)
+    expect(result.turns[0]?.reply).toBe('')
+    expect(starts(result)).toEqual(['start session/new'])
   }, 60_000)
 })
 

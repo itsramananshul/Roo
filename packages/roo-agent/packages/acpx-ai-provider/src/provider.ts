@@ -15,6 +15,7 @@ import {
   createAgentRegistry,
   createFileSessionStore,
 } from 'acpx/runtime'
+import { checkAgentStarts } from './agent-start'
 import { sendClaudeSettings } from './claude-settings'
 import { AcpxLanguageModel } from './language-model'
 import { toRuntimeMcpServers } from './mcp-servers'
@@ -55,7 +56,7 @@ export class AcpxProvider {
     new EventEmitter<AcpxProviderEvents>()
 
   private runtimeInstance: AcpRuntime | null
-  private claudeSettingsSent: Promise<void> | null = null
+  private runtimeExtended: Promise<void> | null = null
   private readonly handles = new Map<string, ResolvedHandle>()
   private readonly usedKeys = new Set<string>()
   private readonly lastUsage = new Map<string, AcpxUsageSnapshot>()
@@ -101,13 +102,8 @@ export class AcpxProvider {
 
     let cached = this.handles.get(sessionKey)
     if (!cached || cached.agent !== agent) {
-      if (this.settings.claudeSettings) {
-        this.claudeSettingsSent ??= sendClaudeSettings(
-          this.runtime,
-          this.settings.claudeSettings,
-        )
-        await this.claudeSettingsSent
-      }
+      this.runtimeExtended ??= this.extendRuntime()
+      await this.runtimeExtended
       const handle = await this.runtime.ensureSession({
         sessionKey,
         agent,
@@ -401,6 +397,13 @@ export class AcpxProvider {
       return { ok: true, message: 'no doctor implementation in this runtime' }
     }
     return await doctorImpl.call(this.runtime)
+  }
+
+  /** Adds what acpx has no option for, before it creates its first client. */
+  private async extendRuntime(): Promise<void> {
+    const { claudeSettings, onAgentStart } = this.settings
+    if (claudeSettings) await sendClaudeSettings(this.runtime, claudeSettings)
+    if (onAgentStart) await checkAgentStarts(this.runtime, onAgentStart)
   }
 
   private buildRuntimeOptions(): AcpRuntimeOptions {

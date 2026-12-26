@@ -1,14 +1,11 @@
 import type { AcpRuntime } from 'acpx/runtime'
+import { extendClients } from './extend-clients'
 
 type Meta = Record<string, unknown>
 
-/** The parts of acpx's runtime this needs; acpx does not export them. */
-interface RuntimeInternals {
-  getManager?: () => Promise<{
-    createClient?: (options: unknown) => {
-      sessionMeta?: () => Meta | undefined
-    }
-  }>
+/** The part of acpx's client this needs. */
+interface Client {
+  sessionMeta?: () => Meta | undefined
 }
 
 /**
@@ -24,16 +21,12 @@ export async function sendClaudeSettings(
   runtime: AcpRuntime,
   settings: Meta,
 ): Promise<void> {
-  const manager = await (runtime as RuntimeInternals).getManager?.()
-  const create = manager?.createClient?.bind(manager)
-  if (!manager || !create) throw unsupported()
-  manager.createClient = (options) => {
-    const client = create(options)
+  const extend = (client: Client) => {
     const sessionMeta = client.sessionMeta?.bind(client)
     if (!sessionMeta) throw unsupported()
     client.sessionMeta = () => withSettings(sessionMeta(), settings)
-    return client
   }
+  await extendClients(runtime, extend, unsupported)
 }
 
 function withSettings(meta: Meta = {}, settings: Meta): Meta {

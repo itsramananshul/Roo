@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import {
   existsSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   statSync,
@@ -17,9 +18,10 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
-  forgetOpenCodeReady,
-  isOpenCodeReady,
-  withOpenCodeAsking,
+  forgetOpenCodeStarts,
+  OPENCODE_CANNOT_ASK_MESSAGE,
+  openCodeAsking,
+  startOpenCodeAsking,
 } from '../../../../src/lib/agents/acp/opencode-asking'
 import {
   decide1,
@@ -34,13 +36,24 @@ beforeEach(() => {
 })
 afterEach(() => rmSync(rooDir, { recursive: true, force: true }))
 
-function asking(content?: string, servers: string[] = [], sessionKey = 'one') {
-  return withOpenCodeAsking({
-    env: { MY_KEY: 'v', ...(content && { OPENCODE_CONFIG_CONTENT: content }) },
+function session(
+  content?: string,
+  servers: string[] = [],
+  sessionKey = 'one',
+  isOpenCode = true,
+) {
+  return openCodeAsking({
+    env: content ? { OPENCODE_CONFIG_CONTENT: content } : {},
     rooDir,
     sessionKey,
     servers,
+    isOpenCode,
   })
+}
+
+/** One start of OpenCode; it does not wait long for the plugin. */
+function asking(...input: Parameters<typeof session>) {
+  return startOpenCodeAsking(session(...input), 0)
 }
 
 /** The settings as OpenCode 1 has them once Roo's plugin has seen them. */
@@ -55,27 +68,26 @@ async function settled(
   return result
 }
 
-describe('withOpenCodeAsking', () => {
+describe('starting OpenCode so that it asks', () => {
   it("adds Roo's plugin and keeps the rest of the settings", async () => {
     const { env } = await asking(
       '{ /* mine */ "plugin": ["theirs"], "permission": {"bash": "allow"}, }',
     )
-    expect(env.MY_KEY).toBe('v')
     const { plugin, ...rest } = JSON.parse(env.OPENCODE_CONFIG_CONTENT ?? '')
     expect(rest).toEqual({ permission: { bash: 'allow' } })
     expect(plugin).toHaveLength(2)
     expect(plugin[0]).toBe('theirs')
   })
 
-  it('gives a session the same settings each time, and its own file', async () => {
-    const first = await asking()
-    expect(await asking()).toEqual(first)
-    expect((await asking(undefined, [], 'two')).ready).not.toBe(first.ready)
+  it('needs the same for a session each time, so its agent is kept', () => {
+    expect(session()).toEqual(session())
+    expect(session(undefined, [], 'two').ready).not.toBe(session().ready)
   })
 
   it('leaves settings alone that OpenCode cannot read', async () => {
-    const { env } = await asking('{ "permission": ')
-    expect(env.OPENCODE_CONFIG_CONTENT).toBe('{ "permission": ')
+    const { env, ready } = await asking('{ "permission": ')
+    expect(env).toEqual({})
+    await expect(ready()).rejects.toThrow(OPENCODE_CANNOT_ASK_MESSAGE)
   })
 
   it('repairs a changed plugin, and does not touch an unchanged one', async () => {
@@ -90,28 +102,62 @@ describe('withOpenCodeAsking', () => {
     expect(readFileSync(file, 'utf8')).toBe(source)
   })
 
-  it('is ready only once the plugin of this start has run', async () => {
-    const { env, ready } = await asking()
-    expect(await isOpenCodeReady(ready, undefined, 0)).toBe(false)
-    const { plugin, options } = await pluginOf(env.OPENCODE_CONFIG_CONTENT)
+  it('is ready once the plugin has run, also when it was late', async () => {
+    const one = await asking()
+    const { plugin, options } = await pluginOf(one.env.OPENCODE_CONFIG_CONTENT)
     const hooks = await plugin.server({}, options)
-    expect(existsSync(ready)).toBe(false)
+    await expect(one.ready()).rejects.toThrow(OPENCODE_CANNOT_ASK_MESSAGE)
     await hooks.config({})
-    expect(await isOpenCodeReady(ready, undefined, 0)).toBe(true)
-    await forgetOpenCodeReady(ready)
-    expect(await isOpenCodeReady(ready, undefined, 0)).toBe(false)
-    await start2(env.OPENCODE_CONFIG_CONTENT)
-    expect(await isOpenCodeReady(ready, undefined, 0)).toBe(true)
+    await one.ready()
+    await one.ready()
+    const two = await asking()
+    await start2(two.env.OPENCODE_CONFIG_CONTENT)
+    await two.ready()
+  })
+
+  it('does not take one start for another', async () => {
+    const [earlier, later] = [await asking(), await asking()]
+    await start2(earlier.env.OPENCODE_CONFIG_CONTENT)
+    await expect(later.ready()).rejects.toThrow(OPENCODE_CANNOT_ASK_MESSAGE)
+    await earlier.ready()
+  })
+
+  it('leaves no files of earlier starts behind', async () => {
+    const mine = session()
+    const [used, unused] = [await asking(), await asking()]
+    await start2(used.env.OPENCODE_CONFIG_CONTENT)
+    await start2(unused.env.OPENCODE_CONFIG_CONTENT)
+    expect(readdirSync(mine.ready)).toHaveLength(2)
+    await used.ready()
+    expect(readdirSync(mine.ready)).toHaveLength(1)
+    await forgetOpenCodeStarts(mine)
+    expect(existsSync(mine.ready)).toBe(false)
+  })
+
+  it('goes by the name an unknown agent gives itself', async () => {
+    const { env, ready } = await asking(undefined, [], 'one', false)
+    expect(env.OPENCODE_CONFIG_CONTENT).toContain('opencode-asking')
+    await ready('Goose')
+    await ready()
+    await expect(ready('OpenCode')).rejects.toThrow(OPENCODE_CANNOT_ASK_MESSAGE)
   })
 
   it('stops waiting when the user stops', async () => {
-    const waiting = isOpenCodeReady(
-      join(rooDir, 'never'),
-      AbortSignal.timeout(50),
-    )
-    await expect(waiting).rejects.toThrow()
+    const { ready } = await startOpenCodeAsking(session())
+    await expect(ready('', AbortSignal.timeout(50))).rejects.toThrow('aborted')
   })
 })
+
+/** The command OpenCode 1 gets to see and to run. */
+async function sent(command: string): Promise<string> {
+  const { env } = await asking()
+  const { plugin, options } = await pluginOf(env.OPENCODE_CONFIG_CONTENT)
+  const hooks = await plugin.server({}, options)
+  await hooks.config({})
+  const args = { command }
+  await hooks['tool.execute.before']({ tool: 'bash' }, { args })
+  return args.command
+}
 
 describe('the plugin in OpenCode 1', () => {
   const push = 'git push origin main'
@@ -194,10 +240,10 @@ describe('the plugin in OpenCode 1', () => {
     expect(decide1(now, 'skill')).toBe('ask')
   })
 
-  it.each([
-    ['with the reason', false],
-    ['also when that way is gone', true],
-  ])('refuses what a sub-agent asks, %s', async (_name, gone) => {
+  it.each<[string, { gone?: boolean }]>([
+    ['with the reason', {}],
+    ['also when that way is gone', { gone: true }],
+  ])('refuses what a sub-agent asks, %s', async (_name, { gone }) => {
     const { env } = await asking()
     const { plugin, options } = await pluginOf(env.OPENCODE_CONFIG_CONTENT)
     const refused: unknown[] = []
@@ -205,9 +251,10 @@ describe('the plugin in OpenCode 1', () => {
       {
         client: {
           session: {
-            get: async ({ path }: { path: { id: string } }) => ({
-              data: path.id === 'sub' ? { parentID: 'main' } : {},
-            }),
+            get: async ({ path }: { path: { id: string } }) => {
+              if (path.id === 'main') return { data: {} }
+              return { data: { parentID: 'main' } }
+            },
           },
           postSessionIdPermissionsPermissionId: async (input: unknown) =>
             refused.push(input),
@@ -236,7 +283,7 @@ describe('the plugin in OpenCode 1', () => {
             path: { requestID: 'p2' },
             body: {
               reply: 'reject',
-              message: expect.stringContaining('main agent'),
+              message: expect.stringContaining('from a sub-agent'),
             },
           },
     ])
@@ -265,12 +312,7 @@ describe('the plugin in OpenCode 1', () => {
     ['cd src', false],
     ['./build.sh > log.txt', false],
   ])('makes OpenCode see a program in %p', async (command, changed) => {
-    const { env } = await asking()
-    const { plugin, options } = await pluginOf(env.OPENCODE_CONFIG_CONTENT)
-    const hooks = await plugin.server({}, options)
-    const args = { command }
-    await hooks['tool.execute.before']({ tool: 'bash' }, { args })
-    expect(args.command).toBe(changed ? `true; ${command}` : command)
+    expect(await sent(command)).toBe(changed ? `true; ${command}` : command)
   })
 })
 

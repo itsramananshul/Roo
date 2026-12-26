@@ -10,6 +10,7 @@ import { homedir, tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { HOST_ACP_ADAPTER_CONFIG } from '../../../../src/lib/agents/host-acp/config'
 import {
+  addSpawnEnv,
   type ResolveAcpSpawnCommandInput,
   resolveAcpSpawnCommand,
 } from '../../../../src/lib/agents/host-acp/launcher'
@@ -671,3 +672,30 @@ describe.skipIf(process.platform === 'win32')(
     )
   },
 )
+
+describe('addSpawnEnv', () => {
+  it.each(['win32', 'darwin'] as const)(
+    'gives one start of a command on %s its own value',
+    (platform) => {
+      const { env } = resolveAcpSpawnCommand({
+        agentType: 'custom',
+        customCommand: 'my-agent',
+        spawnEnv: { MINE: 'kept', EACH_START: 'old' },
+        platform,
+        resolveBundledBun: stubBunMissing,
+        resolveLoginShellPath: noLoginPath,
+      })
+      const added = addSpawnEnv(env, { EACH_START: 'new' })
+      // What the Windows environment launcher makes of it.
+      const { ROO_AGENT_SPAWN_ENV: wrapped = '{}', ...rest } = added
+      expect({ ...rest, ...JSON.parse(wrapped) }).toEqual({
+        MINE: 'kept',
+        EACH_START: 'new',
+      })
+    },
+  )
+
+  it('needs no variables to begin with', () => {
+    expect(addSpawnEnv(undefined, { A: 'b' })).toEqual({ A: 'b' })
+  })
+})
