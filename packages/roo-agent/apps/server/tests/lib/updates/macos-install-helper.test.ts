@@ -14,6 +14,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   renameSync,
@@ -42,7 +43,7 @@ function plist(bundleId: string): string {
 /**
  * Writes a minimal Roo.app. Its launch.sh records in the home folder which
  * build was started, from where, whether the tabs were marked by then and
- * whether the helper allowed the start.
+ * whether the helper allowed the start. Then it runs the browser for 3 s.
  */
 function writeBundle(path: string, marker: string, bundleId = 'com.roo.app') {
   mkdirSync(join(path, 'Contents/MacOS'), { recursive: true })
@@ -60,8 +61,9 @@ app="\${0%/Contents/*}"
 tabs=no; [ -e "$HOME/Library/Application Support/Roo/profile/restore-tabs-once" ] && tabs=yes
 allowed=no; [ -e "$HOME/../open-allowed" ] && allowed=yes
 echo "${marker} from \${app##*/}, tabs $tabs, allowed $allowed" >>"$HOME/starts.log"
+${marker === 'NO BROWSER' ? '' : '/bin/bash "$app/Contents/Resources/Browser.app/Contents/MacOS/fake-browser" & browser=$!'}
 /bin/sleep 3
-:
+kill $browser
 `,
   )
   chmodSync(join(path, 'Contents/Resources/launch.sh'), 0o755)
@@ -226,6 +228,7 @@ fi`,
       ROO_UPDATE_RESULT: s.resultPath,
       ROO_UPDATE_RELAUNCH: '1',
       ROO_UPDATE_QUIT_GRACE: '5',
+      ROO_UPDATE_SETTLE: '1',
       ...extraEnv,
     },
   }
@@ -384,6 +387,7 @@ writeFileSync(${JSON.stringify(readyFile)}, '')
 let goodRelease = ''
 let badRelease = ''
 let tamperedRelease = ''
+let silentRelease = ''
 const children: ChildProcess[] = []
 
 beforeAll(() => {
@@ -391,6 +395,7 @@ beforeAll(() => {
   goodRelease = buildRelease('good', 'NEW BUILD')
   badRelease = buildRelease('bad', 'WRONG APP', 'com.example.other')
   tamperedRelease = buildRelease('tampered', 'NEW BUILD', undefined, true)
+  silentRelease = buildRelease('silent', 'NO BROWSER')
 }, 120_000)
 
 afterAll(() => {
@@ -755,7 +760,60 @@ exec /usr/bin/touch "$@"`,
     }
   }, 60_000)
 
-  it('leaves no old result behind when it is killed', async () => {
+  it('still opens Roo when it is stopped just as it finishes', async () => {
+    const s = scenario('stop-at-the-end', goodRelease)
+    await devToolsBrowser(s)
+    const hit = join(s.dir, 'stopped')
+    const result = runHelper(
+      s,
+      {},
+      {
+        '  trap : TERM': `  [ -e "${hit}" ] || { : >"${hit}"; kill -TERM $$; }
+  trap : TERM`,
+      },
+    )
+    expect(existsSync(hit)).toBe(true)
+    expect(JSON.parse(readFileSync(s.resultPath, 'utf8')).result).toBe('ok')
+    expect(result.status).toBe(0)
+    expect(await starts(s)).toEqual([
+      'NEW BUILD from Roo.app, tabs yes, allowed yes',
+    ])
+  }, 60_000)
+
+  // macOS opens links with any copy of the browser it finds, also with the one
+  // in Roo.app.previous, which then starts without Roo's profile and server.
+  it('removes the old version once the new one runs', async () => {
+    const s = scenario('no-old-copy', goodRelease)
+    await devToolsBrowser(s)
+    writeBundle(`${s.target}.previous`, 'FROM AN EARLIER UPDATE')
+    expect(runHelper(s).status).toBe(0)
+    expect(await starts(s)).toHaveLength(1)
+    expect(readdirSync(join(s.target, '..'))).toEqual(['Roo.app'])
+  }, 60_000)
+
+  it('keeps the old version when the new one shows no browser', async () => {
+    const s = scenario('silent-start', silentRelease)
+    await devToolsBrowser(s)
+    expect(runHelper(s).status).toBe(0)
+    expect(launchMarker(s.target)).toContain('NO BROWSER')
+    expect(launchMarker(`${s.target}.previous`)).toContain('OLD BUILD')
+  }, 60_000)
+
+  it('never removes a neighbour that is not Roo', async () => {
+    const s = scenario('neighbour', goodRelease)
+    await devToolsBrowser(s)
+    for (const name of ['previous', 'new']) {
+      writeBundle(`${s.target}.${name}`, `THEIRS ${name}`, 'com.example.other')
+    }
+    expect(runHelper(s).status).toBe(0)
+    expect(launchMarker(s.target)).toContain('NEW BUILD')
+    for (const name of ['previous', 'new']) {
+      expect(launchMarker(`${s.target}.${name}`)).toContain(`THEIRS ${name}`)
+    }
+    expect(readdirSync(join(s.target, '..'))).toHaveLength(3)
+  }, 60_000)
+
+  it('leaves no old result behind when it is killed, and clears up next time', async () => {
     const s = scenario('killed-early', goodRelease)
     await devToolsBrowser(s)
     writeFileSync(
@@ -765,6 +823,10 @@ exec /usr/bin/touch "$@"`,
     const ditto = standIn(s, 'ditto', 'kill -KILL $PPID')
     runHelper(s, { ROO_UPDATE_DITTO: ditto })
     expect(existsSync(s.resultPath)).toBe(false)
+    expect(existsSync(`${s.target}.new`)).toBe(true)
+    // The next one knows the rest of the copy for its own.
+    expect(runHelper(s).status).toBe(0)
+    expect(readdirSync(join(s.target, '..'))).toEqual(['Roo.app'])
   }, 60_000)
 
   it('has a Roo.app at every moment of the swap', async () => {
@@ -783,8 +845,7 @@ exec /usr/bin/touch "$@"`,
     writeBundle(`${s.target}.new`, 'HALF COPY')
     expect(runHelper(s).status).toBe(0)
     expect(launchMarker(s.target)).toContain('NEW BUILD')
-    expect(launchMarker(`${s.target}.previous`)).toContain('OLD BUILD')
-    expect(existsSync(`${s.target}.new`)).toBe(false)
+    expect(readdirSync(join(s.target, '..'))).toEqual(['Roo.app'])
   }, 60_000)
 
   it('finds Roo and its profile in folders with accents', async () => {
