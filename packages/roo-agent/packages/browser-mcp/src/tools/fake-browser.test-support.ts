@@ -51,12 +51,14 @@ function locationOf(url: string): {
   href: string
   origin: string
   pathname: string
+  search: string
 } {
   try {
     const parsed = new URL(url)
-    return { href: url, origin: parsed.origin, pathname: parsed.pathname }
+    const { origin, pathname, search } = parsed
+    return { href: url, origin, pathname, search }
   } catch {
-    return { href: url, origin: '', pathname: '' }
+    return { href: url, origin: '', pathname: '', search: '' }
   }
 }
 

@@ -142,7 +142,8 @@ interface ProbeResult {
  * block looks like this one's (same tag and class, also one level up) and says
  * something else. A "Delete" for ticked rows acts on those; the unticked rows
  * are the other things. Buttons that order or pay never get a place: a page can
- * show the same order's button twice.
+ * show the same order's button twice. A button that buys one product also counts
+ * which one the page names; other numbers there can change for the same order.
  * ES5 on purpose: it runs in whatever page the agent is on.
  */
 export const COMMIT_PROBE_FN = `function(mode){
@@ -316,6 +317,26 @@ export const COMMIT_PROBE_FN = `function(mode){
     }
     return {around:around,self:others.length?self:'',others:others};
   }
+  // The product a page is about: a hidden field, else the address. Only names
+  // that mean a product: a session or order number is new on every try.
+  function productOf(scope,path){
+    var id=/^(id|sku|asin|pid|(product|item|variant|offer|listing|event|course|ticket|room)([-_]?(id|no|nr|number|code|sku))?)$/i;
+    if(/(^|[^a-z])(checkout|cart|basket|payment|order)s?(?![a-z])/i.test(path))return '';
+    var out=[],i,f,hidden=scope?scope.querySelectorAll('input[type="hidden"]'):[];
+    for(i=0;i<hidden.length&&i<MAX_FIELDS;i++){
+      f=norm(attr(hidden[i],'name'));
+      if(f.toLowerCase()!=='id'&&id.test(f)&&hidden[i].value)out.push(norm(hidden[i].value).slice(0,200));
+    }
+    if(out.length)return out.join('\\n');
+    var parts=((typeof location!=='undefined'&&location.search)||'').slice(1).split('&');
+    for(i=0;i<parts.length;i++){
+      var at=parts[i].indexOf('=');
+      if(at>0&&id.test(parts[i].slice(0,at))&&parts[i].slice(at+1))out.push(parts[i].slice(at+1).slice(0,200));
+    }
+    if(out.length)return out.sort().join('\\n');
+    var named=/\\/(?:p|dp|ip|itm|items?|products?|listings?|events?|courses?)\\/([^\\/]+)/i.exec(path);
+    return named?named[1].slice(0,200):'';
+  }
   function result(control,label){
     var scope=scopeOf(control),path=(typeof location!=='undefined'&&location.pathname)||'';
     var row=!scope&&control.closest?control.closest('tr,li,article,[role="row"],[role="listitem"],[role="article"]'):null;
@@ -325,6 +346,10 @@ export const COMMIT_PROBE_FN = `function(mode){
     if(!scope&&/^(send|post|publish|tweet|reply|submit|schedule send)(?![a-z0-9])/.test(name)&&!/money|pay|order|purchase|transfer|booking/.test(name)){
       var typed=values(row||(control.getRootNode&&control.getRootNode())||control.ownerDocument,true);
       if(norm(typed))basis+='\\ntyped:'+typed;
+    }
+    if(/^(buy|purchase|order now|book|reserve|register|sign up)(?![a-z0-9])/.test(name)){
+      var product=productOf(scope,path);
+      if(product)basis+='\\nproduct:'+product;
     }
     return {label:label.slice(0,200),fingerprint:fnv(basis,2166136261)+fnv(basis,84696351),
       origin:(typeof location!=='undefined'&&location.origin)||'',
