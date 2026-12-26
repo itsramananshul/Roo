@@ -75,6 +75,21 @@ export async function claimScheduledRun(
   return response.json()
 }
 
+/**
+ * Tells the server which runs this profile gets to one after another, so that
+ * no other profile does them in the meantime. Replaces the previous list.
+ */
+export async function announceScheduledRuns(
+  worker: ThisWorker,
+  runs: Array<{ jobId: string; slot: string }>,
+): Promise<void> {
+  const client = await jobsClient()
+  const response = await client.upcoming.$post({ json: { worker, runs } })
+  if (!response.ok) {
+    throw new Error(`Failed to announce scheduled runs (${response.status})`)
+  }
+}
+
 /** Tells the server how a claimed run ended, so no other profile repeats it. */
 export async function reportScheduledRunOutcome(
   jobId: string,

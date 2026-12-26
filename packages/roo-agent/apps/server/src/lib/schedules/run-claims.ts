@@ -85,8 +85,12 @@ interface LiveRun {
 
 interface Worker extends WorkerIdentity {
   connections: number
+  /** Occurrences it is about to run; see `announce`. */
+  upcoming: Set<string>
   lossTimer?: ReturnType<typeof setTimeout>
 }
+
+const occurrenceKey = (jobId: string, slot: string) => `${jobId} ${slot}`
 
 interface RunClaimsDeps {
   jobs: Pick<ScheduledJobStore, 'get' | 'adopt'>
@@ -152,6 +156,24 @@ export class RunClaims {
     if (worker.connections === 0) this.expectReconnect(worker)
     if (answer.resumed) await this.reopenRow(runId)
     return answer
+  }
+
+  /**
+   * Replaces the list of runs a profile will get to one after another. Of
+   * these, the ones whose home it is wait for it, however long that takes.
+   */
+  async announce(
+    identity: WorkerIdentity,
+    upcoming: ReadonlyArray<{ jobId: string; slot: string }>,
+  ): Promise<void> {
+    const worker = this.worker(identity)
+    if (worker.connections === 0) this.expectReconnect(worker)
+    worker.upcoming = new Set(
+      upcoming.map(({ jobId, slot }) => occurrenceKey(jobId, slot)),
+    )
+    await Promise.all(
+      upcoming.map((run) => this.homeOf({ ...identity, ...run })),
+    )
   }
 
   /** Records how a granted run ended. */
@@ -246,7 +268,9 @@ export class RunClaims {
    * with. A task from before this was recorded gets the first profile that
    * asks and has any.
    */
-  private async homeOf(claim: RunClaim): Promise<string | null> {
+  private async homeOf(
+    claim: Pick<RunClaim, 'jobId' | 'slot' | 'profileId' | 'ownSetup'>,
+  ): Promise<string | null> {
     if (!claim.slot) return null
     const job = await this.deps.jobs.get(claim.jobId)
     if (!job || job.homeProfileId || !claim.ownSetup) {
@@ -257,7 +281,11 @@ export class RunClaims {
   }
 
   private shouldWaitForAnother(claim: RunClaim, home: string | null): boolean {
-    if (!claim.patient || home === claim.profileId) return false
+    if (home === claim.profileId) return false
+    if (home && claim.slot && this.announcedBy(home, claim.jobId, claim.slot)) {
+      return true
+    }
+    if (!claim.patient) return false
     const others = [...this.workers.values()].filter(
       (worker) =>
         worker.connections > 0 && worker.profileId !== claim.profileId,
@@ -266,6 +294,13 @@ export class RunClaims {
     return (
       others.some((worker) => worker.profileId === home) ||
       this.now() - this.startedAt < STARTUP_MS
+    )
+  }
+
+  private announcedBy(profileId: string, jobId: string, slot: string): boolean {
+    const key = occurrenceKey(jobId, slot)
+    return [...this.workers.values()].some(
+      (worker) => worker.profileId === profileId && worker.upcoming.has(key),
     )
   }
 
@@ -284,7 +319,13 @@ export class RunClaims {
       existing.ownSetup = ownSetup
       return existing
     }
-    const worker = { profileId, workerId, ownSetup, connections: 0 }
+    const worker: Worker = {
+      profileId,
+      workerId,
+      ownSetup,
+      connections: 0,
+      upcoming: new Set(),
+    }
     this.workers.set(workerId, worker)
     return worker
   }
