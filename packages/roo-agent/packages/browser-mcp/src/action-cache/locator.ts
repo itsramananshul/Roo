@@ -1,6 +1,7 @@
 import type { AXNode } from '@roo/browser-core/core/snapshot/ax-types'
 import type { RefEntry } from '@roo/browser-core/core/snapshot/refs'
 import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
+import { ROW_LIB, rowLabel } from './row'
 
 /**
  * Locator bundles: several independent ways to find one element again on a
@@ -25,6 +26,11 @@ export interface LocatorBundle {
   /** Visible text (trimmed, bounded). */
   text?: string
   tag?: string
+  /**
+   * Text of the row, list item or card the element is in, when nothing but its
+   * place says which of several it is; see row.ts. Never holds typed text.
+   */
+  row?: string
   /** Viewport box when recorded; a hint for humans, never used to click. */
   bbox?: { x: number; y: number; width: number; height: number }
   /** Page URL shape the element lives on; see urlPatternOf. */
@@ -138,17 +144,21 @@ export function refIdentity(
 export function describeLocator(bundle: LocatorBundle): string {
   const role = bundle.role || bundle.tag || 'element'
   const name = bundle.name || bundle.text
-  return name ? `${role} "${name.slice(0, 80)}"` : role
+  const target = name ? `${role} "${name.slice(0, 80)}"` : role
+  const row = rowLabel(bundle.row, name ?? '')
+  return row ? `${target} in the row "${row}"` : target
 }
 
 /**
  * Runs on the element. Builds a CSS selector that is unique in its document
  * (stable attributes first, then an nth-of-type path), an absolute XPath, the
- * visible text and the viewport box. Ids that look generated (long digit
+ * visible text, the viewport box and, for an element known only by its place,
+ * the text of its row. Ids that look generated (long digit
  * runs, React's `:r1:`) are skipped because they change between visits.
  */
 export const LOCATOR_FN = `function(maxText){
   var el=this,doc=el.ownerDocument||document;
+  ${ROW_LIB}
   function esc(s){return (window.CSS&&CSS.escape)?CSS.escape(s):String(s).replace(/[^a-zA-Z0-9_-]/g,function(c){return '\\\\'+c})}
   function uniq(sel){try{return doc.querySelectorAll(sel).length===1}catch(e){return false}}
   function stableId(id){return id&&!/\\d{3,}|^\\d|[:]/.test(id)&&id.length<64}
@@ -186,7 +196,10 @@ export const LOCATOR_FN = `function(maxText){
   var sensitive=(el.localName==='input'&&(el.type||'').toLowerCase()==='password')||
     /(current-password|new-password|one-time-code|cc-number|cc-csc|cc-exp)/.test(ac);
   var r=el.getBoundingClientRect?el.getBoundingClientRect():{left:0,top:0,width:0,height:0};
-  return {css:css(),xpath:xpath(),text:text,tag:el.localName,sensitive:sensitive,
+  var sel=css(),row;
+  try{var seen=new Map(),block=rowOf(el,seen);
+    if(block&&rowPinned(sel,block,doc)!=='id')row=rowSays(block,seen)||undefined}catch(e){}
+  return {css:sel,xpath:xpath(),row:row,text:text,tag:el.localName,sensitive:sensitive,
     bbox:{x:Math.round(r.left),y:Math.round(r.top),width:Math.round(r.width),height:Math.round(r.height)}};
 }`
 
@@ -282,6 +295,7 @@ export async function captureLocator(
     ...(raw.xpath && { xpath: raw.xpath.slice(0, MAX_SELECTOR_CHARS) }),
     ...(raw.text && { text: raw.text }),
     ...(raw.tag && { tag: raw.tag }),
+    ...(raw.row && { row: raw.row }),
     ...(raw.bbox && { bbox: raw.bbox }),
     urlPattern: urlPatternOf(pageUrl),
     ...(raw.sensitive && { sensitive: true }),

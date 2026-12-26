@@ -47,6 +47,7 @@ import {
   actionCacheRecorder,
   playbookScope,
   type RecordingScope,
+  redactCachedAction,
 } from './action-cache-recorder'
 import { type ActionCacheStore, dbActionCacheStore } from './action-cache-store'
 import {
@@ -61,6 +62,7 @@ import {
   isSubmitLikeStep,
   needsTypedValue,
   originOf,
+  saysSubmit,
 } from './site-recipes'
 
 /** Characters of one remaining step listed when a recipe replay stops. */
@@ -228,7 +230,14 @@ export function createPlaybookReplayTool(
             }
           },
           onUpdate: (index, action, status) =>
-            cache.putStep(target.scope, target.version, index, action, status),
+            cache.putStep(
+              target.scope,
+              target.version,
+              index,
+              redactCachedAction(action),
+              status,
+            ),
+          commits: (action) => saysSubmit(action.locator),
         },
       )
       for (const step of outcome.steps) {
@@ -340,7 +349,8 @@ async function replayRecipe(
   const outcome = await replayActions(actions.slice(0, end), driver, {
     startAt,
     onUpdate: (index, action, status) =>
-      deps.cache.putStep(scope, '', index, action, status),
+      deps.cache.putStep(scope, '', index, redactCachedAction(action), status),
+    commits: (action) => saysSubmit(action.locator),
   })
   for (const step of outcome.steps) {
     if (step.status === 'hit' && step.via === 'css') {

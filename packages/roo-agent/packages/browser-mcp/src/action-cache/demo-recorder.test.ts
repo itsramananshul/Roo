@@ -55,6 +55,15 @@ describe('parseDemoEvent', () => {
     expect(event?.sensitive).toBe(true)
   })
 
+  it('keeps the text of the row a click was in', () => {
+    const event = parseDemoEvent(
+      payload({ type: 'click', name: 'Delete', row: 'Newsletter Delete' }),
+    )
+    expect(event && actionFromEvent(event).locator?.row).toBe(
+      'Newsletter Delete',
+    )
+  })
+
   it('drops unknown event types and malformed payloads', () => {
     expect(parseDemoEvent(payload({ type: 'scroll' }))).toBeNull()
     expect(parseDemoEvent('{not json')).toBeNull()

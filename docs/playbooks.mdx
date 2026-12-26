@@ -52,6 +52,10 @@ cache, with no model call:
 - Before acting, each target's role and name are checked against the page's accessibility
   tree. If the selector drifted but the XPath or text still finds the same element, the step
   runs and the selectors are refreshed (**cache hit**).
+- In a list, a table or a set of cards, Roo also remembers what the row said. If that row has
+  moved, replay follows it. If it is gone, or several rows say the same, replay stops at that
+  step. Steps recorded before Roo remembered rows stop there too if they delete, send, pay
+  or submit something.
 - If no candidate matches, replay stops at that step. The agent looks at the page, does that
   one step, and replay picks up from there. The cache entry is rewritten (**healed**).
 - Steps that type a secret, or a value that was never stored, stop for the agent or for you
