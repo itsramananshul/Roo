@@ -206,3 +206,58 @@ describe('conversation target ownership', () => {
     ).toBe(llm)
   })
 })
+
+describe('restoring while Roo starts', () => {
+  const run = (failures: unknown[], isCancelled = () => false) => {
+    const seen = { fetches: 0, restored: '', error: '' }
+    const done = restoreServerConversation({
+      conversationId: 'a',
+      fetchConversation: async (id) => {
+        const failure = failures[seen.fetches]
+        seen.fetches += 1
+        if (failure) throw failure
+        return { id, messages: [] }
+      },
+      isCancelled,
+      onRestore: ({ id }) => {
+        seen.restored = id
+      },
+      onError: (error) => {
+        seen.error = String(error)
+      },
+      onSettled: () => {},
+      startupWait: { totalMs: 60, everyMs: 5 },
+    })
+    return done.then(() => seen)
+  }
+  const notUpYet = new TypeError('Failed to fetch')
+
+  it('waits for the server instead of failing at once', async () => {
+    expect(await run([notUpYet, notUpYet])).toEqual({
+      fetches: 3,
+      restored: 'a',
+      error: '',
+    })
+  })
+
+  it('gives up when the server never answers', async () => {
+    const seen = await run(Array(100).fill(notUpYet))
+
+    expect(seen.error).toContain('Failed to fetch')
+    expect(seen.fetches).toBeLessThan(100)
+  })
+
+  it('does not repeat a request the server answered with an error', async () => {
+    const seen = await run([new Error('Failed to load conversation (500)')])
+
+    expect(seen).toMatchObject({ fetches: 1, restored: '' })
+  })
+
+  it('stops waiting once another chat is opened', async () => {
+    let checks = 0
+    const seen = await run(Array(100).fill(notUpYet), () => ++checks > 1)
+
+    expect(seen.fetches).toBeLessThan(4)
+    expect(seen.error).toBe('')
+  })
+})
