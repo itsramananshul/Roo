@@ -23,14 +23,8 @@ export async function atomicWriteFile(
   file: string,
   data: string,
 ): Promise<void> {
-  const target = await resolveLinks(file)
+  const target = await refuseReadOnly(file)
   const existing = await fsp.stat(target).catch(() => undefined)
-  if (existing) {
-    // The rename below would replace a read-only file without asking.
-    await fsp.access(target, fsp.constants.W_OK).catch((cause) => {
-      throw new ConfigNotWritableError(file, target, { cause })
-    })
-  }
   const mode = existing ? existing.mode & 0o777 : NEW_FILE_MODE
   const tmp = `${target}.tmp-${process.pid}-${Date.now()}`
   try {
@@ -51,6 +45,22 @@ export async function atomicWriteFile(
     }
     throw err
   }
+}
+
+/**
+ * Throws when `file`, or the folder it is in, is read-only. Returns where the
+ * file leads. Anything else that is wrong shows when it is written.
+ */
+export async function refuseReadOnly(file: string): Promise<string> {
+  const target = await resolveLinks(file)
+  // Writing replaces the file, which a read-only one would not stop.
+  for (const place of [target, path.dirname(target)]) {
+    await fsp.access(place, fsp.constants.W_OK).catch((cause) => {
+      if (!['EACCES', 'EPERM', 'EROFS'].includes(cause.code)) return
+      throw new ConfigNotWritableError(file, target, { cause })
+    })
+  }
+  return target
 }
 
 /**
