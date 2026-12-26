@@ -63,6 +63,13 @@ function browserSession(): BrowserSession {
             getFrameTree: async () => ({
               frameTree: { frame: { id: 'target-1', url: pages[0].url } },
             }),
+            createIsolatedWorld: async () => ({ executionContextId: 1 }),
+          },
+          DOM: {
+            resolveNode: async () => ({ object: { objectId: 'field' } }),
+          },
+          Runtime: {
+            callFunctionOn: async () => ({ result: { value: true } }),
           },
         },
       }),
@@ -92,7 +99,11 @@ function browserSession(): BrowserSession {
       }),
     }),
     input: () => ({ uploadFile: async () => undefined }),
-    nav: (_pageId: number) => ({
+    nav: (pageId: number) => ({
+      goto: async (url: string) => {
+        const page = pages.find((entry) => entry.pageId === pageId)
+        if (page) page.url = url
+      },
       reload: async () => undefined,
     }),
     cdp: async () => ({}),
@@ -757,6 +768,7 @@ describe('BrowserMcpModule', () => {
       const chat = { accessMode: 'full' as const, workspaceDir: '/etc' }
       const kept = openTab(chat, FILE, { accessMode: 'auto' })
       expect(await kept.question()).toBeUndefined()
+      await kept.result
       expect(await kept.opened()).toBe(true)
 
       const taken = { accessMode: 'auto' as const, workspaceDir: undefined }
