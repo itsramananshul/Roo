@@ -250,8 +250,11 @@ export function formatAttachmentsForPrompt(
     const attributes = Object.entries(document.details)
       .map(([key, value]) => ` ${key}="${escapeAttribute(value)}"`)
       .join('')
-    // A document quoting our closing tag must not end the block early.
-    const text = document.text.replace(/<\/attachment/gi, '<\\/attachment')
+    // A document quoting our closing tag must not end the block early, and
+    // one quoting the user's tag must not read as the user's own words.
+    const text = document.text
+      .replace(/<\/attachment/gi, '<\\/attachment')
+      .replace(/<(\/?USER_QUERY)/gi, '<\\$1')
     sections.push(
       `<attachment name="${escapeAttribute(document.name)}" type="${escapeAttribute(document.mediaType)}"${attributes}>\n${text}\n</attachment>`,
     )
