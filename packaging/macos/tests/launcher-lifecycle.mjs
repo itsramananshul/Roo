@@ -37,9 +37,18 @@ if (role === 'browser' && !process.env.RELAUNCHED) {
     process.exit(0)
   }
 }
-const port = role === 'browser'
-  ? Number(option('--remote-debugging-port'))
-  : JSON.parse(readFileSync(args[args.indexOf('--config') + 1], 'utf8')).ports.server
+const ports = role === 'server' && JSON.parse(readFileSync(args[args.indexOf('--config') + 1], 'utf8')).ports
+const port = role === 'browser' ? Number(option('--remote-debugging-port')) : ports.server
+// Like the real server, it ends when the browser does not answer it.
+if (role === 'server' && process.env.SERVER_NEEDS_BROWSER) {
+  const check = async () => {
+    try {
+      await fetch('http://127.0.0.1:' + ports.cdp + '/json/version', { signal: AbortSignal.timeout(1000) })
+    } catch { note('no browser'); process.exit(1) }
+  }
+  await check()
+  setInterval(check, 500)
+}
 process.on('SIGTERM', () => {
   note('stopped')
   if (role === 'server' && process.env.SERVER_IGNORES_STOP) return
@@ -154,6 +163,10 @@ class Roo {
 
   alive(role) {
     return [...new Set(this.events(role).map(event => event.pid))].filter(isAlive)
+  }
+
+  launcherLog() {
+    return readFileSync(path.join(this.data, 'logs/launcher.log'), 'utf8')
   }
 
   dialogs() {
@@ -399,6 +412,53 @@ const cases = {
     await delay(1000)
     process.kill(roo.alive('server')[0], 'SIGKILL')
     await until('the error', () => roo.dialogs().length > 0, 60000)
+  },
+  async 'a browser that stops answering for a while gets its server back'(roo) {
+    const ready = path.join(roo.root, 'ready')
+    writeFileSync(ready, '')
+    roo.open({ SERVER_NEEDS_BROWSER: '1', SERVER_FAILS_UNTIL: ready })
+    await roo.started()
+    const [browser] = roo.alive('browser')
+    // What macOS does to it when memory runs out.
+    process.kill(browser, 'SIGSTOP')
+    await until('the server to end', () => roo.alive('server').length === 0)
+    // Long enough for the five restarts and the error.
+    await delay(35000)
+    assert.deepEqual(roo.dialogs(), [])
+    assert.equal(roo.events('server').filter(event => event.text === 'no browser').length, 1, 'the server was started for nothing')
+    process.kill(browser, 'SIGCONT')
+    await roo.started()
+    assert.doesNotMatch(roo.launcherLog(), /attempt/)
+    // A server that is broken itself still gets five tries and one error.
+    rmSync(ready)
+    process.kill(roo.alive('server')[0], 'SIGKILL')
+    await until('the error', () => roo.dialogs().length > 0, 40000)
+    await delay(3000)
+    assert.equal(roo.events('server').filter(event => event.text === 'failed').length, 5)
+    assert.equal(roo.dialogs().length, 1)
+  },
+  async 'a browser that stops answering while the server starts is waited for'(roo) {
+    roo.open({ SERVER_SILENT_UNTIL: '/nonexistent' })
+    await until('the silent server', () => roo.events('server').length > 0)
+    const [browser] = roo.alive('browser')
+    process.kill(browser, 'SIGSTOP')
+    await delay(40000)
+    assert.deepEqual(roo.dialogs(), [])
+    process.kill(browser, 'SIGCONT')
+    // Now it is the server that does not answer.
+    await until('the error', () => roo.dialogs().length > 0, 60000)
+  },
+  async 'a browser that ends without answering again ends the launcher'(roo) {
+    const launcher = roo.open({ SERVER_NEEDS_BROWSER: '1' })
+    await roo.started()
+    const [browser] = roo.alive('browser')
+    process.kill(browser, 'SIGSTOP')
+    await until('the server to end', () => roo.alive('server').length === 0)
+    await delay(5000)
+    process.kill(browser, 'SIGKILL')
+    await until('the launcher to finish', () => !isAlive(launcher.pid))
+    assert.equal(roo.events('server').filter(event => event.text.startsWith('up ')).length, 1)
+    assert.deepEqual(roo.dialogs(), [])
   },
   async 'quitting while the server is stuck ends both, and Roo opens again'(roo) {
     const launcher = roo.open({ SERVER_SILENT_UNTIL: '/nonexistent', SERVER_IGNORES_STOP: '1' })
