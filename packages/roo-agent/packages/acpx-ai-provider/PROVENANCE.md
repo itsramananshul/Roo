@@ -36,6 +36,7 @@ None incorporated. This is a clean-room provider built on the acpx runtime; its 
 - Verified clean against the repo's Biome config; `biome check` reports no changes (no reformatting was needed).
 - A tool call is reported as soon as it runs, instead of together with its result, so its step shows as running. It counts as running once its status is `in_progress` or its input has arrived, and is reported again when that input changes.
 - Not vendored: `test/e2e/` (spawns real Claude/Codex/Gemini agents) and `bunup.config.ts` (no build step here; the package exports raw TS source).
+- The output of commands that an agent reports only in `_meta` (Codex) is the result of the tool call. This needs `patches/acpx@0.19.3.patch`.
 - AI SDK v7 file-data normalization and inline text/JSON attachments; these are not present in the upstream source reviewed above.
 - The final `tool-call` and `tool-result` carry the latest title the agent gave the call, not the first one. Claude Code opens a call with a placeholder ("Terminal") and sends the real title in an update.
 - Optional persistent-state deletion on `close()` and structured argv in agent-registry overrides.
