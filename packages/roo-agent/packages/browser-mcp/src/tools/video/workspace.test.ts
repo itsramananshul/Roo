@@ -31,7 +31,12 @@ const VIDEO: MediaItem = {
  * A browser with the user's tab (page 1) and room for one hidden copy
  * (page 7). Every page answers like a loaded page with VIDEO on it.
  */
-function browser(input: { shown: boolean; failNewPage?: boolean }) {
+function browser(input: {
+  shown: boolean
+  failNewPage?: boolean
+  /** What the page shows each time it is read, user's tab or copy. */
+  media?: (where: 'user' | 'copy') => Partial<MediaItem>
+}) {
   const log: string[] = []
   const pageSession = (pageId: number) =>
     ({
@@ -55,7 +60,14 @@ function browser(input: { shown: boolean; failNewPage?: boolean }) {
                     scrollY: 0,
                     dpr: 1,
                   },
-                  media: [{ ...VIDEO, currentTime: 0, paused: true }],
+                  media: [
+                    {
+                      ...VIDEO,
+                      currentTime: 0,
+                      paused: true,
+                      ...input.media?.(pageId === 1 ? 'user' : 'copy'),
+                    },
+                  ],
                   embeds: [],
                 },
               },
@@ -136,6 +148,46 @@ describe('VideoWorkspace', () => {
     await workspace.close()
     expect(log.filter((line) => line.startsWith('close'))).toEqual(['close 7'])
     expect(workspace.notes).toEqual([])
+  })
+
+  it('waits for the same video when the copy starts with another one', async () => {
+    const stream = { source: 'mse', src: 'blob:x' } as const
+    let reads = 0
+    const { ctx, userTab } = browser({
+      shown: true,
+      media: (where) => ({
+        ...stream,
+        // An advert first, then the video.
+        duration: where === 'copy' && ++reads < 3 ? 15 : 600,
+      }),
+    })
+    const workspace = new VideoWorkspace(
+      ctx,
+      1,
+      'https://example.com/watch',
+      userTab,
+      { ...VIDEO, ...stream },
+    )
+    const target = await workspace.drive()
+    expect(target).toMatchObject({ where: 'copy', item: { duration: 600 } })
+    await workspace.close()
+  })
+
+  it('uses the copy of a live stream whose length keeps growing', async () => {
+    const stream = { source: 'mse', src: 'blob:x' } as const
+    const { ctx, userTab } = browser({
+      shown: true,
+      media: (where) => ({ ...stream, duration: where === 'copy' ? 30 : 604 }),
+    })
+    const workspace = new VideoWorkspace(
+      ctx,
+      1,
+      'https://example.com/watch',
+      userTab,
+      { ...VIDEO, ...stream },
+    )
+    expect((await workspace.drive()).where).toBe('copy')
+    await workspace.close()
   })
 
   it('works in place in a background tab without opening a copy', async () => {
