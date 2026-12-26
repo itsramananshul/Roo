@@ -61,6 +61,22 @@ function setup(ledger: MemoryActionLedger | null = new MemoryActionLedger()) {
   return { fake, page, ledger, run, clicks, presses, doc, focus }
 }
 
+/** A ledger that cannot save: it only takes notes that may stay in memory. */
+function unsavable(): ActionLedger {
+  const memory = new MemoryActionLedger()
+  const start = memory.start.bind(memory)
+  const ledger: ActionLedger = memory
+  ledger.start = async (entry, options) => {
+    const prior =
+      options?.once && (await memory.find(entry.callerId, entry.key))
+    if (prior) return prior
+    if (!options?.orInMemory) throw new Error('disk gone')
+    await start(entry)
+    return 'in-memory'
+  }
+  return ledger
+}
+
 describe('act with an action ledger', () => {
   it('never blocks a plain link to another page, even a commit-sounding one', async () => {
     const t = setup()
@@ -348,20 +364,18 @@ describe('act with an action ledger', () => {
     broken.start = async () => {
       throw new Error('disk gone')
     }
-    for (const repeat of [false, true]) {
-      const result = await t.run(
-        { kind: 'click', ref: 'e1', repeat },
-        { actionLedger: broken },
-      )
-      expect(result.isError).toBe(true)
-      expect(textOf(result)).toContain('was not run')
-      expect(textOf(result)).toContain('could not write')
-      expect(result.structuredContent).toMatchObject({
-        code: ACTION_NOT_NOTED_CODE,
-        label: 'Send',
-        site: 'https://mail.example',
-      })
-    }
+    const result = await t.run(
+      { kind: 'click', ref: 'e1' },
+      { actionLedger: broken },
+    )
+    expect(result.isError).toBe(true)
+    expect(textOf(result)).toContain('was not run')
+    expect(textOf(result)).toContain('could not write')
+    expect(result.structuredContent).toMatchObject({
+      code: ACTION_NOT_NOTED_CODE,
+      label: 'Send',
+      site: 'https://mail.example',
+    })
     expect(t.clicks()).toBe(0)
     // An action that commits nothing needs no note.
     const plain = await t.run(
@@ -371,16 +385,41 @@ describe('act with an action ledger', () => {
     expect(plain.isError).toBeFalsy()
   })
 
+  it('acts without a saved note in Auto and Manual once the user said yes', async () => {
+    const t = setup()
+    const broken = unsavable()
+    const click = (args: Record<string, unknown> = {}, attended = true) =>
+      t.run(
+        { kind: 'click', ref: 'e1', ...args },
+        { actionLedger: broken, attended, fullAccess: false },
+      )
+    const refused = textOf(await click())
+    expect(refused).toContain('ask_user')
+    expect(refused).toContain('Only if they say yes')
+    expect(refused).toContain('repeat: true')
+    expect(t.clicks()).toBe(0)
+
+    const done = await click({ repeat: true })
+    expect(done.isError).toBeFalsy()
+    expect(textOf(done)).toContain('could not save its note of "Send"')
+    expect(t.clicks()).toBe(1)
+    // The note is in memory, so a later retry is still caught.
+    expect((await click()).structuredContent).toMatchObject({
+      code: REPEAT_COMMIT_CODE,
+    })
+
+    // Nobody is there to say yes in a scheduled run.
+    const alone = await click({ ref: 'e1', repeat: true }, false)
+    expect(textOf(alone)).toContain('report this step as blocked')
+    expect(textOf(alone)).not.toContain('ask_user')
+    expect(textOf(alone)).toContain('repeat: true does not help')
+    expect(t.clicks()).toBe(1)
+  })
+
   it('acts in Full access when it cannot write the action down', async () => {
     for (const attended of [true, false]) {
       const t = setup()
-      const memory = new MemoryActionLedger()
-      const broken: ActionLedger = memory
-      const start = memory.start.bind(memory)
-      broken.start = async (entry, options) => {
-        if (!options?.orInMemory) throw new Error('disk gone')
-        return (await start(entry, options)) ?? 'in-memory'
-      }
+      const broken = unsavable()
       const click = (args: Record<string, unknown> = {}) =>
         t.run(
           { kind: 'click', ref: 'e1', ...args },

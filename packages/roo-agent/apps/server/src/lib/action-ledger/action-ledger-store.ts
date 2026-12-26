@@ -16,9 +16,10 @@
  * notes that can still be read are kept, and until the lost ones would have
  * expired every action without a note is in doubt (ActionNotesLostError).
  *
- * In Full access an action never waits for the disk (`orInMemory`): a note that
- * cannot be saved is kept in memory and goes into the file with the next change
- * that can be saved. Only a restart before that forgets it.
+ * In Full access, or once the user said yes, an action does not depend on the
+ * disk (`orInMemory`): a note that cannot be saved is kept in memory and goes
+ * into the file with the next change that can be saved. Only a restart before
+ * that forgets it.
  */
 
 import { randomUUID } from 'node:crypto'
@@ -106,7 +107,14 @@ export class FileActionLedger implements ActionLedger {
         return undefined
       })
     } catch (error) {
-      if (!orInMemory || error instanceof ActionNotesLostError) throw error
+      if (error instanceof ActionNotesLostError) throw error
+      if (!orInMemory) {
+        const kept = checked
+          ? undefined
+          : await this.unsaved.find(entry.callerId, entry.key)
+        if (kept) return kept
+        throw error
+      }
       if (!checked) {
         const prior = await this.findOrDoubt(entry.callerId, entry.key)
         if (prior) return prior

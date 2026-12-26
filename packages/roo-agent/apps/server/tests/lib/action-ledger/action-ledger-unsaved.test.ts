@@ -125,6 +125,17 @@ describe('an action note that cannot be saved', () => {
     })
   })
 
+  it('is known outside Full access too, even when the file cannot be read', async () => {
+    // Auto, after the user said yes to going on without a saved note.
+    expect(await ledger.start(note('pay'), { orInMemory: true })).toBe(
+      'in-memory',
+    )
+    mkdirSync(path) // Stands for a file another program holds.
+    expect(await ledger.start(note('pay'), { once: true })).toMatchObject({
+      status: 'started',
+    })
+  })
+
   it('fails the start outside Full access', async () => {
     for (const once of [true, false]) {
       await expect(ledger.start(note('pay'), { once })).rejects.toThrow(
