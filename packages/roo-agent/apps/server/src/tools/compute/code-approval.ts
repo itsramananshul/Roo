@@ -17,7 +17,7 @@ import { type ComputeContext, type ComputeToolResult, fail } from './result'
  * The question before code runs on the user's computer with nothing to confine
  * it, where it can do whatever the user can: `python`, `code_check` and `plot`
  * where confine.ts does not work (everywhere but macOS), and everywhere the
- * shell. (The browser tool `run`, whose script runs inside this server, has its
+ * shell and the tools that change files in the chosen folder. (The browser tool `run`, whose script runs inside this server, has its
  * own question in lib/page-access.) In Auto and Manual mode:
  *
  *   tool call -> CodeApproval.run
@@ -37,13 +37,17 @@ const CODE_TOOLS: ReadonlySet<string> = new Set([
 ])
 
 /** Not confined on any platform. */
-const NEVER_CONFINED_TOOLS: ReadonlySet<string> = new Set(['filesystem_bash'])
+const NEVER_CONFINED_TOOLS: ReadonlySet<string> = new Set([
+  'filesystem_bash',
+  'filesystem_write',
+  'filesystem_edit',
+])
 
 const QUESTION =
-  'May the agent run code and commands on your computer? They run with your permissions, so they can read and change your files and use the internet. A yes counts until this task ends.'
+  'May the agent change files and run code and commands on your computer? Code and commands run with your permissions, so they can read and change your files and use the internet. A yes counts until this task ends.'
 
 const NOBODY_THERE =
-  'Nothing ran: running code or commands needs the user’s yes outside Full access, and nobody is there to answer in a scheduled run. Continue without it, and say at the end what you could not do and that this task needs Full access for it.'
+  'Nothing was done: changing files and running code or commands needs the user’s yes outside Full access, and nobody is there to answer in a scheduled run. Continue without it, and say at the end what you could not do and that this task needs Full access for it.'
 
 /** What one conversation's current run has been asked. */
 interface RunAnswer {
@@ -76,6 +80,17 @@ export class CodeApproval {
     )
   }
 
+  /**
+   * The user switched to Full access, which answers an open question with yes.
+   * The mode allowed it, not the user: back in Auto or Manual it is asked again.
+   */
+  allowForFullAccess(conversationId: string): void {
+    const openId = this.runs.get(conversationId)?.openId
+    if (openId === undefined) return
+    this.broker.answer(openId, { approved: true })
+    this.runs.delete(conversationId)
+  }
+
   /** Runs `work`, after the user's yes when it needs one. */
   async run(
     call: ApprovalCall,
@@ -91,7 +106,7 @@ export class CodeApproval {
     return await work({ ...ctx, callBudgetMs })
   }
 
-  /** Why the call may not run its code; undefined when it may. */
+  /** Why the call may not go on; undefined when it may. */
   private async refusal(
     call: ApprovalCall,
     ctx: ComputeContext,
@@ -142,9 +157,9 @@ export class CodeApproval {
         return refusalFor(result.response)
       }
     } catch {
-      return 'The question whether you may run code was closed without an answer, so nothing ran.'
+      return 'The question whether you may do this was closed without an answer, so nothing was done.'
     }
-    return `Nothing ran yet: Roo is asking the user whether you may run code on their computer, and they have not answered. Call ask_user_wait with id "${id}" now to keep waiting, and repeat this call only if they approve.`
+    return `Nothing was done yet: Roo is asking the user whether you may change files and run code and commands on their computer, and they have not answered. Call ask_user_wait with id "${id}" now to keep waiting, and repeat this call only if they approve.`
   }
 }
 

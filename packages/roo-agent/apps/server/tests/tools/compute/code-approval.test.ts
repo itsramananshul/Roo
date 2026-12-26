@@ -119,16 +119,40 @@ describe('running code where it is not confined', () => {
     confined.close()
   })
 
-  it('asks for the shell even where Python is confined', async () => {
+  it('asks for the shell and file changes even where Python is confined', async () => {
     const mac = new CodeApproval({ broker, confined: true })
-    const shell = { approval: mac, tool: 'filesystem_bash', args: {} }
-    const asked = call({ ...shell, accessMode: 'manual' })
-    await answer(false)
-    expect((await asked.result).text).toContain('The user said no')
-    expect(asked.ran).toEqual([])
-    const full = call({ ...shell, accessMode: 'full' })
-    expect((await full.result).text).toBe('ran')
+    for (const tool of [
+      'filesystem_bash',
+      'filesystem_write',
+      'filesystem_edit',
+    ]) {
+      const changing = { approval: mac, tool, args: {} }
+      const asked = call({ ...changing, accessMode: 'manual' })
+      await answer(false)
+      expect((await asked.result).text).toContain('The user said no')
+      expect(asked.ran).toEqual([])
+      const full = call({ ...changing, accessMode: 'full' })
+      expect((await full.result).text).toBe('ran')
+    }
     mac.close()
+  })
+
+  it('switching to Full access lets the waiting call go on, but is no yes for later', async () => {
+    const waiting = call()
+    await Bun.sleep(5)
+    approval.allowForFullAccess('chat')
+    expect((await waiting.result).text).toBe('ran')
+    expect(broker.list()).toEqual([])
+    const next = call()
+    await answer(false)
+    expect((await next.result).text).toContain('said no')
+
+    // The user's own yes stays.
+    const own = call()
+    await answer(true)
+    await own.result
+    approval.allowForFullAccess('chat')
+    expect((await call().result).text).toBe('ran')
   })
 
   it('hands back before the client gives up, and keeps a later yes', async () => {

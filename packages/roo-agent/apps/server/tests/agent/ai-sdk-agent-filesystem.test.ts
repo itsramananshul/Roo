@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import {
   existsSync,
   mkdtempSync,
+  readFileSync,
   realpathSync,
   rmSync,
   writeFileSync,
@@ -113,6 +114,45 @@ describe('buildAgentFilesystemToolSet', () => {
       expect(mark()).toBe(true)
     })
 
+    it('asks before a file is written or edited, with the same question', async () => {
+      const file = join(dir, 'notes.txt')
+      writeFileSync(file, 'old')
+      const use = (name: string, args: object) =>
+        buildAgentFilesystemToolSet(
+          agentConfig({
+            conversationId: 'chat',
+            workingDir: dir,
+            accessMode: 'manual',
+          }),
+          { approval },
+        )[name]?.execute?.(args, {
+          toolCallId: '1',
+          messages: [],
+        } as never) as Promise<{ text: string; isError?: boolean }>
+      const write = () =>
+        use('filesystem_write', { path: 'notes.txt', content: 'new' })
+      const edit = () =>
+        use('filesystem_edit', {
+          path: 'notes.txt',
+          old_string: 'old',
+          new_string: 'new',
+        })
+      for (const change of [write, edit]) {
+        const refused = change()
+        await answer(false)
+        expect((await refused).isError).toBe(true)
+        expect(readFileSync(file, 'utf-8')).toBe('old')
+      }
+      const allowed = edit()
+      await answer(true)
+      expect((await allowed).isError).toBeUndefined()
+      expect(readFileSync(file, 'utf-8')).toBe('new')
+      // The yes covers writing and the shell as well.
+      expect((await write()).isError).toBeUndefined()
+      expect((await shell({ accessMode: 'manual' })).isError).toBeUndefined()
+      expect(broker.list()).toEqual([])
+    })
+
     it('refuses in a scheduled run in manual mode', async () => {
       const result = await shell({
         accessMode: 'manual',
@@ -145,12 +185,21 @@ describe('buildAgentFilesystemToolSet', () => {
 
   it("remembers the files the agent made, not the user's it changed", async () => {
     const workingDir = realpathSync(mkdtempSync(join(tmpdir(), 'agent-files-')))
+    const broker = new AskUserBroker()
+    const approval = new CodeApproval({ broker })
+    broker.subscribe(([question]) => {
+      if (question) broker.answer(question.id, { approved: true })
+    })
     try {
       writeFileSync(join(workingDir, 'old.txt'), 'old')
       const outputFileAccess = createBrowserOutputFileAccess()
       const { filesystem_write } = buildAgentFilesystemToolSet(
-        agentConfig({ accessMode: 'manual', workingDir }),
-        { outputFileAccess },
+        agentConfig({
+          accessMode: 'manual',
+          conversationId: 'chat',
+          workingDir,
+        }),
+        { outputFileAccess, approval },
       )
       for (const path of ['old.txt', 'new.txt']) {
         await filesystem_write.execute?.({ path, content: 'x' }, {} as never)
@@ -159,6 +208,7 @@ describe('buildAgentFilesystemToolSet', () => {
         join(workingDir, 'new.txt'),
       ])
     } finally {
+      approval.close()
       rmSync(workingDir, { recursive: true, force: true })
     }
   })
