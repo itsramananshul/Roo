@@ -707,6 +707,26 @@ describe('Try again after a turn that failed before any reply', () => {
     expect(transcript(await after.service.getRunSnapshot(id))).toEqual(saved)
   })
 
+  it('keeps a note about a message that was still waiting', async () => {
+    const f = fixture()
+    const id = crypto.randomUUID()
+    acpOutcome = { hold: true }
+    const response = await f.acp(id, 'book a table')
+    await Bun.sleep(20)
+    expect(await f.service.steer(id, 'for two people')).toBe(true)
+    await f.service.stop(id)
+    await response.text().catch(() => '')
+    await Bun.sleep(20)
+    acpOutcome = { text: 'booked' }
+    await (await f.acp(id, 'book a table', { retry: true })).text()
+
+    expect(transcript(f.rows.get(id))).toEqual([
+      'user: for two people',
+      'user: book a table',
+      'assistant: booked',
+    ])
+  })
+
   it('leaves a message alone that was sent twice before it failed', async () => {
     const f = fixture()
     const id = crypto.randomUUID()

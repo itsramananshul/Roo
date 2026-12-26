@@ -43,7 +43,14 @@ import {
 } from './acp-model-preference-storage'
 import { CHAT_PLATFORM_QUERY_KEYS } from './chat-platform-queries'
 import { useChatRefs } from './chat-refs.hooks'
-import { runRetryLastTurn } from './chat-retry'
+import {
+  hasLastRequest,
+  lastRequestText,
+  retryStep,
+  runRetryLastTurn,
+  savedAnswer,
+  withRetriedMessageLast,
+} from './chat-retry'
 import { decideChatSend, drainPendingSends } from './chat-send-decision'
 import {
   didStreamingTurnFinish,
@@ -88,6 +95,7 @@ import { useExecutionHistoryTracker } from './execution-history-tracker.hooks'
 import { PanelConversationAttachment } from './panel-conversation-attachment'
 import {
   GOAL_RESUME_MESSAGE,
+  isUndeliveredSteerMessage,
   type LocalSteer,
   reviseLocalSteers,
 } from './steer-display'
@@ -561,6 +569,8 @@ export const useChatSession = (options?: ChatSessionOptions) => {
   >(() => false)
   const handedOffSendsRef = useRef(new HandedOffSends())
   const retryingRef = useRef(false)
+  /** Whether the shown error is a lost connection, not a refusal or failure. */
+  const lostConnectionRef = useRef(false)
   const attachLiveRunRef = useRef<
     (id: string, isCancelled: () => boolean) => Promise<void>
   >(async () => {})
@@ -714,17 +724,23 @@ export const useChatSession = (options?: ChatSessionOptions) => {
         const conversation = conversationIdRef.current
         const text = getLastUserMessageText(messagesRef.current)
         const messageId = lastUserMessageId(messagesRef.current)
+        // On Try again, the run that kept going may be the one this message
+        // started.
+        const retrying = retryingRef.current
+        let hasMessage = false
         const handoff = handOffRefusedSend({
-          isRunLive: async () =>
-            (
-              await fetchConversationRunState(
-                agentUrlRef.current ?? (await resolveAgentServerUrl()),
-                conversation,
-              )
-            ).status === 'running',
+          isRunLive: async () => {
+            const state = await fetchConversationRunState(
+              agentUrlRef.current ?? (await resolveAgentServerUrl()),
+              conversation,
+            )
+            hasMessage =
+              retrying && hasLastRequest(messagesRef.current, state.messages)
+            return state.status === 'running'
+          },
           isStillShown: () => conversationIdRef.current === conversation,
           steer: () => {
-            if (text) steerMessageRef.current({ text })
+            if (text && !hasMessage) steerMessageRef.current({ text })
           },
           follow: () =>
             void attachLiveRunRef.current(
@@ -738,6 +754,7 @@ export const useChatSession = (options?: ChatSessionOptions) => {
           handedOffSendsRef.current.track(conversation, messageId, handoff)
         return
       }
+      lostConnectionRef.current = error instanceof TypeError
       // A failed local POST belongs to the user's Retry action. Only mirrored
       // stream failures should rehydrate; replaying an older run here would
       // erase the failed prompt and hide the provider error in the source panel.
@@ -1806,26 +1823,66 @@ export const useChatSession = (options?: ChatSessionOptions) => {
   }
 
   /**
-   * Retry of the last turn. A message already handed to the live run as a
-   * steer is not sent again: Retry shows that run (or, once it ended, the
-   * server's transcript, which has the message) instead.
+   * Retry of the last turn. A message the server already has is not sent again
+   * when a run is working on it or has answered it (it was handed to the live
+   * run as a steer, or only the connection was lost): Retry shows that run
+   * instead.
    */
   const retryLastTurn = async () => {
     if (retryingRef.current) return
     retryingRef.current = true
     try {
       const conversation = conversationIdRef.current
+      const failedText = lastRequestText(messagesRef.current)
+      let transcript: UIMessage[] | undefined
+      const show = (messages: UIMessage[]) => {
+        messagesRef.current = messages
+        setMessages(messages)
+      }
       await runRetryLastTurn({
         conversation,
         lastUserMessageId: lastUserMessageId(messagesRef.current),
-        retryAction: (id, messageId) =>
-          handedOffSendsRef.current.retryAction(id, messageId),
+        retryAction: async (id, messageId) => {
+          const action = await handedOffSendsRef.current.retryAction(
+            id,
+            messageId,
+          )
+          if (action === 'show-run') return action
+          const serverUrl =
+            agentUrlRef.current ?? (await resolveAgentServerUrl())
+          const state = await fetchConversationRunState(
+            serverUrl,
+            id,
+            fetch,
+            AbortSignal.timeout(10_000),
+          ).catch(() => undefined)
+          const shown = messagesRef.current
+          if (state) {
+            const step = retryStep(shown, state)
+            if (step === 'resend') return step
+            if (state.status !== 'running') transcript = state.messages
+            return step === 'show-run' ? step : 'resend'
+          }
+          if (!lostConnectionRef.current) return 'resend'
+          const saved = await fetchServerConversation(id).catch(() => null)
+          if (!saved || !savedAnswer(shown, saved.messages)) return 'resend'
+          transcript = saved.messages
+          return 'show-run'
+        },
         clearError,
-        isSameConversation: (id) => conversationIdRef.current === id,
+        // Nor if the user sent something else meanwhile.
+        isSameConversation: (id) =>
+          conversationIdRef.current === id &&
+          lastRequestText(messagesRef.current) === failedText,
         resend: async () => {
+          show(withRetriedMessageLast(transcript ?? messagesRef.current))
           await runLocalRequest(() => regenerate())
         },
         showRun: async (id) => {
+          if (transcript) {
+            show(transcript)
+            return
+          }
           const serverUrl =
             agentUrlRef.current ?? (await resolveAgentServerUrl())
           const state = await fetchConversationRunState(serverUrl, id)
@@ -1837,8 +1894,7 @@ export const useChatSession = (options?: ChatSessionOptions) => {
             )
             return
           }
-          messagesRef.current = state.messages
-          setMessages(state.messages)
+          show(state.messages)
         },
       })
     } catch (error) {
@@ -1926,8 +1982,7 @@ export const useChatSession = (options?: ChatSessionOptions) => {
 }
 
 function lastUserMessageId(messages: UIMessage[]): string | undefined {
-  for (let i = messages.length - 1; i >= 0; i--) {
-    if (messages[i]?.role === 'user') return messages[i]?.id
-  }
-  return undefined
+  return messages.findLast(
+    (message) => message.role === 'user' && !isUndeliveredSteerMessage(message),
+  )?.id
 }

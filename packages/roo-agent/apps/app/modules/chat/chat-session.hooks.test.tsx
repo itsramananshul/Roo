@@ -351,6 +351,139 @@ describe('messages waiting for a working agent', () => {
   })
 })
 
+describe('Try again after the connection was lost', () => {
+  const brokenStream = () =>
+    new Response(
+      new ReadableStream({
+        start(controller) {
+          controller.enqueue(
+            new TextEncoder().encode(
+              `data: {"type":"start","messageId":"r"}\n\n`,
+            ),
+          )
+          controller.error(new TypeError('network error'))
+        },
+      }),
+      { headers: { 'Content-Type': 'text/event-stream' } },
+    )
+
+  /** Sends a message and loses the connection before the reply. */
+  async function loseConnection() {
+    server.answer = brokenStream
+    const panel = await mountSession()
+    await panel.run((s) => s.sendMessage({ text: 'book the table' }))
+    expect(panel.session().chatError).toBeDefined()
+    server.requests.length = 0
+    const steers = () =>
+      server.requests.filter((each) => each.endsWith('/steer'))
+    return { panel, id: panel.session().conversationId, steers }
+  }
+  const refuse = () => ({
+    status: 409,
+    error: 'An agent turn is already running',
+  })
+
+  it('does not give a run that kept going the same message again', async () => {
+    const { panel, id, steers } = await loseConnection()
+    runIs(id, 'running', said('user', 'book the table'))
+    server.follow = holdReply
+    server.answer = refuse
+    await panel.run((s) => s.retryLastTurn())
+    await panel.settle()
+    expect(server.turns).toHaveLength(1)
+    expect(steers()).toEqual([])
+    expect(shownTexts(panel.session().messages)).toEqual([
+      'user: book the table',
+      'assistant: working',
+    ])
+    await panel.unmount()
+  })
+
+  it('does not either once that run took a queued message', async () => {
+    const { panel, id, steers } = await loseConnection()
+    runIs(
+      id,
+      'running',
+      said('user', 'book the table'),
+      said('user', 'for two people'),
+    )
+    server.answer = refuse
+    await panel.run((s) => s.retryLastTurn())
+    await panel.settle()
+    expect(server.turns).toHaveLength(1)
+    expect(steers()).toEqual([])
+    await panel.unmount()
+  })
+
+  it('hands the message to a run that never got it', async () => {
+    const { panel, id, steers } = await loseConnection()
+    runIs(id, 'running', said('user', 'something else'))
+    server.answer = refuse
+    await panel.run((s) => s.retryLastTurn())
+    await panel.settle()
+    expect(steers()).toHaveLength(1)
+    await panel.unmount()
+  })
+
+  it('shows the reply when the run finished meanwhile', async () => {
+    const { panel, id } = await loseConnection()
+    runIs(
+      id,
+      'completed',
+      said('user', 'book the table'),
+      said('assistant', 'Booked'),
+    )
+    await panel.run((s) => s.retryLastTurn())
+    await panel.settle()
+    expect(server.turns).toHaveLength(1)
+    expect(panel.session().chatError).toBeUndefined()
+    expect(shownTexts(panel.session().messages)).toEqual([
+      'user: book the table',
+      'assistant: Booked',
+    ])
+    await panel.unmount()
+  })
+
+  it('shows the saved reply when the server restarted since', async () => {
+    const { panel, id } = await loseConnection()
+    savedConversation(
+      { id, targetType: 'browseros' },
+      'book the table',
+      'Booked',
+    )
+    await panel.run((s) => s.retryLastTurn())
+    await panel.settle()
+    expect(server.turns).toHaveLength(1)
+    expect(shownTexts(panel.session().messages)).toEqual([
+      'user: book the table',
+      'assistant: Booked',
+    ])
+    await panel.unmount()
+  })
+
+  it('sends a message again that never reached the server', async () => {
+    const panel = await mountSession()
+    await panel.run((s) => s.sendMessage({ text: 'continue' }))
+    const id = panel.session().conversationId
+    const reply = panel.session().messages[1]
+    if (!reply) throw new Error('no reply')
+    // The same words had an answer before; this time nothing arrived.
+    runIs(id, 'completed', said('user', 'continue'), reply)
+    server.answer = brokenStream
+    await panel.run((s) => s.sendMessage({ text: 'continue' }))
+    server.answer = () => 'done'
+    await panel.run((s) => s.retryLastTurn())
+    expect(server.turns).toHaveLength(3)
+    expect(shownTexts(panel.session().messages)).toEqual([
+      'user: continue',
+      'assistant: ok',
+      'user: continue',
+      'assistant: done',
+    ])
+    await panel.unmount()
+  })
+})
+
 describe('tabs attached to a message', () => {
   const tabs = [{ id: 42, windowId: 1, url: 'https://b.test/', title: 'B' }]
 
@@ -423,6 +556,74 @@ describe('tabs attached to a message that failed', () => {
     server.answer = () => 'ok'
     await panel.run((s) => s.retryLastTurn())
     expect(server.turns[1]?.browserContext?.selectedTabs).toHaveLength(1)
+    await panel.unmount()
+  })
+})
+
+describe('Try again', () => {
+  it('tells the server the message is a retry', async () => {
+    server.answer = () => ({ status: 500, error: 'boom' })
+    const panel = await mountSession()
+    await panel.run((s) => s.sendMessage({ text: 'hello' }))
+    server.answer = () => 'ok'
+    await panel.run((s) => s.retryLastTurn())
+    expect(server.turns.map((turn) => turn.retry)).toEqual([undefined, true])
+    expect(shownTexts(panel.session().messages)).toEqual([
+      'user: hello',
+      'assistant: ok',
+    ])
+    await panel.unmount()
+  })
+  it('sends the message that failed, not one that was waiting', async () => {
+    let fail = () => {}
+    server.answer = () =>
+      new Response(
+        new ReadableStream({
+          start(controller) {
+            const send = (chunk: object) =>
+              controller.enqueue(
+                new TextEncoder().encode(`data: ${JSON.stringify(chunk)}\n\n`),
+              )
+            send({ type: 'start', messageId: 'r' })
+            fail = () => {
+              send({ type: 'error', errorText: 'boom' })
+              controller.close()
+            }
+          },
+        }),
+        { headers: { 'Content-Type': 'text/event-stream' } },
+      )
+    const panel = await mountSession()
+    await panel.run((s) => s.sendMessage({ text: 'book a table' }))
+    await panel.run((s) => s.steerMessage({ text: 'for two people' }))
+    runIs(
+      panel.session().conversationId,
+      'failed',
+      said('user', 'book a table'),
+      {
+        ...said('user', 'for two people'),
+        metadata: { undeliveredSteer: true },
+      },
+    )
+    await panel.run(() => fail())
+    await panel.settle()
+    expect(shownTexts(panel.session().messages)).toEqual([
+      'user: book a table',
+      'user: for two people',
+    ])
+
+    server.answer = () => 'booked'
+    await panel.run((s) => s.retryLastTurn())
+    expect(server.turns.map((turn) => turn.message)).toEqual([
+      'book a table',
+      'book a table',
+    ])
+    // The order the server saves them in.
+    expect(shownTexts(panel.session().messages)).toEqual([
+      'user: for two people',
+      'user: book a table',
+      'assistant: booked',
+    ])
     await panel.unmount()
   })
 })
