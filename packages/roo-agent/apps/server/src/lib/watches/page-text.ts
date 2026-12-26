@@ -145,8 +145,11 @@ async function readInBrowser(
   // An unreachable site leaves the tab on Chrome's error page, and one that has
   // not answered yet leaves it on about:blank. Neither is the page's text, so
   // recording it would report a change now and another once the site is back.
+  // The same goes for the error page a site sends with an HTTP error status.
   const expression = `(() => {
     if (/^(chrome-error:|about:blank$)/.test(location.href)) return { unloaded: true };
+    const status = performance.getEntriesByType('navigation')[0]?.responseStatus;
+    if (status >= 400) return { status };
     const selector = ${JSON.stringify(selector ?? null)};
     const nodes = selector ? Array.from(document.querySelectorAll(selector)) : [document.body];
     const found = nodes.filter(Boolean);
@@ -166,16 +169,22 @@ async function readInBrowser(
   }
   const value = result.result?.value as
     | { unloaded: true }
+    | { status: number }
     | { missing: true }
     | { text: string }
     | undefined
   if (!value) throw new Error('Could not read the page')
   if ('unloaded' in value) throw new Error('The page could not be loaded')
+  if ('status' in value) throw httpStatusError(value.status)
   if ('missing' in value) {
     if (selector) throw new SelectorNotFoundError(selector)
     throw new Error('The page has no body to read')
   }
   return value.text.slice(0, MAX_CONTENT_CHARS * 2)
+}
+
+function httpStatusError(status: number): Error {
+  return new Error(`The page answered HTTP ${status}`)
 }
 
 async function readWithFetch(
@@ -195,7 +204,7 @@ async function readWithFetch(
     )
   }
   if (!response.ok) {
-    throw new Error(`The page answered HTTP ${response.status}`)
+    throw httpStatusError(response.status)
   }
   const body = await readBounded(response, MAX_FETCH_BYTES)
   const contentType = response.headers.get('content-type') ?? ''
