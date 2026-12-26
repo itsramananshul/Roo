@@ -54,6 +54,14 @@ function envelopeError(overrides: Partial<ChatErrorEnvelope> = {}): Error {
 }
 
 describe('ChatError legacy string handling', () => {
+  it('shows the sentence of a refused request, not its JSON', () => {
+    const html = renderError(new Error('{"error":"Unknown agent"}'))
+
+    expect(html).toContain('Unknown agent')
+    expect(html).not.toContain('{')
+    expect(html).not.toContain('&quot;')
+  })
+
   it('shows retry for connection errors', () => {
     const html = renderError(new Error('Failed to fetch'))
 
