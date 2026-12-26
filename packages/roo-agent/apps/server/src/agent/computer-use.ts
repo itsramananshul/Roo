@@ -338,13 +338,22 @@ export async function runActions(
 
 /** Remembers the page of the agent's latest browser tool call. */
 export class CurrentPage {
-  private page: number | undefined
-  constructor(initial?: number) {
-    this.page = initial
-  }
+  /**
+   * @param userTab the user's tab, until a browser tool uses a page
+   * @param used the page last used by the agent this one replaces
+   */
+  constructor(
+    private readonly userTab?: number,
+    private used?: number,
+  ) {}
 
   get(): number | undefined {
-    return this.page
+    return this.used ?? this.userTab
+  }
+
+  /** The page a browser tool last used; undefined when none was. */
+  get lastUsed(): number | undefined {
+    return this.used
   }
 
   /** Wraps tools so any call with a numeric `page` argument updates it. */
@@ -357,7 +366,7 @@ export class CurrentPage {
             ...original,
             execute: (args: unknown, options: unknown) => {
               const page = (args as { page?: unknown } | null)?.page
-              if (typeof page === 'number') this.page = page
+              if (typeof page === 'number') this.used = page
               return (execute as (a: unknown, o: unknown) => unknown)(
                 args,
                 options,
