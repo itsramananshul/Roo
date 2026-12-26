@@ -9,7 +9,6 @@ import {
 import { type FC, useState } from 'react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
-import { ServerPortEditor } from './ServerPortEditor'
 import { waitForServerHealth } from './server-health'
 
 export interface MCPServerHeaderProps {
@@ -131,7 +130,6 @@ export const MCPServerHeader: FC<MCPServerHeaderProps> = ({
                   <RefreshCw className="h-4 w-4" />
                 )}
               </Button>
-              <ServerPortEditor onPortChanged={onServerRestart} />
             </div>
           </div>
         </div>
