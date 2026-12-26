@@ -1,15 +1,13 @@
-import { applyEdits, modify, parse } from 'jsonc-parser'
+import { parse } from 'jsonc-parser'
 
 import type { McpServerSpec } from '../types'
+import { jsonText } from './json-text'
+import { editEntry } from './keep'
 import { buildEntryValue, type ResolvedShapes, transformKey } from './shape'
 
-const FORMATTING = {
-  formattingOptions: { tabSize: 2, insertSpaces: true },
-} as const
-
 /**
- * JSON / JSONC config emitter. Uses `jsonc-parser` to preserve
- * comments and formatting of the target file across edits.
+ * JSON / JSONC config emitter. Only the text of the server's own entry
+ * changes; everything around it stays as the user wrote it.
  */
 
 export function jsonRead(raw: string, shapes: ResolvedShapes): string[] {
@@ -32,11 +30,8 @@ export function jsonAdd(
   spec: McpServerSpec,
   shapes: ResolvedShapes,
 ): string {
-  const seed = raw.trim() ? raw : '{}'
   const key = transformKey(name, shapes.stdio)
-  const value = buildEntryValue(spec, shapes)
-  const edits = modify(seed, [shapes.topLevelKey, key], value, FORMATTING)
-  return applyEdits(seed, edits)
+  return editEntry(raw, shapes, key, buildEntryValue(spec, shapes), jsonText)
 }
 
 export function jsonRemove(
@@ -44,8 +39,6 @@ export function jsonRemove(
   name: string,
   shapes: ResolvedShapes,
 ): string {
-  if (!raw.trim()) return raw
   const key = transformKey(name, shapes.stdio)
-  const edits = modify(raw, [shapes.topLevelKey, key], undefined, FORMATTING)
-  return applyEdits(raw, edits)
+  return editEntry(raw, shapes, key, undefined, jsonText)
 }
