@@ -42,7 +42,7 @@ const RISKY_EXTENSIONS: ReadonlySet<string> = new Set(
     // Office files that carry macros or commands
     `
     accda accdb accde accdr ade adp docm dotm iqy mda mdb mde potm ppam ppsm
-    pptm sldm slk vsmacros xla xlam xlsb xlsm xltm
+    pptm sldm slk vsdm vsmacros vssm vstm xla xlam xlsb xlsm xltm
     `,
     // Disk images
     `
