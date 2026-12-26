@@ -39,6 +39,7 @@ import { ensureAcpWorkspace } from './roo-instructions'
 import {
   agentErrorLog,
   describeStartFailure,
+  errorChain,
   isStartFailure,
   type StartFailureContext,
 } from './start-failure'
@@ -327,6 +328,7 @@ export class AcpAgentRuntime {
 
       let session: ActiveAcpSession
       let recovered = false
+      let replaced = false
       const prepare = async () => {
         input.abortSignal?.throwIfAborted()
         const begun = await this.beginSession(input, setup)
@@ -335,9 +337,17 @@ export class AcpAgentRuntime {
         input.abortSignal?.throwIfAborted()
       }
       const canRecover = (error: unknown) =>
-        !recovered && !input.abortSignal?.aborted && isResumeFailure(error)
+        !input.abortSignal?.aborted &&
+        (isResumeFailure(error)
+          ? !recovered
+          : !replaced && isLostSession(error))
       const recover = async (error: unknown) => {
         if (!canRecover(error)) throw error
+        if (!isResumeFailure(error)) {
+          replaced = true
+          await this.replaceLostSession(input, () => prepare().catch(recover))
+          return
+        }
         recovered = true
         logger.warn('Starting a fresh ACP session after resume failed', {
           agentId: input.agent.id,
@@ -872,6 +882,25 @@ export class AcpAgentRuntime {
         })
       this.evicting.set(sessionKey, closing)
     }
+  }
+
+  /** Has a fresh process resume the saved session its agent lost. */
+  private async replaceLostSession(
+    input: AcpAgentStreamInput,
+    prepare: () => Promise<void>,
+  ): Promise<void> {
+    const sessionKey = deriveAcpSessionKey(input.agent.id, input.conversationId)
+    logger.warn('Restarting an ACP agent that lost its session', {
+      agentId: input.agent.id,
+      conversationId: input.conversationId,
+    })
+    const hadHistory = this.sessions.get(sessionKey)?.hasHistory ?? false
+    await this.close(input.agent.id, input.conversationId)
+    await prepare()
+    // acpx also saved the message the agent refused, which is no proof that
+    // the agent knows the conversation.
+    const session = this.sessions.get(sessionKey)
+    if (session) session.hasHistory &&= hadHistory
   }
 
   private async resetSession(sessionKey: string): Promise<void> {
@@ -1603,6 +1632,21 @@ function isResumeFailure(error: unknown): boolean {
     error = 'cause' in error ? error.cause : undefined
   }
   return false
+}
+
+/**
+ * Whether the agent answered that it no longer has the session. An adapter
+ * outlives the CLI it runs, and once that has died it refuses everything for
+ * the session, before any work. Claude Code's adapter has two such answers:
+ * the session is unknown when the CLI crashed, and "has ended" when it quit.
+ */
+function isLostSession(error: unknown): boolean {
+  return errorChain(error).some(
+    ({ code, message }) =>
+      code === 'NO_SESSION' ||
+      code === -32002 ||
+      /session has ended/i.test(String(message)),
+  )
 }
 
 async function convertHistory(messages: UIMessage[]): Promise<ModelMessage[]> {
