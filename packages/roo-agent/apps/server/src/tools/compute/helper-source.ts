@@ -301,6 +301,47 @@ def _always_true(rel):
     return not _differs(rel) and sympy.simplify(rel.lhs - rel.rhs) == 0
 
 
+def _holds(rel, values):
+    sympy = _sympy()[0]
+    difference = (rel.lhs - rel.rhs if isinstance(rel, sympy.Eq) else rel).subs(values)
+    # Letters without a value may be anything; a number each will do here.
+    point = {s: sympy.Rational(613 + 97 * n, 1009) for n, s in enumerate(sorted(difference.free_symbols, key=str))}
+    return bool(abs(sympy.N(difference.subs(point), 30)) < 1e-9)
+
+
+# Whether a sine, cosine or tangent makes the equations hold again one period
+# further on. sympy lists the solutions of one period only.
+def _repeats(relations, syms, solutions):
+    sympy = _sympy()[0]
+    waves = set().union(*(rel.atoms(sympy.functions.elementary.trigonometric.TrigonometricFunction) for rel in relations))
+    tried, solved = set(), 0
+    for solution in solutions:
+        for wave in sorted(waves, key=str):
+            for var in sorted(wave.free_symbols & set(solution), key=str):
+                try:
+                    angle = wave.args[0].subs({s: v for s, v in solution.items() if s != var})
+                    here = solution[var]
+                    for moved in sympy.solve(angle - angle.subs(var, here) - 2 * sympy.pi, var):
+                        if (var, moved) in tried or any(moved == other.get(var) for other in solutions):
+                            continue
+                        tried.add((var, moved))
+                        if not all(_holds(rel, {var: moved}) for rel in relations if rel.free_symbols & set(syms) == {var}):
+                            continue
+                        rest = [rel.subs(var, moved) for rel in relations
+                                if rel is not sympy.true and rel.free_symbols & set(syms) != {var}]
+                        if not rest:
+                            return True
+                        # Each try costs about as much as the first solving.
+                        solved += 1
+                        if solved > 4:
+                            return False
+                        if sympy.solve(rest, [s for s in syms if s != var], dict=True):
+                            return True
+                except (TypeError, ValueError, NotImplementedError):
+                    continue
+    return False
+
+
 def _symbols(names_text):
     sympy = _sympy()[0]
     if not names_text:
@@ -428,6 +469,8 @@ def _sympy_reply(req):
         reply = {'text': '\n'.join(lines), 'latex': ' \\quad '.join(latex)}
         if numeric:
             reply['numeric'] = '\n'.join(numeric)
+        if _repeats(relations, syms, solutions):
+            reply['note'] = 'solutions within one period; the equation is periodic, so there are more'
         return reply
     if action == 'diff':
         expr = _parse(expr_text, names)
