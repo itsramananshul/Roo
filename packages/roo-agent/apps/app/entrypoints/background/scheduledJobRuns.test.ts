@@ -11,6 +11,7 @@ let jobs: ScheduledJob[] = []
 const runs = new Map<string, ScheduledJobRun>()
 let chats = 0
 let serverUp = true
+const failures: string[] = []
 let failSaving: (run: ScheduledJobRun) => boolean = () => false
 const createdAlarms: string[] = []
 
@@ -64,7 +65,9 @@ mock.module('@/lib/messaging/schedules/scheduleMessages', () => ({
   onScheduleMessage: () => {},
 }))
 mock.module('./scheduleNotifications', () => ({
-  notifyRunFailed: async () => {},
+  notifyRunFailed: async ({ error }: { error: string }) => {
+    failures.push(error)
+  },
   registerScheduleNotificationClicks: () => {},
 }))
 
@@ -158,6 +161,22 @@ describe('a scheduled alarm', () => {
     runs.clear()
     await listeners[0]?.(watch)
     expect(chats).toBe(1)
+  })
+
+  it('does not run a task whose agent was deleted, and says why', async () => {
+    jobs = [job('g', { deletedProviderName: 'My Claude', maxRetries: 2 })]
+    createdAlarms.length = 0
+    failures.length = 0
+    await fire('g')
+    expect(chats).toBe(0)
+    const reason =
+      '"My Claude" was deleted, so this task did not run. Edit the task and choose another agent or model.'
+    expect([...runs.values()]).toMatchObject([
+      { status: 'failed', result: reason, error: reason },
+    ])
+    // Trying again cannot help until another one is chosen.
+    expect(createdAlarms.filter((name) => name.includes('retry'))).toEqual([])
+    expect(failures).toEqual([reason])
   })
 
   it('does not run a task paused or deleted from another profile', async () => {

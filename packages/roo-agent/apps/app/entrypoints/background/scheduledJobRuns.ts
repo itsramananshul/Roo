@@ -160,6 +160,15 @@ class ServerUnreachableError extends Error {
   }
 }
 
+/**
+ * Why a task whose own agent or model was deleted does not run. Sending it
+ * without one would run it on the default, which nobody chose for it.
+ */
+function deletedProviderReason(job: ScheduledJob): string | null {
+  if (!job.deletedProviderName) return null
+  return `"${job.deletedProviderName}" was deleted, so this task did not run. Edit the task and choose another agent or model.`
+}
+
 /*
  * Lifecycle of one scheduled firing:
  *
@@ -318,7 +327,8 @@ export const scheduledJobRuns = async () => {
     const attempt = run.attempt ?? 1
     const next = nextRetryAttempt({
       failedAttempt: attempt,
-      maxRetries: latest.maxRetries,
+      // No later attempt can work before another agent or model is chosen.
+      maxRetries: latest.deletedProviderName ? 0 : latest.maxRetries,
       // It would only ask again, and nobody is there.
       cancelled: cancelled || errorMessage === NOBODY_ANSWERED_TEXT,
     })
@@ -503,6 +513,8 @@ export const scheduledJobRuns = async () => {
       // Trimming to the per-job cap happens on the server, so creating a run
       // does not have to rewrite the job's whole history to stay bounded.
       await putScheduledJobRun(jobRun)
+      const deleted = deletedProviderReason(job)
+      if (deleted) throw new Error(deleted)
       const response = await getChatServerResponse({
         message: job.query,
         conversationId: identity.conversationId,

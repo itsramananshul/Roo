@@ -64,6 +64,10 @@ issues.
   panel, or open the run in **Results**. If nobody answers within 24 hours, the run is marked
   failed and isn’t retried. Stopping the run takes the question back.
 - A task works on a page of its own in the background, also when it runs on a coding agent.
+- If you delete the agent or model a task runs on, the task stays but does not run. Its
+  card says so, and each missed run is listed as failed with that reason. Edit the task and
+  choose another one. A task that never had one of its own goes on with your next default;
+  if nothing is left, it waits like the others.
 - An unreachable local server counts as a failed attempt and is retried like any other.
   If the final retry fails and notifications are on, the **Scheduled task failed**
   notification shows the task name, error and number of attempts.
