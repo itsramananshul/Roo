@@ -49,32 +49,19 @@ export async function atomicWriteFile(
   }
 }
 
-/** Where `file` leads, also when the last link points at a missing file. */
+/**
+ * Where `file` leads. A link to a missing file is refused: that file may be on
+ * a drive that is not connected, and must be neither replaced nor made anew.
+ */
 async function resolveLinks(file: string): Promise<string> {
   try {
     return await fsp.realpath(file)
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err
   }
-  const next = await fsp.readlink(file).catch(() => undefined)
-  if (next === undefined) return file
-  if (path.isAbsolute(next)) return resolveLinks(await settle(next, file))
-  const dir = await fsp.realpath(path.dirname(file))
-  return resolveLinks(await settle(`${dir}${path.sep}${next}`, file))
-}
-
-/**
- * `target` with its folder resolved by the system. Working ".." out from the
- * text (`path.resolve`) goes wrong when the part before it is a link.
- */
-async function settle(target: string, link: string): Promise<string> {
-  const dir = await fsp.realpath(path.dirname(target)).catch(() => undefined)
-  if (dir) return path.join(dir, path.basename(target))
-  // The folder is missing: it can be created, but not stepped back out of.
-  if (target.split(/[\\/]/).includes('..')) {
-    throw new BrokenConfigLinkError(link, target)
-  }
-  return target
+  const target = await fsp.readlink(file).catch(() => undefined)
+  if (target !== undefined) throw new BrokenConfigLinkError(file, target)
+  return file
 }
 
 /**

@@ -142,12 +142,15 @@ export class ConfigNotWritableError extends McpManagerError {
   }
 }
 
-/** Raised when an agent's config file is a link that leads nowhere. */
+/**
+ * Raised when an agent's config file is a link to a missing file, such as one
+ * on a drive that is not connected. Nothing was written; the link stays.
+ */
 export class BrokenConfigLinkError extends McpManagerError {
   readonly configPath: string
   constructor(configPath: string, target: string) {
     super(
-      `Could not change ${configPath}: it is a link to ${target}, which does not exist. Nothing was changed.`,
+      `Could not change ${configPath}: it is a link to ${target}, and the file it leads to is missing. If that file is on a drive that is not connected, connect it and try again. Nothing was changed.`,
     )
     this.name = 'BrokenConfigLinkError'
     this.configPath = configPath
