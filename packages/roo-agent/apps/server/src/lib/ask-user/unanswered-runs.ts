@@ -10,6 +10,8 @@ import { logger } from '../logger'
 import type { AskUserBroker } from './ask-user-broker'
 
 const ANSWER_LIMIT_MS = 24 * 60 * 60 * 1000
+/** A timer may stand still while the computer sleeps, so the clock is read. */
+const CHECK_EVERY_MS = 60_000
 
 interface UnansweredRunsDeps {
   broker: Pick<AskUserBroker, 'subscribe'>
@@ -19,6 +21,8 @@ interface UnansweredRunsDeps {
   /** Ends the run, which also withdraws its question. */
   stop: (conversationId: string, error: string) => Promise<unknown>
   limitMs?: number
+  checkEveryMs?: number
+  now?: () => number
 }
 
 /**
@@ -32,6 +36,8 @@ export function endUnansweredRuns({
   activeRun,
   stop,
   limitMs = ANSWER_LIMIT_MS,
+  checkEveryMs = CHECK_EVERY_MS,
+  now = Date.now,
 }: UnansweredRunsDeps): () => void {
   const timers = new Map<string, ReturnType<typeof setTimeout>>()
   const forget = (id: string) => {
@@ -43,10 +49,17 @@ export function endUnansweredRuns({
     const openIds = new Set(open.map((request) => request.id))
     for (const id of timers.keys()) if (!openIds.has(id)) forget(id)
 
-    for (const { id, conversationId } of open) {
+    for (const { id, conversationId, createdAt } of open) {
       if (!conversationId || timers.has(id)) continue
       if (activeRun(conversationId)?.panelsVisible !== false) continue
-      const timer = setTimeout(() => {
+      const check = () => {
+        const left = createdAt + limitMs - now()
+        if (left > 0) {
+          const timer = setTimeout(check, Math.min(left, checkEveryMs))
+          timer.unref?.()
+          timers.set(id, timer)
+          return
+        }
         timers.delete(id)
         stop(conversationId, NOBODY_ANSWERED_TEXT).catch((error) =>
           logger.warn('Could not end a scheduled run nobody answered', {
@@ -54,9 +67,8 @@ export function endUnansweredRuns({
             error: error instanceof Error ? error.message : String(error),
           }),
         )
-      }, limitMs)
-      timer.unref?.()
-      timers.set(id, timer)
+      }
+      check()
     }
   })
 

@@ -19,7 +19,15 @@ let stopWatching = () => {}
 afterEach(() => stopWatching())
 
 /** A run whose agent has asked something and waits. */
-async function waitingRun({ scheduled }: { scheduled: boolean }) {
+async function waitingRun({
+  scheduled,
+  ...clock
+}: {
+  scheduled: boolean
+  limitMs?: number
+  checkEveryMs?: number
+  now?: () => number
+}) {
   const broker = new AskUserBroker()
   const runs = new ConversationRuns({ askUser: broker })
   stopWatching = endUnansweredRuns({
@@ -27,6 +35,7 @@ async function waitingRun({ scheduled }: { scheduled: boolean }) {
     activeRun: (id) => runs.activeRun(id),
     stop: (id, error) => runs.stop(id, error),
     limitMs: LIMIT_MS,
+    ...clock,
   })
   await runs.start({
     conversationId: CHAT,
@@ -52,6 +61,22 @@ describe('a run that waits for an answer', () => {
     ])
     expect(runs.getSnapshot(CHAT)?.status).toBe('aborted')
     expect(broker.list()).toEqual([])
+  })
+
+  it('counts the time the computer slept', async () => {
+    let slept = 0
+    const { chunks, broker } = await waitingRun({
+      scheduled: true,
+      limitMs: 60 * 60_000,
+      checkEveryMs: 5,
+      now: () => Date.now() + slept,
+    })
+    await Bun.sleep(30)
+    expect(broker.list()).toHaveLength(1)
+    slept = 60 * 60_000
+    expect(await chunks).toEqual([
+      { type: 'error', errorText: NOBODY_ANSWERED_TEXT },
+    ])
   })
 
   it('goes on when it is answered in time', async () => {
