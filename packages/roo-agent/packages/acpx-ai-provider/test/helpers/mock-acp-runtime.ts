@@ -20,6 +20,8 @@ export interface MockTurnScript {
   resultError?: Error
   /** Throw synchronously when `startTurn(...)` is called for this turn. */
   startTurnError?: Error
+  /** Reject `turn.promptStarted`: the turn ended before its prompt was sent. */
+  promptStartedError?: Error
   /** Optional ms delay between yielded events (useful for simulating streaming). */
   delayMsBetweenEvents?: number
 }
@@ -121,12 +123,18 @@ export class MockAcpRuntime implements AcpRuntime {
     const result = script?.result ?? DEFAULT_RESULT
     const delay = script?.delayMsBetweenEvents
 
+    const promptStarted = script?.promptStartedError
+      ? Promise.reject(script.promptStartedError)
+      : Promise.resolve()
+    // acpx handles it too: a caller may never look at `promptStarted`.
+    promptStarted.catch(() => {})
+
     const cancelled = { value: false }
     const eventIterable = makeEventIterable(events, delay, cancelled)
 
     return {
       requestId,
-      promptStarted: Promise.resolve(),
+      promptStarted,
       events: eventIterable,
       result: script?.resultError
         ? Promise.reject(script.resultError)

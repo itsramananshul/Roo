@@ -61,7 +61,7 @@ export class AcpxLanguageModel implements LanguageModelV2 {
     const { handle, sessionKey } = await this.providerInstance.ensureHandle(
       this.opts,
     )
-    const isFresh = this.providerInstance.markSessionKeyUsed(sessionKey)
+    const isFresh = !this.providerInstance.isSessionKeyUsed(sessionKey)
 
     const { text, attachments } = convertPrompt({
       prompt: callOptions.prompt,
@@ -80,6 +80,10 @@ export class AcpxLanguageModel implements LanguageModelV2 {
       timeoutMs: this.providerInstance.settings.turnTimeoutMs,
       signal: callOptions.abortSignal,
     })
+    // Only now, so a prompt that could not be converted does not count.
+    if (isFresh) {
+      this.providerInstance.markSessionKeyUsed(sessionKey, turn.promptStarted)
+    }
 
     const translator = new EventTranslator({
       generateId: this.providerInstance.generateId,
