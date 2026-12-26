@@ -231,6 +231,38 @@ describe('what the control shows after a choice', () => {
     expect(ignored).toContain(NOT_TAKEN)
   })
 
+  it('waits for a page that applies the choice later', async () => {
+    const button = '<button id="c" aria-expanded="true">Alpha</button>'
+    const later =
+      (...steps: [number, string][]) =>
+      (document: Document) => {
+        const control = document.getElementById('c') as Element
+        for (const [ms, text] of steps) {
+          setTimeout(() => {
+            control.textContent = text
+          }, ms)
+        }
+      }
+    const slow = await fakePage(button, later([300, 'Beta'])).select('Beta')
+    expect(slow).toBe('Chose "Beta"; the control now shows "Beta".')
+    // The choice made before this one arrives first.
+    const both = later([20, 'Beta'], [400, 'Gamma'])
+    expect(await fakePage(button, both).select('Gamma')).toBe(
+      'Chose "Gamma"; the control now shows "Gamma".',
+    )
+  })
+
+  it('flags a control that changed to another option', async () => {
+    const button = '<button id="c" aria-expanded="true">Alpha</button>'
+    const page = fakePage(button, (document) => {
+      const control = document.getElementById('c') as Element
+      control.textContent = 'Beta'
+    })
+    const note = await page.select('Gamma')
+    expect(note).toContain('now shows "Beta"')
+    expect(note).toContain(NOT_TAKEN)
+  })
+
   it('does not wait for the server when the choice opens another page', async () => {
     const button = '<button id="c" aria-expanded="true">Go to</button>'
     const started = performance.now()
