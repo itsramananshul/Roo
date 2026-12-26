@@ -93,7 +93,7 @@ export function isToolResultMediaMessage(message: ModelMessage): boolean {
 }
 
 /** What buildToolResultMediaLabel writes. */
-const TOOL_MEDIA_LABEL =
+export const TOOL_MEDIA_LABEL =
   /^Attached (image\(s\)|file\(s\)|files) from tool result:$/
 
 function toolResultContentPartToUserMedia(

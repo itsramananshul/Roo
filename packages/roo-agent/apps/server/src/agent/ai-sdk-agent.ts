@@ -54,6 +54,7 @@ import {
   serializesReasoningContent,
 } from './provider-factory'
 import { buildAgentReasoningConfig } from './reasoning-config'
+import { leaveOutRefusedImages } from './refused-images'
 import {
   fitToolsToContextWindow,
   SMALL_CONTEXT_PROMPT_EXCLUDES,
@@ -263,7 +264,7 @@ export class AiSdkAgent {
       // error the turn chain retries, instead of holding the run forever.
       model = wrapLanguageModel({
         model: rawModel as LanguageModelV4,
-        middleware: modelStreamWatchdog(),
+        middleware: [leaveOutRefusedImages(), modelStreamWatchdog()],
       })
     }
     if (isV4Model && config.aiSdkDevtoolsEnabled) {
