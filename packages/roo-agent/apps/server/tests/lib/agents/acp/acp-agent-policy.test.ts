@@ -7,7 +7,7 @@
 import { afterEach, describe, expect, it } from 'bun:test'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, relative } from 'node:path'
 import { type AcpSessionRecord, createFileSessionStore } from 'acpx/runtime'
 import { accessModeSection } from '../../../../src/agent/access-mode-rules'
 import {
@@ -378,6 +378,29 @@ describe('buildAcpAgentPolicy', () => {
     }
     expect((await policyOf('codex', 'full')).askingMode).toBeUndefined()
     expect((await policyOf('claude', 'full')).askingMode).toBeUndefined()
+  })
+
+  it('finds what a project allows Claude in a working folder given with ~', async () => {
+    const project = await createResourcesDir()
+    await mkdir(join(project, '.claude'))
+    await writeFile(
+      join(project, '.claude', 'settings.json'),
+      JSON.stringify({ permissions: { allow: ['Bash(npm test)'] } }),
+    )
+    const policy = await buildAcpAgentPolicy({
+      agent: agent('claude', {
+        workingDirectory: `~/${relative(homedir(), project)}`,
+      }),
+      conversationId: 'conversation-1',
+      serverPort: 9001,
+      browserToolLeaseToken: 'lease-1',
+      readOnly: false,
+      accessMode: 'auto',
+      resourcesDir: project,
+      rooDir: '/state/roo',
+    })
+    expect(policy.cwd).toBe(project)
+    expect(policy.claudeSettings?.permissions.ask).toEqual(['Bash(npm test)'])
   })
 
   it('adds the manual rule to a custom agent without replacing its own append', async () => {
