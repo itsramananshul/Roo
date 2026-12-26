@@ -135,11 +135,14 @@ interface ProbeResult {
  * form/dialog around the control, skipping password and hidden inputs (a
  * CSRF token changes on every load). Outside any form or dialog it is the
  * page path plus the text of the list row or card holding the control, so
- * "Delete" on two different rows of one inbox are two actions. Without a row
- * either, `place` says what is around a button that acts on one of many things.
- * Another thing counts as such only if its block looks like this one's (same
- * tag and class, also one level up) and says something else. Buttons that order
- * or pay never get a place: a page can show the same order's button twice.
+ * "Delete" on two different rows of one inbox are two actions. For a button
+ * that sends or posts, what is typed on the page counts too: the message box is
+ * often in no form. Without a row either, `place` says what is around a button
+ * that acts on one of many things. Another thing counts as such only if its
+ * block looks like this one's (same tag and class, also one level up) and says
+ * something else. A "Delete" for ticked rows acts on those; the unticked rows
+ * are the other things. Buttons that order or pay never get a place: a page can
+ * show the same order's button twice.
  * ES5 on purpose: it runs in whatever page the agent is on.
  */
 export const COMMIT_PROBE_FN = `function(mode){
@@ -206,12 +209,14 @@ export const COMMIT_PROBE_FN = `function(mode){
   function scopeOf(n){
     return formOf(n)||(n.closest?n.closest('[role="dialog"],[role="alertdialog"],dialog'):null);
   }
-  function values(scope){
+  function values(scope,typed){
     var out=[],list=scope.querySelectorAll('input,textarea,select,[contenteditable]');
     for(var i=0;i<list.length&&out.length<MAX_FIELDS;i++){
       var f=list[i],t=tag(f),type=attr(f,'type').toLowerCase(),v;
       if(t==='input'&&/^(hidden|password|submit|button|image|reset|file)$/.test(type))continue;
       if(!visible(f))continue;
+      if(typed&&(/^(checkbox|radio|search)$/.test(type)||t==='select'||f.readOnly||f.disabled||
+        attr(f,'role').toLowerCase()==='searchbox'||f.closest('[role="search"]')))continue;
       if(t==='input'&&(type==='checkbox'||type==='radio')){
         if(!f.checked)continue;
         v=attr(f,'value')||'on';
@@ -251,6 +256,19 @@ export const COMMIT_PROBE_FN = `function(mode){
     })(block);
     var text=out.join(' ');
     return text?fnv(text,2166136261):'';
+  }
+  // The rows a bulk "Delete" acts on, and the ones it leaves alone.
+  function ticks(root){
+    var on=[],off=[],all=root.querySelectorAll('input[type="checkbox"],[role="checkbox"]');
+    for(var i=0;i<all.length&&i<400;i++){
+      var c=all[i],box=c.closest('tr,li,article,[role="row"],[role="listitem"],[role="article"],label')||parent(c);
+      var h=visible(c)&&box?says(box):'';
+      if(!h)continue;
+      h=fnv('tick:'+h,2166136261);
+      var list=(tag(c)==='input'?c.checked:attr(c,'aria-checked')==='true')?on:off;
+      if(list.indexOf(h)<0)list.push(h);
+    }
+    return {on:on,off:off};
   }
   function looks(n){return n?tag(n)+'.'+norm(attr(n,'class')):''}
   // Spares a large page from laying out the text of every button.
@@ -292,12 +310,22 @@ export const COMMIT_PROBE_FN = `function(mode){
       h=says(other);
       if(h&&h!==self&&others.indexOf(h)<0)others.push(h);
     }
+    if(!others.length&&/^delete/.test(name)){
+      var ticked=ticks(root);
+      if(ticked.on.length)return {around:around.concat(ticked.on),self:fnv(ticked.on.join(' '),2166136261),others:ticked.off};
+    }
     return {around:around,self:others.length?self:'',others:others};
   }
   function result(control,label){
     var scope=scopeOf(control),path=(typeof location!=='undefined'&&location.pathname)||'';
     var row=!scope&&control.closest?control.closest('tr,li,article,[role="row"],[role="listitem"],[role="article"]'):null;
     var basis=scope?values(scope):'path:'+path+(row?'\\nrow:'+textOf(row).slice(0,500):'');
+    // Not for money: there a field that changed must not make an order new.
+    var name=norm(label).toLowerCase();
+    if(!scope&&/^(send|post|publish|tweet|reply|submit|schedule send)(?![a-z0-9])/.test(name)&&!/money|pay|order|purchase|transfer|booking/.test(name)){
+      var typed=values(row||(control.getRootNode&&control.getRootNode())||control.ownerDocument,true);
+      if(norm(typed))basis+='\\ntyped:'+typed;
+    }
     return {label:label.slice(0,200),fingerprint:fnv(basis,2166136261)+fnv(basis,84696351),
       origin:(typeof location!=='undefined'&&location.origin)||'',
       place:!scope&&!row&&placeOf(control,label)||undefined};
