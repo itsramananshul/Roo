@@ -485,9 +485,18 @@ DATA_DIR="$DATA_ROOT/data"
 EXECUTION_DIR="$DATA_DIR/execution"
 LOG_DIR="$DATA_ROOT/logs"
 mkdir -p "$PROFILE_DIR" "$DATA_DIR" "$EXECUTION_DIR" "$LOG_DIR"
+# One spelling per profile, so every launch recognises the browser that has it.
+PROFILE_DIR="$(cd "$PROFILE_DIR" && pwd -P)" || exit 1
+# Each profile has its own server, told apart by the config it was started with.
+SERVER_CONFIG="$DATA_ROOT/server.config.json"
+if [ "$PROFILE_DIR" != "$(cd "$DATA_ROOT" && pwd -P)/profile" ]; then
+  SERVER_CONFIG="$PROFILE_DIR/.roo-launcher/server.config.json"
+fi
 
-exec >>"$LOG_DIR/launcher.log" 2>&1
-echo "[$(date '+%Y-%m-%d %H:%M:%S')] launch"
+if [ "${1:-}" != --profile-locked ]; then
+  exec >>"$LOG_DIR/launcher.log" 2>&1
+  echo "[$(date '+%Y-%m-%d %H:%M:%S')] launch"
+fi
 
 SERVER_PORT="${ROO_SERVER_PORT:-9216}"
 CDP_PORT="${ROO_CDP_PORT:-9311}"
@@ -503,11 +512,18 @@ free_port() {
   return 1
 }
 
-SERVER_PORT="$(free_port "$SERVER_PORT")" || { echo "No free server port."; exit 1; }
-CDP_PORT="$(free_port "$CDP_PORT")" || { echo "No free debugging port."; exit 1; }
-
+# In the background: a launcher waiting for someone to press OK would keep the
+# profile locked, and Roo could not be opened again.
 show_error() {
-  /usr/bin/osascript -e "display dialog \"$1\" buttons {\"OK\"} default button 1 with title \"Roo\" with icon stop" >/dev/null 2>&1 || true
+  /usr/bin/osascript -e "display dialog \"$1\" buttons {\"OK\"} default button 1 with title \"Roo\" with icon stop" >/dev/null 2>&1 &
+}
+
+# Paths are matched as they are, and only up to their end: .../profile is not
+# .../profile2.
+escape_pattern() { printf '%s' "$1" | /usr/bin/sed 's/[][\\.^$*+?(){}|]/\\&/g'; }
+BROWSER_PATTERN="user-data-dir=$(escape_pattern "$PROFILE_DIR")( -| [a-z]+:|\$)"
+profile_browser_running() {
+  /usr/bin/pgrep -f "$BROWSER_PATTERN" >/dev/null 2>&1
 }
 
 # Links and files the browser launcher was asked to open while Roo was not
@@ -536,7 +552,7 @@ open_pending_in_running_browser() {
 }
 
 # Double-clicking Roo while it is already running focuses the existing window.
-if /usr/bin/pgrep -f "user-data-dir=$PROFILE_DIR" >/dev/null 2>&1; then
+if profile_browser_running; then
   take_pending_urls
   if [ "${#OPEN_URLS[@]}" -gt 0 ]; then
     /usr/bin/open -a "$BROWSER_APP" "${OPEN_URLS[@]}"
@@ -545,11 +561,52 @@ if /usr/bin/pgrep -f "user-data-dir=$PROFILE_DIR" >/dev/null 2>&1; then
   fi
   exit 0
 fi
+
+# One launcher per profile, from here until it ends. Without this, Roo opened
+# twice at once starts two browsers and two servers, and the launcher of a
+# browser that just quit takes a reopened one for its own. The lock belongs to
+# this process: it survives exec, child processes do not get it, and it is gone
+# when the launcher ends in any way. 0.0.196 to 0.0.199 lock the same file.
+if [ "${1:-}" != --profile-locked ]; then
+  LOCK_FILE="$PROFILE_DIR/.roo-launcher/launcher.lock"
+  if ! /bin/mkdir -p "${LOCK_FILE%/*}" || ! : >>"$LOCK_FILE"; then
+    show_error "Roo could not write to its profile folder $PROFILE_DIR."
+    exit 1
+  fi
+  # While another launcher has the lock, Roo is either closing, and this launch
+  # goes on once it has, or starting, and then there is nothing left to do: that
+  # launcher also opens the links queued for this one. zsystem returns 2 when
+  # the lock is taken and 1 when the disk cannot lock at all.
+  exec /bin/zsh -fc '
+    zmodload zsh/system && zsystem flock -t 1 -e "$1"
+    case $? in
+      0) ;;
+      2) until zsystem flock -t 0 -e "$1" 2>/dev/null; do
+           /usr/bin/pgrep -f "$2" >/dev/null && exit 0
+           /bin/sleep 0.2
+         done ;;
+      *) echo "Could not lock $1; starting without it." ;;
+    esac
+    exec /bin/bash "$0" --profile-locked
+  ' "$HERE/launch.sh" "$LOCK_FILE" "$BROWSER_PATTERN"
+fi
+
 take_pending_urls
 
-# A server left behind by an earlier session still holds its port.
-/usr/bin/pkill -f "$SERVER_BIN" >/dev/null 2>&1 || true
-/usr/bin/pkill -f "$LEGACY_SERVER_BIN" >/dev/null 2>&1 || true
+# A server this profile's earlier session left behind still holds its port. It
+# gets a moment to close, so Roo keeps the address that programs connected to
+# it from outside were given.
+OLD_SERVER_PATTERN="($(escape_pattern "$SERVER_BIN")|$(escape_pattern "$LEGACY_SERVER_BIN")) --config $(escape_pattern "$SERVER_CONFIG")\$"
+if /usr/bin/pkill -f "$OLD_SERVER_PATTERN" >/dev/null 2>&1; then
+  for ((i = 0; i < 20; i++)); do
+    /usr/bin/pgrep -f "$OLD_SERVER_PATTERN" >/dev/null 2>&1 || break
+    /bin/sleep 0.25
+  done
+  /usr/bin/pkill -KILL -f "$OLD_SERVER_PATTERN" >/dev/null 2>&1 || true
+fi
+
+SERVER_PORT="$(free_port "$SERVER_PORT")" || { echo "No free server port."; exit 1; }
+CDP_PORT="$(free_port "$CDP_PORT")" || { echo "No free debugging port."; exit 1; }
 
 if [ "@ROO_USE_COMPONENT@" = "1" ]; then
   BROWSER_PREFIX=roo
@@ -606,7 +663,7 @@ open_pending_in_running_browser
 ( /bin/sleep 5; open_pending_in_running_browser ) >/dev/null 2>&1 &
 
 # The sidecar config is generated on every launch so the app stays relocatable.
-cat > "$DATA_ROOT/server.config.json" <<EOF
+cat > "$SERVER_CONFIG" <<EOF
 {
   "ports": { "server": $SERVER_PORT, "cdp": $CDP_PORT, "proxy": $SERVER_PORT },
   "directories": {
@@ -655,16 +712,24 @@ warm_acp_adapter() {
 start_server() {
   NODE_ENV=production ROO_DIR="$DATA_DIR" \
     ROO_TRUSTED_ORIGINS="${ROO_TRUSTED_ORIGINS:-$ROO_EXTENSION_ORIGIN}" \
-    "$SERVER_BIN" --config "$DATA_ROOT/server.config.json" >>"$LOG_DIR/server.log" 2>&1 &
+    "$SERVER_BIN" --config "$SERVER_CONFIG" >>"$LOG_DIR/server.log" 2>&1 &
   SERVER_PID=$!
 }
-cleanup() {
+# A server that is stuck does not react to being asked, so it is not waited for
+# longer than 5 seconds.
+stop_server() {
+  local i
   if [ -n "${SERVER_PID:-}" ] && kill -0 "$SERVER_PID" 2>/dev/null; then
     kill "$SERVER_PID" 2>/dev/null || true
+    for ((i = 0; i < 20; i++)); do
+      kill -0 "$SERVER_PID" 2>/dev/null || break
+      /bin/sleep 0.25
+    done
+    kill -KILL "$SERVER_PID" 2>/dev/null || true
     wait "$SERVER_PID" 2>/dev/null || true
   fi
 }
-trap cleanup EXIT
+trap stop_server EXIT
 trap 'exit 0' INT TERM
 
 # chrome://restart and Relaunch replace the browser process: a relauncher
@@ -672,25 +737,65 @@ trap 'exit 0' INT TERM
 # not tell whether Roo is still open.
 browser_running() {
   kill -0 "$BROWSER_PID" 2>/dev/null ||
-    /usr/bin/pgrep -f "user-data-dir=$PROFILE_DIR" >/dev/null 2>&1
+    profile_browser_running
 }
 
-start_server
+server_answers() {
+  local i
+  for ((i = 0; i < 120; i++)); do
+    kill -0 "$SERVER_PID" 2>/dev/null || return 1
+    if /usr/bin/curl -sf --max-time 1 "http://127.0.0.1:$SERVER_PORT/health" >/dev/null 2>&1; then
+      return 0
+    fi
+    browser_running || exit 0
+    /bin/sleep 0.25
+  done
+  return 1
+}
 
-healthy=0
-for ((i = 0; i < 120; i++)); do
-  if ! kill -0 "$SERVER_PID" 2>/dev/null; then break; fi
-  if /usr/bin/curl -sf --max-time 1 "http://127.0.0.1:$SERVER_PORT/health" >/dev/null 2>&1; then
-    healthy=1
-    break
+reported=0
+report_server() {
+  [ "$reported" -eq 0 ] || return 0
+  reported=1
+  show_error "$1 See $LOG_DIR/server.log."
+}
+
+# Waits before the server is started again. Restarts back off, and a server
+# that keeps dying is reported once instead of restarted forever.
+restarts=0
+last_restart=0
+before_restart() {
+  local now i
+  now="$(/bin/date +%s)"
+  if [ $((now - last_restart)) -gt 600 ]; then restarts=0; reported=0; fi
+  restarts=$((restarts + 1))
+  if [ "$restarts" -gt 5 ]; then
+    report_server "Roo's local server keeps stopping."
+    while browser_running; do /bin/sleep 1; done
+    exit 0
   fi
-  /bin/sleep 0.25
-done
-if [ "$healthy" -ne 1 ]; then
-  kill "$SERVER_PID" 2>/dev/null || true
-  show_error "Roo could not start its local server on port $SERVER_PORT. See $LOG_DIR/server.log."
-  exit 1
-fi
+  echo "[$(/bin/date '+%Y-%m-%d %H:%M:%S')] server not running; restarting (attempt $restarts)"
+  for ((i = 0; i < restarts; i++)); do
+    /bin/sleep 1
+    browser_running || exit 0
+  done
+  last_restart="$now"
+}
+
+# Starts the server until it answers. Giving up at the first failure would
+# leave the browser open without a server, and opening Roo again only focuses
+# that browser. One that runs without ever answering has already taken half a
+# minute, so it is reported right away.
+run_server() {
+  until start_server && server_answers; do
+    if kill -0 "$SERVER_PID" 2>/dev/null; then
+      stop_server
+      report_server "Roo could not start its local server on port $SERVER_PORT."
+    fi
+    before_restart
+  done
+}
+run_server
 
 # Open the assistant's setup page while nothing is configured.
 SETUP_MARKER="$DATA_ROOT/setup-shown"
@@ -732,26 +837,13 @@ fi
 
 # Keep the server up for as long as the browser is open. If it exits, every
 # task in every tab loses its agent, so start it again; interrupted runs
-# resume on their own. Restarts back off, and a server that keeps dying is
-# reported once instead of restarted forever.
-restarts=0
-last_restart=0
+# resume on their own.
 while browser_running; do
   if ! kill -0 "$SERVER_PID" 2>/dev/null; then
-    now="$(/bin/date +%s)"
-    if [ $((now - last_restart)) -gt 600 ]; then restarts=0; fi
-    restarts=$((restarts + 1))
-    if [ "$restarts" -gt 5 ]; then
-      show_error "Roo's local server keeps stopping. See $LOG_DIR/server.log."
-      while browser_running; do /bin/sleep 2; done
-      break
-    fi
-    echo "[$(/bin/date '+%Y-%m-%d %H:%M:%S')] server exited; restarting (attempt $restarts)"
-    /bin/sleep "$restarts"
-    last_restart="$now"
-    start_server
+    before_restart
+    run_server
   fi
-  /bin/sleep 2
+  /bin/sleep 1
 done
 LAUNCH_SCRIPT
 sed -i '' -e "s/@ROO_VERSION@/$ROO_VERSION/" -e "s/@ROO_EXTENSION_ID@/$ROO_EXTENSION_ID/" \

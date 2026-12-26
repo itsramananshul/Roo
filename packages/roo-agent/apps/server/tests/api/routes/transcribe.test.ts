@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'bun:test'
 import { createTranscribeRoutes } from '../../../src/api/routes/transcribe'
 import type { ProviderRow } from '../../../src/lib/db/schema'
-import { isoLanguage } from '../../../src/lib/transcription/transcription-providers'
+import {
+  isoLanguage,
+  MAX_TRANSCRIPTION_AUDIO_BYTES,
+} from '../../../src/lib/transcription/transcription-providers'
 
 function row(overrides: Partial<ProviderRow> = {}): ProviderRow {
   return {
@@ -177,6 +180,39 @@ describe('/transcribe', () => {
     const res = await routes.request('/', form({}, false))
     expect(res.status).toBe(400)
     expect(((await res.json()) as { code: string }).code).toBe('no_audio')
+  })
+
+  // 16 kHz WAV reaches the providers' 25 MB after under 14 minutes.
+  it('takes a long recording on this machine, but not to a provider', async () => {
+    const received: number[] = []
+    const routes = createTranscribeRoutes({
+      providerStore: store([row()]),
+      createModel: () => ({}) as never,
+      transcribe: async () => 'from the provider',
+      local: {
+        transcribe: async (input: { audio: Uint8Array }) => {
+          received.push(input.audio.byteLength)
+          return { text: 'a long talk', engine: 'apple' }
+        },
+      } as never,
+    })
+    const bytes = MAX_TRANSCRIPTION_AUDIO_BYTES + 1
+    const send = (fields: Record<string, string>) => {
+      const data = new FormData()
+      data.append(
+        'audio',
+        new File([new Uint8Array(bytes)], 'clip.wav', { type: 'audio/wav' }),
+      )
+      for (const [key, value] of Object.entries(fields)) data.append(key, value)
+      return routes.request('/', { method: 'POST', body: data })
+    }
+
+    const local = await send({ engine: 'local' })
+    expect(local.status).toBe(200)
+    expect(received).toEqual([bytes])
+
+    const provider = await send({})
+    expect(provider.status).toBe(413)
   })
 
   it('reports the provider error', async () => {

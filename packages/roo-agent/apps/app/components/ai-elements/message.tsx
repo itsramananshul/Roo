@@ -353,6 +353,8 @@ export const MessageResponse = memo(
     <Streamdown
       className={cn(
         'size-full [&>*:first-child]:mt-0 [&>*:last-child]:mb-0 [&_[data-streamdown="code-block"]]:w-[calc(100vw-64px)]! [&_[data-streamdown="table-wrapper"]]:w-[calc(100vw-64px)]!',
+        // The user's bubble is narrower than the panel and clips what sticks out.
+        'group-[.is-user]:[&_[data-streamdown="code-block"]]:w-full! group-[.is-user]:[&_[data-streamdown="table-wrapper"]]:w-full!',
         className,
       )}
       shikiTheme={themes}

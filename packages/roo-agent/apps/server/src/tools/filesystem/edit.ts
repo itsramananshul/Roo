@@ -1,3 +1,4 @@
+import { isUtf8 } from 'node:buffer'
 import { readFile, writeFile } from 'node:fs/promises'
 import { type Tool, tool } from 'ai'
 import { z } from 'zod/v4'
@@ -25,11 +26,13 @@ function countOccurrences(content: string, search: string): number {
   return count
 }
 
-function fuzzyReplace(
-  content: string,
-  oldStr: string,
-  newStr: string,
-): string | null {
+/** A stretch of the file's text, as offsets into it. */
+interface Span {
+  start: number
+  end: number
+}
+
+function fuzzyFind(content: string, oldStr: string): Span | null {
   const contentLines = content.split('\n')
   const searchLines = oldStr.split('\n')
   const trimmedSearch = searchLines.map((l) => l.trim())
@@ -58,9 +61,39 @@ function fuzzyReplace(
     )
   }
 
+  const lengthOf = (lines: string[]) => lines.join('\n').length
   const before = contentLines.slice(0, matchStartLine)
-  const after = contentLines.slice(matchStartLine + searchLines.length)
-  return [...before, ...newStr.split('\n'), ...after].join('\n')
+  const matched = contentLines.slice(
+    matchStartLine,
+    matchStartLine + searchLines.length,
+  )
+  const start = before.length > 0 ? lengthOf(before) + 1 : 0
+  return { start, end: start + lengthOf(matched) }
+}
+
+/**
+ * Puts `text` in place of `span`, which counts every line break as one
+ * character. The rest of the file keeps its own line breaks: a file can mix
+ * them, and rewriting them all changed every line for a one-word edit.
+ */
+function replaceSpan(original: string, span: Span, text: string): string {
+  let from = 0
+  let to = 0
+  let at = 0
+  for (let count = 0; count <= span.end; count++) {
+    if (count === span.start) from = at
+    if (count === span.end) to = at
+    at += original.startsWith('\r\n', at) ? 2 : 1
+  }
+  const replaced = original.slice(from, to)
+  const lineEnding = detectLineEnding(
+    /[\r\n]/.test(replaced) ? replaced : original,
+  )
+  return (
+    original.slice(0, from) +
+    restoreLineEndings(text, lineEnding) +
+    original.slice(to)
+  )
 }
 
 function generateDiff(oldStr: string, newStr: string): string {
@@ -83,11 +116,27 @@ export function createEditTool(cwd: string): Tool {
     }),
     execute: (params) =>
       runFilesystemTool(TOOL_NAME, async () => {
+        // An empty text matches everywhere, so the search below never ends and
+        // takes the whole server with it.
+        if (params.old_string === '') {
+          return {
+            text: 'old_string is empty. Give the text to replace, or use filesystem_write to create a file or replace all of it.',
+            isError: true,
+          }
+        }
         const resolved = await resolveWorkspacePath(cwd, params.path)
-        const raw = await readFile(resolved, 'utf-8')
+        const bytes = await readFile(resolved)
+        const raw = bytes.toString('utf-8')
+        // Reading turns each byte that is not UTF-8 into a replacement mark,
+        // and writing would put those marks into the file for good.
+        if (!isUtf8(bytes)) {
+          return {
+            text: `${params.path} is not UTF-8 text, so it was not changed: writing it back would destroy its accents and symbols. Convert it to UTF-8 first, or edit it with a program that knows its encoding.`,
+            isError: true,
+          }
+        }
 
         const { content: noBom, hasBom } = stripBom(raw)
-        const lineEnding = detectLineEnding(noBom)
         const content = normalizeToLF(noBom)
         const oldNorm = normalizeToLF(params.old_string)
         const newNorm = normalizeToLF(params.new_string)
@@ -99,28 +148,29 @@ export function createEditTool(cwd: string): Tool {
           }
         }
 
-        let updated: string
+        let span: Span
         const exactCount = countOccurrences(content, oldNorm)
 
         if (exactCount === 1) {
-          updated = content.replace(oldNorm, newNorm)
+          const start = content.indexOf(oldNorm)
+          span = { start, end: start + oldNorm.length }
         } else if (exactCount > 1) {
           return {
             text: `Found ${exactCount} exact occurrences of old_string. Add more surrounding context to make the match unique.`,
             isError: true,
           }
         } else {
-          const fuzzyResult = fuzzyReplace(content, oldNorm, newNorm)
+          const fuzzyResult = fuzzyFind(content, oldNorm)
           if (fuzzyResult === null) {
             return {
               text: 'old_string not found in file (exact and whitespace-tolerant match both failed).',
               isError: true,
             }
           }
-          updated = fuzzyResult
+          span = fuzzyResult
         }
 
-        let finalContent = restoreLineEndings(updated, lineEnding)
+        let finalContent = replaceSpan(noBom, span, newNorm)
         if (hasBom) finalContent = `\uFEFF${finalContent}`
         await writeFile(resolved, finalContent, 'utf-8')
 

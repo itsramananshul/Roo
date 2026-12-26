@@ -88,6 +88,8 @@ export const connected = {
   providers: [OPENAI],
   agents: [CLAUDE],
   defaultId: OPENAI.id,
+  /** The list is still being read. */
+  loading: false,
 }
 
 mock.module('@/modules/browser/agent-server-url.helpers', () => ({
@@ -104,7 +106,7 @@ mock.module('@/modules/llm-providers/llm-providers.hooks', () => ({
     setDefaultProvider: async (id: string) => {
       connected.defaultId = id
     },
-    isLoading: false,
+    isLoading: connected.loading,
   }),
 }))
 mock.module('@/modules/agents/agents.hooks', () => ({
@@ -155,6 +157,8 @@ export const server = {
   answer: (
     _turn: SentTurn,
   ): string | Response | { status: number; error: string } => 'ok',
+  /** The stream of a run that a panel joins again. */
+  follow: (): Response => reply('ok'),
 }
 
 /** Back to a fresh profile and an empty server, before each test. */
@@ -164,13 +168,22 @@ export async function resetServer() {
   server.saved.clear()
   server.runs.clear()
   server.answer = () => 'ok'
+  server.follow = () => reply('ok')
   server.refuseDelete = false
   server.delay = () => 0
   browserState.incognito = false
   connected.defaultId = OPENAI.id
+  connected.loading = false
   for (const area of [chromeFake.storage.local, chromeFake.storage.session]) {
     await area.remove(Object.keys(await area.get()))
   }
+}
+
+/** Takes the panel's tab off the run routed to it, as a deletion does. */
+export async function unroutePanel() {
+  await chromeFake.storage.session.set({
+    'roo.side_panel.conversation_views': {},
+  })
 }
 
 /** An answer that starts and keeps going, like an agent at work. */
@@ -237,6 +250,13 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
       ? Response.json({ conversation })
       : Response.json({ error: 'not found' }, { status: 404 })
   }
+  const fork = path.match(/^\/conversations\/([^/]+)\/fork$/)
+  if (fork) {
+    const id = crypto.randomUUID()
+    server.saved.set(id, { id, targetType: 'browseros', messages: [] })
+    return Response.json({ conversation: { id } })
+  }
+  if (/^\/chat\/[^/]+\/stream$/.test(path)) return server.follow()
   const run = path.match(/^\/chat\/([^/]+)\/state$/)
   const state = run && server.runs.get(run[1] ?? '')
   if (state) return Response.json(state)

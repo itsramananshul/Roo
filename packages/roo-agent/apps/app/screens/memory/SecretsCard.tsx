@@ -22,6 +22,7 @@ import {
 } from '@/components/ui/form'
 import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
+import { thisComputer } from '@/lib/platform'
 import {
   useSavedSessions,
   useSecretsMutations,
@@ -81,8 +82,8 @@ export const SecretsCard: FC = () => {
           Let the assistant enter authenticator-app codes for sites you choose.
           Off until you turn it on. Keys are encrypted on this device, a code is
           only typed into the saved site over HTTPS, and the assistant never
-          sees the key or the code. Anyone who can use this Mac as you can use
-          these keys, so only add sites you are comfortable automating.
+          sees the key or the code. Anyone who can use {thisComputer()} as you
+          can use these keys, so only add sites you are comfortable automating.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-5">

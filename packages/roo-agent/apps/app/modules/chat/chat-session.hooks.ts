@@ -6,7 +6,6 @@ import { compact } from 'es-toolkit/array'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router'
 import { toast } from 'sonner'
-import useDeepCompareEffect from 'use-deep-compare-effect'
 import type { Provider } from '@/components/chat/chatComponentTypes'
 import {
   conversationForTab,
@@ -14,7 +13,7 @@ import {
 } from '@/lib/browser/conversationPanelStorage'
 import { isIncognitoWindow } from '@/lib/browser/incognito'
 import { resolvePanelTabId } from '@/lib/browser/panelTab'
-import type { ChatAction } from '@/lib/chat-actions/types'
+import { type ChatAction, createRooAction } from '@/lib/chat-actions/types'
 import { formatConversationHistory } from '@/lib/conversations/formatConversationHistory'
 import { declinedAppsStorage } from '@/lib/declined-apps/storage'
 import { resolveChatProvider } from '@/lib/llm-providers/provider-runtime'
@@ -44,7 +43,14 @@ import {
 } from './acp-model-preference-storage'
 import { CHAT_PLATFORM_QUERY_KEYS } from './chat-platform-queries'
 import { useChatRefs } from './chat-refs.hooks'
-import { runRetryLastTurn } from './chat-retry'
+import {
+  hasLastRequest,
+  lastRequestText,
+  retryStep,
+  runRetryLastTurn,
+  savedAnswer,
+  withRetriedMessageLast,
+} from './chat-retry'
 import { decideChatSend, drainPendingSends } from './chat-send-decision'
 import {
   didStreamingTurnFinish,
@@ -73,6 +79,7 @@ import {
   takeSendAfterOpen,
 } from './conversation-branch'
 import {
+  type ConversationRunState,
   conversationReconnectUrl,
   fetchConversationRunState,
   HandedOffSends,
@@ -88,6 +95,7 @@ import { useExecutionHistoryTracker } from './execution-history-tracker.hooks'
 import { PanelConversationAttachment } from './panel-conversation-attachment'
 import {
   GOAL_RESUME_MESSAGE,
+  isUndeliveredSteerMessage,
   type LocalSteer,
   reviseLocalSteers,
 } from './steer-display'
@@ -120,6 +128,27 @@ const getLastUserMessageFiles = (messages: UIMessage[]) => {
     }
   }
   return []
+}
+
+/** What this client sent in one message, and the tabs it attached to it. */
+interface SentAction {
+  text: string
+  action?: ChatAction
+}
+
+/**
+ * The tabs attached to a message. A message this client did not name came
+ * back in the server's transcript under the server's id, so there the latest
+ * one sent with the same text answers.
+ */
+const sentActionOf = (
+  sent: ReadonlyMap<string, SentAction>,
+  message: UIMessage,
+): ChatAction | undefined => {
+  const own = sent.get(message.id)
+  if (own) return own.action
+  const text = getLastMessageText([message])
+  return [...sent.values()].findLast((each) => each.text === text)?.action
 }
 
 export type ChatOrigin = 'sidepanel' | 'newtab'
@@ -216,6 +245,7 @@ export const useChatSession = (options?: ChatSessionOptions) => {
     enabledCustomServersRef,
     personalizationRef,
     chatTargets,
+    defaultChatTarget,
     selectedChatTarget,
     selectChatTarget,
     showConversationTarget,
@@ -330,9 +360,11 @@ export const useChatSession = (options?: ChatSessionOptions) => {
     acpModelPreferences,
     selectedChatTarget?.kind === 'acp' ? selectedChatTarget.agentId : undefined,
   )
-  const [textToAction, setTextToAction] = useState<Map<string, ChatAction>>(
-    new Map(),
-  )
+  // The tabs attached to each message sent from here, by message id. Text is
+  // no key: the same words sent again without tabs are another message.
+  const [sentActions, setSentActions] = useState<
+    ReadonlyMap<string, SentAction>
+  >(new Map())
   const [conversationId, setConversationId] = useState(crypto.randomUUID())
   const [goal, setGoalView] = useState<ConversationGoalView | null>(null)
   // Messages this panel sent to the live run. Rendered above the composer,
@@ -345,6 +377,15 @@ export const useChatSession = (options?: ChatSessionOptions) => {
     pendingSteersRef.current = update(pendingSteersRef.current)
     setPendingSteersState(pendingSteersRef.current)
   }
+  // The agent of a run this panel joined through its tab, until the agents
+  // have loaded and it can be shown (see the effect that takes it).
+  const [joinedRun, setJoinedRun] = useState<{
+    conversationId: string
+    target: NonNullable<ConversationRunState['target']>
+  }>()
+  // Conversations this panel sent a message to while the agent worked, until
+  // their transcript with it was loaded. Outlives a visit to another chat.
+  const steeredConversationsRef = useRef(new Set<string>())
   const conversationIdRef = useRef(conversationId)
   const optionsRef = useRef(options)
   const panelTabRef = useRef<Promise<number | undefined> | undefined>(undefined)
@@ -388,7 +429,7 @@ export const useChatSession = (options?: ChatSessionOptions) => {
   const accessModeRef = useRef<ChatAccessMode>(accessMode)
   const memoryEnabledRef = useRef(memoryEnabled)
   const acpModelIdRef = useRef<string | undefined>(acpModelId)
-  const textToActionRef = useRef<Map<string, ChatAction>>(textToAction)
+  const sentActionsRef = useRef(sentActions)
   const workingDirRef = useRef<string | undefined>(undefined)
   const selectionMapRef = useRef<
     Record<string, { text: string; url: string; title: string }>
@@ -429,9 +470,9 @@ export const useChatSession = (options?: ChatSessionOptions) => {
     return () => unwatch()
   }, [])
 
-  useDeepCompareEffect(() => {
-    textToActionRef.current = textToAction
-  }, [textToAction])
+  useEffect(() => {
+    sentActionsRef.current = sentActions
+  }, [sentActions])
 
   useEffect(() => {
     accessModeRef.current = accessMode
@@ -528,6 +569,8 @@ export const useChatSession = (options?: ChatSessionOptions) => {
   >(() => false)
   const handedOffSendsRef = useRef(new HandedOffSends())
   const retryingRef = useRef(false)
+  /** Whether the shown error is a lost connection, not a refusal or failure. */
+  const lostConnectionRef = useRef(false)
   const attachLiveRunRef = useRef<
     (id: string, isCancelled: () => boolean) => Promise<void>
   >(async () => {})
@@ -546,7 +589,7 @@ export const useChatSession = (options?: ChatSessionOptions) => {
           ),
         }
       },
-      prepareSendMessagesRequest: async ({ messages }) => {
+      prepareSendMessagesRequest: async ({ messages, trigger }) => {
         const target = selectedChatTargetRef.current
         // No fabricated fallback. Sending a provider the user never configured
         // would run the turn on credentials they did not choose; sending
@@ -575,8 +618,12 @@ export const useChatSession = (options?: ChatSessionOptions) => {
           : null
         const enabledMcpServers = enabledMcpServersRef.current
         const customMcpServers = enabledCustomServersRef.current
-        const lastUserMessage = getLastUserMessageText(messages)
-        const action = textToActionRef.current.get(lastUserMessage)
+        const lastUserMessage = messages.findLast(
+          (message) => message.role === 'user',
+        )
+        const action =
+          lastUserMessage &&
+          sentActionOf(sentActionsRef.current, lastUserMessage)
         // Page awareness is fetched here, at send time, so the turn carries the
         // page as it is now: the active tab always, plus every @-mentioned tab.
         const pageContexts = await readRequestPageContexts(activeTab, action)
@@ -613,6 +660,8 @@ export const useChatSession = (options?: ChatSessionOptions) => {
           userWorkingDir: workingDirRef.current,
           previousConversation,
           persist,
+          // Without this the server keeps the failed message and adds it again.
+          retry: trigger === 'regenerate-message' || undefined,
           declinedApps,
           // The filename travels so the server can name the file in the
           // prompt and recognize formats browsers leave untyped (.md, .csv).
@@ -675,17 +724,23 @@ export const useChatSession = (options?: ChatSessionOptions) => {
         const conversation = conversationIdRef.current
         const text = getLastUserMessageText(messagesRef.current)
         const messageId = lastUserMessageId(messagesRef.current)
+        // On Try again, the run that kept going may be the one this message
+        // started.
+        const retrying = retryingRef.current
+        let hasMessage = false
         const handoff = handOffRefusedSend({
-          isRunLive: async () =>
-            (
-              await fetchConversationRunState(
-                agentUrlRef.current ?? (await resolveAgentServerUrl()),
-                conversation,
-              )
-            ).status === 'running',
+          isRunLive: async () => {
+            const state = await fetchConversationRunState(
+              agentUrlRef.current ?? (await resolveAgentServerUrl()),
+              conversation,
+            )
+            hasMessage =
+              retrying && hasLastRequest(messagesRef.current, state.messages)
+            return state.status === 'running'
+          },
           isStillShown: () => conversationIdRef.current === conversation,
           steer: () => {
-            if (text) steerMessageRef.current({ text })
+            if (text && !hasMessage) steerMessageRef.current({ text })
           },
           follow: () =>
             void attachLiveRunRef.current(
@@ -699,6 +754,7 @@ export const useChatSession = (options?: ChatSessionOptions) => {
           handedOffSendsRef.current.track(conversation, messageId, handoff)
         return
       }
+      lostConnectionRef.current = error instanceof TypeError
       // A failed local POST belongs to the user's Retry action. Only mirrored
       // stream failures should rehydrate; replaying an older run here would
       // erase the failed prompt and hide the provider error in the source panel.
@@ -809,11 +865,17 @@ export const useChatSession = (options?: ChatSessionOptions) => {
         await detachView()
         if (!isCurrent()) return
         const id = state.conversationId as ReturnType<typeof crypto.randomUUID>
-        if (id !== conversationIdRef.current) viewGenerationRef.current += 1
+        if (id !== conversationIdRef.current) {
+          viewGenerationRef.current += 1
+          clearError()
+        }
         conversationIdRef.current = id
         messagesRef.current = state.messages
         setConversationId(id)
         setMessages(state.messages)
+        setJoinedRun(
+          state.target && { conversationId: id, target: state.target },
+        )
         // The server transcript already holds whatever this panel steered.
         pendingSteersRef.current = []
         setPendingSteersState([])
@@ -841,6 +903,12 @@ export const useChatSession = (options?: ChatSessionOptions) => {
           messagesRef.current = []
           setMessages([])
           setConversationId(nextId)
+          clearError()
+          pendingSteersRef.current = []
+          setPendingSteersState([])
+          // The next chat is a new one: it runs on the agent for new chats.
+          clearConversationTarget()
+          setAcpModelId(undefined)
         })
       },
       stillExists: async (id, signal) => {
@@ -886,7 +954,13 @@ export const useChatSession = (options?: ChatSessionOptions) => {
       unwatch()
       void detachView()
     }
-  }, [detachView, resumeStream, setMessages])
+  }, [
+    clearConversationTarget,
+    clearError,
+    detachView,
+    resumeStream,
+    setMessages,
+  ])
 
   // Two cleanups once a turn is no longer streaming: drop messages with
   // empty parts (interrupted responses trip AI SDK validation on the next
@@ -967,6 +1041,35 @@ export const useChatSession = (options?: ChatSessionOptions) => {
     )
   }, [runningConversations, conversationId, isIdle, isRestoringConversation])
 
+  // A panel that comes back to its tab's conversation keeps talking to the
+  // agent that conversation runs on, whatever new chats use by now.
+  useEffect(() => {
+    if (!joinedRun || isLoadingProviders) return
+    setJoinedRun(undefined)
+    // The user may have left that conversation while the agents loaded.
+    if (joinedRun.conversationId !== conversationIdRef.current) return
+    const target = resolveRestoredChatTarget(
+      {
+        id: joinedRun.conversationId,
+        messages: [],
+        targetType: joinedRun.target.type,
+        agentId: joinedRun.target.agentId,
+        providerId: joinedRun.target.providerId,
+      },
+      chatTargets,
+      defaultChatTarget,
+    )
+    if (target) showConversationTarget(target)
+    else clearConversationTarget()
+  }, [
+    joinedRun,
+    isLoadingProviders,
+    chatTargets,
+    defaultChatTarget,
+    showConversationTarget,
+    clearConversationTarget,
+  ])
+
   // The URL is retained in new tabs for refresh/back navigation. Its keyed
   // provider isolates each selection; sidepanel keeps its existing transient URL.
   // biome-ignore lint/correctness/useExhaustiveDependencies: target selection changes during restore; only restart for route/load/retry changes
@@ -995,27 +1098,18 @@ export const useChatSession = (options?: ChatSessionOptions) => {
         const target = resolveRestoredChatTarget(
           conversation,
           chatTargets,
-          selectedChatTargetRef.current,
+          defaultChatTarget,
         )
-        if (
-          options?.origin === 'newtab' &&
-          target &&
-          (target.id !== selectedChatTargetRef.current?.id ||
-            target.kind !== selectedChatTargetRef.current?.kind)
-        ) {
-          showConversationTarget(target)
-        }
+        // Without its own agent the chat goes to the one for new chats, never
+        // to the agent of the chat shown before it.
+        if (target) showConversationTarget(target)
+        else clearConversationTarget()
         if (cancelled) return
         // ACP conversations resume on the model they were last pinned to, so a
         // reopened chat does not silently switch models. Only apply it when the
         // agent that will actually run is the one the conversation belongs to.
-        const effectiveTarget =
-          options?.origin === 'newtab'
-            ? (target ?? selectedChatTargetRef.current)
-            : selectedChatTargetRef.current
         setAcpModelId(
-          effectiveTarget?.kind === 'acp' &&
-            effectiveTarget.agentId === conversation.agentId
+          target?.kind === 'acp' && target.agentId === conversation.agentId
             ? conversation.modelId
             : undefined,
         )
@@ -1026,6 +1120,9 @@ export const useChatSession = (options?: ChatSessionOptions) => {
         messagesRef.current = conversation.messages
         setConversationId(id)
         setMessages(conversation.messages)
+        // Errors and waiting messages belong to the conversation left behind.
+        clearError()
+        setPendingSteers(() => [])
         // Its runs routed to this tab show here again, even if this panel
         // left it earlier.
         attachmentRef.current?.follow(id)
@@ -1169,7 +1266,7 @@ export const useChatSession = (options?: ChatSessionOptions) => {
   }, [])
 
   const dispatchMessage = useCallback(
-    (text: string, files?: FileUIPart[]) => {
+    (text: string, files?: FileUIPart[], action?: ChatAction) => {
       // Returns the turn's promise so a caller sending several can wait for
       // each before starting the next.
       return runLocalRequest(() => {
@@ -1177,7 +1274,15 @@ export const useChatSession = (options?: ChatSessionOptions) => {
           conversationId: conversationIdRef.current,
           promptText: text,
         })
-        return baseSendMessage({ text, files })
+        const id = crypto.randomUUID()
+        const next = new Map(sentActionsRef.current).set(id, { text, action })
+        sentActionsRef.current = next
+        setSentActions(next)
+        return baseSendMessage({
+          id,
+          role: 'user',
+          parts: [...(files ?? []), { type: 'text', text }],
+        })
       }).catch((error) => logError(error))
     },
     [baseSendMessage, runLocalRequest, startExecutionTask],
@@ -1207,17 +1312,9 @@ export const useChatSession = (options?: ChatSessionOptions) => {
     const queued = pendingMessagesRef.current
     pendingMessagesRef.current = []
 
-    void drainPendingSends(queued, (pending) => {
-      const { action } = pending
-      if (action) {
-        setTextToAction((prev) => {
-          const next = new Map(prev)
-          next.set(pending.text, action)
-          return next
-        })
-      }
-      return dispatchMessage(pending.text, pending.files)
-    })
+    void drainPendingSends(queued, (pending) =>
+      dispatchMessage(pending.text, pending.files, pending.action),
+    )
   }, [
     agentServerUrl,
     dispatchMessage,
@@ -1260,15 +1357,7 @@ export const useChatSession = (options?: ChatSessionOptions) => {
       return true
     }
 
-    if (params.action) {
-      const action = params.action
-      setTextToAction((prev) => {
-        const next = new Map(prev)
-        next.set(params.text, action)
-        return next
-      })
-    }
-    dispatchMessage(params.text, params.files)
+    dispatchMessage(params.text, params.files, params.action)
     return true
   }
 
@@ -1326,8 +1415,10 @@ export const useChatSession = (options?: ChatSessionOptions) => {
       messagesRef.current = []
       setConversationId(nextId)
       setMessages([])
+      clearError()
     })
-    setTextToAction(new Map())
+    setPendingSteers(() => [])
+    setSentActions(new Map())
     setAcpModelId(undefined)
     setRestoredConversationId(null)
     setRestoreError(null)
@@ -1408,11 +1499,7 @@ export const useChatSession = (options?: ChatSessionOptions) => {
 
   const getActionForMessage = (message: UIMessage) => {
     if (message.role !== 'user') return undefined
-    const text = message.parts
-      .filter((part) => part.type === 'text')
-      .map((part) => part.text)
-      .join('')
-    return textToAction.get(text)
+    return sentActionOf(sentActions, message)
   }
 
   /**
@@ -1454,6 +1541,7 @@ export const useChatSession = (options?: ChatSessionOptions) => {
           },
         )
         if (response.ok) {
+          steeredConversationsRef.current.add(conversation)
           const body = (await response.json().catch(() => ({}))) as {
             steer?: PendingSteer | null
           }
@@ -1584,6 +1672,19 @@ export const useChatSession = (options?: ChatSessionOptions) => {
     navigate(`/?conversationId=${encodeURIComponent(id)}`)
   }
 
+  /** The tabs attached to a message, to send with it again. */
+  const actionForResend = (
+    message: UIMessage,
+    text: string,
+  ): ChatAction | undefined => {
+    const action = getActionForMessage(message)
+    if (text === messageRawText(message)) return action
+    // The transcript shows the action's words, so an edit needs its own.
+    return action?.tabs?.length
+      ? createRooAction({ message: text, tabs: action.tabs })
+      : undefined
+  }
+
   const branchWith = async (
     message: UIMessage,
     mode: 'through' | 'before',
@@ -1601,6 +1702,7 @@ export const useChatSession = (options?: ChatSessionOptions) => {
         queueSendAfterOpen(id, {
           text: resend.text,
           files: files.length > 0 ? files : undefined,
+          action: actionForResend(message, resend.text),
         })
       }
       openConversation(id)
@@ -1663,7 +1765,11 @@ export const useChatSession = (options?: ChatSessionOptions) => {
   settleRunViewRef.current = async () => {
     const id = conversationIdRef.current
     void refreshGoal()
-    if (pendingSteersRef.current.length === 0) return
+    if (
+      pendingSteersRef.current.length === 0 &&
+      !steeredConversationsRef.current.has(id)
+    )
+      return
     try {
       const serverUrl = agentUrlRef.current ?? (await resolveAgentServerUrl())
       const state = await fetchConversationRunState(serverUrl, id)
@@ -1672,6 +1778,7 @@ export const useChatSession = (options?: ChatSessionOptions) => {
       // attachment shows it, and without one this view follows it itself. A
       // finished one has them in its history.
       if (state.status !== 'running') {
+        steeredConversationsRef.current.delete(id)
         messagesRef.current = state.messages
         setMessages(state.messages)
       } else if (
@@ -1716,26 +1823,66 @@ export const useChatSession = (options?: ChatSessionOptions) => {
   }
 
   /**
-   * Retry of the last turn. A message already handed to the live run as a
-   * steer is not sent again: Retry shows that run (or, once it ended, the
-   * server's transcript, which has the message) instead.
+   * Retry of the last turn. A message the server already has is not sent again
+   * when a run is working on it or has answered it (it was handed to the live
+   * run as a steer, or only the connection was lost): Retry shows that run
+   * instead.
    */
   const retryLastTurn = async () => {
     if (retryingRef.current) return
     retryingRef.current = true
     try {
       const conversation = conversationIdRef.current
+      const failedText = lastRequestText(messagesRef.current)
+      let transcript: UIMessage[] | undefined
+      const show = (messages: UIMessage[]) => {
+        messagesRef.current = messages
+        setMessages(messages)
+      }
       await runRetryLastTurn({
         conversation,
         lastUserMessageId: lastUserMessageId(messagesRef.current),
-        retryAction: (id, messageId) =>
-          handedOffSendsRef.current.retryAction(id, messageId),
+        retryAction: async (id, messageId) => {
+          const action = await handedOffSendsRef.current.retryAction(
+            id,
+            messageId,
+          )
+          if (action === 'show-run') return action
+          const serverUrl =
+            agentUrlRef.current ?? (await resolveAgentServerUrl())
+          const state = await fetchConversationRunState(
+            serverUrl,
+            id,
+            fetch,
+            AbortSignal.timeout(10_000),
+          ).catch(() => undefined)
+          const shown = messagesRef.current
+          if (state) {
+            const step = retryStep(shown, state)
+            if (step === 'resend') return step
+            if (state.status !== 'running') transcript = state.messages
+            return step === 'show-run' ? step : 'resend'
+          }
+          if (!lostConnectionRef.current) return 'resend'
+          const saved = await fetchServerConversation(id).catch(() => null)
+          if (!saved || !savedAnswer(shown, saved.messages)) return 'resend'
+          transcript = saved.messages
+          return 'show-run'
+        },
         clearError,
-        isSameConversation: (id) => conversationIdRef.current === id,
+        // Nor if the user sent something else meanwhile.
+        isSameConversation: (id) =>
+          conversationIdRef.current === id &&
+          lastRequestText(messagesRef.current) === failedText,
         resend: async () => {
+          show(withRetriedMessageLast(transcript ?? messagesRef.current))
           await runLocalRequest(() => regenerate())
         },
         showRun: async (id) => {
+          if (transcript) {
+            show(transcript)
+            return
+          }
           const serverUrl =
             agentUrlRef.current ?? (await resolveAgentServerUrl())
           const state = await fetchConversationRunState(serverUrl, id)
@@ -1747,8 +1894,7 @@ export const useChatSession = (options?: ChatSessionOptions) => {
             )
             return
           }
-          messagesRef.current = state.messages
-          setMessages(state.messages)
+          show(state.messages)
         },
       })
     } catch (error) {
@@ -1765,7 +1911,6 @@ export const useChatSession = (options?: ChatSessionOptions) => {
     // conversation happened to be pinned to.
     clearConversationTarget()
     setGoalView(null)
-    setPendingSteers(() => [])
     // This tab now owns a different conversation. Detaching it on the server
     // stops a heartbeat from routing the tab back to the old one; other tabs
     // keep their own conversations.
@@ -1837,8 +1982,7 @@ export const useChatSession = (options?: ChatSessionOptions) => {
 }
 
 function lastUserMessageId(messages: UIMessage[]): string | undefined {
-  for (let i = messages.length - 1; i >= 0; i--) {
-    if (messages[i]?.role === 'user') return messages[i]?.id
-  }
-  return undefined
+  return messages.findLast(
+    (message) => message.role === 'user' && !isUndeliveredSteerMessage(message),
+  )?.id
 }

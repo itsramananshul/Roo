@@ -6,7 +6,7 @@
 // screen and no real Roo is touched.
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, existsSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -15,7 +15,7 @@ import { fileURLToPath } from 'node:url'
 
 const EXTENSION_ID = 'iabchgbhjfnkjmbmhcncfjmjbdiomica'
 const FAKE = String.raw`
-import { appendFileSync, existsSync, readFileSync } from 'node:fs'
+import { appendFileSync, existsSync, linkSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 const [role, , ...args] = process.argv.slice(2)
 const note = text => appendFileSync(process.env.FAKE_LOG, role + ' ' + process.pid + ' ' + text + '\n')
@@ -24,19 +24,37 @@ if (role === 'server' && process.env.SERVER_FAILS_UNTIL && !existsSync(process.e
   note('failed')
   process.exit(1)
 }
+// Like Chromium, a second browser on the same profile hands over to the first.
+if (role === 'browser' && !process.env.RELAUNCHED) {
+  const lock = option('--user-data-dir') + '/SingletonLock'
+  const mine = lock + '.' + process.pid
+  writeFileSync(mine, String(process.pid))
+  for (;;) {
+    try { linkSync(mine, lock); rmSync(mine); break } catch {}
+    try { process.kill(Number(readFileSync(lock, 'utf8')), 0) } catch { rmSync(lock, { force: true }); continue }
+    rmSync(mine)
+    note('handed over')
+    process.exit(0)
+  }
+}
 const port = role === 'browser'
   ? Number(option('--remote-debugging-port'))
   : JSON.parse(readFileSync(args[args.indexOf('--config') + 1], 'utf8')).ports.server
 process.on('SIGTERM', () => {
   note('stopped')
-  // The real server closes its database before it goes.
-  setTimeout(() => process.exit(0), role === 'server' ? 300 : 0)
+  if (role === 'server' && process.env.SERVER_IGNORES_STOP) return
+  setTimeout(() => process.exit(0), role === 'server' ? Number(process.env.SERVER_STOP_MS ?? 300) : 0)
 })
+if (role === 'server' && process.env.SERVER_SILENT_UNTIL && !existsSync(process.env.SERVER_SILENT_UNTIL)) {
+  note('silent')
+  setInterval(() => {}, 1000)
+} else
 createServer((request, response) => {
   if (request.method === 'PUT') note("opened " + request.url)
   response.end(process.env.NO_EXTENSION ? '[{"id":"1"}]' : '[{"id":"1","url":"chrome-extension://${EXTENSION_ID}/"}]')
 }).on('error', () => { note('port busy ' + port); process.exit(1) })
   .listen(port, '127.0.0.1', () => note('up ' + port))
+for (const url of args.filter(arg => role === 'browser' && /^https?:/.test(arg))) note('given ' + url)
 `
 
 function launchScript() {
@@ -65,7 +83,7 @@ async function freePorts() {
 }
 
 class Roo {
-  constructor(ports, { firstRun = false } = {}) {
+  constructor(ports, { firstRun = false, updated = false } = {}) {
     this.ports = ports
     this.root = realpathSync(mkdtempSync(path.join(tmpdir(), 'roo-launcher-')))
     this.resources = path.join(this.root, 'Roo.app/Contents/Resources')
@@ -83,6 +101,13 @@ class Roo {
     writeFileSync(this.log, '')
     writeFileSync(this.calls, '')
     if (!firstRun) writeFileSync(path.join(this.data, 'setup-shown'), '')
+    if (updated) {
+      // What 0.0.196 to 0.0.199 left in the profile.
+      const state = path.join(this.data, 'profile/.roo-launcher')
+      mkdirSync(state, { recursive: true })
+      writeFileSync(path.join(state, 'launcher.lock'), '')
+      writeFileSync(path.join(state, 'server.pid'), '1 2 3\n')
+    }
     writeFileSync(path.join(browser, 'Info.plist'),
       '<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleExecutable</key><string>Roo</string></dict></plist>')
     writeFileSync(path.join(this.root, 'fake.mjs'), FAKE)
@@ -91,7 +116,7 @@ class Roo {
       ['server', path.join(this.resources, 'server/resources/bin/roo-server')],
     ]) this.script(file, `exec "${process.execPath}" "${this.root}/fake.mjs" ${role} "${file}" "$@"`)
     let script = launchScript()
-    for (const [tool, name] of [['/usr/bin/open', 'open'], ['/usr/bin/osascript', 'osascript'], ['/bin/zsh', 'zsh']]) {
+    for (const [tool, name] of [['/usr/bin/open', 'open'], ['/usr/bin/osascript', 'osascript'], ['/bin/zsh -lc', 'zsh']]) {
       assert.ok(script.includes(tool), `launch.sh no longer uses ${tool}`)
       const stub = path.join(stubs, name)
       this.script(stub, `echo "${name} $*" >> "${this.calls}"\n[ ${name} != zsh ]`)
@@ -145,8 +170,15 @@ class Roo {
     return until('Roo to start', () => this.healthy())
   }
 
-  async quitBrowser() {
-    const [pid] = this.alive('browser')
+  busyPorts() {
+    return this.events('server').filter(event => event.text.startsWith('port busy'))
+  }
+
+  servedPorts() {
+    return this.events('server').filter(event => event.text.startsWith('up ')).map(event => Number(event.text.slice(3)))
+  }
+
+  async quitBrowser(pid = this.alive('browser')[0]) {
     process.kill(pid, 'SIGTERM')
     await until('the browser to quit', () => !isAlive(pid))
   }
@@ -171,7 +203,25 @@ async function until(what, check, timeout = 10000) {
   throw new Error('Timed out waiting for ' + what)
 }
 
+async function quitAndReopen(roo) {
+  const first = roo.open()
+  await roo.started()
+  await delay(2500)
+  await roo.quitBrowser()
+  roo.open()
+  await until('the second browser', () => roo.alive('browser').length === 1)
+  await until('the first launcher to finish', () => !isAlive(first.pid))
+  await roo.started()
+  await delay(6000)
+  assert.deepEqual(roo.busyPorts(), [], 'a second server was started')
+  assert.deepEqual(roo.dialogs(), [])
+  assert.equal(roo.alive('server').length, 1)
+  assert.deepEqual(roo.servedPorts(), [roo.ports.server, roo.ports.server])
+}
+
 const cases = {
+  'quit and reopen at once keeps one server and shows no error': quitAndReopen,
+  'quit and reopen at once works in a profile updated from 0.0.199': quitAndReopen,
   async 'quitting while the setup page is pending stops the server'(roo) {
     const launcher = roo.open({ NO_EXTENSION: '1' })
     await roo.started()
@@ -196,7 +246,7 @@ const cases = {
     // chrome://restart: the new browser is not a child of the launcher.
     const again = spawn(path.join(roo.resources, 'Browser.app/Contents/MacOS/Roo'), [
       `--user-data-dir=${roo.data}/profile`, `--remote-debugging-port=${roo.ports.cdp + 1}`,
-    ], { stdio: 'ignore', detached: true, env: { PATH: '/usr/bin:/bin', FAKE_LOG: roo.log } })
+    ], { stdio: 'ignore', detached: true, env: { PATH: '/usr/bin:/bin', FAKE_LOG: roo.log, RELAUNCHED: '1' } })
     roo.launchers.push(again)
     await until('the relaunched browser', () => roo.alive('browser').length === 2)
     process.kill(browser, 'SIGTERM')
@@ -213,13 +263,179 @@ const cases = {
     assert.equal(roo.alive('server').length, 1)
     assert.equal(roo.events('server').length, 1)
   },
+  async 'reopening Roo twice while it closes starts it once'(roo) {
+    const first = roo.open({ SERVER_STOP_MS: '1500' })
+    await roo.started()
+    await delay(2500)
+    await roo.quitBrowser()
+    roo.open()
+    await delay(100)
+    roo.open()
+    await until('the first launcher to finish', () => !isAlive(first.pid))
+    await roo.started()
+    await delay(4000)
+    assert.deepEqual(roo.dialogs(), [])
+    assert.equal(roo.alive('browser').length, 1)
+    assert.deepEqual(roo.servedPorts(), [roo.ports.server, roo.ports.server])
+    assert.equal(roo.launchers.filter(({ pid }) => isAlive(pid)).length, 1)
+  },
+  async 'a link clicked while Roo starts is opened once'(roo) {
+    roo.open()
+    await delay(100)
+    writeFileSync(path.join(roo.data, '.pending-urls'), 'https://example.com/\n')
+    roo.open()
+    await roo.started()
+    await delay(6000)
+    const given = roo.events('browser').filter(event => event.text === 'given https://example.com/')
+    const handed = readFileSync(roo.calls, 'utf8').split('\n').filter(line => /^open .* https:\/\/example\.com\/$/.test(line))
+    assert.equal(given.length + handed.length, 1)
+    assert.equal(roo.alive('browser').length, 1)
+  },
+  async 'a server left behind does not move Roo to another port'(roo) {
+    const first = roo.open({ SERVER_STOP_MS: '1500' })
+    await roo.started()
+    process.kill(first.pid, 'SIGKILL')
+    await roo.quitBrowser()
+    assert.equal(roo.alive('server').length, 1)
+    roo.open()
+    await until('the second server', () => roo.servedPorts().length === 2)
+    assert.deepEqual(roo.servedPorts(), [roo.ports.server, roo.ports.server])
+  },
+  async 'a stuck server left behind is stopped'(roo) {
+    const first = roo.open({ SERVER_IGNORES_STOP: '1' })
+    await roo.started()
+    process.kill(first.pid, 'SIGKILL')
+    await roo.quitBrowser()
+    const [left] = roo.alive('server')
+    roo.open()
+    await until('the second server', () => roo.servedPorts().length === 2, 15000)
+    assert.ok(!isAlive(left))
+    assert.deepEqual(roo.servedPorts(), [roo.ports.server, roo.ports.server])
+  },
+  async 'two profiles keep their own servers'(roo) {
+    // The default profile's path is the start of this one.
+    const other = { ROO_PROFILE_DIR: path.join(roo.data, 'profile2') }
+    roo.open(other)
+    await roo.started()
+    await delay(2500)
+    const [firstBrowser] = roo.alive('browser')
+    const [firstServer] = roo.alive('server')
+    const second = roo.open()
+    await until('the second server', () => roo.servedPorts().length === 2)
+    await delay(2500)
+    const secondServer = roo.alive('server').find(pid => pid !== firstServer)
+    assert.equal(roo.alive('browser').length, 2)
+    assert.ok(isAlive(firstServer), 'the second profile stopped the server of the first')
+    assert.deepEqual(roo.servedPorts(), [roo.ports.server, roo.ports.server + 1])
+    // A restarted server comes back on its own profile's port.
+    process.kill(firstServer, 'SIGKILL')
+    await until('the first server again', () => roo.servedPorts().length === 3)
+    assert.equal(roo.servedPorts().at(-1), roo.ports.server)
+    // Quitting one profile stops its own server only.
+    await roo.quitBrowser(roo.alive('browser').find(pid => pid !== firstBrowser))
+    await until('the second launcher to finish', () => !isAlive(second.pid))
+    assert.ok(!isAlive(secondServer))
+    assert.equal(roo.alive('server').length, 1)
+    assert.deepEqual(roo.dialogs(), [])
+  },
+  async 'quit during start and reopen shows no error'(roo) {
+    roo.open({ SERVER_FAILS_UNTIL: '/nonexistent' })
+    await until('the first server start', () => roo.events('server').length > 0)
+    await roo.quitBrowser()
+    roo.open()
+    await roo.started()
+    assert.deepEqual(roo.dialogs(), [])
+    assert.equal(roo.alive('server').length, 1)
+  },
+  async 'a server that fails once at start is started again'(roo) {
+    const ready = path.join(roo.root, 'ready')
+    roo.open({ SERVER_FAILS_UNTIL: ready })
+    await until('the failed start', () => roo.events('server').length > 0)
+    writeFileSync(ready, '')
+    await roo.started()
+    assert.equal(roo.alive('browser').length, 1)
+    assert.deepEqual(roo.dialogs(), [])
+  },
+  async 'the setup page opens after a start that failed once'(roo) {
+    const ready = path.join(roo.root, 'ready')
+    roo.open({ SERVER_FAILS_UNTIL: ready })
+    await until('the failed start', () => roo.events('server').length > 0)
+    writeFileSync(ready, '')
+    await until('the setup page', () => roo.events('browser').some(event => event.text.includes('/onboarding/')))
+  },
+  async 'a server that never starts is reported once'(roo) {
+    const launcher = roo.open({ SERVER_FAILS_UNTIL: '/nonexistent' })
+    await until('the error', () => roo.dialogs().length > 0, 40000)
+    await delay(3000)
+    assert.equal(roo.dialogs().length, 1)
+    assert.ok(isAlive(launcher.pid))
+    await roo.quitBrowser()
+    await until('the launcher to finish', () => !isAlive(launcher.pid))
+  },
+  async 'a server that runs but never answers is reported and started again'(roo) {
+    const ready = path.join(roo.root, 'ready')
+    roo.open({ SERVER_SILENT_UNTIL: ready })
+    await until('the error', () => roo.dialogs().length > 0, 60000)
+    writeFileSync(ready, '')
+    await roo.started()
+    assert.equal(roo.alive('server').length, 1)
+    assert.equal(roo.dialogs().length, 1)
+  },
+  async 'a stuck server that ignores being stopped is reported and replaced'(roo) {
+    const ready = path.join(roo.root, 'ready')
+    roo.open({ SERVER_SILENT_UNTIL: ready, SERVER_IGNORES_STOP: '1' })
+    await until('the error', () => roo.dialogs().length > 0, 70000)
+    writeFileSync(ready, '')
+    await roo.started()
+    assert.equal(roo.alive('server').length, 1)
+    assert.equal(roo.dialogs().length, 1)
+  },
+  async 'a server that gets stuck when started again is reported'(roo) {
+    const ready = path.join(roo.root, 'ready')
+    writeFileSync(ready, '')
+    roo.open({ SERVER_SILENT_UNTIL: ready })
+    await roo.started()
+    rmSync(ready)
+    await delay(1000)
+    process.kill(roo.alive('server')[0], 'SIGKILL')
+    await until('the error', () => roo.dialogs().length > 0, 60000)
+  },
+  async 'quitting while the server is stuck ends both, and Roo opens again'(roo) {
+    const launcher = roo.open({ SERVER_SILENT_UNTIL: '/nonexistent', SERVER_IGNORES_STOP: '1' })
+    await until('the silent server', () => roo.events('server').length > 0)
+    const [stuck] = roo.alive('server')
+    await roo.quitBrowser()
+    roo.open()
+    await until('the first launcher to finish', () => !isAlive(launcher.pid))
+    assert.ok(!isAlive(stuck))
+    await roo.started()
+    assert.deepEqual(roo.dialogs(), [])
+  },
+}
+// From before the first launch has started its browser until after its server is up.
+for (const gap of [0, 30, 80, 150, 250, 350, 500, 800]) {
+  cases[`opening Roo twice, ${gap} ms apart, starts it once`] = async roo => {
+    roo.open({ SERVER_STOP_MS: '1500' })
+    await delay(gap)
+    roo.open({ SERVER_STOP_MS: '1500' })
+    await roo.started()
+    await delay(4000)
+    assert.deepEqual(roo.dialogs(), [])
+    assert.equal(roo.alive('browser').length, 1)
+    assert.equal(roo.alive('server').length, 1)
+    assert.equal(roo.launchers.filter(({ pid }) => isAlive(pid)).length, 1)
+    assert.deepEqual(roo.servedPorts(), [roo.ports.server])
+  }
 }
 
 assert.equal(process.platform, 'darwin')
 const chosen = Object.entries(cases).filter(([name]) => name.includes(process.argv[2] ?? ''))
 let failed = 0
 await Promise.all(chosen.map(async ([name, run]) => {
-  const roo = new Roo(await freePorts(), { firstRun: name.includes('setup page') })
+  const roo = new Roo(await freePorts(), {
+    firstRun: name.includes('setup page'),
+    updated: name.includes('updated from'),
+  })
   try {
     await run(roo)
     console.log('ok   ' + name)

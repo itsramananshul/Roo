@@ -24,9 +24,10 @@ import {
   randomBytes,
   timingSafeEqual,
 } from 'node:crypto'
-import { chmod, mkdir, readFile, rename, writeFile } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { chmod, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { dirname, join, resolve } from 'node:path'
 import { getDataDir } from '../data-dir'
+import { withFileLock } from '../file-lock'
 import { logger } from '../logger'
 
 const FORMAT = 'v1'
@@ -52,41 +53,115 @@ export function vaultDir(base = getDataDir()): string {
   return join(base, 'vault')
 }
 
+/** Waits between tries to replace a file that is being read, about 2 s. */
+const REPLACE_RETRY_MS = [5, 10, 20, 50, 100, 200, 500, 1000]
+
+/** Windows refuses to replace a file while another program reads it. */
+async function replaceFile(temp: string, path: string): Promise<void> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await rename(temp, path)
+      return
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code ?? ''
+      const wait = REPLACE_RETRY_MS[attempt]
+      const inUse =
+        process.platform === 'win32' &&
+        ['EPERM', 'EACCES', 'EBUSY'].includes(code)
+      if (!inUse || wait === undefined) throw error
+      await new Promise((resolve) => setTimeout(resolve, wait))
+    }
+  }
+}
+
+/** The temporary copies below: file name, writer's process number, random. */
+export const PRIVATE_TEMP_PATTERN = /^(.+)\.(\d+)\.[0-9a-f]{12}\.tmp$/
+
+/** The last save or removal called for each file that has one under way. */
+const lastByFile = new Map<string, Promise<void>>()
+
+/** Files with a save or removal under way. */
+export function filesInUse(): number {
+  return lastByFile.size
+}
+
+/**
+ * Runs the saves and removals of one file in the order they were called: a
+ * save can wait seconds for another program (`replaceFile`), and must not land
+ * after a newer save or bring back a removed file. Other files do not wait.
+ */
+function inFileOrder(path: string, work: () => Promise<void>): Promise<void> {
+  const full = resolve(path)
+  // Windows treats names that differ only in case as one file.
+  const file = process.platform === 'win32' ? full.toLowerCase() : full
+  const result = (lastByFile.get(file) ?? Promise.resolve()).then(work)
+  const finished = () => {
+    if (lastByFile.get(file) === ended) lastByFile.delete(file)
+  }
+  // Never rejects, so a failure reaches its own caller but not the next one.
+  const ended = result.then(finished, finished)
+  lastByFile.set(file, ended)
+  return result
+}
+
 /** Writes a file atomically with owner-only permissions. */
-export async function writePrivateFile(
+export function writePrivateFile(
+  path: string,
+  content: string | Buffer,
+): Promise<void> {
+  return inFileOrder(path, () => writeWhole(path, content))
+}
+
+/** Removes a file `writePrivateFile` wrote; one that is gone is fine. */
+export function removePrivateFile(path: string): Promise<void> {
+  return inFileOrder(path, () => rm(path, { force: true }))
+}
+
+async function writeWhole(
   path: string,
   content: string | Buffer,
 ): Promise<void> {
   // dirname, not a '/' split: Windows paths use backslashes, and a '/' split
   // there made a stray folder named after the file minus its last letter.
   await mkdir(dirname(path), { recursive: true, mode: VAULT_DIR_MODE })
-  const temp = `${path}.${randomBytes(6).toString('hex')}.tmp`
-  await writeFile(temp, content, { mode: VAULT_FILE_MODE })
-  await chmod(temp, VAULT_FILE_MODE)
-  await rename(temp, path)
+  const temp = `${path}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`
+  try {
+    await writeFile(temp, content, { mode: VAULT_FILE_MODE })
+    await chmod(temp, VAULT_FILE_MODE)
+    await replaceFile(temp, path)
+  } catch (error) {
+    await rm(temp, { force: true }).catch(() => {})
+    throw error
+  }
 }
 
 /** A key kept in a 0600 file next to the vault's records. */
 export function fileKeyProvider(dir: string): VaultKeyProvider {
   let cached: Promise<Buffer> | undefined
   const path = join(dir, 'vault.key')
+  const read = async (): Promise<Buffer | undefined> => {
+    try {
+      const key = Buffer.from((await readFile(path, 'utf8')).trim(), 'base64')
+      if (key.length === KEY_BYTES) return key
+      throw new Error('The vault key file is damaged.')
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+      return undefined
+    }
+  }
   return {
     getKey() {
-      cached ??= (async () => {
-        try {
-          const key = Buffer.from(
-            (await readFile(path, 'utf8')).trim(),
-            'base64',
-          )
-          if (key.length === KEY_BYTES) return key
-          throw new Error('The vault key file is damaged.')
-        } catch (error) {
-          if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
-        }
-        const key = randomBytes(KEY_BYTES)
-        await writePrivateFile(path, key.toString('base64'))
-        return key
-      })()
+      cached ??= (async () =>
+        (await read()) ??
+        // Another open Roo may be making the key too. The first one stays: a
+        // second would make everything sealed with it unreadable.
+        withFileLock(path, async () => {
+          const existing = await read()
+          if (existing) return existing
+          const key = randomBytes(KEY_BYTES)
+          await writePrivateFile(path, key.toString('base64'))
+          return key
+        }))()
       cached.catch(() => {
         cached = undefined
       })

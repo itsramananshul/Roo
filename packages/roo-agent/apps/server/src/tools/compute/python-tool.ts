@@ -16,6 +16,7 @@ import { ensureSandboxWorkspace } from '../sandbox/workspace'
 import {
   acquireKernel,
   existingKernel,
+  forgetKernel,
   KernelDiedError,
   type KernelReply,
   type PythonKernel,
@@ -25,6 +26,7 @@ import {
   ensurePythonRuntime,
   installPythonPackages,
   PREINSTALLED_PACKAGES,
+  seedWorkspaceCaches,
 } from './python-runtime'
 import {
   attachPngs,
@@ -181,7 +183,7 @@ async function finish(
     return await formatReply(outcome.reply, workspace, notes)
   } catch (error) {
     if (error instanceof KernelDiedError) {
-      stopKernel(kernel.conversationId)
+      forgetKernel(kernel)
       return fail([...notes, error.message].join('\n\n'))
     }
     throw error
@@ -218,10 +220,15 @@ export async function runPython(
     if (!args.code?.trim()) return fail('run needs `code`.')
     const runtime = await ensurePythonRuntime(ctx.signal)
     const notes = runtime.setupNote ? [runtime.setupNote] : []
-    const acquired = await acquireKernel({
+    const mplConfigDir = await seedWorkspaceCaches(workspace, runtime)
+    if (ctx.signal?.aborted) {
+      return fail('Stopped by the user before the code ran.')
+    }
+    const acquired = acquireKernel({
       conversationId,
       workspace,
       runtime,
+      mplConfigDir,
       fullAccess: ctx.fullAccess ?? false,
     })
     notes.push(...acquired.notes)

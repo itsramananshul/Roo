@@ -19,6 +19,7 @@ import {
 } from '@roo/shared/data-dir'
 import type { ServerDiscoveryConfig } from '@roo/shared/types/server-config'
 import { logger } from './logger'
+import { writePrivateFile } from './vault/secret-vault'
 
 export const TOOL_OUTPUT_DIR_MODE = 0o700
 export const TOOL_OUTPUT_FILE_MODE = 0o600
@@ -114,9 +115,16 @@ function getServerConfigPath(): string {
 export async function writeServerConfig(
   config: ServerDiscoveryConfig,
 ): Promise<void> {
-  await writeFile(getServerConfigPath(), `${JSON.stringify(config, null, 2)}\n`)
+  await writePrivateFile(
+    getServerConfigPath(),
+    `${JSON.stringify(config, null, 2)}\n`,
+  )
 }
 
+/**
+ * Synchronous, so not in line with a save under way: the process exits right
+ * after it. A save that still lands leaves what a killed server leaves too.
+ */
 export function removeServerConfigSync(): void {
   try {
     unlinkSync(getServerConfigPath())

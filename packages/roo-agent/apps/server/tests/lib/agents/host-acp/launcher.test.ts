@@ -4,6 +4,7 @@
  */
 
 import { describe, expect, it } from 'bun:test'
+import { spawnSync } from 'node:child_process'
 import { dirname } from 'node:path'
 import { HOST_ACP_ADAPTER_CONFIG } from '../../../../src/lib/agents/host-acp/config'
 import { resolveAcpSpawnCommand } from '../../../../src/lib/agents/host-acp/launcher'
@@ -437,7 +438,54 @@ describe('resolveAcpSpawnCommand (custom)', () => {
       resolveLoginShellPath: noLoginPath,
     })
     expect(out.source).toBe('custom')
-    expect(out.argv).toEqual(['env', 'MY_AGENT_KEY=secret', 'my-agent'])
+    // The value travels in the process environment, never on the command line.
+    expect(out.argv).toEqual(['/usr/bin/env', 'my-agent'])
+    expect(out.env).toEqual({ MY_AGENT_KEY: 'secret' })
+  })
+
+  it('keeps custom env values off the Windows command line', () => {
+    const out = resolveAcpSpawnCommand({
+      agentType: 'custom',
+      customCommand: 'my-agent acp',
+      spawnEnv: { MY_AGENT_KEY: 'fake-secret-value' },
+      env: { Path: 'C:\\Tools' },
+      platform: 'win32',
+      resolveBundledBun: () => WINDOWS_BUN_PATH,
+      resolveLoginShellPath: noLoginPath,
+    })
+    const payload = decodeEnvironmentPayload(out.argv[3])
+    expect(payload.argv[4]).toContain('my-agent')
+    expect(payload.env).toEqual({})
+    expect(JSON.stringify([out.argv, payload])).not.toContain(
+      'fake-secret-value',
+    )
+    expect(Object.keys(out.env ?? {})).toEqual(['ROO_AGENT_SPAWN_ENV'])
+    expect(JSON.parse(out.env?.ROO_AGENT_SPAWN_ENV ?? '')).toEqual({
+      MY_AGENT_KEY: 'fake-secret-value',
+    })
+  })
+
+  it('hands the agent its values and nothing else through the Windows launcher', () => {
+    // The launcher script is plain Node code, so it runs here too.
+    const out = resolveAcpSpawnCommand({
+      agentType: 'custom',
+      customCommand: 'my-agent',
+      spawnEnv: { MY_AGENT_KEY: 'fake-secret-value' },
+      platform: 'win32',
+      resolveBundledBun: () => process.execPath,
+      resolveLoginShellPath: noLoginPath,
+    })
+    const print =
+      'console.log(process.env.MY_AGENT_KEY, "ROO_AGENT_SPAWN_ENV" in process.env)'
+    const payload = Buffer.from(
+      JSON.stringify({ argv: [process.execPath, '-e', print], env: {} }),
+    ).toString('base64url')
+    const run = spawnSync(
+      out.argv[0] as string,
+      [...out.argv.slice(1, 3), payload],
+      { env: { ...process.env, ...out.env }, encoding: 'utf8' },
+    )
+    expect(run.stdout.trim()).toBe('fake-secret-value false')
   })
 
   it('does not wrap the custom command in bundled-bun', () => {
@@ -491,11 +539,7 @@ describe('resolveAcpSpawnCommand (custom)', () => {
       platform: 'darwin',
       resolveLoginShellPath: () => '/opt/homebrew/bin:/usr/bin',
     })
-    expect(out.argv).toEqual([
-      'env',
-      'PATH=/opt/homebrew/bin:/usr/bin',
-      'opencode',
-      'acp',
-    ])
+    expect(out.argv).toEqual(['/usr/bin/env', 'opencode', 'acp'])
+    expect(out.env).toEqual({ PATH: '/opt/homebrew/bin:/usr/bin' })
   })
 })

@@ -10,9 +10,13 @@ import type { AcpAgentType } from '@roo/shared/schemas/agent'
 import { resolveBundledBun, withBundledBunAcpAdapterEnv } from './bundled-bun'
 import { withBundledNativeBinaryPath } from './bundled-native-binary'
 import { HOST_ACP_ADAPTER_CONFIG, type HostAcpAdapter } from './config'
-import { resolveInstalledCli } from './installed-cli'
+import { loadInstalledCliVersion, resolveInstalledCli } from './installed-cli'
 import { splitCommandLine } from './parse-command'
-import { mergePath, resolveLoginShellPath } from './resolve-login-path'
+import {
+  loadLoginShellPath,
+  mergePath,
+  resolveLoginShellPath,
+} from './resolve-login-path'
 
 export type AcpLauncherSource =
   | 'bundled-bun'
@@ -23,7 +27,20 @@ export type AcpLauncherSource =
 export interface AcpLauncherResolution {
   argv: string[]
   source: AcpLauncherSource
+  /**
+   * Values to start `argv` with, on top of the inherited environment. A custom
+   * agent's env can hold keys, and a command line can be read by other
+   * programs and is saved with the session, so they never go into `argv`.
+   */
+  env?: Record<string, string>
 }
+
+/**
+ * Carries a custom agent's env to the Windows launcher as one variable. The
+ * launcher itself then runs with a normal environment (a custom NODE_OPTIONS
+ * or PATH is meant for the agent), and removes it before starting the agent.
+ */
+const SPAWN_ENV_VARIABLE = 'ROO_AGENT_SPAWN_ENV'
 
 export interface ResolveAcpSpawnCommandInput {
   agentType: AcpAgentType
@@ -45,6 +62,23 @@ export interface ResolveAcpSpawnCommandInput {
    * Injected in tests; null keeps the CLI the adapter ships.
    */
   resolveInstalledCli?: (adapter: HostAcpAdapter) => string | null
+}
+
+/**
+ * Asks the user's login shell and agent CLI what `resolveAcpSpawnCommand`
+ * needs to know. Await it first; without it the command falls back to the
+ * inherited PATH and the CLI the adapter ships.
+ */
+export async function prepareAcpSpawnCommand(
+  input: Pick<ResolveAcpSpawnCommandInput, 'agentType' | 'platform'>,
+): Promise<void> {
+  const { agentType, platform } = input
+  await loadLoginShellPath({ platform })
+  if (agentType === 'custom') return
+  await loadInstalledCliVersion({
+    spec: HOST_ACP_ADAPTER_CONFIG[agentType].installedCli,
+    platform,
+  })
 }
 
 export function resolveAcpSpawnCommand(
@@ -118,7 +152,6 @@ export function resolveAcpSpawnCommand(
   const callerEnv = input.env ?? process.env
   const loginPath = (input.resolveLoginShellPath ?? resolveLoginShellPath)({
     platform,
-    env: input.env,
   })
   const mergedPath = loginPath
     ? mergePath(
@@ -198,7 +231,7 @@ function resolveCustomSpawnCommand(
     throw new Error('Custom ACP agent command is empty')
   }
   // Run the user's command as given; the child inherits process.env, and the
-  // custom env rides in as spawnEnv overrides.
+  // custom env is returned beside the argv.
   const baseArgv =
     platform === 'win32' ? windowsNpxArgv(argv, input.env ?? process.env) : argv
   const spawnEnv = { ...input.spawnEnv }
@@ -206,7 +239,6 @@ function resolveCustomSpawnCommand(
   // server finds binaries installed via the shell profile (homebrew, nvm, ...).
   const loginPath = (input.resolveLoginShellPath ?? resolveLoginShellPath)({
     platform,
-    env: input.env,
   })
   if (loginPath) {
     const inherited =
@@ -224,15 +256,21 @@ function resolveCustomSpawnCommand(
           platform,
         }) ?? 'node')
       : 'node'
+  const hasEnv = Object.keys(spawnEnv).length > 0
+  if (platform !== 'win32') {
+    return {
+      // `env` resolves the command on the PATH given here.
+      argv: hasEnv ? ['/usr/bin/env', ...baseArgv] : baseArgv,
+      source: 'custom',
+      ...(hasEnv ? { env: spawnEnv } : {}),
+    }
+  }
   return {
-    argv: withSpawnEnvironment(
-      baseArgv,
-      spawnEnv,
-      platform,
-      environmentRunner,
-      platform === 'win32',
-    ),
+    argv: withSpawnEnvironment(baseArgv, {}, platform, environmentRunner, true),
     source: 'custom',
+    ...(hasEnv
+      ? { env: { [SPAWN_ENV_VARIABLE]: JSON.stringify(spawnEnv) } }
+      : {}),
   }
 }
 
@@ -292,7 +330,9 @@ function pathValue(
 const ENVIRONMENT_LAUNCHER_SOURCE = [
   "const { spawn } = require('node:child_process')",
   "const payload = JSON.parse(Buffer.from(process.argv[1], 'base64url').toString('utf8'))",
-  "const child = spawn(payload.argv[0], payload.argv.slice(1), { env: { ...process.env, ...payload.env }, stdio: 'inherit', windowsHide: true, windowsVerbatimArguments: payload.windowsVerbatimArguments === true })",
+  `const env = { ...process.env, ...payload.env, ...JSON.parse(process.env.${SPAWN_ENV_VARIABLE} || '{}') }`,
+  `delete env.${SPAWN_ENV_VARIABLE}`,
+  "const child = spawn(payload.argv[0], payload.argv.slice(1), { env, stdio: 'inherit', windowsHide: true, windowsVerbatimArguments: payload.windowsVerbatimArguments === true })",
   "child.once('error', error => { console.error(error); process.exit(1) })",
   "child.once('exit', code => process.exit(code ?? 1))",
   "for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => child.kill(signal))",

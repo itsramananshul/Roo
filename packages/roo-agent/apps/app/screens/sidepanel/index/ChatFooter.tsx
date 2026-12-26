@@ -13,6 +13,7 @@ import { cn } from '@/lib/utils'
 import type { ChatAccessMode } from '@/modules/chat/chat-types'
 import { useGetUserMCPIntegrations } from '@/modules/mcp/user-integrations.hooks'
 import { useWorkspace } from '@/modules/workspace/workspace.hooks'
+import { attachedTabsLabel } from './Chat.helpers'
 import { ChatAccessModeToggle } from './ChatAccessModeToggle'
 import { ChatAttachedTabs } from './ChatAttachedTabs'
 import {
@@ -176,11 +177,7 @@ export const ChatFooter: FC<ChatFooterProps> = ({
                 title="Attach tabs (@)"
               >
                 <Plus className="h-3 w-3" />
-                <span>
-                  {attachedTabs.length > 0
-                    ? `${attachedTabs.length} tabs`
-                    : 'Tabs'}
-                </span>
+                <span>{attachedTabsLabel(attachedTabs.length)}</span>
               </button>
 
               <AppSelector side="top">

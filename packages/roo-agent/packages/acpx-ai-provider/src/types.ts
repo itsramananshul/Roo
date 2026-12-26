@@ -67,6 +67,12 @@ export interface AcpxProviderSettings {
   ) => Promise<AcpPermissionDecision | undefined>
   mcpServers?: AcpxMcpServerConfig[]
   agentRegistryOverrides?: Record<string, string | string[]>
+  /**
+   * Variables added to the agent process's environment. Unlike values in the
+   * agent's argv they are not visible in process listings and are not saved
+   * with the session. Only honored when `runtime` is left undefined.
+   */
+  agentProcessEnv?: Record<string, string>
   stateDir?: string
   resumeSessionId?: string
   turnTimeoutMs?: number

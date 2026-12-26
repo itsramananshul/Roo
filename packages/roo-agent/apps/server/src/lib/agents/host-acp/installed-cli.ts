@@ -18,7 +18,6 @@
  * readable version, older) leaves the adapter on its own CLI.
  */
 
-import { spawnSync } from 'node:child_process'
 import { readFileSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -28,13 +27,11 @@ import {
   shimSpawnTarget,
 } from '../discovery/scan-acp-clis'
 import type { InstalledCliSpec } from './config'
+import { ProgramAnswers, runProgram } from './program-read'
 import { mergePath, resolveLoginShellPath } from './resolve-login-path'
 
-/** Bounds on the `--version` read, which must never stall a launch. */
+/** Bound on the `--version` read, which must never stall a launch. */
 const VERSION_COMMAND_TIMEOUT_MS = 5_000
-const VERSION_OUTPUT_LIMIT_BYTES = 64 * 1024
-
-export type ReadCliVersionFn = (path: string) => string | null
 
 export interface ResolveInstalledCliInput {
   spec: InstalledCliSpec
@@ -42,16 +39,15 @@ export interface ResolveInstalledCliInput {
   platform?: NodeJS.Platform
   home?: string
   resolveLoginShellPath?: typeof resolveLoginShellPath
-  readVersion?: ReadCliVersionFn
 }
 
 // Keyed by path plus the target's size and mtime, so an in-place update of the
 // CLI (or a moved symlink) is read again and an unchanged one is not.
-const versionCache = new Map<string, string | null>()
+const versions = new ProgramAnswers()
 
 /** Reset the version cache. Test-only. */
 export function resetInstalledCliCache(): void {
-  versionCache.clear()
+  versions.clear()
 }
 
 /** `major.minor.patch` of the first version-looking token, or null. */
@@ -75,23 +71,14 @@ export function isAtLeastVersion(version: string, minimum: string): boolean {
 }
 
 /** Runs `<path> --version` with no stdin and bounded output and time. */
-export const readCliVersion: ReadCliVersionFn = (path) => {
-  try {
-    const target = shimSpawnTarget(path)
-    const result = spawnSync(target.file, ['--version'], {
-      encoding: 'utf8',
-      timeout: VERSION_COMMAND_TIMEOUT_MS,
-      maxBuffer: VERSION_OUTPUT_LIMIT_BYTES,
-      stdio: ['ignore', 'pipe', 'pipe'],
-      windowsHide: true,
-      shell: target.shell,
-    })
-    if (result.status !== 0) return null
-    const text = `${result.stdout ?? ''}\n${result.stderr ?? ''}`
-    return parseCliVersion(text) ? text.trim() : null
-  } catch {
-    return null
-  }
+export async function readCliVersion(path: string): Promise<string | null> {
+  const target = shimSpawnTarget(path)
+  const run = await runProgram(target.file, ['--version'], {
+    timeoutMs: VERSION_COMMAND_TIMEOUT_MS,
+    shell: target.shell,
+  })
+  const output = `${run.stdout}\n${run.stderr}`
+  return run.exitCode === 0 && parseCliVersion(output) ? output.trim() : null
 }
 
 /** Script entries the Agent SDK runs with its runtime instead of directly. */
@@ -141,19 +128,15 @@ function searchPath(
       ? env[Object.keys(env).find((key) => key.toLowerCase() === 'path') ?? '']
       : env.PATH) ?? ''
   if (platform === 'win32') return inherited
-  const login = resolveLogin({ platform, env })
+  const login = resolveLogin({ platform })
   const launch = login ? mergePath(login, inherited) : inherited
   return mergePath(launch, installerDirs(home).join(':'))
 }
 
-/**
- * Absolute path of the user's CLI when it can replace the adapter's own, or
- * null. A path the environment already names (the user exported it) is left
- * to the adapter, which reads it from the inherited environment.
- */
-export function resolveInstalledCli(
+/** The user's CLI, unless the environment already names one, or null. */
+function locateCli(
   input: ResolveInstalledCliInput,
-): string | null {
+): { path: string; versionKey: string } | null {
   const env = input.env ?? process.env
   if (env[input.spec.pathEnv]?.trim()) return null
   const platform = input.platform ?? process.platform
@@ -168,33 +151,44 @@ export function resolveInstalledCli(
     platform,
   )
   if (!path) return null
-
-  let key = path
   try {
     const stats = statSync(path)
-    key = `${path}:${stats.size}:${stats.mtimeMs}`
+    return { path, versionKey: `${path}:${stats.size}:${stats.mtimeMs}` }
   } catch {
     return null
   }
-  let version: string | null | undefined
-  if (input.readVersion) {
-    version = input.readVersion(path)
-  } else {
-    version = versionCache.get(key)
-    if (version === undefined) {
-      version = readCliVersion(path)
-      versionCache.set(key, version)
-    }
-  }
+}
+
+/** Reads the version of the user's CLI, for `resolveInstalledCli` to use. */
+export async function loadInstalledCliVersion(
+  input: ResolveInstalledCliInput,
+  readVersion = readCliVersion,
+): Promise<void> {
+  const cli = locateCli(input)
+  if (cli) await versions.load(cli.versionKey, () => readVersion(cli.path))
+}
+
+/**
+ * Absolute path of the user's CLI when it can replace the adapter's own, or
+ * null, also when its version has not been read (`loadInstalledCliVersion`).
+ * A path the environment already names (the user exported it) is left to the
+ * adapter, which reads it from the inherited environment.
+ */
+export function resolveInstalledCli(
+  input: ResolveInstalledCliInput,
+): string | null {
+  const cli = locateCli(input)
+  if (!cli) return null
+  const version = versions.get(cli.versionKey)
   if (!version || !isAtLeastVersion(version, input.spec.minVersion)) {
     return null
   }
   if (
     input.spec.resolveWindowsShim &&
-    platform === 'win32' &&
-    /\.(cmd|bat)$/i.test(path)
+    (input.platform ?? process.platform) === 'win32' &&
+    /\.(cmd|bat)$/i.test(cli.path)
   ) {
-    return resolveWindowsShimTarget(path)
+    return resolveWindowsShimTarget(cli.path)
   }
-  return path
+  return cli.path
 }

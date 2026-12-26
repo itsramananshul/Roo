@@ -1,5 +1,13 @@
 import { describe, expect, it, mock } from 'bun:test'
-import { buildChatErrorProps } from './Chat.helpers'
+import { attachedTabsLabel, buildChatErrorProps } from './Chat.helpers'
+
+describe('attachedTabsLabel', () => {
+  it('counts one tab as "1 tab"', () => {
+    expect(attachedTabsLabel(0)).toBe('Tabs')
+    expect(attachedTabsLabel(1)).toBe('1 tab')
+    expect(attachedTabsLabel(2)).toBe('2 tabs')
+  })
+})
 
 describe('buildChatErrorProps', () => {
   it('passes a retry handler to chat errors', () => {

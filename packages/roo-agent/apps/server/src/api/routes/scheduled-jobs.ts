@@ -7,6 +7,8 @@
 import { zValidator } from '@hono/zod-validator'
 import { Hono } from 'hono'
 import { z } from 'zod'
+import { RunClaims } from '../../lib/schedules/run-claims'
+import { dbScheduledJobRunStore } from '../../lib/schedules/run-store'
 import {
   dbScheduledJobStore,
   type ScheduledJobStore,
@@ -39,7 +41,42 @@ const UpsertJobSchema = z.object({
   // values (or the column defaults on insert) instead of resetting them.
   maxRetries: z.number().int().min(0).max(MAX_RETRIES_LIMIT).optional(),
   notifyOnFailure: z.boolean().optional(),
+  /** The browser profile the job was made in; see lib/schedules/run-claims.ts. */
+  homeProfileId: z.string().min(1).optional(),
+  homeSince: z.number().optional(),
   createdAt: z.number().optional(),
+})
+
+const RunRefSchema = z.object({
+  slot: z.string().min(1).max(64).optional(),
+  profileId: z.string().min(1),
+  runId: z.string().min(1),
+  attempt: z.number().int().min(1),
+})
+
+const WorkerSchema = z.object({
+  profileId: z.string().min(1),
+  workerId: z.string().min(1),
+  ownSetup: z.boolean(),
+})
+
+const UpcomingSchema = z.object({
+  worker: WorkerSchema,
+  runs: z.array(
+    z.object({ jobId: z.string().min(1), slot: z.string().min(1).max(64) }),
+  ),
+})
+
+const ClaimSchema = RunRefSchema.extend({
+  ...WorkerSchema.shape,
+  conversationId: z.string().uuid(),
+  startedAt: z.number(),
+  slotStart: z.number().optional(),
+  patient: z.boolean().optional(),
+})
+
+const OutcomeSchema = RunRefSchema.extend({
+  retryInMinutes: z.number().min(0).optional(),
 })
 
 type UpsertJob = z.infer<typeof UpsertJobSchema>
@@ -94,36 +131,71 @@ function cadenceChanged(existing: Cadence | null, next: Cadence): boolean {
 }
 
 export function createScheduledJobRoutes(
-  options: { store?: ScheduledJobStore } = {},
+  options: { store?: ScheduledJobStore; claims?: RunClaims } = {},
 ) {
   const store = options.store ?? dbScheduledJobStore
+  const claims =
+    options.claims ??
+    new RunClaims({ jobs: store, runs: dbScheduledJobRunStore })
 
-  return new Hono<Env>()
-    .get('/', async (c) => c.json({ jobs: await store.list() }))
-    .get('/:jobId', zValidator('param', IdParamSchema), async (c) => {
-      const job = await store.get(c.req.valid('param').jobId)
-      if (!job) return c.json({ error: 'Unknown scheduled job' }, 404)
-      return c.json({ job })
-    })
-    .put(
-      '/:jobId',
-      zValidator('param', IdParamSchema),
-      zValidator('json', UpsertJobSchema),
-      async (c) => {
-        const jobId = c.req.valid('param').jobId
-        const input = c.req.valid('json')
-        const existing = await store.get(jobId)
-        if (cadenceChanged(existing, input)) {
-          const problem = cadenceProblem(input)
-          if (problem) return c.json({ error: problem }, 400)
-        }
-        const job = await store.upsert({ ...input, id: jobId })
+  return (
+    new Hono<Env>()
+      .get('/', async (c) => c.json({ jobs: await store.list() }))
+      .get('/:jobId', zValidator('param', IdParamSchema), async (c) => {
+        const job = await store.get(c.req.valid('param').jobId)
+        if (!job) return c.json({ error: 'Unknown scheduled job' }, 404)
         return c.json({ job })
-      },
-    )
-    .delete('/:jobId', zValidator('param', IdParamSchema), async (c) => {
-      const deleted = await store.remove(c.req.valid('param').jobId)
-      if (!deleted) return c.json({ error: 'Unknown scheduled job' }, 404)
-      return c.json({ success: true })
-    })
+      })
+      .put(
+        '/:jobId',
+        zValidator('param', IdParamSchema),
+        zValidator('json', UpsertJobSchema),
+        async (c) => {
+          const jobId = c.req.valid('param').jobId
+          const input = c.req.valid('json')
+          const existing = await store.get(jobId)
+          if (cadenceChanged(existing, input)) {
+            const problem = cadenceProblem(input)
+            if (problem) return c.json({ error: problem }, 400)
+          }
+          const job = await store.upsert({ ...input, id: jobId })
+          return c.json({ job })
+        },
+      )
+      // The missed runs a browser profile is about to do one after another.
+      .post('/upcoming', zValidator('json', UpcomingSchema), async (c) => {
+        const { worker, runs } = c.req.valid('json')
+        await claims.announce(worker, runs)
+        return c.json({ success: true })
+      })
+      // Asked before every run: may this browser profile do it?
+      .post(
+        '/:jobId/claim',
+        zValidator('param', IdParamSchema),
+        zValidator('json', ClaimSchema),
+        async (c) =>
+          c.json(
+            await claims.claim({
+              ...c.req.valid('json'),
+              ...c.req.valid('param'),
+            }),
+          ),
+      )
+      .post(
+        '/:jobId/outcome',
+        zValidator('param', IdParamSchema),
+        zValidator('json', OutcomeSchema),
+        (c) => {
+          claims.settle({ ...c.req.valid('json'), ...c.req.valid('param') })
+          return c.json({ success: true })
+        },
+      )
+      .delete('/:jobId', zValidator('param', IdParamSchema), async (c) => {
+        const { jobId } = c.req.valid('param')
+        claims.forgetJob(jobId)
+        const deleted = await store.remove(jobId)
+        if (!deleted) return c.json({ error: 'Unknown scheduled job' }, 404)
+        return c.json({ success: true })
+      })
+  )
 }

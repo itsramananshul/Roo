@@ -492,9 +492,18 @@ static class RooLauncher
         StartServer(configPath);
 
         bool healthy = false;
+        int starts = 1;
         for (int i = 0; i < 120; i++)
         {
-            if (server.HasExited) break;
+            if (server.HasExited)
+            {
+                // Tried again like a server that stops later on (below).
+                if (starts > 5) break;
+                Log("server exited while starting (code " + server.ExitCode + "); restarting (attempt " + starts + ")");
+                Thread.Sleep(starts * 1000);
+                starts++;
+                StartServer(configPath);
+            }
             if (HttpGet("http://127.0.0.1:" + serverPort + "/health", 1000) != null) { healthy = true; break; }
             Thread.Sleep(250);
         }

@@ -203,8 +203,9 @@ export function findJdk(
   probe: JdkProbe = systemProbe,
 ): JavaToolchain | undefined {
   for (const bin of jdkBinCandidates(env, platform, probe)) {
-    const javac = join(bin, 'javac')
-    const java = join(bin, 'java')
+    const exe = platform === 'win32' ? '.exe' : ''
+    const javac = join(bin, `javac${exe}`)
+    const java = join(bin, `java${exe}`)
     if (!probe.isExecutable(javac) || !probe.isExecutable(java)) continue
     let realJavac: string
     let realJava: string

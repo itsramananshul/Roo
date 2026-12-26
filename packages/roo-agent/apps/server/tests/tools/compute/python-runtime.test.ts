@@ -283,7 +283,9 @@ describe.skipIf(!available)('code_check (real toolchains)', () => {
         ctx,
       )
       expect(result.isError).toBe(true)
-      expect(result.text).toContain('no JDK is installed')
+      // The rest of the message differs per system.
+      expect(result.text).toContain('Java is unavailable')
+      expect(result.text).toContain('would need to install a JDK')
     },
   )
 })

@@ -2,7 +2,10 @@ import { beforeEach, expect, it, mock } from 'bun:test'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
+import type { ScheduledJob } from '@/lib/schedules/scheduleTypes'
 
+let jobs: ScheduledJob[] = []
+let saved: ScheduledJob | undefined
 let serverUp = true
 let runResult: { success: boolean; error?: string } = { success: true }
 const alarms = new Set<string>()
@@ -10,7 +13,9 @@ const alarms = new Set<string>()
 mock.module('./schedules.api', () => ({
   listScheduledJobs: async () => [],
   listScheduledJobRuns: async () => [],
-  putScheduledJob: async () => {},
+  putScheduledJob: async (job: ScheduledJob) => {
+    saved = job
+  },
   deleteScheduledJob: async () => {
     if (!serverUp) throw new Error('Failed to fetch')
   },
@@ -27,6 +32,9 @@ mock.module('@/lib/schedules/retry', () => ({
 mock.module('@/lib/schedules/createAlarmFromJob', () => ({
   createAlarmFromJob: async () => {},
 }))
+mock.module('@/lib/schedules/thisWorker', () => ({
+  browserProfileId: async () => 'this-profile',
+}))
 globalThis.chrome = {
   alarms: { clear: async (name: string) => alarms.delete(name) },
 } as unknown as typeof chrome
@@ -38,21 +46,34 @@ const { useScheduledJobs, useScheduledJobRuns } = await import(
 /** The value a hook returns; its actions need no mounted component. */
 function read<T>(hook: () => T): T {
   let value: T | undefined
+  const client = new QueryClient()
+  client.setQueryData(['scheduled-jobs'], jobs)
   const Probe = () => {
     value = hook()
     return null
   }
   renderToStaticMarkup(
-    createElement(
-      QueryClientProvider,
-      { client: new QueryClient() },
-      createElement(Probe),
-    ),
+    createElement(QueryClientProvider, { client }, createElement(Probe)),
   )
   return value as T
 }
 
+const report: ScheduledJob = {
+  id: '1',
+  name: 'Report',
+  query: 'send the report',
+  scheduleType: 'hourly',
+  scheduleInterval: 24,
+  enabled: true,
+  homeProfileId: 'other-profile',
+  homeSince: new Date(0).toISOString(),
+  createdAt: new Date(0).toISOString(),
+  updatedAt: new Date(0).toISOString(),
+}
+
 beforeEach(() => {
+  jobs = [report]
+  saved = undefined
   serverUp = true
   runResult = { success: true }
   alarms.clear()
@@ -79,4 +100,36 @@ it('rejects when a run could not be started or cancelled', async () => {
   await expect(read(useScheduledJobRuns).cancelJobRun('run-1')).rejects.toThrow(
     'Cannot reach the Roo server',
   )
+})
+
+/** Saved just now, so the wait for the next run starts here. */
+const expectSetUpNow = () =>
+  expect(Date.now() - Date.parse(saved?.homeSince ?? '')).toBeLessThan(5_000)
+
+it('makes the profile a task is added or edited in its home', async () => {
+  await read(useScheduledJobs).addJob({ ...report, homeProfileId: undefined })
+  expect(saved?.homeProfileId).toBe('this-profile')
+  expectSetUpNow()
+  saved = undefined
+  await read(useScheduledJobs).editJob('1', { ...report, name: 'New name' })
+  expect(saved).toMatchObject({ id: '1', homeProfileId: 'this-profile' })
+  expectSetUpNow()
+})
+
+// Pausing cleared the alarm of the profile it was paused in. If that one
+// stayed its home, the others would wait for a run that never comes.
+it('makes the profile a task is switched on in its home', async () => {
+  jobs = [{ ...report, enabled: false }]
+  await read(useScheduledJobs).toggleJob('1', true)
+  expect(saved).toMatchObject({ enabled: true, homeProfileId: 'this-profile' })
+  expectSetUpNow()
+})
+
+it('leaves the home of a task alone when it is paused', async () => {
+  await read(useScheduledJobs).toggleJob('1', false)
+  expect(saved).toMatchObject({
+    enabled: false,
+    homeProfileId: 'other-profile',
+    homeSince: report.homeSince,
+  })
 })

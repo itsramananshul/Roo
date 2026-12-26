@@ -83,6 +83,11 @@ const ChatInputSchema = z.object({
    * absence leaves the conversation's current goal untouched.
    */
   goal: z.union([z.string().trim().max(4000), z.null()]).optional(),
+  /**
+   * Set by Try again: the same message is sent again because its turn failed,
+   * so it replaces the unanswered one instead of joining it.
+   */
+  retry: z.boolean().optional(),
   selectedText: z.string().optional(),
   selectedTextSource: z
     .object({
@@ -185,7 +190,7 @@ export type RooChatRequest = z.infer<typeof RooChatRequestSchema>
  * instead of stopping it, so the agent treats it as an added instruction.
  */
 export const SteerRequestSchema = z.object({
-  message: z.string().trim().min(1).max(32_000),
+  message: z.string().trim().min(1),
 })
 export type SteerRequest = z.infer<typeof SteerRequestSchema>
 

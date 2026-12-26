@@ -41,6 +41,18 @@ describe('filesystem_edit', () => {
     expect(content).toBe('const x = 1\nconst y = 42\nconst z = 3')
   })
 
+  it('refuses an empty old_string instead of searching forever', async () => {
+    await writeFile(join(tmpDir, 'test.ts'), 'const x = 1')
+    const result = await exec({
+      path: 'test.ts',
+      old_string: '',
+      new_string: 'y',
+    })
+    expect(result.isError).toBe(true)
+    expect(result.text).toContain('old_string is empty')
+    expect(await readFile(join(tmpDir, 'test.ts'), 'utf-8')).toBe('const x = 1')
+  })
+
   it('errors when old_string not found', async () => {
     await writeFile(join(tmpDir, 'test.ts'), 'const x = 1')
     const result = await exec({
@@ -101,6 +113,14 @@ describe('filesystem_edit', () => {
     expect(content).toContain('const y = 42')
   })
 
+  it('writes dollar signs in new_string as they are', async () => {
+    await writeFile(join(tmpDir, 'run.sh'), 'echo PID\nend\n')
+    const text = "echo $$ $& $1 $'"
+    await exec({ path: 'run.sh', old_string: 'echo PID', new_string: text })
+    const content = await readFile(join(tmpDir, 'run.sh'), 'utf-8')
+    expect(content).toBe(`${text}\nend\n`)
+  })
+
   it('preserves CRLF line endings', async () => {
     await writeFile(join(tmpDir, 'crlf.ts'), 'line 1\r\nline 2\r\nline 3')
     await exec({
@@ -112,6 +132,38 @@ describe('filesystem_edit', () => {
     const content = await readFile(join(tmpDir, 'crlf.ts'), 'utf-8')
     expect(content).toContain('\r\n')
     expect(content).toContain('modified line 2')
+  })
+
+  it('leaves the line endings outside the edit alone', async () => {
+    const edit = async (before: string, old_string: string, text: string) => {
+      const path = join(tmpDir, 'ends.txt')
+      await writeFile(path, before)
+      await exec({ path: 'ends.txt', old_string, new_string: text })
+      return await readFile(path, 'utf-8')
+    }
+    // One stray carriage return, as in a saved terminal log.
+    expect(await edit('a\n10%\r20%\nb\n', 'b', 'c\nd')).toBe(
+      'a\n10%\r20%\nc\nd\n',
+    )
+    expect(await edit('a\r\nb\nc\n', 'c', 'd')).toBe('a\r\nb\nd\n')
+    expect(await edit('a\r\nb\r\nc', 'a\nb', 'x\ny\nz')).toBe(
+      'x\r\ny\r\nz\r\nc',
+    )
+    // The whitespace-tolerant match replaces whole lines.
+    expect(await edit('a\n  b\r\nc\n', 'b ', '  B')).toBe('a\n  B\r\nc\n')
+  })
+
+  it('refuses a file that is not UTF-8 instead of destroying its accents', async () => {
+    const latin1 = Buffer.from('caf\xe9 one\n', 'latin1')
+    await writeFile(join(tmpDir, 'menu.txt'), latin1)
+    const result = await exec({
+      path: 'menu.txt',
+      old_string: 'one',
+      new_string: 'two',
+    })
+    expect(result.isError).toBe(true)
+    expect(result.text).toContain('not UTF-8')
+    expect(await readFile(join(tmpDir, 'menu.txt'))).toEqual(latin1)
   })
 
   it('preserves UTF-8 BOM', async () => {

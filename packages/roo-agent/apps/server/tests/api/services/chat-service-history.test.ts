@@ -13,11 +13,16 @@ import { beforeEach, describe, expect, it, mock } from 'bun:test'
 import type { LanguageModelV3StreamPart } from '@ai-sdk/provider'
 import { createUIMessageStream, ToolLoopAgent, type UIMessage } from 'ai'
 import { MockLanguageModelV3 } from 'ai/test'
-import type { AcpAgentStreamInput } from '../../../src/lib/agents/acp/acp-agent-runtime'
+import {
+  AcpAgentSessionBusyError,
+  type AcpAgentStreamInput,
+} from '../../../src/lib/agents/acp/acp-agent-runtime'
 
 type Script = () => LanguageModelV3StreamPart[]
 
 let script: Script = () => reply('ok')
+/** Makes a model provider's turn fail while it is being set up. */
+let cannotStart = false
 /** What the model was sent for each reply, in order. */
 const prompts: string[] = []
 /** The config each agent session was built with, in order. */
@@ -28,6 +33,23 @@ mock.module('../../../src/agent/ai-sdk-agent', () => ({
   AiSdkAgent: {
     create: async (input: { resolvedConfig: (typeof builtWith)[number] }) => {
       builtWith.push(input.resolvedConfig)
+      const toolLoopAgent = new ToolLoopAgent({
+        model: new MockLanguageModelV3({
+          doStream: async ({ prompt }) => {
+            prompts.push(JSON.stringify(prompt))
+            const parts = script()
+            return {
+              stream: new ReadableStream<LanguageModelV3StreamPart>({
+                start(controller) {
+                  for (const part of parts) controller.enqueue(part)
+                  controller.close()
+                },
+              }),
+            }
+          },
+        }),
+        tools: {},
+      })
       return {
         messages: [] as UIMessage[],
         toolNames: new Set<string>(),
@@ -39,23 +61,10 @@ mock.module('../../../src/agent/ai-sdk-agent', () => ({
           })
         },
         dispose: async () => {},
-        toolLoopAgent: new ToolLoopAgent({
-          model: new MockLanguageModelV3({
-            doStream: async ({ prompt }) => {
-              prompts.push(JSON.stringify(prompt))
-              const parts = script()
-              return {
-                stream: new ReadableStream<LanguageModelV3StreamPart>({
-                  start(controller) {
-                    for (const part of parts) controller.enqueue(part)
-                    controller.close()
-                  },
-                }),
-              }
-            },
-          }),
-          tools: {},
-        }),
+        get toolLoopAgent() {
+          if (cannotStart) throw new Error('cannot start')
+          return toolLoopAgent
+        },
       }
     },
   },
@@ -102,9 +111,9 @@ function message(role: 'user' | 'assistant', text: string): UIMessage {
   }
 }
 
-function fixture() {
-  // biome-ignore lint/suspicious/noExplicitAny: rows are inspected loosely
-  const rows = new Map<string, any>()
+/** A running server. Give it the rows of another one to restart that one. */
+// biome-ignore lint/suspicious/noExplicitAny: rows are inspected loosely
+function fixture(rows = new Map<string, any>()) {
   const runs = new ConversationRuns()
   const service = new ChatService({
     sessionStore: new SessionStore(),
@@ -136,6 +145,7 @@ function fixture() {
       // always reports a reply, even one with nothing in it.
       async stream(input: AcpAgentStreamInput) {
         const outcome = acpOutcome
+        if (outcome.busy) throw new AcpAgentSessionBusyError()
         const id = crypto.randomUUID()
         return createUIMessageStream<UIMessage>({
           originalMessages: input.messages,
@@ -234,7 +244,13 @@ function fixture() {
 
 /** Makes reading a saved conversation fail. */
 let readFails = false
-let acpOutcome: { text?: string; error?: string; hold?: boolean } = {}
+let acpOutcome: {
+  text?: string
+  error?: string
+  hold?: boolean
+  /** The CLI is still winding down and refuses the turn. */
+  busy?: boolean
+} = {}
 
 /** `role: text` for each saved message. */
 function transcript(row: { messages: UIMessage[] } | undefined): string[] {
@@ -252,6 +268,7 @@ beforeEach(() => {
   builtWith.length = 0
   prompts.length = 0
   readFails = false
+  cannotStart = false
 })
 
 describe('replies of a model provider', () => {
@@ -557,6 +574,187 @@ describe('a CLI agent turn that failed before any reply', () => {
     expect(transcript(f.rows.get(id))).toEqual([
       'user: book a table',
       'user: for four',
+    ])
+  })
+})
+
+describe('the state of a run', () => {
+  it('names the agent it ran on, for a panel that reconnects to it', async () => {
+    const f = fixture()
+    const id = crypto.randomUUID()
+    await f.native(id, 'one')
+    expect((await f.service.getRunSnapshot(id))?.target).toEqual({
+      type: 'browseros',
+      providerId: 'p1',
+    })
+    await (await f.acp(id, 'two')).text()
+    expect((await f.service.getRunSnapshot(id))?.target).toEqual({
+      type: 'claude',
+      agentId: AGENT_ID,
+    })
+  })
+})
+
+describe('Try again after a turn that failed before any reply', () => {
+  const failing: Script = () => {
+    throw new Error('invalid api key')
+  }
+
+  it('saves the message once for a model provider', async () => {
+    const f = fixture()
+    const id = crypto.randomUUID()
+    script = failing
+    await f.native(id, 'book a table')
+    script = () => reply('booked')
+    await f.native(id, 'book a table', { retry: true })
+
+    expect(transcript(f.rows.get(id))).toEqual([
+      'user: book a table',
+      'assistant: booked',
+    ])
+  })
+
+  it('saves the message once for a CLI agent', async () => {
+    const f = fixture()
+    const id = crypto.randomUUID()
+    acpOutcome = { error: 'boom' }
+    await (await f.acp(id, 'book a table')).text()
+    acpOutcome = { text: 'booked' }
+    await (await f.acp(id, 'book a table', { retry: true })).text()
+
+    expect(transcript(f.rows.get(id))).toEqual([
+      'user: book a table',
+      'assistant: booked',
+    ])
+  })
+
+  it('keeps the message when the CLI agent refuses the retry', async () => {
+    const f = fixture()
+    const id = crypto.randomUUID()
+    acpOutcome = { error: 'boom' }
+    await (await f.acp(id, 'my long typed text')).text()
+    acpOutcome = { busy: true }
+    const refused = await f.acp(id, 'my long typed text', { retry: true })
+    expect(refused.status).toBe(409)
+    expect(transcript(await f.service.getRunSnapshot(id))).toEqual([
+      'user: my long typed text',
+    ])
+    acpOutcome = { text: 'hi' }
+    await (await f.acp(id, 'hello?')).text()
+
+    expect(transcript(f.rows.get(id))).toEqual([
+      'user: my long typed text',
+      'user: hello?',
+      'assistant: hi',
+    ])
+  })
+
+  it('keeps the message when a model provider cannot start the retry', async () => {
+    const f = fixture()
+    const id = crypto.randomUUID()
+    script = failing
+    await f.native(id, 'my long typed text')
+    cannotStart = true
+    await f
+      .native(id, 'my long typed text', { retry: true })
+      .catch(() => undefined)
+    cannotStart = false
+    expect(transcript(await f.service.getRunSnapshot(id))).toEqual([
+      'user: my long typed text',
+    ])
+    script = () => reply('hi')
+    await f.native(id, 'hello?')
+
+    expect(transcript(f.rows.get(id))).toEqual([
+      'user: my long typed text',
+      'user: hello?',
+      'assistant: hi',
+    ])
+  })
+
+  it('saves the message once when the server restarted in between', async () => {
+    const before = fixture()
+    const id = crypto.randomUUID()
+    acpOutcome = { error: 'boom' }
+    await (await before.acp(id, 'book a table')).text()
+
+    const after = fixture(before.rows)
+    acpOutcome = { text: 'booked' }
+    await (await after.acp(id, 'book a table', { retry: true })).text()
+
+    const saved = ['user: book a table', 'assistant: booked']
+    expect(transcript(after.rows.get(id))).toEqual(saved)
+    expect(transcript(await after.service.getRunSnapshot(id))).toEqual(saved)
+  })
+
+  it('saves it once in a chat that another agent worked in before', async () => {
+    const before = fixture()
+    const id = crypto.randomUUID()
+    await before.native(id, 'hello')
+    acpOutcome = { error: 'boom' }
+    await (await before.acp(id, 'book a table')).text()
+
+    const after = fixture(before.rows)
+    acpOutcome = { busy: true }
+    await after.acp(id, 'book a table', { retry: true })
+    const failed = ['user: hello', 'assistant: ok', 'user: book a table']
+    expect(transcript(await after.service.getRunSnapshot(id))).toEqual(failed)
+
+    acpOutcome = { text: 'booked' }
+    await (await after.acp(id, 'book a table', { retry: true })).text()
+    const saved = [...failed, 'assistant: booked']
+    expect(transcript(after.rows.get(id))).toEqual(saved)
+    expect(transcript(await after.service.getRunSnapshot(id))).toEqual(saved)
+  })
+
+  it('keeps a note about a message that was still waiting', async () => {
+    const f = fixture()
+    const id = crypto.randomUUID()
+    acpOutcome = { hold: true }
+    const response = await f.acp(id, 'book a table')
+    await Bun.sleep(20)
+    expect(await f.service.steer(id, 'for two people')).toBe(true)
+    await f.service.stop(id)
+    await response.text().catch(() => '')
+    await Bun.sleep(20)
+    acpOutcome = { text: 'booked' }
+    await (await f.acp(id, 'book a table', { retry: true })).text()
+
+    expect(transcript(f.rows.get(id))).toEqual([
+      'user: for two people',
+      'user: book a table',
+      'assistant: booked',
+    ])
+  })
+
+  it('leaves a message alone that was sent twice before it failed', async () => {
+    const f = fixture()
+    const id = crypto.randomUUID()
+    acpOutcome = { error: 'boom' }
+    await (await f.acp(id, 'hello')).text()
+    await (await f.acp(id, 'hello')).text()
+    acpOutcome = { text: 'hi' }
+    await (await f.acp(id, 'hello', { retry: true })).text()
+
+    expect(transcript(f.rows.get(id))).toEqual([
+      'user: hello',
+      'user: hello',
+      'assistant: hi',
+    ])
+  })
+
+  it('keeps both messages when the user really sent the text twice', async () => {
+    const f = fixture()
+    const id = crypto.randomUUID()
+    script = failing
+    await f.native(id, 'hello')
+    script = () => reply('hi')
+    await f.native(id, 'hello')
+
+    expect(transcript(f.rows.get(id))).toEqual([
+      'user: hello',
+      'user: hello',
+      'assistant: hi',
     ])
   })
 })

@@ -12,16 +12,33 @@
  * Lifecycle: written 0600 inside a fresh 0700 folder in the per-user temp
  * directory; removed when the user clicks Done, after a TTL, and, for a
  * server that stopped in between, by `sweepLeftovers()` on the next start.
+ * Windows can't delete a file another program has open, so a file that stays
+ * is tried again after another TTL and on Done. The folders themselves are the
+ * list of what is left, so every later start finds them again. Only files Roo
+ * wrote are deleted; a folder goes once it is empty. A folder's name holds the
+ * number of the process that made it, so one open Roo leaves the current
+ * export of another alone.
  * This is the only place decrypted passwords touch the disk.
  */
 
-import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
+import type { Dirent } from 'node:fs'
+import {
+  lstat,
+  mkdtemp,
+  readdir,
+  rmdir,
+  unlink,
+  writeFile,
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { IMPORT_LIMITS } from './browsers'
+import { basename, join } from 'node:path'
+import { BROWSERS, IMPORT_LIMITS } from './browsers'
 import type { ImportedLogin } from './types'
 
 const DIR_PREFIX = 'roo-password-import-'
+/** Prefix, process number (not in older versions), six from mkdtemp. */
+const DIR_PATTERN = /^roo-password-import-(?:(\d+)-)?[A-Za-z0-9]{6}$/
+const FILE_PATTERN = /^Passwords from (.+?)(?: \(part \d+ of \d+\))?\.csv$/
 const HEADER = 'name,url,username,password,note'
 
 /**
@@ -82,11 +99,17 @@ export interface PasswordExport {
 }
 
 export class PasswordExportFiles {
-  private readonly exports = new Map<string, ReturnType<typeof setTimeout>>()
+  /** Files still to delete, by folder, each with the timer that does it. */
+  private readonly exports = new Map<
+    string,
+    { files: string[]; timer: ReturnType<typeof setTimeout> }
+  >()
+  private nextSweep: ReturnType<typeof setTimeout> | undefined
 
   constructor(
     private readonly baseDir: string = tmpdir(),
     private readonly ttlMs: number = IMPORT_LIMITS.PASSWORD_FILE_TTL_MS,
+    private readonly deleteFile: (path: string) => Promise<void> = unlink,
   ) {}
 
   async write(
@@ -95,7 +118,9 @@ export class PasswordExportFiles {
   ): Promise<PasswordExport> {
     const bodies = buildPasswordCsvFiles(logins)
     // mkdtemp creates the folder 0700: only this user can list or open it.
-    const directory = await mkdtemp(join(this.baseDir, DIR_PREFIX))
+    const directory = await mkdtemp(
+      join(this.baseDir, `${DIR_PREFIX}${process.pid}-`),
+    )
     const files: string[] = []
     try {
       for (const [index, body] of bodies.entries()) {
@@ -105,50 +130,129 @@ export class PasswordExportFiles {
           directory,
           `Passwords from ${safeName(browserName)}${part}.csv`,
         )
-        await writeFile(file, body, { mode: 0o600, flag: 'wx' })
         files.push(file)
+        await writeFile(file, body, { mode: 0o600, flag: 'wx' })
       }
     } catch (error) {
-      await rm(directory, { recursive: true, force: true })
+      await this.remove(directory, files).catch(() => {})
       throw error
     }
-    const timer = setTimeout(() => void this.remove(directory), this.ttlMs)
-    timer.unref?.()
-    this.exports.set(directory, timer)
+    this.expireLater(directory, files)
     return { directory, files, expiresAt: Date.now() + this.ttlMs }
   }
 
   /** Deletes every export this server wrote. Returns how many folders went. */
   async clear(): Promise<number> {
-    const directories = [...this.exports.keys()]
-    await Promise.all(directories.map((directory) => this.remove(directory)))
-    return directories.length
+    const left = [...this.exports]
+    const results = await Promise.allSettled(
+      left.map(([directory, { files }]) => this.remove(directory, files)),
+    )
+    const failed = results.find((result) => result.status === 'rejected')
+    if (failed) throw failed.reason
+    return left.length
   }
 
-  /** Removes export folders a previous server run left behind. */
+  /**
+   * Removes export folders a previous server run left behind. What another
+   * open Roo may still need is looked at again after a TTL.
+   */
   async sweepLeftovers(): Promise<void> {
-    let entries: string[]
-    try {
-      entries = await readdir(this.baseDir)
-    } catch {
-      return
-    }
+    const entries = await list(this.baseDir)
+    let lookAgain = false
     await Promise.all(
       entries
-        .filter((entry) => entry.startsWith(DIR_PREFIX))
-        .filter((entry) => !this.exports.has(join(this.baseDir, entry)))
-        .map((entry) =>
-          rm(join(this.baseDir, entry), { recursive: true, force: true }),
-        ),
+        .filter((entry) => entry.isDirectory() && DIR_PATTERN.test(entry.name))
+        .map((entry) => join(this.baseDir, entry.name))
+        .filter((directory) => !this.exports.has(directory))
+        .map(async (directory) => {
+          const files = (await list(directory))
+            .filter((entry) => entry.isFile() && isExportName(entry.name))
+            .map((entry) => join(directory, entry.name))
+          if (await this.neededElsewhere(directory, files)) {
+            lookAgain = true
+            return
+          }
+          await this.remove(directory, files).catch(() => {})
+        }),
     )
+    if (!lookAgain) return
+    clearTimeout(this.nextSweep)
+    this.nextSweep = setTimeout(() => void this.sweepLeftovers(), this.ttlMs)
+    this.nextSweep.unref?.()
   }
 
-  private async remove(directory: string): Promise<void> {
-    const timer = this.exports.get(directory)
-    if (timer) clearTimeout(timer)
-    this.exports.delete(directory)
-    await rm(directory, { recursive: true, force: true })
+  /** Whether another open Roo may have made this export and not be done. */
+  private async neededElsewhere(
+    directory: string,
+    files: string[],
+  ): Promise<boolean> {
+    const pid = Number(DIR_PATTERN.exec(basename(directory))?.[1])
+    // This process knows its own exports, so its number is a reused one.
+    if (pid === process.pid || (pid && hasEnded(pid))) return false
+    // The number may be another program's by now, so age decides in the end.
+    const written = await Promise.all(
+      (files.length > 0 ? files : [directory]).map((path) =>
+        lstat(path).then(
+          (info) => info.mtimeMs,
+          () => 0,
+        ),
+      ),
+    )
+    return Date.now() - Math.max(...written) < this.ttlMs
   }
+
+  private expireLater(directory: string, files: string[]): void {
+    clearTimeout(this.exports.get(directory)?.timer)
+    const timer = setTimeout(
+      () => void this.remove(directory, files).catch(() => {}),
+      this.ttlMs,
+    )
+    timer.unref?.()
+    this.exports.set(directory, { files, timer })
+  }
+
+  /** Deletes an export; what could not be deleted is tried again later. */
+  private async remove(directory: string, files: string[]): Promise<void> {
+    const left: string[] = []
+    let failure: unknown
+    for (const file of files) {
+      try {
+        await this.deleteFile(file)
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue
+        left.push(file)
+        failure = error
+      }
+    }
+    if (left.length > 0) {
+      this.expireLater(directory, left)
+      throw failure
+    }
+    clearTimeout(this.exports.get(directory)?.timer)
+    this.exports.delete(directory)
+    // Stays when the user keeps something of their own in it.
+    await rmdir(directory).catch(() => {})
+  }
+}
+
+/** Whether a process has ended; any doubt counts as still running. */
+function hasEnded(pid: number): boolean {
+  try {
+    process.kill(pid, 0)
+    return false
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'ESRCH'
+  }
+}
+
+async function list(directory: string): Promise<Dirent[]> {
+  return readdir(directory, { withFileTypes: true }).catch(() => [])
+}
+
+/** Whether Roo gives this name to an export; a copy of one is the user's. */
+function isExportName(name: string): boolean {
+  const browserName = FILE_PATTERN.exec(name)?.[1]
+  return BROWSERS.some((browser) => safeName(browser.name) === browserName)
 }
 
 function safeName(value: string): string {

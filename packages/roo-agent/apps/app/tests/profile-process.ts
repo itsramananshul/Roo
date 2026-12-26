@@ -1,0 +1,163 @@
+/**
+ * One open browser profile: the real schedule and panel-stream background
+ * code, with chrome's alarms and storage kept in a file so the profile can be
+ * closed (the process killed) and opened again. Alarms never go off alone; the
+ * test fires them. Usage: bun profile-process.ts <serverPort> <stateFile>
+ */
+
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+
+const [serverPort, stateFile] = process.argv.slice(2)
+
+interface ProfileState {
+  storage: Record<string, unknown>
+  alarms: Record<string, unknown>
+}
+const state: ProfileState = existsSync(stateFile)
+  ? JSON.parse(readFileSync(stateFile, 'utf8'))
+  : { storage: {}, alarms: {} }
+const save = () => writeFileSync(stateFile, JSON.stringify(state))
+
+/** Moved ahead by a test, so the next occurrence comes due without a wait. */
+let clockAheadMs = 0
+const RealDate = Date
+globalThis.Date = class extends RealDate {
+  constructor(...args: [] | [number | string | Date]) {
+    super(args.length === 0 ? RealDate.now() + clockAheadMs : args[0])
+  }
+  static override now() {
+    return RealDate.now() + clockAheadMs
+  }
+} as DateConstructor
+
+type AlarmListener = (alarm: { name: string }) => unknown
+const alarmListeners: AlarmListener[] = []
+const startupListeners: Array<() => unknown> = []
+const notifications: string[] = []
+const event = { addListener: () => {}, removeListener: () => {} }
+
+const storageArea = {
+  get: async (keys?: string | string[] | null) => {
+    const wanted =
+      typeof keys === 'string' ? [keys] : (keys ?? Object.keys(state.storage))
+    return Object.fromEntries(
+      wanted
+        .filter((key) => key in state.storage)
+        .map((key) => [key, state.storage[key]]),
+    )
+  },
+  set: async (items: Record<string, unknown>) => {
+    Object.assign(state.storage, items)
+    save()
+  },
+  remove: async (keys: string | string[]) => {
+    for (const key of [keys].flat()) delete state.storage[key]
+    save()
+  },
+  onChanged: event,
+}
+
+const fakeChrome = {
+  runtime: {
+    id: 'roo',
+    getURL: (path: string) => path,
+    onMessage: event,
+    onStartup: {
+      addListener: (fn: () => unknown) => startupListeners.push(fn),
+    },
+    onInstalled: event,
+  },
+  storage: {
+    local: storageArea,
+    session: storageArea,
+    sync: storageArea,
+    managed: storageArea,
+    onChanged: event,
+  },
+  alarms: {
+    create: async (name: string, info: unknown) => {
+      state.alarms[name] = info
+      save()
+    },
+    get: async (name: string) => state.alarms[name],
+    getAll: async () => Object.keys(state.alarms).map((name) => ({ name })),
+    clear: async (name: string) => {
+      delete state.alarms[name]
+      save()
+    },
+    onAlarm: { addListener: (fn: AlarmListener) => alarmListeners.push(fn) },
+  },
+  notifications: {
+    create: async (id: string) => {
+      notifications.push(id)
+    },
+    onClicked: event,
+    clear: async () => {},
+  },
+  tabs: { sendMessage: async () => {} },
+  browserOS: {
+    getPref: (_name: string, callback: (pref: unknown) => void) =>
+      callback({ value: Number(serverPort) }),
+  },
+}
+Object.assign(globalThis, { chrome: fakeChrome, browser: fakeChrome })
+
+const { createConversationPanelBroker } = await import(
+  '@/lib/browser/conversationPanelBroker.browser'
+)
+const { scheduledJobRuns } = await import(
+  '@/entrypoints/background/scheduledJobRuns'
+)
+
+/** Pauses or resumes a task the way the Scheduled tasks page does. */
+async function toggleJob(jobId: string, enabled: boolean): Promise<void> {
+  const { QueryClient, QueryClientProvider } = await import(
+    '@tanstack/react-query'
+  )
+  const { createElement } = await import('react')
+  const { renderToStaticMarkup } = await import('react-dom/server')
+  const { useScheduledJobs, useScheduledJobsQuery } = await import(
+    '@/modules/schedules/schedules.hooks'
+  )
+  const client = new QueryClient()
+  await client.fetchQuery(useScheduledJobsQuery.getFetchOptions())
+  let toggle: ReturnType<typeof useScheduledJobs>['toggleJob'] | undefined
+  const Page = () => {
+    toggle = useScheduledJobs().toggleJob
+    return null
+  }
+  renderToStaticMarkup(
+    createElement(QueryClientProvider, { client }, createElement(Page)),
+  )
+  await toggle?.(jobId, enabled)
+}
+
+void createConversationPanelBroker().start()
+await scheduledJobRuns()
+
+process.on(
+  'message',
+  async (message: { id: number; op: string; name?: string }) => {
+    let result: unknown = null
+    if (message.op === 'fire') {
+      const name = message.name ?? ''
+      // A one-shot alarm is gone once it fires.
+      if (!name.startsWith('scheduled-job-')) delete state.alarms[name]
+      for (const listener of alarmListeners) void listener({ name })
+    }
+    if (message.op === 'startup') {
+      for (const listener of startupListeners) void listener()
+    }
+    if (message.op === 'pause') await toggleJob(message.name ?? '', false)
+    if (message.op === 'resume') await toggleJob(message.name ?? '', true)
+    if (message.op === 'advance') clockAheadMs += Number(message.name) * 60_000
+    if (message.op === 'alarms') result = Object.keys(state.alarms)
+    if (message.op === 'notifications') result = notifications
+    if (message.op === 'profileId') {
+      const { browserProfileId } = await import('@/lib/schedules/thisWorker')
+      result = await browserProfileId()
+    }
+    process.send?.({ id: message.id, result })
+  },
+)
+process.send?.({ ready: true })

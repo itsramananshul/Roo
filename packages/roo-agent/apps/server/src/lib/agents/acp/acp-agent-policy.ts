@@ -14,7 +14,10 @@ import { accessModeSection } from '../../../agent/access-mode-rules'
 import { getDataDir } from '../../data-dir'
 import type { AcpAgentDefinition } from '../agent-types'
 import { DANGEROUS_ALLOW_MODE_CANDIDATES } from '../host-acp/config'
-import { resolveAcpSpawnCommand } from '../host-acp/launcher'
+import {
+  prepareAcpSpawnCommand,
+  resolveAcpSpawnCommand,
+} from '../host-acp/launcher'
 import { deriveAcpSessionKey } from '../storage/acp-agent-store'
 import { buildAcpMcpServers } from './mcp-servers'
 import {
@@ -42,6 +45,8 @@ export interface AcpAgentPolicy {
   cwd: string
   sessionKey: string
   agentRegistryOverrides: Record<string, string | string[]>
+  /** Start-up environment of the agent process. May hold keys: never log it. */
+  agentProcessEnv?: Record<string, string>
   mcpServers: AcpxMcpServerConfig[]
   sessionOptions: SessionAgentOptions
   /**
@@ -70,6 +75,7 @@ export async function buildAcpAgentPolicy(
     input.agent.type === 'custom'
       ? `custom:${input.agent.id}`
       : input.agent.type
+  await prepareAcpSpawnCommand({ agentType: input.agent.type })
   const launcher = resolveAcpSpawnCommand({
     agentType: input.agent.type,
     customCommand:
@@ -91,6 +97,7 @@ export async function buildAcpAgentPolicy(
     cwd: input.agent.workingDirectory?.trim() || workspace,
     sessionKey: deriveAcpSessionKey(input.agent.id, input.conversationId),
     agentRegistryOverrides: { [adapter]: launcher.argv },
+    ...(launcher.env ? { agentProcessEnv: launcher.env } : {}),
     mcpServers: buildAcpMcpServers({
       serverPort: input.serverPort,
       browserToolLeaseToken: input.browserToolLeaseToken,

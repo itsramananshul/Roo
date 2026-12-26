@@ -161,6 +161,39 @@ describe('filesystem_grep', () => {
     expect(result.text).toContain('Unable to read file')
   })
 
+  it('matches the end of a line in files with Windows line breaks', async () => {
+    await writeFile(join(tmpDir, 'win.txt'), 'alpha foo\r\nbeta\r\n')
+    const inFolder = await exec({ pattern: 'foo$', context: 1 })
+    expect(inFolder.text).toBe('win.txt:1:alpha foo\nwin.txt-2-beta')
+    const inFile = await exec({ pattern: 'foo$', path: 'win.txt' })
+    expect(inFile.text).toBe('win.txt:1:alpha foo')
+  })
+
+  it('finds the carriage returns of Windows line breaks', async () => {
+    await writeFile(join(tmpDir, 'unix.txt'), 'alpha foo\nbeta\n')
+    await writeFile(join(tmpDir, 'win.txt'), 'alpha foo\r\nbeta\r\n')
+    const both = 'win.txt:1:alpha foo\nwin.txt:2:beta'
+    expect((await exec({ pattern: '\\r$' })).text).toBe(both)
+    expect((await exec({ pattern: '\\r' })).text).toBe(both)
+    expect((await exec({ pattern: '\r', literal: true })).text).toBe(both)
+    expect((await exec({ pattern: 'foo\\r' })).text).toBe('win.txt:1:alpha foo')
+  })
+
+  it('names the files it left out for their size', async () => {
+    await writeFile(
+      join(tmpDir, 'large.log'),
+      `needle${'x'.repeat(MAX_GREP_FILE_SIZE)}`,
+    )
+    const none = await exec({ pattern: 'needle' })
+    expect(none.text).toContain('No matches found')
+    expect(none.text).toContain('Not searched')
+    expect(none.text).toContain('large.log')
+    await writeFile(join(tmpDir, 'small.txt'), 'needle')
+    const some = await exec({ pattern: 'needle' })
+    expect(some.text).toContain('small.txt:1:needle')
+    expect(some.text).toContain('large.log')
+  })
+
   it('handles regex special characters', async () => {
     await writeFile(join(tmpDir, 'regex.txt'), 'price is $42.00\nno match')
     const result = await exec({ pattern: '\\$\\d+\\.\\d+' })

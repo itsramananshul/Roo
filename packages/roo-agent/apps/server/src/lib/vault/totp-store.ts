@@ -11,11 +11,18 @@
  * the user turns it on) and the entries; each key is sealed by SecretVault
  * and only ever leaves this module as a code typed into a page. Listing
  * returns sites and labels, never keys.
+ *
+ * A lost key can lock the user out of an account. So saves run one after
+ * another, also between two open Roos, each reads the file again first, and a
+ * file that cannot be read is never written over.
  */
 
 import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
+import { rename } from 'node:fs/promises'
 import { join } from 'node:path'
+import { withFileLock } from '../file-lock'
+import { logger } from '../logger'
 import {
   getSecretVault,
   type SecretVault,
@@ -51,7 +58,29 @@ interface StoredEntry {
 
 interface StoredFile {
   enabled: boolean
-  entries: StoredEntry[]
+  /** Entries this version does not understand are kept, never used. */
+  entries: unknown[]
+}
+
+const NO_KEYS: StoredFile = { enabled: false, entries: [] }
+
+/** The content of the key file, or undefined when it is damaged. */
+function parseStoredFile(text: string): StoredFile | undefined {
+  try {
+    const parsed = JSON.parse(text)
+    return Array.isArray(parsed?.entries) ? parsed : undefined
+  } catch {
+    return undefined
+  }
+}
+
+function isEntry(value: unknown): value is StoredEntry {
+  const entry = value as StoredEntry | null
+  return (
+    typeof entry?.id === 'string' &&
+    typeof entry.site === 'string' &&
+    typeof entry.sealedKey === 'string'
+  )
 }
 
 /** What the settings UI and the agent may see about an entry. */
@@ -113,39 +142,82 @@ function info(entry: StoredEntry): TotpEntryInfo {
 }
 
 export class TotpStore {
-  private cache: StoredFile | undefined
+  /** What was last read, for showing when the file is held for a moment. */
+  private lastRead: StoredFile | undefined
   private readonly path: string
 
   constructor(
     dir: string,
     private readonly vault: SecretVault,
     private readonly now: () => number = Date.now,
+    private readonly lockWaitMs?: number,
   ) {
     this.path = join(dir, 'totp.json')
   }
 
-  private load(): StoredFile {
-    if (this.cache) return this.cache
+  /** The file's text, or null when no key was ever saved. */
+  private readText(): string | null {
     try {
-      const parsed = JSON.parse(readFileSync(this.path, 'utf8')) as StoredFile
-      this.cache = {
-        enabled: parsed.enabled === true,
-        entries: Array.isArray(parsed.entries) ? parsed.entries : [],
-      }
-    } catch {
-      this.cache = { enabled: false, entries: [] }
+      return readFileSync(this.path, 'utf8')
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
+      // On Windows another program can hold the file for a moment, which is
+      // not the same as "no keys".
+      throw new Error(
+        'Your saved two-factor keys could not be read. Nothing was changed; try again in a moment.',
+      )
     }
-    return this.cache
   }
 
-  private async save(next: StoredFile): Promise<void> {
-    await writePrivateFile(this.path, JSON.stringify(next, null, 2))
-    this.cache = next
+  /** The keys to show or use; read each time, as another Roo may add some. */
+  private load(): { enabled: boolean; entries: StoredEntry[] } {
+    try {
+      const text = this.readText()
+      this.lastRead = (text !== null && parseStoredFile(text)) || NO_KEYS
+    } catch (error) {
+      if (!this.lastRead) throw error
+    }
+    return {
+      enabled: this.lastRead.enabled === true,
+      entries: this.lastRead.entries.filter(isEntry),
+    }
+  }
+
+  /** The keys to change, straight from the file. Only while it is locked. */
+  private async loadToChange(): Promise<StoredFile> {
+    const text = this.readText()
+    if (text === null) return NO_KEYS
+    const file = parseStoredFile(text)
+    if (file) return file
+    // Keep the damaged file: its keys may still be recoverable by hand.
+    await rename(this.path, `${this.path}.corrupt-${randomUUID()}`)
+    logger.warn('Two-factor key file is damaged; set aside, starting empty')
+    return NO_KEYS
+  }
+
+  /** Saves what `edit` makes of the file; nothing when it returns undefined. */
+  private change(
+    edit: (file: StoredFile) => StoredFile | undefined,
+  ): Promise<void> {
+    return withFileLock(
+      this.path,
+      async () => {
+        const next = edit(await this.loadToChange())
+        if (next) {
+          await writePrivateFile(this.path, JSON.stringify(next, null, 2))
+        }
+      },
+      this.lockWaitMs,
+    )
   }
 
   /** Synchronous so the tool catalogue can leave the tool out when off. */
   isEnabled(): boolean {
-    return this.load().enabled
+    try {
+      return this.load().enabled
+    } catch {
+      return false
+    }
   }
 
   settings(): TotpSettings {
@@ -154,7 +226,7 @@ export class TotpStore {
   }
 
   async setEnabled(enabled: boolean): Promise<TotpSettings> {
-    await this.save({ ...this.load(), enabled })
+    await this.change((file) => ({ ...file, enabled }))
     return this.settings()
   }
 
@@ -170,10 +242,6 @@ export class TotpStore {
       throw new Error('That setup key is too long.')
     }
     const parsed = parseOtpKey(input.key)
-    const file = this.load()
-    if (file.entries.length >= TOTP_LIMITS.MAX_ENTRIES) {
-      throw new Error(`At most ${TOTP_LIMITS.MAX_ENTRIES} two-factor keys.`)
-    }
     const id = randomUUID()
     const label = (input.label ?? parsed.account ?? parsed.issuer ?? '')
       .trim()
@@ -188,16 +256,25 @@ export class TotpStore {
       sealedKey: await this.vault.seal(parsed.secret, `totp:${id}`),
       ...(label && { label }),
     }
-    await this.save({ ...file, entries: [...file.entries, entry] })
+    await this.change((file) => {
+      if (file.entries.length >= TOTP_LIMITS.MAX_ENTRIES) {
+        throw new Error(`At most ${TOTP_LIMITS.MAX_ENTRIES} two-factor keys.`)
+      }
+      return { ...file, entries: [...file.entries, entry] }
+    })
     return info(entry)
   }
 
   async remove(id: string): Promise<boolean> {
-    const file = this.load()
-    const entries = file.entries.filter((entry) => entry.id !== id)
-    if (entries.length === file.entries.length) return false
-    await this.save({ ...file, entries })
-    return true
+    let removed = false
+    await this.change((file) => {
+      const entries = file.entries.filter(
+        (entry) => !isEntry(entry) || entry.id !== id,
+      )
+      removed = entries.length < file.entries.length
+      return removed ? { ...file, entries } : undefined
+    })
+    return removed
   }
 
   /** Entries whose site covers `host`, most specific site first. */
@@ -215,15 +292,31 @@ export class TotpStore {
   async currentCode(
     id: string,
   ): Promise<{ code: string; secondsLeft: number }> {
-    const file = this.load()
-    const entry = file.entries.find((candidate) => candidate.id === id)
+    const entry = this.load().entries.find((candidate) => candidate.id === id)
     if (!entry) throw new Error('That two-factor key no longer exists.')
     const secret = await this.vault.open(entry.sealedKey, `totp:${entry.id}`)
+    await this.markUsed(id)
+    // Read the clock last: saving can wait for another Roo.
     const time = this.now()
     const code = totp(base32Decode(secret), time, entry)
-    entry.lastUsedAt = time
-    await this.save(file)
     return { code, secondsLeft: secondsRemaining(time, entry.period) }
+  }
+
+  /** Only a note for the settings page, so a failure must not cost the code. */
+  private async markUsed(id: string): Promise<void> {
+    const lastUsedAt = this.now()
+    try {
+      await this.change((file) => ({
+        ...file,
+        entries: file.entries.map((entry) =>
+          isEntry(entry) && entry.id === id ? { ...entry, lastUsedAt } : entry,
+        ),
+      }))
+    } catch (error) {
+      logger.warn('Could not note when a two-factor key was used', {
+        error: error instanceof Error ? error.message : String(error),
+      })
+    }
   }
 }
 

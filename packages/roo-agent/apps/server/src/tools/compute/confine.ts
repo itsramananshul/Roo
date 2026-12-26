@@ -256,6 +256,29 @@ async function readCapped(
   return { text: Buffer.concat(chunks).toString('utf-8'), truncated }
 }
 
+/** No Windows process peaks below this many bytes; KiB counts are smaller. */
+const SMALLEST_PEAK_BYTES = 1_000_000
+let windowsPeakUnit: Promise<number> | undefined
+
+/**
+ * Bytes per unit of `resourceUsage().maxRSS`. On Windows Bun counts in KiB up
+ * to 1.3 and in bytes from 1.4, so the unit is measured once, on a process
+ * whose peak is a few megabytes.
+ */
+function peakUnit(): Promise<number> {
+  if (process.platform !== 'win32') return Promise.resolve(1)
+  windowsPeakUnit ??= (async () => {
+    const probe = Bun.spawn(['cmd.exe', '/d', '/c', 'exit'], {
+      stdio: ['ignore', 'ignore', 'ignore'],
+      windowsHide: true,
+    })
+    await probe.exited
+    const peak = probe.resourceUsage()?.maxRSS ?? 0
+    return peak > 0 && peak < SMALLEST_PEAK_BYTES ? 1024 : 1
+  })().catch(() => 1)
+  return windowsPeakUnit
+}
+
 /**
  * Runs one process to completion with optional time and memory limits, in
  * its own process group so a kill reaches anything it started.
@@ -276,7 +299,10 @@ export async function runLimited(
         : new TextEncoder().encode(options.stdin),
     stdout: 'pipe',
     stderr: 'pipe',
-    detached: true,
+    // On Windows a detached process has no console, and every console program
+    // it starts (the venv's python.exe starts the real one) opens a window.
+    detached: process.platform !== 'win32',
+    windowsHide: true,
   })
   let timedOut = false
   let memoryExceeded = false
@@ -327,7 +353,8 @@ export async function runLimited(
   await watchdog
   const wallMs = performance.now() - started
   const usage = proc.resourceUsage()
-  const maxRssBytes = Math.max(usage?.maxRSS ?? 0, peakSampled) || undefined
+  const peak = (usage?.maxRSS ?? 0) * (await peakUnit())
+  const maxRssBytes = Math.max(peak, peakSampled) || undefined
   if (
     options.memoryLimitBytes !== undefined &&
     maxRssBytes !== undefined &&

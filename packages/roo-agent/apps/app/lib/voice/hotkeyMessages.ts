@@ -1,5 +1,4 @@
 import { defineExtensionMessaging } from '@webext-core/messaging'
-import { storage } from '@wxt-dev/storage'
 
 /**
  * How a push-to-talk key held on a web page reaches the side panel.
@@ -10,6 +9,7 @@ import { storage } from '@wxt-dev/storage'
  *   background: records the signal for the sender's tab and opens that tab's
  *   panel if it is closed
  *     │  session storage `voice.pushToTalk` { tabId, phase, seq, at }
+ *     │  (pushToTalkSignal.ts)
  *     ▼
  *   side panel for that tab: starts / stops / cancels recording
  *
@@ -26,22 +26,6 @@ import { storage } from '@wxt-dev/storage'
  * itself; otherwise the user went elsewhere and recording stops.
  */
 export type PushToTalkPhase = 'down' | 'up' | 'cancel' | 'blur'
-
-export interface PushToTalkSignal {
-  tabId: number
-  phase: PushToTalkPhase
-  /** Increments per signal so two identical phases in a row still notify. */
-  seq: number
-  at: number
-}
-
-/** Older than this, a pending `down` is stale and a fresh panel ignores it. */
-export const PENDING_PRESS_MAX_AGE_MS = 10_000
-
-export const pushToTalkSignalStorage =
-  storage.defineItem<PushToTalkSignal | null>('session:voice.pushToTalk', {
-    fallback: null,
-  })
 
 export type PushToTalkPanelState =
   /** The panel was already open and will react. */

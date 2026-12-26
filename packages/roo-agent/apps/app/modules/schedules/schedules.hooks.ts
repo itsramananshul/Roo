@@ -11,6 +11,7 @@ import type {
   ScheduledJob,
   ScheduledJobRun,
 } from '@/lib/schedules/scheduleTypes'
+import { browserProfileId } from '@/lib/schedules/thisWorker'
 import {
   deleteScheduledJob,
   listScheduledJobRuns,
@@ -26,6 +27,12 @@ async function orThrow(
   const { success, error } = await response
   if (!success) throw new Error(error)
 }
+
+/** For a job whose alarm this profile is about to set. */
+const homeHere = async () => ({
+  homeProfileId: await browserProfileId(),
+  homeSince: new Date().toISOString(),
+})
 
 const getAlarmName = (jobId: string) => `scheduled-job-${jobId}`
 
@@ -129,6 +136,7 @@ export function useScheduledJobs(): UseScheduledJobsReturn {
       const now = new Date().toISOString()
       await save({
         ...job,
+        ...(await homeHere()),
         id: crypto.randomUUID(),
         createdAt: now,
         updatedAt: now,
@@ -142,6 +150,7 @@ export function useScheduledJobs(): UseScheduledJobsReturn {
       if (!existing) return
       await save({
         ...updates,
+        ...(await homeHere()),
         id,
         createdAt: existing.createdAt,
         updatedAt: new Date().toISOString(),
@@ -150,7 +159,14 @@ export function useScheduledJobs(): UseScheduledJobsReturn {
     toggleJob: async (id, enabled) => {
       const existing = jobs.find((job) => job.id === id)
       if (!existing) return
-      await save({ ...existing, enabled, updatedAt: new Date().toISOString() })
+      await save({
+        ...existing,
+        // Only this profile is sure to have an alarm for it now: pausing
+        // cleared the one of the profile it was paused in.
+        ...(enabled && (await homeHere())),
+        enabled,
+        updatedAt: new Date().toISOString(),
+      })
     },
     runJob: (id) =>
       orThrow(sendScheduleMessage('runScheduledJob', { jobId: id })),
