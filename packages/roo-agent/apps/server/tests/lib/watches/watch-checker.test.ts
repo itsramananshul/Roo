@@ -48,6 +48,13 @@ describe('due-watch selection', () => {
     expect(isWatchDue(w, 1_000 + 5 * MIN)).toBe(true)
   })
 
+  it('checks again when the clock was set back past the last check', () => {
+    // A PC whose clock was hours (or years) ahead stamped the last check in
+    // what is now the future.
+    const w = watch({ lastCheckedAt: 500 * MIN, intervalMinutes: 5 })
+    expect(isWatchDue(w, 100 * MIN)).toBe(true)
+  })
+
   it('orders the longest-waiting first', () => {
     const due = selectDueWatches(
       [

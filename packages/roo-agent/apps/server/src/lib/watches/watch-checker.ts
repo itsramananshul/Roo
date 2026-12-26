@@ -38,13 +38,17 @@ export interface CheckWatchResult {
 
 const inFlight = new Map<string, Promise<CheckWatchResult>>()
 
-/** True when an enabled watch has never been checked or its interval passed. */
+/**
+ * True when an enabled watch has never been checked or its interval passed.
+ * A last check in the future means the clock was set back since; waiting for
+ * it to catch up could silence the watch for hours or longer.
+ */
 export function isWatchDue(
   watch: Pick<PageWatchRow, 'enabled' | 'lastCheckedAt' | 'intervalMinutes'>,
   now: number,
 ): boolean {
   if (!watch.enabled) return false
-  if (watch.lastCheckedAt == null) return true
+  if (watch.lastCheckedAt == null || watch.lastCheckedAt > now) return true
   return now - watch.lastCheckedAt >= watch.intervalMinutes * 60_000
 }
 
