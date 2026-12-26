@@ -10,6 +10,7 @@ import { dirname, join } from 'node:path'
 import {
   type AgentId,
   type AgentInfo,
+  ConfigNotReadableError,
   ForeignEntryError,
   resolveAgentMcpConfigPath,
   ServerNotFoundError,
@@ -208,6 +209,19 @@ describe('a config that was cut off', () => {
         expect(message).not.toContain('FAKEKEY')
         expect(await readFile(claudeConfigPath, 'utf8')).toBe(cutOff)
       }
+    })
+  })
+})
+
+describe('humaniseInstallError', () => {
+  it('passes on that Roo cannot change a valid config', () => {
+    const error = new ConfigNotReadableError('/fake/config.toml', {
+      line: 2,
+      kind: 'has a mixed list',
+    })
+    expect(humaniseInstallError(error)).toEqual({
+      message: error.message,
+      status: 409,
     })
   })
 })

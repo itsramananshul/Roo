@@ -20,6 +20,7 @@ import {
   AgentNotInstalledError,
   AgentNotSupportedError,
   ConfigDamagedError,
+  ConfigNotReadableError,
   detectInstalledAgents,
   ForeignEntryError,
   isAgentSupported,
@@ -289,7 +290,10 @@ export function humaniseInstallError(err: unknown): {
       status: 409,
     }
   }
-  if (err instanceof ConfigDamagedError) {
+  if (
+    err instanceof ConfigDamagedError ||
+    err instanceof ConfigNotReadableError
+  ) {
     return { message: err.message, status: 409 }
   }
   if (err instanceof AgentNotInstalledError) {
