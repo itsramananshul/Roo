@@ -146,6 +146,14 @@ import {
 import { deliverLeftoverMessages } from './follow-up-delivery'
 import { conversationOwnerId } from './mcp/tab-caller'
 import {
+  CONTINUE_AFTER_FAILURE_MESSAGE,
+  holdsRequest,
+  isReply,
+  isServerNote,
+  retriedMessageIndex,
+  typedText,
+} from './retried-message'
+import {
   type AbandonReason,
   type AccessModeChangedMetadata,
   browserContextForResume,
@@ -209,6 +217,8 @@ interface RunResumption {
   resumeCount: number
   startedAt: number
   userRequest: string
+  /** The id the user's message had, which the resumed turn's note has not. */
+  requestId?: string
   /** Saved state and the tabs the run owns again after the restart. */
   progress: RunProgress
   /** Custom MCP servers the run had, by name; their URLs are not stored. */
@@ -491,6 +501,8 @@ export class ChatService {
     let admittedRunId: string | undefined
     // A resumed run is named after what the user asked, not the resume note.
     const userRequest = resumption?.userRequest ?? request.message
+    // Try again without an id (an older client) is recognised by its text.
+    if (!request.retry) request.messageId ??= crypto.randomUUID()
 
     await this.conversationRuns.start({
       conversationId: request.conversationId,
@@ -960,10 +972,51 @@ export class ChatService {
   }
 
   /**
-   * What the agent's history is without the message Try again sends anew: the
-   * one that is still unanswered at its end, if it is the same. Notes that the
-   * failed run never delivered stay. `undo` is for a turn that cannot start
-   * after all, which must leave the message where it was.
+   * Try again of a message this agent began to answer before the turn failed.
+   * Its history has that message and the partial work, so the agent is told to
+   * go on from there instead of being asked the same thing a second time.
+   */
+  private continueRetriedTurn(
+    request: HydratedChatRequest,
+    history: UIMessage[],
+  ): void {
+    if (!request.retry) return
+    const index = retriedMessageIndex(history, request)
+    if (index < 0 || !history.slice(index + 1).some(isReply)) return
+    this.internalNotes.set(request, {
+      metadata: TURN_CONTINUED_METADATA,
+      userText: request.message,
+    })
+    // In place, because internal notes are found by the request object.
+    request.message = CONTINUE_AFTER_FAILURE_MESSAGE
+    // The history holds the pictures; a document was only in the lost prompt.
+    request.attachments = request.attachments?.filter(
+      (file) => !file.mediaType.startsWith('image/'),
+    )
+    // A note that got no answer is replaced, like a message would be.
+    const last = history.findLast((message) => !isUndeliveredSteer(message))
+    const unanswered = last && isServerNote(last) ? last.id : undefined
+    request.messageId = unanswered ?? crypto.randomUUID()
+    request.retry = unanswered !== undefined || undefined
+  }
+
+  /** The id for this turn's message: the client's, unless it is taken. */
+  private newMessageId(
+    request: HydratedChatRequest,
+    history: UIMessage[],
+  ): string {
+    const id = request.messageId
+    const taken = this.fullTranscript(request.conversationId, history).some(
+      (message) => message.id === id,
+    )
+    return id && !taken ? id : crypto.randomUUID()
+  }
+
+  /**
+   * What the agent's history is without the message Try again sends anew,
+   * which is still unanswered. Notes that the failed run never delivered stay.
+   * `undo` is for a turn that cannot start after all, which must leave the
+   * message where it was.
    */
   private withoutRetriedMessage(
     request: HydratedChatRequest,
@@ -974,14 +1027,17 @@ export class ChatService {
     // Once only: a transient error runs this same request again by itself.
     request.retry = undefined
     const { conversationId } = request
-    const last = this.fullTranscript(conversationId, history).findLast(
-      (message) => !isUndeliveredSteer(message),
+    const all = this.fullTranscript(conversationId, history)
+    const index = retriedMessageIndex(all, request)
+    const after = all.slice(index + 1)
+    if (index < 0 || after.some(isReply)) return unchanged
+    const dropped = new Set(
+      [all[index], ...after.filter((message) => message.role === 'assistant')]
+        .filter((message) => message !== undefined)
+        .map((message) => message.id),
     )
-    if (last?.role !== 'user' || typedText(last) !== request.message) {
-      return unchanged
-    }
     const others = (messages: UIMessage[]) =>
-      messages.filter((message) => message.id !== last.id)
+      messages.filter((message) => !dropped.has(message.id))
     const shared = this.sharedHistory.get(conversationId)
     if (shared) this.sharedHistory.set(conversationId, others(shared))
     return {
@@ -1508,6 +1564,8 @@ export class ChatService {
       }
     }
 
+    this.continueRetriedTurn(request, session.agent.messages)
+
     const messageContext = request.isScheduledTask
       ? (session.browserContext ?? request.browserContext)
       : request.browserContext
@@ -1614,18 +1672,20 @@ export class ChatService {
       })),
     )
     const promptUserText = contextPrefix + userContent
-    const wrappedUserMessageId =
-      session.agent.messages[session.agent.messages.length - 1]?.id
+    const wrappedUserMessageId = this.newMessageId(request, messagesBeforeTurn)
     // A note the server wrote is marked, so it is shown as a notice, kept
     // out of the conversation preview, and never taken for the user's words.
     const internalNote = this.internalNotes.get(request)
-    if (internalNote) {
-      session.agent.messages = session.agent.messages.map((message) =>
-        message.id === wrappedUserMessageId
-          ? { ...message, metadata: internalNote.metadata }
+    session.agent.messages = session.agent.messages.map(
+      (message, index, all) =>
+        index === all.length - 1
+          ? {
+              ...message,
+              id: wrappedUserMessageId,
+              ...(internalNote && { metadata: internalNote.metadata }),
+            }
           : message,
-      )
-    }
+    )
 
     // Only the request copy is changed. session.agent.messages keeps everything
     // so it still persists to SQLite and renders in the client history; the
@@ -1898,6 +1958,11 @@ export class ChatService {
       request,
       browserContext,
     )
+    const historyKey = `${agent.id}:${request.conversationId}`
+    const history: UIMessage[] =
+      this.acpMessages.get(historyKey) ??
+      (await this.loadAcpDisplayHistory(agent.id, request))
+    this.continueRetriedTurn(request, history)
     const memory = this.shouldUseMemory(request)
       ? await this.getMemory().retrieve(
           this.userTextOf(request),
@@ -1938,10 +2003,6 @@ export class ChatService {
     const promptText = activeGoalText
       ? `${promptBase}\n\n<goal>\n${activeGoalText}\n\nKeep working on this goal until it is achieved and verified. Do not end the turn with a plan, a progress update, or a partial result. When the outcome exists and you have checked it, end your final message with "GOAL_COMPLETE: <one line summary>". If something only the user can resolve stops you, end with "GOAL_BLOCKED: <exactly what you need>".\n</goal>`
       : promptBase
-    const historyKey = `${agent.id}:${request.conversationId}`
-    const history: UIMessage[] =
-      this.acpMessages.get(historyKey) ??
-      (await this.loadAcpDisplayHistory(agent.id, request))
     // Instructions an earlier stopped run never delivered join the history
     // before this turn's message. In place: other closures hold this array.
     for (const note of this.takeUndeliveredSteers(request.conversationId)) {
@@ -1950,7 +2011,7 @@ export class ChatService {
     const historyBeforeTurn = [...history]
     const retried = this.withoutRetriedMessage(request, historyBeforeTurn)
     history.splice(0, history.length, ...retried.history)
-    const messageId = crypto.randomUUID()
+    const messageId = this.newMessageId(request, history)
     // Images travel as attachments; documents were already folded into the
     // prompt text, so sending them as binaries would only waste tokens.
     const files = preparedAttachments.images.map((image) => ({
@@ -2161,6 +2222,8 @@ export class ChatService {
         userRequest: resumption?.userRequest ?? request.message,
         request: {
           ...sanitizeRunRequest(request),
+          // What a resume looks for in the saved history is the user's message.
+          messageId: resumption?.requestId ?? request.messageId,
           ...(names.length > 0 && { [STORED_CUSTOM_MCP_NAMES_KEY]: names }),
         },
         progress,
@@ -2297,6 +2360,23 @@ export class ChatService {
   }
 
   /**
+   * Whether the saved conversation has the message an interrupted run works
+   * on. Not only a finished step saves it: so does a turn that "steer now" cut
+   * short, or one that failed before this try.
+   */
+  private async isRequestSaved(record: RunStateRecord): Promise<boolean> {
+    if (requestInHistory(record.progress)) return true
+    const id = record.request.messageId
+    if (typeof id !== 'string') return false
+    const stored = await this.getConversationStore()
+      .get(record.conversationId)
+      .catch(() => null)
+    return (
+      stored?.messages.some((message) => holdsRequest(message, id)) ?? false
+    )
+  }
+
+  /**
    * Resumes each run a restart interrupted, once, in its own conversation.
    *
    * Called after the server is listening and the browser is connected. A
@@ -2424,13 +2504,22 @@ export class ChatService {
         }),
         browserContextForResume(hydrated.request.browserContext, pages),
       )
+      const requestSaved = await this.isRequestSaved(record)
+      const requestId =
+        typeof record.request.messageId === 'string'
+          ? record.request.messageId
+          : undefined
       this.internalNotes.set(request, {
         // A run cut off before its first saved step, however many times it
         // was resumed since, left no message with the user's request; the
         // note carries it so it is still shown, once.
-        metadata: requestInHistory(record.progress)
+        metadata: requestSaved
           ? RUN_RESUMED_METADATA
-          : { ...RUN_RESUMED_METADATA, request: record.userRequest },
+          : {
+              ...RUN_RESUMED_METADATA,
+              request: record.userRequest,
+              ...(requestId && { requestId }),
+            },
         userText: record.userRequest,
       })
       try {
@@ -2448,13 +2537,13 @@ export class ChatService {
           resumeCount: resumesInARow(record),
           startedAt: record.startedAt,
           userRequest: record.userRequest,
+          requestId,
           progress: {
             saved:
               record.progress.saved ||
               existing.get(record.conversationId) === true,
-            // Only a saved step puts the request in the history; an
-            // existing conversation holds earlier turns, not this one.
-            requestSaved: requestInHistory(record.progress),
+            // An existing conversation may hold only earlier turns.
+            requestSaved,
             tabs,
             ...(panelTabs.length > 0 && { panelTabs }),
             // Resuming counts as activity, so a long task resumed now is
@@ -2817,13 +2906,6 @@ class ChatRequestError extends Error {
     super(`Chat request failed with status ${response.status}`)
     this.name = 'ChatRequestError'
   }
-}
-
-/** The text of a user message exactly as it was sent. */
-function typedText(message: UIMessage): string {
-  return message.parts
-    .map((part) => (part.type === 'text' ? part.text : ''))
-    .join('')
 }
 
 /** The latest assistant prose, which is what memory extraction reads. */
