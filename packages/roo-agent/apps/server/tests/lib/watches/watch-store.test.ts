@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { closeDb, initializeDb } from '../../../src/lib/db'
 import { compareSnapshot } from '../../../src/lib/watches/watch-checker'
+import { PageWatchRunner } from '../../../src/lib/watches/watch-runner'
 import {
   MAX_CHECKS_PER_WATCH,
   dbPageWatchStore as store,
@@ -112,6 +113,49 @@ describe('dbPageWatchStore', () => {
     const checks = await store.listChecks(watch.id, 1000)
     expect(checks).toHaveLength(MAX_CHECKS_PER_WATCH)
     expect(checks[0].checkedAt).toBe(1000 + MAX_CHECKS_PER_WATCH + 4)
+  })
+
+  test('keeps changes found after the computer clock was set back', async () => {
+    useTempDb()
+    const { id } = await store.create({
+      name: 'Pricing',
+      url: 'https://example.com/',
+      intervalMinutes: 1,
+    })
+    const minute = 60_000
+    let clock = 10_000 * minute
+    let text = ''
+    const runner = new PageWatchRunner({
+      store,
+      now: () => clock,
+      readText: async () => text,
+    })
+    // More history than is kept, all of it while the clock was ahead.
+    for (let i = 0; i < MAX_CHECKS_PER_WATCH + 10; i++) {
+      clock += minute
+      text = `version ${i}`
+      await runner.tick()
+    }
+    expect(await store.listChecks(id)).toHaveLength(MAX_CHECKS_PER_WATCH)
+
+    clock = 5_000 * minute
+    text = 'after the clock change'
+    await runner.tick()
+    clock += minute
+    text = 'and once more'
+    await runner.tick()
+
+    const checks = await store.listChecks(id, 1000)
+    expect(checks).toHaveLength(MAX_CHECKS_PER_WATCH)
+    expect(checks.slice(0, 2).map((check) => check.checkedAt)).toEqual([
+      5_001 * minute,
+      5_000 * minute,
+    ])
+    const changes = await store.listChangesSince(4_999 * minute)
+    expect(changes.slice(0, 2).map((change) => change.checkedAt)).toEqual([
+      5_000 * minute,
+      5_001 * minute,
+    ])
   })
 
   test('changing the url resets the snapshot', async () => {

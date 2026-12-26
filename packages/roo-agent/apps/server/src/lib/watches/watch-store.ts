@@ -18,7 +18,7 @@
  * every minute keeps its change history instead of filling it with no-ops.
  */
 
-import { and, asc, desc, eq, gt, inArray } from 'drizzle-orm'
+import { and, asc, desc, eq, gt, inArray, sql } from 'drizzle-orm'
 import { getDb } from '../db'
 import {
   type PageWatchCheckRow,
@@ -29,6 +29,11 @@ import {
 import { capText, MAX_CONTENT_CHARS } from './text-diff'
 
 export const MAX_CHECKS_PER_WATCH = 50
+/**
+ * Newest first by when the row was added, not by `checkedAt`: after the
+ * computer clock is set back, new checks carry earlier times than old ones.
+ */
+const NEWEST_CHECK_FIRST = desc(sql`${pageWatchChecks}.rowid`)
 /** Changes returned per /watches/changes poll. */
 export const MAX_CHANGES_PER_POLL = 50
 
@@ -162,7 +167,7 @@ async function pruneChecks(watchId: string): Promise<void> {
     .select({ id: pageWatchChecks.id })
     .from(pageWatchChecks)
     .where(eq(pageWatchChecks.watchId, watchId))
-    .orderBy(desc(pageWatchChecks.checkedAt))
+    .orderBy(NEWEST_CHECK_FIRST)
     .all()
   const stale = rows.slice(MAX_CHECKS_PER_WATCH).map((row) => row.id)
   if (stale.length === 0) return
@@ -236,7 +241,7 @@ async function listChecks(
     .select()
     .from(pageWatchChecks)
     .where(eq(pageWatchChecks.watchId, watchId))
-    .orderBy(desc(pageWatchChecks.checkedAt))
+    .orderBy(NEWEST_CHECK_FIRST)
     .limit(limit)
     .all()
 }
