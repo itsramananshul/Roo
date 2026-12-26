@@ -42,12 +42,11 @@ const COVER_FN = `function (hit) {
   return top === hit ? describe(hit) : describe(top) + ' (topmost: ' + describe(hit) + ')';
 }`
 
-/** Names the element covering `backendNodeId` at `point`, or null. Best effort. */
-export async function findCoveringElement(
+/** The node a click at `point` lands on; undefined when it cannot be told. */
+export async function nodeAt(
   session: ProtocolApi,
-  backendNodeId: number,
   point: { x: number; y: number },
-): Promise<string | null> {
+): Promise<number | undefined> {
   try {
     const hit = await session.DOM.getNodeForLocation({
       x: Math.round(point.x),
@@ -60,10 +59,24 @@ export async function findCoveringElement(
       // refused.
       ignorePointerEventsNone: false,
     })
-    if (!hit.backendNodeId || hit.backendNodeId === backendNodeId) return null
+    return hit.backendNodeId || undefined
+  } catch {
+    return undefined
+  }
+}
+
+/** Names the element covering `backendNodeId` at `point`, or null. Best effort. */
+export async function findCoveringElement(
+  session: ProtocolApi,
+  backendNodeId: number,
+  point: { x: number; y: number },
+): Promise<string | null> {
+  try {
+    const hit = await nodeAt(session, point)
+    if (!hit || hit === backendNodeId) return null
     const [target, covering] = await Promise.all([
       session.DOM.resolveNode({ backendNodeId }),
-      session.DOM.resolveNode({ backendNodeId: hit.backendNodeId }),
+      session.DOM.resolveNode({ backendNodeId: hit }),
     ])
     const targetId = target.object?.objectId
     const coveringId = covering.object?.objectId
