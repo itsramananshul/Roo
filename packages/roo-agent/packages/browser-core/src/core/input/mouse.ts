@@ -53,6 +53,33 @@ export async function dispatchHover(
   })
 }
 
+/** How long a scroll waits for the page to draw it. */
+export const SCROLL_FRAME_WAIT_MS = 500
+
+/**
+ * Waits until the page has drawn twice. Chrome acknowledges the wheel before
+ * the page moves, which happens with the next frame. A page that draws
+ * nothing (busy, or held by a dialog) is not waited for longer than
+ * SCROLL_FRAME_WAIT_MS.
+ */
+async function nextFrames(session: ProtocolApi): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const drawn = Promise.resolve(
+    (session as Partial<ProtocolApi>).Runtime?.evaluate({
+      expression:
+        'new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done())))',
+      awaitPromise: true,
+    }),
+  ).catch(() => {})
+  await Promise.race([
+    drawn,
+    new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, SCROLL_FRAME_WAIT_MS)
+    }),
+  ]).finally(() => clearTimeout(timer))
+}
+
+/** Scrolls at a point; done once the page shows its new position. */
 export async function dispatchScroll(
   session: ProtocolApi,
   x: number,
@@ -68,6 +95,7 @@ export async function dispatchScroll(
     deltaX,
     deltaY,
   })
+  await nextFrames(session)
 }
 
 /**
