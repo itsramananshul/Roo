@@ -18,6 +18,7 @@ import { fill_from_document } from './fill-from-document'
 import {
   buildFillPlan,
   compareReadBack,
+  type Fact,
   type FormField,
   factsFromCsvRow,
   factsFromData,
@@ -811,5 +812,75 @@ describe('boxes without a label of their own', () => {
         '<html><body><div><span>Yes</span><input type="radio" name="a"><span>No</span><input type="radio" name="a"></div></body></html>',
       )[0].options?.map((option) => option.label),
     ).toEqual(['Yes', 'No'])
+  })
+})
+
+describe('shipping and billing details', () => {
+  const FORM = `<html><body><form>
+    <fieldset><legend>Shipping address</legend>
+      <label>Street <input></label><label>City <input></label></fieldset>
+    <fieldset><legend>Billing address</legend>
+      <label>Street <input></label><label>City <input></label></fieldset>
+  </form></body></html>`
+  const NAMED = `<html><body><form>
+    <label>Shipping address <input></label><label>Shipping city <input></label>
+    <label>Street <input autocomplete="billing street-address"></label>
+    <label>City <input name="billing[city]"></label>
+  </form></body></html>`
+  const planned = (html: string, facts: Fact[]) =>
+    buildFillPlan(fieldsOf(html), facts).entries.map((item) => item.value)
+
+  it('go into their own part of the form', () => {
+    const facts = factsFromData({
+      billing: { street: '1 Bill St', city: 'Paris' },
+      shipping: { street: '2 Ship St', city: 'Rome' },
+    })
+    const wanted = ['2 Ship St', 'Rome', '1 Bill St', 'Paris']
+    expect(planned(FORM, facts)).toEqual(wanted)
+    expect(planned(NAMED, facts)).toEqual(wanted)
+    expect(planned(FORM, facts.toReversed())).toEqual(wanted)
+  })
+
+  it('leave the other address empty, or with the address that names no side', () => {
+    const billing = { 'billing address': '1 Bill St', 'billing city': 'Paris' }
+    const empty = [undefined, undefined, '1 Bill St', 'Paris']
+    expect(planned(FORM, factsFromData(billing))).toEqual(empty)
+    expect(planned(NAMED, factsFromData(billing))).toEqual(empty)
+    expect(
+      planned(
+        FORM,
+        factsFromData({ ...billing, street: '3 Home St', city: 'Oslo' }),
+      ),
+    ).toEqual(['3 Home St', 'Oslo', '1 Bill St', 'Paris'])
+    // One address without a side serves both.
+    expect(
+      planned(FORM, factsFromData({ street: '3 Home St', city: 'Oslo' })),
+    ).toEqual(['3 Home St', 'Oslo', '3 Home St', 'Oslo'])
+  })
+
+  it('still fill a form that asks for one address', () => {
+    const form =
+      '<html><body><label>Street <input></label><label>City <input></label><label>Country <input></label></body></html>'
+    expect(
+      planned(
+        form,
+        factsFromData({
+          country: 'France',
+          billing: { street: '1 Bill St', city: 'Paris' },
+        }),
+      ),
+    ).toEqual(['1 Bill St', 'Paris', 'France'])
+  })
+
+  it('are read from the "Bill to" and "Ship to" blocks of a document', () => {
+    const facts = factsFromText(
+      'Bill to:\nAda Lovelace\n1 Bill St, 75001 Paris\n\nShip to:\n2 Ship St, 00184 Rome\n',
+    )
+    expect(planned(FORM, facts)).toEqual([
+      '2 Ship St',
+      'Rome',
+      '1 Bill St',
+      'Paris',
+    ])
   })
 })
