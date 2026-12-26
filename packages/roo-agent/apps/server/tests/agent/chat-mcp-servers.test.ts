@@ -173,7 +173,9 @@ function openChat(urls: string[] = []) {
     sessionStore: sessions,
     conversationStore: { get: async () => null, save: async () => {} } as never,
     browser: {
-      resolveTabIds: mock(async () => new Map([[5, 5]])),
+      resolveTabIds: mock(
+        async (ids: number[]) => new Map(ids.map((id) => [id, id])),
+      ),
       listPages: mock(async () => []),
     } as never,
     browserMcp: {
@@ -232,6 +234,10 @@ function openChat(urls: string[] = []) {
   }
 }
 
+const userOnTab = (id: number) => ({
+  browserContext: { activeTab: { id, url: 'https://example.org' } },
+})
+
 describe.skipIf(!isolated)('rebuilding an open chat', () => {
   it('keeps the page the agent was working on', async () => {
     const chat = openChat()
@@ -245,6 +251,36 @@ describe.skipIf(!isolated)('rebuilding an open chat', () => {
       name: 'computer',
       args: { page: 77, action: 'screenshot' },
     })
+  })
+
+  it('keeps that page when it is rebuilt again before the page is used', async () => {
+    const chat = openChat()
+    await chat.send('READ PAGE')
+    await chat.send('hello', { ...userOnTab(9), accessMode: 'auto' })
+    await chat.send('LOOK', userOnTab(9))
+
+    expect(chat.builds()).toBe(3)
+    expect(chat.browserCalls.at(-1)?.args.page).toBe(77)
+  })
+
+  it('keeps a page used only through the computer tool', async () => {
+    const chat = openChat()
+    await chat.send('LOOK')
+    expect(chat.browserCalls.at(-1)?.args.page).toBe(5)
+
+    await chat.send('LOOK', { ...userOnTab(9), accessMode: 'auto' })
+
+    expect(chat.builds()).toBe(2)
+    expect(chat.browserCalls.at(-1)?.args.page).toBe(5)
+  })
+
+  it("starts on the user's current tab when no page was used yet", async () => {
+    const chat = openChat()
+    await chat.send('hello')
+    await chat.send('LOOK', { ...userOnTab(9), accessMode: 'auto' })
+
+    expect(chat.builds()).toBe(2)
+    expect(chat.browserCalls.at(-1)?.args.page).toBe(9)
   })
 
   it('stops sending an earlier picture to a model that cannot see it', async () => {

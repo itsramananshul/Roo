@@ -70,8 +70,8 @@ export interface AiSdkAgentConfig {
   rooId?: string
   aiSdkDevtoolsEnabled?: boolean
   outputFileAccess?: BrowserOutputFileAccess
-  /** The page the replaced agent last worked on; the user's tab otherwise. */
-  currentPageId?: number
+  /** The page the replaced agent last used; unset when it used none. */
+  lastUsedPageId?: number
   /** URLs of custom MCP servers known not to connect; not tried again here. */
   skipMcpServers?: readonly string[]
   /**
@@ -235,9 +235,9 @@ export class AiSdkAgent {
     return this._toolNames
   }
 
-  /** The page the agent last worked on, for the agent that replaces this one. */
-  get currentPageId(): number | undefined {
-    return this.currentPage.get()
+  /** The page the agent last used, for the agent that replaces this one. */
+  get lastUsedPageId(): number | undefined {
+    return this.currentPage.lastUsed
   }
 
   static async create(config: AiSdkAgentConfig): Promise<AiSdkAgent> {
@@ -294,8 +294,10 @@ export class AiSdkAgent {
       const reservedInternalToolNames = new Set(Object.keys(internalMcp.tools))
       // The page the agent last worked on, for a provider computer tool.
       const currentPage = new CurrentPage(
-        config.currentPageId ?? config.browserContext?.activeTab?.pageId,
+        config.browserContext?.activeTab?.pageId,
+        config.lastUsedPageId,
       )
+      const browserTools = currentPage.track(internalMcp.tools)
 
       const customSpecs = await buildMcpServerSpecs({
         browserContext: config.browserContext,
@@ -375,7 +377,7 @@ export class AiSdkAgent {
           ? config.resolvedConfig.workingDir
           : undefined
       const tools = {
-        ...currentPage.track(internalMcp.tools),
+        ...browserTools,
         ...externalMcpTools,
         ...filesystemTools,
         // Overrides the /mcp sandbox_* tools: this set knows the access mode.
@@ -391,7 +393,7 @@ export class AiSdkAgent {
         ...buildComputerUseToolSet({
           provider: config.resolvedConfig.provider,
           model: config.resolvedConfig.model,
-          run: mcpComputerRunner(internalMcp.tools.computer),
+          run: mcpComputerRunner(browserTools.computer),
           currentPage,
         }),
       }

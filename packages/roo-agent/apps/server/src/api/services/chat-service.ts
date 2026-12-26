@@ -2263,7 +2263,7 @@ export class ChatService {
       agentConfig,
       browserContext,
       outputFileAccess,
-      { currentPageId: session.agent.currentPageId, skipMcpServers },
+      { lastUsedPageId: session.agent.lastUsedPageId, skipMcpServers },
     )
     session.mcpServerRetry?.rebuilt(agent.missingMcpServers)
     const newSession: AgentSession = {
@@ -2291,7 +2291,7 @@ export class ChatService {
     agentConfig: ResolvedAgentConfig,
     browserContext: BrowserContext | undefined,
     outputFileAccess: BrowserOutputFileAccess,
-    replacing: Pick<AiSdkAgentConfig, 'currentPageId' | 'skipMcpServers'> = {},
+    replacing: Pick<AiSdkAgentConfig, 'lastUsedPageId' | 'skipMcpServers'> = {},
   ): Promise<{ agent: AiSdkAgent; browserToolLease: BrowserToolLease }> {
     const browserToolLease = this.deps.browserMcp.createLease({
       conversationId: agentConfig.conversationId,
