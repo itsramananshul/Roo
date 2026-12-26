@@ -9,6 +9,7 @@ import {
   factsFromData,
   factsFromText,
   fieldConcept,
+  splitPersonName,
 } from './fill-plan'
 import { adaptTextValue, matchOption } from './fill-values'
 
@@ -835,5 +836,17 @@ describe('details of the company', () => {
     }
     expect(value({ label: 'Personal website' }, me)).toBe('https://ada.dev')
     expect(value({ label: 'Work email' }, me)).toBe('ada@ada.dev')
+  })
+})
+
+it('takes the family name first from a name in East Asian script', () => {
+  expect(splitPersonName('山田 太郎')).toEqual({
+    family: '山田',
+    given: '太郎',
+  })
+  expect(splitPersonName('김 민준')).toEqual({ family: '김', given: '민준' })
+  expect(splitPersonName('Taro Yamada')).toEqual({
+    family: 'Yamada',
+    given: 'Taro',
   })
 })
