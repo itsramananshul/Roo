@@ -472,15 +472,20 @@ describe('the access mode of a chat', () => {
 })
 
 describe('the access mode while Try again waits for a slow server', () => {
-  /** Presses Try again in a chat with Full access; the state never comes. */
-  async function waitingRetry() {
-    saveChat(A, 'full')
+  /** Presses Try again in a chat; unless told, its state never comes. */
+  async function waitingRetry(
+    mode: Mode = 'full',
+    stateMs = 60_000,
+    isModeMissing = false,
+  ) {
+    saveChat(A, mode)
     const panel = await openChat(A)
     server.answer = () => ({ status: 500, error: 'boom' })
     await panel.run((s) => s.sendMessage({ text: 'send the mail' }))
     server.turns.length = 0
     server.answer = () => 'ok'
-    server.delay = (request) => (request.endsWith('/state') ? 60_000 : 0)
+    server.delay = (request) => (request.endsWith('/state') ? stateMs : 0)
+    if (isModeMissing) modeHangs = () => true
     let going: Promise<void> | undefined
     await panel.run((s) => {
       going = s.retryLastTurn()
@@ -517,6 +522,46 @@ describe('the access mode while Try again waits for a slow server', () => {
       await panel.unmount()
     }, 10_000)
   }
+
+  for (const [when, stateMs] of [
+    ['before the time is up', 300],
+    ['when the time is up', 60_000],
+  ] as const) {
+    it(`uses a looser mode picked here meanwhile, ${when}`, async () => {
+      const { panel, sent } = await waitingRetry('manual', stateMs)
+      await panel.run((s) => {
+        void s.setAccessMode('full')
+      })
+      await sent()
+      await panel.settle()
+      expect(sentModes()).toEqual(['full'])
+      expect(modes.get(A)).toBe('full')
+      expect(panel.session().accessMode).toBe('full')
+      await panel.unmount()
+    }, 10_000)
+  }
+
+  it('uses a looser mode picked in another window meanwhile', async () => {
+    const { panel, sent } = await waitingRetry('manual', 300)
+    modes.set(A, 'full')
+    window.dispatchEvent(new window.Event('focus'))
+    await sent()
+    expect(sentModes()).toEqual(['full'])
+    expect(modes.get(A)).toBe('full')
+    await panel.unmount()
+  })
+
+  it('leaves the error when stopped while only the mode is missing', async () => {
+    const { panel, sent } = await waitingRetry('full', 0, true)
+    await panel.run((s) => s.stop())
+    await sent()
+    expect(server.turns).toHaveLength(0)
+    expect(panel.session().chatError).toBeDefined()
+    modeHangs = () => false
+    await panel.run((s) => s.retryLastTurn())
+    expect(sentModes()).toEqual(['full'])
+    await panel.unmount()
+  }, 10_000)
 
   it('waits once for the state and the mode together', async () => {
     modeHangs = () => true

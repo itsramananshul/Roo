@@ -68,6 +68,8 @@ export function useAccessModePreference(onPickedElsewhere?: () => void) {
 /** A chat's own mode, as opposed to one assumed while it has none. */
 interface OwnMode {
   mode: ChatAccessMode
+  /** Picked in this view, also once the server has confirmed it. */
+  picked?: boolean
   /** Picked here, and the server has not confirmed it yet. */
   unconfirmed?: boolean
 }
@@ -110,7 +112,10 @@ export function useChatAccessMode({
     () =>
       new Map(
         initialAccessMode && [
-          [conversationId, { mode: initialAccessMode, unconfirmed: true }],
+          [
+            conversationId,
+            { mode: initialAccessMode, picked: true, unconfirmed: true },
+          ],
         ],
       ),
   )
@@ -147,7 +152,7 @@ export function useChatAccessMode({
         const known = await putAccessMode(serverUrl, id, picked.mode)
         // A message sent before the pick may still reach the server after it.
         if (known && !sending.current && isCurrent()) {
-          setOwn(id, { mode: picked.mode })
+          setOwn(id, { mode: picked.mode, picked: true })
         }
         return
       }
@@ -187,7 +192,7 @@ export function useChatAccessMode({
   const setAccessMode = async (mode: ChatAccessMode) => {
     const id = conversationIdRef.current
     changes.current += 1
-    setOwn(id, { mode, unconfirmed: true })
+    setOwn(id, { mode, picked: true, unconfirmed: true })
     try {
       await pick(mode)
       await refresh()
@@ -236,15 +241,19 @@ export function useChatAccessMode({
     sending.current = true
     const known = await load()
     const question = asked?.id === id ? asked : askAccessMode(id)
-    const { own, saved } = await question.answer
+    let { own, saved } = await question.answer
     // Picked while Try again was still looking for the message. Once the time
     // is up it only travels with the message; the pick is saved on its own.
     if (question === asked && !question.limit?.aborted && ownOf(id) !== own) {
-      await askAccessMode(id, question.limit).answer
+      const again = await askAccessMode(id, question.limit).answer
+      // The first answer is from before the pick.
+      if (again.saved !== undefined) ({ own, saved } = again)
     }
-    // Read after the wait: a pick made meanwhile counts.
+    // Read after the wait: a pick made here meanwhile is newer than the answer.
     const current = ownOf(id)
-    if (current?.unconfirmed) return current.mode
+    if (current?.unconfirmed || (current?.picked && current !== own)) {
+      return current.mode
+    }
     let mode =
       saved ??
       current?.mode ??
