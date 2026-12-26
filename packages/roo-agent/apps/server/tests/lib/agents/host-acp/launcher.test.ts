@@ -328,6 +328,23 @@ describe('resolveAcpSpawnCommand', () => {
     }
   })
 
+  it('gives the bundled launcher the PATH the installed CLI was found on', () => {
+    const out = resolveAcpSpawnCommand({
+      agentType: 'codex',
+      env: { PATH: '/usr/bin:/bin' },
+      platform: 'darwin',
+      resourcesDir: '/fake/resources',
+      resolveBundledBun: stubBunPresent,
+      resolveLoginShellPath: () => '/Users/me/.volta/bin:/usr/bin',
+      resolveInstalledCli: () => '/Users/me/.volta/bin/codex',
+    })
+    expect(out.source).toBe('bundled-bun')
+    // Roo's own programs stay first.
+    expect(out.argv[2]).toStartWith(
+      `PATH=${dirname(FAKE_BUN_PATH)}:/Users/me/.volta/bin:/usr/bin:/bin:`,
+    )
+  })
+
   it('lets the caller environment override the installed CLI path', () => {
     const out = resolveAcpSpawnCommand({
       agentType: 'codex',

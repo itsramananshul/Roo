@@ -15,6 +15,8 @@ const LONGEST_RETRY_MS = 60 * 60_000
 export interface ProgramRunOptions {
   timeoutMs: number
   shell?: boolean
+  /** PATH to run with instead of the server's own. */
+  path?: string
 }
 
 export interface ProgramRun {
@@ -31,7 +33,7 @@ export interface ProgramRun {
 export function runProgram(
   file: string,
   args: string[],
-  { timeoutMs, shell = false }: ProgramRunOptions,
+  { timeoutMs, shell = false, path }: ProgramRunOptions,
 ): Promise<ProgramRun> {
   return new Promise((resolve) => {
     const windows = process.platform === 'win32'
@@ -39,7 +41,7 @@ export function runProgram(
     let child: ReturnType<typeof spawn>
     try {
       child = spawn(file, args, {
-        env: { ...process.env },
+        env: path ? { ...process.env, PATH: path } : { ...process.env },
         stdio: ['ignore', 'pipe', 'pipe'],
         windowsHide: true,
         shell,
