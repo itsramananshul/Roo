@@ -66,6 +66,14 @@ export interface AcpxProviderSettings {
     req: AcpPermissionRequest,
     ctx: { signal: AbortSignal },
   ) => Promise<AcpPermissionDecision | undefined>
+  /**
+   * Whether the agent may have the client write files (`fs`) or run commands
+   * (`terminal`) for it. The client does that without a permission request,
+   * so a host that asks the user turns both off and the agent uses its own
+   * tools. Default on. Only honored when `runtime` is left undefined.
+   */
+  fs?: boolean
+  terminal?: boolean
   mcpServers?: AcpxMcpServerConfig[]
   agentRegistryOverrides?: Record<string, string | string[]>
   /**
@@ -105,6 +113,9 @@ export interface AcpxProviderSettings {
     now?: () => Date
   }
 }
+
+/** A tool call the agent reported, as `provider.getToolCall` returns it. */
+export type AcpxToolCall = Extract<AcpRuntimeEvent, { type: 'tool_call' }>
 
 export interface AcpxLanguageModelOptions {
   sessionKey?: string

@@ -21,6 +21,7 @@ import type {
   AcpxLanguageModelOptions,
   AcpxProviderSettings,
   AcpxSessionMode,
+  AcpxToolCall,
   AcpxUsageSnapshot,
 } from './types'
 
@@ -60,6 +61,7 @@ export class AcpxProvider {
     string,
     AcpRuntimeAvailableCommand[]
   >()
+  private readonly toolCalls = new Map<string, AcpxToolCall>()
 
   constructor(settings: AcpxProviderSettings) {
     this.settings = settings
@@ -241,6 +243,36 @@ export class AcpxProvider {
     return (commands ?? []).map((c) => ({ ...c }))
   }
 
+  /**
+   * What the agent reported about a tool call that has not ended yet. A
+   * permission request may name nothing but the call's id (Codex does), and
+   * this is where the file or tool it is about can be found. Every report
+   * adds to the earlier ones.
+   */
+  getToolCall(toolCallId: string): AcpxToolCall | undefined {
+    return this.toolCalls.get(toolCallId)
+  }
+
+  /** Internal: called by the language model when an event arrives. */
+  recordToolCall(event: AcpxToolCall): void {
+    const id = event.toolCallId
+    if (!id) return
+    if (event.status === 'completed' || event.status === 'failed') {
+      this.toolCalls.delete(id)
+      return
+    }
+    const known = this.toolCalls.get(id)
+    // acpx fills in this title for an update that carries none.
+    const title =
+      known?.title && event.title === 'tool call' ? known.title : event.title
+    this.toolCalls.set(id, { ...known, ...event, title })
+  }
+
+  /** Internal: a turn's calls end with it. */
+  forgetToolCalls(): void {
+    this.toolCalls.clear()
+  }
+
   /** Internal: called by the language model when an event arrives. */
   recordUsage(snapshot: AcpxUsageSnapshot): void {
     this.lastUsage.set(snapshot.sessionKey, snapshot)
@@ -379,6 +411,8 @@ export class AcpxProvider {
       timeoutMs: this.settings.turnTimeoutMs,
       mcpServers: toRuntimeMcpServers(this.settings.mcpServers),
       onPermissionRequest: this.settings.onPermissionRequest,
+      fs: this.settings.fs,
+      terminal: this.settings.terminal,
       processLifecycle: this.settings.processLifecycle,
     }
   }

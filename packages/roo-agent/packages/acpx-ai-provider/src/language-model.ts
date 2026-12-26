@@ -103,7 +103,11 @@ export class AcpxLanguageModel implements LanguageModelV2 {
       holdUntaggedText: this.modelId === 'codex',
     })
 
-    let stream = createTranslatingStream(turn, translator)
+    let stream = createTranslatingStream(
+      turn,
+      translator,
+      this.providerInstance,
+    )
     if (callOptions.responseFormat?.type === 'json') {
       stream = stream.pipeThrough(createJsonCleanupTransform())
     }
@@ -126,11 +130,13 @@ export class AcpxLanguageModel implements LanguageModelV2 {
 function createTranslatingStream(
   turn: AcpRuntimeTurn,
   translator: EventTranslator,
+  provider: Pick<AcpxProvider, 'recordToolCall' | 'forgetToolCalls'>,
 ): ReadableStream<LanguageModelV2StreamPart> {
   return new ReadableStream<LanguageModelV2StreamPart>({
     async start(controller) {
       try {
         for await (const event of turn.events) {
+          if (event.type === 'tool_call') provider.recordToolCall(event)
           for (const part of translator.translate(event))
             controller.enqueue(part)
         }
@@ -146,6 +152,7 @@ function createTranslatingStream(
           error: err instanceof Error ? err : new Error(String(err)),
         })
       } finally {
+        provider.forgetToolCalls()
         controller.close()
       }
     },
