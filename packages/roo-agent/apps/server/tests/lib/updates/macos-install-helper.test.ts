@@ -43,7 +43,9 @@ function plist(bundleId: string): string {
 /**
  * Writes a minimal Roo.app. Its launch.sh records in the home folder which
  * build was started, from where, whether the tabs were marked by then and
- * whether the helper allowed the start. Then it runs the browser for 3 s.
+ * whether the helper allowed the start. Then it runs the browser for 3 s, on
+ * the ports of a server and a browser that answer, except in the builds named
+ * NO SERVER and PAUSED BROWSER.
  */
 function writeBundle(path: string, marker: string, bundleId = 'com.roo.app') {
   mkdirSync(join(path, 'Contents/MacOS'), { recursive: true })
@@ -61,7 +63,7 @@ app="\${0%/Contents/*}"
 tabs=no; [ -e "$HOME/Library/Application Support/Roo/profile/restore-tabs-once" ] && tabs=yes
 allowed=no; [ -e "$HOME/../open-allowed" ] && allowed=yes
 echo "${marker} from \${app##*/}, tabs $tabs, allowed $allowed" >>"$HOME/starts.log"
-${marker === 'NO BROWSER' ? '' : '/bin/bash "$app/Contents/Resources/Browser.app/Contents/MacOS/fake-browser" & browser=$!'}
+${marker === 'NO BROWSER' ? '' : `/bin/bash "$app/Contents/Resources/Browser.app/Contents/MacOS/fake-browser" --roo-server-port=${marker === 'NO SERVER' ? 1 : healthyPort} --remote-debugging-port=${marker === 'PAUSED BROWSER' ? 1 : healthyPort} & browser=$!`}
 /bin/sleep 3
 kill $browser
 `,
@@ -103,6 +105,27 @@ function buildRelease(
     )
   }
   return stage
+}
+
+/** The server and the browser's port of every started Roo; its own process, because the tests block. */
+let healthyPort = 0
+async function startHealthyServer() {
+  const file = join(root, 'healthy.port')
+  const child = spawn(
+    process.execPath,
+    [
+      '-e',
+      `const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: (request) =>
+  new Response(null, { status: ['/health', '/json/version'].includes(new URL(request.url).pathname) ? 200 : 404 }) })
+await Bun.write(${JSON.stringify(file)}, String(server.port))`,
+    ],
+    { stdio: 'ignore' },
+  )
+  children.push(child)
+  while (!healthyPort) {
+    await Bun.sleep(20)
+    if (existsSync(file)) healthyPort = Number(readFileSync(file, 'utf8'))
+  }
 }
 
 interface Scenario {
@@ -216,6 +239,7 @@ fi`,
   }
   const scriptPath = join(s.dir, 'roo-install-helper.sh')
   writeFileSync(scriptPath, script, { mode: 0o700 })
+  writeFileSync(join(s.dir, 'quit-headers'), 'X-Roo-Quit-Secret: right\n')
   return {
     args: [scriptPath],
     env: {
@@ -228,7 +252,7 @@ fi`,
       ROO_UPDATE_RESULT: s.resultPath,
       ROO_UPDATE_RELAUNCH: '1',
       ROO_UPDATE_QUIT_GRACE: '5',
-      ROO_UPDATE_SETTLE: '1',
+      ROO_UPDATE_START_GRACE: '4',
       ...extraEnv,
     },
   }
@@ -307,10 +331,12 @@ interface RooBrowser {
 }
 
 /**
- * Replaces the scenario's browser with one that has a DevTools port, like the
- * real one. `ignores` lists the ways of stopping it that do nothing.
+ * Replaces the scenario's browser with one that has a server, like the real
+ * one. The server quits the browser when it is asked with the secret. `ignores`
+ * lists the ways of stopping it that do nothing; 'refused' and 'silent' make the
+ * server refuse to quit it, or never answer.
  */
-async function devToolsBrowser(
+async function rooBrowser(
   s: Scenario,
   ignores: string[] = [],
   name = 'profile',
@@ -346,19 +372,16 @@ const stop = (how) => {
   if (!${JSON.stringify(ignores)}.includes(how)) setTimeout(() => process.exit(0), 200)
 }
 process.on('SIGTERM', () => stop('SIGTERM'))
-const server = Bun.serve({
+Bun.serve({
   hostname: '127.0.0.1',
   port: ${port},
-  fetch(request, server) {
-    if (server.upgrade(request)) return
-    return Response.json({ webSocketDebuggerUrl: 'ws://127.0.0.1:' + server.port + '/devtools/browser/1' })
-  },
-  websocket: {
-    message(socket, message) {
-      const { id, method } = JSON.parse(String(message))
-      socket.send(JSON.stringify({ id, result: {} }))
-      stop(method)
-    },
+  async fetch(request) {
+    if (request.method + new URL(request.url).pathname !== 'POST/updates/quit') return new Response(null, { status: 404 })
+    if (request.headers.get('X-Roo-Quit-Secret') !== 'right') return new Response(null, { status: 403 })
+    if (${ignores.includes('silent')}) await Bun.sleep(60_000)
+    if (${ignores.includes('refused')}) return new Response(null, { status: 409 })
+    stop('quit')
+    return new Response()
   },
 })
 writeFileSync(${JSON.stringify(readyFile)}, '')
@@ -369,7 +392,7 @@ writeFileSync(${JSON.stringify(readyFile)}, '')
     [
       script,
       `--user-data-dir=${profile}`,
-      `--remote-debugging-port=${port}`,
+      `--roo-server-port=${port}`,
       '--no-first-run',
     ],
     { stdio: 'ignore' },
@@ -388,14 +411,19 @@ let goodRelease = ''
 let badRelease = ''
 let tamperedRelease = ''
 let silentRelease = ''
+let brokenRelease = ''
+let pausedRelease = ''
 const children: ChildProcess[] = []
 
-beforeAll(() => {
+beforeAll(async () => {
   if (!isMac) return
+  await startHealthyServer()
   goodRelease = buildRelease('good', 'NEW BUILD')
   badRelease = buildRelease('bad', 'WRONG APP', 'com.example.other')
   tamperedRelease = buildRelease('tampered', 'NEW BUILD', undefined, true)
   silentRelease = buildRelease('silent', 'NO BROWSER')
+  brokenRelease = buildRelease('broken', 'NO SERVER')
+  pausedRelease = buildRelease('paused', 'PAUSED BROWSER')
 }, 120_000)
 
 afterAll(() => {
@@ -452,7 +480,7 @@ describe.skipIf(!isMac)('macOS install helper', () => {
 
   it('keeps Roo open when the old backup cannot be removed', async () => {
     const s = scenario('stuck-backup', goodRelease)
-    const roo = await devToolsBrowser(s)
+    const roo = await rooBrowser(s)
     writeBundle(`${s.target}.previous`, 'OLDER BUILD')
     const locked = `${s.target}.previous/Contents/Info.plist`
     spawnSync('/usr/bin/chflags', ['uchg', locked])
@@ -463,7 +491,7 @@ describe.skipIf(!isMac)('macOS install helper', () => {
 
   it('keeps Roo open when the copy fails halfway', async () => {
     const s = scenario('half-copy', goodRelease)
-    const roo = await devToolsBrowser(s)
+    const roo = await rooBrowser(s)
     const ditto = standIn(s, 'ditto', '/bin/mkdir -p "$2/Contents"; exit 1')
     expect(runHelper(s, { ROO_UPDATE_DITTO: ditto }).status).toBe(1)
     expect(reason(s)).toContain('copying')
@@ -473,7 +501,7 @@ describe.skipIf(!isMac)('macOS install helper', () => {
 
   it('keeps Roo open when the copy is damaged', async () => {
     const s = scenario('damaged-copy', goodRelease)
-    const roo = await devToolsBrowser(s)
+    const roo = await rooBrowser(s)
     const ditto = standIn(
       s,
       'ditto',
@@ -486,7 +514,7 @@ describe.skipIf(!isMac)('macOS install helper', () => {
 
   it('keeps Roo open when its folder cannot be written', async () => {
     const s = scenario('read-only', goodRelease)
-    const roo = await devToolsBrowser(s)
+    const roo = await rooBrowser(s)
     chmodSync(join(s.target, '..'), 0o555)
     const result = runHelper(s)
     chmodSync(join(s.target, '..'), 0o755)
@@ -497,7 +525,7 @@ describe.skipIf(!isMac)('macOS install helper', () => {
 
   it('keeps Roo open when the app itself is locked', async () => {
     const s = scenario('locked-app', goodRelease)
-    const roo = await devToolsBrowser(s)
+    const roo = await rooBrowser(s)
     spawnSync('/usr/bin/chflags', ['uchg', s.target])
     expect(runHelper(s).status).toBe(1)
     expect(reason(s)).toContain('locked')
@@ -506,7 +534,7 @@ describe.skipIf(!isMac)('macOS install helper', () => {
 
   it('keeps Roo open when the disk has no room for the new app', async () => {
     const s = scenario('disk-full', goodRelease)
-    const roo = await devToolsBrowser(s)
+    const roo = await rooBrowser(s)
     const df = standIn(
       s,
       'df',
@@ -519,7 +547,7 @@ describe.skipIf(!isMac)('macOS install helper', () => {
 
   it('opens the old version with the tabs when it cannot be moved aside', async () => {
     const s = scenario('first-move', goodRelease)
-    await devToolsBrowser(s)
+    await rooBrowser(s)
     expect(runHelper(s, {}, failingMv(s, 1)).status).toBe(1)
     expect(reason(s)).toContain('aside')
     expect(await starts(s)).toEqual([
@@ -530,7 +558,7 @@ describe.skipIf(!isMac)('macOS install helper', () => {
 
   it('puts the old version back and opens it when the new one cannot be moved in', async () => {
     const s = scenario('second-move', goodRelease)
-    await devToolsBrowser(s)
+    await rooBrowser(s)
     expect(runHelper(s, {}, failingMv(s, 2)).status).toBe(1)
     expect(await starts(s)).toEqual([
       'OLD BUILD from Roo.app, tabs yes, allowed yes',
@@ -541,7 +569,7 @@ describe.skipIf(!isMac)('macOS install helper', () => {
 
   it('starts the old version from the backup when it cannot be put back', async () => {
     const s = scenario('third-move', goodRelease)
-    await devToolsBrowser(s)
+    await rooBrowser(s)
     expect(runHelper(s, {}, failingMv(s, 2, 3)).status).toBe(1)
     expect(await starts(s)).toEqual([
       'OLD BUILD from Roo.app.previous, tabs yes, allowed yes',
@@ -567,7 +595,7 @@ describe.skipIf(!isMac)('macOS install helper', () => {
 
   it('opens Roo again when a leftover process cannot be stopped', async () => {
     const s = scenario('stuck-server', goodRelease)
-    await devToolsBrowser(s)
+    await rooBrowser(s)
     const stuck = join(s.target, 'Contents/Resources/stuck.sh')
     writeFileSync(stuck, 'trap "" TERM; while :; do /bin/sleep 0.2; done\n')
     const server = spawn('/bin/bash', [stuck], { stdio: 'ignore' })
@@ -587,7 +615,7 @@ describe.skipIf(!isMac)('macOS install helper', () => {
 
   it('opens Roo again when the helper is stopped during the swap', async () => {
     const s = scenario('stopped', goodRelease)
-    await devToolsBrowser(s)
+    await rooBrowser(s)
     const mv = standIn(
       s,
       'mv',
@@ -604,7 +632,7 @@ exec /bin/mv "$@"`,
 
   it('allows opening Roo while it copies, but not while it replaces the app', async () => {
     const s = scenario('allowed', goodRelease)
-    await devToolsBrowser(s)
+    await rooBrowser(s)
     const note = (step: string) =>
       `[ -e "${s.dir}/open-allowed" ] && echo "${step} allowed" >>"${s.dir}/steps.log" || echo "${step} held" >>"${s.dir}/steps.log"`
     const ditto = standIn(
@@ -655,7 +683,7 @@ exec /bin/mv "$@"`,
 
   it('leaves every other Roo alone, however similar its path is', async () => {
     const s = scenario('other-roos', goodRelease)
-    const mine = await devToolsBrowser(s)
+    const mine = await rooBrowser(s)
     const others = {
       nested: `${s.dir}/copies${s.target}`,
       space: `${s.dir}/x ${s.target}`,
@@ -666,10 +694,10 @@ exec /bin/mv "$@"`,
     const running = []
     for (const [name, app] of Object.entries(others)) {
       writeBundle(app, `OTHER ${name}`)
-      running.push(await devToolsBrowser(s, [], `other ${name}`, 'home', app))
+      running.push(await rooBrowser(s, [], `other ${name}`, 'home', app))
     }
     expect(runHelper(s).status).toBe(0)
-    expect(mine.stops()).toEqual(['SIGTERM'])
+    expect(mine.stops()).toEqual(['quit'])
     expect(existsSync(mine.marker)).toBe(true)
     for (const other of running) {
       expect(other.stops()).toEqual([])
@@ -688,43 +716,67 @@ exec /bin/mv "$@"`,
 
   it('closes and replaces the real app when it is given a link to it', async () => {
     const s = scenario('link', goodRelease)
-    const roo = await devToolsBrowser(s)
+    const roo = await rooBrowser(s)
     symlinkSync(join(s.dir, 'Applications'), join(s.dir, 'Link'))
     const result = runHelper(s, {
       ROO_UPDATE_TARGET: join(s.dir, 'Link/Roo.app'),
     })
     expect(result.status).toBe(0)
-    expect(roo.stops()).toEqual(['SIGTERM'])
+    expect(roo.stops()).toEqual(['quit'])
     expect(existsSync(roo.marker)).toBe(true)
     expect(launchMarker(s.target)).toContain('NEW BUILD')
   }, 60_000)
 
   it('closes and marks every open profile', async () => {
     const s = scenario('two-profiles', goodRelease)
-    const first = await devToolsBrowser(s)
-    const second = await devToolsBrowser(s, [], 'second profile')
+    const first = await rooBrowser(s)
+    const second = await rooBrowser(s, [], 'second profile')
     expect(runHelper(s).status).toBe(0)
     for (const roo of [first, second]) {
+      expect(roo.stops()).toEqual(['quit'])
+      expect(existsSync(roo.marker)).toBe(true)
+    }
+  }, 60_000)
+
+  it('quits the browser and marks its tabs for the next start', async () => {
+    const s = scenario('tabs', goodRelease)
+    const roo = await rooBrowser(s)
+    expect(runHelper(s).status).toBe(0)
+    expect(roo.stops()).toEqual(['quit'])
+    expect(readFileSync(roo.marker, 'utf8')).toBe('')
+    expect(launchMarker(s.target)).toContain('NEW BUILD')
+    // Used up, and never written down.
+    expect(existsSync(join(s.dir, 'quit-headers'))).toBe(false)
+    expect(readFileSync(`${s.dmg}.log`, 'utf8')).not.toContain('right')
+  }, 60_000)
+
+  // The question about running downloads would block the browser.
+  it('ends the browser without a question when its server does not quit it', async () => {
+    for (const how of ['refused', 'silent']) {
+      const s = scenario(`tabs-${how}`, goodRelease)
+      const roo = await rooBrowser(s, [how])
+      const result = runHelper(s, {}, { '--max-time 15 ': '--max-time 1 ' })
+      expect(result.status).toBe(0)
       expect(roo.stops()).toEqual(['SIGTERM'])
       expect(existsSync(roo.marker)).toBe(true)
     }
   }, 60_000)
 
-  it('closes the browser without a question and marks its tabs for the next start', async () => {
-    const s = scenario('tabs', goodRelease)
-    // Quitting over DevTools asks about running downloads, and the question
-    // blocks the browser until it is killed.
-    const roo = await devToolsBrowser(s, ['Browser.close'])
-    const result = runHelper(s)
+  it('never sends TERM to a browser that was asked to quit', async () => {
+    const s = scenario('tabs-question', goodRelease)
+    const roo = await rooBrowser(s, ['quit'])
+    const result = runHelper(s, { ROO_UPDATE_QUIT_GRACE: '1' })
     expect(result.status).toBe(0)
-    expect(roo.stops()).toEqual(['SIGTERM'])
-    expect(readFileSync(roo.marker, 'utf8')).toBe('')
+    expect(roo.stops()).toEqual(['quit'])
+    await Bun.sleep(100)
+    expect(roo.child.signalCode).toBe('SIGKILL')
+    expect(existsSync(roo.marker)).toBe(true)
     expect(launchMarker(s.target)).toContain('NEW BUILD')
   }, 60_000)
 
   it('forces a browser that does not close and still marks its tabs', async () => {
     const s = scenario('tabs-forced', goodRelease)
-    const roo = await devToolsBrowser(s, ['Browser.close', 'SIGTERM'])
+    const roo = await rooBrowser(s, ['refused', 'SIGTERM'])
     const result = runHelper(s, { ROO_UPDATE_QUIT_GRACE: '1' })
     expect(result.status).toBe(0)
     expect(existsSync(roo.marker)).toBe(true)
@@ -736,7 +788,7 @@ exec /bin/mv "$@"`,
       ['late-stop-renames', noSwap],
     ] as const) {
       const s = scenario(name, goodRelease)
-      await devToolsBrowser(s)
+      await rooBrowser(s)
       // Stops the helper with the first command that runs on the new app.
       const touch = standIn(
         s,
@@ -762,7 +814,7 @@ exec /usr/bin/touch "$@"`,
 
   it('still opens Roo when it is stopped just as it finishes', async () => {
     const s = scenario('stop-at-the-end', goodRelease)
-    await devToolsBrowser(s)
+    await rooBrowser(s)
     const hit = join(s.dir, 'stopped')
     const result = runHelper(
       s,
@@ -784,7 +836,7 @@ exec /usr/bin/touch "$@"`,
   // in Roo.app.previous, which then starts without Roo's profile and server.
   it('removes the old version once the new one runs', async () => {
     const s = scenario('no-old-copy', goodRelease)
-    await devToolsBrowser(s)
+    await rooBrowser(s)
     writeBundle(`${s.target}.previous`, 'FROM AN EARLIER UPDATE')
     expect(runHelper(s).status).toBe(0)
     expect(await starts(s)).toHaveLength(1)
@@ -793,15 +845,48 @@ exec /usr/bin/touch "$@"`,
 
   it('keeps the old version when the new one shows no browser', async () => {
     const s = scenario('silent-start', silentRelease)
-    await devToolsBrowser(s)
+    await rooBrowser(s)
     expect(runHelper(s).status).toBe(0)
     expect(launchMarker(s.target)).toContain('NO BROWSER')
     expect(launchMarker(`${s.target}.previous`)).toContain('OLD BUILD')
   }, 60_000)
 
+  it('keeps the old version until server and browser of the new one answer', async () => {
+    for (const [name, release, marker] of [
+      ['broken-server', brokenRelease, 'NO SERVER'],
+      ['paused-browser', pausedRelease, 'PAUSED BROWSER'],
+    ] as const) {
+      const s = scenario(name, release)
+      await rooBrowser(s)
+      expect(runHelper(s).status).toBe(0)
+      expect(launchMarker(s.target)).toContain(marker)
+      expect(launchMarker(`${s.target}.previous`)).toContain('OLD BUILD')
+    }
+  }, 60_000)
+
+  it('opens the new version when the old browser starts just before the swap', async () => {
+    const s = scenario('late-browser', goodRelease)
+    await rooBrowser(s)
+    const late = join(
+      s.target,
+      'Contents/Resources/Browser.app/Contents/MacOS/fake-browser',
+    )
+    const result = runHelper(
+      s,
+      {},
+      {
+        '  /usr/bin/perl ': `  /bin/bash "${late}" >/dev/null 2>&1 & /bin/sleep 0.2; /usr/bin/perl `,
+      },
+    )
+    expect(result.status).toBe(0)
+    expect(await starts(s)).toEqual([
+      'NEW BUILD from Roo.app, tabs yes, allowed yes',
+    ])
+  }, 60_000)
+
   it('never removes a neighbour that is not Roo', async () => {
     const s = scenario('neighbour', goodRelease)
-    await devToolsBrowser(s)
+    await rooBrowser(s)
     for (const name of ['previous', 'new']) {
       writeBundle(`${s.target}.${name}`, `THEIRS ${name}`, 'com.example.other')
     }
@@ -815,7 +900,7 @@ exec /usr/bin/touch "$@"`,
 
   it('leaves no old result behind when it is killed, and clears up next time', async () => {
     const s = scenario('killed-early', goodRelease)
-    await devToolsBrowser(s)
+    await rooBrowser(s)
     writeFileSync(
       s.resultPath,
       '{"result":"failed","reason":"last week","at":"2026-12-19T00:00:00Z"}',
@@ -831,7 +916,7 @@ exec /usr/bin/touch "$@"`,
 
   it('has a Roo.app at every moment of the swap', async () => {
     const s = scenario('killed-swap', goodRelease)
-    const roo = await devToolsBrowser(s)
+    const roo = await rooBrowser(s)
     const mv = standIn(s, 'mv', `kill -KILL $PPID; exec /bin/mv "$@"`)
     runHelper(s, {}, { '/bin/mv ': `"${mv}" ` })
     expect(launchMarker(s.target)).toContain('NEW BUILD')
@@ -859,9 +944,9 @@ exec /usr/bin/touch "$@"`,
       spawnSync('/bin/mv', [join(s.dir, 'Applications'), join(s.dir, 'moved')])
       spawnSync('/bin/mv', [join(s.dir, 'moved'), join(s.dir, apps)])
       s.target = join(s.dir, apps, 'Roo.app')
-      const roo = await devToolsBrowser(s, [], 'profile', home)
+      const roo = await rooBrowser(s, [], 'profile', home)
       expect(runHelper(s).status).toBe(0)
-      expect(roo.stops()).toEqual(['SIGTERM'])
+      expect(roo.stops()).toEqual(['quit'])
       expect(existsSync(roo.marker)).toBe(true)
       expect(await starts(s)).toHaveLength(1)
     }
@@ -887,7 +972,7 @@ exec /usr/bin/touch "$@"`,
 
   it('leaves no mark when the DMG is rejected and Roo stays open', async () => {
     const s = scenario('tabs-bad-dmg', badRelease)
-    const roo = await devToolsBrowser(s)
+    const roo = await rooBrowser(s)
     expect(runHelper(s).status).toBe(1)
     expect(roo.stops()).toEqual([])
     expect(isRunning(roo.child)).toBe(true)

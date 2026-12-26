@@ -59,6 +59,12 @@ if (role === 'server' && process.env.SERVER_SILENT_UNTIL && !existsSync(process.
 } else
 createServer((request, response) => {
   if (request.method === 'PUT') note("opened " + request.url)
+  // The update helper has the server quit the browser, over the browser's port.
+  if (request.url === '/updates/quit') {
+    if (request.headers['x-roo-quit-secret'] !== 'right') response.statusCode = 403
+    else fetch('http://127.0.0.1:' + ports.cdp + '/quit').catch(() => {})
+  }
+  if (role === 'browser' && request.url === '/quit') { note('quit'); setTimeout(() => process.exit(0), 100) }
   response.end(process.env.NO_EXTENSION ? '[{"id":"1"}]' : '[{"id":"1","url":"chrome-extension://${EXTENSION_ID}/"}]')
 }).on('error', () => { note('port busy ' + port); process.exit(1) })
   .listen(port, '127.0.0.1', () => note('up ' + port))
@@ -270,13 +276,14 @@ class Roo {
   }
 
   /** Updates Roo.app to a copy of itself with today's launcher, by a real update helper. */
-  update(helper) {
+  update(helper, env = {}) {
     const release = path.join(this.root, 'release/Roo.app')
     cpSync(path.join(this.root, 'Roo.app'), release, { recursive: true })
     this.writeLauncher(launchScript(), release)
     const updates = path.join(this.data, 'updates')
     mkdirSync(updates, { recursive: true })
     writeFileSync(path.join(updates, 'Roo.dmg'), '')
+    writeFileSync(path.join(updates, 'quit-headers'), 'X-Roo-Quit-Secret: right\n')
     for (const [tool, body] of [
       // Only this case's processes: a real Roo on this Mac is never seen.
       ['/bin/ps ', `/bin/ps "$@" | /usr/bin/grep -F "${this.root}/"`],
@@ -301,7 +308,7 @@ class Roo {
         ROO_UPDATE_TARGET: path.join(this.root, 'Roo.app'),
         ROO_UPDATE_LOG: path.join(this.root, 'helper.log'),
         ROO_UPDATE_RESULT: path.join(updates, 'last-install.json'),
-        ROO_UPDATE_SETTLE: '2',
+        ...env,
       },
     })
     this.launchers.push(child)
@@ -772,6 +779,53 @@ const cases = {
     await expectUpdated(roo, old)
     await until('the update to end', () => !isAlive(helper.pid))
     assert.ok(!existsSync(path.join(roo.root, 'Roo.app.previous')))
+    assert.equal(roo.events('browser').filter(event => event.text === 'quit').length, 1)
+  },
+  async 'an update asked for while the browser is paused starts one new Roo'(roo) {
+    const old = roo.open({ SERVER_NEEDS_BROWSER: '1' })
+    await roo.started()
+    process.kill(roo.alive('browser')[0], 'SIGSTOP')
+    await until('the server to end', () => roo.alive('server').length === 0)
+    const helper = roo.update(updateHelper(), { ROO_UPDATE_QUIT_GRACE: '20' })
+    await until('the new version to start', () => roo.starts().length === 2, 30000)
+    await expectUpdated(roo, old)
+    await until('the update to end', () => !isAlive(helper.pid))
+    assert.ok(!existsSync(path.join(roo.root, 'Roo.app.previous')))
+  },
+  async 'a browser paused in the middle of the update does not stop it'(roo) {
+    const old = roo.open()
+    await roo.started()
+    const ditto = path.join(roo.root, 'stubs/ditto')
+    roo.script(ditto, `/bin/kill -STOP ${roo.alive('browser')[0]}\nexec /usr/bin/ditto "$@"`)
+    const helper = roo.update(updateHelper(), { ROO_UPDATE_DITTO: ditto, ROO_UPDATE_QUIT_GRACE: '20' })
+    await until('the new version to start', () => roo.starts().length === 2, 40000)
+    await expectUpdated(roo, old)
+    await until('the update to end', () => !isAlive(helper.pid))
+    assert.ok(!existsSync(path.join(roo.root, 'Roo.app.previous')))
+  },
+  async 'a new version whose browser is paused keeps the previous one'(roo) {
+    roo.open()
+    await roo.started()
+    const helper = roo.update(updateHelper(), { SERVER_NEEDS_BROWSER: '1', ROO_UPDATE_START_GRACE: '10' })
+    await until('the new browser', () => roo.starts().length === 2, 30000)
+    const [browser] = roo.alive('browser')
+    process.kill(browser, 'SIGSTOP')
+    await until('the update to end', () => !isAlive(helper.pid), 30000)
+    assert.ok(existsSync(path.join(roo.root, 'Roo.app.previous/Contents/Resources/launch.sh')))
+    process.kill(browser, 'SIGCONT')
+    await roo.started()
+    assert.deepEqual(roo.alive('browser'), [browser])
+    assert.equal(roo.starts().length, 2)
+    assert.deepEqual(roo.dialogs(), [])
+  },
+  async 'an update whose server never starts keeps the previous version'(roo) {
+    roo.open()
+    await roo.started()
+    const helper = roo.update(updateHelper(), { SERVER_FAILS_UNTIL: '/nonexistent', ROO_UPDATE_START_GRACE: '12' })
+    await until('the new browser', () => roo.starts().length === 2, 30000)
+    await until('the update to end', () => !isAlive(helper.pid), 30000)
+    assert.equal(roo.alive('browser').length, 1)
+    assert.ok(existsSync(path.join(roo.root, 'Roo.app.previous/Contents/Resources/launch.sh')))
   },
   async 'opened while the update is still being prepared it starts'(roo) {
     roo.startHelper(60)

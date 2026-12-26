@@ -163,3 +163,25 @@ describe('installing while downloads run', () => {
     expect(done).toEqual(['install'])
   })
 })
+
+describe('quitting for the install helper', () => {
+  it('quits when no profile has a download', async () => {
+    const { post, done } = setup([idle, idle])
+    expect((await post('/quit')).status).toBe(200)
+    expect(done).toEqual(['quit'])
+  })
+
+  // The browser would ask about them, paused ones included, and stand still.
+  it('never quits while a download is unfinished or may be', async () => {
+    for (const profile of [
+      { downloads: [false] },
+      { downloads: [true] },
+      { downloads: [], fails: true },
+      { downloads: [], extension: null, listed: false },
+    ]) {
+      const { post, done } = setup([idle, profile])
+      expect((await post('/quit')).status).toBe(409)
+      expect(done).toEqual([])
+    }
+  })
+})

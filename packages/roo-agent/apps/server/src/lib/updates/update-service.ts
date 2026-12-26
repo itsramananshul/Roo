@@ -52,6 +52,7 @@ import {
   detectWindowsInstallDir,
   INSTALL_RESULT_NAME,
   InstallError,
+  isQuitSecret,
   startMacInstall,
   startWindowsInstall,
 } from './installer'
@@ -212,6 +213,11 @@ export class UpdateService {
           ? detectWindowsInstallDir({ resourcesDir: options.resourcesDir, env })
           : null
     this.now = options.now ?? Date.now
+  }
+
+  /** Whether a request to quit Roo comes from the install helper. */
+  isQuitSecret(secret: string | undefined): Promise<boolean> {
+    return isQuitSecret(this.updatesDir, secret)
   }
 
   /** Current status; re-checks GitHub when the cache is stale or `refresh`. */

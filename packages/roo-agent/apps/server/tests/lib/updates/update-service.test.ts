@@ -6,6 +6,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  statSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -426,6 +427,16 @@ describe('install', () => {
     // The bundle path must stay off the helper's argv (see the helper header).
     expect(call.args.join(' ')).not.toContain(bundle)
     expect(existsSync(join(updatesDir, 'roo-install-helper.sh'))).toBe(true)
+    // The secret for closing Roo: only for this user, and nowhere else.
+    const secretFile = join(updatesDir, 'quit-headers')
+    const secret = readFileSync(secretFile, 'utf8').match(
+      /Secret: (.{64})\n/,
+    )?.[1]
+    expect(statSync(secretFile).mode & 0o777).toBe(0o600)
+    expect(await service.isQuitSecret(secret)).toBe(true)
+    expect(JSON.stringify([call, result])).not.toContain(secret as string)
+    await service.install()
+    expect(await service.isQuitSecret(secret)).toBe(false)
   })
 
   function fakeWindowsInstall(): string {

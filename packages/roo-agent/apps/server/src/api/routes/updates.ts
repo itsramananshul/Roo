@@ -9,6 +9,7 @@
  */
 
 import { Hono } from 'hono'
+import { QUIT_SECRET_HEADER } from '../../lib/updates/installer'
 import {
   type DownloadsBrowser,
   findOpenDownloads,
@@ -18,6 +19,7 @@ import {
   UpdateActionError,
   type UpdateService,
 } from '../../lib/updates/update-service'
+import { rejectBrowserFetch } from '../middleware/reject-browser-fetch'
 import type { ServerActivity } from '../services/server-activity'
 import type { Env } from '../types'
 
@@ -25,7 +27,9 @@ interface UpdatesRouteDeps {
   service: UpdateService
   activity?: ServerActivity
   browserSession?: {
-    readonly protocol: DownloadsBrowser
+    readonly protocol: DownloadsBrowser & {
+      Browser: { close(): Promise<unknown> }
+    }
   }
 }
 
@@ -97,5 +101,22 @@ export function createUpdatesRoutes(deps: UpdatesRouteDeps): Hono<Env> {
         const { body, status } = errorResponse(error)
         return c.json(body, status)
       }
+    })
+    .post('/quit', rejectBrowserFetch(), async (c) => {
+      // Only the install helper may ask: no page, extension or phone, and no
+      // other program. Quitting saves everything, but with an unfinished
+      // download the browser would first ask a question and stand still, so
+      // then the helper has to close it in another way.
+      const secret = c.req.header(QUIT_SECRET_HEADER)
+      if (!(await service.isQuitSecret(secret))) {
+        return c.json({ error: 'Forbidden' }, 403)
+      }
+      const browser = deps.browserSession?.protocol
+      const { running, paused, unseen } = await findOpenDownloads(browser)
+      if (!browser || running + paused > 0 || unseen) {
+        return c.json({ error: 'A download may be running.' }, 409)
+      }
+      await browser.Browser.close()
+      return c.json({ quitting: true })
     })
 }
