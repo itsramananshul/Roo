@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test'
 import {
+  type AnthropicComputerInput,
   buildComputerUseToolSet,
   type ComputerArgs,
   CurrentPage,
@@ -211,5 +212,76 @@ describe('tool set', () => {
     if (!execute) throw new Error('navigate lost its execute')
     await execute({ page: 9 }, {})
     expect(currentPage.get()).toBe(9)
+  })
+
+  function anthropicTool(run: (args: ComputerArgs) => Promise<McpResult>) {
+    const { computer } = buildComputerUseToolSet({
+      provider: 'anthropic',
+      model: 'claude-opus-5-5',
+      run,
+      currentPage: new CurrentPage(1),
+    })
+    return computer?.execute as unknown as (
+      input: AnthropicComputerInput,
+      options: { messages: unknown[]; abortSignal?: AbortSignal },
+    ) => Promise<{ text: string; isError: boolean }>
+  }
+
+  const reply: AnthropicComputerInput[] = [
+    { action: 'left_click', coordinate: [5, 5] },
+    { action: 'type', text: 'hello' },
+    { action: 'key', text: 'Return' },
+  ]
+
+  it('runs the actions of one reply one after the other', async () => {
+    const log: string[] = []
+    const execute = anthropicTool(async ({ action }) => {
+      log.push(`${action} starts`)
+      await Bun.sleep(action === 'click' ? 20 : 1)
+      log.push(`${action} ends`)
+      return { content: [{ type: 'image', data: 'x' }] }
+    })
+    const messages: unknown[] = []
+    await Promise.all(reply.map((input) => execute(input, { messages })))
+    expect(log).toEqual([
+      'click starts',
+      'click ends',
+      'type starts',
+      'type ends',
+      'key starts',
+      'key ends',
+    ])
+  })
+
+  it('does not type or press Return after a click that failed', async () => {
+    const ran: string[] = []
+    const execute = anthropicTool(async ({ action }) => {
+      ran.push(action)
+      return action === 'click'
+        ? { isError: true, content: [{ type: 'text', text: 'covered' }] }
+        : { content: [{ type: 'image', data: 'x' }] }
+    })
+    const messages: unknown[] = []
+    const results = await Promise.all(
+      reply.map((input) => execute(input, { messages })),
+    )
+    expect(ran).toEqual(['click'])
+    expect(results.every((result) => result.isError)).toBe(true)
+    // The next reply starts afresh.
+    await execute({ action: 'screenshot' }, { messages: [] })
+    expect(ran).toEqual(['click', 'screenshot'])
+  })
+
+  it('runs nothing more of a reply once the user stops it', async () => {
+    const ran: string[] = []
+    const stop = new AbortController()
+    const execute = anthropicTool(async ({ action }) => {
+      ran.push(action)
+      stop.abort()
+      return { content: [{ type: 'image', data: 'x' }] }
+    })
+    const options = { messages: [], abortSignal: stop.signal }
+    await Promise.allSettled(reply.map((input) => execute(input, options)))
+    expect(ran).toEqual(['click'])
   })
 })
