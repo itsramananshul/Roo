@@ -49,7 +49,49 @@ describe('buildAcpMcpServers', () => {
   })
 
   it('keeps names that differ as they are', () => {
-    const names = ['Notes', 'notes', 'My Server', 'Café']
+    const names = ['Notes', 'notes', 'My Server', 'notes.example.com']
     expect(customApps(names).map(([name]) => name)).toEqual(names)
+  })
+
+  it('gives every custom app a name Codex accepts', () => {
+    const names = customApps([
+      'Linear (work)',
+      "Pat's notes",
+      'Café',
+      'Notizen für mich',
+      'Notes & Tasks',
+      'メモ',
+      '日記',
+      '☕',
+    ]).map(([name]) => name)
+
+    // Codex's own rule, after its adapter turned whitespace into "_". It
+    // leaves out a server that breaks it and reports nothing.
+    for (const name of names) {
+      expect(name.replace(/\p{White_Space}/gu, '_')).toMatch(
+        /^[a-zA-Z0-9_:@/.-]+$/,
+      )
+    }
+    expect(names).toEqual([
+      'Linear_work',
+      'Pat_s_notes',
+      'Cafe',
+      'Notizen_fur_mich',
+      'Notes_Tasks',
+      'app',
+      'app-2',
+      'app-3',
+    ])
+  })
+
+  it('tells apart names that only differ in characters Codex refuses', () => {
+    const names = customApps(['Café', 'Cafe', 'Notes!', 'Notes?', '(roo)'])
+    expect(names.map(([name]) => name)).toEqual([
+      'Cafe',
+      'Cafe-2',
+      'Notes',
+      'Notes-2',
+      'roo-2',
+    ])
   })
 })
