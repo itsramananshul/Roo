@@ -4,7 +4,6 @@ import type { FC } from 'react'
 import { useEffect, useRef, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { toast } from 'sonner'
-import { z } from 'zod/v3'
 import {
   ChatProviderSelector,
   ProviderOptionIcon,
@@ -53,49 +52,11 @@ import {
   refineProviderId,
   shownJobTarget,
 } from '@/modules/schedules/job-target'
+import {
+  type ScheduledTaskFormValues,
+  scheduledTaskFormSchema,
+} from './scheduled-task-form'
 import type { ScheduledJob } from './types'
-
-const formSchema = z
-  .object({
-    name: z
-      .string()
-      .min(1, 'Name is required')
-      .max(100, 'Name must be 100 characters or less'),
-    query: z.string().min(1, 'Prompt is required'),
-    scheduleType: z.enum(['daily', 'hourly', 'minutes']),
-    scheduleTime: z.string().optional(),
-    scheduleInterval: z.number().int().min(1).max(60).optional(),
-    providerId: z.string().optional(),
-    enabled: z.boolean(),
-    // Matches the server bound in routes/scheduled-jobs.ts.
-    maxRetries: z
-      .number({ invalid_type_error: 'Enter a number' })
-      .int()
-      .min(0, 'Cannot be negative')
-      .max(10, 'At most 10 retries'),
-    notifyOnFailure: z.boolean(),
-  })
-  .superRefine((data, ctx) => {
-    if (data.scheduleType === 'daily' && !data.scheduleTime) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        message: 'Time is required for daily schedule',
-        path: ['scheduleTime'],
-      })
-    }
-    if (
-      (data.scheduleType === 'hourly' || data.scheduleType === 'minutes') &&
-      (!data.scheduleInterval || data.scheduleInterval < 1)
-    ) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        message: 'Interval must be at least 1',
-        path: ['scheduleInterval'],
-      })
-    }
-  })
-
-type FormValues = z.infer<typeof formSchema>
 
 export interface NewScheduledTaskDialogProps {
   open: boolean
@@ -126,8 +87,8 @@ export const NewScheduledTaskDialog: FC<NewScheduledTaskDialogProps> = ({
   // llm one, which is why this dialog listed those alone.
   const chatTargets = buildSidepanelChatTargets({ providers, agents })
 
-  const form = useForm<FormValues>({
-    resolver: zodResolver(formSchema),
+  const form = useForm<ScheduledTaskFormValues>({
+    resolver: zodResolver(scheduledTaskFormSchema),
     defaultValues: {
       name: '',
       query: '',
@@ -251,10 +212,10 @@ export const NewScheduledTaskDialog: FC<NewScheduledTaskDialogProps> = ({
     }
   }
 
-  const onSubmit = async (values: FormValues) => {
+  const onSubmit = async (values: ScheduledTaskFormValues) => {
     const data = {
-      name: values.name.trim(),
-      query: values.query.trim(),
+      name: values.name,
+      query: values.query,
       scheduleType: values.scheduleType,
       scheduleTime:
         values.scheduleType === 'daily' ? values.scheduleTime : undefined,
