@@ -7,7 +7,13 @@ import { yamlAdd, yamlRead, yamlRemove } from './yaml'
 
 export interface EmitterIO {
   read(raw: string): string[]
-  add(raw: string, name: string, spec: McpServerSpec): string
+  /** `switchOn` also turns on an entry that is there but switched off. */
+  add(
+    raw: string,
+    name: string,
+    spec: McpServerSpec,
+    switchOn?: boolean,
+  ): string
   remove(raw: string, name: string): string
 }
 
@@ -26,21 +32,24 @@ export function getEmitter(
   if (client.format === 'yaml') {
     return {
       read: (raw) => yamlRead(raw, shapes),
-      add: (raw, name, spec) => yamlAdd(raw, name, spec, shapes),
+      add: (raw, name, spec, switchOn) =>
+        yamlAdd(raw, name, spec, shapes, switchOn),
       remove: (raw, name) => yamlRemove(raw, name, shapes),
     }
   }
   if (client.format === 'toml') {
     return {
       read: (raw) => tomlRead(raw, shapes),
-      add: (raw, name, spec) => tomlAdd(raw, name, spec, shapes),
+      add: (raw, name, spec, switchOn) =>
+        tomlAdd(raw, name, spec, shapes, switchOn),
       remove: (raw, name) => tomlRemove(raw, name, shapes),
     }
   }
   // json and jsonc share the same emitter (jsonc-parser handles both).
   return {
     read: (raw) => jsonRead(raw, shapes),
-    add: (raw, name, spec) => jsonAdd(raw, name, spec, shapes),
+    add: (raw, name, spec, switchOn) =>
+      jsonAdd(raw, name, spec, shapes, switchOn),
     remove: (raw, name) => jsonRemove(raw, name, shapes),
   }
 }
