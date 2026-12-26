@@ -17,7 +17,7 @@ import { EXTERNAL_URLS } from '@roo/shared/constants/urls'
 import { LLM_PROVIDERS } from '@roo/shared/schemas/llm'
 import type { LanguageModel } from 'ai'
 import { createOpenRouterCompatibleFetch } from '../../openrouter-fetch'
-import { createCodexFetch } from '../oauth/codex-fetch'
+import { CODEX_SDK_BASE_URL, createCodexFetch } from '../oauth/codex-fetch'
 import { createCopilotFetch } from '../oauth/copilot-fetch'
 import { resolveProviderHeaders } from './headers'
 import {
@@ -172,6 +172,7 @@ function createChatGPTProModel(config: ResolvedLLMConfig): LanguageModel {
   // Managed OAuth provider: user custom headers are deliberately not forwarded.
   return createOpenAI({
     apiKey: config.apiKey,
+    baseURL: CODEX_SDK_BASE_URL,
     fetch: createCodexFetch(config.accountId) as typeof globalThis.fetch,
   }).responses(config.model)
 }

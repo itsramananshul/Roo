@@ -13,7 +13,10 @@ import {
   createMockLanguageModel,
   shouldUseMockLLM,
 } from '../lib/clients/llm/mock-language-model'
-import { createCodexFetch } from '../lib/clients/oauth/codex-fetch'
+import {
+  CODEX_SDK_BASE_URL,
+  createCodexFetch,
+} from '../lib/clients/oauth/codex-fetch'
 import { createCopilotFetch } from '../lib/clients/oauth/copilot-fetch'
 import { createOpenRouterCompatibleFetch } from '../lib/openrouter-fetch'
 import type { ResolvedAgentConfig } from './types'
@@ -196,6 +199,7 @@ function createChatGPTProFactory(
   // Managed OAuth provider: user custom headers are deliberately not forwarded.
   return createOpenAI({
     apiKey: config.apiKey,
+    baseURL: CODEX_SDK_BASE_URL,
     fetch: createCodexFetch(config.accountId) as typeof globalThis.fetch,
   }).responses
 }
