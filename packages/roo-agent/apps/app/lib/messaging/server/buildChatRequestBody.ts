@@ -18,6 +18,7 @@ function resolvesSupportsReasoning(provider: LlmProviderConfig): boolean {
 export interface ChatHistoryEntry {
   role: 'user' | 'assistant'
   content: string
+  id?: string
 }
 
 export interface ChatRequestBrowserContext {

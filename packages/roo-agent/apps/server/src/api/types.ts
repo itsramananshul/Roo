@@ -36,6 +36,8 @@ const PreviousConversationSchema = z
       z.object({
         role: z.enum(['user', 'assistant']),
         content: z.string(),
+        /** The id the client shows it under. */
+        id: z.string().trim().min(1).max(200).optional(),
       }),
     ),
     z.string(),

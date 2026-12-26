@@ -1549,3 +1549,80 @@ describe('a restart right after the user added something', () => {
     expect(after.records.size).toBe(0)
   })
 })
+
+describe('an incognito chat the server does not have yet', () => {
+  const said = (role: string, content: string, id?: string) => ({
+    role,
+    content,
+    ...(id && { id }),
+  })
+  const earlier = [said('user', 'hello', 'm0'), said('assistant', 'hi', 'r0')]
+  const m1 = { messageId: 'm1', persist: false }
+
+  for (const [client, history] of [
+    ['this panel', earlier],
+    [
+      'a panel that sends the message too',
+      [...earlier, said('user', 'SECRET', 'm1')],
+    ],
+    [
+      'an older panel',
+      [said('user', 'hello'), said('assistant', 'hi'), said('user', 'SECRET')],
+    ],
+  ] as const) {
+    it(`gives the agent the message once from ${client}`, async () => {
+      const f = fixture()
+      const id = crypto.randomUUID()
+      const extra = { ...m1, previousConversation: history }
+      await f.native(id, 'SECRET', extra)
+      expect(count(prompts.at(-1), 'SECRET')).toBe(1)
+      expect(count(prompts.at(-1), 'hello')).toBe(1)
+
+      const other = crypto.randomUUID()
+      await (await f.acp(other, 'SECRET', extra)).text()
+      expect(transcript({ messages: acpPrompts.at(-1) ?? [] })).toEqual([
+        'user: hello',
+        'assistant: hi',
+        expect.stringContaining('SECRET'),
+      ])
+      expect(f.rows.size + f.records.size).toBe(0)
+    })
+  }
+
+  it('keeps the same words when they were really sent twice', async () => {
+    const f = fixture()
+    await f.native(crypto.randomUUID(), 'go on', {
+      ...m1,
+      previousConversation: [
+        said('user', 'go on', 'm0'),
+        said('assistant', 'ok', 'r0'),
+      ],
+    })
+    expect(count(prompts.at(-1), 'go on')).toBe(2)
+  })
+
+  for (const [client, ids] of [
+    ['this panel', true],
+    ['an older panel', false],
+  ] as const) {
+    it(`says it once on Try again from ${client}`, async () => {
+      const f = fixture()
+      const retry = (reply: { role: string; content: string }[]) => ({
+        ...m1,
+        retry: true,
+        previousConversation: [
+          said('user', 'SECRET', ids ? 'm1' : undefined),
+          ...reply,
+        ],
+      })
+      await f.native(crypto.randomUUID(), 'SECRET', retry([]))
+      expect(count(prompts.at(-1), 'SECRET')).toBe(1)
+      expect(prompts.at(-1)).not.toContain('try again')
+
+      const half = [said('assistant', 'half', ids ? 'r1' : undefined)]
+      await f.native(crypto.randomUUID(), 'SECRET', retry(half))
+      expect(prompts.at(-1)).toMatch(/SECRET.*half.*do none of it again/)
+      expect(f.rows.size + f.records.size).toBe(0)
+    })
+  }
+})

@@ -8,6 +8,7 @@ import { beforeEach, describe, expect, it } from 'bun:test'
 import type { UIMessage } from 'ai'
 import { createAITabAction, createRooAction } from '@/lib/chat-actions/types'
 import {
+  browserState,
   CLAUDE,
   connected,
   holdReply,
@@ -866,6 +867,40 @@ describe('an open chat deleted while another one is loading', () => {
     await panel.settle(250)
     expect(panel.session().conversationId).toBe(other)
     expect(panel.session().messages).toHaveLength(2)
+    await panel.unmount()
+  })
+})
+
+describe('an incognito chat', () => {
+  it('sends what was said before along, without the message itself', async () => {
+    browserState.incognito = true
+    const panel = await mountSession()
+    await panel.settle()
+    const before = () =>
+      (
+        server.turns.at(-1) as {
+          previousConversation?: { id: string; content: string }[]
+        }
+      ).previousConversation?.map(({ id, content }): (string | undefined)[] => [
+        id,
+        content,
+      ])
+    await panel.run((s) => s.sendMessage({ text: 'first' }))
+    expect(before()).toBeUndefined()
+    const [asked, answer] = panel.session().messages
+    server.answer = () => ({ status: 500, error: 'boom' })
+    await panel.run((s) => s.sendMessage({ text: 'second' }))
+    const earlier = [
+      [asked?.id, 'first'],
+      [answer?.id, 'ok'],
+    ]
+    expect(before()).toEqual(earlier)
+    // The server finds the message in there.
+    await panel.run((s) => s.retryLastTurn())
+    expect(before()).toEqual([
+      ...earlier,
+      [server.turns[1]?.messageId, 'second'],
+    ])
     await panel.unmount()
   })
 })
