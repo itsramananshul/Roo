@@ -20,6 +20,7 @@ const QUOTES_COMMAND = 'Failed to spawn agent command'
 interface StartError {
   message?: unknown
   detailCode?: unknown
+  code?: unknown
   exitCode?: unknown
   data?: unknown
   acp?: unknown
@@ -36,8 +37,8 @@ export interface StartFailureContext {
  * Says in plain words why an agent did not start.
  *
  * The agent's own output is only read to pick the sentence. It is never
- * repeated: it can hold paths, keys or environment values. The full error is
- * in the server log.
+ * repeated, in the chat or in the log: it can hold paths, keys or environment
+ * values, and acpx's error quotes the whole command.
  */
 export function describeStartFailure(
   error: unknown,
@@ -68,6 +69,49 @@ export function describeStartFailure(
     return `${agentName} closed while it was starting. Check that it works in a terminal, then send your message again.`
   }
   return `${agentName} could not start. Check that it works in a terminal, then send your message again, or pick another agent.`
+}
+
+/**
+ * The log fields for an error from a call that may have started the agent.
+ * Text that came from the agent or quotes its command is replaced by a
+ * sentence and the codes; an error of Roo's own keeps its message. Pass
+ * `context` when the agent was being started.
+ */
+export function agentErrorLog(
+  error: unknown,
+  context?: StartFailureContext,
+): Record<string, unknown> {
+  const chain = errorChain(error)
+  if (!isStartFailure(error) && !chain.some(isAgentReply)) {
+    return { error: error instanceof Error ? error.message : String(error) }
+  }
+  return {
+    error:
+      context || isStartFailure(error)
+        ? describeStartFailure(error, context ?? { agentName: 'The agent' })
+        : 'The agent answered with an error.',
+    code:
+      chain.find((e) => e.detailCode)?.detailCode ??
+      chain.find(isAgentReply)?.code ??
+      // Why the system refused to start it, such as EACCES.
+      chain.findLast((e) => typeof e.code === 'string')?.code,
+    exitCode: chain.find((e) => e.exitCode !== undefined)?.exitCode,
+  }
+}
+
+/** Whether the agent had to be started and could not be. */
+export function isStartFailure(error: unknown): boolean {
+  return errorChain(error).some(
+    ({ detailCode, message }) =>
+      detailCode === 'AGENT_STARTUP_FAILED' ||
+      detailCode === 'AGENT_SPAWN_ENOENT' ||
+      String(message).startsWith(QUOTES_COMMAND),
+  )
+}
+
+/** An error the agent answered with. Only JSON-RPC and aborts number theirs. */
+function isAgentReply(error: StartError): boolean {
+  return typeof error.code === 'number' && !(error instanceof DOMException)
 }
 
 function errorChain(error: unknown): StartError[] {
