@@ -5,6 +5,8 @@
  */
 
 import { describe, expect, it, mock } from 'bun:test'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
 import type { UIMessageChunk } from 'ai'
 import { ChatService } from '../../../src/api/services/chat-service'
 import type {
@@ -615,6 +617,7 @@ describe('ChatService ACP dispatch', () => {
     for (const turn of [
       { accessMode: 'full' as const, userWorkingDir: '/request/workspace' },
       { accessMode: 'auto' as const },
+      { accessMode: 'auto' as const, userWorkingDir: '~/project' },
     ]) {
       const response = await fixture.service.processMessage(
         {
@@ -634,6 +637,7 @@ describe('ChatService ACP dispatch', () => {
     expect(fixture.leases[0]?.pageRules).toEqual([
       ['full', '/request/workspace'],
       ['auto', '/agent/default'],
+      ['auto', join(homedir(), 'project')],
     ])
   })
 
