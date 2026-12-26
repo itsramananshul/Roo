@@ -16,10 +16,7 @@ import { quoteRequest } from './run-recovery'
 export const CONTINUE_AFTER_FAILURE_MESSAGE =
   'Your previous reply was cut off by an error, and the user asked you to try again. Continue the task from where you stopped. Do not repeat what you already said or redo steps that already succeeded. If you cannot tell whether an action went through (a submission, a message, a purchase), check before repeating it.'
 
-/**
- * Message metadata on a reply whose turn failed before it was finished, or on
- * the message itself when there was no reply at all.
- */
+/** Message metadata on a reply whose turn failed before it was finished. */
 export interface ReplyCutOffMetadata {
   replyCutOff: true
 }
@@ -172,11 +169,16 @@ export type RetryPlan =
       name?: UIMessage[]
     }
   /**
-   * It has no reply of its own and is not known to have failed, but a later
-   * request was answered: that reply may have done both (an older version did
-   * not record what the user added to a request).
+   * It has no reply of its own, but a later request was answered. That may
+   * have been "go on", or something added to it that an older version did not
+   * record, so it may be done. `note` asked to check before and got no answer.
    */
-  | { kind: 'unsure'; request: UIMessage; name: UIMessage[] }
+  | {
+      kind: 'unsure'
+      request: UIMessage
+      note?: UIMessage
+      name: UIMessage[]
+    }
   /** As far as the conversation shows, everything since has its reply. */
   | { kind: 'answered'; request: UIMessage; name: UIMessage[] }
 
@@ -215,8 +217,7 @@ export function planRetry(
     if (settled.has(requestIn(opener).id)) continue
     const since = restOfTurn(messages, index)
     if (asksSomething(opener) && !since.some(isReply)) {
-      const mayBeDone =
-        !isBrokenReply(opener) && messages.slice(index).some(isReply)
+      const mayBeDone = messages.slice(index).some(isReply)
       return mayBeDone
         ? {
             kind: 'unsure',
@@ -233,6 +234,14 @@ export function planRetry(
     const about = requestIndex(messages, index)
     const asked = messages[about]
     if (!asked) continue
+    if (isNote && asksToCheck(messages, asked, last)) {
+      return {
+        kind: 'unsure',
+        request: asked,
+        note: last,
+        name: withAdditions(messages, asked),
+      }
+    }
     const isLast = messages.every(
       (message, at) =>
         at <= about ||
@@ -247,6 +256,26 @@ export function planRetry(
     }
   }
   return { kind: 'answered', request, name: withAdditions(messages, request) }
+}
+
+/** Whether a note to go on was about a request with no broken reply. */
+function asksToCheck(
+  messages: readonly UIMessage[],
+  request: UIMessage,
+  note: UIMessage,
+): boolean {
+  const metadata = note.metadata as Record<string, unknown> | undefined
+  if (metadata?.turnContinued !== true) return false
+  const about = messages.indexOf(request)
+  const reply = messages.findLast(
+    (message, index) =>
+      isReply(message) &&
+      requestIndex(
+        messages,
+        messages.slice(0, index).findLastIndex(opensTurn),
+      ) === about,
+  )
+  return !reply || !isBrokenReply(reply)
 }
 
 function isBrokenReply(message: UIMessage): boolean {
@@ -268,5 +297,5 @@ export function continueMessage(
       : `${first}\n\nThe user then added this, which counts where it differs: ${added.join(', then ')}`
   return plan.kind === 'continue'
     ? `Your reply to this earlier request was cut off by an error, and the user asked you to try again: ${asked}\n\nContinue that task from where you stopped. Do not repeat what you already said or redo steps that already succeeded. If you cannot tell whether an action went through (a submission, a message, a purchase), check before repeating it.`
-    : `The user asked you to try again, because they may not have received all of your reply to this request: ${asked}\n\nIf that task is finished, do none of it again and only say briefly what the result was. If it is not, continue from where you stopped. If you cannot tell whether an action went through (a submission, a message, a purchase), check before repeating it.`
+    : `The user asked you to try again, because they may not have received all of your reply to this request: ${asked}\n\nIf that task is finished, do none of it again and only say briefly what the result was. If it is not, ${plan.kind === 'unsure' ? 'do it now, or ' : ''}continue from where you stopped. If you cannot tell whether an action went through (a submission, a message, a purchase), check before repeating it.`
 }
