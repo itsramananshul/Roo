@@ -191,6 +191,9 @@ function fakePage(
         arguments?: { value: unknown }[]
       }) => {
         if (call.objectId !== '1') {
+          if (!call.functionDeclaration.includes('this.click()')) {
+            return { result: {} }
+          }
           chosen = true
           choose(document)
           return { result: {} }
@@ -307,7 +310,13 @@ describe('whose options they are', () => {
    */
   function pageWithLists(
     others: string,
-    options: { delay?: number; open?: boolean; controls?: boolean },
+    options: {
+      delay?: number
+      open?: boolean
+      controls?: boolean
+      /** How long the new list slides down before it is in place. */
+      slide?: number
+    },
   ) {
     const own =
       '<div role="listbox" id="own"><p role="option">Open</p><p role="option">Closed</p><p role="option">Other</p></div>'
@@ -336,14 +345,23 @@ describe('whose options they are', () => {
         ...[...element.children].flatMap(axNodes),
       ]
     }
+    let shownAt = 0
+    /** How far above its place the list still is. */
+    const above = () => {
+      const slide = options.slide ?? 0
+      const left = shownAt + slide - performance.now()
+      return shownAt && left > 0 ? Math.round((left / slide) * 300) : 0
+    }
     const clicked: string[] = []
     const click = (element: Element) => {
       if (element.id !== 'c') {
         const list = element.closest('[role=listbox],select')
         clicked.push(`${list?.id}: ${element.textContent}`)
+        if (list?.id === 'own') control.textContent = element.textContent
         return
       }
       setTimeout(() => {
+        shownAt = performance.now()
         document.body.insertAdjacentHTML('beforeend', own)
       }, options.delay ?? 0)
     }
@@ -359,14 +377,17 @@ describe('whose options they are', () => {
         scrollIntoViewIfNeeded: async () => {},
         // Every element is a row of its own, 10 high.
         getContentQuads: async (node: { backendNodeId: number }) => {
-          const y = node.backendNodeId * 10
+          const y = node.backendNodeId * 10 - above()
           return { quads: [[0, y, 50, y, 50, y + 10, 0, y + 10]] }
         },
       },
       Input: {
         dispatchMouseEvent: async (event: { type: string; y: number }) => {
           if (event.type !== 'mouseReleased') return
-          click(elements[Math.floor(event.y / 10) - 1] as Element)
+          await Bun.sleep(options.slide ? 30 : 0)
+          const row = Math.floor((event.y + above()) / 10)
+          const hit = elements[row - 1]
+          if (hit) click(hit)
         },
       },
       Accessibility: {
@@ -382,14 +403,22 @@ describe('whose options they are', () => {
         callFunctionOn: async (call: {
           functionDeclaration: string
           objectId: string
+          arguments: { value: unknown }[]
         }) => {
           const element = elements[Number(call.objectId) - 1] as Element
-          // linkedom has no CSS.escape.
+          Object.assign(element, {
+            getBoundingClientRect: () => ({ top: -above() }),
+          })
+          // linkedom has neither CSS.escape nor frames.
           const fn = new Function(
             'CSS',
+            'requestAnimationFrame',
             `return (${call.functionDeclaration})`,
-          )({ escape: (id: string) => id })
-          return { result: { value: fn.call(element) } }
+          )({ escape: (id: string) => id }, (next: () => void) =>
+            setTimeout(next, 16),
+          )
+          const args = call.arguments.map((a) => a.value)
+          return { result: { value: await fn.apply(element, args) } }
         },
       },
     } as unknown as ProtocolApi
@@ -414,6 +443,12 @@ describe('whose options they are', () => {
         expect(page.clicked).toEqual([`own: ${value}`])
       }
     }
+  })
+
+  it('clicks the option once its list has stopped moving', async () => {
+    const page = pageWithLists('', { slide: 300 })
+    expect(await page.select('Closed')).toMatchObject({ ok: true })
+    expect(page.clicked).toEqual(['own: Closed'])
   })
 
   it('leaves out other controls when the list is open already', async () => {
