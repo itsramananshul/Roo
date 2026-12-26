@@ -193,6 +193,46 @@ describe('a damaged database', () => {
     })
   })
 
+  it('a page inside a chat of an older version: its other messages come over', async () => {
+    const { dbPath } = makeDatabase()
+    const running = open({ dbPath })
+    const old = Array.from({ length: 9 }, (_, index) => ({
+      id: `old-${index}`,
+      role: 'user',
+      content: `needle-${index} ${'filler '.repeat(900)}`,
+    }))
+    const odd = { id: 'odd', role: 'user', parts: [null, { text: 'asked' }] }
+    const replies = old.map((reply) => ({ ...reply, role: 'assistant' }))
+    for (const [id, messages] of [
+      ['old', old],
+      ['odd', [odd, ...replies]],
+    ] as const) {
+      running.db
+        .insert(conversations)
+        .values({ ...chatRow(0), id, messages: messages as never })
+        .run()
+    }
+    running.sqlite.exec('PRAGMA wal_checkpoint(TRUNCATE)')
+    running.sqlite.close()
+    damage(dbPath, (file) => {
+      file.fill(0x5a, 0, 100)
+      const first = file.indexOf('needle-5')
+      for (const at of [first, file.indexOf('needle-5', first + 1)]) {
+        randomise(file, Math.floor(at / PAGE) * PAGE, PAGE)
+      }
+    })
+
+    const store = new DbConversationStore({ db: open({ dbPath }).db })
+    const [chat, other] = [await store.get('old'), await store.get('odd')]
+    // The page also has the end of message 4.
+    expect(chat?.messages.slice(0, 4).map(({ id }) => id)).toEqual(
+      old.slice(0, 4).map(({ id }) => id),
+    )
+    expect(chat?.lastUserMessage).toStartWith('needle-')
+    expect(other?.messages.length).toBeGreaterThanOrEqual(4)
+    expect(other?.lastUserMessage).toBe('asked')
+  })
+
   it('the list of migrations: no migration runs twice', () => {
     for (const at of [2048, 2560, 3584]) {
       const { dbPath, dir } = makeDatabase()

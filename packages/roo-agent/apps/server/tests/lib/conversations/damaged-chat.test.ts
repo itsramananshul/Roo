@@ -209,6 +209,32 @@ describe('a chat whose stored text is damaged', () => {
     expect(readNotice(folder)).toBeNull()
   })
 
+  it('keeps its whole messages of an older version too', async () => {
+    const old = [
+      { id: 'old-1', role: 'user', content: 'old words' },
+      { id: 'old-2', role: 'assistant', parts: null, content: null },
+    ] as unknown as UIMessage[]
+    // What a tool gave back is no message, also when it has a role.
+    const page = [
+      { id: 'b', role: 'button', content: 'Send' },
+      { id: 'c', role: 'user' },
+    ]
+    const broken = {
+      id: 'broken',
+      role: 'assistant',
+      parts: [{ type: 'tool-page', toolCallId: 't', output: page }],
+    } as unknown as UIMessage
+    await store.save({
+      id: 'mixed',
+      messages: [...old, broken, message('new', 'new words')],
+      targetType: 'browseros',
+    })
+    punchHole('mixed', 'broken')
+
+    expect(ids(await store.get('mixed'))).toEqual(['old-1', 'old-2', 'new'])
+    expect(kept()).toHaveLength(1)
+  })
+
   it('is not one whose user wrote the character for unreadable text', async () => {
     await store.save({
       id: 'chat',
