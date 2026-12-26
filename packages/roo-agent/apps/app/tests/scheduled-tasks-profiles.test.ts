@@ -1,0 +1,364 @@
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  setDefaultTimeout,
+} from 'bun:test'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+
+/**
+ * Several open browser profiles share one server and its scheduled tasks.
+ * Each profile here is a process of its own running the real background code
+ * against the real server routes; killing it is closing the profile.
+ */
+
+const SERVER = resolve(
+  import.meta.dir,
+  '../../server/tests/__fixtures__/scheduled-runs-server.ts',
+)
+const PROFILE = resolve(import.meta.dir, 'profile-process.ts')
+const APP_DIR = resolve(import.meta.dir, '..')
+const JOB_ID = 'job-1'
+
+interface Run {
+  id: string
+  status: string
+  attempt: number
+  result: string | null
+  error: string | null
+}
+
+type Child = ReturnType<typeof Bun.spawn>
+
+let dir: string
+let port: number
+let children: Child[] = []
+
+function start(args: string[], onMessage: (message: never) => void): Child {
+  const child = Bun.spawn([process.execPath, ...args], {
+    cwd: APP_DIR,
+    ipc: onMessage as (message: unknown) => void,
+    stdout: 'ignore',
+    stderr: 'ignore',
+  })
+  children.push(child)
+  return child
+}
+
+class Profile {
+  private nextId = 0
+  private readonly replies = new Map<number, (result: never) => void>()
+
+  private constructor(private readonly name: string) {}
+
+  private child!: Child
+
+  static async open(name: string, apps: string[] = []): Promise<Profile> {
+    if (apps.length > 0) {
+      const mcpServers = apps.map((app) => ({
+        id: app,
+        displayName: app,
+        type: 'managed',
+        managedServerName: app,
+      }))
+      writeFileSync(
+        join(dir, `${name}.json`),
+        JSON.stringify({ storage: { mcpServers }, alarms: {} }),
+      )
+    }
+    const profile = new Profile(name)
+    await profile.reopen()
+    return profile
+  }
+
+  async reopen(): Promise<void> {
+    const before = await connections()
+    const ready = Promise.withResolvers<void>()
+    this.child = start(
+      [PROFILE, String(port), join(dir, `${this.name}.json`)],
+      (message: { ready?: true; id?: number; result?: never }) => {
+        if (message.ready) ready.resolve()
+        else this.replies.get(message.id ?? -1)?.(message.result as never)
+      },
+    )
+    await ready.promise
+    await until(async () => (await connections()) > before)
+  }
+
+  private ask<T>(op: string, name?: string): Promise<T> {
+    const id = this.nextId++
+    const reply = Promise.withResolvers<T>()
+    this.replies.set(id, reply.resolve as (result: never) => void)
+    this.child.send({ id, op, name })
+    return reply.promise
+  }
+
+  fire = (name: string) => this.ask<null>('fire', name)
+  fireDue = (jobId = JOB_ID) => this.fire(`scheduled-job-${jobId}`)
+  startup = () => this.ask<null>('startup')
+  alarms = () => this.ask<string[]>('alarms')
+  notifications = () => this.ask<string[]>('notifications')
+  profileId = () => this.ask<string>('profileId')
+
+  /** The pending alarm of that kind, fired as soon as it is there. */
+  async fireNext(kind: 'watch' | 'retry'): Promise<void> {
+    const prefix = `scheduled-${kind}:`
+    const pending = await until(async () =>
+      (await this.alarms()).find((name) => name.startsWith(prefix)),
+    )
+    await this.fire(pending)
+  }
+
+  /** The whole profile goes away at once, as in a crash or a closed window. */
+  async close(): Promise<void> {
+    this.child.kill('SIGKILL')
+    await this.child.exited
+  }
+}
+
+async function until<T>(
+  read: () => Promise<T | undefined | null | false>,
+): Promise<T> {
+  const deadline = Date.now() + 10_000
+  while (Date.now() < deadline) {
+    const value = await read()
+    if (value) return value
+    await Bun.sleep(20)
+  }
+  throw new Error('Timed out')
+}
+
+async function call<T>(path: string, method = 'GET', body?: unknown) {
+  const response = await fetch(`http://127.0.0.1:${port}${path}`, {
+    method,
+    ...(body !== undefined && {
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    }),
+  })
+  return (await response.json()) as T
+}
+
+const saveJob = (job: Record<string, unknown> = {}, id = JOB_ID) =>
+  call(`/scheduled-jobs/${id}`, 'PUT', {
+    name: 'Report',
+    query: 'send the report',
+    scheduleType: 'daily',
+    scheduleTime: '00:00',
+    ...job,
+  })
+
+const connections = () => call<number>('/test/connections')
+const chats = () =>
+  call<Array<{ conversationId: string; apps: string[] }>>('/test/chats')
+const runs = async () =>
+  (await call<{ runs: Run[] }>('/scheduled-job-runs')).runs
+const statuses = async () => (await runs()).map((run) => run.status).sort()
+const chatCount = (count: number) =>
+  until(async () => (await chats()).length === count)
+const endChat = async (index: number, error?: string) =>
+  call('/test/end', 'POST', {
+    conversationId: (await chats())[index]?.conversationId,
+    error,
+  })
+const runsBecome = (...expected: string[]) =>
+  until(async () => (await statuses()).join() === expected.join())
+
+setDefaultTimeout(60_000)
+
+beforeEach(async () => {
+  dir = mkdtempSync(join(tmpdir(), 'roo-profiles-'))
+  port = await new Promise<number>((done) =>
+    start([SERVER, join(dir, 'roo.sqlite')], (message: { port: number }) =>
+      done(message.port),
+    ),
+  )
+})
+
+afterEach(async () => {
+  for (const child of children) child.kill('SIGKILL')
+  await Promise.all(children.map((child) => child.exited))
+  children = []
+  rmSync(dir, { recursive: true, force: true })
+})
+
+describe('a scheduled task with two browser profiles open', () => {
+  it('runs once', async () => {
+    await saveJob()
+    const [a, b] = [await Profile.open('a'), await Profile.open('b')]
+    await a.fireDue()
+    await chatCount(1)
+    await b.fireDue()
+    await Bun.sleep(200)
+    expect(await chats()).toHaveLength(1)
+    await b.fireNext('watch')
+    await endChat(0)
+    await runsBecome('completed')
+    // Told that it is done, the other profile stops asking.
+    await b.fireNext('watch')
+    await Bun.sleep(200)
+    expect((await b.alarms()).join()).not.toContain('watch')
+    expect(await chats()).toHaveLength(1)
+  })
+
+  it('is finished by the other profile when the first one closes', async () => {
+    await saveJob()
+    const [a, b] = [await Profile.open('a'), await Profile.open('b')]
+    await a.fireDue()
+    await chatCount(1)
+    await b.fireDue()
+    await a.close()
+    await until(async () => (await runs())[0]?.error?.startsWith('Interrupted'))
+
+    await b.fireNext('watch')
+    await runsBecome('running')
+    await endChat(0)
+    await runsBecome('completed')
+    // The agent was still at work on the server, so nothing was done twice.
+    expect(await chats()).toHaveLength(1)
+    expect((await runs())[0]).toMatchObject({
+      result: 'the report',
+      error: null,
+    })
+  })
+
+  it('is taken over after the other profile restarted too', async () => {
+    await saveJob()
+    const [a, b] = [await Profile.open('a'), await Profile.open('b')]
+    await a.fireDue()
+    await chatCount(1)
+    await b.fireDue()
+    await until(async () => (await b.alarms()).join().includes('watch'))
+    await a.close()
+    await b.close()
+    await b.reopen()
+    await b.startup()
+    await until(async () => (await runs())[0]?.status === 'failed')
+    await b.fireNext('watch')
+    await endChat(0)
+    await runsBecome('completed')
+  })
+
+  it('leaves a retry to its profile, or to the other when it closed', async () => {
+    await saveJob()
+    const [a, b] = [await Profile.open('a'), await Profile.open('b')]
+    await a.fireDue()
+    await chatCount(1)
+    await b.fireDue()
+    await endChat(0, 'model unavailable')
+    await until(async () => (await a.alarms()).join().includes('retry'))
+    await b.fireNext('watch')
+    await until(async () => (await b.alarms()).join().includes('watch'))
+    expect(await chats()).toHaveLength(1)
+
+    await a.close()
+    await call('/test/advance', 'POST', { minutes: 2 })
+    await b.fireNext('watch')
+    await chatCount(2)
+    await endChat(1)
+    await runsBecome('completed', 'failed')
+    expect((await runs()).find((run) => run.attempt === 2)?.status).toBe(
+      'completed',
+    )
+  })
+
+  it('gives up once, after the last retry', async () => {
+    await saveJob({ maxRetries: 1 })
+    const [a, b] = [await Profile.open('a'), await Profile.open('b')]
+    await a.fireDue()
+    await chatCount(1)
+    await b.fireDue()
+    await endChat(0, 'model unavailable')
+    await a.fireNext('retry')
+    await chatCount(2)
+    await endChat(1, 'model unavailable')
+    await until(async () => (await a.notifications()).length === 1)
+    await b.fireNext('watch')
+    await Bun.sleep(200)
+    expect(await chats()).toHaveLength(2)
+    expect(await b.notifications()).toEqual([])
+  })
+
+  it('runs in the profile it was made in, with the apps of that profile', async () => {
+    const a = await Profile.open('a', ['gmail'])
+    const b = await Profile.open('b')
+    await saveJob({ homeProfileId: await a.profileId() })
+    await b.fireDue()
+    await until(async () => (await b.alarms()).join().includes('watch'))
+    expect(await chats()).toHaveLength(0)
+    await a.fireDue()
+    await chatCount(1)
+    await b.fireNext('watch')
+    await Bun.sleep(200)
+    expect((await chats()).map((chat) => chat.apps)).toEqual([['gmail']])
+  })
+
+  it('waits for that profile through the interval of an hourly task', async () => {
+    const a = await Profile.open('a', ['gmail'])
+    const b = await Profile.open('b')
+    await saveJob({
+      scheduleType: 'hourly',
+      scheduleInterval: 1,
+      homeProfileId: await a.profileId(),
+    })
+    // Interval alarms go off at a different minute in each profile.
+    await b.fireDue()
+    await b.fireNext('watch')
+    await until(async () => (await b.alarms()).join().includes('watch'))
+    expect(await chats()).toHaveLength(0)
+    await a.fireDue()
+    await chatCount(1)
+    expect((await chats())[0]?.apps).toEqual(['gmail'])
+  })
+
+  it('runs elsewhere when the profile it was made in is closed or silent', async () => {
+    const a = await Profile.open('a', ['gmail'])
+    const b = await Profile.open('b')
+    await saveJob({ homeProfileId: await a.profileId() })
+    await b.fireDue()
+    await b.fireNext('watch')
+    await chatCount(1)
+
+    await saveJob({ homeProfileId: await a.profileId() }, 'job-2')
+    await a.close()
+    await b.fireDue('job-2')
+    await chatCount(2)
+  })
+
+  it('gives an older task to the profile that has connected apps', async () => {
+    await saveJob()
+    const b = await Profile.open('b')
+    const a = await Profile.open('a', ['gmail'])
+    await b.fireDue()
+    await until(async () => (await b.alarms()).join().includes('watch'))
+    await a.fireDue()
+    await chatCount(1)
+    expect((await chats())[0]?.apps).toEqual(['gmail'])
+  })
+})
+
+describe('a run whose browser profile is gone', () => {
+  it('stops showing as running, and a live one keeps going', async () => {
+    await saveJob({}, 'job-1')
+    await saveJob({}, 'job-2')
+    await saveJob({}, 'job-3')
+    const [a, b] = [await Profile.open('a'), await Profile.open('b')]
+    // Two at the same minute in one profile, and one in the other.
+    await Promise.all([a.fireDue('job-1'), a.fireDue('job-2')])
+    await b.fireDue('job-3')
+    await chatCount(3)
+    await runsBecome('running', 'running', 'running')
+    // Another profile starting must not touch them.
+    const c = await Profile.open('c')
+    await c.startup()
+    await Bun.sleep(300)
+    expect(await statuses()).toEqual(['running', 'running', 'running'])
+
+    await a.close()
+    await runsBecome('failed', 'failed', 'running')
+  })
+})

@@ -1,8 +1,11 @@
 import { beforeEach, describe, expect, it, mock } from 'bun:test'
+import { watchAlarmName } from '@/lib/schedules/retry'
 import type {
   ScheduledJob,
   ScheduledJobRun,
 } from '@/lib/schedules/scheduleTypes'
+import { scheduledSlot } from '@/lib/schedules/slots'
+import type { RunIdentity } from '@/modules/schedules/schedules.api'
 
 let jobs: ScheduledJob[] = []
 const runs = new Map<string, ScheduledJobRun>()
@@ -10,7 +13,22 @@ let chats = 0
 let failSaving: (run: ScheduledJobRun) => boolean = () => false
 const createdAlarms: string[] = []
 
+// Which profile gets a run is tested with real profiles and the real server
+// in tests/scheduled-tasks-profiles.test.ts; here it is always this one.
+mock.module('@/lib/schedules/thisWorker', () => ({
+  thisWorker: async () => ({ profileId: 'p', workerId: 'w', ownSetup: false }),
+}))
 mock.module('@/modules/schedules/schedules.api', () => ({
+  claimScheduledRun: async (_jobId: string, run: RunIdentity) => ({
+    state: 'granted',
+    run,
+    resumed: false,
+  }),
+  reportScheduledRunOutcome: async () => {},
+  listRunsWithLiveIdsOrNull: async () => ({
+    runs: [...runs.values()],
+    liveRunIds: [],
+  }),
   listScheduledJobsOrNull: async () => jobs,
   listScheduledJobRunsOrNull: async () => [...runs.values()],
   putScheduledJob: async () => {},
@@ -101,6 +119,25 @@ describe('a scheduled alarm', () => {
     await fire('f')
     failSaving = () => false
     expect(createdAlarms.filter((name) => name.includes('retry'))).toEqual([])
+  })
+
+  it('does not repeat what another profile did before the server restarted', async () => {
+    const watched = job('g')
+    jobs = [watched]
+    const slot = scheduledSlot(watched, new Date()) ?? ''
+    const watch = { name: watchAlarmName('g', slot) }
+    runs.set('theirs', {
+      id: 'theirs',
+      jobId: 'g',
+      status: 'completed',
+      startedAt: new Date().toISOString(),
+    })
+    await listeners[0]?.(watch)
+    expect(chats).toBe(0)
+
+    runs.clear()
+    await listeners[0]?.(watch)
+    expect(chats).toBe(1)
   })
 
   it('does not run a task paused or deleted from another profile', async () => {
