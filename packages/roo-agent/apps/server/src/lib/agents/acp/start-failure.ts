@@ -11,6 +11,7 @@ import {
   type ErrorPart,
   errorChain,
   isMarked,
+  mayQuoteAgent,
   stackSteps,
 } from './agent-errors'
 import { RooAgentError } from './roo-agent-error'
@@ -126,8 +127,8 @@ export function agentErrorLog(
  * The log fields where errors of an agent and of anything else arrive.
  *
  * Roo's own errors keep their words and their stack. An agent's are known by
- * the mark they got where they came in, or by quoting one that did. Those a
- * library lost on the way are known by the library's kinds of errors.
+ * the mark they got where they came in. Those a library lost on the way are
+ * known by the library's kinds of errors, and copies of their text by the text.
  */
 export function anyErrorLog(error: unknown): Record<string, unknown> {
   if (isOwnError(error) || isMarked(error) || isLibraryError(error)) {
@@ -137,6 +138,12 @@ export function anyErrorLog(error: unknown): Record<string, unknown> {
     return withoutWords(
       error,
       'An error of no known kind. Its words are left out of the log.',
+    )
+  }
+  if (mayQuoteAgent(error)) {
+    return withoutWords(
+      error,
+      'An error that may quote an agent. Its words are left out of the log.',
     )
   }
   if (error instanceof SyntaxError) {
@@ -198,10 +205,12 @@ function stackPlaces(error: Error | undefined): string[] | undefined {
 function isLibraryError(error: unknown): boolean {
   return (
     isStartFailure(error) ||
-    errorChain(error).some((e) =>
-      e instanceof Error
-        ? 'detailCode' in e || 'acp' in e || /^(Acp|RequestError$)/.test(e.name)
-        : isAgentReply(e),
+    errorChain(error).some(
+      (e) =>
+        isAgentReply(e) ||
+        'detailCode' in e ||
+        'acp' in e ||
+        (e instanceof Error && /^(Acp|RequestError$)/.test(e.name)),
     )
   )
 }

@@ -4,7 +4,15 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test'
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  setSystemTime,
+  spyOn,
+} from 'bun:test'
 import { AcpxError } from '@roo/acpx-ai-provider'
 import { Hono } from 'hono'
 import { createAcpxProbeRoutes } from '../../../../src/api/routes/acpx-probe'
@@ -96,7 +104,7 @@ describe('anyErrorLog', () => {
     ['a plain error', new Error('CDP not connected')],
     ['a wrapped one', new Error('No page', { cause: new Error('gone') })],
     ['one with a code', Object.assign(new Error('no'), { code: 'ENOENT' })],
-    ['one with a number', Object.assign(new Error('no'), { code: -32000 })],
+    ['several in one', new AggregateError([new Error('gone')], 'No page')],
     ['a bug', new TypeError('x is not a function')],
   ])("keeps the words and the stack of Roo's own: %s", (_, error) => {
     expect(anyErrorLog(error)).toEqual({
@@ -121,6 +129,7 @@ describe('anyErrorLog', () => {
         code: FAKE_KEY,
       }),
     ],
+    ['a numbered error', Object.assign(new Error(FAKE_KEY), { code: -32000 })],
     ['a string', FAKE_KEY],
     ['an object', { message: FAKE_KEY }],
     ['a text that could not be read', parseError(`{"a": ${FAKE_KEY}}`)],
@@ -166,7 +175,8 @@ describe('anyErrorLog', () => {
     it('says where such an error came from, and its code', () => {
       const error = Object.assign(new Error(words), { code: 'ENOENT' })
       expect(anyErrorLog(error)).toEqual({
-        error: 'The agent failed. Its own words are left out of the log.',
+        error:
+          'An error that may quote an agent. Its words are left out of the log.',
         kind: 'Error',
         code: 'ENOENT',
         at: expect.arrayContaining([
@@ -215,13 +225,109 @@ describe('anyErrorLog', () => {
     })
   })
 
-  it('forgets old words, but never the newest', () => {
-    const big = (key: string) => `${'x '.repeat(400_000)}${key}`
-    markAgentError(new Error(big('first-key-111222333')))
-    markAgentError(new Error(big('second-key-444555666')))
-    const log = (key: string) => anyErrorLog(new Error(`no ${key}`)).error
-    expect(log('first-key-111222333')).toBe('no first-key-111222333')
-    expect(log('second-key-444555666')).not.toContain('second-key')
+  it.each([
+    ['a text as its cause', (key: string) => new Error('x', { cause: key })],
+    [
+      'an error among several',
+      (key: string) => new AggregateError([new Error(key)], 'many'),
+    ],
+    [
+      'a cause seven deep',
+      (key: string) => {
+        let error = new Error(key)
+        for (let i = 0; i < 7; i++) error = new Error('x', { cause: error })
+        return error
+      },
+    ],
+    [
+      'data that holds itself',
+      (key: string) => {
+        const data: Record<string, unknown> = { key }
+        data.self = data
+        return Object.assign(new Error('x'), { data })
+      },
+    ],
+  ])('knows a key again from %s', (name, make) => {
+    const key = `fake-${name.replaceAll(' ', '-')}-0123456789`
+    expect(anyErrorLog(new Error(key)).error).toBe(key)
+    markAgentError(make(key))
+    expect(JSON.stringify(anyErrorLog(new Error(key)))).not.toContain(key)
+  })
+
+  it('hides an error that collects one of an agent', () => {
+    const agents = new Error('no')
+    markAgentError(agents)
+    const log = anyErrorLog(new AggregateError([new Error('x'), agents], 'All'))
+    expect(log.error).not.toContain('All')
+  })
+
+  describe('after an agent said more than is remembered', () => {
+    const START = new Date('2030-01-01T00:00:00Z').getTime()
+    let hour = 0
+    const own = () => anyErrorLog(new Error('CDP not connected')).error
+    const texts = (count: number, make = (i: number) => `text${1e8 + i}`) =>
+      Array.from({ length: count }, (_, i) => make(i))
+    const withData = (data: unknown) => Object.assign(new Error('x'), { data })
+
+    // Each case starts long after the one before it.
+    beforeEach(() => {
+      setSystemTime(START + ++hour * 3_600_000)
+    })
+    afterEach(() => {
+      setSystemTime()
+    })
+
+    it.each([
+      ['one long text', () => new Error('x '.repeat(3_000_000))],
+      ['many short texts', () => withData(texts(200_000))],
+      [
+        'many names',
+        () => withData(Object.fromEntries(texts(200_000).entries())),
+      ],
+      ['many lists', () => withData(texts(400).map(() => texts(400)))],
+      [
+        'many short errors',
+        () => {
+          for (const text of texts(3_000)) markAgentError(new Error(text))
+          return new Error('x')
+        },
+      ],
+      [
+        'many long errors',
+        () => {
+          for (const text of texts(3_000, (i) => `${i} `.repeat(500)))
+            markAgentError(new Error(text))
+          return new Error('x')
+        },
+      ],
+    ])('%s: hides every error for a minute, quickly', (_, make) => {
+      expect(own()).toBe('CDP not connected')
+      const error = make()
+      const before = process.cpuUsage()
+      markAgentError(error)
+      expect(own()).toContain('left out of the log')
+      const { user, system } = process.cpuUsage(before)
+      // Far above what it takes, far below what it took: seconds.
+      expect((user + system) / 1000).toBeLessThan(200)
+      setSystemTime(Date.now() + 61_000)
+      expect(own()).toBe('CDP not connected')
+    })
+
+    it('forgets the oldest words of a long day without hiding anything', () => {
+      for (let i = 0; i < 100; i++) {
+        markAgentError(new Error(`failure-${1e6 + i} ${'x '.repeat(2_000)}`))
+        setSystemTime(Date.now() + 61_000)
+        expect(own()).toBe('CDP not connected')
+      }
+      const log = (i: number) => anyErrorLog(new Error(`failure-${1e6 + i}`))
+      expect(log(0).error).toBe('failure-1000000')
+      expect(log(99).error).toContain('left out of the log')
+    })
+  })
+
+  it('hides the words of an error too long to compare', () => {
+    const log = anyErrorLog(new Error('word '.repeat(2_000)))
+    expect(log.error).toContain('left out of the log')
   })
 })
 
