@@ -145,6 +145,10 @@ export function otherAgentRefusal(
   return `${tool}: page ${pageId} is in use by another agent${claim ? ` (${claim.label})` : ''}. Agents never touch each other's tabs; work in your own pages (tabs action="new").`
 }
 
+/** What the agent can do about a page of its own that asks "Leave site?". */
+export const LEAVE_DIALOG_HINT =
+  'Answer it with `dialog`: accept closes the tab and loses that work, dismiss keeps the tab open.'
+
 /** What to do about a user tab the user asked to have closed. */
 export const CLOSE_APPROVAL_HINT =
   'If the user asked you to close it, ask once with ask_user kind "approval" and close_pages listing every page to close; after they approve, close'

@@ -1,9 +1,10 @@
 import type { PopupRecord } from '@roo/browser-core/core/page-ui'
+import { PageStillOpenError } from '@roo/browser-core/core/pages'
 import type { BrowserSession } from '@roo/browser-core/core/session'
 import { z } from 'zod/v4'
 import { defineTool, errorResult, textResult } from './framework'
 import { pageUiOf } from './page-ui-notes'
-import { pageHeldByOther } from './tab-guard'
+import { LEAVE_DIALOG_HINT, pageHeldByOther } from './tab-guard'
 
 /**
  * `popups`: tabs and windows that pages opened (window.open, target=_blank,
@@ -106,7 +107,16 @@ export const popups = defineTool({
         `popups close: page ${args.page} is not a popup a page opened. Use popups list, or tabs close for other tabs.`,
       )
     }
-    await ctx.session.pages.close(args.page)
+    try {
+      await ctx.session.pages.close(args.page)
+    } catch (error) {
+      if (error instanceof PageStillOpenError && error.askingToLeave) {
+        return errorResult(
+          `popups close: ${error.message} ${LEAVE_DIALOG_HINT}`,
+        )
+      }
+      throw error
+    }
     return textResult(`Closed popup page ${args.page}.`, {
       page: args.page,
       closed: true,

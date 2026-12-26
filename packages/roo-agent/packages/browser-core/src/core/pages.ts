@@ -52,6 +52,8 @@ export interface PageManagerHooks {
    * domain enables that a dialog blocks.
    */
   watchDialog?: (pageId: number, listener: () => void) => () => void
+  /** Whether the page's "Leave site?" (beforeunload) dialog is open. */
+  isAskingToLeave?: (pageId: number) => boolean
 }
 
 /**
@@ -87,6 +89,27 @@ export class PageUnresponsiveError extends Error {
         : `Page ${pageId} (${url || 'unknown url'}) is not responding: its main thread is blocked, most likely by a JavaScript alert/confirm/prompt that was already open before the agent attached, or by a script that keeps it busy. The browser does not let a new debugger session read or answer that dialog. Ask the user to answer it in the tab, or discard it by reloading (navigate action="reload", page=${pageId}; unsaved page state is lost). If the page is only busy, retry.`,
     )
     this.name = 'PageUnresponsiveError'
+  }
+}
+
+/** How long close waits for the tab to go away or to ask "Leave site?". */
+const CLOSE_WAIT_MS = 3_000
+
+/**
+ * Browser.closeTab only starts the close: the page may still ask "Leave
+ * site?" about unsaved work, and the tab stays until that is answered.
+ */
+export class PageStillOpenError extends Error {
+  constructor(
+    readonly pageId: number,
+    readonly askingToLeave: boolean,
+  ) {
+    super(
+      askingToLeave
+        ? `Page ${pageId} is still open: it asks "Leave site?" because it may hold unsaved work.`
+        : `Page ${pageId} has not closed yet. Check tabs action="list" in a moment.`,
+    )
+    this.name = 'PageStillOpenError'
   }
 }
 
@@ -337,14 +360,37 @@ export class PageManager {
     return pageId
   }
 
+  /** Throws PageStillOpenError, keeping the page, when the tab does not close. */
   async close(pageId: number): Promise<void> {
+    if (!this.pages.has(pageId)) throw new Error(`Unknown page ${pageId}.`)
+    // Only a session attached before the dialog opens hears of it and can
+    // answer it. A page that cannot be attached is closed all the same.
+    await this.getSession(pageId, { allowUnresponsive: true }).catch(() => {})
     const info = this.pages.get(pageId)
-    if (!info) throw new Error(`Unknown page ${pageId}.`)
+    if (!info) return
     await this.cdp.Browser.closeTab({ tabId: info.tabId })
+    await this.waitUntilClosed(pageId, info.tabId)
     this.pages.delete(pageId)
     this.sessions.delete(info.targetId)
     this.attaching.delete(info.targetId)
     this.hooks.onPageDetached?.(pageId)
+  }
+
+  private async waitUntilClosed(pageId: number, tabId: number): Promise<void> {
+    const deadline = Date.now() + CLOSE_WAIT_MS
+    for (;;) {
+      try {
+        const { tab } = await this.cdp.Browser.getTabInfo({ tabId })
+        if (!tab) return
+      } catch {
+        return
+      }
+      const asking = this.hooks.isAskingToLeave?.(pageId) ?? false
+      if (asking || Date.now() >= deadline) {
+        throw new PageStillOpenError(pageId, asking)
+      }
+      await delay(50)
+    }
   }
 
   /**
