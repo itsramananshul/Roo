@@ -89,6 +89,11 @@ export interface AcpAgentStreamInput {
   persist?: boolean
   messages: UIMessage[]
   browserContext?: BrowserContext
+  /**
+   * A scheduled run. The caller ends its session with `discard`, so between
+   * its turns it never takes the place of a chat's warm session.
+   */
+  scheduled?: boolean
   abortSignal?: AbortSignal
   /**
    * Called right before the first prompt of this turn is sent. An earlier turn
@@ -316,6 +321,11 @@ export class AcpAgentRuntime {
     string,
     { discardPersistentState?: boolean }
   >()
+  /**
+   * The latest turn of each scheduled run until `discard` ends its session.
+   * `started` settles when its agent runs, or was stopped while starting.
+   */
+  private readonly scheduled = new Map<string, { started: Promise<void> }>()
   /** Session keys currently being prepared by `warm`, so a turn can await them. */
   private readonly warming = new Map<string, PendingSetup>()
   /**
@@ -446,6 +456,9 @@ export class AcpAgentRuntime {
           await recover(error)
         }
       })()
+      if (input.scheduled) {
+        this.scheduled.set(sessionKey, { started: setup.done.catch(() => {}) })
+      }
       await untilAborted(setup.done, input.abortSignal)
       input.onAgentReady?.()
 
@@ -917,6 +930,28 @@ export class AcpAgentRuntime {
   }
 
   /**
+   * Ends the session of a scheduled run, which is never continued, and forgets
+   * its record. The agent is not asked to close the session: many CLIs cannot,
+   * and acpx would start one that has already gone just to ask it.
+   */
+  async discard(agentId: string, conversationId: string): Promise<void> {
+    const sessionKey = deriveAcpSessionKey(agentId, conversationId)
+    const turn = this.scheduled.get(sessionKey)
+    if (!turn) return
+    // A newer turn of the run uses the session now, and has it ended later.
+    const isTakenOver = () => this.scheduled.get(sessionKey) !== turn
+    await turn.started
+    if (isTakenOver()) return
+    this.endAfterStop(agentId, conversationId)
+    await this.evicting.get(sessionKey)
+    if (isTakenOver()) return
+    this.scheduled.delete(sessionKey)
+    this.unsaved.delete(sessionKey)
+    this.unansweredChats.delete(sessionKey)
+    this.refusedAccounts.delete(sessionKey)
+  }
+
+  /**
    * Closes the agent's sessions. With `letTurnsFinish`, one that is running a
    * turn is closed when that turn ends, so its reply is not cut off.
    */
@@ -1241,13 +1276,17 @@ export class AcpAgentRuntime {
    *
    * Only sessions with no turn in flight and no warm-up in progress count as
    * idle; a busy session is skipped, never closed, so eviction cannot cut off
-   * a running turn or a process a turn is about to use. Closing releases the
+   * a running turn or a process a turn is about to use. A scheduled run's
+   * session is skipped too, because `discard` ends it. Closing releases the
    * process but keeps acpx's persistent record, so `acquireSession` resumes it
    * on the conversation's next message.
    */
   private evictIdleSessions(): void {
     const idle = [...this.sessions.keys()].filter(
-      (key) => !this.activeTurns.has(key) && !this.warming.has(key),
+      (key) =>
+        !this.activeTurns.has(key) &&
+        !this.warming.has(key) &&
+        !this.scheduled.has(key),
     )
     const excess = idle.length - this.maxIdleSessions
     for (const sessionKey of idle.slice(0, Math.max(0, excess))) {
