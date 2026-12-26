@@ -628,6 +628,39 @@ const POSTAL_PATTERNS: readonly RegExp[] = [
 ]
 
 /**
+ * What the last part of an address is. "CO", "DE" and "Georgia" are states as
+ * well as countries: the way the rest is written tells which. When it does
+ * not ("Atlanta, Georgia"), neither is claimed.
+ */
+function lastPartOf(
+  parts: readonly string[],
+): 'country' | 'region' | 'unclear' | undefined {
+  const last = parts[parts.length - 1]
+  if (parts.length < 2 || !resolveCountry(last)) return undefined
+  if (!resolveRegion(last)) return 'country'
+  const before = parts[parts.length - 2]
+  // "10115 Berlin, DE", "1012 AB Amsterdam, NL", "Bangalore 560001, IN".
+  if (parts.length > 2 && /^(?:[A-Z]{1,2}-)?\d{4,6}\s/.test(before))
+    return 'country'
+  if (/(?<!\d)\d{6}(?!\d)/.test(before)) return 'country'
+  const rest = parts.slice(0, -1)
+  // "12 Oak St" and "PO Box 9", but "Hauptstr. 5".
+  if (
+    rest.some((part) => /^(?:\d+[a-z]?\s+\D|p\.?\s?o\.?\s?box\b)/i.test(part))
+  )
+    return 'region'
+  if (rest.some((part) => /^\D+\s\d+\s?[a-z]?$/i.test(part))) return 'country'
+  return 'unclear'
+}
+
+/** Takes a country, or a state that may be read as one, off the end. */
+function takeCountry(parts: string[]): ParsedAddress {
+  const kind = lastPartOf(parts)
+  const last = kind && parts.pop()
+  return kind === 'country' || kind === 'region' ? { [kind]: last } : {}
+}
+
+/**
  * Splits a one-line or multi-line postal address into parts. Best effort:
  * the plan reports these derived parts with reduced confidence.
  */
@@ -636,13 +669,8 @@ export function parseAddress(raw: string): ParsedAddress {
     .split(/\n|,|;/)
     .map((part) => part.trim())
     .filter(Boolean)
-  const result: ParsedAddress = {}
+  const result = takeCountry(parts)
   if (parts.length === 0) return result
-  const last = parts[parts.length - 1]
-  if (parts.length > 1 && resolveCountry(last)) {
-    result.country = last
-    parts.pop()
-  }
   // Walk from the end: the postal code and city usually share the last part.
   for (let index = parts.length - 1; index >= 1; index--) {
     const part = parts[index]
@@ -667,7 +695,7 @@ export function parseAddress(raw: string): ParsedAddress {
   }
   if (!result.city && parts.length > 1) {
     const candidate = parts[parts.length - 1]
-    if (resolveRegion(candidate) && parts.length > 2) {
+    if (!result.region && resolveRegion(candidate) && parts.length > 2) {
       result.region = candidate
       parts.pop()
     }
