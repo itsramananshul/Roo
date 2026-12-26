@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
 import type { AXNode } from '../snapshot/ax-types'
-import { RefMap } from '../snapshot/refs'
+import { type RefEntry, RefMap } from '../snapshot/refs'
 import { renderSnapshot } from '../snapshot/render'
 import { resolveRefEntry } from './resolve'
 
@@ -11,18 +11,21 @@ import { resolveRefEntry } from './resolve'
 function stubSession(opts: {
   live: Set<number>
   axTree?: AXNode[]
+  markup?: string
   releases?: string[]
   /** Nodes taken out of the page that the browser has not cleaned up yet. */
   detached?: Set<number>
 }): ProtocolApi {
   return {
     DOM: {
+      getOuterHTML: async () => ({ outerHTML: opts.markup ?? '' }),
       resolveNode: async ({ backendNodeId }: { backendNodeId: number }) =>
         opts.live.has(backendNodeId)
           ? { object: { objectId: `obj-${backendNodeId}` } }
           : Promise.reject(new Error('No node with given id')),
     },
     Accessibility: {
+      getRootAXNode: async () => ({ node: { backendDOMNodeId: 1 } }),
       getFullAXTree: async () => ({ nodes: opts.axTree ?? [] }),
     },
     Runtime: {
@@ -47,29 +50,53 @@ function ax(nodeId: string, role: string, name: string, id?: number): AXNode {
   }
 }
 
-/** A list of people, each with a Delete button; `firstId` is the first button's node. */
-function peopleTree(names: string[], firstId: number): AXNode[] {
-  const rows = names.map((name, i) => [
-    ax(`text${i}`, 'StaticText', name),
-    ax(`del${i}`, 'button', 'Delete', firstId + i),
-  ])
-  return [
-    {
-      nodeId: 'root',
-      role: { type: 'role', value: 'RootWebArea' },
-      childIds: rows.flat().map((node) => node.nodeId),
-    },
-    ...rows.flat(),
-  ]
+/** One thing in a list: what a screen reader hears, and what only the eye sees. */
+interface Row {
+  text: string
+  button: string
+  look?: string
+  checked?: boolean
 }
 
-/** Refs of the Delete buttons of a snapshot of those people. */
-function snapshotOf(names: string[], firstId: number) {
+const rows = (...names: string[]): Row[] =>
+  names.map((name) => ({ text: name, button: `Delete ${name}` }))
+
+/** A page of rows, each with a button; `firstId` is the first button's node. */
+function pageOf(list: Row[], firstId: number) {
+  const nodes = list.flatMap((row, i) => [
+    {
+      ...ax(`text${i}`, 'checkbox', row.text),
+      properties: [
+        {
+          name: 'checked' as const,
+          value: { type: 'tristate' as const, value: String(!!row.checked) },
+        },
+      ],
+    },
+    ax(`button${i}`, 'button', row.button, firstId + i),
+  ])
+  const root = {
+    nodeId: 'root',
+    role: { type: 'role' as const, value: 'RootWebArea' },
+    childIds: nodes.map((node) => node.nodeId),
+  }
+  return {
+    tree: [root, ...nodes] as AXNode[],
+    markup: list
+      .map((row) => `<li>${row.look ?? ''}${row.text}<b>${row.button}</b></li>`)
+      .join(''),
+  }
+}
+
+/** The ref of the button in row `index` of a snapshot of that page. */
+function refInSnapshot(list: Row[], index: number): RefEntry {
   const refs = new RefMap()
-  renderSnapshot(peopleTree(names, firstId), { refs })
-  const deleteOf = (name: string) =>
-    refs.get(`e${names.indexOf(name) + 1}`) as never
-  return { refs, deleteOf }
+  const { tree, markup } = pageOf(list, 10)
+  renderSnapshot(tree, { refs, markup })
+  const found = ['e1', 'e2', 'e3', 'e4', 'e5', 'e6']
+    .map((ref) => refs.get(ref))
+    .find((entry) => entry?.backendNodeId === 10 + index)
+  return found as RefEntry
 }
 
 describe('resolveRefEntry', () => {
@@ -88,43 +115,74 @@ describe('resolveRefEntry', () => {
   for (const cleanedUp of [true, false]) {
     describe(`after a redraw, old nodes ${cleanedUp ? 'gone' : 'still in memory'}`, () => {
       const old = [10, 11, 12]
-      /** The page now shows `names`, in new nodes from 20 up. */
-      const redrawn = (names: string[]) =>
-        stubSession({
-          live: new Set([...(cleanedUp ? [] : old), 20, 21, 22, 23]),
-          detached: new Set(old),
-          axTree: peopleTree(names, 20),
-        })
+      /** Uses the ref once the page shows `now`, in new nodes from 20 up. */
+      const use = (entry: RefEntry, now: Row[]) => {
+        const { tree, markup } = pageOf(now, 20)
+        return resolveRefEntry(
+          stubSession({
+            live: new Set([...(cleanedUp ? [] : old), 20, 21, 22, 23]),
+            detached: new Set(old),
+            axTree: tree,
+            markup,
+          }),
+          entry,
+        )
+      }
 
       test('finds the same button when the page shows the same', async () => {
-        const { deleteOf } = snapshotOf(['Ann', 'Bob', 'Cara'], 10)
-        const entry = deleteOf('Bob') as { backendNodeId: number }
-        const resolved = await resolveRefEntry(
-          redrawn(['Ann', 'Bob', 'Cara']),
-          entry as never,
-        )
+        const entry = refInSnapshot(rows('Ann', 'Bob', 'Cara'), 1)
+        const resolved = await use(entry, rows('Ann', 'Bob', 'Cara'))
         expect(resolved.backendNodeId).toBe(21)
         expect(entry.backendNodeId).toBe(21)
       })
 
       test('refuses when a row went, came or changed place', async () => {
-        for (const names of [
-          ['Bob', 'Cara'],
-          ['Dan', 'Ann', 'Bob', 'Cara'],
-          ['Cara', 'Bob', 'Ann'],
+        for (const now of [
+          rows('Bob', 'Cara'),
+          rows('Dan', 'Ann', 'Bob', 'Cara'),
+          rows('Cara', 'Bob', 'Ann'),
         ]) {
-          const { deleteOf } = snapshotOf(['Ann', 'Bob', 'Cara'], 10)
-          await expect(
-            resolveRefEntry(redrawn(names), deleteOf('Bob')),
-          ).rejects.toThrow(/Stale ref/)
+          const entry = refInSnapshot(rows('Ann', 'Bob', 'Cara'), 1)
+          await expect(use(entry, now)).rejects.toThrow(/Stale ref/)
         }
       })
 
-      test('refuses when the only row belongs to someone else now', async () => {
-        const { deleteOf } = snapshotOf(['Ann'], 10)
-        await expect(
-          resolveRefEntry(redrawn(['Bob']), deleteOf('Ann')),
-        ).rejects.toThrow(/Stale ref/)
+      test('refuses when only the markup tells the things apart', async () => {
+        const photo = (look: string) => [{ text: '', button: 'Delete', look }]
+        for (const [was, now] of [
+          [
+            '<i style="background:url(1)"></i>',
+            '<i style="background:url(2)"></i>',
+          ],
+          ['<img alt="" src="1">', '<img alt="" src="2">'],
+          [
+            '<svg><circle fill="red"/></svg>',
+            '<svg><circle fill="blue"/></svg>',
+          ],
+          ['<i title="Ann"></i>', '<i title="Bob"></i>'],
+          // Drawn by script, so the markup says nothing about the picture.
+          ['<canvas width="9"></canvas>', '<canvas width="9"></canvas>'],
+        ] as const) {
+          const entry = refInSnapshot(photo(was), 0)
+          await expect(use(entry, photo(now))).rejects.toThrow(/Stale ref/)
+        }
+      })
+
+      test('refuses when a box was ticked meanwhile', async () => {
+        const list = (checked: boolean) => [
+          { text: 'Express', button: 'Pay', checked },
+        ]
+        const entry = refInSnapshot(list(false), 0)
+        await expect(use(entry, list(true))).rejects.toThrow(/Stale ref/)
+      })
+
+      test('refuses when several have the same role and name', async () => {
+        const list = ['1', '2', '3'].map(() => ({
+          text: 'John Smith',
+          button: 'Delete',
+        }))
+        const entry = refInSnapshot(list, 1)
+        await expect(use(entry, list)).rejects.toThrow(/Stale ref/)
       })
     })
   }

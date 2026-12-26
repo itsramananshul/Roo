@@ -4,7 +4,7 @@ import type { PageManager } from '../pages'
 import { diffSnapshotObservations, type SnapshotDiff } from '../snapshot/diff'
 import { type DocumentId, RefMap } from '../snapshot/refs'
 import { renderSnapshot } from '../snapshot/render'
-import { fetchAxTree } from './ax-tree'
+import { fetchAxTree, fetchMarkup } from './ax-tree'
 import { findCursorHits } from './cursor-augment'
 import type { FrameRegistry } from './frames'
 import { type ResolvedElement, resolveRefEntry } from './resolve'
@@ -135,6 +135,10 @@ export class Observer {
       this.pageId,
       frameId,
     )
+    // Before the tree: when the page changes in between, the refs no longer fit
+    // the markup and a redraw makes them stale, instead of them finding the
+    // element of a page nobody saw.
+    const markup = await fetchMarkup(session, axParams)
     const nodes = await fetchAxTree(session, axParams)
     const cursorHits = await findCursorHits(session).catch(
       () => new Map<number, string[]>(),
@@ -150,6 +154,7 @@ export class Observer {
       documentId,
       baseDepth,
       cursorHits,
+      markup,
     })
     if (iframes.length === 0 || baseDepth >= MAX_FRAME_DEPTH) return text
 
