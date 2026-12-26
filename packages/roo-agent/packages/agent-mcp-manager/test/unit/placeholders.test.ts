@@ -95,6 +95,42 @@ describe('an OpenCode config with {env:} and {file:}', () => {
     }
   })
 
+  test.each([
+    [
+      '{file:',
+      '{\n  // write {file:path here\n  "mcp": {\n    "o": {}\n  }\n}\n',
+    ],
+    [
+      '{env:',
+      '{\n  "mcp": {\n    "o": {} // or {env:NAME\n  },\n  "a": {}\n}\n',
+    ],
+    [
+      '{file:, Windows',
+      '{\r\n  // {file:path\r\n  "mcp": { "o": {} }\r\n}\r\n',
+    ],
+  ])('takes an unclosed %s in a comment for text', async (_, original) => {
+    await writeFile(configPath, original)
+    await connect(OLD_URL)
+    await connect(NEW_URL)
+    const after = await readFile(configPath, 'utf8')
+    expect(after.match(/"mcp"/g)).toHaveLength(1)
+    expect(parse(after).mcp).toEqual({
+      o: {},
+      roo: { type: 'remote', enabled: true, url: NEW_URL },
+    })
+    const comment = original.match(/\/\/.*/)?.[0] as string
+    expect(after).toContain(comment)
+  })
+
+  test('takes {env:} inside {file:} for one placeholder', async () => {
+    const path = '{file:{env:HOME}/my "keys"/{env:NAME}.txt}'
+    await writeFile(configPath, `{"k": "${path}", "n": {file:{env:N}}}`)
+    await connect(OLD_URL)
+    const after = await readFile(configPath, 'utf8')
+    expect(after).toContain(`{"k": "${path}", "n": {file:{env:N}},`)
+    expect(after).toContain(OLD_URL)
+  })
+
   test('replaces an own entry that holds one', async () => {
     await writeFile(configPath, '{"mcp":{"roo":{"t":{env:MS}},"o":{env:B}}}')
     await connect(NEW_URL)
