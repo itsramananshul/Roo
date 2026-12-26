@@ -443,6 +443,14 @@ export class ChatService {
     // Before any write, so a slow or failing disk cannot delay the change, and
     // a run being resumed right now starts in it.
     this.accessModes.set(conversationId, accessMode)
+    // The tool call under way finishes in the turn it began in, so it hears of
+    // the change through its lease.
+    for (const lease of [
+      this.deps.sessionStore.get(conversationId)?.browserToolLease,
+      this.acpToolLeases.get(conversationId)?.lease,
+    ]) {
+      lease?.updateTurn?.({ accessMode })
+    }
     if (current && current !== accessMode) {
       this.accessModeChanges.get(conversationId)?.()
       // After the change is noted: the answer ends the step it waits for.
@@ -2566,8 +2574,12 @@ export class ChatService {
     // The access mode and the user's request ride along the same way; they
     // gate mode-dependent server tools such as mac_apps (server-tools.ts).
     // Unset means Full access, as in the ACP session policy (acp-agent-policy).
+    // A mode picked while this turn was being prepared is newer than its own.
     const turn = {
-      accessMode: request.accessMode ?? 'full',
+      accessMode:
+        this.accessModes.get(request.conversationId) ??
+        request.accessMode ??
+        'full',
       userRequest: request.message,
     }
     const fingerprint = JSON.stringify({ agentId })

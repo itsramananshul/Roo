@@ -18,6 +18,10 @@ import { accessModeRules } from '../../../src/agent/access-mode-rules'
 import { clearGoal, setGoal } from '../../../src/agent/goals'
 import { ChatService } from '../../../src/api/services/chat-service'
 import { ConversationRuns } from '../../../src/api/services/conversation-runs'
+import type {
+  BrowserToolLeaseInput,
+  BrowserToolLeaseTurn,
+} from '../../../src/api/services/mcp/browser-mcp-module'
 import type { AcpAgentStreamInput } from '../../../src/lib/agents/acp/acp-agent-runtime'
 import { askUserBroker } from '../../../src/lib/ask-user/ask-user-broker'
 import { DbConversationStore } from '../../../src/lib/conversations/conversation-store'
@@ -92,6 +96,9 @@ function startServer() {
     close: mock(async () => true),
   }
   const runs = new ConversationRuns()
+  /** The mode each chat's tool calls see, also the ones already running. */
+  const leaseModes = new Map<string, ChatAccessMode | undefined>()
+  const hooks = { onPrepare: async () => {} }
   const service = new ChatService({
     sessionStore: {
       get: () => undefined,
@@ -105,22 +112,30 @@ function startServer() {
       listPages: mock(async () => []),
     } as never,
     browserMcp: {
-      createLease: mock(() => ({
-        token: 'lease',
-        updateBrowserContext: () => {},
-        revoke: () => {},
-      })),
+      createLease: mock((input: BrowserToolLeaseInput) => {
+        leaseModes.set(input.conversationId, input.accessMode)
+        return {
+          token: 'lease',
+          updateBrowserContext: () => {},
+          updateTurn: ({ accessMode }: BrowserToolLeaseTurn) =>
+            leaseModes.set(input.conversationId, accessMode),
+          revoke: () => {},
+        }
+      }),
     } as never,
     serverPort: 9100,
     acpAgentStore: {
-      get: mock(async () => ({
-        id: AGENT_ID,
-        name: 'Claude Code',
-        type: 'claude' as const,
-        workingDirectory: '/agent',
-        createdAt: 1,
-        updatedAt: 1,
-      })),
+      get: mock(async () => {
+        await hooks.onPrepare()
+        return {
+          id: AGENT_ID,
+          name: 'Claude Code',
+          type: 'claude' as const,
+          workingDirectory: '/agent',
+          createdAt: 1,
+          updatedAt: 1,
+        }
+      }),
     },
     acpRuntime: runtime as never,
     conversationRuns: runs,
@@ -159,7 +174,7 @@ function startServer() {
     )
     return response.text()
   }
-  return { service, runs, turns, turn, send }
+  return { service, runs, turns, turn, send, leaseModes, hooks }
 }
 
 function promptOf(turn: Turn): string {
@@ -526,6 +541,46 @@ describe('changing the access mode while a CLI agent works', () => {
     const second = await server.turn(1)
     expect(first.input.abortSignal?.aborted).toBe(true)
     expect(second.input.accessMode).toBe('auto')
+    second.reply('done')
+    await done
+  })
+
+  it('reaches the tool call under way, in this chat only', async () => {
+    const server = startServer()
+    const other = conversationId
+    const otherDone = server.send('other task', 'manual')
+    const otherTurn = await server.turn(0)
+    conversationId = crypto.randomUUID()
+    const done = server.send('audit the page', 'full')
+    const first = await server.turn(1)
+    first.emit(openTool('a'))
+    await settle()
+    for (const mode of ['manual', 'auto', 'full', 'manual'] as const) {
+      await server.service.setAccessMode(conversationId, mode)
+      expect(server.leaseModes.get(conversationId)).toBe(mode)
+      expect(server.leaseModes.get(other)).toBe('manual')
+    }
+    expect(first.input.abortSignal?.aborted).toBe(false)
+    expect(server.turns).toHaveLength(2)
+
+    first.emit(closeTool('a'))
+    ;(await server.turn(2)).reply('done')
+    await done
+    otherTurn.reply('done')
+    await otherDone
+  })
+
+  it('is not undone in the tools by a turn that was being prepared', async () => {
+    const server = startServer()
+    server.hooks.onPrepare = async () => {
+      server.hooks.onPrepare = async () => {}
+      await server.service.setAccessMode(conversationId, 'manual')
+    }
+    const done = server.send('audit the page', 'full')
+    await server.turn(0)
+    expect(server.leaseModes.get(conversationId)).toBe('manual')
+    const second = await server.turn(1)
+    expect(second.input.accessMode).toBe('manual')
     second.reply('done')
     await done
   })
