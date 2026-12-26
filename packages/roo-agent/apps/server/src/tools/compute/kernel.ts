@@ -7,7 +7,9 @@
  * directory, so variables, imports and files carry over between calls.
  *
  * Lifecycle:
- *   - started lazily by the first call, and again after it dies;
+ *   - started lazily by the first call, and again after it dies; the first
+ *     cell counts as running while Python is still starting, so Stop, the
+ *     call budget and `restart` also work on a slow or hanging start;
  *   - one cell at a time; a cell has no time limit (owner policy, like
  *     sandbox_exec) and can outlive the tool call that started it when the
  *     MCP client's call budget runs out (the agent collects it with `wait`);
@@ -31,7 +33,7 @@ import {
   sandboxConfinementSupported,
 } from './confine'
 import { KERNEL_DRIVER } from './kernel-driver'
-import { type PythonRuntime, seedWorkspaceCaches } from './python-runtime'
+import type { PythonRuntime } from './python-runtime'
 
 export const KERNEL_IDLE_MS = 30 * 60 * 1000
 export const MAX_KERNELS = 4
@@ -57,6 +59,8 @@ export interface KernelOptions {
   conversationId: string
   workspace: string
   runtime: PythonRuntime
+  /** The workspace's matplotlib config dir (seedWorkspaceCaches). */
+  mplConfigDir: string
   /** Full access: reads are not limited to the workspace and runtime. */
   fullAccess: boolean
   /** Test seam. */
@@ -69,11 +73,15 @@ export class PythonKernel {
   readonly fullAccess: boolean
   readonly confined: boolean
   lastUsed = Date.now()
-  pythonVersion = ''
   private proc?: ChildProcess
   private exited = false
   /** Set as soon as a kill is sent, before the exit event arrives. */
   private killed = false
+  private ready = false
+  /** The first cell, held back until Python is ready. */
+  private queued?: string
+  /** Why the process ended or could not start. */
+  private failure?: Error
   private nextId = 1
   private raw = ''
   private replies = new Map<
@@ -99,9 +107,9 @@ export class PythonKernel {
     return this.inflight !== undefined
   }
 
-  async start(): Promise<void> {
-    const { runtime, workspace } = this.options
-    const mplConfig = await seedWorkspaceCaches(workspace, runtime)
+  /** Starts the process without waiting for Python to be ready. */
+  start(): void {
+    const { runtime, workspace, mplConfigDir } = this.options
     const profile = this.confined
       ? buildComputeProfile({
           writable: [workspace],
@@ -117,7 +125,7 @@ export class PythonKernel {
       cwd: workspace,
       env: computeEnv({
         workspace,
-        extra: { MPLCONFIGDIR: mplConfig, MPLBACKEND: 'Agg' },
+        extra: { MPLCONFIGDIR: mplConfigDir, MPLBACKEND: 'Agg' },
       }),
       stdio: ['pipe', 'pipe', 'pipe', 'pipe'],
       // As in runLimited: a detached process opens windows on Windows.
@@ -133,44 +141,49 @@ export class PythonKernel {
     proc.stdout?.on('data', appendRaw)
     proc.stderr?.on('data', appendRaw)
 
-    const ready = new Promise<void>((resolve, reject) => {
-      const lines = createInterface({ input: proc.stdio[3] as Readable })
-      let started = false
-      lines.on('line', (line) => {
-        let message: Record<string, unknown>
-        try {
-          message = JSON.parse(line)
-        } catch {
-          return
-        }
-        if (!started && message.ready) {
-          started = true
-          this.pythonVersion = String(message.python ?? '')
-          resolve()
-          return
-        }
-        const id = typeof message.id === 'number' ? message.id : undefined
-        const waiter = id !== undefined ? this.replies.get(id) : undefined
-        if (!waiter || id === undefined) return
-        this.replies.delete(id)
-        waiter.resolve(message as unknown as KernelReply)
-      })
-      proc.once('error', (error) => {
-        this.exited = true
-        reject(error)
-      })
-      proc.once('exit', (code, signal) => {
-        this.exited = true
-        const detail = this.takeRaw().trim().split('\n').slice(-12).join('\n')
-        const error = new KernelDiedError(
-          `The Python session ended (${signal ? `killed by ${signal}` : `exit code ${code}`}); its variables are lost.${detail ? `\n${detail}` : ''}`,
-        )
-        if (!started) reject(error)
-        for (const waiter of this.replies.values()) waiter.reject(error)
-        this.replies.clear()
-      })
+    proc.once('error', (error) => {
+      this.end(new KernelDiedError(error.message))
     })
-    await ready
+    proc.once('exit', (code, signal) => {
+      const detail = this.takeRaw().trim().split('\n').slice(-12).join('\n')
+      this.end(
+        new KernelDiedError(
+          `The Python session ended (${signal ? `killed by ${signal}` : `exit code ${code}`}); its variables are lost.${detail ? `\n${detail}` : ''}`,
+        ),
+      )
+    })
+    // Not started; the error above follows, and there is no reply pipe.
+    if (proc.pid === undefined) return
+
+    const lines = createInterface({ input: proc.stdio[3] as Readable })
+    lines.on('line', (line) => {
+      let message: Record<string, unknown>
+      try {
+        message = JSON.parse(line)
+      } catch {
+        return
+      }
+      if (!this.ready && message.ready) {
+        this.ready = true
+        // Startup noise is not the cell's output.
+        this.takeRaw()
+        if (this.queued && this.alive) proc.stdin?.write(this.queued)
+        this.queued = undefined
+        return
+      }
+      const id = typeof message.id === 'number' ? message.id : undefined
+      const waiter = id !== undefined ? this.replies.get(id) : undefined
+      if (!waiter || id === undefined) return
+      this.replies.delete(id)
+      waiter.resolve(message as unknown as KernelReply)
+    })
+  }
+
+  private end(error: Error): void {
+    this.exited = true
+    this.failure ??= error
+    for (const waiter of this.replies.values()) waiter.reject(error)
+    this.replies.clear()
   }
 
   private takeRaw(): string {
@@ -183,7 +196,8 @@ export class PythonKernel {
   execute(code: string, figureDir: string): Promise<KernelReply> {
     if (!this.alive || !this.proc?.stdin) {
       return Promise.reject(
-        new KernelDiedError('The Python session is not running.'),
+        this.failure ??
+          new KernelDiedError('The Python session is not running.'),
       )
     }
     if (this.inflight) {
@@ -211,9 +225,9 @@ export class PythonKernel {
     })
     this.inflight = tracked
     this.inflightStartedAt = Date.now()
-    this.proc.stdin.write(
-      `${JSON.stringify({ id, code, figdir: figureDir })}\n`,
-    )
+    const request = `${JSON.stringify({ id, code, figdir: figureDir })}\n`
+    if (this.ready) this.proc.stdin.write(request)
+    else this.queued = request
     return tracked
   }
 
@@ -278,11 +292,13 @@ export function stopKernel(conversationId: string): boolean {
 
 /**
  * The conversation's running kernel, or a new one. Notes explain anything the
- * agent should know, such as a lost session.
+ * agent should know, such as a lost session. Synchronous, so calls sent
+ * together cannot each start a session.
  */
-export async function acquireKernel(
-  options: KernelOptions,
-): Promise<{ kernel: PythonKernel; notes: string[] }> {
+export function acquireKernel(options: KernelOptions): {
+  kernel: PythonKernel
+  notes: string[]
+} {
   ensureReaper()
   const notes: string[] = []
   const current = kernels.get(options.conversationId)
@@ -300,13 +316,8 @@ export async function acquireKernel(
   kernels.delete(options.conversationId)
   evictForNewKernel()
   const kernel = new PythonKernel(options)
+  kernel.start()
   kernels.set(options.conversationId, kernel)
-  try {
-    await kernel.start()
-  } catch (error) {
-    kernels.delete(options.conversationId)
-    throw error
-  }
   return { kernel, notes }
 }
 
