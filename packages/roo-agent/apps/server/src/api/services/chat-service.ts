@@ -372,6 +372,11 @@ export class ChatService {
   private readonly stoppedMessages = new Map<string, UIMessage[]>()
   /** The save of each conversation that was asked for last. */
   private readonly latestSaves = new Map<string, symbol>()
+  /** What a failed save held, until a later save has it, for another agent. */
+  private readonly unsaved = new Map<
+    string,
+    { owner: string; messages: UIMessage[] }
+  >()
   /**
    * Conversations with an interrupted run that the start had to leave alone;
    * undefined when it could not even read which there are.
@@ -1923,7 +1928,10 @@ export class ChatService {
     let saved: UIMessage[]
     try {
       const stored = await this.getConversationStore().get(conversationId)
-      saved = stored ? withSavedBy(stored) : []
+      saved = withUnsaved(
+        stored ? withSavedBy(stored) : [],
+        this.unsaved.get(conversationId)?.messages ?? [],
+      )
     } catch (error) {
       logger.warn('Failed to read the saved conversation', {
         conversationId,
@@ -2651,6 +2659,7 @@ export class ChatService {
     this.acpTurnStarts.delete(conversationId)
     this.savedAs.delete(conversationId)
     this.latestSaves.delete(conversationId)
+    this.unsaved.delete(conversationId)
     this.answering.delete(conversationId)
     this.stoppedMessages.delete(conversationId)
     this.accessModes.delete(conversationId)
@@ -3738,18 +3747,37 @@ export class ChatService {
     const { messages: _messages, ...savedAs } = input
     this.savedAs.set(input.id, savedAs)
     const removed = this.removedMessages.get(input.id)
+    const messages = [...this.fullTranscript(input.id, input.messages)]
     try {
       await this.getConversationStore().save({
         ...input,
-        messages: this.fullTranscript(input.id, input.messages),
+        messages,
         ...(removed && { removes: [...removed] }),
         accessMode: this.accessModes.get(input.id) ?? input.accessMode,
       })
       if (this.removedMessages.get(input.id) === removed) {
         this.removedMessages.delete(input.id)
       }
+      const unsaved = this.unsaved.get(input.id)
+      const ids = new Set(messages.map((message) => message.id))
+      if (
+        unsaved?.owner === owner ||
+        unsaved?.messages.every(({ id }) => ids.has(id) || removed?.has(id))
+      ) {
+        this.unsaved.delete(input.id)
+      }
       return true
     } catch (error) {
+      if (!this.deletedConversations.has(input.id)) {
+        this.unsaved.set(input.id, {
+          owner,
+          messages: withSavedBy({ ...input, messages }),
+        })
+        // Another agent took over meanwhile: it reads the chat again.
+        if (this.historyOwners.get(input.id) !== owner) {
+          this.historyOwners.delete(input.id)
+        }
+      }
       logger.warn('Failed to persist conversation history', {
         conversationId: input.id,
         error: error instanceof Error ? error.message : String(error),
@@ -4029,6 +4057,22 @@ async function insist<T>(attempt: () => Promise<T>): Promise<T> {
     }
   }
   return await attempt()
+}
+
+/** Saved messages with what a failed save has more, each in its place. */
+function withUnsaved(
+  saved: readonly UIMessage[],
+  unsaved: readonly UIMessage[],
+): UIMessage[] {
+  const messages = [...saved]
+  let next = 0
+  for (const message of unsaved) {
+    const index = messages.findIndex(({ id }) => id === message.id)
+    if (index < 0) messages.splice(next, 0, message)
+    else messages[index] = message
+    next = (index < 0 ? next : index) + 1
+  }
+  return messages
 }
 
 function isRefused(message: UIMessage): boolean {
