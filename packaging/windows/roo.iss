@@ -116,7 +116,8 @@ Source: "{#StageDir}\roo-files.txt"; Flags: dontcopy
 Source: "{#StageDir}\Roo.exe"; Flags: dontcopy
 Source: "{#SourcePath}installer\stop-roo.ps1"; Flags: dontcopy
 Source: "{#SourcePath}installer\remove-per-user-roo.ps1"; Flags: dontcopy
-Source: "{#StageDir}\*"; DestDir: "{app}"; Excludes: "\roo-files.txt"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#StageDir}\Roo.exe"; DestDir: "{app}"; Flags: ignoreversion; AfterInstall: FlushRooExe
+Source: "{#StageDir}\*"; DestDir: "{app}"; Excludes: "\roo-files.txt,\Roo.exe"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
 ; Roo.exe sets System.AppUserModel.ID on these shortcuts the first time it runs
