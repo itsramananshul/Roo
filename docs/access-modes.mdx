@@ -87,8 +87,8 @@ waits until you answer; there is no time limit.
   second card: for them the rules of the access mode above apply.
 - A desktop notification has **Approve** and **Deny** only when it shows the whole question. For
   a longer one, and for every question of a CLI agent, choose **Open** and answer in the panel.
-- **Stop** closes the card, and nothing is allowed. A scheduled task has nobody to ask, so
-  what needs a yes is refused at once.
+- **Stop** closes the card, and nothing is allowed. A scheduled task never shows
+  this card: what needs a yes there is refused at once.
 
 What still runs without a card depends on the agent:
 
@@ -192,8 +192,8 @@ the rest of that run; after a no, the code does not run. In **Full access** noth
 In **Manual**, Roo shows a question in the chat before the agent writes or edits a file in the
 folder you picked, or runs a command. It is the same question as for code on Windows: one yes
 covers files, commands and code until the agent has finished its reply. After a no nothing is
-changed, and the next attempt asks again. A scheduled task has nobody to answer, so there it is
-refused.
+changed, and the next attempt asks again. A scheduled task does not show this
+question: there it is refused.
 
 ## Downloads that may be harmful
 
