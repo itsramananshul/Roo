@@ -33,14 +33,16 @@ export interface RunTab {
   url: string
 }
 
-/** What a run did so far that a resume needs to know. */
 /** Something the user sent while a run was going. */
 export interface RunMessage {
   /** The id it has, or will have, in the chat. */
   id: string
   text: string
+  /** All before it was answered: the run works on this one now. */
+  isNext?: boolean
 }
 
+/** What a run did so far that a resume needs to know. */
 export interface RunProgress {
   /** The conversation was saved at least once during this run. */
   saved: boolean
