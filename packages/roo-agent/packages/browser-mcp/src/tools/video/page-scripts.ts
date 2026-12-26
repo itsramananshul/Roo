@@ -71,6 +71,14 @@ const MEDIA_PRELUDE = `
     const done = () => { clearTimeout(timer); resolve(true); };
     el.addEventListener(name, done, { once: true });
   });
+  // A looping element never ends, and jumps back before anyone sees its last
+  // moment: it plays once while recorded. The end is kept, because a page can
+  // start it over by itself.
+  const rooPlayOnce = (state) => {
+    state.v.loop = false;
+    state.onEnd = () => { state.endTime ??= state.v.currentTime; };
+    state.v.addEventListener('ended', state.onEnd);
+  };
   const rooTime = (value) => Number.isFinite(value) ? value : (value === Infinity ? 'live' : null);
 `
 
@@ -508,7 +516,7 @@ export function startRecordingExpression(input: {
     if (v.mediaKeys) return { ok: false, fatal: true, error: 'the video is DRM-protected (Encrypted Media Extensions); browsers do not let pages capture its audio' };
     if (!v.captureStream) return { ok: false, fatal: true, error: 'this browser cannot capture media element audio' };
     if (v.readyState < 1) await rooWait(v, 'loadedmetadata', 10000);
-    const saved = { currentTime: Number.isFinite(v.currentTime) ? v.currentTime : 0, paused: v.paused, muted: v.muted, playbackRate: v.playbackRate };
+    const saved = { currentTime: Number.isFinite(v.currentTime) ? v.currentTime : 0, paused: v.paused, muted: v.muted, playbackRate: v.playbackRate, loop: v.loop };
     let captures = window[${CAPTURE_KEY}];
     if (!captures) { captures = new WeakMap(); window[${CAPTURE_KEY}] = captures; }
     let stream = captures.get(v);
@@ -540,6 +548,7 @@ export function startRecordingExpression(input: {
     const state = { v, context, source, processor, saved, chunks: [], marks: [], samples: 0, collecting: false, peak: 0, lastTime: v.currentTime, stalledSince: 0 };
     processor.onaudioprocess = (event) => {
       if (!state.collecting || v.paused || v.seeking) return;
+      if (state.endTime !== undefined && !v.ended) return;
       const input = event.inputBuffer.getChannelData(0);
       const pcm = new Int16Array(input.length);
       for (let i = 0; i < input.length; i++) {
@@ -558,6 +567,7 @@ export function startRecordingExpression(input: {
     // The audio track appears only once playback has started, so the first
     // moments were missed: go back to the start point, then collect.
     if (Number.isFinite(v.duration)) { v.currentTime = ${input.from}; await rooWait(v, 'seeked', 15000); }
+    rooPlayOnce(state);
     state.collecting = true;
     return { ok: true };
   })()`
@@ -578,7 +588,7 @@ export function recordingStatusExpression(): string {
     const state = window[${RECORDER_KEY}];
     if (!state) return { running: false, time: 0, ended: false, paused: true, seconds: 0, readyState: 0 };
     const v = state.v;
-    return { running: true, time: v.currentTime, ended: v.ended, paused: v.paused, seconds: state.samples / state.context.sampleRate, readyState: v.readyState };
+    return { running: true, time: state.endTime ?? v.currentTime, ended: v.ended || state.endTime !== undefined, paused: v.paused, seconds: state.samples / state.context.sampleRate, readyState: v.readyState };
   })()`
 }
 
@@ -593,7 +603,7 @@ export interface RecordStopResult {
 
 /**
  * Stops the recording, moves its PCM to the pull slot and puts the element
- * back as it was (time, mute, speed, playing or paused).
+ * back as it was (time, mute, speed, loop, playing or paused).
  */
 export function stopRecordingExpression(): string {
   return `(async () => {
@@ -609,6 +619,8 @@ export function stopRecordingExpression(): string {
     let offset = 0;
     for (const chunk of state.chunks) { pcm.set(chunk, offset); offset += chunk.length; }
     window[${PCM_KEY}] = pcm;
+    v.removeEventListener('ended', state.onEnd);
+    v.loop = state.saved.loop;
     v.playbackRate = state.saved.playbackRate;
     v.muted = state.saved.muted;
     if (Number.isFinite(v.duration)) {
@@ -664,7 +676,7 @@ export function startClipExpression(input: {
     if (v.mediaKeys) return { ok: false, error: 'the video is DRM-protected (Encrypted Media Extensions); browsers do not let pages record it' };
     if (!v.captureStream || typeof MediaRecorder === 'undefined') return { ok: false, error: 'this browser cannot record media elements' };
     if (v.readyState < 1) await rooWait(v, 'loadedmetadata', 10000);
-    const saved = { currentTime: Number.isFinite(v.currentTime) ? v.currentTime : 0, paused: v.paused, muted: v.muted, playbackRate: v.playbackRate };
+    const saved = { currentTime: Number.isFinite(v.currentTime) ? v.currentTime : 0, paused: v.paused, muted: v.muted, playbackRate: v.playbackRate, loop: v.loop };
     let captures = window[${CAPTURE_KEY}];
     if (!captures) { captures = new WeakMap(); window[${CAPTURE_KEY}] = captures; }
     let stream = captures.get(v);
@@ -697,6 +709,7 @@ export function startClipExpression(input: {
     recorder.onerror = (event) => { state.error = String((event.error && event.error.message) || 'recorder error'); };
     recorder.onstop = () => { state.done = true; };
     window[${CLIP_KEY}] = state;
+    rooPlayOnce(state);
     recorder.start(1000);
     try { await v.play(); } catch {}
     return { ok: true, mimeType: recorder.mimeType || mimeType };
@@ -718,7 +731,7 @@ export function clipStatusExpression(): string {
     if (!state) return { running: false, time: 0, ended: false, paused: true, bytes: 0 };
     const v = state.v;
     const bytes = state.chunks.reduce((sum, c) => sum + c.size, 0);
-    return { running: true, time: v.currentTime, ended: v.ended, paused: v.paused, bytes, error: state.error || undefined };
+    return { running: true, time: state.endTime ?? v.currentTime, ended: v.ended || state.endTime !== undefined, paused: v.paused, bytes, error: state.error || undefined };
   })()`
 }
 
@@ -744,6 +757,8 @@ export function stopClipExpression(): string {
     v.pause();
     const blob = new Blob(state.chunks, { type: state.recorder.mimeType || 'video/webm' });
     window[${CLIP_BYTES_KEY}] = new Uint8Array(await blob.arrayBuffer());
+    v.removeEventListener('ended', state.onEnd);
+    v.loop = state.saved.loop;
     v.playbackRate = state.saved.playbackRate;
     v.muted = state.saved.muted;
     if (Number.isFinite(v.duration)) {
