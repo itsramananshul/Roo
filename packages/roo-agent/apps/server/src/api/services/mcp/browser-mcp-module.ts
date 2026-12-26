@@ -18,8 +18,12 @@ import type { ChatAccessMode } from '@roo/shared/schemas/agent'
 import type { BrowserContext } from '@roo/shared/schemas/browser-context'
 import { z } from 'zod/v4'
 import { logger } from '../../../lib/logger'
+import { PageAccess } from '../../../lib/page-access/page-access'
 import { shouldLogToolRegistration } from '../../../tools/registration-log-sampling'
-import type { ConversationRuns } from '../conversation-runs'
+import type {
+  ActiveConversationRun,
+  ConversationRuns,
+} from '../conversation-runs'
 import type { KlavisService } from '../klavis'
 import type { ServerActivity } from '../server-activity'
 import { dispatchBrowserTool } from './browser-tool-dispatch'
@@ -49,12 +53,22 @@ export interface BrowserToolLeaseInput {
   accessMode?: ChatAccessMode
   /** ACP leases only: the user's latest message, for destructive consent. */
   userRequest?: string
+  /**
+   * The conversation's access mode for opening pages: outside Full access,
+   * Roo's own pages and local files need the user's yes (lib/page-access).
+   * Set for native and ACP leases alike; unset means Full access. Separate
+   * from `accessMode`, which decides the tools an ACP lease is offered.
+   */
+  pageAccessMode?: ChatAccessMode
+  /** The folder the user chose for the agent; its files need no yes. */
+  workspaceDir?: string
 }
 
 /** Per-turn facts an ACP lease carries for the server tools. */
 export interface BrowserToolLeaseTurn {
   accessMode?: ChatAccessMode
   userRequest?: string
+  workspaceDir?: string
 }
 
 /**
@@ -120,6 +134,14 @@ export class InvalidBrowserToolLeaseError extends Error {
 export class BrowserMcpModule {
   private readonly leases = new Map<string, LeaseRecord>()
   private readonly tabGroups: Pick<ConversationTabGroups, 'addCreatedPages'>
+  /**
+   * What each conversation's user has allowed or attached. Keyed by its
+   * output grants, which outlive a lease rebuilt mid-conversation.
+   */
+  private readonly pageAccess = new WeakMap<
+    BrowserOutputFileAccess,
+    PageAccess
+  >()
 
   constructor(private readonly deps: BrowserMcpModuleDeps) {
     this.tabGroups =
@@ -147,6 +169,8 @@ export class BrowserMcpModule {
       updateTurn: (turn) => {
         if (this.leases.get(record.token) !== record) return
         record.accessMode = turn.accessMode
+        record.pageAccessMode = turn.accessMode
+        record.workspaceDir = turn.workspaceDir
         if (turn.userRequest !== undefined) {
           record.userRequest = turn.userRequest
         }
@@ -260,6 +284,7 @@ export class BrowserMcpModule {
             browserContext: lease.browserContext,
           }),
           ...(run && { attended: run.panelsVisible }),
+          ...(run && { pageGate: this.pageGate(lease, run) }),
         }
       : context
     return await dispatchBrowserTool({
@@ -271,6 +296,25 @@ export class BrowserMcpModule {
       readOnly,
       source,
       tabGroups: this.tabGroups,
+    })
+  }
+
+  /** Asks before Roo's own pages and local files, except in Full access. */
+  private pageGate(lease: LeaseRecord, run: ActiveConversationRun) {
+    if ((lease.pageAccessMode ?? 'full') === 'full') return undefined
+    let access = this.pageAccess.get(lease.outputFileAccess)
+    if (!access) {
+      access = new PageAccess()
+      this.pageAccess.set(lease.outputFileAccess, access)
+    }
+    return access.gate({
+      conversationId: lease.conversationId,
+      runId: run.runId,
+      workspaceDir: lease.workspaceDir,
+      attachedUrls: (lease.browserContext?.selectedTabs ?? []).flatMap((tab) =>
+        tab.url ? [tab.url] : [],
+      ),
+      signal: run.signal,
     })
   }
 }

@@ -4,8 +4,9 @@ description: "Full access, Auto and Manual: exactly what the agent may do in eac
 ---
 
 The pill under the composer sets how much the agent may do in this conversation. The default
-is **Full access**. No mode adds pop-up approval prompts: you choose the level up front. In
-**Manual**, the agent asks in the chat before it changes anything.
+is **Full access**, where Roo never stops to ask for approval. In **Auto** and **Manual**, Roo
+asks you before the agent opens [Roo's own pages or a file on your computer](#roos-own-pages-and-local-files)
+in a tab. In **Manual**, the agent also asks in the chat before it changes anything.
 
 | Mode | In the picker | In one line |
 |---|---|---|
@@ -20,6 +21,7 @@ For a **native model agent** (a provider you added in Roo):
 | | Full access | Auto | Manual |
 |---|---|---|---|
 | Browser tools (read, click, type, navigate, tabs, downloads, documents…) | Yes | Yes | Yes; changes only after your go-ahead |
+| Roo's own pages and local files, opened or read in a tab | Yes | Only after you say yes | Only after you say yes |
 | Server tools (playbooks, page watches, sandbox files) | Yes | Yes | Yes; changes only after your go-ahead |
 | Workspace folder: read, list, find, grep | Yes | Yes | Yes |
 | Workspace folder: write, edit, shell | Yes | No | Yes; only after your go-ahead |
@@ -47,6 +49,23 @@ For a **CLI agent** (Claude Code, Codex, OpenCode…):
   asking, Auto says ask only for what you alone can resolve, Manual says ask before any change.
 - A CLI agent always keeps its own file and shell tools. Auto mode restricts Roo's tools,
   not the CLI's.
+
+## Roo's own pages and local files
+
+Roo's own pages (its settings, the assistant, the new tab page) can change how Roo works, and a
+`file://` address can show any file your account can read. So in **Auto** and **Manual**, Roo
+shows a question in the chat before the agent opens or reads one, however it gets there: an
+address, a link, a script, a redirect or a tab that is already open.
+
+- Nothing happens until you say yes. After a no, or without an answer, it does not happen and
+  the agent is told so.
+- A yes to a file covers that file, and a yes to Roo's own pages covers all of them, until the
+  agent finishes its current run.
+- Files you attached and files in the folder you picked for the agent need no question.
+- In **Full access** nothing is asked.
+
+Programs you connect to Roo's MCP server yourself have no access mode, so Roo does not ask for
+them.
 
 ## What "Manual" means
 

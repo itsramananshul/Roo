@@ -832,6 +832,7 @@ export class ChatService {
       agent.id,
       request,
       browserContext,
+      request.userWorkingDir ?? agent.workingDirectory,
     )
 
     await this.getAcpRuntime().warm({
@@ -1448,6 +1449,7 @@ export class ChatService {
       agent.id,
       request,
       browserContext,
+      request.userWorkingDir ?? agent.workingDirectory,
     )
     const memory = this.shouldUseMemory(request)
       ? await this.getMemory().retrieve(
@@ -2106,6 +2108,7 @@ export class ChatService {
       message?: string
     },
     browserContext: BrowserContext | undefined,
+    workspaceDir: string | undefined,
   ): BrowserToolLease {
     // Only the agent identity requires a new capability; chat turns are never
     // read-only. The browser context is refreshed in place instead: re-minting
@@ -2117,6 +2120,7 @@ export class ChatService {
     const turn = {
       accessMode: request.accessMode ?? 'full',
       userRequest: request.message,
+      workspaceDir,
     }
     const fingerprint = JSON.stringify({ agentId })
     const existing = this.acpToolLeases.get(request.conversationId)
@@ -2136,7 +2140,9 @@ export class ChatService {
       browserContext,
       source: 'acp',
       accessMode: turn.accessMode,
+      pageAccessMode: turn.accessMode,
       userRequest: turn.userRequest,
+      workspaceDir,
     })
     this.acpToolLeases.set(request.conversationId, {
       agentId,
@@ -2262,6 +2268,9 @@ export class ChatService {
       outputFileAccess,
       browserContext,
       source: 'chat',
+      // A mode or folder change rebuilds the session, and this lease with it.
+      pageAccessMode: agentConfig.accessMode,
+      workspaceDir: agentConfig.workingDir,
     })
     try {
       const agent = await AiSdkAgent.create({

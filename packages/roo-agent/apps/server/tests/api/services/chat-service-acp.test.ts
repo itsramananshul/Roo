@@ -7,6 +7,10 @@
 import { describe, expect, it, mock } from 'bun:test'
 import type { UIMessageChunk } from 'ai'
 import { ChatService } from '../../../src/api/services/chat-service'
+import type {
+  BrowserToolLeaseInput,
+  BrowserToolLeaseTurn,
+} from '../../../src/api/services/mcp/browser-mcp-module'
 import {
   AcpAgentPreparationError,
   AcpAgentSessionBusyError,
@@ -42,6 +46,8 @@ function deps(
     readOnly: boolean
     revoked: boolean
     contextUpdates: unknown[]
+    /** How each turn may open Roo's own pages and local files. */
+    pageRules: unknown[]
   }> = []
   let streamAttempt = 0
   const acpRuntime = {
@@ -98,18 +104,22 @@ function deps(
       resolveTabIds: mock(async () => new Map<number, number>()),
     } as never,
     browserMcp: {
-      createLease: mock((input: { readOnly?: boolean }) => {
+      createLease: mock((input: BrowserToolLeaseInput) => {
         const lease = {
           token: `acp-test-lease-${leases.length + 1}`,
           readOnly: input.readOnly ?? false,
           revoked: false,
           contextUpdates: [] as unknown[],
+          pageRules: [[input.pageAccessMode, input.workspaceDir]] as unknown[],
         }
         leases.push(lease)
         return {
           token: lease.token,
           updateBrowserContext: mock((browserContext: unknown) => {
             lease.contextUpdates.push(browserContext)
+          }),
+          updateTurn: mock((turn: BrowserToolLeaseTurn) => {
+            lease.pageRules.push([turn.accessMode, turn.workspaceDir])
           }),
           revoke: mock(() => {
             lease.revoked = true
@@ -408,6 +418,34 @@ describe('ChatService ACP dispatch', () => {
     expect(fixture.calls[0]?.browserToolLeaseToken).toBe(
       fixture.calls[1]?.browserToolLeaseToken,
     )
+  })
+
+  it('tells the browser tools the access mode and folder of each turn', async () => {
+    const fixture = deps()
+    const conversationId = crypto.randomUUID()
+    for (const turn of [
+      { accessMode: 'auto' as const, userWorkingDir: '/request/workspace' },
+      { accessMode: 'full' as const },
+    ]) {
+      const response = await fixture.service.processMessage(
+        {
+          target: { type: 'claude', agentId: AGENT_ID },
+          conversationId,
+          message: 'inspect the page',
+          isScheduledTask: false,
+          mode: 'agent',
+          origin: 'sidepanel',
+          ...turn,
+        },
+        new AbortController().signal,
+      )
+      await response.text()
+    }
+    expect(fixture.leases).toHaveLength(1)
+    expect(fixture.leases[0]?.pageRules).toEqual([
+      ['auto', '/request/workspace'],
+      ['full', '/agent/default'],
+    ])
   })
 
   it('keeps one full-access lease when an old client sends legacy mode chat', async () => {

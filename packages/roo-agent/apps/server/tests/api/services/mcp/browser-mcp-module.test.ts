@@ -8,6 +8,7 @@ import { TOOL_LIMITS } from '@roo/shared/constants/limits'
 import type { ActiveConversationRun } from '../../../../src/api/services/conversation-runs'
 import { KlavisService } from '../../../../src/api/services/klavis/service'
 import { BrowserMcpModule } from '../../../../src/api/services/mcp/browser-mcp-module'
+import { askUserBroker } from '../../../../src/lib/ask-user/ask-user-broker'
 import { createReadTool } from '../../../../src/tools/filesystem/read'
 
 type RegisteredTool = {
@@ -610,6 +611,87 @@ describe('BrowserMcpModule', () => {
       }
       rmSync(rooDir, { recursive: true, force: true })
     }
+  })
+
+  describe("asking before Roo's own pages and local files", () => {
+    const FILE = 'file:///etc/hosts'
+    const SETTINGS =
+      'chrome-extension://iabchgbhjfnkjmbmhcncfjmjbdiomica/app.html#/settings'
+
+    function openTab(
+      turn: Partial<Parameters<BrowserMcpModule['createLease']>[0]>,
+      url: string,
+    ) {
+      const session = browserSession()
+      const { browserMcp, runs } = moduleFixture({ session })
+      const conversationId = crypto.randomUUID()
+      const lease = browserMcp.createLease({
+        conversationId,
+        readOnly: false,
+        outputFileAccess: createBrowserOutputFileAccess(),
+        ...turn,
+      })
+      runs.start(conversationId, 'run-1')
+      const { tabs } = inspect(
+        browserMcp.createMcpServer({ leaseToken: lease.token }),
+      )._registeredTools
+      return {
+        result: tabs.handler({ action: 'new', url }),
+        opened: async () =>
+          (await session.pages.list()).some((page) => page.url === url),
+        question: async () => {
+          await Bun.sleep(20)
+          return askUserBroker.list(conversationId)[0]
+        },
+      }
+    }
+
+    it('opens them in Auto and Manual only after a yes', async () => {
+      for (const pageAccessMode of ['auto', 'manual'] as const) {
+        for (const url of [FILE, SETTINGS]) {
+          const yes = openTab({ pageAccessMode }, url)
+          const asked = await yes.question()
+          expect(asked?.kind).toBe('approval')
+          expect(await yes.opened()).toBe(false)
+          askUserBroker.answer(asked?.id ?? '', { approved: true })
+          expect((await yes.result).isError).toBeUndefined()
+          expect(await yes.opened()).toBe(true)
+
+          const no = openTab({ pageAccessMode }, url)
+          askUserBroker.answer((await no.question())?.id ?? '', {
+            approved: false,
+          })
+          const refused = await no.result
+          expect(refused.isError).toBe(true)
+          expect(refused.content[0]?.text).toContain('The user said no')
+          expect(await no.opened()).toBe(false)
+        }
+      }
+    })
+
+    it('asks nothing in Full access, for the workspace or an attached tab', async () => {
+      for (const turn of [
+        { pageAccessMode: 'full' as const },
+        { pageAccessMode: 'auto' as const, workspaceDir: '/etc' },
+        {
+          pageAccessMode: 'auto' as const,
+          browserContext: { selectedTabs: [{ id: 5, url: FILE }] },
+        },
+      ]) {
+        const call = openTab(turn, FILE)
+        expect(await call.question()).toBeUndefined()
+        expect((await call.result).isError).toBeUndefined()
+        expect(await call.opened()).toBe(true)
+      }
+    })
+
+    it('keeps external MCP clients as they are', async () => {
+      const session = browserSession()
+      const { browserMcp } = moduleFixture({ session })
+      const { tabs } = inspect(browserMcp.createMcpServer())._registeredTools
+      const result = await tabs.handler({ action: 'new', url: FILE })
+      expect(result.isError).toBeUndefined()
+    })
   })
 })
 

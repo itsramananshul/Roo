@@ -1,0 +1,113 @@
+/**
+ * @license
+ * Copyright 2026 Roo contributors
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+
+import { resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { isRooExtensionOrigin } from '../../api/utils/cors'
+
+/**
+ * The addresses an agent opens only after the user's yes in Auto and Manual
+ * mode: Roo's own pages, where every setting can be changed, and files on
+ * this computer.
+ */
+export type GuardedAddress =
+  | { kind: 'own-page'; key: string; shown: string }
+  | {
+      kind: 'file'
+      key: string
+      shown: string
+      /** Undefined when the address names no path on this computer. */
+      path?: string
+    }
+
+/** One yes covers all of Roo's own pages: they are one app. */
+const OWN_PAGES_KEY = 'own-pages'
+
+/** Schemes that show or wrap the address after them. */
+const WRAPPER = /^(?:view-source|blob|filesystem):/i
+
+/** chrome:// hosts the browser answers with a page of Roo's own. */
+const OWN_CHROME_HOSTS: ReadonlySet<string> = new Set([
+  'roo',
+  'newtab',
+  'new-tab-page',
+])
+
+/** `C:\file` and `\\server\file`, which Chromium opens as files on Windows. */
+const WINDOWS_DRIVE = /^[a-z][:|][\\/]/i
+const WINDOWS_SHARE = /^(?:\\\\|\/\/)/
+
+/** Browser schemes that name a host, which the browser reads leniently. */
+const HOST_SCHEME = /^(chrome|chrome-extension|devtools):[\\/]*/i
+
+/** What `raw` leads to, or null when opening it needs no question. */
+export function guardedAddress(raw: string): GuardedAddress | null {
+  const text = unwrap(raw)
+  const scheme = HOST_SCHEME.exec(text)
+  if (scheme) {
+    const rest = text.slice(scheme[0].length)
+    return isOwnPage(scheme[1].toLowerCase(), rest)
+      ? {
+          kind: 'own-page',
+          key: OWN_PAGES_KEY,
+          shown: `${scheme[1].toLowerCase()}://${rest}`,
+        }
+      : null
+  }
+  const url = parse(text)
+  return url?.protocol === 'file:' ? fileAddress(url) : null
+}
+
+/** Reads an address the way the browser does before it opens it. */
+function unwrap(raw: string): string {
+  // Browsers drop tabs and line breaks, and blanks around the address.
+  let text = trimBlanks(raw.replace(/[\t\n\r]/g, ''))
+  while (WRAPPER.test(text)) text = trimBlanks(text.replace(WRAPPER, ''))
+  if (WINDOWS_DRIVE.test(text)) return `file:///${text[0]}:${text.slice(2)}`
+  if (WINDOWS_SHARE.test(text)) return `file:${text}`
+  // about:newtab is another spelling of chrome://newtab.
+  return text.replace(/^about:[\\/]*(?!blank|srcdoc)/i, 'chrome://')
+}
+
+/** Cuts spaces and control characters off both ends. */
+function trimBlanks(text: string): string {
+  let start = 0
+  let end = text.length
+  while (start < end && text.charCodeAt(start) <= 0x20) start++
+  while (end > start && text.charCodeAt(end - 1) <= 0x20) end--
+  return text.slice(start, end)
+}
+
+function parse(text: string): URL | null {
+  try {
+    return new URL(text)
+  } catch {
+    return null
+  }
+}
+
+function isOwnPage(scheme: string, rest: string): boolean {
+  // Developer tools can be pointed at any page, Roo's own included.
+  if (scheme === 'devtools') return true
+  // Read as a web address, the host is normalised as the browser does it.
+  const host = parse(`https://${rest}`)?.hostname
+  if (!host) return false
+  return scheme === 'chrome'
+    ? OWN_CHROME_HOSTS.has(host)
+    : isRooExtensionOrigin(`chrome-extension://${host}`)
+}
+
+function fileAddress(url: URL): GuardedAddress {
+  // The part after ? or # does not change which file it is.
+  url.search = ''
+  url.hash = ''
+  try {
+    const path = resolve(fileURLToPath(url))
+    return { kind: 'file', key: `file:${path}`, shown: path, path }
+  } catch {
+    return { kind: 'file', key: url.href, shown: url.href }
+  }
+}

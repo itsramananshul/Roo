@@ -116,6 +116,7 @@ interface PendingEntry {
   response?: AskUserResponse
   /** Runs once if the question closes without its answer being collected. */
   onWithdrawn?: () => void
+  onAnswered?: (response: AskUserResponse) => void
 }
 
 export interface AskUserRegisterOptions {
@@ -127,6 +128,12 @@ export interface AskUserRegisterOptions {
    * tool's own error path would never run.
    */
   onWithdrawn?: () => void
+  /**
+   * Called as soon as the user answers, whichever call collects the answer.
+   * The page gate records its yes or no here, because the answer may go to
+   * an ask_user_wait call instead of the one that asked.
+   */
+  onAnswered?: (response: AskUserResponse) => void
 }
 
 /** How a bounded wait ended: the answer, or the budget ran out first. */
@@ -261,6 +268,7 @@ export class AskUserBroker {
       request,
       waiters: new Set(),
       onWithdrawn: options.onWithdrawn,
+      onAnswered: options.onAnswered,
     })
     this.emit()
     return request
@@ -336,6 +344,7 @@ export class AskUserBroker {
     if ('error' in response) {
       return { ok: false, reason: 'invalid', message: response.error }
     }
+    entry.onAnswered?.(response)
     if (entry.waiters.size > 0) {
       this.pending.delete(id)
       for (const waiter of [...entry.waiters]) waiter.answer(response)
