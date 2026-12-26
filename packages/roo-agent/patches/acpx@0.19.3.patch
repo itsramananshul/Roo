@@ -1,4 +1,5 @@
 diff --git a/dist/queue-owner-runtime-Dhr4gxNE.js b/dist/queue-owner-runtime-Dhr4gxNE.js
+index 2dd9e75..58f0bc2 100644
 --- a/dist/queue-owner-runtime-Dhr4gxNE.js
 +++ b/dist/queue-owner-runtime-Dhr4gxNE.js
 @@ -4979,7 +4979,7 @@ async function replaySessionPreferences(params) {
@@ -10,8 +11,43 @@ diff --git a/dist/queue-owner-runtime-Dhr4gxNE.js b/dist/queue-owner-runtime-Dhr
  			replay,
  			previousSessionId: params.originalSessionId,
  			timeoutMs: params.timeoutMs,
+@@ -5152,13 +5152,14 @@ async function withConnectedSession(options) {
+ 	const client = options.createClient?.(clientOptions) ?? new AcpClient(clientOptions);
+ 	let activeSessionIdForControl = record.acpSessionId;
+ 	let notifiedClientAvailable = false;
++	let retained = false;
+ 	const activeController = createActiveSessionController({
+ 		client,
+ 		record,
+ 		getActiveSessionId: () => activeSessionIdForControl
+ 	});
+ 	try {
+-		return await withInterrupt(async () => {
++		const result = await withInterrupt(async () => {
+ 			const { sessionId, resumed, loadError } = await connectAndLoadSession({
+ 				client,
+ 				record,
+@@ -5212,11 +5213,15 @@ async function withConnectedSession(options) {
+ 			await options.saveRecord(record).catch(() => {});
+ 			await client.close();
+ 		});
++		retained = await options.retainConnection?.() === true;
++		return result;
+ 	} finally {
+ 		if (notifiedClientAvailable) options.onClientClosed?.();
+-		await client.close();
+-		applyLifecycleSnapshotToRecord(record, client.getAgentLifecycleSnapshot());
+-		await options.saveRecord(record).catch(() => {});
++		if (!retained) {
++			await client.close();
++			applyLifecycleSnapshotToRecord(record, client.getAgentLifecycleSnapshot());
++			await options.saveRecord(record).catch(() => {});
++		}
+ 	}
+ }
+ //#endregion
 diff --git a/dist/runtime.js b/dist/runtime.js
-index bdaa60e..3d06a2e 100644
+index bdaa60e..362c8d4 100644
 --- a/dist/runtime.js
 +++ b/dist/runtime.js
 @@ -399,6 +399,7 @@ function assignForwardedToolPayload(event, payload) {
@@ -22,7 +58,50 @@ index bdaa60e..3d06a2e 100644
  }
  function parsePromptEventLine(line) {
  	const trimmed = line.trim();
-@@ -1973,7 +1974,8 @@ var AcpRuntimeManager = class {
+@@ -1322,6 +1323,8 @@ var AcpRuntimeManager = class {
+ 			}
+ 		}
+ 		let controlClient;
++		let controlOwner;
++		let retained = false;
+ 		let controlledRecord = record;
+ 		const checkpoint = new LiveSessionCheckpoint({ save: async () => this.options.sessionStore.save(controlledRecord) });
+ 		try {
+@@ -1360,7 +1363,23 @@ var AcpRuntimeManager = class {
+ 				replacingMode: replayOptions?.replacingMode,
+ 				replacingConfigOption: replayOptions?.replacingConfigOption,
+ 				authority,
+-				run
++				run: async (context) => {
++					if (sessionMode === "persistent") {
++						controlOwner = this.createSessionOwner({
++							client: context.client,
++							sessionKey: context.record.name ?? context.record.acpxRecordId,
++							mode: sessionMode
++						});
++						this.attachIdleProjection(controlOwner, context.record);
++					}
++					return await run(context);
++				},
++				retainConnection: async () => {
++					if (!controlOwner || !controlOwner.client.hasReusableSession(controlledRecord.acpSessionId)) return false;
++					await this.retainInitializedSessionOwner(controlOwner, controlledRecord);
++					retained = true;
++					return true;
++				}
+ 			}));
+ 			this.controlSessionRecords.delete(record.acpxRecordId);
+ 			const flushed = await settleAttempt(async () => checkpoint.flush());
+@@ -1369,7 +1388,7 @@ var AcpRuntimeManager = class {
+ 			return result.value.value;
+ 		} finally {
+ 			this.controlSessionRecords.delete(record.acpxRecordId);
+-			if (controlClient) this.liveClients.delete(controlClient);
++			if (controlClient && !retained) this.liveClients.delete(controlClient);
+ 		}
+ 	}
+ 	refreshOwnedRecordLifecycle(owner, record) {
+@@ -1973,7 +1992,8 @@ var AcpRuntimeManager = class {
  				message: normalized.message,
  				...normalized.code ? { code: normalized.code } : {},
  				...normalized.detailCode ? { detailCode: normalized.detailCode } : {},
