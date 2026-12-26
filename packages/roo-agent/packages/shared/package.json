@@ -10,6 +10,10 @@
     "zod": "^4.5.2"
   },
   "exports": {
+    "./constants/app-key": {
+      "types": "./src/constants/app-key.ts",
+      "default": "./src/constants/app-key.ts"
+    },
     "./constants/exit-codes": {
       "types": "./src/constants/exit-codes.ts",
       "default": "./src/constants/exit-codes.ts"

@@ -24,6 +24,7 @@ import { every } from 'hono/combine'
 import QRCode from 'qrcode'
 import { z } from 'zod'
 import { RemoteService } from '../../lib/remote/remote-service'
+import { requireAppKey } from '../middleware/require-app-key'
 import { requireTrustedOrigin } from '../middleware/require-trusted-origin'
 import { REMOTE_ICON_PNG_BASE64 } from '../remote/mobile-icon'
 import { REMOTE_MOBILE_PAGE } from '../remote/mobile-page'
@@ -181,10 +182,14 @@ type RemoteEnv = Env & { Variables: { revoked: AbortSignal } }
 
 /**
  * Roo's own extension on this computer. These routes are mounted ahead of the
- * server's blanket origin check, so they apply it themselves: on its own,
+ * server's blanket checks, so they apply them themselves: on its own,
  * requireTrustedAppOrigin accepts any extension and any localhost page.
  */
-const desktopOnly = every(requireTrustedOrigin(), requireTrustedAppOrigin())
+const desktopOnly = every(
+  requireTrustedOrigin(),
+  requireAppKey(),
+  requireTrustedAppOrigin(),
+)
 
 /**
  * A code is claimed by the page this server gave the phone, whatever address
