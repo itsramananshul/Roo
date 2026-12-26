@@ -48,6 +48,12 @@ describe('conversation run client', () => {
     ).toBe('http://localhost:9000/chat/chat/stream?runId=run%2Fnew')
   })
 
+  it('joins a run where the messages it already has end', () => {
+    expect(
+      conversationReconnectUrl('http://localhost:9000', 'chat', 'run', 6),
+    ).toBe('http://localhost:9000/chat/chat/stream?runId=run&from=6')
+  })
+
   it('rejects malformed state instead of poisoning React chat state', async () => {
     await expect(
       fetchConversationRunState(

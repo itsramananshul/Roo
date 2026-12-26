@@ -1,0 +1,77 @@
+import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
+import { readFieldText, readFocusedFieldText } from './field'
+import { callOnElement } from './geometry'
+import { modifierBitmask, typeText } from './keyboard'
+
+/**
+ * Types a `fill` value into the field that has the keyboard. Filling enters
+ * text and must not act on the page, but a line break typed as the Enter key
+ * does: in a one-line field it submits the form, in a chat box it sends the
+ * lines so far, in an open suggestion list it picks an entry.
+ */
+export async function typeFillText(
+  keys: ProtocolApi,
+  session: ProtocolApi,
+  backendNodeId: number,
+  value: string,
+  signal?: AbortSignal,
+): Promise<void> {
+  if (!/[\r\n]/.test(value)) return typeText(keys, value, signal)
+  const field =
+    (await readFieldText(session, backendNodeId).catch(() => null)) ??
+    (await readFocusedFieldText(keys).catch(() => null))
+  if (field?.kind === 'input') return typeText(keys, asOneLine(value), signal)
+
+  const lineBreak =
+    field?.kind === 'textarea'
+      ? insertLineBreak
+      : field && !(await isCodeEditor(session, backendNodeId))
+        ? pressShiftEnter
+        : undefined
+  if (!lineBreak) return typeText(keys, value, signal)
+  for (const [i, line] of value.split(/\r\n?|\n/).entries()) {
+    signal?.throwIfAborted()
+    if (i > 0) await lineBreak(keys)
+    await typeText(keys, line, signal)
+  }
+}
+
+/** Line breaks as the browser puts them in a one-line field: spaces, none at the end. */
+function asOneLine(value: string): string {
+  return value.replace(/[\r\n]+$/, '').replace(/\r\n?|\n/g, ' ')
+}
+
+/** A new line as text, with no key press for the page to act on. */
+async function insertLineBreak(keys: ProtocolApi): Promise<void> {
+  await keys.Input.insertText({ text: '\n' })
+}
+
+/**
+ * The key for "new line, don't send". Rich-text editors need a key press here:
+ * ProseMirror and Quill put a line break inserted as text in the wrong place.
+ * The character travels on the keydown, so an editor that handles the key
+ * itself does not get a second line break.
+ */
+async function pressShiftEnter(keys: ProtocolApi): Promise<void> {
+  const event = {
+    key: 'Enter',
+    code: 'Enter',
+    windowsVirtualKeyCode: 13,
+    modifiers: modifierBitmask(['Shift']),
+  }
+  await keys.Input.dispatchKeyEvent({ type: 'keyDown', ...event, text: '\r' })
+  await keys.Input.dispatchKeyEvent({ type: 'keyUp', ...event })
+}
+
+/** CodeMirror 6, where Enter is a new line and notebooks run the cell on Shift+Enter. */
+async function isCodeEditor(
+  session: ProtocolApi,
+  backendNodeId: number,
+): Promise<boolean> {
+  const found = await callOnElement(
+    session,
+    backendNodeId,
+    "function(){return !!(this.closest&&this.closest('.cm-editor'))}",
+  ).catch(() => false)
+  return found === true
+}

@@ -46,6 +46,17 @@ export function parseHelperOutput(stdout: string): HelperReply | undefined {
   }
 }
 
+/**
+ * The helper's command line. The program itself comes over stdin, as one line
+ * of JSON in front of the request: a Windows command line holds at most 32,767
+ * characters, and the program is longer than that.
+ */
+export function helperArgv(python: string): string[] {
+  const start =
+    'import json, sys; exec(compile(json.loads(sys.stdin.readline()), "compute-helper", "exec"))'
+  return [python, '-B', '-E', '-s', '-X', 'utf8', '-c', start]
+}
+
 export async function runComputeHelper(
   request: Record<string, unknown>,
   options: {
@@ -70,16 +81,13 @@ export async function runComputeHelper(
         })
       : undefined
     const result = await runLimited({
-      argv: confinedArgv(
-        [runtime.python, '-B', '-E', '-s', '-X', 'utf8', '-c', COMPUTE_HELPER],
-        profile,
-      ),
+      argv: confinedArgv(helperArgv(runtime.python), profile),
       cwd: workDir,
       env: computeEnv({
         workspace: workDir,
         extra: { MPLCONFIGDIR: mplConfig, MPLBACKEND: 'Agg' },
       }),
-      stdin: JSON.stringify(request),
+      stdin: `${JSON.stringify(COMPUTE_HELPER)}\n${JSON.stringify(request)}`,
       signal: options.signal,
     })
     if (result.aborted) throw new Error('Stopped by the user.')

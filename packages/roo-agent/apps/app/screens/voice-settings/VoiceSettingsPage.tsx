@@ -893,6 +893,7 @@ const TryItCard: FC<{ hotkeyEnabled: boolean }> = ({ hotkeyEnabled }) => {
           <VoiceInputButton
             input={text}
             onInputChange={setText}
+            chatId="try-it"
             listenToPageHotkey={false}
             hotkeyEnabled={hotkeyEnabled}
           />

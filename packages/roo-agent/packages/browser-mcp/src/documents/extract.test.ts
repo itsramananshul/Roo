@@ -6,8 +6,10 @@ import { join } from 'node:path'
 import ExcelJS from 'exceljs'
 import JSZip from 'jszip'
 import { PDFDocument, StandardFonts } from 'pdf-lib'
+import { parseCsv } from '../tools/fill-plan'
 import { extractDocument, UnsupportedDocumentError } from './extract'
 import { readImageDimensions } from './image'
+import { parseInvoiceText } from './invoice'
 import {
   foldCyrillicHomoglyphs,
   layoutOcrLines,
@@ -130,6 +132,232 @@ describe('extractDocument: text formats', () => {
       '--- Sheet: Costs ---\nItem,,Amount\n"Paper, A4",,12.5',
     )
     expect(result.text).toContain('--- Sheet: Notes ---\n,checked')
+  })
+
+  it('reads XLSX dates as dates, not as day counts', async () => {
+    const workbook = new ExcelJS.Workbook()
+    const sheet = workbook.addWorksheet('Bills')
+    sheet.addRow([
+      new Date('2026-12-24T00:00:00Z'),
+      new Date('2026-12-24T15:30:00Z'),
+      46380,
+      0.25,
+      0.75,
+      1.5,
+    ])
+    sheet.getCell('B1').numFmt = 'dd/mm/yyyy hh:mm'
+    sheet.getCell('C1').numFmt = '#,##0.00 "days"'
+    sheet.getCell('D1').numFmt = '0%'
+    sheet.getCell('E1').numFmt = 'h:mm AM/PM'
+    sheet.getCell('F1').numFmt = '[h]:mm'
+    const bytes = new Uint8Array(await workbook.xlsx.writeBuffer())
+    const result = await extractDocument({ bytes, name: 'bills.xlsx' })
+    expect(result.text).toContain(
+      '\n2026-12-24,2026-12-24 15:30,46380,0.25,18:00,1.5',
+    )
+  })
+
+  /** A workbook whose cells have these [value, number format] pairs in column A. */
+  async function numbersXlsx(
+    cells: Array<[value: number, format: string]>,
+    { from1904 = false, dxfs = '' } = {},
+  ): Promise<string> {
+    const zip = new JSZip()
+    zip.file(
+      'xl/workbook.xml',
+      `<workbook><workbookPr${from1904 ? ' date1904="1"' : ''}/></workbook>`,
+    )
+    zip.file(
+      'xl/styles.xml',
+      `<styleSheet><numFmts>${cells.map(([, format], index) => `<numFmt numFmtId="${164 + index}" formatCode="${format}"/>`).join('')}</numFmts><cellXfs>${cells.map((_, index) => `<xf numFmtId="${164 + index}"/>`).join('')}</cellXfs>${dxfs}</styleSheet>`,
+    )
+    zip.file(
+      'xl/worksheets/sheet1.xml',
+      `<worksheet><sheetData>${cells.map(([value], index) => `<row r="${index + 1}"><c r="A${index + 1}" s="${index}"><v>${value}</v></c></row>`).join('')}</sheetData></worksheet>`,
+    )
+    const bytes = await zip.generateAsync({ type: 'uint8array' })
+    const result = await extractDocument({ bytes, name: 'times.xlsx' })
+    return result.text.replace(/^.*\n/, '')
+  }
+
+  it('keeps the seconds of an XLSX time and their fractions', async () => {
+    const seconds = (value: number) => value / 86_400
+    expect(
+      await numbersXlsx([
+        [seconds(59.98), 'mm:ss.00;@'],
+        [seconds(60.02), 'mm:ss.00;@'],
+        [seconds(83.456), 'mm:ss.000'],
+        [seconds(9.58), 'm:ss.00'],
+        [seconds(300), 'mm:ss;@'],
+        [seconds(307), 'mm:ss;@'],
+        [46380 + seconds(55_800), 'dd/mm/yyyy hh:mm:ss'],
+        [46380 + seconds(55_800.25), 'dd/mm/yyyy hh:mm'],
+      ]),
+    ).toBe(
+      [
+        '00:00:59.98',
+        '00:01:00.02',
+        '00:01:23.456',
+        '00:00:09.58',
+        '00:05:00',
+        '00:05:07',
+        '2026-12-24 15:30:00',
+        '2026-12-24 15:30:00.25',
+      ].join('\n'),
+    )
+  })
+
+  it('reads an XLSX number with a unit as a number', async () => {
+    const formats = [
+      '#,##0.00 USD',
+      '#,##0.00 CHF',
+      '#,##0 DKK',
+      'HUF #,##0',
+      'Rs #,##0.00',
+      '0 km',
+      '0 mg',
+      '0.0 lbs',
+      '0.0 hrs',
+      '0 days',
+      '#,##0 pcs',
+      '0.0,,M',
+      '??? d',
+      'Standard',
+      // Letters that are no part of the format, as Excel writes them.
+      '0\\ \\d',
+      '\\d\\a\\y 0',
+      '[Red]0',
+      '[$USD] #,##0.00',
+      '[$$-409]#,##0.00',
+      '_-* #,##0.00\\ [$€-407]_-;@_-',
+    ]
+    expect(await numbersXlsx(formats.map((format) => [1234.5, format]))).toBe(
+      formats.map(() => '1234.5').join('\n'),
+    )
+  })
+
+  it('reads XLSX dates in every way to write them', async () => {
+    const formats = [
+      'DD.MM.YYYY',
+      'yyyymmdd',
+      'mmm-yy',
+      'yyyy',
+      '[$-407]d. mmmm yyyy;@',
+      '[$-F800]dddd\\,\\ mmmm\\ dd\\,\\ yyyy',
+      '[Red]dd/mm/yyyy;@',
+      '&quot;Day&quot; dd/mm/yyyy',
+      'dd/mm/yyyy \\U\\T\\C',
+      'yyyy年m月d日',
+      '[$-411]ggge&quot;年&quot;m&quot;月&quot;d&quot;日&quot;',
+      'TT.MM.JJJJ',
+      'jj/mm/aaaa',
+    ]
+    expect(await numbersXlsx(formats.map((format) => [46380, format]))).toBe(
+      formats.map(() => '2026-12-24').join('\n'),
+    )
+  })
+
+  it('leaves a negative XLSX number as it is', async () => {
+    expect(
+      await numbersXlsx([
+        [-1, 'yyyy-mm-dd'],
+        [-0.5, 'h:mm'],
+      ]),
+    ).toBe('-1\n-0.5')
+  })
+
+  it('reads an XLSX invoice whose amounts have a unit', async () => {
+    const workbook = new ExcelJS.Workbook()
+    const sheet = workbook.addWorksheet('Invoice')
+    sheet.addRow(['Invoice No', 'INV-77'])
+    sheet.addRow(['Invoice date', new Date('2026-12-24T00:00:00Z')])
+    sheet.addRow(['Subtotal', 1000])
+    sheet.addRow(['Total due', 1234.5])
+    for (const cell of ['B3', 'B4']) sheet.getCell(cell).numFmt = '#,##0.00 USD'
+    const bytes = new Uint8Array(await workbook.xlsx.writeBuffer())
+    const { text } = await extractDocument({ bytes, name: 'invoice.xlsx' })
+    expect(parseInvoiceText(text)).toMatchObject({
+      invoiceNumber: 'INV-77',
+      issueDate: { iso: '2026-12-24' },
+      total: 1234.5,
+    })
+  })
+
+  it('does not read an XLSX amount by a conditional date format', async () => {
+    expect(
+      await numbersXlsx([[46380, '#,##0.00 &quot;€&quot;']], {
+        dxfs: '<dxfs><dxf><numFmt numFmtId="164" formatCode="yyyy-mm-dd"/></dxf></dxfs>',
+      }),
+    ).toBe('46380')
+  })
+
+  it('reads XLSX dates at the ends of the calendar and long durations', async () => {
+    const day = 'yyyy-mm-dd'
+    expect(
+      await numbersXlsx([
+        [0, day],
+        [1, day],
+        [61, day],
+        [2958465, day],
+        [2958466, day],
+        [9999999, day],
+        [26.25 / 24, 'h:mm'],
+      ]),
+    ).toBe('0\n1900-01-01\n1900-03-01\n9999-12-31\n2958466\n9999999\n26:15')
+    expect(
+      await numbersXlsx(
+        [
+          [0, day],
+          [0.5, 'h:mm'],
+        ],
+        { from1904: true },
+      ),
+    ).toBe('1904-01-01\n12:00')
+  })
+
+  it('shows an XLSX formula that has no saved result', async () => {
+    const workbook = new ExcelJS.Workbook()
+    const sheet = workbook.addWorksheet('Sum')
+    sheet.addRow([2, { formula: 'IF(A1<3,A1*2,0)' }])
+    sheet.addRow([3, { formula: 'A2*2', result: 6 }])
+    const bytes = new Uint8Array(await workbook.xlsx.writeBuffer())
+    const result = await extractDocument({ bytes, name: 'sum.xlsx' })
+    expect(result.text).toContain('\n2,"=IF(A1<3,A1*2,0)"\n3,6')
+  })
+
+  /** A workbook with one sheet that holds these `<row>` elements. */
+  async function sheetXlsx(rows: string): Promise<Uint8Array> {
+    const zip = new JSZip()
+    zip.file(
+      'xl/worksheets/sheet1.xml',
+      `<worksheet><sheetData>${rows}</sheetData></worksheet>`,
+    )
+    return await zip.generateAsync({ type: 'uint8array' })
+  }
+
+  it('takes an empty XLSX value for no result, except an empty text', async () => {
+    const bytes = await sheetXlsx(
+      '<row r="1"><c r="A1"><f>B2*C2</f><v></v></c><c r="B1"><f>B3</f><v/></c><c r="C1" t="str"><f>IF(1,"","x")</f><v></v></c><c r="D1"><f>1+1</f><v>2</v></c></row>',
+    )
+    const result = await extractDocument({ bytes, name: 'x.xlsx' })
+    expect(result.text).toBe('--- Sheet: Sheet1 ---\n=B2*C2,=B3,,2')
+    expect([...(result.formulas ?? [])]).toEqual(['=B2*C2', '=B3'])
+  })
+
+  it('shows a filled-down XLSX formula for each cell it stands in', async () => {
+    const bytes = await sheetXlsx(
+      `<row r="2"><c r="D2"><f t="shared" ref="D2:E3" si="0">B2*$C$1+SUM(A:A)+LOG10(Tax!B2)&amp;"B2"&amp;'B2'!Z9</f></c><c r="E2"><f t="shared" si="0"/></c></row><row r="3"><c r="D3"><f t="shared" si="0"></f><v></v></c><c r="E3"><f t="shared" si="0"/><v>7</v></c></row>`,
+    )
+    const result = await extractDocument({ bytes, name: 'x.xlsx' })
+    const rows = parseCsv(result.text)
+    expect(rows[1]?.slice(3)).toEqual([
+      `=B2*$C$1+SUM(A:A)+LOG10(Tax!B2)&"B2"&'B2'!Z9`,
+      `=C2*$C$1+SUM(B:B)+LOG10(Tax!C2)&"B2"&'B2'!AA9`,
+    ])
+    expect(rows[2]?.slice(3)).toEqual([
+      `=B3*$C$1+SUM(A:A)+LOG10(Tax!B3)&"B2"&'B2'!Z10`,
+      '7',
+    ])
   })
 
   it('reads PPTX slides in order', async () => {

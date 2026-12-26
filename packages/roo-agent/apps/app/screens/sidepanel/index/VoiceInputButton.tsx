@@ -16,6 +16,8 @@ import { usePushToTalk } from '@/lib/voice/usePushToTalk'
 export const VoiceInputButton: FC<{
   input: string
   onInputChange: (value: string) => void
+  /** The chat this composer writes to, or null while one is being opened. */
+  chatId: string | null
   disabled?: boolean
   /** The settings page reuses the button to try voice input out. */
   listenToPageHotkey?: boolean
@@ -23,6 +25,7 @@ export const VoiceInputButton: FC<{
 }> = ({
   input,
   onInputChange,
+  chatId,
   disabled,
   listenToPageHotkey = true,
   hotkeyEnabled = true,
@@ -33,11 +36,14 @@ export const VoiceInputButton: FC<{
   /** Composer text that, once rendered, should be sent (auto-send). */
   const pendingSendRef = useRef<string | null>(null)
   const caretRef = useRef<number | null>(null)
+  const chatIdRef = useRef(chatId)
+  chatIdRef.current = chatId
 
   const voice = usePushToTalk({
     listenToPageHotkey,
     hotkeyEnabled,
-    onTranscript: (text, { hold }) => {
+    chatId,
+    onTranscript: (text, { hold, spokenIn }) => {
       const textarea = buttonRef.current?.form?.querySelector('textarea')
       const focused = Boolean(textarea && document.activeElement === textarea)
       const next = insertTranscript(
@@ -49,7 +55,12 @@ export const VoiceInputButton: FC<{
       )
       inputRef.current = next.value
       caretRef.current = focused ? next.caret : null
-      if (hold && voice.settings.autoSend) pendingSendRef.current = next.value
+      // Another chat may have been opened since: words are only sent by
+      // themselves where they were spoken, and wait in the composer elsewhere.
+      const stillOpen = spokenIn !== null && spokenIn === chatIdRef.current
+      if (hold && voice.settings.autoSend && stillOpen) {
+        pendingSendRef.current = next.value
+      }
       onInputChange(next.value)
     },
   })

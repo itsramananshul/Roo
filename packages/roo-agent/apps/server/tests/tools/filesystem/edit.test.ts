@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { createEditTool } from '../../../src/tools/filesystem/edit'
 import type { FilesystemToolResult } from '../../../src/tools/filesystem/utils'
+import { createWriteTool } from '../../../src/tools/filesystem/write'
 
 let tmpDir: string
 let exec: (params: Record<string, unknown>) => Promise<FilesystemToolResult>
@@ -39,6 +40,33 @@ describe('filesystem_edit', () => {
 
     const content = await readFile(join(tmpDir, 'test.ts'), 'utf-8')
     expect(content).toBe('const x = 1\nconst y = 42\nconst z = 3')
+  })
+
+  it('keeps every change of calls sent together', async () => {
+    // biome-ignore lint/suspicious/noExplicitAny: test helper
+    const write = createWriteTool(tmpDir) as any
+    for (let round = 0; round < 10; round++) {
+      const path = `new-${round}.txt`
+      const edit = (old_string: string, new_string: string) =>
+        exec({ path, old_string, new_string })
+      const results = await Promise.all([
+        write.execute({ path, content: 'one\ntwo\nthree\n' }),
+        edit('one', 'ONE'),
+        edit('missing', 'x'),
+        edit('two', 'TWO'),
+        edit('three', 'THREE'),
+      ])
+      expect(results.map((r) => Boolean(r.isError))).toEqual([
+        false,
+        false,
+        true,
+        false,
+        false,
+      ])
+      expect(await readFile(join(tmpDir, path), 'utf-8')).toBe(
+        'ONE\nTWO\nTHREE\n',
+      )
+    }
   })
 
   it('refuses an empty old_string instead of searching forever', async () => {

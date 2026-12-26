@@ -23,6 +23,7 @@
 import { realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname } from 'node:path'
+import { trackProcessTree } from '../../lib/process-tree/process-tree'
 import { SANDBOX_EXEC_PATH, sandboxConfinementSupported } from '../sandbox/exec'
 
 export { sandboxConfinementSupported }
@@ -141,20 +142,6 @@ export function confinedArgv(
   return profile ? [SANDBOX_EXEC_PATH, '-p', profile, ...command] : command
 }
 
-/** Kills a process group started with `detached: true`, falling back to the pid. */
-export function killGroup(pid: number | undefined, signal: NodeJS.Signals) {
-  if (pid === undefined) return
-  try {
-    process.kill(-pid, signal)
-  } catch {
-    try {
-      process.kill(pid, signal)
-    } catch {
-      // Already gone.
-    }
-  }
-}
-
 /**
  * The command that prints one process's resident memory in KiB: ps on macOS
  * and Linux, tasklist on Windows (which has no /bin/ps).
@@ -233,26 +220,33 @@ export interface RunLimitedResult {
 
 const MEMORY_POLL_MS = 50
 const DEFAULT_MAX_OUTPUT_BYTES = 1024 * 1024
+/** How long output is still read after the program was stopped. */
+const STOPPED_OUTPUT_MS = 500
 
 async function readCapped(
   stream: ReadableStream<Uint8Array> | null | undefined,
   limit: number,
+  giveUp: Promise<unknown>,
 ): Promise<{ text: string; truncated: boolean }> {
   if (!stream) return { text: '', truncated: false }
   const chunks: Uint8Array[] = []
   let size = 0
   let truncated = false
-  for await (const chunk of stream) {
-    if (size >= limit) {
-      truncated = true
-      continue
+  const all = (async () => {
+    for await (const chunk of stream) {
+      if (size >= limit) {
+        truncated = true
+        continue
+      }
+      const room = limit - size
+      const kept = chunk.length > room ? chunk.subarray(0, room) : chunk
+      if (kept.length < chunk.length) truncated = true
+      chunks.push(kept)
+      size += kept.length
     }
-    const room = limit - size
-    const kept = chunk.length > room ? chunk.subarray(0, room) : chunk
-    if (kept.length < chunk.length) truncated = true
-    chunks.push(kept)
-    size += kept.length
-  }
+  })()
+  await Promise.race([all, giveUp])
+  all.catch(() => {})
   return { text: Buffer.concat(chunks).toString('utf-8'), truncated }
 }
 
@@ -308,7 +302,12 @@ export async function runLimited(
   let memoryExceeded = false
   let aborted = false
   let peakSampled = 0
-  const kill = () => killGroup(proc.pid, 'SIGKILL')
+  const tree = trackProcessTree(proc)
+  const stopped = Promise.withResolvers<void>()
+  const kill = () => {
+    tree.kill()
+    setTimeout(stopped.resolve, STOPPED_OUTPUT_MS)
+  }
   const timer =
     options.timeLimitMs !== undefined
       ? setTimeout(() => {
@@ -340,16 +339,25 @@ export async function runLimited(
 
   const limit = options.maxOutputBytes ?? DEFAULT_MAX_OUTPUT_BYTES
   const [stdout, stderr] = await Promise.all([
-    readCapped(proc.stdout as ReadableStream<Uint8Array>, limit),
-    readCapped(proc.stderr as ReadableStream<Uint8Array>, limit),
+    readCapped(
+      proc.stdout as ReadableStream<Uint8Array>,
+      limit,
+      stopped.promise,
+    ),
+    readCapped(
+      proc.stderr as ReadableStream<Uint8Array>,
+      limit,
+      stopped.promise,
+    ),
   ])
   await proc.exited
   running = false
   if (timer) clearTimeout(timer)
   options.signal?.removeEventListener('abort', onAbort)
-  // The program may have left children in its group (a C program that
-  // forks); they must not outlive the test.
-  kill()
+  // The program may have left children behind (a C program that forks);
+  // they must not outlive the test.
+  tree.kill()
+  tree.release()
   await watchdog
   const wallMs = performance.now() - started
   const usage = proc.resourceUsage()

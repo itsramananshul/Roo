@@ -395,6 +395,222 @@ describe.skipIf(!available)('math and plot (real runtime)', () => {
     expect(integral.text).toContain('LaTeX: \\sqrt{\\pi}')
   })
 
+  const firstLine = async (args: Parameters<typeof runMath>[0]) =>
+    (await runMath(args, ctx)).text.split('\n')[0]
+
+  it('reads x1, v0 and words as names, not as products of letters', async () => {
+    const answers = await Promise.all([
+      firstLine({ action: 'simplify', expr: 'x1 + x2' }),
+      firstLine({ action: 'solve', expr: 'P1*V1 = P2*V2', var: 'V2' }),
+      firstLine({ action: 'evaluate', expr: 'v0*t', subs: { v0: 3, t: 2 } }),
+      firstLine({ action: 'solve', expr: 'speed = dist/time', var: 'time' }),
+      firstLine({ action: 'diff', expr: 'rate*t^2', var: 't' }),
+      firstLine({ action: 'evaluate', expr: 'E*2', subs: { E: 5 } }),
+      firstLine({ action: 'simplify', expr: 'N*k + gamma' }),
+      firstLine({ action: 'diff', expr: 'a1x + a2x^2', var: 'x' }),
+      firstLine({
+        action: 'solve',
+        expr: 'a1x+b1y=c1; a2x+b2y=c2',
+        var: 'x,y',
+      }),
+    ])
+    expect(answers).toEqual([
+      'x1 + x2',
+      'V2 = P1*V1/P2',
+      '6 = 6.00000000000000',
+      'time = dist/speed',
+      '2*rate*t',
+      '10 = 10.0000000000000',
+      'N*k + gamma',
+      'a1 + 2*a2*x',
+      'x = (-b1*c2 + b2*c1)/(a1*b2 - a2*b1), y = (a1*c2 - a2*c1)/(a1*b2 - a2*b1)',
+    ])
+  }, 60_000)
+
+  it('still reads letters written together as a product', async () => {
+    const answers = await Promise.all([
+      firstLine({ action: 'diff', expr: 'xyz + mgh', var: 'x' }),
+      firstLine({ action: 'simplify', expr: 'sin x + 2x(x+1)' }),
+      firstLine({ action: 'diff', expr: 'e^(ikx)', var: 'x' }),
+      firstLine({ action: 'diff', expr: 'e^(-iwt)', var: 't' }),
+      firstLine({ action: 'series', expr: 'e^(iax)', var: 'x', order: 3 }),
+      firstLine({ action: 'diff', expr: 'kxe^x', var: 'x' }),
+      firstLine({ action: 'diff', expr: 'xxy', var: 'x' }),
+      firstLine({ action: 'diff', expr: 'mad', var: 'a' }),
+    ])
+    expect(answers).toEqual([
+      'y*z',
+      '2*x*(x + 1) + sin(x)',
+      'I*k*exp(I*k*x)',
+      '-I*w*exp(-I*t*w)',
+      '1 + I*a*x - a**2*x**2/2 + O(x**3)',
+      'k*(x + 1)*exp(x)',
+      '2*x*y',
+      'd*m',
+    ])
+  }, 60_000)
+
+  it('leaves method calls alone', async () => {
+    const answers = await Promise.all(
+      [
+        '(x^2+x).subs(x,2)',
+        'Sum(1/n^2,(n,1,oo)).doit()',
+        'Integral(x^2,(x,0,1)).doit()',
+        'Matrix([[1,2],[3,4]]).norm()',
+        'Matrix([1,2,3]).dot(Matrix([4,5,6]))',
+        'factorial(5).rewrite(gamma)',
+      ].map((expr) => firstLine({ action: 'evaluate', expr })),
+    )
+    expect(answers.map((answer) => answer.split(' = ')[0])).toEqual([
+      '6',
+      'pi**2/6',
+      '1/3',
+      'sqrt(30)',
+      '32',
+      '120',
+    ])
+  }, 60_000)
+
+  it('knows log10 and arcsin, and says when it does not know a function', async () => {
+    const evaluate = (expr: string) =>
+      runMath({ action: 'evaluate', expr }, ctx)
+    expect((await evaluate('log10(1000)')).text).toStartWith('3 =')
+    expect((await evaluate('arcsin(1)')).text).toStartWith('pi/2 =')
+    const unknown = await evaluate('mode(7, 3)')
+    expect(unknown.isError).toBe(true)
+    expect(unknown.text).toContain('unknown function mode')
+    const glued = await evaluate('sin2x')
+    expect(glued.isError).toBe(true)
+    expect(glued.text).toContain('write sin(2x)')
+    expect((await evaluate('masin(x)')).isError).toBe(true)
+  }, 60_000)
+
+  it('says how it read a word, and that I is the imaginary unit', async () => {
+    const word = await runMath(
+      { action: 'diff', expr: 'rate*t', var: 't' },
+      ctx,
+    )
+    expect(word.text).toContain('read as one variable each: rate')
+    const ohm = await runMath(
+      { action: 'solve', expr: 'V = I*R', var: 'R' },
+      ctx,
+    )
+    expect(ohm.text).toContain('I was read as the imaginary unit')
+  }, 60_000)
+
+  it('tells an equation that is always true from one without a solution', async () => {
+    const solve = async (expr: string) =>
+      (await runMath({ action: 'solve', expr }, ctx)).text
+    for (const expr of [
+      'x = x',
+      '2(x+1) = 2x + 2',
+      '(x+1)^2 = x^2+2x+1',
+      // Without an equals sign: the expression is set to 0.
+      'sin(x)^2 + cos(x)^2 - 1',
+      '(x+1)^2 - x^2 - 2x - 1',
+      '(x+y)^2 - x^2 - 2x*y - y^2',
+    ]) {
+      expect([expr, await solve(expr)]).toEqual([
+        expr,
+        expect.stringMatching(/^True for every value/),
+      ])
+    }
+    expect(await solve('x + 1 = x')).toContain('No solution found')
+    expect(await solve('x = x; y = 2')).toStartWith('y = 2')
+    // Not true for x = 1, and not for negative x.
+    for (const expr of [
+      '(x^2-1)/(x-1) = x+1',
+      'sqrt(x^2) = x',
+      'sqrt(x^2) - x',
+    ]) {
+      const answer = await runMath({ action: 'solve', expr }, ctx)
+      expect(answer.isError).toBeUndefined()
+      expect(answer.text).not.toContain('True for every value')
+    }
+    expect(await solve('5')).toContain('No solution found')
+  }, 60_000)
+
+  it('does not simplify a long equation that it can solve', async () => {
+    const terms = [1, 2, 3, 4, 5].map(
+      (n) => `sin(${n}*x)*cos(${n + 1}*w)/(x+${n})`,
+    )
+    const solved = await runMath(
+      { action: 'solve', expr: `z = ${terms.join(' + ')}`, var: 'z' },
+      ctx,
+    )
+    expect(solved.text).toStartWith('z = ')
+  }, 20_000)
+
+  it('says that a periodic equation has more solutions than it lists', async () => {
+    const more = async (expr: string, variable?: string) =>
+      (
+        await runMath({ action: 'solve', expr, var: variable }, ctx)
+      ).text.includes('there are more')
+    for (const expr of [
+      'sin(x) = 1/2',
+      'sin(pi*x) = 1/2',
+      'sin(x) = 1/2; y = 2x',
+      'v*cos(a)*t = 10; v*sin(a)*t - 4.9*t^2 = 0; v = 20',
+      '1.3e12*sin(x) = 5.1e11',
+      'y = A*sin(w*t); A = 1e-10; w = 3e15; y = 5e-11',
+      '5*(sin(2*x+0.3) - 1) = 0',
+    ]) {
+      expect([expr, await more(expr)]).toEqual([expr, true])
+    }
+    for (const expr of [
+      'x^2 = 4',
+      'y = sin(x)',
+      'x = pi/6; y = 2sin(x)',
+      'sin(x)^2 + cos(x)^2 = x',
+      'a = g*sin(theta); g = 9.8; theta = pi/6',
+      // One period further on is a tiny step here, but not the same value.
+      'y = A*sin(w*t); A = 2; w = 3e15; t = 1e-15',
+      'q = C*V; q = 1e-9; C = 1e-10; y = sin(V)',
+      'V = U*sin(2*pi*f*t); U = 5; f = 2.4e9; t = 1',
+    ]) {
+      expect([expr, await more(expr)]).toEqual([expr, false])
+    }
+    expect(await more('F = m*g*sin(theta)', 'theta')).toBe(true)
+    expect(await more('y*sin(2) = 1', 'y')).toBe(false)
+  }, 60_000)
+
+  it('says so too when another equation uses the angle', async () => {
+    const more = async (expr: string) =>
+      (await runMath({ action: 'solve', expr }, ctx)).text.includes(
+        'there are more',
+      )
+    const periodic = [
+      'F = m*g*sin(a); m = 2; g = 9.8; F = 5; b = pi/2 - a',
+      'sin(x)=y; y=0.5; z=2x',
+      'h = L*(1-cos(a)); L = 2; h = 0.1; s = L*a',
+      'F = m*g*sin(a*pi/180); m = 2; g = 9.8; F = 5; b = 90 - a',
+      'sin(x) = y; y = 0.3; z = x^2',
+      // Answered right before the others were, and has to stay so.
+      'n1*sin(a) = n2*sin(b); n1 = 1; n2 = 1.5; a = 0.5; d = 2*b',
+      // Both unknowns in the sine move on.
+      'sin(x+y) = c; c = 0.4; x = y',
+    ]
+    const once = [
+      'x = v*t; v = 3e8; t = 1e-9; y = cos(k*x); k = 1e12',
+      'F = m*g*sin(a); m = 2; g = 9.8; a = 0.3; b = pi/2 - a',
+      'h = L*(1-cos(a)); L = 2; s = 0.64; s = L*a',
+    ]
+    const wrong: string[] = []
+    for (const expr of periodic) if (!(await more(expr))) wrong.push(expr)
+    for (const expr of once) if (await more(expr)) wrong.push(expr)
+    expect(wrong).toEqual([])
+  }, 60_000)
+
+  it('does not keep an answer back to look for more solutions', async () => {
+    // Solved in under a second; looking for more takes over half a minute.
+    const solved = await runMath(
+      { action: 'solve', expr: 'y*tan(x+y) = y; z = x*y' },
+      ctx,
+    )
+    expect(solved.isError).toBeUndefined()
+    expect(solved.text).toStartWith('x = ')
+  }, 25_000)
+
   it('tells G from g', async () => {
     const constant = async (expr: string) =>
       (await runMath({ action: 'constant', expr }, ctx)).text

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import type { AcpRuntimeEvent } from 'acpx/runtime'
+import type { AcpRuntimeEvent, AcpRuntimeTurnResult } from 'acpx/runtime'
 import { readUIMessageStream, streamText } from 'ai'
 import { createAcpxProvider } from '../../src/index'
 import { MockAcpRuntime } from '../helpers/mock-acp-runtime'
@@ -90,14 +90,17 @@ const cases: {
   },
 ]
 
-function providerFor(events: AcpRuntimeEvent[]) {
+function providerFor(
+  events: AcpRuntimeEvent[],
+  agent = 'claude',
+  result: AcpRuntimeTurnResult = {
+    status: 'completed',
+    stopReason: 'end_turn',
+  },
+) {
   return createAcpxProvider({
-    agent: 'claude',
-    runtime: new MockAcpRuntime({
-      turnScripts: [
-        { events, result: { status: 'completed', stopReason: 'end_turn' } },
-      ],
-    }),
+    agent,
+    runtime: new MockAcpRuntime({ turnScripts: [{ events, result }] }),
   })
 }
 
@@ -128,5 +131,115 @@ describe('ACP message boundaries', () => {
     })
     expect(result.content).toEqual(expected)
     await provider.close()
+  })
+})
+
+describe('a failure the Codex adapter also sends as text', () => {
+  const LIMIT = "You've hit your usage limit. Try again at 3:00 PM."
+  const tool = (
+    status: string,
+    tag: 'tool_call' | 'tool_call_update',
+  ): AcpRuntimeEvent => ({
+    type: 'tool_call',
+    toolCallId: 't1',
+    title: 'build',
+    text: '',
+    status,
+    tag,
+  })
+  const usage: AcpRuntimeEvent = {
+    type: 'status',
+    text: '',
+    tag: 'usage_update',
+    used: 1,
+    size: 2,
+  }
+
+  /** What the chat shows: the reply's text parts and the error. */
+  async function turn(
+    events: AcpRuntimeEvent[],
+    failure?: string,
+    agent = 'codex',
+  ) {
+    const provider = providerFor(
+      events,
+      agent,
+      failure === undefined
+        ? undefined
+        : { status: 'failed', error: { message: failure } },
+    )
+    const { stream } = await provider.languageModel().doStream({
+      prompt: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }],
+    })
+    const texts = new Map<string, string>()
+    const errors: string[] = []
+    for await (const part of stream) {
+      if (part.type === 'text-start') texts.set(part.id, '')
+      if (part.type === 'text-delta')
+        texts.set(part.id, (texts.get(part.id) ?? '') + part.delta)
+      if (part.type === 'error') errors.push((part.error as Error).message)
+    }
+    await provider.close()
+    return { texts: [...texts.values()], errors }
+  }
+
+  test('is only the error, not a reply', async () => {
+    expect(await turn([text(`${LIMIT}\n\n`)], LIMIT)).toEqual({
+      texts: [],
+      errors: [LIMIT],
+    })
+  })
+
+  test('gives the error its reason when the adapter names none', async () => {
+    expect(await turn([text(`${LIMIT}\n\n`)], 'Internal error')).toEqual({
+      texts: [],
+      errors: [LIMIT],
+    })
+  })
+
+  test('is not added to the answer Codex had begun', async () => {
+    expect(
+      await turn(
+        [
+          text('Warning: old config.\n\n'),
+          text('Here is ', 'a'),
+          text('half', 'a'),
+          text(`${LIMIT}\n\n`),
+        ],
+        LIMIT,
+      ),
+    ).toEqual({
+      texts: ['Warning: old config.\n\n', 'Here is half'],
+      errors: [LIMIT],
+    })
+  })
+
+  test('is recognised when usage or a closing step follows it', async () => {
+    expect(
+      await turn(
+        [
+          tool('in_progress', 'tool_call'),
+          text(`${LIMIT}\n\n`),
+          usage,
+          tool('failed', 'tool_call_update'),
+        ],
+        LIMIT,
+      ),
+    ).toEqual({ texts: [], errors: [LIMIT] })
+  })
+
+  test('other adapter notices stay in the chat', async () => {
+    const notice = 'Warning: old config.\n\n'
+    expect(await turn([text(notice)])).toEqual({ texts: [notice], errors: [] })
+    expect(await turn([text(notice)], 'Connection to Codex was lost.')).toEqual(
+      { texts: [notice], errors: ['Connection to Codex was lost.'] },
+    )
+  })
+
+  test("another agent's text is always its reply", async () => {
+    expect(await turn([text('Half')], 'Internal error', 'claude')).toEqual({
+      texts: ['Half'],
+      errors: ['Internal error'],
+    })
   })
 })

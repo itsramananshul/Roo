@@ -7,6 +7,7 @@
 import { createAzure } from '@ai-sdk/azure'
 import { createOpenAI } from '@ai-sdk/openai'
 import type { TranscriptionModelV4 } from '@ai-sdk/provider'
+import { resolveAzureBaseUrl } from '../clients/llm/azure-endpoint'
 import { resolveProviderHeaders } from '../clients/llm/headers'
 import type { ProviderRow } from '../db/schema'
 import type { ProviderStore } from '../providers/provider-store'
@@ -172,7 +173,9 @@ export function createTranscriptionModel(
       ...(headers && { headers }),
       apiKey: row.apiKey ?? undefined,
       ...(row.resourceName && { resourceName: row.resourceName }),
-      ...(row.baseUrl && { baseURL: row.baseUrl }),
+      ...(row.baseUrl && {
+        baseURL: resolveAzureBaseUrl(row.baseUrl),
+      }),
     }).transcription(model)
   }
   // OpenAI-compatible servers implement the same multipart request, so the

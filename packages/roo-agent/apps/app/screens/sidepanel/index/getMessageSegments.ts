@@ -1,3 +1,4 @@
+import { unwrapRooToolCall } from '@roo/shared/mcp/agent-tool-call'
 import type { UIMessage } from 'ai'
 import { mergeDuplicateToolParts } from '@/modules/chat/tool-part-merge'
 
@@ -117,10 +118,12 @@ export const getMessageSegments = (
         errorText?: string
         approval?: { id: string; approved?: boolean; reason?: string }
       }
-      const toolName =
+      const { name: toolName, input } = unwrapRooToolCall(
         part.type === 'dynamic-tool'
           ? (toolPart.toolName ?? 'tool')
-          : toolPart.type.replace('tool-', '')
+          : toolPart.type.replace('tool-', ''),
+        toolPart.input ?? {},
+      )
 
       if (NUDGE_TOOLS.has(toolName) && toolPart.state === 'output-available') {
         flushToolBatch()
@@ -138,7 +141,7 @@ export const getMessageSegments = (
           state: toolPart.state,
           toolCallId: toolPart.toolCallId,
           toolName,
-          input: toolPart?.input ?? {},
+          input,
           output: toolPart?.output,
           errorText: toolPart?.errorText,
           approval: toolPart?.approval,

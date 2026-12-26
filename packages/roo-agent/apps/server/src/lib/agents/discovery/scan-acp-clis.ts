@@ -123,8 +123,7 @@ export interface ScanResult {
 
 /**
  * Directories CLI installers commonly write to without a guarantee that the
- * shell profile (or only an interactive `.zshrc`, which `-lc` does not read)
- * puts them on PATH.
+ * shell profile puts them on PATH.
  */
 export function installerDirs(home: string): string[] {
   return [
@@ -277,8 +276,12 @@ function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }
 
-/** Whether a CLI's help text advertises this ACP invocation. */
-export function helpAdvertises(help: string, invocation: AcpInvocation) {
+/** Whether the help text of the CLI `bin` advertises this ACP invocation. */
+export function helpAdvertises(
+  help: string,
+  invocation: AcpInvocation,
+  bin: string,
+) {
   const text = help.replace(ANSI_PATTERN, '')
   if (invocation.kind === 'flag') {
     // `--acp` must not match inside `--experimental-acp` or `--acp-port`.
@@ -287,10 +290,35 @@ export function helpAdvertises(help: string, invocation: AcpInvocation) {
       'm',
     ).test(text)
   }
-  // A subcommand is listed at the start of an indented help line.
-  return new RegExp(`^\\s+${escapeRegExp(invocation.name)}(\\s|,|$)`, 'm').test(
-    text,
-  )
+  // A subcommand is listed at the start of an indented help line, by some CLIs
+  // (OpenCode 1.x) with the program name in front: `  opencode acp  start ...`.
+  return new RegExp(
+    `^\\s+(${escapeRegExp(bin)}[ \\t]+)?${escapeRegExp(invocation.name)}(\\s|,|$)`,
+    'm',
+  ).test(text)
+}
+
+/**
+ * The first subcommand the CLI hides from `--help` but answers for itself.
+ * `<bin> <name> --help` then opens with `Usage: <program> <name>`; a version
+ * without the subcommand repeats its general usage, which does not name it.
+ */
+async function findHiddenInvocation(
+  invocations: readonly AcpInvocation[],
+  runHelp: (subcommand: string) => Promise<CommandRunResult>,
+): Promise<AcpInvocation | undefined> {
+  for (const invocation of invocations) {
+    if (invocation.kind !== 'subcommand' || !invocation.hidden) continue
+    const help = await runHelp(invocation.name)
+    const text = `${help.stdout}\n${help.stderr}`.replace(ANSI_PATTERN, '')
+    // The program can be two words (`cursor agent`), but never a placeholder.
+    const usage = new RegExp(
+      `^usage:[ \\t]+([^\\s[<]+[ \\t]+)+${escapeRegExp(invocation.name)}(\\s|$)`,
+      'im',
+    )
+    if (usage.test(text)) return invocation
+  }
+  return undefined
 }
 
 function invocationArgs(invocation: AcpInvocation): string {
@@ -344,9 +372,14 @@ export async function detectInstalledClis(
       const help = await run(path, ['--help'], environment.env)
       const helpText = `${help.stdout}\n${help.stderr}`
       const invocation = cli.launch.invocations.find((candidate) =>
-        helpAdvertises(helpText, candidate),
+        helpAdvertises(helpText, candidate, bin),
       )
-      if (!invocation) {
+      const acpMode =
+        invocation ??
+        (await findHiddenInvocation(cli.launch.invocations, (subcommand) =>
+          run(path, [subcommand, '--help'], environment.env),
+        ))
+      if (!acpMode) {
         return {
           ...base,
           launch: null,
@@ -358,7 +391,7 @@ export async function detectInstalledClis(
         ...base,
         launch: {
           agentType: 'custom',
-          command: `${program} ${invocationArgs(invocation)}`,
+          command: `${program} ${invocationArgs(acpMode)}`,
         },
       }
     }),

@@ -7,11 +7,13 @@
 import { describe, expect, it } from 'bun:test'
 import type { UIMessage } from 'ai'
 import {
+  lastRequest,
   retryStep,
   runRetryLastTurn,
   savedAnswer,
-  withRetriedMessageLast,
+  withRetriedTurn,
 } from './chat-retry'
+import { messageFiles } from './conversation-branch'
 
 function deferred() {
   let resolve!: (value: 'show-run' | 'resend') => void
@@ -106,10 +108,11 @@ function said(
 const note = said('note', 'user', 'for two', { undeliveredSteer: true })
 
 describe('retryStep', () => {
-  const shown = [said('p1', 'user', 'book a table')]
+  const asked = said('p1', 'user', 'book a table')
+  const shown = [asked]
 
   it('sends a failed message again, whatever part of a reply it had', () => {
-    const messages = [said('s1', 'user', 'book a table'), note]
+    const messages = [asked, note]
     expect(retryStep(shown, { status: 'failed', messages })).toBe('resend')
     messages.splice(1, 0, said('s2', 'assistant', 'Looking'))
     expect(retryStep(shown, { status: 'aborted', messages })).toBe('resend')
@@ -117,7 +120,7 @@ describe('retryStep', () => {
 
   it('goes on with the queued message when only that one failed', () => {
     const messages = [
-      said('s1', 'user', 'book a table'),
+      asked,
       said('s2', 'assistant', 'Booked'),
       said('s3', 'user', 'and a taxi'),
     ]
@@ -127,23 +130,27 @@ describe('retryStep', () => {
   })
 
   it('knows a message by the note of a run resumed after a restart', () => {
-    const messages = [
+    const resumed = (requestId: string) => [
       said('s1', 'user', 'continue', {
         runResumed: true,
         request: 'book a table',
+        requestId,
       }),
     ]
-    expect(retryStep(shown, { status: 'running', messages })).toBe('show-run')
+    const step = (requestId: string) =>
+      retryStep(shown, { status: 'running', messages: resumed(requestId) })
+    expect(step('p1')).toBe('show-run')
+    expect(step('other')).toBe('resend')
   })
 
-  it('does not take the same words asked earlier for this message', () => {
+  it('does not take the same words from elsewhere for this message', () => {
     const answered = [
       said('s1', 'user', 'book a table'),
       said('r1', 'assistant', 'Booked'),
     ]
     const state = { status: 'completed' as const, messages: answered }
-    expect(retryStep([...answered, ...shown], state)).toBe('resend')
-    expect(retryStep(shown, state)).toBe('show-run')
+    expect(retryStep([...answered, asked], state)).toBe('resend')
+    expect(retryStep(shown, state)).toBe('resend')
   })
 })
 
@@ -159,14 +166,44 @@ describe('savedAnswer', () => {
   })
 })
 
-describe('withRetriedMessageLast', () => {
-  it('moves undelivered notes before the message that failed', () => {
-    const ids = (messages: UIMessage[]) =>
-      withRetriedMessageLast(messages).map((message) => message.id)
-    const asked = said('p1', 'user', 'book a table')
-    const partial = said('r', 'assistant', 'Looking')
+describe('withRetriedTurn', () => {
+  const asked = said('p1', 'user', 'book a table')
+  const partial = said('r', 'assistant', 'Looking')
+  /** Ids, with the note this adds as `new`. */
+  const ids = (messages: UIMessage[]) =>
+    withRetriedTurn(messages).map((message) =>
+      messages.includes(message) ? message.id : 'new',
+    )
+
+  it('moves undelivered notes before a message without an answer', () => {
+    const blank: UIMessage = {
+      id: 'blank',
+      role: 'assistant',
+      parts: [{ type: 'step-start' }],
+    }
     expect(ids([asked])).toEqual(['p1'])
     expect(ids([asked, note])).toEqual(['note', 'p1'])
-    expect(ids([asked, partial, note])).toEqual(['note', 'p1', 'r'])
+    expect(ids([asked, blank])).toEqual(['p1'])
+  })
+
+  it('keeps a partial reply and goes on after it', () => {
+    const before = said('n1', 'user', 'go on', { turnContinued: true })
+    expect(ids([asked, partial, note])).toEqual(['p1', 'r', 'note', 'new'])
+    expect(ids([asked, partial, before])).toEqual(['p1', 'r', 'new'])
+  })
+})
+
+describe('messages of an older version', () => {
+  const old = (role: UIMessage['role'], parts?: unknown): UIMessage =>
+    ({ id: `old-${role}`, role, content: 'old words', parts }) as never
+
+  it('do not keep Try again from working', () => {
+    for (const parts of [undefined, null, 'old', [null], [{ text: 'old' }]]) {
+      const asked = old('user', parts)
+      expect(lastRequest([asked])).toEqual({ id: 'old-user', text: '' })
+      expect(messageFiles(asked)).toEqual([])
+      const answered = [asked, old('assistant', parts)]
+      expect(withRetriedTurn(answered).slice(0, 2)).toEqual(answered)
+    }
   })
 })

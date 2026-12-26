@@ -95,8 +95,17 @@ describe('filesystem_find', () => {
   it('searches a subdirectory', async () => {
     await createFileTree()
     const result = await exec({ pattern: '*.tsx', path: 'src/components' })
-    expect(result.text).toContain('button.tsx')
-    expect(result.text).toContain('modal.tsx')
+    // The other file tools take paths from the workspace's top folder.
+    const expected = [
+      join('src', 'components', 'button.tsx'),
+      join('src', 'components', 'modal.tsx'),
+    ].join('\n')
+    expect(result.text).toBe(expected)
+    const fromTop = await exec({
+      pattern: 'src/components/*.tsx',
+      path: 'src/components',
+    })
+    expect(fromTop.text).toBe(expected)
   })
 
   it('skips node_modules', async () => {

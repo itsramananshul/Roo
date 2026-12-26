@@ -2,10 +2,10 @@
  * The Python half of the `math` and `plot` tools (science.ts, plot-tool.ts).
  *
  * Each call runs this program once in the managed environment, confined like
- * a kernel (no network, writes only to the workspace). The request is one
- * JSON object on stdin; the reply is one JSON object printed after REPLY_MARKER
- * on stdout. Anything else the libraries print goes to stderr, so it cannot
- * be mistaken for the reply.
+ * a kernel (no network, writes only to the workspace). helper.ts sends this
+ * program and then the request, one JSON object, over stdin; the reply is one
+ * JSON object printed after REPLY_MARKER on stdout. Anything else the
+ * libraries print goes to stderr, so it cannot be mistaken for the reply.
  *
  * Expressions are parsed with sympy's parse_expr, which evaluates Python:
  * the confinement, not the parser, is what makes untrusted input safe here.
@@ -14,7 +14,7 @@
 export const REPLY_MARKER = '@@ROO-COMPUTE-REPLY@@'
 
 export const COMPUTE_HELPER = String.raw`
-import json, math, os, re, sys, contextlib
+import builtins, contextlib, io, json, math, os, re, sys, threading, time, tokenize, unicodedata
 
 MARKER = '@@ROO-COMPUTE-REPLY@@'
 
@@ -28,28 +28,230 @@ class UserError(Exception):
 def _sympy():
     import sympy
     from sympy.parsing.sympy_parser import (
-        parse_expr, standard_transformations,
-        implicit_multiplication_application, convert_xor)
-    return sympy, parse_expr, standard_transformations + (implicit_multiplication_application, convert_xor)
+        parse_expr, standard_transformations, implicit_multiplication,
+        implicit_application, function_exponentiation, convert_xor)
+    return sympy, parse_expr, standard_transformations, (
+        implicit_multiplication, implicit_application, function_exponentiation, convert_xor)
 
 
 def _locals(sympy, names=()):
     local = {'e': sympy.E, 'E': sympy.E, 'pi': sympy.pi, 'oo': sympy.oo, 'inf': sympy.oo,
              'i': sympy.I, 'I': sympy.I, 'ln': sympy.log, 'Matrix': sympy.Matrix}
+    # Names sympy lacks; without them log10(100) is read as l*o*g*10*100.
+    local.update({'log10': lambda x: sympy.log(x, 10), 'log2': lambda x: sympy.log(x, 2)})
+    for name in ('sin', 'cos', 'tan', 'cot', 'sec', 'csc', 'sinh', 'cosh', 'tanh', 'coth', 'sech', 'csch'):
+        local['arc' + name] = getattr(sympy, 'a' + name)
     for name in names:
         local[name] = sympy.Symbol(name)
     return local
 
 
+# How the words of this request were read, for the note under the answer.
+_readings = {'name': [], 'product': [], 'constant': []}
+
+
+def _note_reading(kind, word):
+    if word not in _readings[kind]:
+        _readings[kind].append(word)
+
+
+def _reading_notes(action):
+    notes = []
+    if _readings['name']:
+        notes.append('read as one variable each: %s (write * between letters for a product)' % ', '.join(_readings['name']))
+    if _readings['product']:
+        notes.append('read as a product of single letters: %s' % ', '.join(_readings['product']))
+    if action == 'solve' and _readings['constant']:
+        meaning = {'E': 'E was read as the number 2.718...', 'I': 'I was read as the imaginary unit'}
+        notes.append('%s; if it is a variable, give it another name, such as %s_0' % (
+            ' and '.join(meaning[c] for c in _readings['constant']), _readings['constant'][0]))
+    return notes
+
+
+# "time", "Vin" and "area" look like words; "mgh", "ikx" and "kxe" do not.
+# Letters that also make sense as a product ("mad", "kit", "kaxy") stay one.
+def _looks_like_word(word):
+    if not (word.isupper() or word[1:].islower()):
+        return any(len(run) > 2 and _looks_like_word(run) for run in re.findall('[A-Z]?[a-z]+', word))
+    lower = word.lower()
+    if len(word) < 3 or (word.isupper() and len(word) == 3):
+        return False
+    algebra = any(c in 'xyz' for c in lower)
+    if not re.search('[^aeiou][aeiou]+[^aeiou]', lower):
+        vowels = sum(c in 'aeiou' for c in lower)
+        return (len(word) > 3 and vowels > 1 and not algebra and lower[0] != 'i'
+                and any(c in 'eo' for c in lower) and ''.join(sorted(lower)) != lower)
+    if any(c in 'eo' for c in lower):
+        return True
+    if 'i' in lower:
+        return not word.isupper() and not algebra and (len(word) > 3 or word[0].isupper())
+    if word[0].isupper() and re.search('[^aeiou][aeiou]+[^aeiou]', word[1:]):
+        return True
+    return not algebra and (len(word) > 4 or len(set(lower)) < len(word))
+
+
+def _is_letter_name(word):
+    if len(word) == 1 or word in ('hbar', 'ell'):
+        return True
+    try:
+        return bool(unicodedata.lookup('GREEK SMALL LETTER ' + word))
+    except KeyError:
+        return False
+
+
+# The variables an unknown word stands for. exponent has the letters of the
+# power that follows it, if any: "kxe^x" is k*x*e^x, "time^2" is a square.
+def _split_word(word, local, names, exponent=()):
+    if word in local or '_' in word or _is_letter_name(word):
+        return [word]
+    parts = re.findall(r'[^\W\d]+\d*', word)
+    if len(parts) > 1:
+        return [name for part in parts[:-1] for name in _split_word(part, local, names)] + _split_word(parts[-1], local, names, exponent)
+    letters = word.rstrip('0123456789')
+    digits = word[len(letters):]
+    if digits:
+        # A number belongs to the letter in front of it: Gm1 is G*m1.
+        if _is_letter_name(letters) or re.search('[^aeiou][aeiou]+[^aeiou]', letters.lower()):
+            return [word]
+        return _split_word(letters[:-1], local, names) + [letters[-1] + digits]
+    if all(c in names for c in word):
+        return list(word)
+    if re.fullmatch('pi[^aeiou]{1,2}', word):
+        return ['pi'] + list(word[2:])
+    if word[-1] == 'e' and exponent and any(c in exponent or c in 'xyz' for c in word[:-1]):
+        return _split_word(word[:-1], local, names) + ['e']
+    if _looks_like_word(word):
+        _note_reading('name', word)
+        return [word]
+    if re.search('[^aeiou][aeiou]+[^aeiou]', word.lower()):
+        _note_reading('product', word)
+    return list(word)
+
+
+_FUNCTIONS = '(?:arc|a)?(?:sin|cos|tan)h?|sqrt|exp|ln|log10|log2|log'
+
+
+# Replaces sympy's own splitting, which turns every name it does not know into
+# single letters: x1 + x2 became 3*x and time became t*I*m*e.
+def _split_names(names):
+    def split(tokens, local, known):
+        sympy = _sympy()[0]
+        result, at = [], 0
+        while at < len(tokens):
+            token = tokens[at]
+            # sympy has marked every unknown name as Symbol('name') by now, or as
+            # Function('name') before a parenthesis; one written out has a STRING.
+            quoted = tokens[at + 2] if at + 2 < len(tokens) else (None, '')
+            if token[1] not in ('Symbol', 'Function') or quoted[0] != tokenize.NAME or quoted[1][:1] not in ('"', "'"):
+                if token[1] in ('E', 'I') and local.get(token[1]) in (sympy.E, sympy.I) and tokens[at - 1][1] != '.':
+                    _note_reading('constant', token[1])
+                result.append(token)
+                at += 1
+                continue
+            word = quoted[1][1:-1]
+            if not re.sub('[0-9]', '', word).isalpha() and '_' not in word:
+                raise UserError('could not read %s; write powers with ^, such as x^2' % word)
+            called = token[1] == 'Function'
+            after = tokens[at + 4:]
+            at += 4
+            glued = re.fullmatch('(?:[a-z]?(%s)([0-9]+[a-z]*|[xyz]))+' % _FUNCTIONS, word)
+            if glued and not called:
+                raise UserError('unclear name %s: write %s(%s) for the function, or use another name for a variable' % (word, glued[1], glued[2]))
+            before = re.fullmatch('([^_]+?)(%s)' % _FUNCTIONS, word) if called else None
+            if before and re.match('a(?!rc)', before[2]):
+                raise UserError('unclear name %s: write * or a space before the function' % word)
+            if before:
+                pieces = _split_word(before[1], local, names) + [before[2]]
+            else:
+                pieces = _split_word(word, local, names, _power_letters(after))
+            if pieces == [word]:
+                if called and word.isalpha() and _looks_like_word(word) and not _is_letter_name(word):
+                    raise UserError('unknown function %s' % word)
+                result.extend([(tokenize.NAME, 'Symbol' if any(c.isdigit() for c in word) else token[1]),
+                               (tokenize.OP, '('), (tokenize.NAME, repr(word)), (tokenize.OP, ')')])
+                continue
+            for piece in pieces:
+                if piece in local or (before and piece == before[2]):
+                    if piece in ('E', 'I') and piece not in names:
+                        _note_reading('constant', piece)
+                    result.append((tokenize.NAME, piece))
+                else:
+                    result.extend([(tokenize.NAME, 'Symbol'), (tokenize.OP, '('), (tokenize.NAME, repr(piece)), (tokenize.OP, ')')])
+        return result
+    return split
+
+
+def _power_letters(tokens):
+    if not tokens or tokens[0][1] not in ('^', '**'):
+        return set()
+    letters, depth = set(), 0
+    for kind, text in tokens[1:]:
+        if text == '(':
+            depth += 1
+        elif text == ')':
+            depth -= 1
+            if depth <= 0:
+                break
+        elif kind == tokenize.NAME and text not in ('Symbol', 'Function', 'Integer', 'Float'):
+            letters.update(c for c in text if c.isalpha())
+            if depth == 0:
+                break
+    return letters
+
+
+def _is_value(value):
+    sympy = _sympy()[0]
+    if isinstance(value, (list, tuple, set)):
+        return all(_is_value(item) for item in value)
+    return isinstance(value, (sympy.Basic, sympy.MatrixBase, bool, int, float, complex))
+
+
+# Functions that are used as variables: N*k, gamma*2, S = 2*pi*r*h.
+def _functions_as_variables(text):
+    sympy = _sympy()[0]
+    try:
+        tokens = list(tokenize.generate_tokens(io.StringIO(text).readline))
+    except Exception:
+        return set()
+    bare, applied = set(), set()
+    for token, following in zip(tokens, tokens[1:]):
+        word = token.string
+        if token.type != tokenize.NAME:
+            continue
+        known = getattr(sympy, word) if word in sympy.__all__ else getattr(builtins, word, None)
+        elementary = isinstance(known, type) and issubclass(known, sympy.Function) and word not in ('beta', 'gamma', 'zeta')
+        if known is None or isinstance(known, sympy.Basic) or elementary:
+            continue
+        used = following.string in ('(', '.') or following.type in (tokenize.NAME, tokenize.NUMBER)
+        (applied if used else bare).add(word)
+    return bare - applied
+
+
 def _parse(text, names=()):
-    sympy, parse_expr, transformations = _sympy()
+    sympy, parse_expr, standard, implicit = _sympy()
     text = text.strip()
     if not text:
         raise UserError('empty expression')
+    transformations = standard + (_split_names(names),) + implicit
+    local = _locals(sympy, names)
+    value = failure = None
     try:
-        return parse_expr(text, local_dict=_locals(sympy, names), transformations=transformations)
+        value = parse_expr(text, local_dict=local, transformations=transformations)
+        if _is_value(value):
+            return value
+    except UserError:
+        raise
     except Exception as error:
-        raise UserError('could not parse %r: %s' % (text, error))
+        failure = error
+    variables = _functions_as_variables(text)
+    if variables:
+        try:
+            return parse_expr(text, local_dict={**local, **{name: sympy.Symbol(name) for name in variables}}, transformations=transformations)
+        except Exception as error:
+            failure = failure or error
+    if failure:
+        raise UserError('could not parse %r: %s' % (text, failure))
+    return value
 
 
 def _split_equations(text):
@@ -72,6 +274,172 @@ def _parse_relation(text, names=()):
         left, right = text.split('=', 1)
         return sympy.Eq(_parse(left, names), _parse(right, names))
     return _parse(text, names)
+
+
+# What an equation says is zero. solve reads an expression without = as one
+# that is set to 0.
+def _difference(rel):
+    sympy = _sympy()[0]
+    return rel.lhs - rel.rhs if isinstance(rel, sympy.Eq) else rel
+
+
+# Whether the two sides of an equation differ at a sample point.
+def _differs(rel):
+    sympy = _sympy()[0]
+    difference = _difference(rel)
+    letters = sorted(difference.free_symbols, key=str)
+    # A negative one too: sqrt(x^2) = x holds for positive numbers only.
+    for sign in (1, -1):
+        point = {s: sign * sympy.Rational(1237 + 410 * n, 1009) for n, s in enumerate(letters)}
+        try:
+            if abs(sympy.N(difference.subs(point), 30)) > 1e-12:
+                return True
+        except (TypeError, ValueError):
+            pass
+    return False
+
+
+# Whether an equation holds everywhere. The sample points come first because
+# simplify can take minutes on a long equation.
+def _always_true(rel):
+    sympy = _sympy()[0]
+    if not isinstance(rel, (sympy.Eq, sympy.Expr)):
+        return rel is sympy.true
+    return not _differs(rel) and sympy.simplify(_difference(rel)) == 0
+
+
+# Every number as the fraction it is written as. Next to t = 1, a step of 2e-15 is
+# lost in rounding.
+def _exact(expr):
+    sympy = _sympy()[0]
+    return expr.xreplace({n: sympy.Rational(str(n)) for n in expr.atoms(sympy.Float)})
+
+
+# How far the two sides of an equation come apart between two points, and how
+# much the terms change on the way.
+def _change(difference, before, after):
+    sympy = _sympy()[0]
+    wave = sympy.functions.elementary.trigonometric.TrigonometricFunction
+    moving = [s for s in after if after[s] != before[s]]
+    total = size = 0
+    for term in sympy.Add.make_args(difference):
+        if not term.has(*moving):
+            continue
+        here = sympy.N(term.subs(before), 60)
+        change = sympy.N(term.subs(after), 60) - here
+        waves = [w for w in term.atoms(wave) if w.has(*moving)]
+        if waves:
+            # A sine that comes back to its value has not changed: the rest is
+            # rounding. It counts as about 1, also where it is 0. Not exactly
+            # 1, or 1 - sin(x) would count as nothing.
+            about = sympy.N(term.xreplace({w: sympy.Rational(6, 5) for w in waves}).subs(before), 60)
+            if abs(change) <= 1e-9 * (abs(here) + abs(about)):
+                continue
+        total += change
+        size += abs(change)
+    return total, size
+
+
+# One solution of linear equations, each a row of factors and then the right
+# side. None if one of the first firm rows contradicts the rows before it; a
+# later one that does is left out. What is left when two numbers cancel is
+# rounding.
+def _solve_rows(rows, firm):
+    pivots = []
+    for at, row in enumerate(rows):
+        for column, pivot in pivots:
+            factor = row[column]
+            if factor != 0:
+                left = [(a, factor * b) for a, b in zip(row, pivot)]
+                row = [0 if abs(a - b) <= 1e-9 * (abs(a) + abs(b)) else a - b for a, b in left]
+        column = next((n for n, a in enumerate(row[:-1]) if a != 0), None)
+        if column is not None:
+            pivots.append((column, [a / row[column] for a in row]))
+        elif row[-1] != 0 and at < firm:
+            return None
+    values = [0] * (len(rows[0]) - 1)
+    for column, pivot in reversed(pivots):
+        parts = [-a * v for n, (a, v) in enumerate(zip(pivot, values)) if n != column] + [pivot[-1]]
+        if abs(sum(parts)) > 1e-40 * sum(abs(p) for p in parts):
+            values[column] = sum(parts)
+    return values
+
+
+# Whether there is a solution with var moved on by one period. The other unknowns
+# may have to follow: with b = pi/2 - a, b moves when a does. This is done in
+# numbers and compares changes only. The given solution is rounded, so solving
+# the equations exactly from there finds a contradiction, and in SI units
+# everything can be tiny or huge.
+def _solution_moves(differences, solution, var, moved):
+    sympy = _sympy()[0]
+    # The equations without a sine come first and say how the others follow. One
+    # with a sine is only checked: in sin(x + y) = 1/2; x = y, y has to move on by
+    # a period as well, which its slope does not show.
+    wave = sympy.functions.elementary.trigonometric.TrigonometricFunction
+    waving = [any(w.has(*solution) for w in d.atoms(wave)) for d in differences]
+    differences = [d for d, w in zip(differences, waving) if not w] + [d for d, w in zip(differences, waving) if w]
+    letters = set().union(*(d.free_symbols for d in differences), *(v.free_symbols for v in solution.values())) - set(solution)
+    # Letters without a value may be anything; a number each will do here.
+    point = {s: sympy.Rational(613 + 97 * n, 1009) for n, s in enumerate(sorted(letters, key=str))}
+    before = {**point, **{s: sympy.N(v.subs(point), 60) for s, v in solution.items()}}
+    after = {**before, var: sympy.N(moved.subs(point), 60)}
+    others = [s for s in solution if s != var]
+    # Newton's method. One step is enough when the others follow in proportion.
+    for _ in range(12):
+        changes = [_change(d, before, after) for d in differences]
+        apart = [0 if abs(total) <= 1e-9 * size else total for total, size in changes]
+        if not any(apart):
+            return True
+        steps = _solve_rows([[sympy.N(d.diff(s).subs(after), 60) for s in others] + [-total] for d, total in zip(differences, apart)], waving.count(False))
+        if steps is None or not any(steps):
+            return False
+        after.update({s: after[s] + step for s, step in zip(others, steps)})
+    return False
+
+
+# Whether a sine, cosine or tangent makes the equations hold again one period
+# further on. sympy lists the solutions of one period only.
+def _repeats(relations, solutions):
+    sympy = _sympy()[0]
+    differences = [sympy.expand_mul(_exact(_difference(rel))) for rel in relations if rel is not sympy.true]
+    solutions = [{s: _exact(v) for s, v in solution.items()} for solution in solutions]
+    waves = set().union(*(d.atoms(sympy.functions.elementary.trigonometric.TrigonometricFunction) for d in differences))
+    for solution in solutions:
+        tried = set()
+        for wave in sorted(waves, key=str):
+            for var in sorted(wave.free_symbols & set(solution), key=str):
+                try:
+                    angle = wave.args[0].subs({s: v for s, v in solution.items() if s != var})
+                    here = solution[var]
+                    for moved in sympy.solve(angle - angle.subs(var, here) - 2 * sympy.pi, var):
+                        if (var, moved) in tried or any(moved == other.get(var) for other in solutions):
+                            continue
+                        tried.add((var, moved))
+                        if _solution_moves(differences, solution, var, moved):
+                            return True
+                except (TypeError, ValueError, NotImplementedError):
+                    continue
+    return False
+
+
+# The same, given up after some seconds: a try can take far longer than the
+# solving did, and the answer must not wait for a note. sympy cannot be
+# interrupted, so the thread is left behind and ends with this program.
+def _repeats_within(seconds, *args):
+    found = []
+
+    def look():
+        try:
+            found.append(_repeats(*args))
+        except Exception:
+            pass
+
+    # sympy recurses deeply, and a thread's own stack is small on a Mac.
+    threading.stack_size(64 * 1024 * 1024)
+    thread = threading.Thread(target=look, daemon=True)
+    thread.start()
+    thread.join(seconds)
+    return found == [True]
 
 
 def _symbols(names_text):
@@ -121,6 +489,17 @@ def _numeric(value, digits=15):
 
 
 def op_sympy(req):
+    for words in _readings.values():
+        words.clear()
+    reply = _sympy_reply(req)
+    notes = [reply['note']] if reply.get('note') else []
+    notes += _reading_notes(req['action'])
+    if notes:
+        reply['note'] = '; '.join(notes)
+    return reply
+
+
+def _sympy_reply(req):
     sympy = _sympy()[0]
     action = req['action']
     expr_text = req.get('expr') or ''
@@ -138,7 +517,8 @@ def op_sympy(req):
         value = sympy.factor(_parse(expr_text, names))
         return _out(value)
     if action == 'evaluate':
-        value = _parse(expr_text, names)
+        # A name that is given a value is a variable, also e, i or N.
+        value = _parse(expr_text, names + list(req.get('subs') or {}))
         if req.get('subs'):
             value = value.subs({sympy.Symbol(k): _parse(str(v)) for k, v in req['subs'].items()})
         exact = sympy.nsimplify(value) if value.is_Float else sympy.simplify(value)
@@ -161,11 +541,21 @@ def op_sympy(req):
                 raise UserError('inequalities need exactly one variable')
             value = sympy.reduce_inequalities(relations, syms[0])
             return _out(value)
+        started = time.monotonic()
         solutions = sympy.solve(relations, syms, dict=True)
+        took = time.monotonic() - started
         if not solutions:
+            always = {'text': 'True for every value of %s for which both sides are defined.' % (', '.join(s.name for s in syms) or 'the variables'),
+                      'latex': '\\text{true for every value}'}
+            if all(rel is sympy.true for rel in relations):
+                return always
             if len(relations) == 1 and len(syms) == 1:
                 value = sympy.solveset(relations[0], syms[0], domain=sympy.S.Complexes)
+                if value == sympy.S.Complexes and not _differs(relations[0]):
+                    return always
                 return _out(value, extra={'note': 'solve found no closed form; solveset result shown'})
+            if all(_always_true(rel) for rel in relations):
+                return always
             return {'text': 'No solution found.', 'latex': '\\emptyset'}
         lines, latex, numeric = [], [], []
         for sol in solutions:
@@ -181,6 +571,8 @@ def op_sympy(req):
         reply = {'text': '\n'.join(lines), 'latex': ' \\quad '.join(latex)}
         if numeric:
             reply['numeric'] = '\n'.join(numeric)
+        if _repeats_within(max(2, took), relations, solutions):
+            reply['note'] = 'solutions within one period; the equation is periodic, so there are more'
         return reply
     if action == 'diff':
         expr = _parse(expr_text, names)

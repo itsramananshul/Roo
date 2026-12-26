@@ -40,6 +40,8 @@ const ATTACH_ACCEPT =
   'image/*,.pdf,.docx,.xlsx,.pptx,.csv,.tsv,.md,.markdown,.txt,.json,.html,.htm,.xml,.yaml,.yml,.heic,text/*'
 
 interface ChatInputProps {
+  /** The chat this composer writes to, or null while one is being opened. */
+  chatId: string | null
   input: string
   status: 'streaming' | 'submitted' | 'ready' | 'error'
   onInputChange: (value: string) => void
@@ -73,6 +75,7 @@ export interface ChatInputHandle {
 export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
   (
     {
+      chatId,
       input,
       status,
       onInputChange,
@@ -510,6 +513,7 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
               <VoiceInputButton
                 input={input}
                 onInputChange={onInputChange}
+                chatId={chatId}
                 disabled={sendDisabled}
               />
               {inlineTools}

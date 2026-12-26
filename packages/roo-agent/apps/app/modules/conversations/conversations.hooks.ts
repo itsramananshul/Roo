@@ -55,11 +55,13 @@ export async function fetchServerConversations(): Promise<
 
 export async function fetchServerConversation(
   conversationId: string,
+  signal?: AbortSignal,
 ): Promise<ServerConversation | null> {
   const client = await conversationsClient()
-  const response = await client[':conversationId'].$get({
-    param: { conversationId },
-  })
+  const response = await client[':conversationId'].$get(
+    { param: { conversationId } },
+    { init: { signal } },
+  )
   if (response.status === 404) return null
   if (!response.ok) {
     throw new Error(`Failed to load conversation (${response.status})`)

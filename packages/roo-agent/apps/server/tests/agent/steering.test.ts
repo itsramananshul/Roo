@@ -8,10 +8,14 @@ import { describe, expect, it } from 'bun:test'
 import type { ModelMessage, UIMessage } from 'ai'
 import {
   appendSteerModelMessages,
+  asUnanswered,
   endsWithAssistantReply,
   insertSteerMessages,
+  isAnswer,
   isUndeliveredSteer,
+  latestUserTurn,
   mergeUndeliveredSteers,
+  unansweredReason,
   undeliveredSteerMessage,
   withUndeliveredPromptText,
 } from '../../src/agent/steering'
@@ -102,5 +106,97 @@ describe('undelivered steers', () => {
     const note = undeliveredSteerMessage('s1', 'x')
     expect(endsWithAssistantReply([user('u'), assistant('a'), note])).toBe(true)
     expect(endsWithAssistantReply([user('u'), note])).toBe(false)
+  })
+})
+
+describe('requests stopped before they began', () => {
+  const texts = (message: UIMessage | undefined) =>
+    message?.parts.map((part) => (part.type === 'text' ? part.text : part.type))
+
+  it('marks one that was saved when it was sent, where it is', () => {
+    const history = [user('u1'), user('u2')]
+    const merged = mergeUndeliveredSteers(history, [
+      asUnanswered(user('u1'), 'stoppedBeforeStart'),
+    ])
+    expect(merged.map((each) => each.id)).toEqual(['u1', 'u2'])
+    expect(merged.map(unansweredReason)).toEqual([
+      'stoppedBeforeStart',
+      undefined,
+    ])
+    expect(history.map(unansweredReason)).toEqual([undefined, undefined])
+  })
+
+  it('explains it in the prompt, also when it is only a picture', () => {
+    const picture: UIMessage = {
+      id: 'p',
+      role: 'user',
+      parts: [{ type: 'file', mediaType: 'image/png', url: 'data:,' }],
+    }
+    const [sent] = withUndeliveredPromptText([
+      asUnanswered(picture, 'stoppedBeforeStart'),
+    ])
+    expect(texts(sent)).toEqual([
+      expect.stringContaining('the user stopped this before you began'),
+      'file',
+    ])
+  })
+
+  it('goes to an agent that already knows the chat, with the next one', () => {
+    const chat = [
+      user('u1'),
+      assistant('a1'),
+      undeliveredSteerMessage('s1', 'the footer too'),
+      asUnanswered(user('u2'), 'stoppedBeforeStart'),
+      user('u3'),
+    ]
+    const [sent, ...rest] = latestUserTurn(withUndeliveredPromptText(chat))
+    expect(rest).toEqual([])
+    expect(sent?.id).toBe('u3')
+    expect(texts(sent)).toEqual([
+      expect.stringMatching(/^\[Not delivered.*\n.*the footer too/s),
+      expect.stringMatching(/^\[Not started/),
+      'u2',
+      'u3',
+    ])
+  })
+
+  it('leaves out what the agent was given or answered', () => {
+    const answered = [
+      asUnanswered(user('u1'), 'stoppedBeforeStart'),
+      user('u2'),
+    ]
+    const chat = [...answered, assistant('a1'), user('u3'), user('u4')]
+    expect(latestUserTurn(chat)).toEqual([user('u4')])
+    expect(latestUserTurn([assistant('a1')])).toEqual([])
+  })
+})
+
+describe('messages of an older version', () => {
+  const old = (role: UIMessage['role'], parts?: unknown, metadata?: unknown) =>
+    ({ id: 'old', role, content: 'old words', parts, metadata }) as never
+  const UNREADABLE = [undefined, null, 'old', [null], [{ text: 'old' }]]
+
+  it('are the answer an agent gave', () => {
+    for (const parts of UNREADABLE) {
+      expect(isAnswer(old('assistant', parts))).toBe(true)
+      expect(isAnswer(old('user', parts))).toBe(false)
+    }
+    expect(isAnswer(old('assistant', []))).toBe(false)
+  })
+
+  it('do not keep the next message from its agent', () => {
+    for (const parts of UNREADABLE) {
+      const next = user('next')
+      for (const metadata of [
+        undefined,
+        { undeliveredSteer: true },
+        { refusedBeforeStart: true },
+      ]) {
+        const before = [old('user', parts, metadata), next]
+        expect(latestUserTurn(before)[0]?.parts).toEqual(next.parts)
+        expect(withUndeliveredPromptText(before)[1]).toBe(next)
+      }
+      expect(latestUserTurn([old('assistant', parts), next])).toEqual([next])
+    }
   })
 })

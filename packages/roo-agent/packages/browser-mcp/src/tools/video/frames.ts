@@ -1,3 +1,4 @@
+import { chromeClip, pageZoom } from '@roo/browser-core/core/page-clip'
 import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
 import { Jimp } from 'jimp'
 import type { CallBudget } from '../call-budget'
@@ -228,13 +229,14 @@ async function captureScreenBox(
       quality: 85,
       fromSurface: true,
       captureBeyondViewport: !inView,
-      clip: {
+      clip: chromeClip({
         x: box.x + box.scrollX,
         y: box.y + box.scrollY,
         width: box.width,
         height: box.height,
         scale,
-      },
+        zoom: pageZoom(await session.Page.getLayoutMetrics()),
+      }),
     })
     return new Uint8Array(Buffer.from(shot.data, 'base64'))
   } finally {

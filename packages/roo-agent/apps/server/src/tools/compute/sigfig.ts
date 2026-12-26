@@ -11,7 +11,8 @@
  * Counting rules for written numbers: leading zeros never count; trailing
  * zeros count after a decimal point ("2.50" has 3) but not in a whole number
  * without one ("1200" has 2, "1200." has 4). Numbers listed as exact (counts,
- * defined conversions) never limit the result. Rounding is half away from zero.
+ * defined conversions) and powers of ten written as 10^n never limit the
+ * result. Rounding is half away from zero.
  */
 
 import { formatScaled, Rational } from './rational'
@@ -79,7 +80,7 @@ function tokenize(input: string): Token[] {
     .replace(/÷/g, '/')
     .replace(/[−–]/g, '-')
     .replace(/\*\*/g, '^')
-    .replace(/(\d)\s*[x]\s*10\s*\^/gi, '$1e') // "6.02 x 10^23" → 6.02e23
+    .replace(/(\d)\s*[x]\s*10\s*\^\s*/gi, '$1e') // "6.02 x 10^23" → 6.02e23
   let i = 0
   while (i < text.length) {
     const ch = text[i]
@@ -172,9 +173,9 @@ class Parser {
           : left.value.sub(right.value)
       const next = fromSum(value, Math.max(left.place, right.place))
       this.record(
-        left.value.toDecimal(),
+        plainNumber(left.value).text,
         token.text,
-        right.value.toDecimal(),
+        plainNumber(right.value).text,
         next,
       )
       left = next
@@ -182,23 +183,23 @@ class Parser {
   }
 
   private product(): Measured {
-    let left = this.power()
+    let left = this.unary()
     for (;;) {
       const token = this.peek()
       if (token?.kind !== 'op' || (token.text !== '*' && token.text !== '/')) {
         return left
       }
       this.pos++
-      const right = this.power()
+      const right = this.unary()
       const value =
         token.text === '*'
           ? left.value.mul(right.value)
           : left.value.div(right.value)
       const next = fromProduct(value, Math.min(left.sig, right.sig))
       this.record(
-        left.value.toDecimal(),
+        plainNumber(left.value).text,
         token.text,
-        right.value.toDecimal(),
+        plainNumber(right.value).text,
         next,
       )
       left = next
@@ -206,10 +207,17 @@ class Parser {
   }
 
   private power(): Measured {
-    const base = this.unary()
+    const first = this.peek()
+    const base = this.atom()
     const token = this.peek()
     if (token?.kind !== 'op' || token.text !== '^') return base
     this.pos++
+    // The 10 of "6.02 × 10^23" is a scale, not a measurement: it never limits
+    // the figures of the number it multiplies.
+    if (first?.kind === 'num' && first.text === '10') {
+      base.sig = Infinity
+      base.place = -Infinity
+    }
     const exponentToken = this.peek()
     let sign = 1
     if (exponentToken?.kind === 'op' && exponentToken.text === '-') {
@@ -225,7 +233,7 @@ class Parser {
     this.pos++
     const exponent = sign * Number.parseInt(literal.text, 10)
     const next = fromProduct(base.value.pow(exponent), base.sig)
-    this.record(base.value.toDecimal(), '^', String(exponent), next)
+    this.record(plainNumber(base.value).text, '^', String(exponent), next)
     return next
   }
 
@@ -236,7 +244,8 @@ class Parser {
       const inner = this.unary()
       return token.text === '-' ? { ...inner, value: inner.value.neg() } : inner
     }
-    return this.atom()
+    // A power binds tighter than a sign in front of it: -3.0^2 is -9.0.
+    return this.power()
   }
 
   private atom(): Measured {
@@ -306,6 +315,27 @@ export function formatSigFigs(
   }
 }
 
+/**
+ * An unrounded value as text: plain decimals, or 1e-14 and 1e30 where plain
+ * decimals would cut a small number down to 0 or be a long row of zeros.
+ */
+function plainNumber(
+  value: Rational,
+  maxDecimals = 12,
+): { text: string; latex: string } {
+  const plain = value.toDecimal(maxDecimals)
+  if (value.isZero()) return { text: plain, latex: plain }
+  const magnitude = value.magnitude()
+  if (magnitude >= -6 && magnitude < 15) return { text: plain, latex: plain }
+  const { text, latex } = formatSigFigs(value, 13, magnitude - 12)
+  const short = text.replace(/\.?0+e/, 'e')
+  // A large whole number keeps all its digits when rounding would lose some.
+  if (magnitude > 0 && Rational.parse(short).compare(value) !== 0) {
+    return { text: plain, latex: plain }
+  }
+  return { text: short, latex: latex.replace(/\.?0+ \\times/, ' \\times') }
+}
+
 export function evaluateSigFigs(
   expression: string,
   exact: string[] = [],
@@ -315,12 +345,11 @@ export function evaluateSigFigs(
   const parser = new Parser(tokens, new Set(exact.map((value) => value.trim())))
   const result = parser.parse()
   if (!Number.isFinite(result.sig)) {
-    const text = result.value.toDecimal()
+    const plain = plainNumber(result.value)
     return {
-      text,
-      latex: text,
+      ...plain,
       sig: Infinity,
-      exact: text,
+      exact: plain.text,
       steps: parser.steps,
     }
   }
@@ -333,7 +362,7 @@ export function evaluateSigFigs(
   return {
     ...formatted,
     sig: result.sig,
-    exact: result.value.toDecimal(15),
+    exact: plainNumber(result.value, 15).text,
     steps: parser.steps,
   }
 }

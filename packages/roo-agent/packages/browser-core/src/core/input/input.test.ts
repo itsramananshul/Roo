@@ -81,7 +81,7 @@ function fakeEditor(initial: string) {
         } else if (e.type === 'keyDown' && e.key === 'Backspace') {
           if (state.start === state.end && state.start > 0) state.start--
           insert('')
-        } else if (e.type === 'char' && e.text) {
+        } else if (e.type !== 'keyUp' && e.text) {
           insert(e.text === '\r' ? '\n' : e.text)
         }
       },

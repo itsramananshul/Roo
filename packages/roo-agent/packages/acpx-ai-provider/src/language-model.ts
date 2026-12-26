@@ -61,7 +61,7 @@ export class AcpxLanguageModel implements LanguageModelV2 {
     const { handle, sessionKey } = await this.providerInstance.ensureHandle(
       this.opts,
     )
-    const isFresh = this.providerInstance.markSessionKeyUsed(sessionKey)
+    const isFresh = !this.providerInstance.isSessionKeyUsed(sessionKey)
 
     const { text, attachments } = convertPrompt({
       prompt: callOptions.prompt,
@@ -80,6 +80,10 @@ export class AcpxLanguageModel implements LanguageModelV2 {
       timeoutMs: this.providerInstance.settings.turnTimeoutMs,
       signal: callOptions.abortSignal,
     })
+    // Only now, so a prompt that could not be converted does not count.
+    if (isFresh) {
+      this.providerInstance.markSessionKeyUsed(sessionKey, turn.promptStarted)
+    }
 
     const translator = new EventTranslator({
       generateId: this.providerInstance.generateId,
@@ -96,6 +100,7 @@ export class AcpxLanguageModel implements LanguageModelV2 {
       onAvailableCommands: (commands) => {
         this.providerInstance.recordAvailableCommands(sessionKey, commands)
       },
+      holdUntaggedText: this.modelId === 'codex',
     })
 
     let stream = createTranslatingStream(turn, translator)
@@ -129,12 +134,13 @@ function createTranslatingStream(
           for (const part of translator.translate(event))
             controller.enqueue(part)
         }
-        const result = await turn.result
+        const result = translator.resolveFailure(await turn.result)
         for (const part of translator.flush()) controller.enqueue(part)
         for (const part of translator.errorPartIfFailed(result))
           controller.enqueue(part)
         controller.enqueue(translator.finish({ result }))
       } catch (err) {
+        for (const part of translator.flush()) controller.enqueue(part)
         controller.enqueue({
           type: 'error',
           error: err instanceof Error ? err : new Error(String(err)),
