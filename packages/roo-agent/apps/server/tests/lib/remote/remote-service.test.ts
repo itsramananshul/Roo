@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import {
+  lanAddressesFrom,
   PAIRING_TTL_MS,
   RemoteService,
 } from '../../../src/lib/remote/remote-service'
@@ -169,5 +170,53 @@ describe('RemoteService', () => {
     expect((await fallback.getStatus()).lanUrls).toEqual([
       'http://127.0.0.1:9000/remote',
     ])
+  })
+})
+
+describe('lanAddressesFrom', () => {
+  const ipv4 = (address: string, mac: string, internal = false) => [
+    {
+      address,
+      mac,
+      internal,
+      family: 'IPv4' as const,
+      netmask: '255.255.255.0',
+      cidr: null,
+    },
+  ]
+
+  test('lists the real network before virtual adapters', () => {
+    // The pairing QR code carries only the first address. Windows can list
+    // VPN and virtual machine adapters ahead of Wi-Fi.
+    expect(
+      lanAddressesFrom({
+        Tailscale: ipv4('169.254.83.107', '00:00:00:00:00:00'),
+        'ZeroTier One [abc]': ipv4('10.66.0.4', '96:9c:3b:00:00:01'),
+        'Ethernet 3': ipv4('192.168.56.1', '0a:00:27:00:00:03'),
+        home: ipv4('10.8.0.2', '00:00:00:00:00:00'),
+        'vEthernet (WSL)': ipv4('172.26.0.1', '00:15:5d:00:00:01'),
+        'Wi-Fi': ipv4('192.168.1.5', '48:45:e6:00:00:01'),
+        'Loopback Pseudo-Interface 1': ipv4(
+          '127.0.0.1',
+          '00:00:00:00:00:00',
+          true,
+        ),
+      }),
+    ).toEqual([
+      '192.168.1.5',
+      '10.66.0.4',
+      '192.168.56.1',
+      '10.8.0.2',
+      '172.26.0.1',
+    ])
+  })
+
+  test('keeps a real network bridged through a Hyper-V switch first', () => {
+    expect(
+      lanAddressesFrom({
+        'vEthernet (WSL)': ipv4('172.26.0.1', '00:15:5d:00:00:01'),
+        'vEthernet (External)': ipv4('192.168.1.5', '48:45:e6:00:00:01'),
+      })[0],
+    ).toBe('192.168.1.5')
   })
 })
