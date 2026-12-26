@@ -277,6 +277,39 @@ describe('/transcribe with a local engine', () => {
     expect(calls.map((call) => call.args[0])).toEqual(['transcribe', 'prepare'])
   })
 
+  it('says to turn on Dictation where Roo cannot download the model', async () => {
+    const { local, calls } = service(
+      {
+        status: {
+          ...READY_STATUS,
+          engine: 'sf-speech',
+          locale: 'de-DE',
+          modelStatus: 'not-installed',
+        },
+        transcribe: {
+          code: 'model_not_installed',
+          engine: 'sf-speech',
+          error: 'not installed',
+          locale: 'de-DE',
+        },
+      },
+      { exitCodes: { transcribe: 1 } },
+    )
+    const { apple } = await local.status('de-DE')
+    expect(apple.available).toBe(false)
+    expect(apple.reason).toContain('Turn on Dictation')
+
+    const routes = createTranscribeRoutes({ local })
+    const res = await routes.request(
+      '/',
+      form({ engine: 'local', language: 'de-DE' }),
+    )
+    const body = (await res.json()) as { code: string; error: string }
+    expect(body.code).toBe('locale_unsupported')
+    expect(body.error).toContain('Turn on Dictation')
+    expect(calls.map((call) => call.args[0])).toEqual(['status', 'transcribe'])
+  })
+
   it('reports a refused Speech Recognition permission', async () => {
     const { local } = service(
       { transcribe: { code: 'permission_denied', error: 'denied' } },
