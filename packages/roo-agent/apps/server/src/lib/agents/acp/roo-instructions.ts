@@ -51,8 +51,9 @@ export function acpWorkspaceDir(rooDir: string): string {
 
 /**
  * Materializes the shared ACP workspace and writes its instruction files, then
- * returns the path. Shared by every conversation, so the runtime calls this once;
- * there is no per-conversation directory.
+ * returns the path. Shared by every conversation, so the runtime calls this once
+ * and again only if that failed or the directory is gone; there is no
+ * per-conversation directory.
  */
 export async function ensureAcpWorkspace(rooDir: string): Promise<string> {
   const workspace = acpWorkspaceDir(rooDir)
