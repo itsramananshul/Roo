@@ -42,6 +42,10 @@ export type ChallengeProvider =
 
 export interface ChallengeDetection {
   provider: ChallengeProvider
+  /**
+   * Shown to the agent outside the untrusted-content fence, so it must only
+   * hold fixed words, never the page's own title, text or addresses.
+   */
   evidence: string
 }
 
@@ -115,7 +119,7 @@ export function detectChallenge(
       if (rule.test(url)) {
         return {
           provider: rule.provider,
-          evidence: `visible ${url.hostname} frame`,
+          evidence: 'visible widget on the page',
         }
       }
     }
@@ -142,7 +146,7 @@ export function detectChallenge(
   ) {
     return {
       provider: 'Cloudflare challenge page',
-      evidence: `title "${title}"`,
+      evidence: 'page title and address',
     }
   }
   return null
