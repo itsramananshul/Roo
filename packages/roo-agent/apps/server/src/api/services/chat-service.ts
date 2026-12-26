@@ -799,6 +799,10 @@ export class ChatService {
         if (status === 'failed' && openedBy) {
           this.markReplyCutOff(request, isAcp, openedBy, publish)
         }
+        // One that could not even start is noted by who resumed it.
+        if (status === 'failed' && isStarted && resumption) {
+          this.noteFailedResume(request, isAcp, publish)
+        }
         // Failed or stopped while the agent was starting.
         const isStopped = status === 'aborted' && !isStarted
         let kept: Promise<void> | undefined
@@ -1753,6 +1757,31 @@ export class ChatService {
       ...(reply.metadata as object | undefined),
       replyCutOff: true,
     } satisfies ReplyCutOffMetadata
+    publish?.(history)
+    const saved = this.savedAs.get(request.conversationId)
+    if (saved && shouldPersist(request)) {
+      void this.persistConversation({ ...saved, messages: [...history] })
+    }
+  }
+
+  /**
+   * Leaves the note of an abandoned run when a resumed one failed before any
+   * reply. Its error went only to the panels that were open, if any.
+   */
+  private noteFailedResume(
+    request: HydratedChatRequest,
+    isAcp: boolean,
+    publish: ((messages: UIMessage[]) => boolean) | undefined,
+  ): void {
+    const history = this.liveHistory(request, isAcp)
+    if (!history) return
+    const resumed = history.findLastIndex(
+      (message) =>
+        (message.metadata as Partial<RunResumedMetadata> | undefined)
+          ?.runResumed === true,
+    )
+    if (resumed < 0 || history.slice(resumed).some(isReply)) return
+    history.push(runAbandonedMessage('resume_failed', this.userTextOf(request)))
     publish?.(history)
     const saved = this.savedAs.get(request.conversationId)
     if (saved && shouldPersist(request)) {
