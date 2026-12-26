@@ -99,30 +99,40 @@ function modelServer(bodies: ModelRequest[]) {
     bodies.push(body)
     const id = `r${++count}`
     const last = JSON.stringify(body.input.at(-1))
-    const item = last.includes('READ PAGE')
+    const call = last.match(/CALL ([\w-]+)/)?.[1]
+    const item = call
       ? {
           type: 'function_call',
           id: `fc_${id}`,
           call_id: `call_${id}`,
-          name: 'read',
-          arguments: '{"page":77}',
+          name: call,
+          arguments: '{}',
           status: 'completed',
         }
-      : last.includes('LOOK')
+      : last.includes('READ PAGE')
         ? {
-            type: 'computer_call',
-            id: `cu_${id}`,
+            type: 'function_call',
+            id: `fc_${id}`,
             call_id: `call_${id}`,
+            name: 'read',
+            arguments: '{"page":77}',
             status: 'completed',
-            actions: [{ type: 'screenshot' }],
-            pending_safety_checks: [],
           }
-        : {
-            type: 'message',
-            id: `msg_${id}`,
-            role: 'assistant',
-            content: [{ type: 'output_text', text: 'ok', annotations: [] }],
-          }
+        : last.includes('LOOK')
+          ? {
+              type: 'computer_call',
+              id: `cu_${id}`,
+              call_id: `call_${id}`,
+              status: 'completed',
+              actions: [{ type: 'screenshot' }],
+              pending_safety_checks: [],
+            }
+          : {
+              type: 'message',
+              id: `msg_${id}`,
+              role: 'assistant',
+              content: [{ type: 'output_text', text: 'ok', annotations: [] }],
+            }
     const events: Record<string, unknown>[] = [
       { type: 'response.created', response: { id, created_at: 1, model: 'm' } },
       {
@@ -452,3 +462,36 @@ describe.skipIf(!isolated)('a custom MCP server that stops working', () => {
     expect(after.tools).not.toContain('find_note')
   }, 15_000)
 })
+
+describe.skipIf(!isolated)(
+  'a custom MCP tool with a name models refuse',
+  () => {
+    it('is offered under a safe name and called by its real one', async () => {
+      const long = `find/${'x'.repeat(100)}`
+      const names = [
+        'files.read',
+        'files_read',
+        'filesystem.read',
+        'plain',
+        long,
+      ]
+      const called: string[] = []
+      const server = serve(mcpServer(names, (name) => called.push(name)))
+      const chat = openChat([`http://127.0.0.1:${server.port}/mcp`])
+
+      const { tools } = await chat.send('hello')
+      for (const name of tools) expect(name).toMatch(/^[a-zA-Z0-9_-]{1,64}$/)
+      expect(new Set(tools).size).toBe(tools.length)
+      expect(tools).toContain('plain')
+
+      const offered = tools.filter((name) => /^(files|find)_|^plain/.test(name))
+      const renamed = tools.filter((name) =>
+        /^filesystem_read_\w{8}$/.test(name),
+      )
+      expect(renamed).toHaveLength(1)
+      for (const name of [...offered, ...renamed])
+        await chat.send(`CALL ${name}`)
+      expect(called.toSorted()).toEqual(names.toSorted())
+    })
+  },
+)
