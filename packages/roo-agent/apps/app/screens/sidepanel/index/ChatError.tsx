@@ -50,6 +50,15 @@ const CODE_COPY: Partial<
   },
 }
 
+/**
+ * `retryable` says whether the same request may work by itself. These can also
+ * work after the user fixed the key, or when the provider refused it once.
+ */
+const RETRY_BY_HAND: ReadonlySet<ChatErrorEnvelope['code']> = new Set([
+  'auth_failed',
+  'unknown',
+])
+
 const AI_SETTINGS_URL = '/app.html#/settings/ai'
 
 function fromEnvelope(envelope: ChatErrorEnvelope): ChatErrorView {
@@ -66,7 +75,7 @@ function fromEnvelope(envelope: ChatErrorEnvelope): ChatErrorView {
     url,
     linkLabel: known?.linkLabel,
     details: envelope.details,
-    canRetry: envelope.retryable,
+    canRetry: envelope.retryable || RETRY_BY_HAND.has(envelope.code),
   }
 }
 

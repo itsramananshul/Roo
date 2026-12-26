@@ -112,7 +112,29 @@ describe('ChatError envelope handling', () => {
     expect(html).toContain('Authentication failed')
     expect(html).toContain('Incorrect API key provided.')
     expect(html).toContain('Open AI settings')
-    expect(html).not.toContain('Try again')
+    // The message is still there to send once the key is right.
+    expect(html).toContain('Try again')
+  })
+
+  it('offers retry when the provider refused a request once', () => {
+    const html = renderError(
+      envelopeError({
+        message: 'Bad request',
+        retryable: false,
+        statusCode: 400,
+      }),
+    )
+
+    expect(html).toContain('Bad request')
+    expect(html).toContain('Try again')
+  })
+
+  it('hides retry when the same message can only fail again', () => {
+    for (const code of ['context_length', 'content_filter'] as const) {
+      const html = renderError(envelopeError({ code, retryable: false }))
+
+      expect(html).not.toContain('Try again')
+    }
   })
 
   it('offers retry for a transient provider outage', () => {
