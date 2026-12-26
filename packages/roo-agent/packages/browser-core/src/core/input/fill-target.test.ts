@@ -14,6 +14,8 @@ interface FakePage {
     el: Record<string, unknown>,
     next?: Record<string, unknown> | null,
   ) => void
+  /** What the page does with every key. */
+  onKey?: (el: Record<string, unknown>) => void
   /** The page takes the field out when used and focuses this instead (node 9). */
   swapsFor?: Record<string, unknown> | null
 }
@@ -105,6 +107,7 @@ function fakeField(field: Record<string, unknown> = {}, page: FakePage = {}) {
       },
       dispatchKeyEvent: async (e: { text?: string }) => {
         log.typed += e.text ?? ''
+        page.onKey?.(el)
       },
     },
   } as unknown as ProtocolApi
@@ -248,5 +251,40 @@ describe('fill on a field that takes no text', () => {
     )
     await input.fill('e1', 'hello')
     expect(log.typed).toBe('hello')
+  })
+})
+
+describe('fill on a text field that is a date once it has the keyboard', () => {
+  const becomesDate = {
+    onUse: (el: Record<string, unknown>) => {
+      el.type = 'date'
+    },
+  }
+
+  it('sets the date instead of typing it', async () => {
+    for (const page of [becomesDate, { swapsFor: { type: 'date' } }]) {
+      const { log, input } = fakeField({ type: 'text' }, page)
+      await input.fill('e1', '2026-03-04')
+      expect(log).toEqual({ clicks: 1, typed: '', set: '2026-03-04' })
+    }
+  })
+
+  it('sets the date when the field changes only while the text is typed', async () => {
+    const page = { onKey: becomesDate.onUse }
+    const { log, input } = fakeField({ type: 'text' }, page)
+    await input.fill('e1', '2026-03-04')
+    expect(log.set).toBe('2026-03-04')
+  })
+
+  it('is done when the page took the field out after the text', async () => {
+    const page = {
+      onKey: (el: Record<string, unknown>) => {
+        el.type = 'date'
+        el.isConnected = false
+      },
+    }
+    const { log, input } = fakeField({ type: 'text' }, page)
+    await input.fill('e1', 'hello')
+    expect(log).toEqual({ clicks: 1, typed: 'hello' })
   })
 })

@@ -93,7 +93,7 @@ export function formatFieldReadback(
 
 function mismatchNote(field: FieldText, intended: string): string {
   if (field.picker) {
-    return `This field cannot hold exactly ${JSON.stringify(intended)}; this is what it made of it.`
+    return `This is what the field made of ${JSON.stringify(intended)}, for instance because a slider only stops at its own steps.`
   }
   if (onlyFormatted(field.text, intended)) {
     return 'The page only put its own formatting on the value you filled, so do not fill it again for that.'

@@ -248,6 +248,12 @@ export class Input {
     const coords = await this.focusForFill(session, clickedNodeId)
     const backendNodeId = await fieldTakingText(session, clickedNodeId)
     if (backendNodeId !== clickedNodeId) onReplaced?.(backendNodeId)
+    // Pages show a text field with a hint that is a date field while it is used.
+    const late = await setPickerValue(session, backendNodeId, value)
+    if (late !== undefined) {
+      if (late !== backendNodeId) onReplaced?.(late)
+      return coords
+    }
 
     const keys = await this.pageSession()
     if (opts.clear !== false) {
@@ -279,6 +285,9 @@ export class Input {
       }
     }
     await typeFillText(keys, session, backendNodeId, value, opts.signal)
+    // Some turn into one a moment later, and then lose or scramble the keys. A
+    // page may also be done with the field by now, which is no error.
+    await setPickerValue(session, backendNodeId, value).catch(() => undefined)
     return coords
   }
 
