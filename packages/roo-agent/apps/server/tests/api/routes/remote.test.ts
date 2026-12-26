@@ -269,6 +269,34 @@ describe('remote routes', () => {
     ).toBe(404)
   })
 
+  it('lets a paired phone read and pick a chat’s access mode', async () => {
+    const { phone, service, forwarded } = createApp(true)
+    const { code } = await service.createPairingCode()
+    const paired = await phone('/pair', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ code }),
+    })
+    const { token } = (await paired.json()) as { token: string }
+    const path =
+      '/api/chat/00000000-0000-4000-8000-000000000000/access-mode' as const
+    const call = async (method: string, headers = {}) =>
+      (
+        await phone(path, {
+          method,
+          headers: { 'content-type': 'application/json', ...headers },
+          body: method === 'GET' ? undefined : '{"accessMode":"manual"}',
+        })
+      ).status
+    const device = { authorization: `Bearer ${token}` }
+    expect(await call('GET', device)).toBe(200)
+    expect(await call('PUT', device)).toBe(200)
+    expect(await forwarded[1]?.json()).toEqual({ accessMode: 'manual' })
+    expect(await call('DELETE', device)).toBe(404)
+    expect(await call('PUT')).toBe(401)
+    expect(forwarded).toHaveLength(2)
+  })
+
   it('lets a paired phone steer a live run, but not edit or withdraw steers', async () => {
     const { phone, service, forwarded } = createApp(true)
     const { code } = await service.createPairingCode()

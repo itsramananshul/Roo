@@ -187,12 +187,14 @@ export function useChatAccessMode({
     sending.current = true
     const known = await load()
     let saved: ChatAccessMode | null | undefined
-    if (!ownOf(id)?.unconfirmed) {
-      try {
-        saved = await fetchAccessMode(await resolveAgentServerUrl(), id)
-      } catch (error) {
-        logError(error, { operation: 'read-access-mode' })
-      }
+    try {
+      const serverUrl = await resolveAgentServerUrl()
+      const picked = ownOf(id)
+      // A message never widens a chat's mode on the server; only a pick does.
+      if (picked?.unconfirmed) await putAccessMode(serverUrl, id, picked.mode)
+      else saved = await fetchAccessMode(serverUrl, id)
+    } catch (error) {
+      logError(error, { operation: 'sync-access-mode' })
     }
     // Read after the wait: a pick made meanwhile counts.
     const current = ownOf(id)

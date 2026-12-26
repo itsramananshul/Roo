@@ -22,6 +22,7 @@ const modes = new Map<string, Mode | null>()
 let refuseMode = false
 /** Runs when a message reaches the server, before it takes the turn's mode. */
 let onTurn = async () => {}
+const strictness = ['full', 'auto', 'manual']
 const scripted = globalThis.fetch
 globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   const request = new Request(input as string, init)
@@ -29,7 +30,11 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   if (request.method === 'POST' && path === '/chat') {
     const turn = await request.clone().json()
     await onTurn()
-    modes.set(turn.conversationId, turn.accessMode)
+    // Like the real server: a message never widens the mode of a chat.
+    const known = modes.get(turn.conversationId) ?? 'full'
+    if (strictness.indexOf(turn.accessMode) >= strictness.indexOf(known)) {
+      modes.set(turn.conversationId, turn.accessMode)
+    }
   }
   const id = path.match(/^\/chat\/([^/]+)\/access-mode$/)?.[1]
   if (!id) return scripted(request)
@@ -236,6 +241,23 @@ describe('the access mode of a chat', () => {
     await panel.settle()
     expect(panel.session().accessMode).toBe('manual')
     expect(modes.get(A)).toBe('manual')
+    await panel.unmount()
+  })
+
+  it('hands over a pick the server missed before the next message', async () => {
+    saveChat(A, 'manual')
+    const panel = await openChat(A)
+    refuseMode = true
+    await panel.run((s) => s.setAccessMode('full'))
+    refuseMode = false
+    let ranIn: Mode | null | undefined
+    onTurn = async () => {
+      ranIn = modes.get(A)
+    }
+    await panel.run((s) => s.sendMessage({ text: 'more' }))
+    expect(ranIn).toBe('full')
+    expect(sentModes()).toEqual(['full'])
+    expect(panel.session().accessMode).toBe('full')
     await panel.unmount()
   })
 

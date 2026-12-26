@@ -112,11 +112,14 @@ export interface RunStateStore {
     runId: string,
     progress: RunProgress,
   ): Promise<void>
-  /** The access mode a resume of the conversation's run continues in. */
+  /**
+   * The access mode a resume of the conversation's run continues in. False
+   * when it has no run to resume.
+   */
   setAccessMode(
     conversationId: string,
     accessMode: ChatAccessMode,
-  ): Promise<void>
+  ): Promise<boolean>
   /**
    * Removes a run's record once it settled (completed, stopped, failed) or was
    * abandoned, but only while it is still the conversation's latest run.
@@ -197,17 +200,17 @@ export class DbRunStateStore implements RunStateStore {
   async setAccessMode(
     conversationId: string,
     accessMode: ChatAccessMode,
-  ): Promise<void> {
+  ): Promise<boolean> {
     const where = eq(conversationRunStates.conversationId, conversationId)
     const row = this.db
       .select({ requestJson: conversationRunStates.requestJson })
       .from(conversationRunStates)
       .where(where)
       .get()
-    if (!row) return
+    if (!row) return false
     const { request, progress } = parseRequestJson(row.requestJson)
     // A damaged record cannot be resumed; leave it for recovery to abandon.
-    if (Object.keys(request).length === 0) return
+    if (Object.keys(request).length === 0) return false
     this.db
       .update(conversationRunStates)
       .set({
@@ -217,6 +220,7 @@ export class DbRunStateStore implements RunStateStore {
       })
       .where(where)
       .run()
+    return true
   }
 
   async finish(conversationId: string, runId: string): Promise<void> {

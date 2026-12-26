@@ -19,6 +19,7 @@ import { clearGoal, setGoal } from '../../../src/agent/goals'
 import { ChatService } from '../../../src/api/services/chat-service'
 import { ConversationRuns } from '../../../src/api/services/conversation-runs'
 import type { AcpAgentStreamInput } from '../../../src/lib/agents/acp/acp-agent-runtime'
+import { askUserBroker } from '../../../src/lib/ask-user/ask-user-broker'
 import { DbConversationStore } from '../../../src/lib/conversations/conversation-store'
 import { DbRunStateStore } from '../../../src/lib/conversations/run-state-store'
 import { closeDb, initializeDb } from '../../../src/lib/db'
@@ -239,6 +240,250 @@ describe('the access mode of a chat', () => {
         await startServer().service.getAccessMode(conversationId),
       ).toBeUndefined()
     }
+  })
+})
+
+const hydrate = async (stored: Record<string, unknown>) => ({
+  ok: true as const,
+  request: stored as never,
+})
+
+/** A run that was going when the server stopped, in a chat with these modes. */
+async function interruptedRun(
+  runMode: ChatAccessMode,
+  chatMode: ChatAccessMode,
+  request = {},
+) {
+  await new DbConversationStore().save({
+    id: conversationId,
+    messages: [
+      { id: 'u', role: 'user', parts: [{ type: 'text', text: 'audit it' }] },
+    ],
+    targetType: 'claude',
+    agentId: AGENT_ID,
+    accessMode: chatMode,
+  })
+  await new DbRunStateStore().begin({
+    conversationId,
+    runId: 'r1',
+    mode: 'acp',
+    userRequest: 'audit it',
+    request: {
+      target: { type: 'claude', agentId: AGENT_ID },
+      conversationId,
+      message: 'audit it',
+      accessMode: runMode,
+      persist: true,
+      memoryEnabled: false,
+      mode: 'agent',
+      isScheduledTask: false,
+      ...request,
+    },
+    progress: { saved: true, tabs: [] },
+    resumeCount: 0,
+    startedAt: Date.now(),
+  })
+}
+
+const savedMode = async () =>
+  (await new DbConversationStore().get(conversationId))?.accessMode
+
+describe('only a pick loosens the access mode of a chat', () => {
+  it('not a follow-up run, nor its resume after a restart', async () => {
+    const server = startServer()
+    const done = server.send('audit the page', 'full')
+    await server.turn(0)
+    await server.service.setAccessMode(conversationId, 'manual')
+    const second = await server.turn(1)
+    // Queued when the run has just looked for messages for the last time.
+    const take = server.runs.takeTurnSteers.bind(server.runs)
+    server.runs.takeTurnSteers = (id) => {
+      server.runs.takeTurnSteers = take
+      const taken = take(id)
+      server.runs.enqueueSteer(id, 'check the footer too')
+      return taken
+    }
+    second.reply('done')
+    await done
+    const followUp = await server.turn(2)
+    expect(promptOf(followUp)).toContain('check the footer too')
+    expect(followUp.input.accessMode).toBe('manual')
+    const record = await new DbRunStateStore().get(conversationId)
+    expect(record?.request.accessMode).toBe('manual')
+
+    const restarted = startServer()
+    await restarted.service.resumeInterruptedRuns(hydrate)
+    const resumed = await restarted.turn(0)
+    expect(resumed.input.accessMode).toBe('manual')
+    resumed.reply('done')
+    await settle()
+    expect(await savedMode()).toBe('manual')
+  })
+
+  it('not a run being resumed while the user picks a mode', async () => {
+    await interruptedRun('full', 'full')
+    const server = startServer()
+    await server.service.resumeInterruptedRuns(async (stored) => {
+      expect(await server.service.setAccessMode(conversationId, 'manual')).toBe(
+        true,
+      )
+      return hydrate(stored)
+    })
+    const resumed = await server.turn(0)
+    expect(resumed.input.accessMode).toBe('manual')
+    resumed.reply('done')
+    await settle()
+    expect(await server.service.getAccessMode(conversationId)).toBe('manual')
+    expect(await savedMode()).toBe('manual')
+  })
+
+  it('not a resumed run whose record is older than the chat', async () => {
+    await interruptedRun('full', 'manual')
+    const server = startServer()
+    expect(await server.service.getAccessMode(conversationId)).toBe('manual')
+    await server.service.resumeInterruptedRuns(hydrate)
+    const resumed = await server.turn(0)
+    expect(resumed.input.accessMode).toBe('manual')
+    resumed.reply('done')
+    await settle()
+    expect(await savedMode()).toBe('manual')
+  })
+
+  it('not a run that cannot be resumed', async () => {
+    await interruptedRun('manual', 'full')
+    await startServer().service.resumeInterruptedRuns(async () => ({
+      ok: false,
+      reason: 'provider_unavailable',
+    }))
+    expect(await savedMode()).toBe('manual')
+  })
+
+  it('knows the mode of a first message a restart cut off', async () => {
+    await interruptedRun('manual', 'full')
+    await new DbConversationStore().delete(conversationId)
+    const { service } = startServer()
+    expect(await service.getAccessMode(conversationId)).toBe('manual')
+    expect(await service.setAccessMode(conversationId, 'auto')).toBe(true)
+    expect(await startServer().service.getAccessMode(conversationId)).toBe(
+      'auto',
+    )
+  })
+
+  it('not a message that still carries an older mode', async () => {
+    const server = startServer()
+    const first = server.send('hello', 'full')
+    ;(await server.turn(0)).reply('hi')
+    await first
+    await server.service.setAccessMode(conversationId, 'manual')
+    const second = server.send('more', 'full')
+    const turn = await server.turn(1)
+    expect(turn.input.accessMode).toBe('manual')
+    turn.reply('ok')
+    await second
+    expect(await savedMode()).toBe('manual')
+
+    // The same after a restart, when only the disk knows.
+    const restarted = startServer()
+    const third = restarted.send('and more', 'full')
+    const last = await restarted.turn(0)
+    expect(last.input.accessMode).toBe('manual')
+    last.reply('ok')
+    await third
+    // His pick does.
+    await restarted.service.setAccessMode(conversationId, 'full')
+    const fourth = restarted.send('go', 'full')
+    const free = await restarted.turn(1)
+    expect(free.input.accessMode).toBe('full')
+    free.reply('ok')
+    await fourth
+  })
+
+  it('saves a stricter mode before the first step is saved', async () => {
+    const server = startServer()
+    const first = server.send('hello', 'full')
+    ;(await server.turn(0)).reply('hi')
+    await first
+    const second = server.send('more', 'manual')
+    const turn = await server.turn(1)
+    await settle()
+    expect(await savedMode()).toBe('manual')
+    turn.reply('ok')
+    await second
+  })
+})
+
+describe('a question that is open while the access mode changes', () => {
+  /** The agent waits for an answer inside a tool call. */
+  async function asking(
+    mode: ChatAccessMode,
+    kind: 'question' | 'approval' | 'takeover',
+  ) {
+    const server = startServer()
+    const done = server.send('book it', mode)
+    const first = await server.turn(0)
+    first.emit(openTool('ask'))
+    await settle()
+    const { answer } = askUserBroker.ask({
+      conversationId,
+      kind,
+      question: 'Go on?',
+    })
+    const answered = answer.then(
+      (response) => {
+        first.emit(closeTool('ask'))
+        return response
+      },
+      () => undefined,
+    )
+    return { server, done, answered }
+  }
+
+  it('is answered by a switch to Full access, and the agent goes on', async () => {
+    for (const mode of ['manual', 'auto'] as const) {
+      for (const kind of ['approval', 'question'] as const) {
+        conversationId = crypto.randomUUID()
+        const { server, done, answered } = await asking(mode, kind)
+        await server.service.setAccessMode(conversationId, 'full')
+        expect(await answered).toMatchObject(
+          kind === 'approval'
+            ? { kind, approved: true }
+            : { kind, answer: expect.stringContaining('Full access') },
+        )
+        expect(askUserBroker.list(conversationId)).toEqual([])
+        const second = await server.turn(1)
+        expect(second.input.accessMode).toBe('full')
+        second.reply('done')
+        await done
+      }
+    }
+  })
+
+  it('stays open for any other change, and in other chats', async () => {
+    const { server, done, answered } = await asking('manual', 'approval')
+    const other = askUserBroker.register({
+      conversationId: crypto.randomUUID(),
+      kind: 'approval',
+      question: 'Other chat?',
+    })
+    await server.service.setAccessMode(conversationId, 'auto')
+    expect(askUserBroker.list(conversationId)).toHaveLength(1)
+    await server.service.setAccessMode(conversationId, 'full')
+    await answered
+    expect(askUserBroker.get(other.id)).toBeDefined()
+    askUserBroker.withdrawConversation(other.conversationId as string)
+    ;(await server.turn(1)).reply('done')
+    await done
+  })
+
+  it('stays open when only the user can finish it in the tab', async () => {
+    const { server, done, answered } = await asking('manual', 'takeover')
+    await server.service.setAccessMode(conversationId, 'full')
+    const [request] = askUserBroker.list(conversationId)
+    expect(request?.kind).toBe('takeover')
+    askUserBroker.answer(request?.id as string, { done: true })
+    expect(await answered).toMatchObject({ done: true })
+    ;(await server.turn(1)).reply('done')
+    await done
   })
 })
 

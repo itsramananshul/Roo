@@ -523,7 +523,8 @@ ${REMOTE_STREAM_SCRIPT}
     stick: true,
     targets: [],
     names: { agents: {}, providers: {} },
-    access: 'full',       // access mode the next message is sent with
+    access: 'full',       // the chat's access mode (a new chat's first message sets it)
+    accessSeq: 0,         // counts picks, so an older answer cannot undo one
     modelId: undefined,   // a coding agent's model override; undefined = agent default
     agentModels: {},      // agentId -> {status, models}
     agentDefaults: {},    // agentId -> model the agent is saved with
@@ -1036,8 +1037,8 @@ ${REMOTE_STREAM_SCRIPT}
     writeJson(MODEL_PREFS_KEY, prefs);
   }
 
-  /* What this phone chose for each conversation; the server keeps the model
-     pin, but access mode lives with whoever sends the next message. */
+  /* What this phone chose for each conversation. The server keeps the model
+     pin and the access mode; the copy here is shown until it answers. */
   function savedChoice(id){
     var all = readJson(CHOICES_KEY);
     var entry = id && all[id];
@@ -1053,6 +1054,47 @@ ${REMOTE_STREAM_SCRIPT}
       for (var i = 0; i < ids.length - 200; i++) delete all[ids[i]];
     }
     writeJson(CHOICES_KEY, all);
+  }
+
+  function showAccess(mode){
+    if (mode === S.access) return;
+    S.access = mode;
+    renderTargets();
+    updateHeader();
+  }
+
+  /* The computer may have changed this chat's mode: show the one in use. */
+  async function refreshAccess(){
+    var id = S.current;
+    var seq = S.accessSeq;
+    if (!token || !id || S.isNew) return;
+    try {
+      var data = await api('/remote/api/chat/' + id + '/access-mode');
+      var mode = validAccess(data && data.accessMode);
+      if (mode && S.current === id && S.accessSeq === seq) showAccess(mode);
+    } catch (error) { /* a chat the server has not saved keeps what is shown */ }
+  }
+
+  /* A pick goes to the server at once, so a running task follows it too. */
+  async function pickAccess(mode){
+    var id = S.current;
+    var before = S.access;
+    var seq = ++S.accessSeq;
+    showAccess(mode);
+    storeSet(ACCESS_KEY, mode);
+    rememberChoice();
+    if (!id || S.isNew) return;
+    try {
+      await api('/remote/api/chat/' + id + '/access-mode', { method: 'PUT', body: JSON.stringify({ accessMode: mode }) });
+    } catch (error) {
+      // Unknown there: its next message brings the mode.
+      if (error.status === 401 || error.status === 404 || S.current !== id || S.accessSeq !== seq) return;
+      showAccess(before);
+      rememberChoice();
+      showErr('The access mode was not changed. ' + error.message);
+    }
+    // An answer asked for before the server had the pick is outdated.
+    if (S.accessSeq === seq) S.accessSeq++;
   }
 
   function defaultAccess(){ return validAccess(storeGet(ACCESS_KEY)) || 'full'; }
@@ -1174,11 +1216,8 @@ ${REMOTE_STREAM_SCRIPT}
     }
     var access = event.target.closest('[data-access]');
     if (access) {
-      S.access = validAccess(access.getAttribute('data-access')) || 'full';
-      storeSet(ACCESS_KEY, S.access);
-      rememberChoice();
-      renderTargets();
-      updateHeader();
+      var picked = validAccess(access.getAttribute('data-access'));
+      if (picked) pickAccess(picked);
       return;
     }
     var button = event.target.closest('[data-target]');
@@ -1821,6 +1860,7 @@ ${REMOTE_STREAM_SCRIPT}
       }
       S.title = convTitle(conv);
     }
+    refreshAccess();
     try { snapshot = await api('/remote/api/chat/' + id + '/state'); } catch (error) { if (error.status === 401) return; }
     if (seq !== S.loadSeq) return;
     var messages = snapshot && snapshot.messages && snapshot.messages.length ? snapshot.messages : (conv && conv.messages) || [];
@@ -2198,9 +2238,9 @@ ${REMOTE_STREAM_SCRIPT}
     // this page load still shows questions without a reload.
     setInterval(loadAsks, 3000);
     setInterval(function(){ if (token && !document.hidden) loadSessions(); }, 15000);
-    setInterval(function(){ if (!document.hidden) checkCurrentRun(); }, 5000);
+    setInterval(function(){ if (!document.hidden) { checkCurrentRun(); refreshAccess(); } }, 5000);
     document.addEventListener('visibilitychange', function(){
-      if (!document.hidden && token) { loadAsks(); loadSessions(); checkCurrentRun(); }
+      if (!document.hidden && token) { loadAsks(); loadSessions(); checkCurrentRun(); refreshAccess(); }
     });
     var params = new URLSearchParams(location.search);
     var code = params.get('code');
