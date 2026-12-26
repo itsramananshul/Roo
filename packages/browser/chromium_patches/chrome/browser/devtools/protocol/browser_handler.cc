@@ -1,8 +1,8 @@
 diff --git a/chrome/browser/devtools/protocol/browser_handler.cc b/chrome/browser/devtools/protocol/browser_handler.cc
-index 6af060d287872bf2ae881ff013c124eb7508c839..25a036074d8419a3af10b5651f0f2b17138153d2 100644
+index 6af060d287872bf2ae881ff013c124eb7508c839..c11409073f502e2d21946aceccd4d1c928d2262d 100644
 --- a/chrome/browser/devtools/protocol/browser_handler.cc
 +++ b/chrome/browser/devtools/protocol/browser_handler.cc
-@@ -4,24 +4,41 @@
+@@ -4,27 +4,46 @@
  
  #include "chrome/browser/devtools/protocol/browser_handler.h"
  
@@ -34,6 +34,7 @@ index 6af060d287872bf2ae881ff013c124eb7508c839..25a036074d8419a3af10b5651f0f2b17
 +#include "chrome/browser/ui/tabs/tab_enums.h"
 +#include "chrome/browser/ui/tabs/tab_group_model.h"
  #include "chrome/browser/ui/tabs/tab_strip_model.h"
++#include "components/download/public/common/download_item.h"
  #include "components/privacy_sandbox/privacy_sandbox_attestations/privacy_sandbox_attestations.h"
 +#include "components/sessions/content/session_tab_helper.h"
  #include "components/sessions/core/session_id.h"
@@ -44,13 +45,40 @@ index 6af060d287872bf2ae881ff013c124eb7508c839..25a036074d8419a3af10b5651f0f2b17
  #include "content/public/browser/browser_task_traits.h"
  #include "content/public/browser/browser_thread.h"
  #include "content/public/browser/devtools_agent_host.h"
-@@ -35,6 +52,72 @@ using protocol::Response;
++#include "content/public/browser/download_manager.h"
+ #include "ui/display/types/display_constants.h"
+ #include "ui/gfx/geometry/rect.h"
+ #include "ui/gfx/geometry/size.h"
+@@ -35,6 +54,95 @@ using protocol::Response;
  
  namespace {
  
 +constexpr char kHiddenWindowsRetired[] =
 +    "Hidden windows are no longer supported.";
 +constexpr char kHiddenTabsRetired[] = "Hidden tabs are no longer supported.";
++
++// Returns the unfinished download `guid` of any open profile, or null.
++download::DownloadItem* FindUnfinishedDownload(const std::string& guid) {
++  for (Profile* loaded :
++       g_browser_process->profile_manager()->GetLoadedProfiles()) {
++    // The System Profile has no downloads and no download service.
++    if (loaded->IsSystemProfile()) {
++      continue;
++    }
++    std::vector<Profile*> profiles = loaded->GetAllOffTheRecordProfiles();
++    profiles.push_back(loaded);
++    for (Profile* profile : profiles) {
++      download::DownloadItem* item =
++          profile->GetDownloadManager()->GetDownloadByGuid(guid);
++      if (item) {
++        return item->GetState() == download::DownloadItem::IN_PROGRESS
++                   ? item
++                   : nullptr;
++      }
++    }
++  }
++  return nullptr;
++}
 +
 +// Returns `index`, or the first position after the tab group it falls inside:
 +// one group cannot be placed inside another. `index` counts the tabs that are
@@ -117,7 +145,7 @@ index 6af060d287872bf2ae881ff013c124eb7508c839..25a036074d8419a3af10b5651f0f2b17
  BrowserWindow* GetBrowserWindow(int window_id) {
    BrowserWindow* result = nullptr;
    ForEachCurrentBrowserWindowInterfaceOrderedByActivation(
-@@ -76,6 +159,418 @@ std::unique_ptr<protocol::Browser::Bounds> GetBrowserWindowBounds(
+@@ -76,6 +184,418 @@ std::unique_ptr<protocol::Browser::Bounds> GetBrowserWindowBounds(
        .Build();
  }
  
@@ -536,7 +564,7 @@ index 6af060d287872bf2ae881ff013c124eb7508c839..25a036074d8419a3af10b5651f0f2b17
  }  // namespace
  
  BrowserHandler::BrowserHandler(protocol::UberDispatcher* dispatcher,
-@@ -126,6 +621,67 @@ Response BrowserHandler::GetWindowForTarget(
+@@ -126,6 +646,67 @@ Response BrowserHandler::GetWindowForTarget(
    return Response::Success();
  }
  
@@ -604,7 +632,7 @@ index 6af060d287872bf2ae881ff013c124eb7508c839..25a036074d8419a3af10b5651f0f2b17
  Response BrowserHandler::GetWindowBounds(
      int window_id,
      std::unique_ptr<protocol::Browser::Bounds>* out_bounds) {
-@@ -305,3 +861,793 @@ protocol::Response BrowserHandler::AddPrivacySandboxEnrollmentOverride(
+@@ -305,3 +886,809 @@ protocol::Response BrowserHandler::AddPrivacySandboxEnrollmentOverride(
        net::SchemefulSite(url_to_add));
    return Response::Success();
  }
@@ -1396,5 +1424,21 @@ index 6af060d287872bf2ae881ff013c124eb7508c839..25a036074d8419a3af10b5651f0f2b17
 +  target_strip->ChangeTabGroupVisuals(new_gid, saved_visual);
 +
 +  *out_group = BuildTabGroupInfo(target_bwi, new_gid);
++  return Response::Success();
++}
++
++Response BrowserHandler::KeepDownload(const std::string& guid, bool* out_kept) {
++  *out_kept = false;
++  download::DownloadItem* item = FindUnfinishedDownload(guid);
++  if (item && item->IsDangerous()) {
++    item->ValidateDangerousDownload();
++    *out_kept = true;
++    // Validating can finish or remove the download.
++    item = FindUnfinishedDownload(guid);
++  }
++  if (item && item->IsInsecure()) {
++    item->ValidateInsecureDownload();
++    *out_kept = true;
++  }
 +  return Response::Success();
 +}

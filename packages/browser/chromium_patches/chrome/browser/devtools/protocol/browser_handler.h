@@ -1,5 +1,5 @@
 diff --git a/chrome/browser/devtools/protocol/browser_handler.h b/chrome/browser/devtools/protocol/browser_handler.h
-index e1424aa52cbf60d3de12a509f7eb815a390a32bc..b82f83ebda7b4e9ba5b51fa02e4461dc90f6db47 100644
+index e1424aa52cbf60d3de12a509f7eb815a390a32bc..c978994dbc6daa20a01a49de46a40b6b9994fa19 100644
 --- a/chrome/browser/devtools/protocol/browser_handler.h
 +++ b/chrome/browser/devtools/protocol/browser_handler.h
 @@ -5,9 +5,17 @@
@@ -35,7 +35,7 @@ index e1424aa52cbf60d3de12a509f7eb815a390a32bc..b82f83ebda7b4e9ba5b51fa02e4461dc
    protocol::Response GetWindowBounds(
        int window_id,
        std::unique_ptr<protocol::Browser::Bounds>* out_bounds) override;
-@@ -41,6 +57,115 @@ class BrowserHandler : public protocol::Browser::Backend {
+@@ -41,6 +57,117 @@ class BrowserHandler : public protocol::Browser::Backend {
    protocol::Response AddPrivacySandboxEnrollmentOverride(
        const std::string& in_url) override;
  
@@ -147,6 +147,8 @@ index e1424aa52cbf60d3de12a509f7eb815a390a32bc..b82f83ebda7b4e9ba5b51fa02e4461dc
 +      std::optional<int> window_id,
 +      std::optional<int> index,
 +      std::unique_ptr<protocol::Browser::TabGroupInfo>* out_group) override;
++  protocol::Response KeepDownload(const std::string& guid,
++                                  bool* out_kept) override;
 +
   private:
    base::flat_set<std::string> contexts_with_overridden_permissions_;

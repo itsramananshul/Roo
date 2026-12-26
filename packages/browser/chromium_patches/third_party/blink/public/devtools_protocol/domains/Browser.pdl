@@ -1,5 +1,5 @@
 diff --git a/third_party/blink/public/devtools_protocol/domains/Browser.pdl b/third_party/blink/public/devtools_protocol/domains/Browser.pdl
-index 142bd94887c32abbc4e840521a8a4e892eb71ce8..5aa39c3b542eab0929d2d62484a20fcc5dd7fa0a 100644
+index 142bd94887c32abbc4e840521a8a4e892eb71ce8..12c9d1760fefcf907e31c847006d2f9f0354a3e9 100644
 --- a/third_party/blink/public/devtools_protocol/domains/Browser.pdl
 +++ b/third_party/blink/public/devtools_protocol/domains/Browser.pdl
 @@ -8,6 +8,29 @@
@@ -32,7 +32,7 @@ index 142bd94887c32abbc4e840521a8a4e892eb71ce8..5aa39c3b542eab0929d2d62484a20fcc
  
    # The state of the browser window.
    experimental type WindowState extends string
-@@ -31,6 +54,251 @@ domain Browser
+@@ -31,6 +54,261 @@ domain Browser
        # The window state. Default to normal.
        optional WindowState windowState
  
@@ -281,10 +281,20 @@ index 142bd94887c32abbc4e840521a8a4e892eb71ce8..5aa39c3b542eab0929d2d62484a20fcc
 +    returns
 +      TabGroupInfo group
 +
++  # Release a download that waits behind a browser warning, as Keep does in the
++  # download list. Shows nothing.
++  experimental command keepDownload
++    parameters
++      # Global unique identifier of the download.
++      string guid
++    returns
++      # False when nothing held the download, or there is no such download.
++      boolean kept
++
    experimental type PermissionType extends string
      enum
        ar
-@@ -304,6 +572,28 @@ domain Browser
+@@ -304,6 +582,28 @@ domain Browser
        # position and size are returned.
        Bounds bounds
  

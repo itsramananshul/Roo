@@ -1,5 +1,5 @@
 diff --git a/chrome/browser/devtools/protocol/browser_handler_android.h b/chrome/browser/devtools/protocol/browser_handler_android.h
-index 83bec7125e1fb966a61450bf93fc3aca6f46d438..4b28161eaf7de76a82aa032f21a2a01ceb6af383 100644
+index 83bec7125e1fb966a61450bf93fc3aca6f46d438..83a79d18afd35ce3c2e2db0af4be0731e3ba301e 100644
 --- a/chrome/browser/devtools/protocol/browser_handler_android.h
 +++ b/chrome/browser/devtools/protocol/browser_handler_android.h
 @@ -58,6 +58,14 @@ class BrowserHandlerAndroid : public protocol::Browser::Backend {
@@ -17,7 +17,7 @@ index 83bec7125e1fb966a61450bf93fc3aca6f46d438..4b28161eaf7de76a82aa032f21a2a01c
    protocol::Response GetWindowBounds(
        int window_id,
        std::unique_ptr<protocol::Browser::Bounds>* out_bounds) override;
-@@ -76,6 +84,116 @@ class BrowserHandlerAndroid : public protocol::Browser::Backend {
+@@ -76,6 +84,118 @@ class BrowserHandlerAndroid : public protocol::Browser::Backend {
    protocol::Response AddPrivacySandboxEnrollmentOverride(
        const std::string& in_url) override;
  
@@ -130,6 +130,8 @@ index 83bec7125e1fb966a61450bf93fc3aca6f46d438..4b28161eaf7de76a82aa032f21a2a01c
 +      std::optional<int> window_id,
 +      std::optional<int> index,
 +      std::unique_ptr<protocol::Browser::TabGroupInfo>* out_group) override;
++  protocol::Response KeepDownload(const std::string& guid,
++                                  bool* out_kept) override;
 +
   private:
    struct WindowLookupResult {
