@@ -260,7 +260,9 @@ export function runSandboxCommand(
       env: options.env ?? sandboxEnv(),
       stdio: ['ignore', 'pipe', 'pipe'],
       detached: process.platform !== 'win32',
-      windowsHide: true,
+      // No windowsHide: it gives the shell a console of its own, which uses
+      // the old DOS code page and garbles accents. The server's own console
+      // is hidden already and uses UTF-8.
       windowsVerbatimArguments: process.platform === 'win32',
     })
     const stdout = new TailBuffer(limit)
