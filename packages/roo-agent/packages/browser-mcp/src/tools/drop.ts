@@ -46,6 +46,9 @@ interface DropProbe {
   types: string[]
 }
 
+/** Null when the page went away after it got the native drop. */
+type NativeDrop = DropProbe | null
+
 export const drop = defineTool({
   name: 'drop',
   description:
@@ -106,6 +109,19 @@ export const drop = defineTool({
         items,
         ctx.signal,
       )
+      if (!native) {
+        return textResult(
+          `Dropped ${describeDrop(files, items)} on ${args.ref} via native drag; the page accepted the drop and then reloaded or opened another page, so what it received could not be checked. Do not drop again before a new snapshot shows that it is needed.`,
+          {
+            page: args.page,
+            ref: args.ref,
+            via: 'native',
+            files: files.length,
+            types: items.map((item) => item.mimeType),
+            pageLeft: true,
+          },
+        )
+      }
       const delivered =
         native.drop &&
         (files.length === 0 || native.files >= files.length) &&
@@ -150,6 +166,13 @@ export const drop = defineTool({
   },
 })
 
+function describeDrop(files: string[], items: DragDataItem[]): string {
+  return [
+    ...(files.length > 0 ? [`${files.length} file(s)`] : []),
+    ...items.map((item) => item.mimeType),
+  ].join(', ')
+}
+
 function result(
   page: number,
   ref: string,
@@ -159,10 +182,7 @@ function result(
   probe: DropProbe,
   note?: string,
 ) {
-  const what = [
-    ...(files.length > 0 ? [`${files.length} file(s)`] : []),
-    ...items.map((item) => item.mimeType),
-  ].join(', ')
+  const what = describeDrop(files, items)
   // The files in a synthetic event are the tool's own: only a page that
   // handled the event took them.
   if (via === 'synthetic' && !probe.accepted) {
@@ -276,7 +296,7 @@ async function nativeDrop(
   files: string[],
   items: DragDataItem[],
   signal?: AbortSignal,
-): Promise<DropProbe> {
+): Promise<NativeDrop> {
   const key = `__rooDropProbe${Math.random().toString(36).slice(2)}`
   await session.Runtime.callFunctionOn({
     functionDeclaration: INSTALL_PROBE,
@@ -289,6 +309,7 @@ async function nativeDrop(
     dragOperationsMask: DRAG_OPERATIONS_ALL,
   }
   let probe: DropProbe | null = null
+  let sent = false
   try {
     await session.Input.dispatchDragEvent({ type: 'dragEnter', ...point, data })
     // One dragOver is not enough: the browser spends it on dragenter/dragleave
@@ -310,6 +331,7 @@ async function nativeDrop(
     }
     if (accepted) {
       await session.Input.dispatchDragEvent({ type: 'drop', ...point, data })
+      sent = true
       for (let waited = 0; waited < DROP_WAIT_MS; waited += SETTLE_MS) {
         await abortableDelay(SETTLE_MS, signal)
         const seen = await readProbe(session, target, key, false).catch(
@@ -328,6 +350,8 @@ async function nativeDrop(
   } finally {
     probe = await readProbe(session, target, key, true).catch(() => null)
   }
+  // The probe lives in the page: gone after a sent drop means the page is gone.
+  if (sent && !probe) return null
   return (
     probe ?? {
       overs: 0,

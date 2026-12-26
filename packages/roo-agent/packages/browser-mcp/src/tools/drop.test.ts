@@ -305,6 +305,29 @@ describe('drop tool', () => {
     }
   })
 
+  it('reports a drop that makes the page load another page, without a retry', async () => {
+    const zone = Object.assign(new PageElement(), { accepts: true })
+    let uploads = 0
+    const { browser, calls, page } = fakePage({
+      under: () => zone,
+      onDrop: () => {
+        uploads++
+        page.gone = true
+      },
+    })
+    const result = await executeTool(
+      drop,
+      { page: 1, ref: 'e4', file },
+      { session: browser },
+    )
+    expect(result.isError).toBeFalsy()
+    expect(uploads).toBe(1)
+    expect(calls).not.toContain('synthetic')
+    expect((result.content[0] as { text: string }).text).toContain(
+      'reloaded or opened another page',
+    )
+  })
+
   it('uses the native drop when the page receives the files', async () => {
     const { browser, calls } = fakeBrowser({ nativeFiles: true })
     const result = await executeTool(
