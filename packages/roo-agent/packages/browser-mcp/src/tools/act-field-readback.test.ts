@@ -118,13 +118,13 @@ describe('act text-entry readback', () => {
           },
         ),
       )
-    const complaint = /does not match|cannot hold/
+    const complaint = /does not match|made of/
     expect(await readback('part', '2026-03-04', '2026')).not.toMatch(complaint)
     expect(await readback('whole', '#ff0000', '#FF0000')).not.toMatch(complaint)
     expect(await readback('whole', '5', '5.0')).not.toMatch(complaint)
     // A slider from 0 to 50: filling 55 again would not help.
     const clamped = await readback('whole', '50', '55')
-    expect(clamped).toContain('cannot hold exactly "55"')
+    expect(clamped).toContain('made of "55"')
     expect(clamped).not.toContain('Fill it again')
     expect(await readback('part', '', '14')).toContain('every part')
   })
