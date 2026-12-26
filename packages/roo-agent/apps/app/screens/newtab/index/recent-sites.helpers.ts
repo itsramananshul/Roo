@@ -6,7 +6,8 @@ export interface RecentSite {
 
 /** Trim raw `chrome.topSites` entries into the shape the row renders: keep the
  * title and url, extract the host for favicon lookup (left undefined when the
- * url can't be parsed), and cap the list at `max`. */
+ * url can't be parsed), and cap the list at `max`. A page without a title goes
+ * by its host. */
 export function mapTopSitesToRecentSites(
   sites: readonly { url: string; title: string }[],
   max: number,
@@ -18,6 +19,6 @@ export function mapTopSitesToRecentSites(
     } catch {
       // Unparseable url — the row falls back to a generic glyph.
     }
-    return { name: site.title, url: site.url, host }
+    return { name: site.title || host || site.url, url: site.url, host }
   })
 }
