@@ -10,7 +10,7 @@
  * Rows are found in two ways:
  *
  *   1. through the tables' own page trees, as SQLite does;
- *   2. when a part of a tree is lost, by looking at every page no tree reaches.
+ *   2. by looking at every page that no tree reaches.
  *
  * It sees the same version of each page as SQLite does (see wal-file).
  * It only reads. Format: https://www.sqlite.org/fileformat2.html
@@ -24,7 +24,16 @@ const FILE_HEADER_BYTES = 100
 const SQLITE_MAGIC = 'SQLite format 3\0'
 const TABLE_INTERIOR = 0x05
 const TABLE_LEAF = 0x0d
-const PAGE_KINDS = new Set([0x02, TABLE_INTERIOR, 0x0a, TABLE_LEAF])
+const INDEX_INTERIOR = 0x02
+const INDEX_LEAF = 0x0a
+const PAGE_KINDS = new Set([
+  INDEX_INTERIOR,
+  TABLE_INTERIOR,
+  INDEX_LEAF,
+  TABLE_LEAF,
+])
+/** SQLite never uses the page that holds this byte. */
+const LOCK_BYTE = 0x40000000
 
 /** A text whose end is lost because the pages holding it are damaged. */
 export class CutText {
@@ -77,6 +86,8 @@ export interface SchemaEntry {
 
 export interface Schema {
   entries: SchemaEntry[]
+  /** The pages the list was read from. */
+  pages: Set<number>
   /** False when a part of the list of tables could not be read. */
   whole: boolean
 }
@@ -105,6 +116,14 @@ interface TablePages {
   whole: boolean
 }
 
+/** What an index holds: for each row its indexed values and its number. */
+export interface IndexContent {
+  entries: CellValue[][]
+  /** All pages of the index, those of long values included. */
+  pages: Set<number>
+  whole: boolean
+}
+
 export class PageReader {
   readonly pageCount: number
   /** The log held newer changes that SQLite can't use any more. */
@@ -126,6 +145,8 @@ export class PageReader {
    * can continue in another one's text.
    */
   private mixesVersions: boolean
+  /** A row led to a page that can't be its own. */
+  private hasWrongLinks = false
 
   /**
    * `fallback` describes a healthy Roo database, for when the header is lost.
@@ -179,10 +200,13 @@ export class PageReader {
       }
     }
     for (const leaf of tree.leaves) add(leaf)
+    const pagesRead = new Set(tree.pages)
     if (!tree.whole) {
       for (const leaf of this.strayLeaves(tree.pages)) {
         const rows = [...this.rows(leaf)].map((row) => schemaEntry(row.read()))
-        if (rows.length > 0 && rows.every(Boolean)) add(leaf)
+        if (rows.length === 0 || !rows.every(Boolean)) continue
+        add(leaf)
+        pagesRead.add(leaf)
       }
     }
     // Two first pages for one name: one of them is old, and which is unknown.
@@ -191,11 +215,56 @@ export class PageReader {
       pages.set(name, (pages.get(name) ?? new Set()).add(rootPage))
     }
     const certain = entries.filter(({ name }) => pages.get(name)?.size === 1)
-    return { entries: certain, whole: whole && certain.length > 0 }
+    return {
+      entries: certain,
+      pages: pagesRead,
+      whole: whole && certain.length > 0,
+    }
   }
 
   /** The pages holding a table's rows, in order, skipping unreadable parts. */
   tablePages(rootPage: number): TablePages {
+    return this.treePagesOf(rootPage, TABLE_INTERIOR, TABLE_LEAF)
+  }
+
+  /** Reads an index, or a table that is stored like one. */
+  indexContent(rootPage: number): IndexContent {
+    const tree = this.treePagesOf(rootPage, INDEX_INTERIOR, INDEX_LEAF)
+    const content = {
+      entries: [],
+      pages: new Set(tree.pages),
+      whole: tree.whole,
+    }
+    for (const number of tree.pages) this.readIndexPage(number, content)
+    return content
+  }
+
+  private readIndexPage(number: number, content: IndexContent): void {
+    const page = this.page(number)
+    const kind = page?.[0]
+    if (!page || (kind !== INDEX_INTERIOR && kind !== INDEX_LEAF)) return
+    const isLeaf = kind === INDEX_LEAF
+    const { pointers, all } = this.cellPointers(page, 0, isLeaf ? 8 : 12)
+    if (!all) content.whole = false
+    for (const pointer of pointers) {
+      const entry = attempt(() => {
+        const { value, next } = readVarint(page, pointer + (isLeaf ? 0 : 4))
+        const largest = Math.floor(((this.usable - 12) * 64) / 255) - 23
+        const cell = this.cellAt(page, next, value, largest)
+        const chain = this.chain(cell)
+        for (const each of chain.pages) content.pages.add(each)
+        return decodeRecord(this.payload(cell, chain.pages))
+      }, null)
+      if (entry) content.entries.push(entry)
+      else content.whole = false
+    }
+  }
+
+  private treePagesOf(
+    rootPage: number,
+    interior: number,
+    leaf: number,
+  ): TablePages {
     const leaves: number[] = []
     const seen = new Set<number>()
     let whole = true
@@ -207,11 +276,11 @@ export class PageReader {
       seen.add(pageNumber)
       const page = this.page(pageNumber)
       const at = pageNumber === 1 ? FILE_HEADER_BYTES : 0
-      if (page?.[at] === TABLE_LEAF) {
+      if (page?.[at] === leaf) {
         leaves.push(pageNumber)
         return
       }
-      if (page?.[at] !== TABLE_INTERIOR) {
+      if (page?.[at] !== interior) {
         whole = false
         return
       }
@@ -239,6 +308,39 @@ export class PageReader {
     }
   }
 
+  /** Table pages that are marked as free. */
+  freeLeaves(known: ReadonlySet<number>): number[] {
+    return [...this.freePages()].filter(
+      (number) => !known.has(number) && this.page(number)?.[0] === TABLE_LEAF,
+    )
+  }
+
+  /**
+   * True when a row leads to a page of another one, or a page belongs to
+   * nothing. The file then holds pages of different moments, or lost the way
+   * to a part of its rows. Call after `noteOverflow`.
+   */
+  hasLooseEnds(known: ReadonlySet<number>): boolean {
+    if (this.hasWrongLinks) return true
+    const free = this.freePages()
+    const owners = new Set(this.owners.values())
+    for (let number = 2; number <= this.pageCount; number += 1) {
+      if (known.has(number) || free.has(number)) continue
+      if ([...owners].some((each) => each.has(number))) continue
+      if (number === Math.floor(LOCK_BYTE / this.pageSize) + 1) continue
+      const page = this.page(number)
+      // An index holds nothing that its table does not have.
+      if (page?.[0] === INDEX_INTERIOR || page?.[0] === INDEX_LEAF) continue
+      return true
+    }
+    return false
+  }
+
+  /** Says that the file holds pages of different moments. */
+  noteVersions(): void {
+    this.mixesVersions = true
+  }
+
   /**
    * Notes which overflow pages the rows of these leaves lead to, so that a row
    * read later gets only its own. Leaves that are in no tree come second.
@@ -263,7 +365,10 @@ export class PageReader {
           (number) => !treePages.has(number) && !this.freePages().has(number),
         )
         const isExplained = chain.intact || this.endsInDamage(chain)
-        if (!isNew || !isPossible || !isExplained) this.mixesVersions = true
+        if (!isNew || !isPossible || !isExplained) {
+          this.mixesVersions = true
+          this.hasWrongLinks = true
+        }
       }
     }
     return owners
@@ -368,10 +473,11 @@ export class PageReader {
   private ownPages(leaf: number, cell: Cell): Chain {
     const chain = this.chain(cell)
     const owners = this.owners.get(leaf)
+    const isFree = this.freePages().has(leaf)
     const end = chain.pages.findIndex(
       (number) =>
         this.treePages.has(number) ||
-        this.freePages().has(number) ||
+        (this.freePages().has(number) && !isFree) ||
         owners?.belongsTo(number, chain) === false,
     )
     return end < 0
@@ -387,8 +493,15 @@ export class PageReader {
   private cell(page: Buffer, pointer: number): Cell {
     const length = readVarint(page, pointer)
     const start = readVarint(page, length.next).next
-    const size = length.value
-    const largest = this.usable - 35
+    return this.cellAt(page, start, length.value, this.usable - 35)
+  }
+
+  private cellAt(
+    page: Buffer,
+    start: number,
+    size: number,
+    largest: number,
+  ): Cell {
     if (size <= largest) {
       if (start + size > this.usable) throw new RangeError('row leaves page')
       return { size, local: page.subarray(start, start + size), next: 0 }

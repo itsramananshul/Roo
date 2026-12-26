@@ -16,6 +16,7 @@
 
 import { Database } from 'bun:sqlite'
 import {
+  chmodSync,
   copyFileSync,
   existsSync,
   constants as fsConstants,
@@ -318,6 +319,8 @@ function fillNewDatabase(
         options.createTables(target, versionOf(options, reader, schema)),
     })
     target.close()
+    // As private as the old one; its log gets the same from SQLite.
+    chmodSync(fresh, statSync(options.dbPath).mode)
     if (isDamaged(fresh)) {
       throw new Error('The new database could not be written correctly.')
     }
