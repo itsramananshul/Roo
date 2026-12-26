@@ -1,0 +1,95 @@
+import { afterEach, describe, expect, it, spyOn } from 'bun:test'
+import type { BrowserSession } from '@roo/browser-core/core/session'
+import { createBrowserOutputFileAccess } from '@roo/browser-mcp/output-file'
+import { act } from '@roo/browser-mcp/tools/act'
+import type { ChatAccessMode } from '@roo/shared/schemas/agent'
+import {
+  BrowserMcpModule,
+  type BrowserToolLease,
+} from '../../../../src/api/services/mcp/browser-mcp-module'
+
+// Stands in for the click: only what the tool is told about the chat counts.
+const handler = spyOn(act, 'handler')
+
+afterEach(() => handler.mockReset())
+
+const module = new BrowserMcpModule({
+  version: 'test',
+  browserSession: {
+    pages: {
+      getInfo: () => ({ pageId: 1, url: 'https://shop.example' }),
+      getTabId: () => undefined,
+    },
+  } as unknown as BrowserSession,
+  conversationRuns: {
+    activeRun: (conversationId) =>
+      ({
+        conversationId,
+        runId: 'run',
+        panelsVisible: false,
+        signal: new AbortController().signal,
+        associateTabs: () => true,
+        markWorkingTabs: () => true,
+      }) as never,
+  },
+  tabGroups: { addCreatedPages: () => {} },
+})
+
+function lease(source?: string, accessMode?: ChatAccessMode): BrowserToolLease {
+  return module.createLease({
+    conversationId: crypto.randomUUID(),
+    readOnly: false,
+    outputFileAccess: createBrowserOutputFileAccess(),
+    source,
+    accessMode,
+  })
+}
+
+type Click = () => Promise<boolean | undefined>
+
+/** A click over one connection; answers whether it counted as Full access. */
+function connect(leaseToken?: string): Click {
+  const server = module.createMcpServer({ leaseToken }) as unknown as {
+    _registeredTools: Record<
+      string,
+      { handler: (args: Record<string, unknown>) => Promise<unknown> }
+    >
+  }
+  return async () => {
+    handler.mockClear()
+    handler.mockResolvedValue({ content: [{ type: 'text', text: 'ok' }] })
+    await server._registeredTools.act?.handler({
+      page: 1,
+      kind: 'click',
+      ref: 'e1',
+      diff: 'none',
+    })
+    expect(handler).toHaveBeenCalledTimes(1)
+    return handler.mock.calls[0]?.[1].fullAccess
+  }
+}
+
+describe('a browser call knows whether its chat is in Full access', () => {
+  for (const source of ['chat', 'acp']) {
+    it(`for the ${source} agent`, async () => {
+      expect(await connect(lease(source, 'full').token)()).toBe(true)
+      expect(await connect(lease(source, 'auto').token)()).toBe(false)
+      expect(await connect(lease(source, 'manual').token)()).toBe(false)
+    })
+  }
+
+  it('at the moment of the call, on a connection opened earlier', async () => {
+    const chat = lease('acp', 'manual')
+    const click = connect(chat.token)
+    expect(await click()).toBe(false)
+    chat.updateTurn?.({ accessMode: 'full' })
+    expect(await click()).toBe(true)
+    chat.updateTurn?.({ accessMode: 'auto' })
+    expect(await click()).toBe(false)
+  })
+
+  it('and treats an unknown mode as not Full access', async () => {
+    expect(await connect(lease('chat').token)()).toBeFalsy()
+    expect(await connect()()).toBeFalsy()
+  })
+})

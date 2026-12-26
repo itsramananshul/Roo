@@ -431,6 +431,12 @@ export const ACTION_NOTES_LOST_CODE = 'action_notes_lost'
 /** Structured code when the action could not be written down first. */
 export const ACTION_NOT_NOTED_CODE = 'action_not_noted'
 
+/** Who can be asked: nobody in a scheduled run, never in Full access. */
+export interface Attendance {
+  attended?: boolean
+  fullAccess?: boolean
+}
+
 /**
  * The refusal for a repeat of a commit action this caller already started:
  * plain words for the model, and the same facts in structuredContent.
@@ -438,14 +444,14 @@ export const ACTION_NOT_NOTED_CODE = 'action_not_noted'
 export function repeatRefusal(
   kind: string,
   entry: ActionLedgerEntry,
-  attended: boolean | undefined,
+  user: Attendance,
   now = Date.now(),
 ): ToolResult {
   const completed = entry.status === 'done'
   const when = formatWhen(entry.startedAt, now)
   const text = [
     `act ${kind} was not run: this looks like a repeat of "${entry.label}" on ${entry.site}, which this task already started at ${when} and ${completed ? 'completed' : 'never confirmed'}.`,
-    ...checkOrAsk(attended),
+    ...checkFirst(user),
   ].join(' ')
   return {
     ...errorResult(text),
@@ -459,13 +465,15 @@ export function repeatRefusal(
   }
 }
 
-function checkOrAsk(attended: boolean | undefined): string[] {
+function checkFirst({ attended, fullAccess }: Attendance): string[] {
   return [
     'Check the real site first for whether it went through (for example the orders page, the sent folder, or a confirmation message).',
     'If it did not go through, call act again with repeat: true.',
-    attended === false
-      ? 'If you cannot tell, stop and report this step as blocked: nobody is watching this run to ask.'
-      : 'If you cannot tell, ask the user with the ask_user tool.',
+    fullAccess
+      ? 'If you cannot tell, do not risk doing it twice: go on with the rest of the work and say so clearly at the end.'
+      : attended === false
+        ? 'If you cannot tell, stop and report this step as blocked: nobody is watching this run to ask.'
+        : 'If you cannot tell, ask the user with the ask_user tool.',
   ]
 }
 
@@ -473,19 +481,19 @@ function checkOrAsk(attended: boolean | undefined): string[] {
 function unnotedRefusal(
   kind: string,
   target: CommitTarget,
-  attended: boolean | undefined,
+  user: Attendance,
   error: unknown,
 ): ToolResult {
   const lost = error instanceof ActionNotesLostError
   const text = lost
     ? [
         `act ${kind} was not run: some of Roo's notes of earlier actions were damaged, so it cannot tell whether this task already did "${target.label}" on ${target.site}.`,
-        ...checkOrAsk(attended),
+        ...checkFirst(user),
       ]
     : [
         `act ${kind} was not run: Roo could not write down "${target.label}" on ${target.site} first, and without that note a retry could do it twice.`,
         'Nothing was clicked or sent. Try again in a moment; repeat: true does not help.',
-        attended === false
+        user.attended === false
           ? 'If it keeps failing, stop and report this step as blocked.'
           : 'If it keeps failing, tell the user that Roo cannot save files in its data folder (the disk may be full) and let them do this step.',
       ]
@@ -538,7 +546,7 @@ export async function runLedgered<T>(
   ledger: ActionLedger,
   callerId: string,
   target: CommitTarget,
-  options: { kind: string; repeat?: boolean; attended?: boolean },
+  options: Attendance & { kind: string; repeat?: boolean },
   work: () => Promise<{ value: T; ran: boolean | 'unconfirmed' }>,
 ): Promise<{ refused: ToolResult } | { value: T }> {
   try {
@@ -554,11 +562,10 @@ export async function runLedgered<T>(
       { once: !options.repeat },
     )
     if (prior) {
-      return { refused: repeatRefusal(options.kind, prior, options.attended) }
+      return { refused: repeatRefusal(options.kind, prior, options) }
     }
   } catch (error) {
-    const { kind, attended } = options
-    return { refused: unnotedRefusal(kind, target, attended, error) }
+    return { refused: unnotedRefusal(options.kind, target, options, error) }
   }
   let outcome: { value: T; ran: boolean | 'unconfirmed' }
   try {

@@ -133,7 +133,7 @@ describe('repeatRefusal', () => {
     const result = repeatRefusal(
       'click',
       entry,
-      undefined,
+      {},
       entry.startedAt + 5 * 60_000,
     )
     expect(result.isError).toBe(true)
@@ -154,7 +154,7 @@ describe('repeatRefusal', () => {
     const result = repeatRefusal(
       'press',
       { ...entry, status: 'started' },
-      false,
+      { attended: false },
     )
     const text = result.content
       .map((item) => ('text' in item ? item.text : ''))

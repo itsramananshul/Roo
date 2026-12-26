@@ -2520,6 +2520,7 @@ export class ChatService {
       outputFileAccess,
       browserContext,
       source: 'chat',
+      accessMode: agentConfig.accessMode ?? 'full',
     })
     try {
       const agent = await AiSdkAgent.create({
