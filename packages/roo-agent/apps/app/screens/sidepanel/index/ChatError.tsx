@@ -3,7 +3,7 @@ import {
   parseChatErrorEnvelope,
 } from '@roo/shared/schemas/chat-error'
 import { AlertCircle, RefreshCw } from 'lucide-react'
-import type { FC } from 'react'
+import type { FC, ReactNode } from 'react'
 import { useState } from 'react'
 import { Button } from '@/components/ui/button'
 
@@ -104,19 +104,41 @@ function fromMessage(message: string): ChatErrorView {
     else if (typeof parsed?.error === 'string') text = parsed.error
   } catch {}
 
-  // Extract URL if present
-  const urlMatch = text.match(/https?:\/\/[^\s]+/)
-  const url = urlMatch?.[0]
-  if (url) {
-    text = text.replace(url, '').replace(/\s+/g, ' ').trim()
-  }
-
   return {
     title: 'Something went wrong',
     text: text || 'An unexpected error occurred',
-    url,
     canRetry: true,
   }
+}
+
+/**
+ * A web address inside a message. A bracket pair may be part of it; the bracket
+ * or punctuation that follows it in the sentence is not.
+ */
+const URL_IN_TEXT =
+  /https?:\/\/(?:\([^\s()<>"]*\)|[^\s()<>"])+(?<![.,;:!?'\]}])/g
+
+/** The message as written, with every address in it clickable. */
+function withLinks(text: string): ReactNode[] {
+  const nodes: ReactNode[] = []
+  let end = 0
+  for (const { 0: url, index } of text.matchAll(URL_IN_TEXT)) {
+    nodes.push(
+      text.slice(end, index),
+      <a
+        key={index}
+        href={url}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="underline hover:text-foreground"
+      >
+        {url}
+      </a>,
+    )
+    end = index + url.length
+  }
+  nodes.push(text.slice(end))
+  return nodes
 }
 
 function buildView(message: string): ChatErrorView {
@@ -160,7 +182,9 @@ export const ChatError: FC<ChatErrorProps> = ({ error, onRetry }) => {
         <AlertCircle className="h-5 w-5" />
         <span className="font-medium text-sm">{view.title}</span>
       </div>
-      <p className="text-center text-destructive text-xs">{view.text}</p>
+      <p className="wrap-anywhere text-center text-destructive text-xs">
+        {withLinks(view.text)}
+      </p>
       {view.url && view.linkLabel && (
         <a
           href={view.url}
