@@ -4,7 +4,8 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test'
+import * as fs from 'node:fs'
 import {
   chmodSync,
   mkdtempSync,
@@ -124,6 +125,33 @@ describe('a chat whose stored text is damaged', () => {
       targetType: 'browseros',
     })
     expect(kept()).toHaveLength(1)
+  })
+
+  it('leaves no empty file behind when the disk is full', async () => {
+    const before = punchHole('chat')
+    const { writeFileSync } = fs
+    const write = spyOn(fs, 'writeFileSync').mockImplementation(((
+      target: fs.PathOrFileDescriptor,
+      _: unknown,
+      options: fs.WriteFileOptions,
+    ) => {
+      // The file is made first, and then there is no room for what is in it.
+      if (typeof target === 'string') writeFileSync(target, '', options)
+      throw Object.assign(new Error('no space left'), { code: 'ENOSPC' })
+    }) as typeof fs.writeFileSync)
+    try {
+      const save = store.save({
+        id: 'chat',
+        messages: [message('new', 'go on')],
+        targetType: 'browseros',
+      })
+      await expect(save).rejects.toThrow('no space left')
+      expect(write).toHaveBeenCalled()
+    } finally {
+      write.mockRestore()
+    }
+    expect(kept()).toEqual([])
+    expect(storedText('chat')).toEqual(before)
   })
 
   it('is kept when a branch of it is made', async () => {
