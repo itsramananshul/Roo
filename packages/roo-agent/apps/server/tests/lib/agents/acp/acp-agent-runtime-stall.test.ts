@@ -299,3 +299,40 @@ describe('AcpAgentRuntime with a chat that must not be saved', () => {
     expect((await probe('reply', 'one')).savedFiles).toBe(1)
   }, 60_000)
 })
+
+describe('AcpAgentRuntime discarding a scheduled run', () => {
+  const plans: Array<[string, string, string, Record<string, string>]> = [
+    ['finished', 'reply', 'discard', {}],
+    ['stopped', 'silent', 'discard-stop', {}],
+    ['stopped, ignoring the cancel', 'stuck', 'discard-stop', {}],
+    ['stopped as its prompt is sent', 'stuck', 'discard-start', {}],
+    ['still starting', 'reply', 'discard-setup', { PROBE_INIT: 'hang' }],
+  ]
+  it.each(plans)(
+    'leaves no process or saved session of an agent that is %s',
+    async (_state, scenario, plan, env) => {
+      const result = await probe(scenario, plan, {
+        PROBE_GRACE_MS: '500',
+        ...env,
+      })
+      expect(result.error).toBeUndefined()
+      expect(result.launches).toBe(1)
+      expect(result.alive).toBe(0)
+      expect(result.savedFiles).toBe(0)
+    },
+    60_000,
+  )
+
+  it('still resumes the agent when it stalls during the run', async () => {
+    const result = await probe('stuck,reply', 'discard', {
+      PROBE_STALL_MS: '1500',
+      PROBE_GRACE_MS: '500',
+    })
+    expect(result.error).toBeUndefined()
+    expect(result.launches).toBe(2)
+    expect(result.requests).toContain('session/load')
+    expect(result.turns[0]?.chunks).toContain('text:turn 2: done')
+    expect(result.alive).toBe(0)
+    expect(result.savedFiles).toBe(0)
+  }, 60_000)
+})

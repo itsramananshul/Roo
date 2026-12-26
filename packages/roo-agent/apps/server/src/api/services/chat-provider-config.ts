@@ -4,9 +4,14 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import type { AcpAgentType } from '@roo/shared/schemas/agent'
 import type { LLMConfig } from '@roo/shared/schemas/llm'
 import type { ProviderRow } from '../../lib/db/schema'
-import type { HydratedRooChatRequest, RooChatRequest } from '../types'
+import type {
+  AcpChatRequest,
+  HydratedRooChatRequest,
+  RooChatRequest,
+} from '../types'
 
 export interface ChatProviderLookup {
   get(id: string): Promise<ProviderRow | null>
@@ -110,5 +115,30 @@ export async function hydrateChatProvider(
       supportsImages: row ? row.supportsImages : request.supportsImages,
       target: { type: 'browseros', providerId },
     },
+  }
+}
+
+/**
+ * The agent request behind a scheduled task that runs on a coding agent, or
+ * null when the task runs on an LLM provider.
+ *
+ * The scheduled-task dialog offers both kinds, but the runner holds only an id
+ * and so always asks on the roo path. The row says which kind it is, so the
+ * switch is made here; hydrateChatProvider would refuse it, and every run of
+ * such a task would fail. An ordinary chat knows its target's kind, so it is
+ * left to that refusal.
+ */
+export async function scheduledAgentRequest(
+  request: RooChatRequest,
+  store: ChatProviderLookup,
+): Promise<AcpChatRequest | null> {
+  if (!request.isScheduledTask) return null
+  const namedId = request.target.providerId
+  const row = namedId ? await store.get(namedId) : await store.getDefault()
+  if (row?.kind !== 'acp') return null
+  // No modelId: without one the agent runs with the model it is saved with.
+  return {
+    ...request,
+    target: { type: row.type as AcpAgentType, agentId: row.id },
   }
 }

@@ -228,7 +228,7 @@ describe('ChatService ACP dispatch', () => {
     expect(fixture.calls[0]?.persist).toBe(false)
   })
 
-  it('lets the runtime save the session of an ordinary or scheduled turn', async () => {
+  it('lets the runtime save the session of a chat but not of a scheduled run', async () => {
     const fixture = deps()
     for (const isScheduledTask of [false, true]) {
       await fixture.service.processMessage(
@@ -244,7 +244,7 @@ describe('ChatService ACP dispatch', () => {
       )
     }
 
-    expect(fixture.calls.map((call) => call.persist)).toEqual([true, true])
+    expect(fixture.calls.map((call) => call.persist)).toEqual([true, false])
   })
 
   it('warms an incognito chat without saving its session', async () => {

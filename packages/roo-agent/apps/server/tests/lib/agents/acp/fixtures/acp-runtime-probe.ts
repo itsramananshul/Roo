@@ -49,6 +49,10 @@
  * - `watch`: a single turn, aborted after `PROBE_WATCH_MS`.
  * - `stop-setup`: a single turn, stopped after 500 ms (while a hanging agent
  *   is still starting).
+ * - `discard`, `discard-stop`, `discard-setup`: a scheduled run's turn, as
+ *   `one`, `stop` or `stop-setup`, whose session is then discarded.
+ * - `discard-start`: the same, stopped at the turn's first chunk, which is
+ *   when the prompt is being sent.
  * `PROBE_IMAGES=1` makes the agent accept pictures; `PROBE_INCOGNITO=1` makes
  * the chat of `image` one that must not be saved.
  * `savedFiles` counts the session files left on disk.
@@ -172,6 +176,7 @@ async function turn(
   options: {
     abortAfterMs?: number
     abortAtText?: boolean
+    abortAtStart?: boolean
     stop?: boolean
     limitMs?: number
     accessMode?: ChatAccessMode
@@ -212,6 +217,7 @@ async function turn(
       accessMode: options.accessMode,
       messages: [...(options.earlier ?? []), userMessage(text, options.image)],
       persist: options.persist,
+      scheduled: plan.startsWith('discard'),
       abortSignal: controller.signal,
     })
     .catch((cause: unknown) => {
@@ -230,6 +236,7 @@ async function turn(
         if (next.done) return true
         chunks.push(describe(next.value))
         if (options.abortAtText && next.value.type === 'text-delta') cut()
+        if (options.abortAtStart && chunks.length === 1) cut()
       }
     })().catch(() => true),
     new Promise<boolean>((resolve) =>
@@ -368,6 +375,18 @@ try {
     turns.push(await turn('two', { persist: false }))
   } else if (plan === 'stop-setup') {
     turns.push(await turn('one', { abortAfterMs: 500, stop: true }))
+  } else if (plan.startsWith('discard')) {
+    const stopAfterMs =
+      plan === 'discard-stop' ? 300 : plan === 'discard-setup' ? 500 : undefined
+    turns.push(
+      await turn('one', {
+        abortAfterMs: stopAfterMs,
+        abortAtStart: plan === 'discard-start',
+        stop: true,
+        persist: false,
+      }),
+    )
+    await runtime.discard(agent.id, 'c1')
   } else if (plan === 'watch') {
     const watchMs = env('PROBE_WATCH_MS', 2_000)
     turns.push(await turn('one', { abortAfterMs: watchMs }))
