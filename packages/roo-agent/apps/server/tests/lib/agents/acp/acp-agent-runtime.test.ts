@@ -771,7 +771,11 @@ describe('AcpAgentRuntime', () => {
         readOnly: false,
         messages: [textMessage('user-1', 'user', 'hello')],
       }),
-    ).rejects.toBeInstanceOf(AcpAgentPreparationError)
+    ).rejects.toEqual(
+      new AcpAgentPreparationError(
+        `${fixture.agent.name} could not start. Check that it works in a terminal, then send your message again, or pick another agent.`,
+      ),
+    )
     expect(
       await fixture.runtime.close(fixture.agent.id, 'conversation-4'),
     ).toBe(false)

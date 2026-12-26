@@ -336,9 +336,7 @@ describe('ChatService ACP dispatch', () => {
       },
       abortSignal,
     )
-    expect(await failedResponse.text()).toContain(
-      'Unable to start the ACP agent.',
-    )
+    expect(await failedResponse.text()).toContain('The agent could not start.')
 
     const retryResponse = await fixture.service.processMessage(
       {
