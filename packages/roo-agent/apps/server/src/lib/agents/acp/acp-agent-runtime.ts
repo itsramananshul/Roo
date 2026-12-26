@@ -19,6 +19,7 @@ import {
   type AcpProcessLifecycle,
   type AcpSessionRecord,
   createFileSessionStore,
+  isRequestedModelUnsupportedError,
 } from 'acpx/runtime'
 import {
   convertToModelMessages,
@@ -417,9 +418,7 @@ export class AcpAgentRuntime {
       if (createdSession) {
         await this.close(input.agent.id, input.conversationId).catch(() => {})
       }
-      const isOwnError =
-        error instanceof AcpAgentModelError ||
-        error instanceof AcpAgentPreparationError
+      const isOwnError = isRuntimeError(error)
       logger.error('ACP agent preparation failed', {
         agentId: input.agent.id,
         conversationId: input.conversationId,
@@ -762,7 +761,10 @@ export class AcpAgentRuntime {
       )
       if (outcome.kind === 'failed') {
         await this.stopProvider(provider, pids, 'prepare-failed')
-        throw outcome.error
+        const { model } = policy.sessionOptions
+        throw model && isModelRefusal(outcome.error)
+          ? refusedModel(model, outcome.error)
+          : outcome.error
       }
       if (outcome.kind === 'stopped' || setup?.abandoned) {
         // The turn that asked for it was stopped while the CLI started, and a
@@ -1577,13 +1579,42 @@ async function applyRequestedModel(
   try {
     await provider.setModel(modelId)
   } catch (error) {
-    logger.warn('ACP model switch was rejected', {
-      modelId,
-      ...agentErrorLog(error),
-    })
-    throw new AcpAgentModelError(modelId, { cause: error })
+    throw refusedModel(modelId, error)
   }
   logger.info('ACP model switched for the live session', { modelId })
+}
+
+function refusedModel(modelId: string, cause: unknown): AcpAgentModelError {
+  logger.warn('ACP model switch was rejected', {
+    modelId,
+    ...agentErrorLog(cause),
+  })
+  return new AcpAgentModelError(modelId, { cause })
+}
+
+/**
+ * Whether a session could not be created because of the model it was given.
+ * acpx refuses a model the agent does not list. Claude Code is asked anyway,
+ * and acpx has no code for its refusal, only these two messages.
+ */
+function isModelRefusal(error: unknown): boolean {
+  return (
+    isRequestedModelUnsupportedError(error) ||
+    (error instanceof Error &&
+      /^(Failed|Agent rejected) session\/set_(model|config_option) for model "/.test(
+        error.message,
+      ))
+  )
+}
+
+/** An error whose message was written for the user. */
+function isRuntimeError(
+  error: unknown,
+): error is AcpAgentModelError | AcpAgentPreparationError {
+  return (
+    error instanceof AcpAgentModelError ||
+    error instanceof AcpAgentPreparationError
+  )
 }
 
 // ACPX uses these detail codes only before a prompt can execute. Other
@@ -1651,6 +1682,7 @@ function acpUiErrorMessage(
   error: unknown,
   context: StartFailureContext,
 ): string {
+  if (isRuntimeError(error)) return error.message
   if (isStartFailure(error)) return describeStartFailure(error, context)
   return error instanceof AcpxError
     ? error.message
