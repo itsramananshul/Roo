@@ -19,9 +19,12 @@ import {
   dropEmptyTextParts,
   hasMessageContent,
   INTERRUPTED_TOOL_ERROR_TEXT,
+  isBlankReply,
+  partsOf,
   STOPPED_TOOL_ERROR_TEXT,
   sanitizeMessagesForToolset,
   stripReasoningParts,
+  withReadableParts,
 } from '../../src/agent/message-validation'
 
 // ---------------------------------------------------------------------------
@@ -654,5 +657,70 @@ describe('dropEmptyTextParts', () => {
   it('returns the same array when nothing is empty', () => {
     const messages = [makeUserMessage('hi')]
     expect(dropEmptyTextParts(messages)).toBe(messages)
+  })
+})
+
+describe('messages of an older version', () => {
+  const said = { type: 'text', text: 'hello' }
+  const old = (parts?: unknown): UIMessage =>
+    ({ id: 'old', role: 'assistant', content: 'old words', parts }) as never
+  const UNREADABLE = [
+    undefined,
+    null,
+    'old words',
+    { 0: said },
+    [null],
+    [{ text: 'old words' }],
+    [{ type: 'text' }],
+    [{ type: 'reasoning' }],
+    [{ type: 'file', mimeType: 'image/png' }],
+    [{ type: 'tool-invocation', toolInvocation: {} }],
+  ]
+
+  it('stay as they are where the chat is kept', () => {
+    for (const parts of UNREADABLE) {
+      const messages = [old(parts), makeUserMessage('hi')]
+      expect(closeUnfinishedToolParts(messages)).toBe(messages)
+      expect(dropEmptyTextParts(messages)).toBe(messages)
+    }
+  })
+
+  it('are left out of what the model gets', () => {
+    for (const parts of UNREADABLE) {
+      const messages = [old(parts), makeUserMessage('hi')]
+      expect(sanitizeMessagesForToolset(messages, new Set())).toEqual([
+        messages[1] as UIMessage,
+      ])
+      expect(stripReasoningParts(messages)).toEqual([messages[1] as UIMessage])
+      expect(withReadableParts(messages)[0]?.parts).toEqual([])
+      expect(withReadableParts(messages)[1]).toBe(messages[1] as UIMessage)
+    }
+  })
+
+  it('count as a reply, so that nothing is done twice', () => {
+    for (const parts of UNREADABLE) expect(isBlankReply(old(parts))).toBe(false)
+    expect(isBlankReply(old([]))).toBe(true)
+    expect(isBlankReply(old([{ type: 'step-start' }]))).toBe(true)
+  })
+
+  it('keep what can be read, and entries that cannot, beside a repair', () => {
+    const running = {
+      type: 'tool-act',
+      toolCallId: 'c1',
+      state: 'input-available',
+      input: {},
+    }
+    const message = old([null, said, running])
+    expect(partsOf(message)).toEqual([said, running] as never)
+    const [closed] = closeUnfinishedToolParts([message])
+    expect(closed?.parts).toEqual([
+      null,
+      said,
+      {
+        ...running,
+        state: 'output-error',
+        errorText: INTERRUPTED_TOOL_ERROR_TEXT,
+      },
+    ] as never)
   })
 })

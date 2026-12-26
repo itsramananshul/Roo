@@ -7,11 +7,13 @@
 import { describe, expect, it } from 'bun:test'
 import type { UIMessage } from 'ai'
 import {
+  lastRequest,
   retryStep,
   runRetryLastTurn,
   savedAnswer,
   withRetriedTurn,
 } from './chat-retry'
+import { messageFiles } from './conversation-branch'
 
 function deferred() {
   let resolve!: (value: 'show-run' | 'resend') => void
@@ -188,5 +190,20 @@ describe('withRetriedTurn', () => {
     const before = said('n1', 'user', 'go on', { turnContinued: true })
     expect(ids([asked, partial, note])).toEqual(['p1', 'r', 'note', 'new'])
     expect(ids([asked, partial, before])).toEqual(['p1', 'r', 'new'])
+  })
+})
+
+describe('messages of an older version', () => {
+  const old = (role: UIMessage['role'], parts?: unknown): UIMessage =>
+    ({ id: `old-${role}`, role, content: 'old words', parts }) as never
+
+  it('do not keep Try again from working', () => {
+    for (const parts of [undefined, null, 'old', [null], [{ text: 'old' }]]) {
+      const asked = old('user', parts)
+      expect(lastRequest([asked])).toEqual({ id: 'old-user', text: '' })
+      expect(messageFiles(asked)).toEqual([])
+      const answered = [asked, old('assistant', parts)]
+      expect(withRetriedTurn(answered).slice(0, 2)).toEqual(answered)
+    }
   })
 })

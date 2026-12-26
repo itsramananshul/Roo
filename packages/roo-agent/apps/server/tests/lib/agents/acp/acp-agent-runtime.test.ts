@@ -593,6 +593,28 @@ describe('AcpAgentRuntime', () => {
     )
   })
 
+  it('continues whatever the parts of an older message look like', async () => {
+    for (const parts of [
+      null,
+      'old',
+      [null],
+      [{ text: 'old' }],
+      [{ type: 'text' }],
+      [{ type: 'file', mimeType: 'image/png' }],
+      [{ type: 'tool-invocation', toolInvocation: {} }],
+    ]) {
+      for (const role of ['user', 'assistant']) {
+        const fixture = await runtimeFixture({})
+        const input = historyInput(fixture, 'legacy-message')
+        input.messages[1] = { id: 'legacy', role, parts } as never
+        await collect(await fixture.runtime.stream(input))
+        expect(fixture.acpRuntime.startTurnCalls[0]?.text).toEndWith(
+          'User: new question',
+        )
+      }
+    }
+  })
+
   it('persists every reply in SQLite across newtab, sidepanel, and a cold restart', async () => {
     const fixture = await runtimeFixture({
       idleTimeoutMs: 0,
