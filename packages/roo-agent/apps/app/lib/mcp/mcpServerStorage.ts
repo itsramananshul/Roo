@@ -1,5 +1,6 @@
 import { storage } from '@wxt-dev/storage'
 import { useEffect, useState } from 'react'
+import { forgetDeclinedApps } from '@/lib/declined-apps/storage'
 
 /**
  * @public
@@ -40,6 +41,9 @@ export function useMcpServers() {
   const addServer = async (server: McpServer) => {
     const current = (await mcpServerStorage.getValue()) ?? []
     await mcpServerStorage.setValue([...current, server])
+    if (server.managedServerName) {
+      await forgetDeclinedApps([server.managedServerName])
+    }
   }
 
   const removeServer = async (id: string) => {
