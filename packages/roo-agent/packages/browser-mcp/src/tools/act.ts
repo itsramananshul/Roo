@@ -164,14 +164,15 @@ async function actOnPage(
 
   // Dialogs, file choosers, popups and downloads the action opens are
   // browser UI the diff cannot show; see act-browser-ui.ts.
-  const perform = () =>
-    runWithBrowserUi(ctx.session, args.page, args.kind, () =>
-      runKind(resolved, input, {
+  const perform = (lastLook?: () => void) =>
+    runWithBrowserUi(ctx.session, args.page, args.kind, async () => {
+      lastLook?.()
+      return runKind(resolved, input, {
         session: ctx.session,
         page: args.page,
         signal: ctx.signal,
-      }),
-    )
+      })
+    })
   let outcome: ActUiOutcome<ToolResult | undefined>
   let ledgerNotice: string | undefined
   if (commit && ctx.actionLedger) {
@@ -184,9 +185,10 @@ async function actOnPage(
         repeat: args.repeat,
         attended: ctx.attended,
         fullAccess: ctx.fullAccess,
+        signal: ctx.signal,
       },
-      async () => {
-        const value = await perform()
+      async (lastLook) => {
+        const value = await perform(lastLook)
         return { value, ran: dispatchedBy(value) }
       },
     )

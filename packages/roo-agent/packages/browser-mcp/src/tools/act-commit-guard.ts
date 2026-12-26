@@ -6,7 +6,7 @@ import {
   ActionNotesLostError,
   type ActionPlace,
 } from './action-ledger'
-import { errorResult, type ToolResult } from './framework'
+import { errorResult, type ToolResult, throwIfAborted } from './framework'
 import { pageUiOf } from './page-ui-notes'
 
 /**
@@ -629,7 +629,9 @@ export function failedBeforeDispatch(error: unknown): boolean {
  *     the work runs
  *   otherwise → work → "done" / "unknown" / removed
  * When the work ran without all its notes, `notice` says so for the model.
- * `work` never runs after a refusal. It reports whether it ran (`ran: false`
+ * `work` never runs after a refusal. It calls `lastLook` right before the
+ * input, because writing the note may have taken seconds: after Stop that
+ * throws, and the note is taken back. It reports whether it ran (`ran: false`
  * for a validation error or a page that refused the act before any input). An
  * outcome that cannot be written leaves "started", which refuses a repeat too.
  */
@@ -637,10 +639,20 @@ export async function runLedgered<T>(
   ledger: ActionLedger,
   callerId: string,
   target: CommitTarget,
-  options: Attendance & { kind: string; repeat?: boolean },
-  work: () => Promise<{ value: T; ran: boolean | 'unconfirmed' }>,
+  options: Attendance & {
+    kind: string
+    repeat?: boolean
+    signal?: AbortSignal
+  },
+  work: (
+    lastLook: () => void,
+  ) => Promise<{ value: T; ran: boolean | 'unconfirmed' }>,
 ): Promise<{ refused: ToolResult } | { value: T; notice?: string }> {
   const notices: string[] = []
+  // A repeat replaces the note of the first time, which did run.
+  const earlier = options.repeat
+    ? await ledger.find(callerId, target.key).catch(() => undefined)
+    : undefined
   try {
     const prior = await ledger.start(
       {
@@ -659,6 +671,7 @@ export async function runLedgered<T>(
         ...(options.fullAccess && {
           onNotesLost: () => notices.push(notesLostNotice(target)),
         }),
+        signal: options.signal,
       },
     )
     if (prior === 'in-memory') {
@@ -667,24 +680,31 @@ export async function runLedgered<T>(
       return { refused: repeatRefusal(options.kind, prior, options) }
     }
   } catch (error) {
+    throwIfAborted(options.signal)
     return { refused: unnotedRefusal(options.kind, target, options, error) }
   }
   const notice = notices.length > 0 ? notices.join('\n') : undefined
+  let looked = false
+  const lastLook = () => {
+    throwIfAborted(options.signal)
+    looked = true
+  }
   let outcome: { value: T; ran: boolean | 'unconfirmed' }
   try {
-    outcome = await work()
+    outcome = await work(lastLook)
   } catch (error) {
-    await (failedBeforeDispatch(error)
-      ? ledger.discard(callerId, target.key)
+    const neverRan = !looked || failedBeforeDispatch(error)
+    await (neverRan
+      ? takeBack(ledger, callerId, target.key, earlier)
       : ledger.settle(callerId, target.key, 'unknown')
     ).catch(() => {})
-    if (notice && error instanceof Error && !failedBeforeDispatch(error)) {
+    if (notice && error instanceof Error && !neverRan) {
       error.message += `\n${notice}`
     }
     throw error
   }
   await (outcome.ran === false
-    ? ledger.discard(callerId, target.key)
+    ? takeBack(ledger, callerId, target.key, earlier)
     : ledger.settle(
         callerId,
         target.key,
@@ -692,4 +712,18 @@ export async function runLedgered<T>(
       )
   ).catch(() => {})
   return { value: outcome.value, notice }
+}
+
+/** Removes the note of an action that never ran; an `earlier` one returns. */
+async function takeBack(
+  ledger: ActionLedger,
+  callerId: string,
+  key: string,
+  earlier: ActionLedgerEntry | undefined,
+): Promise<void> {
+  if (!earlier) return ledger.discard(callerId, key)
+  await ledger.start(earlier, { orInMemory: true })
+  if (earlier.status !== 'started') {
+    await ledger.settle(callerId, key, earlier.status)
+  }
 }
