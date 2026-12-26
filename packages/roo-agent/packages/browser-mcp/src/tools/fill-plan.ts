@@ -427,7 +427,10 @@ export function splitPersonName(
   return { given: given.join(' '), family: words.slice(start).join(' ') }
 }
 
-export function deriveFacts(facts: readonly Fact[]): ConceptFact[] {
+export function deriveFacts(
+  facts: readonly Fact[],
+  dateOrder?: DateOrder,
+): ConceptFact[] {
   const byConcept = new Map<Concept, ConceptFact>()
   for (const fact of facts) {
     const concept = factConcept(fact.key)
@@ -487,7 +490,7 @@ export function deriveFacts(facts: readonly Fact[]): ConceptFact[] {
 
   const bday = byConcept.get('bday')
   if (bday) {
-    const parsed = parseDate(bday.value)
+    const parsed = parseDate(bday.value, dateOrder)
     if (parsed && !parsed.ambiguous) {
       derive('bday-day', String(parsed.day), bday, 1)
       derive('bday-month', String(parsed.month), bday, 1)
@@ -851,7 +854,7 @@ export function buildFillPlan(
   facts: readonly Fact[],
   options: FillPlanOptions = {},
 ): FillPlan {
-  const derived = deriveFacts(facts)
+  const derived = deriveFacts(facts, options.dateOrder)
   const considered = fields.filter(
     (field) => options.includeHidden || field.visible,
   )

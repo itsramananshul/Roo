@@ -291,3 +291,99 @@ describe('number boxes', () => {
     expect([read[0].min, read[0].max, 'min' in read[1]]).toEqual([0, 4, false])
   })
 })
+
+describe('a birthday asked for in three fields', () => {
+  const two = (value: number) => String(value).padStart(2, '0')
+  const count = (length: number, text: (n: number) => string) =>
+    Array.from({ length }, (_, index) => text(index + 1))
+  const parts = [
+    field({
+      id: 'f1',
+      kind: 'select',
+      label: 'Day of birth',
+      options: choices(...count(31, two)),
+    }),
+    field({ id: 'f2', label: 'Month of birth' }),
+    field({ id: 'f3', label: 'Year of birth' }),
+  ]
+  const values = (dob: string, dateOrder?: 'dmy' | 'mdy') =>
+    buildFillPlan(parts, factsFromData({ dob }), { dateOrder }).entries.map(
+      (entry) => entry.value,
+    )
+
+  it('finds the day in a list written with leading zeros', () => {
+    expect(values('1990-04-03')).toEqual(['03', '4', '1990'])
+  })
+
+  it('reads an ambiguous date the way dateOrder says', () => {
+    expect(values('03/04/1990', 'dmy')).toEqual(['03', '4', '1990'])
+    expect(values('03/04/1990', 'mdy')).toEqual(['04', '3', '1990'])
+    expect(values('03/04/1990')).toEqual([undefined, undefined, undefined])
+  })
+
+  const months = (locale: string) =>
+    count(12, (n) =>
+      new Intl.DateTimeFormat(locale, { month: 'long' }).format(
+        new Date(2000, n - 1, 15),
+      ),
+    )
+  /** Label of the option for day 3 or month 4, from values starting at `first`. */
+  const chosen = (
+    concept: 'bday-day' | 'bday-month',
+    labels: string[],
+    first: number,
+  ) =>
+    matchOption(
+      concept === 'bday-day' ? '3' : '4',
+      labels.map((label, index) => ({ value: String(index + first), label })),
+      concept,
+    )?.option.label
+
+  it('goes by the day and month shown, not by the values behind them', () => {
+    for (const first of [0, 1]) {
+      expect(chosen('bday-month', months('en'), first)).toBe('April')
+      expect(chosen('bday-month', months('de'), first)).toBe('April')
+      expect(chosen('bday-month', months('fr'), first)).toBe('avril')
+      expect(chosen('bday-month', count(12, two), first)).toBe('04')
+      expect(chosen('bday-day', count(31, two), first)).toBe('03')
+      expect(chosen('bday-day', count(31, String), first)).toBe('3')
+    }
+    // "0" can also stand for the heading of the list.
+    expect(chosen('bday-month', ['Mois', ...months('fr')], 0)).toBe('avril')
+  })
+
+  it('finds days and months written with their unit', () => {
+    expect(
+      chosen(
+        'bday-day',
+        count(31, (n) => `${n}日`),
+        1,
+      ),
+    ).toBe('3日')
+    expect(
+      chosen(
+        'bday-day',
+        count(31, (n) => `${n}일`),
+        0,
+      ),
+    ).toBe('3일')
+    expect(
+      chosen(
+        'bday-month',
+        count(12, (n) => `${n}月`),
+        0,
+      ),
+    ).toBe('4月')
+    expect(
+      chosen(
+        'bday-month',
+        count(12, (n) => `${n}월`),
+        1,
+      ),
+    ).toBe('4월')
+    expect(chosen('bday-month', ['04 - April', '05 - May'], 0)).toBe(
+      '04 - April',
+    )
+    expect(chosen('bday-day', ['1', '2'], 1)).toBeUndefined()
+  })
+})
