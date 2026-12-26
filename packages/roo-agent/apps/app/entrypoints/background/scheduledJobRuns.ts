@@ -101,6 +101,8 @@ type RunUpdates = Partial<Omit<ScheduledJobRun, 'id' | 'jobId' | 'startedAt'>>
 
 interface RunStart {
   attempt?: number
+  /** The run that failed, when this is a retry. */
+  retryOf?: string
   /**
    * What started it: its own alarm, the startup catch-up, or another look at
    * an occurrence that a different open profile had. Absent for a retry and
@@ -304,6 +306,7 @@ export const scheduledJobRuns = async () => {
       const delayInMinutes = retryDelayMinutes(attempt)
       await chrome.alarms.create(
         retryAlarmName(job.id, next, {
+          retryOf: run.id,
           maxRetries: latest.maxRetries ?? DEFAULT_MAX_RETRIES,
           notifyOnFailure: latest.notifyOnFailure ?? DEFAULT_NOTIFY_ON_FAILURE,
           dueAt: dueAt?.getTime(),
@@ -331,7 +334,7 @@ export const scheduledJobRuns = async () => {
    */
   const claimRun = async (
     job: ScheduledJob,
-    { attempt = 1, trigger, dueAt, ...start }: RunStart,
+    { attempt = 1, retryOf, trigger, dueAt, ...start }: RunStart,
   ) => {
     const slot = start.slot ?? (dueAt && scheduledSlot(job, dueAt)) ?? undefined
     const identity: RunIdentity = {
@@ -353,6 +356,7 @@ export const scheduledJobRuns = async () => {
       const answer = await claimScheduledRun(job.id, {
         ...worker,
         ...identity,
+        retryOf,
         slot,
         slotStart:
           start.slotStart ?? (slot === undefined ? undefined : slotStart(slot)),
@@ -527,6 +531,7 @@ export const scheduledJobRuns = async () => {
     if (plan.kind === 'retry') {
       await chrome.alarms.create(
         retryAlarmName(retry.jobId, plan.attempt, {
+          retryOf: retry.retryOf,
           maxRetries: retry.maxRetries,
           notifyOnFailure: retry.notifyOnFailure,
           dueAt: retry.dueAt,
@@ -640,6 +645,7 @@ export const scheduledJobRuns = async () => {
       try {
         await executeScheduledJob(retry.jobId, {
           attempt: retry.attempt,
+          retryOf: retry.retryOf,
           dueAt: retry.dueAt === undefined ? undefined : new Date(retry.dueAt),
           slot: retry.slot,
         })

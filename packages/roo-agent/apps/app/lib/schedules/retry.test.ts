@@ -72,6 +72,32 @@ describe('scheduled run retries', () => {
     })
   })
 
+  it('carries the run being retried', () => {
+    const policy = { maxRetries: 4, notifyOnFailure: true, retryOf: 'run-1' }
+    for (const due of [{}, { dueAt: 1234 }]) {
+      const name = retryAlarmName('job:x', 2, { ...policy, ...due })
+      expect(parseRetryAlarm(name)).toEqual({
+        jobId: 'job:x',
+        attempt: 2,
+        ...policy,
+        ...due,
+      })
+    }
+  })
+
+  it('reads an alarm set before the browser was updated', () => {
+    const old = { jobId: 'job:x', attempt: 2, maxRetries: 4 }
+    expect(parseRetryAlarm('scheduled-retry:2.4.1.1234:job:x')).toEqual({
+      ...old,
+      notifyOnFailure: true,
+      dueAt: 1234,
+    })
+    expect(parseRetryAlarm('scheduled-retry:2.4.0:job:x')).toEqual({
+      ...old,
+      notifyOnFailure: false,
+    })
+  })
+
   it('names the occurrence another profile has in its own alarm', () => {
     const name = watchAlarmName('job:x', 'daily-1234')
     expect(parseWatchAlarm(name)).toEqual({

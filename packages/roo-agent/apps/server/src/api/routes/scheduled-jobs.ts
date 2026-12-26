@@ -71,6 +71,7 @@ const ClaimSchema = RunRefSchema.extend({
   ...WorkerSchema.shape,
   conversationId: z.string().uuid(),
   startedAt: z.number(),
+  retryOf: z.string().optional(),
   slotStart: z.number().optional(),
   day: z.iso.date().optional(),
   again: z.boolean().optional(),

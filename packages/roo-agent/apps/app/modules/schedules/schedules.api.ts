@@ -64,6 +64,7 @@ export async function claimScheduledRun(
   jobId: string,
   claim: ThisWorker &
     RunIdentity & {
+      retryOf?: string
       slot?: string
       slotStart?: number
       day?: string
