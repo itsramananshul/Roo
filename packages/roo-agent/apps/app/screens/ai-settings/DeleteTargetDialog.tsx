@@ -46,8 +46,7 @@ const DeleteTargetText = memo<DeleteTargetTextProps>(
     const isAgent = target?.kind === 'acp'
     const other = isAgent ? 'agent' : 'model'
     return (
-      // A name without spaces must break, not widen the box.
-      <div className="space-y-2 [overflow-wrap:anywhere]">
+      <>
         <p>
           Are you sure you want to delete "{target?.name}"?
           {isAgent ? ' Its settings will be lost.' : null} This action cannot be
@@ -69,7 +68,7 @@ const DeleteTargetText = memo<DeleteTargetTextProps>(
           </p>
         ) : null}
         <p>Your chats with it stay.</p>
-      </div>
+      </>
     )
   },
   (_, next) => !next.open,
@@ -114,14 +113,17 @@ export const DeleteTargetDialog: FC<DeleteTargetDialogProps> = ({
             {isAgent ? 'Delete Agent' : 'Delete Provider'}
           </AlertDialogTitle>
           <AlertDialogDescription asChild>
-            <DeleteTargetText
-              open={open}
-              target={target}
-              isWorking={isWorking}
-              heldTasks={ownTasks + (nextDefault ? 0 : followingTasks)}
-              movedTasks={nextDefault ? followingTasks : 0}
-              nextDefaultName={nextDefault?.name}
-            />
+            {/* A name without spaces must break, not widen the box. */}
+            <div className="space-y-2 [overflow-wrap:anywhere]">
+              <DeleteTargetText
+                open={open}
+                target={target}
+                isWorking={isWorking}
+                heldTasks={ownTasks + (nextDefault ? 0 : followingTasks)}
+                movedTasks={nextDefault ? followingTasks : 0}
+                nextDefaultName={nextDefault?.name}
+              />
+            </div>
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
