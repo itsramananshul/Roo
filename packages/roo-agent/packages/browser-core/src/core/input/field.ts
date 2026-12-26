@@ -49,6 +49,13 @@ const READ_FIELD_FN = `function(){
     return {kind:'input',text:secret?'':f.value,length:f.value.length,secret:secret};
   }
   var text=f.innerText||'';
+  // Slate and CodeMirror show the hint of an empty editor inside the editor.
+  var hint='[data-slate-placeholder],.cm-placeholder';
+  if(f.querySelector(hint)){
+    var rest=f.cloneNode(true);
+    rest.querySelectorAll(hint).forEach(function(n){n.remove()});
+    if(!rest.textContent.replace(/[\\s\\u200B\\uFEFF]/g,'')) text='';
+  }
   return {kind:'contenteditable',text:text,length:text.length,secret:false};
 }`
 
