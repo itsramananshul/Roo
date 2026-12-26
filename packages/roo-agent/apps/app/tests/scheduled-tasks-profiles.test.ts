@@ -980,6 +980,8 @@ describe('stopping a scheduled run', () => {
     await until(async () => (await endedChats()).length > 0)
     await settle()
     expect(await endedChats()).toEqual(first)
+    // The history went with the task, so there is nothing left to report to.
+    await until(async () => !(await a.alarms()).join().includes('report'))
     // Nobody wants to hear that a deleted task failed.
     expect(await a.notifications()).toEqual([])
     expect((await a.alarms()).join()).not.toContain('retry')
