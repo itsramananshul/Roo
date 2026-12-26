@@ -18,6 +18,7 @@ function stubSession(opts: {
   markup?: string
   /** The text of the page's style rules. */
   styles?: string
+  url?: string
   releases?: string[]
   /** Nodes taken out of the page that the browser has not cleaned up yet. */
   detached?: Set<number>
@@ -35,12 +36,21 @@ function stubSession(opts: {
       getFullAXTree: async () => ({ nodes: opts.axTree ?? [] }),
     },
     Runtime: {
-      callFunctionOn: async ({ objectId }: { objectId: string }) => ({
+      callFunctionOn: async (params: {
+        objectId: string
+        functionDeclaration: string
+        arguments?: { value: unknown }[]
+      }) => ({
         result: {
           value:
-            objectId === `obj-${DOCUMENT}`
-              ? (opts.styles ?? '')
-              : !opts.detached?.has(Number(objectId.replace('obj-', ''))),
+            params.objectId === `obj-${DOCUMENT}`
+              ? new Function(`return (${params.functionDeclaration})`)().call(
+                  documentOf(opts),
+                  ...(params.arguments ?? []).map((each) => each.value),
+                )
+              : !opts.detached?.has(
+                  Number(params.objectId.replace('obj-', '')),
+                ),
         },
       }),
       releaseObject: async ({ objectId }: { objectId: string }) => {
@@ -48,6 +58,23 @@ function stubSession(opts: {
       },
     },
   } as unknown as ProtocolApi
+}
+
+/** As much of a document as is read of it. */
+function documentOf(page: { styles?: string; url?: string }) {
+  const rules = page.styles ? [{ cssText: page.styles }] : []
+  return {
+    URL: page.url ?? 'https://a.test/',
+    styleSheets: [
+      {
+        disabled: false,
+        media: { mediaText: '' },
+        ownerNode: { localName: 'style', textContent: page.styles ?? '' },
+        cssRules: rules,
+      },
+    ],
+    querySelectorAll: () => [],
+  }
 }
 
 function ax(nodeId: string, role: string, name: string, id?: number): AXNode {
@@ -112,10 +139,11 @@ async function refInSnapshot(
   list: Row[],
   index: number,
   styles?: string,
+  url?: string,
 ): Promise<RefEntry> {
   const refs = new RefMap()
   const { tree, markup } = pageOf(list, 10)
-  const session = stubSession({ live: new Set(), markup, styles })
+  const session = stubSession({ live: new Set(), markup, styles, url })
   renderSnapshot(tree, { refs, markup: await fetchMarkup(session) })
   const found = ['e1', 'e2', 'e3', 'e4', 'e5', 'e6']
     .map((ref) => refs.get(ref))
@@ -140,7 +168,12 @@ describe('resolveRefEntry', () => {
     describe(`after a redraw, old nodes ${cleanedUp ? 'gone' : 'still in memory'}`, () => {
       const old = [10, 11, 12]
       /** Uses the ref once the page shows `now`, in new nodes from 20 up. */
-      const use = (entry: RefEntry, now: Row[], styles?: string) => {
+      const use = (
+        entry: RefEntry,
+        now: Row[],
+        styles?: string,
+        url?: string,
+      ) => {
         const { tree, markup } = pageOf(now, 20)
         return resolveRefEntry(
           stubSession({
@@ -149,6 +182,7 @@ describe('resolveRefEntry', () => {
             axTree: tree,
             markup,
             styles,
+            url,
           }),
           entry,
         )
@@ -213,6 +247,17 @@ describe('resolveRefEntry', () => {
         await expect(
           use(entry, list, '#photo{background:url(2)}'),
         ).rejects.toThrow(/Stale ref/)
+      })
+
+      test('refuses when only the address tells the things apart', async () => {
+        const list = [{ text: 'Delete this file?', button: 'Delete' }]
+        const [one, two] = ['https://a.test/?id=1', 'https://a.test/?id=2']
+        const entry = await refInSnapshot(list, 0, undefined, one)
+        await expect(use(entry, list, undefined, two)).rejects.toThrow(
+          /Stale ref/,
+        )
+        const resolved = await use(entry, list, undefined, one)
+        expect(resolved.backendNodeId).toBe(20)
       })
 
       test('refuses when a box was ticked meanwhile', async () => {
