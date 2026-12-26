@@ -13,6 +13,8 @@ const USAGE_LIMIT =
   /usage limit|rate limit|limit reached|hit your .{0,20}limit|(?<!disk )quota (exceeded|reached)|too many requests|out of (credits|usage)|insufficient (credits|balance|quota)|usage credits/i
 const SIGNED_OUT =
   /(authentication|authorization|login|sign-?in|credentials?) (is )?required|auth required|not (logged|signed) in|logged out|signed out|(please|must|need to|run) .{0,40}\b(log ?in|sign ?in)\b|unauthenticated/i
+/** Codex on an account that may not go on; see `isAccountFailure`. */
+const ACCOUNT_REFUSED = /spend (cap|limit)|upgrade to plus/i
 const NOT_FOUND = /is not recognized as an internal or external command/i
 /** How acpx's message starts when it goes on to quote the whole command. */
 const QUOTES_COMMAND = 'Failed to spawn agent command'
@@ -106,6 +108,16 @@ export function isStartFailure(error: unknown): boolean {
       detailCode === 'AGENT_STARTUP_FAILED' ||
       detailCode === 'AGENT_SPAWN_ENOENT' ||
       String(message).startsWith(QUOTES_COMMAND),
+  )
+}
+
+/** Whether the agent failed because of the account it runs on. */
+export function isAccountFailure(error: unknown): boolean {
+  const chain = errorChain(error)
+  const text = chain.map(errorText).join('\n')
+  return (
+    chain.some((e) => e.detailCode === 'AUTH_REQUIRED') ||
+    [USAGE_LIMIT, SIGNED_OUT, ACCOUNT_REFUSED].some((said) => said.test(text))
   )
 }
 

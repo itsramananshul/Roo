@@ -39,6 +39,7 @@ import { ensureAcpWorkspace } from './roo-instructions'
 import {
   agentErrorLog,
   describeStartFailure,
+  isAccountFailure,
   isStartFailure,
   type StartFailureContext,
 } from './start-failure'
@@ -100,6 +101,12 @@ interface ActiveAcpSession {
    * reused, because acpx queues the next prompt behind the stuck one.
    */
   unwinding?: Promise<void>
+  /**
+   * The agent's account reached its limit or is signed out. A CLI may keep
+   * its account in memory (Codex does), so the next message starts a new
+   * process, which runs on the account the user signed in to meanwhile.
+   */
+  accountRefused?: boolean
 }
 
 /** A session being started for a turn or a warm-up. */
@@ -536,6 +543,9 @@ export class AcpAgentRuntime {
           },
         }),
       )
+      if (attempt.outcome === 'failed' && isAccountFailure(turnError)) {
+        session.accountRefused = true
+      }
       return { attempt, turnError }
     } finally {
       session.unwinding = undefined
@@ -560,6 +570,8 @@ export class AcpAgentRuntime {
   async warm(input: AcpAgentWarmInput): Promise<void> {
     const sessionKey = deriveAcpSessionKey(input.agent.id, input.conversationId)
     if (this.activeTurns.has(sessionKey) || this.warming.has(sessionKey)) return
+    // Only a message can tell that the user has signed in again.
+    if (this.sessions.get(sessionKey)?.accountRefused) return
 
     let createdSession = false
     const setup = newSetup()
@@ -670,7 +682,8 @@ export class AcpAgentRuntime {
     // unwinds (or its process is restarted) before deciding to reuse it.
     await this.sessions.get(policy.sessionKey)?.unwinding
     const existing = this.sessions.get(policy.sessionKey)
-    if (existing?.policyFingerprint === fingerprint) {
+    const refused = existing?.accountRefused === true
+    if (existing && !refused && existing.policyFingerprint === fingerprint) {
       clearIdleTimer(existing)
       // Map order is the LRU order for eviction: re-inserting marks this
       // session as the most recently used.
@@ -682,7 +695,7 @@ export class AcpAgentRuntime {
     if (existing) {
       this.sessions.delete(policy.sessionKey)
       clearIdleTimer(existing)
-      await existing.provider.close('policy-change')
+      await existing.provider.close(refused ? 'account' : 'policy-change')
     }
     if (!policy.fullAccess) await this.forgetUnattendedMode(policy.sessionKey)
 
@@ -697,7 +710,8 @@ export class AcpAgentRuntime {
       pids,
       promptInstructions: policy.promptInstructions,
       policyFingerprint: fingerprint,
-      hasHistory,
+      // acpx also saves a message the agent refused before it read it.
+      hasHistory: hasHistory && (!refused || existing?.hasHistory === true),
       idleTimer: null,
     }
     this.sessions.set(policy.sessionKey, session)

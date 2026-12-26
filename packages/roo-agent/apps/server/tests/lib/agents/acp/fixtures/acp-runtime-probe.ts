@@ -21,6 +21,8 @@
  * - `switch-mode`: two Full access turns, then a Manual turn. `systemPrompts`
  *   lists the instructions each session new/load gave the agent, and
  *   `promptTexts` what each prompt said.
+ * - `switch-account`: a turn on account "A", a warm-up, then two turns after
+ *   the user signed in to account "B". Each turn gets the whole chat.
  * - `watch`: a single turn, aborted after `PROBE_WATCH_MS`.
  * - `stop-setup`: a single turn, stopped after 500 ms (while a hanging agent
  *   is still starting).
@@ -52,6 +54,8 @@ const env = (name: string, fallback: number) =>
   Number(process.env[name] ?? fallback)
 const dir = mkdtempSync(join(tmpdir(), 'roo-acp-probe-'))
 const log = join(dir, 'agent.log')
+const accountFile = join(dir, 'account')
+writeFileSync(accountFile, 'A')
 const taskkillLog = join(dir, 'taskkill.log')
 if (process.env.PROBE_WINDOWS) {
   writeFileSync(
@@ -76,6 +80,7 @@ const runtime = new AcpAgentRuntime({
           'env',
           `FAKE_ACP_SCENARIO=${scenario}`,
           `FAKE_ACP_LOG=${log}`,
+          `FAKE_ACP_ACCOUNT=${accountFile}`,
           `FAKE_ACP_INIT=${process.env.PROBE_INIT ?? ''}`,
           `FAKE_ACP_CHILD=${process.env.PROBE_CHILD ?? ''}`,
           process.execPath,
@@ -112,16 +117,19 @@ async function turn(
     stop?: boolean
     limitMs?: number
     accessMode?: ChatAccessMode
+    earlier?: string[]
   } = {},
 ): Promise<TurnReport> {
   const controller = new AbortController()
   const started = Date.now()
   const chunks: string[] = []
-  const message: UIMessage = {
-    id: crypto.randomUUID(),
-    role: 'user',
-    parts: [{ type: 'text', text }],
-  }
+  const messages = [...(options.earlier ?? []), text].map(
+    (said): UIMessage => ({
+      id: crypto.randomUUID(),
+      role: 'user',
+      parts: [{ type: 'text', text: said }],
+    }),
+  )
   let reader: ReadableStreamDefaultReader<UIMessageChunk> | undefined
   let stopped: Promise<unknown> | undefined
   if (options.abortAfterMs !== undefined) {
@@ -141,7 +149,7 @@ async function turn(
       browserToolLeaseToken: 'lease',
       readOnly: false,
       accessMode: options.accessMode,
-      messages: [message],
+      messages,
       abortSignal: controller.signal,
     })
     .catch((cause: unknown) => {
@@ -182,6 +190,17 @@ try {
     turns.push(await turn('one', { accessMode: 'full' }))
     turns.push(await turn('two', { accessMode: 'full' }))
     turns.push(await turn('three', { accessMode: 'manual' }))
+  } else if (plan === 'switch-account') {
+    turns.push(await turn('one'))
+    await runtime.warm({
+      agent,
+      conversationId: 'c1',
+      browserToolLeaseToken: 'lease',
+      readOnly: false,
+    })
+    writeFileSync(accountFile, 'B')
+    turns.push(await turn('two', { earlier: ['one'] }))
+    turns.push(await turn('three', { earlier: ['one', 'two'] }))
   } else if (plan === 'stop-setup') {
     turns.push(await turn('one', { abortAfterMs: 500, stop: true }))
   } else if (plan === 'watch') {
