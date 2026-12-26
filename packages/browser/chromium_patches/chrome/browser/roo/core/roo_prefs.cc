@@ -1,9 +1,9 @@
 diff --git a/chrome/browser/roo/core/roo_prefs.cc b/chrome/browser/roo/core/roo_prefs.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..c8b215cf53d7241bdcb27aa9c1618826fc83dc8b
+index 0000000000000000000000000000000000000000..7c9fdd2cea222a1d3048e3083feaa983fe9052a3
 --- /dev/null
 +++ b/chrome/browser/roo/core/roo_prefs.cc
-@@ -0,0 +1,204 @@
+@@ -0,0 +1,210 @@
 +// Copyright 2025 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -161,6 +161,12 @@ index 0000000000000000000000000000000000000000..c8b215cf53d7241bdcb27aa9c1618826
 +
 +void SyncDefaultTheme(PrefService* pref_service) {
 +  if (UsesSystemTheme(pref_service)) {
++    return;
++  }
++  // An installed theme clears the user color and stores its own theme ID.
++  const std::string& theme_id =
++      pref_service->GetString(::prefs::kCurrentThemeID);
++  if (!theme_id.empty() && theme_id != "user_color_theme_id") {
 +    return;
 +  }
 +  const PrefService::Preference* user_color_pref =
