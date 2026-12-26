@@ -1823,6 +1823,21 @@ ${REMOTE_STREAM_SCRIPT}
   $('newBtn').onclick = function(){ newChat(); };
   $('drawerNew').onclick = function(){ newChat(); };
 
+  /* The computer does not store why a run failed, so a refresh keeps the
+     error this page saw at the end of its turn, until the chat goes on. */
+  function keepError(messages){
+    var failed = S.messages[S.messages.length - 1];
+    if (!failed || !failed.error) return messages;
+    var turn;
+    for (var i = 0; i < messages.length; i++) if (messages[i].role === 'user') turn = messages[i].id;
+    if (failed.turn && failed.turn !== turn) return messages;
+    var last = messages[messages.length - 1];
+    var stored = last.role === 'assistant' && (last.id === failed.id ||
+      !S.messages.some(function(m){ return m.id === last.id; }));
+    var kept = Object.assign({}, stored ? last : failed, { error: failed.error, turn: turn });
+    return (stored ? messages.slice(0, -1) : messages).concat([kept]);
+  }
+
   async function openConversation(id, opts){
     opts = opts || {};
     var seq = ++S.loadSeq;
@@ -1866,6 +1881,7 @@ ${REMOTE_STREAM_SCRIPT}
     var messages = snapshot && snapshot.messages && snapshot.messages.length ? snapshot.messages : (conv && conv.messages) || [];
     // A quiet refresh never trades what is on screen for an empty answer.
     if (opts.quiet && !messages.length && S.messages.length) messages = S.messages;
+    else if (opts.quiet && messages.length) messages = keepError(messages);
     S.messages = messages.slice();
     setLoading(false);
     renderThread();
