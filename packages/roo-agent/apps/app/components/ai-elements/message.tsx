@@ -19,6 +19,7 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from '@/components/ui/tooltip'
+import { SAFE_REHYPE_PLUGINS } from '@/lib/markdown-remote-pictures'
 import { cn } from '@/lib/utils'
 
 const themes = ['catppuccin-latte', 'catppuccin-mocha'] as [
@@ -368,6 +369,7 @@ export const MessageResponse = memo(
         className,
       )}
       shikiTheme={themes}
+      rehypePlugins={SAFE_REHYPE_PLUGINS}
       {...props}
     />
   ),
