@@ -84,6 +84,7 @@ import {
   AcpAgentSessionBusyError,
   type AcpAgentStreamInput,
 } from '../../lib/agents/acp/acp-agent-runtime'
+import { agentErrorLog } from '../../lib/agents/acp/start-failure'
 import type { AcpAgentStore } from '../../lib/agents/storage/acp-agent-store'
 import { DbAcpAgentStore } from '../../lib/agents/storage/acp-agent-store'
 import { askUserBroker } from '../../lib/ask-user/ask-user-broker'
@@ -242,7 +243,8 @@ export class ChatService {
     | Pick<AcpAgentRuntime, 'stream' | 'close' | 'warm'>
     | undefined
   private readonly acpMessages = new Map<string, UIMessage[]>()
-  private readonly acpConversationAgents = new Map<string, string>()
+  /** Every agent started in a conversation; each keeps its own process. */
+  private readonly acpConversationAgents = new Map<string, Set<string>>()
   private readonly acpToolLeases = new Map<
     string,
     {
@@ -1218,11 +1220,14 @@ export class ChatService {
     const agent = await this.getAcpAgentStore().get(request.target.agentId)
     if (!agent || agent.type !== request.target.type) return
     noteLegacyChatMode(request, 'warm')
+    this.addAcpConversationAgent(request.conversationId, agent.id)
 
     const browserContext = await resolveBrowserContextPageIds(
       this.deps.browser,
       request.browserContext,
     )
+    // Deleted meanwhile: nothing would end an agent started now.
+    if (!this.isAcpSession(request.conversationId)) return
     const acpToolLease = this.getOrCreateAcpToolLease(
       agent.id,
       request,
@@ -1834,13 +1839,27 @@ export class ChatService {
       .delete(conversationId)
       .catch(() => undefined)
     let acpDeleted = false
-    const acpAgentId = this.acpConversationAgents.get(conversationId)
-    if (acpAgentId) {
-      await this.getAcpRuntime().close(acpAgentId, conversationId, {
-        discardPersistentState: true,
-      })
+    const acpAgentIds = this.acpConversationAgents.get(conversationId)
+    if (acpAgentIds) {
       this.acpConversationAgents.delete(conversationId)
-      this.acpMessages.delete(`${acpAgentId}:${conversationId}`)
+      await Promise.all(
+        [...acpAgentIds].map(async (agentId) => {
+          this.acpMessages.delete(`${agentId}:${conversationId}`)
+          try {
+            await this.getAcpRuntime().close(agentId, conversationId, {
+              discardPersistentState: true,
+            })
+          } catch (error) {
+            // Its process has ended; an agent need not support forgetting a
+            // session.
+            logger.warn('Failed to discard the agent session of a chat', {
+              conversationId,
+              agentId,
+              ...agentErrorLog(error),
+            })
+          }
+        }),
+      )
       this.acpToolLeases.get(conversationId)?.lease.revoke()
       this.acpToolLeases.delete(conversationId)
       acpDeleted = true
@@ -1861,6 +1880,15 @@ export class ChatService {
 
   isAcpSession(conversationId: string): boolean {
     return this.acpConversationAgents.has(conversationId)
+  }
+
+  private addAcpConversationAgent(
+    conversationId: string,
+    agentId: string,
+  ): void {
+    const agentIds = this.acpConversationAgents.get(conversationId)
+    if (agentIds) agentIds.add(agentId)
+    else this.acpConversationAgents.set(conversationId, new Set([agentId]))
   }
 
   private async processAcpMessage(
@@ -1964,7 +1992,7 @@ export class ChatService {
     }
     history.push(visibleUserMessage)
     this.acpMessages.set(historyKey, history)
-    this.acpConversationAgents.set(request.conversationId, agent.id)
+    this.addAcpConversationAgent(request.conversationId, agent.id)
     // The goal outcome is read only from replies after this message.
     this.acpTurnStarts.set(request.conversationId, messageId)
     const promptMessages = withUndeliveredPromptText(history).map((message) =>

@@ -633,8 +633,15 @@ export class AcpAgentRuntime {
     options: { discardPersistentState?: boolean } = {},
   ): Promise<boolean> {
     const sessionKey = deriveAcpSessionKey(agentId, conversationId)
+    const warming = this.warming.get(sessionKey)
+    if (warming) {
+      this.abandonSetup(sessionKey, warming)
+      // An agent past its start is still being given its mode and model, which
+      // would start it again once it is closed.
+      await boundedBy(warming.done, this.cancelGraceMs)
+    }
     const session = this.sessions.get(sessionKey)
-    if (!session) return false
+    if (!session) return warming !== undefined
     this.sessions.delete(sessionKey)
     clearIdleTimer(session)
     await session.provider.close('close', options)
@@ -739,7 +746,9 @@ export class AcpAgentRuntime {
   }> {
     await this.refreshSavedInstructions(policy)
     for (let restarts = 0; ; restarts++) {
+      setup?.stop.signal.throwIfAborted()
       const pids = new Set<number>()
+      let stopped = false
       const provider = this.createProvider({
         agent: policy.adapter,
         cwd: policy.cwd,
@@ -752,8 +761,12 @@ export class AcpAgentRuntime {
         nonInteractivePermissions: 'deny',
         mcpServers: policy.mcpServers,
         sessionOptions: policy.sessionOptions,
-        processLifecycle: trackPids(pids),
+        processLifecycle: trackPids(pids, () => stopped),
       })
+      const stop = (reason: string) => {
+        stopped = true
+        return this.stopProvider(provider, pids, reason)
+      }
       const preparing = provider.prepare()
       const outcome = await settleWithin(
         preparing,
@@ -761,13 +774,13 @@ export class AcpAgentRuntime {
         setup?.stop.signal,
       )
       if (outcome.kind === 'failed') {
-        await this.stopProvider(provider, pids, 'prepare-failed')
+        await stop('prepare-failed')
         throw outcome.error
       }
       if (outcome.kind === 'stopped' || setup?.abandoned) {
         // The turn that asked for it was stopped while the CLI started, and a
         // newer message may already be starting its own process.
-        await this.stopProvider(provider, pids, 'abandoned')
+        await stop('abandoned')
         throw new DOMException('ACP setup was stopped', 'AbortError')
       }
       if (outcome.kind === 'stalled') {
@@ -776,7 +789,7 @@ export class AcpAgentRuntime {
           restarts,
           pids: pids.size,
         })
-        await this.stopProvider(provider, pids, 'setup-unresponsive')
+        await stop('setup-unresponsive')
         if (restarts >= ACP_MAX_SETUP_RESTARTS) {
           throw new AcpAgentPreparationError(ACP_SETUP_UNRESPONSIVE_MESSAGE)
         }
@@ -790,9 +803,10 @@ export class AcpAgentRuntime {
         // prove it has conversation context; otherwise seed it from SQLite.
         const hasHistory =
           persistedRecord?.messages.some(isAcpUserMessage) ?? false
+        setup?.stop.signal.throwIfAborted()
         return { provider, pids, hasHistory }
       } catch (error) {
-        await this.stopProvider(provider, pids, 'prepare-failed')
+        await stop('prepare-failed')
         throw error
       }
     }
@@ -1232,12 +1246,19 @@ function untilAborted<T>(
   })
 }
 
-/** Lifecycle hooks that keep `pids` to the agent processes still running. */
-function trackPids(pids: Set<number>): AcpProcessLifecycle {
+/**
+ * Lifecycle hooks that keep `pids` to the agent processes still running. One
+ * that only shows up after its provider was `stopped` is ended here.
+ */
+function trackPids(
+  pids: Set<number>,
+  stopped: () => boolean,
+): AcpProcessLifecycle {
   return {
     onSpawned: ({ pid }) => {
       pids.add(pid)
       liveAgentPids.add(pid)
+      if (stopped()) killTrackedChild(pid)
     },
     onExit: ({ pid }) => {
       pids.delete(pid)
