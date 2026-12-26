@@ -1626,7 +1626,7 @@ describe('a restart right after the user added something', () => {
   }
 
   /** The app starts again with only what is on disk, and resumes its runs. */
-  async function restart(f: Fixture, now?: number) {
+  async function restart(f: Fixture, now?: number, before = () => {}) {
     const after = fixture(structuredClone(f.rows), structuredClone(f.records))
     await Promise.all([...f.records.keys()].map((id) => f.service.stop(id)))
     acpPrompts.length = 0
@@ -1634,6 +1634,7 @@ describe('a restart right after the user added something', () => {
     acpOutcome = { text: 'sushi ordered' }
     nativeHold = false
     script = () => reply('sushi ordered')
+    before()
     const recovery = await after.service.resumeInterruptedRuns(
       async (stored) => ({ ok: true, request: stored as never }),
       now,
@@ -1768,6 +1769,39 @@ describe('a restart right after the user added something', () => {
     ])
     expect(lastPrompt()).toContain('with olives')
   })
+
+  for (const kind of kinds) {
+    it(`says so in the chat when the resumed task of ${kind} fails`, async () => {
+      const f = fixture()
+      const id = await busy(kind, f, 'ORDER-PIZZA')
+      const { after, recovery } = await restart(f, undefined, () => {
+        acpOutcome = { error: 'the service refused' }
+        script = () => [
+          { type: 'error', error: new Error('the service refused') },
+        ]
+      })
+      expect(recovery.resumed).toEqual([id])
+      const notes = () =>
+        (after.rows.get(id).messages as UIMessage[]).filter(
+          (each) => each.role === 'assistant',
+        )
+      expect(notes()).toHaveLength(1)
+      expect(notes()[0]?.metadata).toEqual({ runAbandoned: 'resume_failed' })
+      expect(transcript({ messages: notes() })[0]).toContain('ORDER-PIZZA')
+      expect(after.records.size).toBe(0)
+
+      // Try again goes on with the task.
+      acpOutcome = { text: 'pizza ordered' }
+      script = () => reply('pizza ordered')
+      const again = { messageId: 'm1', retry: true }
+      const response = await (kind === 'a CLI agent'
+        ? after.acp(id, 'ORDER-PIZZA', again).then((sent) => sent.text())
+        : after.native(id, 'ORDER-PIZZA', again))
+      expect(response).toContain('pizza ordered')
+      expect(typed(after, id)).toEqual([['m1', 'user: ORDER-PIZZA']])
+      expect(notes()).toHaveLength(2)
+    })
+  }
 
   for (const kind of kinds) {
     it(`shows each message once when one read fails, for ${kind}`, async () => {
