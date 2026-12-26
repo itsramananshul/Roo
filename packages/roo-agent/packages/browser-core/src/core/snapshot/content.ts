@@ -1,41 +1,80 @@
 import { createHash } from 'node:crypto'
 import type { AXNode } from './ax-types'
+import type { RefPlace } from './refs'
 import { ROOT_ROLES } from './roles'
 
-/** What a frame showed, and its nodes in reading order. */
+/** A frame as it was read: its accessibility tree and its markup. */
 export interface FrameContent {
-  /** Digest of every node's role, name, value and link target, in order. */
-  digest: string
-  nodes: AXNode[]
+  tree: AXNode[]
+  /** Undefined when unknown; then nothing in the frame can be found again. */
+  markup: string | undefined
 }
 
 /**
- * Reads a frame's accessibility tree as content. Two trees with the same digest
- * show the same things in the same places, so the node at one position in the
- * first is the one at that position in the second, even when the page replaced
- * every element in between. The root is left out: its name is the title, which
- * may count unread messages.
+ * Where each node stands, for finding it again after the page redrew the same
+ * content. A node is left out when another one has the same role and name:
+ * nothing then says which of the two a new one replaces.
  */
-export function frameContent(tree: AXNode[]): FrameContent {
+export function placesOf(content: FrameContent): Map<AXNode, RefPlace> {
+  if (content.markup === undefined) return new Map()
+  const nodes = readingOrder(content.tree)
+  const digest = digestOf(nodes, content.markup)
+  const seen = new Map<string, number>()
+  for (const node of nodes) {
+    seen.set(identityOf(node), (seen.get(identityOf(node)) ?? 0) + 1)
+  }
+  return new Map(
+    nodes.flatMap((node, index) =>
+      seen.get(identityOf(node)) === 1
+        ? [[node, { content: digest, index }] as const]
+        : [],
+    ),
+  )
+}
+
+/** The node at `place`, if the frame still is exactly what it was. */
+export function nodeAtPlace(
+  content: FrameContent,
+  place: RefPlace,
+): AXNode | undefined {
+  if (content.markup === undefined) return undefined
+  const nodes = readingOrder(content.tree)
+  if (digestOf(nodes, content.markup) !== place.content) return undefined
+  return nodes[place.index]
+}
+
+/**
+ * It takes both halves. The accessibility tree leaves out what may be the only
+ * difference between two rows (a background picture, an image without a text, a
+ * title or id), and the markup leaves out what was typed or ticked.
+ */
+function digestOf(nodes: AXNode[], markup: string): string {
+  const hash = createHash('sha256').update(markup)
+  for (const node of nodes) {
+    const checked = node.properties?.find((each) => each.name === 'checked')
+    hash.update(
+      `\n${JSON.stringify([node.role?.value, node.name?.value, node.value?.value, checked?.value.value])}`,
+    )
+  }
+  return hash.digest('hex')
+}
+
+function identityOf(node: AXNode): string {
+  return JSON.stringify([node.role?.value, node.name?.value])
+}
+
+function readingOrder(tree: AXNode[]): AXNode[] {
   const byId = new Map(tree.map((node) => [node.nodeId, node]))
-  const hash = createHash('sha256')
   const nodes: AXNode[] = []
   const visit = (id: string): void => {
     const node = byId.get(id)
-    if (!node) return
-    const role = node.role?.value
-    if (role === 'InlineTextBox') return
-    if (!node.ignored && !ROOT_ROLES.has(String(role))) {
-      nodes.push(node)
-      const url = node.properties?.find((each) => each.name === 'url')
-      hash.update(
-        `${JSON.stringify([role, node.name?.value, node.value?.value, url?.value.value])}\n`,
-      )
-    }
+    // Text boxes follow the line breaks, so the window's width.
+    if (!node || node.role?.value === 'InlineTextBox') return
+    if (!node.ignored) nodes.push(node)
     for (const childId of node.childIds ?? []) visit(childId)
   }
   for (const id of entryNodeIds(tree)) visit(id)
-  return { digest: hash.digest('hex'), nodes }
+  return nodes
 }
 
 /** Where to begin the walk: document roots if present, else the first node. */

@@ -5,7 +5,7 @@ export type DocumentId = string
 export interface RefPlace {
   /** Digest of the frame's content in the snapshot. */
   content: string
-  /** Position among the frame's nodes in reading order. */
+  /** Position in the frame's reading order. */
   index: number
 }
 
@@ -14,7 +14,7 @@ export interface RefEntry {
   backendNodeId: number
   role: string
   name: string
-  /** Finds the element again after the page replaced it. */
+  /** Finds the element again after the page replaced it; unset when nothing would. */
   place?: RefPlace
   frameId: FrameId | undefined
 }
