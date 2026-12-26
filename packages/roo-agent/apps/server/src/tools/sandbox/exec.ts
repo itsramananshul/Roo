@@ -16,13 +16,17 @@
  * is gone, which used to hold the call until that process ended, often never.
  * Once the shell has exited, its background processes get a moment to finish
  * writing and then the call returns with the output so far and the process
- * group, which keeps running (see `backgroundGroup`). stdin is /dev/null and
+ * group, which keeps running (see `background`). stdin is /dev/null and
  * the command has no controlling terminal, so a prompt for input reads EOF or
  * fails at once instead of waiting.
  */
 
-import { type ChildProcess, spawn } from 'node:child_process'
+import { spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
+import {
+  type Leftovers,
+  trackProcessTree,
+} from '../../lib/process-tree/process-tree'
 
 export const SANDBOX_EXEC_PATH = '/usr/bin/sandbox-exec'
 /** Writable on macOS besides the workspace: system temp locations. */
@@ -30,6 +34,8 @@ export const MACOS_TEMP_WRITE_DIRS = ['/private/tmp', '/private/var/folders']
 /** Per-stream capture cap; older output is dropped and counted. */
 export const MAX_CAPTURED_BYTES = 1024 * 1024
 const KILL_GRACE_MS = 2000
+/** How long output is still read after the last kill. */
+const STOPPED_OUTPUT_MS = 500
 /**
  * How long the output pipes may stay open after the shell exited before the
  * call returns without them (a background process holds them).
@@ -175,6 +181,14 @@ export interface SandboxExecOptions {
   backgroundDrainMs?: number
 }
 
+const NOTHING_KNOWN: Leftovers = { pids: [], startedBefore: 0n, opened: [] }
+
+export type BackgroundProcesses =
+  /** Their process group; it stays theirs until the last one has ended. */
+  | { group: number }
+  /** Windows, which has no groups and reuses the numbers of ended processes. */
+  | Leftovers
+
 export interface SandboxExecResult {
   exitCode: number | null
   signal: NodeJS.Signals | null
@@ -186,10 +200,10 @@ export interface SandboxExecResult {
   aborted: boolean
   /**
    * Set when the shell exited but processes it started in the background
-   * still held its output open: their process group (pid on Windows). They
-   * keep running; output they write later is not captured.
+   * still held its output open. They keep running; output they write later
+   * is not captured.
    */
-  backgroundGroup?: number
+  background?: BackgroundProcesses
 }
 
 /**
@@ -204,33 +218,6 @@ export function shellArgv(
 ): string[] {
   if (platform === 'win32') return ['cmd.exe', '/d', '/s', '/c', `"${command}"`]
   return ['/bin/sh', '-c', command]
-}
-
-/**
- * Kills the command's whole process tree. On POSIX this still works after the
- * shell itself exited: the process group lives on while a background process
- * it started is still in it, and that is exactly what Stop must reach.
- */
-function killTree(child: ChildProcess, signal: NodeJS.Signals): void {
-  if (child.pid === undefined) return
-  if (process.platform === 'win32') {
-    if (child.exitCode !== null) return
-    spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], {
-      stdio: 'ignore',
-    })
-    return
-  }
-  try {
-    // detached: true made the shell a process-group leader, so the negative
-    // pid reaches every descendant that did not start its own session.
-    process.kill(-child.pid, signal)
-  } catch {
-    try {
-      child.kill(signal)
-    } catch {
-      // Already gone.
-    }
-  }
 }
 
 export function runSandboxCommand(
@@ -265,6 +252,8 @@ export function runSandboxCommand(
       // is hidden already and uses UTF-8.
       windowsVerbatimArguments: process.platform === 'win32',
     })
+    // Reaches the background processes too after the shell has ended.
+    const tree = trackProcessTree(child)
     const stdout = new TailBuffer(limit)
     const stderr = new TailBuffer(limit)
     child.stdout?.on('data', (chunk: Buffer) => stdout.push(chunk))
@@ -276,20 +265,33 @@ export function runSandboxCommand(
     let drain: ReturnType<typeof setTimeout> | undefined
     const onAbort = () => {
       aborted = true
-      killTree(child, 'SIGTERM')
-      // A process that ignores SIGTERM still has to stop when the user asks.
-      forceKill = setTimeout(() => killTree(child, 'SIGKILL'), KILL_GRACE_MS)
+      tree.kill('SIGTERM')
+      // A process that ignores SIGTERM still has to stop when the user asks,
+      // and one that cannot be reached must not hold up the answer.
+      forceKill = setTimeout(
+        () => {
+          tree.kill('SIGKILL')
+          clearTimeout(drain)
+          drain = setTimeout(
+            () => finish(child.exitCode, child.signalCode),
+            STOPPED_OUTPUT_MS,
+          )
+          // The first kill is final on Windows, which has no SIGTERM.
+        },
+        process.platform === 'win32' ? 0 : KILL_GRACE_MS,
+      )
     }
     options.signal?.addEventListener('abort', onAbort, { once: true })
     const cleanup = () => {
       options.signal?.removeEventListener('abort', onAbort)
       if (forceKill) clearTimeout(forceKill)
       if (drain) clearTimeout(drain)
+      tree.release()
     }
     const finish = (
       exitCode: number | null,
       signal: NodeJS.Signals | null,
-      backgroundGroup?: number,
+      background?: BackgroundProcesses,
     ) => {
       if (settled) return
       settled = true
@@ -302,7 +304,7 @@ export function runSandboxCommand(
         droppedBytes: stdout.dropped + stderr.dropped,
         confined: confine,
         aborted,
-        ...(backgroundGroup !== undefined && { backgroundGroup }),
+        ...(background && { background }),
       })
     }
 
@@ -321,7 +323,13 @@ export function runSandboxCommand(
           stream?.removeAllListeners('data')
           stream?.on('data', () => {})
         }
-        finish(exitCode, signal, child.pid)
+        finish(
+          exitCode,
+          signal,
+          process.platform === 'win32'
+            ? (tree.leftovers() ?? NOTHING_KNOWN)
+            : { group: child.pid ?? 0 },
+        )
       }, options.backgroundDrainMs ?? BACKGROUND_DRAIN_MS)
     })
     child.once('close', (exitCode, signal) => finish(exitCode, signal))
