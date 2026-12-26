@@ -407,6 +407,10 @@ export function matchOption(
       !(option.value === '' && PLACEHOLDER_OPTION.test(option.label.trim())),
   )
   if (!plainText(raw)) return undefined
+  if (concept === 'bday-day' || concept === 'bday-month') {
+    const part = matchDatePart(raw, usable, concept)
+    if (part !== 'other list') return part
+  }
   // The label is what the user sees, so it beats the value behind it.
   const byValue = usable.filter((option) => valueCounts(raw, option.label))
   const plain = (text: string) => plainText(text) === plainText(raw)
@@ -419,7 +423,6 @@ export function matchOption(
 
   const key = normalizeLabel(raw)
   if (!key) return undefined
-  const norm = (text: string) => normalizeLabel(text)
 
   const aliasMatch = (
     resolve: (text: string) => string | undefined,
@@ -455,20 +458,6 @@ export function matchOption(
       return { option: hits[0], confidence: 0.95, via: 'gender alias' }
     }
   }
-  if (concept === 'bday-month') {
-    const parsed = MONTHS[key] ?? Number(key)
-    const hits = usable.filter((option) => {
-      const label = norm(option.label)
-      return (
-        Number(option.value) === parsed ||
-        MONTHS[label] === parsed ||
-        Number(label) === parsed
-      )
-    })
-    if (parsed && hits.length >= 1) {
-      return { option: hits[0], confidence: 0.95, via: 'month' }
-    }
-  }
   const asBool = parseBoolean(raw)
   if (asBool !== undefined) {
     const hits = usable.filter(
@@ -493,6 +482,66 @@ export function matchOption(
   }
 
   return matchPart(raw, usable, concept)
+}
+
+/** The day or month an option's text shows: "03", "3rd", "3日", "Apr", "04 - April". */
+function datePartOf(text: string, concept: 'bday-day' | 'bday-month') {
+  const plain = plainText(text)
+  if (concept === 'bday-month') {
+    for (const word of normalizeLabel(plain).split(' '))
+      if (MONTHS[word]) return MONTHS[word]
+  }
+  const number = /^(\d{1,2})(?!\d)/.exec(plain)?.[1]
+  return number === undefined ? undefined : Number(number)
+}
+
+/**
+ * The option for a day or a month. What the list shows decides; the values
+ * behind it may count from 0 (April = "3"), so they are only used for options
+ * whose text says nothing ("Januar"), with the list's own way of counting.
+ */
+function matchDatePart(
+  raw: string,
+  usable: readonly ChoiceOption[],
+  concept: 'bday-day' | 'bday-month',
+): OptionMatch | undefined | 'other list' {
+  const wanted = datePartOf(raw, concept)
+  if (!wanted) return 'other list'
+  const found = (option: ChoiceOption | undefined) =>
+    option && {
+      option,
+      confidence: 0.95,
+      via: concept === 'bday-day' ? 'day' : 'month',
+    }
+  const parts = usable.map((option) => ({
+    option,
+    shown: datePartOf(option.label, concept),
+    value: /^\d{1,2}$/.test(option.value.trim())
+      ? Number(option.value)
+      : undefined,
+  }))
+  const shown = parts.find((part) => part.shown === wanted)
+  if (shown) return found(shown.option)
+  const silent = parts.filter(
+    (part) => part.shown === undefined && part.value !== undefined,
+  )
+  if (silent.length === 0) {
+    return parts.some((part) => part.shown !== undefined)
+      ? undefined
+      : 'other list'
+  }
+  const known = parts.find(
+    (part) => part.shown !== undefined && part.value !== undefined,
+  )
+  const values = parts.map((part) => part.value)
+  const last = concept === 'bday-day' ? 31 : 12
+  const offset =
+    known?.shown !== undefined && known.value !== undefined
+      ? known.shown - known.value
+      : values.includes(0) && !values.includes(last)
+        ? 1
+        : 0
+  return found(silent.find((part) => part.value === wanted - offset)?.option)
 }
 
 /** The only option whose text starts with, or holds, what was asked for. */
