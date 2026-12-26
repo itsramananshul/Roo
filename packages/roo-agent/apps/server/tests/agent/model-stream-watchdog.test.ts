@@ -196,7 +196,9 @@ describe('model stream watchdog', () => {
     const error = chunks.find((c) => c.type === 'error') as
       | { errorText: string }
       | undefined
-    expect(isTransientTurnError(error?.errorText ?? '')).toBe(true)
+    expect(error?.errorText).toContain('did not answer')
+    // The whole turn is not tried again: that would multiply the wait.
+    expect(isTransientTurnError(error?.errorText ?? '')).toBe(false)
     expect(calls).toHaveLength(2)
   })
 

@@ -14,6 +14,7 @@ import {
   createMockLanguageModel,
   shouldUseMockLLM,
 } from '../lib/clients/llm/mock-language-model'
+import { createPatientFetch } from '../lib/clients/llm/patient-fetch'
 import { normalizeProviderAddress } from '../lib/clients/llm/provider-address'
 import {
   CODEX_SDK_BASE_URL,
@@ -36,6 +37,7 @@ function createAnthropicFactory(
     ...(config.headers && { headers: config.headers }),
     apiKey: config.apiKey,
     ...(config.baseUrl && { baseURL: config.baseUrl }),
+    fetch: createPatientFetch(),
   })
 }
 
@@ -54,6 +56,7 @@ function createOpenAIFactory(
     ...(config.headers && { headers: config.headers }),
     apiKey: config.apiKey,
     ...(config.baseUrl && { baseURL: config.baseUrl }),
+    fetch: createPatientFetch(),
   })
 }
 
@@ -65,6 +68,7 @@ function createGoogleFactory(
     ...(config.headers && { headers: config.headers }),
     apiKey: config.apiKey,
     ...(config.baseUrl && { baseURL: config.baseUrl }),
+    fetch: createPatientFetch(),
   })
 }
 
@@ -76,7 +80,7 @@ function createOpenRouterFactory(
     ...(config.headers && { headers: config.headers }),
     apiKey: config.apiKey,
     extraBody: { reasoning: {} },
-    fetch: createOpenRouterCompatibleFetch(),
+    fetch: createPatientFetch(createOpenRouterCompatibleFetch()),
     ...(config.baseUrl && { baseURL: config.baseUrl }),
   })
 }
@@ -101,6 +105,7 @@ function createAzureFactory(
     ...(config.baseUrl && {
       baseURL: resolveAzureBaseUrl(config.baseUrl),
     }),
+    fetch: createPatientFetch(),
   })
 }
 
@@ -113,6 +118,7 @@ function createLMStudioFactory(
     name: 'lmstudio',
     baseURL: config.baseUrl,
     ...(config.apiKey && { apiKey: config.apiKey }),
+    fetch: createPatientFetch(),
   })
 }
 
@@ -125,7 +131,7 @@ function createOllamaFactory(
     name: 'ollama',
     baseURL: config.baseUrl,
     ...(config.apiKey && { apiKey: config.apiKey }),
-    fetch: createOllamaFetch(),
+    fetch: createPatientFetch(createOllamaFetch()),
   })
 }
 
@@ -146,6 +152,7 @@ function createBedrockFactory(
     accessKeyId: config.accessKeyId,
     secretAccessKey: config.secretAccessKey,
     sessionToken: config.sessionToken,
+    fetch: createPatientFetch(),
   })
 }
 
@@ -159,6 +166,7 @@ function createOpenAICompatibleFactory(
     name: 'openai-compatible',
     baseURL: config.baseUrl,
     ...(config.apiKey && { apiKey: config.apiKey }),
+    fetch: createPatientFetch(),
   })
 }
 
@@ -172,6 +180,7 @@ function createMoonshotFactory(
     name: 'moonshot',
     baseURL: config.baseUrl,
     apiKey: config.apiKey,
+    fetch: createPatientFetch(),
   })
 }
 
@@ -184,6 +193,7 @@ function createQwenCodeFactory(
     name: 'qwen-code',
     baseURL: EXTERNAL_URLS.QWEN_CODE_API,
     apiKey: config.apiKey,
+    fetch: createPatientFetch(),
   })
 }
 
@@ -197,7 +207,7 @@ function createGitHubCopilotFactory(
     name: 'github-copilot',
     baseURL: EXTERNAL_URLS.GITHUB_COPILOT_API,
     apiKey: config.apiKey,
-    fetch: createCopilotFetch() as typeof globalThis.fetch,
+    fetch: createPatientFetch(createCopilotFetch()),
   })
 }
 
@@ -209,7 +219,7 @@ function createChatGPTProFactory(
   return createOpenAI({
     apiKey: config.apiKey,
     baseURL: CODEX_SDK_BASE_URL,
-    fetch: createCodexFetch(config.accountId) as typeof globalThis.fetch,
+    fetch: createPatientFetch(createCodexFetch(config.accountId)),
   }).responses
 }
 
