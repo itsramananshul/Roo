@@ -44,6 +44,12 @@ export const scheduledJobs = sqliteTable(
     notifyOnFailure: integer('notify_on_failure', { mode: 'boolean' })
       .notNull()
       .default(true),
+    /**
+     * The browser profile the job was last saved in. Its connected apps and
+     * personalization are what the job was made with, so it runs there when
+     * that profile is open. Null on jobs from before this was recorded.
+     */
+    homeProfileId: text('home_profile_id'),
     createdAt: integer('created_at').notNull(),
     updatedAt: integer('updated_at').notNull(),
   },

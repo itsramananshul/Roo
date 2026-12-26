@@ -1,0 +1,356 @@
+/**
+ * @license
+ * Copyright 2025 BrowserOS
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+
+import { logger } from '../logger'
+import type { ScheduledJobRunStore } from './run-store'
+import type { ScheduledJobStore } from './schedule-store'
+
+/** How long a background worker may be disconnected before its runs count as dead. */
+const RECONNECT_GRACE_MS = 10_000
+/** How long the profile that owes a retry has it to itself. */
+const RETRY_GRACE_MS = 30_000
+/** Just after a start, other profiles may still be opening. */
+const STARTUP_MS = 45_000
+const MAX_SLOTS_PER_JOB = 100
+
+const INTERRUPTED_MESSAGE =
+  'Interrupted: the browser closed or restarted during this run'
+
+/** One background worker of one open browser profile. */
+export interface WorkerIdentity {
+  /** Stable for a browser profile. */
+  profileId: string
+  /** New each time the profile's background worker starts. */
+  workerId: string
+  /** The profile has connected apps or personalization a task may rely on. */
+  ownSetup: boolean
+}
+
+export interface RunIdentity {
+  runId: string
+  /** The chat the run streams from, so another profile can pick it up. */
+  conversationId: string
+  startedAt: number
+  attempt: number
+}
+
+export interface RunClaim extends WorkerIdentity, RunIdentity {
+  jobId: string
+  /** The scheduled occurrence; absent for a run the user started. */
+  slot?: string
+  /** This profile asks again before the occurrence is over, so it can wait. */
+  patient?: boolean
+}
+
+export type ClaimAnswer =
+  | {
+      state: 'granted'
+      /** The run to do; another profile's when `resumed`. */
+      run: RunIdentity
+      /** Its worker went away: carry on with its chat instead of a new one. */
+      resumed: boolean
+    }
+  /** Another profile has it, or should have it first. Ask again later. */
+  | { state: 'busy' }
+  /** It ran, or a newer occurrence replaced it. */
+  | { state: 'done' }
+
+export interface RunOutcome {
+  jobId: string
+  slot?: string
+  runId: string
+  attempt: number
+  profileId: string
+  /** Set when the run failed and this profile tries again after that long. */
+  retryInMinutes?: number
+}
+
+interface Occurrence {
+  run: RunIdentity
+  /** The profile that has the run, or owes its retry. */
+  profileId: string
+  state: 'running' | 'lost' | 'retrying' | 'done'
+  retryAt?: number
+}
+
+interface LiveRun {
+  run: RunIdentity
+  workerId: string
+  jobId: string
+  slot?: string
+}
+
+interface Worker extends WorkerIdentity {
+  connections: number
+  lossTimer?: ReturnType<typeof setTimeout>
+}
+
+interface RunClaimsDeps {
+  jobs: Pick<ScheduledJobStore, 'get' | 'adopt'>
+  runs: Pick<ScheduledJobRunStore, 'get' | 'upsert'>
+  now?: () => number
+  reconnectGraceMs?: number
+}
+
+/**
+ * Decides which open browser profile does a scheduled run.
+ *
+ * Every open profile runs its own copy of the extension with its own alarms
+ * over the same jobs. Each asks here before a run, so one occurrence is one
+ * run, and a refused profile keeps asking until the occurrence is done. A
+ * worker's connection to the server is its sign of life: when that ends, its
+ * runs are recorded as interrupted and the next profile to ask gets them.
+ *
+ * Kept in memory on purpose. The chats behind the runs live in this process
+ * too, so after a restart there is nothing left to hand over.
+ */
+export class RunClaims {
+  private readonly occurrences = new Map<string, Map<string, Occurrence>>()
+  private readonly live = new Map<string, LiveRun>()
+  private readonly workers = new Map<string, Worker>()
+  private readonly interruptions = new Map<string, Promise<void>>()
+  private readonly now: () => number
+  private readonly startedAt: number
+
+  constructor(private readonly deps: RunClaimsDeps) {
+    this.now = deps.now ?? Date.now
+    this.startedAt = this.now()
+  }
+
+  /** Records a worker's connection. The returned function ends it, once. */
+  connect(identity: WorkerIdentity): () => void {
+    const worker = this.worker(identity)
+    worker.connections++
+    clearTimeout(worker.lossTimer)
+    let open = true
+    return () => {
+      if (!open) return
+      open = false
+      worker.connections--
+      if (worker.connections === 0) this.expectReconnect(worker)
+    }
+  }
+
+  async claim(claim: RunClaim): Promise<ClaimAnswer> {
+    const home = await this.homeOf(claim)
+    // No await from here to the end of the decision, or two could be granted.
+    const answer = this.decide(claim, home)
+    if (answer.state !== 'granted') return answer
+
+    const { runId } = answer.run
+    this.live.set(runId, {
+      run: answer.run,
+      workerId: claim.workerId,
+      jobId: claim.jobId,
+      slot: claim.slot,
+    })
+    const worker = this.worker(claim)
+    // It can ask before its connection is up, but must connect to keep the run.
+    if (worker.connections === 0) this.expectReconnect(worker)
+    if (answer.resumed) await this.reopenRow(runId)
+    return answer
+  }
+
+  /** Records how a granted run ended. */
+  settle(outcome: RunOutcome): void {
+    this.live.delete(outcome.runId)
+    if (!outcome.slot) return
+    const slots = this.slotsOf(outcome.jobId)
+    const known = slots.get(outcome.slot)
+    if (known && known.run.runId !== outcome.runId) return
+    const retrying = outcome.retryInMinutes !== undefined
+    slots.set(outcome.slot, {
+      run: known?.run ?? {
+        runId: outcome.runId,
+        conversationId: '',
+        startedAt: this.now(),
+        attempt: outcome.attempt,
+      },
+      profileId: outcome.profileId,
+      state: retrying ? 'retrying' : 'done',
+      retryAt: this.now() + (outcome.retryInMinutes ?? 0) * 60_000,
+    })
+  }
+
+  /** Runs whose worker is connected, or was a moment ago. */
+  liveRunIds(): string[] {
+    return [...this.live.keys()]
+  }
+
+  forgetJob(jobId: string): void {
+    this.occurrences.delete(jobId)
+  }
+
+  private decide(claim: RunClaim, home: string | null): ClaimAnswer {
+    const { runId, conversationId, startedAt, attempt } = claim
+    const run = { runId, conversationId, startedAt, attempt }
+    const slots = this.slotsOf(claim.jobId)
+    if (!claim.slot) {
+      // A run the user starts replaces a retry that is still waiting.
+      if (attempt === 1) this.finishIdle(slots, 'retrying')
+      return { state: 'granted', run, resumed: false }
+    }
+
+    const known = slots.get(claim.slot)
+    if (known?.state === 'done') return { state: 'done' }
+    if (known?.state === 'running' && !this.isNextAttempt(known, claim)) {
+      return { state: 'busy' }
+    }
+    if (known?.state === 'lost') {
+      known.state = 'running'
+      known.profileId = claim.profileId
+      return { state: 'granted', run: known.run, resumed: true }
+    }
+    if (known) {
+      const due = (known.retryAt ?? 0) + RETRY_GRACE_MS
+      if (known.profileId !== claim.profileId && this.now() < due) {
+        return { state: 'busy' }
+      }
+      run.attempt = known.run.attempt + 1
+    } else {
+      if (this.shouldWaitForAnother(claim, home)) return { state: 'busy' }
+      // A new occurrence replaces whatever is left of the ones before it.
+      this.finishIdle(slots, 'retrying', 'lost')
+    }
+
+    slots.set(claim.slot, { run, profileId: claim.profileId, state: 'running' })
+    for (const [slot, { state }] of slots) {
+      if (slots.size <= MAX_SLOTS_PER_JOB) break
+      if (state === 'done') slots.delete(slot)
+    }
+    return { state: 'granted', run, resumed: false }
+  }
+
+  /** The worker that has the run starts its next attempt; its outcome got lost. */
+  private isNextAttempt(known: Occurrence, claim: RunClaim): boolean {
+    return (
+      this.live.get(known.run.runId)?.workerId === claim.workerId &&
+      claim.attempt > known.run.attempt
+    )
+  }
+
+  private finishIdle(
+    slots: Map<string, Occurrence>,
+    ...states: Occurrence['state'][]
+  ): void {
+    for (const occurrence of slots.values()) {
+      if (states.includes(occurrence.state)) occurrence.state = 'done'
+    }
+  }
+
+  /**
+   * The profile whose connected apps and personalization the task was made
+   * with. A task from before this was recorded gets the first profile that
+   * asks and has any.
+   */
+  private async homeOf(claim: RunClaim): Promise<string | null> {
+    if (!claim.slot) return null
+    const job = await this.deps.jobs.get(claim.jobId)
+    if (!job || job.homeProfileId || !claim.ownSetup) {
+      return job?.homeProfileId ?? null
+    }
+    await this.deps.jobs.adopt(claim.jobId, claim.profileId)
+    return claim.profileId
+  }
+
+  private shouldWaitForAnother(claim: RunClaim, home: string | null): boolean {
+    if (!claim.patient || home === claim.profileId) return false
+    const others = [...this.workers.values()].filter(
+      (worker) =>
+        worker.connections > 0 && worker.profileId !== claim.profileId,
+    )
+    if (!home) return !claim.ownSetup && others.some((each) => each.ownSetup)
+    return (
+      others.some((worker) => worker.profileId === home) ||
+      this.now() - this.startedAt < STARTUP_MS
+    )
+  }
+
+  private slotsOf(jobId: string): Map<string, Occurrence> {
+    const existing = this.occurrences.get(jobId)
+    if (existing) return existing
+    const slots = new Map<string, Occurrence>()
+    this.occurrences.set(jobId, slots)
+    return slots
+  }
+
+  private worker(identity: WorkerIdentity): Worker {
+    const { profileId, workerId, ownSetup } = identity
+    const existing = this.workers.get(workerId)
+    if (existing) {
+      existing.ownSetup = ownSetup
+      return existing
+    }
+    const worker = { profileId, workerId, ownSetup, connections: 0 }
+    this.workers.set(workerId, worker)
+    return worker
+  }
+
+  private expectReconnect(worker: Worker): void {
+    clearTimeout(worker.lossTimer)
+    worker.lossTimer = setTimeout(
+      () => this.loseWorker(worker.workerId),
+      this.deps.reconnectGraceMs ?? RECONNECT_GRACE_MS,
+    )
+    worker.lossTimer.unref?.()
+  }
+
+  private loseWorker(workerId: string): void {
+    this.workers.delete(workerId)
+    for (const [runId, run] of this.live) {
+      if (run.workerId !== workerId) continue
+      this.live.delete(runId)
+      const known = run.slot && this.slotsOf(run.jobId).get(run.slot)
+      if (known && known.run.runId === runId) known.state = 'lost'
+      const recorded = this.interruptRow(run).finally(() =>
+        this.interruptions.delete(runId),
+      )
+      this.interruptions.set(runId, recorded)
+    }
+  }
+
+  private async interruptRow({ run, jobId }: LiveRun): Promise<void> {
+    const { runId, startedAt, attempt } = run
+    try {
+      const row = await this.deps.runs.get(runId)
+      if (row && row.status !== 'running') return
+      await this.deps.runs.upsert({
+        // Its worker can be gone before it wrote the row.
+        ...(row ?? { id: runId, jobId, startedAt, attempt }),
+        status: 'failed',
+        completedAt: this.now(),
+        result: INTERRUPTED_MESSAGE,
+        error: INTERRUPTED_MESSAGE,
+      })
+    } catch (error) {
+      logger.warn('Could not record an interrupted scheduled run', {
+        runId,
+        error: error instanceof Error ? error.message : String(error),
+      })
+    }
+  }
+
+  /** Clears "Interrupted" from a run that another profile carries on with. */
+  private async reopenRow(runId: string): Promise<void> {
+    try {
+      await this.interruptions.get(runId)
+      const row = await this.deps.runs.get(runId)
+      if (row?.status !== 'failed') return
+      await this.deps.runs.upsert({
+        ...row,
+        status: 'running',
+        completedAt: null,
+        result: null,
+        error: null,
+      })
+    } catch (error) {
+      logger.warn('Could not reopen an interrupted scheduled run', {
+        runId,
+        error: error instanceof Error ? error.message : String(error),
+      })
+    }
+  }
+}

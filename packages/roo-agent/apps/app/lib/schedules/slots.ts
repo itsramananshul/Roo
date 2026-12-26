@@ -32,6 +32,11 @@ export function scheduledSlot(job: ScheduledJob, now: Date): string | null {
   return null
 }
 
+/** When the occurrence a slot names began (epoch ms). */
+export function slotStart(slot: string): number {
+  return Number(slot.slice(slot.lastIndexOf('-') + 1))
+}
+
 /**
  * At browser start the job's own alarm and the missed-run catch-up can both
  * decide to run the same occurrence. Each automatic run claims its job and

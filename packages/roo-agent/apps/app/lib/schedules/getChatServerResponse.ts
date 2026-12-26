@@ -20,6 +20,12 @@ export interface ChatServerRequest {
   activeTab?: ActiveTab
   signal?: AbortSignal
   providerId?: string
+  /**
+   * Follow the chat that already runs under `conversationId`, which another
+   * browser profile started, from its beginning. A new one starts when the
+   * server has none.
+   */
+  resume?: boolean
 }
 
 export interface ChatServerResponse {
@@ -65,6 +71,15 @@ export async function getChatServerResponse(
   request: ChatServerRequest,
 ): Promise<ChatServerResponse> {
   const agentServerUrl = await getAgentServerUrl()
+  if (request.resume) {
+    const running = await fetch(
+      `${agentServerUrl}/chat/${request.conversationId}/stream`,
+      { signal: request.signal },
+    )
+    if (running.status === 200) {
+      return readChatResponse(running, request.conversationId ?? '')
+    }
+  }
   // No provider lookup here any more. The server holds the list and the
   // selection, so a job names an id or names nothing and the server resolves
   // it. That also removes the guard this path needed when it did the lookup
@@ -124,6 +139,13 @@ export async function getChatServerResponse(
     )
   }
 
+  return readChatResponse(response, conversationId)
+}
+
+async function readChatResponse(
+  response: Response,
+  conversationId: string,
+): Promise<ChatServerResponse> {
   const parsed = await parseUIMessageStream(response)
 
   if (parsed.error) {

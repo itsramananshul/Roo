@@ -7,6 +7,7 @@
 import { zValidator } from '@hono/zod-validator'
 import { Hono } from 'hono'
 import { z } from 'zod'
+import type { RunClaims } from '../../lib/schedules/run-claims'
 import { computeRunDiff } from '../../lib/schedules/run-diff'
 import {
   dbScheduledJobRunStore,
@@ -46,12 +47,22 @@ const UpsertRunSchema = z.object({
 })
 
 export function createScheduledJobRunRoutes(
-  options: { store?: ScheduledJobRunStore } = {},
+  options: {
+    store?: ScheduledJobRunStore
+    claims?: Pick<RunClaims, 'liveRunIds'>
+  } = {},
 ) {
   const store = options.store ?? dbScheduledJobRunStore
+  const liveRunIds = () => options.claims?.liveRunIds() ?? []
 
   return new Hono<Env>()
-    .get('/', async (c) => c.json({ runs: await store.list() }))
+    .get('/', async (c) => {
+      // Read on both sides of the list: a run that ends or starts meanwhile
+      // must not look like a "running" row that nobody is doing.
+      const before = liveRunIds()
+      const runs = await store.list()
+      return c.json({ runs, liveRunIds: [...before, ...liveRunIds()] })
+    })
     .get('/:runId', zValidator('param', IdParamSchema), async (c) => {
       const run = await store.get(c.req.valid('param').runId)
       if (!run) return c.json({ error: 'Unknown run' }, 404)
@@ -74,7 +85,13 @@ export function createScheduledJobRunRoutes(
                 input,
               )
             : undefined
-        const run = await store.upsert({ ...input, id, diffFromPrevious })
+        const run = await store.upsert({
+          ...input,
+          id,
+          diffFromPrevious,
+          // A run can finish after it was already recorded as interrupted.
+          error: input.status === 'completed' ? null : input.error,
+        })
         // Every write, not just the first: a run is written twice, when it
         // starts and when it finishes, and pruning is bounded and idempotent.
         // The import path deliberately does not prune, so it stays additive.

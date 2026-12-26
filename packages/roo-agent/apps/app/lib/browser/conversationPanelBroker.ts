@@ -6,6 +6,7 @@ import {
 } from '@roo/shared/schemas/conversation-panels'
 import { EventSourceParserStream } from 'eventsource-parser/stream'
 import type { GlowMessage } from '@/entrypoints/glow.content/GlowMessage'
+import type { ThisWorker } from '../schedules/thisWorker'
 import type {
   ConversationGlowTabs,
   ConversationPanelViews,
@@ -19,6 +20,11 @@ export interface ConversationPanelBrokerErrorContext {
 
 export interface ConversationPanelBrokerDeps {
   resolveServerUrl(): Promise<string>
+  /**
+   * Who this worker is. The server takes the panel stream as the sign that it
+   * is alive, and gives its scheduled runs to another profile when it ends.
+   */
+  identify?(): Promise<ThisWorker>
   fetch(input: string, init: RequestInit): Promise<Response>
   getTab(tabId: number): Promise<{ id?: number; windowId: number }>
   openPanel(target: { tabId: number; windowId: number }): Promise<void>
@@ -326,10 +332,14 @@ export class ConversationPanelBroker {
       this.deps.streamStallMs ?? DEFAULT_STREAM_STALL_MS,
     )
     try {
-      const response = await this.deps.fetch(`${serverUrl}/chat/panels`, {
-        headers: { Accept: 'text/event-stream' },
-        signal: connection.signal,
-      })
+      const query = await this.identityQuery()
+      const response = await this.deps.fetch(
+        `${serverUrl}/chat/panels${query}`,
+        {
+          headers: { Accept: 'text/event-stream' },
+          signal: connection.signal,
+        },
+      )
       if (!response.ok || !response.body) {
         throw new Error(`Conversation panels unavailable (${response.status})`)
       }
@@ -355,6 +365,22 @@ export class ConversationPanelBroker {
     } finally {
       guard.stop()
       signal.removeEventListener('abort', forward)
+    }
+  }
+
+  /** Empty when the worker cannot identify itself; panels work without it. */
+  private async identityQuery(): Promise<string> {
+    try {
+      const worker = await this.deps.identify?.()
+      if (!worker) return ''
+      return `?${new URLSearchParams({
+        profileId: worker.profileId,
+        workerId: worker.workerId,
+        ownSetup: String(worker.ownSetup),
+      })}`
+    } catch (error) {
+      this.reportError(error, { phase: 'stream' })
+      return ''
     }
   }
 

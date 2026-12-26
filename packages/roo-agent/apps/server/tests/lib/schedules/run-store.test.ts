@@ -32,6 +32,29 @@ function baseRun(overrides: Record<string, unknown> = {}) {
   }
 }
 
+describe('dbScheduledJobStore.adopt', () => {
+  test('gives a job a home once, without counting as an edit', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'roo-jobs-test-'))
+    try {
+      initializeDb({ dbPath: join(dir, 'db', 'roo.sqlite') })
+      const { updatedAt } = await dbScheduledJobStore.upsert(baseJob())
+      await Bun.sleep(5)
+      await dbScheduledJobStore.adopt(JOB_ID, 'first')
+      await dbScheduledJobStore.adopt(JOB_ID, 'second')
+      const expected = { homeProfileId: 'first', updatedAt }
+      expect(await dbScheduledJobStore.get(JOB_ID)).toMatchObject(expected)
+      // A write that does not name a profile, such as the last run time.
+      await dbScheduledJobStore.upsert({ ...baseJob(), lastRunAt: 5 })
+      expect((await dbScheduledJobStore.get(JOB_ID))?.homeProfileId).toBe(
+        'first',
+      )
+    } finally {
+      closeDb()
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+})
+
 describe('dbScheduledJobRunStore', () => {
   const tempDirs: string[] = []
 

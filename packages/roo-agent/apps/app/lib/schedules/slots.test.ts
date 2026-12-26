@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test'
 import type { ScheduledJob } from './scheduleTypes'
-import { createSlotClaims, scheduledSlot } from './slots'
+import { createSlotClaims, scheduledSlot, slotStart } from './slots'
 
 const job = (overrides: Partial<ScheduledJob>): ScheduledJob => ({
   id: 'job-1',
@@ -38,6 +38,7 @@ describe('scheduled slots', () => {
     const second = scheduledSlot(every30, new Date(2026, 0, 1, 0, 31))
     expect(scheduledSlot(every30, new Date(2026, 0, 1, 0, 59))).toBe(second)
     expect(scheduledSlot(every30, new Date(2026, 0, 1, 1, 0))).not.toBe(second)
+    expect(slotStart(second ?? '')).toBe(new Date(2026, 0, 1, 0, 30).getTime())
   })
 })
 

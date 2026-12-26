@@ -21,6 +21,7 @@ function row(overrides: Partial<ScheduledJobRow> = {}): ScheduledJobRow {
     lastRunAt: null,
     maxRetries: 2,
     notifyOnFailure: true,
+    homeProfileId: null,
     createdAt: 1,
     updatedAt: 1,
     ...overrides,
@@ -44,6 +45,7 @@ function memoryStore(initial: ScheduledJobRow[] = []) {
       return saved
     },
     remove: async (id) => rows.delete(id),
+    adopt: async () => {},
   }
   return { store, rows }
 }
