@@ -114,6 +114,31 @@ describe('extractDocument: text formats', () => {
     )
   })
 
+  it('keeps the cells of a DOCX table row on one line', async () => {
+    const cell = (...lines: string[]) =>
+      `<w:tc><w:tcPr/>${lines.map((line) => `<w:p><w:r><w:t>${line}</w:t></w:r></w:p>`).join('')}</w:tc>`
+    const zip = new JSZip()
+    zip.file(
+      'word/document.xml',
+      `<w:document><w:body><w:tbl><w:tr>${cell('Item')}${cell('')}${cell('Price')}</w:tr><w:tr>${cell('Tea')}${cell('hot', 'cold')}${cell('3')}</w:tr></w:tbl></w:body></w:document>`,
+    )
+    const bytes = await zip.generateAsync({ type: 'uint8array' })
+    const result = await extractDocument({ bytes, name: 'prices.docx' })
+    expect(result.text).toBe('Item\t\tPrice\nTea\thot\ncold\t3')
+  })
+
+  it('keeps DOCX columns with an empty first cell, bookmarks and tab stops', async () => {
+    const run = (text: string) => `<w:r><w:t>${text}</w:t></w:r>`
+    const zip = new JSZip()
+    zip.file(
+      'word/document.xml',
+      `<w:document><w:body><w:tbl><w:tr><w:tc><w:p w:rsidR="1"/></w:tc><w:tc><w:p>${run('Q1')}</w:p><w:p/></w:tc><w:tc><w:p>${run('Q2')}</w:p></w:tc></w:tr><w:tr><w:tc><w:p>${run('Tea')}</w:p><w:bookmarkEnd w:id="0"/></w:tc><w:tc><w:sdt><w:sdtContent><w:p><w:pPr><w:tabs><w:tab w:val="left" w:pos="720"/></w:tabs></w:pPr>${run('1')}</w:p></w:sdtContent></w:sdt></w:tc><w:tc><w:p>${run('2')}</w:p></w:tc></w:tr></w:tbl><w:p>${run('After')}</w:p></w:body></w:document>`,
+    )
+    const bytes = await zip.generateAsync({ type: 'uint8array' })
+    const result = await extractDocument({ bytes, name: 'sales.docx' })
+    expect(result.text).toBe('\tQ1\tQ2\nTea\t1\t2\n\nAfter')
+  })
+
   it('reads XLSX sheets as CSV with sparse columns kept aligned', async () => {
     const workbook = new ExcelJS.Workbook()
     const sheet = workbook.addWorksheet('Costs')
@@ -301,6 +326,19 @@ describe('extractDocument: text formats', () => {
       result.text.indexOf('Appendix'),
     )
     expect(result.text).toContain('--- Slide 4 ---\nAppendix')
+  })
+
+  it('keeps the cells of a PPTX table row on one line', async () => {
+    const cell = (text: string) =>
+      `<a:tc><a:txBody><a:bodyPr/><a:p><a:r><a:t>${text}</a:t></a:r></a:p></a:txBody><a:tcPr/></a:tc>`
+    const zip = new JSZip()
+    zip.file(
+      'ppt/slides/slide1.xml',
+      `<p:sld><a:p><a:r><a:t>Prices</a:t></a:r></a:p><a:tbl><a:tr>${cell('Item')}${cell('Price')}</a:tr><a:tr>${cell('Tea')}${cell('3')}</a:tr></a:tbl></p:sld>`,
+    )
+    const bytes = await zip.generateAsync({ type: 'uint8array' })
+    const result = await extractDocument({ bytes, name: 'deck.pptx' })
+    expect(result.text).toBe('--- Slide 1 ---\nPrices\nItem\tPrice\nTea\t3')
   })
 
   it('reads CSV, Markdown, JSON and HTML', async () => {

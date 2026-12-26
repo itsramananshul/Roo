@@ -41,7 +41,7 @@ export async function extractPptx(bytes: Uint8Array): Promise<OfficeText> {
   for (const [index, path] of slides.entries()) {
     const xml = await zip.file(path)?.async('string')
     if (!xml) continue
-    const text = drawingXmlToText(xml)
+    const text = markupToText(xml)
     parts.push(`--- Slide ${index + 1} ---\n${text}`)
   }
   return { text: parts.join('\n\n'), parts: slides.length }
@@ -218,31 +218,39 @@ function csvCell(value: string): string {
   return /[",\n\r]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value
 }
 
-/** WordprocessingML to text: paragraphs become lines, table cells tab-separated. */
+/** WordprocessingML to text. */
 function wordXmlToText(xml: string): string {
-  const text = xml
-    .replace(/<w:tab\b[^>]*\/>/g, '\t')
-    .replace(/<w:(?:br|cr)\b[^>]*\/>/g, '\n')
-    .replace(/<\/w:p>/g, '\n')
-    .replace(/<\/w:tc>/g, '\t')
-    .replace(/<\/w:tr>/g, '\n')
-    .replace(/<w:instrText\b[\s\S]*?<\/w:instrText>/g, '')
-    .replace(/<[^>]+>/g, '')
-  return normalizeWhitespace(
-    decodeXmlEntities(text)
-      .split('\n')
-      .map((line) => line.replace(/\t+$/, ''))
-      .join('\n'),
+  return markupToText(
+    xml
+      .replace(/<w:instrText\b[\s\S]*?<\/w:instrText>/g, '')
+      // Where a paragraph has its tab stops, not a tab in its text.
+      .replace(/<w:tabs>[\s\S]*?<\/w:tabs>/g, '')
+      .replace(/<w:tab\b[^>]*\/>/g, '\t')
+      .replace(/<w:cr\b[^>]*\/>/g, '\n'),
   )
 }
 
-/** DrawingML (slides) to text: each `<a:p>` becomes a line. */
-function drawingXmlToText(xml: string): string {
+/**
+ * The text of the markup that Word (`w:`) and slides (`a:`) lay out alike: a
+ * line for each paragraph and table row, a tab between the cells of a row, an
+ * empty line after a table.
+ */
+function markupToText(xml: string): string {
   const text = xml
-    .replace(/<a:br\b[^>]*\/>/g, '\n')
-    .replace(/<\/a:p>/g, '\n')
-    .replace(/<\/a:tc>/g, '\t')
-    .replace(/<\/a:tr>/g, '\n')
-    .replace(/<[^>]+>/g, '')
-  return normalizeWhitespace(decodeXmlEntities(text))
+    .replace(/<[wa]:br\b[^>]*\/>/g, '\n')
+    .replace(/<[wa]:p\b[^>]*\/>|<\/[wa]:p>/g, '</p>')
+    .replace(/<\/[wa]:(tc|tr|tbl)>/g, '</$1>')
+    // Bookmarks and the like may stand between the ends of a paragraph and
+    // its cell, so only the ends that make the layout stay.
+    .replace(/<(?!\/(?:p|tc|tr|tbl)>)[^>]+>/g, '')
+    // Every cell ends with a paragraph; its line break would put each cell of
+    // a row on a line of its own.
+    .replace(/(?<!<\/p>)(?:<\/p>\s*)+<\/tc>/g, '\t')
+    .replace(/<\/tc>/g, '\t')
+    .replace(/<[^>]+>/g, '\n')
+  const lines = decodeXmlEntities(text)
+  // An empty first cell is a column too, also in the first row.
+  const start = Math.max(0, lines.search(/\S/))
+  const indent = lines.slice(lines.lastIndexOf('\n', start) + 1, start)
+  return indent.replace(/[^\t]/g, '') + normalizeWhitespace(lines)
 }
