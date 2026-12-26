@@ -300,7 +300,11 @@ function headerList(headers: Record<string, string> | undefined) {
   return Object.entries(headers ?? {}).map(([name, value]) => ({ name, value }))
 }
 
-/** Builds a HAR 1.2 document from captured entries (headers already redacted). */
+/**
+ * Builds a HAR 1.2 document from captured entries (headers already redacted).
+ * It holds no bodies: what a form sends can include a typed password, and the
+ * file is meant to be passed on.
+ */
 export function buildHar(
   entries: readonly NetworkEntry[],
   creatorVersion = '1',
@@ -332,15 +336,6 @@ export function buildHar(
             bodySize: entry.postDataIncomplete
               ? -1
               : (entry.postData?.length ?? 0),
-            ...(entry.postData !== undefined && {
-              postData: {
-                mimeType: entry.requestHeaders['Content-Type'] ?? '',
-                text: entry.postData,
-                ...(entry.postDataIncomplete && {
-                  comment: 'Body cut off; not the complete request body.',
-                }),
-              },
-            }),
           },
           response: {
             status: entry.status ?? 0,
