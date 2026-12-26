@@ -1,5 +1,6 @@
 import { platform } from 'node:os'
 import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
+import { pasteIntoCodeEditor } from './code-editor'
 
 // Meta (Cmd) on macOS, Control on everything else.
 const PLATFORM_MODIFIER = platform() === 'darwin' ? 4 : 2
@@ -125,12 +126,23 @@ export function modifierBitmask(modifiers: string[]): number {
   return mask
 }
 
+/** Types literal text with key presses. Several lines go into a code editor in one piece. */
+export async function typeText(
+  session: ProtocolApi,
+  text: string,
+  signal?: AbortSignal,
+): Promise<void> {
+  signal?.throwIfAborted()
+  if (await pasteIntoCodeEditor(session, text)) return
+  await pressKeysFor(session, text, signal)
+}
+
 /**
  * Types literal text character-by-character, emitting keydown/char/keyup so frameworks observe it.
  * Stops between characters once `signal` aborts: the tool call that started the typing has
  * been stopped or abandoned, and typing on unseen would interleave with the next call's text.
  */
-export async function typeText(
+export async function pressKeysFor(
   session: ProtocolApi,
   text: string,
   signal?: AbortSignal,

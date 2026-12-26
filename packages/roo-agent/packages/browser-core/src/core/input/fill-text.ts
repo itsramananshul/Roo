@@ -1,7 +1,8 @@
 import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
+import { pasteIntoCodeEditor } from './code-editor'
 import { readFieldText, readFocusedFieldText } from './field'
 import { callOnElement } from './geometry'
-import { modifierBitmask, typeText } from './keyboard'
+import { modifierBitmask, pressKeysFor } from './keyboard'
 
 /**
  * Types a `fill` value into the field that has the keyboard. Filling enters
@@ -16,11 +17,15 @@ export async function typeFillText(
   value: string,
   signal?: AbortSignal,
 ): Promise<void> {
-  if (!/[\r\n]/.test(value)) return typeText(keys, value, signal)
+  if (!/[\r\n]/.test(value)) return pressKeysFor(keys, value, signal)
+  // First, as the text area of a code editor may read as a plain textarea.
+  signal?.throwIfAborted()
+  if (await pasteIntoCodeEditor(session, value)) return
   const field =
     (await readFieldText(session, backendNodeId).catch(() => null)) ??
     (await readFocusedFieldText(keys).catch(() => null))
-  if (field?.kind === 'input') return typeText(keys, asOneLine(value), signal)
+  if (field?.kind === 'input')
+    return pressKeysFor(keys, asOneLine(value), signal)
 
   const lineBreak =
     field?.kind === 'textarea'
@@ -28,11 +33,11 @@ export async function typeFillText(
       : field && !(await isCodeEditor(session, backendNodeId))
         ? pressShiftEnter
         : undefined
-  if (!lineBreak) return typeText(keys, value, signal)
+  if (!lineBreak) return pressKeysFor(keys, value, signal)
   for (const [i, line] of value.split(/\r\n?|\n/).entries()) {
     signal?.throwIfAborted()
     if (i > 0) await lineBreak(keys)
-    await typeText(keys, line, signal)
+    await pressKeysFor(keys, line, signal)
   }
 }
 

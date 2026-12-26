@@ -112,14 +112,21 @@ export async function readFieldText(
   return (value as FieldText | null) ?? null
 }
 
+/** The page's handle of the focused element, if any. */
+export async function focusedElementHandle(
+  session: ProtocolApi,
+): Promise<string | undefined> {
+  const focused = await session.Runtime.evaluate({
+    expression: FOCUSED_ELEMENT_EXPR,
+  })
+  return focused.result?.objectId
+}
+
 /** What the focused text field holds; null when focus is not in a text field. */
 export async function readFocusedFieldText(
   session: ProtocolApi,
 ): Promise<FieldText | null> {
-  const focused = await session.Runtime.evaluate({
-    expression: FOCUSED_ELEMENT_EXPR,
-  })
-  const objectId = focused.result?.objectId
+  const objectId = await focusedElementHandle(session)
   if (!objectId) return null
   const result = await session.Runtime.callFunctionOn({
     functionDeclaration: READ_FIELD_FN,
