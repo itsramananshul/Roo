@@ -556,4 +556,39 @@ describe('remote routes', () => {
     expect(revoked.status).toBe(200)
     expect(await (await trusted('/devices')).json()).toEqual({ devices: [] })
   })
+
+  it('refuses other extensions and local web pages on the settings half', async () => {
+    const { app, service } = createApp(true)
+    for (const origin of [
+      'chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+      'http://localhost:3000',
+    ]) {
+      const from = (path: string, init?: RequestInit) =>
+        app.request(
+          `http://127.0.0.1:9215/remote${path}`,
+          {
+            ...init,
+            headers: {
+              ...init?.headers,
+              Host: '127.0.0.1:9215',
+              Origin: origin,
+            },
+          },
+          localServer,
+        )
+      expect((await from('/pairing', { method: 'POST' })).status).toBe(403)
+      expect((await from('/settings')).status).toBe(403)
+      expect((await from('/devices')).status).toBe(403)
+      expect(
+        (
+          await from('/settings', {
+            method: 'PUT',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ enabled: true }),
+          })
+        ).status,
+      ).toBe(403)
+    }
+    expect(service.currentPairing()).toBeNull()
+  })
 })

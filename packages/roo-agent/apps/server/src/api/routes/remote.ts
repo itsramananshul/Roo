@@ -20,9 +20,11 @@ import {
   ChatAccessModeSchema,
 } from '@roo/shared/schemas/agent'
 import { Hono } from 'hono'
+import { every } from 'hono/combine'
 import QRCode from 'qrcode'
 import { z } from 'zod'
 import { RemoteService } from '../../lib/remote/remote-service'
+import { requireTrustedOrigin } from '../middleware/require-trusted-origin'
 import { REMOTE_ICON_PNG_BASE64 } from '../remote/mobile-icon'
 import { REMOTE_MOBILE_PAGE } from '../remote/mobile-page'
 import { ScreenCapture } from '../remote/screen-capture'
@@ -173,6 +175,13 @@ export interface RemoteRouteDeps {
   /** Injectable for tests so proxy assertions never open a socket. */
   forward?: (request: Request) => Promise<Response>
 }
+
+/**
+ * Roo's own extension on this computer. These routes are mounted ahead of the
+ * server's blanket origin check, so they apply it themselves: on its own,
+ * requireTrustedAppOrigin accepts any extension and any localhost page.
+ */
+const desktopOnly = every(requireTrustedOrigin(), requireTrustedAppOrigin())
 
 export function createRemoteRoutes(deps: RemoteRouteDeps) {
   const service =
@@ -352,22 +361,22 @@ export function createRemoteRoutes(deps: RemoteRouteDeps) {
           return c.json({ error: 'Could not capture the desktop' }, 503)
         }
       })
-      // The extension-only half. requireTrustedAppOrigin already requires a
-      // loopback host, so a phone on the LAN cannot reach these even with a
-      // token; only the paired proxy above serves it.
-      .get('/settings', requireTrustedAppOrigin(), async (c) =>
+      // The extension-only half. desktopOnly requires a loopback host, so a
+      // phone on the LAN cannot reach these even with a token; only the
+      // paired proxy above serves it.
+      .get('/settings', desktopOnly, async (c) =>
         c.json(await service.getStatus()),
       )
       .put(
         '/settings',
-        requireTrustedAppOrigin(),
+        desktopOnly,
         zValidator('json', SettingsPatchSchema),
         async (c) => {
           await service.setEnabled(c.req.valid('json').enabled)
           return c.json(await service.getStatus())
         },
       )
-      .post('/pairing', requireTrustedAppOrigin(), async (c) => {
+      .post('/pairing', desktopOnly, async (c) => {
         try {
           return c.json(await service.createPairingCode())
         } catch {
@@ -376,7 +385,7 @@ export function createRemoteRoutes(deps: RemoteRouteDeps) {
       })
       .get(
         '/pairing/qr.svg',
-        requireTrustedAppOrigin(),
+        desktopOnly,
         zValidator('query', QrQuerySchema),
         async (c) => {
           const { code } = c.req.valid('query')
@@ -396,13 +405,13 @@ export function createRemoteRoutes(deps: RemoteRouteDeps) {
           })
         },
       )
-      .get('/devices', requireTrustedAppOrigin(), async (c) => {
+      .get('/devices', desktopOnly, async (c) => {
         const status = await service.getStatus()
         return c.json({ devices: status.devices })
       })
       .delete(
         '/devices/:deviceId',
-        requireTrustedAppOrigin(),
+        desktopOnly,
         zValidator('param', DeviceIdParamSchema),
         async (c) => {
           const revoked = await service.revoke(c.req.valid('param').deviceId)
