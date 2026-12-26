@@ -1,7 +1,5 @@
 import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
-import { nodeAtPlace } from '../snapshot/content'
-import type { RefEntry, RefPlace } from '../snapshot/refs'
-import { fetchAxTree, fetchMarkup } from './ax-tree'
+import type { RefEntry } from '../snapshot/refs'
 
 export interface ResolvedElement {
   session: ProtocolApi
@@ -9,49 +7,28 @@ export interface ResolvedElement {
 }
 
 /**
- * Resolves a ref to a live element via two tiers: trust the cached backendNodeId, and when the
- * page took that node out, look for the one that replaced it. A page may have redrawn a list with
- * a row more or less, and then the "Delete" at the old position belongs to someone else. So the
- * replacement is only taken when it is certain (see content.ts); anything else needs a new
- * snapshot. Mutates `entry.backendNodeId` to refresh the cache on a re-query.
+ * Resolves a ref to its element, as long as the page still holds that very one.
+ * An element the page drew anew is refused, however equal it looks: what a
+ * "Delete" button deletes may hang on a choice that shows nowhere we can read,
+ * such as a hidden radio button, an animated colour or how far a list is scrolled.
  */
 export async function resolveRefEntry(
   session: ProtocolApi,
   entry: RefEntry,
-  axParams: { frameId?: string } = {},
 ): Promise<ResolvedElement> {
-  if (await isLive(session, entry.backendNodeId)) {
+  if (await isInPage(session, entry.backendNodeId)) {
     return { session, backendNodeId: entry.backendNodeId }
   }
-
-  const fresh =
-    entry.place && (await findReplacement(session, entry.place, axParams))
-  if (fresh === undefined) {
-    throw new Error(
-      `Stale ref ${entry.ref} (${entry.role} "${entry.name}"); take a new snapshot.`,
-    )
-  }
-  entry.backendNodeId = fresh
-  return { session, backendNodeId: fresh }
-}
-
-async function findReplacement(
-  session: ProtocolApi,
-  place: RefPlace,
-  axParams: { frameId?: string },
-): Promise<number | undefined> {
-  // The markup last: if it is the old one, so was the tree just before it.
-  const tree = await fetchAxTree(session, axParams)
-  const markup = await fetchMarkup(session, axParams)
-  return nodeAtPlace({ tree, markup }, place)?.backendDOMNodeId
+  throw new Error(
+    `Stale ref ${entry.ref} (${entry.role} "${entry.name}"); take a new snapshot.`,
+  )
 }
 
 /**
  * Whether the node is still in the page. One that a redraw took out keeps
- * resolving until the browser cleans it up: at no place on the page, so a click
- * on it was refused as covered by <html> with the same button right there.
+ * resolving until the browser cleans it up.
  */
-async function isLive(
+async function isInPage(
   session: ProtocolApi,
   backendNodeId: number,
 ): Promise<boolean> {

@@ -1,9 +1,7 @@
 import type { AXNode } from './ax-types'
-import { entryNodeIds, placesOf } from './content'
 import { HIDDEN_VALUE_TEXT, isHiddenValue } from './hidden-values'
-import type { DocumentId, FrameId, RefMap, RefPlace } from './refs'
+import type { DocumentId, FrameId, RefMap } from './refs'
 import { INTERACTIVE_ROLES, ROOT_ROLES, SKIP_ROLES, VALUE_ROLES } from './roles'
-import { formatStates } from './states'
 
 const IFRAME_ROLES: ReadonlySet<string> = new Set(['Iframe', 'iframe'])
 
@@ -28,8 +26,6 @@ export interface RenderOptions {
   documentId?: DocumentId
   /** backendNodeId → reasons, from the DOM cursor-augmentation pass. */
   cursorHits?: Map<number, string[]>
-  /** The frame's markup, read before `nodes`; without it refs cannot outlive a redraw. */
-  markup?: string
   /** Extra indent levels to prepend (used when splicing a child frame under its iframe line). */
   baseDepth?: number
 }
@@ -41,8 +37,6 @@ export function renderSnapshot(
 ): RenderResult {
   const byId = new Map<string, AXNode>()
   for (const node of nodes) byId.set(node.nodeId, node)
-
-  const places = placesOf({ tree: nodes, markup: opts.markup })
 
   const base = opts.baseDepth ?? 0
   const lines: string[] = []
@@ -77,22 +71,22 @@ export function renderSnapshot(
       return
     }
 
-    lines.push(
-      formatLine(
-        node,
-        role as string,
-        name,
-        base + depth,
-        opts,
-        places.get(node),
-      ),
-    )
+    lines.push(formatLine(node, role as string, name, base + depth, opts))
     for (const childId of node.childIds ?? []) visit(childId, depth + 1)
   }
 
   for (const rootId of entryNodeIds(nodes)) visit(rootId, 0)
 
   return { text: lines.join('\n'), iframes }
+}
+
+/** Where to begin the walk: document roots if present, else the first node. */
+function entryNodeIds(nodes: AXNode[]): string[] {
+  const roots = nodes
+    .filter((n) => ROOT_ROLES.has(strVal(n.role)))
+    .map((n) => n.nodeId)
+  if (roots.length > 0) return roots
+  return nodes[0] ? [nodes[0].nodeId] : []
 }
 
 function isDropped(
@@ -115,7 +109,6 @@ function formatLine(
   name: string,
   depth: number,
   opts: RenderOptions,
-  place: RefPlace | undefined,
 ): string {
   let line = `${'  '.repeat(depth)}- ${role}`
   if (name) line += ` ${JSON.stringify(name)}`
@@ -138,7 +131,6 @@ function formatLine(
       name,
       documentId: opts.documentId,
       frameId: opts.frameId,
-      place,
     })
     line += ` [ref=${ref}]`
   }
@@ -152,6 +144,39 @@ function formatLine(
   }
 
   return line
+}
+
+function formatStates(node: AXNode): string[] {
+  const states: string[] = []
+  for (const prop of node.properties ?? []) {
+    const v = prop.value.value
+    switch (prop.name) {
+      case 'checked':
+        // CDP reports checked as a tristate string ("true"/"false"/"mixed").
+        if (v === true || v === 'true') states.push('checked')
+        else if (v === 'mixed') states.push('indeterminate')
+        break
+      case 'disabled':
+        if (v === true) states.push('disabled')
+        break
+      case 'expanded':
+        if (v === true) states.push('expanded')
+        else if (v === false) states.push('collapsed')
+        break
+      case 'required':
+        if (v === true) states.push('required')
+        break
+      case 'selected':
+        if (v === true) states.push('selected')
+        break
+      case 'level':
+        states.push(`level=${v}`)
+        break
+      default:
+        break
+    }
+  }
+  return states
 }
 
 function strVal(value: AXNode['role']): string {

@@ -1,21 +1,11 @@
 export type FrameId = string
 export type DocumentId = string
 
-/** Where an element stood in its frame; see content.ts. */
-export interface RefPlace {
-  /** Digest of the frame's content in the snapshot. */
-  content: string
-  /** Position in the frame's reading order. */
-  index: number
-}
-
 export interface RefEntry {
   ref: string
   backendNodeId: number
   role: string
   name: string
-  /** Finds the element again after the page replaced it; unset when nothing would. */
-  place?: RefPlace
   frameId: FrameId | undefined
 }
 
@@ -65,7 +55,6 @@ export class RefMap {
     name: string
     documentId?: DocumentId
     frameId?: FrameId
-    place?: RefPlace
   }): string {
     const stableKey =
       node.documentId === undefined
@@ -84,7 +73,6 @@ export class RefMap {
       backendNodeId: node.backendNodeId,
       role: node.role,
       name: node.name,
-      place: node.place,
       frameId: node.frameId,
     })
     return ref

@@ -31,9 +31,6 @@ interface StubState {
   childNodes?: AXNode[]
   failAxTree?: boolean
   onFrameTreeRead?: () => void
-  markup?: string
-  /** Called once the tree is about to be read. */
-  onAxTreeRead?: () => void
 }
 
 function stubObserverHarness(state: StubState): Observer {
@@ -78,19 +75,12 @@ function stubObserverHarness(state: StubState): Observer {
       },
     },
     DOM: {
-      getOuterHTML: async () => ({ outerHTML: state.markup ?? '' }),
-      resolveNode: async ({ backendNodeId }: { backendNodeId: number }) => {
-        if (backendNodeId !== 99) throw new Error('No node with given id')
-        return { object: { objectId: 'document' } }
-      },
       describeNode: async () => ({
         node: { contentDocument: { frameId: 'child' } },
       }),
     },
     Accessibility: {
-      getRootAXNode: async () => ({ node: { backendDOMNodeId: 99 } }),
       getFullAXTree: async ({ frameId }: { frameId?: string } = {}) => {
-        state.onAxTreeRead?.()
         if (state.failAxTree) throw new Error('AX tree failed')
         return {
           nodes: frameId === 'child' ? (state.childNodes ?? []) : state.nodes,
@@ -99,8 +89,6 @@ function stubObserverHarness(state: StubState): Observer {
     },
     Runtime: {
       evaluate: async () => ({ result: { value: [] } }),
-      // The text of the document's style rules.
-      callFunctionOn: async () => ({ result: { value: '' } }),
     },
   } as unknown as ProtocolApi
 
@@ -253,31 +241,5 @@ describe('Observer stable refs', () => {
         '  - button "Inner" [ref=e2]',
       ].join('\n'),
     )
-  })
-
-  test('finds a redrawn element only when the page is what the snapshot saw', async () => {
-    const withButton = (id: number) => [
-      ax('1', 'RootWebArea', { children: ['2'] }),
-      ax('2', 'button', { name: name('Delete'), backendDOMNodeId: id }),
-    ]
-    const state: StubState = {
-      loaderId: 'loader-1',
-      url: 'https://example.com/',
-      nodes: withButton(1),
-      markup: '<img src="1">',
-    }
-    const observer = stubObserverHarness(state)
-    await observer.snapshot()
-    state.nodes = withButton(2)
-    expect((await observer.resolveRef('e1')).backendNodeId).toBe(2)
-
-    // The next picture arrives while the snapshot is being taken: its button is
-    // in the page only after the ref was given out.
-    state.onAxTreeRead = () => {
-      state.markup = '<img src="2">'
-    }
-    await observer.snapshot()
-    state.nodes = withButton(3)
-    await expect(observer.resolveRef('e2')).rejects.toThrow(/Stale ref/)
   })
 })
