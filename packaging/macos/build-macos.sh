@@ -485,9 +485,13 @@ DATA_DIR="$DATA_ROOT/data"
 EXECUTION_DIR="$DATA_DIR/execution"
 LOG_DIR="$DATA_ROOT/logs"
 mkdir -p "$PROFILE_DIR" "$DATA_DIR" "$EXECUTION_DIR" "$LOG_DIR"
+# One spelling per profile, so every launch recognises the browser that has it.
+PROFILE_DIR="$(cd "$PROFILE_DIR" && pwd -P)" || exit 1
 
-exec >>"$LOG_DIR/launcher.log" 2>&1
-echo "[$(date '+%Y-%m-%d %H:%M:%S')] launch"
+if [ "${1:-}" != --profile-locked ]; then
+  exec >>"$LOG_DIR/launcher.log" 2>&1
+  echo "[$(date '+%Y-%m-%d %H:%M:%S')] launch"
+fi
 
 SERVER_PORT="${ROO_SERVER_PORT:-9216}"
 CDP_PORT="${ROO_CDP_PORT:-9311}"
@@ -503,11 +507,18 @@ free_port() {
   return 1
 }
 
-SERVER_PORT="$(free_port "$SERVER_PORT")" || { echo "No free server port."; exit 1; }
-CDP_PORT="$(free_port "$CDP_PORT")" || { echo "No free debugging port."; exit 1; }
-
+# In the background: a launcher waiting for someone to press OK would keep the
+# profile locked, and Roo could not be opened again.
 show_error() {
-  /usr/bin/osascript -e "display dialog \"$1\" buttons {\"OK\"} default button 1 with title \"Roo\" with icon stop" >/dev/null 2>&1 || true
+  /usr/bin/osascript -e "display dialog \"$1\" buttons {\"OK\"} default button 1 with title \"Roo\" with icon stop" >/dev/null 2>&1 &
+}
+
+# Paths are matched as they are, and only up to their end: .../profile is not
+# .../profile2.
+escape_pattern() { printf '%s' "$1" | /usr/bin/sed 's/[][\\.^$*+?(){}|]/\\&/g'; }
+BROWSER_PATTERN="user-data-dir=$(escape_pattern "$PROFILE_DIR")( -| [a-z]+:|\$)"
+profile_browser_running() {
+  /usr/bin/pgrep -f "$BROWSER_PATTERN" >/dev/null 2>&1
 }
 
 # Links and files the browser launcher was asked to open while Roo was not
@@ -536,7 +547,7 @@ open_pending_in_running_browser() {
 }
 
 # Double-clicking Roo while it is already running focuses the existing window.
-if /usr/bin/pgrep -f "user-data-dir=$PROFILE_DIR" >/dev/null 2>&1; then
+if profile_browser_running; then
   take_pending_urls
   if [ "${#OPEN_URLS[@]}" -gt 0 ]; then
     /usr/bin/open -a "$BROWSER_APP" "${OPEN_URLS[@]}"
@@ -545,6 +556,38 @@ if /usr/bin/pgrep -f "user-data-dir=$PROFILE_DIR" >/dev/null 2>&1; then
   fi
   exit 0
 fi
+
+# One launcher per profile, from here until it ends. Without this, Roo opened
+# twice at once starts two browsers and two servers, and the launcher of a
+# browser that just quit takes a reopened one for its own. The lock belongs to
+# this process: it survives exec, child processes do not get it, and it is gone
+# when the launcher ends in any way. 0.0.196 to 0.0.199 lock the same file.
+if [ "${1:-}" != --profile-locked ]; then
+  LOCK_FILE="$PROFILE_DIR/.roo-launcher/launcher.lock"
+  if ! /bin/mkdir -p "${LOCK_FILE%/*}" || ! : >>"$LOCK_FILE"; then
+    show_error "Roo could not write to its profile folder $PROFILE_DIR."
+    exit 1
+  fi
+  # While another launcher has the lock, Roo is either closing, and this launch
+  # goes on once it has, or starting, and then there is nothing left to do: that
+  # launcher also opens the links queued for this one. zsystem returns 2 when
+  # the lock is taken and 1 when the disk cannot lock at all.
+  exec /bin/zsh -fc '
+    zmodload zsh/system && zsystem flock -t 1 -e "$1"
+    case $? in
+      0) ;;
+      2) until zsystem flock -t 0 -e "$1" 2>/dev/null; do
+           /usr/bin/pgrep -f "$2" >/dev/null && exit 0
+           /bin/sleep 0.2
+         done ;;
+      *) echo "Could not lock $1; starting without it." ;;
+    esac
+    exec /bin/bash "$0" --profile-locked
+  ' "$HERE/launch.sh" "$LOCK_FILE" "$BROWSER_PATTERN"
+fi
+
+SERVER_PORT="$(free_port "$SERVER_PORT")" || { echo "No free server port."; exit 1; }
+CDP_PORT="$(free_port "$CDP_PORT")" || { echo "No free debugging port."; exit 1; }
 take_pending_urls
 
 # A server left behind by an earlier session still holds its port.
@@ -672,7 +715,7 @@ trap 'exit 0' INT TERM
 # not tell whether Roo is still open.
 browser_running() {
   kill -0 "$BROWSER_PID" 2>/dev/null ||
-    /usr/bin/pgrep -f "user-data-dir=$PROFILE_DIR" >/dev/null 2>&1
+    profile_browser_running
 }
 
 start_server
