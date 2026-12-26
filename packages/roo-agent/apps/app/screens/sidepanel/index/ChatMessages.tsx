@@ -1,6 +1,7 @@
 import type { UIMessage } from 'ai'
 import { RotateCcw } from 'lucide-react'
-import { type FC, Fragment } from 'react'
+import { type FC, Fragment, useEffect, useRef } from 'react'
+import type { StickToBottomContext } from 'use-stick-to-bottom'
 import PandaFace from '@/assets/roo_panda_face.png'
 import {
   Conversation,
@@ -63,13 +64,26 @@ export const ChatMessages: FC<ChatMessagesProps> = ({
   onDismissJtbdPopup,
 }) => {
   const isStreaming = status === 'streaming' || status === 'submitted'
-  const { conversationId } = useChatSessionContext()
+  const { conversationId, ownSends } = useChatSessionContext()
   // A search hit or "Branched from" link may ask to scroll to a message.
   const focusedMessageId = useMessageFocus(conversationId, messages)
 
+  // Someone reading further up who sends a message is taken down to it, and
+  // the transcript follows the reply again until they scroll up.
+  const scrollRef = useRef<StickToBottomContext>(null)
+  // A transcript that has just mounted opens at the bottom by itself.
+  const handledSendsRef = useRef(ownSends)
+  useEffect(() => {
+    if (handledSendsRef.current === ownSends) return
+    handledSendsRef.current = ownSends
+    // The message may not be rendered yet. That is fine: this also makes the
+    // transcript follow whatever is added below, the message included.
+    void scrollRef.current?.scrollToBottom()
+  }, [ownSends])
+
   return (
     <>
-      <Conversation className="ph-mask">
+      <Conversation className="ph-mask" contextRef={scrollRef}>
         <ConversationContent>
           <BranchedFromLink />
           {messages.map((message, messageIndex) => {
