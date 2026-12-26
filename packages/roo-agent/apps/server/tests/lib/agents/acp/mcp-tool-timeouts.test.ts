@@ -48,7 +48,8 @@ async function policyFor(definition: AcpAgentDefinition) {
     serverPort: 9001,
     browserToolLeaseToken: 'lease-1',
     readOnly: false,
-    // No bundled Bun: the launcher argv carries spawn env as `env K=V ...`.
+    // No bundled Bun: the launcher argv of a built-in agent carries spawn env
+    // as `env K=V ...`.
     resourcesDir: null,
     rooDir: '/state/roo',
   })
@@ -177,9 +178,11 @@ describe('buildAcpAgentPolicy timeouts', () => {
     const policy = await policyFor(
       custom('opencode acp', { env: { MY_KEY: 'v' } }),
     )
-    const argv = launchArgv(policy)
-    expect(argv).toContain(`OPENCODE_CONFIG_CONTENT=${OPENCODE_TIMEOUT}`)
-    expect(argv).toContain('MY_KEY=v')
+    // Not the whole env: the login shell's PATH may be in it too.
+    expect(policy.agentProcessEnv).toMatchObject({
+      OPENCODE_CONFIG_CONTENT: OPENCODE_TIMEOUT,
+      MY_KEY: 'v',
+    })
     expect(policy.mcpServers[0]).toMatchObject({
       url: 'http://127.0.0.1:9001/mcp?call_budget_ms=43170000',
     })
@@ -188,8 +191,8 @@ describe('buildAcpAgentPolicy timeouts', () => {
   it('leaves other custom agents launch alone but budgets their calls', async () => {
     const policy = await policyFor(custom('gemini --acp'))
     expect(
-      launchArgv(policy).some((arg) => arg.includes('OPENCODE_CONFIG_CONTENT')),
-    ).toBe(false)
+      JSON.stringify([launchArgv(policy), policy.agentProcessEnv ?? {}]),
+    ).not.toContain('OPENCODE_CONFIG_CONTENT')
     // Long tools hand back before the client's 60 s default ceiling.
     expect(policy.mcpServers[0]?.url).toStartWith('http://127.0.0.1:9001/mcp')
     expect(policy.mcpServers[0]?.url).toContain('45000')
