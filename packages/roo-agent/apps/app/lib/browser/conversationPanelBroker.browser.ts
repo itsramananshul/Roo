@@ -1,4 +1,5 @@
 import { firstRunConfettiShownStorage } from '@/lib/onboarding/onboardingStorage'
+import { thisWorker } from '@/lib/schedules/thisWorker'
 import { ConversationPanelBroker } from './conversationPanelBroker'
 import {
   conversationGlowTabsStorage,
@@ -12,6 +13,7 @@ import { openSidePanel } from './toggleSidePanel'
 export function createConversationPanelBroker(): ConversationPanelBroker {
   return new ConversationPanelBroker({
     resolveServerUrl: getAgentServerUrl,
+    identify: thisWorker,
     fetch: (input, init) => fetch(input, init),
     getTab: (tabId) => chrome.tabs.get(tabId),
     openPanel: async (target) => {

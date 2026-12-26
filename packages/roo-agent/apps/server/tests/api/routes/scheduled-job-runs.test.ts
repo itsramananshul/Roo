@@ -94,6 +94,35 @@ describe('scheduled job run routes', () => {
     expect(await response.json()).toMatchObject({ runs: [{ id: RUN_ID }] })
   })
 
+  it('names the runs some open profile is doing', async () => {
+    const live = ['ends-meanwhile']
+    const { store } = memoryStore([row()])
+    const routes = createScheduledJobRunRoutes({
+      store: {
+        ...store,
+        list: async () => {
+          live.splice(0, 1, 'starts-meanwhile')
+          return store.list()
+        },
+      },
+      claims: { liveRunIds: () => [...live] },
+    })
+    expect(await (await routes.request('/')).json()).toMatchObject({
+      liveRunIds: ['ends-meanwhile', 'starts-meanwhile'],
+    })
+  })
+
+  it('clears "Interrupted" from a run that finished after all', async () => {
+    const { store, rows } = memoryStore([
+      row({ status: 'failed', error: 'Interrupted' }),
+    ])
+    await put(createScheduledJobRunRoutes({ store }), {
+      ...body,
+      status: 'completed',
+    })
+    expect(rows.get(RUN_ID)).toMatchObject({ status: 'completed', error: null })
+  })
+
   it('writes a run', async () => {
     const { store, rows } = memoryStore()
     const response = await put(createScheduledJobRunRoutes({ store }), body)

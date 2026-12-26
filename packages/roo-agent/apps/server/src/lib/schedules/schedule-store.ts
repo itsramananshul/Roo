@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { eq } from 'drizzle-orm'
+import { and, eq, isNull } from 'drizzle-orm'
 import { scheduleScope } from '../action-cache/action-cache-recorder'
 import { dbActionCacheStore } from '../action-cache/action-cache-store'
 import { getDb } from '../db'
@@ -32,6 +32,11 @@ export interface ScheduledJobStore {
   /** Insert or replace by id. This is the app's ordinary write path. */
   upsert(row: ScheduledJobUpsert): Promise<ScheduledJobRow>
   remove(id: string): Promise<boolean>
+  /**
+   * Gives a job without a home profile one. Not an edit, so `updatedAt` stays:
+   * the catch-up at browser start reads it as the time the job was set up.
+   */
+  adopt(id: string, profileId: string): Promise<void>
 }
 
 async function list(): Promise<ScheduledJobRow[]> {
@@ -84,9 +89,17 @@ async function remove(id: string): Promise<boolean> {
   return deleted.length > 0
 }
 
+async function adopt(id: string, profileId: string): Promise<void> {
+  await getDb()
+    .update(scheduledJobs)
+    .set({ homeProfileId: profileId })
+    .where(and(eq(scheduledJobs.id, id), isNull(scheduledJobs.homeProfileId)))
+}
+
 export const dbScheduledJobStore: ScheduledJobStore = {
   list,
   get,
   upsert,
   remove,
+  adopt,
 }
