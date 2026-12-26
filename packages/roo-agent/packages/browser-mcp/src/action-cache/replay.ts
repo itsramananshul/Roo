@@ -45,6 +45,7 @@ export type ReplayStopReason =
   | 'needs_value'
   | 'failed'
   | 'dialog'
+  | 'refused'
 
 export interface ReplayOutcome {
   steps: ReplayStepReport[]
@@ -101,6 +102,11 @@ export interface ReplayDriver {
   untilDialog?<T>(
     work: () => Promise<T>,
   ): Promise<{ value: T } | { dialog: string }>
+}
+
+/** Thrown by `perform` for a step that must not run now; the message says why. */
+export class ReplayRefusedError extends Error {
+  override name = 'ReplayRefusedError'
 }
 
 export interface HealedTarget {
@@ -347,13 +353,13 @@ interface ReplayRun {
   ended: boolean
 }
 
-/** Performs one step and waits for the page to settle; returns the error text on failure. */
+/** Performs one step and waits for the page to settle; says why when it failed. */
 async function performStep(
   driver: ReplayDriver,
   run: ReplayRun,
   action: CachedAction,
   backendNodeId?: number,
-): Promise<string | undefined> {
+): Promise<{ reason: ReplayStopReason; detail: string } | undefined> {
   try {
     await driver.perform(action, backendNodeId, () => {
       if (run.ended) throw new Error('the replay has ended')
@@ -362,7 +368,8 @@ async function performStep(
     await driver.settle()
     return undefined
   } catch (error) {
-    return errorText(error)
+    const refused = error instanceof ReplayRefusedError
+    return { reason: refused ? 'refused' : 'failed', detail: errorText(error) }
   }
 }
 
@@ -379,8 +386,7 @@ async function actOnRow(
       ? await rowChanged(driver, action.locator, backendNodeId)
       : undefined
   if (changed) return { reason: 'needs_model', detail: changed }
-  const failed = await performStep(driver, run, action, backendNodeId)
-  return failed ? { reason: 'failed', detail: failed } : undefined
+  return performStep(driver, run, action, backendNodeId)
 }
 
 /** A step that types a value the cache does not hold (never stored, or a secret). */
@@ -487,7 +493,7 @@ async function replaySteps(
 
     if (!TARGETED_KINDS.has(action.kind)) {
       const failed = await performStep(driver, run, action)
-      if (failed) return stop(index, 'failed', failed)
+      if (failed) return stop(index, failed.reason, failed.detail)
       steps.push({ index, label, status: 'hit' })
       continue
     }
@@ -546,7 +552,7 @@ async function replaySteps(
       rewritten,
       healed.backendNodeId,
     )
-    if (failed) return stop(index, 'failed', failed)
+    if (failed) return stop(index, failed.reason, failed.detail)
     steps.push({ index, label: describeAction(rewritten), status: 'healed' })
     await options.onUpdate?.(index, rewritten, 'healed')
   }

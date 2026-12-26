@@ -24,7 +24,7 @@ describe('a replay step that opens a dialog', () => {
     )
 
     const first = await list.replay()
-    expect(first.text).toContain('Step 1 (click button "Remove") was done')
+    expect(first.text).toContain('Replay did step 1 (click button "Remove")')
     expect(first.text).toContain('"Delete Alice?"')
     expect(first.text).toContain('resumeFrom=2')
     expect(first.text).not.toContain('repeat the call')
