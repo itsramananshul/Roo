@@ -13,7 +13,7 @@
  * relaunches Roo.
  */
 
-import { type ChildProcess, spawn } from 'node:child_process'
+import { type ChildProcess, execFile, spawn } from 'node:child_process'
 import { constants, existsSync } from 'node:fs'
 import { access, chmod, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
@@ -181,6 +181,39 @@ export function isProgramFilesInstallDir(
   return false
 }
 
+/** Roo's uninstall entry (the AppId in packaging/windows/roo.iss). */
+const WINDOWS_UNINSTALL_KEY =
+  'Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\{6C1D0F5E-8A3B-4E7A-9D2F-3B7C1A5E9F42}_is1'
+
+export type RegistryKeyExists = (key: string) => Promise<boolean>
+
+const registryKeyExists: RegistryKeyExists = (key) =>
+  new Promise((resolveExists) => {
+    execFile(
+      'reg',
+      ['query', key, '/ve', '/reg:64'],
+      { windowsHide: true },
+      () => undefined,
+    )
+      .once('error', () => resolveExists(false))
+      .once('exit', (code) => resolveExists(code === 0))
+  })
+
+/**
+ * True when Roo is registered for all users only. Such an install can sit
+ * outside Program Files (a folder chosen in Setup), and Setup refuses to
+ * update it with /CURRENTUSER: this is the same rule as roo.iss's
+ * InitializeSetup.
+ */
+export async function isRegisteredForAllUsersOnly(
+  keyExists: RegistryKeyExists = registryKeyExists,
+): Promise<boolean> {
+  return (
+    (await keyExists(`HKLM\\${WINDOWS_UNINSTALL_KEY}`)) &&
+    !(await keyExists(`HKCU\\${WINDOWS_UNINSTALL_KEY}`))
+  )
+}
+
 /**
  * The folder Roo is installed in on Windows (it holds Roo.exe, the launcher),
  * or null when this server is not running from an installed Roo.
@@ -268,6 +301,7 @@ export async function startWindowsInstall(options: {
   version?: string
   spawner?: DetachedSpawner
   env?: NodeJS.ProcessEnv
+  keyExists?: RegistryKeyExists
 }): Promise<{ logPath: string; resultPath: string }> {
   const installDir = resolve(options.installDir)
   try {
@@ -276,7 +310,9 @@ export async function startWindowsInstall(options: {
     throw new InstallError(`Roo is not installed at ${installDir}`)
   }
   const env = options.env ?? process.env
-  const allUsers = isProgramFilesInstallDir(installDir, env)
+  const allUsers =
+    isProgramFilesInstallDir(installDir, env) ||
+    (await isRegisteredForAllUsersOnly(options.keyExists))
   // An all-users install under Program Files is normally not writable by the
   // running user: the helper launches the setup program elevated instead.
   if (!allUsers) {

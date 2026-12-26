@@ -247,7 +247,7 @@ Updates install themselves. The in-app updater does the following:
 2. closes Roo;
 3. runs the setup program silently over the same folder: `/CURRENTUSER`
    (no UAC) for a per-user install, or `/ALLUSERS` elevated (UAC) when Roo
-   is installed under `Program Files`. If the UAC prompt is declined, Roo
+   is installed for all users. If the UAC prompt is declined, Roo
    reopens and the Updates page says the update failed and asks for the new
    installer to be downloaded;
 4. checks the new version;
