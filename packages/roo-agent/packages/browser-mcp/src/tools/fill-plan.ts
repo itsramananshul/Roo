@@ -26,6 +26,7 @@ import {
   normalizeLabel,
   parseBoolean,
 } from './fill-concepts'
+import { mayGoOn } from './fill-number-signs'
 import { type NumberStyle, numberStyleOf } from './fill-numbers'
 import {
   type About,
@@ -64,6 +65,8 @@ export interface Fact {
   plainNumber?: true
   /** How the source wrote a number that `value` holds as a plain one. */
   written?: string
+  /** The next line of the text, when a number may go on there. */
+  next?: string
 }
 
 export interface FormOption extends ChoiceOption {
@@ -240,8 +243,22 @@ type AddFact = (
   value: string,
   confidence: number,
   origin?: string,
-  written?: string,
+  more?: Pick<Fact, 'written' | 'next'>,
 ) => void
+
+const PAGE_LINE = /^(?:page|seite) \d+(?: ?(?:\/|of|von) ?\d+)?$/i
+
+/** The next line with text, if the number at the end of `value` may go on there. */
+function continuation(
+  lines: readonly string[],
+  from: number,
+  value: string,
+): string | undefined {
+  let at = from + 1
+  while (at < lines.length && (!lines[at] || PAGE_LINE.test(lines[at]))) at += 1
+  const next = lines[at]?.slice(0, 60)
+  return next && mayGoOn(value, next) ? next : undefined
+}
 
 /** Unlabelled lines after `from`, up to the next blank or labelled line. */
 function followingLines(
@@ -285,12 +302,13 @@ function labelledFacts(
     const line = lines[index]
     const part = parts[index]
     // "Phone: ..." under "Emergency contact" is that person's phone.
-    const add: AddFact = (key, value, confidence, origin) =>
+    const add: AddFact = (key, value, confidence, origin, extra) =>
       addFact(
         part && aboutOf(key).people.length === 0 ? `${part} ${key}` : key,
         value,
         confidence,
         origin,
+        extra,
       )
     const heading = BLOCK_HEADING.exec(line)
     if (heading) {
@@ -305,7 +323,8 @@ function labelledFacts(
       conceptFromText(key)?.concept === 'street-address'
         ? followingLines(lines, index, 4)
         : []
-    add(key, [match[2], ...more].join(', '), 0.9)
+    const next = continuation(lines, index, match[2])
+    add(key, [match[2], ...more].join(', '), 0.9, undefined, { next })
   }
 }
 
@@ -378,7 +397,9 @@ function invoiceFacts(text: string, add: AddFact): void {
   add('due date', date(invoice.dueDate), 0.85, origin)
   const { total } = invoice
   if (total !== undefined)
-    add('total', String(total), 0.85, origin, writtenAmount(text, total))
+    add('total', String(total), 0.85, origin, {
+      written: writtenAmount(text, total),
+    })
   add('currency', invoice.currency?.code ?? '', 0.85, origin)
   add('vendor', invoice.vendor ?? '', 0.7, origin)
 }
@@ -396,7 +417,7 @@ export function factsFromText(text: string): Fact[] {
     .replace(/\r\n?/g, '\n')
     .split('\n')
     .map((line) => line.replace(/\u00a0/g, ' ').trim())
-  const add: AddFact = (key, value, confidence, origin = 'text', written) => {
+  const add: AddFact = (key, value, confidence, origin = 'text', more) => {
     const clean = value.trim()
     if (!clean) return
     const label = normalizeLabel(key)
@@ -406,7 +427,8 @@ export function factsFromText(text: string): Fact[] {
       value: clean,
       confidence,
       origin,
-      ...(written && { written }),
+      ...(more?.written && { written: more.written }),
+      ...(more?.next && { next: more.next }),
     })
   }
   const parts = otherPeopleParts(lines)
@@ -940,6 +962,14 @@ function entryFor(
       common,
       confidence,
       options.dateOrder,
+    )
+  }
+  const numeric = field.inputType === 'number' || field.inputType === 'range'
+  if (numeric && fact.next) {
+    return skipEntry(
+      base,
+      `"${value}" may go on in the next line ("${fact.next}"); pass the plain number as an override`,
+      common,
     )
   }
   // JSON numbers, the invoice parser and overrides write plain numbers.
