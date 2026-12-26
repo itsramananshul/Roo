@@ -31,11 +31,12 @@ export default defineUnlistedScript(() => {
   }
   // Nothing remembered yet (first page after installing or updating).
   const showSaved = async () => {
-    const saved = await chrome.storage.local.get([
-      'theme',
-      'darkLook',
-      'lightLook',
-    ])
+    let saved: unknown = null
+    try {
+      saved = await chrome.storage.local.get(['theme', 'darkLook', 'lightLook'])
+    } catch {
+      // Open in the default look, as the appearance store does.
+    }
     // By now the user may have chosen, here or in another window. Anything
     // already on this page or remembered is newer than this answer.
     if (hasAppearance(root)) return
