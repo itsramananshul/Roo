@@ -23,6 +23,7 @@ import {
   resolveRegion,
 } from './fill-concepts'
 import { type NumberHints, readNumber } from './fill-numbers'
+import { phoneVariants } from './fill-phones'
 
 export type DateOrder = 'dmy' | 'mdy' | 'ymd'
 
@@ -248,14 +249,6 @@ function patternAccepts(pattern: string | undefined, value: string): boolean {
   }
 }
 
-/** Phone variants from most to least faithful; the first a pattern accepts wins. */
-function phoneVariants(value: string): string[] {
-  const trimmed = value.trim()
-  const compact = trimmed.replace(/[\s().-]/g, '')
-  const digits = trimmed.replace(/\D/g, '')
-  return [...new Set([trimmed, compact, digits])]
-}
-
 /**
  * Adapts a text value for a text-like control: date/number/tel/email inputs
  * get their canonical forms, patterns and maxlength are respected by trying
@@ -277,8 +270,12 @@ export function adaptTextValue(
   }
   if (type === 'number' || type === 'range') {
     // The dashes and spaces of a phone number are not signs or separators.
-    if ((concept === 'tel' || concept === 'fax') && /\d/.test(value))
-      return { value: value.replace(/\D/g, ''), confidence: 0.9 }
+    if ((concept === 'tel' || concept === 'fax') && /\d/.test(value)) {
+      const digits = phoneVariants(value).find((text) => /^\d+$/.test(text))
+      return digits
+        ? { value: digits, confidence: 0.9 }
+        : { value, confidence: 0, error: `"${value}" is not one phone number` }
+    }
     const read = readNumber(value, {
       ...numbers,
       min: field.min,
