@@ -297,7 +297,8 @@ describe('what the question says', () => {
       { id: 'j3', providerId: 'p1' },
       { id: 'j4', deletedProviderName: 'Gone before' },
     ]
-    // Of the agents, the one changed last comes first.
+    // The first agent of the list, as in Settings and in new chats, also when
+    // another one was changed later.
     agents = [agent, { ...later, updatedAt: 2 }]
     await act(async () => redraw())
     await pressDeleteInMenu('p1')
@@ -305,7 +306,7 @@ describe('what the question says', () => {
       '1 scheduled task uses it and won’t run until you choose another model.',
     )
     expect(text()).toContain(
-      '2 scheduled tasks use your default AI. They will use Later agent from now on.',
+      '2 scheduled tasks use your default AI. They will use Made-up agent from now on.',
     )
 
     // Not the default, so nothing changes for them.

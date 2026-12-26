@@ -139,6 +139,22 @@ describe('dbProviderStore', () => {
     )
   })
 
+  // Settings and new chats take the first of the agents list, the oldest one.
+  test('with only agents left, requests run on the one that was added first', async () => {
+    useTempDb()
+    const row = { kind: 'acp', type: 'claude', name: 'Claude Code' } as const
+    getDb()
+      .insert(providers)
+      .values([
+        { ...row, id: 'later', createdAt: 2, updatedAt: 9 },
+        { ...row, id: 'first', createdAt: 1, updatedAt: 1 },
+      ])
+      .run()
+    expect((await dbProviderStore.getSelectedWithCredentials())?.id).toBe(
+      'first',
+    )
+  })
+
   // A partial unique index allows one default row, so moving it has to clear
   // the old one first or the write violates the index.
   test('setting a default clears the previous one', async () => {
