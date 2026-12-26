@@ -9,6 +9,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { UIMessageChunk } from 'ai'
 import { ChatService } from '../../../src/api/services/chat-service'
+import { ConversationRuns } from '../../../src/api/services/conversation-runs'
 import type {
   BrowserToolLeaseInput,
   BrowserToolLeaseTurn,
@@ -101,7 +102,11 @@ function deps(
     options.agent === undefined ? { ...acpAgent(), id } : options.agent,
   )
   const resolveTabIds = mock(async () => new Map<number, number>())
+  /** What a page that starts a download after the run would run. */
+  const late: Array<(work: () => Promise<void>) => Promise<boolean>> = []
+  const conversationRuns = new ConversationRuns()
   const service = new ChatService({
+    conversationRuns,
     sessionStore: {
       get: () => undefined,
       set: () => {},
@@ -113,6 +118,12 @@ function deps(
       resolveTabIds,
     } as never,
     browserMcp: {
+      watchDownloadsAfter: async (
+        _conversationId: string,
+        reopen: (typeof late)[number],
+      ) => {
+        late.push(reopen)
+      },
       createLease: mock((input: BrowserToolLeaseInput) => {
         const lease = {
           token: `acp-test-lease-${leases.length + 1}`,
@@ -151,6 +162,8 @@ function deps(
   return {
     calls,
     close,
+    conversationRuns,
+    late,
     leases,
     service,
     conversationStore,
@@ -159,6 +172,92 @@ function deps(
     warmCalls,
   }
 }
+
+describe('a download after the agent has finished', () => {
+  async function finishedChat() {
+    const fixture = deps()
+    const conversationId = crypto.randomUUID()
+    const response = await fixture.service.processMessage(
+      {
+        target: { type: 'claude', agentId: AGENT_ID },
+        conversationId,
+        message: 'get the installer',
+        isScheduledTask: false,
+        mode: 'agent',
+        origin: 'sidepanel',
+      },
+      new AbortController().signal,
+    )
+    await response.text()
+    await Bun.sleep(5)
+    expect(fixture.late).toHaveLength(1)
+    const runs = fixture.conversationRuns
+    const texts = () =>
+      runs
+        .getSnapshot(conversationId)
+        ?.messages.at(-1)
+        ?.parts.flatMap((part) => (part.type === 'text' ? [part.text] : []))
+    return { ...fixture, conversationId, runs, texts }
+  }
+
+  it('is a run of the same chat, and what Roo says joins the last reply', async () => {
+    const { late, runs, conversationId, calls, conversationStore, texts } =
+      await finishedChat()
+    let shown = ''
+    const reopened = await late[0](async () => {
+      const run = runs.activeRun(conversationId)
+      // An open side panel starts from the saved reply and follows the run.
+      expect(texts()).toEqual(['done'])
+      expect(run?.tellUser('**Be careful**')).toBe(true)
+    })
+    shown = await new Response(
+      runs
+        .subscribe(conversationId)
+        .pipeThrough(
+          new TransformStream({
+            transform: (chunk, out) => out.enqueue(JSON.stringify(chunk)),
+          }),
+        )
+        .pipeThrough(new TextEncoderStream()),
+    ).text()
+    expect(reopened).toBe(true)
+    expect(shown.indexOf('"start"')).toBeLessThan(shown.indexOf('Be careful'))
+    expect(texts()).toEqual(['done', '\n\n**Be careful**\n\n'])
+    expect(JSON.stringify(conversationStore.save.mock.lastCall)).toContain(
+      'Be careful',
+    )
+    // No agent was started for it.
+    expect(calls).toHaveLength(1)
+    expect(runs.getSnapshot(conversationId)?.status).toBe('completed')
+  })
+
+  it('answers a message typed meanwhile as the next turn', async () => {
+    const { late, runs, conversationId, calls } = await finishedChat()
+    await late[0](async () => {
+      expect(runs.steer(conversationId, 'and now the manual')).toBe(true)
+    })
+    while (calls.length < 2) await Bun.sleep(5)
+    expect(JSON.stringify(calls[1].messages)).toContain('and now the manual')
+  })
+
+  it('gives way to a turn that has started, and to Stop', async () => {
+    const { late, runs, conversationId } = await finishedChat()
+    let release = () => {}
+    const first = late[0](
+      () =>
+        new Promise((resolve) => {
+          release = resolve
+        }),
+    )
+    await Bun.sleep(5)
+    expect(await late[0](async () => {})).toBe(false)
+    expect(await runs.stop(conversationId)).toBe(true)
+    release()
+    expect(await first).toBe(true)
+    await runs.delete(conversationId)
+    expect(await late[0](async () => {})).toBe(false)
+  })
+})
 
 describe('ChatService ACP dispatch', () => {
   it('streams an ACP target without resolving an LLM provider', async () => {

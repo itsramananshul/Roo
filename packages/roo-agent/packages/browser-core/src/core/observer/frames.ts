@@ -124,6 +124,14 @@ export class FrameRegistry {
     return { session: this.cdp.session(pageSessionId), axParams: { frameId } }
   }
 
+  /** The cross-origin frames attached now, in any page. */
+  attachedFrames(): Array<{ frameId: FrameId; sessionId: SessionId }> {
+    return [...this.oopifSessions].map(([frameId, sessionId]) => ({
+      frameId,
+      sessionId,
+    }))
+  }
+
   /**
    * The target whose document `frameId` is part of, for a frame that is not a
    * target itself: the page, or the cross-origin iframe around it. Only looks

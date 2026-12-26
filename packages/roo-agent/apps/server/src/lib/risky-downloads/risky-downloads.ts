@@ -6,9 +6,10 @@
 
 import type { BrowserSession } from '@roo/browser-core/core/session'
 import { tabOwnershipOf } from '@roo/browser-core/core/tab-ownership'
-import type {
-  DownloadRecord,
-  DownloadTracker,
+import {
+  type DownloadRecord,
+  type DownloadTracker,
+  tabsBehind,
 } from '@roo/browser-mcp/tools/downloads-tracker'
 import { pageUiOf } from '@roo/browser-mcp/tools/page-ui-notes'
 import {
@@ -32,6 +33,7 @@ import {
  *                                    yes -> keep it
  *                                    no, Stop, nobody there -> remove it
  *     outside program, no chat  -> keep it, and say so in the call's result
+ *     run that has just ended   -> the same, in a short run of the same chat
  *
  * It hangs on the browser's download events rather than on tools, because a
  * click, a navigation, a script, a playbook step or a page's own timer can
@@ -68,6 +70,39 @@ export interface RiskyDownloadsDeps {
   broker?: AskUserBroker
 }
 
+/** A run that has ended, and how to say or ask something in its chat. */
+export interface EndedRun {
+  accessMode: ChatAccessMode
+  /**
+   * Runs `work` as a run of the same conversation, without any model. False
+   * when that is not possible, for example because the chat was deleted.
+   */
+  reopen(work: () => Promise<void>): Promise<boolean>
+}
+
+interface WatchedRun extends EndedRun {
+  ownerId: string
+  /** Its tabs, and whether the user has done something there since. */
+  tabs: Map<number, { used: boolean }>
+  stop(): void
+}
+
+/** Overridable in tests only. */
+export const lateDownloads = {
+  /**
+   * How long after a run its tabs are watched: for pages that say "your
+   * download starts in a few seconds", or prepare the file first.
+   */
+  watchMs: 60_000,
+  /** What the user did is reported a moment after the download it started. */
+  settleMs: 250,
+  /** Leaves an open side panel time to pick up a run that only tells. */
+  noticeMs: 3_000,
+}
+
+/** Tabs watched after one run; more are not worth the work. */
+const MAX_WATCHED_TABS = 20
+
 interface WaitOptions {
   signal?: AbortSignal
   budgetMs?: number
@@ -84,6 +119,8 @@ interface Owner {
   id: string
   /** Its script was running, but the tab is not known to be the agent's. */
   guessed?: boolean
+  /** Set when its run had ended before the download began. */
+  ended?: EndedRun
 }
 
 /** One risky download by an agent, until its outcome has been reported. */
@@ -102,9 +139,6 @@ const OWNER_RETRY_MS = [0, 200, 600]
 /** A script's download can begin just after the script has returned. */
 const SCRIPT_GRACE_MS = 2_000
 
-/** How far to follow tabs back to the ones that opened them. */
-const MAX_TABS_BEHIND = 5
-
 /** Answers remembered over all runs; the oldest belong to finished ones. */
 const MAX_ANSWERS = 200
 
@@ -118,6 +152,8 @@ export class RiskyDownloads {
   private readonly broker: AskUserBroker
   /** Scripts running now, oldest first (see whileScriptRuns). */
   private readonly scripts: Array<{ ownerId: string }> = []
+  /** Runs that have just ended, by owner (see watchAfter). */
+  private readonly ended = new Map<string, WatchedRun>()
 
   constructor(private readonly deps: RiskyDownloadsDeps) {
     this.broker = deps.broker ?? askUserBroker
@@ -159,6 +195,75 @@ export class RiskyDownloads {
         SCRIPT_GRACE_MS,
       ).unref()
     }
+  }
+
+  /**
+   * Keeps looking after the tabs of a run that has ended, for a short while:
+   * a page can start the download the agent clicked on seconds later. A tab
+   * is the user's from the moment they do anything in it.
+   */
+  async watchAfter(ownerId: string, run: EndedRun): Promise<void> {
+    this.ended.get(ownerId)?.stop()
+    const stops: Array<() => void> = []
+    let over = false
+    const watched: WatchedRun = {
+      ...run,
+      ownerId,
+      tabs: new Map(),
+      stop: () => {
+        over = true
+        clearTimeout(timer)
+        if (this.ended.get(ownerId) === watched) this.ended.delete(ownerId)
+        for (const stop of stops.splice(0)) stop()
+      },
+    }
+    const timer = setTimeout(watched.stop, lateDownloads.watchMs)
+    timer.unref()
+    this.ended.set(ownerId, watched)
+    await Promise.all(
+      (await this.pagesOf(ownerId)).map(async ({ pageId, tabId }) => {
+        // Counted from the first moment, before the watch itself is ready.
+        const tab = { used: false }
+        watched.tabs.set(tabId, tab)
+        const use = () => {
+          tab.used = true
+        }
+        const stop = await this.deps.session
+          .watchUserInput(pageId, use)
+          .catch(() => undefined)
+        // Without the watch, a download of the user could be taken for the
+        // agent's.
+        if (!stop) use()
+        else if (over) stop()
+        else stops.push(stop)
+      }),
+    )
+  }
+
+  /** The pages of an owner's tabs, and of the tabs those have opened. */
+  private async pagesOf(
+    ownerId: string,
+  ): Promise<Array<{ pageId: number; tabId: number }>> {
+    const { session } = this.deps
+    const ownership = tabOwnershipOf(session)
+    const listed = await session.pages.list().catch(() => [])
+    const pages = new Map<number, { pageId: number; tabId: number }>()
+    for (const { pageId } of listed) {
+      const info = session.pages.getInfo(pageId)
+      if (info && ownership.get(info.tabId)?.ownerId === ownerId) {
+        pages.set(pageId, info)
+      }
+    }
+    // Oldest first, so a tab opened by an opened tab is found as well.
+    for (const popup of pageUiOf(session)?.recentPopups() ?? []) {
+      const page =
+        popup.targetId === undefined
+          ? undefined
+          : session.pages.getInfoByTarget(popup.targetId)
+      if (!page || !pages.has(popup.openerPageId ?? -1)) continue
+      if (!ownership.get(page.tabId)) pages.set(page.pageId, page)
+    }
+    return [...pages.values()].slice(-MAX_WATCHED_TABS)
   }
 
   /**
@@ -210,7 +315,13 @@ export class RiskyDownloads {
 
   private open(record: DownloadRecord): void {
     const owner = this.ownerOf(record)
-    const verdict = owner.then((found) => found && this.decide(record, found))
+    const verdict = owner.then(
+      (found) =>
+        found &&
+        (found.ended
+          ? this.decideLate(record, found, found.ended)
+          : this.decide(record, found)),
+    )
     this.cases.set(record.guid, { owner, verdict })
     void owner.then((found) => {
       if (!found) this.cases.delete(record.guid)
@@ -236,45 +347,61 @@ export class RiskyDownloads {
     const script = this.scripts.at(-1)
     for (const wait of OWNER_RETRY_MS) {
       if (wait) await Bun.sleep(wait)
-      const claim = (await this.tabsBehind(record))
+      const { session, tracker } = this.deps
+      const tabs = await tabsBehind(session, tracker, record)
+      const claim = tabs
         .map((tabId) => ownership.get(tabId))
         .find((held) => held !== undefined)
+      if (claim && !claim.mark && this.deps.runOf(claim.ownerId)) {
+        return { id: claim.ownerId }
+      }
+      const ended = await this.endedRunOf(tabs)
+      if (ended) return { id: ended.ownerId, ended }
       if (claim?.mark) return undefined
-      if (claim && this.deps.runOf(claim.ownerId)) return { id: claim.ownerId }
     }
     return script && { id: script.ownerId, guessed: true }
   }
 
   /**
-   * The tab `record` came from, then the tab that opened that one, and so on:
-   * a link often opens a page of its own that starts the download.
+   * The ended run a download from `tabs` belongs to. The nearest watched tab
+   * decides: once the user has done something there, it is their download.
    */
-  private async tabsBehind(record: DownloadRecord): Promise<number[]> {
-    const { session, tracker } = this.deps
-    const page = record.frameId
-      ? await session.pageOfFrame?.(record.frameId).catch(() => undefined)
-      : undefined
-    const origin = tracker.originTab(record) ?? page?.tabId
-    record.originTabId = origin
-    const tabs = origin === undefined ? [] : [origin]
-    const popups = pageUiOf(session)?.recentPopups() ?? []
-    let targetId = page?.targetId ?? record.frameId
-    while (targetId && tabs.length < MAX_TABS_BEHIND) {
-      const popup = popups.find((entry) => entry.targetId === targetId)
-      const opener =
-        popup?.openerPageId === undefined
-          ? undefined
-          : session.pages.getInfo(popup.openerPageId)
-      if (!opener) break
-      tabs.push(opener.tabId)
-      targetId = opener.targetId
+  private async endedRunOf(
+    tabs: readonly number[],
+  ): Promise<WatchedRun | undefined> {
+    for (const tabId of tabs) {
+      for (const run of this.ended.values()) {
+        const tab = run.tabs.get(tabId)
+        if (!tab) continue
+        await Bun.sleep(lateDownloads.settleMs)
+        return tab.used ? undefined : run
+      }
     }
-    return tabs
+    return undefined
+  }
+
+  /** decide(), when the run is over: in a short run of the same chat. */
+  private async decideLate(
+    record: DownloadRecord,
+    owner: Owner,
+    ended: EndedRun,
+  ): Promise<Verdict | undefined> {
+    // The user may have gone on with the chat, so a run may be live again.
+    if (this.deps.runOf(owner.id)) return await this.decide(record, owner)
+    let verdict: Verdict | undefined
+    await ended.reopen(async () => {
+      verdict = await this.decide(record, owner, ended.accessMode)
+      if (ended.accessMode === 'full') await Bun.sleep(lateDownloads.noticeMs)
+    })
+    if (verdict || ended.accessMode === 'full') return verdict
+    return await this.remove(record, 'The file was not kept.')
   }
 
   private async decide(
     record: DownloadRecord,
     owner: Owner,
+    /** Of the run it began in, when that is not the live one. */
+    accessMode?: ChatAccessMode,
   ): Promise<Verdict | undefined> {
     const name = shownFilename(record.suggestedFilename)
     const run = this.deps.runOf(owner.id)
@@ -286,7 +413,7 @@ export class RiskyDownloads {
         message: `${quote(name)} may be harmful. Tell the user so, and that they should only open it if they trust where it came from.`,
       }
     }
-    if (run.accessMode === 'full') {
+    if ((accessMode ?? run.accessMode) === 'full') {
       if (!owner.guessed) void this.deps.tracker.release(record.guid)
       const told = run.tell(
         `**Be careful:** ${code(name)} may be harmful. Roo is downloading it because this chat has Full access. Only open it if you trust where it came from.`,
@@ -307,6 +434,11 @@ export class RiskyDownloads {
     }
 
     const answer = await this.ask(record, name, run)
+    const ended = this.ended.get(owner.id)
+    if (!answer && ended && !run.signal.aborted) {
+      // The run ended by itself with the question open: ask again.
+      return await this.decideLate(record, owner, ended)
+    }
     if (answer?.kind === 'approval' && answer.approved) {
       void this.deps.tracker.release(record.guid)
       return {

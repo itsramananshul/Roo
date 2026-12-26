@@ -17,6 +17,7 @@ import {
 import { AskUserBroker } from '../../../src/lib/ask-user/ask-user-broker'
 import {
   type DownloadRun,
+  lateDownloads,
   RiskyDownloads,
 } from '../../../src/lib/risky-downloads/risky-downloads'
 
@@ -32,12 +33,15 @@ const USER_TAB = 9
 
 let dir: string
 const heldAfterMs = downloadTiming.heldAfterMs
+const { watchMs, settleMs, noticeMs } = lateDownloads
 beforeEach(() => {
+  Object.assign(lateDownloads, { settleMs: 1, noticeMs: 1 })
   downloadTiming.heldAfterMs = 20
   dir = mkdtempSync(join(tmpdir(), 'roo-risky-'))
 })
 afterEach(() => {
   downloadTiming.heldAfterMs = heldAfterMs
+  Object.assign(lateDownloads, { watchMs, settleMs, noticeMs })
   rmSync(dir, { recursive: true, force: true })
 })
 
@@ -63,15 +67,28 @@ function setup(options: Partial<DownloadRun> = {}) {
     () => 0,
     (frameId) => Number(frameId) || undefined,
   )
+  /** The user's hand in a tab: call it as if they clicked or typed there. */
+  const touch = new Map<number, () => void>()
   const session = {
+    watchUserInput: async (pageId: number, onInput: () => void) => {
+      touch.set(pageId, onInput)
+      return () => touch.delete(pageId)
+    },
     pageOfFrame: async (frameId: string) =>
       frameId.startsWith('frame-in-')
         ? { targetId: frameId.slice(9), tabId: Number(frameId.slice(9)) }
         : undefined,
     pages: {
+      list: async () => [1, 2, 3, 4, 5, 6, 9].map((id) => ({ pageId: id })),
       getInfo: (pageId: number) => ({
+        pageId,
         tabId: pageId,
         targetId: String(pageId),
+      }),
+      getInfoByTarget: (targetId: string) => ({
+        pageId: Number(targetId),
+        tabId: Number(targetId),
+        targetId,
       }),
     },
     pageUi: {
@@ -119,8 +136,28 @@ function setup(options: Partial<DownloadRun> = {}) {
     tracker,
     broker,
     runOf: (ownerId) =>
-      ownerId === OUTSIDE ? 'outside' : run(ownerId.split(':')[1]),
+      ownerId === OUTSIDE
+        ? 'outside'
+        : live.has(ownerId)
+          ? run(ownerId.split(':')[1])
+          : undefined,
   })
+  const live = new Set([AGENT, OTHER_AGENT])
+  /** The agent's run ends, as the chat service reports it. */
+  const endRun = async (reopens = true) => {
+    live.delete(AGENT)
+    broker.withdrawConversation('c1')
+    await guard.watchAfter(AGENT, {
+      accessMode: options.accessMode ?? 'auto',
+      reopen: async (work) => {
+        if (!reopens) return false
+        live.add(AGENT)
+        await work()
+        live.delete(AGENT)
+        return true
+      },
+    })
+  }
 
   let next = 0
   /** A page in `tabId` starts a download; `finish` puts the file on disk. */
@@ -157,16 +194,25 @@ function setup(options: Partial<DownloadRun> = {}) {
     while (broker.list().length === 0) await Bun.sleep(5)
     broker.answer(broker.list()[0].id, { approved, text })
   }
+  /** The questions open now, once there are `count`. */
+  const pending = async (count: number) => {
+    while (broker.list().length < count) await Bun.sleep(5)
+    return broker.list()
+  }
   return {
     answer,
     asked,
     broker,
     cancelled,
+    endRun,
     guard,
     kept,
+    pending,
+    session,
     start,
     stop,
     told,
+    touch,
   }
 }
 
@@ -392,6 +438,113 @@ describe('whose download it is', () => {
     )
     expect(existsSync(file.path)).toBe(true)
     expect(t.asked).toEqual([])
+  })
+})
+
+describe('a download that starts after the run has ended', () => {
+  for (const accessMode of ['auto', 'manual'] as const) {
+    it(`${accessMode}: is asked about in the same chat`, async () => {
+      const fixture = setup({ accessMode })
+      await fixture.endRun()
+      const kept = fixture.start('late.exe', AGENT_TAB)
+      kept.finish()
+      const [question] = await fixture.pending(1)
+      expect(question).toMatchObject({ conversationId: 'c1', kind: 'approval' })
+      fixture.broker.answer(question.id, { approved: true })
+      await Bun.sleep(20)
+      expect(existsSync(kept.path)).toBe(true)
+
+      const refused = fixture.start('other.exe', AGENT_TAB)
+      refused.finish()
+      const [second] = await fixture.pending(1)
+      fixture.broker.answer(second.id, { approved: false })
+      await Bun.sleep(20)
+      expect(existsSync(refused.path)).toBe(false)
+    })
+  }
+
+  it('is asked about again when the run ended with the question open', async () => {
+    const fixture = setup()
+    const file = fixture.start('setup.exe', AGENT_TAB)
+    file.finish()
+    const [first] = await fixture.pending(1)
+    await fixture.endRun()
+    const [again] = await fixture.pending(1)
+    expect(again.id).not.toBe(first.id)
+    expect(existsSync(file.path)).toBe(true)
+    fixture.broker.answer(again.id, { approved: false })
+    await Bun.sleep(20)
+    expect(existsSync(file.path)).toBe(false)
+  })
+
+  it('comes from a page the agent opened or its tab opened', async () => {
+    const fixture = setup()
+    await fixture.endRun()
+    fixture.start('popup.exe', 5)
+    fixture.start('frame.exe', 'frame-in-1')
+    expect(await fixture.pending(2)).toHaveLength(2)
+  })
+
+  it('is kept and told in Full access', async () => {
+    const fixture = setup({ accessMode: 'full' })
+    await fixture.endRun()
+    const file = fixture.start('late.exe', AGENT_TAB)
+    file.finish()
+    await Bun.sleep(20)
+    expect(fixture.asked).toEqual([])
+    expect(fixture.told).toHaveLength(1)
+    expect(existsSync(file.path)).toBe(true)
+  })
+
+  it('still counts in a tab the agent handed back at the end', async () => {
+    const fixture = setup()
+    tabOwnershipOf(fixture.session).mark(
+      AGENT_TAB,
+      { id: AGENT, label: AGENT },
+      'handoff',
+    )
+    await fixture.endRun()
+    fixture.start('late.exe', AGENT_TAB)
+    expect(await fixture.pending(1)).toHaveLength(1)
+  })
+
+  it("is the user's own once they used the tab, or in another tab", async () => {
+    const fixture = setup()
+    await fixture.endRun()
+    fixture.touch.get(AGENT_TAB)?.()
+    const files = [
+      fixture.start('mine.exe', AGENT_TAB),
+      fixture.start('mine-too.exe', 'frame-in-1'),
+      fixture.start('elsewhere.exe', USER_TAB),
+    ]
+    for (const file of files) file.finish()
+    await Bun.sleep(900)
+    expect(fixture.asked).toEqual([])
+    for (const file of files) expect(existsSync(file.path)).toBe(true)
+  })
+
+  it("is the user's own when the time is over", async () => {
+    lateDownloads.watchMs = 20
+    const fixture = setup()
+    await fixture.endRun()
+    await Bun.sleep(40)
+    expect(fixture.touch.size).toBe(0)
+    const file = fixture.start('much-later.exe', AGENT_TAB)
+    file.finish()
+    await Bun.sleep(900)
+    expect(fixture.asked).toEqual([])
+    expect(existsSync(file.path)).toBe(true)
+  })
+
+  it('is not kept in Auto when the chat is gone, but is in Full access', async () => {
+    for (const accessMode of ['auto', 'full'] as const) {
+      const fixture = setup({ accessMode })
+      await fixture.endRun(false)
+      const file = fixture.start('late.exe', AGENT_TAB)
+      file.finish()
+      await Bun.sleep(20)
+      expect(existsSync(file.path)).toBe(accessMode === 'full')
+    }
   })
 })
 

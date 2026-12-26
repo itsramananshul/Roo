@@ -883,6 +883,7 @@ describe('BrowserMcpModule', () => {
       const session = browserSession()
       const newPage = session.pages.newPage.bind(session.pages)
       Object.assign(session, {
+        watchUserInput: async () => () => {},
         protocol: {
           Browser: {
             on: (event: string, handler: (event: unknown) => void) =>
@@ -932,6 +933,16 @@ describe('BrowserMcpModule', () => {
         result,
         cancelled,
         told: runs.told,
+        browserMcp,
+        conversationId,
+        runs,
+        download: (suggestedFilename: string) =>
+          handlers.get('downloadWillBegin')?.({
+            guid: 'late',
+            frameId: 'target-2',
+            url: `https://files.example/${suggestedFilename}`,
+            suggestedFilename,
+          }),
         question: async () => {
           await Bun.sleep(50)
           return askUserBroker.list(conversationId)[0]
@@ -971,6 +982,30 @@ describe('BrowserMcpModule', () => {
       expect(await outside.result).toContain('Tell the user so')
       expect(outside.cancelled).toEqual([])
       expect(outside.told).toEqual([])
+    })
+
+    it("goes on with the run's access mode after the run has ended", async () => {
+      for (const pageAccessMode of ['auto', 'full'] as const) {
+        const late = openFile({ pageAccessMode }, 'report.pdf')
+        await late.result
+        late.runs.finish(late.conversationId)
+        let reopened = 0
+        await late.browserMcp.watchDownloadsAfter(
+          late.conversationId,
+          async (work) => {
+            reopened++
+            late.runs.start(late.conversationId, 'run-2')
+            await Promise.race([work(), Bun.sleep(300)])
+            return true
+          },
+        )
+        late.download('late.exe')
+        await Bun.sleep(300)
+        const asked = await late.question()
+        expect(reopened).toBe(1)
+        expect(asked !== undefined).toBe(pageAccessMode === 'auto')
+        expect(late.told).toHaveLength(pageAccessMode === 'full' ? 1 : 0)
+      }
     })
 
     it('adds nothing for a harmless file', async () => {
