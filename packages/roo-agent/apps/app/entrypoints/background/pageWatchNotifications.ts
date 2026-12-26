@@ -27,9 +27,17 @@ import {
  * replaying history. Which changes notify (one per watch per 15 minutes, one
  * grouped notification when several watches changed) is decided in
  * modules/schedules/watch-notifications.ts.
+ *
+ * Chrome runs alarms by the computer clock. After the clock is set back, no
+ * alarm of this extension goes off until it reaches the old time again or the
+ * browser restarts, not even a new alarm. So a timer in the worker, which does
+ * not depend on the clock, polls whenever the alarm stays away. (The ask_user
+ * stream keeps the worker running while the server is up.) The alarm is saved
+ * with its old time, so it is also replaced, for after a restart.
  */
 
 const POLL_ALARM = 'page-watches-poll'
+const POLL_PERIOD_MS = 60_000
 /** The server's per-request cap (MAX_CHANGES_PER_POLL in watch-store.ts). */
 const CHANGES_PAGE_SIZE = 50
 
@@ -95,14 +103,28 @@ async function pollChanges(): Promise<void> {
   }
 }
 
+/** Creates the alarm when it is missing or due later than it can be. */
+async function ensurePollAlarm(): Promise<void> {
+  const existing = await chrome.alarms.get(POLL_ALARM)
+  if (existing && existing.scheduledTime <= Date.now() + POLL_PERIOD_MS) return
+  await chrome.alarms.create(POLL_ALARM, {
+    periodInMinutes: POLL_PERIOD_MS / 60_000,
+  })
+}
+
 export function pageWatchNotifications(): void {
   registerScheduleNotificationClicks()
+  // performance.now() goes on evenly when the clock is changed.
+  let lastAlarmAt = performance.now()
   chrome.alarms.onAlarm.addListener((alarm) => {
-    if (alarm.name === POLL_ALARM) void pollChanges()
+    if (alarm.name !== POLL_ALARM) return
+    lastAlarmAt = performance.now()
+    void pollChanges()
   })
-  void chrome.alarms.get(POLL_ALARM).then((existing) => {
-    if (!existing) {
-      void chrome.alarms.create(POLL_ALARM, { periodInMinutes: 1 })
-    }
-  })
+  void ensurePollAlarm()
+  setInterval(() => {
+    if (performance.now() - lastAlarmAt < 1.5 * POLL_PERIOD_MS) return
+    void ensurePollAlarm()
+    void pollChanges()
+  }, POLL_PERIOD_MS)
 }
