@@ -16,6 +16,7 @@ type BlockKind = TextStream | null
 
 interface ToolCallState {
   blockId: string
+  /** The latest title the agent gave the call. */
   toolName: string
   emittedText: string
   /** The latest full input; it may replace what was streamed so far. */
@@ -253,6 +254,10 @@ export class EventTranslator {
         providerExecuted: true,
         dynamic: true,
       } as LanguageModelV2StreamPart)
+    } else {
+      // Claude Code opens a call as "Terminal" and names the command in an
+      // update. The start part cannot be renamed; the final tool-call can.
+      state.toolName = agentTitle(event) ?? state.toolName
     }
 
     const input = toolInputText(event)
@@ -367,13 +372,22 @@ export class EventTranslator {
 
 type ToolCallEvent = Extract<AcpRuntimeEvent, { type: 'tool_call' }>
 
+/** What acpx puts in `title` when the agent sent none. */
+const NO_TITLE = 'tool call'
+
+/** The title the agent itself sent with this event, if any. */
+function agentTitle(event: ToolCallEvent): string | undefined {
+  const title = event.title?.trim()
+  return title && title !== NO_TITLE ? title : undefined
+}
+
 /**
  * acpx sets a tool event's `text` to a display line, "<title> (<status>)"
  * followed by ": <detail>" when there is one. Returns just the detail.
  */
 function toolEventDetail(event: ToolCallEvent): string {
   const text = event.text ?? ''
-  const title = event.title?.trim() || 'tool call'
+  const title = event.title?.trim() || NO_TITLE
   const head = event.status ? `${title} (${event.status})` : title
   if (text === head) return ''
   if (text.startsWith(`${head}: `)) return text.slice(head.length + 2)

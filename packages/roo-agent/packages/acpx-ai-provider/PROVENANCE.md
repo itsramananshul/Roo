@@ -36,5 +36,6 @@ None incorporated. This is a clean-room provider built on the acpx runtime; its 
 - Verified clean against the repo's Biome config; `biome check` reports no changes (no reformatting was needed).
 - Not vendored: `test/e2e/` (spawns real Claude/Codex/Gemini agents) and `bunup.config.ts` (no build step here; the package exports raw TS source).
 - AI SDK v7 file-data normalization and inline text/JSON attachments; these are not present in the upstream source reviewed above.
+- The final `tool-call` and `tool-result` carry the latest title the agent gave the call, not the first one. Claude Code opens a call with a placeholder ("Terminal") and sends the real title in an update.
 - Optional persistent-state deletion on `close()` and structured argv in agent-registry overrides.
 - ACP `messageId` boundaries produce separate AI SDK text/reasoning blocks. Missing IDs continue the current block; a newly identified message separates preceding untagged text. Text is preserved verbatim, and generated block IDs avoid collisions across tools and text/reasoning transitions.

@@ -324,6 +324,62 @@ describe('tool_call — acpx display summaries', () => {
     expect(result.result).toBe('ok (click)')
   })
 
+  test('a later title names the finished call; an update without one does not', () => {
+    const t = newTranslator()
+    const parts = feed(t, [
+      // Claude Code opens a call before its input has arrived.
+      tool({
+        toolCallId: 't1',
+        title: 'Terminal',
+        status: 'pending',
+        text: 'Terminal (pending)',
+        rawInput: {},
+        tag: 'tool_call',
+      }),
+      tool({
+        toolCallId: 't1',
+        title: 'git status',
+        text: 'git status: git status',
+        rawInput: { command: 'git status' },
+        tag: 'tool_call_update',
+      }),
+      // acpx names an update without a title "tool call".
+      tool({
+        toolCallId: 't1',
+        title: 'tool call',
+        status: 'completed',
+        text: 'tool call (completed): clean',
+        rawOutput: 'clean',
+        tag: 'tool_call_update',
+      }),
+    ])
+    expect(parts).toEqual([
+      {
+        type: 'tool-input-start',
+        id: 't1',
+        toolName: 'Terminal',
+        providerExecuted: true,
+        dynamic: true,
+      } as LanguageModelV2StreamPart,
+      { type: 'tool-input-delta', id: 't1', delta: '{"command":"git status"}' },
+      { type: 'tool-input-end', id: 't1' },
+      {
+        type: 'tool-call',
+        toolCallId: 't1',
+        toolName: 'git status',
+        input: '{"command":"git status"}',
+        providerExecuted: true,
+        dynamic: true,
+      } as LanguageModelV2StreamPart,
+      {
+        type: 'tool-result',
+        toolCallId: 't1',
+        toolName: 'git status',
+        result: 'clean',
+      },
+    ])
+  })
+
   test('rawInput and rawOutput are used as the call input and result', () => {
     const t = newTranslator()
     const parts = feed(t, [
