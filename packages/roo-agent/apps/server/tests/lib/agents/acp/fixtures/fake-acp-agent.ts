@@ -19,6 +19,7 @@
  * `FAKE_ACP_INIT=hang` never answers `initialize` (a CLI stuck at start-up,
  * for example on a login prompt); `hang:N` does so only in the first N
  * launches (counted from the log), so a restarted agent starts normally.
+ * `FAKE_ACP_CLOSE=yes` makes it support `session/close`, as some CLIs do.
  * `FAKE_ACP_CHILD=<tag>` starts a long-lived child process (`sleep <tag>`)
  * at launch, as CLIs that run a server beside themselves do. Its pid is
  * appended to `<FAKE_ACP_LOG>.children`.
@@ -116,7 +117,12 @@ function handle(method: string): unknown {
     case 'initialize':
       return {
         protocolVersion: 1,
-        agentCapabilities: { loadSession: true },
+        agentCapabilities: {
+          loadSession: true,
+          ...(process.env.FAKE_ACP_CLOSE === 'yes' && {
+            sessionCapabilities: { close: {} },
+          }),
+        },
         authMethods: [],
       }
     case 'session/new':

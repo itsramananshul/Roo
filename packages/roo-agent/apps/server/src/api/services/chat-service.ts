@@ -84,6 +84,7 @@ import {
   AcpAgentSessionBusyError,
   type AcpAgentStreamInput,
 } from '../../lib/agents/acp/acp-agent-runtime'
+import { agentErrorLog } from '../../lib/agents/acp/start-failure'
 import type { AcpAgentStore } from '../../lib/agents/storage/acp-agent-store'
 import { DbAcpAgentStore } from '../../lib/agents/storage/acp-agent-store'
 import { askUserBroker } from '../../lib/ask-user/ask-user-broker'
@@ -1836,9 +1837,17 @@ export class ChatService {
     let acpDeleted = false
     const acpAgentId = this.acpConversationAgents.get(conversationId)
     if (acpAgentId) {
-      await this.getAcpRuntime().close(acpAgentId, conversationId, {
-        discardPersistentState: true,
-      })
+      await this.getAcpRuntime()
+        .close(acpAgentId, conversationId, { discardPersistentState: true })
+        .catch((error) => {
+          // Not every CLI supports session/close. Its process has ended all
+          // the same, and what Roo holds for the conversation still has to go.
+          logger.warn('Failed to discard an ACP session', {
+            agentId: acpAgentId,
+            conversationId,
+            ...agentErrorLog(error),
+          })
+        })
       this.acpConversationAgents.delete(conversationId)
       this.acpMessages.delete(`${acpAgentId}:${conversationId}`)
       this.acpToolLeases.get(conversationId)?.lease.revoke()

@@ -39,4 +39,26 @@ describe('/chat conversation cleanup', () => {
     expect(runs.getSnapshot(conversationId)).toBeUndefined()
     expect(runs.runningConversationIds()).toEqual([])
   })
+  it('removes what CLI agents saved of a conversation not used since a restart', async () => {
+    const deleted: string[] = []
+    let cleanup: ((conversationId: string) => Promise<void>) | undefined
+    createChatRoutes({
+      browser: {} as never,
+      browserMcp: {} as never,
+      serverPort: 9000,
+      acpRuntime: {
+        deleteConversation: async (id: string) => {
+          deleted.push(id)
+        },
+      } as never,
+      registerConversationCleanup: (registered) => {
+        cleanup = registered
+      },
+    })
+    if (!cleanup) throw new Error('no cleanup registered')
+
+    const conversationId = crypto.randomUUID()
+    await cleanup(conversationId)
+    expect(deleted).toEqual([conversationId])
+  })
 })
