@@ -114,7 +114,7 @@ function isAgentReply(error: StartError): boolean {
   return typeof error.code === 'number' && !(error instanceof DOMException)
 }
 
-function errorChain(error: unknown): StartError[] {
+export function errorChain(error: unknown): StartError[] {
   const chain: StartError[] = []
   let current = error
   while (current && typeof current === 'object' && chain.length < 5) {
