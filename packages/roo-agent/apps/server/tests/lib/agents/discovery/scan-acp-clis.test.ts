@@ -403,6 +403,52 @@ describe('findConfiguredAgent', () => {
   const codex = knownCli('codex')
   const opencode = knownCli('opencode')
 
+  it.each([
+    ['gemini', 'npx -y @google/gemini-cli --acp'],
+    ['gemini', 'npx --yes @google/gemini-cli@latest --acp'],
+    ['gemini', 'npx -p @google/gemini-cli gemini --acp'],
+    ['gemini', 'C:\\nodejs\\npx.cmd -y @google/gemini-cli --acp'],
+    ['gemini', 'npm exec --yes -- @google/gemini-cli --acp'],
+    ['gemini', 'env GEMINI_MODEL=x gemini --acp'],
+    ['gemini', 'GEMINI_MODEL=x gemini --acp'],
+    ['gemini', '/usr/bin/env -u DEBUG A=1 npx @google/gemini-cli --acp'],
+    ['opencode', 'npx -y opencode-ai acp'],
+    ['opencode', 'bun x opencode-ai@1.19.6 acp'],
+    ['qwen', 'npx -y @qwen-code/qwen-code --acp'],
+    ['auggie', 'pnpm dlx @augmentcode/auggie --acp'],
+    ['openclaw', 'bunx openclaw acp'],
+    ['kimi', 'npx -y @moonshot-ai/kimi-code acp'],
+    ['kimi', 'uvx kimi-cli --acp'],
+    ['cursor', 'agent acp'],
+    ['cursor', '/Users/me/.local/bin/agent acp'],
+    ['hermes', 'hermes-acp'],
+    ['hermes', "uvx --from 'hermes-agent[acp]' hermes-acp"],
+  ])('finds %s in the saved command %s', (kind, command) => {
+    const agents = [agent({ type: 'custom', customConfig: { command } })]
+    const matches = KNOWN_ACP_CLIS.filter((cli) =>
+      findConfiguredAgent(cli, agents),
+    )
+    expect(matches.map((cli) => cli.kind)).toEqual([kind])
+  })
+
+  it.each([
+    'npx -y pi-acp',
+    'npx -y @someone/gemini --acp',
+    'npx -y my-proxy --agent gemini',
+    'env AGENT=gemini my-wrapper --acp',
+    'env',
+    'npx -y',
+    'npm run gemini',
+    'agent --stdio',
+    'my-wrapper "unterminated',
+  ])('does not take the saved command %s for a known CLI', (command) => {
+    const agents = [agent({ type: 'custom', customConfig: { command } })]
+    const matches = KNOWN_ACP_CLIS.filter((cli) =>
+      findConfiguredAgent(cli, agents),
+    )
+    expect(matches).toEqual([])
+  })
+
   it('matches built-ins by type, custom agents by program, adapter or icon', () => {
     expect(
       findConfiguredAgent(claude, [agent({ type: 'claude' })]),
@@ -590,6 +636,25 @@ describe('scanAndAddAgents', () => {
       alreadyConfigured: true,
     })
     expect(store.agents).toHaveLength(2)
+  })
+
+  it.each([
+    'npx -y @google/gemini-cli --acp',
+    'env GEMINI_MODEL=x gemini --acp',
+  ])('adds no second agent beside one saved as %s', async (command) => {
+    const store = new MemoryStore()
+    const existing = agent({ type: 'custom', customConfig: { command } })
+    store.agents.push(existing)
+    const result = await scanAndAddAgents({
+      store,
+      detect: async () => detected.filter((cli) => cli.kind === 'gemini'),
+    })
+    expect(result.found[0]).toMatchObject({
+      alreadyConfigured: true,
+      configuredAgentId: existing.id,
+    })
+    expect(result.added).toEqual([])
+    expect(store.agents).toEqual([existing])
   })
 
   it('reports a failed create and keeps going', async () => {
