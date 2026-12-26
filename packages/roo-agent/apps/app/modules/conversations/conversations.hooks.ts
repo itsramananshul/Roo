@@ -143,13 +143,22 @@ export function useServerConversations(
   })
 }
 
-export function useDeleteServerConversation() {
+/** The callbacks run even when the list that asked is no longer shown. */
+export function useDeleteServerConversation(
+  callbacks: {
+    onDeleted?: (conversationId: string) => void
+    onFailed?: () => void
+  } = {},
+) {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: deleteServerConversation,
-    onSuccess: () =>
-      queryClient.invalidateQueries({
+    onSuccess: (_result, conversationId) => {
+      callbacks.onDeleted?.(conversationId)
+      return queryClient.invalidateQueries({
         queryKey: [SERVER_CONVERSATIONS_QUERY_KEY],
-      }),
+      })
+    },
+    onError: () => callbacks.onFailed?.(),
   })
 }
