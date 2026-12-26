@@ -31,7 +31,7 @@ export function tomlDamage(raw: string): ConfigDamage | null {
     if (message.startsWith('Inline lists must be a single type')) {
       return {
         line: line + 1,
-        kind: 'has a list that mixes different kinds of values',
+        kind: "has a list that mixes different kinds of values, and Roo can't read those",
         unsupported: true,
       }
     }

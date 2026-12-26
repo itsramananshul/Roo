@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { parse } from 'jsonc-parser'
 
 import { bind } from '../../src/api'
-import { ConfigDamagedError } from '../../src/errors'
+import { ConfigDamagedError, ConfigNotReadableError } from '../../src/errors'
 import type { AgentId } from '../../src/types'
 
 const OLD_URL = 'http://127.0.0.1:1/mcp'
@@ -152,6 +152,32 @@ describe('an OpenCode config with {env:} and {file:}', () => {
     expect((failure as Error).message).not.toContain('FAKEKEY')
     expect(await readFile(configPath, 'utf8')).toBe(damaged)
   })
+
+  test.each([
+    '{env:SERVERS}',
+    '{file:./servers.json}',
+    '"{env:SERVERS}"',
+    'null',
+    '[]',
+  ])(
+    'says that Roo cannot connect when "mcp" is %s, and disconnects',
+    async (value) => {
+      const text = `{\n  "a": 1,\n  "mcp": ${value}\n}\n`
+      await connect(OLD_URL)
+      await writeFile(configPath, text)
+      const failure = await connect(NEW_URL).catch((err: unknown) => err)
+      expect(failure).toBeInstanceOf(ConfigNotReadableError)
+      expect((failure as Error).message).toBe(
+        `Roo can't change ${configPath}: line 3 does not list the servers under "mcp" itself, so Roo can't add itself there. Nothing was changed.`,
+      )
+      const result = await bind(join(root, 'workspace')).disconnect({
+        serverName: 'roo',
+        agent: 'opencode',
+      })
+      expect(result.unlinked).toBe(true)
+      expect(await readFile(configPath, 'utf8')).toBe(text)
+    },
+  )
 
   test('is refused for an agent that has no such placeholders', async () => {
     const text = '{"a": {env:MS}}'

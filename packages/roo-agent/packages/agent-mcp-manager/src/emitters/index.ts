@@ -1,7 +1,7 @@
 import type { ClientConfig } from '../_catalog/types'
 import type { AgentScope, McpServerSpec } from '../types'
 import type { ConfigDamage } from './damage'
-import { jsonAdd, jsonDamage, jsonRead, jsonRemove } from './json'
+import { jsonAdd, jsonDamage, jsonNoRoom, jsonRead, jsonRemove } from './json'
 import { maskPlaceholders, noMask } from './json-text'
 import { resolveShapes } from './shape'
 import { tomlAdd, tomlDamage, tomlRead, tomlRemove } from './toml'
@@ -10,6 +10,8 @@ import { yamlAdd, yamlDamage, yamlRead, yamlRemove } from './yaml'
 export interface EmitterIO {
   /** Null when the whole file can be read. Ask before any other call. */
   damage(raw: string): ConfigDamage | null
+  /** Why nothing can be added to a file that can be read; null when it can. */
+  noRoom?(raw: string): ConfigDamage | null
   read(raw: string): string[]
   /** `switchOn` also turns on an entry that is there but switched off. */
   add(
@@ -55,6 +57,7 @@ export function getEmitter(
   const mask = client.placeholders ? maskPlaceholders : noMask
   return {
     damage: (raw) => jsonDamage(raw, mask),
+    noRoom: (raw) => jsonNoRoom(raw, shapes, mask),
     read: (raw) => jsonRead(raw, shapes, mask),
     add: (raw, name, spec, switchOn) =>
       jsonAdd(raw, name, spec, shapes, mask, switchOn),

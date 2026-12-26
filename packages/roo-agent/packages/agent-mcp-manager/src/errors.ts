@@ -175,15 +175,15 @@ export class ConfigDamagedError extends McpManagerError {
 }
 
 /**
- * Raised when an agent's config file holds something valid that our reader
- * does not know. There is nothing to repair; nothing was written.
+ * Raised when an agent's config file is valid but written in a way Roo cannot
+ * edit. There is nothing to repair; nothing was written.
  */
 export class ConfigNotReadableError extends McpManagerError {
   readonly configPath: string
   readonly line: number
   constructor(configPath: string, { line, kind }: ConfigDamage) {
     super(
-      `Roo can't change ${configPath}: line ${line} ${kind}, and Roo can't read those. Nothing was changed.`,
+      `Roo can't change ${configPath}: line ${line} ${kind}. Nothing was changed.`,
     )
     this.name = 'ConfigNotReadableError'
     this.configPath = configPath

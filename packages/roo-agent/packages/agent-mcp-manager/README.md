@@ -119,7 +119,7 @@ Every error extends `McpManagerError`. `instanceof` checks are safe across modul
 | `UnresolvedConfigPathError` | any verb that needs the on-disk path | Cannot resolve the agent's config file on this OS (e.g., project scope requested without `projectRoot`, env vars unset). |
 | `AgentNotInstalledError` | `link` | Neither the agent's config file nor its parent directory exists on disk. The agent has either not been installed or has been installed but never launched. Fields: `.agent`, `.configPath`, `.parentDir`. Precheck with `isInstalled({agents})` to avoid the throw. |
 | `ConfigDamagedError` | any verb that edits | The config file cannot be read completely. Nothing was written. Fields: `.configPath`, `.line`. The message never quotes the file. |
-| `ConfigNotReadableError` | any verb that edits | The config file holds something valid that the reader does not know, such as a TOML list of mixed types. Nothing was written. Fields: `.configPath`, `.line`. |
+| `ConfigNotReadableError` | any verb that edits | The config file is valid but written in a way that cannot be edited, such as a TOML list of mixed types or an `mcp` block kept in another file. Nothing was written. Fields: `.configPath`, `.line`. |
 | `BrokenConfigLinkError` | any verb that writes | The config file is a link that leads nowhere. Nothing was written. Field: `.configPath`. |
 | `ConfigNotWritableError` | any verb that writes | The config file, or the folder its symlink leads to, is read-only. Nothing was written. Field: `.configPath`. |
 

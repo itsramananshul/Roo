@@ -1,4 +1,10 @@
-import { type ParseError, parse, printParseErrorCode } from 'jsonc-parser'
+import {
+  findNodeAtLocation,
+  type ParseError,
+  parse,
+  parseTree,
+  printParseErrorCode,
+} from 'jsonc-parser'
 
 import type { McpServerSpec } from '../types'
 import { type ConfigDamage, damageAt } from './damage'
@@ -77,4 +83,26 @@ export function jsonRemove(
 ): string {
   const key = transformKey(name, shapes.stdio)
   return editEntry(raw, shapes, key, undefined, jsonText(mask))
+}
+
+/**
+ * Why no server can be added although the file is fine: the block for them
+ * is there but not an object, such as `"mcp": {file:./servers.json}`.
+ */
+export function jsonNoRoom(
+  raw: string,
+  shapes: ResolvedShapes,
+  mask: Mask,
+): ConfigDamage | null {
+  const root = parseTree(mask(raw))
+  const block = root && findNodeAtLocation(root, [shapes.topLevelKey])
+  if (!block || block.type === 'object') return null
+  return {
+    ...damageAt(
+      raw,
+      block.offset,
+      `does not list the servers under "${shapes.topLevelKey}" itself, so Roo can't add itself there`,
+    ),
+    unsupported: true,
+  }
 }

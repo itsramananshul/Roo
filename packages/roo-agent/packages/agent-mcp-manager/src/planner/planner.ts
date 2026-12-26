@@ -70,6 +70,8 @@ export function planLink(
   const agentFile = requireAgentFile(state, input.agent, scope)
   ensureAgentInstalled(input.agent, agentFile)
   const emitter = emitterFor(agentFile)
+  const noRoom = emitter.noRoom?.(agentFile.rawContent)
+  if (noRoom) throw new ConfigNotReadableError(agentFile.configPath, noRoom)
 
   const existing = state.manifest.servers[name]
   const existingKeys = emitter.read(agentFile.rawContent)
