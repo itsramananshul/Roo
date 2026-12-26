@@ -501,15 +501,33 @@ describe.skipIf(!available)('math and plot (real runtime)', () => {
   it('tells an equation that is always true from one without a solution', async () => {
     const solve = async (expr: string) =>
       (await runMath({ action: 'solve', expr }, ctx)).text
-    for (const expr of ['x = x', '2(x+1) = 2x + 2', '(x+1)^2 = x^2+2x+1']) {
-      expect(await solve(expr)).toStartWith('True for every value')
+    for (const expr of [
+      'x = x',
+      '2(x+1) = 2x + 2',
+      '(x+1)^2 = x^2+2x+1',
+      // Without an equals sign: the expression is set to 0.
+      'sin(x)^2 + cos(x)^2 - 1',
+      '(x+1)^2 - x^2 - 2x - 1',
+      '(x+y)^2 - x^2 - 2x*y - y^2',
+    ]) {
+      expect([expr, await solve(expr)]).toEqual([
+        expr,
+        expect.stringMatching(/^True for every value/),
+      ])
     }
     expect(await solve('x + 1 = x')).toContain('No solution found')
     expect(await solve('x = x; y = 2')).toStartWith('y = 2')
     // Not true for x = 1, and not for negative x.
-    for (const expr of ['(x^2-1)/(x-1) = x+1', 'sqrt(x^2) = x']) {
-      expect(await solve(expr)).not.toContain('True for every value')
+    for (const expr of [
+      '(x^2-1)/(x-1) = x+1',
+      'sqrt(x^2) = x',
+      'sqrt(x^2) - x',
+    ]) {
+      const answer = await runMath({ action: 'solve', expr }, ctx)
+      expect(answer.isError).toBeUndefined()
+      expect(answer.text).not.toContain('True for every value')
     }
+    expect(await solve('5')).toContain('No solution found')
   }, 60_000)
 
   it('does not simplify a long equation that it can solve', async () => {
