@@ -60,6 +60,8 @@ export interface FillOptions {
   clear?: boolean
   /** Stops the typing between characters once the calling tool call is stopped. */
   signal?: AbortSignal
+  /** Runs once the field has the keyboard; a throw stops the fill before anything is typed. */
+  beforeTyping?: () => Promise<void>
 }
 
 const SELECT_OPTION_FN = `function(val){
@@ -287,6 +289,7 @@ export class Input {
         await dispatchClick(session, coords.x, coords.y, 'left', 3, 0)
       }
     }
+    await opts.beforeTyping?.()
     await typeFillText(keys, session, backendNodeId, value, opts.signal)
     // Some turn into one a moment later, and then lose or scramble the keys. A
     // page may also be done with the field by now, which is no error.

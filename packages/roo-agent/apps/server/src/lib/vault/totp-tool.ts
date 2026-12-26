@@ -95,6 +95,12 @@ function fieldRefusal(
   return `this field is in a part of the page that belongs to ${field ? origin : 'an unknown site'}, not to ${entry.site} over HTTPS, so no code was filled.`
 }
 
+function notFilled(ref: string, error: unknown) {
+  return errorResult(
+    `totp_fill: could not fill ${ref}: ${error instanceof Error ? error.message : String(error)}`,
+  )
+}
+
 /** The current code, or the next one when this one is about to expire. */
 async function freshCode(
   totpStore: TotpStore,
@@ -143,14 +149,15 @@ export function createTotpToolFactory(
         const entry = chooseEntry(totpStore, url, args.label)
         if (typeof entry === 'string') return errorResult(`totp_fill: ${entry}`)
         const input = ctx.session.input(args.page)
-        try {
+        const checkField = async () => {
           const origin = await input.originOf(args.ref)
           const refusal = fieldRefusal(totpStore, entry, origin)
-          if (refusal) return errorResult(`totp_fill: ${refusal}`)
+          if (refusal) throw new Error(refusal)
+        }
+        try {
+          await checkField()
         } catch (error) {
-          return errorResult(
-            `totp_fill: could not fill ${args.ref}: ${error instanceof Error ? error.message : String(error)}`,
-          )
+          return notFilled(args.ref, error)
         }
         let fresh: { code: string; secondsLeft: number }
         try {
@@ -162,11 +169,15 @@ export function createTotpToolFactory(
         }
         hideValueInSnapshots(fresh.code, HIDE_CODE_MS)
         try {
-          await input.fill(args.ref, fresh.code, { clear: true })
+          // The page may have gone to another site during the wait for the code,
+          // or go there while the field is clicked and cleared.
+          await checkField()
+          await input.fill(args.ref, fresh.code, {
+            clear: true,
+            beforeTyping: checkField,
+          })
         } catch (error) {
-          return errorResult(
-            `totp_fill: could not fill ${args.ref}: ${error instanceof Error ? error.message : String(error)}`,
-          )
+          return notFilled(args.ref, error)
         }
         return textResult(
           `Filled the current ${entry.digits}-digit code for ${entry.site}${entry.label ? ` (${entry.label})` : ''} into ${args.ref}; it is valid for about ${fresh.secondsLeft} more seconds. The code is not shown. Submit the form now.`,
