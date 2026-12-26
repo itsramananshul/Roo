@@ -1,3 +1,4 @@
+import type { BrowserSession } from '@roo/browser-core/core/session'
 import type { PermissionDescriptor } from '@roo/cdp-protocol/domains/browser'
 import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
 import { z } from 'zod/v4'
@@ -12,22 +13,72 @@ import { defineTool, errorResult, textResult } from './framework'
  * this CDP connection lives and drops them when it closes (or on `reset`).
  * They never edit the user's saved site settings.
  *
- * Overrides are browser-wide, but each caller only takes back its own: the
- * overrides are recorded per caller, and `reset` returns just that caller's
- * to "prompt" while another agent still has overrides of its own (the full
- * Browser.resetPermissions only when nobody else does).
+ * Overrides are browser-wide, but each caller only takes back its own. CDP can
+ * only clear all of them at once, and setting one to "prompt" is itself an
+ * override: it hides the user's saved choice and answers the page without
+ * asking. So the tool remembers who set what, clears everything and sets the
+ * other callers' overrides again.
  */
 
-/** Overrides set per caller ('' = no identity), as "origin\u0000permission". */
-const overridesByCaller = new WeakMap<object, Map<string, Set<string>>>()
+interface PermissionOverride {
+  /** '' = no identity. */
+  caller: string
+  origin: string
+  name: PermissionName
+  setting: 'granted' | 'denied'
+}
 
-function callerOverrides(connection: object): Map<string, Set<string>> {
-  let map = overridesByCaller.get(connection)
-  if (!map) {
-    map = new Map()
-    overridesByCaller.set(connection, map)
+interface PermissionOverrides {
+  /** In the order they were set: for one site and permission the last wins. */
+  list: PermissionOverride[]
+  /** The browser drops its overrides on a reconnect, so `list` ends with it. */
+  epoch: number
+  /** Calls of parallel agents run one after another. */
+  queue: Promise<unknown>
+}
+
+const overridesByConnection = new WeakMap<object, PermissionOverrides>()
+
+function connectionOverrides(connection: object): PermissionOverrides {
+  let overrides = overridesByConnection.get(connection)
+  if (!overrides) {
+    overrides = { list: [], epoch: 0, queue: Promise.resolve() }
+    overridesByConnection.set(connection, overrides)
   }
-  return map
+  return overrides
+}
+
+function inTurn<T>(
+  session: BrowserSession,
+  overrides: PermissionOverrides,
+  run: () => Promise<T>,
+): Promise<T> {
+  const result = overrides.queue.then(() => {
+    const epoch = session.connectionEpoch?.() ?? 0
+    if (epoch !== overrides.epoch) {
+      overrides.list = []
+      overrides.epoch = epoch
+    }
+    return run()
+  })
+  overrides.queue = result.catch(() => {})
+  return result
+}
+
+/** Clears every override in the browser, then sets the `kept` ones again. */
+async function replaceOverrides(
+  browser: ProtocolApi['Browser'],
+  overrides: PermissionOverrides,
+  kept: PermissionOverride[],
+): Promise<void> {
+  // Sent together, so the kept ones are missing for as short as possible.
+  await Promise.all([
+    browser.resetPermissions(),
+    ...kept.map(({ origin, name, setting }) =>
+      browser.setPermission({ permission: PERMISSIONS[name], setting, origin }),
+    ),
+  ])
+  overrides.list = kept
 }
 
 /** Model-facing names mapped to W3C PermissionDescriptor names. */
@@ -70,7 +121,7 @@ export function normalizePermissionOrigin(value: string): string | null {
 export const site_permissions = defineTool({
   name: 'site_permissions',
   description:
-    "Answer a website permission request (camera, microphone, geolocation, notifications, clipboard-read/write, midi, ...) without the browser's permission bubble. `set` gives an origin grant, deny or prompt (ask normally) for one permission; `reset` clears every override this tool made. Overrides last until the browser connection restarts and do not change the user's saved site settings. Grant camera, microphone, geolocation or clipboard-read only when the user's task needs it on that exact site; prefer deny or leaving it alone otherwise.",
+    "Answer a website permission request (camera, microphone, geolocation, notifications, clipboard-read/write, midi, ...) without the browser's permission bubble. `set` gives an origin grant or deny for one permission, or prompt to take your override back (the user's own setting applies, or the site asks normally); `reset` clears every override you made. Overrides last until the browser connection restarts and do not change the user's saved site settings. Grant camera, microphone, geolocation or clipboard-read only when the user's task needs it on that exact site; prefer deny or leaving it alone otherwise.",
   input: z
     .object({
       action: z.enum(['set', 'reset']),
@@ -99,34 +150,24 @@ export const site_permissions = defineTool({
       )
     }
     const connection = (ctx.session as { protocol?: object }).protocol ?? {}
-    const byCaller = callerOverrides(connection)
+    const overrides = connectionOverrides(connection)
     const me = ctx.caller?.id ?? ''
     if (args.action === 'reset') {
-      const mine = byCaller.get(me) ?? new Set<string>()
-      byCaller.delete(me)
-      const othersHold = new Set(
-        [...byCaller.values()].flatMap((keys) => [...keys]),
-      )
-      if (othersHold.size === 0) {
-        await browser.resetPermissions()
-        return textResult('Cleared all permission overrides.', { reset: true })
-      }
-      // Another agent's grants stay; only this caller's go back to asking.
-      let cleared = 0
-      for (const key of mine) {
-        if (othersHold.has(key)) continue
-        const [origin, name] = key.split('\u0000') as [string, PermissionName]
-        await browser.setPermission({
-          permission: PERMISSIONS[name],
-          setting: 'prompt',
-          origin,
-        })
-        cleared++
-      }
-      return textResult(
-        `Cleared your ${cleared} permission override(s); other agents' overrides are kept.`,
-        { reset: true, cleared },
-      )
+      return inTurn(ctx.session, overrides, async () => {
+        const kept = overrides.list.filter((o) => o.caller !== me)
+        const cleared = overrides.list.length - kept.length
+        if (kept.length === 0) {
+          await replaceOverrides(browser, overrides, [])
+          return textResult('Cleared all permission overrides.', {
+            reset: true,
+          })
+        }
+        if (cleared > 0) await replaceOverrides(browser, overrides, kept)
+        return textResult(
+          `Cleared your ${cleared} permission override(s); other agents' overrides are kept.`,
+          { reset: true, cleared },
+        )
+      })
     }
 
     if (!args.origin || !args.permission || !args.setting) {
@@ -140,23 +181,35 @@ export const site_permissions = defineTool({
         'site_permissions: origin must be an http(s) URL or origin.',
       )
     }
-    const setting =
-      args.setting === 'grant'
-        ? 'granted'
-        : args.setting === 'deny'
-          ? 'denied'
-          : 'prompt'
-    await browser.setPermission({
-      permission: PERMISSIONS[args.permission],
-      setting,
-      origin,
+    const name = args.permission
+    const choice = args.setting
+    return inTurn(ctx.session, overrides, async () => {
+      const same = (o: PermissionOverride) =>
+        o.origin === origin && o.name === name
+      const others = overrides.list.filter((o) => !(o.caller === me && same(o)))
+      if (choice === 'prompt') {
+        if (others.length < overrides.list.length) {
+          await replaceOverrides(browser, overrides, others)
+        }
+        const held = others.findLast(same)
+        return textResult(
+          held
+            ? `${name} on ${origin}: your override is cleared, but another agent's still applies (${held.setting}).`
+            : `${name} on ${origin}: no override; the user's own setting applies, or the site asks. Reload the page if it already asked.`,
+          { origin, permission: name, setting: held?.setting ?? 'prompt' },
+        )
+      }
+      const setting = choice === 'grant' ? 'granted' : 'denied'
+      await browser.setPermission({
+        permission: PERMISSIONS[name],
+        setting,
+        origin,
+      })
+      overrides.list = [...others, { caller: me, origin, name, setting }]
+      return textResult(
+        `${name} on ${origin}: ${setting}. Reload the page if it already asked.`,
+        { origin, permission: name, setting },
+      )
     })
-    const mine = byCaller.get(me) ?? new Set<string>()
-    mine.add(`${origin}\u0000${args.permission}`)
-    byCaller.set(me, mine)
-    return textResult(
-      `${args.permission} on ${origin}: ${setting}. Reload the page if it already asked.`,
-      { origin, permission: args.permission, setting },
-    )
   },
 })
