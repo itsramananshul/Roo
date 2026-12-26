@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'bun:test'
+import { writeFile } from 'node:fs/promises'
 import {
   buildMacAppsToolSet,
   macAppsToolNames,
@@ -837,6 +838,57 @@ describe('runMacApps refusals', () => {
     expect(hit).toEqual({ mode: 'hit', x: 200, y: 100 })
     expect(fake.calls.some((c) => c.mode === 'click_at')).toBe(false)
   })
+
+  it.each([
+    { image: [800, 600], shrunk: false, corner: [800, 600] },
+    { image: [3200, 2400], shrunk: true, corner: [1600, 1200] },
+  ])(
+    'maps clicks in a $image.0 px wide screenshot to the window',
+    async ({ image, shrunk, corner }) => {
+      const [width, height] = image as [number, number]
+      const fake = fakeRunner((req) => {
+        if (req.mode === 'check') return { trusted: true, screenCapture: true }
+        if (req.mode === 'apps') return APPS
+        if (req.mode === 'window_id')
+          return {
+            id: 5,
+            window: { index: 0, title: 'Untitled' },
+            bounds: { x: 100, y: 100, w: 400, h: 300 },
+          }
+        return {}
+      })
+      let sips: string[] = []
+      const ctx = ctxWith(fake.run, {
+        exec: async (file, args) => {
+          const png = Buffer.alloc(24)
+          png.writeUInt32BE(0x89504e47, 0)
+          png.writeUInt32BE(width, 16)
+          png.writeUInt32BE(height, 20)
+          if (file.endsWith('sips')) sips = args
+          await writeFile(args.at(-1) as string, png)
+          return { ok: true, stdout: '', stderr: '' }
+        },
+      })
+      const shot = await runMacApps(input({ action: 'screenshot' }), ctx)
+      // sips -Z enlarges a smaller picture, so it may only run on larger ones.
+      expect(sips.includes('-Z')).toBe(shrunk)
+      expect(shot.text).toContain(`${corner[0]}x${corner[1]} px image`)
+      await runMacApps(
+        input({
+          action: 'click',
+          x: corner[0],
+          y: corner[1],
+          coordinates: 'screenshot',
+        }),
+        ctx,
+      )
+      expect(fake.calls.at(-1)).toMatchObject({
+        mode: 'click_at',
+        x: 500,
+        y: 400,
+      })
+    },
+  )
 
   it('waits until the element appears, and stops on abort', async () => {
     let polls = 0
