@@ -124,8 +124,10 @@ const WatchCard: FC<{
     update.mutate(
       { id: watch.id, patch: { enabled } },
       {
-        onError: (error) =>
-          logError(error, { message: 'Failed to toggle a page watch' }),
+        onError: (error) => {
+          toast.error('Couldn’t update the watch. Please try again.')
+          logError(error, { message: 'Failed to toggle a page watch' })
+        },
       },
     )
   }
@@ -301,10 +303,14 @@ export const WatchesPanel: FC<WatchesPanelProps> = ({ focusWatchId }) => {
               onClick={() => {
                 if (deleteId) {
                   remove.mutate(deleteId, {
-                    onError: (error) =>
+                    onError: (error) => {
+                      toast.error(
+                        'Couldn’t delete the watch. Please try again.',
+                      )
                       logError(error, {
                         message: 'Failed to delete a page watch',
-                      }),
+                      })
+                    },
                   })
                 }
                 setDeleteId(null)
