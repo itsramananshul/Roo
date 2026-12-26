@@ -21,7 +21,7 @@ const AttachedTabs: FC<AttachedTabsProps> = ({ tabs }) => {
         {tabs.map((tab, idx) => (
           <div
             key={tab.id || idx}
-            className="flex items-center gap-1.5 rounded-md border border-border/50 bg-accent/50 px-2 py-1"
+            className="flex items-center gap-1.5 rounded-md border border-border/50 bg-background px-2 py-1 text-foreground"
           >
             {tab.favIconUrl ? (
               <img
@@ -44,17 +44,13 @@ const AITabActionCard: FC<{ action: AITabAction }> = ({ action }) => {
   return (
     <div className="flex flex-col gap-2">
       <div className="flex items-center gap-2">
-        <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[var(--accent-orange)]/10">
-          <FileText className="h-4 w-4 text-[var(--accent-orange)]" />
+        <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-white/15">
+          <FileText className="h-4 w-4 text-white" />
         </div>
         <div className="flex-1">
-          <div className="font-medium text-foreground text-sm">
-            {action.name}
-          </div>
+          <div className="font-medium text-sm">{action.name}</div>
           {action.description && (
-            <div className="text-muted-foreground text-xs">
-              {action.description}
-            </div>
+            <div className="text-xs">{action.description}</div>
           )}
         </div>
       </div>
@@ -68,10 +64,10 @@ const RooActionCard: FC<{ action: RooAction }> = ({ action }) => (
   // no longer labels it.
   <div className="flex flex-col gap-2">
     <div className="flex items-start gap-2">
-      <div className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-lg bg-[var(--accent-orange)]/10">
-        <Bot className="h-4 w-4 text-[var(--accent-orange)]" />
+      <div className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-lg bg-white/15">
+        <Bot className="h-4 w-4 text-white" />
       </div>
-      <div className="flex-1 text-foreground text-sm">{action.message}</div>
+      <div className="flex-1 text-sm">{action.message}</div>
     </div>
     {action.tabs ? <AttachedTabs tabs={action.tabs} /> : null}
   </div>
