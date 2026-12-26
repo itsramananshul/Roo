@@ -288,6 +288,7 @@ describe('selfHealMcpLinks', () => {
         expect(await readFile(claudeConfigPath, 'utf8')).toContain('9105')
         expect(logged).toHaveLength(1)
         expect(logged[0]).toContain('codex')
+        expect(logged[0]).toContain(codexConfig)
         expect(logged[0]).not.toContain('FAKEKEY')
         if (problem !== 'locked') {
           expect((await readFile(codexConfig)).equals(unreadable)).toBe(true)

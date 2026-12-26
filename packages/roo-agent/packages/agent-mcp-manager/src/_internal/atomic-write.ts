@@ -1,6 +1,7 @@
 import * as fsp from 'node:fs/promises'
 import * as path from 'node:path'
 import { BrokenConfigLinkError, ConfigNotWritableError } from '../errors'
+import { isUtf8Text } from './config-encoding'
 
 const NEW_FILE_MODE = 0o600
 
@@ -119,10 +120,13 @@ export async function refuseMissingTarget(file: string): Promise<void> {
  */
 export async function readFileWithExistence(
   file: string,
-): Promise<{ content: string; exists: boolean }> {
+): Promise<{ content: string; exists: boolean; notUtf8?: true }> {
   try {
-    const content = await fsp.readFile(file, 'utf8')
-    return { content, exists: true }
+    const bytes = await fsp.readFile(file)
+    const content = bytes.toString('utf8')
+    return isUtf8Text(bytes)
+      ? { content, exists: true }
+      : { content, exists: true, notUtf8: true }
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
       return { content: '', exists: false }

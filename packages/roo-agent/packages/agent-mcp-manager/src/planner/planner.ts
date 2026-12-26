@@ -21,6 +21,7 @@ import {
   AgentNotSupportedError,
   ConfigDamagedError,
   ConfigNotReadableError,
+  ConfigNotUtf8Error,
   ForeignEntryError,
   InvalidServerSpecError,
   UnsupportedTransportError,
@@ -402,6 +403,8 @@ export function planRescan(
 
 /** The emitter for `file`. Throws when the file cannot be read completely. */
 function emitterFor(file: AgentFileState): EmitterIO {
+  // First, as such a file can look damaged too.
+  if (file.notUtf8) throw new ConfigNotUtf8Error(file.configPath)
   const emitter = getEmitter(getCatalogEntry(file.agent), file.scope)
   const damage = emitter.damage(file.rawContent)
   if (damage?.unsupported) {
