@@ -68,6 +68,10 @@ async function readGrepFileContent(
   }
 }
 
+function withoutCarriageReturn(line: string): string {
+  return line.endsWith('\r') ? line.slice(0, -1) : line
+}
+
 function searchFileLines(
   filePath: string,
   lines: string[],
@@ -77,7 +81,10 @@ function searchFileLines(
 ): GrepMatch[] {
   const matchIndices: number[] = []
   for (let i = 0; i < lines.length && matchIndices.length < maxMatches; i++) {
-    if (regex.test(lines[i])) {
+    // With Windows line breaks each line still ends in \r. `foo$` must match
+    // without it, and a search for \r itself must still find it.
+    const line = withoutCarriageReturn(lines[i])
+    if (regex.test(line) || (line !== lines[i] && regex.test(lines[i]))) {
       matchIndices.push(i)
     }
   }
@@ -101,7 +108,7 @@ function searchFileLines(
     .map((i) => ({
       file: filePath,
       lineNum: i + 1,
-      line: lines[i],
+      line: withoutCarriageReturn(lines[i]),
       isMatch: matchSet.has(i),
     }))
 }
