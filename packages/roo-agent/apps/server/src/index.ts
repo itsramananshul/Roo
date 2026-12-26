@@ -21,6 +21,7 @@ import { CommanderError } from 'commander'
 import { loadServerConfig } from './config'
 import { installAiSdkWarningLogger } from './lib/ai-sdk-warnings'
 import { logger } from './lib/logger'
+import { addLoopbackToNoProxy } from './lib/loopback-no-proxy'
 import { isPortInUseError } from './lib/port-binding'
 import { Application } from './main'
 
@@ -35,6 +36,7 @@ process.on('unhandledRejection', (reason) => {
 })
 
 installAiSdkWarningLogger()
+addLoopbackToNoProxy()
 
 const configResult = loadServerConfig()
 
