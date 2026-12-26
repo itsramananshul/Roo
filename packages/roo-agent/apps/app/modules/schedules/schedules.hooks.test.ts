@@ -27,6 +27,9 @@ mock.module('@/lib/schedules/retry', () => ({
 mock.module('@/lib/schedules/createAlarmFromJob', () => ({
   createAlarmFromJob: async () => {},
 }))
+mock.module('@/lib/schedules/thisWorker', () => ({
+  browserProfileId: async () => 'p',
+}))
 globalThis.chrome = {
   alarms: { clear: async (name: string) => alarms.delete(name) },
 } as unknown as typeof chrome
