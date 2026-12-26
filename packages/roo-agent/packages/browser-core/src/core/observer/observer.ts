@@ -2,7 +2,7 @@ import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
 import type { FrameId } from '../connection'
 import type { PageManager } from '../pages'
 import { diffSnapshotObservations, type SnapshotDiff } from '../snapshot/diff'
-import { type DocumentId, RefMap } from '../snapshot/refs'
+import { type DocumentId, type RefEntry, RefMap } from '../snapshot/refs'
 import { renderSnapshot } from '../snapshot/render'
 import { fetchAxTree } from './ax-tree'
 import { findCursorHits } from './cursor-augment'
@@ -99,7 +99,26 @@ export class Observer {
     // Node ids only count within one process: with the frame gone, the same
     // number is some other element of the main page.
     if (frameSession !== entry.frameSession) throw staleRefError(entry)
-    return resolveRefEntry(session, entry)
+    const element = await resolveRefEntry(session, entry)
+    // They start over in another process too: on another site, the same number
+    // is some other element. Looked up last, so that a page that moved on while
+    // the element was resolved is noticed as well.
+    if (!(await this.showsDocumentOf(entry, session))) {
+      throw staleRefError(entry)
+    }
+    return element
+  }
+
+  /** Whether the ref's frame still shows the very document it was read from. */
+  private async showsDocumentOf(
+    entry: RefEntry,
+    session: ProtocolApi,
+  ): Promise<boolean> {
+    if (entry.documentId === undefined) return false
+    const documents = await this.readFrameDocuments(session).catch(
+      () => undefined,
+    )
+    return documents?.get(entry.frameId) === entry.documentId
   }
 
   /**

@@ -29,12 +29,16 @@ function button(name: string, backendDOMNodeId: number): AXNode {
 }
 
 /** One process: its accessibility tree, and every node id in it resolves. */
-function processSession(frameId: string, nodes: () => AXNode[]): ProtocolApi {
+function processSession(
+  frameId: string,
+  nodes: () => AXNode[],
+  loader = () => 'doc',
+): ProtocolApi {
   return {
     Target: { setAutoAttach: async () => ({}) },
     Page: {
       getFrameTree: async () => ({
-        frameTree: { frame: { id: frameId, loaderId: `${frameId}-doc` } },
+        frameTree: { frame: { id: frameId, loaderId: loader() } },
       }),
     },
     DOM: {
@@ -69,10 +73,17 @@ async function pageWithCrossSiteFrame() {
       button('Delete file 1', 11),
     ),
   }
-  const frame = { nodes: tree(button('Accept', 10), button('No thanks', 11)) }
+  const frame = {
+    nodes: tree(button('Accept', 10), button('No thanks', 11)),
+    loader: 'banner-doc',
+  }
   const sessions: Record<string, ProtocolApi> = {
     'page-session': processSession('main', () => page.nodes),
-    'frame-session': processSession('banner', () => frame.nodes),
+    'frame-session': processSession(
+      'banner',
+      () => frame.nodes,
+      () => frame.loader,
+    ),
   }
   const handlers: Record<string, (params: unknown) => void> = {}
   const cdp = {
@@ -114,6 +125,16 @@ describe('frames from another site', () => {
     expect((await observer.resolveRef(ref)).backendNodeId).toBe(11)
 
     removeFrame()
+
+    await expect(observer.resolveRef(ref)).rejects.toThrow(/Stale ref/)
+  })
+
+  test('a ref is stale once the frame shows another page', async () => {
+    const { observer, frame } = await pageWithCrossSiteFrame()
+    const ref = refOf((await observer.snapshot()).text, 'No thanks')
+
+    frame.nodes = tree(button('Pay', 11))
+    frame.loader = 'other-doc'
 
     await expect(observer.resolveRef(ref)).rejects.toThrow(/Stale ref/)
   })

@@ -9,6 +9,8 @@ export interface RefEntry {
   /** The name is the element's text; the page itself gives it no accessible name. */
   nameFromText?: boolean
   frameId: FrameId | undefined
+  /** The document the element is in; missing when it changed during the capture. */
+  documentId?: DocumentId
   /** Session of a frame with its own process; its node ids are void elsewhere. */
   frameSession?: string
 }
@@ -81,6 +83,7 @@ export class RefMap {
       name: node.name,
       ...(node.nameFromText && { nameFromText: true }),
       frameId: node.frameId,
+      ...(node.documentId !== undefined && { documentId: node.documentId }),
       ...(node.frameSession && { frameSession: node.frameSession }),
     })
     return ref
