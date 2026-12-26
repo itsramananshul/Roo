@@ -11,7 +11,8 @@
  *
  * Signs and lone letters prove nothing: "10 ½" is "10 Ω" in an old Mac file.
  * They count only in a text that also has a clear letter in a normal word, or
- * an apostrophe inside one as in "don’t": older files have neither there.
+ * an apostrophe as in "don’t". Other apostrophes, dashes and dots need such
+ * proof as well, or a pair of quotes.
  */
 
 const LOWER = 'a-zß-öø-ÿ'
@@ -341,10 +342,20 @@ const PAIRS = new Set(
   ),
 )
 
-/** Quotes that fit prove that dashes and dots are right too, not numbers. */
-const QUOTES = '’‘“”„‚'
-const PUNCTUATION = `${QUOTES}–—…•`
-const APOSTROPHE = /^[a-z]’[a-z]/
+const PUNCTUATION = '’‘“”„‚–—…•'
+/** A pair of quotes proves that other quotes, dashes and dots are right. */
+const QUOTED = new RegExp(
+  `${START}(?:“[^“”]{1,300}”|„[^“”„]{1,300}“)${END}`,
+  'y',
+)
+/**
+ * An apostrophe proves signs too, but only where no "í" can stand: that is the
+ * same byte in old Mac files, so "d’as" is "días" and "it’s" could be a word.
+ */
+const APOSTROPHE = new RegExp(
+  `(?:(?<=[a-z]n)’t|(?<=${START}(?:[Yy]ou|[Ww]e|[Tt]hey))’(?:ll|re|ve)|(?<=${START}I)’(?:ll|ve|m))${END}`,
+  'y',
+)
 const IS_LETTER = new RegExp(`[${LETTER}]`)
 const LONGEST_HALF = 40
 const NORMAL_WORD = new RegExp(`^[${LETTER}][${LOWER}œ]{2,}$`)
@@ -370,7 +381,7 @@ const MAYBE_SIGN = new RegExp(
 /** Beginnings and ends of words that no sign beside a word looks like. */
 const WORD_START = new RegExp(
   [
-    `é[${LOWER}]{2}|êt(?:re|es)${END}|œuvr|œuf|îles?${END}`,
+    `é(?!da)[${LOWER}]{2}|êt(?:re|es)${END}|œuvr|œuf|îles?${END}`,
     `öff|öpp|över(?![is])|öst(?:er|lig)|önsk|über|übrig(?!h)|üblich|übung`,
     `änd|ähn|ält|även|ännu|ärz|äu[sß]|åpn|års?${END}|åter${END}|ålder|åbn`,
     `ændr|ældre|ønsk|økon|øvre|øverst|østlig`,
@@ -437,7 +448,6 @@ export function decodeWesternText(bytes: Uint8Array): string | null {
   const isDoubtful = new Uint8Array(256)
   let hasQuote = false
   let hasWord = false
-  let needsQuote = false
   let needsWord = false
   let previousLetter = -2
 
@@ -460,10 +470,9 @@ export function decodeWesternText(bytes: Uint8Array): string | null {
       previousLetter = i
     }
     if (rule.isPunctuation) {
-      needsQuote = true
-      if (!isClear || i >= cutAt || !QUOTES.includes(text[i])) continue
-      hasQuote = true
-      hasWord ||= APOSTROPHE.test(text.slice(i - 1, i + 2))
+      if (i >= cutAt || hasWord) continue
+      hasQuote ||= fitsAt(QUOTED, text, i)
+      hasWord = fitsAt(APOSTROPHE, text, i)
       continue
     }
     needsWord = true
@@ -473,7 +482,7 @@ export function decodeWesternText(bytes: Uint8Array): string | null {
     hasWord ||= isClear && isInNormalWord(text, i)
   }
 
-  const hasProof = needsWord ? hasWord : hasQuote || !needsQuote
+  const hasProof = hasWord || (hasQuote && !needsWord)
   return hasProof && isEachBacked(isDoubtful, isClearlyUsed) ? text : null
 }
 
@@ -497,7 +506,8 @@ function isInNormalWord(text: string, index: number): boolean {
   if (SIGN_LETTERS.includes(letter) && word.split(letter).length > 2) {
     return false
   }
-  if (/\d/.test(`${text[start - 1]}${text[end]}`)) return false
+  // Beside a quote it could be a longer word: "s’éovou" is Czech "síťovou".
+  if (/[\d’‘“]/.test(`${text[start - 1]}${text[end]}`)) return false
   if (index === start) return fitsAt(WORD_START, text, index)
   if (index === end - 1) {
     return fitsAt(WORD_END, text, index) && !fitsAt(MAYBE_SIGN, text, index)
