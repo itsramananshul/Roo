@@ -71,9 +71,13 @@ const KIND_ICON = {
 
 /**
  * The whole question, however long. It scrolls by itself, so the buttons and
- * the message box stay in reach, and says so: a Mac hides the scroll bar.
+ * the message box stay in reach, and says so: a Mac hides the scroll bar. On
+ * a low panel it gives way to the rest of the card (11.5rem of the 60vh above).
  */
-const QuestionText: FC<{ text: string }> = ({ text }) => {
+const QuestionText: FC<{ text: string; incomplete?: boolean }> = ({
+  text,
+  incomplete,
+}) => {
   const box = useRef<HTMLParagraphElement>(null)
   const [scrolls, setScrolls] = useState(false)
   useEffect(() => {
@@ -89,12 +93,16 @@ const QuestionText: FC<{ text: string }> = ({ text }) => {
     <>
       <p
         ref={box}
-        className="max-h-[28vh] overflow-y-auto whitespace-pre-wrap text-foreground text-sm [overflow-wrap:anywhere]"
+        className="max-h-[max(3.5rem,min(28vh,60vh_-_11.5rem))] overflow-y-auto whitespace-pre-wrap text-foreground text-sm [overflow-wrap:anywhere]"
       >
         {text}
       </p>
-      {scrolls && (
-        <p className="mt-1 text-muted-foreground">Scroll to read all of it.</p>
+      {(scrolls || incomplete) && (
+        <p className="mt-1 text-muted-foreground">
+          {incomplete
+            ? 'Too long to show in full, so it cannot be approved.'
+            : 'Scroll to read all of it.'}
+        </p>
       )}
     </>
   )
@@ -129,7 +137,7 @@ export const AskUserCard: FC<{ request: AskUserRequest }> = ({ request }) => {
         <Icon className="h-3.5 w-3.5" />
         {askUserTitle(request.kind)}
       </div>
-      <QuestionText text={request.question} />
+      <QuestionText text={request.question} incomplete={request.incomplete} />
       {request.page && (request.page.title || request.page.url) && (
         <p
           className="mt-1 truncate text-muted-foreground"
