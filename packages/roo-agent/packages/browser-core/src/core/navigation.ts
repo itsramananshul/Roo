@@ -1,3 +1,4 @@
+import type { NavigateResult } from '@roo/cdp-protocol/domains/page'
 import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
 import { TIMEOUTS } from '@roo/shared/constants/timeouts'
 import type { PageManager } from './pages'
@@ -21,6 +22,12 @@ export interface LoadState {
    * the browser holds every read of the page, so callers should not try one.
    */
   awaitingResponse?: boolean
+  /** back/forward had no page to go to; nothing was navigated. */
+  noHistory?: boolean
+  /** The browser's error when the address could not be loaded, e.g. net::ERR_NAME_NOT_RESOLVED. */
+  failed?: string
+  /** The address is a file: it downloads and the page stays where it was. */
+  download?: boolean
 }
 
 /** Calls `listener` when a JavaScript dialog is (or becomes) open on the page; returns an unsubscribe. */
@@ -226,7 +233,12 @@ export class Navigation {
     const { session } = await this.pages.getSession(this.pageId, {
       allowUnresponsive: true,
     })
-    return this.navigateAndWait(session, session.Page.reload(), '', opts)
+    return this.navigateAndWait(
+      session,
+      session.Page.reload().then(() => undefined),
+      '',
+      opts,
+    )
   }
 
   async back(opts: LoadWaitOptions = {}): Promise<LoadState> {
@@ -251,10 +263,15 @@ export class Navigation {
     })
     const { currentIndex, entries } = await session.Page.getNavigationHistory()
     const entry = entries[currentIndex + step]
-    if (!entry) return waitForLoad(session, opts, this.watchDialog)
+    if (!entry) {
+      const load = await waitForLoad(session, opts, this.watchDialog)
+      return { ...load, noHistory: true }
+    }
     return this.navigateAndWait(
       session,
-      session.Page.navigateToHistoryEntry({ entryId: entry.id }),
+      session.Page.navigateToHistoryEntry({ entryId: entry.id }).then(
+        () => undefined,
+      ),
       entry.url,
       opts,
     )
@@ -262,7 +279,7 @@ export class Navigation {
 
   private async navigateAndWait(
     session: ProtocolApi,
-    request: Promise<unknown>,
+    request: Promise<NavigateResult | undefined>,
     url: string,
     opts: LoadWaitOptions,
   ): Promise<LoadState> {
@@ -272,6 +289,13 @@ export class Navigation {
       opts,
       this.watchDialog,
     )
-    return early ?? waitForLoad(session, opts, this.watchDialog)
+    if (early) return early
+    // Answered already, so this does not wait. Page.navigate reports a failed
+    // load or a download here and nowhere else.
+    const answer = await request
+    const load = await waitForLoad(session, opts, this.watchDialog)
+    if (answer?.isDownload) return { ...load, download: true }
+    if (answer?.errorText) return { ...load, failed: answer.errorText }
+    return load
   }
 }
