@@ -93,4 +93,12 @@ describe('branchOriginFromSummaries', () => {
     expect(branchOriginFromSummaries(summaries, 'unsaved')).toBeNull()
     expect(branchOriginFromSummaries(summaries, 'orphan')).toBeNull()
   })
+
+  it('reads a message of an older version, without parts', () => {
+    const message = { id: 'old', role: 'user' } as unknown as UIMessage
+    expect([messageRawText(message), messagePlainText(message)]).toEqual([
+      '',
+      '',
+    ])
+  })
 })

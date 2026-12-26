@@ -21,6 +21,7 @@
 
 import { unwrapRooToolCall } from '@roo/shared/mcp/agent-tool-call'
 import type { UIMessage } from 'ai'
+import { partsOf } from '../../agent/message-validation'
 import {
   type ConversationStore,
   DbConversationStore,
@@ -464,7 +465,7 @@ function describeAct(
 }
 
 function messageText(message: UIMessage): string {
-  return message.parts
+  return partsOf(message)
     .map((part) => (part.type === 'text' ? part.text : ''))
     .filter(Boolean)
     .join('\n')
@@ -549,7 +550,7 @@ function recordAssistantMessage(
   message: UIMessage,
   state: RecorderState,
 ): void {
-  for (const part of message.parts) {
+  for (const part of partsOf(message)) {
     if (part.type === 'text' && part.text.trim()) {
       state.outcome = part.text.trim()
       continue

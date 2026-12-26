@@ -262,4 +262,9 @@ describe('data URL blobs', () => {
     expect(isPdfBytes(new TextEncoder().encode('%PDF-1.4'))).toBe(true)
     expect(isPdfBytes(new TextEncoder().encode('%PD'))).toBe(false)
   })
+
+  it('finds no files in a message of an older version, without parts', () => {
+    const message = { id: 'old', role: 'user' } as unknown as UIMessage
+    expect(findFilePartTargets(message)).toEqual([])
+  })
 })

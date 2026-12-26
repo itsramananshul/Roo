@@ -62,4 +62,12 @@ describe('shortenHistory', () => {
       /[\uD800-\uDBFF](?![\uDC00-\uDFFF])/,
     )
   })
+
+  it('reads messages of an older version, without parts', () => {
+    const old = { id: 'old', role: 'user', content: 'hi' } as never
+    const chat = [old, say('1', 'x'.repeat(5_000)), say('2', '?')]
+    const short = shortenHistory(chat, 1_000)
+    expect(short.map((message) => message.id)).toEqual(['old', '1', '2'])
+    expect(shortenHistory(chat, 1).at(-1)).toEqual(chat[2])
+  })
 })

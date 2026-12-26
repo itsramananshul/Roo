@@ -5,6 +5,7 @@
  */
 
 import type { UIMessage } from 'ai'
+import { partsOf } from '../../../agent/message-validation'
 
 const EXCERPT_CHARS = 500
 const CUT_NOTE =
@@ -41,11 +42,11 @@ export function shortenHistory(
 }
 
 function sizeOf(message: UIMessage): number {
-  return JSON.stringify(message.parts).length
+  return JSON.stringify(partsOf(message)).length
 }
 
 function excerptOf(message: UIMessage): UIMessage {
-  const text = message.parts
+  const text = partsOf(message)
     .flatMap((part) => (part.type === 'text' ? [part.text] : []))
     .join('\n')
     .slice(0, EXCERPT_CHARS)

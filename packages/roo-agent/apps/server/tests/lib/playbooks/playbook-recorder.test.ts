@@ -346,4 +346,14 @@ describe('playbook recorder', () => {
       'Search GitHub for bun issues',
     )
   })
+
+  test('records a chat with messages of an older version, without parts', () => {
+    const old = [
+      { id: 'old-u', role: 'user', content: 'hi' },
+      { id: 'old-a', role: 'assistant', content: 'hello' },
+    ] as never[]
+    expect(recordPlaybookFromMessages([...old, ...NATIVE_RUN])).toEqual(
+      recordPlaybookFromMessages(NATIVE_RUN),
+    )
+  })
 })

@@ -1,5 +1,6 @@
 import type { UIMessage } from 'ai'
 import dayjs from 'dayjs'
+import { partsOf } from '@/modules/chat/message-parts'
 import type { SidepanelChatTarget } from '@/modules/chat/sidepanel-chat-targets'
 import type {
   GroupedConversations,
@@ -30,7 +31,7 @@ export const extractLastUserMessage = (messages: UIMessage[]): string => {
 
   if (!lastUserMessage) return 'New conversation'
 
-  const textParts = lastUserMessage.parts.filter((p) => p.type === 'text')
+  const textParts = partsOf(lastUserMessage).filter((p) => p.type === 'text')
   const text = textParts.map((p) => (p as { text: string }).text).join(' ')
 
   return text || 'New conversation'

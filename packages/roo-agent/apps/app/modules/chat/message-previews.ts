@@ -1,4 +1,5 @@
 import type { FileUIPart, UIMessage } from 'ai'
+import { partsOf } from './message-parts'
 
 /**
  * Finds what in a message deserves an inline preview: attached file parts,
@@ -205,7 +206,7 @@ export function findTextPreviewTargets(text: string): PreviewTarget[] {
 
 /** Preview targets for a message's attached file parts. */
 export function findFilePartTargets(message: UIMessage): PreviewTarget[] {
-  return message.parts
+  return partsOf(message)
     .filter((part): part is FileUIPart => part.type === 'file')
     .slice(0, MAX_PREVIEWS_PER_MESSAGE)
     .map((part, index) => {

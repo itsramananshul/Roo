@@ -1,4 +1,5 @@
 import type { DynamicToolUIPart, ToolUIPart, UIMessage } from 'ai'
+import { partsOf } from '@/modules/chat/message-parts'
 import type {
   ExecutionStepApproval,
   ExecutionStepRecord,
@@ -118,7 +119,7 @@ export function getMessageText(
 ): string {
   if (!message) return ''
 
-  return message.parts
+  return partsOf(message)
     .filter((part) => part.type === 'text')
     .map((part) => part.text)
     .join('\n\n')
@@ -140,7 +141,7 @@ export function normalizeExecutionSteps(args: {
   )
 
   const steps = assistantMessage
-    ? assistantMessage.parts.flatMap((part, index) => {
+    ? partsOf(assistantMessage).flatMap((part, index) => {
         if (!isExecutionToolPart(part)) return []
         const existingStep = previousStepsById.get(part.toolCallId)
         return [createStepRecord(part, index, nowIso, existingStep)]

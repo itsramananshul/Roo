@@ -57,7 +57,7 @@ export class ForkUnavailableError extends Error {
  * (edit draft, Replay, Copy).
  */
 export function messageRawText(message: Pick<UIMessage, 'parts'>): string {
-  return message.parts
+  return partsOf(message)
     .map((part) => (part.type === 'text' ? part.text : ''))
     .filter(Boolean)
     .join('\n')
@@ -69,7 +69,7 @@ export function messageRawText(message: Pick<UIMessage, 'parts'>): string {
  * that is shown, copied or sent.
  */
 export function messagePlainText(message: Pick<UIMessage, 'parts'>): string {
-  return message.parts
+  return partsOf(message)
     .map((part) => (part.type === 'text' ? part.text : ''))
     .filter(Boolean)
     .join('\n')
