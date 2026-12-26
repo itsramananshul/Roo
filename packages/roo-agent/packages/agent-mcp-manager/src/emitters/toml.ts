@@ -1,6 +1,7 @@
 import TOML from '@iarna/toml'
 
 import type { McpServerSpec } from '../types'
+import type { ConfigDamage } from './damage'
 import { editEntry, readSettings } from './keep'
 import { type ResolvedShapes, transformKey } from './shape'
 import { tomlText } from './toml-text'
@@ -17,6 +18,22 @@ function parseDoc(raw: string): Record<string, unknown> {
   const text = raw.replace(/^\uFEFF/, '')
   if (!text.trim()) return {}
   return TOML.parse(text) as Record<string, unknown>
+}
+
+export function tomlDamage(raw: string): ConfigDamage | null {
+  try {
+    parseDoc(raw)
+    return null
+  } catch (err) {
+    // `line` counts from 0. The message quotes the file, so it goes no further.
+    const { message, line = 0 } = err as { message: string; line?: number }
+    const kind = message.startsWith('Unterminated string')
+      ? 'a quote is not closed'
+      : message.startsWith("Can't redefine")
+        ? 'a setting is there twice'
+        : 'it is not valid TOML'
+    return { line: line + 1, kind }
+  }
 }
 
 export function tomlRead(raw: string, shapes: ResolvedShapes): string[] {
