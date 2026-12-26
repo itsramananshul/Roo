@@ -40,6 +40,7 @@ export type {
   AcpRuntimeTurnResultError,
   AcpRuntimeUsageBreakdown,
   AcpRuntimeUsageCost,
+  AcpxAgentStart,
   AcpxLanguageModelOptions,
   AcpxMcpServerConfig,
   AcpxMcpServerHttp,

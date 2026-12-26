@@ -60,29 +60,74 @@ export const CALL_BUDGET_MARGIN_MS = 30_000
 
 export const OPENCODE_CONFIG_CONTENT_ENV = 'OPENCODE_CONFIG_CONTENT'
 
-/** The custom agent runs OpenCode, by saved brand icon or by its program. */
+/**
+ * The custom agent runs OpenCode, by saved brand icon or by its program. A
+ * script of the user's can still hide it; see `isOpenCode` in opencode-asking.
+ */
 export function isOpenCodeAgent(agent: AcpAgentDefinition): boolean {
   if (agent.type !== 'custom' || !agent.customConfig) return false
   if (agent.customConfig.icon === 'opencode') return true
-  let words: string[]
+  return startsOpenCode(agent.customConfig.command)
+}
+
+function startsOpenCode(command: string): boolean {
   try {
-    words = splitCommandLine(agent.customConfig.command)
+    return areOpenCode(splitCommandLine(command))
   } catch {
     return false
   }
-  const [program = '', ...rest] = words
-  if (isOpenCodeName(programName(program))) return true
-  if (!PROGRAM_STARTERS.has(programName(program))) return false
-  const started = rest
-    .flatMap((word) => word.split(/\s+/))
-    .find((word) => !/^-|=/.test(word) && !STARTER_WORDS.has(word))
-  return started !== undefined && isOpenCodeName(programName(started))
 }
 
-/** Programs that start another one, which their arguments name. */
-const PROGRAM_STARTERS = new Set(
-  'npx bunx pnpx npm pnpm yarn bun node deno env sh bash zsh cmd'.split(' '),
-)
+function areOpenCode([first = '', ...rest]: string[]): boolean {
+  const program = programName(first)
+  if (isOpenCodeName(program)) return true
+  const withValue = PROGRAM_STARTERS[program]?.split(' ')
+  if (!withValue) return false
+  const index = rest.findIndex(
+    (word, at) =>
+      !/^-|=/.test(word) &&
+      !STARTER_WORDS.has(word) &&
+      !(at > 0 && withValue.includes(rest[at - 1] ?? '')),
+  )
+  const started = rest[index]
+  if (started === undefined) return false
+  // A command line for a shell. The last command is the one that stays.
+  if (/\s/.test(started)) {
+    const last = started.split(/&&|[;\n]/).findLast((part) => part.trim())
+    return startsOpenCode(
+      (last ?? '').split('|')[0]?.replace(/^\s*&/, '') ?? '',
+    )
+  }
+  return areOpenCode(rest.slice(index))
+}
+
+/**
+ * Programs that start another one, which their arguments name, with those of
+ * their options that have a value of their own.
+ */
+const PROGRAM_STARTERS: Record<string, string> = {
+  npx: '--registry -p --package -w --workspace',
+  bunx: '-p --package',
+  pnpx: '--package',
+  npm: '--registry -p --package -w --workspace --prefix',
+  pnpm: '--registry --package -C --dir --filter',
+  yarn: '--cwd -p --package',
+  bun: '--cwd -p --package',
+  node: '-r --require --import',
+  deno: '',
+  env: '-u --unset -C --chdir',
+  nice: '-n',
+  nohup: '',
+  sudo: '-u --user -g --group',
+  exec: '',
+  sh: '',
+  bash: '',
+  zsh: '',
+  cmd: '',
+  pwsh: '-ExecutionPolicy -WorkingDirectory',
+  powershell: '-ExecutionPolicy',
+  wsl: '-d --distribution -u --user --cd',
+}
 const STARTER_WORDS = new Set(['exec', 'x', 'dlx', 'run', '/c', '/d', '/s'])
 
 function programName(word: string): string {
@@ -91,9 +136,9 @@ function programName(word: string): string {
     .toLowerCase()
 }
 
-/** `opencode`, or its package `opencode-ai`, with or without a version. */
+/** `opencode`, `opencode2` or the package `opencode-ai`, also with a version. */
 function isOpenCodeName(name: string): boolean {
-  return /^opencode(-ai)?(@.*)?$/.test(name)
+  return /^opencode(2|-ai)?(@.*)?$/.test(name)
 }
 
 /** Process environment that lifts the CLI's MCP tool-call limits. */

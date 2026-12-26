@@ -19,6 +19,9 @@ import type { AcpAgentDefinition } from '../../../../src/lib/agents/agent-types'
 import { HOST_ACP_ADAPTER_CONFIG } from '../../../../src/lib/agents/host-acp/config'
 import { resolveAcpSpawnCommand } from '../../../../src/lib/agents/host-acp/launcher'
 import { ROO_TOOL_LEASE_HEADER } from '../../../../src/lib/browser-tool-lease'
+import { useNoRealAgents } from './fixtures/no-real-agents'
+
+useNoRealAgents()
 
 /**
  * Windows wraps an agent command in a node `--eval` launcher whose argv and
@@ -400,5 +403,39 @@ describe('buildAcpAgentPolicy', () => {
     const append = policy.sessionOptions.systemPrompt?.append ?? ''
     expect(append).toContain('Extra instructions.')
     expect(append).toContain('## Manual mode')
+  })
+
+  it('prepares any custom agent to ask, in case it is OpenCode', async () => {
+    const resourcesDir = await createResourcesDir()
+    const askingOf = async (
+      command: string,
+      accessMode: 'full' | 'auto' | 'manual',
+    ) => {
+      const policy = await buildAcpAgentPolicy({
+        agent: agent('custom', {
+          customConfig: {
+            command,
+            env: { OPENCODE_CONFIG_CONTENT: '{"model":"mine"}' },
+          },
+        }),
+        conversationId: 'conversation-1',
+        serverPort: 9001,
+        browserToolLeaseToken: 'lease-8',
+        readOnly: false,
+        accessMode,
+        resourcesDir,
+        rooDir: '/state/roo',
+      })
+      return policy.openCodeAsking
+    }
+    expect(await askingOf('opencode acp', 'auto')).toMatchObject({
+      isOpenCode: true,
+      config: { model: 'mine' },
+    })
+    expect(await askingOf('./my-agent.sh', 'manual')).toMatchObject({
+      isOpenCode: false,
+      config: { model: 'mine' },
+    })
+    expect(await askingOf('opencode acp', 'full')).toBeUndefined()
   })
 })

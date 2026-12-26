@@ -31,6 +31,8 @@ export type Step =
   | { claude: ClaudeCall }
   /** Asks once the prompt was cancelled and has ended. */
   | { askAfterStop: AskStep }
+  /** The process ends: now, or soon after the prompt has ended. */
+  | { dies: 'now' | 'later' }
 
 const OPTIONS = [
   { optionId: 'for-good', name: 'Always', kind: 'allow_always' },
@@ -47,6 +49,10 @@ const log = (entry: unknown) =>
 let prompts = existsSync(logPath)
   ? readFileSync(logPath, 'utf8').split('"method":"session/prompt"').length - 1
   : 0
+/** Which start of the agent this is, from 0. */
+const starts = existsSync(logPath)
+  ? readFileSync(logPath, 'utf8').split('{"started":').length - 1
+  : 0
 let requests = 0
 /** Folder and settings of the session, as the client opened it. */
 let session: { cwd: string; settings?: Record<string, unknown> } = { cwd: '' }
@@ -60,9 +66,16 @@ log({
   },
 })
 
-// OpenCode loads its plugins while it starts.
-if (process.env.ASKING_LOADS_PLUGIN) {
+/**
+ * OpenCode loads its plugins when a session is opened, not before.
+ * `ASKING_LOADS_PLUGIN` says for each start whether this one does; the last
+ * one repeats.
+ */
+async function loadPlugin(): Promise<void> {
+  const plan = JSON.parse(process.env.ASKING_LOADS_PLUGIN ?? '[]') as boolean[]
   const content = process.env.OPENCODE_CONFIG_CONTENT
+  if (!content?.includes('"plugin"')) return
+  if (!plan[Math.min(starts, plan.length - 1)]) return
   const { plugin, options } = await pluginOf(content)
   await (await plugin.server({}, options)).config({})
 }
@@ -135,6 +148,9 @@ async function prompt(id: number | string, sessionId: string): Promise<void> {
           content: { type: 'text', text: `[${text}]` },
         })
       }
+    } else if ('dies' in step) {
+      if (step.dies === 'now') process.exit(1)
+      setTimeout(() => process.exit(1), 100)
     } else {
       await stopping
       setTimeout(() => void ask(sessionId, step.askAfterStop), 100)
@@ -152,6 +168,9 @@ function result(method: string): unknown {
     return {
       protocolVersion: 1,
       agentCapabilities: { loadSession: true },
+      ...(process.env.ASKING_NAME && {
+        agentInfo: { name: process.env.ASKING_NAME, version: '1.0.0' },
+      }),
       authMethods: [],
     }
   }
@@ -161,7 +180,7 @@ function result(method: string): unknown {
 
 let buffer = ''
 process.stdin.setEncoding('utf8')
-process.stdin.on('data', (chunk: string) => {
+process.stdin.on('data', async (chunk: string) => {
   buffer += chunk
   const lines = buffer.split('\n')
   buffer = lines.pop() ?? ''
@@ -179,6 +198,7 @@ process.stdin.on('data', (chunk: string) => {
         cwd: message.params.cwd,
         settings: message.params._meta?.claudeCode?.options?.settings,
       }
+      await loadPlugin()
     }
     log({
       method: message.method,
@@ -191,14 +211,11 @@ process.stdin.on('data', (chunk: string) => {
       void prompt(message.id, message.params.sessionId)
     } else if (message.method === 'session/cancel') {
       stop()
-    } else if (
-      message.method === 'session/set_mode' &&
-      process.env.ASKING_REFUSES_MODE
-    ) {
+    } else if (process.env.ASKING_REFUSES === message.method) {
       send({
         jsonrpc: '2.0',
         id: message.id,
-        error: { code: -32602, message: 'Unknown mode' },
+        error: { code: -32602, message: 'Unknown mode or session' },
       })
     } else if (message.id !== undefined) {
       send({ jsonrpc: '2.0', id: message.id, result: result(message.method) })

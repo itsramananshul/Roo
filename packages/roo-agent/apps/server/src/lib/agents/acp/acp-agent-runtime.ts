@@ -10,6 +10,7 @@ import { readdir, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import {
+  type AcpxAgentStart,
   AcpxError,
   type AcpxProvider,
   type AcpxProviderSettings,
@@ -45,14 +46,15 @@ import { getDataDir } from '../../data-dir'
 import { logger } from '../../logger'
 import { guardOutput } from '../../output-guard'
 import type { AcpAgentDefinition } from '../agent-types'
+import { addSpawnEnv } from '../host-acp/launcher'
 import { deriveAcpSessionKey } from '../storage/acp-agent-store'
 import { type AcpAgentPolicy, buildAcpAgentPolicy } from './acp-agent-policy'
 import { errorChain, markAgentError, markAgentErrors } from './agent-errors'
 import { AgentPermissions, type AgentPermissionTurn } from './agent-permissions'
 import {
-  forgetOpenCodeReady,
-  isOpenCodeReady,
-  OPENCODE_CANNOT_ASK_MESSAGE,
+  forgetOpenCodeStarts,
+  type OpenCodeAsking,
+  startOpenCodeAsking,
 } from './opencode-asking'
 import { RooAgentError } from './roo-agent-error'
 import { ensureAcpWorkspace } from './roo-instructions'
@@ -1263,11 +1265,12 @@ export class AcpAgentRuntime {
     hasHistory: boolean
   }> {
     await this.refreshSavedInstructions(policy, store)
+    const { openCodeAsking } = policy
     for (let restarts = 0; ; restarts++) {
       deleted.throwIfAborted()
       const pids = new Set<number>()
       const givenUp = new AbortController()
-      if (policy.askingReady) await forgetOpenCodeReady(policy.askingReady)
+      if (openCodeAsking) await forgetOpenCodeStarts(openCodeAsking)
       const provider: AcpxProvider = this.createProvider({
         agent: policy.adapter,
         cwd: policy.cwd,
@@ -1291,6 +1294,9 @@ export class AcpAgentRuntime {
         sessionOptions: policy.sessionOptions,
         ...(policy.claudeSettings
           ? { claudeSettings: { ...policy.claudeSettings } }
+          : {}),
+        ...(openCodeAsking
+          ? { onAgentStart: () => startAsking(policy, openCodeAsking) }
           : {}),
         processLifecycle: trackPids(pids, givenUp.signal, deleted),
       })
@@ -1327,12 +1333,6 @@ export class AcpAgentRuntime {
         continue
       }
       try {
-        if (
-          policy.askingReady &&
-          !(await isOpenCodeReady(policy.askingReady, setup?.stop.signal))
-        ) {
-          throw new AcpAgentPreparationError(OPENCODE_CANNOT_ASK_MESSAGE)
-        }
         const persistedRecord = await store.load(policy.sessionKey)
         // An agent may emit startup notices during prepare(). Only user turns
         // prove it has conversation context; otherwise seed it from SQLite.
@@ -2125,6 +2125,15 @@ async function applySettings(
   }
   await applyReasoningEffort(provider, agent)
   await applyRequestedModel(provider, agent.modelId)
+}
+
+/** Starts the agent, which is or may be OpenCode, so that it asks. */
+async function startAsking(
+  { agentProcessEnv }: AcpAgentPolicy,
+  asking: OpenCodeAsking,
+): Promise<AcpxAgentStart> {
+  const start = await startOpenCodeAsking(asking)
+  return { ...start, env: addSpawnEnv(agentProcessEnv, start.env) }
 }
 
 async function applyFullAccess(

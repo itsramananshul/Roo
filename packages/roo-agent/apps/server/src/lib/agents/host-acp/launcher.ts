@@ -295,6 +295,21 @@ function resolveCustomSpawnCommand(
   }
 }
 
+/**
+ * Adds variables to the `env` of a resolved command, for one of its starts.
+ * On Windows they go where the environment launcher looks, which wins over
+ * the process's own.
+ */
+export function addSpawnEnv(
+  env: Record<string, string> = {},
+  added: Record<string, string>,
+): Record<string, string> {
+  const wrapped = env[SPAWN_ENV_VARIABLE]
+  if (wrapped === undefined) return { ...env, ...added }
+  const inner = { ...JSON.parse(wrapped), ...added }
+  return { ...env, [SPAWN_ENV_VARIABLE]: JSON.stringify(inner) }
+}
+
 function inheritedPath(
   env: NodeJS.ProcessEnv,
   platform: NodeJS.Platform = process.platform,
