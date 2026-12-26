@@ -13,6 +13,7 @@ import {
   agentDescription,
   buildAgentActions,
   buildProviderActions,
+  defaultAfterDelete,
   providerDescription,
 } from './configured-targets.helpers'
 import { DeleteTargetDialog, type TargetToDelete } from './DeleteTargetDialog'
@@ -144,6 +145,12 @@ export const ConfiguredTargetsList: FC<ConfiguredTargetsListProps> = ({
 
       <DeleteTargetDialog
         target={targetToDelete}
+        nextDefault={defaultAfterDelete({
+          providers,
+          agents,
+          selectedId: selectedProviderId ?? selectedAgentId,
+          deletedId: targetToDelete?.id,
+        })}
         open={isConfirmingDelete}
         onOpenChange={setIsConfirmingDelete}
         onConfirm={confirmDelete}

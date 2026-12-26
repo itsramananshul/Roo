@@ -1,4 +1,4 @@
-import type { FC } from 'react'
+import { type FC, memo } from 'react'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -20,6 +20,8 @@ export interface TargetToDelete extends ChatTargetRef {
 interface DeleteTargetDialogProps {
   /** Stays set while the dialog fades out, so its text does not change. */
   target: TargetToDelete | null
+  /** What is the default after this; see defaultAfterDelete. */
+  nextDefault: { name: string } | null | undefined
   open: boolean
   onOpenChange: (open: boolean) => void
   onConfirm: () => void
@@ -27,12 +29,51 @@ interface DeleteTargetDialogProps {
   onClosed: () => void
 }
 
-function scheduledTasksLine(count: number, kind: ChatTargetRef['kind']) {
-  const other = kind === 'acp' ? 'agent' : 'model'
-  return count === 1
-    ? `1 scheduled task uses it and won’t run until you choose another ${other}.`
-    : `${count} scheduled tasks use it and won’t run until you choose another ${other}.`
+interface DeleteTargetTextProps {
+  open: boolean
+  target: TargetToDelete | null
+  isWorking: boolean
+  /** Tasks that will not run until another agent or model is chosen. */
+  heldTasks: number
+  /** Tasks that follow the default and go on with the next one. */
+  movedTasks: number
+  nextDefaultName: string | undefined
 }
+
+/** Keeps its text while the dialog fades out, when the delete already shows. */
+const DeleteTargetText = memo<DeleteTargetTextProps>(
+  ({ target, isWorking, heldTasks, movedTasks, nextDefaultName }) => {
+    const isAgent = target?.kind === 'acp'
+    const other = isAgent ? 'agent' : 'model'
+    return (
+      // A name without spaces must break, not widen the box.
+      <div className="space-y-2 [overflow-wrap:anywhere]">
+        <p>
+          Are you sure you want to delete "{target?.name}"?
+          {isAgent ? ' Its settings will be lost.' : null} This action cannot be
+          undone.
+        </p>
+        {isWorking ? <p>It is working now and will be stopped.</p> : null}
+        {heldTasks > 0 ? (
+          <p>
+            {heldTasks === 1
+              ? `1 scheduled task uses it and won’t run until you choose another ${other}.`
+              : `${heldTasks} scheduled tasks use it and won’t run until you choose another ${other}.`}
+          </p>
+        ) : null}
+        {movedTasks > 0 ? (
+          <p>
+            {movedTasks === 1
+              ? `1 scheduled task uses your default AI. It will use ${nextDefaultName} from now on.`
+              : `${movedTasks} scheduled tasks use your default AI. They will use ${nextDefaultName} from now on.`}
+          </p>
+        ) : null}
+        <p>Your chats with it stay.</p>
+      </div>
+    )
+  },
+  (_, next) => !next.open,
+)
 
 /**
  * Asks before an agent or a provider is deleted, and says what that does. A
@@ -40,6 +81,7 @@ function scheduledTasksLine(count: number, kind: ChatTargetRef['kind']) {
  */
 export const DeleteTargetDialog: FC<DeleteTargetDialogProps> = ({
   target,
+  nextDefault,
   open,
   onOpenChange,
   onConfirm,
@@ -49,7 +91,11 @@ export const DeleteTargetDialog: FC<DeleteTargetDialogProps> = ({
   const workingAgentIds = useWorkingAgentIds(open)
 
   const isAgent = target?.kind === 'acp'
-  const taskCount = jobs.filter((job) => job.providerId === target?.id).length
+  const ownTasks = jobs.filter((job) => job.providerId === target?.id).length
+  const followingTasks =
+    nextDefault === undefined
+      ? 0
+      : jobs.filter((job) => !job.providerId && !job.deletedProviderName).length
   const isWorking =
     isAgent && target !== null && workingAgentIds.includes(target.id)
 
@@ -68,19 +114,14 @@ export const DeleteTargetDialog: FC<DeleteTargetDialogProps> = ({
             {isAgent ? 'Delete Agent' : 'Delete Provider'}
           </AlertDialogTitle>
           <AlertDialogDescription asChild>
-            {/* A name without spaces must break, not widen the box. */}
-            <div className="space-y-2 [overflow-wrap:anywhere]">
-              <p>
-                Are you sure you want to delete "{target?.name}"?
-                {isAgent ? ' Its settings will be lost.' : null} This action
-                cannot be undone.
-              </p>
-              {isWorking ? <p>It is working now and will be stopped.</p> : null}
-              {taskCount > 0 && target ? (
-                <p>{scheduledTasksLine(taskCount, target.kind)}</p>
-              ) : null}
-              <p>Your chats with it stay.</p>
-            </div>
+            <DeleteTargetText
+              open={open}
+              target={target}
+              isWorking={isWorking}
+              heldTasks={ownTasks + (nextDefault ? 0 : followingTasks)}
+              movedTasks={nextDefault ? followingTasks : 0}
+              nextDefaultName={nextDefault?.name}
+            />
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>

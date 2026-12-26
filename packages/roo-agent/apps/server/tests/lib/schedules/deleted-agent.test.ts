@@ -53,6 +53,7 @@ function save(id: string, body: Record<string, unknown>) {
 describe('a scheduled task whose agent or model was deleted', () => {
   it('is kept and remembers which agent it lost', async () => {
     const agent = await addAgent('My Claude')
+    await addModel('other', 'Other')
     await dbScheduledJobStore.upsert(task('own', agent.id))
     await dbScheduledJobStore.upsert(task('default'))
 
@@ -78,6 +79,43 @@ describe('a scheduled task whose agent or model was deleted', () => {
 
     expect(await dbScheduledJobStore.get('own')).toMatchObject({
       providerId: null,
+      deletedProviderName: 'My OpenAI',
+    })
+  })
+
+  it('goes on with the next default when it had none of its own', async () => {
+    await addModel('first', 'My OpenAI')
+    await dbProviderStore.setDefault('first')
+    const agent = await addAgent('My Claude')
+    await dbScheduledJobStore.upsert(task('default'))
+
+    await dbProviderStore.remove('first')
+
+    expect(await dbProviderStore.getSelectedWithCredentials()).toMatchObject({
+      id: agent.id,
+    })
+    expect(await dbScheduledJobStore.get('default')).toMatchObject({
+      providerId: null,
+      deletedProviderName: null,
+    })
+  })
+
+  it('is held when it had none of its own and nothing is left', async () => {
+    await addModel('first', 'My OpenAI')
+    const agent = await addAgent('My Claude')
+    await dbScheduledJobStore.upsert(task('own', 'first'))
+    await dbScheduledJobStore.upsert(task('default'))
+
+    await dbProviderStore.remove('first')
+    await new DbAcpAgentStore().delete(agent.id)
+
+    expect(await dbScheduledJobStore.get('default')).toMatchObject({
+      enabled: true,
+      providerId: null,
+      deletedProviderName: 'My Claude',
+    })
+    // Held since before, and still says which one it lost.
+    expect(await dbScheduledJobStore.get('own')).toMatchObject({
       deletedProviderName: 'My OpenAI',
     })
   })

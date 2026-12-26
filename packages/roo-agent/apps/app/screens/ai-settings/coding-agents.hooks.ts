@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { toast } from 'sonner'
 import { logError } from '@/lib/log-error'
+import { failureReason } from '@/lib/server-error'
 import type { AcpAgent } from '@/modules/agents/acp-agent-types'
 import { useAcpAgents, useDeleteAcpAgent } from '@/modules/agents/agents.hooks'
 
@@ -25,7 +26,7 @@ export function useCodingAgents(): CodingAgentsController {
     } catch (error) {
       // Not at the top of the list: that can be far above the window.
       toast.error('Couldn’t delete the agent', {
-        description: error instanceof Error ? error.message : undefined,
+        description: failureReason(error),
       })
       logError(error, { message: 'Failed to delete agent' })
     } finally {

@@ -33,7 +33,10 @@ const provider = {
 } as LlmProviderConfig
 
 let agents: AcpAgent[] = []
-let jobs: { id: string; providerId?: string }[] = []
+let providers: LlmProviderConfig[] = []
+let selected: { kind: 'llm' | 'acp'; id: string } | null = null
+let jobs: { id: string; providerId?: string; deletedProviderName?: string }[] =
+  []
 let working: string[] = []
 let toasts: { title: string; description?: string }[] = []
 let removed: string[] = []
@@ -135,10 +138,10 @@ function Page() {
   redraw = () => setCount((count) => count + 1)
   return (
     <ConfiguredTargetsList
-      providers={[provider]}
+      providers={providers}
       coding={useCodingAgents()}
-      selectedProviderId={null}
-      selectedAgentId={null}
+      selectedProviderId={selected?.kind === 'llm' ? selected.id : null}
+      selectedAgentId={selected?.kind === 'acp' ? selected.id : null}
       testingProviderId={null}
       onSelectProvider={noop}
       onSelectAgent={noop}
@@ -174,7 +177,9 @@ window.HTMLElement.prototype.focus = function (this: HTMLElement) {
 beforeEach(async () => {
   removed = []
   removal = async () => {}
+  providers = [provider]
   agents = [agent, later]
+  selected = { kind: 'llm', id: 'p1' }
   jobs = []
   working = []
   toasts = []
@@ -234,7 +239,7 @@ describe('deleting an agent', () => {
 
   it('says so when the agent could not be deleted', async () => {
     removal = async () => {
-      throw new Error('Failed to fetch')
+      throw new TypeError('Failed to fetch')
     }
     await pressDeleteInMenu()
     await act(async () => {
@@ -243,8 +248,20 @@ describe('deleting an agent', () => {
     })
     // A notification: the list can be longer than the window.
     expect(toasts).toEqual([
-      { title: 'Couldn’t delete the agent', description: 'Failed to fetch' },
+      {
+        title: 'Couldn’t delete the agent',
+        description: 'Roo’s local server didn’t answer. Please try again.',
+      },
     ])
+  })
+
+  it('passes on the reason the server gives', async () => {
+    removal = async () => {
+      throw new Error('The database is locked')
+    }
+    await pressDeleteInMenu()
+    await pressDelete()
+    expect(toasts[0]?.description).toBe('The database is locked')
   })
 })
 
@@ -271,6 +288,66 @@ describe('what the question says', () => {
     expect(text()).toContain(
       '1 scheduled task uses it and won’t run until you choose another agent.',
     )
+  })
+
+  it('names what the tasks that follow the default will use', async () => {
+    jobs = [
+      { id: 'j1' },
+      { id: 'j2' },
+      { id: 'j3', providerId: 'p1' },
+      { id: 'j4', deletedProviderName: 'Gone before' },
+    ]
+    // Of the agents, the one changed last comes first.
+    agents = [agent, { ...later, updatedAt: 2 }]
+    await act(async () => redraw())
+    await pressDeleteInMenu('p1')
+    expect(text()).toContain(
+      '1 scheduled task uses it and won’t run until you choose another model.',
+    )
+    expect(text()).toContain(
+      '2 scheduled tasks use your default AI. They will use Later agent from now on.',
+    )
+
+    // Not the default, so nothing changes for them.
+    await pressDeleteInMenu('a1')
+    expect(text()).not.toContain('scheduled task')
+  })
+
+  it('names the first model when the default agent is deleted', async () => {
+    jobs = [{ id: 'j1' }]
+    selected = { kind: 'acp', id: 'a1' }
+    await act(async () => redraw())
+    await pressDeleteInMenu('a1')
+    expect(text()).toContain(
+      '1 scheduled task uses your default AI. It will use Made-up provider from now on.',
+    )
+    expect(text()).not.toContain('won’t run')
+  })
+
+  it('says that all those tasks wait when no other one is left', async () => {
+    jobs = [{ id: 'j1' }, { id: 'j2', providerId: 'a1' }]
+    providers = []
+    agents = [agent]
+    // Nothing is marked as the default: the only one there is counts as it.
+    selected = null
+    await act(async () => redraw())
+    await pressDeleteInMenu('a1')
+    expect(text()).toContain(
+      '2 scheduled tasks use it and won’t run until you choose another agent.',
+    )
+    expect(text()).not.toContain('default AI')
+  })
+
+  it('keeps its text while it fades out after the delete', async () => {
+    jobs = [{ id: 'j1' }]
+    await pressDeleteInMenu('p1')
+    const before = text()
+    expect(before).toContain('It will use Made-up agent from now on.')
+    await pressDelete()
+    providers = []
+    selected = null
+    await act(async () => redraw())
+    expect(text()).toBe(before)
   })
 
   it('says that an agent working now will be stopped', async () => {
