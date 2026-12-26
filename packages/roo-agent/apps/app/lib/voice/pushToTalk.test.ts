@@ -146,6 +146,24 @@ describe('pushToTalkTransition', () => {
   })
 })
 
+describe('microphone lost while recording', () => {
+  it('stops and keeps what was said, hands-free or held', () => {
+    for (const from of [
+      { mode: 'toggle' },
+      { mode: 'pointer', since: 0 },
+      { mode: 'hotkey', since: 0 },
+    ] satisfies PushToTalkState[]) {
+      const { state, effects } = run([{ type: 'micLost' }], from)
+      expect(state).toEqual(IDLE)
+      expect(effects).toEqual([{ kind: 'stop', hold: false }])
+    }
+  })
+
+  it('does nothing when nothing is recording', () => {
+    expect(run([{ type: 'micLost' }]).effects).toEqual([])
+  })
+})
+
 describe('window blur', () => {
   it('ends a mouse hold when the window loses focus', () => {
     const target = new EventTarget()
