@@ -113,6 +113,14 @@ describe('filesystem_edit', () => {
     expect(content).toContain('const y = 42')
   })
 
+  it('writes dollar signs in new_string as they are', async () => {
+    await writeFile(join(tmpDir, 'run.sh'), 'echo PID\nend\n')
+    const text = "echo $$ $& $1 $'"
+    await exec({ path: 'run.sh', old_string: 'echo PID', new_string: text })
+    const content = await readFile(join(tmpDir, 'run.sh'), 'utf-8')
+    expect(content).toBe(`${text}\nend\n`)
+  })
+
   it('preserves CRLF line endings', async () => {
     await writeFile(join(tmpDir, 'crlf.ts'), 'line 1\r\nline 2\r\nline 3')
     await exec({

@@ -111,7 +111,9 @@ export function createEditTool(cwd: string): Tool {
         const exactCount = countOccurrences(content, oldNorm)
 
         if (exactCount === 1) {
-          updated = content.replace(oldNorm, newNorm)
+          // A function, because "$&" or "$$" in a plain replacement text has a
+          // meaning of its own and would not be written as given.
+          updated = content.replace(oldNorm, () => newNorm)
         } else if (exactCount > 1) {
           return {
             text: `Found ${exactCount} exact occurrences of old_string. Add more surrounding context to make the match unique.`,
