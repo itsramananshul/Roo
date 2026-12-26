@@ -39,6 +39,8 @@ const ToolCallSchema = z.object({
  */
 const UpsertRunSchema = z.object({
   jobId: z.string().min(1),
+  /** The chat the run streams from. */
+  conversationId: z.string().optional(),
   status: z.enum(['running', 'completed', 'failed']),
   startedAt: z.number(),
   completedAt: z.number().nullish(),

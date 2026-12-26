@@ -259,6 +259,8 @@ export interface ChatServiceDeps {
   memory?: Pick<MemoryService, 'retrieve' | 'learn'>
   /** Durable run records for resume after a restart (run-recovery.ts). */
   runStates?: RunStateStore
+  /** Puts what Roo itself says into the result of the scheduled run. */
+  tellScheduledRun?: (conversationId: string, markdown: string) => void
 }
 
 /** Publishes a run's transcript; see StartConversationRunInput. */
@@ -737,6 +739,7 @@ export class ChatService {
       panelsVisible: !request.isScheduledTask,
       accessMode: request.accessMode,
       saved: shouldPersist(request),
+      onNotice: this.scheduledRunNotice(request),
       tabGroup: request.isScheduledTask
         ? undefined
         : conversationTabGroup({ ...request, message: userRequest }),
@@ -979,7 +982,17 @@ export class ChatService {
     this.deps.browserMcp.noteRunEnded?.(conversationId, {
       accessMode: () => this.modeAfterRun(conversationId),
       reopen: (work) => this.runWithoutModel(request, isAcp, work),
+      tellTask: this.scheduledRunNotice(request),
     })
+  }
+
+  /** Undefined for a chat, whose own history keeps what Roo says. */
+  private scheduledRunNotice({
+    conversationId,
+    isScheduledTask,
+  }: HydratedChatRequest): ((markdown: string) => void) | undefined {
+    if (!isScheduledTask) return undefined
+    return (markdown) => this.deps.tellScheduledRun?.(conversationId, markdown)
   }
 
   /** The mode the user has picked last, also when no run is going on. */
@@ -1013,6 +1026,7 @@ export class ChatService {
         panelsVisible: !request.isScheduledTask,
         accessMode: this.modeAfterRun(conversationId),
         saved: shouldPersist(request),
+        onNotice: this.scheduledRunNotice(request),
         createStream: (_signal, _runId, updateMessages) => {
           publish = updateMessages
           return aroundWork(work)

@@ -409,6 +409,53 @@ describe('ConversationPanelBroker', () => {
     expect(fetches).toBeGreaterThanOrEqual(3)
   })
 
+  it('has the scheduled runs loaded again on each connection and change', async () => {
+    const fixture = createFixture()
+    // Two connections: the second is the server after a restart.
+    const revisions = [
+      [undefined, 1, 1, 2],
+      [undefined, 1],
+    ]
+    let connection = 0
+    const loadedAt: string[] = []
+    let sent = ''
+    const broker = new ConversationPanelBroker({
+      ...fixture.deps,
+      onScheduleChange: async () => {
+        loadedAt.push(sent)
+        // A page that cannot be told must not end the stream.
+        if (loadedAt.length === 1) throw new Error('storage is gone')
+      },
+      fetch: async () => {
+        const messages = revisions[connection++]
+        const number = connection
+        if (!messages) return new Promise<Response>(() => {})
+        return new Response(
+          new ReadableStream<Uint8Array>({
+            async start(controller) {
+              for (const [index, scheduleRevision] of messages.entries()) {
+                sent = `${number}.${index}`
+                controller.enqueue(
+                  new TextEncoder().encode(
+                    `data: ${JSON.stringify({ assignments: [], scheduleRevision })}\n\n`,
+                  ),
+                )
+                await new Promise((resolve) => setTimeout(resolve, 20))
+              }
+              controller.close()
+            },
+          }),
+        )
+      },
+    })
+    void broker.start()
+    for (let i = 0; i < 200 && loadedAt.length < 5; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    }
+    broker.stop()
+    expect(loadedAt).toEqual(['1.0', '1.1', '1.3', '2.0', '2.1'])
+  })
+
   it('does not replay an ambiguous open failure over later user actions', async () => {
     const fixture = createFixture({
       openPanel: async (_target, call) => {

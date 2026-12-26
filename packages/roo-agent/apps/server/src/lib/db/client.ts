@@ -559,6 +559,11 @@ const currentMigrationHistory = [
     hash: 'd9c6a300992905c600c9f24c50329e4bfb5fa8e1261c44dd4227ad7b9ea55f31',
     createdAt: 1798303573169,
   },
+  {
+    tag: '0028_scheduled_run_notices',
+    hash: '06ef73ca975312a61c865f7d9bfe561fed33edae0704cbe5ec12dbdeb736fcb5',
+    createdAt: 1798306800000,
+  },
 ]
 
 // TODO(nikhil): Remove this fallback once Windows/Linux packaging always includes Drizzle migrations.
@@ -639,6 +644,8 @@ const currentSchemaStatements = [
       error text,
       attempt integer DEFAULT 1 NOT NULL,
       diff_from_previous text,
+      conversation_id text,
+      notices text,
       created_at integer NOT NULL,
       updated_at integer NOT NULL,
       FOREIGN KEY (job_id) REFERENCES scheduled_jobs(id) ON UPDATE no action ON DELETE cascade
@@ -1016,6 +1023,13 @@ const currentColumnBackfills: ReadonlyArray<{
     column: 'deleted_provider_name',
     definition: 'text',
   },
+  // 0028
+  {
+    table: 'scheduled_job_runs',
+    column: 'conversation_id',
+    definition: 'text',
+  },
+  { table: 'scheduled_job_runs', column: 'notices', definition: 'text' },
 ]
 
 /**

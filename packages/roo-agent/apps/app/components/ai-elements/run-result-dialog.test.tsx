@@ -1,0 +1,61 @@
+import { expect, it, mock } from 'bun:test'
+import { createElement, type FC, type PropsWithChildren } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import type { ScheduledJobRun } from '@/lib/schedules/scheduleTypes'
+
+// The real one draws into the page's body, which a static render has not.
+const Part: FC<PropsWithChildren> = ({ children }) => children
+mock.module('@/components/ui/dialog', () => ({
+  Dialog: Part,
+  DialogContent: Part,
+  DialogDescription: Part,
+  DialogFooter: Part,
+  DialogHeader: Part,
+  DialogTitle: Part,
+}))
+
+const { RunResultDialog } = await import('./run-result-dialog')
+
+const NOTICE = 'Roo downloaded `setup.exe`'
+
+const show = (overrides: Partial<ScheduledJobRun>) =>
+  renderToStaticMarkup(
+    createElement(RunResultDialog, {
+      run: {
+        id: 'run-1',
+        jobId: 'job-1',
+        startedAt: '2026-01-01T00:00:00.000Z',
+        completedAt: '2026-01-01T00:01:00.000Z',
+        status: 'completed',
+        ...overrides,
+      },
+      onOpenChange: () => {},
+    }),
+  )
+
+it('shows what Roo told after the end below the result', () => {
+  const html = show({ result: 'the report', notices: [NOTICE] })
+  expect(html.indexOf('the report')).toBeGreaterThan(-1)
+  expect(html.indexOf('setup.exe')).toBeGreaterThan(html.indexOf('the report'))
+})
+
+it('shows it below the error of a run that failed or was stopped', () => {
+  const html = show({
+    status: 'failed',
+    result: 'Cancelled by user',
+    error: 'Cancelled by user',
+    notices: [NOTICE],
+  })
+  expect(html.split('Cancelled by user')).toHaveLength(2)
+  expect(html.indexOf('setup.exe')).toBeGreaterThan(
+    html.indexOf('Cancelled by user'),
+  )
+})
+
+it('puts no backticks around a file name', () => {
+  const html = show({ result: NOTICE })
+  expect(html).not.toContain('`')
+  // The typography style would draw them with ::before and ::after.
+  expect(html).toContain('prose-code:before:content-none')
+  expect(html).toContain('prose-code:after:content-none')
+})

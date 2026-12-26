@@ -38,6 +38,11 @@ export interface ConversationPanelBrokerDeps {
    * when the set changes (heartbeats repeat it every few seconds).
    */
   writeRunning?(running: ConversationRunning[]): Promise<void>
+  /**
+   * The server may have changed the scheduled runs by itself: on each new
+   * connection, as nobody listened before, and whenever it says so.
+   */
+  onScheduleChange?(): Promise<void>
   sendGlow(tabId: number, message: GlowMessage): Promise<void> | void
   hasShownConfetti(): Promise<boolean>
   markConfettiShown(): Promise<void>
@@ -351,6 +356,8 @@ export class ConversationPanelBroker {
         .pipeThrough(new TextDecoderStream())
         .pipeThrough(watchActivity<string>(() => guard.touch()))
         .pipeThrough(new EventSourceParserStream())
+      let scheduleRevision: number | undefined
+      let isFirst = true
       for await (const message of events) {
         let decoded: unknown
         try {
@@ -360,7 +367,16 @@ export class ConversationPanelBroker {
         }
         const assignments =
           ConversationPanelAssignmentsSchema.safeParse(decoded)
-        if (assignments.success) await this.reconcile(assignments.data)
+        if (!assignments.success) continue
+        const revision = assignments.data.scheduleRevision
+        if (isFirst || revision !== scheduleRevision) {
+          isFirst = false
+          scheduleRevision = revision
+          await this.deps
+            .onScheduleChange?.()
+            .catch((error) => this.reportError(error, { phase: 'stream' }))
+        }
+        await this.reconcile(assignments.data)
       }
     } finally {
       guard.stop()

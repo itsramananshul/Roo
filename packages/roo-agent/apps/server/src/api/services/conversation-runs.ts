@@ -71,6 +71,8 @@ export interface StartConversationRunInput {
   accessMode?: ChatAccessMode
   /** Whether the conversation is kept in the history (not incognito). */
   saved?: boolean
+  /** Told what Roo itself says in this run; see tellUser. */
+  onNotice?: (markdown: string) => void
   /** Messages queued before this run started, e.g. a chained follow-up turn. */
   steers?: readonly string[]
   createStream: (
@@ -233,6 +235,7 @@ interface ConversationRunRecord {
   workingTabIds: Set<number>
   /** Messages from Roo not yet written into the saved history. */
   notices: RunNotice[]
+  onNotice?: StartConversationRunInput['onNotice']
   abortController: AbortController
   reader?: ReadableStreamDefaultReader<UIMessageChunk>
   subscribers: Set<ReadableStreamDefaultController<UIMessageChunk>>
@@ -315,6 +318,7 @@ export class ConversationRuns {
   private readonly panelByTab = new Map<number, ConversationRunRecord>()
   private readonly panelSubscribers = new Set<PanelAssignmentsSubscriber>()
   private readonly runEndedListeners: RunEndedListener[] = []
+  private scheduleRevision = 0
 
   constructor(private readonly deps: ConversationRunsDeps = {}) {}
 
@@ -349,6 +353,7 @@ export class ConversationRuns {
       panelsVisible: input.panelsVisible ?? true,
       accessMode: input.accessMode,
       saved: input.saved ?? false,
+      onNotice: input.onNotice,
       // Keep the first useful presentation across turns. If no tab was opened
       // until a later turn, its eventual group still describes the conversation
       // rather than only the latest prompt.
@@ -517,6 +522,7 @@ export class ConversationRuns {
     // The blank lines keep it apart where a reader joins the text parts.
     const text = `\n\n${markdown}\n\n`
     record.notices.push({ text, afterToolCallId: lastToolCallId(record) })
+    record.onNotice?.(markdown)
     this.publishChunk(record, { type: 'text-start', id })
     this.publishChunk(record, { type: 'text-delta', id, delta: text })
     this.publishChunk(record, { type: 'text-end', id })
@@ -529,20 +535,6 @@ export class ConversationRuns {
    */
   takeNotices(conversationId: string): RunNotice[] {
     return this.runs.get(conversationId)?.notices.splice(0) ?? []
-  }
-
-  private publishChunk(
-    record: ConversationRunRecord,
-    chunk: UIMessageChunk,
-  ): void {
-    record.chunks.push(chunk)
-    for (const subscriber of [...record.subscribers]) {
-      try {
-        subscriber.enqueue(chunk)
-      } catch {
-        record.subscribers.delete(subscriber)
-      }
-    }
   }
 
   /**
@@ -1065,7 +1057,16 @@ export class ConversationRuns {
           a.conversationId.localeCompare(b.conversationId),
         ),
       }),
+      ...(this.scheduleRevision > 0 && {
+        scheduleRevision: this.scheduleRevision,
+      }),
     }
+  }
+
+  /** Has every open profile load the scheduled runs again. */
+  announceScheduleChange(): void {
+    this.scheduleRevision++
+    this.publishPanelAssignments()
   }
 
   private publishPanelAssignments(): void {

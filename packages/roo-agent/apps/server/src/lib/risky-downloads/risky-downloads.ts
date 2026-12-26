@@ -34,7 +34,9 @@ import { type OpenQuestion, OpenQuestions } from './open-questions'
  *     agent in Full access      -> keep it, and say so in the chat
  *     agent in Auto or Manual   -> ask (the card ask_user shows)
  *                                    yes -> keep it
- *                                    no, Stop, nobody there -> remove it
+ *                                    no, Stop -> remove it
+ *     scheduled task            -> has Full access: keep it, and say so in the
+ *                                  task's result, also after the task's end
  *     outside program, no chat  -> keep it, and say so in the call's result
  *     run that has ended        -> the same, in a short run of the same chat
  *     not clear, agent or user  -> the same words in the chat, but the file
@@ -65,8 +67,8 @@ export interface DownloadRun {
   conversationId: string
   accessMode: ChatAccessMode
   startedAt: number
-  /** False for a scheduled task: a question would never be seen. */
-  attended: boolean
+  /** A scheduled task, whose result is read later. */
+  isTask: boolean
   /** False for an incognito chat: nothing about it is written to disk. */
   saved: boolean
   /** Stop: withdraws the question. */
@@ -84,6 +86,11 @@ export interface EndedRun {
    * when that is not possible, for example because the chat was deleted.
    */
   reopen(work: () => Promise<void>): Promise<boolean>
+  /**
+   * For a scheduled task: adds to its result. Its chat is not shown anywhere,
+   * and a run of it that only tells would count as the task still going.
+   */
+  tellTask?(markdown: string): void
 }
 
 /** The agent a download belongs to. */
@@ -97,6 +104,8 @@ interface DownloadOwner {
 export const lateDownloads = {
   /** Leaves an open side panel time to pick up a run that only tells. */
   noticeMs: 3_000,
+  /** How long an agent may take to end after Stop. */
+  stopMs: 10_000,
 }
 
 export interface RiskyDownloadsDeps {
@@ -118,8 +127,6 @@ interface WaitOptions {
 
 interface Verdict {
   kept: boolean
-  /** Its file is surely gone. */
-  removed?: boolean
   /** For the agent. */
   message: string
 }
@@ -203,7 +210,7 @@ export class RiskyDownloads {
     for (const question of this.questions.cutOff()) {
       if (question.conversationId !== conversationId) continue
       const run = this.deps.runOf(ownerId)
-      if (!run || run === 'outside' || !run.attended) return
+      if (!run || run === 'outside') return
       const { guid, url, name, path, file, asideFrom } = question
       if (path && isSameFile(path, file)) {
         this.questions.takeUp(guid)
@@ -358,8 +365,19 @@ export class RiskyDownloads {
   ): Promise<Verdict | undefined> {
     const run = this.deps.runOf(owner.id)
     if (run) return await this.decideIn(run, record, owner)
-    const ended = this.ended.get(owner.id)
+    const ended = await this.endOf(owner.id)
+    if (this.deps.runOf(owner.id)) return await this.decide(record, owner)
     return ended && (await this.decideLate(record, owner, ended))
+  }
+
+  /** A run that was just stopped has not ended yet, but is not live either. */
+  private async endOf(ownerId: string): Promise<EndedRun | undefined> {
+    const deadline = Date.now() + lateDownloads.stopMs
+    while (!this.ended.has(ownerId) && Date.now() < deadline) {
+      await Bun.sleep(50)
+      if (this.deps.runOf(ownerId)) break
+    }
+    return this.ended.get(ownerId)
   }
 
   /** The run is over: in a short run of the same chat. */
@@ -368,13 +386,18 @@ export class RiskyDownloads {
     owner: DownloadOwner,
     ended: EndedRun,
   ): Promise<Verdict | undefined> {
+    if (ended.tellTask && ended.accessMode() === 'full') {
+      await this.keep(record, owner)
+      ended.tellTask(fullAccessMessage(record, owner, true))
+      return undefined
+    }
     let verdict: Verdict | undefined
     let begun = false
     const reopened = await ended.reopen(async () => {
       const run = this.deps.runOf(owner.id)
       if (!run) return
       begun = true
-      verdict = await this.decideIn(run, record, owner, true)
+      verdict = await this.decideIn(run, record, owner)
       if (run !== 'outside' && run.accessMode === 'full') {
         await Bun.sleep(lateDownloads.noticeMs)
       }
@@ -392,7 +415,6 @@ export class RiskyDownloads {
     run: DownloadRun | 'outside',
     record: DownloadRecord,
     owner: DownloadOwner,
-    late = false,
   ): Promise<Verdict | undefined> {
     const name = shownFilename(record.suggestedFilename)
     const { sure } = owner
@@ -408,37 +430,18 @@ export class RiskyDownloads {
     }
     if (run.accessMode === 'full') {
       await this.keep(record, owner)
-      const told = run.tell(
-        `**Be careful:** ${code(name)} may be harmful. ${
-          sure
-            ? 'Roo is downloading it because this chat has Full access.'
-            : "Roo can't tell whether you or the agent started this download."
-        } Only open it if you trust where it came from.`,
-      )
+      const { isTask } = run
+      const told = run.tell(fullAccessMessage(record, owner, isTask))
+      if (!told && this.isOver(run, owner.id)) {
+        // The run ended while the file was put in place: say it there.
+        return await this.decide(record, owner)
+      }
       return {
         kept: true,
-        message:
-          told && run.attended
-            ? `${quote(name)} may be harmful.${maybeHis} Roo has told the user so in the chat.`
-            : `${quote(name)} may be harmful.${maybeHis} Say so in your final answer, and that the user should only open it if they trust where it came from.`,
+        message: told
+          ? `${quote(name)} may be harmful.${maybeHis} Roo has told the user so in the ${isTask ? "task's result" : 'chat'}.`
+          : `${quote(name)} may be harmful.${maybeHis} Say so in your final answer, and that the user should only open it if they trust where it came from.`,
       }
-    }
-    if (!run.attended) {
-      const nobody = 'nobody is there to say whether they want it'
-      const verdict = await this.remove(
-        record,
-        owner,
-        sure
-          ? `${quote(name)} was not downloaded: it may be harmful, and ${nobody}. Do not try to get it another way; say so in your final answer.`
-          : `${quote(name)} may be harmful.${maybeHis} It was left where it is, but do not open, send or use it; say so in your final answer.`,
-      )
-      // After the run there is no agent left to say so.
-      if (late && sure && verdict.removed) {
-        run.tell(
-          `Roo did not keep ${code(name)}: it may be harmful, and nobody was there to say whether you want it.`,
-        )
-      }
-      return verdict
     }
 
     const answers = this.answersIn(owner.id, run)
@@ -555,7 +558,7 @@ export class RiskyDownloads {
     if (!owner.sure) return { kept: false, message }
     const { filePath } = record
     const outcome = await this.deps.tracker.discard(record.guid)
-    if (outcome === 'removed') return { kept: false, removed: true, message }
+    if (outcome === 'removed') return { kept: false, message }
     const run = this.deps.runOf(owner.id)
     if (outcome === 'gone') {
       const file = shownFilename(record.suggestedFilename)
@@ -583,6 +586,17 @@ export class RiskyDownloads {
       message: `Roo could not remove ${quote(name)}, which may be harmful and which the user has not agreed to.${where} Tell the user it may still be in their download folder and should not be opened.`,
     }
   }
+}
+
+function fullAccessMessage(
+  { suggestedFilename }: DownloadRecord,
+  { sure }: DownloadOwner,
+  isTask: boolean,
+): string {
+  const why = sure
+    ? `Roo is downloading it because this ${isTask ? 'task runs with' : 'chat has'} Full access.`
+    : "Roo can't tell whether you or the agent started this download."
+  return `**Be careful:** ${code(shownFilename(suggestedFilename))} may be harmful. ${why} Only open it if you trust where it came from.`
 }
 
 /** The same file asked for again in one reply. */

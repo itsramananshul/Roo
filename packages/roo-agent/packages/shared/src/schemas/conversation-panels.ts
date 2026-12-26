@@ -59,6 +59,8 @@ export const ConversationPanelAssignmentsSchema = z.object({
   workingTabs: z.array(ConversationWorkingTabSchema).optional(),
   /** Conversations with a run in flight; absent is the same as none. */
   runningConversations: z.array(ConversationRunningSchema).optional(),
+  /** Another number when the server itself has changed the scheduled runs. */
+  scheduleRevision: z.number().optional(),
 })
 
 export type ConversationRunStatus = z.infer<typeof ConversationRunStatusSchema>

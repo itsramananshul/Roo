@@ -21,6 +21,7 @@ import {
 } from '../services/chat-provider-config'
 import {
   ChatService,
+  type ChatServiceDeps,
   type RunRequestHydrator,
   UNREADABLE_MODE,
 } from '../services/chat-service'
@@ -67,6 +68,7 @@ interface ChatRouteDeps {
   conversationRuns?: ConversationRuns
   /** Told which browser profiles are open; see lib/schedules/run-claims.ts. */
   scheduledRunClaims?: Pick<RunClaims, 'connect'>
+  tellScheduledRun?: ChatServiceDeps['tellScheduledRun']
   /** Injectable so the hydration path is testable without a database. */
   providerStore?: ChatProviderLookup
   /**
@@ -125,6 +127,7 @@ export function createChatRoutes(deps: ChatRouteDeps): Hono<Env> {
     activity: deps.activity,
     acpRuntime: deps.acpRuntime,
     conversationRuns,
+    tellScheduledRun: deps.tellScheduledRun,
   })
 
   deps.registerStartupTask?.(async () => {

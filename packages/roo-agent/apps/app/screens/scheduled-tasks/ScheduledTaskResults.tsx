@@ -18,6 +18,7 @@ import {
   CollapsibleContent,
   CollapsibleTrigger,
 } from '@/components/ui/collapsible'
+import { runText } from '@/lib/schedules/runNotices'
 import type {
   ScheduledJob,
   ScheduledJobRun,
@@ -151,9 +152,9 @@ export const ScheduledTaskResults: FC<ScheduledTaskResultsProps> = ({
                   )}
                 </div>
                 {run.status === 'running' && <RunQuestion run={run} />}
-                {run.result && (
+                {runText(run) && (
                   <p className="line-clamp-2 text-ellipsis text-muted-foreground text-xs">
-                    {run.result}
+                    {runText(run)}
                   </p>
                 )}
               </div>

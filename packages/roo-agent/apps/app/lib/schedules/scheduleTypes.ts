@@ -45,6 +45,8 @@ export interface ToolCallExecution {
 export interface ScheduledJobRun {
   id: string
   jobId: string
+  /** The chat it streams from. */
+  conversationId?: string
   startedAt: string
   completedAt?: string
   status: 'running' | 'completed' | 'failed'
@@ -53,6 +55,11 @@ export interface ScheduledJobRun {
   executionLog?: string
   toolCalls?: ToolCallExecution[]
   error?: string
+  /**
+   * What Roo itself had to tell the user, as Markdown. The server adds these,
+   * also after the run has ended; see runNotices.ts.
+   */
+  notices?: string[]
   /** 1 for a firing's first attempt, 2+ for its automatic retries. */
   attempt?: number
   /**

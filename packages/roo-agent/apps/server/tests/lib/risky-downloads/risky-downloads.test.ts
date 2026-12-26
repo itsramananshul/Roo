@@ -40,18 +40,22 @@ const BY_OTHER_AGENT: Cause = { by: 'agent', agentId: OTHER_AGENT }
 const BY_OUTSIDE: Cause = { by: 'agent', agentId: OUTSIDE }
 const BY_USER: Cause = { by: 'user' }
 const UNCLEAR: Cause = { by: 'unclear', agentId: AGENT }
+const TASK_WARNING =
+  '**Be careful:** `setup.exe` may be harmful. Roo is downloading it because this task runs with Full access. Only open it if you trust where it came from.'
 
 let dir: string
 const heldAfterMs = downloadTiming.heldAfterMs
-const { noticeMs } = lateDownloads
+const { noticeMs, stopMs } = lateDownloads
 beforeEach(() => {
   lateDownloads.noticeMs = 1
+  lateDownloads.stopMs = 100
   downloadTiming.heldAfterMs = 20
   dir = mkdtempSync(join(tmpdir(), 'roo-risky-'))
 })
 afterEach(() => {
   downloadTiming.heldAfterMs = heldAfterMs
   lateDownloads.noticeMs = noticeMs
+  lateDownloads.stopMs = stopMs
   rmSync(dir, { recursive: true, force: true })
 })
 
@@ -88,12 +92,13 @@ function setup(options: Partial<DownloadRun> = {}) {
     }
   })
   const told: string[] = []
+  const toldTask: string[] = []
   const stop = new AbortController()
   const run = (conversationId: string): DownloadRun => ({
     conversationId,
     accessMode: 'auto',
     startedAt: 0,
-    attended: true,
+    isTask: false,
     saved: true,
     signal: stop.signal,
     tell: (markdown) => {
@@ -121,6 +126,9 @@ function setup(options: Partial<DownloadRun> = {}) {
     broker.withdrawConversation('c1')
     guard.runEnded(AGENT, {
       accessMode: () => options.accessMode ?? 'auto',
+      ...(options.isTask && {
+        tellTask: (markdown: string) => void toldTask.push(markdown),
+      }),
       reopen: async (work) => {
         if (!reopens) return false
         live.add(AGENT)
@@ -185,6 +193,7 @@ function setup(options: Partial<DownloadRun> = {}) {
     start,
     stop,
     told,
+    toldTask,
     tracker,
   }
 }
@@ -364,17 +373,6 @@ describe('Auto and Manual', () => {
     expect(await t.guard.refusal(file.guid, {})).toContain('the user said no')
     expect(await t.guard.report(AGENT, {})).toEqual([])
   })
-
-  it('does not hang where nobody can answer: the file is not kept', async () => {
-    const t = setup({ attended: false })
-    const file = t.start('setup.exe', BY_AGENT)
-    file.finish()
-    expect((await t.guard.report(AGENT, {}))[0]).toContain(
-      'nobody is there to say whether they want it',
-    )
-    expect(existsSync(file.path)).toBe(false)
-    expect(t.asked).toEqual([])
-  })
 })
 
 describe('Full access', () => {
@@ -391,12 +389,13 @@ describe('Full access', () => {
     expect(t.told[0]).toContain('`setup.exe` may be harmful')
   })
 
-  it('leaves telling to the final answer when nobody is watching', async () => {
-    const t = setup({ accessMode: 'full', attended: false })
+  it("says in a scheduled task's result that the task has Full access", async () => {
+    const t = setup({ accessMode: 'full', isTask: true })
     t.start('setup.exe', BY_AGENT).finish()
-    expect((await t.guard.report(AGENT, {}))[0]).toContain(
-      'Say so in your final answer',
-    )
+    expect(await t.guard.report(AGENT, {})).toEqual([
+      '"setup.exe" may be harmful. Roo has told the user so in the task\'s result.',
+    ])
+    expect(t.told).toEqual([TASK_WARNING])
   })
 
   it('does not let a file name format the message', async () => {
@@ -481,7 +480,7 @@ describe('a download that may be his own', () => {
     }
   })
 
-  it('is only told about in Full access, and left when nobody is there', async () => {
+  it('is only told about in Full access', async () => {
     const full = setup({ accessMode: 'full' })
     full.start('full.exe', UNCLEAR).finish()
     await full.guard.report(AGENT, {})
@@ -490,13 +489,6 @@ describe('a download that may be his own', () => {
       "**Be careful:** `full.exe` may be harmful. Roo can't tell whether you or the agent started this download. Only open it if you trust where it came from.",
     ])
     untouched(full, 'full.exe')
-
-    const alone = setup({ attended: false })
-    alone.start('alone.exe', UNCLEAR).finish()
-    expect((await alone.guard.report(AGENT, {}))[0]).toContain(
-      'It was left where it is',
-    )
-    untouched(alone, 'alone.exe')
   })
 
   it('stays when the chat stops, ends or is gone', async () => {
@@ -542,10 +534,12 @@ describe("a file as the agent's own", () => {
   })
 
   it('is never one that was blocked, and is one in Full access', async () => {
-    const blocked = setup({ attended: false })
+    const blocked = setup()
     const file = blocked.start('setup.exe', BY_AGENT)
     file.finish()
-    await blocked.guard.report(AGENT, {})
+    const report = blocked.guard.report(AGENT, {})
+    await blocked.answer(false)
+    await report
     expect(blocked.tracker.get(file.guid)?.agentId).toBeUndefined()
 
     const full = setup({ accessMode: 'full' })
@@ -603,17 +597,49 @@ describe('a download that starts after the run has ended', () => {
     expect(existsSync(file.path)).toBe(true)
   })
 
-  it('is not kept after a scheduled task, and the chat says why', async () => {
-    const t = setup({ attended: false })
+  it('is told once in the result of the scheduled task, without a run of its chat', async () => {
+    const t = setup({ accessMode: 'full', isTask: true })
     await t.endRun()
     const late = t.start('setup.exe', BY_AGENT)
     late.finish()
     await Bun.sleep(30)
-    expect(existsSync(late.path)).toBe(false)
+    expect(t.toldTask).toEqual([TASK_WARNING])
+    expect(t.told).toEqual([])
     expect(t.asked).toEqual([])
-    expect(t.told).toEqual([
-      'Roo did not keep `setup.exe`: it may be harmful, and nobody was there to say whether you want it.',
-    ])
+    expect(existsSync(late.path)).toBe(true)
+
+    t.start('second.exe', UNCLEAR).finish()
+    await Bun.sleep(30)
+    expect(t.toldTask[1]).toContain(
+      "Roo can't tell whether you or the agent started this download.",
+    )
+    expect(t.toldTask).toHaveLength(2)
+  })
+
+  it('is told when it starts between Stop and the end of the task', async () => {
+    const t = setup({ accessMode: 'full', isTask: true })
+    t.live.delete(AGENT)
+    t.start('setup.exe', BY_AGENT).finish()
+    await Bun.sleep(20)
+    expect(t.toldTask).toEqual([])
+    await t.endRun()
+    await Bun.sleep(80)
+    expect(t.toldTask).toEqual([TASK_WARNING])
+  })
+
+  it('is told when the task ends while the file is put in place', async () => {
+    const t = setup({
+      accessMode: 'full',
+      isTask: true,
+      // The run is over by now, so nobody reads its chat.
+      tell: () => {
+        void t.endRun()
+        return false
+      },
+    })
+    t.start('setup.exe', BY_AGENT).finish()
+    await Bun.sleep(80)
+    expect(t.toldTask).toEqual([TASK_WARNING])
   })
 
   it('is not kept in Auto when the chat is gone, but is in Full access', async () => {
@@ -766,7 +792,7 @@ describe("the browser's own warning", () => {
     }
   })
 
-  it('is never passed after a no, a Stop or with nobody there', async () => {
+  it('is never passed after a no or a Stop', async () => {
     const no = setup()
     no.start('setup.exe', BY_AGENT).hold()
     const report = no.guard.report(AGENT, {})
@@ -777,12 +803,9 @@ describe("the browser's own warning", () => {
     stopped.start('setup.exe', BY_AGENT).hold()
     while (stopped.broker.list().length === 0) await Bun.sleep(5)
     stopped.stop.abort()
+    while (stopped.cancelled.length === 0) await Bun.sleep(5)
 
-    const unattended = setup({ attended: false })
-    unattended.start('setup.exe', BY_AGENT).hold()
-
-    await Bun.sleep(60)
-    for (const t of [no, stopped, unattended]) {
+    for (const t of [no, stopped]) {
       expect(t.kept).toEqual([])
       expect(t.cancelled).toHaveLength(1)
     }

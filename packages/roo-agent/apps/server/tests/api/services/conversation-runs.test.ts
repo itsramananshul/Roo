@@ -83,6 +83,20 @@ describe('ConversationRuns', () => {
     await panels.cancel()
   })
 
+  it('tells every open profile that a scheduled run has changed', async () => {
+    const runs = new ConversationRuns()
+    const open = [1, 2].map(() => runs.subscribePanelAssignments().getReader())
+    const next = () =>
+      Promise.all(open.map(async (panels) => (await panels.read()).value))
+    expect(await next()).toEqual([{ assignments: [] }, { assignments: [] }])
+    for (const scheduleRevision of [1, 2]) {
+      runs.announceScheduleChange()
+      const changed = { assignments: [], scheduleRevision }
+      expect(await next()).toEqual([changed, changed])
+    }
+    await Promise.all(open.map((panels) => panels.cancel()))
+  })
+
   it('announces a run without panel tabs, and its end, to panel streams', async () => {
     // A phone message carries no browser context, so its run has no panel
     // tab. Views showing the conversation still learn it started and ended
