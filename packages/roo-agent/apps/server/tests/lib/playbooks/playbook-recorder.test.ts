@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test'
+import { diffSnapshots } from '@roo/browser-core/core/snapshot/diff'
 import type { UIMessage } from 'ai'
 import {
   buildPlaybookFromConversation,
@@ -310,6 +311,54 @@ describe('playbook recorder', () => {
     expect(recorded.actionCount).toBe(400)
     expect(recorded.steps).toContain('400. Open https://example.com/p/399')
     expect(recorded.steps).not.toContain('omitted')
+  })
+
+  test('knows a field that an action made appear, and hides its password', () => {
+    const before =
+      '- main\n  - button "Next" [ref=e1]\n  - link "Help" [ref=e2]'
+    const after = [
+      '- main',
+      '  - button "Next" [ref=e1]',
+      '  - textbox "Password" [ref=e7]',
+      '  - button "Sign in" [ref=e8]',
+      '  - link "Get help" [ref=e2]',
+    ].join('\n')
+    const act = (input: object, text = 'ok') => ({
+      type: 'tool-act',
+      toolCallId: JSON.stringify(input),
+      state: 'output-available',
+      input: { page: 1, ...input },
+      output: mcpOutput(text),
+    })
+    const recorded = recordPlaybookFromMessages([
+      { id: 'u', role: 'user', parts: [{ type: 'text', text: 'Sign in' }] },
+      {
+        id: 'a',
+        role: 'assistant',
+        parts: [
+          {
+            type: 'tool-snapshot',
+            toolCallId: 's',
+            state: 'output-available',
+            input: { page: 1 },
+            output: mcpOutput(before),
+          },
+          act(
+            { kind: 'click', ref: 'e1' },
+            `ok (click)\n${diffSnapshots(before, after).text}`,
+          ),
+          act({ kind: 'fill', ref: 'e7', value: 'sunflower22' }),
+          act({ kind: 'click', ref: 'e8' }),
+          act({ kind: 'click', ref: 'e2' }),
+        ],
+      },
+    ] as unknown as UIMessage[])
+    expect(recorded.steps).not.toContain('sunflower22')
+    expect(recorded.steps).toContain(
+      'Fill the textbox "Password" with [redacted]',
+    )
+    expect(recorded.steps).toContain('Click the button "Sign in"')
+    expect(recorded.steps).toContain('Click the link "Get help"')
   })
 
   test('helpers', () => {
