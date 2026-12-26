@@ -84,6 +84,20 @@ import {
 /** Window assumed for any model the bundled catalog cannot size. */
 const DEFAULT_CONTEXT_WINDOW = 128000
 
+/** The window filled in for a model the user has not sized by hand. */
+function automaticContextWindow(type: ProviderType, modelId: string): number {
+  return getModelContextLength(type, modelId) || DEFAULT_CONTEXT_WINDOW
+}
+
+/** The window the dialog opens with, and whether the user chose it. */
+function openingContextWindow(values: Partial<LlmProviderConfig>) {
+  const saved = values.contextWindow || DEFAULT_CONTEXT_WINDOW
+  if (!values.modelId) return { value: saved, automatic: true }
+  const value = automaticContextWindow(values.type || 'openai', values.modelId)
+  if (!values.id) return { value, automatic: true }
+  return { value: saved, automatic: saved === value }
+}
+
 /**
  * Shown on a credential field when editing a provider that already has one
  * stored. Reads never return the secret, and the server keeps the stored value
@@ -231,6 +245,7 @@ export const NewProviderDialog: FC<NewProviderDialogProps> = ({
   const [modelPickerOpen, setModelPickerOpen] = useState(false)
   const [modelSearch, setModelSearch] = useState('')
   const modelListRef = useRef<HTMLDivElement>(null)
+  const contextIsAutomatic = useRef(true)
   const { supports } = useCapabilities()
   const { baseUrl: agentServerUrl } = useAgentServerUrl()
 
@@ -327,6 +342,7 @@ export const NewProviderDialog: FC<NewProviderDialogProps> = ({
   const resetContextWindow = () => {
     if (modelDefaultContext !== undefined) {
       form.setValue('contextWindow', modelDefaultContext)
+      contextIsAutomatic.current = true
     }
   }
   const resetContextLink = (
@@ -355,8 +371,23 @@ export const NewProviderDialog: FC<NewProviderDialogProps> = ({
     (query) => modelFuse.search(query).map((r) => r.item),
   )
 
+  // An automatic window belongs to the model it was filled in for: kept for a
+  // smaller one it blocks Save, or overflows a model outside the catalog on the
+  // first long chat. One the user chose stays, unless the new model is known to
+  // be smaller.
+  const fitContextWindow = (modelId: string) => {
+    if (!modelId) return
+    const type = watchedType as ProviderType
+    const limit = getModelContextLength(type, modelId)
+    const tooLarge = !!limit && form.getValues('contextWindow') > limit
+    if (!contextIsAutomatic.current && !tooLarge) return
+    form.setValue('contextWindow', automaticContextWindow(type, modelId))
+    contextIsAutomatic.current = true
+  }
+
   const commitModelId = (modelId: string) => {
     form.setValue('modelId', modelId)
+    fitContextWindow(modelId)
     const info = modelInfoList.find((m) => m.modelId === modelId)
     if (info?.supportsImages !== undefined) {
       form.setValue('supportsImages', info.supportsImages)
@@ -377,26 +408,13 @@ export const NewProviderDialog: FC<NewProviderDialogProps> = ({
     form.setValue('modelId', '')
   }
 
-  useEffect(() => {
-    if (initialValues?.id) return
-    if (!watchedModelId) return
-
-    // A custom model has no catalog entry, so fall back to the default rather
-    // than keeping whatever the previously selected model left behind: picking
-    // gpt-5.5 and then pasting an 8k local model would otherwise save a
-    // 1M-token window and overflow it on the first long chat.
-    const contextLength = getModelContextLength(
-      watchedType as ProviderType,
-      watchedModelId,
-    )
-    form.setValue('contextWindow', contextLength || DEFAULT_CONTEXT_WINDOW)
-  }, [watchedModelId, watchedType, form, initialValues?.id])
-
   // Runs on every open, not only for new values: editing the same provider again
   // passes the same object, and would otherwise bring back edits that were
   // cancelled, ready to be saved.
   useEffect(() => {
     if (open && initialValues) {
+      const contextWindow = openingContextWindow(initialValues)
+      contextIsAutomatic.current = contextWindow.automatic
       form.reset({
         type: initialValues.type || 'openai',
         name: initialValues.name || '',
@@ -407,7 +425,7 @@ export const NewProviderDialog: FC<NewProviderDialogProps> = ({
         apiKey: initialValues.apiKey || '',
         headers: headerEntries(initialValues.headers),
         supportsImages: initialValues.supportsImages ?? false,
-        contextWindow: initialValues.contextWindow || DEFAULT_CONTEXT_WINDOW,
+        contextWindow: contextWindow.value,
         temperature: initialValues.temperature ?? 0.2,
         resourceName: initialValues.resourceName || '',
         accessKeyId: initialValues.accessKeyId || '',
@@ -429,6 +447,7 @@ export const NewProviderDialog: FC<NewProviderDialogProps> = ({
   useEffect(() => {
     if (open && !initialValues) {
       const defaultType = 'openai'
+      contextIsAutomatic.current = true
       form.reset({
         type: defaultType,
         name: '',
@@ -965,6 +984,10 @@ export const NewProviderDialog: FC<NewProviderDialogProps> = ({
                               : 'Enter model ID'
                         }
                         {...field}
+                        onChange={(e) => {
+                          field.onChange(e)
+                          fitContextWindow(e.target.value)
+                        }}
                       />
                     </FormControl>
                   ) : (
@@ -1111,9 +1134,10 @@ export const NewProviderDialog: FC<NewProviderDialogProps> = ({
                           type="number"
                           aria-invalid={contextExceedsMax}
                           {...field}
-                          onChange={(e) =>
+                          onChange={(e) => {
                             field.onChange(Number(e.target.value))
-                          }
+                            contextIsAutomatic.current = e.target.value === ''
+                          }}
                         />
                       </FormControl>
                       {contextExceedsMax && (
