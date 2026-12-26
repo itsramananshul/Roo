@@ -39,12 +39,13 @@ export function createOAuthRoutes(deps: OAuthRouteDeps) {
           })
         }
 
-        // PKCE flow: redirect to auth server
-        const authUrl = await tokenManager.generateAuthorizationUrl(
+        // PKCE flow: the extension opens this address in a tab. Not a redirect:
+        // fetch() would follow it and take the app key along.
+        const authorizationUrl = await tokenManager.generateAuthorizationUrl(
           providerId,
           redirectBackUrl,
         )
-        return c.redirect(authUrl)
+        return c.json({ authorizationUrl })
       } catch (error) {
         logger.error('Failed to start OAuth flow', {
           provider: providerId,
