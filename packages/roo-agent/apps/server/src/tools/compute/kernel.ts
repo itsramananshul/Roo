@@ -290,6 +290,13 @@ export function stopKernel(conversationId: string): boolean {
   return true
 }
 
+/** Drops a session that has ended, but not one that has replaced it. */
+export function forgetKernel(kernel: PythonKernel): void {
+  if (kernels.get(kernel.conversationId) === kernel) {
+    kernels.delete(kernel.conversationId)
+  }
+}
+
 /**
  * The conversation's running kernel, or a new one. Notes explain anything the
  * agent should know, such as a lost session. Synchronous, so calls sent
