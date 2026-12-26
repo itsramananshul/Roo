@@ -14,6 +14,7 @@ import {
 } from '../../../src/lib/action-cache/action-cache-recorder'
 import { createMemoryActionCacheStore } from '../../../src/lib/action-cache/action-cache-store'
 import { createPlaybookReplayTool } from '../../../src/lib/action-cache/replay-tool'
+import { recipeScope } from '../../../src/lib/action-cache/site-recipe-store'
 
 const PAGE_URL = 'https://shop.example/list'
 
@@ -122,19 +123,20 @@ export async function replayPage(
   const recorder = new ActionCacheRecorder(store)
   recorder.start('c1')
   const { scope, version } = playbookScope('pb', '1. Do it')
-  await store.replaceScope(
-    scope,
-    version,
-    steps.map((id) => ({
-      kind: 'click',
-      locator: {
-        role: 'button',
-        name: buttons[id] ?? id,
-        css: `#${id}`,
-        urlPattern: PAGE_URL,
-      },
-    })),
-  )
+  const actions = steps.map((id) => ({
+    kind: 'click' as const,
+    locator: {
+      role: 'button',
+      name: buttons[id] ?? id,
+      css: `#${id}`,
+      urlPattern: PAGE_URL,
+    },
+  }))
+  await store.replaceScope(scope, version, actions)
+  // The same steps as a site recipe.
+  await store.replaceScope(recipeScope('r1'), '', actions)
+  const recipe = { id: 'r1', origin: new URL(PAGE_URL).origin } as never
+  const outcomes: string[] = []
   const playbook = { id: 'pb', name: 'List', steps: '1. Do it' } as never
   const tool = createPlaybookReplayTool(
     { conversationId: 'c1' },
@@ -142,12 +144,20 @@ export async function replayPage(
       cache: store,
       recorder,
       playbooks: { findByName: async () => ({ match: 'exact', playbook }) },
+      recipes: {
+        get: async () => recipe,
+        recordOutcome: async (_id, outcome) => {
+          outcomes.push(outcome)
+        },
+      },
     },
   )
   return {
     page,
     session,
     recorder,
+    /** How each recipe replay was counted. */
+    outcomes,
     answer: (accept: boolean) => answer(accept),
     replay: async (
       args: Record<string, unknown> = {},
@@ -155,7 +165,7 @@ export async function replayPage(
     ) => {
       const result = await executeTool(
         tool,
-        { page, name: 'List', ...args },
+        { page, ...(!args.recipe && { name: 'List' }), ...args },
         { session, ...ctx },
       )
       const text = result.content
