@@ -42,8 +42,8 @@ function formatBrowserContext(browserContext?: BrowserContext): string {
   }) => {
     let line = `Tab ${tab.id}`
     if (tab.pageId !== undefined) line += ` (Page ID: ${tab.pageId})`
-    if (tab.title) line += ` - "${tab.title}"`
-    if (tab.url) line += ` (${tab.url})`
+    if (tab.title) line += ` - "${sanitizeForPrompt(tab.title)}"`
+    if (tab.url) line += ` (${sanitizeForPrompt(tab.url)})`
     return line
   }
 
@@ -190,12 +190,21 @@ function formatSiteKnowledge(site?: MemoryPromptContext['site']): string {
   return `<site_knowledge domain="${domain}">\n${text}\n</site_knowledge>\n\n`
 }
 
-/** Strip XML-like tags that match our prompt delimiters to prevent injection. */
+const PROMPT_TAGS =
+  /<\/?(?:selected_text|USER_QUERY|page_context|memory|site_knowledge|AGENT_PROMPT|soul|security|workspace)[^>]*>/gi
+
+/**
+ * Strip XML-like tags that match our prompt delimiters to prevent injection.
+ * Repeated until nothing changes: removing one tag can join the text around
+ * it into another.
+ */
 function sanitizeForPrompt(s: string): string {
-  return s.replace(
-    /<\/?(?:selected_text|USER_QUERY|page_context|memory|site_knowledge|AGENT_PROMPT|soul|security|workspace)[^>]*>/gi,
-    '',
-  )
+  let text = s
+  for (;;) {
+    const stripped = text.replace(PROMPT_TAGS, '')
+    if (stripped === text) return text
+    text = stripped
+  }
 }
 
 export function formatUserMessage(
