@@ -108,6 +108,12 @@ export interface AcpxProviderSettings {
    * it and re-applies the original options.
    */
   sessionOptions?: SessionAgentOptions
+  /**
+   * Settings for Claude Code, sent with every session that is opened or
+   * opened again. They count like its `--settings` flag: above the user's and
+   * the project's own files. Never saved with the session.
+   */
+  claudeSettings?: Record<string, unknown>
   _internal?: {
     generateId?: () => string
     now?: () => Date

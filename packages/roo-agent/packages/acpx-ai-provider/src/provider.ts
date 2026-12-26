@@ -15,6 +15,7 @@ import {
   createAgentRegistry,
   createFileSessionStore,
 } from 'acpx/runtime'
+import { sendClaudeSettings } from './claude-settings'
 import { AcpxLanguageModel } from './language-model'
 import { toRuntimeMcpServers } from './mcp-servers'
 import type {
@@ -54,6 +55,7 @@ export class AcpxProvider {
     new EventEmitter<AcpxProviderEvents>()
 
   private runtimeInstance: AcpRuntime | null
+  private claudeSettingsSent: Promise<void> | null = null
   private readonly handles = new Map<string, ResolvedHandle>()
   private readonly usedKeys = new Set<string>()
   private readonly lastUsage = new Map<string, AcpxUsageSnapshot>()
@@ -99,6 +101,13 @@ export class AcpxProvider {
 
     let cached = this.handles.get(sessionKey)
     if (!cached || cached.agent !== agent) {
+      if (this.settings.claudeSettings) {
+        this.claudeSettingsSent ??= sendClaudeSettings(
+          this.runtime,
+          this.settings.claudeSettings,
+        )
+        await this.claudeSettingsSent
+      }
       const handle = await this.runtime.ensureSession({
         sessionKey,
         agent,

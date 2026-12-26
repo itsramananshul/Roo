@@ -92,11 +92,16 @@ waits until you answer; there is no time limit.
 
 What still runs without a card depends on the agent:
 
-- **Claude Code** does not ask about what a project's settings already allow
-  (`.claude/settings.json` and `.claude/settings.local.json`), and hooks set there run by
-  themselves.
+- **Claude Code** asks even where the project's `.claude` folder allows something: in its
+  settings, a hook, a skill, a command or a sub-agent. What those settings forbid stays
+  forbidden. In a project that allows commands itself, looking commands such as `ls` can ask too,
+  and a skill that runs an allowed command while it loads may stop. If a hook there answers
+  permission questions by itself, Roo turns off that project's hooks for the chat. Other hooks,
+  helper programs in the settings and the tool servers in `.mcp.json` start by themselves,
+  without a question, so open only folders you trust.
 - **Codex** runs commands that only read inside its own protection, which blocks changes and
-  the internet, and does not ask about commands that a Codex rules file allows. When you
+  the internet. It does not ask about commands that a Codex rules file allows, and Roo cannot
+  overrule that; a project's own rules count only once you trust the project in Codex. When you
   give it more access, that holds until the reply is finished.
 - **OpenCode** asks about every command, every change to a file and every tool of another tool
   server, even if your OpenCode settings allow them. What your settings forbid stays

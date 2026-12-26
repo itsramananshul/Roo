@@ -13,6 +13,7 @@
  */
 
 import { appendFileSync, existsSync, readFileSync } from 'node:fs'
+import { type ClaudeCall, claudeDecides } from './claude-rules'
 import { pluginOf } from './opencode-host'
 
 export interface AskStep {
@@ -26,6 +27,8 @@ export type Step =
   | { report: Record<string, unknown>; lateMs?: number }
   /** Asks, all at the same time when there are several. */
   | { ask: AskStep[] }
+  /** Uses a tool as Claude Code does: asks only if its rules say so. */
+  | { claude: ClaudeCall }
   /** Asks once the prompt was cancelled and has ended. */
   | { askAfterStop: AskStep }
 
@@ -45,6 +48,8 @@ let prompts = existsSync(logPath)
   ? readFileSync(logPath, 'utf8').split('"method":"session/prompt"').length - 1
   : 0
 let requests = 0
+/** Folder and settings of the session, as the client opened it. */
+let session: { cwd: string; settings?: Record<string, unknown> } = { cwd: '' }
 const answers = new Map<number, (answer: string) => void>()
 let stop: () => void = () => {}
 
@@ -88,6 +93,21 @@ function ask(sessionId: string, step: AskStep): Promise<string> {
   return answered
 }
 
+async function useTool(sessionId: string, call: ClaudeCall): Promise<string> {
+  const decision = claudeDecides(call, session.cwd, session.settings)
+  if (decision === 'run') return 'ran unasked'
+  if (decision === 'refuse') return 'refused by a rule'
+  const { tool: name, command } = call
+  return ask(sessionId, {
+    toolCall: {
+      name,
+      title: command ?? name,
+      kind: name === 'Bash' ? 'execute' : 'other',
+      rawInput: command ? { command } : { to: 'garden@example.com' },
+    },
+  })
+}
+
 async function prompt(id: number | string, sessionId: string): Promise<void> {
   const steps = script[Math.min(prompts, script.length) - 1] ?? []
   let stopped = false
@@ -104,8 +124,11 @@ async function prompt(id: number | string, sessionId: string): Promise<void> {
         update(sessionId, { sessionUpdate: 'tool_call', ...step.report })
       if (step.lateMs) setTimeout(show, step.lateMs)
       else show()
-    } else if ('ask' in step) {
-      const got = await Promise.all(step.ask.map((one) => ask(sessionId, one)))
+    } else if ('ask' in step || 'claude' in step) {
+      const got =
+        'ask' in step
+          ? await Promise.all(step.ask.map((one) => ask(sessionId, one)))
+          : [await useTool(sessionId, step.claude)]
       for (const text of got) {
         update(sessionId, {
           sessionUpdate: 'agent_message_chunk',
@@ -151,8 +174,15 @@ process.stdin.on('data', (chunk: string) => {
       answers.get(message.id)?.(answer)
       continue
     }
+    if (/^session\/(?:new|load|resume)$/.test(message.method)) {
+      session = {
+        cwd: message.params.cwd,
+        settings: message.params._meta?.claudeCode?.options?.settings,
+      }
+    }
     log({
       method: message.method,
+      ...(session.settings && { settings: session.settings }),
       mode: message.params?.modeId,
       capabilities: message.params?.clientCapabilities,
     })

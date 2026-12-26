@@ -13,9 +13,15 @@
  * Usage: bun permission-probe.ts, with a PermissionPlan as JSON on stdin.
  */
 
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { createAcpxProvider } from '@roo/acpx-ai-provider'
 import type { ChatAccessMode } from '@roo/shared/schemas/agent'
 import { answerForFullAccess } from '../../../../../src/api/services/access-mode-change'
@@ -37,11 +43,15 @@ export interface PermissionPlan {
     /** Stop after this long, whether or not a question is open. */
     stopAfterMs?: number
     unattended?: boolean
+    /** Project files that are there from this turn on. */
+    adds?: Record<string, string>
   }[]
   refusesMode?: boolean
   /** The agent loads the plugin Roo gives OpenCode, as the real one does. */
   loadsPlugin?: boolean
   stallMs?: number
+  /** Files of the folder the agent works in, by their path. */
+  project?: Record<string, string>
 }
 
 export interface PermissionResult {
@@ -51,6 +61,7 @@ export interface PermissionResult {
     started?: { codexMode?: string; openCode?: string }
     method?: string
     mode?: string
+    settings?: Record<string, unknown>
     capabilities?: { fs?: Record<string, boolean>; terminal?: boolean }
     answer?: string
   }[]
@@ -60,6 +71,16 @@ export interface PermissionResult {
 const plan = JSON.parse(await Bun.stdin.text()) as PermissionPlan
 const dir = mkdtempSync(join(tmpdir(), 'roo-permission-probe-'))
 const log = join(dir, 'agent.log')
+const project = join(dir, 'project')
+
+function addToProject(files: Record<string, string> = {}): void {
+  for (const [path, text] of Object.entries(files)) {
+    mkdirSync(dirname(join(project, path)), { recursive: true })
+    writeFileSync(join(project, path), text)
+  }
+}
+
+addToProject(plan.project)
 const runtime = new AcpAgentRuntime({
   serverPort: 1,
   rooDir: dir,
@@ -104,6 +125,7 @@ const agent = {
   ...((plan.agent ?? 'custom') === 'custom' && {
     customConfig: { command: plan.command ?? 'asking' },
   }),
+  ...(plan.project && { workingDirectory: project }),
   createdAt: 1,
   updatedAt: 1,
 } as AcpAgentDefinition
@@ -113,7 +135,9 @@ async function runTurn({
   user = [],
   stopAfterMs,
   unattended,
+  adds,
 }: PermissionPlan['turns'][number]): Promise<PermissionResult['turns'][0]> {
+  addToProject(adds)
   const conversationId = 'c1'
   let mode = accessMode
   const stop = new AbortController()
