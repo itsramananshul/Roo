@@ -71,7 +71,7 @@ function factoryFor(
         const accessMode = scope.getAccessMode?.()
         return toMcpResult(
           await approval.run(
-            { tool: spec.name, args, accessMode },
+            { tool: spec.name, args, accessMode, attended: ctx.attended },
             {
               conversationId,
               fullAccess: accessMode === 'full',

@@ -13,6 +13,7 @@ import {
   isLoopFinished,
   type LanguageModel,
   type ModelMessage,
+  type Tool,
   ToolLoopAgent,
   type ToolSet,
   type UIMessage,
@@ -20,6 +21,7 @@ import {
 } from 'ai'
 import { logger } from '../lib/logger'
 import { buildComputeToolSet } from '../tools/compute/ai-sdk-tools'
+import { type CodeApproval, codeApproval } from '../tools/compute/code-approval'
 import { buildFilesystemToolSet } from '../tools/filesystem/build-toolset'
 import { createFindTool } from '../tools/filesystem/find'
 import { createGrepTool } from '../tools/filesystem/grep'
@@ -199,7 +201,10 @@ export function createAgentPrepareStep(input: {
 
 export function buildAgentFilesystemToolSet(
   resolvedConfig: ResolvedAgentConfig,
-  options: { outputFileAccess?: BrowserOutputFileAccess } = {},
+  options: {
+    outputFileAccess?: BrowserOutputFileAccess
+    approval?: CodeApproval
+  } = {},
 ): ToolSet {
   if (!resolvedConfig.workingDir) {
     return {
@@ -220,11 +225,43 @@ export function buildAgentFilesystemToolSet(
       filesystem_ls: createLsTool(cwd),
     }
   }
-  return buildFilesystemToolSet(resolvedConfig.workingDir, {
+  const tools = buildFilesystemToolSet(resolvedConfig.workingDir, {
     // A file the agent made may be uploaded without a question; one of the
     // user's that it only changed may not (lib/page-access).
     onFileCreated: (path) => options.outputFileAccess?.record(path),
   })
+  if (resolvedConfig.accessMode !== 'manual') return tools
+  return {
+    ...tools,
+    filesystem_bash: askBeforeShell(
+      tools.filesystem_bash as Tool,
+      resolvedConfig,
+      options.approval ?? codeApproval,
+    ),
+  }
+}
+
+/** The shell with the same question as Python (code-approval.ts). */
+function askBeforeShell(
+  bash: Tool,
+  { conversationId, accessMode, isScheduledTask }: ResolvedAgentConfig,
+  approval: CodeApproval,
+): Tool {
+  return {
+    ...bash,
+    description: `${bash.description} Roo asks the user once per task before it runs a command, so do not ask in the chat as well.`,
+    execute: (args, options) =>
+      approval.run(
+        {
+          tool: 'filesystem_bash',
+          args,
+          accessMode,
+          attended: !isScheduledTask,
+        },
+        { conversationId, signal: options.abortSignal },
+        async () => await bash.execute?.(args, options),
+      ),
+  } as Tool
 }
 
 export class AiSdkAgent {

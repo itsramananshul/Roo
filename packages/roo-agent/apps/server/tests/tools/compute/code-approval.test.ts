@@ -75,16 +75,29 @@ describe('running code where it is not confined', () => {
     expect((await next.result).isError).toBe(true)
   })
 
-  it('runs nothing after a no, and does not ask again in this run', async () => {
+  it('a no stops that call only; the next one asks again, and a yes then holds', async () => {
     const first = call()
     await answer(false, 'use the web')
     const refused = await first.result
     expect(refused.isError).toBe(true)
     expect(refused.text).toContain('said no')
     expect(refused.text).toContain('use the web')
-    const again = call()
-    expect((await again.result).isError).toBe(true)
-    expect([...first.ran, ...again.ran]).toEqual([])
+    expect(first.ran).toEqual([])
+    const second = call()
+    await answer(true)
+    expect((await second.result).text).toBe('ran')
+    expect((await call().result).text).toBe('ran')
+    expect(broker.list()).toEqual([])
+  })
+
+  it('refuses at once when nobody is there to answer', async () => {
+    for (const accessMode of ['auto', 'manual'] as const) {
+      const { ran, result } = call({ accessMode, attended: false })
+      expect((await result).text).toContain('nobody is there to answer')
+      expect(ran).toEqual([])
+    }
+    const full = call({ accessMode: 'full', attended: false })
+    expect((await full.result).text).toBe('ran')
     expect(broker.list()).toEqual([])
   })
 
@@ -106,6 +119,18 @@ describe('running code where it is not confined', () => {
     confined.close()
   })
 
+  it('asks for the shell even where Python is confined', async () => {
+    const mac = new CodeApproval({ broker, confined: true })
+    const shell = { approval: mac, tool: 'filesystem_bash', args: {} }
+    const asked = call({ ...shell, accessMode: 'manual' })
+    await answer(false)
+    expect((await asked.result).text).toContain('The user said no')
+    expect(asked.ran).toEqual([])
+    const full = call({ ...shell, accessMode: 'full' })
+    expect((await full.result).text).toBe('ran')
+    mac.close()
+  })
+
   it('hands back before the client gives up, and keeps a later yes', async () => {
     const early = call({ ctx: { callBudgetMs: 20 } })
     const waiting = await early.result
@@ -125,6 +150,18 @@ describe('running code where it is not confined', () => {
     await result
     expect(ran[0]?.callBudgetMs).toBeLessThan(4_960)
     expect(ran[0]?.callBudgetMs).toBeGreaterThan(1_000)
+  })
+
+  it('stopping one of two calls leaves the other waiting for the answer', async () => {
+    const stop = new AbortController()
+    const stopped = call({ ctx: { signal: stop.signal } })
+    const other = call()
+    await Bun.sleep(5)
+    stop.abort()
+    expect((await stopped.result).isError).toBe(true)
+    await answer(true)
+    expect((await other.result).text).toBe('ran')
+    expect(stopped.ran).toEqual([])
   })
 
   it('Stop closes the question and runs nothing', async () => {
